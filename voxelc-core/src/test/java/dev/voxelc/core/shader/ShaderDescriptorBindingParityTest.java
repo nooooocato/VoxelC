@@ -17,11 +17,17 @@ import dev.voxelc.core.rendergraph.resource.ResourceKind;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import dev.voxelc.core.vulkan.runtime.EngineGlobalDescriptorSet;
+import dev.voxelc.core.vulkan.runtime.Set2Binding;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -133,14 +139,8 @@ final class ShaderDescriptorBindingParityTest {
                                 passId + " emits set=2 binding " + binding + " but DescriptorPlan.usesBindless=false");
                         assertEquals(SpirvTestAssertions.SpirvDescriptorKind.COMBINED_IMAGE_SAMPLER, entry.getValue(),
                                 passId + " set=2 binding " + binding + " must be COMBINED_IMAGE_SAMPLER");
-                        String expectedName = switch (binding) {
-                            case 0 -> "g_Textures";
-                            case 1 -> "g_ColorArrays";
-                            case 2 -> "g_AlphaArrays";
-                            default -> throw new AssertionError(
-                                    passId + " emitted unexpected set=2 binding " + binding);
-                        };
-                        assertEquals(expectedName, opName,
+                        Set2Binding set2 = Set2Binding.byBinding(binding);
+                        assertEquals(set2.slangName(), opName,
                                 passId + " set=2 binding " + binding + " exact OpName mismatch");
                     }
                     default -> throw new AssertionError(
@@ -153,6 +153,63 @@ final class ShaderDescriptorBindingParityTest {
             assertTrue(reflectedSet1Count > 0 && reflectedSet1Count <= plan.totalBindings(),
                     passId + " unexpected reflected set=1 count=" + reflectedSet1Count
                             + " for totalBindings=" + plan.totalBindings());
+        }
+    }
+
+    @Test
+    void slangHeadersMatchEngineGraphResourceSet0AndSet2BindingVerbatim() throws IOException {
+        Pattern bindingDecl = Pattern.compile(
+                "\\[\\[vk::binding\\((\\d+),\\s*(\\d+)\\)\\]\\]\\s+public\\s+([A-Za-z0-9_]+)<[^>]+>\\s+([A-Za-z0-9_]+)");
+
+        String frameBindingsSrc = readShaderResource("assets/voxelc/shaders/common/frame_bindings.slang");
+        Map<Integer, String[]> set0Decls = new HashMap<>();
+        Matcher m0 = bindingDecl.matcher(frameBindingsSrc);
+        while (m0.find()) {
+            int binding = Integer.parseInt(m0.group(1));
+            int set = Integer.parseInt(m0.group(2));
+            assertEquals(0, set, "frame_bindings.slang must only declare set=0 bindings");
+            assertTrue(set0Decls.put(binding, new String[]{m0.group(3), m0.group(4)}) == null,
+                    "Duplicate set=0 binding in frame_bindings.slang: " + binding);
+        }
+        assertEquals(EngineGraphResource.SET0_BINDING_COUNT, set0Decls.size(),
+                "frame_bindings.slang binding count must match EngineGraphResource.SET0_BINDING_COUNT");
+        for (int b = 0; b < EngineGraphResource.SET0_BINDING_COUNT; b++) {
+            EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
+            String[] decl = set0Decls.get(b);
+            assertNotNull(decl, "frame_bindings.slang missing binding " + b + " (" + res.slangName() + ")");
+            String expectedType = switch (res.set0VkDescriptorType()) {
+                case VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER -> "ConstantBuffer";
+                case VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER -> "StructuredBuffer";
+                default -> "Sampler2D";
+            };
+            assertEquals(expectedType, decl[0],
+                    "frame_bindings.slang type mismatch at set=0 binding=" + b);
+            assertEquals(res.slangName(), decl[1],
+                    "frame_bindings.slang name mismatch at set=0 binding=" + b);
+        }
+
+        String bindlessSrc = readShaderResource("assets/voxelc/shaders/common/bindless_bindings.slang");
+        Map<Integer, String> set2Decls = new HashMap<>();
+        Matcher m2 = bindingDecl.matcher(bindlessSrc);
+        while (m2.find()) {
+            int binding = Integer.parseInt(m2.group(1));
+            int set = Integer.parseInt(m2.group(2));
+            assertEquals(2, set, "bindless_bindings.slang must only declare set=2 bindings");
+            assertTrue(set2Decls.put(binding, m2.group(4)) == null,
+                    "Duplicate set=2 binding in bindless_bindings.slang: " + binding);
+        }
+        assertEquals(Set2Binding.COUNT, set2Decls.size(),
+                "bindless_bindings.slang binding count must match Set2Binding.COUNT");
+        for (Set2Binding b : Set2Binding.values()) {
+            assertEquals(b.slangName(), set2Decls.get(b.binding()),
+                    "bindless_bindings.slang name mismatch at set=2 binding=" + b.binding());
+        }
+    }
+
+    private static String readShaderResource(String path) throws IOException {
+        try (InputStream is = ShaderDescriptorBindingParityTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertNotNull(is, "Missing shader resource: " + path);
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 

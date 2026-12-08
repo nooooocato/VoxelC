@@ -1,50 +1,61 @@
 package dev.voxelc.core.material;
 
+import dev.voxelc.core.vulkan.runtime.Set2Binding;
 import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.testutil.RecordingBindlessBackend;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
 
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies Dual-Tier bindless descriptor set ({@code set=1}, bindings 0/1/2) layout contracts
- * and {@link BindlessTextureRegistry} Tier A color/alpha pool tracking.
+ * Verifies Dual-Tier bindless descriptor set ({@code set=2}, bindings 0/1/2) layout contracts via
+ * {@link Set2Binding} and {@link BindlessTextureRegistry} Tier A color/alpha pool tracking.
  */
 final class DualTierBindlessDescriptorTest {
 
     @Test
-    void vulkanBindlessSet1DeclaresThreeUpdateAfterBindPartiallyBoundBindings() {
-        List<VulkanBindlessDescriptorSet.BindingSpec> specs =
-                VulkanBindlessDescriptorSet.describeBindings(
-                        BindlessTextureRegistry.MAX_SLOTS,
-                        BindlessTextureRegistry.MAX_TIER_A_POOLS);
-
-        assertEquals(3, specs.size());
+    void set2BindingEnumDeclaresThreeUpdateAfterBindPartiallyBoundBindings() {
+        Set2Binding[] values = Set2Binding.values();
+        assertEquals(3, values.length);
+        assertEquals(3, Set2Binding.COUNT);
 
         int expectedFlags = VK12.VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT
                 | VK12.VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+        assertEquals(expectedFlags, Set2Binding.BINDING_FLAGS);
 
-        assertEquals(0, specs.get(0).binding());
-        assertEquals(BindlessTextureRegistry.MAX_SLOTS, specs.get(0).descriptorCount());
-        assertEquals(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, specs.get(0).descriptorType());
-        assertEquals(expectedFlags, specs.get(0).bindingFlags());
+        assertEquals(0, Set2Binding.TEX_2D.binding());
+        assertEquals("g_Textures", Set2Binding.TEX_2D.slangName());
+        assertEquals(BindlessTextureRegistry.MAX_SLOTS, Set2Binding.TEX_2D.defaultCapacity());
+        assertEquals(4_096, Set2Binding.TEX_2D.capacityFor(4_096, 64));
+        assertEquals(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, Set2Binding.TEX_2D.descriptorType());
+        assertEquals(VK10.VK_SHADER_STAGE_COMPUTE_BIT, Set2Binding.TEX_2D.stageFlags());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, Set2Binding.TEX_2D.imageLayout());
 
-        assertEquals(1, specs.get(1).binding());
-        assertEquals(BindlessTextureRegistry.MAX_TIER_A_POOLS, specs.get(1).descriptorCount());
-        assertEquals(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, specs.get(1).descriptorType());
-        assertEquals(expectedFlags, specs.get(1).bindingFlags());
+        assertEquals(1, Set2Binding.COLOR_ARRAYS.binding());
+        assertEquals("g_ColorArrays", Set2Binding.COLOR_ARRAYS.slangName());
+        assertEquals(BindlessTextureRegistry.MAX_TIER_A_POOLS, Set2Binding.COLOR_ARRAYS.defaultCapacity());
+        assertEquals(64, Set2Binding.COLOR_ARRAYS.capacityFor(4_096, 64));
+        assertEquals(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, Set2Binding.COLOR_ARRAYS.descriptorType());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, Set2Binding.COLOR_ARRAYS.imageLayout());
 
-        assertEquals(2, specs.get(2).binding());
-        assertEquals(BindlessTextureRegistry.MAX_TIER_A_POOLS, specs.get(2).descriptorCount());
-        assertEquals(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, specs.get(2).descriptorType());
-        assertEquals(expectedFlags, specs.get(2).bindingFlags());
+        assertEquals(2, Set2Binding.ALPHA_ARRAYS.binding());
+        assertEquals("g_AlphaArrays", Set2Binding.ALPHA_ARRAYS.slangName());
+        assertEquals(BindlessTextureRegistry.MAX_TIER_A_POOLS, Set2Binding.ALPHA_ARRAYS.defaultCapacity());
+        assertEquals(64, Set2Binding.ALPHA_ARRAYS.capacityFor(4_096, 64));
+        assertEquals(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, Set2Binding.ALPHA_ARRAYS.descriptorType());
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, Set2Binding.ALPHA_ARRAYS.imageLayout());
+
+        for (Set2Binding b : values) {
+            assertSame(b, Set2Binding.byBinding(b.binding()));
+        }
+        assertThrows(IllegalArgumentException.class, () -> Set2Binding.byBinding(-1));
+        assertThrows(IllegalArgumentException.class, () -> Set2Binding.byBinding(3));
 
         assertEquals(4_096 + 64 + 64,
                 VulkanBindlessDescriptorSet.totalPoolDescriptorCount(4_096, 64));

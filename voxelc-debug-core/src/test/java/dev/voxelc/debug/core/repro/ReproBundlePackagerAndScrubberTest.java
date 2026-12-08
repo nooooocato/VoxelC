@@ -229,6 +229,33 @@ final class ReproBundlePackagerAndScrubberTest {
                 "Translucent Stream 1 quads must preserve TRANSLUCENT_NO_ZERO_ALPHA_TAG in packedLight[15:0]");
     }
 
+    @Test
+    void exhaustiveEngineGraphResourceArchiveMappingCoversAllSet0AndMapsSet1ToNull() {
+        java.util.Set<String> nonNullEntries = new java.util.LinkedHashSet<>();
+        for (dev.voxelc.core.rendergraph.resource.EngineGraphResource res :
+                dev.voxelc.core.rendergraph.resource.EngineGraphResource.values()) {
+            String entry = ReproBundleCodec.archiveEntryFor(res);
+            if (!res.isSet0Global()) {
+                org.junit.jupiter.api.Assertions.assertNull(
+                        entry, "Set 1 transient resource must map to null archive entry: " + res);
+            } else if (res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.LIGHTMAP
+                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.DYNAMIC_ANIM_FRAMES) {
+                org.junit.jupiter.api.Assertions.assertNull(
+                        entry, "Replay-synthesized Set 0 resource must map to null archive entry: " + res);
+            } else {
+                org.junit.jupiter.api.Assertions.assertNotNull(
+                        entry, "Persisted Set 0 resource must map to a ZIP entry: " + res);
+                nonNullEntries.add(entry);
+            }
+        }
+        assertEquals(
+                java.util.Set.of(
+                        "u_frame.bin", "u_shading.bin", "u_sky.bin", "sections.bin",
+                        "materials.bin", "variants.bin", "cutout_masks.bin",
+                        "dynamic_quads.bin", "atlas_rgba8.bin"),
+                nonNullEntries);
+    }
+
     private static void writeZip(java.util.zip.ZipOutputStream zos, String name, byte[] data) throws Exception {
         zos.putNextEntry(new java.util.zip.ZipEntry(name));
         zos.write(data);

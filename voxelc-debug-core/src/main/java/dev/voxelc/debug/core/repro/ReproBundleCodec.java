@@ -11,6 +11,7 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -22,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,10 +52,7 @@ public final class ReproBundleCodec {
     private static final String ENTRY_CUTOUT_MASKS = "cutout_masks.bin";
     private static final String ENTRY_DYNAMIC_QUADS = "dynamic_quads.bin";
     private static final String ENTRY_ATLAS_RGBA = "atlas_rgba8.bin";
-    private static final Set<String> ALLOWED_ENTRIES = Set.of(
-            ENTRY_MANIFEST, ENTRY_U_FRAME, ENTRY_U_SHADING, ENTRY_U_SKY,
-            ENTRY_SECTIONS, ENTRY_MATERIALS, ENTRY_VARIANTS, ENTRY_CUTOUT_MASKS,
-            ENTRY_DYNAMIC_QUADS, ENTRY_ATLAS_RGBA);
+    private static final Set<String> ALLOWED_ENTRIES = buildAllowedEntries();
     private static final int MAX_ENTRY_BYTES = 64 * 1024 * 1024;
     private static final long MAX_TOTAL_ARCHIVE_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_DIMENSION = 16_384;
@@ -61,6 +60,50 @@ public final class ReproBundleCodec {
     private static final int MAX_SECTION_COUNT = 65_536;
 
     private ReproBundleCodec() {
+    }
+
+    /**
+     * Exhaustive {@code default}-free mapping from every {@link EngineGraphResource} to its
+     * {@code .voxelc-repro} archive entry name, or {@code null} for Set 1 transient resources and
+     * replay-synthesized Set 0 resources ({@link EngineGraphResource#LIGHTMAP},
+     * {@link EngineGraphResource#DYNAMIC_ANIM_FRAMES}). Adding a new {@link EngineGraphResource}
+     * causes a compile-time error here until its archive disposition is explicitly specified.
+     */
+    public static String archiveEntryFor(EngineGraphResource resource) {
+        Objects.requireNonNull(resource, "resource");
+        return switch (resource) {
+            // Set 0 persistent resources persisted in .voxelc-repro archives
+            case U_FRAME -> ENTRY_U_FRAME;
+            case U_SHADING -> ENTRY_U_SHADING;
+            case U_SKY_CLOUD -> ENTRY_U_SKY;
+            case SECTION_ORDER, QUADS, STATIC_GENERAL_QUADS, STATIC_GENERAL_LOD_SIDECARS,
+                 SECTION_METAS, LIGHT_GRID_WORDS, BIOME_PALETTES -> ENTRY_SECTIONS;
+            case DYNAMIC_GENERAL_QUADS -> ENTRY_DYNAMIC_QUADS;
+            case MACRO_MASK_WORDS, MACRO_MASK_HEADERS -> ENTRY_CUTOUT_MASKS;
+            case MATERIALS -> ENTRY_MATERIALS;
+            case MATERIAL_VARIANTS -> ENTRY_VARIANTS;
+            case BLOCK_ATLAS -> ENTRY_ATLAS_RGBA;
+            // Set 0 resources synthesized deterministically on headless replay
+            case LIGHTMAP, DYNAMIC_ANIM_FRAMES -> null;
+            // Set 1 transient viewport buffers, images, and output/external targets
+            case VIS_BUFFER, TILE_COUNTS, TILE_OFFSETS, TILE_CURSORS, TILE_TOTAL_COUNTS,
+                 TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST, TILE_META, RASTER_QUADS,
+                 QUAD_TILE_RECTS, SETUP_COUNT_BUF, INDIRECT_ARGS, OCCLUDED_LIST,
+                 OCCLUDED_QUADS, DIAG_COUNTERS, HIZ_PYRAMID, CLOUD_LAYER,
+                 OUT_COLOR, OUT_DEPTH, VANILLA_SOLID_COLOR, VANILLA_SOLID_DEPTH -> null;
+        };
+    }
+
+    private static Set<String> buildAllowedEntries() {
+        Set<String> allowed = new LinkedHashSet<>();
+        allowed.add(ENTRY_MANIFEST);
+        for (EngineGraphResource resource : EngineGraphResource.values()) {
+            String entry = archiveEntryFor(resource);
+            if (entry != null) {
+                allowed.add(entry);
+            }
+        }
+        return Set.copyOf(allowed);
     }
 
     /** Raw sparse section data captured from a live or synthetic session prior to compaction. */

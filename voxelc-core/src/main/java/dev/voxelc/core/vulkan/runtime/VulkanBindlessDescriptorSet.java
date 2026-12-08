@@ -17,7 +17,6 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Objects;
 
 /**
@@ -40,18 +39,6 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
 
     /** Triple-buffered frame-in-flight ring count matching {@link VmaVulkanRuntime}'s 3-frame ring. */
     public static final int FRAMES_IN_FLIGHT = 3;
-
-    /**
-     * Pure-Java descriptor binding specification for headless contract verification.
-     *
-     * @param binding         zero-based binding index within {@code set=2}
-     * @param descriptorType  Vulkan {@code VkDescriptorType} constant
-     * @param descriptorCount descriptor array element count
-     * @param stageFlags      Vulkan {@code VkShaderStageFlags} mask
-     * @param bindingFlags    Vulkan {@code VkDescriptorBindingFlags} mask
-     */
-    public record BindingSpec(int binding, int descriptorType, int descriptorCount, int stageFlags, int bindingFlags) {
-    }
 
     /** Internal descriptor write seam enabling deterministic headless triple-buffering unit tests. */
     @FunctionalInterface
@@ -185,38 +172,13 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         }
     }
 
-    /**
-     * Returns the declarative 3-binding layout for {@code set=2} ({@code g_Tex2D}, {@code g_ColorArrays},
-     * {@code g_AlphaArrays}).
-     */
-    public static List<BindingSpec> describeBindings(int maxTex2DSlots, int maxTierAPools) {
-        int flags = VK12.VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT
-                | VK12.VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
-        return List.of(
-                new BindingSpec(
-                        BindlessTextureRegistry.BINDING_TEX_2D,
-                        VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                        maxTex2DSlots,
-                        VK10.VK_SHADER_STAGE_COMPUTE_BIT,
-                        flags),
-                new BindingSpec(
-                        BindlessTextureRegistry.BINDING_COLOR_ARRAYS,
-                        VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                        maxTierAPools,
-                        VK10.VK_SHADER_STAGE_COMPUTE_BIT,
-                        flags),
-                new BindingSpec(
-                        BindlessTextureRegistry.BINDING_ALPHA_ARRAYS,
-                        VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                        maxTierAPools,
-                        VK10.VK_SHADER_STAGE_COMPUTE_BIT,
-                        flags)
-        );
-    }
-
     /** Returns the total {@code VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER} count required by the pool. */
     public static int totalPoolDescriptorCount(int maxTex2DSlots, int maxTierAPools) {
-        return maxTex2DSlots + maxTierAPools * 2;
+        int total = 0;
+        for (Set2Binding binding : Set2Binding.values()) {
+            total += binding.capacityFor(maxTex2DSlots, maxTierAPools);
+        }
+        return total;
     }
 
     @Override
@@ -303,9 +265,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
      * while VoxelC-owned Tier A texture arrays use {@code VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}.
      */
     public static int imageLayoutForBinding(int binding) {
-        return binding == BindlessTextureRegistry.BINDING_TEX_2D
-                ? VK10.VK_IMAGE_LAYOUT_GENERAL
-                : VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        return Set2Binding.byBinding(binding).imageLayout();
     }
 
     private void flushDirtySlot(int frameSlot) {
@@ -414,19 +374,19 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     }
 
     private static long createLayout(VkDevice device, int maxSlots, int maxTierAPools) {
-        List<BindingSpec> specs = describeBindings(maxSlots, maxTierAPools);
+        Set2Binding[] specs = Set2Binding.values();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkDescriptorSetLayoutBinding.Buffer bindings =
-                    VkDescriptorSetLayoutBinding.calloc(specs.size(), stack);
-            IntBuffer bindingFlags = stack.mallocInt(specs.size());
-            for (int i = 0; i < specs.size(); i++) {
-                BindingSpec spec = specs.get(i);
+                    VkDescriptorSetLayoutBinding.calloc(specs.length, stack);
+            IntBuffer bindingFlags = stack.mallocInt(specs.length);
+            for (int i = 0; i < specs.length; i++) {
+                Set2Binding spec = specs[i];
                 bindings.get(i)
                         .binding(spec.binding())
                         .descriptorType(spec.descriptorType())
-                        .descriptorCount(spec.descriptorCount())
+                        .descriptorCount(spec.capacityFor(maxSlots, maxTierAPools))
                         .stageFlags(spec.stageFlags());
-                bindingFlags.put(i, spec.bindingFlags());
+                bindingFlags.put(i, Set2Binding.BINDING_FLAGS);
             }
 
             VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo =

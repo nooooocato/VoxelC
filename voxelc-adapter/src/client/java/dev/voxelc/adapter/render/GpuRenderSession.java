@@ -18,31 +18,23 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
-import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
-import dev.voxelc.core.material.TierATextureArrayPoolManager;
-import dev.voxelc.core.vulkan.compute.ComputePassId;
-import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
-import dev.voxelc.core.vulkan.compute.SectionSortOrder;
-import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.rendergraph.HandTileRoi;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
-import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
-import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
-import dev.voxelc.core.vulkan.runtime.VulkanTierAArrayBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Map;
@@ -57,9 +49,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Owns live Vulkan/VMA GPU resources, persistent section arena, compute pipelines, Stream 2 ring,
- * bindless descriptor set, and shared {@link RenderpearlResolveBridge}, executing world frames,
- * sky/cloud uniform packing, and isolated first-person hand sub-frames from {@link FrameContext}.
+ * Owns live Vulkan/VMA GPU runtime, compute pipelines, and shared {@link RenderpearlResolveBridge},
+ * coordinating {@link SectionResidencyCoordinator} and {@link GpuBindlessMaterialState} to execute
+ * world frames, sky/cloud uniform packing, and isolated first-person hand sub-frames from
+ * {@link FrameContext}.
  */
 public final class GpuRenderSession implements AutoCloseable {
 
@@ -79,47 +72,30 @@ public final class GpuRenderSession implements AutoCloseable {
     private final Matrix4f handScratchProj = new Matrix4f();
     private final Matrix4f handScratchCombined = new Matrix4f();
 
-    private final SectionUploadController sectionUploadController;
-    private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
-    private final VanillaVisibilityBridge vanillaVisibilityBridge;
+    private final SectionResidencyCoordinator sectionResidency;
+    private final GpuBindlessMaterialState bindlessMaterials;
     private final SkyAndCloudExtractor skyAndCloudExtractor;
-    private final ResourcePackAssetContext assetContext;
     private final RenderpearlResolveBridge resolveBridge;
-    private final int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private final VoxelCGpuTelemetry gpuTelemetry = new VoxelCGpuTelemetry();
-    private final VoxelCRegistrySync registrySync = new VoxelCRegistrySync();
     private final DeferredCloseQueue<VulkanComputePipelineSet> retiredPipelines =
             new DeferredCloseQueue<>(3);
 
     private VmaVulkanRuntime runtime;
-    private VmaRegionArena arena;
-    private VulkanDynamicQuadRing dynamicQuadRing;
-    private VulkanBindlessDescriptorSet bindlessDescriptorSet;
-    private VulkanTierAArrayBackend tierABackend;
-    private TierATextureArrayPoolManager tierAPoolManager;
-    private TierATextureCoordinator tierATextureCoordinator;
     private VulkanComputePipelineSet pipelines;
     private GpuFrameLifecycleHook frameLifecycleHook;
     private CompiledPipelineBundle activeBundle;
     private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
     private BiConsumer<CompiledPipelineBundle, Integer> pipelineSwapObserver;
 
-    private int uploadedMaterialVersion = -1;
     private boolean twoPhaseHiZEnabled = TerrainConfig.DEFAULT_TWO_PHASE_HIZ;
     private boolean twoPhaseHiZInitialized;
     private boolean closed;
-    private int allocatedQuadSlots;
-    private boolean sectionSortDirty;
     private boolean hiZPyramidPrimed;
     private boolean loggedFirstDispatch;
     private boolean loggedFirstSkyClouds;
     private boolean loggedFirstHandDispatch;
     private boolean loggedSkippedFrameWarning;
     private boolean loggedMissingMainTargetWarning;
-    private int lastDispatchedSectionSlots;
-    private boolean pendingUploadHybridSlots;
-    private boolean pendingUploadFallbackSort;
-    private boolean pendingPrevSortDirty;
 
     GpuRenderSession() {
         this(new SectionCompileHooks(), new SkyAndCloudExtractor(),
@@ -131,11 +107,9 @@ public final class GpuRenderSession implements AutoCloseable {
             SkyAndCloudExtractor skyAndCloudExtractor,
             ResourcePackAssetContext assetContext,
             RenderpearlResolveBridge resolveBridge) {
-        Objects.requireNonNull(sectionCompileHooks, "sectionCompileHooks");
-        this.sectionUploadController = new SectionUploadController(sectionCompileHooks);
-        this.vanillaVisibilityBridge = new VanillaVisibilityBridge(sectionCompileHooks);
+        this.sectionResidency = new SectionResidencyCoordinator(sectionCompileHooks);
+        this.bindlessMaterials = new GpuBindlessMaterialState(assetContext);
         this.skyAndCloudExtractor = Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
-        this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
         this.resolveBridge = Objects.requireNonNull(resolveBridge, "resolveBridge");
     }
 
@@ -154,7 +128,7 @@ public final class GpuRenderSession implements AutoCloseable {
 
     /** Attaches the runtime-owned {@link TierATextureCoordinator} for Tier A pool wiring. */
     public void setTierATextureCoordinator(TierATextureCoordinator coordinator) {
-        this.tierATextureCoordinator = coordinator;
+        bindlessMaterials.setTierATextureCoordinator(coordinator);
     }
 
     /** Returns the active {@link VmaVulkanRuntime}, or {@code null} before GPU init. */
@@ -164,12 +138,12 @@ public final class GpuRenderSession implements AutoCloseable {
 
     /** Returns the active resident {@code ownerSlot} for section {@code (sx, sy, sz)}, or {@code -1}. */
     public int findResidentSectionSlot(int sx, int sy, int sz) {
-        return arena != null ? arena.findSectionSlot(sx, sy, sz) : -1;
+        return sectionResidency.findResidentSectionSlot(sx, sy, sz);
     }
 
     /** Returns the resident section descriptor at {@code ownerSlot}, or {@code null}. */
     public VmaRegionArena.ResidentSection residentSectionAtSlot(int ownerSlot) {
-        return arena != null ? arena.residentAtSlot(ownerSlot) : null;
+        return sectionResidency.residentSectionAtSlot(ownerSlot);
     }
 
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
@@ -184,7 +158,7 @@ public final class GpuRenderSession implements AutoCloseable {
 
     /** Returns the active bindless {@code set=2} descriptor set layout handle, or {@code 0L}. */
     long bindlessLayoutHandle() {
-        return bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSetLayout() : 0L;
+        return bindlessMaterials.bindlessLayoutHandle();
     }
 
     /** Resets per-frame PCIe transfer accounting at frame start (Stage 1 before section uploads). */
@@ -252,41 +226,9 @@ public final class GpuRenderSession implements AutoCloseable {
 
         if (runtime == null) {
             runtime = new VmaVulkanRuntime(device);
-            arena = new VmaRegionArena(
+            sectionResidency.initializeArena(
                     runtime, config.quadArenaCapacitySlots(), config.maxResidentSections());
-            dynamicQuadRing = new VulkanDynamicQuadRing(
-                    runtime, VoxelCRegistrySync.DEFAULT_DYNAMIC_CAPACITY_QUADS);
-            registrySync.attachDynamicBackend(dynamicQuadRing);
-            if (bindlessTexturesEnabled) {
-                try {
-                    bindlessDescriptorSet = new VulkanBindlessDescriptorSet(device);
-                    registrySync.attachBindlessBackend(bindlessDescriptorSet);
-                    tierABackend = new VulkanTierAArrayBackend(runtime);
-                    tierAPoolManager = new TierATextureArrayPoolManager(
-                            registrySync.bindlessTextureRegistry(), tierABackend);
-                    if (tierATextureCoordinator != null) {
-                        GpuTextureFormatNegotiator.CompressionCapabilities effectiveCaps =
-                                compressionCapabilities != null
-                                        ? compressionCapabilities
-                                        : GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
-                        tierATextureCoordinator.attachGpuBackend(
-                                tierAPoolManager,
-                                tierABackend::enqueueLayerMipUpload,
-                                new GpuTextureFormatNegotiator(effectiveCaps));
-                    }
-                } catch (RuntimeException ex) {
-                    LOGGER.warn("VoxelC bindless set=2 / Tier A pool init failed; falling back to slot 0 atlas.", ex);
-                    if (tierABackend != null) {
-                        tierABackend.close();
-                        tierABackend = null;
-                    }
-                    tierAPoolManager = null;
-                    bindlessDescriptorSet = null;
-                    registrySync.attachBindlessBackend(null);
-                }
-            }
-            uploadBaselineMaterialTable(runtime, assetContext.blockMaterials());
-            uploadedMaterialVersion = assetContext.blockMaterials().version();
+            bindlessMaterials.initialize(device, runtime, bindlessTexturesEnabled, compressionCapabilities);
             gpuTelemetry.ensureReady(runtime);
             if (frameLifecycleHook != null) {
                 frameLifecycleHook.onGpuInitialized(runtime);
@@ -296,60 +238,73 @@ public final class GpuRenderSession implements AutoCloseable {
                     config.quadArenaCapacitySlots(),
                     config.maxResidentSections(),
                     VoxelCRegistrySync.DEFAULT_DYNAMIC_CAPACITY_QUADS,
-                    bindlessDescriptorSet != null
-            );
+                    bindlessMaterials.isBindlessReady());
         }
 
         if (pipelines == null || activeBundle != bundle) {
-            VulkanComputePipelineSet oldPipelines = pipelines;
-            long bindlessLayout = bindlessLayoutHandle();
-            VulkanComputePipelineSet prebuilt = bundle.takePrebuiltCompute(
-                    bindlessLayout, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize);
-            VulkanComputePipelineSet newPipelines = prebuilt != null
-                    ? prebuilt
-                    : new VulkanComputePipelineSet(
-                            device,
-                            bundle.computeSpirv(),
-                            bindlessLayout,
-                            subgroupSizeControlEnabled,
-                            minSubgroupSize,
-                            maxSubgroupSize,
-                            artifactCache,
-                            pipelineCacheKey,
-                            bundle.specializationConstants());
-            if (prebuilt == null) {
-                bundle.closeUnusedPrebuilt();
-            }
-            try {
-                resolveBridge.ensurePipelines(
-                        bundle.resolveVertGlsl(),
-                        bundle.resolveFragNoDepthGlsl(),
-                        bundle.resolveFragDepthGlsl(),
-                        bundle.resolveFragDiffGlsl());
-            } catch (Throwable t) {
-                newPipelines.close();
-                throw t;
-            }
-            pipelines = newPipelines;
-            if (oldPipelines != null) {
-                retiredPipelines.retire(oldPipelines, frameIndex);
-            }
-            activeBundle = bundle;
-            activeStrategies = BackendStrategyBundle.assemble(bundle.backendProfile());
-            DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(bundle.compileConfig());
-            if (pipelineSwapObserver != null) {
-                pipelineSwapObserver.accept(bundle, pipelines.publishedIsaPassCount());
-            }
-            LOGGER.info("VoxelC {} VulkanComputePipelineSet ({} passes, bindlessSet2={}) & Renderpearl resolve pipelines.",
-                    prebuilt != null ? "swapped pre-built" : "built",
-                    ComputePassId.PASS_COUNT,
-                    bindlessLayout != 0L);
+            swapPipelines(
+                    device, bundle, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize,
+                    frameIndex, artifactCache, pipelineCacheKey);
         }
         retiredPipelines.drainExpired(frameIndex);
     }
 
+    private void swapPipelines(
+            VkDevice device,
+            CompiledPipelineBundle bundle,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            long frameIndex,
+            ShaderArtifactCache artifactCache,
+            String pipelineCacheKey) {
+        VulkanComputePipelineSet oldPipelines = pipelines;
+        long bindlessLayout = bindlessLayoutHandle();
+        VulkanComputePipelineSet prebuilt = bundle.takePrebuiltCompute(
+                bindlessLayout, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize);
+        VulkanComputePipelineSet newPipelines = prebuilt != null
+                ? prebuilt
+                : new VulkanComputePipelineSet(
+                        device,
+                        bundle.computeSpirv(),
+                        bindlessLayout,
+                        subgroupSizeControlEnabled,
+                        minSubgroupSize,
+                        maxSubgroupSize,
+                        artifactCache,
+                        pipelineCacheKey,
+                        bundle.specializationConstants());
+        if (prebuilt == null) {
+            bundle.closeUnusedPrebuilt();
+        }
+        try {
+            resolveBridge.ensurePipelines(
+                    bundle.resolveVertGlsl(),
+                    bundle.resolveFragNoDepthGlsl(),
+                    bundle.resolveFragDepthGlsl(),
+                    bundle.resolveFragDiffGlsl());
+        } catch (Throwable t) {
+            newPipelines.close();
+            throw t;
+        }
+        pipelines = newPipelines;
+        if (oldPipelines != null) {
+            retiredPipelines.retire(oldPipelines, frameIndex);
+        }
+        activeBundle = bundle;
+        activeStrategies = BackendStrategyBundle.assemble(bundle.backendProfile());
+        DiagnosticsSpi.shaderInspectionSink().publishCompileConfig(bundle.compileConfig());
+        if (pipelineSwapObserver != null) {
+            pipelineSwapObserver.accept(bundle, pipelines.publishedIsaPassCount());
+        }
+        LOGGER.info("VoxelC {} VulkanComputePipelineSet ({} passes, bindlessSet2={}) & Renderpearl resolve pipelines.",
+                prebuilt != null ? "swapped pre-built" : "built",
+                ComputePassId.PASS_COUNT,
+                bindlessLayout != 0L);
+    }
+
     boolean isArenaReady() {
-        return arena != null && runtime != null && !closed;
+        return sectionResidency.isReady() && runtime != null && !closed;
     }
 
     /**
@@ -360,16 +315,10 @@ public final class GpuRenderSession implements AutoCloseable {
             TerrainCoordinator coordinator,
             int maxUploads,
             FrameContext ctx) {
-        if (arena == null || runtime == null || closed) {
+        if (runtime == null || closed) {
             return false;
         }
-        boolean uploaded = sectionUploadController.drainAndUploadSections(
-                arena, runtime, coordinator, maxUploads, ctx);
-        if (uploaded) {
-            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-            sectionSortDirty = true;
-        }
-        return uploaded;
+        return sectionResidency.drainAndUploadSections(runtime, coordinator, maxUploads, ctx);
     }
 
     /**
@@ -429,8 +378,8 @@ public final class GpuRenderSession implements AutoCloseable {
         int frameFlags = FrameUniformsLayout.packFrameFlags(ctx.heavyTileChunkQuads());
         int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(twoPhaseHiZEnabled, hiZPyramidPrimed);
 
-        evictRetentionSectionsIfDue(frameIndex, config, frustumPlanes, camX, camY, camZ);
-        final int dispatchedSections = prepareSectionDispatchAndUploadFlags(
+        sectionResidency.evictRetentionSectionsIfDue(frameIndex, config, frustumPlanes, camX, camY, camZ);
+        final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, trackedPredicate);
         writeFrameAndShadingUniformBuffers(
                 camFrame, config, dispatchedSections, effectiveShaderModeId, frameFlags,
@@ -441,16 +390,13 @@ public final class GpuRenderSession implements AutoCloseable {
         HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
 
         gpuTelemetry.pollAndBeginFrame(cmd, frameIndex, mode, residentSections());
-        syncMaterials();
-        registrySync.syncBlockAtlasPin(frameIndex, atlas.imageViewHandle(), atlas.samplerHandle());
-        registrySync.reclaimRetiredBindlessSlots(frameIndex);
+        bindlessMaterials.syncMaterials(runtime);
+        bindlessMaterials.syncAtlasAndReclaim(frameIndex, atlas.imageViewHandle(), atlas.samplerHandle());
         ByteBuffer activeSkyCloudBuf = prepareSkyCloudUniforms(mode, frameIndex, camFrame, ctx.skyCloudState());
-        final int dynamicQuadCount = prepareFrameDynamicQuads(frameIndex, registrySync, dynamicQuadRing);
+        final int dynamicQuadCount = bindlessMaterials.prepareWorldFrameDynamicQuads(frameIndex);
         ctx.setDynamicQuadCount(dynamicQuadCount);
-        long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
-        long bindlessSetHandle = bindlessDescriptorSet != null
-                ? bindlessDescriptorSet.descriptorSetHandleForFrame(frameIndex)
-                : 0L;
+        long dynamicBufHandle = bindlessMaterials.dynamicBufferHandle();
+        long bindlessSetHandle = bindlessMaterials.bindlessSetHandleForFrame(frameIndex);
 
         if (!vr.hasInternalOverlayImages() && !resolveBridge.hasDirectLdrTarget()) {
             vr = runtime.ensureInternalOverlayTargets();
@@ -477,12 +423,15 @@ public final class GpuRenderSession implements AutoCloseable {
                             bindlessSetHandle))
                     .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(
                             dynamicBufHandle, 0, dynamicQuadCount,
-                            arena != null && arena.hasActiveStaticGeneralQuads()))
+                            sectionResidency.hasActiveStaticGeneralQuads()))
                     .outputTarget(outputTarget)
                     .vanillaSolidSeed(vanillaSeed)
                     .strategies(activeStrategies)
-                    .preBarrierTransfers(() -> flushPreBarrierTransfers(
-                            cmd, frameIndex, camX, camY, camZ, dispatchedSections, dynamicQuadCount))
+                    .preBarrierTransfers(() -> {
+                        sectionResidency.flushSectionOrderTransfers(
+                                cmd, runtime, camX, camY, camZ, dispatchedSections);
+                        bindlessMaterials.flushPendingTransfers(cmd, frameIndex, dynamicQuadCount);
+                    })
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
 
@@ -520,65 +469,11 @@ public final class GpuRenderSession implements AutoCloseable {
                 w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex,
                 activeStrategies.hiZStrategy().usesSamplerFilterMinmax());
         if (vr != prevVr) {
-            sectionSortDirty = true;
+            sectionResidency.markSortDirty();
             hiZPyramidPrimed = false;
         }
         resolveBridge.ensureTargets(w, h, diffCompare, frameIndex);
         return vr;
-    }
-
-    private void evictRetentionSectionsIfDue(
-            long frameIndex, TerrainConfig config, float[] frustumPlanes, double camX, double camY, double camZ) {
-        if ((frameIndex % 30L) != 0L) {
-            return;
-        }
-        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
-        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
-        int evicted = arena.evictOutOfRetentionWithGrace(
-                config.maxFrustumDistance(),
-                config.outOfFrustumRetentionDistance(),
-                0,
-                frameIndex,
-                60L,
-                key -> SectionFrustumCuller.intersectsSection(
-                        frustumPlanes, key.sx(), key.sy(), key.sz(), camX, camY, camZ),
-                key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ)
-        );
-        if (evicted > 0) {
-            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-            sectionSortDirty = true;
-        }
-    }
-
-    private int prepareSectionDispatchAndUploadFlags(
-            Minecraft mc,
-            TerrainConfig config,
-            float[] frustumPlanes,
-            double camX,
-            double camY,
-            double camZ,
-            long frameIndex,
-            VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate) {
-        VanillaVisibilityBridge.SectionRecoveryAction recoveryAction =
-                (mc != null && mc.level != null)
-                        ? (sx, sy, sz) -> mc.level.setSectionRangeDirty(sx, sy, sz, sx, sy, sz)
-                        : null;
-        boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, camX, camY, camZ);
-        int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
-                arena, config.maxFrustumDistance(), frustumPlanes, camX, camY, camZ,
-                compactDispatchSlots, frameIndex, trackedPredicate, recoveryAction, cameraInsideSolid);
-        boolean useHybridSlots = dispatchedSections >= 0;
-        pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
-        pendingUploadFallbackSort = !useHybridSlots;
-        pendingPrevSortDirty = sectionSortDirty;
-        if (useHybridSlots) {
-            arena.touchSectionSlots(compactDispatchSlots, dispatchedSections, frameIndex);
-        } else {
-            dispatchedSections = arena.activeSectionSlotBound();
-        }
-        sectionSortDirty = false;
-        lastDispatchedSectionSlots = dispatchedSections;
-        return dispatchedSections;
     }
 
     private void writeFrameAndShadingUniformBuffers(
@@ -622,29 +517,6 @@ public final class GpuRenderSession implements AutoCloseable {
             ctx.markVanillaSolidPrepassed();
         }
         return vanillaSeed;
-    }
-
-    private void flushPreBarrierTransfers(
-            VkCommandBuffer cmd, long frameIndex,
-            double camX, double camY, double camZ, int dispatchedSections, int dynamicQuadCount) {
-        if (pendingUploadHybridSlots) {
-            sectionSortOrder.uploadFilteredSlots(
-                    runtime.activeSectionOrder().buffer(), compactDispatchSlots,
-                    dispatchedSections, pciRecordingSink(cmd));
-        } else if (pendingUploadFallbackSort) {
-            sectionSortOrder.updateAndUpload(
-                    runtime.activeSectionOrder().buffer(), camX, camY, camZ,
-                    dispatchedSections, arena, pendingPrevSortDirty, pciRecordingSink(cmd));
-        }
-        if (dynamicQuadRing != null && dynamicQuadCount > 0) {
-            dynamicQuadRing.flushPendingCopy(cmd);
-        }
-        if (tierABackend != null) {
-            tierABackend.flushPendingOperations(cmd, frameIndex);
-        }
-        if (bindlessDescriptorSet != null) {
-            bindlessDescriptorSet.syncForFrame(frameIndex);
-        }
     }
 
     private void resolveWorldOutputToMainTarget(
@@ -721,17 +593,15 @@ public final class GpuRenderSession implements AutoCloseable {
 
         HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
         HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
-        long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
-        long bindlessSetHandle = bindlessDescriptorSet != null
-                ? bindlessDescriptorSet.syncForFrame(frameIndex)
-                : 0L;
+        long dynamicBufHandle = bindlessMaterials.dynamicBufferHandle();
+        long bindlessSetHandle = bindlessMaterials.syncBindlessForFrame(frameIndex);
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
 
         if (frameLifecycleHook != null) {
             frameLifecycleHook.onBeforeHandSubFrame(frameIndex, cmd, runtime, vr.sizing(), outputTarget);
         }
-        DynamicQuadRingBuffer cpuDynRing = registrySync != null ? registrySync.dynamicQuadRing() : null;
+        DynamicQuadRingBuffer cpuDynRing = bindlessMaterials.registrySync().dynamicQuadRing();
         HandTileRoi handRoi = (cpuDynRing != null && cpuDynRing.hasSubRangeBounds())
                 ? HandTileRoi.fromAabb(
                         cpuDynRing.subRangeMinX(), cpuDynRing.subRangeMinY(), cpuDynRing.subRangeMinZ(),
@@ -755,11 +625,7 @@ public final class GpuRenderSession implements AutoCloseable {
                     .outputTarget(outputTarget)
                     .strategies(activeStrategies)
                     .handTileRoi(handRoi)
-                    .preBarrierTransfers(() -> {
-                        if (dynamicQuadRing != null) {
-                            dynamicQuadRing.flushPendingCopy(cmd);
-                        }
-                    })
+                    .preBarrierTransfers(() -> bindlessMaterials.flushDynamicCopyOnly(cmd))
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
         } finally {
@@ -790,11 +656,11 @@ public final class GpuRenderSession implements AutoCloseable {
             DebugViewMode mode,
             long frameIndex,
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
-            SkyAndCloudExtractor.CapturedSkyCloudState skyState
-    ) {
+            SkyAndCloudExtractor.CapturedSkyCloudState skyState) {
         if (!mode.isShaded()) {
             return null;
         }
+        VoxelCRegistrySync registrySync = bindlessMaterials.registrySync();
         SkyAndCloudExtractor.SkyTextureBindings skyTex = skyAndCloudExtractor.resolveTextures(
                 registrySync.isBindlessBackendAttached(),
                 registrySync.bindlessGeneration(),
@@ -824,70 +690,36 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     public int residentSections() {
-        return arena != null ? arena.residentCount() : 0;
-    }
-
-    private SectionSortOrder.ChunkUploadSink pciRecordingSink(VkCommandBuffer cmd) {
-        return (dstBuf, dstOff, data) -> {
-            VmaVulkanRuntime.GpuBuffer target = dstOff == 0L
-                    ? runtime.advanceSectionOrderSlot()
-                    : runtime.activeSectionOrder();
-            runtime.writeBufferOrUpdate(cmd, target, dstOff, data);
-        };
+        return sectionResidency.residentSections();
     }
 
     int lastDispatchedSectionSlots() {
-        return lastDispatchedSectionSlots;
+        return sectionResidency.lastDispatchedSectionSlots();
     }
 
     int allocatedQuadSlots() {
-        return arena != null ? arena.allocatedVoxelQuadSlots() : allocatedQuadSlots;
+        return sectionResidency.allocatedQuadSlots();
     }
 
-    /**
-     * Resolves the Stream 2 dynamic quad count for {@code frameIndex} without double-flushing or
-     * wiping pending copy regions when world capture already ran for {@code frameIndex}.
-     * When Stream 2 capture was skipped for {@code frameIndex} (e.g. post-world-unload frame 1 or
-     * disabled mode), advances the ring backend slot, clears stale quads, and returns {@code 0}.
-     */
     static int prepareFrameDynamicQuads(
             long frameIndex,
             VoxelCRegistrySync registrySync,
             DynamicQuadRingBuffer.DynamicQuadRingBackend dynamicQuadRing) {
-        if (registrySync.hasUploadedDynamicFrame(frameIndex)) {
-            return registrySync.lastDynamicQuadCount();
-        }
-        if (dynamicQuadRing != null) {
-            dynamicQuadRing.beginFrame(frameIndex);
-        }
-        registrySync.resetDynamicQuadRing();
-        return 0;
+        return GpuBindlessMaterialState.prepareFrameDynamicQuads(frameIndex, registrySync, dynamicQuadRing);
     }
 
     /** Evicts all GPU-resident sections in chunk column {@code (chunkX, chunkZ)}. */
     public void evictChunkColumn(int chunkX, int chunkZ) {
-        if (arena == null || closed) {
-            return;
-        }
-        if (arena.evictChunkColumn(chunkX, chunkZ) > 0) {
-            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-            sectionSortDirty = true;
+        if (!closed) {
+            sectionResidency.evictChunkColumn(chunkX, chunkZ);
         }
     }
 
     /** Clears all GPU-resident sections on world unload / dimension switch / resource reload. */
     public void resetWorld() {
-        if (arena != null && !closed) {
-            arena.reset();
-            sectionSortDirty = true;
-        }
-        vanillaVisibilityBridge.reset();
-        sectionSortOrder.reset();
-        allocatedQuadSlots = 0;
-        lastDispatchedSectionSlots = 0;
-        uploadedMaterialVersion = -1;
+        sectionResidency.resetWorld();
+        bindlessMaterials.invalidateUploadedMaterialVersion();
         hiZPyramidPrimed = false;
-        sectionUploadController.resetFirstUploadLog();
     }
 
     boolean isHiZPyramidPrimedForTest() {
@@ -903,7 +735,7 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     public VoxelCRegistrySync registrySync() {
-        return registrySync;
+        return bindlessMaterials.registrySync();
     }
 
     /** Enables or disables {@code USAGE_COPY_SRC} on this session's resolve overlay targets (dev debug harness only). */
@@ -911,34 +743,13 @@ public final class GpuRenderSession implements AutoCloseable {
         resolveBridge.setDebugCopySrcEnabled(enabled);
     }
 
-    private void syncMaterials() {
-        BlockMaterialRegistry registry = assetContext.blockMaterials();
-        int currentVersion = registry.version();
-        if (runtime != null && currentVersion != uploadedMaterialVersion) {
-            registry.uploadTo(runtime);
-            uploadedMaterialVersion = currentVersion;
-        }
-        if (runtime != null) {
-            registrySync.syncMacroMasks(runtime);
-            ByteBuffer animBuf = registrySync.packDynamicAnimFrames();
-            if (animBuf.remaining() > 0) {
-                runtime.writePool(ArenaPoolId.DYNAMIC_ANIM_FRAME, 0L, animBuf);
-            }
-        }
-    }
-
     static void uploadBaselineMaterialTable(ArenaPoolBackend backend, BlockMaterialRegistry materials) {
-        Objects.requireNonNull(backend, "backend");
-        Objects.requireNonNull(materials, "materials");
-        materials.uploadTo(backend);
+        GpuBindlessMaterialState.uploadBaselineMaterialTable(backend, materials);
     }
 
     /** Returns a point-in-time {@code poolId -> [width, height, mipLevels]} snapshot for active Tier A color pools. */
     public Map<Integer, int[]> snapshotTierAColorPoolDimensions() {
-        TierATextureArrayPoolManager mgr = this.tierAPoolManager;
-        return mgr != null
-                ? mgr.snapshotPoolDimensions(TierATextureArrayPoolManager.PoolKind.COLOR)
-                : Map.of();
+        return bindlessMaterials.snapshotTierAColorPoolDimensions();
     }
 
     @Override
@@ -956,38 +767,12 @@ public final class GpuRenderSession implements AutoCloseable {
                 pipelines = null;
             }
             retiredPipelines.close();
-            if (tierATextureCoordinator != null) {
-                tierATextureCoordinator.detachGpuBackend();
-            }
-            if (tierABackend != null) {
-                tierABackend.close();
-                tierABackend = null;
-            }
-            tierAPoolManager = null;
-            registrySync.attachBindlessBackend(null);
-            if (bindlessDescriptorSet != null) {
-                bindlessDescriptorSet.close();
-                bindlessDescriptorSet = null;
-            }
-            if (dynamicQuadRing != null) {
-                dynamicQuadRing.close();
-                dynamicQuadRing = null;
-            }
-            if (arena != null) {
-                arena.close();
-                arena = null;
-            }
+            bindlessMaterials.close();
+            sectionResidency.close();
             if (runtime != null) {
                 runtime.close();
                 runtime = null;
             }
         }
-    }
-
-    private static boolean isCameraInsideSolidBlock(Minecraft mc, double camX, double camY, double camZ) {
-        if (mc == null || mc.level == null) {
-            return false;
-        }
-        return mc.level.getBlockState(net.minecraft.core.BlockPos.containing(camX, camY, camZ)).isSolidRender();
     }
 }

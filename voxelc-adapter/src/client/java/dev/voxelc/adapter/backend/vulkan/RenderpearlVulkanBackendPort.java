@@ -19,6 +19,7 @@ import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
@@ -58,13 +59,17 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             HardwareSnapshot hardwareSnapshot,
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters,
             int minSubgroupSize,
-            int maxSubgroupSize
+            int maxSubgroupSize,
+            GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities
     ) {
         /** Validates non-null components on {@link ProbeResult}. */
         public ProbeResult {
             Objects.requireNonNull(decision, "decision");
             Objects.requireNonNull(hardwareSnapshot, "hardwareSnapshot");
             Objects.requireNonNull(solvedParameters, "solvedParameters");
+            compressionCapabilities = compressionCapabilities != null
+                    ? compressionCapabilities
+                    : GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
         }
 
         /** Constructs a {@link ProbeResult} defaulting subgroup size bounds to {@code 32}. */
@@ -73,7 +78,20 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                 HardwareSnapshot hardwareSnapshot,
                 Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters
         ) {
-            this(decision, hardwareSnapshot, solvedParameters, 32, 32);
+            this(decision, hardwareSnapshot, solvedParameters, 32, 32,
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
+        }
+
+        /** Constructs a {@link ProbeResult} defaulting texture compression capabilities to uncompressed. */
+        public ProbeResult(
+                CapabilityEvaluator.CapabilityDecision decision,
+                HardwareSnapshot hardwareSnapshot,
+                Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters,
+                int minSubgroupSize,
+                int maxSubgroupSize
+        ) {
+            this(decision, hardwareSnapshot, solvedParameters, minSubgroupSize, maxSubgroupSize,
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
         }
     }
 
@@ -446,6 +464,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
             int minSubgroupSize = 32;
             int maxSubgroupSize = 32;
+            GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities =
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
 
             if (vulkanActive) {
                 Optional<VulkanPhysicalDeviceInfo> vkInfoOpt = source.probeVulkanPhysicalDevice(
@@ -461,6 +481,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                     AdaptiveParameterSolver.SolvedParameters solved =
                             AdaptiveParameterSolver.solve(vkInfo);
                     architectureTier = solved.architectureTier();
+                    compressionCapabilities = GpuTextureFormatNegotiator.fromDevice(vkInfo, architectureTier)
+                            .capabilities();
                     hwSnapshot = solved.toHardwareSnapshot(vkInfo)
                             .withHasPackedDp4a(vkInfo.hasPackedDp4a() && integerDotProduct);
                     solvedOpt = Optional.of(solved);
@@ -484,7 +506,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             );
 
             logProbeSummary(decision, hwSnapshot);
-            return new ProbeResult(decision, hwSnapshot, solvedOpt, minSubgroupSize, maxSubgroupSize);
+            return new ProbeResult(
+                    decision, hwSnapshot, solvedOpt, minSubgroupSize, maxSubgroupSize, compressionCapabilities);
         } catch (Throwable t) {
             String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
             LOGGER.error("[VoxelC] Vulkan backend probe failed (falling back to vanilla): {}", reason, t);

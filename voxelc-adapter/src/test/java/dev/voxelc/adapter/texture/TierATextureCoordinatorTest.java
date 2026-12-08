@@ -1,0 +1,301 @@
+package dev.voxelc.adapter.texture;
+
+import dev.voxelc.adapter.world.BlockMaterialRegistry;
+import dev.voxelc.api.SpriteCompressionProfile;
+import dev.voxelc.api.SpriteRegistration;
+import dev.voxelc.api.TextureRegistryApi;
+import dev.voxelc.api.VoxelCApi;
+import dev.voxelc.api.contract.PackedTextureHandle;
+import dev.voxelc.core.layout.DynamicAnimFrameLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.core.material.BindlessTextureRegistry;
+import dev.voxelc.core.material.DynamicAnimRegistry;
+import dev.voxelc.core.material.GpuTextureFormatNegotiator;
+import dev.voxelc.core.material.MacroMaskRegistry;
+import dev.voxelc.core.material.MaterialTable;
+import dev.voxelc.core.material.TierATextureArrayPoolManager;
+import dev.voxelc.texture.cache.SpriteCompileInput;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.lwjgl.vulkan.VK10;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Red/Green TDD test suite for {@link TierATextureCoordinator}:
+ * <ul>
+ *   <li>Non-blocking cold first-load async encoding with immediate Tier B fallback and Stage-0 atomic swap to Tier A BC7/BC4</li>
+ *   <li>Cutout dual-pool (g_ColorArrays + g_AlphaArrays) + prebaked MacroMaskRegistry integration</li>
+ *   <li>Animated multi-frame contiguous Tier A layer spans + Plan A DynamicAnimRegistry layer-mode ticking</li>
+ *   <li>{@link TextureRegistryApi} Mod API bridge via {@link VoxelCApi#textureRegistry()}</li>
+ *   <li>Automatic Tier B fallback for unregistered, non-PoT, UV-escaping, and pool-exhausted models</li>
+ *   <li>Strict lifecycle split: {@code onWorldUnload} preserves Tier A pools, {@code onResourceReload} retires pools</li>
+ * </ul>
+ */
+final class TierATextureCoordinatorTest {
+
+    private static final GpuTextureFormatNegotiator DESKTOP_BC_NEGOTIATOR =
+            new GpuTextureFormatNegotiator(
+                    new GpuTextureFormatNegotiator.CompressionCapabilities(true, false, false, false));
+
+    @TempDir
+    Path tempDir;
+
+    @AfterEach
+    void tearDown() {
+        VoxelCApi.resetTextureRegistry();
+    }
+
+    private record RecordedMipUpload(
+            long imageHandle, int layerIndex, int mipLevel, int width, int height, int byteLength) {
+    }
+
+    private static final class RecordingPoolBackend implements TierATextureArrayPoolManager.TierAArrayBackend {
+        long nextHandle = 100L;
+        final List<TierATextureArrayPoolManager.PoolKey> createdKeys = new ArrayList<>();
+        final List<TierATextureArrayPoolManager.PoolGpuHandle> retiredPools = new ArrayList<>();
+
+        @Override
+        public TierATextureArrayPoolManager.PoolGpuHandle createPool(
+                TierATextureArrayPoolManager.PoolKey key, int mipLevels, int layerCapacity) {
+            createdKeys.add(key);
+            long base = nextHandle;
+            nextHandle += 10L;
+            return new TierATextureArrayPoolManager.PoolGpuHandle(base, base + 1, base + 2, layerCapacity, mipLevels);
+        }
+
+        @Override
+        public TierATextureArrayPoolManager.PoolGpuHandle growAndCopyPool(
+                TierATextureArrayPoolManager.PoolKey key,
+                TierATextureArrayPoolManager.PoolGpuHandle oldPool,
+                int newLayerCapacity,
+                int copyLayerCount,
+                long currentFrame) {
+            long base = nextHandle;
+            nextHandle += 10L;
+            return new TierATextureArrayPoolManager.PoolGpuHandle(
+                    base, base + 1, oldPool.samplerHandle(), newLayerCapacity, oldPool.mipLevels());
+        }
+
+        @Override
+        public void retirePool(TierATextureArrayPoolManager.PoolGpuHandle pool, long currentFrame) {
+            retiredPools.add(pool);
+        }
+    }
+
+    private static byte[] solidRgba(int width, int height, int r, int g, int b, int a) {
+        byte[] out = new byte[width * height * 4];
+        for (int i = 0; i < width * height; i++) {
+            out[i * 4] = (byte) r;
+            out[i * 4 + 1] = (byte) g;
+            out[i * 4 + 2] = (byte) b;
+            out[i * 4 + 3] = (byte) a;
+        }
+        return out;
+    }
+
+    private static byte[] halfCutoutRgba(int width, int height) {
+        byte[] out = new byte[width * height * 4];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int idx = (y * width + x) * 4;
+                boolean opaque = y < height / 2;
+                out[idx] = 40;
+                out[idx + 1] = (byte) 160;
+                out[idx + 2] = 50;
+                out[idx + 3] = opaque ? (byte) 255 : 0;
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void coldFirstLoadFallsBackToTierBImmediatelyThenAtomicallyPromotesToTierABc7Bc4AtStage0() throws Exception {
+        RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+        BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+        TierATextureArrayPoolManager poolManager = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+        List<RecordedMipUpload> uploads = new ArrayList<>();
+
+        BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+        MacroMaskRegistry macroMasks = new MacroMaskRegistry();
+        DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+
+        int leafMatId = blockMaterials.registerDirect(
+                MaterialEntryLayout.TINT_FOLIAGE,
+                0,
+                List.of(MaterialTable.WeightedVariantInput.blockAtlas(0.125f, 0.25f, 0.25f, 0.375f, 0, 1)));
+        int versionBefore = blockMaterials.version();
+        MaterialEntryLayout.MaterialEntry beforeEntry = blockMaterials.entry(leafMatId);
+        assertTrue(beforeEntry.colorTexHandle().isTierB(), "Cold initial material must start on Tier B block atlas");
+
+        try (TierATextureCoordinator coordinator = new TierATextureCoordinator(tempDir.resolve("cache"), 2)) {
+            coordinator.attachGpuBackend(
+                    poolManager,
+                    (img, layer, mip, w, h, bytes) ->
+                            uploads.add(new RecordedMipUpload(img, layer, mip, w, h, bytes.remaining())),
+                    DESKTOP_BC_NEGOTIATOR);
+
+            String spriteKey = "minecraft:block/oak_leaves";
+            coordinator.bindMaterialToSprite(spriteKey, leafMatId, new int[]{beforeEntry.variantOffset()});
+
+            // Submit cold 64x64 HD cutout foliage sprite non-blockingly (> 32px lossless threshold -> BC7 + BC4 + MacroMask)
+            byte[] leafPixels = halfCutoutRgba(64, 64);
+            var future = coordinator.submitSpriteForTierA(new SpriteCompileInput(
+                    spriteKey, 64, 64, 1, leafPixels, null, true, SpriteCompressionProfile.UASTC));
+            assertNotNull(future);
+
+            // Wait for background worker to finish KTX2 encoding (simulating subsequent frames)
+            future.get(15, TimeUnit.SECONDS);
+
+            // Before Stage-0 drain, material still safely renders via Tier B (zero mid-frame mutation)
+            assertTrue(blockMaterials.entry(leafMatId).colorTexHandle().isTierB());
+
+            // Stage-0 frame boundary drain & atomic promotion
+            int promoted = coordinator.drainAndPromoteAtStage0(
+                    1L, 16, blockMaterials, macroMasks, animRegistry);
+            assertEquals(1, promoted);
+
+            // Verify atomic swap to Tier A BC7 color + BC4 alpha + MacroMaskRegistry
+            assertTrue(blockMaterials.version() > versionBefore, "Atomic swap must bump BlockMaterialRegistry version");
+            MaterialEntryLayout.MaterialEntry afterEntry = blockMaterials.entry(leafMatId);
+            assertTrue(afterEntry.colorTexHandle().isTierA(), "Promoted material color handle must be Tier A");
+            assertTrue(afterEntry.alphaTexHandle().isTierA(), "Promoted cutout alpha handle must be Tier A");
+            int macroMaskId = (afterEntry.animAndMacroId() >>> 16) & 0xFFFF;
+            assertTrue(macroMaskId > 0, "Cutout foliage must register prebaked MacroMaskHeader");
+            assertEquals(0.5f, macroMasks.opaqueRatio(macroMaskId), 0.02f);
+
+            // Verify MaterialVariant preserved atlas UV rect while upgrading color handle to Tier A
+            MaterialVariantLayout.MaterialVariant afterVar = blockMaterials.variant(afterEntry.variantOffset());
+            assertTrue(afterVar.colorTexHandle().isTierA());
+            assertEquals(0.125f, afterVar.uvMinU(), 1e-6f);
+            assertEquals(0.375f, afterVar.uvMaxV(), 1e-6f);
+
+            // Verify both COLOR (BC7_SRGB) and ALPHA (BC4_UNORM) pools were created and all 5 mip levels uploaded
+            assertTrue(poolBackend.createdKeys.stream().anyMatch(k ->
+                    k.kind() == TierATextureArrayPoolManager.PoolKind.COLOR
+                            && k.vkFormat() == VK10.VK_FORMAT_BC7_SRGB_BLOCK));
+            assertTrue(poolBackend.createdKeys.stream().anyMatch(k ->
+                    k.kind() == TierATextureArrayPoolManager.PoolKind.ALPHA
+                            && k.vkFormat() == VK10.VK_FORMAT_BC4_UNORM_BLOCK));
+            // 64x64 has 7 mip levels (64, 32, 16, 8, 4, 2, 1) x 2 pools (color + alpha) = 14 mip uploads
+            assertEquals(14, uploads.size());
+
+            // Resolving sprite inside single-sprite UV bounds returns Tier A; escaping UVs fall back to Tier B
+            assertTrue(coordinator.resolveHandleForSprite(spriteKey, true).isTierA());
+            assertTrue(coordinator.resolveHandleForSprite(spriteKey, false).isTierB());
+        }
+    }
+
+    @Test
+    void modApiRegistersSpritesIntoTierAWhileUnregisteredNonPotAndUvEscapingFallBackToTierB() throws Exception {
+        RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+        BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+        TierATextureArrayPoolManager poolManager = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+        BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+        MacroMaskRegistry macroMasks = new MacroMaskRegistry();
+        DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+
+        try (TierATextureCoordinator coordinator = new TierATextureCoordinator(tempDir.resolve("mod-cache"), 2)) {
+            coordinator.attachGpuBackend(
+                    poolManager, (img, layer, mip, w, h, bytes) -> { }, DESKTOP_BC_NEGOTIATOR);
+            VoxelCApi.registerTextureRegistry(coordinator);
+
+            TextureRegistryApi api = VoxelCApi.textureRegistry();
+            assertTrue(api.isEnabled());
+
+            // 1. Valid 16x16 2-frame animated mod sprite registered via TextureRegistryApi
+            byte[] animPixels = new byte[16 * 16 * 4 * 2];
+            System.arraycopy(solidRgba(16, 16, 200, 100, 50, 255), 0, animPixels, 0, 16 * 16 * 4);
+            System.arraycopy(solidRgba(16, 16, 50, 100, 200, 255), 0, animPixels, 16 * 16 * 4, 16 * 16 * 4);
+            boolean accepted = api.registerSprite(new SpriteRegistration(
+                    "mymod:block/copper_lamp", 16, 16, animPixels, SpriteCompressionProfile.LOSSLESS, 2));
+            assertTrue(accepted);
+            assertTrue(api.isRegistered("mymod:block/copper_lamp"));
+
+            // 2. Non-PoT mod sprite (24x24) must NOT enter Tier A; falls back cleanly to Tier B
+            boolean nonPotAccepted = api.registerSprite(new SpriteRegistration(
+                    "mymod:block/odd_panel", 24, 24, solidRgba(24, 24, 128, 128, 128, 255), null, 1));
+            assertFalse(nonPotAccepted, "Non-PoT sprites must fall back to Tier B rather than entering Tier A");
+            assertTrue(coordinator.resolveHandleForSprite("mymod:block/odd_panel", true).isTierB());
+
+            // 3. Unregistered sprite automatically falls back to Tier B
+            assertTrue(coordinator.resolveHandleForSprite("unknownmod:block/mystery", true).isTierB());
+
+            // 4. UV-escaping helper rejects out-of-bounds UVs cleanly
+            assertTrue(TierATextureCoordinator.isUvInsideSingleSpriteBounds(
+                    0.25f, 0.25f, 0.25f, 0.0f, 0.0f, 0.25f,
+                    0.25f, 0.25f, 0.50f, 0.50f));
+            assertFalse(TierATextureCoordinator.isUvInsideSingleSpriteBounds(
+                    0.25f, 0.25f, 0.50f, 0.0f, 0.0f, 0.25f,
+                    0.25f, 0.25f, 0.50f, 0.50f));
+
+            // Wait for mod sprite compilation and drain at Stage 0
+            coordinator.awaitPendingForTest(15, TimeUnit.SECONDS);
+            int promoted = coordinator.drainAndPromoteAtStage0(
+                    2L, 16, blockMaterials, macroMasks, animRegistry);
+            assertEquals(1, promoted);
+
+            PackedTextureHandle modHandle = coordinator.resolveHandleForSprite("mymod:block/copper_lamp", true);
+            assertTrue(modHandle.isTierA());
+            assertTrue(coordinator.resolveHandleForSprite("mymod:block/copper_lamp", false).isTierB());
+
+            // Animated sprite must register a Plan-A layer-mode DynamicAnimFrame
+            assertEquals(1, animRegistry.activeCount());
+            coordinator.advanceAnimations(1.25f, animRegistry);
+            ByteBuffer animBytes = ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            animRegistry.writeAllTo(animBytes, 0);
+            DynamicAnimFrameLayout.DynamicAnimFrame frame = DynamicAnimFrameLayout.readFrom(animBytes, 0);
+            assertTrue(frame.isLayerMode(), "Tier A multi-frame sprite must use Plan A FLAG_LAYER_MODE");
+            assertNotEquals(frame.layerOffsetA(), frame.layerOffsetB());
+        }
+    }
+
+    @Test
+    void worldUnloadPreservesTierAPoolsWhileResourceReloadRetiresPoolsAndDiscardsStaleGeneration() throws Exception {
+        RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+        BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+        TierATextureArrayPoolManager poolManager = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+        BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+        MacroMaskRegistry macroMasks = new MacroMaskRegistry();
+        DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+
+        try (TierATextureCoordinator coordinator = new TierATextureCoordinator(tempDir.resolve("lifecycle-cache"), 2)) {
+            coordinator.attachGpuBackend(
+                    poolManager, (img, layer, mip, w, h, bytes) -> { }, DESKTOP_BC_NEGOTIATOR);
+
+            var f1 = coordinator.submitSpriteForTierA(new SpriteCompileInput(
+                    "minecraft:block/stone", 16, 16, 1,
+                    solidRgba(16, 16, 128, 128, 128, 255), null, false, SpriteCompressionProfile.UASTC));
+            f1.get(15, TimeUnit.SECONDS);
+            assertEquals(1, coordinator.drainAndPromoteAtStage0(1L, 16, blockMaterials, macroMasks, animRegistry));
+            assertEquals(1, poolManager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
+            assertTrue(coordinator.resolveHandleForSprite("minecraft:block/stone", true).isTierA());
+
+            // World unload MUST preserve Tier A pools and promoted sprites
+            coordinator.onWorldUnload();
+            assertEquals(0, poolBackend.retiredPools.size(), "onWorldUnload must not retire Tier A pools");
+            assertEquals(1, poolManager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
+            assertTrue(coordinator.resolveHandleForSprite("minecraft:block/stone", true).isTierA());
+
+            // Resource reload MUST retire Tier A pools and clear pack-scoped promoted sprites
+            coordinator.onResourceReload(5L, null, null);
+            assertEquals(1, poolBackend.retiredPools.size(), "onResourceReload must retire old Tier A pools");
+            assertEquals(0, poolManager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
+            assertTrue(coordinator.resolveHandleForSprite("minecraft:block/stone", true).isTierB());
+        }
+    }
+}

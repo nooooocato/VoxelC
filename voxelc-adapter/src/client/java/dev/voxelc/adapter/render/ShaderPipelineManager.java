@@ -206,13 +206,27 @@ public final class ShaderPipelineManager implements AutoCloseable {
             boolean enableCutoutAlphaMask,
             BackendProfile requestedProfile,
             CompiledLodTable lodTable) {
+        return compileAllShaders(
+                compilerFactory, nanoTimeSupplier, hardwareSnapshot,
+                enableCutoutAlphaMask, requestedProfile, lodTable, false);
+    }
+
+    static CompiledPipelineBundle compileAllShaders(
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            HardwareSnapshot hardwareSnapshot,
+            boolean enableCutoutAlphaMask,
+            BackendProfile requestedProfile,
+            CompiledLodTable lodTable,
+            boolean enableTierATextures) {
         long startNanos = nanoTimeSupplier.getAsLong();
         ComputePipelineCompilePlan plan = ComputePipelineCompilePlan.resolve(
                 hardwareSnapshot,
                 requestedProfile,
                 enableCutoutAlphaMask,
                 false,
-                DiagnosticsSpi.isAgentAttached());
+                DiagnosticsSpi.isAgentAttached())
+                .withTierATextures(enableTierATextures);
         BackendProfile backendProfile = plan.backendProfile();
         Map<String, String> computeMacros = plan.computeMacros();
         CompiledLodTable effectiveLodTable = lodTable != null
@@ -434,7 +448,8 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 ctx.hardwareSnapshot(),
                 true,
                 ctx.backendProfile(),
-                lodTableSupplier.get());
+                lodTableSupplier.get(),
+                ctx.bindlessTextures());
         return prebuildComputePipelinesIfDeviceReady(bundle, ctx);
     }
 

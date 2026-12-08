@@ -6,6 +6,7 @@ import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
+import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
@@ -25,6 +26,8 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.material.GpuTextureFormatNegotiator;
+import dev.voxelc.core.material.TierATextureArrayPoolManager;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
@@ -39,6 +42,7 @@ import dev.voxelc.core.vulkan.runtime.VulkanBindlessDescriptorSet;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
+import dev.voxelc.core.vulkan.runtime.VulkanTierAArrayBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -90,6 +94,9 @@ public final class GpuRenderSession implements AutoCloseable {
     private VmaRegionArena arena;
     private VulkanDynamicQuadRing dynamicQuadRing;
     private VulkanBindlessDescriptorSet bindlessDescriptorSet;
+    private VulkanTierAArrayBackend tierABackend;
+    private TierATextureArrayPoolManager tierAPoolManager;
+    private TierATextureCoordinator tierATextureCoordinator;
     private VulkanComputePipelineSet pipelines;
     private GpuFrameLifecycleHook frameLifecycleHook;
     private CompiledPipelineBundle activeBundle;
@@ -142,6 +149,11 @@ public final class GpuRenderSession implements AutoCloseable {
         if (hook != null && runtime != null) {
             hook.onGpuInitialized(runtime);
         }
+    }
+
+    /** Attaches the runtime-owned {@link TierATextureCoordinator} for Tier A pool wiring. */
+    public void setTierATextureCoordinator(TierATextureCoordinator coordinator) {
+        this.tierATextureCoordinator = coordinator;
     }
 
     /** Returns the active {@link VmaVulkanRuntime}, or {@code null} before GPU init. */
@@ -208,6 +220,24 @@ public final class GpuRenderSession implements AutoCloseable {
             long frameIndex,
             ShaderArtifactCache artifactCache,
             String pipelineCacheKey) {
+        ensureReady(
+                device, bundle, config, subgroupSizeControlEnabled, minSubgroupSize, maxSubgroupSize,
+                bindlessTexturesEnabled, frameIndex, artifactCache, pipelineCacheKey,
+                GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
+    }
+
+    void ensureReady(
+            VkDevice device,
+            CompiledPipelineBundle bundle,
+            TerrainConfig config,
+            boolean subgroupSizeControlEnabled,
+            int minSubgroupSize,
+            int maxSubgroupSize,
+            boolean bindlessTexturesEnabled,
+            long frameIndex,
+            ShaderArtifactCache artifactCache,
+            String pipelineCacheKey,
+            GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities) {
         Objects.requireNonNull(device, "device");
         Objects.requireNonNull(bundle, "bundle");
         Objects.requireNonNull(config, "config");
@@ -230,8 +260,26 @@ public final class GpuRenderSession implements AutoCloseable {
                 try {
                     bindlessDescriptorSet = new VulkanBindlessDescriptorSet(device);
                     registrySync.attachBindlessBackend(bindlessDescriptorSet);
+                    tierABackend = new VulkanTierAArrayBackend(runtime);
+                    tierAPoolManager = new TierATextureArrayPoolManager(
+                            registrySync.bindlessTextureRegistry(), tierABackend);
+                    if (tierATextureCoordinator != null) {
+                        GpuTextureFormatNegotiator.CompressionCapabilities effectiveCaps =
+                                compressionCapabilities != null
+                                        ? compressionCapabilities
+                                        : GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
+                        tierATextureCoordinator.attachGpuBackend(
+                                tierAPoolManager,
+                                tierABackend::enqueueLayerMipUpload,
+                                new GpuTextureFormatNegotiator(effectiveCaps));
+                    }
                 } catch (RuntimeException ex) {
-                    LOGGER.warn("VoxelC bindless set=1 allocation failed; Stream 2 will fall back to slot 0 atlas.", ex);
+                    LOGGER.warn("VoxelC bindless set=2 / Tier A pool init failed; falling back to slot 0 atlas.", ex);
+                    if (tierABackend != null) {
+                        tierABackend.close();
+                        tierABackend = null;
+                    }
+                    tierAPoolManager = null;
                     bindlessDescriptorSet = null;
                     registrySync.attachBindlessBackend(null);
                 }
@@ -431,7 +479,7 @@ public final class GpuRenderSession implements AutoCloseable {
                     .vanillaSolidSeed(vanillaSeed)
                     .strategies(activeStrategies)
                     .preBarrierTransfers(() -> flushPreBarrierTransfers(
-                            cmd, camX, camY, camZ, dispatchedSections, dynamicQuadCount))
+                            cmd, frameIndex, camX, camY, camZ, dispatchedSections, dynamicQuadCount))
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
                     .build());
 
@@ -574,7 +622,8 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     private void flushPreBarrierTransfers(
-            VkCommandBuffer cmd, double camX, double camY, double camZ, int dispatchedSections, int dynamicQuadCount) {
+            VkCommandBuffer cmd, long frameIndex,
+            double camX, double camY, double camZ, int dispatchedSections, int dynamicQuadCount) {
         if (pendingUploadHybridSlots) {
             sectionSortOrder.uploadFilteredSlots(
                     runtime.activeSectionOrder().buffer(), compactDispatchSlots,
@@ -586,6 +635,9 @@ public final class GpuRenderSession implements AutoCloseable {
         }
         if (dynamicQuadRing != null && dynamicQuadCount > 0) {
             dynamicQuadRing.flushPendingCopy(cmd);
+        }
+        if (tierABackend != null) {
+            tierABackend.flushPendingOperations(cmd, frameIndex);
         }
     }
 
@@ -888,6 +940,14 @@ public final class GpuRenderSession implements AutoCloseable {
                 pipelines = null;
             }
             retiredPipelines.close();
+            if (tierATextureCoordinator != null) {
+                tierATextureCoordinator.detachGpuBackend();
+            }
+            if (tierABackend != null) {
+                tierABackend.close();
+                tierABackend = null;
+            }
+            tierAPoolManager = null;
             registrySync.attachBindlessBackend(null);
             if (bindlessDescriptorSet != null) {
                 bindlessDescriptorSet.close();

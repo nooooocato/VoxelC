@@ -61,12 +61,19 @@ public final class BlockMaterialRegistry {
     private record Key(BlockState state, int dir) {
     }
 
+    /** Callback notified when a live face material registers against a Minecraft {@link TextureAtlasSprite}. */
+    @FunctionalInterface
+    public interface SpriteIngestionListener {
+        void onMaterialSpriteResolved(TextureAtlasSprite sprite, int materialId, int[] variantIndices);
+    }
+
     private final BlockProfileRegistry blockProfiles;
     private final MaterialTable table = new MaterialTable();
     private final ConcurrentHashMap<Key, Integer> idByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Key, Integer> tintIndexByKey = new ConcurrentHashMap<>();
     private final AtomicInteger version = new AtomicInteger(0);
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
+    private volatile SpriteIngestionListener spriteIngestionListener;
 
     public BlockMaterialRegistry() {
         this(new BlockProfileRegistry());
@@ -76,6 +83,11 @@ public final class BlockMaterialRegistry {
         this.blockProfiles = Objects.requireNonNull(blockProfiles, "blockProfiles");
         registerDefaultSentinelEntry();
         version.incrementAndGet();
+    }
+
+    /** Installs an optional listener receiving resolved {@link TextureAtlasSprite}s for Tier A ingestion. */
+    public void setSpriteIngestionListener(SpriteIngestionListener listener) {
+        this.spriteIngestionListener = listener;
     }
 
     private void registerDefaultSentinelEntry() {
@@ -210,7 +222,22 @@ public final class BlockMaterialRegistry {
                 overlayMatId, resolved.variants());
         idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
+        notifySpriteIngestion(id, resolved.primarySprite());
         return id;
+    }
+
+    private void notifySpriteIngestion(int materialId, TextureAtlasSprite primarySprite) {
+        SpriteIngestionListener listener = this.spriteIngestionListener;
+        if (listener == null || primarySprite == null || materialId <= 0) {
+            return;
+        }
+        MaterialEntryLayout.MaterialEntry entry = table.entry(materialId);
+        int count = entry.variantCount();
+        int[] indices = new int[count];
+        for (int i = 0; i < count; i++) {
+            indices[i] = entry.variantOffset() + i;
+        }
+        listener.onMaterialSpriteResolved(primarySprite, materialId, indices);
     }
 
     /** @return monotonic version incremented whenever a new material is registered. */
@@ -246,6 +273,33 @@ public final class BlockMaterialRegistry {
     /** @return current entry count in the backing {@link MaterialTable}. */
     public synchronized int entryCount() {
         return table.entryCount();
+    }
+
+    /**
+     * Atomically promotes an existing material entry and its specified variant indices from Tier B
+     * block-atlas fallback to Tier A {@code Sampler2DArray} handles at Stage-0 frame boundary,
+     * bumping {@link #version()} so {@code GpuRenderSession.syncMaterials()} uploads the change.
+     */
+    public synchronized boolean upgradeMaterialToTierA(
+            int materialId,
+            int[] variantIndices,
+            PackedTextureHandle colorHandle,
+            PackedTextureHandle alphaHandle,
+            int animSlot,
+            int macroMaskId) {
+        if (materialId <= 0 || materialId >= table.entryCount()) {
+            return false;
+        }
+        table.updateMaterialHandles(materialId, colorHandle, alphaHandle, animSlot, macroMaskId);
+        if (variantIndices != null) {
+            for (int varIdx : variantIndices) {
+                if (varIdx >= 0 && varIdx < table.variantCount()) {
+                    table.updateVariantColorHandle(varIdx, colorHandle);
+                }
+            }
+        }
+        version.incrementAndGet();
+        return true;
     }
 
     /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */
@@ -285,8 +339,14 @@ public final class BlockMaterialRegistry {
             boolean emissive,
             int lightEmission,
             List<MaterialTable.WeightedVariantInput> variants,
-            float[] overlayUv
+            float[] overlayUv,
+            TextureAtlasSprite primarySprite
     ) {
+        ResolvedFaceMaterial(
+                int tintType, int tintIndex, boolean emissive, int lightEmission,
+                List<MaterialTable.WeightedVariantInput> variants, float[] overlayUv) {
+            this(tintType, tintIndex, emissive, lightEmission, variants, overlayUv, null);
+        }
     }
 
     private ResolvedFaceMaterial resolveFaceMaterial(BlockState state, QuadDirection dir) {
@@ -323,14 +383,24 @@ public final class BlockMaterialRegistry {
             List<MaterialTable.WeightedVariantInput> direct = tryExtractWeightedVariants(
                     model, dir, mcDir, tintType, parts);
             if (!direct.isEmpty()) {
-                return new ResolvedFaceMaterial(tintType, tintIndex, emissive, lightEmission, direct, overlayUv);
+                TextureAtlasSprite primarySprite = allSameSpriteRect(direct)
+                        ? resolvePrimarySprite(model, parts, mcDir, tintType)
+                        : null;
+                return new ResolvedFaceMaterial(
+                        tintType, tintIndex, emissive, lightEmission, direct, overlayUv, primarySprite);
             }
 
             Map<VariantKey, Integer> variantCounts = new LinkedHashMap<>();
+            TextureAtlasSprite primarySprite = null;
             for (int probe = 0; probe < 16; probe++) {
                 parts.clear();
                 model.collectParts(RandomSource.create(0x9E3779B97F4A7C15L * (probe + 1L)), parts);
                 BakedQuad primary = findFirstQuad(parts, mcDir, tintType);
+                if (primarySprite == null) {
+                    primarySprite = primary != null && primary.materialInfo().sprite() != null
+                            ? primary.materialInfo().sprite()
+                            : (model.particleMaterial() != null ? model.particleMaterial().sprite() : null);
+                }
                 VariantKey vk = buildVariantKey(model, primary, dir);
                 variantCounts.merge(vk, 1, Integer::sum);
             }
@@ -345,7 +415,8 @@ public final class BlockMaterialRegistry {
                 return new ResolvedFaceMaterial(tintType, tintIndex, emissive, lightEmission, fallback, overlayUv);
             }
             return new ResolvedFaceMaterial(
-                    tintType, tintIndex, emissive, lightEmission, List.copyOf(variants), overlayUv);
+                    tintType, tintIndex, emissive, lightEmission, List.copyOf(variants), overlayUv,
+                    variantCounts.size() == 1 ? primarySprite : null);
         } catch (Throwable _) {
             return new ResolvedFaceMaterial(
                     fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
@@ -460,6 +531,31 @@ public final class BlockMaterialRegistry {
             }
         }
         return fallback;
+    }
+
+    private static boolean allSameSpriteRect(List<MaterialTable.WeightedVariantInput> variants) {
+        MaterialTable.WeightedVariantInput first = variants.getFirst();
+        for (int i = 1; i < variants.size(); i++) {
+            MaterialTable.WeightedVariantInput v = variants.get(i);
+            if (Float.compare(v.uvMinU(), first.uvMinU()) != 0
+                    || Float.compare(v.uvMinV(), first.uvMinV()) != 0
+                    || Float.compare(v.uvMaxU(), first.uvMaxU()) != 0
+                    || Float.compare(v.uvMaxV(), first.uvMaxV()) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static TextureAtlasSprite resolvePrimarySprite(
+            BlockStateModel model, List<BlockStateModelPart> parts, Direction mcDir, int tintType) {
+        parts.clear();
+        model.collectParts(RandomSource.create(42L), parts);
+        BakedQuad first = findFirstQuad(parts, mcDir, tintType);
+        if (first != null && first.materialInfo().sprite() != null) {
+            return first.materialInfo().sprite();
+        }
+        return model.particleMaterial() != null ? model.particleMaterial().sprite() : null;
     }
 
     private static VariantKey buildVariantKey(BlockStateModel model, BakedQuad quad, QuadDirection dir) {

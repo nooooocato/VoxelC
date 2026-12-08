@@ -197,6 +197,20 @@ public record ComputePipelineCompilePlan(
     }
 
     /**
+     * Returns a copy of this plan with {@code kEnableTierATextures} toggled.
+     */
+    public ComputePipelineCompilePlan withTierATextures(boolean enableTierATextures) {
+        if (specializationConstants.enableTierATextures() == enableTierATextures) {
+            return this;
+        }
+        SpecializationConstants updatedSpec = specializationConstants.toBuilder()
+                .enableTierATextures(enableTierATextures)
+                .build();
+        return new ComputePipelineCompilePlan(
+                backendProfile, computeMacros, updatedSpec, supportsWave32, hasPackedDp4a);
+    }
+
+    /**
      * Merges global compute macros with per-pass {@link ComputePassId#compileMacros()}.
      */
     public Map<String, String> macrosForPass(ComputePassId pass) {

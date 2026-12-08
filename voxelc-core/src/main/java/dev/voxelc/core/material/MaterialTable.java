@@ -236,6 +236,49 @@ public final class MaterialTable {
         return variants.get(variantIndex);
     }
 
+    /**
+     * Atomically updates an existing {@link MaterialEntryLayout.MaterialEntry}'s Tier A/B texture
+     * handles, animation slot, and macro-block mask ID in-place (preserving variant span, tint,
+     * flags, and overlay links) for Stage-0 progressive Tier B to Tier A promotion.
+     */
+    public void updateMaterialHandles(
+            int materialId,
+            PackedTextureHandle colorTexHandle,
+            PackedTextureHandle alphaTexHandle,
+            int animSlot,
+            int macroMaskId
+    ) {
+        Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
+        Objects.requireNonNull(alphaTexHandle, "alphaTexHandle");
+        MaterialEntryLayout.MaterialEntry prev = entries.get(materialId);
+        int animAndMacroId = MaterialEntryLayout.packAnimAndMacroId(animSlot, macroMaskId);
+        entries.set(materialId, new MaterialEntryLayout.MaterialEntry(
+                prev.variantOffset(),
+                prev.variantCount(),
+                prev.tintType(),
+                prev.flags(),
+                prev.overlayMatId(),
+                colorTexHandle,
+                alphaTexHandle,
+                animAndMacroId));
+    }
+
+    /**
+     * Atomically updates an existing {@link MaterialVariantLayout.MaterialVariant}'s color texture
+     * handle in-place while preserving its fallback atlas UV bounds and D4 {@code uvTransform}.
+     */
+    public void updateVariantColorHandle(int variantIndex, PackedTextureHandle colorTexHandle) {
+        Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
+        MaterialVariantLayout.MaterialVariant prev = variants.get(variantIndex);
+        variants.set(variantIndex, new MaterialVariantLayout.MaterialVariant(
+                prev.uvMinU(),
+                prev.uvMinV(),
+                prev.uvMaxU(),
+                prev.uvMaxV(),
+                prev.uvTransform(),
+                colorTexHandle));
+    }
+
     /** @return number of registered material entries. */
     public int entryCount() {
         return entries.size();

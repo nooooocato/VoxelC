@@ -251,4 +251,18 @@ final class DynamicPipelineTest {
         assertTrue(Stream2PipelineClassifier.shouldDisableDirectionalShading(
                 true, java.util.Set.of(), true, true));
     }
+
+    @Test
+    void depthBiasTierBiasesCoplanarBlendedEntityOverlaysWithoutOverridingShadows() {
+        assertEquals(0, Stream2PipelineClassifier.resolveDepthBiasTier(false, false, false, false),
+                "Opaque/cutout base entity geometry stays at depthBiasTier 0");
+        assertEquals(1, Stream2PipelineClassifier.resolveDepthBiasTier(false, false, false, true),
+                "Blended entity overlays (e.g., HorseMarkingLayer entity_translucent) must receive tier 1 bias");
+        assertEquals(1, Stream2PipelineClassifier.resolveDepthBiasTier(false, false, true, false),
+                "Polygon-offset decals receive tier 1 bias");
+        assertEquals(2, Stream2PipelineClassifier.resolveDepthBiasTier(true, false, false, true),
+                "Ground shadows stay on tier 2 above regular overlays");
+        assertEquals(2, Stream2PipelineClassifier.resolveDepthBiasTier(false, true, false, false),
+                "Explicit LayeringTransform overlays stay on tier 2");
+    }
 }

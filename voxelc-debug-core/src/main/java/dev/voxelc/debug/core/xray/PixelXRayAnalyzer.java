@@ -118,19 +118,21 @@ public final class PixelXRayAnalyzer {
         }
 
         GpuScreenHomographyMath.PlaneBasis basis = GpuScreenHomographyMath.buildPlaneBasis(q.direction());
+        int sectionLod = SectionMetaLayout.unpackLod(meta.lodAndFlags());
+        float lodScale = (float) (1 << sectionLod);
         float secOx = (meta.secX() - snap.camSecX()) * 16.0f - snap.camFracX();
         float secOy = (meta.secY() - snap.camSecY()) * 16.0f - snap.camFracY();
         float secOz = (meta.secZ() - snap.camSecZ()) * 16.0f - snap.camFracZ();
 
-        float qox = secOx + q.x() + basis.ox();
-        float qoy = secOy + q.y() + basis.oy();
-        float qoz = secOz + q.z() + basis.oz();
-        float eux = basis.ux() * q.width();
-        float euy = basis.uy() * q.width();
-        float euz = basis.uz() * q.width();
-        float evx = basis.vx() * q.height();
-        float evy = basis.vy() * q.height();
-        float evz = basis.vz() * q.height();
+        float qox = secOx + (q.x() + basis.ox()) * lodScale;
+        float qoy = secOy + (q.y() + basis.oy()) * lodScale;
+        float qoz = secOz + (q.z() + basis.oz()) * lodScale;
+        float eux = basis.ux() * (q.width() * lodScale);
+        float euy = basis.uy() * (q.width() * lodScale);
+        float euz = basis.uz() * (q.width() * lodScale);
+        float evx = basis.vx() * (q.height() * lodScale);
+        float evy = basis.vy() * (q.height() * lodScale);
+        float evz = basis.vz() * (q.height() * lodScale);
 
         GpuScreenHomographyMath.InvHomography invH = GpuScreenHomographyMath.computeInvScreenHomography(
                 qox, qoy, qoz, eux, euy, euz, evx, evy, evz,
@@ -150,19 +152,19 @@ public final class PixelXRayAnalyzer {
 
         float tiledU = Math.clamp(solved.u(), 0.0f, 1.0f) * q.width();
         float tiledV = Math.clamp(solved.v(), 0.0f, 1.0f) * q.height();
-        float cellU = (float) Math.floor(tiledU);
-        float cellV = (float) Math.floor(tiledV);
-        float fracU = tiledU - cellU;
-        float fracV = tiledV - cellV;
+        float cellU = Math.min((float) Math.floor(tiledU), Math.max(0.0f, q.width() - 1.0f));
+        float cellV = Math.min((float) Math.floor(tiledV), Math.max(0.0f, q.height() - 1.0f));
+        float fracU = Math.clamp(tiledU - cellU, 0.0f, 1.0f);
+        float fracV = Math.clamp(tiledV - cellV, 0.0f, 1.0f);
         float stU = basis.stOffsetU() + basis.stSignU() * fracU;
         float stV = basis.stOffsetV() + basis.stSignV() * fracV;
 
         int localVoxX = (int) (q.x() + basis.ux() * cellU + basis.vx() * cellV);
         int localVoxY = (int) (q.y() + basis.uy() * cellU + basis.vy() * cellV);
         int localVoxZ = (int) (q.z() + basis.uz() * cellU + basis.vz() * cellV);
-        int worldVoxX = meta.secX() * 16 + localVoxX;
-        int worldVoxY = meta.secY() * 16 + localVoxY;
-        int worldVoxZ = meta.secZ() * 16 + localVoxZ;
+        int worldVoxX = meta.secX() * 16 + (localVoxX << sectionLod);
+        int worldVoxY = meta.secY() * 16 + (localVoxY << sectionLod);
+        int worldVoxZ = meta.secZ() * 16 + (localVoxZ << sectionLod);
 
         MaterialEntryLayout.MaterialEntry mat = snap.material(q.materialId());
         int varIdx = mat != null
@@ -272,7 +274,9 @@ public final class PixelXRayAnalyzer {
                 ? GpuScreenHomographyMath.sampleMacroMask(snap.cutoutMask(maskId), solved.u(), solved.v())
                 : new GpuScreenHomographyMath.CutoutMaskSample(-1, -1, -1, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE);
 
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = snap.staticSidecar(ownerSlot, localIdx);
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = GeneralQuadLayout.hasLodSidecar(gq.packedMeta())
+                ? snap.staticSidecar(ownerSlot, localIdx)
+                : null;
         int lodProfileId = sidecar != null
                 ? (sidecar.lodMeta() & StaticGeneralLodSidecarLayout.LOD_PROFILE_MASK)
                 : 0;

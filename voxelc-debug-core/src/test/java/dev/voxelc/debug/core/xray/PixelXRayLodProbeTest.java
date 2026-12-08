@@ -7,6 +7,8 @@ import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import org.junit.jupiter.api.Test;
 
@@ -251,5 +253,77 @@ final class PixelXRayLodProbeTest {
         PixelXRayReport skyRep = PixelXRayAnalyzer.analyze(skySnap, 640, 360, width, height);
         assertTrue(skyRep.isSky());
         assertEquals(PixelXRayReport.LodProbe.NONE, skyRep.lodProbe());
+    }
+
+    @Test
+    void stream0SectionLodScalingAndStream1SidecarFlagGuardMatchGpu() {
+        int width = 1280;
+        int height = 720;
+        float[] vp = perspectiveLookNegZ((float) width / height, 70f, 0.05f);
+
+        // Stream 0 with sectionLod = 2 (lodScale = 4): 2x2 quad covers 8x8 world blocks at z = -16,
+        // so 1 block-tile UV spans 4 world blocks => dUv/dpx is 4x smaller (-2.0 mip levels) than sectionLod = 0!
+        int ownerSlot = 3;
+        int localIdx = 0;
+        long vis0 = VisBuffer64.pack(0.05f / 16.0f, PrimId.packStaticVoxel40(ownerSlot, localIdx));
+        QuadData quad = new QuadData(0, 0, 0, 2, 2, QuadDirection.SOUTH, 3, 3, 3, 3, false, 7, false, 0);
+        // SOUTH originOffset.z = 1 -> * lodScale(4) = 4; sec (0,0,-1) z=-16 -> camFrac.z=4 => plane z = -16 - 4 + 4 = -16
+        PixelXRaySnapshot.SectionMetaInfo lod2Meta = new PixelXRaySnapshot.SectionMetaInfo(
+                0, 0, -1, 0, 1, 0, 0, SectionMetaLayout.FLAG_ACTIVE | 2, -1, 0xFF);
+        MaterialEntryLayout.MaterialEntry mat = new MaterialEntryLayout.MaterialEntry(
+                0, 1, 0, 0, 0, PackedTextureHandle.tierA(1, 0), PackedTextureHandle.alphaNone(), 0);
+        MaterialVariantLayout.MaterialVariant variant = new MaterialVariantLayout.MaterialVariant(
+                0f, 0f, 1f, 1f, 0, PackedTextureHandle.tierA(1, 0));
+
+        PixelXRaySnapshot lod2Snap = new PixelXRaySnapshot.Builder(width, height, vp)
+                .cameraSection(0, 0, 0)
+                .cameraFrac(4.0f, 4.0f, 4.0f)
+                .visCenterOnly(vis0)
+                .sectionMeta(ownerSlot, lod2Meta)
+                .voxelQuad(ownerSlot, localIdx, quad)
+                .material(7, mat)
+                .materialVariant(0, variant)
+                .tierAColorPoolDims(1, new PixelXRaySnapshot.TextureDims(512, 512, 10))
+                .build();
+
+        PixelXRayReport lod2Rep = PixelXRayAnalyzer.analyze(lod2Snap, 640, 360, width, height);
+        assertTrue(lod2Rep.ok());
+        float dTilePerPx = (float) (2.0 * 16.0 * Math.tan(Math.toRadians(35.0)) / (height * 4.0));
+        float expectedLod = (float) (Math.log(dTilePerPx * 512.0) / Math.log(2.0));
+        assertEquals(expectedLod, lod2Rep.lodProbe().computedMipLod(), 0.03f,
+                "sectionLod=2 must scale Stream 0 plane basis by lodScale=4 matching debug_blit.slang");
+
+        // Stream 1 quad WITHOUT META_HAS_LOD_SIDECAR must ignore any unzeroed/stale sidecar entry!
+        long vis1 = VisBuffer64.pack(0.05f / 16.0f, PrimId.packStaticGeneral40(ownerSlot, localIdx));
+        PixelXRaySnapshot.SectionMetaInfo sec1 = new PixelXRaySnapshot.SectionMetaInfo(
+                0, 0, -1, 0, 0, 0, 1, SectionMetaLayout.FLAG_ACTIVE, -1, 0xFF);
+        int noSidecarMeta = (7 << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT) | GeneralQuadLayout.LAYER_CUTOUT;
+        PixelXRaySnapshot.GeneralQuadInfo gqNoSidecar = new PixelXRaySnapshot.GeneralQuadInfo(
+                -2.0f, -2.0f, 0.0f,
+                4.0f, 0.0f, 0.0f,
+                0.0f, 4.0f, 0.0f,
+                0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f,
+                noSidecarMeta, 0xFFFFFFFF, 0x00FF, 0, 0);
+        // Deliberately populate a non-zero stale sidecar with greedySpan=16x16 & profile=9
+        int staleLodMeta = StaticGeneralLodSidecarLayout.packLodMeta(9, 0, 0, 0, false, false, false)
+                | (15 << StaticGeneralLodSidecarLayout.GREEDY_SPAN_U_SHIFT)
+                | (15 << StaticGeneralLodSidecarLayout.GREEDY_SPAN_V_SHIFT);
+        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar staleSidecar =
+                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(staleLodMeta, 0);
+
+        PixelXRaySnapshot noSidecarSnap = new PixelXRaySnapshot.Builder(width, height, vp)
+                .visCenterOnly(vis1)
+                .sectionMeta(ownerSlot, sec1)
+                .staticGeneralQuad(ownerSlot, localIdx, gqNoSidecar, staleSidecar)
+                .material(7, mat)
+                .tierAColorPoolDims(1, new PixelXRaySnapshot.TextureDims(512, 512, 10))
+                .build();
+
+        PixelXRayReport noSidecarRep = PixelXRayAnalyzer.analyze(noSidecarSnap, 640, 360, width, height);
+        assertTrue(noSidecarRep.ok());
+        assertEquals(0, noSidecarRep.lodProfileId(),
+                "Non-sidecar Stream 1 quad must ignore stale sidecar lodProfileId");
+        assertEquals(expectedLod, noSidecarRep.lodProbe().computedMipLod(), 0.03f,
+                "Non-sidecar Stream 1 quad must NOT multiply UV derivatives by stale sidecar greedySpan");
     }
 }

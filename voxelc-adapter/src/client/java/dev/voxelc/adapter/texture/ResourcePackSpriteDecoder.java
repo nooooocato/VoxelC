@@ -116,7 +116,7 @@ final class ResourcePackSpriteDecoder {
             }
             boolean mayHaveMcmeta = pngResource.source() == null
                     || imgH > imgW
-                    || pngResource.metadata() != ResourceMetadata.EMPTY;
+                    || hasNonEmptyMetadata(pngResource);
             byte[] mcmetaBytes = mayHaveMcmeta ? readOptionalMcmeta(resourceManager, pngId) : null;
             int rawAnimGuess = (mcmetaBytes != null && imgH >= imgW && (imgH % imgW) == 0) ? (imgH / imgW) : 1;
             SpriteMcmetaAnimationSpec spec = SpriteMcmetaAnimationSpec.parse(mcmetaBytes, rawAnimGuess);
@@ -288,6 +288,15 @@ final class ResourcePackSpriteDecoder {
             }
         }
         return TextureRuleConfig.defaults();
+    }
+
+    private static boolean hasNonEmptyMetadata(Resource pngResource) {
+        try {
+            return pngResource.metadata() != ResourceMetadata.EMPTY;
+        } catch (IOException | RuntimeException _) {
+            // Malformed third-party .png.mcmeta JSON must not drop the sprite; fall back to lenient parser.
+            return true;
+        }
     }
 
     private static byte[] readOptionalMcmeta(ResourceManager resourceManager, Identifier pngId) {

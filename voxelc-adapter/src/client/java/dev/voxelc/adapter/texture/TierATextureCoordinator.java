@@ -844,6 +844,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             if (loaded.isEmpty()) {
                 prewarmedArtifacts.remove(key);
                 queuedPrewarmKeys.remove(key);
+                submittedGenerationByKey.remove(key);
                 return false;
             }
             colorKtx2 = loaded.get().colorKtx2();

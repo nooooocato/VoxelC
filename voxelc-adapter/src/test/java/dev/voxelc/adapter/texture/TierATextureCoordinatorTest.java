@@ -551,6 +551,62 @@ final class TierATextureCoordinatorTest {
         }
     }
 
+    @Test
+    void missingKtx2OnLazyWarmHitClearsSubmissionStateForSelfHealingReencode() throws Exception {
+        Path cacheDir = tempDir.resolve("lazy-corrupt-selfheal");
+        byte[] stoneRgba = solidRgba(16, 16, 128, 128, 128, 255);
+        Map<Identifier, byte[]> packFiles = Map.of(
+                Identifier.fromNamespaceAndPath("minecraft", "textures/block/stone.png"),
+                encodePng(16, 16, stoneRgba));
+        ResourceManager rm = inMemoryResourceManager(packFiles);
+
+        try (TierATextureCoordinator cold = new TierATextureCoordinator(cacheDir, 1)) {
+            TierATextureCoordinator.PreparedReload prepared = cold.prepareResourceReload(rm, null);
+            assertEquals(1, prepared.summary().freshlyEncoded());
+            cold.applyPreparedResourceReload(1L, prepared);
+        }
+
+        // Delete the cached .ktx2 file on disk while keeping index.txt intact so lookupSourceIndex hits
+        // but lazy Stage-0 disk read fails and must self-heal instead of sticking on submittedGenerationByKey.
+        try (var stream = java.nio.file.Files.walk(cacheDir)) {
+            stream.filter(p -> p.toString().endsWith(".ktx2")).forEach(p -> {
+                try {
+                    java.nio.file.Files.deleteIfExists(p);
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            });
+        }
+
+        RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+        BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+        TierATextureArrayPoolManager poolManager = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+        BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+        MacroMaskRegistry macroMasks = new MacroMaskRegistry();
+        DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+
+        try (TierATextureCoordinator warm = new TierATextureCoordinator(cacheDir, 1)) {
+            warm.attachGpuBackend(poolManager, (img, layer, mip, w, h, bytes) -> { }, DESKTOP_BC_NEGOTIATOR);
+            TierATextureCoordinator.PreparedReload prepared = warm.prepareResourceReload(rm, null);
+            assertEquals(1, prepared.summary().cacheHits());
+            warm.applyPreparedResourceReload(2L, prepared);
+
+            warm.queuePrewarmedForPromotionForTest("minecraft:block/stone");
+            int firstPromote = warm.drainAndPromoteAtStage0(3L, 8, blockMaterials, macroMasks, animRegistry);
+            assertEquals(0, firstPromote, "Deleted .ktx2 must safely fall back to Tier B without throwing");
+            assertEquals(0, warm.prewarmedCount(), "Failed lazy warm entry must be evicted");
+
+            // Self-healing re-submission MUST NOT be blocked by stale submittedGenerationByKey!
+            var healed = warm.submitSpriteForTierA(
+                    new SpriteCompileInput("minecraft:block/stone", 16, 16, 1, stoneRgba, null, false, null));
+            assertNotNull(healed, "Self-healing re-submission must not be blocked after lazy disk-read miss");
+            healed.get(10, TimeUnit.SECONDS);
+            int healedPromote = warm.drainAndPromoteAtStage0(4L, 8, blockMaterials, macroMasks, animRegistry);
+            assertEquals(1, healedPromote, "Self-healed sprite must promote cleanly to Tier A");
+            assertTrue(warm.resolveHandleForSprite("minecraft:block/stone", true).isTierA());
+        }
+    }
+
     private static byte[] encodePng(int width, int height, byte[] rgba) throws Exception {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         int idx = 0;

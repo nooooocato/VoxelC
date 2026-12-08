@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -59,6 +60,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private static final float UV_BOUNDS_EPSILON = 1e-4f;
     private static final int ORPHAN_GC_LAUNCH_WINDOW = 5;
     private static final String DEFAULT_PACK_SCOPE = "default-pack";
+    private static final byte[] EMPTY_BYTES = new byte[0];
 
     /** Relative user config path for Tier 3 texture rule overrides. */
     public static final String USER_RULES_RELATIVE_PATH = "config/voxelc_texture_rules.json";
@@ -469,7 +471,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         }
 
         int totalCandidates = candidates.size();
-        int batchSize = Math.max(workerThreads * 2, 6);
+        int batchSize = Math.max(workerThreads * 16, 48);
         int cacheHits = 0;
         int freshlyEncoded = 0;
         int skippedIneligible = 0;
@@ -553,22 +555,21 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 cutoutRule,
                 Ktx2TextureCodec.ENCODER_VERSION);
 
-        Optional<PackTextureDiskCache.SourceCachedEntry> cachedOpt =
-                activeCache.readBySourceKey(candidate.spriteKey(), sourceKey);
+        Optional<PackTextureDiskCache.SourceIndexHit> cachedOpt =
+                activeCache.lookupSourceIndex(sourceKey);
         if (cachedOpt.isPresent()) {
-            PackTextureDiskCache.SourceCachedEntry hit = cachedOpt.get();
-            PackTextureDiskCache.CachedEntry entry = hit.entry();
+            PackTextureDiskCache.SourceIndexHit hit = cachedOpt.get();
             ResolvedTextureRule effectiveRule = hit.isCutout() ? cutoutRule : opaqueRule;
             CompiledTextureArtifact artifact = new CompiledTextureArtifact(
                     candidate.spriteKey(),
                     hit.cacheKey(),
-                    entry.width(),
-                    entry.height(),
-                    entry.animFrames(),
+                    hit.width(),
+                    hit.height(),
+                    hit.animFrames(),
                     effectiveRule,
-                    entry.colorKtx2(),
-                    entry.alphaKtx2(),
-                    entry.macroMask(),
+                    EMPTY_BYTES,
+                    null,
+                    hit.macroMask(),
                     true);
             return new SpritePrepareOutcome(artifact, candidate.animSpec(), false);
         }
@@ -713,7 +714,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return;
         }
         int[] copy = variantIndices.clone();
-        materialBindingsByKey.computeIfAbsent(spriteKey, _ -> java.util.Collections.synchronizedList(new ArrayList<>()))
+        materialBindingsByKey.computeIfAbsent(spriteKey, _ -> new CopyOnWriteArrayList<>())
                 .add(new MaterialSpriteBinding(materialId, copy));
     }
 
@@ -833,13 +834,28 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (promotedSprites.containsKey(key)) {
             return false;
         }
+        byte[] colorKtx2 = artifact.colorKtx2();
+        byte[] alphaKtx2 = artifact.alphaKtx2();
+        if (colorKtx2.length == 0) {
+            PackTextureDiskCache activeCache = this.diskCache;
+            Optional<PackTextureDiskCache.CachedEntry> loaded = activeCache != null
+                    ? activeCache.read(key, artifact.cacheKey())
+                    : Optional.empty();
+            if (loaded.isEmpty()) {
+                prewarmedArtifacts.remove(key);
+                queuedPrewarmKeys.remove(key);
+                return false;
+            }
+            colorKtx2 = loaded.get().colorKtx2();
+            alphaKtx2 = loaded.get().alphaKtx2();
+        }
         GpuTextureFormatNegotiator neg = this.formatNegotiator;
         int semanticColorVkFormat = neg.negotiateColorFormat(artifact.effectiveRule().colorProfile());
         // VoxelC's vanilla-parity LDR pipeline samples sRGB-encoded UNORM values (matching uBlockAtlas)
         // and writes UNORM directly to uOutColor without linear->sRGB output encoding.
         int poolColorVkFormat = GpuTextureFormatNegotiator.toUnormColorFormat(semanticColorVkFormat);
         TextureTranscodeTarget colorTarget = TextureTranscodeTarget.fromVkFormat(semanticColorVkFormat);
-        TranscodedTexture colorTex = Ktx2TextureCodec.transcode(artifact.colorKtx2(), colorTarget);
+        TranscodedTexture colorTex = Ktx2TextureCodec.transcode(colorKtx2, colorTarget);
 
         Optional<TierATextureArrayPoolManager.LayerAllocation> colorAllocOpt = activePools.tryAllocateLayers(
                 TierATextureArrayPoolManager.PoolKind.COLOR,
@@ -852,7 +868,6 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         PackedTextureHandle alphaHandle = PackedTextureHandle.alphaNone();
         TierATextureArrayPoolManager.LayerAllocation alphaAlloc = null;
         TranscodedTexture alphaTex = null;
-        byte[] alphaKtx2 = artifact.alphaKtx2();
         if (alphaKtx2 != null) {
             int alphaVkFormat = neg.negotiateAlphaFormat(artifact.effectiveRule().alphaProfile());
             TextureTranscodeTarget alphaTarget = TextureTranscodeTarget.fromVkFormat(alphaVkFormat);
@@ -948,16 +963,16 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return;
         }
         List<MaterialSpriteBinding> bindings = materialBindingsByKey.get(key);
-        if (bindings == null) {
+        if (bindings == null || bindings.isEmpty()) {
             return;
         }
-        synchronized (bindings) {
-            for (MaterialSpriteBinding b : bindings) {
-                blockMaterials.upgradeMaterialToTierA(
-                        b.materialId(), b.variantIndices(),
-                        promoted.colorHandle(), promoted.alphaHandle(),
-                        promoted.animSlot(), promoted.macroMaskId());
-            }
+        // Iterate CopyOnWriteArrayList lock-free to avoid AB-BA deadlock with BlockMaterialRegistry
+        // (mesher holds BlockMaterialRegistry -> calls bindMaterialToSprite; render thread promotes -> upgrades registry).
+        for (MaterialSpriteBinding b : bindings) {
+            blockMaterials.upgradeMaterialToTierA(
+                    b.materialId(), b.variantIndices(),
+                    promoted.colorHandle(), promoted.alphaHandle(),
+                    promoted.animSlot(), promoted.macroMaskId());
         }
     }
 

@@ -349,6 +349,10 @@ class PackTextureDiskCacheAndCompilerTest {
 
         // Reopen from index.txt: BOTH sourceKeyA and sourceKeyB must hit without ping-pong overwrites!
         PackTextureDiskCache reopened = new PackTextureDiskCache(tempDir, "dup_source_keys");
+        assertTrue(reopened.lookupSourceIndex(sourceKeyA).isPresent(),
+                "O(1) lookupSourceIndex must hit first duplicate-content sprite without reading .ktx2");
+        assertTrue(reopened.lookupSourceIndex(sourceKeyB).isPresent(),
+                "O(1) lookupSourceIndex must hit second duplicate-content sprite without reading .ktx2");
         assertTrue(reopened.readBySourceKey("mod:block/dup_a", sourceKeyA).isPresent(),
                 "First duplicate-content sprite must retain its sourceKey in index.txt");
         assertTrue(reopened.readBySourceKey("mod:block/dup_b", sourceKeyB).isPresent(),

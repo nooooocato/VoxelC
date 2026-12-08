@@ -81,6 +81,17 @@ public final class PackTextureDiskCache {
     ) {
     }
 
+    /** Lightweight O(1) in-memory {@code index.txt} hit without eagerly reading {@code .ktx2} files from disk. */
+    public record SourceIndexHit(
+            String cacheKey,
+            int width,
+            int height,
+            int animFrames,
+            boolean isCutout,
+            BakedMacroMask macroMask
+    ) {
+    }
+
     private record IndexRecord(
             String cacheKey,
             String colorRelPath,
@@ -298,6 +309,27 @@ public final class PackTextureDiskCache {
     }
 
     /**
+     * Fast O(1) in-memory {@code index.txt} lookup by compressed-PNG {@code sourceKey} with zero
+     * per-file disk I/O during resource reload; callers load and CRC32-verify the {@code .ktx2}
+     * payload lazily via {@link #read(String, String)} when promoting the sprite to VRAM.
+     */
+    public Optional<SourceIndexHit> lookupSourceIndex(String sourceKey) {
+        validateCacheKey(sourceKey);
+        String cacheKey = cacheKeyBySourceKey.get(sourceKey);
+        if (cacheKey == null) {
+            return Optional.empty();
+        }
+        IndexRecord rec = indexByKey.get(cacheKey);
+        if (rec == null) {
+            cacheKeyBySourceKey.remove(sourceKey, cacheKey);
+            return Optional.empty();
+        }
+        markUsed(cacheKey);
+        return Optional.of(new SourceIndexHit(
+                cacheKey, rec.width(), rec.height(), rec.animFrames(), rec.isCutout(), rec.macroMask()));
+    }
+
+    /**
      * Queries {@code index.txt} directly by compressed-PNG {@code sourceKey}, validating CRC32 and
      * KTX2 headers on hit without requiring decoded RGBA pixels.
      */
@@ -347,10 +379,6 @@ public final class PackTextureDiskCache {
         }
         Path colorPath = resolveSafeRelative(rec.colorRelPath());
         Path alphaPath = rec.hasAlpha() ? resolveSafeRelative(rec.alphaRelPath()) : null;
-        if (!Files.isRegularFile(colorPath) || (alphaPath != null && !Files.isRegularFile(alphaPath))) {
-            discardCorruptEntry(cacheKey, colorPath, alphaPath);
-            return Optional.empty();
-        }
         try {
             byte[] colorKtx2 = Files.readAllBytes(colorPath);
             if (crc32(colorKtx2) != rec.colorCrc32()) {

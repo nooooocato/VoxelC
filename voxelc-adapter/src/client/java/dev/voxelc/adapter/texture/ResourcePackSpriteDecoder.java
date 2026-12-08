@@ -19,6 +19,7 @@ import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.ResourceMetadata;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -113,7 +114,10 @@ final class ResourcePackSpriteDecoder {
             if (imgW <= 0 || imgH <= 0) {
                 return null;
             }
-            byte[] mcmetaBytes = readOptionalMcmeta(resourceManager, pngId);
+            boolean mayHaveMcmeta = pngResource.source() == null
+                    || imgH > imgW
+                    || pngResource.metadata() != ResourceMetadata.EMPTY;
+            byte[] mcmetaBytes = mayHaveMcmeta ? readOptionalMcmeta(resourceManager, pngId) : null;
             int rawAnimGuess = (mcmetaBytes != null && imgH >= imgW && (imgH % imgW) == 0) ? (imgH / imgW) : 1;
             SpriteMcmetaAnimationSpec spec = SpriteMcmetaAnimationSpec.parse(mcmetaBytes, rawAnimGuess);
 

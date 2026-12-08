@@ -46,12 +46,8 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
-import org.lwjgl.vulkan.VkPhysicalDevice;
-import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -100,6 +96,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile HardwareSnapshot lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
     private volatile int lastMinSubgroupSize = 32;
     private volatile int lastMaxSubgroupSize = 32;
+    private volatile int lastMaxSamplerAnisotropy = 1;
     private volatile GpuTextureFormatNegotiator.CompressionCapabilities lastCompressionCapabilities =
             GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
     private volatile TierATextureCoordinator tierATextureCoordinator;
@@ -784,12 +781,14 @@ public final class ClientFramePipeline implements AutoCloseable {
             lastHardwareSnapshot = probe.hardwareSnapshot();
             lastMinSubgroupSize = probe.minSubgroupSize();
             lastMaxSubgroupSize = probe.maxSubgroupSize();
+            lastMaxSamplerAnisotropy = probe.maxSamplerAnisotropy();
             lastCompressionCapabilities = probe.compressionCapabilities();
         } else {
             decision = RenderpearlVulkanBackendPort.evaluateFallbackCapabilities(backendPort);
             lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
             lastMinSubgroupSize = 32;
             lastMaxSubgroupSize = 32;
+            lastMaxSamplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy") ? 16 : 1;
             lastCompressionCapabilities = GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
         }
         lastCapabilityDecision = decision;
@@ -814,22 +813,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private void applyProbedHardwareLimits() {
-        int maxAniso = 1;
-        if (backendPort.enabledFeatures().contains("samplerAnisotropy")) {
-            maxAniso = 16;
-            if (backendPort instanceof VulkanHostGraphicsPort vkPort) {
-                VkPhysicalDevice phys = vkPort.vkPhysicalDevice();
-                if (phys != null) {
-                    try (MemoryStack stack = MemoryStack.stackPush()) {
-                        VkPhysicalDeviceProperties props = VkPhysicalDeviceProperties.calloc(stack);
-                        VK10.vkGetPhysicalDeviceProperties(phys, props);
-                        maxAniso = Math.clamp((int) Math.floor(props.limits().maxSamplerAnisotropy()), 1, 16);
-                    }
-                }
-            }
-        }
         controller.setHardwareLimits(new VulkanCapabilityClamp.HardwareLimits(
-                maxAniso,
+                lastMaxSamplerAnisotropy,
                 FrameUniformsLayout.MAX_RESIDENT_SECTIONS,
                 FrameUniformsLayout.MAX_RASTER_QUADS,
                 ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(),

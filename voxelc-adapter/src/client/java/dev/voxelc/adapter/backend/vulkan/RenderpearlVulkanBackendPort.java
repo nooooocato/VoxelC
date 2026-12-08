@@ -61,7 +61,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters,
             int minSubgroupSize,
             int maxSubgroupSize,
-            GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities
+            GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities,
+            int maxSamplerAnisotropy
     ) {
         /** Validates non-null components on {@link ProbeResult}. */
         public ProbeResult {
@@ -71,6 +72,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             compressionCapabilities = compressionCapabilities != null
                     ? compressionCapabilities
                     : GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
+            maxSamplerAnisotropy = Math.clamp(maxSamplerAnisotropy, 1, 16);
         }
 
         /** Constructs a {@link ProbeResult} defaulting subgroup size bounds to {@code 32}. */
@@ -80,7 +82,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                 Optional<AdaptiveParameterSolver.SolvedParameters> solvedParameters
         ) {
             this(decision, hardwareSnapshot, solvedParameters, 32, 32,
-                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED, 1);
         }
 
         /** Constructs a {@link ProbeResult} defaulting texture compression capabilities to uncompressed. */
@@ -92,7 +94,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                 int maxSubgroupSize
         ) {
             this(decision, hardwareSnapshot, solvedParameters, minSubgroupSize, maxSubgroupSize,
-                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
+                    GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED, 1);
         }
     }
 
@@ -466,6 +468,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             boolean integerDotProduct = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SHADER_INTEGER_DOT_PRODUCT))
                     || hasFeature(features, "shaderIntegerDotProduct")
                     || hasFeature(features, "VK_KHR_shader_integer_dot_product");
+            boolean samplerAnisotropy = (fs.isPresent() && fs.get().contains(VoxelCFeatureSets.SAMPLER_ANISOTROPY))
+                    || hasFeature(features, "samplerAnisotropy");
 
             boolean samplerFilterMinmax = false;
             boolean fastHalf = false;
@@ -475,6 +479,7 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
             Optional<AdaptiveParameterSolver.SolvedParameters> solvedOpt = Optional.empty();
             int minSubgroupSize = 32;
             int maxSubgroupSize = 32;
+            int maxSamplerAnisotropy = samplerAnisotropy ? 16 : 1;
             GpuTextureFormatNegotiator.CompressionCapabilities compressionCapabilities =
                     GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
 
@@ -489,6 +494,9 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
                     r32SfloatStorageImage = vkInfo.r32SfloatStorageImage();
                     minSubgroupSize = vkInfo.minSubgroupSize();
                     maxSubgroupSize = vkInfo.maxSubgroupSize();
+                    if (samplerAnisotropy && vkInfo.maxSamplerAnisotropy() > 0.0f) {
+                        maxSamplerAnisotropy = Math.clamp((int) Math.floor(vkInfo.maxSamplerAnisotropy()), 1, 16);
+                    }
                     AdaptiveParameterSolver.SolvedParameters solved =
                             AdaptiveParameterSolver.solve(vkInfo);
                     architectureTier = solved.architectureTier();
@@ -518,7 +526,8 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
 
             logProbeSummary(decision, hwSnapshot);
             return new ProbeResult(
-                    decision, hwSnapshot, solvedOpt, minSubgroupSize, maxSubgroupSize, compressionCapabilities);
+                    decision, hwSnapshot, solvedOpt, minSubgroupSize, maxSubgroupSize,
+                    compressionCapabilities, maxSamplerAnisotropy);
         } catch (Throwable t) {
             String reason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
             LOGGER.error("[VoxelC] Vulkan backend probe failed (falling back to vanilla): {}", reason, t);

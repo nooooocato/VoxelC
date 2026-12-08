@@ -35,6 +35,7 @@ import java.util.Set;
  * @param textureCompressionBC           whether BC1–BC7 texture compression is supported
  * @param textureCompressionASTC_LDR     whether ASTC LDR texture compression is supported
  * @param textureCompressionETC2         whether ETC2/EAC texture compression is supported
+ * @param maxSamplerAnisotropy           {@code limits.maxSamplerAnisotropy} reported by the physical device
  */
 public record VulkanPhysicalDeviceInfo(
         String deviceName,
@@ -65,7 +66,8 @@ public record VulkanPhysicalDeviceInfo(
         boolean r32SfloatStorageImage,
         boolean textureCompressionBC,
         boolean textureCompressionASTC_LDR,
-        boolean textureCompressionETC2
+        boolean textureCompressionETC2,
+        float maxSamplerAnisotropy
 ) {
 
     public VulkanPhysicalDeviceInfo {
@@ -117,6 +119,7 @@ public record VulkanPhysicalDeviceInfo(
         private boolean textureCompressionBC;
         private boolean textureCompressionASTC_LDR;
         private boolean textureCompressionETC2;
+        private float maxSamplerAnisotropy = 16.0f;
 
         private Builder() {
         }
@@ -150,6 +153,7 @@ public record VulkanPhysicalDeviceInfo(
         public Builder textureCompressionBC(boolean v) { this.textureCompressionBC = v; return this; }
         public Builder textureCompressionASTC_LDR(boolean v) { this.textureCompressionASTC_LDR = v; return this; }
         public Builder textureCompressionETC2(boolean v) { this.textureCompressionETC2 = v; return this; }
+        public Builder maxSamplerAnisotropy(float v) { this.maxSamplerAnisotropy = v; return this; }
 
         /**
          * Builds the immutable {@link VulkanPhysicalDeviceInfo} record.
@@ -166,7 +170,8 @@ public record VulkanPhysicalDeviceInfo(
                     shaderInt64, shaderBufferInt64Atomics, shaderSharedInt64Atomics,
                     bindlessTextures, subgroupSizeControl, samplerFilterMinmax, shaderFloat16,
                     hasPackedDp4a, r32SfloatStorageImage,
-                    textureCompressionBC, textureCompressionASTC_LDR, textureCompressionETC2
+                    textureCompressionBC, textureCompressionASTC_LDR, textureCompressionETC2,
+                    maxSamplerAnisotropy
             );
         }
     }

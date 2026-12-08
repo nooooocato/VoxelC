@@ -10,6 +10,7 @@ import dev.voxelc.adapter.VoxelCClientRuntime;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
+import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
@@ -20,6 +21,7 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
@@ -426,6 +428,70 @@ final class ClientFramePipelineAndContextTest {
                     "endFirstPersonHand must still close FSM back to IDLE when iconified");
             assertEquals(0, pipeline.frameContext().handQuadCount(),
                     "Iconified window must short-circuit hand sub-frame dispatch cleanly");
+        }
+    }
+
+    @Test
+    void probeBackendCapabilitiesAppliesProbedMaxSamplerAnisotropyWithoutRawVk10Calls() {
+        ConfigTable config = ConfigTable.defaults();
+        config.setInt(ConfigKey.SAMPLER_MAX_ANISOTROPY, 16, ConfigKey.LAYER_USER);
+        VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        SectionCompileHooks hooks = new SectionCompileHooks();
+        SkyAndCloudExtractor skyExtractor = new SkyAndCloudExtractor();
+        DynamicFrameCaptureSession capture = new DynamicFrameCaptureSession();
+        ShaderPipelineManager shaderMgr = new ShaderPipelineManager(
+                StubShaderCompilerBackend::new, System::nanoTime, null, assets::activeLodTable);
+        GpuRenderSession gpuSession = new GpuRenderSession(
+                hooks, skyExtractor, assets, new RenderpearlResolveBridge());
+
+        VulkanPhysicalDeviceInfo probedInfo = VulkanPhysicalDeviceInfo.builder()
+                .deviceName("Probed Test GPU")
+                .vendorId(0x10DE)
+                .deviceType(2)
+                .apiVersion((1 << 22) | (2 << 12))
+                .maxComputeSharedMemorySize(49_152)
+                .subgroupSize(32)
+                .minSubgroupSize(32)
+                .maxSubgroupSize(32)
+                .dedicatedVramBytes(8L << 30)
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .maxSamplerAnisotropy(8.0f)
+                .build();
+        RenderpearlVulkanBackendPort backendPort = new RenderpearlVulkanBackendPort(
+                new RenderpearlVulkanBackendPort.BackendProbeSource() {
+                    @Override public boolean isVulkanBackendActive() { return true; }
+                    @Override public long physicalDeviceHandle() { return 0x100L; }
+                    @Override public long deviceHandle() { return 0x200L; }
+                    @Override public long currentCommandBufferHandle() { return 0L; }
+                    @Override public Set<String> enabledFeatures() {
+                        return Set.of("shaderInt64", "shaderBufferInt64Atomics", "samplerAnisotropy");
+                    }
+                    @Override public Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
+                            boolean shaderInt64, boolean bufferAtomics, boolean sharedAtomics,
+                            boolean bindless, boolean subgroupControl) {
+                        return Optional.of(probedInfo);
+                    }
+                });
+
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                controller,
+                backendPort,
+                new TerrainCoordinator(),
+                new RenderpearlCameraExtractor(),
+                skyExtractor,
+                hooks,
+                capture,
+                assets,
+                shaderMgr,
+                gpuSession,
+                System::nanoTime,
+                () -> new HostGraphicsPort.SamplerImageHandles(0L, 0L))) {
+            CapabilityEvaluator.CapabilityDecision decision = pipeline.probeBackendCapabilities();
+            assertTrue(decision.isActive());
+            assertEquals(8, config.getInt(ConfigKey.SAMPLER_MAX_ANISOTROPY),
+                    "ClientFramePipeline must clamp anisotropy using probed ProbeResult.maxSamplerAnisotropy");
         }
     }
 

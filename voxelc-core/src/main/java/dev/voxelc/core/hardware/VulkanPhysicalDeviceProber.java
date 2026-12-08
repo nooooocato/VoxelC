@@ -313,6 +313,7 @@ public final class VulkanPhysicalDeviceProber {
             int apiVersion = baseProps.apiVersion();
             int sharedMem = baseProps.limits().maxComputeSharedMemorySize();
             int maxWorkGroupInvocations = baseProps.limits().maxComputeWorkGroupInvocations();
+            float maxSamplerAnisotropy = baseProps.limits().maxSamplerAnisotropy();
 
             Set<String> extensions = queryExtensions(physicalDevice, stack);
             boolean hasVk11 = isAtLeastApiVersion(apiVersion, 1, 1);
@@ -468,7 +469,8 @@ public final class VulkanPhysicalDeviceProber {
                     r32SfloatStorageImage,
                     flags.textureCompressionBC,
                     flags.textureCompressionASTC_LDR,
-                    flags.textureCompressionETC2
+                    flags.textureCompressionETC2,
+                    maxSamplerAnisotropy
             );
         }
     }

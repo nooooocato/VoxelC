@@ -135,6 +135,38 @@ class RenderpearlVulkanBackendPortTest {
         assertEquals(dev.voxelc.core.hardware.BackendProfile.IMR_SSBO_MINMAX, res.decision().backendProfile());
         assertEquals("IMR_DISCRETE", res.hardwareSnapshot().architectureTier());
         assertEquals(8, res.hardwareSnapshot().translucentBatchSize());
+        assertEquals(1, res.maxSamplerAnisotropy(),
+                "maxSamplerAnisotropy must clamp to 1 when samplerAnisotropy feature is not enabled");
+    }
+
+    @Test
+    void surfacesProbedMaxSamplerAnisotropyWhenFeatureEnabled() {
+        VulkanPhysicalDeviceInfo info = VulkanPhysicalDeviceInfo.builder()
+                .deviceName("Test GPU")
+                .vendorId(0x10DE)
+                .deviceType(2)
+                .apiVersion((1 << 22) | (2 << 12))
+                .maxComputeSharedMemorySize(49_152)
+                .subgroupSize(32)
+                .minSubgroupSize(32)
+                .maxSubgroupSize(32)
+                .dedicatedVramBytes(8L << 30)
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .maxSamplerAnisotropy(8.5f)
+                .build();
+
+        RenderpearlVulkanBackendPort port = new RenderpearlVulkanBackendPort(
+                new StubProbeSource(
+                        true, 1L, 2L, 3L,
+                        Set.of("shaderInt64", "shaderBufferInt64Atomics", "samplerAnisotropy"),
+                        Optional.of(info),
+                        null));
+
+        RenderpearlVulkanBackendPort.ProbeResult res = port.probeIfNeeded(true);
+        assertTrue(res.decision().isActive());
+        assertEquals(8, res.maxSamplerAnisotropy(),
+                "ProbeResult must floor and clamp probed VulkanPhysicalDeviceInfo.maxSamplerAnisotropy");
     }
 
     private record StubProbeSource(

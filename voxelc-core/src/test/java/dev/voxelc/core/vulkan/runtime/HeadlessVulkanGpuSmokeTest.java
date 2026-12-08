@@ -119,6 +119,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 final class HeadlessVulkanGpuSmokeTest {
 
     private static final String VVL_LAYER = "VK_LAYER_KHRONOS_validation";
+    private static final Set<String> TIER_A_HOT_PASSES = Set.of(
+            "RASTER_TRANSLUCENT",
+            "BLIT_VOXEL",
+            "BLIT_GENERAL",
+            "RASTER_LARRABEE_CUTOUT",
+            "QUAD_SETUP_GENERAL",
+            "QUAD_SETUP_DYNAMIC");
 
     @Test
     void createsAllComputePipelinesSubmitsVirtualFramesAndPassesVvlAndVmaZeroLeak() throws Exception {
@@ -285,6 +292,8 @@ final class HeadlessVulkanGpuSmokeTest {
             }
 
             List<IsaRow> decodedIsa = new ArrayList<>();
+            List<IsaRow> tierADecodedIsa = new ArrayList<>();
+            ComputePipelineCompilePlan tierAPlan = primaryPlan.withTierATextures(true);
             if (gpu.pipelineExecutableProps) {
                 assertFalse(isaReports.isEmpty(),
                         "Expected PipelineExecutableReport captures when VK_KHR_pipeline_executable_properties is enabled");
@@ -326,6 +335,11 @@ final class HeadlessVulkanGpuSmokeTest {
                             "Driver SGPR hard cap violation for " + m.passName() + ": sgprs=" + m.sgprs());
                     decodedIsa.add(new IsaRow(m, occ));
                 }
+
+                // Verify production kEnableTierATextures=1 ISA across all passes (closes CI Tier-A blind spot).
+                tierADecodedIsa.addAll(verifyTierAIsaSet(
+                        device, spirvByPass, bindless.descriptorSetLayout(), gpu,
+                        archProfile, tierAPlan, isaReports));
 
                 // Verify live-profile + kEnableDiagCounters=1 ISA across all passes.
                 ComputePipelineCompilePlan liveDiagPlan = primaryPlan.withDiagCounters(true);
@@ -427,8 +441,8 @@ final class HeadlessVulkanGpuSmokeTest {
             assertEquals(0, vmaStats.total().statistics().allocationCount(), "Leaked VMA allocations");
             assertEquals(0L, vmaStats.total().statistics().allocationBytes(), "Leaked VMA bytes");
 
-            writeSmokeReport(gpu, vkInfo, hwSnapshot, archProfile, primaryPlan,
-                    hasVvl, vvlErrors, submitStatus, decodedIsa, vmaStats);
+            writeSmokeReport(gpu, vkInfo, hwSnapshot, archProfile, primaryPlan, tierAPlan,
+                    hasVvl, vvlErrors, submitStatus, decodedIsa, tierADecodedIsa, vmaStats);
             assertTrue(vvlErrors.isEmpty(), "Vulkan Validation Layer errors:\n  " + String.join("\n  ", vvlErrors));
         } finally {
             DiagnosticsSpi.reset();
@@ -850,6 +864,81 @@ final class HeadlessVulkanGpuSmokeTest {
         return spirvByPass;
     }
 
+    private static List<IsaRow> verifyTierAIsaSet(
+            VkDevice device,
+            Map<ComputePassId, byte[]> spirvByPass,
+            long bindlessLayout,
+            SelectedGpu gpu,
+            GpuOccupancyModel.ArchProfile archProfile,
+            ComputePipelineCompilePlan tierAPlan,
+            List<PipelineExecutableReport> isaReports
+    ) {
+        assertTrue(tierAPlan.specializationConstants().enableTierATextures(),
+                "Tier-A verification plan must enable kEnableTierATextures=1");
+        isaReports.clear();
+        try (VulkanComputePipelineSet tierASet = new VulkanComputePipelineSet(
+                device,
+                spirvByPass,
+                bindlessLayout,
+                gpu.subgroupSizeControl,
+                gpu.minSubgroupSize,
+                gpu.maxSubgroupSize,
+                null,
+                null,
+                tierAPlan.specializationConstants())) {
+            for (ComputePassId pass : ComputePassId.values()) {
+                VulkanComputePipelineSet.PassPipeline pp = tierASet.get(pass);
+                assertNotEquals(0L, pp.pipeline(), "Tier-A null VkPipeline for " + pass);
+                assertNotEquals(0L, pp.pipelineLayout(), "Tier-A null VkPipelineLayout for " + pass);
+            }
+        }
+        assertFalse(isaReports.isEmpty(), "Tier-A (kEnableTierATextures=1) expected ISA reports");
+
+        List<IsaRow> rows = new ArrayList<>(isaReports.size());
+        Set<String> seenPasses = new HashSet<>();
+        List<String> violations = new ArrayList<>();
+        StringBuilder summary = new StringBuilder();
+        int hotPassVgprCap = archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61 ? 64 : 96;
+        for (PipelineExecutableReport report : isaReports) {
+            DriverIsaMetrics m = DriverIsaMetrics.fromReport(report);
+            GpuOccupancyModel.OccupancyResult occ = m.computeOccupancy(archProfile);
+            seenPasses.add(m.passName());
+            summary.append(String.format(Locale.ROOT,
+                    "  %-24s vgpr=%2d lmem=%3dB spill=%dB spillInstr=%d lds=%5dB occ=%s%n",
+                    m.passName(), m.vgprs(), m.localMemoryBytes(), m.explicitSpillBytes(),
+                    m.spillInstructionCount(), m.sharedMemoryBytes(), occ.formatCompact()));
+            if (m.hasSpillOrScratchViolation(archProfile)) {
+                violations.add(m.passName() + ": spill/scratch violation (lmem=" + m.localMemoryBytes()
+                        + " B, spill=" + m.explicitSpillBytes() + " B, spillInstr=" + m.spillInstructionCount() + ")");
+            }
+            if (m.localMemoryBytes() != 0L) {
+                violations.add(m.passName() + ": Local Memory=" + m.localMemoryBytes() + " B (expected 0 B)");
+            }
+            if (m.explicitSpillBytes() != 0L || m.spillInstructionCount() != 0) {
+                violations.add(m.passName() + ": explicit spill=" + m.explicitSpillBytes()
+                        + " B, spillInstr=" + m.spillInstructionCount());
+            }
+            if (m.hasSgprHardViolation(archProfile)) {
+                violations.add(m.passName() + ": SGPR hard cap violation (sgprs=" + m.sgprs() + ")");
+            }
+            if (TIER_A_HOT_PASSES.contains(m.passName()) && m.vgprs() > hotPassVgprCap) {
+                violations.add(m.passName() + ": live VGPRs=" + m.vgprs()
+                        + " > " + hotPassVgprCap + " (" + archProfile.id() + ")");
+            }
+            rows.add(new IsaRow(m, occ));
+        }
+        for (String hotPass : TIER_A_HOT_PASSES) {
+            if (!seenPasses.contains(hotPass)) {
+                violations.add(hotPass + ": missing from Tier-A ISA reports");
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                "Tier-A (kEnableTierATextures=1) ISA gate violations:\n  - "
+                        + String.join("\n  - ", violations)
+                        + "\nFull Tier-A ISA summary:\n" + summary);
+        return rows;
+    }
+
     private static void verifyDiagIsaSet(
             VkDevice device,
             Map<ComputePassId, byte[]> spirvByPass,
@@ -895,13 +984,16 @@ final class HeadlessVulkanGpuSmokeTest {
             HardwareSnapshot hwSnapshot,
             GpuOccupancyModel.ArchProfile archProfile,
             ComputePipelineCompilePlan compilePlan,
+            ComputePipelineCompilePlan tierAPlan,
             boolean hasVvl,
             List<String> vvlErrors,
             String submitStatus,
             List<IsaRow> rows,
+            List<IsaRow> tierARows,
             VmaTotalStatistics vmaStats
     ) throws Exception {
         PipelineCompileConfig compileConfig = compilePlan.toApiConfig();
+        PipelineCompileConfig tierAConfig = tierAPlan.toApiConfig();
         StringBuilder md = new StringBuilder();
         md.append("# Headless Vulkan GPU Smoke Report\n\n");
         md.append("- **GPU**: `").append(vkInfo.deviceName()).append("` (Arch: `").append(archProfile.id())
@@ -910,6 +1002,8 @@ final class HeadlessVulkanGpuSmokeTest {
                 .append("`, `samplerFilterMinmax=").append(hwSnapshot.samplerFilterMinmax())
                 .append("`, `compileMacros=").append(new TreeMap<>(compileConfig.compileMacros()))
                 .append("`, `specConstants=").append(new TreeMap<>(compileConfig.specConstants())).append("`\n");
+        md.append("- **Tier-A Production Compile Config**: `specConstants=")
+                .append(new TreeMap<>(tierAConfig.specConstants())).append("`\n");
         md.append("- **Vulkan API**: Instance `1.2` baseline (Device driver `")
                 .append(VK10.VK_API_VERSION_MAJOR(gpu.apiVersion))
                 .append('.').append(VK10.VK_API_VERSION_MINOR(gpu.apiVersion))
@@ -925,6 +1019,19 @@ final class HeadlessVulkanGpuSmokeTest {
         md.append("- **VMA Residual Allocations**: count=").append(vmaStats.total().statistics().allocationCount())
                 .append(", bytes=").append(vmaStats.total().statistics().allocationBytes()).append("\n\n");
         md.append("## Live Driver Pipeline ISA Stats (`VK_KHR_pipeline_executable_properties`)\n\n");
+        appendIsaTable(md, archProfile, rows);
+        md.append("\n## Live Driver Pipeline ISA Stats — Production Tier-A (`kEnableTierATextures=1`)\n\n");
+        appendIsaTable(md, archProfile, tierARows);
+        Path out = Path.of("build/reports/gpu-smoke-report.md");
+        Files.createDirectories(out.getParent());
+        Files.writeString(out, md.toString(), StandardCharsets.UTF_8);
+    }
+
+    private static void appendIsaTable(
+            StringBuilder md,
+            GpuOccupancyModel.ArchProfile archProfile,
+            List<IsaRow> rows
+    ) {
         md.append("| Pass | WG | Subg | VGPR/Regs | SGPR | LDS (B) | LocalMem/Spill (B) | Stack (B) | Occ % (Blk/SM, Limiter) | Notes |\n");
         md.append("| :--- | ---: | :---: | ---: | ---: | ---: | ---: | ---: | :--- | :--- |\n");
         for (IsaRow r : rows) {
@@ -947,9 +1054,6 @@ final class HeadlessVulkanGpuSmokeTest {
                     .append(r.occupancy.formatCompact()).append(" | ")
                     .append(note).append(" |\n");
         }
-        Path out = Path.of("build/reports/gpu-smoke-report.md");
-        Files.createDirectories(out.getParent());
-        Files.writeString(out, md.toString(), StandardCharsets.UTF_8);
     }
 
     private static SelectedGpu selectPhysicalDevice(VkInstance instance, MemoryStack stack) {

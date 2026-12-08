@@ -59,7 +59,7 @@ class PackTextureDiskCacheAndCompilerTest {
     }
 
     @Test
-    void batchPreEncodePersistsAndHotReloadOnlyReencodesModifiedSprite(@TempDir Path tempDir) {
+    void batchPreEncodePersistsAndHotReloadOnlyReencodesModifiedSprite(@TempDir Path tempDir) throws Exception {
         PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "vanilla_hd_pack");
         TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
 
@@ -86,6 +86,34 @@ class PackTextureDiskCacheAndCompilerTest {
             TranscodedTexture astc = Ktx2TextureCodec.transcode(firstRun.get(0).colorKtx2(), TextureTranscodeTarget.ASTC_4x4_SRGB);
             assertEquals(7, bc7.mipLevels());
             assertEquals(7, astc.mipLevels());
+
+            // Verify on-disk files are raw standard .ktx2 mirroring pack paths (no proprietary .vctex wrapper)
+            Path stoneFile = cache.entryPath("minecraft:block/stone", firstRun.get(0).cacheKey());
+            Path leavesColorFile = cache.entryPath("minecraft:block/oak_leaves", firstRun.get(1).cacheKey());
+            Path leavesAlphaFile = cache.alphaEntryPath("minecraft:block/oak_leaves", firstRun.get(1).cacheKey());
+            assertTrue(Files.isRegularFile(stoneFile), "Color cache file must exist as pure .ktx2");
+            assertTrue(stoneFile.toString().replace('\\', '/').endsWith(
+                    "minecraft/block/stone_" + firstRun.get(0).cacheKey().substring(0, 8) + ".ktx2"));
+            assertTrue(Files.isRegularFile(leavesColorFile));
+            assertTrue(Files.isRegularFile(leavesAlphaFile));
+            assertTrue(leavesAlphaFile.getFileName().toString().endsWith("_alpha.ktx2"));
+            byte[] rawDiskStone = Files.readAllBytes(stoneFile);
+            byte[] rawDiskAlpha = Files.readAllBytes(leavesAlphaFile);
+            assertTrue(Ktx2TextureCodec.hasValidKtx2Magic(rawDiskStone), "Disk file must start with standard KTX2 magic");
+            assertTrue(Ktx2TextureCodec.hasValidKtx2Magic(rawDiskAlpha), "Alpha disk file must start with standard KTX2 magic");
+            assertEquals(7, Ktx2TextureCodec.transcode(rawDiskStone, TextureTranscodeTarget.BC7_SRGB).mipLevels());
+            assertEquals(7, Ktx2TextureCodec.transcode(rawDiskAlpha, TextureTranscodeTarget.BC4_UNORM).mipLevels());
+        }
+
+        // Different compression profile on the same sprite coexists side-by-side for artist comparison
+        SpriteCompileInput stoneEtc1s = new SpriteCompileInput(
+                "minecraft:block/stone", 64, 64, 1, stone.rawPixels(), null, false, SpriteCompressionProfile.ETC1S);
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 2)) {
+            CompiledTextureArtifact etc1sArt = compiler.compileBatchAndWait(List.of(stoneEtc1s)).getFirst();
+            assertFalse(etc1sArt.cacheHit());
+            Path etc1sFile = cache.entryPath("minecraft:block/stone", etc1sArt.cacheKey());
+            assertTrue(Files.isRegularFile(etc1sFile));
+            assertTrue(Ktx2TextureCodec.hasValidKtx2Magic(Files.readAllBytes(etc1sFile)));
         }
 
         // Hot-reload: stone unchanged, leaves modified -> stone hits disk cache, only leaves re-encodes
@@ -185,14 +213,16 @@ class PackTextureDiskCacheAndCompilerTest {
         PackTextureDiskCache launch3 = new PackTextureDiskCache(tempDir, "gc_pack");
         launch3.beginLaunch();
         launch3.markUsed(activeKey);
+        Path staleKtx2Path = launch3.entryPath("minecraft:block/old_ore", staleKey);
+        assertTrue(Files.isRegularFile(staleKtx2Path));
         int pruned = launch3.pruneOrphans(2);
         assertEquals(1, pruned);
-        assertTrue(Files.isRegularFile(launch3.entryPath(activeKey)), "Active sprite must survive GC");
-        assertFalse(Files.exists(launch3.entryPath(staleKey)), "Stale orphan sprite must be pruned");
+        assertTrue(Files.isRegularFile(launch3.entryPath("minecraft:block/dirt", activeKey)), "Active sprite must survive GC");
+        assertFalse(Files.exists(staleKtx2Path), "Stale orphan .ktx2 sprite must be pruned");
 
         // Explicit clearCache removes remaining entries
         launch3.clearCache();
-        assertFalse(Files.exists(launch3.entryPath(activeKey)));
+        assertFalse(Files.exists(launch3.entryPath("minecraft:block/dirt", activeKey)));
     }
 
     private static byte[] makeSpriteRgba(int w, int h, boolean cutout, int seed) {

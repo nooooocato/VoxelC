@@ -17,12 +17,12 @@
 ### 2. 资源加载期批量预编译缓存 + 磁盘热缓存持久化（并保留流式开关）
 - **需求:** 在资源包加载时一次性并行预编码缓存，未来正式发布时可一键关闭运行时流式编译。
 - **实现:**
-  - 新增 `TierATextureCoordinator.prewarmFromResourceManager(ResourceManager)`，在 `onResourceReload` 阶段遍历 `textures/block/*.png`，自动跳过 LabPBR 伴随贴图（`_n.png` / `_s.png` / `_e.png`，共跳过 `3,107` 张），读取伴随 `.png.mcmeta` 动画配置，利用 `AsyncTextureCompiler.compileBatchAndWait(...)` 多线程并行编译并写入 `.voxelc-cache/textures/default-pack/`。
+  - 新增 `TierATextureCoordinator.prewarmFromResourceManager(ResourceManager)`，在 `onResourceReload` 阶段遍历 `textures/block/*.png`，自动跳过 LabPBR 伴随贴图（`_n.png` / `_s.png` / `_e.png`，共跳过 `3,107` 张），读取伴随 `.png.mcmeta` 动画配置，利用 `AsyncTextureCompiler.compileBatchAndWait(...)` 多线程并行编译并直接以标准 `.ktx2` 格式写入 `.voxelc-cache/textures/default-pack/<namespace>/<path>_<hash8>.ktx2`（透明镂空通道独立输出 `_alpha.ktx2`，无 `.vctex` 专有封装）。
   - 新增 `setStreamingCompilationEnabled(boolean)` 开关：关闭后仅使用预加载缓存晋升 Tier A，不再触发运行时流式编译。
-  - 修复 `PackTextureDiskCache` 热启动清单持久化与孤儿清理顺序（先加载并标记命中，再执行 `pruneOrphans` 并刷盘 `usage-manifest.txt`，且每次启动仅递增一次 `generation.txt`），避免二次启动误删已缓存的 `.vctex`。
+  - 修复 `PackTextureDiskCache` 热启动索引持久化（`index.txt`）与孤儿清理顺序（先加载并标记命中，再执行 `pruneOrphans` 并刷盘，同时自动清理历史 `.vctex` 遗留文件，每次启动仅递增一次 `generation.txt`）。
 - **实机实测:**
-  - **首次冷加载:** `1,755 / 4,862` 方块贴图全部预编码落盘（`skippedSidecars=3,107`, `skippedIneligible=0`），耗时 `~72–90 s`。
-  - **二次热加载:** **`1,755 / 1,755` (`100%` 磁盘缓存命中，`encoded=0`)，耗时 `6.72 s`**（`usage-manifest.txt = 117.7 KB`）。
+  - **首次冷加载:** `1,755 / 4,862` 方块贴图全部预编码落盘为标准 `.ktx2`（`skippedSidecars=3,107`, `skippedIneligible=0`），耗时 `~72–90 s`。
+  - **二次热加载:** **`1,755 / 1,755` (`100%` 磁盘缓存命中，`encoded=0`)，耗时 `6.72 s`**。
 
 ### 3. 方块动画 `.mcmeta` 真实帧序与帧率解析 + 多变体方块 Tier A 晋升
 - **问题 1:** 原实现以硬编码 `4 FPS` 线性循环动画，未解析 `.png.mcmeta` 的 `frametime`、`interpolate`、`frames[]` 自定义序列及 `width/height`。

@@ -104,6 +104,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
         for (CompletableFuture<CompiledTextureArtifact> future : futures) {
             results.add(future.join());
         }
+        diskCache.flushManifest();
         return results;
     }
 
@@ -174,7 +175,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
             ResolvedTextureRule rule,
             String cacheKey
     ) {
-        Optional<PackTextureDiskCache.CachedEntry> cached = diskCache.read(cacheKey);
+        Optional<PackTextureDiskCache.CachedEntry> cached = diskCache.read(input.spriteKey(), cacheKey);
         if (cached.isPresent()) {
             cacheHitCount.incrementAndGet();
             PackTextureDiskCache.CachedEntry entry = cached.get();
@@ -226,6 +227,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
                 : null;
 
         diskCache.write(
+                input.spriteKey(),
                 cacheKey,
                 new PackTextureDiskCache.CachedEntry(
                         input.width(), input.height(), input.animFrames(), colorKtx2, alphaKtx2, macroMask));
@@ -247,5 +249,6 @@ public final class AsyncTextureCompiler implements AutoCloseable {
     @Override
     public void close() {
         executor.shutdownNow();
+        diskCache.flushManifest();
     }
 }

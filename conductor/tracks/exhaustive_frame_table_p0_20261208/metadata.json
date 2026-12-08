@@ -1,0 +1,8 @@
+{
+  "track_id": "exhaustive_frame_table_p0_20261208",
+  "type": "refactor",
+  "status": "new",
+  "created_at": "2026-12-08T09:47:00+08:00",
+  "updated_at": "2026-12-08T09:47:00+08:00",
+  "description": "Priority 0.9 pre-Stage-1 pipeline plumbing & Agent-first compile-time safety refactor ([DEC-20261208-01]): replace 7-layer FRAME_RING/GLOBAL_EXTERNAL manual pass-throughs, 17-field FrameRecordContext, and 6 duplicate EngineGraphResource switches with a package-private slotCount-parameterized flat primitive-array FrameResourceTable in dev.voxelc.core.vulkan.runtime populated via a single default-free Java 25 exhaustive switch(EngineGraphResource) expression (FrameResourceTableFiller) at VulkanFrameExecutor entry; generalize StorageClass.FRAME_RING (hasHandRing) in ViewportResourceSet & decouple RuntimeResourceStateTracker onto compact per-slot metadata; upgrade EngineGlobalDescriptorSet.dirtyMask to long; collapse ExecutionParams booleans into exhaustive switch(ComputePassId) FramePassActivation; govern binAndDebug.z[0..15] via FrameFlagBit and eliminate per-frame heap allocations in FrameUniforms direct ByteBuffer serialization; fix SpirvInspector (wc >= 4 RowMajor/ColMajor) + add L1 std140/matrix-majorness & exhaustive-switch CI guards; and promote [DEC-20261208-01] into conductor/architecture-paradigms.md."
+}

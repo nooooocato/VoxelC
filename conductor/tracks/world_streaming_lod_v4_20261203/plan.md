@@ -13,7 +13,7 @@
 - [x] Task: 落地 64B `SectionMetaLayout` V4（`LOD 0..7`、`worldFrame16 -> +28 packedModifyStamps`、24-bit `biomePaletteSlot`、CPU 误差分区续接 `ownerSlot` 链）与 `quad_setup*` / `blit_voxel` `LOD` 缩放、蓝噪声渐变及 `|V_y|` 俯视防隐形染色 061dca6
   - [x] 编写失败单测与 SPIR-V 契约测试：校验常规单槽 1:1 直存、`>65,535` 面多槽续接 `0` 丢面且不重复分配 `LightGrid`、`720p` vs `4K` 等像素误差、`0/0` spill、`Local Memory == 0 B` 与 `<= 64` VGPR 目标 061dca6
 
-## Phase 2: `BlockStateDescriptorTable`、8GB 安全 `SizeClassSlabAllocator`（`<= 1.8 GiB`）、`Set 0 [18..19]` 双采样器 `ClipmapVolume3D` 与 `worldEpoch` 异步 DMA
+## Phase 2: `BlockStateDescriptorTable`、8GB 安全 `SizeClassSlabAllocator`（`<= 1.8 GiB`）、`Set 0 [18..19]` 双采样器 `ClipmapVolume3D` 与 `worldEpoch` 异步 DMA [checkpoint: 6d3ffcc]
 *Goal: 保留零薄墙漏光的 `10: uLightGridWords` 近景光照，将 `Sampler3D`（`18=LINEAR` + `19=MAX` 共用 24 MiB 视图）100% 专供可动态太阳重照亮的环形 `ClipmapVolume3D`，并用带单队列别名与跨维度 `worldEpoch` 围栏的 `VulkanDevice.transferQueue()` 卸载上传。*
 
 - [x] Task: 实现 `BlockStateDescriptorTable`（融合 `P2` `MacroMaskRegistry` `opaqueRatio`、完整 4-bit `lightEmission`、地表植被/薄贴花光学染色代理、静态 BE `>64m` / 玻璃 / 传送门代理元数据、`lodProxyMaterialId` 及供 `P3.5` O(1) 路由的 `requiresFrapiEmit` 布尔位）及解耦容量的 `SizeClassSlabAllocator` Arena V3（8GB 卡总预算严控 `<= 1.8 GiB`） dfa7727

@@ -72,6 +72,14 @@ public final class PackTextureDiskCache {
     ) {
     }
 
+    /** Cached entry resolved directly from a compressed-PNG {@code sourceKey} without decoding pixels. */
+    public record SourceCachedEntry(
+            String cacheKey,
+            boolean isCutout,
+            CachedEntry entry
+    ) {
+    }
+
     private record IndexRecord(
             String cacheKey,
             String colorRelPath,
@@ -82,21 +90,34 @@ public final class PackTextureDiskCache {
             String alphaRelPath,
             long alphaCrc32,
             BakedMacroMask macroMask,
-            int lastSeenLaunch
+            int lastSeenLaunch,
+            String sourceKey,
+            boolean isCutout
     ) {
         IndexRecord withLastSeen(int launchGen) {
             return new IndexRecord(
                     cacheKey, colorRelPath, width, height, animFrames,
-                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, launchGen);
+                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, launchGen, sourceKey, isCutout);
+        }
+
+        IndexRecord withSourceKey(String newSourceKey, boolean cutoutFlag) {
+            return new IndexRecord(
+                    cacheKey, colorRelPath, width, height, animFrames,
+                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, lastSeenLaunch, newSourceKey, cutoutFlag);
         }
 
         boolean hasAlpha() {
             return alphaRelPath != null && !alphaRelPath.isEmpty();
         }
+
+        boolean hasSourceKey() {
+            return sourceKey != null && !sourceKey.isEmpty();
+        }
     }
 
     private final Path packScopeDir;
     private final Map<String, IndexRecord> indexByKey = new ConcurrentHashMap<>();
+    private final Map<String, String> cacheKeyBySourceKey = new ConcurrentHashMap<>();
     private volatile int currentLaunchGeneration;
 
     /**
@@ -155,6 +176,49 @@ public final class PackTextureDiskCache {
             byte[] mcmeta = (mcmetaBytes == null) ? new byte[0] : mcmetaBytes;
             updateLengthPrefixed(md, mcmeta);
             updateLengthPrefixed(md, effectiveRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
+            updateLengthPrefixed(md, encoderVersion.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(md.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 MessageDigest unavailable", e);
+        }
+    }
+
+    /**
+     * Computes a 64-char SHA-256 lookup key directly from compressed PNG stream bytes, optional
+     * {@code .mcmeta} bytes, and both opaque/cutout resolved rule fingerprints so warm reloads can
+     * query {@code index.txt} without invoking {@code ImageIO.read} or decoding RGBA pixels.
+     */
+    public static String computeCompressedSourceKey(
+            String spriteKey,
+            int frameWidth,
+            int frameHeight,
+            int animFrames,
+            byte[] compressedPngBytes,
+            byte[] mcmetaBytes,
+            ResolvedTextureRule opaqueRule,
+            ResolvedTextureRule cutoutRule,
+            String encoderVersion
+    ) {
+        Objects.requireNonNull(spriteKey, "spriteKey");
+        Objects.requireNonNull(compressedPngBytes, "compressedPngBytes");
+        Objects.requireNonNull(opaqueRule, "opaqueRule");
+        Objects.requireNonNull(cutoutRule, "cutoutRule");
+        Objects.requireNonNull(encoderVersion, "encoderVersion");
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            ByteBuffer meta = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN);
+            meta.putInt(frameWidth);
+            meta.putInt(frameHeight);
+            meta.putInt(animFrames);
+            meta.putInt(compressedPngBytes.length);
+            md.update(meta.array());
+            updateLengthPrefixed(md, spriteKey.getBytes(StandardCharsets.UTF_8));
+            md.update(compressedPngBytes);
+
+            byte[] mcmeta = (mcmetaBytes == null) ? new byte[0] : mcmetaBytes;
+            updateLengthPrefixed(md, mcmeta);
+            updateLengthPrefixed(md, opaqueRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
+            updateLengthPrefixed(md, cutoutRule.canonicalFingerprint().getBytes(StandardCharsets.UTF_8));
             updateLengthPrefixed(md, encoderVersion.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(md.digest());
         } catch (NoSuchAlgorithmException e) {
@@ -221,6 +285,42 @@ public final class PackTextureDiskCache {
     }
 
     /**
+     * Queries {@code index.txt} directly by compressed-PNG {@code sourceKey}, validating CRC32 and
+     * KTX2 headers on hit without requiring decoded RGBA pixels.
+     */
+    public Optional<SourceCachedEntry> readBySourceKey(String spriteKey, String sourceKey) {
+        validateCacheKey(sourceKey);
+        String cacheKey = cacheKeyBySourceKey.get(sourceKey);
+        if (cacheKey == null) {
+            return Optional.empty();
+        }
+        IndexRecord rec = indexByKey.get(cacheKey);
+        if (rec == null) {
+            cacheKeyBySourceKey.remove(sourceKey, cacheKey);
+            return Optional.empty();
+        }
+        Optional<CachedEntry> entry = read(spriteKey, cacheKey);
+        if (entry.isEmpty()) {
+            cacheKeyBySourceKey.remove(sourceKey, cacheKey);
+            return Optional.empty();
+        }
+        return Optional.of(new SourceCachedEntry(cacheKey, rec.isCutout(), entry.get()));
+    }
+
+    /** Associates a compressed-PNG {@code sourceKey} with an existing cached {@code cacheKey}. */
+    public void bindSourceKey(String cacheKey, String sourceKey, boolean isCutout) {
+        if (sourceKey == null || sourceKey.isEmpty()) {
+            return;
+        }
+        validateCacheKey(cacheKey);
+        validateCacheKey(sourceKey);
+        IndexRecord updated = indexByKey.computeIfPresent(cacheKey, (_, rec) -> rec.withSourceKey(sourceKey, isCutout));
+        if (updated != null) {
+            cacheKeyBySourceKey.put(sourceKey, cacheKey);
+        }
+    }
+
+    /**
      * Reads and validates a cached standard {@code .ktx2} entry by {@code (spriteKey, cacheKey)},
      * verifying per-file CRC32 checksums and KTX2 headers. Corrupted files are deleted automatically
      * and reported as a cache miss for transparent self-healing re-encode.
@@ -273,7 +373,25 @@ public final class PackTextureDiskCache {
      * {@code spriteKey} (with short hash suffix) and records its CRC32 + metadata in memory.
      */
     public void write(String spriteKey, String cacheKey, CachedEntry entry) {
+        write(spriteKey, cacheKey, "", entry.alphaKtx2() != null, entry);
+    }
+
+    /**
+     * Persists a compiled entry atomically along with an optional compressed-PNG {@code sourceKey}
+     * and cutout flag so subsequent reloads can hit {@code index.txt} without decoding source PNGs.
+     */
+    public void write(
+            String spriteKey,
+            String cacheKey,
+            String sourceKey,
+            boolean isCutout,
+            CachedEntry entry
+    ) {
         validateCacheKey(cacheKey);
+        String normalizedSourceKey = (sourceKey == null || sourceKey.isEmpty()) ? "" : sourceKey;
+        if (!normalizedSourceKey.isEmpty()) {
+            validateCacheKey(normalizedSourceKey);
+        }
         Objects.requireNonNull(entry, "entry");
         byte[] colorKtx2 = Objects.requireNonNull(entry.colorKtx2(), "colorKtx2");
         byte[] alphaKtx2 = entry.alphaKtx2();
@@ -295,8 +413,12 @@ public final class PackTextureDiskCache {
             }
             IndexRecord rec = new IndexRecord(
                     cacheKey, colorRel, entry.width(), entry.height(), entry.animFrames(),
-                    crc32(colorKtx2), alphaRel, alphaCrc, entry.macroMask(), currentLaunchGeneration);
+                    crc32(colorKtx2), alphaRel, alphaCrc, entry.macroMask(), currentLaunchGeneration,
+                    normalizedSourceKey, isCutout);
             indexByKey.put(cacheKey, rec);
+            if (!normalizedSourceKey.isEmpty()) {
+                cacheKeyBySourceKey.put(normalizedSourceKey, cacheKey);
+            }
         } catch (IOException e) {
             LOGGER.warn("Failed to write KTX2 cache entry {}: {}", colorPath.getFileName(), e.getMessage());
         }
@@ -325,6 +447,9 @@ public final class PackTextureDiskCache {
                     deleteQuietly(alphaPath);
                 }
                 indexByKey.remove(rec.cacheKey(), rec);
+                if (rec.hasSourceKey()) {
+                    cacheKeyBySourceKey.remove(rec.sourceKey(), rec.cacheKey());
+                }
                 if (deleted) {
                     pruned++;
                 }
@@ -344,6 +469,7 @@ public final class PackTextureDiskCache {
     /** Explicitly wipes all cached {@code .ktx2} files and metadata under this pack scope. */
     public synchronized void clearCache() {
         indexByKey.clear();
+        cacheKeyBySourceKey.clear();
         if (!Files.isDirectory(packScopeDir)) {
             return;
         }
@@ -391,7 +517,10 @@ public final class PackTextureDiskCache {
         if (alphaPath != null) {
             deleteQuietly(alphaPath);
         }
-        indexByKey.remove(cacheKey);
+        IndexRecord removed = indexByKey.remove(cacheKey);
+        if (removed != null && removed.hasSourceKey()) {
+            cacheKeyBySourceKey.remove(removed.sourceKey(), cacheKey);
+        }
     }
 
     private static void verifyKtx2Dimensions(byte[] ktx2, int width, int height, int animFrames, String kind) {
@@ -421,7 +550,10 @@ public final class PackTextureDiskCache {
                     }
                     IndexRecord rec = parseIndexLine(line);
                     if (rec != null) {
-                        indexByKey.putIfAbsent(rec.cacheKey(), rec);
+                        IndexRecord prev = indexByKey.putIfAbsent(rec.cacheKey(), rec);
+                        if (prev == null && rec.hasSourceKey()) {
+                            cacheKeyBySourceKey.putIfAbsent(rec.sourceKey(), rec.cacheKey());
+                        }
                     }
                 }
             } catch (IOException | RuntimeException e) {
@@ -434,7 +566,7 @@ public final class PackTextureDiskCache {
         try {
             Files.createDirectories(packScopeDir);
             StringBuilder sb = new StringBuilder(Math.max(128, indexByKey.size() * 140));
-            sb.append("# VoxelC KTX2 Disk Cache Index v2\n");
+            sb.append("# VoxelC KTX2 Disk Cache Index v3\n");
             for (IndexRecord rec : indexByKey.values()) {
                 appendIndexLine(sb, rec);
             }
@@ -454,12 +586,14 @@ public final class PackTextureDiskCache {
                 .append(rec.hasAlpha() ? rec.alphaRelPath() : "-").append('\t')
                 .append(rec.hasAlpha() ? Long.toHexString(rec.alphaCrc32()) : "0").append('\t')
                 .append(encodeMacroMask(rec.macroMask())).append('\t')
-                .append(rec.lastSeenLaunch()).append('\n');
+                .append(rec.lastSeenLaunch()).append('\t')
+                .append(rec.hasSourceKey() ? rec.sourceKey() : "-").append('\t')
+                .append(rec.isCutout() ? '1' : '0').append('\n');
     }
 
     private static IndexRecord parseIndexLine(String line) {
         String[] parts = line.split("\t", -1);
-        if (parts.length != 10) {
+        if (parts.length != 10 && parts.length != 12) {
             return null;
         }
         String key = parts[0];
@@ -473,7 +607,18 @@ public final class PackTextureDiskCache {
         long alphaCrc = Long.parseUnsignedLong(parts[7], 16);
         BakedMacroMask mask = decodeMacroMask(parts[8]);
         int lastSeen = Integer.parseInt(parts[9]);
-        return new IndexRecord(key, colorRel, width, height, animFrames, colorCrc, alphaRel, alphaCrc, mask, lastSeen);
+        String sourceKey = "";
+        boolean isCutout = !alphaRel.isEmpty();
+        if (parts.length == 12) {
+            if (!"-".equals(parts[10]) && !parts[10].isEmpty()) {
+                validateCacheKey(parts[10]);
+                sourceKey = parts[10];
+            }
+            isCutout = "1".equals(parts[11]);
+        }
+        return new IndexRecord(
+                key, colorRel, width, height, animFrames, colorCrc, alphaRel, alphaCrc, mask,
+                lastSeen, sourceKey, isCutout);
     }
 
     private static String encodeMacroMask(BakedMacroMask mask) {

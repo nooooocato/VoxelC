@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.texture.cache.SpriteCompileInput;
 import dev.voxelc.texture.rule.TextureRuleConfig;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
@@ -81,22 +82,34 @@ final class ResourcePackSpriteDecoder {
         return holes > 0 && translucent <= holes;
     }
 
+    /** Lightweight metadata + compressed PNG stream parsed from PNG IHDR without {@code ImageIO.read}. */
+    record PreparedSpriteCandidate(
+            String spriteKey,
+            int frameWidth,
+            int frameHeight,
+            int animFrames,
+            SpriteMcmetaAnimationSpec animSpec,
+            byte[] pngBytes,
+            byte[] mcmetaBytes
+    ) {
+    }
+
     /**
-     * Decodes a resource-pack PNG and optional {@code .png.mcmeta} into a {@link SpriteCompileInput},
-     * populating {@code animSpecsByKey} for animated sprite strips.
+     * Reads compressed PNG bytes, optional {@code .png.mcmeta}, and PNG IHDR dimensions without
+     * invoking {@code ImageIO.read} so warm disk-cache hits avoid all pixel decoding.
      */
-    static SpriteCompileInput decodeResourceSprite(
+    static PreparedSpriteCandidate inspectResourceHeader(
             ResourceManager resourceManager,
             Identifier pngId,
-            Resource pngResource,
-            Map<String, SpriteMcmetaAnimationSpec> animSpecsByKey) {
+            Resource pngResource) {
         try (InputStream in = pngResource.open()) {
-            BufferedImage img = ImageIO.read(in);
-            if (img == null) {
+            byte[] pngBytes = in.readAllBytes();
+            int[] dims = parsePngIhdrDimensions(pngBytes);
+            if (dims == null) {
                 return null;
             }
-            int imgW = img.getWidth();
-            int imgH = img.getHeight();
+            int imgW = dims[0];
+            int imgH = dims[1];
             if (imgW <= 0 || imgH <= 0) {
                 return null;
             }
@@ -118,11 +131,34 @@ final class ResourcePackSpriteDecoder {
                 spec = SpriteMcmetaAnimationSpec.parse(mcmetaBytes, animFrames);
             }
             String spriteKey = toSpriteKey(pngId);
-            if (spec.isAnimated() && animSpecsByKey != null) {
-                animSpecsByKey.put(spriteKey, spec);
-            }
+            return new PreparedSpriteCandidate(spriteKey, frameW, frameH, animFrames, spec, pngBytes, mcmetaBytes);
+        } catch (IOException | RuntimeException _) {
+            return null;
+        }
+    }
 
-            int totalH = animFrames * frameH;
+    /**
+     * Decodes raw RGBA8 pixels for a cache-miss {@link PreparedSpriteCandidate} via {@code ImageIO.read}.
+     */
+    static SpriteCompileInput decodeCandidateToCompileInput(
+            PreparedSpriteCandidate candidate,
+            Runnable decodeObserver) {
+        if (candidate == null) {
+            return null;
+        }
+        try {
+            if (decodeObserver != null) {
+                decodeObserver.run();
+            }
+            BufferedImage img = ImageIO.read(new ByteArrayInputStream(candidate.pngBytes()));
+            if (img == null) {
+                return null;
+            }
+            int frameW = candidate.frameWidth();
+            int totalH = candidate.animFrames() * candidate.frameHeight();
+            if (img.getWidth() < frameW || img.getHeight() < totalH) {
+                return null;
+            }
             byte[] rgba = new byte[frameW * totalH * 4];
             int outIdx = 0;
             for (int y = 0; y < totalH; y++) {
@@ -135,10 +171,61 @@ final class ResourcePackSpriteDecoder {
                 }
             }
             boolean cutout = isCutoutAlphaProfile(rgba);
-            return new SpriteCompileInput(spriteKey, frameW, frameH, animFrames, rgba, mcmetaBytes, cutout, null);
+            return new SpriteCompileInput(
+                    candidate.spriteKey(),
+                    frameW,
+                    candidate.frameHeight(),
+                    candidate.animFrames(),
+                    rgba,
+                    candidate.mcmetaBytes(),
+                    cutout,
+                    null);
         } catch (IOException | RuntimeException _) {
             return null;
         }
+    }
+
+    /**
+     * Decodes a resource-pack PNG and optional {@code .png.mcmeta} into a {@link SpriteCompileInput},
+     * populating {@code animSpecsByKey} for animated sprite strips.
+     */
+    static SpriteCompileInput decodeResourceSprite(
+            ResourceManager resourceManager,
+            Identifier pngId,
+            Resource pngResource,
+            Map<String, SpriteMcmetaAnimationSpec> animSpecsByKey) {
+        PreparedSpriteCandidate candidate = inspectResourceHeader(resourceManager, pngId, pngResource);
+        if (candidate == null) {
+            return null;
+        }
+        if (candidate.animSpec().isAnimated() && animSpecsByKey != null) {
+            animSpecsByKey.put(candidate.spriteKey(), candidate.animSpec());
+        }
+        return decodeCandidateToCompileInput(candidate, null);
+    }
+
+    /** Parses width and height from the 24-byte PNG signature + IHDR chunk without full image decoding. */
+    static int[] parsePngIhdrDimensions(byte[] pngBytes) {
+        if (pngBytes == null || pngBytes.length < 24) {
+            return null;
+        }
+        if ((pngBytes[0] & 0xFF) != 0x89 || pngBytes[1] != 'P' || pngBytes[2] != 'N' || pngBytes[3] != 'G'
+                || (pngBytes[4] & 0xFF) != 0x0D || (pngBytes[5] & 0xFF) != 0x0A
+                || (pngBytes[6] & 0xFF) != 0x1A || (pngBytes[7] & 0xFF) != 0x0A) {
+            return null;
+        }
+        if (pngBytes[12] != 'I' || pngBytes[13] != 'H' || pngBytes[14] != 'D' || pngBytes[15] != 'R') {
+            return null;
+        }
+        int width = ((pngBytes[16] & 0xFF) << 24)
+                | ((pngBytes[17] & 0xFF) << 16)
+                | ((pngBytes[18] & 0xFF) << 8)
+                | (pngBytes[19] & 0xFF);
+        int height = ((pngBytes[20] & 0xFF) << 24)
+                | ((pngBytes[21] & 0xFF) << 16)
+                | ((pngBytes[22] & 0xFF) << 8)
+                | (pngBytes[23] & 0xFF);
+        return new int[]{width, height};
     }
 
     /** Extracts tightly packed RGBA8 pixels across all animation frames from a live {@link SpriteContents}. */

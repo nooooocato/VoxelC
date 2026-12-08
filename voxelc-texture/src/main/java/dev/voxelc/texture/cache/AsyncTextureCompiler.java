@@ -22,6 +22,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * Multithreaded asynchronous texture compiler supporting:
@@ -89,6 +90,41 @@ public final class AsyncTextureCompiler implements AutoCloseable {
     /** Returns the number of currently active/queued background compilation tasks. */
     public int pendingCount() {
         return pendingCount.get();
+    }
+
+    /** Returns the rule resolver used by this compiler. */
+    public TextureRuleResolver ruleResolver() {
+        return ruleResolver;
+    }
+
+    /**
+     * Submits an arbitrary pre-cache task onto this compiler's low-priority worker pool so cache-miss
+     * PNG decoding and KTX2 encoding stay bounded to the configured worker thread budget.
+     */
+    public <T> CompletableFuture<T> submitWorkerTask(Supplier<T> task) {
+        Objects.requireNonNull(task, "task");
+        return CompletableFuture.supplyAsync(task, executor);
+    }
+
+    /**
+     * Compiles (or loads from disk cache) a single sprite on the calling thread and binds its
+     * optional compressed-PNG {@code sourceKey} in {@code index.txt} for zero-decode warm reloads.
+     */
+    public CompiledTextureArtifact compileSingleWithSourceKey(SpriteCompileInput input, String sourceKey) {
+        Objects.requireNonNull(input, "input");
+        ResolvedTextureRule rule = ruleResolver.resolve(
+                input.spriteKey(), input.width(), input.height(), input.isCutout(), input.profileHint());
+        String cacheKey = PackTextureDiskCache.computeCacheKey(
+                input.width(),
+                input.height(),
+                input.animFrames(),
+                input.isCutout(),
+                input.rawPixels(),
+                input.rawMcmeta(),
+                rule,
+                Ktx2TextureCodec.ENCODER_VERSION
+        );
+        return compileOrLoad(input, rule, cacheKey, sourceKey);
     }
 
     /**
@@ -163,7 +199,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
 
         CompletableFuture<CompiledTextureArtifact> sharedFuture = inFlight.computeIfAbsent(cacheKey, _ -> {
             pendingCount.incrementAndGet();
-            return CompletableFuture.supplyAsync(() -> compileOrLoad(input, rule, cacheKey), executor)
+            return CompletableFuture.supplyAsync(() -> compileOrLoad(input, rule, cacheKey, null), executor)
                     .whenComplete((_, _) -> {
                         inFlight.remove(cacheKey);
                         if (pendingCount.decrementAndGet() == 0 && manifestDirty.compareAndSet(true, false)) {
@@ -199,11 +235,16 @@ public final class AsyncTextureCompiler implements AutoCloseable {
     private CompiledTextureArtifact compileOrLoad(
             SpriteCompileInput input,
             ResolvedTextureRule rule,
-            String cacheKey
+            String cacheKey,
+            String sourceKey
     ) {
         Optional<PackTextureDiskCache.CachedEntry> cached = diskCache.read(input.spriteKey(), cacheKey);
         if (cached.isPresent()) {
             cacheHitCount.incrementAndGet();
+            if (sourceKey != null && !sourceKey.isEmpty()) {
+                diskCache.bindSourceKey(cacheKey, sourceKey, input.isCutout());
+                manifestDirty.set(true);
+            }
             PackTextureDiskCache.CachedEntry entry = cached.get();
             return new CompiledTextureArtifact(
                     input.spriteKey(),
@@ -255,6 +296,8 @@ public final class AsyncTextureCompiler implements AutoCloseable {
         diskCache.write(
                 input.spriteKey(),
                 cacheKey,
+                sourceKey,
+                input.isCutout(),
                 new PackTextureDiskCache.CachedEntry(
                         input.width(), input.height(), input.animFrames(), colorKtx2, alphaKtx2, macroMask));
         manifestDirty.set(true);

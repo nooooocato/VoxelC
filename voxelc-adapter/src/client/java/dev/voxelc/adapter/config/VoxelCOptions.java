@@ -17,15 +17,25 @@ import java.util.List;
  * not exist yet, it is automatically created with conservative defaults that avoid starving the host
  * OS scheduler or audio subsystem.
  *
- * @param mesherThreads        total VoxelC mesher thread budget (default {@code 3}: 2 background + 1 priority)
- * @param maxQueuedSections    maximum pending section extraction closures retained in the priority queue
- * @param textureEncodeThreads worker thread budget for KTX2 texture pre-caching/encoding (default {@code 3})
+ * @param mesherThreads                 total VoxelC mesher thread budget (default {@code 3}: 2 background + 1 priority)
+ * @param maxQueuedSections             maximum pending section extraction closures retained in the priority queue
+ * @param textureEncodeThreads          worker thread budget for KTX2 texture pre-caching/encoding (default {@code 3})
+ * @param enableStreamingTextureCompile whether runtime streaming KTX2 compilation for uncached sprites is enabled (default {@code true})
  */
-public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textureEncodeThreads) {
+public record VoxelCOptions(
+        int mesherThreads,
+        int maxQueuedSections,
+        int textureEncodeThreads,
+        boolean enableStreamingTextureCompile) {
 
-    /** Backwards-compatible constructor using {@link #DEFAULT_TEXTURE_ENCODE_THREADS}. */
+    /** Backwards-compatible constructor using defaults for texture encode threads and streaming compile. */
     public VoxelCOptions(int mesherThreads, int maxQueuedSections) {
-        this(mesherThreads, maxQueuedSections, DEFAULT_TEXTURE_ENCODE_THREADS);
+        this(mesherThreads, maxQueuedSections, DEFAULT_TEXTURE_ENCODE_THREADS, DEFAULT_ENABLE_STREAMING_TEXTURE_COMPILE);
+    }
+
+    /** Backwards-compatible constructor using default {@link #DEFAULT_ENABLE_STREAMING_TEXTURE_COMPILE}. */
+    public VoxelCOptions(int mesherThreads, int maxQueuedSections, int textureEncodeThreads) {
+        this(mesherThreads, maxQueuedSections, textureEncodeThreads, DEFAULT_ENABLE_STREAMING_TEXTURE_COMPILE);
     }
 
     /** File name co-located with vanilla {@code options.txt} inside {@code gameDirectory}. */
@@ -37,11 +47,17 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
     /** Optional JVM system property overriding {@code textureEncodeThreads}. */
     public static final String PROP_TEXTURE_ENCODE_THREADS = "voxelc.texture.encode.threads";
 
+    /** Optional JVM system property overriding {@code enableStreamingTextureCompile}. */
+    public static final String PROP_ENABLE_STREAMING_TEXTURE_COMPILE = "voxelc.texture.streaming";
+
     /** Conservative default total mesher thread budget (2 background + 1 priority = 3 threads). */
     public static final int DEFAULT_MESHER_THREADS = 3;
 
     /** Conservative default KTX2 texture pre-encoding thread budget (3 threads) to avoid CPU saturation. */
     public static final int DEFAULT_TEXTURE_ENCODE_THREADS = 3;
+
+    /** Default setting for runtime streaming KTX2 texture compilation on uncached sprites. */
+    public static final boolean DEFAULT_ENABLE_STREAMING_TEXTURE_COMPILE = true;
 
     /** Default cap on queued section extraction tasks to bound {@code RenderSectionRegion} heap retention. */
     public static final int DEFAULT_MAX_QUEUED_SECTIONS = 1024;
@@ -66,11 +82,12 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
                 gameDirectory,
                 Runtime.getRuntime().availableProcessors(),
                 System.getProperty(PROP_MESHER_THREADS),
-                System.getProperty(PROP_TEXTURE_ENCODE_THREADS));
+                System.getProperty(PROP_TEXTURE_ENCODE_THREADS),
+                System.getProperty(PROP_ENABLE_STREAMING_TEXTURE_COMPILE));
     }
 
     static VoxelCOptions loadOrCreate(Path gameDirectory, int availableProcessors, String propMesherThreads) {
-        return loadOrCreate(gameDirectory, availableProcessors, propMesherThreads, null);
+        return loadOrCreate(gameDirectory, availableProcessors, propMesherThreads, null, null);
     }
 
     static VoxelCOptions loadOrCreate(
@@ -78,11 +95,22 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
             int availableProcessors,
             String propMesherThreads,
             String propTextureEncodeThreads) {
+        return loadOrCreate(gameDirectory, availableProcessors, propMesherThreads, propTextureEncodeThreads, null);
+    }
+
+    static VoxelCOptions loadOrCreate(
+            Path gameDirectory,
+            int availableProcessors,
+            String propMesherThreads,
+            String propTextureEncodeThreads,
+            String propEnableStreamingTextureCompile) {
         int maxThreads = Math.max(1, availableProcessors);
         int mesherThreads = Math.min(DEFAULT_MESHER_THREADS, maxThreads);
         int maxQueuedSections = DEFAULT_MAX_QUEUED_SECTIONS;
         int textureEncodeThreads = Math.min(DEFAULT_TEXTURE_ENCODE_THREADS, maxThreads);
+        boolean enableStreaming = DEFAULT_ENABLE_STREAMING_TEXTURE_COMPILE;
         boolean sawTextureEncodeThreads = false;
+        boolean sawEnableStreaming = false;
 
         if (gameDirectory != null) {
             Path file = gameDirectory.resolve(FILE_NAME);
@@ -116,16 +144,25 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
                             if (parsed != null) {
                                 textureEncodeThreads = parsed;
                             }
+                        } else if ("enableStreamingTextureCompile".equals(key)) {
+                            sawEnableStreaming = true;
+                            Boolean parsed = tryParseBoolean(value);
+                            if (parsed != null) {
+                                enableStreaming = parsed;
+                            }
                         }
                     }
-                    if (!sawTextureEncodeThreads) {
-                        appendTextureEncodeThreadsOption(file, textureEncodeThreads);
+                    if (!sawTextureEncodeThreads || !sawEnableStreaming) {
+                        appendMissingOptions(
+                                file,
+                                !sawTextureEncodeThreads, textureEncodeThreads,
+                                !sawEnableStreaming, enableStreaming);
                     }
                 } catch (IOException ex) {
                     LOGGER.warn("Failed to read {}: {}; using defaults.", file, ex.getMessage());
                 }
             } else {
-                writeDefaultFile(file, mesherThreads, maxQueuedSections, textureEncodeThreads);
+                writeDefaultFile(file, mesherThreads, maxQueuedSections, textureEncodeThreads, enableStreaming);
             }
         }
 
@@ -141,11 +178,17 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
                 textureEncodeThreads = parsed;
             }
         }
+        if (propEnableStreamingTextureCompile != null && !propEnableStreamingTextureCompile.isBlank()) {
+            Boolean parsed = tryParseBoolean(propEnableStreamingTextureCompile.trim());
+            if (parsed != null) {
+                enableStreaming = parsed;
+            }
+        }
 
         mesherThreads = Math.clamp(mesherThreads, 1, maxThreads);
         maxQueuedSections = Math.clamp(maxQueuedSections, MIN_QUEUED_SECTIONS, MAX_QUEUED_SECTIONS);
         textureEncodeThreads = Math.clamp(textureEncodeThreads, 1, maxThreads);
-        return new VoxelCOptions(mesherThreads, maxQueuedSections, textureEncodeThreads);
+        return new VoxelCOptions(mesherThreads, maxQueuedSections, textureEncodeThreads, enableStreaming);
     }
 
     /**
@@ -163,7 +206,11 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
     }
 
     private static void writeDefaultFile(
-            Path file, int mesherThreads, int maxQueuedSections, int textureEncodeThreads) {
+            Path file,
+            int mesherThreads,
+            int maxQueuedSections,
+            int textureEncodeThreads,
+            boolean enableStreamingTextureCompile) {
         String content = """
                 # VoxelC Client Options (co-located with vanilla options.txt)
                 # mesherThreads: total VoxelC mesher threads (default 3 = 2 background + 1 priority; overridable via -Dvoxelc.mesher.threads)
@@ -172,7 +219,10 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
                 maxQueuedSections:%d
                 # textureEncodeThreads: worker threads for KTX2 texture pre-caching/encoding (default 3; overridable via -Dvoxelc.texture.encode.threads)
                 textureEncodeThreads:%d
-                """.formatted(mesherThreads, maxQueuedSections, textureEncodeThreads);
+                # enableStreamingTextureCompile: allow runtime streaming KTX2 compile for uncached sprites (default true; overridable via -Dvoxelc.texture.streaming)
+                enableStreamingTextureCompile:%s
+                """.formatted(
+                mesherThreads, maxQueuedSections, textureEncodeThreads, enableStreamingTextureCompile);
         try {
             Path parent = file.getParent();
             if (parent != null) {
@@ -184,17 +234,31 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
         }
     }
 
-    private static void appendTextureEncodeThreadsOption(Path file, int textureEncodeThreads) {
-        String addition = """
-                # textureEncodeThreads: worker threads for KTX2 texture pre-caching/encoding (default 3; overridable via -Dvoxelc.texture.encode.threads)
-                textureEncodeThreads:%d
-                """.formatted(textureEncodeThreads);
+    private static void appendMissingOptions(
+            Path file,
+            boolean appendTextureThreads,
+            int textureEncodeThreads,
+            boolean appendEnableStreaming,
+            boolean enableStreamingTextureCompile) {
+        StringBuilder addition = new StringBuilder();
+        if (appendTextureThreads) {
+            addition.append("""
+                    # textureEncodeThreads: worker threads for KTX2 texture pre-caching/encoding (default 3; overridable via -Dvoxelc.texture.encode.threads)
+                    textureEncodeThreads:%d
+                    """.formatted(textureEncodeThreads));
+        }
+        if (appendEnableStreaming) {
+            addition.append("""
+                    # enableStreamingTextureCompile: allow runtime streaming KTX2 compile for uncached sprites (default true; overridable via -Dvoxelc.texture.streaming)
+                    enableStreamingTextureCompile:%s
+                    """.formatted(enableStreamingTextureCompile));
+        }
         try {
             String existing = Files.readString(file, StandardCharsets.UTF_8);
             String prefix = existing.isEmpty() || existing.endsWith("\n") ? "" : "\n";
             Files.writeString(file, existing + prefix + addition, StandardCharsets.UTF_8);
         } catch (IOException ex) {
-            LOGGER.warn("Failed to append textureEncodeThreads to {}: {}", file, ex.getMessage());
+            LOGGER.warn("Failed to append missing options to {}: {}", file, ex.getMessage());
         }
     }
 
@@ -216,5 +280,15 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textur
         } catch (NumberFormatException _) {
             return null;
         }
+    }
+
+    private static Boolean tryParseBoolean(String value) {
+        if ("true".equalsIgnoreCase(value)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return Boolean.FALSE;
+        }
+        return null;
     }
 }

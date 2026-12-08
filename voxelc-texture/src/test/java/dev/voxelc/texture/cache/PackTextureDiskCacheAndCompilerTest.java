@@ -280,6 +280,44 @@ class PackTextureDiskCacheAndCompilerTest {
         }
     }
 
+    @Test
+    void compressedSourceKeyHitsIndexWithoutRawPixelsAndMigratesV2Index(@TempDir Path tempDir) throws Exception {
+        PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "source_key_pack");
+        cache.beginLaunch();
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        ResolvedTextureRule opaqueRule = resolver.resolve("minecraft:block/stone", 16, 16, false);
+        ResolvedTextureRule cutoutRule = resolver.resolve("minecraft:block/stone", 16, 16, true);
+        byte[] fakePngBytes = "fake-compressed-png-stream-bytes".getBytes(StandardCharsets.UTF_8);
+        String sourceKey = PackTextureDiskCache.computeCompressedSourceKey(
+                "minecraft:block/stone", 16, 16, 1, fakePngBytes, null,
+                opaqueRule, cutoutRule, Ktx2TextureCodec.ENCODER_VERSION);
+        assertEquals(64, sourceKey.length());
+
+        SpriteCompileInput stone = new SpriteCompileInput(
+                "minecraft:block/stone", 16, 16, 1, makeSpriteRgba(16, 16, false, 11), null, false, null);
+        CompiledTextureArtifact compiled;
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 1)) {
+            compiled = compiler.compileSingleWithSourceKey(stone, sourceKey);
+            assertFalse(compiled.cacheHit());
+        }
+
+        // Reopen cache from disk (index.txt) and verify readBySourceKey hits with zero raw pixel hashing
+        PackTextureDiskCache reopened = new PackTextureDiskCache(tempDir, "source_key_pack");
+        var hit = reopened.readBySourceKey("minecraft:block/stone", sourceKey);
+        assertTrue(hit.isPresent(), "Reopened index.txt must hit by compressed sourceKey");
+        assertEquals(compiled.cacheKey(), hit.get().cacheKey());
+        assertFalse(hit.get().isCutout());
+        assertEquals(16, hit.get().entry().width());
+        assertTrue(Ktx2TextureCodec.hasValidKtx2Magic(hit.get().entry().colorKtx2()));
+
+        // Modified compressed PNG bytes must miss sourceKey lookup
+        String changedSourceKey = PackTextureDiskCache.computeCompressedSourceKey(
+                "minecraft:block/stone", 16, 16, 1,
+                "modified-png-stream".getBytes(StandardCharsets.UTF_8), null,
+                opaqueRule, cutoutRule, Ktx2TextureCodec.ENCODER_VERSION);
+        assertTrue(reopened.readBySourceKey("minecraft:block/stone", changedSourceKey).isEmpty());
+    }
+
     private static byte[] makeSpriteRgba(int w, int h, boolean cutout, int seed) {
         byte[] rgba = new byte[w * h * 4];
         for (int y = 0; y < h; y++) {

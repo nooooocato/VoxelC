@@ -1,12 +1,15 @@
 package dev.voxelc.adapter;
 
 import dev.voxelc.core.config.TerrainConfig;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 /**
- * Ordered client lifecycle participant notified synchronously on the 4 genuine 1-to-N cold-path
- * events: resource reloads, world unloads / dimension transitions, chunk column unloads, and
- * runtime configuration changes.
+ * Ordered client lifecycle participant notified on the 4 genuine 1-to-N cold-path
+ * events: resource reloads (optional off-main-thread {@link #prepareResourceReload} followed by
+ * synchronous {@link #onResourceReload} apply), world unloads / dimension transitions, chunk
+ * column unloads, and runtime configuration changes.
  */
 public interface ClientLifecycleParticipant {
 
@@ -23,6 +26,7 @@ public interface ClientLifecycleParticipant {
         private final long atlasViewHandle;
         private final long atlasSamplerHandle;
         private final ResourceManager resourceManager;
+        private final Map<ClientLifecycleParticipant, Object> preparedByParticipant;
         private boolean microLodRequiresRemesh;
 
         public ReloadContext(
@@ -32,11 +36,25 @@ public interface ClientLifecycleParticipant {
                 boolean microLodRequiresRemesh,
                 ResourceManager resourceManager
         ) {
+            this(frameIndex, atlasViewHandle, atlasSamplerHandle, microLodRequiresRemesh, resourceManager, Map.of());
+        }
+
+        public ReloadContext(
+                long frameIndex,
+                long atlasViewHandle,
+                long atlasSamplerHandle,
+                boolean microLodRequiresRemesh,
+                ResourceManager resourceManager,
+                Map<ClientLifecycleParticipant, Object> preparedByParticipant
+        ) {
             this.frameIndex = frameIndex;
             this.atlasViewHandle = atlasViewHandle;
             this.atlasSamplerHandle = atlasSamplerHandle;
             this.microLodRequiresRemesh = microLodRequiresRemesh;
             this.resourceManager = resourceManager;
+            this.preparedByParticipant = preparedByParticipant != null
+                    ? preparedByParticipant
+                    : new IdentityHashMap<>();
         }
 
         public long frameIndex() { return frameIndex; }
@@ -45,10 +63,25 @@ public interface ClientLifecycleParticipant {
         public boolean microLodRequiresRemesh() { return microLodRequiresRemesh; }
         public ResourceManager resourceManager() { return resourceManager; }
 
+        /** Returns the off-thread prepared payload produced by {@code participant}, or {@code null}. */
+        public Object preparedData(ClientLifecycleParticipant participant) {
+            return participant != null ? preparedByParticipant.get(participant) : null;
+        }
+
         /** Marks that Micro-LOD table compilation changed and requires an async shader reload. */
         public void markMicroLodRequiresRemesh() {
             this.microLodRequiresRemesh = true;
         }
+    }
+
+    /**
+     * Optional off-main-thread preparation executed on Minecraft's {@code backgroundExecutor}
+     * during {@link net.minecraft.server.packs.resources.PreparableReloadListener#reload}. Must not
+     * mutate live render-thread or Vulkan state; return an immutable prepared payload to be swapped
+     * atomically inside {@link #onResourceReload(ReloadContext)}.
+     */
+    default Object prepareResourceReload(ResourceManager resourceManager) {
+        return null;
     }
 
     /** Invoked synchronously on the render thread after {@code ATLAS} and {@code MODELS} reload. */

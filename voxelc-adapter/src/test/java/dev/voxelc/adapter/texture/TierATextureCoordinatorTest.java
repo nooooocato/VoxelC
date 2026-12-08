@@ -22,11 +22,26 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.vulkan.VK10;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
+import javax.imageio.ImageIO;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackResources;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -423,5 +438,150 @@ final class TierATextureCoordinatorTest {
             assertTrue(coordinator.resolveHandleForSprite("minecraft:block/stone", true).isTierA());
             assertTrue(coordinator.resolveHandleForSprite("minecraft:block/dirt", true).isTierA());
         }
+    }
+
+    @Test
+    void warmCacheHitsPerformZeroImageIoDecodesAndEvictUploadedKtx2BlobsFromHeap() throws Exception {
+        Path cacheDir = tempDir.resolve("hash-before-decode-cache");
+        Map<Identifier, byte[]> files = new LinkedHashMap<>();
+        files.put(Identifier.fromNamespaceAndPath("minecraft", "textures/block/stone.png"),
+                encodePng(16, 16, solidRgba(16, 16, 130, 130, 130, 255)));
+        files.put(Identifier.fromNamespaceAndPath("minecraft", "textures/block/oak_leaves.png"),
+                encodePng(16, 16, halfCutoutRgba(16, 16)));
+        byte[] animStrip = new byte[16 * 32 * 4];
+        System.arraycopy(solidRgba(16, 16, 200, 50, 50, 255), 0, animStrip, 0, 16 * 16 * 4);
+        System.arraycopy(solidRgba(16, 16, 50, 50, 200, 255), 0, animStrip, 16 * 16 * 4, 16 * 16 * 4);
+        files.put(Identifier.fromNamespaceAndPath("minecraft", "textures/block/beacon_anim.png"),
+                encodePng(16, 32, animStrip));
+        files.put(Identifier.fromNamespaceAndPath("minecraft", "textures/block/beacon_anim.png.mcmeta"),
+                "{\"animation\":{\"frametime\":4,\"interpolate\":true}}".getBytes(StandardCharsets.UTF_8));
+        // Sidecar should be skipped without decode
+        files.put(Identifier.fromNamespaceAndPath("minecraft", "textures/block/stone_n.png"),
+                encodePng(16, 16, solidRgba(16, 16, 128, 128, 255, 255)));
+
+        ResourceManager rm = inMemoryResourceManager(files);
+
+        // Cold pass: all 3 eligible sprites decode and encode
+        AtomicInteger coldDecodes = new AtomicInteger();
+        try (TierATextureCoordinator cold = new TierATextureCoordinator(cacheDir, 2)) {
+            cold.setPngDecodeObserverForTest(coldDecodes::incrementAndGet);
+            TierATextureCoordinator.PreparedReload prepared = cold.prepareResourceReload(rm, null);
+            assertEquals(3, prepared.summary().freshlyEncoded());
+            assertEquals(0, prepared.summary().cacheHits());
+            assertEquals(1, prepared.summary().skippedSidecars());
+            assertEquals(3, coldDecodes.get(), "Cold cache misses must decode each eligible PNG once");
+            cold.applyPreparedResourceReload(1L, prepared);
+            assertEquals(3, cold.prewarmedCount());
+        }
+
+        // Warm pass: 100% index.txt compressed-PNG hash hit -> ZERO ImageIO.read decodes!
+        AtomicInteger warmDecodes = new AtomicInteger();
+        RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+        BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+        TierATextureArrayPoolManager poolManager = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+        BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+        MacroMaskRegistry macroMasks = new MacroMaskRegistry();
+        DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+
+        try (TierATextureCoordinator warm = new TierATextureCoordinator(cacheDir, 2)) {
+            warm.attachGpuBackend(poolManager, (img, layer, mip, w, h, bytes) -> { }, DESKTOP_BC_NEGOTIATOR);
+            warm.setPngDecodeObserverForTest(warmDecodes::incrementAndGet);
+
+            TierATextureCoordinator.PreparedReload prepared = warm.prepareResourceReload(rm, null);
+            assertEquals(3, prepared.summary().cacheHits(), "Warm reload must hit all 3 sprites via index.txt");
+            assertEquals(0, prepared.summary().freshlyEncoded());
+            assertEquals(0, warmDecodes.get(), "Warm cache hits must perform ZERO ImageIO.read decodes");
+
+            warm.applyPreparedResourceReload(2L, prepared);
+            assertEquals(3, warm.prewarmedCount());
+
+            // Queue and promote all 3 -> prewarmedArtifacts must evict uploaded .ktx2 byte[] payloads!
+            warm.queuePrewarmedForPromotionForTest("minecraft:block/stone");
+            warm.queuePrewarmedForPromotionForTest("minecraft:block/oak_leaves");
+            warm.queuePrewarmedForPromotionForTest("minecraft:block/beacon_anim");
+            int promoted = warm.drainAndPromoteAtStage0(3L, 8, blockMaterials, macroMasks, animRegistry);
+            assertEquals(3, promoted);
+            assertEquals(0, warm.prewarmedCount(),
+                    "Uploaded .ktx2 byte[] artifacts must be evicted from prewarmedArtifacts immediately");
+            assertTrue(warm.isRegistered("minecraft:block/stone"));
+            assertTrue(warm.resolveHandleForSprite("minecraft:block/oak_leaves", true).isTierA());
+            assertEquals(1, animRegistry.activeCount(),
+                    "Warm cache hit must preserve .mcmeta animation spec without decoding PNG");
+        }
+    }
+
+    @Test
+    void progressMilestonesEmitEveryTenPercentOrTwoHundredSpritesWhenFreshlyEncoded() {
+        assertFalse(TierATextureCoordinator.shouldEmitProgressMilestone(0, 1000, 0, 0));
+        assertFalse(TierATextureCoordinator.shouldEmitProgressMilestone(50, 1000, 0, 0));
+        assertTrue(TierATextureCoordinator.shouldEmitProgressMilestone(100, 1000, 0, 0),
+                "10% boundary must emit milestone");
+        assertFalse(TierATextureCoordinator.shouldEmitProgressMilestone(150, 1000, 100, 1));
+        assertTrue(TierATextureCoordinator.shouldEmitProgressMilestone(200, 1000, 100, 1),
+                "20% boundary must emit milestone");
+        assertTrue(TierATextureCoordinator.shouldEmitProgressMilestone(200, 5000, 0, 0),
+                "200 newly encoded sprites must emit milestone even before 10%");
+    }
+
+    private static byte[] encodePng(int width, int height, byte[] rgba) throws Exception {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        int idx = 0;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int r = rgba[idx++] & 0xFF;
+                int g = rgba[idx++] & 0xFF;
+                int b = rgba[idx++] & 0xFF;
+                int a = rgba[idx++] & 0xFF;
+                img.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+            }
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(img, "PNG", baos);
+        return baos.toByteArray();
+    }
+
+    private static ResourceManager inMemoryResourceManager(Map<Identifier, byte[]> entries) {
+        return new ResourceManager() {
+            @Override
+            public Set<String> getNamespaces() {
+                return Set.of("minecraft");
+            }
+
+            @Override
+            public Optional<Resource> getResource(Identifier id) {
+                byte[] bytes = entries.get(id);
+                if (bytes == null) {
+                    return Optional.empty();
+                }
+                return Optional.of(new Resource(null, () -> new ByteArrayInputStream(bytes)));
+            }
+
+            @Override
+            public List<Resource> getResourceStack(Identifier id) {
+                return getResource(id).map(List::of).orElse(List.of());
+            }
+
+            @Override
+            public Map<Identifier, Resource> listResources(String prefix, Selector selector) {
+                Map<Identifier, Resource> out = new LinkedHashMap<>();
+                for (Map.Entry<Identifier, byte[]> e : entries.entrySet()) {
+                    if (e.getKey().getPath().startsWith(prefix + "/") && selector.isIncluded(e.getKey())) {
+                        byte[] bytes = e.getValue();
+                        out.put(e.getKey(), new Resource(null, () -> new ByteArrayInputStream(bytes)));
+                    }
+                }
+                return out;
+            }
+
+            @Override
+            public Map<Identifier, List<Resource>> listResourceStacks(String prefix, Selector selector) {
+                return Map.of();
+            }
+
+            @Override
+            public Stream<PackResources> listPacks() {
+                return Stream.empty();
+            }
+        };
     }
 }

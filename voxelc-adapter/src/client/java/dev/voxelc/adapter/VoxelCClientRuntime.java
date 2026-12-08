@@ -131,6 +131,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.sectionCompileHooks, this.skyAndCloudExtractor, this.resourcePackAssets, this.resolveBridge);
         Path textureCacheDir = gameDir != null ? gameDir.resolve(".voxelc-cache").resolve("textures") : null;
         this.tierATextureCoordinator = new TierATextureCoordinator(textureCacheDir, options.textureEncodeThreads());
+        this.tierATextureCoordinator.setStreamingCompilationEnabled(options.enableStreamingTextureCompile());
         this.gpuSession.setTierATextureCoordinator(this.tierATextureCoordinator);
         this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
                 (sprite, matId, varIndices) -> this.tierATextureCoordinator.ingestAtlasSprite(
@@ -307,12 +308,22 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                             }
                         },
                         // Participant #4: Clear GPU cutout-mask, animation, Tier A pool, and bindless registries (3-frame deferred reclaim).
-                        // Strict split: resource reload resets pack caches; world unload preserves them and retires only dynamic slots.
+                        // Strict split: resource reload prepares Tier A off-main-thread then atomically swaps; world unload preserves pack caches.
                         new ClientLifecycleParticipant() {
                             @Override
+                            public Object prepareResourceReload(net.minecraft.server.packs.resources.ResourceManager resourceManager) {
+                                return tierATextureCoordinator.prepareResourceReload(resourceManager, userTextureRules);
+                            }
+
+                            @Override
                             public void onResourceReload(ReloadContext ctx) {
-                                tierATextureCoordinator.onResourceReload(
-                                        ctx.frameIndex(), ctx.resourceManager(), userTextureRules);
+                                Object preparedObj = ctx.preparedData(this);
+                                if (preparedObj instanceof TierATextureCoordinator.PreparedReload prepared) {
+                                    tierATextureCoordinator.applyPreparedResourceReload(ctx.frameIndex(), prepared);
+                                } else {
+                                    tierATextureCoordinator.onResourceReload(
+                                            ctx.frameIndex(), ctx.resourceManager(), userTextureRules);
+                                }
                                 gpuSession.registrySync().clearOnResourceReload(
                                         ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle());
                             }

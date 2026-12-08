@@ -20,6 +20,7 @@ import dev.voxelc.texture.codec.TextureTranscodeTarget;
 import dev.voxelc.texture.codec.TranscodedMip;
 import dev.voxelc.texture.codec.TranscodedTexture;
 import dev.voxelc.texture.mask.BakedMacroMask;
+import dev.voxelc.texture.rule.ResolvedTextureRule;
 import dev.voxelc.texture.rule.TextureRuleConfig;
 import dev.voxelc.texture.rule.TextureRuleResolver;
 import java.nio.ByteBuffer;
@@ -34,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -97,15 +99,57 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     ) {
     }
 
+    /**
+     * Off-main-thread prepared reload snapshot produced by {@link #prepareResourceReload} on
+     * Minecraft's {@code backgroundExecutor} and swapped atomically in {@link #applyPreparedResourceReload}.
+     */
+    public static final class PreparedReload {
+        final PackTextureDiskCache diskCache;
+        final AsyncTextureCompiler compiler;
+        final Map<String, CompiledTextureArtifact> artifacts;
+        final Map<String, SpriteMcmetaAnimationSpec> animSpecs;
+        private final PrewarmSummary summary;
+
+        PreparedReload(
+                PackTextureDiskCache diskCache,
+                AsyncTextureCompiler compiler,
+                Map<String, CompiledTextureArtifact> artifacts,
+                Map<String, SpriteMcmetaAnimationSpec> animSpecs,
+                PrewarmSummary summary
+        ) {
+            this.diskCache = diskCache;
+            this.compiler = compiler;
+            this.artifacts = artifacts;
+            this.animSpecs = animSpecs;
+            this.summary = summary;
+        }
+
+        /** Returns the pre-cache statistics gathered during the off-thread prepare phase. */
+        public PrewarmSummary summary() {
+            return summary;
+        }
+    }
+
     private record MaterialSpriteBinding(int materialId, int[] variantIndices) {
     }
 
     private record AnimatedTierASprite(String spriteKey, int animSlot, SpriteMcmetaAnimationSpec spec) {
     }
 
+    private record SpritePrepareOutcome(
+            CompiledTextureArtifact artifact,
+            SpriteMcmetaAnimationSpec animSpec,
+            boolean skippedIneligible
+    ) {
+        static SpritePrepareOutcome ineligible() {
+            return new SpritePrepareOutcome(null, null, true);
+        }
+    }
+
     private final Path cacheRootDir;
     private final int workerThreads;
     private final AtomicLong reloadGeneration = new AtomicLong(1L);
+    private final AtomicBoolean launchGenerationCounted = new AtomicBoolean(false);
     private final Map<String, SpriteRegistration> modRegistrations = new ConcurrentHashMap<>();
     private final Map<String, Long> submittedGenerationByKey = new ConcurrentHashMap<>();
     private final Map<String, CompiledTextureArtifact> prewarmedArtifacts = new ConcurrentHashMap<>();
@@ -118,7 +162,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private final Map<String, CompletableFuture<CompiledTextureArtifact>> pendingFutures = new ConcurrentHashMap<>();
 
     private volatile boolean streamingCompilationEnabled = true;
-    private boolean launchGenerationCounted;
+    private volatile Runnable pngDecodeObserver;
     private volatile PackTextureDiskCache diskCache;
     private volatile AsyncTextureCompiler compiler;
     private volatile TierATextureArrayPoolManager poolManager;
@@ -142,16 +186,20 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         initCompiler(TextureRuleConfig.defaults(), DEFAULT_PACK_SCOPE);
     }
 
+    private PackTextureDiskCache createDiskCache(String packScope) {
+        PackTextureDiskCache cache = new PackTextureDiskCache(cacheRootDir, packScope);
+        if (launchGenerationCounted.compareAndSet(false, true)) {
+            cache.beginLaunch();
+        }
+        return cache;
+    }
+
     private synchronized void initCompiler(TextureRuleConfig rules, String packScope) {
         AsyncTextureCompiler prev = this.compiler;
         if (prev != null) {
             prev.close();
         }
-        PackTextureDiskCache cache = new PackTextureDiskCache(cacheRootDir, packScope);
-        if (!launchGenerationCounted) {
-            cache.beginLaunch();
-            launchGenerationCounted = true;
-        }
+        PackTextureDiskCache cache = createDiskCache(packScope);
         this.diskCache = cache;
         this.compiler = new AsyncTextureCompiler(cache, new TextureRuleResolver(rules), workerThreads);
     }
@@ -247,42 +295,268 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
 
     /**
      * Parallel batch pre-encoding executed during resource-pack loading so eligible block sprites
-     * are KTX2-encoded and persisted to disk before gameplay starts (warm reloads hit disk cache).
+     * are KTX2-encoded and persisted to disk before gameplay starts (warm reloads hit disk cache
+     * via compressed-PNG hash without invoking {@code ImageIO.read}).
      */
     public PrewarmSummary prewarmFromResourceManager(ResourceManager resourceManager) {
-        if (closed || resourceManager == null) {
+        PackTextureDiskCache activeCache = this.diskCache;
+        AsyncTextureCompiler activeCompiler = this.compiler;
+        if (closed || resourceManager == null || activeCache == null || activeCompiler == null) {
             return new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L);
         }
+        long gen = reloadGeneration.get();
+        Map<String, CompiledTextureArtifact> localArtifacts = new ConcurrentHashMap<>();
+        PrewarmSummary summary = prewarmInto(
+                resourceManager, activeCache, activeCompiler, localArtifacts, animSpecsByKey);
+        if (summary.freshlyEncoded() > 0) {
+            activeCache.flushManifest();
+        }
+        prewarmedArtifacts.putAll(localArtifacts);
+        for (String key : localArtifacts.keySet()) {
+            submittedGenerationByKey.put(key, gen);
+        }
+        return summary;
+    }
+
+    /**
+     * Off-main-thread resource reload preparation (intended for Minecraft's {@code backgroundExecutor}).
+     * Discovers block PNGs, performs compressed-PNG-hash {@code index.txt} lookups before any
+     * {@code ImageIO.read} decode, and compiles cache misses in bounded low-priority batches without
+     * mutating live render-thread state.
+     */
+    public PreparedReload prepareResourceReload(ResourceManager resourceManager, Path userRulesPath) {
+        if (closed) {
+            return new PreparedReload(
+                    null, null, Map.of(), Map.of(), new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L));
+        }
+        TextureRuleConfig rules = ResourcePackSpriteDecoder.loadRulesConfig(resourceManager, userRulesPath);
+        PackTextureDiskCache preparedCache = createDiskCache(DEFAULT_PACK_SCOPE);
+        AsyncTextureCompiler preparedCompiler = new AsyncTextureCompiler(
+                preparedCache, new TextureRuleResolver(rules), workerThreads);
+        Map<String, CompiledTextureArtifact> preparedArtifacts = new ConcurrentHashMap<>();
+        Map<String, SpriteMcmetaAnimationSpec> preparedAnimSpecs = new ConcurrentHashMap<>();
+
+        PrewarmSummary summary;
+        if (resourceManager != null) {
+            summary = prewarmInto(
+                    resourceManager, preparedCache, preparedCompiler, preparedArtifacts, preparedAnimSpecs);
+        } else {
+            summary = new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L);
+        }
+        persistOrPruneCache(preparedCache, resourceManager != null);
+
+        if (closed) {
+            preparedCompiler.close();
+            return new PreparedReload(
+                    null, null, Map.of(), Map.of(), new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L));
+        }
+        return new PreparedReload(preparedCache, preparedCompiler, preparedArtifacts, preparedAnimSpecs, summary);
+    }
+
+    /**
+     * Atomically applies an off-thread {@link PreparedReload} on {@code gameExecutor}, retiring old
+     * Tier A GPU pools, swapping prepared artifacts/animation specs, and re-submitting mod sprites.
+     */
+    public synchronized void applyPreparedResourceReload(long frameIndex, PreparedReload prepared) {
+        if (closed || prepared == null || prepared.compiler == null) {
+            if (prepared != null && prepared.compiler != null) {
+                prepared.compiler.close();
+            }
+            return;
+        }
+        long gen = reloadGeneration.incrementAndGet();
+        promotedSprites.clear();
+        prewarmedArtifacts.clear();
+        queuedPrewarmKeys.clear();
+        animSpecsByKey.clear();
+        readyPrewarmQueue.clear();
+        submittedGenerationByKey.clear();
+        materialBindingsByKey.clear();
+        animatedSprites.clear();
+        pendingFutures.clear();
+
+        TierATextureArrayPoolManager activePools = this.poolManager;
+        if (activePools != null) {
+            activePools.resetOnResourceReload(frameIndex);
+        }
+
+        AsyncTextureCompiler prevCompiler = this.compiler;
+        this.diskCache = prepared.diskCache;
+        this.compiler = prepared.compiler;
+        if (prevCompiler != null) {
+            prevCompiler.close();
+        }
+
+        prewarmedArtifacts.putAll(prepared.artifacts);
+        animSpecsByKey.putAll(prepared.animSpecs);
+        for (String key : prepared.artifacts.keySet()) {
+            submittedGenerationByKey.put(key, gen);
+        }
+
+        for (SpriteRegistration reg : modRegistrations.values()) {
+            boolean isCutout = ResourcePackSpriteDecoder.isCutoutAlphaProfile(reg.rgba8Pixels());
+            submitSpriteForTierA(SpriteCompileInput.fromRegistration(reg, isCutout, null));
+        }
+    }
+
+    /** Returns whether a structured progress milestone log should be emitted for freshly encoded sprites. */
+    static boolean shouldEmitProgressMilestone(
+            int freshlyEncoded,
+            int totalCandidates,
+            int lastLoggedEncoded,
+            int lastLoggedDecile) {
+        if (freshlyEncoded <= 0 || totalCandidates <= 0) {
+            return false;
+        }
+        int currentDecile = (int) ((freshlyEncoded * 10L) / totalCandidates);
+        boolean decileCrossed = currentDecile > lastLoggedDecile && currentDecile <= 10;
+        boolean countCrossed = (freshlyEncoded - lastLoggedEncoded) >= 200;
+        return decileCrossed || countCrossed;
+    }
+
+    private PrewarmSummary prewarmInto(
+            ResourceManager resourceManager,
+            PackTextureDiskCache activeCache,
+            AsyncTextureCompiler activeCompiler,
+            Map<String, CompiledTextureArtifact> artifactsOut,
+            Map<String, SpriteMcmetaAnimationSpec> animSpecsOut) {
         long startNanos = System.nanoTime();
         Map<Identifier, Resource> resources = resourceManager.listResources(
                 "textures/block", id -> id.getPath().endsWith(".png"));
-        List<SpriteCompileInput> inputs = new ArrayList<>();
+        List<Map.Entry<Identifier, Resource>> candidates = new ArrayList<>(resources.size());
         int skippedSidecars = 0;
-        int skippedIneligible = 0;
-
         for (Map.Entry<Identifier, Resource> entry : resources.entrySet()) {
-            Identifier id = entry.getKey();
-            String path = id.getPath();
-            if (isLabPbrSidecarPath(path)) {
+            if (isLabPbrSidecarPath(entry.getKey().getPath())) {
                 skippedSidecars++;
-                continue;
+            } else {
+                candidates.add(entry);
             }
-            SpriteCompileInput parsed = ResourcePackSpriteDecoder.decodeResourceSprite(
-                    resourceManager, id, entry.getValue(), animSpecsByKey);
-            if (parsed == null) {
-                skippedIneligible++;
-                continue;
-            }
-            inputs.add(parsed);
         }
 
-        PrewarmSummary summary = compilePrewarmBatch(inputs, resources.size(), skippedSidecars, skippedIneligible, startNanos);
+        int totalCandidates = candidates.size();
+        int batchSize = Math.max(workerThreads * 2, 6);
+        int cacheHits = 0;
+        int freshlyEncoded = 0;
+        int skippedIneligible = 0;
+        int lastLoggedEncoded = 0;
+        int lastLoggedDecile = 0;
+
+        for (int start = 0; start < totalCandidates; start += batchSize) {
+            int end = Math.min(totalCandidates, start + batchSize);
+            List<CompletableFuture<SpritePrepareOutcome>> batchFutures = new ArrayList<>(end - start);
+            for (int i = start; i < end; i++) {
+                Map.Entry<Identifier, Resource> entry = candidates.get(i);
+                batchFutures.add(activeCompiler.submitWorkerTask(() ->
+                        prepareSingleResourceSprite(resourceManager, entry.getKey(), entry.getValue(), activeCache, activeCompiler)));
+            }
+            for (CompletableFuture<SpritePrepareOutcome> future : batchFutures) {
+                SpritePrepareOutcome outcome = future.join();
+                if (outcome.skippedIneligible() || outcome.artifact() == null) {
+                    skippedIneligible++;
+                    continue;
+                }
+                CompiledTextureArtifact artifact = outcome.artifact();
+                artifactsOut.put(artifact.spriteKey(), artifact);
+                if (outcome.animSpec() != null && outcome.animSpec().isAnimated()) {
+                    animSpecsOut.put(artifact.spriteKey(), outcome.animSpec());
+                }
+                if (artifact.cacheHit()) {
+                    cacheHits++;
+                } else {
+                    freshlyEncoded++;
+                    if (shouldEmitProgressMilestone(
+                            freshlyEncoded, totalCandidates, lastLoggedEncoded, lastLoggedDecile)) {
+                        lastLoggedEncoded = freshlyEncoded;
+                        lastLoggedDecile = (int) ((freshlyEncoded * 10L) / totalCandidates);
+                        int percent = Math.min(100, (int) ((freshlyEncoded * 100L) / totalCandidates));
+                        LOGGER.info("VoxelC Tier A pre-cache progress: [{}/{}] {}%, threads={}",
+                                freshlyEncoded, totalCandidates, percent, workerThreads);
+                    }
+                }
+            }
+        }
+
+        long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+        PrewarmSummary summary = new PrewarmSummary(
+                resources.size(), cacheHits + freshlyEncoded, cacheHits, freshlyEncoded,
+                skippedSidecars, skippedIneligible, elapsedMs);
         LOGGER.info(
                 "VoxelC Tier A pre-cache complete: {}/{} block sprites cached (hits={}, encoded={}, skippedSidecars={}, skippedIneligible={}, threads={}) in {} ms.",
                 summary.prewarmedCount(), summary.totalDiscovered(),
                 summary.cacheHits(), summary.freshlyEncoded(),
                 summary.skippedSidecars(), summary.skippedIneligible(), workerThreads, summary.elapsedMs());
         return summary;
+    }
+
+    private SpritePrepareOutcome prepareSingleResourceSprite(
+            ResourceManager resourceManager,
+            Identifier pngId,
+            Resource pngResource,
+            PackTextureDiskCache activeCache,
+            AsyncTextureCompiler activeCompiler) {
+        ResourcePackSpriteDecoder.PreparedSpriteCandidate candidate =
+                ResourcePackSpriteDecoder.inspectResourceHeader(resourceManager, pngId, pngResource);
+        if (candidate == null) {
+            return SpritePrepareOutcome.ineligible();
+        }
+        TextureRuleResolver resolver = activeCompiler.ruleResolver();
+        ResolvedTextureRule opaqueRule = resolver.resolve(
+                candidate.spriteKey(), candidate.frameWidth(), candidate.frameHeight(), false);
+        ResolvedTextureRule cutoutRule = resolver.resolve(
+                candidate.spriteKey(), candidate.frameWidth(), candidate.frameHeight(), true);
+        String sourceKey = PackTextureDiskCache.computeCompressedSourceKey(
+                candidate.spriteKey(),
+                candidate.frameWidth(),
+                candidate.frameHeight(),
+                candidate.animFrames(),
+                candidate.pngBytes(),
+                candidate.mcmetaBytes(),
+                opaqueRule,
+                cutoutRule,
+                Ktx2TextureCodec.ENCODER_VERSION);
+
+        Optional<PackTextureDiskCache.SourceCachedEntry> cachedOpt =
+                activeCache.readBySourceKey(candidate.spriteKey(), sourceKey);
+        if (cachedOpt.isPresent()) {
+            PackTextureDiskCache.SourceCachedEntry hit = cachedOpt.get();
+            PackTextureDiskCache.CachedEntry entry = hit.entry();
+            ResolvedTextureRule effectiveRule = hit.isCutout() ? cutoutRule : opaqueRule;
+            CompiledTextureArtifact artifact = new CompiledTextureArtifact(
+                    candidate.spriteKey(),
+                    hit.cacheKey(),
+                    entry.width(),
+                    entry.height(),
+                    entry.animFrames(),
+                    effectiveRule,
+                    entry.colorKtx2(),
+                    entry.alphaKtx2(),
+                    entry.macroMask(),
+                    true);
+            return new SpritePrepareOutcome(artifact, candidate.animSpec(), false);
+        }
+
+        SpriteCompileInput input =
+                ResourcePackSpriteDecoder.decodeCandidateToCompileInput(candidate, pngDecodeObserver);
+        if (input == null) {
+            return SpritePrepareOutcome.ineligible();
+        }
+        CompiledTextureArtifact compiled = activeCompiler.compileSingleWithSourceKey(input, sourceKey);
+        return new SpritePrepareOutcome(compiled, candidate.animSpec(), false);
+    }
+
+    private static void persistOrPruneCache(PackTextureDiskCache activeCache, boolean hasResourceManager) {
+        if (activeCache == null) {
+            return;
+        }
+        try {
+            if (hasResourceManager) {
+                activeCache.pruneOrphans(ORPHAN_GC_LAUNCH_WINDOW);
+            } else {
+                activeCache.flushManifest();
+            }
+        } catch (RuntimeException ex) {
+            LOGGER.warn("VoxelC Tier A disk cache manifest/prune skipped: {}", ex.getMessage());
+        }
     }
 
     /** Pre-encodes an explicit batch of {@link SpriteCompileInput}s synchronously across worker threads. */
@@ -567,6 +841,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
                 colorAlloc.textureHandle(), alphaHandle, animSlot, macroMaskId,
                 artifact.animFrames(), artifact.width(), artifact.height());
         promotedSprites.put(key, promoted);
+        prewarmedArtifacts.remove(key);
+        queuedPrewarmKeys.remove(key);
 
         applyBindings(key, promoted, blockMaterials);
         return true;
@@ -668,53 +944,27 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     }
 
     /**
-     * Retires old Tier A pools, reloads 3-tier JSON texture rules, clears pack-scoped sprite state,
-     * prunes orphaned cache generations, runs parallel batch pre-caching of all eligible block
-     * sprites from {@code resourceManager}, and re-submits explicitly registered mod sprites.
+     * Synchronous resource reload wrapper combining {@link #prepareResourceReload} and
+     * {@link #applyPreparedResourceReload} (used by Stage-0 fallback reloads and headless tests).
      */
-    public synchronized void onResourceReload(long frameIndex, ResourceManager resourceManager, Path userRulesPath) {
+    public void onResourceReload(long frameIndex, ResourceManager resourceManager, Path userRulesPath) {
         if (closed) {
             return;
         }
-        reloadGeneration.incrementAndGet();
-        promotedSprites.clear();
-        prewarmedArtifacts.clear();
-        queuedPrewarmKeys.clear();
-        animSpecsByKey.clear();
-        readyPrewarmQueue.clear();
-        submittedGenerationByKey.clear();
-        materialBindingsByKey.clear();
-        animatedSprites.clear();
-        pendingFutures.clear();
+        PreparedReload prepared = prepareResourceReload(resourceManager, userRulesPath);
+        applyPreparedResourceReload(frameIndex, prepared);
+    }
 
-        TierATextureArrayPoolManager activePools = this.poolManager;
-        if (activePools != null) {
-            activePools.resetOnResourceReload(frameIndex);
-        }
+    /** Installs a test observer invoked strictly when {@code ImageIO.read} PNG decoding runs. */
+    void setPngDecodeObserverForTest(Runnable observer) {
+        this.pngDecodeObserver = observer;
+    }
 
-        TextureRuleConfig rules = ResourcePackSpriteDecoder.loadRulesConfig(resourceManager, userRulesPath);
-        initCompiler(rules, DEFAULT_PACK_SCOPE);
-
-        if (resourceManager != null) {
-            prewarmFromResourceManager(resourceManager);
-        }
-
-        for (SpriteRegistration reg : modRegistrations.values()) {
-            boolean isCutout = ResourcePackSpriteDecoder.isCutoutAlphaProfile(reg.rgba8Pixels());
-            submitSpriteForTierA(SpriteCompileInput.fromRegistration(reg, isCutout, null));
-        }
-
-        PackTextureDiskCache activeCache = this.diskCache;
-        if (activeCache != null) {
-            try {
-                if (resourceManager != null) {
-                    activeCache.pruneOrphans(ORPHAN_GC_LAUNCH_WINDOW);
-                } else {
-                    activeCache.flushManifest();
-                }
-            } catch (RuntimeException ex) {
-                LOGGER.warn("VoxelC Tier A disk cache manifest/prune skipped: {}", ex.getMessage());
-            }
+    /** Queues a prewarmed sprite directly for Stage-0 promotion (package-private test helper). */
+    void queuePrewarmedForPromotionForTest(String spriteKey) {
+        CompiledTextureArtifact prewarmed = prewarmedArtifacts.get(spriteKey);
+        if (prewarmed != null && queuedPrewarmKeys.add(spriteKey)) {
+            readyPrewarmQueue.add(prewarmed);
         }
     }
 

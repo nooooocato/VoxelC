@@ -14,13 +14,20 @@ import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -354,6 +361,55 @@ final class ClientLifecycleBusTest {
             runtime.lifecycleBus().onResourceManagerReload(null);
             assertEquals(0, sync.macroMaskRegistry().size(),
                     "onResourceReload must clear CutoutAlphaMaskRegistry");
+        }
+    }
+
+    @Test
+    void preparableReloadListenerRunsPrepareOffGameExecutorAndApplyOnGameExecutor() throws Exception {
+        assertTrue(PreparableReloadListener.class.isAssignableFrom(ClientLifecycleBus.class),
+                "ClientLifecycleBus must implement PreparableReloadListener");
+        assertFalse(ResourceManagerReloadListener.class.isAssignableFrom(ClientLifecycleBus.class),
+                "ClientLifecycleBus must NOT implement synchronous ResourceManagerReloadListener");
+
+        AtomicReference<String> prepareThread = new AtomicReference<>();
+        AtomicReference<String> applyThread = new AtomicReference<>();
+        AtomicReference<Object> receivedPrepared = new AtomicReference<>();
+
+        ClientLifecycleParticipant asyncParticipant = new ClientLifecycleParticipant() {
+            @Override
+            public Object prepareResourceReload(ResourceManager resourceManager) {
+                prepareThread.set(Thread.currentThread().getName());
+                return "prepared-tier-a-bundle";
+            }
+
+            @Override
+            public void onResourceReload(ReloadContext context) {
+                applyThread.set(Thread.currentThread().getName());
+                receivedPrepared.set(context.preparedData(this));
+            }
+        };
+
+        ClientLifecycleBus bus = new ClientLifecycleBus(
+                () -> 77L,
+                () -> new HostGraphicsPort.SamplerImageHandles(0x11L, 0x22L),
+                List.of(asyncParticipant));
+
+        ExecutorService bgExec = Executors.newSingleThreadExecutor(r -> new Thread(r, "test-bg-executor"));
+        ExecutorService gameExec = Executors.newSingleThreadExecutor(r -> new Thread(r, "test-game-executor"));
+        try {
+            PreparableReloadListener.SharedState sharedState = new PreparableReloadListener.SharedState(null);
+            PreparableReloadListener.PreparationBarrier barrier = CompletableFuture::completedFuture;
+            bus.reload(sharedState, bgExec, barrier, gameExec).get(10, TimeUnit.SECONDS);
+
+            assertEquals("test-bg-executor", prepareThread.get(),
+                    "PreparableReloadListener.prepare must run off gameExecutor on backgroundExecutor");
+            assertEquals("test-game-executor", applyThread.get(),
+                    "PreparableReloadListener.apply must run on gameExecutor");
+            assertEquals("prepared-tier-a-bundle", receivedPrepared.get(),
+                    "Prepared payload must flow from prepare phase into apply ReloadContext");
+        } finally {
+            bgExec.shutdownNow();
+            gameExec.shutdownNow();
         }
     }
 

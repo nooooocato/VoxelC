@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -28,11 +29,14 @@ final class VoxelCOptionsTest {
         assertEquals(VoxelCOptions.DEFAULT_MAX_QUEUED_SECTIONS, options.maxQueuedSections());
         assertEquals(VoxelCOptions.DEFAULT_TEXTURE_ENCODE_THREADS, options.textureEncodeThreads());
         assertEquals(3, options.textureEncodeThreads());
+        assertTrue(options.enableStreamingTextureCompile(),
+                "enableStreamingTextureCompile should default to true");
 
         String text = Files.readString(file);
         assertTrue(text.contains("mesherThreads:3"));
         assertTrue(text.contains("maxQueuedSections:1024"));
         assertTrue(text.contains("textureEncodeThreads:3"));
+        assertTrue(text.contains("enableStreamingTextureCompile:true"));
     }
 
     @Test
@@ -85,5 +89,28 @@ final class VoxelCOptionsTest {
         assertEquals(1, single.mesherThreads());
         assertEquals(1, single.backgroundMesherThreads());
         assertEquals(1, single.priorityMesherThreads());
+    }
+
+    @Test
+    void parsesStreamingOptionAppendsOnLegacyUpgradeAndHonorsSystemPropertyOverride(@TempDir Path gameDir)
+            throws Exception {
+        Path file = gameDir.resolve(VoxelCOptions.FILE_NAME);
+        Files.writeString(file, "mesherThreads:4\ntextureEncodeThreads:2\n");
+
+        VoxelCOptions upgraded = VoxelCOptions.loadOrCreate(gameDir, 16, null, null, null);
+        assertTrue(upgraded.enableStreamingTextureCompile());
+        assertTrue(Files.readString(file).contains("enableStreamingTextureCompile:true"),
+                "Legacy VoxelCoptions.txt missing enableStreamingTextureCompile should be upgraded");
+
+        Files.writeString(file, "mesherThreads:4\ntextureEncodeThreads:2\nenableStreamingTextureCompile:false\n");
+        VoxelCOptions disabledFromFile = VoxelCOptions.loadOrCreate(gameDir, 16, null, null, null);
+        assertFalse(disabledFromFile.enableStreamingTextureCompile());
+
+        VoxelCOptions overriddenTrue = VoxelCOptions.loadOrCreate(gameDir, 16, null, null, "true");
+        assertTrue(overriddenTrue.enableStreamingTextureCompile());
+
+        VoxelCOptions overriddenFalse = VoxelCOptions.loadOrCreate(gameDir, 16, null, null, "false");
+        assertFalse(overriddenFalse.enableStreamingTextureCompile());
+        assertEquals("voxelc.texture.streaming", VoxelCOptions.PROP_ENABLE_STREAMING_TEXTURE_COMPILE);
     }
 }

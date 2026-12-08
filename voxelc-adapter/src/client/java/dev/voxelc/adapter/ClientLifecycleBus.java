@@ -2,23 +2,28 @@ package dev.voxelc.adapter;
 
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.config.TerrainConfig;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 
 /**
- * Synchronous, ordered 1-to-N cold-path lifecycle bus coordinating:
+ * Ordered 1-to-N cold-path lifecycle bus coordinating:
  * <ol>
- *   <li>{@link #triggerResourceReload(ResourceManager)} (Fabric {@code v1} reload + Stage 0 fallback)</li>
+ *   <li>Async {@link PreparableReloadListener} resource reload (off-main-thread prepare on
+ *       {@code backgroundExecutor} + atomic apply on {@code gameExecutor}, plus Stage-0 fallback)</li>
  *   <li>{@link #onWorldUnload()} (with idempotency guard against consecutive 3x disconnect hooks)</li>
  *   <li>{@link #onChunkUnload(int, int)}</li>
  *   <li>{@link #onConfigChanged(TerrainConfig)}</li>
  * </ol>
  */
-public final class ClientLifecycleBus implements ResourceManagerReloadListener {
+public final class ClientLifecycleBus implements PreparableReloadListener {
 
     private final LongSupplier frameIndexSupplier;
     private final Supplier<HostGraphicsPort.SamplerImageHandles> atlasHandlesSupplier;
@@ -37,6 +42,19 @@ public final class ClientLifecycleBus implements ResourceManagerReloadListener {
     }
 
     @Override
+    public CompletableFuture<Void> reload(
+            SharedState currentReload,
+            Executor backgroundExecutor,
+            PreparationBarrier preparationBarrier,
+            Executor gameExecutor
+    ) {
+        ResourceManager resourceManager = currentReload != null ? currentReload.resourceManager() : null;
+        return CompletableFuture.supplyAsync(() -> prepareParticipants(resourceManager), backgroundExecutor)
+                .thenCompose(preparationBarrier::wait)
+                .thenAcceptAsync(prepared -> applyPreparedReload(resourceManager, prepared), gameExecutor);
+    }
+
+    /** Convenience synchronous reload entry point for Stage-0 fallback and headless tests. */
     public void onResourceManagerReload(ResourceManager resourceManager) {
         triggerResourceReload(resourceManager);
     }
@@ -46,15 +64,34 @@ public final class ClientLifecycleBus implements ResourceManagerReloadListener {
         triggerResourceReload(null);
     }
 
-    /** Runs the ordered {@link ClientLifecycleParticipant#onResourceReload} sequence synchronously. */
+    /** Runs participant prepare and apply synchronously on the calling thread. */
     public void triggerResourceReload(ResourceManager resourceManager) {
+        Map<ClientLifecycleParticipant, Object> prepared = prepareParticipants(resourceManager);
+        applyPreparedReload(resourceManager, prepared);
+    }
+
+    private Map<ClientLifecycleParticipant, Object> prepareParticipants(ResourceManager resourceManager) {
+        Map<ClientLifecycleParticipant, Object> prepared = new IdentityHashMap<>();
+        for (ClientLifecycleParticipant participant : participants) {
+            Object payload = participant.prepareResourceReload(resourceManager);
+            if (payload != null) {
+                prepared.put(participant, payload);
+            }
+        }
+        return prepared;
+    }
+
+    private void applyPreparedReload(
+            ResourceManager resourceManager,
+            Map<ClientLifecycleParticipant, Object> prepared
+    ) {
         long frameIndex = Math.max(0L, frameIndexSupplier.getAsLong());
         HostGraphicsPort.SamplerImageHandles atlas = atlasHandlesSupplier.get();
         long atlasView = atlas != null ? atlas.imageViewHandle() : 0L;
         long atlasSampler = atlas != null ? atlas.samplerHandle() : 0L;
 
         ClientLifecycleParticipant.ReloadContext context = new ClientLifecycleParticipant.ReloadContext(
-                frameIndex, atlasView, atlasSampler, false, resourceManager);
+                frameIndex, atlasView, atlasSampler, false, resourceManager, prepared);
         for (ClientLifecycleParticipant participant : participants) {
             participant.onResourceReload(context);
         }

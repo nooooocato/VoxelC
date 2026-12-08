@@ -7,11 +7,11 @@
 - [x] Task: 落地 `FrameResourceTable` 泛化的统一配置表脊柱（`voxelc-api` 纯 JDK `ReloadImpact` + `enum ConfigKey` `~22` 项含 `byte layerMask` `[BUILTIN..SESSION]` + `ConfigTable` `int[COUNT]` 原始数组与 6 行位异或 `diffImpact`；`voxelc-agent` `RuntimeConfigSchema` 遍历 `ConfigKey` 瘦身 `~290L` 且 `POST /api/config` 仅写 `SESSION` 层；`voxelc-core` 纯内存 `ConfigResolver` + 5 序号 `VulkanCapabilityClamp` [`0` `Files.*`, `0` `ShaderPack*`]；`voxelc-adapter` `GsonConfigStore` 用 `~18L` `Gson` `JsonObject` `deepMerge` 处理 `lod.json`/`defaults.json`/`client.json` [损坏先备 `.bak`，`PACK` 仅限 3 个美术倍率键]，物理删除 `TerrainConfig`、`VoxelCOptions` 与 `voxelc-texture` `MiniJsonParser`） 7e931bd
 - [x] Task: 实现无状态 `LodParameterSolver`（从 `ConfigTable` 原始位计算 $f_y = \frac{1}{2}H|P_{11}|$, $\epsilon_{\text{px}}$, $k_{\text{micro}}/k_{\text{macro}}/\text{mipLodBias}$ 及 `float[6]` 环半径 -> 写归一化增益入 `tuningParams.z`、接入 Stream-0 Tier-A `LiveTierAVulkanOps` `VkSampler` `mipLodBias`/`maxAnisotropy`），并修复 `blit_voxel.slang:160-166` 导数除 `2^L` 导致的 `-L` 级 Mip 跳变 9500890
 
-## Phase 1: 64B `SectionMeta` V4（`22b/16b` 寻址 + `>65,535` 续接切片支持 + `worldFrame16` 修改戳）与双 PSO `LOD 0..5` 缩放
+## Phase 1: 64B `SectionMeta` V4（`22b/16b` 寻址 + `>65,535` 续接切片支持 + `worldFrame16` 修改戳）与双 PSO `LOD 0..5` 缩放 [checkpoint: 061dca6]
 *Goal: 直接消费 Stage 1 的 40-bit `VisBuffer64`，原生支持 `>65,535` 面重度模组区块的 CPU 续接 `ownerSlot`（共享 `lightGridSlot`、`0` GPU ABI 改动），在 `VmaVulkanRuntime` 自举 `worldFrame16` 写入 `+28 packedModifyStamps`，打通 `1 << lod` 缩放、蓝噪声过渡与高空 `|V_y|` 植被顶面染色混合。*
 
-- [ ] Task: 落地 64B `SectionMetaLayout` V4（`LOD 0..7`、`worldFrame16 -> +28 packedModifyStamps`、24-bit `biomePaletteSlot`、CPU 误差分区续接 `ownerSlot` 链）与 `quad_setup*` / `blit_voxel` `LOD` 缩放、蓝噪声渐变及 `|V_y|` 俯视防隐形染色
-  - [ ] 编写失败单测与 SPIR-V 契约测试：校验常规单槽 1:1 直存、`>65,535` 面多槽续接 `0` 丢面且不重复分配 `LightGrid`、`720p` vs `4K` 等像素误差、`0/0` spill、`Local Memory == 0 B` 与 `<= 64` VGPR 目标
+- [x] Task: 落地 64B `SectionMetaLayout` V4（`LOD 0..7`、`worldFrame16 -> +28 packedModifyStamps`、24-bit `biomePaletteSlot`、CPU 误差分区续接 `ownerSlot` 链）与 `quad_setup*` / `blit_voxel` `LOD` 缩放、蓝噪声渐变及 `|V_y|` 俯视防隐形染色 061dca6
+  - [x] 编写失败单测与 SPIR-V 契约测试：校验常规单槽 1:1 直存、`>65,535` 面多槽续接 `0` 丢面且不重复分配 `LightGrid`、`720p` vs `4K` 等像素误差、`0/0` spill、`Local Memory == 0 B` 与 `<= 64` VGPR 目标 061dca6
 
 ## Phase 2: `BlockStateDescriptorTable`、8GB 安全 `SizeClassSlabAllocator`（`<= 1.8 GiB`）、`Set 0 [18..19]` 双采样器 `ClipmapVolume3D` 与 `worldEpoch` 异步 DMA
 *Goal: 保留零薄墙漏光的 `10: uLightGridWords` 近景光照，将 `Sampler3D`（`18=LINEAR` + `19=MAX` 共用 24 MiB 视图）100% 专供可动态太阳重照亮的环形 `ClipmapVolume3D`，并用带单队列别名与跨维度 `worldEpoch` 围栏的 `VulkanDevice.transferQueue()` 卸载上传。*

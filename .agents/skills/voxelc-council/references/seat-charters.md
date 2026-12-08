@@ -28,9 +28,12 @@ Topic under consideration: <TOPIC>
 Your job:
 1. Check `conductor/decisions/ACTIVE.md` (and `conductor/decisions/archive/` ONLY if an active or related historical decision is referenced) plus `conductor/architecture-paradigms.md` and `build/reports/atlas/index.md` (if present).
 2. Inspect the actual Java / Slang files in this repo touched by <TOPIC>.
-3. Post a <= 20-line Grounding Brief covering:
+3. Post a <= 25-line Grounding & 3-State Metabolism Brief covering:
    - Exact existing classes, interfaces, 4-Port boundaries, GPU struct layouts (`v2_types.slang`), or pass budgets currently in place.
-   - Active decisions in `ACTIVE.md` relevant to <TOPIC>, explicitly flagging any entry whose `失效/重审触发器 (Kill-Switch)` has already been triggered by current project progress.
+   - **Mandatory Per-Meeting 3-State Audit of `conductor/decisions/ACTIVE.md`** (audit EVERY entry regardless of whether `ACTIVE.md` is below the 15-entry cap):
+     * `[KILL_SWITCH_HIT]`: Entry whose `失效/重审触发器` or assumption has been invalidated by live metrics/code (unlocked for council overturn).
+     * `[GRADUATED_TO_CI]`: Entry whose implementation is 100% merged on `main`, reflected in `conductor/architecture-paradigms.md`, and mechanically enforced by `javac` / `ArchitectureBoundaryGuardTest` / L1 `contractTest` (ready for `scribe` to archive to `conductor/decisions/archive/`).
+     * `[PARTIALLY_STALE]`: Entry listing already-archived tracks or overlapping with `<TOPIC>` (ready for `scribe` to refresh/merge in place rather than stacking duplicate DEC IDs).
 4. During debate: Do NOT argue subjective product direction. Only step in when an expert cites non-existent APIs, misstates VGPR/layout/module facts, or treats an expired Tier-2 decision as unbreakable law.
 ```
 

@@ -2,9 +2,9 @@
 
 **Track ID:** `world_streaming_lod_v4_20261203`  
 **Track Type:** Core Canvas Feature + Architectural Refactor  
-**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-02]`, `[DEC-20261207-03]`, `[DEC-20261207-05]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
-**Prerequisite Baseline:** `track0_anti_bloat_sanitization_20261207`, `stage1_tile_dispatch_and_blit_opt_20261206` (`40-bit VisBuffer64 = revZ24 + 22b/16b`, runtime `maxResidentSections` decoupling, `LOD`-scaled 3-FMA `BLIT_VOXEL` solver), and `dual_tier_texture_contract_p0_20261204` Phase 3/4 (in-place `Set 0 [9, 14]` macro-masks, `BC7/BC4` KTX2).  
-**Priority:** **Priority 3** — Executes **ahead of** `Stage 2` and `Stage 3` to weld shut the 128–256 chunk zero-drop "Photoshop 1.0" voxel canvas within an 8 GB VRAM envelope.
+**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-02]`, `[DEC-20261207-03]`, `[DEC-20261207-05]`, `[DEC-20261208-02]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
+**Prerequisite Baseline:** `track0_anti_bloat_sanitization_20261207`, `stage1_tile_dispatch_and_blit_opt_20261206`, `exhaustive_frame_table_p0_20261208`, `dual_tier_texture_contract_p0_20261204`, and `p2_stabilization_and_mip_lod_20261208` (async `PreparableReloadListener`, layout-safe `Set 2` multi-pool spill, `DebugViewMode.TEXTURE_MIP_LOD` + `PixelXRayReport.LodProbe`).  
+**Priority:** **Priority 3** — Executes **ahead of** `P3.5 frapi_ctm`, `Stage 2`, and `Stage 3` to weld shut the 128–256 chunk zero-drop "Photoshop 1.0" voxel canvas within an 8 GB VRAM envelope.
 
 ## 1. Overview
 This track closes VoxelC's foundational world canvas—eliminating missing-section upload loss, heap retention spikes, and `TreeMap` flight fragmentation while unlocking 64–256+ chunk Clipmap horizons, dedicating dual-sampler (`LINEAR` + `MAX`) `Sampler3D` TMU silicon to a dynamic-sun-relightable toroidal `ClipmapVolume3D` (`Set 0 bindings 18..19`), and offloading PCIe uploads onto Mojang Renderpearl's idle `VulkanDevice.transferQueue()`:
@@ -19,26 +19,32 @@ This track closes VoxelC's foundational world canvas—eliminating missing-secti
 
 ## 2. Functional Requirements
 
+### FR-0: Phase-0 Anti-Shotgun Seams (`SectionResidencyCoordinator` & Declarative `Set-0/Set-2` Schema) (`[DEC-20261208-02]`)
+- Extract legacy section-residency lifecycle out of `GpuRenderSession` (`908L -> ~600L`) into a clean `SectionResidencyCoordinator` seam before swapping in `ChunkResidencyTable`, keeping `GpuRenderSession` focused on frame execution.
+- Establish a single declarative `Set 0 / Set 2` persistent binding table in `voxelc-core` verified against / feeding `frame_bindings.slang`, `DescriptorPlanBuilder`, and `ReproBundleCodec` so adding `Set 0 [18..19]` here (and `[20]` in Stage 2) requires zero 4-file manual drift.
+
 ### FR-1: 64B `SectionMeta` V4, 1:1 `22b/16b` Slot Mapping, `worldFrame16` Stamps & Dual-PSO LOD Scaling
 - Seed monotonic `uint16` `worldFrame16` in `VmaVulkanRuntime` and stamp `SectionMeta.+28 packedModifyStamps` on every geometry upload, slot recycle, Clipmap LOD swap, and `updateSectionLighting` call (`1:1` `ownerSlot` mapping up to `65,536` quads/slot).
 - Scale section basis vectors `stepX/Y/Z` in `quad_setup.slang` and AABBs in `quad_setup_general.slang` by `float(1u << unpackSectionLod(meta))`; add blue-noise dither cross-fade and `biomePaletteSlot == 0xFFFFFFu` fallback in `blit_voxel.slang`.
 
 ### FR-2: Unified `BlockStateDescriptorTable` & Micro-LOD V3 Continuity (`voxelc-core` + `voxelc-adapter`)
-- Bake dense palette-indexed `BlockStateDescriptorTable` on resource reload (fusing `BlockMaterialRegistry`, `VanillaModelPrototypeScanner`, `MicroLodGsonLoader`, and `P4` `MacroBlockMaskBaker` `opaqueRatio`), guaranteeing seamless `LOD 0 <-> LOD 1..5` foliage/water/glass transitions.
+- Bake dense palette-indexed `BlockStateDescriptorTable` on resource reload (fusing `BlockMaterialRegistry`, `VanillaModelPrototypeScanner`, `MicroLodGsonLoader`, and `P4` `MacroBlockMaskBaker` `opaqueRatio`, **plus a reload-baked `requiresFrapiEmit` boolean bit** so `P3.5` `frapi_ctm` achieves O(1) table-driven vanilla fast-path gating with zero per-voxel `instanceof` checks), guaranteeing seamless `LOD 0 <-> LOD 1..5` foliage/water/glass transitions.
 
 ### FR-3: 8GB-Bounded `SizeClassSlabAllocator`, `Set 0 [18..19]` `ClipmapVolume3D` & `worldEpoch`-Fenced Async DMA
 - **`SizeClassSlabAllocator` & `<= 1.8 GiB` 8GB VRAM Cap**: $O(1)$ `2^n` slabs (`64..65,536` quads, `0` external fragmentation), decoupled Stream-0 / Stream-1 / `LightGrid` / `BiomePalette` capacities (`AdaptiveParameterSolver` enforcing `<= 1.8 GiB` total Arena V3 + 3D Volume footprint on 8 GB GPUs), and LOD-weighted high-water guards protecting near `LOD 0` sections.
 - **`Set 0 [18..19]` Toroidal `ClipmapVolume3D` (`SET0_BINDING_COUNT = 20`)**: Bind `18 = uClipmapVolume3D` (`LINEAR`) and `19 = uClipmapVolume3DMax` (`MAX` reduction sharing the same `24 MiB` `R8G8B8A8_UNORM` `VkImageView`, `< 48 KB/frame` dirty toroidal slice updates using integer `camSection & (volSecDim - 1)` wrap + cleared 1-texel guard band + amortized `~0.03 ms` sun-change relight).
 - **Host `VulkanDevice.transferQueue()` Async DMA + Portal Safety**: Verify `transferQueue.vkQueue().address() != graphicsQueue.vkQueue().address()` (falling back to main-thread `RingStagingBelt` when aliased); tag DMA batches with `worldEpoch`, drop stale jobs, and fence `timelineSemaphore` before `resetWorld()` slab reuse so cross-dimension portal transitions never corrupt spawn chunks; emit `VulkanSync2` Release/Acquire QFOT barriers.
 
-### FR-4: Authoritative Event-Driven COW Streaming, `SectionCompilerMixin` `cir` Guard & Stateless `CameraView`
+### FR-4: Authoritative Event-Driven COW Streaming, `18^3` `±1` Halo Snapshot, `SectionCompilerMixin` `cir` Guard & Stateless `CameraView`
 - Drive `ChunkResidencyTable` and `WorldStreamingScheduler` via `long` dirty coordinates + main-thread COW `PalettedContainer.copy()` `VoxelSectionSnapshot` DTO pushes (`0` retained `RenderSectionRegion` heap objects, `VelocityPredictor`, Coarse-Before-Fine).
+- **`P3.5` Zero-Rework Halo Contract (`[DEC-20261208-02]`)**: `VoxelSectionSnapshot` MUST capture a full **`±1`-block 3D neighborhood halo (`18 × 18 × 18`, including all 6 face slabs, 12 edges, and 8 diagonal corners + biome + packed light)** so both `LOD 0` AO/face-culling and `P3.5`'s `SnapshotBlockView implements BlockAndTintGetter` (Continuity `connect=` diagonal CTM rules) work off the immutable snapshot with zero main-thread/world-chunk locks.
 - Remove parasitic `region` extraction & `MissingSectionVisitor`, **retaining `SectionCompilerMixin` `cir` Vanilla compile cancellation** when VoxelC is active (`OFF`/`F10` restores Vanilla rebuilds); mask `LOD >= 1` Clipmap rendering when `F10` `diffCompare == true`; parameterize `SectionVisibilityTraverser` over stateless `CameraView`.
 
-### FR-5: Multi-Scale Clipmap Voxel LOD (`LOD 0..5`) & `.vclod` LZ4 SSD-Safe Disk Cache
+### FR-5: Multi-Scale Clipmap Voxel LOD (`LOD 0..5`), Zero-Hot-VGPR `DebugViewMode.GEOMETRY_LOD` & `.vclod` LZ4 Cache
 - Deliver `LOD 0..5` (`1m..32m`) `>= 2`-chunk hysteresis rings + surface-preserving `MacroVoxelDownsampler`, and LZ4 `.vclod` region cache with 4-layer SSD wear protection + deterministic flush on `onWorldUnload` / client shutdown.
+- **Zero-Hot-VGPR `DebugViewMode.GEOMETRY_LOD` (`id = 12`, `writesDepth = false`, `dispatchesTranslucent = false`) & `xray` `clipmapLod`**: Implement Clipmap ring (`0..5` from `SectionMeta.lodAndFlags`) + Stream 1 `LOD_ACTION_*` visualization solely inside cold `debug_blit.slang` (`0` edits / `0` VGPRs on `BLIT_VOXEL`/`BLIT_GENERAL`/`RASTER_TRANSLUCENT`, automatic `VoxelCDebugCli capture --view GEOMETRY_LOD` support) and populate `PixelXRayReport.LodProbe.clipmapLod` (`0..5`) in `VoxelCDebugCli xray`.
 
 ## 3. Acceptance Criteria
 1. 64B `SectionMeta` (`+28 packedModifyStamps` via `worldFrame16`), 1:1 `22b/16b` slot addressing, `Set 0 [18..19]` dual-sampler `uClipmapVolume3D` (Far-Lands `±30,000,000` toroidal wrap jitter `< 1e-5`, amortized sun relight), and `0/0` spill + `Local Memory == 0 B` gates pass cleanly.
 2. `SizeClassSlabAllocator` sustains 100,000+ flight cycles with `0` external fragmentation while total Arena V3 + 3D Volume VRAM stays `<= 1.8 GiB` on 8 GB GTX 1070; rapid Nether/Overworld portal switches under active `transferQueue()` DMA pass VVL with `0` hazards and `0` chunk corruption; Vanilla `SectionCompiler` performs `0` redundant background compiles in `SHADED` mode, and `F10` Diff View masks `LOD >= 1` cleanly.
-3. **128-Chunk Playable Canvas Go/No-Go Gate (`[DEC-20261207-03]`)**: Live GTX 1070 test (`runClientVvl` / `runClientWithAgent` + `liveGpuCheck`) at **128-chunk render distance during 10 minutes of continuous elytra flight** achieves **`0` missing sections, `0` slab stalls, `0` VVL errors, `0` VMA leaks, and 1440p `1% Low >= 60 FPS`**.
+3. **128-Chunk Playable Canvas Go/No-Go Gate & `GEOMETRY_LOD` Observability (`[DEC-20261207-03]`, `[DEC-20261208-02]`)**: `VoxelCDebugCli capture --view GEOMETRY_LOD` and `VoxelCDebugCli xray` (`lodProbe.clipmapLod`) accurately report `Clipmap Ring 0..5` & hysteresis transitions with `0` hot-pass VGPR delta; live GTX 1070 test (`runClientVvl` / `runClientWithAgent` + `liveGpuCheck`) at **128-chunk render distance during 10 minutes of continuous elytra flight** achieves **`0` missing sections, `0` slab stalls, `0` VVL errors, `0` VMA leaks, and 1440p `1% Low >= 60 FPS`**.

@@ -1,6 +1,6 @@
-# 3-Tier Decision Metabolism Protocol ("决策落盘与新陈代谢协议")
+# 3-Tier Decision Metabolism Protocol ("决策落盘与每会强制三态新陈代谢协议")
 
-To prevent historical decisions from either **evaporating from memory** (causing repeated self-contradiction every two weeks) or **ossifying into sacred dogma** (handcuffing VoxelC's future evolution), every finalized council decision MUST be routed through one of three metabolic tiers by `scribe`.
+To prevent historical decisions from **evaporating from memory** (self-contradiction), **ossifying into sacred dogma**, or **polluting daily Coding Agent context** (`Lost-in-the-Middle` bloat), every council session MUST run a **pre-debate 3-state audit in Round 0** and **post-decision pruning in Phase 5**.
 
 ---
 
@@ -8,41 +8,40 @@ To prevent historical decisions from either **evaporating from memory** (causing
 
 | Tier | Where It Lives | Lifespan & Visibility | When to Use |
 | :--- | :--- | :--- | :--- |
-| **Tier 1: Constitutional Invariant (`架构宪法铁律`)** | [conductor/architecture-paradigms.md](../../../../conductor/architecture-paradigms.md) (+ `contractTest` CI guard) | Long-lived; read by all agents | Cross-module boundaries, zero-allocation hot-path laws, hardware safety invariants proven across multiple stages. *(Note: `scribe` drafts the proposed diff; Coordinator asks user before editing `architecture-paradigms.md`.)* |
-| **Tier 2: Active Stage Decision (`活跃阶段契约`)** | [conductor/decisions/ACTIVE.md](../../../../conductor/decisions/ACTIVE.md) (**Hard Cap: `<= 15` entries**) | Bounded by explicit `Kill-Switch / Revisit Trigger` | Directional architectural, hardware-vs-DX, or roadmap trade-offs whose validity depends on current project stage, hardware targets, or assumptions. |
-| **Tier 3: Track-Scoped Tactic (`局部战术权衡`)** | Target Track's `conductor/tracks/<track_id>/spec.md` | Auto-retires when the Track completes | Implementation-specific choices confined to a single upcoming or active Track. *(Written only if user opts in at Phase 5 handoff.)* |
+| **Tier 1: Constitutional Invariant (`架构宪法铁律`)** | [conductor/architecture-paradigms.md](../../../../conductor/architecture-paradigms.md) (+ `javac` / `contractTest` CI guard) | Long-lived; read by all agents | Cross-module boundaries, zero-allocation/exhaustive-table laws, and silicon invariants already proven in `main` and mechanically enforced by CI. |
+| **Tier 2: Active Stage Decision (`活跃阶段契约`)** | [conductor/decisions/ACTIVE.md](../../../../conductor/decisions/ACTIVE.md) (**Hard Cap: `<= 15` entries — NEVER expand to 30!**) | Forward-looking only; bounded by `Kill-Switch` & `Graduation` | Unfinished cross-track architectural, silicon-vs-DX, or roadmap constraints that are **not yet fully enforced by CI**. |
+| **Tier 3: Track-Scoped Tactic (`局部战术权衡`)** | Target Track's `conductor/tracks/<track_id>/spec.md` | Auto-retires when the Track archives | Implementation choices confined to a single upcoming or active Track. |
 
 ---
 
-## 2. Mandatory Schema for `conductor/decisions/ACTIVE.md`
+## 2. Mandatory Compact Schema for `conductor/decisions/ACTIVE.md`
 
-Every entry in `ACTIVE.md` MUST stay compact (`<= 8` lines / single table row + bullet block) and **MUST include a concrete `失效/重审触发器 (Kill-Switch / Revisit Trigger)`**. Vague triggers like *"when needed in the future"* are forbidden.
-
-Valid Kill-Switch examples:
-- **Milestone-bound**: *"进入 `stage3_shader_operator_fusion` 或开放第三方自定义着色器阶段时自动重审"*
-- **Metric-bound**: *"当 `BLIT_VOXEL` 实测超过 `0.35 ms` 或 live ISA VGPR 突破 `64` 时自动失效"*
-- **Assumption-bound**: *"仅在尚未启用 Tier-A KTX2 数组纹理池的前提下成立；Phase 3 合入后废止"*
-
-### Entry Template
+- **Hard Cap `<= 15` Entries & Compactness (`<= 6` lines per entry)**: Daily coding agents read `ACTIVE.md`. Expanding past 15 entries causes severe token bloat and instruction dilution.
+- **Forward-Looking Only (Zero Battle-Report Bloat)**: Do **NOT** append `"落地状态 (Delivery)"` summaries or keep already-archived track histories inside `ACTIVE.md`. Once a rule is merged and guarded by CI + `architecture-paradigms.md`, archive it!
+- **Concrete `失效与重审触发器 (Kill-Switch)`**: Must cite a specific track milestone, quantitative metric (`VGPR > 64`, `ms > X`, `VRAM > Y`), or architecture event.
 
 ```markdown
 ### [DEC-YYYYMMDD-XX] <简明决策标题>
-- **定案结论 (Decision)**: <1~2句核心决定，明确做什么、不做什么>
-- **核心取舍 (Why & Rejected Alternatives)**: <当时为了保什么而牺牲了什么；为什么否决了方案 B>
-- **成立前提 (Assumptions)**: <本决定赖以成立的当前项目/硬件前提>
-- **失效与重审触发器 (Kill-Switch / Revisit When)**: <具体的 Track 节点、量化指标阈值或架构事件；一旦触发，本条不再具有约束力>
+- **定案结论 (Decision)**: <1~2句前瞻性现行约束：明确接下来必须守什么、禁什么>
+- **核心取舍 (Why & Rejected Alternatives)**: <保什么、牺牲什么、否决了什么>
+- **成立前提 (Assumptions)**: <赖以成立的当前阶段/硬件前提>
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: <具体量化阈值、里程碑或架构事件>
 ```
 
 ---
 
-## 3. Metabolic Turnover Rules (Preventing Bloat & Dogma)
+## 3. Per-Meeting Mandatory 3-State Audit & Pruning Rules (Runs on EVERY Session!)
 
-1. **Cold Storage Isolation (`conductor/decisions/archive/`)**:
-   - Whenever an active decision is **overturned**, **expired via its Kill-Switch**, or **promoted to Tier 1 (`architecture-paradigms.md`)**, `scribe` removes it from `ACTIVE.md` and writes a permanent archival record to `conductor/decisions/archive/DEC-YYYYMMDD-XX-<slug>.md` recording:
-     - Original decision & assumptions
-     - Date & reason of retirement (`SUPERSEDED_BY: DEC-...`, `EXPIRED_TRIGGER_MET`, or `PROMOTED_TO_CONSTITUTION`)
-   - **Daily Coding Isolation**: Normal coding agents do NOT load `conductor/decisions/archive/`. Only `fact-checker` queries `archive/` during council sessions when checking *"Did we already debate and reject this idea before, and do those old reasons still hold today?"*
-2. **Hard Capacity Watermark (`<= 15` Active Entries)**:
-   - Before adding entry `#16` to `ACTIVE.md`, `scribe` MUST audit existing entries and propose at least one candidate to **Archive** (trigger already met / track finished), **Merge** (consolidate related decisions), or **Promote** (battle-tested into `architecture-paradigms.md`), confirmed with the user via Coordinator.
-3. **Round-0 Auto-Challenge**:
-   - In every council meeting's Phase 1, `fact-checker` scans `ACTIVE.md` against current [conductor/tracks.md](../../../../conductor/tracks.md) progress. Any decision whose Kill-Switch milestone has arrived is flagged `[METABOLISM_DUE]` upfront so old compromises never silently block new stages.
+> **Anti-Accumulation Law**: Do **NOT** wait until entry `#16` to clean `ACTIVE.md`! Every single council session executes the two-step loop below even when `ACTIVE.md` only has `5 / 15` entries.
+
+### Step A — Round 0 Pre-Meeting Scan (`fact-checker` + Coordinator)
+Before domain seats debate, `fact-checker` scans **every** entry in `ACTIVE.md` against `main` code, `conductor/tracks.md`, `conductor/architecture-paradigms.md`, and CI tests, flagging any matching entry with one of three tags:
+1. 🔴 **`[KILL_SWITCH_HIT]`**: Assumption broken or metric threshold breached -> unlocked for the council to overturn or replace.
+2. 🟢 **`[GRADUATED_TO_CI]`**: Feature/refactor is 100% merged on `main`, its 1-line law exists in `architecture-paradigms.md`, and `javac` / `ArchitectureBoundaryGuardTest` / L1 `contractTest` mechanically blocks regressions -> queued for Phase-5 archival.
+3. 🟡 **`[PARTIALLY_STALE]`**: Lists completed/archived tracks in a roadmap queue or overlaps with today's agenda -> queued for Phase-5 **in-place refresh/consolidation** rather than appending a separate overlapping `[DEC-*]`.
+
+### Step B — Phase 5 Post-Decision Pruning & Cold Storage (`scribe`)
+At the end of **every** session where `ACTIVE.md` is updated:
+1. **Graduate & Archive (`[GRADUATED_TO_CI]`)**: Move graduated entries out of `ACTIVE.md` into `conductor/decisions/archive/DEC-YYYYMMDD-XX-<slug>.md` recording original text + `RETIREMENT_REASON: GRADUATED_TO_CONSTITUTION_AND_CI (<paradigm section + test class>)`.
+2. **Consolidate In Place (`[PARTIALLY_STALE]` & Superseded)**: Update partially stale roadmap/contract entries in place (removing already-archived track steps and merging overlapping amendments; if an older DEC ID is folded into a new DEC ID, archive the old snapshot to `conductor/decisions/archive/` with `SUPERSEDED_BY: DEC-...`).
+3. **Cold Storage Isolation**: Daily coding agents NEVER load `conductor/decisions/archive/`; only `fact-checker` consults `archive/` when checking whether a newly proposed idea was previously falsified.

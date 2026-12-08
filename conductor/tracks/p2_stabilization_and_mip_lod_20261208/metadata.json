@@ -1,0 +1,8 @@
+{
+  "track_id": "p2_stabilization_and_mip_lod_20261208",
+  "type": "bug",
+  "status": "new",
+  "created_at": "2026-12-08T16:34:00+08:00",
+  "updated_at": "2026-12-08T16:34:00+08:00",
+  "description": "Immediate pre-P3 1.5-day stabilization & observability closeout ([DEC-20261208-02]): moves TierATextureCoordinator prewarm to PreparableReloadListener.prepare with index.txt-first hash lookup (warm reload 6.72s -> <0.2s, 512x heap 1.8GB -> <32MB) + post-upload .ktx2 byte[] eviction + enableStreamingTextureCompile; fixes UPDATE_AFTER_BIND UNDEFINED-layout descriptor race, failed-alpha orphan layer, >2,048-layer List<PoolState> spill, COLOR pool MUTABLE_FORMAT_BIT, and material_eval WaveActiveAllEqual guards; eliminates 23-file Pass/Telemetry shotgun chain via GpuPassId<->ComputePassId bijection; and adds zero-hot-VGPR cold DebugViewMode.TEXTURE_MIP_LOD (id=11) + VoxelCDebugCli xray LodProbe."
+}

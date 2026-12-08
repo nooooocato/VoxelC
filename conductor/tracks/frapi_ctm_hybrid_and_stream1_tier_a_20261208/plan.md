@@ -1,42 +1,37 @@
-# Implementation Plan — FRAPI 混合流兼容（Continuity / 模组方块 CTM）与 Stream 1 Tier A 晋升
+# Implementation Plan — P3.5: COW-Snapshot FRAPI 混合流兼容（Continuity / 模组方块 CTM）与 Stream 1 Tier A 晋升
 
 **Track ID:** `frapi_ctm_hybrid_and_stream1_tier_a_20261208`  
 **Spec:** [spec.md](./spec.md)  
+**Prerequisite:** Executes **after** `p2_stabilization_and_mip_lod_20261208` and `world_streaming_lod_v4_20261203` (`[DEC-20261208-02]`)  
 **Workflow Reference:** [conductor/workflow.md](../../workflow.md)
 
 ---
 
-## Phase 1: FRAPI Neighborhood Model Emitter & Hybrid Stream 0 / Stream 1 Routing (`FR-1`)
-*Goal: Integrate `FabricBlockStateModel.emitQuads(...)` cleanly inside `voxelc-adapter` with zero overhead on standard vanilla models, making Continuity Stream 1 CTM (`无缝玻璃 100%`, `无缝 铜格栅`) work immediately while keeping single-quad Stream 0 CTM swaps (`完美 草方块侧面`, `连接 木板`, `无缝 红石灯`) on 8B greedy meshing and routing only multi-quad/overlay border voxels to Stream 1.*
+## Phase 1: `SnapshotBlockView` (`18^3` COW Halo) FRAPI Emitter & Hybrid Stream 0 / Stream 1 Routing (`FR-1`)
+*Goal: Build `FrapiBlockModelBridge` directly atop `P3`'s immutable `18^3` `VoxelSectionSnapshot` (`SnapshotBlockView implements BlockAndTintGetter`) and `BlockStateDescriptorTable.requiresFrapiEmit` O(1) bit (zero `RenderSectionRegion`), delivering Continuity CTM while preserving Stream 0 8B greedy meshing.*
 
-- [ ] Task: FRAPI Block Model Bridge & O(1) Vanilla Fast-Path Guard (`FrapiBlockModelBridge`)
-  - [ ] Write failing unit tests in `voxelc-adapter` covering O(1) vanilla vs custom FRAPI `BlockStateModel` detection, per-worker reusable `MutableMesh` emission, `QuadView` metadata preservation (UV, normal, tintIndex, chunkLayer, emissive, AO, cullFace), and safe null/headless fallback
-  - [ ] Implement `FrapiBlockModelBridge` in `dev.voxelc.adapter.world` wrapping `Renderer.get().mutableMesh()` + `SpriteFinder`, wired into `ResourcePackAssetContext` (reload-cleared, zero mutable statics)
-- [ ] Task: Stream 1 FRAPI `emitQuads` Extraction (`MinecraftSubchunkSource` + `MinecraftSubchunkQuadCollector`)
-  - [ ] Write failing unit tests verifying Stream 1 FRAPI models emit neighborhood-aware quads with exact per-quad `ChunkSectionLayer`, `lightEmission`, tint, and cullface handling while vanilla models remain on the existing fast path
-  - [ ] Wire `FrapiBlockModelBridge` into `MinecraftSubchunkSource.extractStaticModelQuads(...)` so Continuity `无缝玻璃 100%`, `无缝 铜格栅`, and FRAPI mod non-full blocks extract directly through `emitQuads`
-- [ ] Task: Hybrid Stream 0 / Stream 1 Routing for FRAPI-Wrapped Solid Blocks
-  - [ ] Write failing unit tests for hybrid solid-block classification and `BlockMaterialRegistry` direct-sprite material registration: single unit-face CTM sprite swaps stay on Stream 0 with dynamic `materialId` (preserving greedy merge across matching CTM tiles); multi-quad (`ctm_compact` / `overlay`) or emissive-overlay voxels route selectively to Stream 1 without leaving neighbor face-culling holes
-  - [ ] Implement per-voxel FRAPI face inspection & caching in `MinecraftSubchunkSource` / `Custom3DModelCache` + `BlockMaterialRegistry.resolveDirectSpriteMaterial(...)` (with automatic Tier A sprite ingestion for CTM sprites)
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [ ] Task: `SnapshotBlockView` & Table-Driven `FrapiBlockModelBridge`
+  - [ ] Write failing unit tests in `voxelc-adapter` covering `BlockStateDescriptorTable.requiresFrapiEmit` O(1) fast-path gating, `SnapshotBlockView` `18^3` face/edge/diagonal-corner neighbor & biome/light lookups, per-worker reusable `MutableMesh` emission, `NON_AFFINE` UV rejection to Tier B, and `EMISSIVE_OVERLAY` precedence
+  - [ ] Implement `SnapshotBlockView` and `FrapiBlockModelBridge` in `dev.voxelc.adapter.world` wired into `ResourcePackAssetContext` (reload-cleared, zero mutable statics)
+- [ ] Task: Stream 1 FRAPI `emitQuads` & Hybrid Stream 0 / Stream 1 Solid Routing
+  - [ ] Write failing unit tests verifying Continuity `无缝玻璃 100%`, `无缝 铜格栅`, single-face Stream 0 CTM swaps (`完美 草方块侧面`, `连接 木板` preserving `materialId` greedy merge), and multi-quad (`ctm_compact` / `overlay`) selective Stream 1 fallback with intact `solidOpaque`/`aoSolid` neighbor culling
+  - [ ] Wire `FrapiBlockModelBridge` into `P3`'s snapshot extraction & `BlockMaterialRegistry.resolveDirectSpriteMaterial(...)`
+- [ ] Task: Phase Verification & Checkpoint
   - [ ] Run `./gradlew :voxelc-adapter:fastTest :voxelc-adapter:pmdBlockingClient` and `./gradlew build`
 
 ---
 
-## Phase 2: CTM `.ktx2` Pre-Caching, Release Toggle & Stream 1 `GeneralQuad` Tier A Promotion (`FR-2`, `FR-3`, `FR-4`)
-*Goal: Pre-cache Continuity/CTM sprites into standard `.ktx2` files at resource load (default 3 low-priority threads), expose `enableStreamingTextureCompile` & progress reporting, and promote eligible Stream 1 `GeneralQuad`s (leaves, 3D models, glass) to Tier A `BC7_UNORM` / `BC4_UNORM` + dynamic 2-bit `MacroMaskHeader` with automatic Tier B fallback.*
+## Phase 2: `SpriteSourceEnumerator` CTM `.ktx2` Pre-Caching & Bake-Time-Safe Stream 1 Tier A Promotion (`FR-2`, `FR-3`)
+*Goal: Discover CTM sprites via `SpriteSourceEnumerator` (reusing `P2.1`'s `index.txt`-first async prewarm & `>2,048` multi-pool spill), decouple `raster_larrabee.slang:174` `bakedLight` from `MacroMask`, and promote bake-time-ready Stream 1 `GeneralQuad`s to Tier A `BC7/BC4`.*
 
-- [ ] Task: CTM `.ktx2` Pre-Cache Expansion, Progress Reporting & `enableStreamingTextureCompile` Option
-  - [ ] Write failing unit tests in `VoxelCOptionsTest` and `TierATextureCoordinatorTest` for `enableStreamingTextureCompile` parsing/upgrade/`-Dvoxelc.texture.streaming` override, `optifine/ctm/**/*.png` discovery (skipping `_n/_s/_e.png` sidecars & non-PoT), warm 100% cache hit persistence, and progress milestone reporting
-  - [ ] Extend `VoxelCOptions` + `VoxelCClientRuntime` + `TierATextureCoordinator.prewarmFromResourceManager(...)` to scan CTM sprites into standard `.ktx2` (`<namespace>/<path>_<hash8>.ktx2` + `_alpha.ktx2`), wire `enableStreamingTextureCompile`, and emit structured pre-cache progress logs
-- [ ] Task: Stream 1 `GeneralQuad` Tier A Binding, Local UV Remap & Zero-Breakage Tier B Fallback
-  - [ ] Write failing unit tests for Stream 1 single-sprite UV containment (`isUvInsideSingleSpriteBounds`), atlas-to-local `[0, 1]^2` UV remapping, per-sprite `MaterialEntry` registration (color + cutout alpha + animSlot + macroMaskId), and automatic Tier B (`materialId = 0`) fallback on UV escape / non-PoT / unpromoted sprites
-  - [ ] Implement Stream 1 Tier A material binding in `MinecraftSubchunkQuadCollector` / `SubchunkStream1Baker` / `BlockMaterialRegistry` so eligible static `GeneralQuad`s reference Tier A `MaterialEntry` handles and dynamic 2-bit `MacroMaskHeader`
-- [ ] Task: Stream 1 Shader & X-Ray Contract Parity Verification
-  - [ ] Write/update contract tests verifying `blit_general.slang`, `raster_larrabee.slang` (`CutoutEnabledPolicy` `testMacroBlockMask` + `g_AlphaArrays[]`), and `quad_setup_general.slang` handle Stream 1 Tier A `GeneralQuad` local UVs, animations, and Tier B fallback seamlessly with `0/0` spills and `LocalMem == 0 B`
-  - [ ] Verify `ShaderStaticMetricsReportTest`, `ShaderStructLayoutParityTest`, and `ArchitectureBoundaryGuardTest` pass with zero regressions
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] Run `./gradlew contractTest integrationTest` and `./gradlew :voxelc-adapter:pmdBlockingClient`
+- [ ] Task: `SpriteSourceEnumerator` CTM `.ktx2` Discovery & Multi-Pool Partitioning
+  - [ ] Write failing unit tests for `SpriteSourceEnumerator` (`optifine/ctm/**/*.png` discovery skipping `_n/_s/_e.png` LabPBR sidecars & non-PoT), 100% warm `index.txt` hit without PNG decode, and `> 2,048`-layer spill partitioning maximizing warp `poolId` uniformity
+  - [ ] Extract `SpriteSourceEnumerator` implementations and wire CTM prewarm into `TierATextureCoordinator` (keeping `TierATextureCoordinator` cleanly below the 800-line soft warning)
+- [ ] Task: Bake-Time-Promoted Stream 1 Tier A Binding & `raster_larrabee:174` `MacroMask` Decoupling
+  - [ ] Write failing unit & L1 shader contract tests verifying: (1) `materialId > 0` + `[0, 1]^2` UV remap occurs **only** when the sprite is already Tier-A promoted at bake time (unpromoted/non-affine sprites stay `materialId = 0` Tier B with zero in-place UV flip; late promotions queue dirty remesh via `ChunkResidencyTable`), (2) `raster_larrabee.slang:174` evaluates `MaterialEntry.macroMaskId` + `g_AlphaArrays[]` even when `META_HAS_BAKED_VERTEX_LIGHT` is set, and (3) `quad_setup_general.slang:172` remains untouched (`0` VGPR increase, `LocalMem == 0 B`, `0/0` spills)
+  - [ ] Implement bake-time-promoted Stream 1 Tier A binding in `MinecraftSubchunkQuadCollector` / `SubchunkStream1Baker` and decouple `bakedLight` from `MacroMask` in `raster_larrabee.slang`
+- [ ] Task: Phase Verification & Checkpoint
+  - [ ] Run `./gradlew contractTest integrationTest` and `ShaderStaticMetricsReportTest`
 
 ---
 

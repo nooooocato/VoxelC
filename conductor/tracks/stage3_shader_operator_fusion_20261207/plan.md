@@ -4,7 +4,7 @@
 *Goal: 将不透明地形、异形、实体、`HandTileRoi` 手部、`<0.1%` 兜底与半透明水体/玻璃全面统一到同一套 `CanvasSurface` 创作者契约下（Tile-LDS SDF 倒角与 `ATOMS.CAS.64` 微原语正式后置归入 Post-Core 突破池 #1）。*
 
 - [ ] Task: 在 `voxelc-api` 定义 `OperatorDomain`（`TILE_SURFACE_SHADE`、`TRANSLUCENT_SURFACE_SHADE`、`TILE_SKY_CLOUD`、`FULLSCREEN_POST`）、可选 `ResolutionScale`（`FULL`/`HALF`/`QUARTER`）及 `ShadingFusionTopology` 纯 JDK 25 契约
-- [ ] Task: 实现 `CanvasSurface`（`1× R32_UINT` 双 `oct16` `geoNormal/shadedNormal`、LabPBR `pbrProps`、语义 `materialFlags`）、`TranslucentContext`、`FallbackSurfaceAdapter`、`voxelcCamRelToWorldMod` 及活跃度裁剪的 `opaque_scene_color/depth` 只读 `Sampler2D` 快照（Pack-0 未读时 `0 B` 显存、`0` 拷贝）
+- [ ] Task: 实现 `CanvasSurface`（`1× R32_UINT` 双 `oct16` `geoNormal/shadedNormal`、引擎单次解码的 LabPBR 1.3 `pbrProps`、语义 `materialFlags`）、按需懒加载的变体级 `uMaterialVariantPbr[] (8B)` + `Set 2 [3..4]` 线性法线/高光池契约（`_n` 线性 3D 归一化 Mip、`_s` 保护 `[230..255]` 金属枚举与 `A=255` 哨兵的无混叠 Mip、`kEnablePbrMaps=0` 时 Pack-0 零编码/零显存/零 VGPR）、窄门面 `voxelcSampleMaterial` / `voxelcSampleHeight`（严禁导出 `common.material_eval`）、`TranslucentContext`、`FallbackSurfaceAdapter`、`voxelcCamRelToWorldMod` 及活跃度裁剪的 `opaque_scene_color/depth` 只读 `Sampler2D` 快照
 - [ ] Task: 实现 `SlangOperatorGlueGenerator`（Set-1/2 零死绑定裁剪、可读转储、传递性 SHA-256 缓存摘要，严守单包冷编译 `<= 3.0 s` 与 `<= 16` PSO）
 - [ ] Task: Phase 1 Verification (`./gradlew fastTest contractTest`)
 

@@ -2,7 +2,7 @@
 
 - **Track ID**: `world_streaming_lod_v4_20261203`
 - **Type**: Core Canvas Feature / Refactor
-- **Status**: New (**Priority 3** — Executes immediately after `stage1_tile_dispatch_and_blit_opt_20261206` and `dual_tier_texture_contract_p0_20261204` Phase 3/4, ahead of `stage2` and `stage3` per `[DEC-20261207-03]`)
+- **Status**: New (**Priority 3** — Executes immediately after `p2_stabilization_and_mip_lod_20261208`, ahead of `P3.5 frapi_ctm`, `stage2`, and `stage3` per `[DEC-20261207-03]` & `[DEC-20261208-02]`)
 
 ## Artifacts
 - [Specification](./spec.md)

@@ -2,8 +2,8 @@
 
 **Track ID:** `stage3_shader_operator_fusion_20261207`  
 **Track Type:** Feature (Photoshop-Style Composable Compute Architecture, Unified Translucent/Opaque Shading & Non-DDA 3D TMU Cone Tracing)  
-**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-03]`, `[DEC-20261207-04]`, `[DEC-20261207-05]`, `[DEC-20261207-06]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
-**Prerequisite Baseline:** `Track 0` (stabilized `voxelc_api.slang` with `VisPayload`), `Stage 1` (`40-bit VisBuffer64`, `HandTileRoi`, `8x8 TILE_CLASSIFY`, `IPackedMath` `DP4A`, `Local Memory == 0 B`), `P4` (`BC7/BC4` Set-2 Bindless), `P5` (`Set 0 [18..19]` dual-sampler `uClipmapVolume3D`/`Max`), and `Stage 2` (`Set 0 [20] uTemporal` & `prev_` Ping-Pong).  
+**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-03]`, `[DEC-20261207-04]`, `[DEC-20261207-05]`, `[DEC-20261207-06]`, `[DEC-20261208-02]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
+**Prerequisite Baseline:** `Track 0` (stabilized `voxelc_api.slang` with `VisPayload`), `Stage 1` (`40-bit VisBuffer64`, `HandTileRoi`, `8x8 TILE_CLASSIFY`, `IPackedMath` `DP4A`, `Local Memory == 0 B`), `P2/P2.1` (`BC7/BC4` Set-2 Bindless, `COLOR` `MUTABLE_FORMAT_BIT`, `>2,048` multi-pool spill), `P3` (`Set 0 [18..19]` dual-sampler `uClipmapVolume3D`/`Max`), `P3.5` (COW-snapshot FRAPI/CTM & Stream 1 Tier A), and `Stage 2` (`Set 0 [20] uTemporal` & `prev_` Ping-Pong).  
 **Priority:** **Priority 5** — Executes after `#1–#4` once the 128–256 chunk core canvas is rock-solid (Tile-LDS SDF bevels & `ATOMS.CAS.64` scatter micro-primitives are cleanly deferred to **Post-Core Breakthrough Pool #1**).
 
 ## 1. Overview
@@ -31,6 +31,14 @@ This track delivers VoxelC's "Photoshop-for-Voxels" composable Slang LayerStack 
 
 ### FR-3: 5-Level Chip `DeterministicIsaFusionGate` (`0 B` LMem Guard), Cold-Path Unfusing & Telemetry
 - Gate `DIRECT_FUSED` vs `SPLIT_GBUFFER` (and K-buffer translucent fusion) once at load/`F9` time against 5-level `/gpu_profiles/*.json` (`maxFusedShadingVgprs = 64` on `GP104`, `96` on Ampere+/RDNA2+, **`Local Memory == 0 B`**, `0/0` spills) with atomic Stage-0 frame-boundary co-swap, `F8`/P0 cold-path `FORCE_SPLIT` auto-unfusing, and `/api/gpu-profile` topology reporting.
+
+### FR-4: Lazy Pack-Gated LabPBR 1.3 Material Channel Contract & Narrow Public Material SDK (`[DEC-20261208-02]`)
+- **Zero-Overhead Pack-0 Invariant**: Both `.ktx2` disk compilation and VRAM pool allocation for `_n.png` / `_s.png` / `_e.png` LabPBR sidecars MUST remain **`0 ms / 0 B / 0 VGPR`** when `activePack.requiresPbr == false` (Pack-0 or non-PBR stylized packs), gated by `[[vk::constant_id]] kEnablePbrMaps`.
+- **Frozen Base ABI & Variant-Indexed Cold Sidecar SSBO**: Keep `MaterialEntry` frozen at `32 B` and `MaterialVariant` at `24 B`; store PBR handles in a pack-gated parallel `uMaterialVariantPbr[]` SSBO (`8 B` per variant: `normalHandle`, `specHandle`) and bind linear (never sRGB / never `MUTABLE_FORMAT_BIT`) array pools at **`Set 2` `[3] = g_NormalArrays[64]`** and **`[4] = g_SpecularArrays[64]`**, honoring lockstep `.mcmeta` frame advancement (`labPbrSync`).
+- **LabPBR 1.3 Lossless Channel & Mip Semantics**:
+  - `_n` (`Nx, Ny, AO, POM Height` — **never `BC5`**): linear `BC7_UNORM` (`R8G8B8A8_UNORM` lossless POM opt-in), linear 3D-renormalized mip generation (`Nz = sqrt(max(0, 1 - Nx^2 - Ny^2))`, optional pack-opt-in Toksvig variance folding, default off), per-`PoolKind` `LINEAR + aniso` sampler.
+  - `_s` (`smoothness, f0 / hardcoded metal ID [230..255], porosity/SSS @ 64/65, emissive | 255 = no emission`; legacy `_e` mapped to `_s.a` semantics): default `R8G8B8A8_UNORM` (`BC7_UNORM` allowed per-texture only behind a bit-exact verification gate preserving `G ∈ [230..255]` and `A == 255`, plus opt-in continuous-PBR `BC7` profile for `256x/512x` 8GB VRAM budgets) with **class-aware non-blending mipmaps** (never box-averaging across `G >= 230`, `B @ 64/65`, or the `A == 255` sentinel).
+- **Narrow Public Slang Facade (Never Export `common.material_eval`)**: Decode LabPBR once in engine prologue into `CanvasSurface.pbrProps` (keeping `getMaterialPbrEmissive` distinct from block-light `getMaterialLightEmission`), and expose only narrow public helpers `voxelcSampleMaterial(materialId, uv, ddx, ddy)`, opt-in raw LabPBR channel query, and `voxelcSampleHeight(materialId, uv)` (for POM raymarching) in `voxelc_api.slang`.
 
 ## 3. Acceptance Criteria
 1. Pack-0 and a multi-layer reference Shader Pack (including `voxelcConeTraceShadow` horizon shadows, `voxelcConeTraceSpecular` + refracted Beer-Lambert water via `TRANSLUCENT_SURFACE_SHADE`, and multi-op `POST_PROCESS`) author **1 unified `CanvasSurface` shading system** covering Terrain, Cutouts, Entities, `HandTileRoi` Hand, Water/Glass, and `FallbackSurfaceAdapter` with `0` visual seam and `0` dead bindings.

@@ -53,13 +53,16 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
    - **Model Roster Confirmation**: Present the auto-matched model mapping for the seats so the user can approve in one click or request adjustments (via `Other`).
    - *(If the user already explicitly stated the round cap $X$ in their opening message, still confirm the matched model roster in one concise `ask_question` unless they explicitly asked to skip pre-flight confirmation.)*
 
-### Phase 1 — Round 0 Fact & Metabolism Grounding (`fact-checker` First)
+### Phase 1 — Round 0 Fact & Mandatory 3-State Metabolism Pre-Audit (`fact-checker` First)
 
 1. Name the session via `swarm(action="title", title="VoxelC Council: <Topic>")` and follow `swarm_pane` overview conventions.
 2. Spawn `fact-checker` (`workspace="inherit"`) with the user's question.
-3. Wait for `fact-checker` to post its **Grounding Brief** (`<= 20` lines):
+3. Wait for `fact-checker` to post its **Grounding & 3-State Metabolism Brief** (`<= 25` lines):
    - Current VoxelC classes, module boundaries, shaders, or benchmarks actually involved.
-   - Relevant entries in `conductor/decisions/ACTIVE.md` — **specifically flagging any active decision whose `失效/重审触发器 (Kill-Switch)` has now been met so the council knows it is free to overturn it**.
+   - **Mandatory Per-Meeting 3-State Audit of ALL entries in `conductor/decisions/ACTIVE.md`** (runs on **every** meeting regardless of whether `ACTIVE.md` has 4 or 15 entries — NEVER wait until hitting the 15-entry cap!):
+     - `[KILL_SWITCH_HIT]`: An assumption broke or metric threshold fired -> council is free to overturn/redesign it.
+     - `[GRADUATED_TO_CI]`: Already 100% implemented on `main`, documented in `conductor/architecture-paradigms.md`, and mechanically guarded by `javac` / `ArchitectureBoundaryGuardTest` / L1 `contractTest` -> flag for Phase-5 archival to `conductor/decisions/archive/` so daily coding agents stop re-reading completed battle reports.
+     - `[PARTIALLY_STALE]`: Contains completed/archived track milestones or overlaps with today's topic -> flag for Phase-5 **in-place merge/refresh** rather than stacking duplicate `[DEC-*]` entries.
 
 ### Phase 2 — Full-Coverage Round 1 (Parallel) & Bounded Debate (Rounds $2 \dots X$)
 
@@ -75,7 +78,7 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 
 Report to the user in a crisp, scannable format:
 
-1. **代码事实与旧决策体检 (`Grounding & Metabolism`)**: 2–4 bullets on real repo constraints + whether any old decision in `ACTIVE.md` hit its expiry trigger.
+1. **代码事实与旧决策三态体检 (`Grounding & 3-State Metabolism`)**: 2–4 bullets on real repo constraints + explicit Round-0 status of `ACTIVE.md` (`[KILL_SWITCH_HIT]` to re-debate, `[GRADUATED_TO_CI]` ready to archive, `[PARTIALLY_STALE]` ready to merge in place).
 2. **全维度覆盖确认 (`7-Dimension Check`)**: 1-line status per seat (including any `[本维度无冲突]` confirmations so the user sees zero blind spots).
 3. **核心分歧与方案权衡表 (`Option A / B / C`)**: Explicit comparison of what each option **wins** and what it **sacrifices** (ALU/VGPR/VRAM, 4-Port cleanliness, Agent edit locality, Player FPS/visuals, ShaderPack DX).
 4. **专家尖锐原声摘录 (`Sharp Dissent Quotes` — Mandatory)**: Quote 1–2 verbatim sharpest warnings/objections from dissenting seats (attributed by seat & model) so genuine risks are NEVER smoothed over.
@@ -104,9 +107,9 @@ Once a direction is chosen (or while the user explores), the user chats naturall
 
 When the user confirms the direction and Q&A are complete:
 
-1. Follow [references/metabolism-protocol.md](references/metabolism-protocol.md) and spawn `scribe` (`Hydrogen Medium-High`) to classify and record the outcome:
-   - **Constitutional Invariant** -> Flag for promotion into [conductor/architecture-paradigms.md](file:///o:/VoxelC/conductor/architecture-paradigms.md) (+ CI guard recommendation).
-   - **Stage / Architectural Decision** -> Record in [conductor/decisions/ACTIVE.md](file:///o:/VoxelC/conductor/decisions/ACTIVE.md) (**hard cap: `<= 15` active entries**; MUST include explicit `成立前提` and `失效/重审触发器`). Move any superseded or expired entries to `conductor/decisions/archive/`.
+1. Follow [references/metabolism-protocol.md](references/metabolism-protocol.md) and spawn `scribe` (`Hydrogen Medium-High`) to classify today's decision **AND execute the Round-0 cleanup on every session** (never waiting for `#16`):
+   - **Constitutional Invariant (`[GRADUATED_TO_CI]`)** -> Confirm/promote 1-line rule in [conductor/architecture-paradigms.md](file:///o:/VoxelC/conductor/architecture-paradigms.md) (+ CI guard) and move its full `ACTIVE.md` entry into `conductor/decisions/archive/`.
+   - **Stage / Architectural Decision** -> Record in [conductor/decisions/ACTIVE.md](file:///o:/VoxelC/conductor/decisions/ACTIVE.md) (**hard cap: `<= 15` lean active entries, `<= 6` lines each, zero `"落地状态"` battle reports**; MUST include explicit `成立前提` and `失效/重审触发器`). **Update/merge `[PARTIALLY_STALE]` entries in place** (archiving superseded snapshots to `conductor/decisions/archive/`) instead of stacking overlapping entries.
    - **Purely Track-Tactical** -> Prepare snippet for the target Conductor Track `spec.md` (auto-retires with the track).
 2. Cleanly `kill` all remaining swarm workers (`fact-checker`, `arch-agent`, `gpu-math`, `product-player`, `shaderpack-dx`, `scribe`, and any `q-*` worker) so zero background workers linger.
 3. Ask the user **one closing question**: whether to sync the finalized decision into a Conductor Track document (`conductor/tracks/...`) or stop here.

@@ -227,8 +227,7 @@ final class WiringVerificationTest {
     void syntheticSectionFlowsThroughProductionIngestionChainToMesh() throws Exception {
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
-        SubchunkExtractor.BlockClassification stone = new SubchunkExtractor.BlockClassification(
-                true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFFFFFFFF);
+        SubchunkExtractor.BlockClassification stone = SubchunkExtractor.BlockClassification.SOLID;
         SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
             @Override
             public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {

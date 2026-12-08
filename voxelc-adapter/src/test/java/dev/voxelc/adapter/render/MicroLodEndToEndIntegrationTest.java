@@ -106,9 +106,8 @@ final class MicroLodEndToEndIntegrationTest {
 
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
-        SubchunkExtractor.BlockClassification plantCell = new SubchunkExtractor.BlockClassification(
-                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true, 0xFFFFFFFF,
-                0f, 0f, false, 0, false, false);
+        SubchunkExtractor.BlockClassification plantCell =
+                SubchunkExtractor.BlockClassification.staticModel(1.0f, false, false);
 
         SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
             @Override

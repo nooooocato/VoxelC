@@ -209,9 +209,7 @@ final class Phase2MaterialAndHookTest {
             @Override
             public dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
                 if (x == 0 && y == 0 && z == 0) {
-                    return new dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification(
-                            true, false, dev.voxelc.adapter.world.FluidQuadExtractor.FluidKind.NONE,
-                            0f, 0.2f, false, false, 0xFFFFFFFF);
+                    return dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification.solid(0.2f);
                 }
                 return dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification.AIR;
             }

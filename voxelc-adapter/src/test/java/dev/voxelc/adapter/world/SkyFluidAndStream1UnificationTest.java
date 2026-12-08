@@ -120,8 +120,7 @@ final class SkyFluidAndStream1UnificationTest {
 
     @Test
     void subchunkExtractorExposesImmutableLockstepStream1QuadList() {
-        SubchunkExtractor.BlockClassification solid = new SubchunkExtractor.BlockClassification(
-                true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFFFFFFFF);
+        SubchunkExtractor.BlockClassification solid = SubchunkExtractor.BlockClassification.SOLID;
         SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
             @Override public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
                 return (x == 1 && y == 1 && z == 1) ? solid : SubchunkExtractor.BlockClassification.AIR;

@@ -35,15 +35,32 @@ final class BlockStateDescriptorBakerTest {
 
         int airId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.AIR.defaultBlockState());
         assertTrue(table.hasFlag(airId, BlockStateFlagBit.AIR));
+        assertTrue(table.hasFlag(airId, BlockStateFlagBit.LIGHT_PERMEABLE));
         assertFalse(table.hasFlag(airId, BlockStateFlagBit.FULL_OPAQUE_CUBE));
+        assertFalse(table.hasFlag(airId, BlockStateFlagBit.BLOCKS_MOTION));
 
         int stoneId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.STONE.defaultBlockState());
         assertTrue(table.hasFlag(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE));
+        assertTrue(table.hasFlag(stoneId, BlockStateFlagBit.FLUID_SOLID_OCCLUDES));
+        assertTrue(table.hasFlag(stoneId, BlockStateFlagBit.BLOCKS_MOTION));
+        assertFalse(table.hasFlag(stoneId, BlockStateFlagBit.LIGHT_PERMEABLE));
+        assertFalse(table.hasFlag(stoneId, BlockStateFlagBit.BLOCK_ENTITY));
+        assertFalse(table.hasFlag(stoneId, BlockStateFlagBit.EMISSIVE_RENDERING));
         assertEquals(0, table.lightEmission(stoneId));
 
         int shulkerId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SHULKER_BOX.defaultBlockState());
         assertTrue(table.hasFlag(shulkerId, BlockStateFlagBit.STATIC_BE_PROXY));
+        assertTrue(table.hasFlag(shulkerId, BlockStateFlagBit.BLOCK_ENTITY));
         assertTrue(table.requiresFrapiEmit(shulkerId));
+
+        int magmaId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.MAGMA_BLOCK.defaultBlockState());
+        assertTrue(table.hasFlag(magmaId, BlockStateFlagBit.EMISSIVE_RENDERING));
+        assertEquals(3, table.lightEmission(magmaId));
+
+        int shortGrassId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SHORT_GRASS.defaultBlockState());
+        assertTrue(table.hasFlag(shortGrassId, BlockStateFlagBit.LIGHT_PERMEABLE));
+        assertFalse(table.hasFlag(shortGrassId, BlockStateFlagBit.BLOCKS_MOTION));
+        assertFalse(table.hasFlag(shortGrassId, BlockStateFlagBit.FLUID_SOLID_OCCLUDES));
 
         int glowstoneId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.GLOWSTONE.defaultBlockState());
         assertEquals(15, table.lightEmission(glowstoneId));

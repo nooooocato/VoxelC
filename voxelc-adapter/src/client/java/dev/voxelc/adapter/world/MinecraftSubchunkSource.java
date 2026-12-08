@@ -8,6 +8,8 @@ import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -40,6 +42,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final RenderSectionRegion region;
     private final ResourcePackAssetContext assetContext;
     private final BlockProfileRegistry blockProfiles;
+    private final BlockStateDescriptorTable blockDescriptors;
     private final MacroMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final MinecraftSubchunkQuadCollector quadCollector;
@@ -85,6 +88,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.region = Objects.requireNonNull(region, "region");
         this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
         this.blockProfiles = assetContext.blockProfiles();
+        this.blockDescriptors = assetContext.blockStateDescriptors();
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector = new MinecraftSubchunkQuadCollector(
                 this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.cutoutSpriteMasks());
@@ -148,14 +152,28 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                         || fluidKind != FluidQuadExtractor.FluidKind.NONE)
                     && profile.hasRandomOffset());
         float shadeBrightness = state.getShadeBrightness(region, mutablePos);
-        boolean fluidSolidOccludes = state.isSolid();
-        int lightEmission = state.getLightEmission() & 0xF;
-        boolean blocksMotion = fullSolid || !state.getCollisionShape(region, mutablePos).isEmpty();
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        boolean hasDescriptor = stateId >= 0 && stateId < blockDescriptors.size();
+        int descFlags = hasDescriptor ? blockDescriptors.flags(stateId) : 0;
+        boolean lightPermeable = hasDescriptor
+                ? BlockStateFlagBit.LIGHT_PERMEABLE.isSet(descFlags)
+                : profile.lightPermeable();
+        boolean fluidSolidOccludes = hasDescriptor
+                ? BlockStateFlagBit.FLUID_SOLID_OCCLUDES.isSet(descFlags)
+                : state.isSolid();
+        int lightEmission = hasDescriptor
+                ? blockDescriptors.lightEmission(stateId)
+                : (state.getLightEmission() & 0xF);
+        boolean blocksMotion = fullSolid || (hasDescriptor
+                ? BlockStateFlagBit.BLOCKS_MOTION.isSet(descFlags)
+                : !state.getCollisionShape(region, mutablePos).isEmpty());
         boolean volumetricCutout = assetContext.cutoutSpriteMasks().isVolumetricHighFillCutout(
                 state, profile, region, mutablePos, modelSet,
                 cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
         int lodOverride = profile.cutoutLodTagOverride();
-        boolean emissiveRendering = state.emissiveRendering();
+        boolean emissiveRendering = hasDescriptor
+                ? BlockStateFlagBit.EMISSIVE_RENDERING.isSet(descFlags)
+                : state.emissiveRendering();
         if (!hasBe && fluidKind == FluidQuadExtractor.FluidKind.NONE && lightEmission == 0
                 && !emissiveRendering
                 && lodOverride < 0
@@ -163,7 +181,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             int idx = (fullSolid ? 1 : 0)
                     | (hasStaticModel ? 2 : 0)
                     | (shadeBrightness == 0.2f ? 4 : 0)
-                    | (profile.lightPermeable() ? 8 : 0)
+                    | (lightPermeable ? 8 : 0)
                     | (fluidSolidOccludes ? 16 : 0)
                     | (blocksMotion ? 32 : 0)
                     | (volumetricCutout ? 64 : 0);
@@ -175,7 +193,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 fluidKind,
                 fluidHeight,
                 shadeBrightness,
-                profile.lightPermeable(),
+                lightPermeable,
                 hasStaticModel,
                 fluidColor,
                 flowX,

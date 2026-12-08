@@ -26,7 +26,8 @@ final class TerrainCoordinatorRaceAndUnloadTest {
 
     private static SubchunkExtractor.ExtractedSection dummySection(int marker) {
         SubchunkExtractor.BlockClassification solid = new SubchunkExtractor.BlockClassification(
-                true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFF000000 | marker);
+                true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false,
+                0xFF000000 | marker, 0f, 0f, true, 0, true, false, -1, false);
         SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
             @Override
             public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {

@@ -64,5 +64,22 @@ final class BlockStateDescriptorTableTest {
         assertEquals(0, table.flags(999_999));
         assertEquals(0, table.lightEmission(999_999));
         assertFalse(table.requiresFrapiEmit(-1));
+
+        // Verify all BlockStateFlagBit ordinals fit in 32-bit int mask and static trait bits round-trip
+        assertTrue(BlockStateFlagBit.values().length <= 32, "BlockStateFlagBit must stay within 32-bit mask");
+        int staticTraitsMask = BlockStateFlagBit.BLOCK_ENTITY.mask()
+                | BlockStateFlagBit.LIGHT_PERMEABLE.mask()
+                | BlockStateFlagBit.FLUID_SOLID_OCCLUDES.mask()
+                | BlockStateFlagBit.BLOCKS_MOTION.mask()
+                | BlockStateFlagBit.EMISSIVE_RENDERING.mask();
+        BlockStateDescriptorTable traitTable = new BlockStateDescriptorTable.Builder(2)
+                .set(1, staticTraitsMask, 3, 0, 1.0f, 1, 0, 0xFFFFFFFF, 1.0f, 0.7f)
+                .build();
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.BLOCK_ENTITY));
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.LIGHT_PERMEABLE));
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.FLUID_SOLID_OCCLUDES));
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.BLOCKS_MOTION));
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.EMISSIVE_RENDERING));
+        assertEquals(3, traitTable.lightEmission(1));
     }
 }

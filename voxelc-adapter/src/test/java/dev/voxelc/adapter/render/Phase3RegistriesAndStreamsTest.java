@@ -39,9 +39,8 @@ final class Phase3RegistriesAndStreamsTest {
             @Override
             public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
                 if (x == 4 && y == 4 && z == 4) {
-                    return new SubchunkExtractor.BlockClassification(
-                            false, false, FluidQuadExtractor.FluidKind.WATER,
-                            0.875f, 1.0f, true, false, 0xFF3F76E4);
+                    return SubchunkExtractor.BlockClassification.fluid(
+                            FluidQuadExtractor.FluidKind.WATER, 0.875f, 0xFF3F76E4);
                 }
                 return SubchunkExtractor.BlockClassification.AIR;
             }

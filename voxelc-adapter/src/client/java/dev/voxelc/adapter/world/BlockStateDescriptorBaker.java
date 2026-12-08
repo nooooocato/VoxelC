@@ -62,7 +62,9 @@ public final class BlockStateDescriptorBaker {
             CompiledLodTable lodTable,
             BlockStateLookupCache lookups) {
         if (state.isAir()) {
-            builder.set(stateId, BlockStateFlagBit.AIR.mask(), 0, 0, 0.0f, 0, 0, 0, 0.0f, 0.0f);
+            builder.set(stateId,
+                    BlockStateFlagBit.AIR.mask() | BlockStateFlagBit.LIGHT_PERMEABLE.mask(),
+                    0, 0, 0.0f, 0, 0, 0, 0.0f, 0.0f);
             return;
         }
         Block block = state.getBlock();
@@ -84,6 +86,21 @@ public final class BlockStateDescriptorBaker {
         int flags = 0;
         if (state.canOcclude() && state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
             flags |= BlockStateFlagBit.FULL_OPAQUE_CUBE.mask();
+        }
+        if (state.hasBlockEntity()) {
+            flags |= BlockStateFlagBit.BLOCK_ENTITY.mask();
+        }
+        if (state.isLightPermeable()) {
+            flags |= BlockStateFlagBit.LIGHT_PERMEABLE.mask();
+        }
+        if (state.isSolid()) {
+            flags |= BlockStateFlagBit.FLUID_SOLID_OCCLUDES.mask();
+        }
+        if (!state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) {
+            flags |= BlockStateFlagBit.BLOCKS_MOTION.mask();
+        }
+        if (state.emissiveRendering()) {
+            flags |= BlockStateFlagBit.EMISSIVE_RENDERING.mask();
         }
         if (!state.getFluidState().isEmpty()) {
             flags |= BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask();

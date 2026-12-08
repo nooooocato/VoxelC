@@ -78,104 +78,35 @@ public final class SubchunkExtractor {
             int cutoutLodOverride,
             boolean emissiveRendering
     ) {
-        public BlockClassification(
-                boolean fullSolidCube,
-                boolean blockEntity,
-                FluidQuadExtractor.FluidKind fluidKind,
-                float fluidHeight,
-                float shadeBrightness,
-                boolean lightPermeable,
-                boolean hasStaticModel,
-                int fluidColor
-        ) {
-            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, 0f, 0f, fullSolidCube, 0,
-                    fullSolidCube, false, -1);
-        }
-
-        public BlockClassification(
-                boolean fullSolidCube,
-                boolean blockEntity,
-                FluidQuadExtractor.FluidKind fluidKind,
-                float fluidHeight,
-                float shadeBrightness,
-                boolean lightPermeable,
-                boolean hasStaticModel,
-                int fluidColor,
-                float fluidFlowX,
-                float fluidFlowZ
-        ) {
-            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
-                    fullSolidCube, 0, fullSolidCube, false, -1);
-        }
-
-        public BlockClassification(
-                boolean fullSolidCube,
-                boolean blockEntity,
-                FluidQuadExtractor.FluidKind fluidKind,
-                float fluidHeight,
-                float shadeBrightness,
-                boolean lightPermeable,
-                boolean hasStaticModel,
-                int fluidColor,
-                float fluidFlowX,
-                float fluidFlowZ,
-                boolean fluidSolidOccludes,
-                int lightEmission
-        ) {
-            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
-                    fluidSolidOccludes, lightEmission, fullSolidCube, false, -1);
-        }
-
-        public BlockClassification(
-                boolean fullSolidCube,
-                boolean blockEntity,
-                FluidQuadExtractor.FluidKind fluidKind,
-                float fluidHeight,
-                float shadeBrightness,
-                boolean lightPermeable,
-                boolean hasStaticModel,
-                int fluidColor,
-                float fluidFlowX,
-                float fluidFlowZ,
-                boolean fluidSolidOccludes,
-                int lightEmission,
-                boolean blocksMotion,
-                boolean volumetricCutout
-        ) {
-            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
-                    fluidSolidOccludes, lightEmission, blocksMotion, volumetricCutout, -1, false);
-        }
-
-        public BlockClassification(
-                boolean fullSolidCube,
-                boolean blockEntity,
-                FluidQuadExtractor.FluidKind fluidKind,
-                float fluidHeight,
-                float shadeBrightness,
-                boolean lightPermeable,
-                boolean hasStaticModel,
-                int fluidColor,
-                float fluidFlowX,
-                float fluidFlowZ,
-                boolean fluidSolidOccludes,
-                int lightEmission,
-                boolean blocksMotion,
-                boolean volumetricCutout,
-                int cutoutLodOverride
-        ) {
-            this(fullSolidCube, blockEntity, fluidKind, fluidHeight, shadeBrightness,
-                    lightPermeable, hasStaticModel, fluidColor, fluidFlowX, fluidFlowZ,
-                    fluidSolidOccludes, lightEmission, blocksMotion, volumetricCutout,
-                    cutoutLodOverride, false);
-        }
-
         public static final BlockClassification AIR = new BlockClassification(
                 false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false,
                 0xFFFFFFFF, 0f, 0f, false, 0, false, false, -1, false);
+
+        /** Canonical full opaque solid cube classification (non-BE, non-fluid, blocks motion). */
+        public static final BlockClassification SOLID = solid(1.0f);
+
+        /** Creates a full opaque solid cube classification with the given vanilla shade brightness. */
+        public static BlockClassification solid(float shadeBrightness) {
+            return new BlockClassification(
+                    true, false, FluidQuadExtractor.FluidKind.NONE, 0f, shadeBrightness,
+                    false, false, 0xFFFFFFFF, 0f, 0f, true, 0, true, false, -1, false);
+        }
+
+        /** Creates a light-permeable Stream 1 static model classification (cutout/non-full block). */
+        public static BlockClassification staticModel(
+                float shadeBrightness, boolean blocksMotion, boolean volumetricCutout) {
+            return new BlockClassification(
+                    false, false, FluidQuadExtractor.FluidKind.NONE, 0f, shadeBrightness,
+                    true, true, 0xFFFFFFFF, 0f, 0f, false, 0, blocksMotion, volumetricCutout, -1, false);
+        }
+
+        /** Creates a stationary fluid classification with the given fluid kind, height, and color. */
+        public static BlockClassification fluid(
+                FluidQuadExtractor.FluidKind fluidKind, float fluidHeight, int fluidColor) {
+            return new BlockClassification(
+                    false, false, fluidKind, fluidHeight, 1.0f,
+                    true, false, fluidColor, 0f, 0f, false, 0, false, false, -1, false);
+        }
     }
 
     /**

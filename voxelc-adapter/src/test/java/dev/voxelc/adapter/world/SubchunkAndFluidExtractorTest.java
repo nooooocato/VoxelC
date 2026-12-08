@@ -25,12 +25,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class SubchunkAndFluidExtractorTest {
 
     private static final SubchunkExtractor.BlockClassification SOLID_STONE =
-            new SubchunkExtractor.BlockClassification(
-                    true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false, 0xFFFFFFFF);
+            SubchunkExtractor.BlockClassification.SOLID;
 
     private static final SubchunkExtractor.BlockClassification SOLID_FURNACE_BE =
             new SubchunkExtractor.BlockClassification(
-                    true, true, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, true, 0xFFFFFFFF);
+                    true, true, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, true,
+                    0xFFFFFFFF, 0f, 0f, true, 0, true, false, -1, false);
+
+    @Test
+    void blockClassificationDeclaresStrictlyOneCanonicalConstructor() {
+        assertEquals(1, SubchunkExtractor.BlockClassification.class.getDeclaredConstructors().length,
+                "SubchunkExtractor.BlockClassification must declare strictly 1 canonical constructor (0 telescoping overloads)");
+    }
 
     @Test
     void decouplesSolidOpaqueFromAoSolidForBlockEntitiesAndSkipsBuriedSixSolidInteriors() {

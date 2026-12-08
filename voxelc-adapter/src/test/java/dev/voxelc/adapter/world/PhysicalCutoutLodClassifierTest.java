@@ -26,24 +26,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class PhysicalCutoutLodClassifierTest {
 
     private static final SubchunkExtractor.BlockClassification SOLID_STONE =
-            new SubchunkExtractor.BlockClassification(
-                    true, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, false, false,
-                    0xFFFFFFFF, 0f, 0f, true, 0, true, false);
+            SubchunkExtractor.BlockClassification.SOLID;
 
     private static final SubchunkExtractor.BlockClassification HIGH_FILL_LEAVES =
-            new SubchunkExtractor.BlockClassification(
-                    false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 0.2f, true, true,
-                    0xFFFFFFFF, 0f, 0f, false, 0, true, true);
+            SubchunkExtractor.BlockClassification.staticModel(0.2f, true, true);
 
     private static final SubchunkExtractor.BlockClassification LOW_FILL_GLASS =
-            new SubchunkExtractor.BlockClassification(
-                    false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
-                    0xFFFFFFFF, 0f, 0f, false, 0, true, false);
+            SubchunkExtractor.BlockClassification.staticModel(1.0f, true, false);
 
     private static final SubchunkExtractor.BlockClassification NON_COLLIDING_FOLIAGE =
-            new SubchunkExtractor.BlockClassification(
-                    false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
-                    0xFFFFFFFF, 0f, 0f, false, 0, false, false);
+            SubchunkExtractor.BlockClassification.staticModel(1.0f, false, false);
 
     @Test
     void volumetricHighFillCubeAssignsShell0To3AndStaticallyCullsDepth4Plus() {
@@ -331,9 +323,8 @@ final class PhysicalCutoutLodClassifierTest {
     void classifiesCollidingConesBambooLongRangeRailsAndEnergizedRedstoneSafely() {
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
-        SubchunkExtractor.BlockClassification collidingCutout = new SubchunkExtractor.BlockClassification(
-                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
-                0xFFFFFFFF, 0f, 0f, false, 0, true, false);
+        SubchunkExtractor.BlockClassification collidingCutout =
+                SubchunkExtractor.BlockClassification.staticModel(1.0f, true, false);
         SubchunkExtractor.BlockClassification redstoneCell = NON_COLLIDING_FOLIAGE;
 
         SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
@@ -477,9 +468,8 @@ final class PhysicalCutoutLodClassifierTest {
     void computesShellDepthFromModelPrototypeCubeVolumetricEvenWhenClassificationFlagIsFalse() {
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
-        SubchunkExtractor.BlockClassification unflaggedLeaf = new SubchunkExtractor.BlockClassification(
-                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
-                0xFFFFFFFF, 0f, 0f, false, 0, true, false);
+        SubchunkExtractor.BlockClassification unflaggedLeaf =
+                SubchunkExtractor.BlockClassification.staticModel(1.0f, true, false);
         SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
             @Override
             public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {

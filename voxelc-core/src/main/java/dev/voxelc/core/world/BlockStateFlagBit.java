@@ -19,7 +19,12 @@ public enum BlockStateFlagBit {
     GLASS_SHELL,
     PORTAL_EMISSIVE,
     STATIC_BE_PROXY,
-    REQUIRES_FRAPI_EMIT;
+    REQUIRES_FRAPI_EMIT,
+    BLOCK_ENTITY,
+    LIGHT_PERMEABLE,
+    FLUID_SOLID_OCCLUDES,
+    BLOCKS_MOTION,
+    EMISSIVE_RENDERING;
 
     /** Bitmask for this ordinal ({@code 1 << ordinal()}). */
     public int mask() {

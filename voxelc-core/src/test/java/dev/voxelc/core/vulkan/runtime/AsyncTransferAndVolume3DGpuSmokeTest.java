@@ -215,6 +215,27 @@ final class AsyncTransferAndVolume3DGpuSmokeTest {
                     assertNotEquals(0L, vol.imageView());
                     assertNotEquals(vol.linearSampler(), vol.maxSampler());
 
+                    // 1b. Live VulkanSync2 + vkCmdCopyBufferToImage sub-region upload into ClipmapVolume3D (VVL=0, VMA=0 leaks)
+                    runtime.beginFrameSlots(1L);
+                    ByteBuffer volSlice = ByteBuffer.allocate(8 * 8 * 8 * 4).order(ByteOrder.LITTLE_ENDIAN);
+                    for (int i = 0; i < 8 * 8 * 8; i++) {
+                        volSlice.putInt(i * 4, 0xFF33AA44);
+                    }
+                    try (MemoryStack volStack = MemoryStack.stackPush()) {
+                        VK10.vkResetCommandBuffer(gfxCmd, 0);
+                        VK10.vkBeginCommandBuffer(gfxCmd, VkCommandBufferBeginInfo.calloc(volStack)
+                                .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                                .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT));
+                        assertTrue(runtime.recordClipmapVolume3DUpload(gfxCmd, 0, 0, 0, 0, 8, 8, 8, volSlice.duplicate()));
+                        assertTrue(runtime.recordClipmapVolume3DUpload(gfxCmd, 2, 4, 4, 4, 8, 8, 8, volSlice.duplicate()));
+                        VK10.vkEndCommandBuffer(gfxCmd);
+                        assertEquals(VK10.VK_SUCCESS, VK10.vkQueueSubmit(gfxQueue,
+                                VkSubmitInfo.calloc(volStack).sType(VK10.VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                                        .pCommandBuffers(volStack.pointers(gfxCmd)),
+                                VK10.VK_NULL_HANDLE));
+                        VK10.vkQueueWaitIdle(gfxQueue);
+                    }
+
                     // 2. Allocate device-local buffer and stress rapid Nether/Overworld portal switches under DMA
                     runtime.allocatePool(ArenaPoolId.QUAD_DATA, 65_536L,
                             VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);

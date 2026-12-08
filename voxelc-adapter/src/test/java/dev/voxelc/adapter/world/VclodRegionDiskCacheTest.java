@@ -1,7 +1,17 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.arena.ArenaPoolId;
+import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -11,12 +21,14 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for Phase 4 ({@code FR-5}) {@link VclodRegionDiskCache}: 4-layer SSD wear protection
- * (write-behind coalescing, time/size batching, per-minute rate limit, CRC skip + atomic rename)
- * and deterministic flush on {@code onWorldUnload} / {@code close()}.
+ * Unit and integration tests for Phase 4 ({@code FR-5}) {@link VclodRegionDiskCache}: 4-layer SSD
+ * wear protection (write-behind coalescing, time/size batching, per-minute rate limit, deterministic
+ * CRC skip + atomic rename), world/dimension scope isolation, and live {@code LOD >= 1} Arena V3 upload.
  */
 final class VclodRegionDiskCacheTest {
 
@@ -77,6 +89,122 @@ final class VclodRegionDiskCacheTest {
             assertEquals(1, r1.size());
             assertEquals(key1, r1.get(0).sectionKey());
             assertEquals(3, r1.get(0).lodLevel());
+            assertNotNull(reopened.findSection(key0, (byte) 2));
+            assertNull(reopened.findSection(key0, (byte) 3));
+        }
+    }
+
+    @Test
+    void enforcesLayer3PerMinuteRateBudgetWorldScopeIsolationAndDeterministicMultiEntryCrc(@TempDir Path tempDir) {
+        long t0 = 5_000_000_000L;
+        int[] bigQuads = new int[512];
+        for (int i = 0; i < bigQuads.length; i++) {
+            bigQuads[i] = i * 0x9E3779B9;
+        }
+        int[] pal = {0xFFFFFFFF};
+
+        // Layer 3 (m4): tiny 1 KiB/min rate cap allows at most 1 background region flush per minute window!
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, 0L, 1, 1024L)) {
+            cache.switchWorldScope("sp_worldA__minecraft:overworld");
+            for (int r = 0; r < 4; r++) {
+                long k = ChunkResidencyTable.packSectionPos(r * 8 + 1, 4, 1);
+                cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
+            }
+            int firstTickFlushed = cache.flushDueRegions(t0 + 1L);
+            assertEquals(1, firstTickFlushed, "Layer-3 per-minute write cap must stop after crossing 1 KiB budget");
+            assertEquals(3, cache.pendingDirtyRegionCount());
+
+            // Within same 60s window, subsequent background ticks write 0 more regions!
+            assertEquals(0, cache.flushDueRegions(t0 + 10_000_000_000L));
+            assertEquals(3, cache.pendingDirtyRegionCount());
+
+            // Switching world/dimension scope (M1) flushes Overworld deterministically & isolates Nether!
+            cache.switchWorldScope("sp_worldA__minecraft:the_nether");
+            assertEquals(0, cache.pendingDirtyRegionCount(), "switchWorldScope must flush previous scope");
+            long overworldKey = ChunkResidencyTable.packSectionPos(1, 4, 1);
+            assertNull(cache.findSection(overworldKey, (byte) 2),
+                    "Nether scope must never read Overworld .vclod region entries");
+
+            // M3: Multiple entries & negative section coords (no XOR collision + deterministic sort CRC skip!)
+            long negA = ChunkResidencyTable.packSectionPos(-2, -1, -3);
+            long negB = ChunkResidencyTable.packSectionPos(-1, -1, -3);
+            cache.putEntry(new VclodCodec.RegionEntry(negA, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
+            cache.putEntry(new VclodCodec.RegionEntry(negA, (byte) 3, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
+            cache.putEntry(new VclodCodec.RegionEntry(negB, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
+            assertEquals(1, cache.flushAllSync());
+            long writesBefore = cache.totalDiskWrites();
+
+            // Re-insert identical 3 entries in reverse order -> deterministic sort produces identical CRC32 -> 0 writes!
+            cache.putEntry(new VclodCodec.RegionEntry(negB, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
+            cache.putEntry(new VclodCodec.RegionEntry(negA, (byte) 3, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
+            cache.putEntry(new VclodCodec.RegionEntry(negA, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
+            assertEquals(1, cache.flushAllSync());
+            assertEquals(writesBefore, cache.totalDiskWrites(),
+                    "Deterministic entry sort must keep Layer-4a CRC skip exact across insertion orders");
+            assertNotNull(cache.findSection(negA, (byte) 2));
+            assertNotNull(cache.findSection(negA, (byte) 3));
+            assertNotNull(cache.findSection(negB, (byte) 2));
+
+            // Switch back to Overworld -> all 4 flushed regions are intact!
+            cache.switchWorldScope("sp_worldA__minecraft:overworld");
+            assertNotNull(cache.findSection(overworldKey, (byte) 2));
+        }
+    }
+
+    @Test
+    void macroLodPipelinePacksCachesAndUploadsLodSectionWithZeroLightGridVram(@TempDir Path tempDir) {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(4);
+        b.set(1, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 0, 0xFF808080, 0f, 0f);
+        BlockStateDescriptorTable table = b.build();
+
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = 0; y < 8; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    states[VoxelSectionSnapshot.index(x, y, z)] = 1;
+                }
+            }
+        }
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(
+                2, 4, -3, 1L, 1L, false, states,
+                new byte[VoxelSectionSnapshot.HALO_VOLUME], new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection downsampled =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 2, table, 0xFF45B040);
+
+        long key = ChunkResidencyTable.packSectionPos(2, 4, -3);
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 4096, 64)) {
+            cache.putDownsampledSection(key, downsampled, (short) 0x7FFF, (byte) 0xF2, 1_000L);
+            cache.flushAllSync();
+
+            VclodCodec.RegionEntry cached = cache.findSection(key, (byte) 2);
+            assertNotNull(cached);
+            BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.packVclodEntry(cached);
+            assertEquals(2, packed.lodLevel());
+            assertEquals(0, packed.lightGrid().length, "LOD >= 1 packed payload must carry 0 LightGrid bytes");
+            assertTrue(packed.voxelQuadCount() > 0);
+            assertTrue(packed.stream0Hints().uniformLight());
+            assertEquals(0xF2, packed.stream0Hints().uniformLightByte());
+
+            VmaRegionArena.ResidentSection resident = arena.uploadSection(
+                    dev.voxelc.core.arena.SectionUploadPayload.builder(
+                                    new VmaRegionArena.SectionKey(2, 4, -3), 1L, _ -> true, _ -> 10)
+                            .voxelQuads(ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN),
+                                    packed.voxelQuadCount())
+                            .biomePalette(ByteBuffer.wrap(packed.biomePalette()).order(ByteOrder.LITTLE_ENDIAN))
+                            .visibilityMask(packed.visibilityMask())
+                            .stream0Hints(packed.stream0Hints())
+                            .lodLevel(packed.lodLevel())
+                            .build());
+            assertNotNull(resident);
+            SectionMetaLayout.SectionMeta meta = SectionMetaLayout.readFrom(
+                    backend.poolBuffer(ArenaPoolId.SECTION_META),
+                    resident.sectionSlot() * SectionMetaLayout.BYTE_SIZE);
+            assertEquals(2, SectionMetaLayout.unpackLod(meta.lodAndFlags()),
+                    "Uploaded macro section must carry Clipmap LOD 2 in SectionMeta");
+            assertEquals(-1, meta.lightGridSlot(),
+                    "LOD >= 1 section must allocate 0 LightGrid slots in Arena V3");
         }
     }
 }

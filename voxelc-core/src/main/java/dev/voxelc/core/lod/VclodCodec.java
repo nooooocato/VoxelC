@@ -27,6 +27,10 @@ public final class VclodCodec {
     /** Header byte size: magic(4) + version(4) + entryCount(4) + rawLen(4) + crc32(4) = 20 bytes. */
     public static final int HEADER_BYTES = 20;
 
+    /** Per-entry fixed header bytes inside uncompressed stream: key(8)+lod(1)+light(1)+vis(2)+qLen(4)+pLen(4). */
+    private static final int ENTRY_HEADER_BYTES = 20;
+
+    private static final int MAX_DECODED_BYTES = 64 * 1024 * 1024;
     private static final int LZ4_MIN_MATCH = 4;
     private static final int LZ4_HASH_LOG = 14;
     private static final int LZ4_HASH_SIZE = 1 << LZ4_HASH_LOG;
@@ -50,18 +54,35 @@ public final class VclodCodec {
         }
 
         public int rawByteEstimate() {
-            return 20 + packedVoxelQuads.length * 4 + biomePalette.length * 4;
+            return ENTRY_HEADER_BYTES + packedVoxelQuads.length * 4 + biomePalette.length * 4;
         }
+    }
+
+    /** Computes standard LZ4 worst-case compressed output size {@code srcLen + srcLen / 255 + 16}. */
+    public static int maxCompressedLength(int srcLen) {
+        if (srcLen < 0) {
+            throw new IllegalArgumentException("Negative srcLen: " + srcLen);
+        }
+        long bound = (long) srcLen + ((long) srcLen / 255L) + 16L;
+        if (bound > Integer.MAX_VALUE - 8) {
+            throw new IllegalArgumentException("Input too large for LZ4 block: " + srcLen);
+        }
+        return (int) bound;
     }
 
     /** Encodes a region's entries into a CRC32-checked LZ4-compressed {@code .vclod} byte array. */
     public static byte[] encodeRegion(List<RegionEntry> entries) {
         Objects.requireNonNull(entries, "entries");
-        int rawSize = 0;
+        long rawSizeLong = 0L;
         for (RegionEntry e : entries) {
-            rawSize += 20 + e.packedVoxelQuads().length * 4 + e.biomePalette().length * 4;
+            rawSizeLong += ENTRY_HEADER_BYTES
+                    + (long) e.packedVoxelQuads().length * 4L
+                    + (long) e.biomePalette().length * 4L;
         }
-        ByteBuffer raw = ByteBuffer.allocate(rawSize).order(ByteOrder.LITTLE_ENDIAN);
+        if (rawSizeLong > MAX_DECODED_BYTES) {
+            throw new IllegalArgumentException(".vclod region exceeds 64 MiB limit: " + rawSizeLong);
+        }
+        ByteBuffer raw = ByteBuffer.allocate((int) rawSizeLong).order(ByteOrder.LITTLE_ENDIAN);
         for (RegionEntry e : entries) {
             raw.putLong(e.sectionKey());
             raw.put(e.lodLevel());
@@ -79,10 +100,7 @@ public final class VclodCodec {
         byte[] rawBytes = raw.array();
         byte[] compressed = lz4Compress(rawBytes);
 
-        CRC32 crc = new CRC32();
-        crc.update(rawBytes);
-        int crcValue = (int) crc.getValue();
-
+        int crcValue = contentCrc32(rawBytes);
         ByteBuffer out = ByteBuffer.allocate(HEADER_BYTES + compressed.length).order(ByteOrder.LITTLE_ENDIAN);
         out.putInt(MAGIC);
         out.putInt(FORMAT_VERSION);
@@ -94,8 +112,8 @@ public final class VclodCodec {
     }
 
     /**
-     * Decodes a {@code .vclod} byte array, verifying magic, version, LZ4 length, and CRC32.
-     * Throws {@link IllegalArgumentException} on any corruption or truncation.
+     * Decodes a {@code .vclod} byte array, verifying magic, version, LZ4 length, entry framing,
+     * and CRC32. Always throws {@link IllegalArgumentException} on any corruption or truncation.
      */
     public static List<RegionEntry> decodeRegion(byte[] archiveBytes) {
         if (archiveBytes == null || archiveBytes.length < HEADER_BYTES) {
@@ -113,28 +131,31 @@ public final class VclodCodec {
         if (version != FORMAT_VERSION) {
             throw new IllegalArgumentException("Unsupported .vclod version: " + version);
         }
-        if (entryCount < 0 || rawLen < 0 || rawLen > 64 * 1024 * 1024) {
+        if (entryCount < 0 || rawLen < 0 || rawLen > MAX_DECODED_BYTES
+                || (long) entryCount * ENTRY_HEADER_BYTES > rawLen) {
             throw new IllegalArgumentException("Invalid .vclod header counts");
         }
         byte[] compressed = Arrays.copyOfRange(archiveBytes, HEADER_BYTES, archiveBytes.length);
         byte[] rawBytes = lz4Decompress(compressed, rawLen);
 
-        CRC32 crc = new CRC32();
-        crc.update(rawBytes);
-        if ((int) crc.getValue() != expectedCrc) {
+        if (contentCrc32(rawBytes) != expectedCrc) {
             throw new IllegalArgumentException(".vclod CRC32 mismatch");
         }
 
         ByteBuffer buf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN);
         List<RegionEntry> result = new ArrayList<>(entryCount);
         for (int i = 0; i < entryCount; i++) {
+            if (buf.remaining() < ENTRY_HEADER_BYTES) {
+                throw new IllegalArgumentException("Truncated .vclod entry header at index " + i);
+            }
             long key = buf.getLong();
             byte lod = buf.get();
             byte uniformLight = buf.get();
             short visMask = buf.getShort();
             int quadIntLen = buf.getInt();
             int palLen = buf.getInt();
-            if (quadIntLen < 0 || palLen < 0 || (long) (quadIntLen + palLen) * 4L > buf.remaining()) {
+            long payloadBytes = ((long) quadIntLen + (long) palLen) * 4L;
+            if (quadIntLen < 0 || palLen < 0 || payloadBytes > buf.remaining()) {
                 throw new IllegalArgumentException("Corrupted .vclod entry lengths");
             }
             int[] quads = new int[quadIntLen];
@@ -157,14 +178,14 @@ public final class VclodCodec {
         return (int) crc.getValue();
     }
 
-    /** Pure-Java standard LZ4 block compressor. */
+    /** Pure-Java standard LZ4 block compressor using the exact {@code srcLen + srcLen / 255 + 16} bound. */
     public static byte[] lz4Compress(byte[] src) {
+        Objects.requireNonNull(src, "src");
         int srcLen = src.length;
         if (srcLen == 0) {
             return new byte[0];
         }
-        int maxDst = srcLen + (srcLen >>> 8) + 32;
-        byte[] dst = new byte[maxDst];
+        byte[] dst = new byte[maxCompressedLength(srcLen)];
         int[] hashTable = new int[LZ4_HASH_SIZE];
         Arrays.fill(hashTable, -1);
 
@@ -187,8 +208,7 @@ public final class VclodCodec {
 
             int litLen = ip - anchor;
             int tokenPos = op++;
-            int tokenLit = Math.min(litLen, 15);
-            dst[tokenPos] = (byte) (tokenLit << 4);
+            dst[tokenPos] = (byte) (Math.min(litLen, 15) << 4);
             if (litLen >= 15) {
                 op = writeExtendedLength(dst, op, litLen - 15);
             }
@@ -224,9 +244,16 @@ public final class VclodCodec {
         return Arrays.copyOf(dst, op);
     }
 
-    /** Pure-Java standard LZ4 block decompressor verifying exact {@code expectedUncompressedLen}. */
+    /** Pure-Java standard LZ4 block decompressor with overflow-safe bounds checks. */
     public static byte[] lz4Decompress(byte[] src, int expectedUncompressedLen) {
+        Objects.requireNonNull(src, "src");
+        if (expectedUncompressedLen < 0 || expectedUncompressedLen > MAX_DECODED_BYTES) {
+            throw new IllegalArgumentException("Invalid uncompressed length: " + expectedUncompressedLen);
+        }
         if (expectedUncompressedLen == 0) {
+            if (src.length != 0) {
+                throw new IllegalArgumentException("Non-empty LZ4 stream for 0-byte output");
+            }
             return new byte[0];
         }
         byte[] dst = new byte[expectedUncompressedLen];
@@ -244,10 +271,13 @@ public final class VclodCodec {
                         throw new IllegalArgumentException("Truncated LZ4 literal length");
                     }
                     b = src[ip++] & 0xFF;
+                    if (litLen > expectedUncompressedLen - op - b) {
+                        throw new IllegalArgumentException("LZ4 literal length overflow");
+                    }
                     litLen += b;
                 } while (b == 255);
             }
-            if (ip + litLen > srcLen || op + litLen > expectedUncompressedLen) {
+            if (litLen > srcLen - ip || litLen > expectedUncompressedLen - op) {
                 throw new IllegalArgumentException("LZ4 literal overflow");
             }
             System.arraycopy(src, ip, dst, op, litLen);
@@ -257,7 +287,7 @@ public final class VclodCodec {
             if (ip >= srcLen) {
                 break;
             }
-            if (ip + 2 > srcLen) {
+            if (srcLen - ip < 2) {
                 throw new IllegalArgumentException("Truncated LZ4 match offset");
             }
             int offset = (src[ip++] & 0xFF) | ((src[ip++] & 0xFF) << 8);
@@ -272,10 +302,13 @@ public final class VclodCodec {
                         throw new IllegalArgumentException("Truncated LZ4 match length");
                     }
                     b = src[ip++] & 0xFF;
+                    if (matchLen > expectedUncompressedLen - op - b) {
+                        throw new IllegalArgumentException("LZ4 match length overflow");
+                    }
                     matchLen += b;
                 } while (b == 255);
             }
-            if (op + matchLen > expectedUncompressedLen) {
+            if (matchLen > expectedUncompressedLen - op) {
                 throw new IllegalArgumentException("LZ4 match overflow");
             }
             int matchPos = op - offset;

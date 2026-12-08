@@ -9,8 +9,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,11 +52,19 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public static final long DEFAULT_MAX_BYTES_PER_MINUTE = 8L * 1024L * 1024L;
 
     private static final long ONE_MINUTE_NANOS = 60_000_000_000L;
+    private static final int MAX_READ_CACHE_REGIONS = 64;
+
+    private record SectionLodKey(long sectionKey, byte lodLevel) {
+    }
+
+    private static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
+            Comparator.comparingLong(VclodCodec.RegionEntry::sectionKey)
+                    .thenComparingInt(e -> e.lodLevel() & 0xFF);
 
     private static final class DirtyRegion {
         final int regionX;
         final int regionZ;
-        final Map<Long, VclodCodec.RegionEntry> entriesBySectionAndLod = new HashMap<>();
+        final Map<SectionLodKey, VclodCodec.RegionEntry> entriesBySectionAndLod = new HashMap<>();
         long firstDirtyNanos;
         int estimatedDirtyBytes;
 
@@ -65,13 +75,22 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
     }
 
-    private final Path cacheDir;
+    private final Path baseCacheDir;
     private final long flushAgeNanos;
     private final int flushThresholdBytes;
     private final long maxBytesPerMinute;
 
+    private Path activeCacheDir;
+    private String activeWorldScope = "";
     private final Map<Long, DirtyRegion> dirtyRegions = new HashMap<>();
     private final Map<Long, Integer> lastFlushedCrcByRegion = new HashMap<>();
+    private final Map<Long, Map<SectionLodKey, VclodCodec.RegionEntry>> readCacheByRegion =
+            new LinkedHashMap<>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, Map<SectionLodKey, VclodCodec.RegionEntry>> eldest) {
+                    return size() > MAX_READ_CACHE_REGIONS;
+                }
+            };
     private long rateWindowStartNanos;
     private long bytesWrittenInWindow;
     private long totalDiskWrites;
@@ -88,10 +107,55 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             int flushThresholdBytes,
             long maxBytesPerMinute
     ) {
-        this.cacheDir = Objects.requireNonNull(cacheDir, "cacheDir");
+        this.baseCacheDir = Objects.requireNonNull(cacheDir, "cacheDir");
+        this.activeCacheDir = this.baseCacheDir;
         this.flushAgeNanos = Math.max(0L, flushAgeNanos);
         this.flushThresholdBytes = Math.max(1, flushThresholdBytes);
         this.maxBytesPerMinute = Math.max(1024L, maxBytesPerMinute);
+    }
+
+    /**
+     * Switches the active world/dimension storage subdirectory, synchronously flushing any dirty
+     * regions from the previous world/dimension first so Overworld/Nether/End/multi-server caches
+     * never collide or leak across worlds.
+     */
+    public synchronized void switchWorldScope(String worldScopeId) {
+        String sanitized = sanitizeScopeId(worldScopeId);
+        if (sanitized.equals(activeWorldScope)) {
+            return;
+        }
+        flushAllSync();
+        lastFlushedCrcByRegion.clear();
+        readCacheByRegion.clear();
+        activeWorldScope = sanitized;
+        activeCacheDir = sanitized.isEmpty() ? baseCacheDir : baseCacheDir.resolve(sanitized);
+    }
+
+    /** Returns the currently active world/dimension cache directory. */
+    public synchronized Path activeCacheDir() {
+        return activeCacheDir;
+    }
+
+    /** Sanitizes a world/server/dimension identifier into a portable subdirectory name. */
+    public static String sanitizeScopeId(String rawScope) {
+        if (rawScope == null || rawScope.isBlank()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(rawScope.length());
+        for (int i = 0; i < rawScope.length(); i++) {
+            char c = rawScope.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+                sb.append(c);
+            } else {
+                sb.append('_');
+            }
+        }
+        String out = sb.toString();
+        while (out.contains("..")) {
+            out = out.replace("..", "_");
+        }
+        return out.length() > 96 ? out.substring(0, 96) : out;
     }
 
     /** Packs {@code (regionX, regionZ)} into a 64-bit region key. */
@@ -128,12 +192,47 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         long rKey = packRegionKey(rx, rz);
 
         DirtyRegion region = dirtyRegions.computeIfAbsent(rKey, _ -> new DirtyRegion(rx, rz, nowNanos));
-        long subKey = entry.sectionKey() ^ ((long) (entry.lodLevel() & 0x7) << 60);
+        SectionLodKey subKey = new SectionLodKey(entry.sectionKey(), entry.lodLevel());
         VclodCodec.RegionEntry prev = region.entriesBySectionAndLod.put(subKey, entry);
         if (prev != null) {
             region.estimatedDirtyBytes = Math.max(0, region.estimatedDirtyBytes - prev.rawByteEstimate());
         }
         region.estimatedDirtyBytes += entry.rawByteEstimate();
+        Map<SectionLodKey, VclodCodec.RegionEntry> cachedRegion = readCacheByRegion.get(rKey);
+        if (cachedRegion != null) {
+            cachedRegion.put(subKey, entry);
+        }
+    }
+
+    /**
+     * Looks up a cached macro-section by exact {@code (sectionKey, lodLevel)} from pending dirty
+     * memory first, then the bounded LRU region cache / on-disk {@code .vclod} archive.
+     */
+    public synchronized VclodCodec.RegionEntry findSection(long sectionKey, byte lodLevel) {
+        int sx = ChunkResidencyTable.unpackX(sectionKey);
+        int sz = ChunkResidencyTable.unpackZ(sectionKey);
+        int rx = sx >> REGION_SHIFT;
+        int rz = sz >> REGION_SHIFT;
+        long rKey = packRegionKey(rx, rz);
+        SectionLodKey subKey = new SectionLodKey(sectionKey, lodLevel);
+
+        DirtyRegion dirty = dirtyRegions.get(rKey);
+        if (dirty != null) {
+            VclodCodec.RegionEntry pending = dirty.entriesBySectionAndLod.get(subKey);
+            if (pending != null) {
+                return pending;
+            }
+        }
+        Map<SectionLodKey, VclodCodec.RegionEntry> regionMap = readCacheByRegion.get(rKey);
+        if (regionMap == null) {
+            List<VclodCodec.RegionEntry> loaded = loadRegion(rx, rz);
+            regionMap = new HashMap<>(Math.max(4, loaded.size() * 2));
+            for (VclodCodec.RegionEntry e : loaded) {
+                regionMap.put(new SectionLodKey(e.sectionKey(), e.lodLevel()), e);
+            }
+            readCacheByRegion.put(rKey, regionMap);
+        }
+        return regionMap.get(subKey);
     }
 
     /**
@@ -212,8 +311,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
     }
 
-    public Path regionPath(int regionX, int regionZ) {
-        return cacheDir.resolve("r." + regionX + "." + regionZ + ".vclod");
+    public synchronized Path regionPath(int regionX, int regionZ) {
+        return activeCacheDir.resolve("r." + regionX + "." + regionZ + ".vclod");
     }
 
     public synchronized int pendingDirtyRegionCount() {
@@ -253,8 +352,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
         // Layer 4b: atomic temp-file write + rename so crashes never corrupt .vclod archives.
         try {
-            Files.createDirectories(cacheDir);
-            Path tmp = cacheDir.resolve("r." + region.regionX + "." + region.regionZ + ".vclod.tmp");
+            Files.createDirectories(activeCacheDir);
+            Path tmp = activeCacheDir.resolve("r." + region.regionX + "." + region.regionZ + ".vclod.tmp");
             Files.write(tmp, archive);
             try {
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -274,18 +373,19 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     private List<VclodCodec.RegionEntry> mergeWithExistingOnDisk(DirtyRegion region) {
         Path target = regionPath(region.regionX, region.regionZ);
-        Map<Long, VclodCodec.RegionEntry> combined = new HashMap<>();
+        Map<SectionLodKey, VclodCodec.RegionEntry> combined = new HashMap<>();
         if (Files.isRegularFile(target)) {
             try {
                 for (VclodCodec.RegionEntry existing : VclodCodec.decodeRegion(Files.readAllBytes(target))) {
-                    long subKey = existing.sectionKey() ^ ((long) (existing.lodLevel() & 0x7) << 60);
-                    combined.put(subKey, existing);
+                    combined.put(new SectionLodKey(existing.sectionKey(), existing.lodLevel()), existing);
                 }
             } catch (IOException | IllegalArgumentException _) {
                 // Overwrite corrupted on-disk region with clean dirty entries.
             }
         }
         combined.putAll(region.entriesBySectionAndLod);
-        return new ArrayList<>(combined.values());
+        List<VclodCodec.RegionEntry> sorted = new ArrayList<>(combined.values());
+        sorted.sort(DETERMINISTIC_ENTRY_ORDER);
+        return sorted;
     }
 }

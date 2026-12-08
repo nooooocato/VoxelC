@@ -1,11 +1,15 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.streaming.ChunkResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import java.util.Objects;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -61,6 +65,7 @@ public final class CowSectionStreamDriver {
     private int minSecY = -4;
     private int maxSecY = 20;
     private boolean initialWorldSeeded;
+    private volatile VclodRegionDiskCache vclodDiskCache;
 
     public CowSectionStreamDriver() {
         this(new WorldStreamingScheduler());
@@ -68,6 +73,11 @@ public final class CowSectionStreamDriver {
 
     public CowSectionStreamDriver(WorldStreamingScheduler scheduler) {
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+    }
+
+    /** Attaches the {@code .vclod} LZ4 region disk cache for warm {@code LOD >= 1} hits and write-behind persistence. */
+    public void setVclodDiskCache(VclodRegionDiskCache cache) {
+        this.vclodDiskCache = cache;
     }
 
     public WorldStreamingScheduler scheduler() {
@@ -199,6 +209,11 @@ public final class CowSectionStreamDriver {
     }
 
     /** Callback from {@code SectionUploadController} reflecting the real GPU upload/eviction outcome. */
+    public void onSectionUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
+        scheduler.onSectionUploadOutcome(sx, sy, sz, lodLevel, uploaded, empty);
+    }
+
+    /** Convenience overload for legacy {@code LOD 0} callers/tests. */
     public void onSectionUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty) {
         scheduler.onSectionUploadOutcome(sx, sy, sz, (byte) 0, uploaded, empty);
     }
@@ -285,6 +300,18 @@ public final class CowSectionStreamDriver {
                 continue;
             }
 
+            int chebCam = Math.max(Math.abs(sx - camSecX),
+                    Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
+            boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
+
+            if (targetLod > 0) {
+                dispatchMacroLodSection(
+                        key, sx, sy, sz, targetLod, highPrio, compileStartNanos,
+                        snapshot, coordinator, assetContext);
+                dispatched++;
+                continue;
+            }
+
             SectionPos sectionPos = snapshot.sectionPos();
             java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor = () -> {
                 BlockModelLighter.enableCaching();
@@ -297,9 +324,6 @@ public final class CowSectionStreamDriver {
                 }
             };
 
-            int chebCam = Math.max(Math.abs(sx - camSecX),
-                    Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
-            boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
             if (highPrio && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
                 coordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
             } else {
@@ -312,6 +336,57 @@ public final class CowSectionStreamDriver {
             dispatched++;
         }
         return dispatched;
+    }
+
+    private void dispatchMacroLodSection(
+            long sectionKey,
+            int sx,
+            int sy,
+            int sz,
+            byte targetLod,
+            boolean highPrio,
+            long compileStartNanos,
+            CowSectionSnapshot snapshot,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext
+    ) {
+        VclodRegionDiskCache diskCache = this.vclodDiskCache;
+        if (!highPrio && diskCache != null) {
+            VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
+            if (cached != null) {
+                coordinator.enqueuePackedSection(
+                        sx, sy, sz, false, compileStartNanos,
+                        () -> BackgroundSectionPacker.packVclodEntry(cached));
+                return;
+            }
+        }
+        coordinator.enqueuePackedSection(
+                sx, sy, sz, highPrio, compileStartNanos,
+                () -> buildAndCacheMacroPayload(sectionKey, targetLod, snapshot, assetContext, diskCache));
+    }
+
+    static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
+            long sectionKey,
+            int targetLod,
+            CowSectionSnapshot snapshot,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache
+    ) {
+        int biomeTintRgb = snapshot.getBlockTint(
+                snapshot.sectionPos().origin().offset(8, 8, 8), BiomeColors.GRASS_COLOR_RESOLVER);
+        int biomeTintArgb = 0xFF000000 | (biomeTintRgb & 0xFFFFFF);
+        MacroVoxelDownsampler.DownsampledSection downsampled =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(
+                        snapshot.toCoreSnapshot(), targetLod, assetContext.blockStateDescriptors(), biomeTintArgb);
+        int centerLight = snapshot.samplePackedLightLocal(8, 8, 8);
+        int sky = (centerLight >>> 4) & 0xF;
+        int blk = Math.max(centerLight & 0xF, downsampled.maxEmittedLight());
+        byte uniformLight = (byte) ((sky << 4) | (blk & 0xF));
+        short visMask = SectionVisibilityBuilder.ALL_VISIBLE;
+        if (diskCache != null) {
+            diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
+        }
+        return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);
     }
 
     private void dirtyTrackedHorizontalNeighbors(int chunkX, int chunkZ, int minY, int maxY, int flags) {

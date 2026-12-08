@@ -21,8 +21,15 @@ public final class WorldStreamingScheduler {
     /** Maximum batch size supported by internal zero-allocation selection scratch arrays. */
     public static final int MAX_POLL_BATCH = 64;
 
+    /** Hysteresis-aware Clipmap LOD selector callback (decouples {@code core.streaming} from {@code core.lod}). */
+    @FunctionalInterface
+    public interface LodRingSelector {
+        int selectLodWithHysteresis(double dist3dBlocks, int currentLod);
+    }
+
     private final ChunkResidencyTable residency;
     private final VelocityPredictor velocityPredictor;
+    private LodRingSelector lodRingSelector;
 
     private double camX;
     private double camY;
@@ -66,6 +73,11 @@ public final class WorldStreamingScheduler {
 
     public VelocityPredictor velocityPredictor() {
         return velocityPredictor;
+    }
+
+    /** Binds an authoritative hysteresis-guarded Clipmap LOD selector (e.g. {@code ClipmapLodManager::selectLodWithHysteresis}). */
+    public void setLodRingSelector(LodRingSelector selector) {
+        this.lodRingSelector = selector;
     }
 
     public long worldEpoch() {
@@ -226,6 +238,18 @@ public final class WorldStreamingScheduler {
 
     /** Selects target Clipmap LOD {@code [0..5]} from 3D Euclidean camera distance in blocks. */
     public byte selectTargetLod(double dist3dBlocks) {
+        return selectTargetLod(dist3dBlocks, -1);
+    }
+
+    /**
+     * Selects target Clipmap LOD {@code [0..5]} using the bound {@link LodRingSelector}
+     * when present (enforcing {@code >= 2}-chunk hysteresis around {@code currentLod}).
+     */
+    public byte selectTargetLod(double dist3dBlocks, int currentLod) {
+        LodRingSelector selector = lodRingSelector;
+        if (selector != null) {
+            return (byte) selector.selectLodWithHysteresis(dist3dBlocks, currentLod);
+        }
         for (int lod = 0; lod < 5; lod++) {
             if (dist3dBlocks <= lodRingRadiiBlocks[lod]) {
                 return (byte) lod;
@@ -246,7 +270,8 @@ public final class WorldStreamingScheduler {
         double dyCam = centerY - camY;
         double dzCam = centerZ - camZ;
         double dist3dBlocks = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
-        byte targetLod = selectTargetLod(dist3dBlocks);
+        int currentLodForHysteresis = residency.hasGpuSlot(key) ? (residentLod & 0x7) : -1;
+        byte targetLod = selectTargetLod(dist3dBlocks, currentLodForHysteresis);
 
         long score = computePriorityScore(
                 sx, sy, sz, centerX, centerY, centerZ, flags, targetLod);

@@ -6,7 +6,9 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.Stream1QuadList;
+import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -40,8 +42,33 @@ public final class BackgroundSectionPacker {
             boolean hasTranslucent,
             short visibilityMask,
             SectionMetaLayout.Stream1Bounds stream1Bounds,
-            SectionMetaLayout.Stream0LayoutHints stream0Hints
+            SectionMetaLayout.Stream0LayoutHints stream0Hints,
+            int lodLevel
     ) {
+        public PackedSectionPayload {
+            lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
+        }
+
+        /** Backward-compatible constructor defaulting {@code lodLevel = 0}. */
+        public PackedSectionPayload(
+                byte[] voxelQuads,
+                int voxelQuadCount,
+                byte[] generalQuads,
+                byte[] generalLodSidecars,
+                int generalQuadCount,
+                byte[] lightGrid,
+                byte[] biomePalette,
+                int biomePaletteBytes,
+                boolean hasTranslucent,
+                short visibilityMask,
+                SectionMetaLayout.Stream1Bounds stream1Bounds,
+                SectionMetaLayout.Stream0LayoutHints stream0Hints
+        ) {
+            this(voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
+                    lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
+                    stream1Bounds, stream0Hints, 0);
+        }
+
         /** Returns total packed byte size across all GPU upload buffers for this section. */
         public long totalBytes() {
             return (long) voxelQuads.length
@@ -186,7 +213,104 @@ public final class BackgroundSectionPacker {
                 hasTranslucent,
                 visibilityMask,
                 stream1Bounds,
-                stream0Hints);
+                stream0Hints,
+                0);
+    }
+
+    /**
+     * Packs a downsampled {@code LOD >= 1} macro-section produced by {@link MacroVoxelDownsampler}
+     * with {@code 0} LightGrid VRAM (uses {@code FLAG_UNIFORM_LIGHT}) and exact 6-direction {@code dirEnds}.
+     */
+    public static PackedSectionPayload packMacroSection(
+            MacroVoxelDownsampler.DownsampledSection section,
+            short visibilityMask,
+            byte uniformLight
+    ) {
+        Objects.requireNonNull(section, "section");
+        return packMacroWords(
+                section.lodLevel(),
+                section.packedVoxelQuads(),
+                section.biomePalette(),
+                section.biomePaletteCount(),
+                visibilityMask,
+                uniformLight);
+    }
+
+    /** Packs a warm {@code .vclod} region-cache entry into a ready-to-upload {@code LOD >= 1} payload. */
+    public static PackedSectionPayload packVclodEntry(VclodCodec.RegionEntry entry) {
+        Objects.requireNonNull(entry, "entry");
+        int[] palette = entry.biomePalette();
+        return packMacroWords(
+                entry.lodLevel() & 0xFF,
+                entry.packedVoxelQuads(),
+                palette,
+                palette.length,
+                entry.visibilityMask(),
+                entry.uniformLight());
+    }
+
+    private static PackedSectionPayload packMacroWords(
+            int lodLevel,
+            int[] packedVoxelQuads,
+            int[] rawPalette,
+            int paletteLen,
+            short visibilityMask,
+            byte uniformLight
+    ) {
+        int quadCount = packedVoxelQuads != null ? (packedVoxelQuads.length / 2) : 0;
+        byte[] voxelBytes = EMPTY_BYTES;
+        int[] dirEnds = null;
+        if (quadCount > 0) {
+            voxelBytes = new byte[quadCount * QuadData.BYTE_SIZE];
+            ByteBuffer view = ByteBuffer.wrap(voxelBytes).order(ByteOrder.LITTLE_ENDIAN);
+            int[] counts = new int[6];
+            int prevDir = 0;
+            boolean sortedByDir = true;
+            for (int i = 0; i < quadCount; i++) {
+                int w0 = packedVoxelQuads[i * 2];
+                int w1 = packedVoxelQuads[i * 2 + 1];
+                view.putInt(i * QuadData.BYTE_SIZE, w0);
+                view.putInt(i * QuadData.BYTE_SIZE + Integer.BYTES, w1);
+                int dir = QuadData.unpack(w0, w1).direction().dir();
+                if (dir < prevDir) {
+                    sortedByDir = false;
+                }
+                prevDir = dir;
+                counts[dir]++;
+            }
+            if (sortedByDir && quadCount <= 0xFFFF) {
+                dirEnds = new int[6];
+                int accum = 0;
+                for (int d = 0; d < 6; d++) {
+                    accum += counts[d];
+                    dirEnds[d] = accum;
+                }
+            }
+        }
+
+        int effectivePalCount = Math.min(Math.max(0, paletteLen), rawPalette != null ? rawPalette.length : 0);
+        int paletteByteLen = effectivePalCount * Integer.BYTES;
+        byte[] paletteBytes = paletteByteLen > 0 ? new byte[paletteByteLen] : EMPTY_BYTES;
+        if (effectivePalCount > 0) {
+            ByteBuffer palView = ByteBuffer.wrap(paletteBytes).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < effectivePalCount; i++) {
+                palView.putInt(i * Integer.BYTES, rawPalette[i]);
+            }
+        }
+
+        SectionMetaLayout.Stream0LayoutHints hints = SectionMetaLayout.Stream0LayoutHints.of(
+                dirEnds,
+                new SectionMetaLayout.LightUniformity(true, uniformLight & 0xFF));
+        return new PackedSectionPayload(
+                voxelBytes, quadCount,
+                EMPTY_BYTES, EMPTY_BYTES, 0,
+                EMPTY_BYTES,
+                paletteBytes, paletteByteLen,
+                false,
+                visibilityMask,
+                SectionMetaLayout.Stream1Bounds.EMPTY,
+                hints,
+                Math.clamp(lodLevel, 1, SectionMetaLayout.LOD_MASK));
     }
 
     /** Returns the trimmed biome palette entry count (trailing {@code 0xFFFFFFFF} omitted). */

@@ -143,6 +143,65 @@ final class SectionExtractionWorkers {
         }, mesherPool);
     }
 
+    void submitPriorityPackedSection(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue
+    ) {
+        uploadQueues.incrementTracked(
+                capturedEpoch, new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+        uploadQueues.incrementEpochInFlight(capturedEpoch);
+        priorityInFlightCount.incrementAndGet();
+        CompletableFuture.runAsync(() -> {
+            try {
+                executePackedIfCurrent(
+                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, packedTask,
+                        worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addPriorityUpload);
+            } finally {
+                uploadQueues.decrementEpochInFlight(capturedEpoch);
+                priorityInFlightCount.decrementAndGet();
+            }
+        }, priorityPool);
+    }
+
+    void submitBackgroundPackedSection(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue,
+            Runnable onCompletePump
+    ) {
+        uploadQueues.incrementTracked(
+                capturedEpoch, new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ));
+        uploadQueues.incrementEpochInFlight(capturedEpoch);
+        CompletableFuture.runAsync(() -> {
+            try {
+                executePackedIfCurrent(
+                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, packedTask,
+                        worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addBackgroundUpload);
+            } finally {
+                uploadQueues.decrementEpochInFlight(capturedEpoch);
+                inFlightCount.decrementAndGet();
+                onCompletePump.run();
+            }
+        }, mesherPool);
+    }
+
     void shutdownNow() {
         mesherPool.shutdownNow();
         priorityPool.shutdownNow();
@@ -184,6 +243,53 @@ final class SectionExtractionWorkers {
             }
             BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(extracted);
             if (capturedEpoch != worldEpoch.getAsLong()
+                    || closed.getAsBoolean()
+                    || !uploadQueues.isCurrentSectionSeq(capturedEpoch, key, capturedSeq)) {
+                return;
+            }
+            uploadSink.accept(new TerrainCoordinator.CompletedSection(
+                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, null, packed));
+            queuedForUpload = true;
+        } finally {
+            if (!queuedForUpload) {
+                uploadQueues.decrementTracked(capturedEpoch, sectionX, sectionY, sectionZ);
+                if (capturedEpoch == worldEpoch.getAsLong() && !closed.getAsBoolean()) {
+                    uploadQueues.notifySectionDropped(sectionX, sectionY, sectionZ);
+                }
+            }
+        }
+    }
+
+    private static void executePackedIfCurrent(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long capturedEpoch,
+            long capturedSeq,
+            long compileStartNanos,
+            boolean checkStaleDistance,
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            SectionUploadQueues uploadQueues,
+            CameraSectionPriorityQueue priorityQueue,
+            Consumer<TerrainCoordinator.CompletedSection> uploadSink
+    ) {
+        TerrainCoordinator.SectionCoordKey key =
+                new TerrainCoordinator.SectionCoordKey(sectionX, sectionY, sectionZ);
+        boolean queuedForUpload = false;
+        try {
+            if (capturedEpoch != worldEpoch.getAsLong()
+                    || closed.getAsBoolean()
+                    || !uploadQueues.isCurrentSectionSeq(capturedEpoch, key, capturedSeq)
+                    || (checkStaleDistance
+                            && priorityQueue != null
+                            && priorityQueue.isStaleSection(sectionX, sectionZ))) {
+                return;
+            }
+            BackgroundSectionPacker.PackedSectionPayload packed = packedTask.get();
+            if (packed == null
+                    || capturedEpoch != worldEpoch.getAsLong()
                     || closed.getAsBoolean()
                     || !uploadQueues.isCurrentSectionSeq(capturedEpoch, key, capturedSeq)) {
                 return;

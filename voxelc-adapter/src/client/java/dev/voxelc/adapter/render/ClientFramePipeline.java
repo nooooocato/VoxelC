@@ -190,6 +190,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.vclodDiskCache = new VclodRegionDiskCache(resolveVclodCacheDir());
+        this.streamDriver.scheduler().setLodRingSelector(
+                this.gpuSession.clipmapLodManager()::selectLodWithHysteresis);
+        this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
         this.terrainCoordinator.setSectionDropListener(this.streamDriver::onSectionDropped);
         this.gpuSession.setStreamingOutcomeListeners(
@@ -218,6 +221,13 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Returns the {@code .vclod} LZ4 region disk cache with 4-layer SSD wear protection. */
     public VclodRegionDiskCache vclodDiskCache() { return vclodDiskCache; }
+
+    /** Switches the active {@code .vclod} cache subdirectory to isolate worlds and dimensions. */
+    public void switchVclodWorldScope(String worldScopeId) {
+        if (!closed) {
+            vclodDiskCache.switchWorldScope(worldScopeId);
+        }
+    }
 
     /** Returns the live {@link GpuRenderSession}. */
     public GpuRenderSession gpuSession() { return gpuSession; }

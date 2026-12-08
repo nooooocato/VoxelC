@@ -242,6 +242,19 @@ final class PixelXRayLodProbeTest {
         assertEquals(3, repLod3.lodProbe().clipmapLod(),
                 "X-Ray LodProbe must report active Clipmap LOD ring 0..5 from SectionMeta");
 
+        // Unresolved texture dims on LOD 3 section must still format clipmapLod=3 in markdown (m1)
+        PixelXRaySnapshot snapLod3NoTex = new PixelXRaySnapshot.Builder(width, height, vp)
+                .visCenterOnly(vis1)
+                .sectionMeta(ownerSlot, metaLod3)
+                .staticGeneralQuad(ownerSlot, localIdx, gq1, null)
+                .material(4, mat1)
+                .build();
+        PixelXRayReport repLod3NoTex = PixelXRayAnalyzer.analyze(snapLod3NoTex, 640, 360, width, height);
+        assertTrue(repLod3NoTex.ok());
+        assertEquals(3, repLod3NoTex.lodProbe().clipmapLod());
+        assertTrue(repLod3NoTex.markdownSummary().contains("NONE (clipmapLod=3)"),
+                "Markdown must preserve clipmapLod=3 even when computedMipLod is NaN");
+
         // Stream 2 Dynamic quad with Tier B bindless slot 9 (64x64, 1 mip)
         long primId2 = PrimId.packDynamic40(0);
         long vis2 = VisBuffer64.pack(0.05f / 10.0f, primId2);

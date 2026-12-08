@@ -27,10 +27,14 @@ import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
 import org.lwjgl.util.vma.VmaVulkanFunctions;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
+import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
+import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
 import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
@@ -117,6 +121,8 @@ public final class VmaVulkanRuntime
     private boolean fallbackSampledImageInitialized;
     private GpuImage3D clipmapVolume3D;
     private boolean clipmapVolume3DInitialized;
+    private final GpuBuffer[] clipmapStagingRing = new GpuBuffer[BAR_RING_SLOTS];
+    private int clipmapStagingOffset;
     private GpuBuffer fallbackStorageBuffer;
     private boolean closed;
 
@@ -187,6 +193,7 @@ public final class VmaVulkanRuntime
         this.activeFrameIndex = frameIndex;
         this.worldFrame16 = (this.worldFrame16 + 1) & 0xFFFF;
         this.activeUniformSlot = Math.floorMod(frameIndex, BAR_RING_SLOTS);
+        this.clipmapStagingOffset = 0;
     }
 
     /** @return monotonic 16-bit world frame counter seeded into {@code SectionMeta.+28 packedModifyStamps}. */
@@ -409,6 +416,129 @@ public final class VmaVulkanRuntime
             return clipmapVolume3D.image();
         }
         return 0L;
+    }
+
+    /**
+     * Records a {@link VulkanSync2}-synchronized sub-region upload into the toroidal 3D Clipmap
+     * irradiance/occlusion volume using a zero-allocation triple-buffered {@code 48 KiB} host staging ring.
+     *
+     * @return {@code true} when the sub-region copy was recorded onto {@code cmd}
+     */
+    public boolean recordClipmapVolume3DUpload(
+            VkCommandBuffer cmd,
+            int cascade,
+            int x,
+            int y,
+            int z,
+            int w,
+            int h,
+            int d,
+            ByteBuffer rgba8Data
+    ) {
+        ensureOpen();
+        if (cmd == null || clipmapVolume3D == null || rgba8Data == null || w <= 0 || h <= 0 || d <= 0) {
+            return false;
+        }
+        int stackedY = cascade * dev.voxelc.core.lod.ClipmapVolume3DManager.DIM_Y + y;
+        if (x < 0 || stackedY < 0 || z < 0
+                || x + w > clipmapVolume3D.width()
+                || stackedY + h > clipmapVolume3D.height()
+                || z + d > clipmapVolume3D.depth()) {
+            return false;
+        }
+        int byteLen = w * h * d * dev.voxelc.core.lod.ClipmapVolume3DManager.BYTES_PER_TEXEL;
+        if (byteLen <= 0 || rgba8Data.remaining() < byteLen) {
+            return false;
+        }
+        int alignedOff = (clipmapStagingOffset + 3) & ~3;
+        int ringCap = dev.voxelc.core.lod.ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME;
+        if (alignedOff + byteLen > ringCap) {
+            return false;
+        }
+        GpuBuffer staging = clipmapStagingRing[activeUniformSlot];
+        if (staging == null) {
+            staging = createHostStagingBuffer(ringCap);
+            clipmapStagingRing[activeUniformSlot] = staging;
+        }
+        ByteBuffer srcSlice = rgba8Data.slice();
+        srcSlice.limit(byteLen);
+        ByteBuffer dst = MemoryUtil.memByteBuffer(staging.mappedPtr() + alignedOff, byteLen);
+        dst.put(srcSlice);
+        Vma.vmaFlushAllocation(allocator, staging.allocation(), alignedOff, byteLen);
+        clipmapStagingOffset = alignedOff + byteLen;
+
+        boolean firstInit = !clipmapVolume3DInitialized;
+        clipmapVolume3DInitialized = true;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            emitClipmapImageBarrier(
+                    stack, cmd, clipmapVolume3D.image(),
+                    firstInit ? VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    firstInit ? 0L : VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                    VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                    firstInit ? VK10.VK_IMAGE_LAYOUT_UNDEFINED : VK10.VK_IMAGE_LAYOUT_GENERAL,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack)
+                    .bufferOffset(alignedOff)
+                    .bufferRowLength(0)
+                    .bufferImageHeight(0);
+            region.get(0).imageSubresource()
+                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .mipLevel(0)
+                    .baseArrayLayer(0)
+                    .layerCount(1);
+            region.get(0).imageOffset().set(x, stackedY, z);
+            region.get(0).imageExtent().set(w, h, d);
+            VK10.vkCmdCopyBufferToImage(
+                    cmd, staging.buffer(), clipmapVolume3D.image(),
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+
+            emitClipmapImageBarrier(
+                    stack, cmd, clipmapVolume3D.image(),
+                    VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                    VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                    VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK10.VK_IMAGE_LAYOUT_GENERAL);
+        }
+        transferStats.recordUpload(byteLen, 1);
+        return true;
+    }
+
+    private static void emitClipmapImageBarrier(
+            MemoryStack stack,
+            VkCommandBuffer cmd,
+            long image,
+            long srcStage,
+            long srcAccess,
+            long dstStage,
+            long dstAccess,
+            int oldLayout,
+            int newLayout
+    ) {
+        VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1, stack)
+                .sType(VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
+                .srcStageMask(srcStage)
+                .srcAccessMask(srcAccess)
+                .dstStageMask(dstStage)
+                .dstAccessMask(dstAccess)
+                .oldLayout(oldLayout)
+                .newLayout(newLayout)
+                .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                .image(image);
+        barrier.get(0).subresourceRange()
+                .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                .baseMipLevel(0)
+                .levelCount(1)
+                .baseArrayLayer(0)
+                .layerCount(1);
+        VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
+                .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                .pImageMemoryBarriers(barrier);
+        VulkanSync2.cmdPipelineBarrier2(cmd, dep);
     }
 
     long consumeFallbackImageNeedsInit() {
@@ -882,6 +1012,12 @@ public final class VmaVulkanRuntime
             destroyImage3D(clipmapVolume3D);
             clipmapVolume3D = null;
             clipmapVolume3DInitialized = false;
+        }
+        for (int i = 0; i < clipmapStagingRing.length; i++) {
+            if (clipmapStagingRing[i] != null) {
+                destroyBuffer(clipmapStagingRing[i]);
+                clipmapStagingRing[i] = null;
+            }
         }
         if (fallbackStorageBuffer != null) {
             destroyBuffer(fallbackStorageBuffer);

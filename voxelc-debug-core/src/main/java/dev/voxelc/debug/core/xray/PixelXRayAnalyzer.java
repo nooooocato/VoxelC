@@ -488,7 +488,7 @@ public final class PixelXRayAnalyzer {
                 ? String.format(Locale.ROOT, "lod=%.3f | band=`%s` | tex=`%dx%d` mips=%d | clipmapLod=%d",
                 lodProbe.computedMipLod(), lodProbe.mipBand(),
                 lodProbe.texelWidth(), lodProbe.texelHeight(), lodProbe.mipCount(), lodProbe.clipmapLod())
-                : "NONE (clipmapLod=-1)";
+                : "NONE (clipmapLod=" + (lodProbe != null ? lodProbe.clipmapLod() : -1) + ")";
         return String.format(Locale.ROOT, """
                 ### Pixel X-Ray (%d, %d) Tile (%d, %d)
                 - **Stream**: `%s` | `payload40=0x%010X` | `ownerSlot=%d` | `index=%d` | `revZ=%.6f`

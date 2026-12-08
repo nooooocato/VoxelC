@@ -690,8 +690,29 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
         lifecycleBus.onWorldUnload();
         if (level != null) {
+            framePipeline.switchVclodWorldScope(resolveWorldScopeId(level));
             lifecycleBus.markWorldActive();
         }
+    }
+
+    private static String resolveWorldScopeId(net.minecraft.client.multiplayer.ClientLevel level) {
+        String worldName = "default";
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null) {
+                if (mc.getSingleplayerServer() != null) {
+                    worldName = "sp_" + mc.getSingleplayerServer().getWorldData().getLevelName();
+                } else if (mc.getCurrentServer() != null && mc.getCurrentServer().ip != null) {
+                    worldName = "mp_" + mc.getCurrentServer().ip;
+                }
+            }
+        } catch (Throwable _) {
+            // Headless unit test without live Minecraft client.
+        }
+        String dimId = (level.dimension() != null && level.dimension().identifier() != null)
+                ? level.dimension().identifier().toString()
+                : "overworld";
+        return worldName + "__" + dimId;
     }
 
     /** Closes runtime resources when Vanilla's level renderer closes. */

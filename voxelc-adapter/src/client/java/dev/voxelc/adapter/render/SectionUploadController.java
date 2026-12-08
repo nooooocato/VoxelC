@@ -39,7 +39,7 @@ final class SectionUploadController {
     /** Callback notifying {@code CowSectionStreamDriver} of the real GPU upload/empty outcome. */
     @FunctionalInterface
     interface SectionUploadOutcomeListener {
-        void onSectionUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty);
+        void onSectionUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty);
     }
 
     private final SectionCompileHooks sectionCompileHooks;
@@ -250,39 +250,40 @@ final class SectionUploadController {
         }
         if (!hasRenderableQuads) {
             arena.recordEmptySection(sectionKey, visibilityMask);
-            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), false, true);
+            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), false, true);
             if (compileStartNanos > 0L) {
                 transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
             }
             return false;
         }
 
-        boolean uploaded = arena.uploadSection(new SectionUploadPayload(
-                sectionKey,
-                voxelBuf, voxelQuadCount,
-                generalBuf, sidecarBuf, generalQuadCount,
-                lightBuf,
-                biomeBuf,
-                hasTranslucent,
-                frameIndex,
-                key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
-                        lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
-                key -> chebyshevDistXz(key, camSecX, camSecZ),
-                visibilityMask,
-                packed.stream1Bounds(),
-                packed.stream0Hints()
-        )) != null;
-        notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), uploaded, false);
+        boolean uploaded = arena.uploadSection(SectionUploadPayload.builder(
+                        sectionKey,
+                        frameIndex,
+                        key -> !hasLastCamera || SectionFrustumCuller.intersectsSection(
+                                lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
+                        key -> chebyshevDistXz(key, camSecX, camSecZ))
+                .voxelQuads(voxelBuf, voxelQuadCount)
+                .generalQuads(generalBuf, sidecarBuf, generalQuadCount)
+                .lightGrid(lightBuf)
+                .biomePalette(biomeBuf)
+                .hasTranslucent(hasTranslucent)
+                .visibilityMask(visibilityMask)
+                .stream1Bounds(packed.stream1Bounds())
+                .stream0Hints(packed.stream0Hints())
+                .lodLevel(packed.lodLevel())
+                .build()) != null;
+        notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), uploaded, false);
         if (uploaded && compileStartNanos > 0L) {
             transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
         }
         return uploaded;
     }
 
-    private void notifyUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty) {
+    private void notifyUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
         SectionUploadOutcomeListener listener = uploadOutcomeListener;
         if (listener != null) {
-            listener.onSectionUploadOutcome(sx, sy, sz, uploaded, empty);
+            listener.onSectionUploadOutcome(sx, sy, sz, lodLevel, uploaded, empty);
         }
     }
 

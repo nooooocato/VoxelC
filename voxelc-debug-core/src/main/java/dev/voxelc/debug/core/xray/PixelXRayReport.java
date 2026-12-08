@@ -68,7 +68,7 @@ public record PixelXRayReport(
      * @param texelWidth     base mip texel width
      * @param texelHeight    base mip texel height
      * @param mipBand        band classification ({@code MAGNIFIED}, {@code MIP_0..N}, {@code EXHAUSTED_ALIASING}, or {@code NONE})
-     * @param clipmapLod     reserved geometry clipmap LOD ({@code -1} until P3 clipmap lands)
+     * @param clipmapLod     geometry clipmap LOD ring ({@code 0..5} for static Stream 0/1 sections, or {@code -1} for sky / Stream 2)
      */
     public record LodProbe(
             float computedMipLod,

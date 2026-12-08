@@ -90,8 +90,9 @@ public final class GpuRenderSession implements AutoCloseable {
     private final DeferredCloseQueue<VulkanComputePipelineSet> retiredPipelines =
             new DeferredCloseQueue<>(3);
     private final ClipmapVolume3DManager clipmapVolume3D =
-            new ClipmapVolume3DManager((_, _, _, _, _, _, _, _, _) -> { });
+            new ClipmapVolume3DManager(this::uploadClipmapVolume3DSlice);
     private final ClipmapLodManager clipmapLodManager = new ClipmapLodManager();
+    private VkCommandBuffer activeClipmapUploadCmd;
 
     private VmaVulkanRuntime runtime;
     private VulkanHostGraphicsPort.TransferQueueInfo transferQueueInfo;
@@ -150,6 +151,20 @@ public final class GpuRenderSession implements AutoCloseable {
     /** Returns the active {@link VmaVulkanRuntime}, or {@code null} before GPU init. */
     public VmaVulkanRuntime runtime() {
         return runtime;
+    }
+
+    /** Returns the per-session 2D XZ cylindrical {@link ClipmapLodManager} (FR-5). */
+    public ClipmapLodManager clipmapLodManager() {
+        return clipmapLodManager;
+    }
+
+    private void uploadClipmapVolume3DSlice(
+            int cascade, int x, int y, int z, int w, int h, int d,
+            boolean clearOnly, ByteBuffer rgba8Data
+    ) {
+        if (runtime != null && activeClipmapUploadCmd != null && !closed) {
+            runtime.recordClipmapVolume3DUpload(activeClipmapUploadCmd, cascade, x, y, z, w, h, d, rgba8Data);
+        }
     }
 
     /** Returns the active resident {@code ownerSlot} for section {@code (sx, sy, sz)}, or {@code -1}. */
@@ -428,7 +443,6 @@ public final class GpuRenderSession implements AutoCloseable {
         int minY = (mc != null && mc.level != null) ? mc.level.getMinY() : -64;
         int maxY = (mc != null && mc.level != null) ? (mc.level.getMinY() + mc.level.getHeight()) : 320;
         clipmapLodManager.updateFrame(config, h, absProjM11, camX, camY, camZ, minY, maxY, clipmapVolume3D);
-        clipmapVolume3D.flushDirtySlicesWithinBudget(ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare);
         writeFrameAndShadingUniformBuffers(
@@ -480,6 +494,13 @@ public final class GpuRenderSession implements AutoCloseable {
                     .preBarrierTransfers(() -> {
                         sectionResidency.flushSectionOrderTransfers(
                                 cmd, runtime, camX, camY, camZ, dispatchedSections);
+                        activeClipmapUploadCmd = cmd;
+                        try {
+                            clipmapVolume3D.flushDirtySlicesWithinBudget(
+                                    ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
+                        } finally {
+                            activeClipmapUploadCmd = null;
+                        }
                         if (asyncTransferDispatcher != null) {
                             asyncTransferDispatcher.recordPendingGraphicsAcquires(cmd);
                         }

@@ -3,12 +3,18 @@ package dev.voxelc.core.lod;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -132,10 +138,40 @@ final class ClipmapLodAndDownsamplerTest {
                 MacroVoxelDownsampler.downsampleCell(states, above, n, 2, table, 0xFF45B040);
         assertTrue(wheatGround.solid());
         assertTrue(wheatGround.floraSplatted(), "Wheat atop grass must set floraSplatted for +Y FLAG_FLORA_SPLAT");
-        assertEquals(12, wheatGround.sideMaterialId(), "Grass-side overlay must route side face to overlayMaterialId");
+        assertEquals(11, wheatGround.sideMaterialId(),
+                "Grass-side must retain base grass material ID for blit_voxel.slang dual-layer TINT_GRASS_SIDE compositing");
+        assertTrue(wheatGround.sideBiomeTinted());
+        assertEquals(0xFF45B040, wheatGround.sideArgb(),
+                "Grass-side must carry pure biomeTintArgb without double-multiplying dirt albedo");
         assertEquals(14, wheatGround.emittedLight(), "Night-village torch lightEmission >= 4 must be preserved");
         assertTrue(((wheatGround.topArgb() >>> 16) & 0xFF) > ((0xFF7A5A3A >>> 16) & 0xFF),
                 "Golden wheat top-splat must brighten red/green channel toward wheat albedo");
+
+        // 3b. Untinted solid stone MUST NOT set biomeTint=true (prevents albedo double-multiplication!).
+        Arrays.fill(states, stoneId);
+        MacroVoxelDownsampler.MacroCell stoneCell =
+                MacroVoxelDownsampler.downsampleCell(states, null, n, 2, table, 0xFF45B040);
+        assertTrue(stoneCell.solid());
+        assertFalse(stoneCell.topBiomeTinted(), "Untinted stone must NOT set topBiomeTinted");
+        assertFalse(stoneCell.sideBiomeTinted(), "Untinted stone must NOT set sideBiomeTinted");
+        assertEquals(0xFFFFFFFF, stoneCell.topArgb());
+
+        // 3c. Horizontal full-cube log (both FULL_OPAQUE_CUBE & VERTICAL_COLUMN) contributes to solid fill!
+        int horizLogId = 10;
+        b.set(horizLogId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.VERTICAL_COLUMN.mask(),
+                0, 0, 1.0f, 27, 0, 0xFF6B4F2E, 0f, 0f);
+        BlockStateDescriptorTable tableWithLog = b.build();
+        Arrays.fill(states, 0);
+        // Single 1-voxel-tall roof layer (16/64 = 25% solidFill, vertical col height = 1 < N/2 = 2!)
+        for (int z = 0; z < n; z++) {
+            for (int x = 0; x < n; x++) {
+                states[z * n + x] = horizLogId;
+            }
+        }
+        MacroVoxelDownsampler.MacroCell logRoof =
+                MacroVoxelDownsampler.downsampleCell(states, null, n, 2, tableWithLog, 0xFFFFFFFF);
+        assertTrue(logRoof.solid(), "Horizontal 1-block-tall log roof must survive via solidCount even when col < N/2");
+        assertEquals(27, logRoof.materialId());
 
         // 4. Special proxies: portal & >64m static BE proxy survive cleanly
         Arrays.fill(states, 0);
@@ -146,21 +182,63 @@ final class ClipmapLodAndDownsamplerTest {
         assertEquals(25, portalCell.materialId());
         assertTrue(portalCell.emittedLight() >= 11);
 
-        // 5. Emitted macro quads carry QuadData.FLAG_FLORA_SPLAT on +Y face!
+        // 5. Emitted macro quads are direction-sorted (0..5) and carry QuadData.FLAG_FLORA_SPLAT on +Y face!
         MacroVoxelDownsampler.MacroCell[] grid = new MacroVoxelDownsampler.MacroCell[4096];
         grid[(4 << 8) | (4 << 4) | 4] = wheatGround;
+        grid[(4 << 8) | (4 << 4) | 6] = stoneCell;
         MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.emitMacroQuads(2, grid);
-        assertEquals(6, sec.quadCount());
+        assertEquals(12, sec.quadCount());
         boolean sawTopFloraSplat = false;
+        boolean sawUntintedStoneQuad = false;
+        int prevDir = 0;
         for (int i = 0; i < sec.quadCount(); i++) {
             int w0 = sec.packedVoxelQuads()[i * 2];
             int w1 = sec.packedVoxelQuads()[i * 2 + 1];
             QuadData decoded = QuadData.unpack(w0, w1);
-            if (decoded.direction() == dev.voxelc.core.layout.QuadDirection.UP && decoded.floraSplat()) {
+            assertTrue(decoded.direction().dir() >= prevDir, "Macro quads must be emitted in monotonic QuadDirection 0..5 order");
+            prevDir = decoded.direction().dir();
+            if (decoded.direction() == QuadDirection.UP && decoded.floraSplat()) {
                 sawTopFloraSplat = true;
+            }
+            if (decoded.materialId() == 10 && !decoded.biomeTint()) {
+                sawUntintedStoneQuad = true;
             }
         }
         assertTrue(sawTopFloraSplat, "+Y quad of flora-splatted macro cell must carry QuadData.FLAG_FLORA_SPLAT");
+        assertTrue(sawUntintedStoneQuad, "Untinted stone quad must have biomeTint=false");
+
+        // 6. Live downsampleSectionSnapshot produces valid LOD 2 macro quads directly from VoxelSectionSnapshot
+        int[] haloStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = 0; y < 8; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    haloStates[VoxelSectionSnapshot.index(x, y, z)] = stoneId;
+                }
+            }
+        }
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(
+                0, 0, 0, 1L, 1L, false, haloStates,
+                new byte[VoxelSectionSnapshot.HALO_VOLUME], new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection liveSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 2, table, 0xFF45B040);
+        assertEquals(2, liveSec.lodLevel());
+        assertTrue(liveSec.quadCount() > 0, "downsampleSectionSnapshot must emit non-empty LOD 2 quads");
+    }
+
+    @Test
+    void worldStreamingSchedulerDelegatesHysteresisToClipmapLodManager() {
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
+        ClipmapLodManager mgr = new ClipmapLodManager();
+        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
+
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        scheduler.setLodRingSelector(mgr::selectLodWithHysteresis);
+        float r0 = mgr.ringOuterRadiusBlocks(0);
+        assertEquals(0, scheduler.selectTargetLod(r0 + 10.0, 0), "Within hysteresis band must keep LOD 0");
+        assertEquals(1, scheduler.selectTargetLod(r0 + 35.0, 0), "Past hysteresis band must coarsen to LOD 1");
+        assertEquals(1, scheduler.selectTargetLod(r0 - 10.0, 1), "Retreating within hysteresis band must keep LOD 1");
+        assertEquals(0, scheduler.selectTargetLod(r0 - 35.0, 1), "Retreating past hysteresis band must refine to LOD 0");
     }
 
     @Test
@@ -193,5 +271,58 @@ final class ClipmapLodAndDownsamplerTest {
         byte[] corrupted = archive.clone();
         corrupted[corrupted.length - 1] ^= 0x55;
         assertThrows(IllegalArgumentException.class, () -> VclodCodec.decodeRegion(corrupted));
+
+        // B2: Large (> 2.1 MiB) incompressible random payload must round-trip cleanly without buffer overflow!
+        Random rng = new Random(0x56434C4F44L);
+        int[] randomQuads = new int[550_000]; // 2.2 MB incompressible random data
+        for (int i = 0; i < randomQuads.length; i++) {
+            randomQuads[i] = rng.nextInt();
+        }
+        List<VclodCodec.RegionEntry> largeInput = List.of(
+                new VclodCodec.RegionEntry(keyA, (byte) 4, (short) 0x7FFF, (byte) 0xF0, randomQuads, palette));
+        byte[] largeArchive = VclodCodec.encodeRegion(largeInput);
+        List<VclodCodec.RegionEntry> largeDecoded = VclodCodec.decodeRegion(largeArchive);
+        assertEquals(1, largeDecoded.size());
+        assertArrayEquals(randomQuads, largeDecoded.get(0).packedVoxelQuads());
+
+        // M2: Malformed/truncated headers, integer-overflow lengths, and repeated 0xFF LZ4 streams must throw IAE!
+        assertThrows(IllegalArgumentException.class, () -> VclodCodec.decodeRegion(new byte[4]));
+
+        // Craft valid archive header + CRC wrapping a truncated entry header (only 8 bytes)
+        byte[] truncatedRaw = new byte[12];
+        ByteBuffer.wrap(truncatedRaw).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1); // count = 1, only 8 bytes remain (< 20B)
+        byte[] truncatedArchive = wrapRawAsValidArchive(truncatedRaw);
+        assertThrows(IllegalArgumentException.class, () -> VclodCodec.decodeRegion(truncatedArchive));
+
+        // Craft valid archive wrapping overflow quadIntLen = 0x4000_0000 (int * 4 wraps to 0!)
+        byte[] overflowRaw = new byte[24];
+        ByteBuffer ov = ByteBuffer.wrap(overflowRaw).order(ByteOrder.LITTLE_ENDIAN);
+        ov.putInt(0, 1);
+        ov.putLong(4, keyA);
+        ov.put(12, (byte) 1);
+        ov.putShort(13, (short) 0);
+        ov.put(15, (byte) 0);
+        ov.putInt(16, 0x4000_0000);
+        ov.putInt(20, 0);
+        byte[] overflowArchive = wrapRawAsValidArchive(overflowRaw);
+        assertThrows(IllegalArgumentException.class, () -> VclodCodec.decodeRegion(overflowArchive));
+
+        // Direct LZ4 decompress with malicious repeated 0xFF length bytes must throw IAE (never OOM/AIOOBE)
+        byte[] evilLz4 = new byte[32];
+        Arrays.fill(evilLz4, (byte) 0xFF);
+        assertThrows(IllegalArgumentException.class, () -> VclodCodec.lz4Decompress(evilLz4, 16));
+    }
+
+    private static byte[] wrapRawAsValidArchive(byte[] raw) {
+        byte[] comp = VclodCodec.lz4Compress(raw);
+        ByteBuffer out = ByteBuffer.allocate(20 + comp.length).order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(VclodCodec.MAGIC);
+        out.putShort((short) VclodCodec.FORMAT_VERSION);
+        out.putShort((short) 0);
+        out.putInt(raw.length);
+        out.putInt(comp.length);
+        out.putInt(VclodCodec.contentCrc32(comp));
+        out.put(comp);
+        return out.array();
     }
 }

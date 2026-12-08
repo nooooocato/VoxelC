@@ -7,18 +7,18 @@
 
 ---
 
-## Phase 1: Production-Flag Tier-A Silicon Gate & `quad_setup_dynamic` LDC Fix (`FR-1`)
+## Phase 1: Production-Flag Tier-A Silicon Gate & `quad_setup_dynamic` LDC Fix (`FR-1`) [checkpoint: 5bab4816]
 *Goal: Close the `kEnableTierATextures=0` CI blind spot in headless Vulkan smoke before `P3` Phase 3–4 shader/world work begins, and reclaim the 16 unnecessarily pinned matrix VGPRs in `quad_setup_dynamic.slang`.*
 
 - [x] Task: Fix `quad_setup_dynamic.slang` by-value `uFrame` copy to use `ConstantBuffer<FrameUniforms>` `LDC` overload (`42667a8b`)
   - [x] Record baseline offline `ptxas` / SPIR-V metrics via `.\gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks --info`
   - [x] Update `voxelc-core/src/main/resources/assets/voxelc/shaders/passes/quad_setup_dynamic.slang` (`lines 41–54`) to invoke `preSetupClipQuad(..., uFrame, ...)` (`quad_clip_homography.slang:252`) instead of copying `let frame = uFrame;` and passing `frame.camRelViewProj` by value
   - [x] Re-run `ShaderStaticMetricsReportTest` and `L1 contractTest` verifying `quad_setup_dynamic` `ptxas` drops with `0/0` spills and `material_eval.slang::sampleTieredColorGradRect` remains intact
-- [ ] Task: Add production `kEnableTierATextures=1` live-ISA verification pass to `HeadlessVulkanGpuSmokeTest`
-  - [ ] Extend `voxelc-core/src/test/java/dev/voxelc/core/vulkan/runtime/HeadlessVulkanGpuSmokeTest.java` to compile and inspect pipeline executables under `primaryPlan.withTierATextures(true)` (`kEnableTierATextures=1`) in addition to the existing default smoke pass
-  - [ ] Assert `0` VVL errors, `0` VMA leaks, `Local Memory == 0 B`, `0/0` spills, and live driver VGPR `<= 64` on every hot pass (`RASTER_TRANSLUCENT`, `BLIT_VOXEL`, `BLIT_GENERAL`, `RASTER_LARRABEE_CUTOUT`, `QUAD_SETUP_GENERAL`, `QUAD_SETUP_DYNAMIC`), and emit the Tier-A ISA table into `voxelc-core/build/reports/gpu-smoke-report.md`
-  - [ ] Run `.\gradlew gpuSmoke` and confirm all Tier-A assertions pass (if any hot pass exceeds `64` live VGPRs or `0 B` LocalMem, halt immediately and escalate per `[DEC-20261208-04]` kill-switch)
-- [ ] Task: Phase Verification & Checkpoint (Refer to `workflow.md` — run `.\gradlew build`, `.\gradlew gpuSmoke`, independent E2A audit of `gpu-smoke-report.md`, attach git notes, and record checkpoint SHA)
+- [x] Task: Add production `kEnableTierATextures=1` live-ISA verification pass to `HeadlessVulkanGpuSmokeTest` (`db5030de`, `5bab4816`)
+  - [x] Extend `voxelc-core/src/test/java/dev/voxelc/core/vulkan/runtime/HeadlessVulkanGpuSmokeTest.java` to compile and inspect pipeline executables under `primaryPlan.withTierATextures(true)` (`kEnableTierATextures=1`) in addition to the existing default smoke pass
+  - [x] Assert `0` VVL errors, `0` VMA leaks, `Local Memory == 0 B`, `0/0` spills, and live driver VGPR `<= 64` on every hot pass (`RASTER_TRANSLUCENT`, `BLIT_VOXEL`, `BLIT_GENERAL`, `RASTER_LARRABEE_CUTOUT`, `QUAD_SETUP_GENERAL`, `QUAD_SETUP_DYNAMIC`), and emit the Tier-A ISA table into `voxelc-core/build/reports/gpu-smoke-report.md`
+  - [x] Run `.\gradlew gpuSmoke` and confirm all Tier-A assertions pass (kill-switch triggered on `BLIT_VOXEL` `16 B` LocalMem -> escalated & approved -> surgically fixed in `db5030de` to `48` VGPR / `1280 B` LDS / `0 B` LocalMem)
+- [x] Task: Phase Verification & Checkpoint (Refer to `workflow.md` — run `.\gradlew build`, `.\gradlew gpuSmoke`, independent E2A audit of `gpu-smoke-report.md`, attach git notes, and record checkpoint SHA) (`5bab4816`)
 
 ---
 

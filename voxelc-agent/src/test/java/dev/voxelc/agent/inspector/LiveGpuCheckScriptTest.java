@@ -268,9 +268,12 @@ class LiveGpuCheckScriptTest {
                         .contains("QUAD_SETUP_DYNAMIC spill/scratch=160 B (instr=0) > baseline 0 B"));
 
                 // Case F: Dynamic passCatalog served by /api/metrics & /api/shader-isa drives timing labels & ISA validation
+                AtomicReference<String> dynIsaBody = new AtomicReference<>();
                 HttpServer dynamicServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
                 try {
                     String dynCatalog = "[{\"ordinal\":0,\"name\":\"SYNTH_PASS_A\",\"displayName\":\"SynthA\",\"shaderPassNames\":[\"SYNTH_PASS_A\"]}]";
+                    dynIsaBody.set("{\"archProfile\":\"sm_61\",\"passCatalog\":" + dynCatalog
+                            + ",\"reports\":[{\"passName\":\"SYNTH_PASS_A\",\"subgroupSize\":32,\"statistics\":[]}]}");
                     dynamicServer.createContext("/api/metrics", ex -> {
                         byte[] body = ("{\"latest\":{\"viewMode\":\"SHADED\",\"passTimingsMs\":[0.42]},"
                                 + "\"history\":[],\"hardware\":{\"gpuName\":\"MockGPU\"},\"passCatalog\":" + dynCatalog + "}")
@@ -282,9 +285,7 @@ class LiveGpuCheckScriptTest {
                         }
                     });
                     dynamicServer.createContext("/api/shader-isa", ex -> {
-                        byte[] body = ("{\"archProfile\":\"sm_61\",\"passCatalog\":" + dynCatalog
-                                + ",\"reports\":[{\"passName\":\"SYNTH_PASS_A\",\"subgroupSize\":32,\"statistics\":[]}]}")
-                                .getBytes(StandardCharsets.UTF_8);
+                        byte[] body = dynIsaBody.get().getBytes(StandardCharsets.UTF_8);
                         ex.getResponseHeaders().set("Content-Type", "application/json");
                         ex.sendResponseHeaders(200, body.length);
                         try (OutputStream out = ex.getResponseBody()) {
@@ -292,11 +293,19 @@ class LiveGpuCheckScriptTest {
                         }
                     });
                     dynamicServer.start();
+                    int dynPort = dynamicServer.getAddress().getPort();
                     Path dynOut = tempDir.resolve("dynamic-catalog.md");
-                    assertEquals(0, runInProcess(runMethod, dynamicServer.getAddress().getPort(), dynOut));
+                    assertEquals(0, runInProcess(runMethod, dynPort, dynOut));
                     String dynMd = Files.readString(dynOut);
                     assertTrue(dynMd.contains("`SYNTH_PASS_A`"),
                             "LiveGpuCheck must resolve per-pass timing labels dynamically from served passCatalog");
+
+                    // Unregistered passName against served passCatalog must fail with exit 2
+                    dynIsaBody.set("{\"archProfile\":\"sm_61\",\"passCatalog\":" + dynCatalog
+                            + ",\"reports\":[{\"passName\":\"UNKNOWN_ORPHAN_PASS\",\"subgroupSize\":32,\"statistics\":[]}]}");
+                    Path orphanOut = tempDir.resolve("dynamic-orphan.md");
+                    assertEquals(2, runInProcess(runMethod, dynPort, orphanOut));
+                    assertTrue(Files.readString(orphanOut).contains("UNKNOWN_ORPHAN_PASS is not registered"));
                 } finally {
                     dynamicServer.stop(0);
                 }

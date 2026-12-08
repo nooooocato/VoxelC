@@ -447,7 +447,9 @@ public final class GpuRenderSession implements AutoCloseable {
         final int dynamicQuadCount = prepareFrameDynamicQuads(frameIndex, registrySync, dynamicQuadRing);
         ctx.setDynamicQuadCount(dynamicQuadCount);
         long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
-        long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
+        long bindlessSetHandle = bindlessDescriptorSet != null
+                ? bindlessDescriptorSet.descriptorSetHandleForFrame(frameIndex)
+                : 0L;
 
         if (!vr.hasInternalOverlayImages() && !resolveBridge.hasDirectLdrTarget()) {
             vr = runtime.ensureInternalOverlayTargets();
@@ -639,6 +641,9 @@ public final class GpuRenderSession implements AutoCloseable {
         if (tierABackend != null) {
             tierABackend.flushPendingOperations(cmd, frameIndex);
         }
+        if (bindlessDescriptorSet != null) {
+            bindlessDescriptorSet.syncForFrame(frameIndex);
+        }
     }
 
     private void resolveWorldOutputToMainTarget(
@@ -716,7 +721,9 @@ public final class GpuRenderSession implements AutoCloseable {
         HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
         HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
         long dynamicBufHandle = dynamicQuadRing != null ? dynamicQuadRing.activeDeviceBufferHandle() : 0L;
-        long bindlessSetHandle = bindlessDescriptorSet != null ? bindlessDescriptorSet.descriptorSet() : 0L;
+        long bindlessSetHandle = bindlessDescriptorSet != null
+                ? bindlessDescriptorSet.syncForFrame(frameIndex)
+                : 0L;
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
 

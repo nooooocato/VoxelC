@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
@@ -49,9 +51,38 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
             Executor gameExecutor
     ) {
         ResourceManager resourceManager = currentReload != null ? currentReload.resourceManager() : null;
-        return CompletableFuture.supplyAsync(() -> prepareParticipants(resourceManager), backgroundExecutor)
+        AtomicReference<Map<ClientLifecycleParticipant, Object>> preparedRef = new AtomicReference<>();
+        AtomicBoolean applied = new AtomicBoolean(false);
+        return CompletableFuture.supplyAsync(() -> {
+                    Map<ClientLifecycleParticipant, Object> prepared = prepareParticipants(resourceManager);
+                    preparedRef.set(prepared);
+                    return prepared;
+                }, backgroundExecutor)
                 .thenCompose(preparationBarrier::wait)
-                .thenAcceptAsync(prepared -> applyPreparedReload(resourceManager, prepared), gameExecutor);
+                .thenAcceptAsync(prepared -> {
+                    applied.set(true);
+                    applyPreparedReload(resourceManager, prepared);
+                }, gameExecutor)
+                .whenComplete((_, _) -> {
+                    if (!applied.get()) {
+                        disposePreparedPayloads(preparedRef.getAndSet(null));
+                    }
+                });
+    }
+
+    private static void disposePreparedPayloads(Map<ClientLifecycleParticipant, Object> prepared) {
+        if (prepared == null) {
+            return;
+        }
+        for (Object payload : prepared.values()) {
+            if (payload instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                } catch (Exception _) {
+                    // Best-effort cleanup of abandoned off-thread reload payloads.
+                }
+            }
+        }
     }
 
     /** Convenience synchronous reload entry point for Stage-0 fallback and headless tests. */

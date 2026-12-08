@@ -407,6 +407,29 @@ final class ClientLifecycleBusTest {
                     "PreparableReloadListener.apply must run on gameExecutor");
             assertEquals("prepared-tier-a-bundle", receivedPrepared.get(),
                     "Prepared payload must flow from prepare phase into apply ReloadContext");
+
+            // If a reload fails at the barrier before apply, AutoCloseable prepared payloads must be closed cleanly.
+            AtomicInteger disposedCount = new AtomicInteger();
+            AutoCloseable closeablePayload = disposedCount::incrementAndGet;
+            ClientLifecycleBus failingBus = new ClientLifecycleBus(
+                    () -> 78L,
+                    () -> new HostGraphicsPort.SamplerImageHandles(0x11L, 0x22L),
+                    List.of(new ClientLifecycleParticipant() {
+                        @Override
+                        public Object prepareResourceReload(ResourceManager resourceManager) {
+                            return closeablePayload;
+                        }
+                    }));
+            PreparableReloadListener.PreparationBarrier failingBarrier = new PreparableReloadListener.PreparationBarrier() {
+                @Override
+                public <T> CompletableFuture<T> wait(T value) {
+                    return CompletableFuture.failedFuture(new IllegalStateException("cancelled reload"));
+                }
+            };
+            assertThrows(Exception.class, () -> failingBus.reload(sharedState, bgExec, failingBarrier, gameExec)
+                    .get(10, TimeUnit.SECONDS));
+            assertEquals(1, disposedCount.get(),
+                    "Failed/cancelled reload before apply must dispose AutoCloseable prepared payloads");
         } finally {
             bgExec.shutdownNow();
             gameExec.shutdownNow();

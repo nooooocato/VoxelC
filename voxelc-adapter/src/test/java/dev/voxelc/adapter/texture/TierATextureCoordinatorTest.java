@@ -523,6 +523,34 @@ final class TierATextureCoordinatorTest {
                 "200 newly encoded sprites must emit milestone even before 10%");
     }
 
+    @Test
+    void stalePreparedReloadIsRejectedAndClosedWithoutOverwritingNewerReload() throws Exception {
+        Path cacheDir = tempDir.resolve("stale-reload-cache");
+        Map<Identifier, byte[]> oldFiles = Map.of(
+                Identifier.fromNamespaceAndPath("minecraft", "textures/block/old_block.png"),
+                encodePng(16, 16, solidRgba(16, 16, 100, 100, 100, 255)));
+        Map<Identifier, byte[]> newFiles = Map.of(
+                Identifier.fromNamespaceAndPath("minecraft", "textures/block/new_block.png"),
+                encodePng(16, 16, solidRgba(16, 16, 200, 200, 200, 255)));
+
+        try (TierATextureCoordinator coordinator = new TierATextureCoordinator(cacheDir, 1)) {
+            TierATextureCoordinator.PreparedReload stalePrepared =
+                    coordinator.prepareResourceReload(inMemoryResourceManager(oldFiles), null);
+            TierATextureCoordinator.PreparedReload freshPrepared =
+                    coordinator.prepareResourceReload(inMemoryResourceManager(newFiles), null);
+
+            coordinator.applyPreparedResourceReload(1L, freshPrepared);
+            assertTrue(coordinator.isRegistered("minecraft:block/new_block"));
+            assertFalse(coordinator.isRegistered("minecraft:block/old_block"));
+
+            // Attempting to apply an out-of-order stale PreparedReload must close it without clobbering newer state.
+            coordinator.applyPreparedResourceReload(2L, stalePrepared);
+            assertTrue(coordinator.isRegistered("minecraft:block/new_block"),
+                    "Stale PreparedReload must NOT overwrite newer applied reload");
+            assertFalse(coordinator.isRegistered("minecraft:block/old_block"));
+        }
+    }
+
     private static byte[] encodePng(int width, int height, byte[] rgba) throws Exception {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         int idx = 0;

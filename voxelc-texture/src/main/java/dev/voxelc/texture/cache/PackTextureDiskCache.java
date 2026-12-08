@@ -20,6 +20,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -91,27 +92,39 @@ public final class PackTextureDiskCache {
             long alphaCrc32,
             BakedMacroMask macroMask,
             int lastSeenLaunch,
-            String sourceKey,
+            Set<String> sourceKeys,
             boolean isCutout
     ) {
+        IndexRecord {
+            sourceKeys = sourceKeys == null || sourceKeys.isEmpty() ? Set.of() : Set.copyOf(sourceKeys);
+        }
+
         IndexRecord withLastSeen(int launchGen) {
             return new IndexRecord(
                     cacheKey, colorRelPath, width, height, animFrames,
-                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, launchGen, sourceKey, isCutout);
+                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, launchGen, sourceKeys, isCutout);
         }
 
-        IndexRecord withSourceKey(String newSourceKey, boolean cutoutFlag) {
+        IndexRecord withAddedSourceKey(String newSourceKey, boolean cutoutFlag) {
+            if (newSourceKey == null || newSourceKey.isEmpty()) {
+                return this;
+            }
+            if (sourceKeys.contains(newSourceKey) && isCutout == cutoutFlag) {
+                return this;
+            }
+            Set<String> merged = new LinkedHashSet<>(sourceKeys);
+            merged.add(newSourceKey);
             return new IndexRecord(
                     cacheKey, colorRelPath, width, height, animFrames,
-                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, lastSeenLaunch, newSourceKey, cutoutFlag);
+                    colorCrc32, alphaRelPath, alphaCrc32, macroMask, lastSeenLaunch, merged, cutoutFlag);
         }
 
         boolean hasAlpha() {
             return alphaRelPath != null && !alphaRelPath.isEmpty();
         }
 
-        boolean hasSourceKey() {
-            return sourceKey != null && !sourceKey.isEmpty();
+        boolean hasSourceKeys() {
+            return !sourceKeys.isEmpty();
         }
     }
 
@@ -307,14 +320,15 @@ public final class PackTextureDiskCache {
         return Optional.of(new SourceCachedEntry(cacheKey, rec.isCutout(), entry.get()));
     }
 
-    /** Associates a compressed-PNG {@code sourceKey} with an existing cached {@code cacheKey}. */
+    /** Associates a compressed-PNG {@code sourceKey} with an existing cached {@code cacheKey} (unioning aliases). */
     public void bindSourceKey(String cacheKey, String sourceKey, boolean isCutout) {
         if (sourceKey == null || sourceKey.isEmpty()) {
             return;
         }
         validateCacheKey(cacheKey);
         validateCacheKey(sourceKey);
-        IndexRecord updated = indexByKey.computeIfPresent(cacheKey, (_, rec) -> rec.withSourceKey(sourceKey, isCutout));
+        IndexRecord updated = indexByKey.computeIfPresent(
+                cacheKey, (_, rec) -> rec.withAddedSourceKey(sourceKey, isCutout));
         if (updated != null) {
             cacheKeyBySourceKey.put(sourceKey, cacheKey);
         }
@@ -411,13 +425,23 @@ public final class PackTextureDiskCache {
                 atomicWriteBytes(alphaPath, alphaKtx2);
                 alphaCrc = crc32(alphaKtx2);
             }
-            IndexRecord rec = new IndexRecord(
-                    cacheKey, colorRel, entry.width(), entry.height(), entry.animFrames(),
-                    crc32(colorKtx2), alphaRel, alphaCrc, entry.macroMask(), currentLaunchGeneration,
-                    normalizedSourceKey, isCutout);
-            indexByKey.put(cacheKey, rec);
-            if (!normalizedSourceKey.isEmpty()) {
-                cacheKeyBySourceKey.put(normalizedSourceKey, cacheKey);
+            long colorCrc = crc32(colorKtx2);
+            long finalAlphaCrc = alphaCrc;
+            IndexRecord updated = indexByKey.compute(cacheKey, (_, existing) -> {
+                Set<String> mergedSources = new LinkedHashSet<>();
+                if (existing != null && existing.hasSourceKeys()) {
+                    mergedSources.addAll(existing.sourceKeys());
+                }
+                if (!normalizedSourceKey.isEmpty()) {
+                    mergedSources.add(normalizedSourceKey);
+                }
+                return new IndexRecord(
+                        cacheKey, colorRel, entry.width(), entry.height(), entry.animFrames(),
+                        colorCrc, alphaRel, finalAlphaCrc, entry.macroMask(), currentLaunchGeneration,
+                        mergedSources, isCutout);
+            });
+            for (String sk : updated.sourceKeys()) {
+                cacheKeyBySourceKey.put(sk, cacheKey);
             }
         } catch (IOException e) {
             LOGGER.warn("Failed to write KTX2 cache entry {}: {}", colorPath.getFileName(), e.getMessage());
@@ -447,8 +471,8 @@ public final class PackTextureDiskCache {
                     deleteQuietly(alphaPath);
                 }
                 indexByKey.remove(rec.cacheKey(), rec);
-                if (rec.hasSourceKey()) {
-                    cacheKeyBySourceKey.remove(rec.sourceKey(), rec.cacheKey());
+                for (String sk : rec.sourceKeys()) {
+                    cacheKeyBySourceKey.remove(sk, rec.cacheKey());
                 }
                 if (deleted) {
                     pruned++;
@@ -518,8 +542,10 @@ public final class PackTextureDiskCache {
             deleteQuietly(alphaPath);
         }
         IndexRecord removed = indexByKey.remove(cacheKey);
-        if (removed != null && removed.hasSourceKey()) {
-            cacheKeyBySourceKey.remove(removed.sourceKey(), cacheKey);
+        if (removed != null) {
+            for (String sk : removed.sourceKeys()) {
+                cacheKeyBySourceKey.remove(sk, cacheKey);
+            }
         }
     }
 
@@ -551,8 +577,10 @@ public final class PackTextureDiskCache {
                     IndexRecord rec = parseIndexLine(line);
                     if (rec != null) {
                         IndexRecord prev = indexByKey.putIfAbsent(rec.cacheKey(), rec);
-                        if (prev == null && rec.hasSourceKey()) {
-                            cacheKeyBySourceKey.putIfAbsent(rec.sourceKey(), rec.cacheKey());
+                        if (prev == null) {
+                            for (String sk : rec.sourceKeys()) {
+                                cacheKeyBySourceKey.putIfAbsent(sk, rec.cacheKey());
+                            }
                         }
                     }
                 }
@@ -587,8 +615,15 @@ public final class PackTextureDiskCache {
                 .append(rec.hasAlpha() ? Long.toHexString(rec.alphaCrc32()) : "0").append('\t')
                 .append(encodeMacroMask(rec.macroMask())).append('\t')
                 .append(rec.lastSeenLaunch()).append('\t')
-                .append(rec.hasSourceKey() ? rec.sourceKey() : "-").append('\t')
+                .append(encodeSourceKeys(rec.sourceKeys())).append('\t')
                 .append(rec.isCutout() ? '1' : '0').append('\n');
+    }
+
+    private static String encodeSourceKeys(Set<String> sourceKeys) {
+        if (sourceKeys == null || sourceKeys.isEmpty()) {
+            return "-";
+        }
+        return String.join(",", sourceKeys);
     }
 
     private static IndexRecord parseIndexLine(String line) {
@@ -607,18 +642,22 @@ public final class PackTextureDiskCache {
         long alphaCrc = Long.parseUnsignedLong(parts[7], 16);
         BakedMacroMask mask = decodeMacroMask(parts[8]);
         int lastSeen = Integer.parseInt(parts[9]);
-        String sourceKey = "";
+        Set<String> sourceKeys = new LinkedHashSet<>();
         boolean isCutout = !alphaRel.isEmpty();
         if (parts.length == 12) {
             if (!"-".equals(parts[10]) && !parts[10].isEmpty()) {
-                validateCacheKey(parts[10]);
-                sourceKey = parts[10];
+                for (String token : parts[10].split(",")) {
+                    if (!token.isEmpty()) {
+                        validateCacheKey(token);
+                        sourceKeys.add(token);
+                    }
+                }
             }
             isCutout = "1".equals(parts[11]);
         }
         return new IndexRecord(
                 key, colorRel, width, height, animFrames, colorCrc, alphaRel, alphaCrc, mask,
-                lastSeen, sourceKey, isCutout);
+                lastSeen, sourceKeys, isCutout);
     }
 
     private static String encodeMacroMask(BakedMacroMask mask) {

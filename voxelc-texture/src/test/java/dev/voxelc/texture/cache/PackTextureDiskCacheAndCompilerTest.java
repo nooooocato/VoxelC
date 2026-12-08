@@ -318,6 +318,43 @@ class PackTextureDiskCacheAndCompilerTest {
         assertTrue(reopened.readBySourceKey("minecraft:block/stone", changedSourceKey).isEmpty());
     }
 
+    @Test
+    void duplicateContentSpritesRetainAllCompressedSourceKeysWithoutOverwrite(@TempDir Path tempDir) {
+        PackTextureDiskCache cache = new PackTextureDiskCache(tempDir, "dup_source_keys");
+        cache.beginLaunch();
+        TextureRuleResolver resolver = new TextureRuleResolver(TextureRuleConfig.defaults());
+        byte[] sharedPixels = makeSpriteRgba(16, 16, false, 77);
+
+        ResolvedTextureRule opaqueA = resolver.resolve("mod:block/dup_a", 16, 16, false);
+        ResolvedTextureRule cutoutA = resolver.resolve("mod:block/dup_a", 16, 16, true);
+        ResolvedTextureRule opaqueB = resolver.resolve("mod:block/dup_b", 16, 16, false);
+        ResolvedTextureRule cutoutB = resolver.resolve("mod:block/dup_b", 16, 16, true);
+
+        byte[] sharedPngBytes = "identical-compressed-png-bytes".getBytes(StandardCharsets.UTF_8);
+        String sourceKeyA = PackTextureDiskCache.computeCompressedSourceKey(
+                "mod:block/dup_a", 16, 16, 1, sharedPngBytes, null, opaqueA, cutoutA, Ktx2TextureCodec.ENCODER_VERSION);
+        String sourceKeyB = PackTextureDiskCache.computeCompressedSourceKey(
+                "mod:block/dup_b", 16, 16, 1, sharedPngBytes, null, opaqueB, cutoutB, Ktx2TextureCodec.ENCODER_VERSION);
+        assertNotEquals(sourceKeyA, sourceKeyB);
+
+        try (AsyncTextureCompiler compiler = new AsyncTextureCompiler(cache, resolver, 1)) {
+            CompiledTextureArtifact artA = compiler.compileSingleWithSourceKey(
+                    new SpriteCompileInput("mod:block/dup_a", 16, 16, 1, sharedPixels, null, false, null), sourceKeyA);
+            CompiledTextureArtifact artB = compiler.compileSingleWithSourceKey(
+                    new SpriteCompileInput("mod:block/dup_b", 16, 16, 1, sharedPixels, null, false, null), sourceKeyB);
+            assertEquals(artA.cacheKey(), artB.cacheKey());
+            assertFalse(artA.cacheHit());
+            assertTrue(artB.cacheHit());
+        }
+
+        // Reopen from index.txt: BOTH sourceKeyA and sourceKeyB must hit without ping-pong overwrites!
+        PackTextureDiskCache reopened = new PackTextureDiskCache(tempDir, "dup_source_keys");
+        assertTrue(reopened.readBySourceKey("mod:block/dup_a", sourceKeyA).isPresent(),
+                "First duplicate-content sprite must retain its sourceKey in index.txt");
+        assertTrue(reopened.readBySourceKey("mod:block/dup_b", sourceKeyB).isPresent(),
+                "Second duplicate-content sprite must retain its sourceKey in index.txt");
+    }
+
     private static byte[] makeSpriteRgba(int w, int h, boolean cutout, int seed) {
         byte[] rgba = new byte[w * h * 4];
         for (int y = 0; y < h; y++) {

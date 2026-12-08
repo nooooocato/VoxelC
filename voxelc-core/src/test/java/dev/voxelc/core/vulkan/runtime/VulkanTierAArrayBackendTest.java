@@ -298,6 +298,57 @@ final class VulkanTierAArrayBackendTest {
                 "ALPHA pools must remain strictly non-mutable");
     }
 
+    @Test
+    void tripleBufferedBindlessDescriptorSetIsolatesInFlightFramesDuringPoolGrowth() {
+        List<String> writes = new ArrayList<>();
+        long[] syntheticSets = {0xAA00L, 0xAA01L, 0xAA02L};
+        try (VulkanBindlessDescriptorSet setRing = new VulkanBindlessDescriptorSet(
+                64, 8, syntheticSets,
+                (dstSet, binding, elem, view, sampler) ->
+                        writes.add(Long.toHexString(dstSet) + ":b" + binding + "[" + elem + "]=" + Long.toHexString(view)))) {
+
+            // Initial pool 0 published: dirty in all 3 frame slots, ZERO immediate writes until syncForFrame.
+            setRing.updateColorArrayPool(0, 0x1001L, 0x2000L);
+            assertTrue(writes.isEmpty(), "Descriptor updates must NOT mutate in-flight sets immediately");
+
+            // Frame 0 -> writes ONLY set 0 (0xaa00).
+            assertEquals(0xAA00L, setRing.syncForFrame(0L));
+            assertEquals(List.of("aa00:b1[0]=1001"), writes);
+
+            // Frame 1 -> writes ONLY set 1 (0xaa01).
+            writes.clear();
+            assertEquals(0xAA01L, setRing.syncForFrame(1L));
+            assertEquals(List.of("aa01:b1[0]=1001"), writes);
+
+            // Frame 2 -> writes ONLY set 2 (0xaa02).
+            writes.clear();
+            assertEquals(0xAA02L, setRing.syncForFrame(2L));
+            assertEquals(List.of("aa02:b1[0]=1001"), writes);
+
+            // Frame 3: pool 0 grows to 0x1002 while Frame 2 (set 2) and Frame 1 (set 1) are in-flight!
+            // syncForFrame(3) MUST update ONLY set 0 (3 % 3 == 0), leaving set 1 and set 2 untouched.
+            writes.clear();
+            setRing.updateColorArrayPool(0, 0x1002L, 0x2000L);
+            assertTrue(writes.isEmpty());
+            assertEquals(0xAA00L, setRing.syncForFrame(3L));
+            assertEquals(List.of("aa00:b1[0]=1002"), writes,
+                    "Growth on Frame 3 must only write descriptorSets[3 % 3], leaving in-flight Frame 2 untouched");
+
+            // Frame 4 (slot 1, after Frame 1 fence completed) & Frame 5 (slot 2, after Frame 2 fence completed).
+            writes.clear();
+            assertEquals(0xAA01L, setRing.syncForFrame(4L));
+            assertEquals(List.of("aa01:b1[0]=1002"), writes);
+            writes.clear();
+            assertEquals(0xAA02L, setRing.syncForFrame(5L));
+            assertEquals(List.of("aa02:b1[0]=1002"), writes);
+
+            // Frame 6: all 3 sets are clean -> zero redundant vkUpdateDescriptorSets writes!
+            writes.clear();
+            assertEquals(0xAA00L, setRing.syncForFrame(6L));
+            assertTrue(writes.isEmpty());
+        }
+    }
+
     private record CopyRecord(Object cmdToken, long srcImage, long dstImage, int layerCount) {
     }
 

@@ -254,13 +254,11 @@ public final class VulkanTierAArrayBackend implements TierATextureArrayPoolManag
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(handle, "handle");
         Objects.requireNonNull(publishAction, "publishAction");
-        if (activeCmd != null && pendingOps.isEmpty()) {
-            publishAction.run();
-        } else {
-            pendingDescriptorPublishes.put(
-                    new PoolSlotKey(kind, poolId),
-                    new PendingDescriptorPublish(handle.imageHandle(), publishAction));
-        }
+        // Always defer Set 2 publication until flushPendingOperations has recorded the image's
+        // UNDEFINED -> TRANSFER_DST -> SHADER_READ_ONLY_OPTIMAL copy/upload barriers onto cmd.
+        pendingDescriptorPublishes.put(
+                new PoolSlotKey(kind, poolId),
+                new PendingDescriptorPublish(handle.imageHandle(), publishAction));
     }
 
     /** @return number of deferred array growth copies awaiting {@link #flushPendingOperations}. */

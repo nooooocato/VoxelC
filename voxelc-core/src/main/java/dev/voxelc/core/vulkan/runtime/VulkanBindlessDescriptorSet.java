@@ -20,15 +20,25 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Owns the Vulkan 1.2 Dual-Tier bindless descriptor set ({@code set=2}) with
- * {@code UPDATE_AFTER_BIND} and {@code PARTIALLY_BOUND} flags across three compute bindings:
+ * Owns a triple-buffered ({@link #FRAMES_IN_FLIGHT} = 3) Vulkan 1.2 Dual-Tier bindless descriptor
+ * set ring ({@code set=2}) with {@code UPDATE_AFTER_BIND} and {@code PARTIALLY_BOUND} flags across
+ * three compute bindings:
  * <ul>
  *   <li>{@code binding=0}: {@code Sampler2D<float4> g_Tex2D[4096]} (Tier B fallback)</li>
  *   <li>{@code binding=1}: {@code Sampler2DArray<float4> g_ColorArrays[64]} (Tier A color pools)</li>
  *   <li>{@code binding=2}: {@code Sampler2DArray<float> g_AlphaArrays[64]} (Tier A alpha pools)</li>
  * </ul>
+ *
+ * <p>Per-frame triple buffering ensures updates for Frame {@code N} mutate ONLY
+ * {@code descriptorSets[N % 3]} (whose Frame {@code N - 3} fence has already completed) while
+ * leaving in-flight Frame {@code N - 1} / {@code N - 2} descriptor sets 100% untouched
+ * (eliminating {@code VUID-vkUpdateDescriptorSets-None-03047} and {@code VK_IMAGE_LAYOUT_UNDEFINED}
+ * races during Tier A pool growth or resource reload).
  */
 public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistry.BindlessBackend, AutoCloseable {
+
+    /** Triple-buffered frame-in-flight ring count matching {@link VmaVulkanRuntime}'s 3-frame ring. */
+    public static final int FRAMES_IN_FLIGHT = 3;
 
     /**
      * Pure-Java descriptor binding specification for headless contract verification.
@@ -42,16 +52,34 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     public record BindingSpec(int binding, int descriptorType, int descriptorCount, int stageFlags, int bindingFlags) {
     }
 
+    /** Internal descriptor write seam enabling deterministic headless triple-buffering unit tests. */
+    @FunctionalInterface
+    interface DescriptorWriteSink {
+        void writeCombinedImageSampler(
+                long dstSet, int binding, int arrayElement, long imageViewHandle, long samplerHandle);
+    }
+
     private final VkDevice device;
     private final int maxSlots;
     private final int maxTierAPools;
     private final long descriptorSetLayout;
     private final long descriptorPool;
-    private final long descriptorSet;
+    private final long[] descriptorSets;
+    private final DescriptorWriteSink writeSink;
+    private final long[] tex2DViews;
+    private final long[] tex2DSamplers;
+    private final long[] colorPoolViews;
+    private final long[] colorPoolSamplers;
+    private final long[] alphaPoolViews;
+    private final long[] alphaPoolSamplers;
+    private final long[][] dirtyTex2DWords;
+    private final long[] dirtyColorPoolMasks;
+    private final long[] dirtyAlphaPoolMasks;
+    private int activeFrameSlot;
     private boolean closed;
 
     /**
-     * Creates a Dual-Tier bindless descriptor set with default capacities
+     * Creates a Dual-Tier bindless descriptor set ring with default capacities
      * ({@code 4,096} Tier B 2D slots, {@code 64} Tier A color pools, {@code 64} Tier A alpha pools).
      *
      * @param device active Vulkan 1.2+ logical device with descriptor indexing enabled
@@ -61,7 +89,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     }
 
     /**
-     * Creates a Dual-Tier bindless descriptor set with custom Tier B slot capacity and default 64 Tier A pools.
+     * Creates a Dual-Tier bindless descriptor set ring with custom Tier B slot capacity and default 64 Tier A pools.
      *
      * @param device   active Vulkan 1.2+ logical device
      * @param maxSlots Tier B descriptor array capacity in {@code [1, BindlessTextureRegistry.MAX_SLOTS]}
@@ -71,7 +99,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     }
 
     /**
-     * Creates a Dual-Tier bindless descriptor set with explicit Tier B and Tier A pool capacities.
+     * Creates a Dual-Tier bindless descriptor set ring with explicit Tier B and Tier A pool capacities.
      *
      * @param device        active Vulkan 1.2+ logical device
      * @param maxSlots      Tier B descriptor array capacity in {@code [1, 4_096]}
@@ -79,24 +107,17 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
      */
     public VulkanBindlessDescriptorSet(VkDevice device, int maxSlots, int maxTierAPools) {
         this.device = Objects.requireNonNull(device, "device");
-        if (maxSlots < 1 || maxSlots > BindlessTextureRegistry.MAX_SLOTS) {
-            throw new IllegalArgumentException(
-                    "maxSlots must be in [1, " + BindlessTextureRegistry.MAX_SLOTS + "], got " + maxSlots);
-        }
-        if (maxTierAPools < 1 || maxTierAPools > BindlessTextureRegistry.MAX_TIER_A_POOLS) {
-            throw new IllegalArgumentException(
-                    "maxTierAPools must be in [1, " + BindlessTextureRegistry.MAX_TIER_A_POOLS + "], got " + maxTierAPools);
-        }
+        validateCapacities(maxSlots, maxTierAPools);
         this.maxSlots = maxSlots;
         this.maxTierAPools = maxTierAPools;
 
         long layoutHandle = 0L;
         long poolHandle = 0L;
-        long setHandle;
+        long[] setHandles;
         try {
             layoutHandle = createLayout(device, maxSlots, maxTierAPools);
             poolHandle = createPool(device, maxSlots, maxTierAPools);
-            setHandle = allocateSet(device, poolHandle, layoutHandle);
+            setHandles = allocateSets(device, poolHandle, layoutHandle);
         } catch (RuntimeException ex) {
             if (poolHandle != 0L) {
                 VK10.vkDestroyDescriptorPool(device, poolHandle, null);
@@ -108,7 +129,59 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         }
         this.descriptorSetLayout = layoutHandle;
         this.descriptorPool = poolHandle;
-        this.descriptorSet = setHandle;
+        this.descriptorSets = setHandles;
+        this.writeSink = this::writeCombinedImageSamplerLive;
+        this.tex2DViews = new long[maxSlots];
+        this.tex2DSamplers = new long[maxSlots];
+        this.colorPoolViews = new long[maxTierAPools];
+        this.colorPoolSamplers = new long[maxTierAPools];
+        this.alphaPoolViews = new long[maxTierAPools];
+        this.alphaPoolSamplers = new long[maxTierAPools];
+        int texWords = (maxSlots + 63) >>> 6;
+        this.dirtyTex2DWords = new long[FRAMES_IN_FLIGHT][texWords];
+        this.dirtyColorPoolMasks = new long[FRAMES_IN_FLIGHT];
+        this.dirtyAlphaPoolMasks = new long[FRAMES_IN_FLIGHT];
+    }
+
+    /** Package-private headless test constructor backed by a synthetic {@link DescriptorWriteSink}. */
+    VulkanBindlessDescriptorSet(
+            int maxSlots,
+            int maxTierAPools,
+            long[] syntheticDescriptorSets,
+            DescriptorWriteSink writeSink) {
+        validateCapacities(maxSlots, maxTierAPools);
+        Objects.requireNonNull(syntheticDescriptorSets, "syntheticDescriptorSets");
+        if (syntheticDescriptorSets.length != FRAMES_IN_FLIGHT) {
+            throw new IllegalArgumentException("Expected " + FRAMES_IN_FLIGHT + " descriptor sets");
+        }
+        this.device = null;
+        this.maxSlots = maxSlots;
+        this.maxTierAPools = maxTierAPools;
+        this.descriptorSetLayout = 0L;
+        this.descriptorPool = 0L;
+        this.descriptorSets = syntheticDescriptorSets.clone();
+        this.writeSink = Objects.requireNonNull(writeSink, "writeSink");
+        this.tex2DViews = new long[maxSlots];
+        this.tex2DSamplers = new long[maxSlots];
+        this.colorPoolViews = new long[maxTierAPools];
+        this.colorPoolSamplers = new long[maxTierAPools];
+        this.alphaPoolViews = new long[maxTierAPools];
+        this.alphaPoolSamplers = new long[maxTierAPools];
+        int texWords = (maxSlots + 63) >>> 6;
+        this.dirtyTex2DWords = new long[FRAMES_IN_FLIGHT][texWords];
+        this.dirtyColorPoolMasks = new long[FRAMES_IN_FLIGHT];
+        this.dirtyAlphaPoolMasks = new long[FRAMES_IN_FLIGHT];
+    }
+
+    private static void validateCapacities(int maxSlots, int maxTierAPools) {
+        if (maxSlots < 1 || maxSlots > BindlessTextureRegistry.MAX_SLOTS) {
+            throw new IllegalArgumentException(
+                    "maxSlots must be in [1, " + BindlessTextureRegistry.MAX_SLOTS + "], got " + maxSlots);
+        }
+        if (maxTierAPools < 1 || maxTierAPools > BindlessTextureRegistry.MAX_TIER_A_POOLS) {
+            throw new IllegalArgumentException(
+                    "maxTierAPools must be in [1, " + BindlessTextureRegistry.MAX_TIER_A_POOLS + "], got " + maxTierAPools);
+        }
     }
 
     /**
@@ -146,30 +219,71 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     }
 
     @Override
-    public void updateDescriptorSlot(int slot, long imageViewHandle, long samplerHandle) {
+    public synchronized void updateDescriptorSlot(int slot, long imageViewHandle, long samplerHandle) {
         ensureOpen();
         if (slot < 0 || slot >= maxSlots) {
             throw new IllegalArgumentException("slot must be in [0, " + (maxSlots - 1) + "], got " + slot);
         }
-        writeCombinedImageSampler(BindlessTextureRegistry.BINDING_TEX_2D, slot, imageViewHandle, samplerHandle);
+        if (imageViewHandle == 0L || samplerHandle == 0L) {
+            return;
+        }
+        tex2DViews[slot] = imageViewHandle;
+        tex2DSamplers[slot] = samplerHandle;
+        int word = slot >>> 6;
+        long bit = 1L << (slot & 63);
+        for (int f = 0; f < FRAMES_IN_FLIGHT; f++) {
+            dirtyTex2DWords[f][word] |= bit;
+        }
     }
 
     @Override
-    public void updateColorArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
+    public synchronized void updateColorArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
         ensureOpen();
         if (poolId < 0 || poolId >= maxTierAPools) {
             throw new IllegalArgumentException("poolId must be in [0, " + (maxTierAPools - 1) + "], got " + poolId);
         }
-        writeCombinedImageSampler(BindlessTextureRegistry.BINDING_COLOR_ARRAYS, poolId, imageViewHandle, samplerHandle);
+        if (imageViewHandle == 0L || samplerHandle == 0L) {
+            return;
+        }
+        colorPoolViews[poolId] = imageViewHandle;
+        colorPoolSamplers[poolId] = samplerHandle;
+        long bit = 1L << poolId;
+        for (int f = 0; f < FRAMES_IN_FLIGHT; f++) {
+            dirtyColorPoolMasks[f] |= bit;
+        }
     }
 
     @Override
-    public void updateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
+    public synchronized void updateAlphaArrayPool(int poolId, long imageViewHandle, long samplerHandle) {
         ensureOpen();
         if (poolId < 0 || poolId >= maxTierAPools) {
             throw new IllegalArgumentException("poolId must be in [0, " + (maxTierAPools - 1) + "], got " + poolId);
         }
-        writeCombinedImageSampler(BindlessTextureRegistry.BINDING_ALPHA_ARRAYS, poolId, imageViewHandle, samplerHandle);
+        if (imageViewHandle == 0L || samplerHandle == 0L) {
+            return;
+        }
+        alphaPoolViews[poolId] = imageViewHandle;
+        alphaPoolSamplers[poolId] = samplerHandle;
+        long bit = 1L << poolId;
+        for (int f = 0; f < FRAMES_IN_FLIGHT; f++) {
+            dirtyAlphaPoolMasks[f] |= bit;
+        }
+    }
+
+    /**
+     * Selects the idle descriptor set for {@code frameIndex} ({@code frameIndex % 3}) and flushes
+     * only its pending dirty descriptors via {@code vkUpdateDescriptorSets}, leaving the other two
+     * in-flight frame descriptor sets untouched.
+     *
+     * @param frameIndex monotonic render frame index
+     * @return native {@code VkDescriptorSet} handle for {@code frameIndex}
+     */
+    public synchronized long syncForFrame(long frameIndex) {
+        ensureOpen();
+        int slot = Math.floorMod(frameIndex, FRAMES_IN_FLIGHT);
+        this.activeFrameSlot = slot;
+        flushDirtySlot(slot);
+        return descriptorSets[slot];
     }
 
     /**
@@ -183,7 +297,59 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
                 : VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
 
-    private void writeCombinedImageSampler(int binding, int arrayElement, long imageViewHandle, long samplerHandle) {
+    private void flushDirtySlot(int frameSlot) {
+        long dstSet = descriptorSets[frameSlot];
+        long[] texWords = dirtyTex2DWords[frameSlot];
+        for (int w = 0; w < texWords.length; w++) {
+            long mask = texWords[w];
+            if (mask == 0L) {
+                continue;
+            }
+            texWords[w] = 0L;
+            while (mask != 0L) {
+                int tz = Long.numberOfTrailingZeros(mask);
+                int slot = (w << 6) + tz;
+                long view = tex2DViews[slot];
+                long sampler = tex2DSamplers[slot];
+                if (view != 0L && sampler != 0L) {
+                    writeSink.writeCombinedImageSampler(
+                            dstSet, BindlessTextureRegistry.BINDING_TEX_2D, slot, view, sampler);
+                }
+                mask &= mask - 1L;
+            }
+        }
+        long colorMask = dirtyColorPoolMasks[frameSlot];
+        if (colorMask != 0L) {
+            dirtyColorPoolMasks[frameSlot] = 0L;
+            while (colorMask != 0L) {
+                int poolId = Long.numberOfTrailingZeros(colorMask);
+                long view = colorPoolViews[poolId];
+                long sampler = colorPoolSamplers[poolId];
+                if (view != 0L && sampler != 0L) {
+                    writeSink.writeCombinedImageSampler(
+                            dstSet, BindlessTextureRegistry.BINDING_COLOR_ARRAYS, poolId, view, sampler);
+                }
+                colorMask &= colorMask - 1L;
+            }
+        }
+        long alphaMask = dirtyAlphaPoolMasks[frameSlot];
+        if (alphaMask != 0L) {
+            dirtyAlphaPoolMasks[frameSlot] = 0L;
+            while (alphaMask != 0L) {
+                int poolId = Long.numberOfTrailingZeros(alphaMask);
+                long view = alphaPoolViews[poolId];
+                long sampler = alphaPoolSamplers[poolId];
+                if (view != 0L && sampler != 0L) {
+                    writeSink.writeCombinedImageSampler(
+                            dstSet, BindlessTextureRegistry.BINDING_ALPHA_ARRAYS, poolId, view, sampler);
+                }
+                alphaMask &= alphaMask - 1L;
+            }
+        }
+    }
+
+    private void writeCombinedImageSamplerLive(
+            long dstSet, int binding, int arrayElement, long imageViewHandle, long samplerHandle) {
         if (imageViewHandle == 0L || samplerHandle == 0L) {
             return;
         }
@@ -194,7 +360,7 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
                     .imageLayout(imageLayoutForBinding(binding));
             VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(1, stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                    .dstSet(descriptorSet)
+                    .dstSet(dstSet)
                     .dstBinding(binding)
                     .dstArrayElement(arrayElement)
                     .descriptorCount(1)
@@ -210,10 +376,20 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         return descriptorSetLayout;
     }
 
-    /** @return native {@code VkDescriptorSet} handle for {@code set=2}. */
-    public long descriptorSet() {
+    /**
+     * Flushes dirty descriptors for the currently active frame slot and returns its native
+     * {@code VkDescriptorSet} handle for {@code set=2}.
+     */
+    public synchronized long descriptorSet() {
         ensureOpen();
-        return descriptorSet;
+        flushDirtySlot(activeFrameSlot);
+        return descriptorSets[activeFrameSlot];
+    }
+
+    /** Returns the native {@code VkDescriptorSet} handle for {@code frameIndex} without mutating dirty bits. */
+    public synchronized long descriptorSetHandleForFrame(long frameIndex) {
+        ensureOpen();
+        return descriptorSets[Math.floorMod(frameIndex, FRAMES_IN_FLIGHT)];
     }
 
     /** @return configured Tier B {@code g_Tex2D} slot capacity. */
@@ -266,11 +442,11 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkDescriptorPoolSize.Buffer poolSize = VkDescriptorPoolSize.calloc(1, stack)
                     .type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                    .descriptorCount(totalPoolDescriptorCount(maxSlots, maxTierAPools));
+                    .descriptorCount(totalPoolDescriptorCount(maxSlots, maxTierAPools) * FRAMES_IN_FLIGHT);
             VkDescriptorPoolCreateInfo info = VkDescriptorPoolCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
                     .flags(VK12.VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT)
-                    .maxSets(1)
+                    .maxSets(FRAMES_IN_FLIGHT)
                     .pPoolSizes(poolSize);
 
             LongBuffer pPool = stack.mallocLong(1);
@@ -282,18 +458,26 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
         }
     }
 
-    private static long allocateSet(VkDevice device, long pool, long layout) {
+    private static long[] allocateSets(VkDevice device, long pool, long layout) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            LongBuffer layouts = stack.mallocLong(FRAMES_IN_FLIGHT);
+            for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+                layouts.put(i, layout);
+            }
             VkDescriptorSetAllocateInfo info = VkDescriptorSetAllocateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
                     .descriptorPool(pool)
-                    .pSetLayouts(stack.longs(layout));
-            LongBuffer pSet = stack.mallocLong(1);
-            int err = VK10.vkAllocateDescriptorSets(device, info, pSet);
+                    .pSetLayouts(layouts);
+            LongBuffer pSets = stack.mallocLong(FRAMES_IN_FLIGHT);
+            int err = VK10.vkAllocateDescriptorSets(device, info, pSets);
             if (err != VK10.VK_SUCCESS) {
                 throw new IllegalStateException("vkAllocateDescriptorSets (bindless set=2) failed with VkResult " + err);
             }
-            return pSet.get(0);
+            long[] out = new long[FRAMES_IN_FLIGHT];
+            for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
+                out[i] = pSets.get(i);
+            }
+            return out;
         }
     }
 
@@ -304,16 +488,18 @@ public final class VulkanBindlessDescriptorSet implements BindlessTextureRegistr
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         if (closed) {
             return;
         }
         closed = true;
-        if (descriptorPool != 0L) {
-            VK10.vkDestroyDescriptorPool(device, descriptorPool, null);
-        }
-        if (descriptorSetLayout != 0L) {
-            VK10.vkDestroyDescriptorSetLayout(device, descriptorSetLayout, null);
+        if (device != null) {
+            if (descriptorPool != 0L) {
+                VK10.vkDestroyDescriptorPool(device, descriptorPool, null);
+            }
+            if (descriptorSetLayout != 0L) {
+                VK10.vkDestroyDescriptorSetLayout(device, descriptorSetLayout, null);
+            }
         }
     }
 }

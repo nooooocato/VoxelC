@@ -102,21 +102,27 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     /**
      * Off-main-thread prepared reload snapshot produced by {@link #prepareResourceReload} on
      * Minecraft's {@code backgroundExecutor} and swapped atomically in {@link #applyPreparedResourceReload}.
+     * Implements {@link AutoCloseable} so abandoned or cancelled reload futures cleanly close their
+     * worker thread pool without leaking threads.
      */
-    public static final class PreparedReload {
+    public static final class PreparedReload implements AutoCloseable {
+        final long prepareGen;
         final PackTextureDiskCache diskCache;
         final AsyncTextureCompiler compiler;
         final Map<String, CompiledTextureArtifact> artifacts;
         final Map<String, SpriteMcmetaAnimationSpec> animSpecs;
         private final PrewarmSummary summary;
+        private final AtomicBoolean ownershipClaimedOrClosed = new AtomicBoolean(false);
 
         PreparedReload(
+                long prepareGen,
                 PackTextureDiskCache diskCache,
                 AsyncTextureCompiler compiler,
                 Map<String, CompiledTextureArtifact> artifacts,
                 Map<String, SpriteMcmetaAnimationSpec> animSpecs,
                 PrewarmSummary summary
         ) {
+            this.prepareGen = prepareGen;
             this.diskCache = diskCache;
             this.compiler = compiler;
             this.artifacts = artifacts;
@@ -127,6 +133,17 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         /** Returns the pre-cache statistics gathered during the off-thread prepare phase. */
         public PrewarmSummary summary() {
             return summary;
+        }
+
+        boolean claimOwnership() {
+            return ownershipClaimedOrClosed.compareAndSet(false, true);
+        }
+
+        @Override
+        public void close() {
+            if (ownershipClaimedOrClosed.compareAndSet(false, true) && compiler != null) {
+                compiler.close();
+            }
         }
     }
 
@@ -149,6 +166,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     private final Path cacheRootDir;
     private final int workerThreads;
     private final AtomicLong reloadGeneration = new AtomicLong(1L);
+    private final AtomicLong prepareGeneration = new AtomicLong(0L);
     private final AtomicBoolean launchGenerationCounted = new AtomicBoolean(false);
     private final Map<String, SpriteRegistration> modRegistrations = new ConcurrentHashMap<>();
     private final Map<String, Long> submittedGenerationByKey = new ConcurrentHashMap<>();
@@ -307,7 +325,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         long gen = reloadGeneration.get();
         Map<String, CompiledTextureArtifact> localArtifacts = new ConcurrentHashMap<>();
         PrewarmSummary summary = prewarmInto(
-                resourceManager, activeCache, activeCompiler, localArtifacts, animSpecsByKey);
+                resourceManager, activeCache, activeCompiler, localArtifacts, animSpecsByKey, 0L);
         if (summary.freshlyEncoded() > 0) {
             activeCache.flushManifest();
         }
@@ -322,13 +340,14 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
      * Off-main-thread resource reload preparation (intended for Minecraft's {@code backgroundExecutor}).
      * Discovers block PNGs, performs compressed-PNG-hash {@code index.txt} lookups before any
      * {@code ImageIO.read} decode, and compiles cache misses in bounded low-priority batches without
-     * mutating live render-thread state.
+     * mutating live render-thread state. Aborts promptly if superseded by a newer reload or closed.
      */
     public PreparedReload prepareResourceReload(ResourceManager resourceManager, Path userRulesPath) {
         if (closed) {
             return new PreparedReload(
-                    null, null, Map.of(), Map.of(), new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L));
+                    0L, null, null, Map.of(), Map.of(), new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L));
         }
+        long myPrepareGen = prepareGeneration.incrementAndGet();
         TextureRuleConfig rules = ResourcePackSpriteDecoder.loadRulesConfig(resourceManager, userRulesPath);
         PackTextureDiskCache preparedCache = createDiskCache(DEFAULT_PACK_SCOPE);
         AsyncTextureCompiler preparedCompiler = new AsyncTextureCompiler(
@@ -336,32 +355,47 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         Map<String, CompiledTextureArtifact> preparedArtifacts = new ConcurrentHashMap<>();
         Map<String, SpriteMcmetaAnimationSpec> preparedAnimSpecs = new ConcurrentHashMap<>();
 
-        PrewarmSummary summary;
-        if (resourceManager != null) {
-            summary = prewarmInto(
-                    resourceManager, preparedCache, preparedCompiler, preparedArtifacts, preparedAnimSpecs);
-        } else {
-            summary = new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L);
-        }
-        persistOrPruneCache(preparedCache, resourceManager != null);
-
-        if (closed) {
-            preparedCompiler.close();
+        try {
+            PrewarmSummary summary;
+            if (resourceManager != null) {
+                summary = prewarmInto(
+                        resourceManager, preparedCache, preparedCompiler,
+                        preparedArtifacts, preparedAnimSpecs, myPrepareGen);
+            } else {
+                summary = new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L);
+            }
+            if (isPrepareAborted(myPrepareGen)) {
+                preparedCompiler.close();
+                return new PreparedReload(
+                        myPrepareGen, null, null, Map.of(), Map.of(), new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L));
+            }
+            persistOrPruneCache(preparedCache, resourceManager != null);
             return new PreparedReload(
-                    null, null, Map.of(), Map.of(), new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L));
+                    myPrepareGen, preparedCache, preparedCompiler, preparedArtifacts, preparedAnimSpecs, summary);
+        } catch (Throwable t) {
+            preparedCompiler.close();
+            throw t;
         }
-        return new PreparedReload(preparedCache, preparedCompiler, preparedArtifacts, preparedAnimSpecs, summary);
+    }
+
+    private boolean isPrepareAborted(long expectedPrepareGen) {
+        return closed
+                || Thread.currentThread().isInterrupted()
+                || (expectedPrepareGen > 0L && prepareGeneration.get() != expectedPrepareGen);
     }
 
     /**
      * Atomically applies an off-thread {@link PreparedReload} on {@code gameExecutor}, retiring old
      * Tier A GPU pools, swapping prepared artifacts/animation specs, and re-submitting mod sprites.
+     * Stale or cancelled {@link PreparedReload} instances are closed and ignored safely.
      */
     public synchronized void applyPreparedResourceReload(long frameIndex, PreparedReload prepared) {
-        if (closed || prepared == null || prepared.compiler == null) {
-            if (prepared != null && prepared.compiler != null) {
-                prepared.compiler.close();
-            }
+        if (prepared == null) {
+            return;
+        }
+        boolean stale = prepared.prepareGen > 0L && prepared.prepareGen != prepareGeneration.get();
+        if (closed || stale || prepared.compiler == null || !prepared.claimOwnership()) {
+            prepared.close();
             return;
         }
         long gen = reloadGeneration.incrementAndGet();
@@ -419,7 +453,8 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             PackTextureDiskCache activeCache,
             AsyncTextureCompiler activeCompiler,
             Map<String, CompiledTextureArtifact> artifactsOut,
-            Map<String, SpriteMcmetaAnimationSpec> animSpecsOut) {
+            Map<String, SpriteMcmetaAnimationSpec> animSpecsOut,
+            long expectedPrepareGen) {
         long startNanos = System.nanoTime();
         Map<Identifier, Resource> resources = resourceManager.listResources(
                 "textures/block", id -> id.getPath().endsWith(".png"));
@@ -442,6 +477,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         int lastLoggedDecile = 0;
 
         for (int start = 0; start < totalCandidates; start += batchSize) {
+            if (isPrepareAborted(expectedPrepareGen)) {
+                break;
+            }
             int end = Math.min(totalCandidates, start + batchSize);
             List<CompletableFuture<SpritePrepareOutcome>> batchFutures = new ArrayList<>(end - start);
             for (int i = start; i < end; i++) {

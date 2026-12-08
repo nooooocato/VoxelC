@@ -167,8 +167,13 @@ final class PerQuadHiZCullingContractTest {
         String binderSrc = Files.readString(
                 Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanFrameDescriptorBinder.java"),
                 StandardCharsets.UTF_8);
-        assertTrue(binderSrc.contains("case VIEWPORT_BUFFER ->"),
-                "VulkanFrameDescriptorBinder must resolve VIEWPORT_BUFFER (including OCCLUDED_QUADS) via generic EngineGraphResource lookup");
+        assertTrue(binderSrc.contains("table.bufferHandle(ord)"),
+                "VulkanFrameDescriptorBinder must resolve STORAGE_BUFFER bindings generically via FrameResourceTable");
+        String fillerSrc = Files.readString(
+                Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/FrameResourceTableFiller.java"),
+                StandardCharsets.UTF_8);
+        assertTrue(fillerSrc.contains("case OCCLUDED_QUADS -> bindViewportBuffer(table, vr, res);"),
+                "FrameResourceTableFiller must populate OCCLUDED_QUADS via generic bindViewportBuffer");
 
         String prefixSumSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),

@@ -33,7 +33,7 @@
    - Cold-path 1-to-N events (`onResourceReload`, idempotent `onWorldUnload`, `onChunkUnload`, `onConfigChanged`) MUST run synchronously outside `LevelRenderer.render` on the ordered `ClientLifecycleBus` (with Participant #1 advancing `TerrainCoordinator.worldEpoch` first and `ResourcePackAssetContext` reloading strictly on `onResourceReload`, never on `onWorldUnload`). Fallback block-atlas handle diff detection runs strictly at Stage 0 (frame boundary, top of `onBeforeLevelRender`) — never mid-frame.
 
 5. **Vertical Slice Evolution Discipline (Zero "Architectural Bonsai")**
-   - Every newly introduced abstraction MUST be wired into the live production path and retire the legacy path it replaces within the same track. Zero-caller production abstractions, unwired experimental profiles, and permanent `@Deprecated` compatibility shims are forbidden (except explicitly documented paused-track staging classes in Section 5).
+   - Every newly introduced abstraction MUST be wired into the live production path and retire the legacy path it replaces within the same track. Zero-caller production abstractions, unwired experimental profiles, and permanent `@Deprecated` compatibility shims are forbidden.
 
 6. **Automated CI Fitness Functions vs. Observational Repo Atlas & Code Review Discipline**
    - **Hard CI Gates (`build` / `contractTest` / `integrationTest` & Quality Gates)**:
@@ -104,7 +104,7 @@ All active tracks share a single gap-free `Set 0` binding layout (preventing cro
   - Physically retired dead `OCCUPANCY_BITMAP` pool (`Set 0 slot 9` bound to lazy `64B` `fallbackStorageBuffer` until `P4` Phase 4), unwired `ILightGrid`, unwired 8-way `R64_UINT` (`VisBufferImageR64` / `IVisBuffer` / `VisBufferStorageStrategy` / `IMAGE_INT64_ATOMICS`), `TBDR_LOW_BANDWIDTH`, and dead `USE_SHARED_INT64_ATOMICS` shader toggle (retaining `VoxelCFeatureSets.SHARED_INT64_ATOMICS` device probe bit for future research).
 - **Completed Retirements in `Stage 1` (`stage1_tile_dispatch_and_blit_opt_20261206`)**:
   - Physically retired `hand_fast_setup.slang`, `hand_fast_raster.slang`, `ComputePassId.HAND_FAST_*`, and `ExecutionKind.HAND_FAST_PRE_TRANSFER`, replaced by the dual-slot `visBufferRing` (`Curr`/`Prev`) + full-coverage `HandTileRoi` (`hand_clear`, `hand_quad_setup_dynamic`, `hand_blit_general`, `hand_debug_blit`, `hand_raster_translucent`), and locked the repo-wide `Local Memory == 0 B` CI gate across all 17 compute passes.
-- **Explicitly Preserved Paused-Track Staging Classes (`dual_tier_texture_contract_p0_20261204` Phase 3/4 ONLY)**:
-  - `VulkanTierAArrayBackend`, `TierATextureArrayPoolManager`, `GpuTextureFormatNegotiator`, `MacroMaskHeaderLayout`, and `DynamicAnimRegistry`. Do NOT delete these 5 classes during `Track 0` or `Stage 1`.
+- **Completed Live-Wiring Convergence (`dual_tier_texture_contract_p0_20261204`)**:
+  - `VulkanTierAArrayBackend`, `TierATextureArrayPoolManager`, `GpuTextureFormatNegotiator`, `MacroMaskHeaderLayout`, `DynamicAnimRegistry`, and `LiveTierAVulkanOps` are fully live-wired into production (`PAUSED_DUAL_TIER_ALLOWLIST` and `PAUSED_DUAL_TIER_INTERNAL_HELPERS` converged to `0` entries in `ArchitectureBoundaryGuardTest`).
 - **Explicitly Preserved Shader Pack Custom-Target Slots**:
   - `RenderResourceRegistry`, `VmaGraphResourceAllocator`, and `VmaVulkanRuntime.customTargetRegistry(...)` (`custom_colortex0..7` with 3-frame `DeferredCloseQueue` retirement), wired into the `Stage 2` `prev_` history allocator and `Stage 3` `CanvasSurface` LayerStack.

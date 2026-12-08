@@ -54,20 +54,12 @@ class ArchitectureBoundaryGuardTest {
     private static final Set<String> TEMPORARY_RENDERPEARL_ALLOWLIST = Set.of();
 
     /**
-     * Authoritative 5 staged classes reserved exclusively for {@code dual_tier_texture_contract_p0_20261204}
-     * Phase 3/4 (see {@code conductor/architecture-paradigms.md} Section 5).
+     * Legacy allowlist of staged classes from {@code dual_tier_texture_contract_p0_20261204}.
+     * Converged to zero entries: all 5 Tier-A classes are live-wired into {@code voxelc-adapter}.
      */
-    private static final Set<String> PAUSED_DUAL_TIER_ALLOWLIST = Set.of(
-            "VulkanTierAArrayBackend",
-            "TierATextureArrayPoolManager",
-            "GpuTextureFormatNegotiator",
-            "MacroMaskHeaderLayout",
-            "DynamicAnimRegistry"
-    );
+    private static final Set<String> PAUSED_DUAL_TIER_ALLOWLIST = Set.of();
 
-    private static final Set<String> PAUSED_DUAL_TIER_INTERNAL_HELPERS = Set.of(
-            "LiveTierAVulkanOps"
-    );
+    private static final Set<String> PAUSED_DUAL_TIER_INTERNAL_HELPERS = Set.of();
 
     private static final Set<String> ALLOWED_SYNC2_BARRIER_FILES = Set.of(
             "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/VulkanSync2.java",
@@ -382,16 +374,16 @@ class ArchitectureBoundaryGuardTest {
     }
 
     @Test
-    void enforceOnlyPausedDualTierClassesUnwiredInCore() throws IOException {
-        assertEquals(5, PAUSED_DUAL_TIER_ALLOWLIST.size());
+    void enforceZeroUnwiredProductionClassesInCore() throws IOException {
+        assertTrue(PAUSED_DUAL_TIER_ALLOWLIST.isEmpty(),
+                "PAUSED_DUAL_TIER_ALLOWLIST must remain empty after dual-tier live wiring");
+        assertTrue(PAUSED_DUAL_TIER_INTERNAL_HELPERS.isEmpty(),
+                "PAUSED_DUAL_TIER_INTERNAL_HELPERS must remain empty after dual-tier live wiring");
         Path repoRoot = findRepoRoot();
         Map<String, String> coreSources = new LinkedHashMap<>();
         for (Path file : listProductionJavaFiles(repoRoot, "voxelc-core")) {
             String name = file.getFileName().toString().replace(".java", "");
             coreSources.put(name, stripCommentsAndLiterals(Files.readString(file)));
-        }
-        for (String paused : PAUSED_DUAL_TIER_ALLOWLIST) {
-            assertTrue(coreSources.containsKey(paused), "Paused-track staged class missing: " + paused);
         }
 
         Set<String> reachable = new HashSet<>();
@@ -416,15 +408,12 @@ class ArchitectureBoundaryGuardTest {
 
         List<String> unexpectedOrphans = new ArrayList<>();
         for (String coreType : coreSources.keySet()) {
-            if (!reachable.contains(coreType)
-                    && !PAUSED_DUAL_TIER_ALLOWLIST.contains(coreType)
-                    && !PAUSED_DUAL_TIER_INTERNAL_HELPERS.contains(coreType)) {
+            if (!reachable.contains(coreType)) {
                 unexpectedOrphans.add(coreType);
             }
         }
         assertTrue(unexpectedOrphans.isEmpty(),
-                "Unexpected un-wired production classes in voxelc-core outside the 5 paused dual_tier_texture_contract_p0 classes: "
-                        + unexpectedOrphans);
+                "Unexpected un-wired production classes in voxelc-core: " + unexpectedOrphans);
     }
 
     @Test

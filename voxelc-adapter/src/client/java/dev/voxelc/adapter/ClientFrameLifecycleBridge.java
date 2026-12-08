@@ -208,6 +208,14 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
+    /** Marks a chunk's 3×3 neighborhood biome-dirty when client biome packets arrive. */
+    public static void onBiomesReplaced(int chunkX, int chunkZ) {
+        VoxelCClientRuntime rt = activeRuntime;
+        if (rt != null) {
+            rt.onBiomesReplaced(chunkX, chunkZ);
+        }
+    }
+
     /** Resets VoxelC world/GPU state on client world teardown or disconnect. */
     public static void onWorldUnload() {
         VoxelCClientRuntime rt = activeRuntime;

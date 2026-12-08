@@ -340,6 +340,12 @@ public final class GpuRenderSession implements AutoCloseable {
                 bindlessLayout != 0L);
     }
 
+    void setStreamingOutcomeListeners(
+            SectionUploadController.SectionUploadOutcomeListener uploadListener,
+            SectionResidencyCoordinator.ArenaEvictionListener evictionListener) {
+        sectionResidency.setStreamingOutcomeListeners(uploadListener, evictionListener);
+    }
+
     boolean isArenaReady() {
         return sectionResidency.isReady() && runtime != null && !closed;
     }

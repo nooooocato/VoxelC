@@ -188,6 +188,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
+        this.terrainCoordinator.setSectionDropListener(this.streamDriver::onSectionDropped);
+        this.gpuSession.setStreamingOutcomeListeners(
+                this.streamDriver::onSectionUploadOutcome,
+                this.streamDriver::onArenaSectionEvicted);
     }
 
     /** Creates an on-disk shader compiler factory and cache for production live startup. */

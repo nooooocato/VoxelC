@@ -22,10 +22,17 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  */
 public final class SectionResidencyCoordinator implements AutoCloseable {
 
+    /** Callback notifying {@code CowSectionStreamDriver} when a resident section is evicted from GPU arena. */
+    @FunctionalInterface
+    interface ArenaEvictionListener {
+        void onArenaSectionEvicted(int sx, int sy, int sz);
+    }
+
     private final SectionUploadController sectionUploadController;
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
     private int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
+    private volatile ArenaEvictionListener arenaEvictionListener;
 
     private VmaRegionArena arena;
     private int allocatedQuadSlots;
@@ -42,6 +49,16 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         this.vanillaVisibilityBridge = new VanillaVisibilityBridge(sectionCompileHooks);
     }
 
+    void setStreamingOutcomeListeners(
+            SectionUploadController.SectionUploadOutcomeListener uploadListener,
+            ArenaEvictionListener evictionListener) {
+        sectionUploadController.setUploadOutcomeListener(uploadListener);
+        this.arenaEvictionListener = evictionListener;
+        if (arena != null) {
+            attachArenaEvictionListener(arena);
+        }
+    }
+
     /** Allocates the backing {@link VmaRegionArena} with decoupled Arena V3 capacities. */
     void initializeArena(VmaVulkanRuntime runtime, VmaBufferFactory.ArenaCapacityConfig capacityConfig) {
         Objects.requireNonNull(runtime, "runtime");
@@ -50,6 +67,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return;
         }
         this.arena = new VmaRegionArena(runtime, capacityConfig);
+        attachArenaEvictionListener(this.arena);
         int dispatchCap = Math.max(PrimId.MAX_RESIDENT_SECTIONS, capacityConfig.maxSectionSlots());
         if (compactDispatchSlots.length < dispatchCap) {
             compactDispatchSlots = new int[dispatchCap];
@@ -63,10 +81,20 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return;
         }
         this.arena = new VmaRegionArena(runtime, quadCapacitySlots, maxResidentSections);
+        attachArenaEvictionListener(this.arena);
         int dispatchCap = Math.max(PrimId.MAX_RESIDENT_SECTIONS, maxResidentSections);
         if (compactDispatchSlots.length < dispatchCap) {
             compactDispatchSlots = new int[dispatchCap];
         }
+    }
+
+    private void attachArenaEvictionListener(VmaRegionArena targetArena) {
+        targetArena.setEvictionListener(key -> {
+            ArenaEvictionListener listener = arenaEvictionListener;
+            if (listener != null && key != null) {
+                listener.onArenaSectionEvicted(key.sx(), key.sy(), key.sz());
+            }
+        });
     }
 
     boolean isReady() {

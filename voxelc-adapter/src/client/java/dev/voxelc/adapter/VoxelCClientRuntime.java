@@ -222,13 +222,16 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
             @Override
             public boolean forceRebuildSections() {
+                if (framePipeline != null) {
+                    framePipeline.streamDriver().requestFullReseed();
+                }
                 Minecraft mc = safeMinecraft();
                 if (mc == null || mc.level == null || mc.levelExtractor == null) {
                     return false;
                 }
                 mc.execute(() -> {
                     if (mc.levelExtractor != null && mc.level != null) {
-                        LOGGER.info("VoxelC forcing full section rebuild via LevelExtractor.allChanged().");
+                        LOGGER.info("VoxelC forcing full section rebuild via stream re-seed + LevelExtractor.allChanged().");
                         mc.levelExtractor.allChanged();
                     }
                 });
@@ -655,6 +658,14 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         if (!closed) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onLightUpdate(sx, sy, sz);
+        }
+    }
+
+    /** Marks the 3×3 chunk neighborhood biome-dirty upon client biome replacement. */
+    public void onBiomesReplaced(int chunkX, int chunkZ) {
+        if (!closed) {
+            lifecycleBus.markWorldActive();
+            framePipeline.streamDriver().onBiomesReplaced(chunkX, chunkZ);
         }
     }
 

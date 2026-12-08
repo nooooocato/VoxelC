@@ -54,6 +54,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final BitsetSlotAllocator biomePaletteSlotAllocator;
     private final ArenaResidentTracker tracker;
     private final ArenaSectionPoolWriter poolWriter;
+    private java.util.function.Consumer<SectionKey> evictionListener;
     private int logicalVoxelQuads;
     private int logicalGeneralQuads;
 
@@ -559,6 +560,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             slotMerged = Math.max(slotMerged, sectionSlotAllocator.freeOne(cs));
             poolWriter.zeroSectionMetaSlot(cs);
         }
+        java.util.function.Consumer<SectionKey> listener = evictionListener;
+        if (listener != null) {
+            listener.accept(key);
+        }
 
         if (measuredPool == null) {
             return 0;
@@ -570,6 +575,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             case LIGHT_GRID_SLOT -> lightMerged;
             case BIOME_PALETTE_SLOT -> biomeMerged;
         };
+    }
+
+    /** Registers an optional callback invoked whenever a resident section is evicted from this arena. */
+    public void setEvictionListener(java.util.function.Consumer<SectionKey> listener) {
+        this.evictionListener = listener;
     }
 
     /** Evicts all resident sections failing the Spec 4.2 retention policy. */

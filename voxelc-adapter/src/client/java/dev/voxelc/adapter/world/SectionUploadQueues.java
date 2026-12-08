@@ -36,6 +36,18 @@ final class SectionUploadQueues {
     private final ConcurrentLinkedQueue<TerrainCoordinator.CompletedSection> syncPendingUploads =
             new ConcurrentLinkedQueue<>();
     private volatile EpochTracker currentTracker = new EpochTracker(0L);
+    private volatile TerrainCoordinator.SectionDropListener dropListener;
+
+    void setDropListener(TerrainCoordinator.SectionDropListener listener) {
+        this.dropListener = listener;
+    }
+
+    void notifySectionDropped(int sx, int sy, int sz) {
+        TerrainCoordinator.SectionDropListener listener = dropListener;
+        if (listener != null) {
+            listener.onSectionDropped(sx, sy, sz);
+        }
+    }
 
     boolean isSectionTracked(int sectionX, int sectionY, int sectionZ) {
         AtomicInteger count = currentTracker.trackedCounts.get(
@@ -182,6 +194,10 @@ final class SectionUploadQueues {
                                     item.sectionX(), item.sectionY(), item.sectionZ()),
                             item.seq())) {
                 return item;
+            }
+            if (item.epoch() == currentEpoch
+                    && priorityQueue.isStaleSection(item.sectionX(), item.sectionZ())) {
+                notifySectionDropped(item.sectionX(), item.sectionY(), item.sectionZ());
             }
         }
     }

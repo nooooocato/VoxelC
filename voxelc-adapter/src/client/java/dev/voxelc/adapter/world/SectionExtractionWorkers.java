@@ -194,6 +194,9 @@ final class SectionExtractionWorkers {
         } finally {
             if (!queuedForUpload) {
                 uploadQueues.decrementTracked(capturedEpoch, sectionX, sectionY, sectionZ);
+                if (capturedEpoch == worldEpoch.getAsLong() && !closed.getAsBoolean()) {
+                    uploadQueues.notifySectionDropped(sectionX, sectionY, sectionZ);
+                }
             }
         }
     }

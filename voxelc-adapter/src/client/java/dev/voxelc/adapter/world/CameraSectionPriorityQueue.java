@@ -193,12 +193,21 @@ final class CameraSectionPriorityQueue {
             long currentEpoch,
             BooleanSupplier closedSupplier,
             Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
+        return popBatch(budget, currentEpoch, closedSupplier, onRemovedItem, null);
+    }
+
+    List<TerrainCoordinator.QueuedSection> popBatch(
+            int budget,
+            long currentEpoch,
+            BooleanSupplier closedSupplier,
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem,
+            Consumer<TerrainCoordinator.QueuedSection> onDroppedItem) {
         synchronized (lock) {
             drainIngressIntoHeap(currentEpoch);
             if (queuedByCoord.size() > maxQueuedSections) {
-                trimAndRebuildHeap(currentEpoch, onRemovedItem);
+                trimAndRebuildHeap(currentEpoch, onRemovedItem, onDroppedItem);
             } else if (heapNeedsResort && !backgroundHeap.isEmpty()) {
-                rebuildHeapFromLiveEntries(currentEpoch, onRemovedItem);
+                rebuildHeapFromLiveEntries(currentEpoch, onRemovedItem, onDroppedItem);
             }
             if (closedSupplier.getAsBoolean() || budget <= 0) {
                 return List.of();
@@ -222,6 +231,9 @@ final class CameraSectionPriorityQueue {
                     onRemovedItem.accept(current);
                 }
                 if (isStaleSection(current.sectionX(), current.sectionZ())) {
+                    if (onDroppedItem != null) {
+                        onDroppedItem.accept(current);
+                    }
                     continue;
                 }
                 batch.add(current);
@@ -242,8 +254,10 @@ final class CameraSectionPriorityQueue {
 
     private void rebuildHeapFromLiveEntries(
             long currentEpoch,
-            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
-        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedItem);
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem,
+            Consumer<TerrainCoordinator.QueuedSection> onDroppedItem) {
+        List<TerrainCoordinator.QueuedSection> live =
+                collectLiveEntriesAndPruneStale(currentEpoch, onRemovedItem, onDroppedItem);
         backgroundHeap.clear();
         backgroundHeap.addAll(live);
         heapNeedsResort = false;
@@ -251,16 +265,23 @@ final class CameraSectionPriorityQueue {
 
     private void trimAndRebuildHeap(
             long currentEpoch,
-            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
-        List<TerrainCoordinator.QueuedSection> live = collectLiveEntriesAndPruneStale(currentEpoch, onRemovedItem);
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem,
+            Consumer<TerrainCoordinator.QueuedSection> onDroppedItem) {
+        List<TerrainCoordinator.QueuedSection> live =
+                collectLiveEntriesAndPruneStale(currentEpoch, onRemovedItem, onDroppedItem);
         if (live.size() > maxQueuedSections) {
             live.sort(backgroundComparator());
             for (int i = maxQueuedSections, n = live.size(); i < n; i++) {
                 TerrainCoordinator.QueuedSection dropped = live.get(i);
                 TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
                         dropped.sectionX(), dropped.sectionY(), dropped.sectionZ());
-                if (queuedByCoord.remove(key, dropped) && onRemovedItem != null) {
-                    onRemovedItem.accept(dropped);
+                if (queuedByCoord.remove(key, dropped)) {
+                    if (onRemovedItem != null) {
+                        onRemovedItem.accept(dropped);
+                    }
+                    if (onDroppedItem != null && dropped.epoch() == currentEpoch) {
+                        onDroppedItem.accept(dropped);
+                    }
                 }
             }
             live = live.subList(0, maxQueuedSections);
@@ -272,14 +293,20 @@ final class CameraSectionPriorityQueue {
 
     private List<TerrainCoordinator.QueuedSection> collectLiveEntriesAndPruneStale(
             long currentEpoch,
-            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem) {
+            Consumer<TerrainCoordinator.QueuedSection> onRemovedItem,
+            Consumer<TerrainCoordinator.QueuedSection> onDroppedItem) {
         List<TerrainCoordinator.QueuedSection> live = new ArrayList<>(queuedByCoord.size());
         for (TerrainCoordinator.QueuedSection item : queuedByCoord.values()) {
             if (item.epoch() != currentEpoch || isStaleSection(item.sectionX(), item.sectionZ())) {
                 TerrainCoordinator.SectionCoordKey key = new TerrainCoordinator.SectionCoordKey(
                         item.sectionX(), item.sectionY(), item.sectionZ());
-                if (queuedByCoord.remove(key, item) && onRemovedItem != null) {
-                    onRemovedItem.accept(item);
+                if (queuedByCoord.remove(key, item)) {
+                    if (onRemovedItem != null) {
+                        onRemovedItem.accept(item);
+                    }
+                    if (onDroppedItem != null && item.epoch() == currentEpoch) {
+                        onDroppedItem.accept(item);
+                    }
                 }
             } else {
                 live.add(item);

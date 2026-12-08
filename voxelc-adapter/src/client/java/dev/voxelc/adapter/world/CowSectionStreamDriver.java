@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.material.MacroMaskRegistry;
+import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.streaming.ChunkResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import java.util.Objects;
@@ -17,13 +18,39 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  * Authoritative main-thread COW section streaming driver connecting {@link WorldStreamingScheduler}
  * to {@link TerrainCoordinator} via microsecond {@link CowSectionSnapshot} pushes ({@code FR-4}).
  *
- * <p>Holds zero {@code RenderSectionRegion} references and drives meshing strictly from
- * {@code ClientLevel} / {@code ClientChunkCache} dirty events + initial loaded-chunk discovery.
+ * <p>Holds zero {@code RenderSectionRegion} references and closes the full residency loop:
+ * <ul>
+ *   <li>Gates main-thread snapshot polling by {@link TerrainCoordinator} queue headroom;</li>
+ *   <li>Re-dirties already-tracked horizontal neighbors on chunk load / biome update and
+ *       face-adjacent neighbors on light updates;</li>
+ *   <li>Evicts old GPU slots cleanly whenever a previously resident section becomes all-air;</li>
+ *   <li>Commits residency solely from real GPU upload outcomes and restores dropped, slab-rejected,
+ *       or retention-evicted still-loaded sections back to {@code STATE_DIRTY}.</li>
+ * </ul>
  */
 public final class CowSectionStreamDriver {
 
     /** Maximum COW snapshots captured on the main client thread per frame. */
     public static final int DEFAULT_MAX_SNAPSHOTS_PER_FRAME = 12;
+
+    private static final int[] FACE_DX = {1, -1, 0, 0, 0, 0};
+    private static final int[] FACE_DY = {0, 0, 1, -1, 0, 0};
+    private static final int[] FACE_DZ = {0, 0, 0, 0, 1, -1};
+
+    private static final SubchunkExtractor.ExtractedSection EMPTY_AIR_SECTION =
+            new SubchunkExtractor.ExtractedSection(
+                    new SectionSnapshot(
+                            new boolean[18 * 18 * 18],
+                            new boolean[18 * 18 * 18],
+                            new boolean[18 * 18 * 18],
+                            new byte[18 * 18 * 18],
+                            new int[256],
+                            0,
+                            (_, _, _, _) -> new SectionSnapshot.FaceMaterial(0, 0, false)),
+                    new long[64],
+                    dev.voxelc.core.lod.Stream1QuadList.EMPTY,
+                    0,
+                    0);
 
     private final WorldStreamingScheduler scheduler;
     private final long[] batchKeys = new long[WorldStreamingScheduler.MAX_POLL_BATCH];
@@ -47,10 +74,15 @@ public final class CowSectionStreamDriver {
         return scheduler;
     }
 
-    /** Marks all non-air sections of a newly loaded chunk column dirty. */
+    /**
+     * Marks all non-air sections (and any air sections replacing a previously resident GPU slot)
+     * of a newly loaded chunk column dirty, and re-dirties already-tracked sections in the 8
+     * adjacent horizontal chunk columns so chunk-border faces, AO, fluids, and 18^3 CTM halos heal.
+     */
     public void onChunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
         if (level == null) {
             scheduler.onChunkColumnLoaded(chunkX, chunkZ, minSecY, maxSecY);
+            dirtyTrackedHorizontalNeighbors(chunkX, chunkZ, minSecY, maxSecY, ChunkResidencyTable.DIRTY_GEO);
             return;
         }
         updateVerticalBounds(level);
@@ -60,10 +92,32 @@ public final class CowSectionStreamDriver {
         }
         LevelChunkSection[] sections = chunk.getSections();
         int levelMinSecY = level.getMinSectionY();
+        int levelMaxSecY = levelMinSecY + sections.length - 1;
         for (int i = 0; i < sections.length; i++) {
+            int sy = levelMinSecY + i;
             LevelChunkSection sec = sections[i];
-            if (sec != null && !sec.hasOnlyAir()) {
-                scheduler.onSectionDirty(chunkX, levelMinSecY + i, chunkZ, ChunkResidencyTable.DIRTY_GEO);
+            boolean onlyAir = (sec == null || sec.hasOnlyAir());
+            if (!onlyAir) {
+                scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
+            } else {
+                // If a chunk packet replaced a previously resident section with all-air, re-dirty to evict ghost GPU geometry.
+                long key = ChunkResidencyTable.packSectionPos(chunkX, sy, chunkZ);
+                if (scheduler.residency().hasGpuSlot(key)
+                        || scheduler.residency().stateOf(key) == ChunkResidencyTable.STATE_IN_FLIGHT) {
+                    scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
+                }
+            }
+        }
+        dirtyTrackedHorizontalNeighbors(chunkX, chunkZ, levelMinSecY, levelMaxSecY, ChunkResidencyTable.DIRTY_GEO);
+    }
+
+    /** Marks the {@code 3×3} chunk neighborhood biome-dirty upon {@code ClientChunkCache.replaceBiomes}. */
+    public void onBiomesReplaced(int chunkX, int chunkZ) {
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int sy = minSecY; sy <= maxSecY; sy++) {
+                    scheduler.onTrackedSectionDirty(chunkX + dx, sy, chunkZ + dz, ChunkResidencyTable.DIRTY_BIOME);
+                }
             }
         }
     }
@@ -115,9 +169,22 @@ public final class CowSectionStreamDriver {
         scheduler.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ, ChunkResidencyTable.DIRTY_GEO);
     }
 
-    /** Marks a section dirty due to sky/block lighting propagation. */
+    /**
+     * Marks {@code (sx, sy, sz)} light-dirty AND re-dirties any already-tracked face-adjacent
+     * neighbor so light changes in air sections (e.g. roof overhang above ground) update the
+     * neighbor's {@code ±1} smooth-light halo.
+     */
     public void onLightUpdate(int sx, int sy, int sz) {
         scheduler.onSectionDirty(sx, sy, sz, ChunkResidencyTable.DIRTY_LIGHT);
+        for (int d = 0; d < 6; d++) {
+            scheduler.onTrackedSectionDirty(
+                    sx + FACE_DX[d], sy + FACE_DY[d], sz + FACE_DZ[d], ChunkResidencyTable.DIRTY_LIGHT);
+        }
+    }
+
+    /** Requests a full re-seed of currently loaded client chunks on the next frame (used by {@code forceRebuildSections}). */
+    public void requestFullReseed() {
+        initialWorldSeeded = false;
     }
 
     /** Resets scheduler state and initial seeding flag on world/dimension switch. */
@@ -126,10 +193,26 @@ public final class CowSectionStreamDriver {
         scheduler.onWorldReset();
     }
 
+    /** Callback from {@link TerrainCoordinator} whenever an in-flight/queued section is dropped or pruned. */
+    public void onSectionDropped(int sx, int sy, int sz) {
+        scheduler.onSectionDropped(sx, sy, sz);
+    }
+
+    /** Callback from {@code SectionUploadController} reflecting the real GPU upload/eviction outcome. */
+    public void onSectionUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty) {
+        scheduler.onSectionUploadOutcome(sx, sy, sz, (byte) 0, uploaded, empty);
+    }
+
+    /** Callback from {@code VmaRegionArena} whenever a resident section is evicted (retention or slab pressure). */
+    public void onArenaSectionEvicted(int sx, int sy, int sz) {
+        scheduler.onArenaSectionEvicted(sx, sy, sz);
+    }
+
     /**
      * Advances velocity prediction, seeds already-loaded spawn chunks once on world entry, polls a
-     * bounded batch of dirty coordinates, captures microsecond COW {@link CowSectionSnapshot}s on
-     * the main thread, and submits them to {@link TerrainCoordinator}.
+     * bounded batch of dirty coordinates (gated by {@link TerrainCoordinator} queue headroom),
+     * captures microsecond COW {@link CowSectionSnapshot}s on the main thread, and submits them to
+     * {@link TerrainCoordinator}.
      *
      * @return number of COW snapshots dispatched this frame
      */
@@ -156,8 +239,16 @@ public final class CowSectionStreamDriver {
         }
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
 
-        int budget = Math.clamp(maxSnapshotsPerFrame, 1, WorldStreamingScheduler.MAX_POLL_BATCH);
-        int polled = scheduler.pollNextBatch(budget, batchKeys, batchLods, batchFlags, batchGens);
+        // Gate polling by TerrainCoordinator headroom so sections are never trimmed/dropped on ingress.
+        int queueHeadroom = Math.max(0, coordinator.maxQueuedSections() - coordinator.queuedCount());
+        int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
+        int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),
+                Math.min(queueHeadroom, pendingHeadroom));
+        if (cappedBudget <= 0) {
+            return 0;
+        }
+
+        int polled = scheduler.pollNextBatch(cappedBudget, batchKeys, batchLods, batchFlags, batchGens);
         if (polled == 0) {
             return 0;
         }
@@ -183,8 +274,14 @@ public final class CowSectionStreamDriver {
                 scheduler.residency().removeSection(key);
                 continue;
             }
-            if (snapshot.centerOnlyAir() && (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) == 0) {
-                scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
+            if (snapshot.centerOnlyAir()) {
+                if (!scheduler.residency().hasGpuSlot(key)) {
+                    scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
+                    continue;
+                }
+                // Previously resident section became all-air: push empty section through upload queue to evict GPU slot!
+                coordinator.enqueueSection(sx, sy, sz, true, compileStartNanos, () -> EMPTY_AIR_SECTION);
+                dispatched++;
                 continue;
             }
 
@@ -194,11 +291,7 @@ public final class CowSectionStreamDriver {
                 try {
                     MinecraftSubchunkSource source = new MinecraftSubchunkSource(
                             sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
-                    SubchunkExtractor.ExtractedSection extracted =
-                            SubchunkExtractor.extract(source, source.biomePalette());
-                    boolean empty = extracted.snapshot().solidVoxelCount() == 0 && extracted.stream1().isEmpty();
-                    scheduler.onSectionCompleted(key, epoch, gen, targetLod, empty);
-                    return extracted;
+                    return SubchunkExtractor.extract(source, source.biomePalette());
                 } finally {
                     BlockModelLighter.clearCache();
                 }
@@ -219,6 +312,19 @@ public final class CowSectionStreamDriver {
             dispatched++;
         }
         return dispatched;
+    }
+
+    private void dirtyTrackedHorizontalNeighbors(int chunkX, int chunkZ, int minY, int maxY, int flags) {
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                for (int sy = minY; sy <= maxY; sy++) {
+                    scheduler.onTrackedSectionDirty(chunkX + dx, sy, chunkZ + dz, flags);
+                }
+            }
+        }
     }
 
     private void seedLoadedChunksOnce(ClientLevel level, double camX, double camZ, int radiusChunks) {

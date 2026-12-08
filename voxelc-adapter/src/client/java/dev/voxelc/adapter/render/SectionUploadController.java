@@ -36,8 +36,15 @@ final class SectionUploadController {
         void removeTransientBlocksInSection(long sectionNode, long compileStartNanos);
     }
 
+    /** Callback notifying {@code CowSectionStreamDriver} of the real GPU upload/empty outcome. */
+    @FunctionalInterface
+    interface SectionUploadOutcomeListener {
+        void onSectionUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty);
+    }
+
     private final SectionCompileHooks sectionCompileHooks;
     private final TransientBlockRemovalNotifier transientBlockRemovalNotifier;
+    private volatile SectionUploadOutcomeListener uploadOutcomeListener;
     private boolean loggedFirstSectionUpload;
 
     SectionUploadController() {
@@ -65,6 +72,10 @@ final class SectionUploadController {
         } catch (Throwable _) {
             // Headless unit test without live Minecraft client/LevelRenderer.
         }
+    }
+
+    void setUploadOutcomeListener(SectionUploadOutcomeListener listener) {
+        this.uploadOutcomeListener = listener;
     }
 
     void resetFirstUploadLog() {
@@ -239,6 +250,7 @@ final class SectionUploadController {
         }
         if (!hasRenderableQuads) {
             arena.recordEmptySection(sectionKey, visibilityMask);
+            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), false, true);
             if (compileStartNanos > 0L) {
                 transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
             }
@@ -260,10 +272,18 @@ final class SectionUploadController {
                 packed.stream1Bounds(),
                 packed.stream0Hints()
         )) != null;
+        notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), uploaded, false);
         if (uploaded && compileStartNanos > 0L) {
             transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
         }
         return uploaded;
+    }
+
+    private void notifyUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty) {
+        SectionUploadOutcomeListener listener = uploadOutcomeListener;
+        if (listener != null) {
+            listener.onSectionUploadOutcome(sx, sy, sz, uploaded, empty);
+        }
     }
 
     static int chebyshevDistXz(VmaRegionArena.SectionKey key, int camSecX, int camSecZ) {

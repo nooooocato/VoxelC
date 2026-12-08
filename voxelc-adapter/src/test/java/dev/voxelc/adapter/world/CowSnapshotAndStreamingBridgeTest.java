@@ -192,4 +192,54 @@ final class CowSnapshotAndStreamingBridgeTest {
             assertEquals(0, rt.terrainCoordinator().queuedCount());
         }
     }
+
+    @Test
+    void skyLightResolverHandlesOpenSkyUpwardInheritanceAndNetherNullLayers() {
+        // 1. Overworld open sky (all layers at/above sectionY are null) -> sky light == 15!
+        DataLayer openSky = CowSectionSnapshot.resolveSkyLayer(true, _ -> null, 4, 19);
+        assertNotNull(openSky, "Open-sky Overworld section must resolve to full 15 sky light");
+        assertEquals(15, openSky.get(0, 0, 0));
+        assertEquals(15, openSky.get(15, 15, 15));
+
+        // 2. Overworld intermediate null section inherits y=0 slice from first non-null DataLayer above!
+        DataLayer above = new DataLayer(0);
+        above.set(3, 0, 7, 11);
+        above.set(3, 5, 7, 2); // non-bottom slice must NOT leak downward
+        DataLayer inherited = CowSectionSnapshot.resolveSkyLayer(true, y -> y == 6 ? above : null, 4, 19);
+        assertNotNull(inherited);
+        assertEquals(11, inherited.get(3, 0, 7), "Inherited sky light must extrude y=0 slice across all 16 Y levels");
+        assertEquals(11, inherited.get(3, 15, 7));
+        assertEquals(0, inherited.get(0, 0, 0));
+
+        // 3. Nether/End (hasSkyLight=false) -> null (sky light 0)
+        assertNull(CowSectionSnapshot.resolveSkyLayer(false, _ -> above, 4, 19));
+    }
+
+    @Test
+    void neighborChunkLoadAndLightUpdateReDirtyTrackedAdjacentSections() {
+        CowSectionStreamDriver driver = new CowSectionStreamDriver();
+        ChunkResidencyTable residency = driver.scheduler().residency();
+
+        // Mark (0, 4, 0) as RESIDENT (simulating already-meshed chunk awaiting neighbor (1, 4, 0)).
+        long k0 = ChunkResidencyTable.packSectionPos(0, 4, 0);
+        long g0 = residency.markSectionDirty(k0, ChunkResidencyTable.DIRTY_GEO);
+        residency.markInFlight(k0);
+        residency.markCompleted(k0, residency.worldEpoch(), g0, (byte) 0, false);
+        assertEquals(ChunkResidencyTable.STATE_RESIDENT, residency.stateOf(k0));
+
+        // M1: Neighbor chunk (1, 0) loads -> already-resident (0, 4, 0) is automatically re-dirtied!
+        driver.onChunkLoaded(null, 1, 0);
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, residency.stateOf(k0),
+                "Loading neighbor chunk must re-dirty already-resident adjacent chunk sections");
+
+        // Complete (0, 4, 0) again, then fire M4 light update in air section (0, 5, 0) directly above it!
+        long g1 = residency.markInFlight(k0);
+        residency.markCompleted(k0, residency.worldEpoch(), g1, (byte) 0, false);
+        assertEquals(ChunkResidencyTable.STATE_RESIDENT, residency.stateOf(k0));
+
+        driver.onLightUpdate(0, 5, 0);
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, residency.stateOf(k0),
+                "Light update in air section above ground must re-dirty adjacent resident ground section");
+        assertTrue((residency.dirtyFlagsOf(k0) & ChunkResidencyTable.DIRTY_LIGHT) != 0);
+    }
 }

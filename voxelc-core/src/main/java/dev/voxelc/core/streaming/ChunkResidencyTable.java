@@ -4,11 +4,12 @@ import java.util.Arrays;
 
 /**
  * Pure primitive open-addressed hash table tracking authoritative world-section residency,
- * dirty flags, monotonic per-section generations, and Clipmap LOD levels keyed strictly by
- * 64-bit packed section coordinates (matching Minecraft's {@code SectionPos.asLong} layout).
+ * dirty flags, monotonic table-wide generations, GPU slot presence, and Clipmap LOD levels
+ * keyed strictly by 64-bit packed section coordinates (matching Minecraft's {@code SectionPos.asLong}).
  *
- * <p>Retains zero world-chunk or {@code RenderSectionRegion} heap objects, eliminating GC spikes
- * and reactive missing-section recovery loops ({@code FR-4}).
+ * <p>Uses a dedicated {@code slotOccupancy} array so all 64-bit {@code long} keys are collision-free
+ * (no magic key sentinels) and a table-wide monotonic {@code nextGeneration} counter to eliminate
+ * unload/reload ABA races ({@code FR-4}).
  */
 public final class ChunkResidencyTable {
 
@@ -23,8 +24,9 @@ public final class ChunkResidencyTable {
     public static final int DIRTY_BIOME = 1 << 2;
     public static final int DIRTY_HIGH_PRIORITY = 1 << 3;
 
-    private static final long EMPTY_KEY = Long.MIN_VALUE;
-    private static final long TOMBSTONE_KEY = Long.MIN_VALUE + 1L;
+    private static final byte SLOT_EMPTY = 0;
+    private static final byte SLOT_OCCUPIED = 1;
+    private static final byte SLOT_TOMBSTONE = 2;
     private static final int INITIAL_CAPACITY = 4096;
 
     /** Zero-allocation visitor for dirty section entries. */
@@ -34,9 +36,11 @@ public final class ChunkResidencyTable {
     }
 
     private long[] keys;
+    private byte[] slotOccupancy;
     private byte[] states;
     private byte[] dirtyFlags;
     private byte[] residentLods;
+    private byte[] gpuPresence;
     private long[] generations;
     private int mask;
     private int size;
@@ -44,6 +48,7 @@ public final class ChunkResidencyTable {
     private int dirtyCount;
     private int residentCount;
     private long worldEpoch;
+    private long nextGeneration;
 
     public ChunkResidencyTable() {
         this(INITIAL_CAPACITY);
@@ -56,11 +61,9 @@ public final class ChunkResidencyTable {
 
     /** Packs {@code (sx, sy, sz)} using Minecraft's exact {@code SectionPos.asLong} bit layout. */
     public static long packSectionPos(int sx, int sy, int sz) {
-        long packed = (((long) sx & 0x3FFFFFL) << 42)
+        return (((long) sx & 0x3FFFFFL) << 42)
                 | (((long) sz & 0x3FFFFFL) << 20)
                 | ((long) sy & 0xFFFFFL);
-        // Guard against colliding with sentinel values (unreachable in Minecraft's +/-30M coordinate bounds).
-        return (packed == EMPTY_KEY || packed == TOMBSTONE_KEY) ? (packed ^ 1L) : packed;
     }
 
     /** Unpacks signed 22-bit section X from {@link #packSectionPos(int, int, int)}. */
@@ -114,12 +117,18 @@ public final class ChunkResidencyTable {
         return idx >= 0 ? residentLods[idx] : 0;
     }
 
-    /** Marks a section dirty with {@code flags}, advancing its monotonic generation. */
+    /** Returns {@code true} if this section currently owns (or last uploaded) a GPU slot. */
+    public synchronized boolean hasGpuSlot(long sectionKey) {
+        int idx = findSlot(sectionKey);
+        return idx >= 0 && gpuPresence[idx] != 0;
+    }
+
+    /** Marks a section dirty with {@code flags}, advancing its table-wide monotonic generation. */
     public synchronized long markSectionDirty(int sx, int sy, int sz, int flags) {
         return markSectionDirty(packSectionPos(sx, sy, sz), flags);
     }
 
-    /** Marks a packed section coordinate dirty with {@code flags}, advancing its monotonic generation. */
+    /** Marks a packed section coordinate dirty with {@code flags}, advancing its table-wide monotonic generation. */
     public synchronized long markSectionDirty(long sectionKey, int flags) {
         int cleanFlags = (flags & 0xFF) == 0 ? DIRTY_GEO : (flags & 0xFF);
         int idx = findOrInsertSlot(sectionKey);
@@ -132,9 +141,35 @@ public final class ChunkResidencyTable {
         }
         states[idx] = STATE_DIRTY;
         dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | cleanFlags);
-        long nextGen = generations[idx] + 1L;
+        long nextGen = ++nextGeneration;
         generations[idx] = nextGen;
         return nextGen;
+    }
+
+    /**
+     * Marks an already-tracked ({@code STATE_RESIDENT} or {@code STATE_IN_FLIGHT}) section dirty
+     * without inserting unloaded sections (used for neighbor chunk-border & light-halo updates).
+     */
+    public synchronized boolean markDirtyIfTracked(int sx, int sy, int sz, int flags) {
+        int idx = findSlot(packSectionPos(sx, sy, sz));
+        if (idx < 0) {
+            return false;
+        }
+        byte st = states[idx];
+        if (st != STATE_RESIDENT && st != STATE_IN_FLIGHT && gpuPresence[idx] == 0) {
+            return false;
+        }
+        int cleanFlags = (flags & 0xFF) == 0 ? DIRTY_GEO : (flags & 0xFF);
+        if (st == STATE_RESIDENT) {
+            residentCount--;
+        }
+        if (st != STATE_DIRTY) {
+            dirtyCount++;
+        }
+        states[idx] = STATE_DIRTY;
+        dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | cleanFlags);
+        generations[idx] = ++nextGeneration;
+        return true;
     }
 
     /** Marks an entire loaded chunk column {@code [minSecY..maxSecY]} dirty for geometry streaming. */
@@ -167,10 +202,12 @@ public final class ChunkResidencyTable {
         } else if (prev == STATE_RESIDENT) {
             residentCount--;
         }
-        keys[idx] = TOMBSTONE_KEY;
+        slotOccupancy[idx] = SLOT_TOMBSTONE;
+        keys[idx] = 0L;
         states[idx] = STATE_UNLOADED;
         dirtyFlags[idx] = 0;
         residentLods[idx] = 0;
+        gpuPresence[idx] = 0;
         generations[idx] = 0L;
         size--;
         return true;
@@ -192,9 +229,9 @@ public final class ChunkResidencyTable {
     }
 
     /**
-     * Records a completed worker/upload result. If a newer edit dirtied the section while it was
-     * in flight ({@code generation != currentGeneration}), the section stays {@code DIRTY} so no
-     * live edit is ever dropped.
+     * Records a completed worker/upload result guarded by {@code (epoch, generation)}. If a newer
+     * edit dirtied the section while it was in flight ({@code generation != currentGeneration}),
+     * the section stays {@code DIRTY} so no live edit is ever dropped.
      */
     public synchronized boolean markCompleted(
             long sectionKey, long epoch, long generation, byte lod, boolean empty) {
@@ -205,24 +242,60 @@ public final class ChunkResidencyTable {
         if (idx < 0 || generations[idx] != generation) {
             return false;
         }
-        byte prev = states[idx];
-        if (prev == STATE_DIRTY) {
-            dirtyCount--;
-        } else if (prev == STATE_RESIDENT) {
-            residentCount--;
-        }
-        residentLods[idx] = lod;
-        if (empty) {
-            states[idx] = STATE_EMPTY;
-        } else {
-            states[idx] = STATE_RESIDENT;
-            residentCount++;
-        }
+        applyCompletionAt(idx, lod, empty);
         return true;
     }
 
     /**
-     * Re-marks an in-flight section as {@code DIRTY} when cancelled/backpressured so it is never lost.
+     * Commits an actual GPU upload or empty-section eviction outcome for an {@code IN_FLIGHT} entry.
+     * If a newer edit already re-dirtied the entry ({@code STATE_DIRTY}), updates {@code gpuPresence}
+     * without clearing {@code STATE_DIRTY} so the newer edit still streams.
+     */
+    public synchronized boolean markUploadOutcome(long sectionKey, byte lod, boolean uploaded, boolean empty) {
+        int idx = findSlot(sectionKey);
+        if (idx < 0) {
+            return false;
+        }
+        if (empty) {
+            gpuPresence[idx] = 0;
+            if (states[idx] == STATE_IN_FLIGHT) {
+                applyCompletionAt(idx, lod, true);
+            }
+            return true;
+        }
+        if (uploaded) {
+            gpuPresence[idx] = 1;
+            if (states[idx] == STATE_IN_FLIGHT) {
+                applyCompletionAt(idx, lod, false);
+            }
+            return true;
+        }
+        // Upload rejected (e.g. arena slab full): return IN_FLIGHT -> DIRTY so it retries cleanly.
+        if (states[idx] == STATE_IN_FLIGHT) {
+            states[idx] = STATE_DIRTY;
+            dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | DIRTY_GEO);
+            dirtyCount++;
+        }
+        return false;
+    }
+
+    /**
+     * Re-marks an {@code IN_FLIGHT} section back to {@code DIRTY} when dropped/pruned/backpressured
+     * in {@code TerrainCoordinator} so zero loaded sections are ever stranded in {@code IN_FLIGHT}.
+     */
+    public synchronized boolean markInFlightBackToDirty(long sectionKey, int restoredFlags) {
+        int idx = findSlot(sectionKey);
+        if (idx < 0 || states[idx] != STATE_IN_FLIGHT) {
+            return false;
+        }
+        states[idx] = STATE_DIRTY;
+        dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | ((restoredFlags & 0xFF) == 0 ? DIRTY_GEO : restoredFlags));
+        dirtyCount++;
+        return true;
+    }
+
+    /**
+     * Re-marks an in-flight section as {@code DIRTY} when cancelled/backpressured (generation-checked).
      */
     public synchronized boolean markCancelled(long sectionKey, long epoch, long generation, int restoredFlags) {
         if (epoch != worldEpoch) {
@@ -238,15 +311,36 @@ public final class ChunkResidencyTable {
         return true;
     }
 
+    /**
+     * Synchronizes GPU arena eviction (retention or slab pressure) for a section whose chunk is
+     * still loaded: clears {@code gpuPresence} and transitions {@code RESIDENT -> DIRTY} so turning
+     * around 180° immediately re-streams the section with zero permanent void holes.
+     */
+    public synchronized boolean markEvictedFromArena(long sectionKey) {
+        int idx = findSlot(sectionKey);
+        if (idx < 0) {
+            return false;
+        }
+        gpuPresence[idx] = 0;
+        if (states[idx] == STATE_RESIDENT) {
+            residentCount--;
+            states[idx] = STATE_DIRTY;
+            dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | DIRTY_GEO);
+            generations[idx] = ++nextGeneration;
+            dirtyCount++;
+            return true;
+        }
+        return false;
+    }
+
     /** Visits every {@code STATE_DIRTY} entry with zero boxing allocations. */
     public synchronized void forEachDirty(DirtyEntryVisitor visitor) {
         if (dirtyCount == 0) {
             return;
         }
         for (int i = 0; i < keys.length; i++) {
-            long k = keys[i];
-            if (k != EMPTY_KEY && k != TOMBSTONE_KEY && states[i] == STATE_DIRTY) {
-                visitor.accept(k, dirtyFlags[i] & 0xFF, generations[i], residentLods[i]);
+            if (slotOccupancy[i] == SLOT_OCCUPIED && states[i] == STATE_DIRTY) {
+                visitor.accept(keys[i], dirtyFlags[i] & 0xFF, generations[i], residentLods[i]);
             }
         }
     }
@@ -254,10 +348,12 @@ public final class ChunkResidencyTable {
     /** Clears all residency entries and advances {@code worldEpoch} on dimension change or unload. */
     public synchronized long resetWorld() {
         worldEpoch++;
-        Arrays.fill(keys, EMPTY_KEY);
+        Arrays.fill(slotOccupancy, SLOT_EMPTY);
+        Arrays.fill(keys, 0L);
         Arrays.fill(states, STATE_UNLOADED);
         Arrays.fill(dirtyFlags, (byte) 0);
         Arrays.fill(residentLods, (byte) 0);
+        Arrays.fill(gpuPresence, (byte) 0);
         Arrays.fill(generations, 0L);
         size = 0;
         usedSlots = 0;
@@ -266,12 +362,31 @@ public final class ChunkResidencyTable {
         return worldEpoch;
     }
 
+    private void applyCompletionAt(int idx, byte lod, boolean empty) {
+        byte prev = states[idx];
+        if (prev == STATE_DIRTY) {
+            dirtyCount--;
+        } else if (prev == STATE_RESIDENT) {
+            residentCount--;
+        }
+        residentLods[idx] = lod;
+        if (empty) {
+            states[idx] = STATE_EMPTY;
+            gpuPresence[idx] = 0;
+        } else {
+            states[idx] = STATE_RESIDENT;
+            gpuPresence[idx] = 1;
+            residentCount++;
+        }
+    }
+
     private void allocateTables(int capacity) {
         this.keys = new long[capacity];
-        Arrays.fill(this.keys, EMPTY_KEY);
+        this.slotOccupancy = new byte[capacity];
         this.states = new byte[capacity];
         this.dirtyFlags = new byte[capacity];
         this.residentLods = new byte[capacity];
+        this.gpuPresence = new byte[capacity];
         this.generations = new long[capacity];
         this.mask = capacity - 1;
         this.size = 0;
@@ -283,12 +398,12 @@ public final class ChunkResidencyTable {
     private int findSlot(long key) {
         int slot = mixHash(key) & mask;
         while (true) {
-            long k = keys[slot];
-            if (k == key) {
-                return slot;
-            }
-            if (k == EMPTY_KEY) {
+            byte occ = slotOccupancy[slot];
+            if (occ == SLOT_EMPTY) {
                 return -1;
+            }
+            if (occ == SLOT_OCCUPIED && keys[slot] == key) {
+                return slot;
             }
             slot = (slot + 1) & mask;
         }
@@ -301,21 +416,23 @@ public final class ChunkResidencyTable {
         int slot = mixHash(key) & mask;
         int firstTombstone = -1;
         while (true) {
-            long k = keys[slot];
-            if (k == key) {
+            byte occ = slotOccupancy[slot];
+            if (occ == SLOT_OCCUPIED && keys[slot] == key) {
                 return slot;
             }
-            if (k == TOMBSTONE_KEY && firstTombstone < 0) {
+            if (occ == SLOT_TOMBSTONE && firstTombstone < 0) {
                 firstTombstone = slot;
-            } else if (k == EMPTY_KEY) {
+            } else if (occ == SLOT_EMPTY) {
                 int target = firstTombstone >= 0 ? firstTombstone : slot;
                 if (firstTombstone < 0) {
                     usedSlots++;
                 }
+                slotOccupancy[target] = SLOT_OCCUPIED;
                 keys[target] = key;
                 states[target] = STATE_UNLOADED;
                 dirtyFlags[target] = 0;
                 residentLods[target] = 0;
+                gpuPresence[target] = 0;
                 generations[target] = 0L;
                 size++;
                 return target;
@@ -326,27 +443,31 @@ public final class ChunkResidencyTable {
 
     private void rehash(int newCapacity) {
         long[] oldKeys = keys;
+        byte[] oldOcc = slotOccupancy;
         byte[] oldStates = states;
         byte[] oldDirty = dirtyFlags;
         byte[] oldLods = residentLods;
+        byte[] oldGpu = gpuPresence;
         long[] oldGens = generations;
         int oldDirtyCount = dirtyCount;
         int oldResidentCount = residentCount;
 
         allocateTables(newCapacity);
         for (int i = 0; i < oldKeys.length; i++) {
-            long k = oldKeys[i];
-            if (k == EMPTY_KEY || k == TOMBSTONE_KEY) {
+            if (oldOcc[i] != SLOT_OCCUPIED) {
                 continue;
             }
+            long k = oldKeys[i];
             int slot = mixHash(k) & mask;
-            while (keys[slot] != EMPTY_KEY) {
+            while (slotOccupancy[slot] != SLOT_EMPTY) {
                 slot = (slot + 1) & mask;
             }
+            slotOccupancy[slot] = SLOT_OCCUPIED;
             keys[slot] = k;
             states[slot] = oldStates[i];
             dirtyFlags[slot] = oldDirty[i];
             residentLods[slot] = oldLods[i];
+            gpuPresence[slot] = oldGpu[i];
             generations[slot] = oldGens[i];
             size++;
             usedSlots++;

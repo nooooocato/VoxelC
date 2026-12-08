@@ -7,14 +7,8 @@ import java.util.Objects;
  * {@link VelocityPredictor} ({@code FR-4}).
  *
  * <p>Holds strictly 64-bit packed section coordinates (zero retained {@code RenderSectionRegion}
- * objects), prioritizing:
- * <ol>
- *   <li>Immediate near-camera edits ({@link ChunkResidencyTable#DIRTY_HIGH_PRIORITY} or Chebyshev
- *       distance {@code <= 2}) so player block edits settle on the exact same frame;</li>
- *   <li>During high-speed elytra flight ({@code speed > 12 blocks/s}), Coarse-Before-Fine
- *       horizon closure and forward velocity-cone look-ahead sections;</li>
- *   <li>Nearest-to-predicted-camera ordering within the same priority tier.</li>
- * </ol>
+ * objects) and uses pre-allocated fields + a non-capturing visitor so {@link #pollNextBatch}
+ * allocates {@code 0} bytes per frame.
  */
 public final class WorldStreamingScheduler {
 
@@ -38,11 +32,24 @@ public final class WorldStreamingScheduler {
     private int camSecZ;
     private float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f, 3072f, 6144f};
 
-    // Zero-allocation top-K selection scratch buffers used on the main render thread.
+    // Zero-allocation top-K selection scratch buffers and per-poll state (main thread only).
     private final long[] bestKeys = new long[MAX_POLL_BATCH];
     private final byte[] bestLods = new byte[MAX_POLL_BATCH];
     private final int[] bestFlags = new int[MAX_POLL_BATCH];
     private final long[] bestScores = new long[MAX_POLL_BATCH];
+
+    private int pollLimit;
+    private int pollSelected;
+    private long pollWorstScore;
+    private int pollWorstIdx;
+    private boolean pollFastFlight;
+    private double pollPredX;
+    private double pollPredY;
+    private double pollPredZ;
+    private double pollDirX;
+    private double pollDirY;
+    private double pollDirZ;
+    private final ChunkResidencyTable.DirtyEntryVisitor pollVisitor = this::visitDirtyForPoll;
 
     public WorldStreamingScheduler() {
         this(new ChunkResidencyTable(), new VelocityPredictor());
@@ -95,6 +102,11 @@ public final class WorldStreamingScheduler {
         return residency.markSectionDirty(sx, sy, sz, dirtyFlags);
     }
 
+    /** Marks an already-tracked section dirty without inserting unloaded coordinates. */
+    public boolean onTrackedSectionDirty(int sx, int sy, int sz, int dirtyFlags) {
+        return residency.markDirtyIfTracked(sx, sy, sz, dirtyFlags);
+    }
+
     /** Marks an inclusive 3D range of sections dirty. */
     public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int dirtyFlags) {
         for (int sy = minY; sy <= maxY; sy++) {
@@ -106,14 +118,30 @@ public final class WorldStreamingScheduler {
         }
     }
 
-    /** Marks a completed section upload/meshing result. */
+    /** Marks a completed section upload/meshing result (generation-checked). */
     public boolean onSectionCompleted(long sectionKey, long epoch, long generation, byte lod, boolean empty) {
         return residency.markCompleted(sectionKey, epoch, generation, lod, empty);
     }
 
-    /** Restores a cancelled/backpressured section to {@code DIRTY} so zero sections are ever lost. */
+    /** Records the real GPU upload outcome for {@code (sx, sy, sz)}, retrying on slab-full rejection. */
+    public boolean onSectionUploadOutcome(int sx, int sy, int sz, byte lod, boolean uploaded, boolean empty) {
+        return residency.markUploadOutcome(ChunkResidencyTable.packSectionPos(sx, sy, sz), lod, uploaded, empty);
+    }
+
+    /** Re-queues a dropped/pruned in-flight worker job back to {@code DIRTY} so zero sections leak. */
+    public boolean onSectionDropped(int sx, int sy, int sz) {
+        return residency.markInFlightBackToDirty(
+                ChunkResidencyTable.packSectionPos(sx, sy, sz), ChunkResidencyTable.DIRTY_GEO);
+    }
+
+    /** Restores a cancelled/backpressured section to {@code DIRTY} (generation-checked). */
     public boolean onSectionCancelled(long sectionKey, long epoch, long generation, int restoredFlags) {
         return residency.markCancelled(sectionKey, epoch, generation, restoredFlags);
+    }
+
+    /** Synchronizes GPU arena retention/pressure eviction so still-loaded sections re-stream on turnaround. */
+    public boolean onArenaSectionEvicted(int sx, int sy, int sz) {
+        return residency.markEvictedFromArena(ChunkResidencyTable.packSectionPos(sx, sy, sz));
     }
 
     /** Resets residency and flight velocity predictor on world/dimension switch. */
@@ -148,73 +176,21 @@ public final class WorldStreamingScheduler {
             return 0;
         }
 
-        double speed = velocityPredictor.speedBlocksPerSec();
-        boolean fastFlight = speed >= FAST_FLIGHT_SPEED_THRESHOLD;
-        double predX = velocityPredictor.predictedX(camX, VelocityPredictor.DEFAULT_LOOK_AHEAD_SECONDS);
-        double predY = velocityPredictor.predictedY(camY, VelocityPredictor.DEFAULT_LOOK_AHEAD_SECONDS);
-        double predZ = velocityPredictor.predictedZ(camZ, VelocityPredictor.DEFAULT_LOOK_AHEAD_SECONDS);
-        double dirX = velocityPredictor.dirX();
-        double dirY = velocityPredictor.dirY();
-        double dirZ = velocityPredictor.dirZ();
+        pollLimit = limit;
+        pollSelected = 0;
+        pollWorstScore = Long.MIN_VALUE;
+        pollWorstIdx = 0;
+        pollFastFlight = velocityPredictor.speedBlocksPerSec() >= FAST_FLIGHT_SPEED_THRESHOLD;
+        pollPredX = velocityPredictor.predictedX(camX, VelocityPredictor.DEFAULT_LOOK_AHEAD_SECONDS);
+        pollPredY = velocityPredictor.predictedY(camY, VelocityPredictor.DEFAULT_LOOK_AHEAD_SECONDS);
+        pollPredZ = velocityPredictor.predictedZ(camZ, VelocityPredictor.DEFAULT_LOOK_AHEAD_SECONDS);
+        pollDirX = velocityPredictor.dirX();
+        pollDirY = velocityPredictor.dirY();
+        pollDirZ = velocityPredictor.dirZ();
 
-        int[] selected = {0};
-        long[] worstScore = {Long.MIN_VALUE};
-        int[] worstIdx = {0};
+        residency.forEachDirty(pollVisitor);
 
-        residency.forEachDirty((key, flags, gen, residentLod) -> {
-            int sx = ChunkResidencyTable.unpackX(key);
-            int sy = ChunkResidencyTable.unpackY(key);
-            int sz = ChunkResidencyTable.unpackZ(key);
-
-            double centerX = (sx << 4) + 8.0;
-            double centerY = (sy << 4) + 8.0;
-            double centerZ = (sz << 4) + 8.0;
-            double dxCam = centerX - camX;
-            double dyCam = centerY - camY;
-            double dzCam = centerZ - camZ;
-            double dist3dBlocks = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
-            byte targetLod = selectTargetLod(dist3dBlocks);
-
-            long score = computePriorityScore(
-                    sx, sy, sz, centerX, centerY, centerZ,
-                    predX, predY, predZ, dirX, dirY, dirZ,
-                    fastFlight, flags, targetLod);
-
-            int count = selected[0];
-            if (count == limit && score >= worstScore[0]) {
-                return;
-            }
-            if (count < limit) {
-                bestKeys[count] = key;
-                bestLods[count] = targetLod;
-                bestFlags[count] = flags;
-                bestScores[count] = score;
-                selected[0] = count + 1;
-                if (score > worstScore[0]) {
-                    worstScore[0] = score;
-                    worstIdx[0] = count;
-                }
-            } else {
-                int w = worstIdx[0];
-                bestKeys[w] = key;
-                bestLods[w] = targetLod;
-                bestFlags[w] = flags;
-                bestScores[w] = score;
-                long newWorst = Long.MIN_VALUE;
-                int newWorstIdx = 0;
-                for (int i = 0; i < limit; i++) {
-                    if (bestScores[i] > newWorst) {
-                        newWorst = bestScores[i];
-                        newWorstIdx = i;
-                    }
-                }
-                worstScore[0] = newWorst;
-                worstIdx[0] = newWorstIdx;
-            }
-        });
-
-        int count = selected[0];
-        // Insertion-sort the small top-K batch ascending by score (lower = higher priority).
+        int count = pollSelected;
         for (int i = 1; i < count; i++) {
             long sk = bestScores[i];
             long kk = bestKeys[i];
@@ -258,42 +234,77 @@ public final class WorldStreamingScheduler {
         return 5;
     }
 
-    /**
-     * Computes ascending priority score (lower score = dispatched sooner).
-     * Tier 0: immediate player edits / near-camera ({@code <= 2} sections).
-     * Tier 1: Coarse-Before-Fine during fast flight ({@code targetLod >= 1}, coarser first) +
-     *         forward velocity-cone bonus.
-     * Tier 2: Standard predicted-camera distance ordering.
-     */
+    private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {
+        int sx = ChunkResidencyTable.unpackX(key);
+        int sy = ChunkResidencyTable.unpackY(key);
+        int sz = ChunkResidencyTable.unpackZ(key);
+
+        double centerX = (sx << 4) + 8.0;
+        double centerY = (sy << 4) + 8.0;
+        double centerZ = (sz << 4) + 8.0;
+        double dxCam = centerX - camX;
+        double dyCam = centerY - camY;
+        double dzCam = centerZ - camZ;
+        double dist3dBlocks = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
+        byte targetLod = selectTargetLod(dist3dBlocks);
+
+        long score = computePriorityScore(
+                sx, sy, sz, centerX, centerY, centerZ, flags, targetLod);
+
+        if (pollSelected == pollLimit && score >= pollWorstScore) {
+            return;
+        }
+        if (pollSelected < pollLimit) {
+            int idx = pollSelected++;
+            bestKeys[idx] = key;
+            bestLods[idx] = targetLod;
+            bestFlags[idx] = flags;
+            bestScores[idx] = score;
+            if (score > pollWorstScore) {
+                pollWorstScore = score;
+                pollWorstIdx = idx;
+            }
+        } else {
+            bestKeys[pollWorstIdx] = key;
+            bestLods[pollWorstIdx] = targetLod;
+            bestFlags[pollWorstIdx] = flags;
+            bestScores[pollWorstIdx] = score;
+            long newWorst = Long.MIN_VALUE;
+            int newWorstIdx = 0;
+            for (int i = 0; i < pollLimit; i++) {
+                if (bestScores[i] > newWorst) {
+                    newWorst = bestScores[i];
+                    newWorstIdx = i;
+                }
+            }
+            pollWorstScore = newWorst;
+            pollWorstIdx = newWorstIdx;
+        }
+    }
+
     private long computePriorityScore(
             int sx, int sy, int sz,
             double centerX, double centerY, double centerZ,
-            double predX, double predY, double predZ,
-            double dirX, double dirY, double dirZ,
-            boolean fastFlight,
             int dirtyFlags,
             byte targetLod
     ) {
         int chebCam = Math.max(Math.abs(sx - camSecX), Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
-        double dxPred = centerX - predX;
-        double dyPred = centerY - predY;
-        double dzPred = centerZ - predZ;
+        double dxPred = centerX - pollPredX;
+        double dyPred = centerY - pollPredY;
+        double dzPred = centerZ - pollPredZ;
         double distPredBlocks = Math.sqrt(dxPred * dxPred + dyPred * dyPred + dzPred * dzPred);
         long distScore = Math.min(1_000_000L, (long) (distPredBlocks * 16.0));
 
-        // Tier 0: immediate player edits & immediate near-camera sections.
         if ((dirtyFlags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0
                 || chebCam <= IMMEDIATE_EDIT_RADIUS_SECTIONS) {
             return distScore;
         }
 
-        // Apply velocity-cone alignment bonus when flying.
-        if (fastFlight && distPredBlocks > 1.0) {
-            double cosAngle = (dxPred * dirX + dyPred * dirY + dzPred * dirZ) / distPredBlocks;
+        if (pollFastFlight && distPredBlocks > 1.0) {
+            double cosAngle = (dxPred * pollDirX + dyPred * pollDirY + dzPred * pollDirZ) / distPredBlocks;
             if (cosAngle > 0.25) {
                 distScore = (long) (distScore * (1.0 - 0.45 * cosAngle));
             }
-            // Coarse-Before-Fine: during fast flight, coarser Clipmap tiers close the horizon ahead of distant LOD 0.
             if (targetLod > 0) {
                 long coarseTier = (long) (6 - targetLod) * 2_000_000L;
                 return 10_000_000L + coarseTier + distScore;
@@ -301,7 +312,6 @@ public final class WorldStreamingScheduler {
             return 30_000_000L + distScore;
         }
 
-        // Steady walk/hover: nearest-first with slight preference for LOD 0 inside near rings.
         return 10_000_000L + ((long) targetLod * 2_000_000L) + distScore;
     }
 }

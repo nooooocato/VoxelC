@@ -159,4 +159,51 @@ final class WorldStreamingAndSnapshotTest {
         assertThrows(IndexOutOfBoundsException.class, () -> VoxelSectionSnapshot.index(-2, 0, 0));
         assertThrows(IndexOutOfBoundsException.class, () -> VoxelSectionSnapshot.index(0, 17, 0));
     }
+
+    @Test
+    void residencyTableSupportsArbitraryLongKeysEliminatesUnloadReloadAbaAndSyncsDropAndArenaEviction() {
+        ChunkResidencyTable table = new ChunkResidencyTable(16);
+        // M5: Long.MIN_VALUE and Long.MIN_VALUE + 1L must NEVER collide as magic sentinels!
+        long gMin = table.markSectionDirty(Long.MIN_VALUE, ChunkResidencyTable.DIRTY_GEO);
+        long gMin1 = table.markSectionDirty(Long.MIN_VALUE + 1L, ChunkResidencyTable.DIRTY_LIGHT);
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE));
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE + 1L));
+        assertTrue(gMin1 > gMin);
+        assertTrue(table.removeSection(Long.MIN_VALUE));
+        assertEquals(ChunkResidencyTable.STATE_UNLOADED, table.stateOf(Long.MIN_VALUE));
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE + 1L));
+
+        // m1: Unload + immediate reload in same worldEpoch issues strictly greater generation (0 ABA).
+        long key = ChunkResidencyTable.packSectionPos(7, 2, -9);
+        long genBeforeUnload = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
+        assertEquals(genBeforeUnload, table.markInFlight(key));
+        assertTrue(table.removeSection(key));
+        long genAfterReload = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
+        assertTrue(genAfterReload > genBeforeUnload, "Reload generation must strictly exceed pre-unload generation");
+        assertFalse(table.markCompleted(key, table.worldEpoch(), genBeforeUnload, (byte) 0, false),
+                "Slow pre-unload worker must not corrupt newly reloaded section");
+
+        // B2: Upload outcome, slab-full rejection, worker drop, and arena retention eviction stay closed-loop!
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler(table, new VelocityPredictor());
+        assertEquals(genAfterReload, table.markInFlight(key));
+        // Worker dropped before upload -> back to DIRTY (never stuck in IN_FLIGHT!)
+        assertTrue(scheduler.onSectionDropped(7, 2, -9));
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+
+        // Dispatched again, slab full (uploaded=false, empty=false) -> back to DIRTY!
+        assertTrue(table.markInFlight(key) > 0L);
+        assertFalse(scheduler.onSectionUploadOutcome(7, 2, -9, (byte) 0, false, false));
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+
+        // Uploaded cleanly -> RESIDENT with hasGpuSlot=true!
+        assertTrue(table.markInFlight(key) > 0L);
+        assertTrue(scheduler.onSectionUploadOutcome(7, 2, -9, (byte) 0, true, false));
+        assertEquals(ChunkResidencyTable.STATE_RESIDENT, table.stateOf(key));
+        assertTrue(table.hasGpuSlot(key));
+
+        // 180-degree retention eviction while chunk stays loaded -> clears gpuPresence & marks DIRTY for re-stream!
+        assertTrue(scheduler.onArenaSectionEvicted(7, 2, -9));
+        assertFalse(table.hasGpuSlot(key));
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+    }
 }

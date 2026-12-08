@@ -2,6 +2,8 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import java.util.Objects;
+import java.util.function.IntFunction;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
@@ -31,14 +33,17 @@ import net.minecraft.world.level.material.FluidState;
  * 8 diagonal corners, biomes, and sky/block light) backed purely by {@link PalettedContainer#copy()},
  * {@link PalettedContainerRO#copy()}, and {@link DataLayer#copy()} ({@code FR-4}, {@code [DEC-20261208-02]}).
  *
- * <p>Retains zero {@link ClientLevel}, {@link LevelChunk}, or {@code RenderSectionRegion} references
- * so background meshers and future {@code P3.5} Continuity diagonal CTM rules run 100% lock-free
- * without main-thread heap retention spikes.
+ * <p>Resolves Minecraft's implicit open-sky and upward-inherited null sky-light {@link DataLayer}s
+ * accurately on capture, performs Vanilla {@code biomeBlendRadius} box averaging in
+ * {@link #getBlockTint(BlockPos, ColorResolver)}, and retains zero {@link ClientLevel},
+ * {@link LevelChunk}, or {@code RenderSectionRegion} references.
  */
 public final class CowSectionSnapshot implements BlockAndTintGetter {
 
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
+    private static final DataLayer FULL_SKY_LIGHT = new DataLayer(15);
     private static final int NEIGHBOR_COUNT = 27; // 3x3x3
+    private static final int DEFAULT_BIOME_BLEND_RADIUS = 2;
 
     private final int sectionX;
     private final int sectionY;
@@ -51,6 +56,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     private final long worldEpoch;
     private final long generation;
     private final boolean centerOnlyAir;
+    private final int biomeBlendRadius;
     private final CardinalLighting cardinalLighting;
 
     private final PalettedContainer<BlockState>[] blockStates;
@@ -58,7 +64,6 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     private final DataLayer[] skyLight;
     private final DataLayer[] blockLight;
 
-    @SuppressWarnings("unchecked")
     CowSectionSnapshot(
             int sectionX,
             int sectionY,
@@ -68,6 +73,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
             long worldEpoch,
             long generation,
             boolean centerOnlyAir,
+            int biomeBlendRadius,
             CardinalLighting cardinalLighting,
             PalettedContainer<BlockState>[] blockStates,
             PalettedContainerRO<Holder<Biome>>[] biomes,
@@ -85,6 +91,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         this.worldEpoch = worldEpoch;
         this.generation = generation;
         this.centerOnlyAir = centerOnlyAir;
+        this.biomeBlendRadius = Math.clamp(biomeBlendRadius, 0, 7);
         this.cardinalLighting = cardinalLighting != null ? cardinalLighting : CardinalLighting.DEFAULT;
         this.blockStates = Objects.requireNonNull(blockStates, "blockStates");
         this.biomes = Objects.requireNonNull(biomes, "biomes");
@@ -126,13 +133,17 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         LevelLightEngine lightEngine = level.getLightEngine();
         LayerLightEventListener skyListener = lightEngine != null ? lightEngine.getLayerListener(LightLayer.SKY) : null;
         LayerLightEventListener blockListener = lightEngine != null ? lightEngine.getLayerListener(LightLayer.BLOCK) : null;
+        boolean hasSkyLight = level.dimensionType().hasSkyLight();
+        int blendRadius = resolveClientBiomeBlendRadius();
 
         boolean centerOnlyAir = true;
         for (int dx = -1; dx <= 1; dx++) {
+            int ncx = sx + dx;
             for (int dz = -1; dz <= 1; dz++) {
+                int ncz = sz + dz;
                 LevelChunk chunk = (dx == 0 && dz == 0)
                         ? centerChunk
-                        : level.getChunkSource().getChunk(sx + dx, sz + dz, ChunkStatus.FULL, false);
+                        : level.getChunkSource().getChunk(ncx, ncz, ChunkStatus.FULL, false);
                 LevelChunkSection[] chunkSections = chunk != null ? chunk.getSections() : null;
                 for (int dy = -1; dy <= 1; dy++) {
                     int nsy = sy + dy;
@@ -156,15 +167,15 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                             }
                         }
                     }
-                    SectionPos nPos = SectionPos.of(sx + dx, nsy, sz + dz);
                     if (skyListener != null) {
-                        DataLayer dl = skyListener.getDataLayerData(nPos);
-                        if (dl != null) {
-                            skyLayers[idx] = dl.copy();
-                        }
+                        skyLayers[idx] = resolveSkyLayer(
+                                hasSkyLight,
+                                queryY -> skyListener.getDataLayerData(SectionPos.of(ncx, queryY, ncz)),
+                                nsy,
+                                maxSectionY);
                     }
                     if (blockListener != null) {
-                        DataLayer dl = blockListener.getDataLayerData(nPos);
+                        DataLayer dl = blockListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz));
                         if (dl != null) {
                             blockLayers[idx] = dl.copy();
                         }
@@ -177,8 +188,64 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 sx, sy, sz,
                 level.getMinY(), level.getHeight(),
                 worldEpoch, generation, centerOnlyAir,
+                blendRadius,
                 level.cardinalLighting(),
                 states, biomeContainers, skyLayers, blockLayers);
+    }
+
+    /**
+     * Resolves a section's immutable sky-light {@link DataLayer} matching Minecraft 26.3's
+     * {@code SkyLightSectionStorage.getLightValue} rules:
+     * <ul>
+     *   <li>Returns {@code null} (sky light {@code 0}) in dimensions without sky light (Nether/End).</li>
+     *   <li>Returns {@code dl.copy()} when a {@link DataLayer} exists directly at {@code sectionY}.</li>
+     *   <li>When {@code dl == null}, walks upward to {@code maxSectionY + 1}: if a non-null layer
+     *       exists above, extrudes its {@code y == 0} bottom slice vertically; if no non-null layer
+     *       exists above (open sky), returns the shared immutable {@code DataLayer(15)}.</li>
+     * </ul>
+     */
+    static DataLayer resolveSkyLayer(
+            boolean hasSkyLight,
+            IntFunction<DataLayer> layerLookup,
+            int sectionY,
+            int maxSectionY
+    ) {
+        if (!hasSkyLight || layerLookup == null) {
+            return null;
+        }
+        DataLayer direct = layerLookup.apply(sectionY);
+        if (direct != null) {
+            return direct.copy();
+        }
+        int searchTop = Math.max(sectionY, maxSectionY + 1);
+        for (int upY = sectionY + 1; upY <= searchTop; upY++) {
+            DataLayer above = layerLookup.apply(upY);
+            if (above != null) {
+                return extrudeBottomSlice(above);
+            }
+        }
+        return FULL_SKY_LIGHT;
+    }
+
+    private static DataLayer extrudeBottomSlice(DataLayer above) {
+        if (above.isDefinitelyFilledWith(15)) {
+            return FULL_SKY_LIGHT;
+        }
+        if (above.isDefinitelyFilledWith(0)) {
+            return null;
+        }
+        DataLayer extruded = new DataLayer(0);
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                int v = above.get(x, 0, z) & 0xF;
+                if (v != 0) {
+                    for (int y = 0; y < 16; y++) {
+                        extruded.set(x, y, z, v);
+                    }
+                }
+            }
+        }
+        return extruded;
     }
 
     /** Creates an isolated snapshot from already-copied {@code 3×3×3} containers (for unit tests). */
@@ -196,9 +263,30 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
             DataLayer[] skyLight,
             DataLayer[] blockLight
     ) {
+        return fromContainers(
+                sx, sy, sz, minY, height, worldEpoch, generation, centerOnlyAir,
+                DEFAULT_BIOME_BLEND_RADIUS, states, biomes, skyLight, blockLight);
+    }
+
+    /** Creates an isolated snapshot with explicit {@code biomeBlendRadius} (for unit tests). */
+    public static CowSectionSnapshot fromContainers(
+            int sx,
+            int sy,
+            int sz,
+            int minY,
+            int height,
+            long worldEpoch,
+            long generation,
+            boolean centerOnlyAir,
+            int biomeBlendRadius,
+            PalettedContainer<BlockState>[] states,
+            PalettedContainerRO<Holder<Biome>>[] biomes,
+            DataLayer[] skyLight,
+            DataLayer[] blockLight
+    ) {
         return new CowSectionSnapshot(
                 sx, sy, sz, minY, height, worldEpoch, generation, centerOnlyAir,
-                CardinalLighting.DEFAULT, states, biomes, skyLight, blockLight);
+                biomeBlendRadius, CardinalLighting.DEFAULT, states, biomes, skyLight, blockLight);
     }
 
     public static int neighborIndex(int dx, int dy, int dz) {
@@ -257,12 +345,15 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
 
     /**
      * Materializes the pure-Java {@code 18×18×18} ({@code [-1..16]^3}) {@link VoxelSectionSnapshot}
-     * on a background worker thread for {@code LOD 0..5} downsampling and cross-module core consumers.
+     * on a background worker thread with cached biome-holder ID lookup (zero per-voxel {@code Optional}).
      */
     public VoxelSectionSnapshot toCoreSnapshot() {
         int[] stateIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
         byte[] packedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
         int[] biomeIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
+
+        Holder<Biome> cachedBiomeHolder = null;
+        int cachedBiomeId = 0;
 
         for (int ly = -1; ly <= 16; ly++) {
             int dy = Math.floorDiv(ly, 16);
@@ -291,7 +382,13 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                     PalettedContainerRO<Holder<Biome>> bContainer = biomes[nIdx];
                     if (bContainer != null) {
                         Holder<Biome> holder = bContainer.get(sxLocal >> 2, syLocal >> 2, szLocal >> 2);
-                        biomeIds[dstIdx] = holder != null ? holder.unwrapKey().map(k -> k.identifier().hashCode()).orElse(0) : 0;
+                        if (holder != null) {
+                            if (holder != cachedBiomeHolder) {
+                                cachedBiomeHolder = holder;
+                                cachedBiomeId = computeBiomeStableId(holder);
+                            }
+                            biomeIds[dstIdx] = cachedBiomeId;
+                        }
                     }
                 }
             }
@@ -358,23 +455,26 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         if (colorResolver == null) {
             return 0xFFFFFF;
         }
-        int lx = pos.getX() - minBlockX;
-        int ly = pos.getY() - minBlockY;
-        int lz = pos.getZ() - minBlockZ;
-        int dx = Math.clamp(Math.floorDiv(lx, 16), -1, 1);
-        int dy = Math.clamp(Math.floorDiv(ly, 16), -1, 1);
-        int dz = Math.clamp(Math.floorDiv(lz, 16), -1, 1);
-        PalettedContainerRO<Holder<Biome>> bContainer = biomes[neighborIndex(dx, dy, dz)];
-        if (bContainer == null) {
-            bContainer = biomes[neighborIndex(0, 0, 0)];
+        int wx = pos.getX();
+        int wy = pos.getY();
+        int wz = pos.getZ();
+        int r = biomeBlendRadius;
+        if (r == 0) {
+            return sampleSingleBlockTint(wx, wy, wz, colorResolver);
         }
-        if (bContainer == null) {
-            return 0xFFFFFF;
+        int sumR = 0;
+        int sumG = 0;
+        int sumB = 0;
+        int samples = (2 * r + 1) * (2 * r + 1);
+        for (int oz = -r; oz <= r; oz++) {
+            for (int ox = -r; ox <= r; ox++) {
+                int c = sampleSingleBlockTint(wx + ox, wy, wz + oz, colorResolver);
+                sumR += (c >>> 16) & 0xFF;
+                sumG += (c >>> 8) & 0xFF;
+                sumB += c & 0xFF;
+            }
         }
-        Holder<Biome> holder = bContainer.get((lx & 15) >> 2, (ly & 15) >> 2, (lz & 15) >> 2);
-        return (holder != null && holder.isBound())
-                ? colorResolver.getColor(holder.value(), pos.getX(), pos.getZ())
-                : 0xFFFFFF;
+        return ((sumR / samples) << 16) | ((sumG / samples) << 8) | (sumB / samples);
     }
 
     @Override
@@ -385,6 +485,42 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     @Override
     public int getMinY() {
         return minY;
+    }
+
+    private int sampleSingleBlockTint(int wx, int wy, int wz, ColorResolver colorResolver) {
+        int lx = Math.clamp(wx - minBlockX, -16, 31);
+        int ly = Math.clamp(wy - minBlockY, -16, 31);
+        int lz = Math.clamp(wz - minBlockZ, -16, 31);
+        int dx = Math.floorDiv(lx, 16);
+        int dy = Math.floorDiv(ly, 16);
+        int dz = Math.floorDiv(lz, 16);
+        PalettedContainerRO<Holder<Biome>> bContainer = biomes[neighborIndex(dx, dy, dz)];
+        if (bContainer == null) {
+            bContainer = biomes[neighborIndex(0, 0, 0)];
+        }
+        if (bContainer == null) {
+            return 0xFFFFFF;
+        }
+        Holder<Biome> holder = bContainer.get((lx & 15) >> 2, (ly & 15) >> 2, (lz & 15) >> 2);
+        return (holder != null && holder.isBound())
+                ? colorResolver.getColor(holder.value(), wx, wz)
+                : 0xFFFFFF;
+    }
+
+    private static int computeBiomeStableId(Holder<Biome> holder) {
+        var keyOpt = holder.unwrapKey();
+        return keyOpt.isPresent() ? keyOpt.get().identifier().hashCode() : System.identityHashCode(holder);
+    }
+
+    private static int resolveClientBiomeBlendRadius() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.options != null) {
+                return Math.clamp(mc.options.biomeBlendRadius().get(), 0, 7);
+            }
+        } catch (Throwable _) {
+        }
+        return DEFAULT_BIOME_BLEND_RADIUS;
     }
 
     private static int sampleLayerLocal(DataLayer[] layers, int lx, int ly, int lz) {

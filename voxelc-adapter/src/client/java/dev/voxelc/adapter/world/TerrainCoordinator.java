@@ -112,6 +112,12 @@ public final class TerrainCoordinator implements AutoCloseable {
         }
     }
 
+    /** Callback invoked whenever a queued, in-flight, or pending-upload section is dropped without reaching GPU upload. */
+    @FunctionalInterface
+    public interface SectionDropListener {
+        void onSectionDropped(int sectionX, int sectionY, int sectionZ);
+    }
+
     /** Outcome of attempting to submit a section extraction job. */
     public enum SubmitResult {
         ACCEPTED,
@@ -155,6 +161,7 @@ public final class TerrainCoordinator implements AutoCloseable {
     private final AtomicBoolean pumping = new AtomicBoolean(false);
     private final int backgroundThreadCount;
     private final int priorityThreadCount;
+    private final int maxQueuedSections;
 
     private final AtomicInteger outOfFrustumThisFrame = new AtomicInteger(0);
     private volatile boolean closed;
@@ -210,8 +217,19 @@ public final class TerrainCoordinator implements AutoCloseable {
         this.priorityThreadCount = prioThreads;
         this.maxPendingUploadBytes = Math.max(1L, maxPendingUploadBytes);
         this.maxPendingUploads = Math.max(1, maxPendingUploads);
-        this.priorityQueue = new CameraSectionPriorityQueue(maxQueuedSections);
+        this.maxQueuedSections = Math.max(1, maxQueuedSections);
+        this.priorityQueue = new CameraSectionPriorityQueue(this.maxQueuedSections);
         this.workers = new SectionExtractionWorkers(bgThreads, prioThreads);
+    }
+
+    /** Registers a callback invoked when a section is dropped/pruned before reaching GPU upload. */
+    public void setSectionDropListener(SectionDropListener listener) {
+        uploadQueues.setDropListener(listener);
+    }
+
+    /** Returns the configured maximum queued section capacity in the background priority heap. */
+    public int maxQueuedSections() {
+        return maxQueuedSections;
     }
 
     /** Returns the configured background mesher thread count. */
@@ -431,7 +449,8 @@ public final class TerrainCoordinator implements AutoCloseable {
                     budget,
                     worldEpoch.get(),
                     () -> closed,
-                    q -> uploadQueues.decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
+                    q -> uploadQueues.decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()),
+                    q -> uploadQueues.notifySectionDropped(q.sectionX(), q.sectionY(), q.sectionZ()));
             if (batch.isEmpty()) {
                 return 0;
             }

@@ -274,6 +274,7 @@ final class ArenaResidentTracker {
     long collectEvictionCandidates(
             ToIntFunction<VmaRegionArena.ResidentSection> contributionFn,
             VmaRegionArena.SectionKey protectedKey,
+            int incomingLodLevel,
             boolean incomingInFrustum,
             int incomingDist,
             Predicate<VmaRegionArena.SectionKey> inFrustumFn,
@@ -284,13 +285,19 @@ final class ArenaResidentTracker {
             if (sec.key().equals(protectedKey)) {
                 continue;
             }
+            // LOD-weighted protection: never evict a near LOD 0 section to make room for a far LOD >= 1 section.
+            SectionMetaLayout.SectionMeta secMeta = slotToMeta[sec.sectionSlot()];
+            int secLod = secMeta != null ? SectionMetaLayout.unpackLod(secMeta.lodAndFlags()) : 0;
+            if (secLod == 0 && incomingLodLevel > 0) {
+                continue;
+            }
             int contribution = contributionFn.applyAsInt(sec);
             if (contribution <= 0) {
                 continue;
             }
             boolean secInFrustum = inFrustumFn.test(sec.key());
             int secDist = chebyshevDistFn.applyAsInt(sec.key());
-            if (secInFrustum && (!incomingInFrustum || secDist <= incomingDist)) {
+            if (secInFrustum && secLod <= incomingLodLevel && (!incomingInFrustum || secDist <= incomingDist)) {
                 continue;
             }
             totalEvictableSlots += contribution;

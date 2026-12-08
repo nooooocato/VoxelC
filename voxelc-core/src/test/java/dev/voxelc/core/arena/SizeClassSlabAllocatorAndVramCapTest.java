@@ -1,0 +1,157 @@
+package dev.voxelc.core.arena;
+
+import dev.voxelc.core.hardware.AdaptiveParameterSolver;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.SplittableRandom;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Verifies FR-3 {@link SizeClassSlabAllocator} O(1) 2^n buddy slab allocation with 0 external
+ * fragmentation across 100,000+ flight churn cycles, decoupled Arena V3 capacities, LOD-weighted
+ * high-water protection, and the 8 GB GPU {@code <= 1.8 GiB} VRAM ceiling.
+ */
+final class SizeClassSlabAllocatorAndVramCapTest {
+
+    @Test
+    void sustains100000FlightChurnCyclesWithZeroExternalFragmentation() {
+        int capacity = 1_048_576; // 1M quads
+        SizeClassSlabAllocator alloc = new SizeClassSlabAllocator(capacity);
+        SplittableRandom rng = new SplittableRandom(0x5EED_CAFE_1234L);
+
+        record LiveBlock(int offset, int count) { }
+        List<LiveBlock> live = new ArrayList<>(4096);
+
+        for (int cycle = 0; cycle < 100_000; cycle++) {
+            boolean doAlloc = live.size() < 512 || (live.size() < 2048 && rng.nextBoolean());
+            if (doAlloc) {
+                int req = 1 + rng.nextInt(1_500);
+                int off = alloc.allocate(req);
+                if (off >= 0) {
+                    assertEquals(0, off % SizeClassSlabAllocator.MIN_SLAB_QUADS);
+                    live.add(new LiveBlock(off, req));
+                }
+            } else {
+                int idx = rng.nextInt(live.size());
+                LiveBlock b = live.remove(idx);
+                alloc.free(b.offset(), b.count());
+            }
+        }
+
+        // Free every remaining live block -> buddy coalescing MUST restore 100% contiguous capacity
+        for (LiveBlock b : live) {
+            alloc.free(b.offset(), b.count());
+        }
+        assertEquals(0, alloc.usedSlots(), "All slots must be reclaimed");
+        assertEquals(capacity, alloc.freeSlots(), "Free slots must equal full capacity");
+        assertEquals(capacity, alloc.largestContiguousFreeBlock(),
+                "0 external fragmentation: buddies must coalesce back to full contiguous capacity");
+        assertEquals(0, alloc.allocate(capacity), "Must allocate entire capacity in one contiguous block");
+        alloc.free(0, capacity);
+        assertEquals(0, alloc.activeBound());
+    }
+
+    @Test
+    void eightGbGpuArenaV3PlusClipmapVolume3DStaysStrictlyUnder1Point8GiB() {
+        VulkanPhysicalDeviceInfo gtx1070 = VulkanPhysicalDeviceInfo.builder()
+                .deviceName("NVIDIA GeForce GTX 1070")
+                .vendorId(0x10DE)
+                .deviceId(0x1B81)
+                .deviceType(2)
+                .apiVersion((1 << 22) | (2 << 12))
+                .maxComputeSharedMemorySize(49_152)
+                .maxComputeWorkGroupInvocations(1024)
+                .subgroupSize(32)
+                .minSubgroupSize(32)
+                .maxSubgroupSize(32)
+                .computeUnits(15)
+                .dedicatedVramBytes(8L << 30)
+                .shaderInt64(true)
+                .shaderBufferInt64Atomics(true)
+                .bindlessTextures(true)
+                .build();
+        VmaBufferFactory.ArenaCapacityConfig cap = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
+        Map<ArenaPoolId, VmaBufferFactory.PoolSpec> specs = VmaBufferFactory.createDecoupledArenaPoolSpecs(cap);
+
+        long totalBytes = VmaBufferFactory.totalPoolBytes(specs) + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES;
+        assertTrue(totalBytes <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES,
+                "8GB GPU Arena V3 + 24 MiB ClipmapVolume3D must stay <= 1.8 GiB, got " + totalBytes);
+        assertTrue(cap.maxSectionSlots() >= 16_384,
+                "Clipmap horizons need >= 16,384 section slots while decoupling LightGrid capacity");
+        assertTrue(cap.voxelQuadCapacity() > cap.generalQuadCapacity(),
+                "Stream 0 (8B) and Stream 1 (80B) capacities must be decoupled");
+        assertTrue(cap.maxLightGridSlots() <= cap.maxSectionSlots(),
+                "LightGrid capacity must be decoupled for near-field LOD 0");
+    }
+
+    @Test
+    void decoupledArenaProtectsLod0SectionsUnderHighWaterAndSkipsLightGridForFarLodSections() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
+                16_384, 4_096, 10, 4, 4);
+        VmaRegionArena arena = new VmaRegionArena(backend, cap);
+
+        ByteBuffer voxelBuf = ByteBuffer.allocate(64 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer lightBuf = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer biomeBuf = ByteBuffer.allocate(SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION)
+                .order(ByteOrder.LITTLE_ENDIAN);
+
+        // Upload 4 near-field LOD 0 sections (consumes all 4 LightGrid slots)
+        for (int i = 0; i < 4; i++) {
+            var sec = arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(i, 0, 0), i + 1L, _ -> true, _ -> 1)
+                    .voxelQuads(voxelBuf.duplicate(), 64)
+                    .lightGrid(lightBuf.duplicate())
+                    .biomePalette(biomeBuf.duplicate())
+                    .lodLevel(0)
+                    .build());
+            assertNotNull(sec);
+        }
+
+        // Upload 5 far LOD 2 sections (total 9/10 slots = 90%, NO LightGrid allocated because LOD >= 1!)
+        for (int i = 0; i < 5; i++) {
+            int dist = 20 + i;
+            var sec = arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(dist, 0, 0), 10L + i, _ -> true, _ -> dist)
+                    .voxelQuads(voxelBuf.duplicate(), 64)
+                    .lodLevel(2)
+                    .build());
+            assertNotNull(sec, "Far LOD 2 section must succeed without consuming LOD 0 LightGrid slots");
+            SectionMetaLayout.SectionMeta meta = SectionMetaLayout.readFrom(
+                    backend.poolBuffer(ArenaPoolId.SECTION_META), sec.sectionSlot() * SectionMetaLayout.BYTE_SIZE);
+            assertEquals(0xFFFFFFFF, meta.lightGridSlot(), "LOD >= 1 without LightGrid must use 0xFFFFFFFF sentinel");
+        }
+
+        // Fill slot 10/10 with another LOD 2 section, then verify an incoming out-of-frustum far LOD 3
+        // section cannot evict an in-frustum LOD 0 section
+        var tenth = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(30, 0, 0), 20L, _ -> true, _ -> 30)
+                .voxelQuads(voxelBuf.duplicate(), 64)
+                .lodLevel(2)
+                .build());
+        assertNotNull(tenth);
+
+        var rejectedFar = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(99, 0, 0), 21L, _ -> false, _ -> 99)
+                .voxelQuads(voxelBuf.duplicate(), 64)
+                .lodLevel(3)
+                .build());
+        assertNull(rejectedFar, "High-water guard must reject out-of-frustum far LOD 3 when arena is above 92%");
+        for (int i = 0; i < 4; i++) {
+            assertTrue(arena.containsSection(i, 0, 0), "Near LOD 0 section must remain protected");
+        }
+    }
+}

@@ -1,6 +1,7 @@
 package dev.voxelc.core.hardware;
 
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 
 import java.util.Objects;
@@ -317,6 +318,40 @@ public final class AdaptiveParameterSolver {
                 retentionDist,
                 computeUnits
         );
+    }
+
+    /**
+     * Solves decoupled Arena V3 capacities enforcing the hard {@code <= 1.8 GiB} Arena V3 + 24 MiB
+     * {@code ClipmapVolume3D} VRAM ceiling on 8 GB GPUs (FR-3).
+     */
+    public static VmaBufferFactory.ArenaCapacityConfig solveArenaCapacityConfig(VulkanPhysicalDeviceInfo vkDevice) {
+        Objects.requireNonNull(vkDevice, "vkDevice");
+        GpuArchitectureTier tier = GpuArchitectureTier.classify(
+                vkDevice.vendorId(), vkDevice.deviceType(), vkDevice.deviceName());
+        long vram = vkDevice.dedicatedVramBytes();
+        VmaBufferFactory.ArenaCapacityConfig cfg;
+        if (tier == GpuArchitectureTier.TBDR || (vram > 0L && vram < VRAM_4_GIB)) {
+            cfg = new VmaBufferFactory.ArenaCapacityConfig(
+                    2_097_152, 524_288, 8_192, 4_096, 4_096);
+        } else if (vram >= 12L * 1024L * 1024L * 1024L) {
+            cfg = new VmaBufferFactory.ArenaCapacityConfig(
+                    33_554_432, 8_388_608, 65_536, 16_384, 16_384);
+        } else if (vram >= VRAM_7_GIB) {
+            // 8 GB class (e.g. GTX 1070): ~625 MiB Arena + 24 MiB ClipmapVolume3D << 1.8 GiB cap
+            cfg = new VmaBufferFactory.ArenaCapacityConfig(
+                    16_777_216, 4_194_304, 32_768, 16_384, 16_384);
+        } else {
+            cfg = new VmaBufferFactory.ArenaCapacityConfig(
+                    4_194_304, 1_048_576, 16_384, 8_192, 8_192);
+        }
+        if (vram > 0L && vram <= 9L * 1024L * 1024L * 1024L) {
+            long total = VmaBufferFactory.totalPoolBytes(VmaBufferFactory.createDecoupledArenaPoolSpecs(cfg))
+                    + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES;
+            if (total > VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES) {
+                throw new IllegalStateException("8 GB Arena V3 budget exceeded 1.8 GiB cap: " + total);
+            }
+        }
+        return cfg;
     }
 
     public static int[] solveActiveMicroThresholds(HardwareSnapshot hw, int viewportWidth, int viewportHeight) {

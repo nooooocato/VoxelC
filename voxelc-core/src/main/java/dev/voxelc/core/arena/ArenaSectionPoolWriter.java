@@ -25,7 +25,8 @@ final class ArenaSectionPoolWriter {
 
     /** Writes Stream 0/1 geometry and shared auxiliary pools once for a section (primary + any continuation slices). */
     void writeSectionDataPools(
-            int primarySlot,
+            int lightGridSlot,
+            int biomePaletteSlot,
             int voxelOffset,
             int voxelQuadCount,
             ByteBuffer voxelQuads,
@@ -46,8 +47,12 @@ final class ArenaSectionPoolWriter {
                         (long) generalOffset * StaticGeneralLodSidecarLayout.BYTE_SIZE, generalLodSidecars);
             }
         }
-        writeSectionAux(ArenaPoolId.LIGHT_GRID, primarySlot, lightGrid);
-        writeSectionAux(ArenaPoolId.BIOME_PALETTE, primarySlot, biomePalette);
+        if (lightGridSlot >= 0) {
+            writeSectionAux(ArenaPoolId.LIGHT_GRID, lightGridSlot, lightGrid);
+        }
+        if (biomePaletteSlot >= 0 && biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
+            writeSectionAux(ArenaPoolId.BIOME_PALETTE, biomePaletteSlot, biomePalette);
+        }
     }
 
     /** Writes only the 5,832B {@code LightGrid} for {@code lightGridSlot}. */

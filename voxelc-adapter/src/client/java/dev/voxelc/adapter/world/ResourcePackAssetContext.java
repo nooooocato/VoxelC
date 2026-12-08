@@ -4,6 +4,7 @@ import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.VoxelCRenderModule;
 import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -36,6 +37,7 @@ public final class ResourcePackAssetContext {
     private final BlockStateLookupCache blockStateLookups;
     private final Custom3DModelCache custom3DModels = new Custom3DModelCache();
     private final AtomicLong reloadGeneration = new AtomicLong(0L);
+    private volatile BlockStateDescriptorTable blockStateDescriptors = BlockStateDescriptorTable.EMPTY;
 
     private ResourcePackAssetContext(
             BlockProfileRegistry blockProfiles,
@@ -117,6 +119,16 @@ public final class ResourcePackAssetContext {
     /** Returns the instance-scoped resource-pack custom 3D model cache. */
     public Custom3DModelCache custom3DModels() {
         return custom3DModels;
+    }
+
+    /** Returns the reload-baked flat primitive {@link BlockStateDescriptorTable} (FR-2). */
+    public BlockStateDescriptorTable blockStateDescriptors() {
+        return blockStateDescriptors;
+    }
+
+    /** Installs a freshly baked {@link BlockStateDescriptorTable} after resource reload. */
+    public void setBlockStateDescriptors(BlockStateDescriptorTable descriptors) {
+        this.blockStateDescriptors = descriptors != null ? descriptors : BlockStateDescriptorTable.EMPTY;
     }
 
     /** Returns the number of resource-pack reloads executed on this context. */

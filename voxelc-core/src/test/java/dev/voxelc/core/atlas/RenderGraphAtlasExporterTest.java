@@ -48,6 +48,7 @@ final class RenderGraphAtlasExporterTest {
     private static final Map<String, String> JAVA_LAYOUT_BY_SLANG = Map.ofEntries(
             Map.entry("QuadData", "QuadData"),
             Map.entry("TileWorkItem", "TileWorkItemLayout"),
+            Map.entry("TileMeta", "TileMetaLayout"),
             Map.entry("MaterialVariant", "MaterialVariantLayout"),
             Map.entry("MaterialEntry", "MaterialEntryLayout"),
             Map.entry("DynamicAnimFrame", "DynamicAnimFrameLayout"),

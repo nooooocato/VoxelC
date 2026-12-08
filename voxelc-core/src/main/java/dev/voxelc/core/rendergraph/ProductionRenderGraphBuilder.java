@@ -140,19 +140,25 @@ public final class ProductionRenderGraphBuilder {
         addMergedSpdHiZPasses(graph, RenderStageId.HIZ_PHASE2, 80, 90, "phase2_",
                 true, hiZMips, IF_PHASE2, GpuPassId.PHASE2);
 
-        // Shading, Sky/Clouds, and Translucent
+        // 8x8 Tile Classification, Shading, Sky/Clouds, and Translucent
+        graph.addPass(fromComputePass("tile_classify", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 2,
+                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.TILE_CLASSIFY,
+                IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,
+                null, null, List.of()));
         graph.addPass(fromComputePass("seed_vanilla_solid", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 5,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.SEED_VANILLA_SOLID,
                 IF_VANILLA_SOLID_SEED, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.SEED_VANILLA_SOLID, null, List.of()));
         graph.addPass(fromComputePass("blit_voxel", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 10,
-                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.BLIT_VOXEL,
+                true, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.BLIT_VOXEL),
+                ComputePassId.BLIT_VOXEL,
                 IF_WORLD_SHADED, RenderPassSpec.PushConstantBinding.NONE,
-                GpuPassId.BLIT_VOXEL, null, List.of()));
+                GpuPassId.BLIT_VOXEL, null, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("blit_general", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 20,
-                true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.BLIT_GENERAL,
+                true, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.BLIT_GENERAL),
+                ComputePassId.BLIT_GENERAL,
                 IF_BLIT_GENERAL, RenderPassSpec.PushConstantBinding.NONE,
-                GpuPassId.BLIT_GENERAL, null, List.of()));
+                GpuPassId.BLIT_GENERAL, null, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("debug_blit", RenderStageId.GBUFFER_RESOLVE, HookPoint.REPLACE, 30,
                 true, DispatchRule.FullScreen8x8.INSTANCE, ComputePassId.DEBUG_BLIT,
                 IF_DEBUG_OVERLAY, RenderPassSpec.PushConstantBinding.NONE,

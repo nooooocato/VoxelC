@@ -14,48 +14,90 @@ import common.bindless_bindings;
 
 [[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
 [[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
-[[vk::binding(2, 1)]] RWTexture2D<float4> uOutColor;
-[[vk::binding(3, 1)]] RWTexture2D<float> uOutDepth;
+[[vk::binding(2, 1)]] StructuredBuffer<TileMeta> uTileMeta;
+[[vk::binding(3, 1)]] RWTexture2D<float4> uOutColor;
+[[vk::binding(4, 1)]] RWTexture2D<float> uOutDepth;
 
 [shader("compute")]
-[numthreads(kRasterLocalX, kRasterLocalY, 1)]
-void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
+[numthreads(64, 1, 1)]
+void blitGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
     let frame = uFrame;
     let viewportAndTiles = frame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
-    let roi = decodeFrameTileRoi(frame);
-    let px = (roi.x << kTileWShift) + tid.x;
-    let py = (roi.y << kTileHShift) + tid.y;
-    let pixelCoord = uint2(px, py);
-    let maxPx = min(width, (roi.z + 1u) << kTileWShift);
-    let maxPy = min(height, (roi.w + 1u) << kTileHShift);
-    let inBounds = (px < maxPx && py < maxPy);
+    let localCoord = swizzleQuad8x4(gtid);
+    let isHandRoi = (frame.binAndDebug.z & FRAME_FLAG_TILE_ROI_ACTIVE) != 0u;
 
-    var isGeneralPixel = false;
-    uint64_t packed = 0ULL;
+    uint px;
+    uint py;
+    bool inBounds;
+    var uniformGeneralTile = false;
     uint2 payload40 = uint2(0u, 0u);
-    if (inBounds)
+    float revZ = 0.0;
+    var isGeneralPixel = false;
+
+    if (isHandRoi)
     {
-        let tileIdx = (py >> kTileHShift) * viewportAndTiles.z + (px >> kTileWShift);
-        if (hasTileGeneralFlag(uTileTotalCounts[tileIdx]))
+        let roi = decodeFrameTileRoi(frame);
+        px = (roi.x << kTileWShift) + (wgid.x << 3u) + localCoord.x;
+        py = (roi.y << kTileHShift) + (wgid.y << 3u) + localCoord.y;
+        let maxPx = min(width, (roi.z + 1u) << kTileWShift);
+        let maxPy = min(height, (roi.w + 1u) << kTileHShift);
+        inBounds = (px < maxPx && py < maxPy);
+        if (inBounds)
         {
-            packed = readVisPixel(uVisBuffer, pixelCoord, width);
-            if (!isSkyVis(packed))
+            let tileIdx = (py >> kTileHShift) * viewportAndTiles.z + (px >> kTileWShift);
+            if (hasTileGeneralFlag(uTileTotalCounts[tileIdx]))
             {
-                payload40 = unpackVisPayload40(packed);
-                let streamType = unpackPayloadStreamType(payload40.y);
-                isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
-                if (isGeneralPixel
-                    && (frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
-                    && unpackVisRevZ(packed) < uOutDepth[pixelCoord])
+                let packed = readVisPixel(uVisBuffer, uint2(px, py), width);
+                if (!isSkyVis(packed))
                 {
-                    isGeneralPixel = false;
+                    payload40 = unpackVisPayload40(packed);
+                    let streamType = unpackPayloadStreamType(payload40.y);
+                    isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
+                    revZ = unpackVisRevZ(packed);
                 }
             }
         }
     }
+    else
+    {
+        let totalTiles8 = ((width + 7u) >> 3u) * ((height + 7u) >> 3u);
+        let tileMeta = uTileMeta[totalTiles8 + wgid.x];
+        let tile8x8 = unpackTileMetaCoord8x8(tileMeta);
+        px = (tile8x8.x << 3u) + localCoord.x;
+        py = (tile8x8.y << 3u) + localCoord.y;
+        inBounds = (px < width && py < height);
+        uniformGeneralTile = isTileMetaUniformGeneral(tileMeta);
+        if (inBounds)
+        {
+            if (uniformGeneralTile)
+            {
+                payload40 = uint2(tileMeta.uniformPayloadLo32, unpackTileMetaPayloadHi8(tileMeta));
+                isGeneralPixel = true;
+            }
+            else
+            {
+                let packed = readVisPixel(uVisBuffer, uint2(px, py), width);
+                if (!isSkyVis(packed))
+                {
+                    payload40 = unpackVisPayload40(packed);
+                    let streamType = unpackPayloadStreamType(payload40.y);
+                    isGeneralPixel = (streamType == PRIM_STREAM_STATIC_GENERAL || streamType == PRIM_STREAM_DYNAMIC_GENERAL);
+                    revZ = unpackVisRevZ(packed);
+                    if (isGeneralPixel
+                        && (frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+                        && revZ < uOutDepth[uint2(px, py)])
+                    {
+                        isGeneralPixel = false;
+                    }
+                }
+            }
+        }
+    }
+
+    let pixelCoord = uint2(px, py);
 
     if (!WaveActiveAnyTrue(isGeneralPixel))
     {
@@ -70,7 +112,8 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
     ResolvedGeneralQuad resolved;
     ScreenInvHomography invH;
 
-    let uniformPrim = WaveActiveAllEqual(payload40.x) && WaveActiveAllEqual(payload40.y);
+    let uniformPrim = uniformGeneralTile
+        || (WaveActiveAllEqual(payload40.x) && WaveActiveAllEqual(payload40.y));
     if (!uniformPrim || WaveIsFirstLane())
     {
         resolved = resolveGeneralQuadAndInvH(payload40, viewportSize, invH);
@@ -87,11 +130,23 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         float2(float(px) + 0.5, float(py) + 0.5), duvDx, duvDy);
 
     let gq = resolved.gq;
+    let camRelPos = resolved.originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
+    if (uniformGeneralTile)
+    {
+        let clipHit = mul(frame.camRelViewProj, float4(camRelPos, 1.0));
+        revZ = clamp(clipHit.z / max(clipHit.w, 1e-6), 0.0, 1.0);
+        if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+            && revZ < uOutDepth[pixelCoord])
+        {
+            return;
+        }
+    }
+
     GeneralQuadPixelInput pixel = {
         uv,
         duvDx,
         duvDy,
-        resolved.originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y,
+        camRelPos,
         gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y
     };
     let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
@@ -103,5 +158,5 @@ void blitGeneralMain(uint3 tid : SV_DispatchThreadID)
         OpaqueAndCutoutLayerPolicy());
 
     uOutColor[pixelCoord] = float4(shaded.rgb, 1.0);
-    uOutDepth[pixelCoord] = unpackVisRevZ(packed);
+    uOutDepth[pixelCoord] = revZ;
 }

@@ -85,11 +85,11 @@ final class TranslucentSubblockEarlyZAndHeatmapContractTest {
                 "passes/debug_blit", "debugBlitMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(debugBlit.bytecode());
 
-        String blitVoxelSrc = Files.readString(
-                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
+        String tileClassifySrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_classify.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(blitVoxelSrc.contains("0x7FFFFFFFu"),
-                "blit_voxel.slang must preserve (raw & 0x7FFFFFFFu) == 0u empty-tile skip");
+        assertTrue(tileClassifySrc.contains("0x7FFFFFFFu"),
+                "tile_classify.slang must preserve (raw & 0x7FFFFFFFu) == 0u empty-tile skip before blit_voxel");
 
         String debugBlitSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"),

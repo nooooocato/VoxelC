@@ -94,6 +94,7 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("HIZ_BUILD_PASS_A", new PassBudget(1600, 90, 60)),
             Map.entry("HIZ_BUILD_PASS_B", new PassBudget(1400, 80, 64)),
             Map.entry("SEED_VANILLA_SOLID", new PassBudget(300, 15, 32)),
+            Map.entry("TILE_CLASSIFY", new PassBudget(650, 45, 64)),
             Map.entry("BLIT_VOXEL", new PassBudget(3500, 150, 76)),
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
             Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),

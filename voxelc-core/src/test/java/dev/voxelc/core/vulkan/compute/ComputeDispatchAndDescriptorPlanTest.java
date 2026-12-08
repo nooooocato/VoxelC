@@ -55,8 +55,8 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll16ComputePassesWithMinimalSet1PushDescriptors() {
-        assertEquals(16, ComputePassId.values().length);
+    void definesAll17ComputePassesWithMinimalSet1PushDescriptors() {
+        assertEquals(17, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 9, 1, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 9, 1, 0, 0, true);
@@ -68,8 +68,9 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.HIZ_BUILD_PASS_A, 1, 0, 5, 24, false);
         assertPassSchema(ComputePassId.HIZ_BUILD_PASS_B, 0, 1, 7, 24, false);
         assertPassSchema(ComputePassId.SEED_VANILLA_SOLID, 0, 2, 2, 0, false);
+        assertPassSchema(ComputePassId.TILE_CLASSIFY, 4, 0, 0, 0, false);
         assertPassSchema(ComputePassId.BLIT_VOXEL, 2, 0, 2, 0, true);
-        assertPassSchema(ComputePassId.BLIT_GENERAL, 2, 0, 2, 0, true);
+        assertPassSchema(ComputePassId.BLIT_GENERAL, 3, 0, 2, 0, true);
         assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 1, 1, 2, 0, true);
         assertPassSchema(ComputePassId.DEBUG_BLIT, 2, 1, 2, 0, false);
         assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 6, 1, 2, 0, true);

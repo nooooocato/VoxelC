@@ -208,7 +208,7 @@ final class AllPassesSpirvContractTest {
         String blitVoxelSrc = Files.readString(shadersRoot.resolve("blit_voxel.slang"), StandardCharsets.UTF_8);
         String blitGeneralSrc = Files.readString(shadersRoot.resolve("blit_general.slang"), StandardCharsets.UTF_8);
         assertTrue(blitVoxelSrc.contains("FRAME_FLAG_VANILLA_SOLID_FALLBACK")
-                        && blitVoxelSrc.contains("uOutDepth[tid.xy]"),
+                        && blitVoxelSrc.contains("uOutDepth[pixelCoord]"),
                 "blit_voxel.slang must gate writes on FRAME_FLAG_VANILLA_SOLID_FALLBACK against uOutDepth");
         assertTrue(blitGeneralSrc.contains("FRAME_FLAG_VANILLA_SOLID_FALLBACK")
                         && blitGeneralSrc.contains("uOutDepth[pixelCoord]"),

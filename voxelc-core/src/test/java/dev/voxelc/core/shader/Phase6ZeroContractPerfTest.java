@@ -84,14 +84,18 @@ final class Phase6ZeroContractPerfTest {
 
     @Test
     void blitVoxelCompilesCleanlyWithEmptyTileAndSkyEarlyReturn() throws IOException {
+        String classifySrc = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_classify.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(classifySrc.contains("(uTileTotalCounts[tile32Idx] & 0x7FFFFFFFu) == 0u"),
+                "tile_classify.slang must return early on empty 32x32 tiles before VisBuffer reads");
         String blitSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
                 StandardCharsets.UTF_8);
-        int tileCheck = blitSrc.indexOf("(g_TileTotal & 0x7FFFFFFFu) == 0u");
         int skyCheck = blitSrc.indexOf("isSkyVis(packed)");
-        int firstStore = blitSrc.indexOf("uOutColor[tid.xy]");
-        assertTrue(tileCheck >= 0 && skyCheck > tileCheck && firstStore > skyCheck,
-                "blit_voxel.slang must return early on empty tiles and sky pixels before any uOutColor/uOutDepth store");
+        int firstStore = blitSrc.indexOf("uOutColor[pixelCoord]");
+        assertTrue(skyCheck >= 0 && firstStore > skyCheck,
+                "blit_voxel.slang must return early on sky pixels before any uOutColor/uOutDepth store");
 
         String sinkSrc = Files.readString(
                 Path.of("src/main/java/dev/voxelc/core/vulkan/runtime/VulkanRenderGraphCommandSink.java"),

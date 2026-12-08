@@ -201,13 +201,27 @@ public enum ComputePassId {
                     .build()
     ),
 
+    TILE_CLASSIFY(
+            "passes/tile_classify.slang",
+            "tileClassifyMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo(EngineGraphResource.VIS_BUFFER)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_META, ResourceAccessMode.WRITE_STORAGE)
+                    .ssbo(EngineGraphResource.INDIRECT_ARGS, ResourceAccessMode.READ_WRITE_STORAGE)
+                    .pushConstants(0)
+                    .bindless(false)
+                    .build()
+    ),
+
     BLIT_VOXEL(
             "passes/blit_voxel.slang",
             "blitVoxelMain",
             false,
             DescriptorPlan.builder()
                     .ssbo(EngineGraphResource.VIS_BUFFER)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_META)
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
                     .pushConstants(0)
@@ -222,6 +236,7 @@ public enum ComputePassId {
             DescriptorPlan.builder()
                     .ssbo(EngineGraphResource.VIS_BUFFER)
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_META)
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.DISJOINT_STORAGE_WRITE)
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.DISJOINT_STORAGE_READ_WRITE)
                     .pushConstants(0)

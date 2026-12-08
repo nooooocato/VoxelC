@@ -5,6 +5,7 @@ import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.RasterQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
+import dev.voxelc.core.layout.TileMetaLayout;
 import dev.voxelc.core.layout.TileWorkItemLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 
@@ -28,6 +29,7 @@ public record ViewportSizing(
         long tileTotalCountsBytes,
         long tileQuadIndicesBytes,
         long activeTileWorkListBytes,
+        long tileMetaBytes,
         long rasterQuadsBytes,
         long quadTileRectsBytes,
         long setupCountBufBytes,
@@ -85,6 +87,7 @@ public record ViewportSizing(
         int hiZMipCount = Math.clamp(32 - Integer.numberOfLeadingZeros(maxDim), 1, MAX_HIZ_MIP_COUNT);
         int maxWorkItemsPerBin = 4 * totalTiles + (maxIndicesPerBin + DEFAULT_HEAVY_TILE_CHUNK_QUADS - 1)
                 / DEFAULT_HEAVY_TILE_CHUNK_QUADS;
+        long totalTiles8x8 = (long) ((width + 7) >>> 3) * (long) ((height + 7) >>> 3);
 
         return new ViewportSizing(
                 width,
@@ -103,13 +106,14 @@ public record ViewportSizing(
                 (long) totalTiles * 4L,
                 Math.max(2L * maxIndicesPerBin, 8L * totalTiles) * 4L,
                 2L * maxWorkItemsPerBin * TileWorkItemLayout.BYTE_SIZE,
+                2L * totalTiles8x8 * TileMetaLayout.BYTE_SIZE,
                 (long) maxSetupQuads * RasterQuadLayout.BYTE_SIZE,
                 (long) maxSetupQuads * 16L,
                 4L * 4L,
                 (1L + maxResidentSections) * 4L,
                 (long) OCCLUDED_QUADS_ENTRIES * 8L,
                 (long) maxResidentSections * 4L,
-                (6L + hiZMipCount) * 16L,
+                (8L + hiZMipCount) * 16L,
                 FrameUniformsLayout.BYTE_SIZE,
                 ShadingUniformsLayout.BYTE_SIZE,
                 GpuDiagnosticCountersLayout.BYTE_SIZE

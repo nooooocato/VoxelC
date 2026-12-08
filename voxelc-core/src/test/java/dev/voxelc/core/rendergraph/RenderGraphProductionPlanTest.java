@@ -356,6 +356,7 @@ class RenderGraphProductionPlanTest {
                 "phase2_raster_larrabee_cutout",
                 "phase2_hiz_build_a",
                 "phase2_hiz_build_b",
+                "tile_classify",
                 "blit_voxel",
                 "blit_general",
                 "env_sky_clouds",

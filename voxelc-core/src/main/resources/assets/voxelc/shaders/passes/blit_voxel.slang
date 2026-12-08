@@ -15,7 +15,7 @@ import common.bindless_bindings;
 // coalesced streaming row-by-row 3x3 LightGrid sampling, D4 variants, biome tint, smooth AO, and fog.
 
 [[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
-[[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
+[[vk::binding(1, 1)]] StructuredBuffer<TileMeta> uTileMeta;
 [[vk::binding(2, 1)]] RWTexture2D<float4> uOutColor;
 [[vk::binding(3, 1)]] RWTexture2D<float> uOutDepth;
 
@@ -124,51 +124,52 @@ float2 sampleLightGrid3x3(
     return accum;
 }
 
-groupshared uint g_TileTotal;
-
 [shader("compute")]
-[numthreads(kRasterLocalX, kRasterLocalY, 1)]
-void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
+[numthreads(64, 1, 1)]
+void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 {
-    let viewportAndTiles = uFrame.viewportAndTiles;
+    let frame = uFrame;
+    let viewportAndTiles = frame.viewportAndTiles;
     let width = viewportAndTiles.x;
     let height = viewportAndTiles.y;
-    let tileIdx = (min(tid.y, max(height, 1u) - 1u) >> kTileHShift) * viewportAndTiles.z
-        + (min(tid.x, max(width, 1u) - 1u) >> kTileWShift);
-    if (gtid == 0u)
-    {
-        g_TileTotal = uTileTotalCounts[tileIdx];
-    }
-    GroupMemoryBarrierWithGroupSync();
 
-    if (tid.x >= width || tid.y >= height)
+    let tileMeta = uTileMeta[wgid.x];
+    let tile8x8 = unpackTileMetaCoord8x8(tileMeta);
+    let pixelCoord = (tile8x8 << 3u) + swizzleQuad8x4(gtid);
+    if (pixelCoord.x >= width || pixelCoord.y >= height)
     {
         return;
     }
 
-    if ((g_TileTotal & 0x7FFFFFFFu) == 0u)
+    let uniformVoxelTile = isTileMetaUniformVoxel(tileMeta);
+    uint payloadLo32;
+    uint payloadHi8;
+    float revZ = 0.0;
+    if (uniformVoxelTile)
     {
-        return;
+        // UNIFORM_VOXEL_PRIM bypass: skip uVisBuffer LDG.E.64 read completely.
+        payloadLo32 = tileMeta.uniformPayloadLo32;
+        payloadHi8 = unpackTileMetaPayloadHi8(tileMeta);
     }
-
-    let packed = readVisPixel(uVisBuffer, tid.xy, width);
-    if (isSkyVis(packed))
+    else
     {
-        return;
-    }
-
-    let payloadLo32 = unpackVisPayloadLo32(packed);
-    let payloadHi8 = unpackVisPayloadHi8(packed);
-    if (unpackPayloadStreamType(payloadHi8) != PRIM_STREAM_STATIC_VOXEL)
-    {
-        return;
-    }
-
-    let revZ = unpackVisRevZ(packed);
-    if ((uFrame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
-        && revZ < uOutDepth[tid.xy])
-    {
-        return;
+        let packed = readVisPixel(uVisBuffer, pixelCoord, width);
+        if (isSkyVis(packed))
+        {
+            return;
+        }
+        payloadLo32 = unpackVisPayloadLo32(packed);
+        payloadHi8 = unpackVisPayloadHi8(packed);
+        if (unpackPayloadStreamType(payloadHi8) != PRIM_STREAM_STATIC_VOXEL)
+        {
+            return;
+        }
+        revZ = unpackVisRevZ(packed);
+        if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+            && revZ < uOutDepth[pixelCoord])
+        {
+            return;
+        }
     }
     let slot = unpackPayloadOwnerSlot(payloadLo32, payloadHi8);
 
@@ -183,7 +184,8 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     float3 invH2;
     let viewportSize = float2(float(width), float(height));
 
-    let waveUniformPrim = WaveActiveAllEqual(payloadLo32) && WaveActiveAllEqual(payloadHi8);
+    let waveUniformPrim = uniformVoxelTile
+        || (WaveActiveAllEqual(payloadLo32) && WaveActiveAllEqual(payloadHi8));
     if (!waveUniformPrim || WaveIsFirstLane())
     {
         loadVoxelQuadAndInvH(
@@ -212,10 +214,20 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     float2 duvDx;
     float2 duvDy;
     let quadUv = solveScreenToPlaneUv(
-        invH0, invH1, invH2, float2(float(tid.x) + 0.5, float(tid.y) + 0.5), duvDx, duvDy);
+        invH0, invH1, invH2, float2(float(pixelCoord.x) + 0.5, float(pixelCoord.y) + 0.5), duvDx, duvDy);
 
     // Resolve camRelPos immediately so quadOrigin, edgeU, and edgeV (9 VGPRs) die before LightGrid sampling.
     let camRelPos = quadOrigin + edgeU * quadUv.x + edgeV * quadUv.y;
+    if (uniformVoxelTile)
+    {
+        let clipHit = mul(frame.camRelViewProj, float4(camRelPos, 1.0));
+        revZ = clamp(clipHit.z / max(clipHit.w, 1e-6), 0.0, 1.0);
+        if ((frame.binAndDebug.z & FRAME_FLAG_VANILLA_SOLID_FALLBACK) != 0u
+            && revZ < uOutDepth[pixelCoord])
+        {
+            return;
+        }
+    }
 
     let tiledUv = clamp(quadUv, float2(0.0, 0.0), float2(1.0, 1.0)) * size;
     let voxelCell = floor(tiledUv);
@@ -359,6 +371,6 @@ void blitVoxelMain(uint3 tid : SV_DispatchThreadID, uint gtid : SV_GroupIndex)
     var shaded = albedo * litAoColor * dirShade;
     shaded = applyVanillaFog(shaded, camRelPos, shading);
 
-    uOutColor[tid.xy] = float4(shaded, 1.0);
-    uOutDepth[tid.xy] = revZ;
+    uOutColor[pixelCoord] = float4(shaded, 1.0);
+    uOutDepth[pixelCoord] = revZ;
 }

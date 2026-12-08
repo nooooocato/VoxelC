@@ -201,6 +201,83 @@ public uint unpackTileWorkItemTy(TileWorkItem item)
     return (item.flags >> 18u) & 0x3FFFu;
 }
 
+// --- 2.5 TileMeta (16 Bytes, std430 ArrayStride = 16) ---
+// Per-8x8-tile classification record emitted by TILE_CLASSIFY ([DEC-20261207-02]).
+//   word0[7:0]   = flags (HAS_VOXEL, HAS_GENERAL, HAS_SKY, UNIFORM_VOXEL_PRIM, UNIFORM_GENERAL_PRIM)
+//   word0[31:24] = uniformPayloadHi8 (40-bit VisPayload high 8 bits when uniform)
+//   word1[15:0]  = tile8x8X
+//   word1[31:16] = tile8x8Y
+//   minRevZBits  = minimum Reversed-Z float bits across non-sky pixels in this 8x8 tile
+//   uniformPayloadLo32 = low 32 bits of 40-bit VisPayload when uniform
+public static const uint TILE_META_FLAG_HAS_VOXEL = 1u << 0u;
+public static const uint TILE_META_FLAG_HAS_GENERAL = 1u << 1u;
+public static const uint TILE_META_FLAG_HAS_SKY = 1u << 2u;
+public static const uint TILE_META_FLAG_UNIFORM_VOXEL_PRIM = 1u << 3u;
+public static const uint TILE_META_FLAG_UNIFORM_GENERAL_PRIM = 1u << 4u;
+
+public struct TileMeta
+{
+    public uint word0;
+    public uint word1;
+    public uint minRevZBits;
+    public uint uniformPayloadLo32;
+};
+
+[ForceInline]
+public uint packTileMetaWord0(uint flags, uint uniformPayloadHi8)
+{
+    return (flags & 0xFFu) | ((uniformPayloadHi8 & 0xFFu) << 24u);
+}
+
+[ForceInline]
+public uint packTileMetaCoord8x8(uint tile8x8X, uint tile8x8Y)
+{
+    return (tile8x8X & 0xFFFFu) | ((tile8x8Y & 0xFFFFu) << 16u);
+}
+
+[ForceInline]
+public uint unpackTileMetaFlags(TileMeta meta)
+{
+    return meta.word0 & 0xFFu;
+}
+
+[ForceInline]
+public uint unpackTileMetaPayloadHi8(TileMeta meta)
+{
+    return (meta.word0 >> 24u) & 0xFFu;
+}
+
+[ForceInline]
+public uint2 unpackTileMetaCoord8x8(TileMeta meta)
+{
+    return uint2(meta.word1 & 0xFFFFu, meta.word1 >> 16u);
+}
+
+[ForceInline]
+public bool isTileMetaUniformVoxel(TileMeta meta)
+{
+    return (meta.word0 & TILE_META_FLAG_UNIFORM_VOXEL_PRIM) != 0u;
+}
+
+[ForceInline]
+public bool isTileMetaUniformGeneral(TileMeta meta)
+{
+    return (meta.word0 & TILE_META_FLAG_UNIFORM_GENERAL_PRIM) != 0u;
+}
+
+// Maps 1D thread index gtid in [0..63] to 2D pixel offset in [0..7] x [0..7]:
+//   - Lanes 0..31 (Warp 0) cover top 8x4 VisBufferSsbo subblock (256B coalesced LDG.E.64)
+//   - Lanes 32..63 (Warp 1) cover bottom 8x4 VisBufferSsbo subblock (256B coalesced LDG.E.64)
+//   - Contiguous 4-lane groups (4k..4k+3) form 2x2 pixel quads for TMU/L1 spatial locality.
+[ForceInline]
+public uint2 swizzleQuad8x4(uint gtid)
+{
+    let lane = gtid & 31u;
+    let lx = ((lane >> 1u) & 6u) | (lane & 1u);
+    let ly = ((gtid >> 3u) & 4u) | ((lane >> 3u) & 2u) | ((lane >> 1u) & 1u);
+    return uint2(lx, ly);
+}
+
 // --- 2.6 MaterialVariant (24 Bytes, std430 ArrayStride = 24) ---
 public struct MaterialVariant
 {

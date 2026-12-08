@@ -259,7 +259,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                     scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
                 }
                 case VIS_BUFFER, TILE_COUNTS, TILE_OFFSETS, TILE_CURSORS,
-                        TILE_TOTAL_COUNTS, TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST,
+                        TILE_TOTAL_COUNTS, TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST, TILE_META,
                         RASTER_QUADS, QUAD_TILE_RECTS, SETUP_COUNT_BUF, INDIRECT_ARGS,
                         OCCLUDED_LIST, OCCLUDED_QUADS, DIAG_COUNTERS,
                         HIZ_PYRAMID, CLOUD_LAYER, OUT_COLOR, OUT_DEPTH,

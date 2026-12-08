@@ -29,11 +29,22 @@ public final class BlockStateLookupCache {
         if (state == null) {
             return Set.of();
         }
-        return blockTagsCache.computeIfAbsent(state.getBlock(), _ -> {
-            Set<String> tags = new LinkedHashSet<>();
+        Block block = state.getBlock();
+        Set<String> cached = blockTagsCache.get(block);
+        if (cached != null) {
+            return cached;
+        }
+        Set<String> tags = new LinkedHashSet<>();
+        try {
             state.tags().forEach(t -> tags.add("#" + t.location()));
-            return tags.isEmpty() ? Set.of() : Set.copyOf(tags);
-        });
+        } catch (IllegalStateException _) {
+            // Holder tags are unbound before datapack sync (e.g. onInitializeClient / title screen);
+            // return empty without caching so subsequent in-world lookups resolve bound tags.
+            return Set.of();
+        }
+        Set<String> immutable = tags.isEmpty() ? Set.of() : Set.copyOf(tags);
+        blockTagsCache.putIfAbsent(block, immutable);
+        return immutable;
     }
 
     /** Clears all cached block IDs and block tags on resource-pack / datapack reloads. */

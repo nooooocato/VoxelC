@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.VoxelCCore;
-import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
+import dev.voxelc.core.material.MacroMaskRegistry;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Set;
@@ -265,7 +265,7 @@ public final class SectionCompileHooks {
     public static void installCompileHook(
             TerrainCoordinator terrainCoordinator,
             SectionCompileHooks compileHooks,
-            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry,
+            MacroMaskRegistry cutoutAlphaMaskRegistry,
             ResourcePackAssetContext assetContext) {
         java.util.Objects.requireNonNull(assetContext, "assetContext");
         final AtomicBoolean loggedFirst = new AtomicBoolean(false);

@@ -1,8 +1,8 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
@@ -29,6 +29,8 @@ public enum ArenaPoolId {
     STATIC_GENERAL_LOD_SIDECAR(StaticGeneralLodSidecarLayout.BYTE_SIZE, "staticGeneralLodSidecars"),
     /** Per-section metadata (64B each). */
     SECTION_META(SectionMetaLayout.BYTE_SIZE, "sectionMetas"),
+    /** Global packed 2-bit macro-block cutout state words (4B uint32 each, Set 0 binding 9). */
+    MACRO_MASK_WORD(Integer.BYTES, "macroMaskWords"),
     /** Per-section padded 18x18x18 light grid (5,832B each). */
     LIGHT_GRID(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION, "lightGridWords"),
     /** Per-section 256-entry ARGB biome palette (1,024B each). */
@@ -37,8 +39,8 @@ public enum ArenaPoolId {
     MATERIAL_TABLE(MaterialEntryLayout.BYTE_SIZE, "materials"),
     /** Global material variants (24B each, max 262,144). */
     MATERIAL_VARIANTS(MaterialVariantLayout.BYTE_SIZE, "materialVariants"),
-    /** Precomputed 16x16 cutout alpha bitmasks (64B each, max 4,096). */
-    CUTOUT_ALPHA_MASK(CutoutAlphaMaskLayout.BYTE_SIZE, "cutoutAlphaMasks"),
+    /** Dynamic 2-bit macro-block cutout mask headers (16B each, Set 0 binding 14). */
+    MACRO_MASK_HEADER(MacroMaskHeaderLayout.BYTE_SIZE, "macroMaskHeaders"),
     /** Dynamic animated sprite frame table (32B each, Tier A layer-mode &amp; Tier B UV-mode). */
     DYNAMIC_ANIM_FRAME(DynamicAnimFrameLayout.BYTE_SIZE, "dynamicAnimFrames");
 

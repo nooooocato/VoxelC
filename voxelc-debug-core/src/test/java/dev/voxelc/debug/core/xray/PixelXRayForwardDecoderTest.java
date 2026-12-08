@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Red/Green TDD test suite for {@link PixelXRayAnalyzer}: validates top-left {@code (0, 0)}
  * coordinate bounds, {@code expectedViewport} validation, Stream 0/1/2 forward GPU unpacking,
- * {@code 3x3} visibility window, Material/Variant/Sidecar/LightGrid/BiomePalette/CutoutAlphaMask
+ * {@code 3x3} visibility window, Material/Variant/Sidecar/LightGrid/BiomePalette/MacroMaskHeader
  * decoding, and per-stage RGBA progression.
  */
 final class PixelXRayForwardDecoderTest {
@@ -177,12 +177,15 @@ final class PixelXRayForwardDecoderTest {
                         StaticGeneralLodSidecarLayout.packLodMeta(5, 1, 2, 77, true, false, true),
                         StaticGeneralLodSidecarLayout.packChainMeta(2, 4, 0, 19));
 
-        // 16x16 CutoutAlphaMask: pixel (640, 360) center (640.5, 360.5) maps to u > 0.5 (tx=8), v < 0.5 (ty=7)
-        int[] opaqueBits = new int[8];
-        int[] emptyBits = new int[8];
-        int centerBit = (7 << 4) | 8;
-        opaqueBits[centerBit >>> 5] |= 1 << (centerBit & 31);
-        CutoutAlphaMaskLayout.CutoutAlphaMask mask = new CutoutAlphaMaskLayout.CutoutAlphaMask(opaqueBits, emptyBits);
+        // 16x16 MacroMaskHeader: pixel (640, 360) center (640.5, 360.5) maps to u > 0.5 (cx=8), v < 0.5 (cy=7)
+        int[] maskWords = new int[MacroMaskHeaderLayout.wordCountForGrid(16, 16)];
+        java.util.Arrays.fill(maskWords, 0xAAAAAAAA); // STATE_MIXED
+        int centerCell = 7 * 16 + 8;
+        int shift = (centerCell & 0xF) * 2;
+        maskWords[centerCell >>> 4] = (maskWords[centerCell >>> 4] & ~(0x3 << shift))
+                | (MacroMaskHeaderLayout.STATE_SOLID << shift);
+        MacroMaskHeaderLayout.MacroMaskEntry mask = new MacroMaskHeaderLayout.MacroMaskEntry(
+                new MacroMaskHeaderLayout.MacroMaskHeader(0, 16, 16, 1), maskWords);
 
         MaterialEntryLayout.MaterialEntry mat = new MaterialEntryLayout.MaterialEntry(
                 0, 1, MaterialEntryLayout.TINT_NONE, 0, 0,
@@ -195,14 +198,14 @@ final class PixelXRayForwardDecoderTest {
                 .sectionMeta(ownerSlot, new PixelXRaySnapshot.SectionMetaInfo(0, 0, -1, 0, 0, 0, 4, SectionMetaLayout.FLAG_ACTIVE, 0xFFFFFFFF, (15 << 4) | 12))
                 .staticGeneralQuad(ownerSlot, localIdx, gq, sidecar)
                 .material(12, mat)
-                .cutoutAlphaMask(1, mask)
+                .macroMask(1, mask)
                 .build();
 
         PixelXRayReport r1 = PixelXRayAnalyzer.analyze(snap1, 640, 360, width, height);
         assertTrue(r1.ok(), r1.error());
         assertEquals(PrimId.STREAM_STATIC_GENERAL_80B, r1.streamType());
         assertEquals(5, r1.lodProfileId());
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.OPAQUE, r1.cutoutMaskClassification());
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, r1.cutoutMaskClassification());
         assertEquals(8, r1.cutoutMaskCellX());
         assertEquals(7, r1.cutoutMaskCellY());
         assertEquals(15, r1.skyLight());

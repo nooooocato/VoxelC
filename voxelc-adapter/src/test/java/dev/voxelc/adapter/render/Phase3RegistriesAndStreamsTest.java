@@ -6,9 +6,9 @@ import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.nio.ByteBuffer;
@@ -80,7 +80,7 @@ final class Phase3RegistriesAndStreamsTest {
         VoxelCRegistrySync sync = new VoxelCRegistrySync();
         byte[] alpha = new byte[16 * 16];
         Arrays.fill(alpha, (byte) 255);
-        int maskId = sync.cutoutAlphaMaskRegistry().registerOrGet(
+        int maskId = sync.macroMaskRegistry().registerOrGet(
                 "minecraft:block/oak_leaves",
                 GeneralQuadLayout.ALPHA_CUTOFF_0_5,
                 16, 16, alpha, false);
@@ -104,22 +104,25 @@ final class Phase3RegistriesAndStreamsTest {
             }
         };
 
-        int uploadedFirst = sync.syncCutoutAlphaMasks(backend);
+        int uploadedFirst = sync.syncMacroMasks(backend);
         assertEquals(1, uploadedFirst);
-        assertEquals(CutoutAlphaMaskLayout.BYTE_SIZE, totalBytes.get(ArenaPoolId.CUTOUT_ALPHA_MASK));
-        assertEquals(List.of(0L), offsets.get(ArenaPoolId.CUTOUT_ALPHA_MASK));
+        assertEquals(MacroMaskHeaderLayout.BYTE_SIZE, totalBytes.get(ArenaPoolId.MACRO_MASK_HEADER));
+        assertEquals(List.of(0L), offsets.get(ArenaPoolId.MACRO_MASK_HEADER));
+        assertEquals(Integer.BYTES, totalBytes.get(ArenaPoolId.MACRO_MASK_WORD));
+        assertEquals(List.of(0L), offsets.get(ArenaPoolId.MACRO_MASK_WORD));
 
         // Second sync without new registrations must be a no-op
-        assertEquals(0, sync.syncCutoutAlphaMasks(backend));
+        assertEquals(0, sync.syncMacroMasks(backend));
 
-        // Register a second mask -> must upload at byte offset 64
-        int maskId2 = sync.cutoutAlphaMaskRegistry().registerOrGet(
+        // Register a second mask -> must upload header at byte offset 16 and word at offset 4
+        int maskId2 = sync.macroMaskRegistry().registerOrGet(
                 "minecraft:block/short_grass",
                 GeneralQuadLayout.ALPHA_CUTOFF_0_5,
                 16, 16, alpha, false);
         assertEquals(2, maskId2);
-        assertEquals(1, sync.syncCutoutAlphaMasks(backend));
-        assertEquals(List.of(0L, (long) CutoutAlphaMaskLayout.BYTE_SIZE), offsets.get(ArenaPoolId.CUTOUT_ALPHA_MASK));
+        assertEquals(1, sync.syncMacroMasks(backend));
+        assertEquals(List.of(0L, (long) MacroMaskHeaderLayout.BYTE_SIZE), offsets.get(ArenaPoolId.MACRO_MASK_HEADER));
+        assertEquals(List.of(0L, (long) Integer.BYTES), offsets.get(ArenaPoolId.MACRO_MASK_WORD));
     }
 
     @Test

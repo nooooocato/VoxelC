@@ -1,6 +1,6 @@
 package dev.voxelc.debug.core.xray;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,7 +51,7 @@ public record PixelXRayReport(
         int cutoutMaskId,
         int cutoutMaskCellX,
         int cutoutMaskCellY,
-        CutoutAlphaMaskLayout.MaskClassification cutoutMaskClassification,
+        MacroMaskHeaderLayout.MaskClassification cutoutMaskClassification,
         String tierInfo,
         List<NeighborSample> neighborhood3x3,
         Map<String, float[]> stageColors,
@@ -82,7 +82,7 @@ public record PixelXRayReport(
                 0, 0, 0, 0.0, 0.0, 0.0,
                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                 -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
-                CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
                 "", List.of(), Map.of(),
                 "### Pixel X-Ray Error (" + errorCode + ")\n" + error);
     }

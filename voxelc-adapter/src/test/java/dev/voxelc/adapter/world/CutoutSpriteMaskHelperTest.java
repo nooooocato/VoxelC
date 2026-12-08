@@ -65,8 +65,8 @@ final class CutoutSpriteMaskHelperTest {
 
     @Test
     void exposesOpaqueRatioLookupViaRegistryWithSafeFallbacks() {
-        dev.voxelc.core.material.CutoutAlphaMaskRegistry registry =
-                new dev.voxelc.core.material.CutoutAlphaMaskRegistry();
+        dev.voxelc.core.material.MacroMaskRegistry registry =
+                new dev.voxelc.core.material.MacroMaskRegistry();
         byte[] alpha = new byte[256];
         for (int i = 0; i < 192; i++) {
             alpha[i] = (byte) 0xFF;

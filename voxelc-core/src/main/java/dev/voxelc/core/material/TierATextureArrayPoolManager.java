@@ -103,22 +103,54 @@ public final class TierATextureArrayPoolManager {
     private final BindlessTextureRegistry bindlessRegistry;
     private final TierAArrayBackend backend;
     private final int initialLayers;
+    private final boolean autoScaleInitialLayers;
     private final int maxLayersPerPool;
     private final Map<PoolKey, PoolState> poolsByKey = new HashMap<>();
     private final EnumMap<PoolKind, List<PoolState>> poolsByKind = new EnumMap<>(PoolKind.class);
     private long currentFrameIndex;
 
-    /** Creates a Tier A pool manager with default layer capacities (64 initial, 2048 max). */
-    public TierATextureArrayPoolManager(BindlessTextureRegistry bindlessRegistry, TierAArrayBackend backend) {
-        this(bindlessRegistry, backend, DEFAULT_INITIAL_LAYERS, DEFAULT_MAX_LAYERS_PER_POOL);
+    /**
+     * Computes resolution-scaled initial layer capacity so HD resource packs never spike
+     * hundreds of MiB per pool on 8 GB GPUs:
+     * {@code <= 64² -> 64}, {@code 128²..256² -> 16}, {@code 512² -> 8}, {@code >= 1024² -> 4}.
+     */
+    public static int recommendedInitialLayers(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Texture dimensions must be positive: " + width + "x" + height);
+        }
+        int maxDim = Math.max(width, height);
+        if (maxDim <= 64) {
+            return 64;
+        }
+        if (maxDim <= 256) {
+            return 16;
+        }
+        if (maxDim <= 512) {
+            return 8;
+        }
+        return 4;
     }
 
-    /** Creates a Tier A pool manager with explicit initial and maximum layer capacities. */
+    /** Creates a Tier A pool manager with resolution-scaled initial layers and 2048 max layers. */
+    public TierATextureArrayPoolManager(BindlessTextureRegistry bindlessRegistry, TierAArrayBackend backend) {
+        this(bindlessRegistry, backend, DEFAULT_INITIAL_LAYERS, DEFAULT_MAX_LAYERS_PER_POOL, true);
+    }
+
+    /** Creates a Tier A pool manager with explicit fixed initial and maximum layer capacities. */
     public TierATextureArrayPoolManager(
             BindlessTextureRegistry bindlessRegistry,
             TierAArrayBackend backend,
             int initialLayers,
             int maxLayersPerPool) {
+        this(bindlessRegistry, backend, initialLayers, maxLayersPerPool, false);
+    }
+
+    private TierATextureArrayPoolManager(
+            BindlessTextureRegistry bindlessRegistry,
+            TierAArrayBackend backend,
+            int initialLayers,
+            int maxLayersPerPool,
+            boolean autoScaleInitialLayers) {
         this.bindlessRegistry = Objects.requireNonNull(bindlessRegistry, "bindlessRegistry");
         this.backend = Objects.requireNonNull(backend, "backend");
         if (initialLayers < 1 || maxLayersPerPool < initialLayers) {
@@ -126,6 +158,7 @@ public final class TierATextureArrayPoolManager {
                     "Invalid layer capacities: initial=" + initialLayers + ", max=" + maxLayersPerPool);
         }
         this.initialLayers = initialLayers;
+        this.autoScaleInitialLayers = autoScaleInitialLayers;
         this.maxLayersPerPool = maxLayersPerPool;
         poolsByKind.put(PoolKind.COLOR, new ArrayList<>());
         poolsByKind.put(PoolKind.ALPHA, new ArrayList<>());
@@ -168,7 +201,8 @@ public final class TierATextureArrayPoolManager {
             }
             int poolId = kindPools.size();
             int mipLevels = GpuTextureFormatNegotiator.mipLevelsFor(width, height);
-            int targetCap = Math.min(maxLayersPerPool, Math.max(initialLayers, nextPowerOfTwo(layerCount)));
+            int baseInitial = autoScaleInitialLayers ? recommendedInitialLayers(width, height) : initialLayers;
+            int targetCap = Math.min(maxLayersPerPool, Math.max(baseInitial, nextPowerOfTwo(layerCount)));
             PoolGpuHandle handle = backend.createPool(key, mipLevels, targetCap);
             pool = new PoolState(poolId, key, mipLevels, handle);
             kindPools.add(pool);

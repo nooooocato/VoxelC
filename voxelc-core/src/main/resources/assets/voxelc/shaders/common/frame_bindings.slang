@@ -20,13 +20,12 @@ import common.sky_types;
 [[vk::binding(6, 0)]]  public StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
 [[vk::binding(7, 0)]]  public StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
 [[vk::binding(8, 0)]]  public StructuredBuffer<SectionMeta> uSectionMetas;
-// Slot 9: 64B placeholder until P4 Phase 4 replaces in-place with uMacroMaskWords
-[[vk::binding(9, 0)]]  public StructuredBuffer<uint> uReservedSlot9;
+[[vk::binding(9, 0)]]  public StructuredBuffer<uint> uMacroMaskWords;
 [[vk::binding(10, 0)]] public StructuredBuffer<uint> uLightGridWords;
 [[vk::binding(11, 0)]] public StructuredBuffer<uint> uBiomePalettes;
 [[vk::binding(12, 0)]] public StructuredBuffer<MaterialEntry> uMaterials;
 [[vk::binding(13, 0)]] public StructuredBuffer<MaterialVariant> uMaterialVariants;
-[[vk::binding(14, 0)]] public StructuredBuffer<CutoutAlphaMask> uCutoutAlphaMasks;
+[[vk::binding(14, 0)]] public StructuredBuffer<MacroMaskHeader> uMacroMaskHeaders;
 [[vk::binding(15, 0)]] public StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
 
 // Global external sampled textures (16..17)

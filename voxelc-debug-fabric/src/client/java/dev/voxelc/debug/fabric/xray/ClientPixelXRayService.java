@@ -16,7 +16,7 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
-import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
+import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
@@ -424,12 +424,12 @@ public final class ClientPixelXRayService {
         if (maskId <= 0) {
             return;
         }
-        CutoutAlphaMaskRegistry reg = framePipeline.gpuSession().registrySync().cutoutAlphaMaskRegistry();
+        MacroMaskRegistry reg = framePipeline.gpuSession().registrySync().macroMaskRegistry();
         if (reg == null || maskId > reg.size()) {
             return;
         }
         try {
-            sb.cutoutAlphaMask(maskId, reg.getMask(maskId));
+            sb.macroMask(maskId, reg.getEntry(maskId));
         } catch (IllegalArgumentException _) {
             // Concurrent resource-pack reload cleared mask table
         }

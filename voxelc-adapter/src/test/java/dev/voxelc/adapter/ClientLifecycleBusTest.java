@@ -292,10 +292,10 @@ final class ClientLifecycleBusTest {
             byte[] alphaBytes = new byte[16 * 16];
             java.util.Arrays.fill(alphaBytes, (byte) 0xFF);
             alphaBytes[0] = 0;
-            int maskId = sync.cutoutAlphaMaskRegistry().registerOrGet(
+            int maskId = sync.macroMaskRegistry().registerOrGet(
                     "voxelc:test/leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5, 16, 16, alphaBytes, false);
             assertTrue(maskId > 0);
-            int maskCountBefore = sync.cutoutAlphaMaskRegistry().size();
+            int maskCountBefore = sync.macroMaskRegistry().size();
 
             assertFalse(sync.syncBlockAtlasPin(10L, 0x100L, 0x200L));
             int entitySlot = sync.bindlessTextureRegistry()
@@ -325,7 +325,7 @@ final class ClientLifecycleBusTest {
                     "onWorldUnload must preserve BlockMaterialRegistry entries");
             assertEquals(matVersionBefore, blockMaterials.version(),
                     "onWorldUnload must not reset BlockMaterialRegistry version");
-            assertEquals(maskCountBefore, sync.cutoutAlphaMaskRegistry().size(),
+            assertEquals(maskCountBefore, sync.macroMaskRegistry().size(),
                     "onWorldUnload must preserve CutoutAlphaMaskRegistry entries");
 
             // World-scoped dynamic quads and dynamic bindless slots MUST be cleared/retired
@@ -352,7 +352,7 @@ final class ClientLifecycleBusTest {
 
             // 5. Contrast: full onResourceReload() DOES clear CutoutAlphaMaskRegistry & reload ResourcePackAssetContext
             runtime.lifecycleBus().onResourceManagerReload(null);
-            assertEquals(0, sync.cutoutAlphaMaskRegistry().size(),
+            assertEquals(0, sync.macroMaskRegistry().size(),
                     "onResourceReload must clear CutoutAlphaMaskRegistry");
         }
     }

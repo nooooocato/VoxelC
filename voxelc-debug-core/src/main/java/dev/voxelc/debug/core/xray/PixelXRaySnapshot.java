@@ -1,6 +1,6 @@
 package dev.voxelc.debug.core.xray;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
@@ -62,7 +62,7 @@ public final class PixelXRaySnapshot {
     private final Map<Integer, GeneralQuadInfo> dynamicQuads;
     private final Map<Integer, MaterialEntryLayout.MaterialEntry> materials;
     private final Map<Integer, MaterialVariantLayout.MaterialVariant> materialVariants;
-    private final Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> cutoutMasks;
+    private final Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> cutoutMasks;
     private final Map<Integer, byte[]> lightGrids;
     private final Map<Integer, int[]> biomePalettes;
     private final Map<String, float[]> stageColors;
@@ -114,7 +114,7 @@ public final class PixelXRaySnapshot {
     public GeneralQuadInfo dynamicQuad(int dynamicIdx) { return dynamicQuads.get(dynamicIdx); }
     public MaterialEntryLayout.MaterialEntry material(int matId) { return materials.get(matId); }
     public MaterialVariantLayout.MaterialVariant materialVariant(int varIdx) { return materialVariants.get(varIdx); }
-    public CutoutAlphaMaskLayout.CutoutAlphaMask cutoutMask(int maskId) { return cutoutMasks.get(maskId); }
+    public MacroMaskHeaderLayout.MacroMaskEntry cutoutMask(int maskId) { return cutoutMasks.get(maskId); }
     public byte[] lightGrid(int slot) { return lightGrids.get(slot); }
     public int[] biomePalette(int ownerSlot) { return biomePalettes.get(ownerSlot); }
     public Map<String, float[]> stageColors() { return stageColors; }
@@ -138,7 +138,7 @@ public final class PixelXRaySnapshot {
         private final Map<Integer, GeneralQuadInfo> dynamicQuads = new LinkedHashMap<>();
         private final Map<Integer, MaterialEntryLayout.MaterialEntry> materials = new LinkedHashMap<>();
         private final Map<Integer, MaterialVariantLayout.MaterialVariant> materialVariants = new LinkedHashMap<>();
-        private final Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> cutoutMasks = new LinkedHashMap<>();
+        private final Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> cutoutMasks = new LinkedHashMap<>();
         private final Map<Integer, byte[]> lightGrids = new LinkedHashMap<>();
         private final Map<Integer, int[]> biomePalettes = new LinkedHashMap<>();
         private final Map<String, float[]> stageColors = new LinkedHashMap<>();
@@ -221,7 +221,7 @@ public final class PixelXRaySnapshot {
             return this;
         }
 
-        public Builder cutoutAlphaMask(int maskId, CutoutAlphaMaskLayout.CutoutAlphaMask mask) {
+        public Builder macroMask(int maskId, MacroMaskHeaderLayout.MacroMaskEntry mask) {
             this.cutoutMasks.put(maskId, Objects.requireNonNull(mask, "mask"));
             return this;
         }

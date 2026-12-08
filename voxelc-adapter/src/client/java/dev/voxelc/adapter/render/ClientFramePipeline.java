@@ -178,7 +178,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
         SectionCompileHooks.installCompileHook(
                 this.terrainCoordinator, this.sectionCompileHooks,
-                this.gpuSession.registrySync().cutoutAlphaMaskRegistry(), this.assetContext);
+                this.gpuSession.registrySync().macroMaskRegistry(), this.assetContext);
     }
 
     /** Creates an on-disk shader compiler factory and cache for production live startup. */

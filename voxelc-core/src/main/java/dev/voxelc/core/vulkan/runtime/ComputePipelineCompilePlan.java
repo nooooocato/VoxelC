@@ -176,7 +176,6 @@ public record ComputePipelineCompilePlan(
         BackendProfile effectiveProfile = clampProfile(requestedProfile, samplerFilterMinmax, fastHalfSupported);
         Map<String, String> macros = buildComputeMacros(hw);
         SpecializationConstants spec = SpecializationConstants.fromHardware(hw)
-                .enableCutoutAlphaMask(enableCutoutAlphaMask)
                 .enableTileLights(enableTileLights)
                 .enableDiagCounters(enableDiagCounters)
                 .build();

@@ -1,6 +1,6 @@
 package dev.voxelc.debug.core.xray;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import org.junit.jupiter.api.Test;
@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Numerical parity test locking down {@link GpuScreenHomographyMath} against exact analytic
  * {@code inv(camRelViewProj)} + {@code (x + 0.5, y + 0.5)} ray-plane intersection, all 6
- * {@link QuadDirection} bases, D4 UV transforms, and 16x16 {@code CutoutAlphaMask} bit lookup
+ * {@link QuadDirection} bases, D4 UV transforms, and dynamic 2-bit {@code MacroMaskHeader} cell lookup
  * matching {@code blit_voxel.slang}, {@code blit_general.slang}, and {@code material_eval.slang}.
  */
 final class PixelXRayUvParityTest {
@@ -126,18 +126,20 @@ final class PixelXRayUvParityTest {
         assertEquals(0.8f, uvFlipBoth[0], 1e-6f);
         assertEquals(0.3f, uvFlipBoth[1], 1e-6f);
 
-        // CutoutAlphaMask: tx = floor(frac(u) * 16), ty = floor(frac(v) * 16), bit = (ty << 4) | tx
-        int[] opaque = new int[8];
-        int[] empty = new int[8];
-        int emptyBit = (3 << 4) | 11;
-        empty[emptyBit >>> 5] |= 1 << (emptyBit & 31);
-        CutoutAlphaMaskLayout.CutoutAlphaMask mask = new CutoutAlphaMaskLayout.CutoutAlphaMask(opaque, empty);
+        // MacroMaskHeader: cx = floor(frac(u) * gridW), cy = floor(frac(v) * gridH), 2-bit state
+        // 16x16 grid (256 cells -> 16 uint32 words): fill all cells with STATE_MIXED (2), set (11, 3) to STATE_EMPTY (0)
+        int[] words = new int[MacroMaskHeaderLayout.wordCountForGrid(16, 16)];
+        java.util.Arrays.fill(words, 0xAAAAAAAA); // all STATE_MIXED (0b10)
+        int emptyCell = 3 * 16 + 11;
+        words[emptyCell >>> 4] &= ~(0x3 << ((emptyCell & 0xF) * 2)); // STATE_EMPTY (0b00)
+        MacroMaskHeaderLayout.MacroMaskEntry mask = new MacroMaskHeaderLayout.MacroMaskEntry(
+                new MacroMaskHeaderLayout.MacroMaskHeader(0, 16, 16, 1), words);
 
         GpuScreenHomographyMath.CutoutMaskSample hit =
-                GpuScreenHomographyMath.sampleCutoutAlphaMask(mask, 1.0f + 11.4f / 16.0f, 3.6f / 16.0f);
+                GpuScreenHomographyMath.sampleMacroMask(mask, 1.0f + 11.4f / 16.0f, 3.6f / 16.0f);
         assertEquals(11, hit.tx());
         assertEquals(3, hit.ty());
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.EMPTY, hit.classification());
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.EMPTY, hit.classification());
 
         // Verify all 6 QuadDirection plane bases have unit normals
         for (QuadDirection dir : QuadDirection.values()) {

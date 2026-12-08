@@ -30,14 +30,12 @@ class SpecializationConstantsTest {
     void buildsVkSpecializationInfoWithExpectedEntriesAndLittleEndianData() {
         SpecializationConstants constants = SpecializationConstants.builder()
                 .heavyTileChunkQuads(512)
-                .enableCutoutAlphaMask(true)
                 .enableTileLights(false)
                 .enableDiagCounters(true)
                 .enableTierATextures(true)
                 .enableStaticBindless(true)
                 .build();
         assertEquals(512, constants.heavyTileChunkQuads());
-        assertTrue(constants.enableCutoutAlphaMask());
         assertTrue(constants.enableDiagCounters());
         assertTrue(constants.enableTierATextures());
         assertTrue(constants.enableStaticBindless());
@@ -51,46 +49,41 @@ class SpecializationConstantsTest {
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkSpecializationInfo info = constants.toVkSpecializationInfo(stack);
-            assertEquals(7, info.mapEntryCount());
-            assertEquals(28, info.dataSize());
+            assertEquals(6, info.mapEntryCount());
+            assertEquals(24, info.dataSize());
 
             var entries = info.pMapEntries();
             assertEquals(SpecializationConstants.ID_HEAVY_TILE_CHUNK_QUADS, entries.get(0).constantID());
             assertEquals(0, entries.get(0).offset());
             assertEquals(4L, entries.get(0).size());
 
-            assertEquals(SpecializationConstants.ID_ENABLE_CUTOUT_ALPHA_MASK, entries.get(1).constantID());
+            assertEquals(SpecializationConstants.ID_ENABLE_TILE_LIGHTS, entries.get(1).constantID());
             assertEquals(4, entries.get(1).offset());
             assertEquals(4L, entries.get(1).size());
 
-            assertEquals(SpecializationConstants.ID_ENABLE_TILE_LIGHTS, entries.get(2).constantID());
+            assertEquals(SpecializationConstants.ID_ENABLE_DIAG_COUNTERS, entries.get(2).constantID());
             assertEquals(8, entries.get(2).offset());
             assertEquals(4L, entries.get(2).size());
 
-            assertEquals(SpecializationConstants.ID_ENABLE_DIAG_COUNTERS, entries.get(3).constantID());
+            assertEquals(SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES, entries.get(3).constantID());
             assertEquals(12, entries.get(3).offset());
             assertEquals(4L, entries.get(3).size());
 
-            assertEquals(SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES, entries.get(4).constantID());
+            assertEquals(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS, entries.get(4).constantID());
             assertEquals(16, entries.get(4).offset());
             assertEquals(4L, entries.get(4).size());
 
-            assertEquals(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS, entries.get(5).constantID());
+            assertEquals(SpecializationConstants.ID_DEBUG_VIEW_MODE, entries.get(5).constantID());
             assertEquals(20, entries.get(5).offset());
             assertEquals(4L, entries.get(5).size());
 
-            assertEquals(SpecializationConstants.ID_DEBUG_VIEW_MODE, entries.get(6).constantID());
-            assertEquals(24, entries.get(6).offset());
-            assertEquals(4L, entries.get(6).size());
-
             ByteBuffer data = info.pData().order(ByteOrder.LITTLE_ENDIAN);
             assertEquals(512, data.getInt(0));
-            assertEquals(1, data.getInt(4));
-            assertEquals(0, data.getInt(8));
+            assertEquals(0, data.getInt(4));
+            assertEquals(1, data.getInt(8));
             assertEquals(1, data.getInt(12));
             assertEquals(1, data.getInt(16));
-            assertEquals(1, data.getInt(20));
-            assertEquals(DebugViewMode.SHADED.shaderModeId(), data.getInt(24));
+            assertEquals(DebugViewMode.SHADED.shaderModeId(), data.getInt(20));
         }
 
         SpecializationConstants wireSpec = constants.withDebugViewMode(DebugViewMode.WIREFRAME.shaderModeId());
@@ -108,7 +101,6 @@ class SpecializationConstantsTest {
         assertEquals(
                 java.util.Map.of(
                         "kHeavyTileChunkQuads", "512",
-                        "kEnableCutoutAlphaMask", "1",
                         "kEnableTileLights", "0",
                         "kEnableDiagCounters", "1",
                         "kEnableTierATextures", "1",
@@ -135,9 +127,8 @@ class SpecializationConstantsTest {
             CompiledArtifact larrabeeCutout = backend.compile(CompileRequest.classpath(
                     "passes/raster_larrabee", "rasterLarrabeeCutoutMain", ShaderCompileOptions.spirv15()));
             Set<Integer> larrabeeCutoutSpecIds = SpirvTestAssertions.extractSpecConstantIds(larrabeeCutout.bytecode());
-            assertTrue(larrabeeCutoutSpecIds.contains(SpecializationConstants.ID_ENABLE_CUTOUT_ALPHA_MASK),
-                    "rasterLarrabeeCutoutMain must emit SpecId 1 for kEnableCutoutAlphaMask, found: "
-                            + larrabeeCutoutSpecIds);
+            assertFalse(larrabeeCutoutSpecIds.contains(1),
+                    "Retired SpecId 1 (kEnableCutoutAlphaMask) must not be emitted, found: " + larrabeeCutoutSpecIds);
             assertTrue(larrabeeCutoutSpecIds.contains(SpecializationConstants.ID_ENABLE_DIAG_COUNTERS),
                     "rasterLarrabeeCutoutMain must emit SpecId 3 for kEnableDiagCounters, found: "
                             + larrabeeCutoutSpecIds);

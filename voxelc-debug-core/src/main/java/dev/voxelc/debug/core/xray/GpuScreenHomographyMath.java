@@ -1,11 +1,11 @@
 package dev.voxelc.debug.core.xray;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.QuadDirection;
 
 /**
  * Exact CPU mirror of VoxelC's GPU inverse screen homography, plane basis, D4 UV transforms,
- * variant hashing, 16x16 {@code CutoutAlphaMask} bit lookup, 18x18x18 {@code LightGrid} sampling,
+ * variant hashing, dynamic 2-bit {@code MacroMaskHeader} cell lookup, 18x18x18 {@code LightGrid} sampling,
  * and {@code inv(camRelViewProj)} pixel-center ray unprojection matching {@code quad_math.slang},
  * {@code blit_voxel.slang}, {@code blit_general.slang}, {@code material_eval.slang}, and
  * {@code light_sampling.slang}.
@@ -46,9 +46,9 @@ public final class GpuScreenHomographyMath {
     public record Ray3D(float dirX, float dirY, float dirZ) {
     }
 
-    /** Result of sampling a 16x16 {@code CutoutAlphaMask} at sprite-local UV. */
+    /** Result of sampling a dynamic 2-bit {@code MacroMaskHeader} grid at sprite-local UV. */
     public record CutoutMaskSample(
-            int tx, int ty, int bitIndex, CutoutAlphaMaskLayout.MaskClassification classification) {
+            int tx, int ty, int cellIndex, MacroMaskHeaderLayout.MaskClassification classification) {
     }
 
     /** Column-major {@code M * vec4(x, y, z, w)} matching Slang {@code mul(camRelViewProj, v)}. */
@@ -170,18 +170,20 @@ public final class GpuScreenHomographyMath {
         return variantOffset + Integer.remainderUnsigned(h, variantCount);
     }
 
-    /** Exact mirror of {@code material_eval.slang::testCutoutAlphaMask}. */
-    public static CutoutMaskSample sampleCutoutAlphaMask(
-            CutoutAlphaMaskLayout.CutoutAlphaMask mask, float spriteLocalU, float spriteLocalV) {
+    /** Exact mirror of {@code material_eval.slang::testMacroBlockMask} cell lookup. */
+    public static CutoutMaskSample sampleMacroMask(
+            MacroMaskHeaderLayout.MacroMaskEntry mask, float spriteLocalU, float spriteLocalV) {
+        if (mask == null) {
+            return new CutoutMaskSample(-1, -1, -1, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE);
+        }
+        int gridW = mask.header().gridW();
+        int gridH = mask.header().gridH();
         float fu = spriteLocalU - (float) Math.floor(spriteLocalU);
         float fv = spriteLocalV - (float) Math.floor(spriteLocalV);
-        int tx = Math.clamp((int) Math.floor(fu * 16.0f), 0, 15);
-        int ty = Math.clamp((int) Math.floor(fv * 16.0f), 0, 15);
-        int bitIdx = (ty << 4) | tx;
-        if (mask == null) {
-            return new CutoutMaskSample(tx, ty, bitIdx, CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE);
-        }
-        return new CutoutMaskSample(tx, ty, bitIdx, mask.classifyCell(tx, ty));
+        int tx = Math.clamp((int) Math.floor(fu * gridW), 0, gridW - 1);
+        int ty = Math.clamp((int) Math.floor(fv * gridH), 0, gridH - 1);
+        int cellIdx = ty * gridW + tx;
+        return new CutoutMaskSample(tx, ty, cellIdx, mask.classifyCell(tx, ty));
     }
 
     /** Exact mirror of {@code light_sampling.slang::sampleLightGrid} returning {@code [blockLight, skyLight]}. */

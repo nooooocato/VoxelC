@@ -51,7 +51,6 @@ class ComputePipelineCompilePlanTest {
         assertFalse(plan.computeMacros().containsKey("HEAVY_TILE_CHUNK_QUADS"));
 
         assertEquals(512, plan.specializationConstants().heavyTileChunkQuads());
-        assertTrue(plan.specializationConstants().enableCutoutAlphaMask());
         assertFalse(plan.specializationConstants().enableTileLights());
         assertFalse(plan.specializationConstants().enableDiagCounters());
 
@@ -60,7 +59,6 @@ class ComputePipelineCompilePlanTest {
         assertEquals(plan.computeMacros(), apiConfig.compileMacros());
         assertEquals(Map.of(
                 "kHeavyTileChunkQuads", "512",
-                "kEnableCutoutAlphaMask", "1",
                 "kEnableTileLights", "0",
                 "kEnableDiagCounters", "0",
                 "kEnableTierATextures", "0",

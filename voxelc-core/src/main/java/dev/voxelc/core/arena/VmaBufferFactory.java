@@ -1,8 +1,8 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
@@ -88,6 +88,9 @@ public final class VmaBufferFactory {
         specs.put(ArenaPoolId.SECTION_META,
                 new PoolSpec(ArenaPoolId.SECTION_META,
                         (long) maxSections * SectionMetaLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
+        specs.put(ArenaPoolId.MACRO_MASK_WORD,
+                new PoolSpec(ArenaPoolId.MACRO_MASK_WORD,
+                        (long) MacroMaskHeaderLayout.MAX_WORDS * Integer.BYTES, STORAGE_USAGE_FLAGS));
         specs.put(ArenaPoolId.LIGHT_GRID,
                 new PoolSpec(ArenaPoolId.LIGHT_GRID,
                         (long) maxSections * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION, STORAGE_USAGE_FLAGS));
@@ -101,9 +104,9 @@ public final class VmaBufferFactory {
                 new PoolSpec(ArenaPoolId.MATERIAL_VARIANTS,
                         (long) MaterialVariantLayout.MAX_VARIANTS * MaterialVariantLayout.BYTE_SIZE,
                         STORAGE_USAGE_FLAGS));
-        specs.put(ArenaPoolId.CUTOUT_ALPHA_MASK,
-                new PoolSpec(ArenaPoolId.CUTOUT_ALPHA_MASK,
-                        (long) CutoutAlphaMaskLayout.MAX_MASKS * CutoutAlphaMaskLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
+        specs.put(ArenaPoolId.MACRO_MASK_HEADER,
+                new PoolSpec(ArenaPoolId.MACRO_MASK_HEADER,
+                        (long) MacroMaskHeaderLayout.MAX_MASKS * MacroMaskHeaderLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
         specs.put(ArenaPoolId.DYNAMIC_ANIM_FRAME,
                 new PoolSpec(ArenaPoolId.DYNAMIC_ANIM_FRAME,
                         4_096L * DynamicAnimFrameLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));

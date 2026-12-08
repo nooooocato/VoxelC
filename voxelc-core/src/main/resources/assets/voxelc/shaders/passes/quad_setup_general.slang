@@ -167,7 +167,9 @@ void processStream1Quad(
             setup, viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }
-    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
+    else if (effectiveLayer == RENDER_LAYER_CUTOUT
+        && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame))
+        && (kEnableTierATextures == 0u || isTierBHandle(resolveGeneralTexHandle(gq, uMaterials))))
     {
         let maskId = isSidecarCanStretch(sidecar) ? 0u : getCutoutMaskId(gq, uMaterials);
         let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
@@ -177,7 +179,7 @@ void processStream1Quad(
         rasterizeMicroQuadCutoutHomography(
             setup, viewportAndTiles,
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-            uCutoutAlphaMasks, BindlessAlbedoSampler<StaticTierBMode>(texSlot),
+            uMacroMaskHeaders, uMacroMaskWords, BindlessAlbedoSampler<StaticTierBMode>(texSlot),
             uVisBuffer, uTileTotalCounts, uDiagCounters, AllowMicroHoleFillPolicy());
         addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }

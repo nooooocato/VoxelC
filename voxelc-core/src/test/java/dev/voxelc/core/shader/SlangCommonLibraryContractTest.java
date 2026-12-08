@@ -52,7 +52,8 @@ final class SlangCommonLibraryContractTest {
             [[vk::binding(6, 0)]] StructuredBuffer<MaterialEntry> uMaterials;
             [[vk::binding(7, 0)]] StructuredBuffer<DynamicAnimFrame> uAnimFrames;
             [[vk::binding(8, 0)]] StructuredBuffer<SectionMeta> uSections;
-            [[vk::binding(9, 0)]] StructuredBuffer<CutoutAlphaMask> uCutoutMasks;
+            [[vk::binding(9, 0)]] StructuredBuffer<MacroMaskHeader> uMacroHeaders;
+            [[vk::binding(20, 0)]] StructuredBuffer<uint> uMacroWords;
             [[vk::binding(10, 0)]] StructuredBuffer<GeneralQuad> uGeneralQuads;
             [[vk::binding(11, 0)]] StructuredBuffer<RasterQuad> uRasterQuads;
             [[vk::binding(12, 0)]] StructuredBuffer<uint> uLightGrid;
@@ -132,7 +133,7 @@ final class SlangCommonLibraryContractTest {
                         rasterizeMicroQuadCutout(
                             localRq, setup.pixelRect, frame.viewportAndTiles,
                             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, 0.5,
-                            uCutoutMasks, uAtlas, uVisBuffer, uTileTotals, uDiagCounters);
+                            uMacroHeaders, uMacroWords, uAtlas, uVisBuffer, uTileTotals, uDiagCounters);
                     }
                 }
 
@@ -241,7 +242,7 @@ final class SlangCommonLibraryContractTest {
         SpirvTestAssertions.assertStructArrayStride(spirv, "MaterialEntry", 32);
         SpirvTestAssertions.assertStructArrayStride(spirv, "DynamicAnimFrame", 32);
         SpirvTestAssertions.assertStructArrayStride(spirv, "SectionMeta", 64);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "CutoutAlphaMask", 64);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "MacroMaskHeader", 16);
         SpirvTestAssertions.assertStructArrayStride(spirv, "GeneralQuad", 80);
         SpirvTestAssertions.assertStructArrayStride(spirv, "ShadingUniforms", 80);
         SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 64);

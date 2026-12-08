@@ -6,7 +6,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
-import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
+import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -40,7 +40,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final RenderSectionRegion region;
     private final ResourcePackAssetContext assetContext;
     private final BlockProfileRegistry blockProfiles;
-    private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry;
+    private final MacroMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final MinecraftSubchunkQuadCollector quadCollector;
     private final VanillaFluidQuadBridge fluidQuadBridge = new VanillaFluidQuadBridge();
@@ -73,13 +73,13 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     /**
      * Creates a section source backed by {@code region} at {@code sectionPos} with explicit
-     * {@link ResourcePackAssetContext} and {@link CutoutAlphaMaskRegistry} (Pure DI).
+     * {@link ResourcePackAssetContext} and {@link MacroMaskRegistry} (Pure DI).
      */
     public MinecraftSubchunkSource(
             SectionPos sectionPos,
             RenderSectionRegion region,
             ResourcePackAssetContext assetContext,
-            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry
+            MacroMaskRegistry cutoutAlphaMaskRegistry
     ) {
         this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
         this.region = Objects.requireNonNull(region, "region");

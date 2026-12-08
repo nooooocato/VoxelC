@@ -4,7 +4,7 @@ import com.mojang.blaze3d.vertex.QuadInstance;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.QuadLodBaker;
-import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
+import dev.voxelc.core.material.MacroMaskRegistry;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
@@ -31,7 +31,7 @@ final class MinecraftSubchunkQuadCollector {
 
     private final SectionPos sectionPos;
     private final RenderSectionRegion region;
-    private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry;
+    private final MacroMaskRegistry cutoutAlphaMaskRegistry;
     private final CutoutSpriteMaskCache cutoutSpriteMasks;
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
@@ -41,7 +41,7 @@ final class MinecraftSubchunkQuadCollector {
     MinecraftSubchunkQuadCollector(
             SectionPos sectionPos,
             RenderSectionRegion region,
-            CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry,
+            MacroMaskRegistry cutoutAlphaMaskRegistry,
             CutoutSpriteMaskCache cutoutSpriteMasks) {
         this.sectionPos = sectionPos;
         this.region = region;

@@ -69,7 +69,8 @@ class RenderGraphProductionPlanTest {
             assertTrue(poolBindings.add(res.set0Binding()), "Duplicate Set 0 binding for " + pool);
             assertEquals(res, EngineGraphResource.bySet0Binding(res.set0Binding()));
         }
-        assertEquals(EngineGraphResource.RESERVED_SLOT_9, EngineGraphResource.bySet0Binding(9));
+        assertEquals(EngineGraphResource.MACRO_MASK_WORDS, EngineGraphResource.bySet0Binding(9));
+        assertEquals(EngineGraphResource.MACRO_MASK_HEADERS, EngineGraphResource.bySet0Binding(14));
     }
 
     @Test

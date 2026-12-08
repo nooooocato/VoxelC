@@ -3,8 +3,8 @@ module material_eval;
 import common.config;
 import common.v2_types;
 
-// Material UV evaluation, D4 symmetry transforms, 16x16 CutoutAlphaMask testing,
-// variant hashing, and DynamicAnimFrame UV interpolation (Spec 2.6, 4.2, 6.1).
+// Material UV evaluation, D4 symmetry transforms, dynamic 2-bit MacroMask testing,
+// variant hashing, uniform-warp bindless sampling, and DynamicAnimFrame interpolation (Spec 2.6, 4.2, 6.1).
 
 public static const uint CUTOUT_MASK_EMPTY = 0u;
 public static const uint CUTOUT_MASK_OPAQUE = 1u;
@@ -158,40 +158,40 @@ public void evalAffineUvAndDerivs(
     }
 }
 
-// Returns true when screen-space UV derivatives stay within Mip 0 (< 1 texel of a 16x16 sprite per pixel),
-// allowing the 16x16 CutoutAlphaMask bitmask to bypass texture fetches without breaking mipmap alpha averaging.
-public bool isCutoutMaskMip0(float2 duvDx, float2 duvDy)
-{
-    return max(dot(duvDx, duvDx), dot(duvDy, duvDy)) < (1.0 / 256.0);
-}
-
-// Conservative 16x16 CutoutAlphaMask bit-test (Spec 2.6 & 4.4).
-// maskId is 1-based (0 = no mask -> CUTOUT_MASK_INDETERMINATE).
-public uint testCutoutAlphaMask(
-    StructuredBuffer<CutoutAlphaMask> masks,
+// Dynamic 2-bit macro-block cutout mask test with analytic-derivative mip gating (Phase 4 FR-4).
+// Near range (analytic mip <= hdr.maxMipThreshold): reads 2-bit state from uMacroMaskWords[]:
+//   00 = EMPTY (fast discard, 0 texture fetches)
+//   01 = SOLID (fast opaque promote, 0 texture fetches)
+//   10/11 = MIXED (fall through to g_AlphaArrays / fallback texture)
+// Mid/far range (analytic mip > hdr.maxMipThreshold) or maskId == 0: bypasses macro-block lookup.
+public uint testMacroBlockMask(
+    StructuredBuffer<MacroMaskHeader> headers,
+    StructuredBuffer<uint> words,
     uint maskId,
-    float2 spriteLocalUv)
+    float2 spriteLocalUv,
+    float2 duvDx,
+    float2 duvDy)
 {
     if (maskId == 0u)
     {
         return CUTOUT_MASK_INDETERMINATE;
     }
-    let tx = uint(clamp(floor(frac(spriteLocalUv.x) * 16.0), 0.0, 15.0));
-    let ty = uint(clamp(floor(frac(spriteLocalUv.y) * 16.0), 0.0, 15.0));
-    let bitIdx = (ty << 4u) | tx;
-    let wordIdx = bitIdx >> 5u;
-    let bitMask = 1u << (bitIdx & 31u);
-
-    let mask = masks[maskId - 1u];
-    if ((mask.emptyBits[wordIdx] & bitMask) != 0u)
+    let hdr = headers[maskId - 1u];
+    let gridSize = float2(float(hdr.gridW), float(hdr.gridH));
+    let dCellDx = duvDx * gridSize;
+    let dCellDy = duvDy * gridSize;
+    let rhoCellSq = max(dot(dCellDx, dCellDx), dot(dCellDy, dCellDy));
+    let maxRhoSq = float(1u << (2u * min(hdr.maxMipThreshold, 8u))) * (1.0 / 64.0);
+    if (rhoCellSq > maxRhoSq)
     {
-        return CUTOUT_MASK_EMPTY;
+        return CUTOUT_MASK_INDETERMINATE;
     }
-    if ((mask.opaqueBits[wordIdx] & bitMask) != 0u)
-    {
-        return CUTOUT_MASK_OPAQUE;
-    }
-    return CUTOUT_MASK_INDETERMINATE;
+    let cx = uint(clamp(floor(frac(spriteLocalUv.x) * gridSize.x), 0.0, gridSize.x - 1.0));
+    let cy = uint(clamp(floor(frac(spriteLocalUv.y) * gridSize.y), 0.0, gridSize.y - 1.0));
+    let cellIdx = cy * hdr.gridW + cx;
+    let word = words[hdr.wordOffset + (cellIdx >> 4u)];
+    let state = (word >> ((cellIdx & 15u) * 2u)) & 3u;
+    return min(state, CUTOUT_MASK_INDETERMINATE);
 }
 
 struct U32MulExtendedResult
@@ -293,6 +293,72 @@ public void evalAnimFrameUvs(
     blend = (anim.flags & ANIM_FLAG_INTERPOLATE_ENABLED) != 0u ? saturate(anim.blendFactor) : 0.0;
 }
 
+// Uniform-warp bindless indexing fast paths: when all active lanes in the warp address the same
+// bindless slot or Tier A pool, bypass NonUniformResourceIndex waterfall loops on pre-Turing GPUs (GP104).
+float4 sampleTex2DGradUniform(
+    Sampler2D<float4> g_Textures[], uint slot, float2 uv, float2 dx, float2 dy)
+{
+    if (WaveActiveAllEqual(slot))
+    {
+        return g_Textures[WaveReadLaneFirst(slot)].SampleGrad(uv, dx, dy);
+    }
+    return g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uv, dx, dy);
+}
+
+float4 sampleTex2DLevelUniform(
+    Sampler2D<float4> g_Textures[], uint slot, float2 uv, float level)
+{
+    if (WaveActiveAllEqual(slot))
+    {
+        return g_Textures[WaveReadLaneFirst(slot)].SampleLevel(uv, level);
+    }
+    return g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uv, level);
+}
+
+float4 sampleColorArrayGradUniform(
+    Sampler2DArray<float4> g_ColorArrays[], uint poolId, float2 uv, uint layer, float2 dx, float2 dy)
+{
+    let coord = float3(uv, float(layer));
+    if (WaveActiveAllEqual(poolId))
+    {
+        return g_ColorArrays[WaveReadLaneFirst(poolId)].SampleGrad(coord, dx, dy);
+    }
+    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(coord, dx, dy);
+}
+
+float4 sampleColorArrayLevelUniform(
+    Sampler2DArray<float4> g_ColorArrays[], uint poolId, float2 uv, uint layer, float level)
+{
+    let coord = float3(uv, float(layer));
+    if (WaveActiveAllEqual(poolId))
+    {
+        return g_ColorArrays[WaveReadLaneFirst(poolId)].SampleLevel(coord, level);
+    }
+    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(coord, level);
+}
+
+float sampleAlphaArrayGradUniform(
+    Sampler2DArray<float> g_AlphaArrays[], uint poolId, float2 uv, uint layer, float2 dx, float2 dy)
+{
+    let coord = float3(uv, float(layer));
+    if (WaveActiveAllEqual(poolId))
+    {
+        return g_AlphaArrays[WaveReadLaneFirst(poolId)].SampleGrad(coord, dx, dy);
+    }
+    return g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(coord, dx, dy);
+}
+
+float sampleAlphaArrayLevelUniform(
+    Sampler2DArray<float> g_AlphaArrays[], uint poolId, float2 uv, uint layer, float level)
+{
+    let coord = float3(uv, float(layer));
+    if (WaveActiveAllEqual(poolId))
+    {
+        return g_AlphaArrays[WaveReadLaneFirst(poolId)].SampleLevel(coord, level);
+    }
+    return g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(coord, level);
+}
+
 // Unified minimal Tier A (Sampler2DArray + zero-copy layer interpolation) / Tier B (Sampler2D)
 // color and alpha sampling helpers. Single primary-tap + optional blend-tap structure keeps
 // SPIR-V and SASS code footprint compact while avoiding double-inlining heavy shading routines.
@@ -309,7 +375,7 @@ public float4 sampleTierBColorGrad(
     {
         return blockAtlas.SampleGrad(uv, dx, dy);
     }
-    return g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uv, dx, dy);
+    return sampleTex2DGradUniform(g_Textures, slot, uv, dx, dy);
 }
 
 public float4 sampleTierBColorLevel(
@@ -324,7 +390,7 @@ public float4 sampleTierBColorLevel(
     {
         return blockAtlas.SampleLevel(uv, level);
     }
-    return g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uv, level);
+    return sampleTex2DLevelUniform(g_Textures, slot, uv, level);
 }
 
 void resolveTierALayers(
@@ -357,10 +423,10 @@ interface IColorChannelTap<T>
 {
     static T tapB(
         uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
-        float2 uv, float2 dx, float2 dy);
+        float2 uv, float2 dx, float2 dy, bool allowUniformFastPath);
     static T tapA(
         uint poolId, Sampler2DArray<float4> g_ColorArrays[],
-        float2 uv, uint layer, float2 dx, float2 dy);
+        float2 uv, uint layer, float2 dx, float2 dy, bool allowUniformFastPath);
     static T blendTap(T a, T b, float t);
 }
 
@@ -368,16 +434,24 @@ struct RgbaColorTap : IColorChannelTap<float4>
 {
     static float4 tapB(
         uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
-        float2 uv, float2 dx, float2 dy)
+        float2 uv, float2 dx, float2 dy, bool allowUniformFastPath)
     {
-        return sampleTierBColorGrad(slot, blockAtlas, g_Textures, uv, dx, dy);
+        if (slot == 0u)
+        {
+            return blockAtlas.SampleGrad(uv, dx, dy);
+        }
+        return allowUniformFastPath
+            ? sampleTex2DGradUniform(g_Textures, slot, uv, dx, dy)
+            : g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uv, dx, dy);
     }
 
     static float4 tapA(
         uint poolId, Sampler2DArray<float4> g_ColorArrays[],
-        float2 uv, uint layer, float2 dx, float2 dy)
+        float2 uv, uint layer, float2 dx, float2 dy, bool allowUniformFastPath)
     {
-        return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy);
+        return allowUniformFastPath
+            ? sampleColorArrayGradUniform(g_ColorArrays, poolId, uv, layer, dx, dy)
+            : g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy);
     }
 
     static float4 blendTap(float4 a, float4 b, float t) { return lerp(a, b, t); }
@@ -387,16 +461,24 @@ struct StaticRgbaColorTap : IColorChannelTap<float4>
 {
     static float4 tapB(
         uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
-        float2 uv, float2 dx, float2 dy)
+        float2 uv, float2 dx, float2 dy, bool allowUniformFastPath)
     {
-        return sampleTierBColorGrad(slot, blockAtlas, g_Textures, uv, dx, dy, true);
+        if (kEnableStaticBindless == 0u || slot == 0u)
+        {
+            return blockAtlas.SampleGrad(uv, dx, dy);
+        }
+        return allowUniformFastPath
+            ? sampleTex2DGradUniform(g_Textures, slot, uv, dx, dy)
+            : g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uv, dx, dy);
     }
 
     static float4 tapA(
         uint poolId, Sampler2DArray<float4> g_ColorArrays[],
-        float2 uv, uint layer, float2 dx, float2 dy)
+        float2 uv, uint layer, float2 dx, float2 dy, bool allowUniformFastPath)
     {
-        return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy);
+        return allowUniformFastPath
+            ? sampleColorArrayGradUniform(g_ColorArrays, poolId, uv, layer, dx, dy)
+            : g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy);
     }
 
     static float4 blendTap(float4 a, float4 b, float t) { return lerp(a, b, t); }
@@ -406,16 +488,24 @@ struct AlphaOnlyTap : IColorChannelTap<float>
 {
     static float tapB(
         uint slot, Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[],
-        float2 uv, float2 dx, float2 dy)
+        float2 uv, float2 dx, float2 dy, bool allowUniformFastPath)
     {
-        return sampleTierBColorGrad(slot, blockAtlas, g_Textures, uv, dx, dy).a;
+        if (slot == 0u)
+        {
+            return blockAtlas.SampleGrad(uv, dx, dy).a;
+        }
+        return (allowUniformFastPath
+            ? sampleTex2DGradUniform(g_Textures, slot, uv, dx, dy)
+            : g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uv, dx, dy)).a;
     }
 
     static float tapA(
         uint poolId, Sampler2DArray<float4> g_ColorArrays[],
-        float2 uv, uint layer, float2 dx, float2 dy)
+        float2 uv, uint layer, float2 dx, float2 dy, bool allowUniformFastPath)
     {
-        return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy).a;
+        return (allowUniformFastPath
+            ? sampleColorArrayGradUniform(g_ColorArrays, poolId, uv, layer, dx, dy)
+            : g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(uv, float(layer)), dx, dy)).a;
     }
 
     static float blendTap(float a, float b, float t) { return lerp(a, b, t); }
@@ -442,10 +532,10 @@ T sampleTieredGradCore<T, TTap : IColorChannelTap<T>>(
             dx = localDx * anim.uvSize;
             dy = localDy * anim.uvSize;
         }
-        var cA = TTap.tapB(slot, blockAtlas, g_Textures, uvA, dx, dy);
+        var cA = TTap.tapB(slot, blockAtlas, g_Textures, uvA, dx, dy, true);
         if (blend > 0.001)
         {
-            cA = TTap.blendTap(cA, TTap.tapB(slot, blockAtlas, g_Textures, uvB, dx, dy), blend);
+            cA = TTap.blendTap(cA, TTap.tapB(slot, blockAtlas, g_Textures, uvB, dx, dy, false), blend);
         }
         return cA;
     }
@@ -455,10 +545,10 @@ T sampleTieredGradCore<T, TTap : IColorChannelTap<T>>(
     uint layerB;
     float blend;
     resolveTierALayers(texHandle, animSlot, animFrames, poolId, layerA, layerB, blend);
-    var cA = TTap.tapA(poolId, g_ColorArrays, localUv, layerA, localDx, localDy);
+    var cA = TTap.tapA(poolId, g_ColorArrays, localUv, layerA, localDx, localDy, true);
     if (blend > 0.001)
     {
-        cA = TTap.blendTap(cA, TTap.tapA(poolId, g_ColorArrays, localUv, layerB, localDx, localDy), blend);
+        cA = TTap.blendTap(cA, TTap.tapA(poolId, g_ColorArrays, localUv, layerB, localDx, localDy, false), blend);
     }
     return cA;
 }
@@ -477,8 +567,7 @@ public float4 sampleTieredColorStaticGrad(
     }
     let poolId = getTierAPoolId(texHandle);
     let baseLayer = getTierABaseLayer(texHandle);
-    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-        float3(localUv, float(baseLayer)), localDx, localDy);
+    return sampleColorArrayGradUniform(g_ColorArrays, poolId, localUv, baseLayer, localDx, localDy);
 }
 
 public float4 sampleTieredColorGrad(
@@ -535,7 +624,9 @@ public float4 sampleTieredColorLevel(
         var cA = sampleTierBColorLevel(slot, blockAtlas, g_Textures, uvA, level);
         if (blend > 0.001)
         {
-            let cB = sampleTierBColorLevel(slot, blockAtlas, g_Textures, uvB, level);
+            let cB = (slot == 0u)
+                ? blockAtlas.SampleLevel(uvB, level)
+                : g_Textures[NonUniformResourceIndex(slot)].SampleLevel(uvB, level);
             cA = lerp(cA, cB, blend);
         }
         return cA;
@@ -546,8 +637,7 @@ public float4 sampleTieredColorLevel(
     uint layerB;
     float blend;
     resolveTierALayers(texHandle, animSlot, animFrames, poolId, layerA, layerB, blend);
-    var cA = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-        float3(localUv, float(layerA)), level);
+    var cA = sampleColorArrayLevelUniform(g_ColorArrays, poolId, localUv, layerA, level);
     if (blend > 0.001)
     {
         let cB = g_ColorArrays[NonUniformResourceIndex(poolId)].SampleLevel(
@@ -580,8 +670,7 @@ public float sampleTieredAlphaGrad(
         uint layerB;
         float blend;
         resolveTierALayers(alphaTexHandle, animSlot, animFrames, poolId, layerA, layerB, blend);
-        var aA = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
-            float3(localUv, float(layerA)), localDx, localDy);
+        var aA = sampleAlphaArrayGradUniform(g_AlphaArrays, poolId, localUv, layerA, localDx, localDy);
         if (blend > 0.001)
         {
             let aB = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleGrad(
@@ -592,10 +681,15 @@ public float sampleTieredAlphaGrad(
     }
 
     let fallbackHandle = alphaTexHandle != ALPHA_HANDLE_NONE ? alphaTexHandle : colorTexHandle;
-    return sampleTieredColorAlphaGrad(
-        fallbackHandle, animSlot, animFrames,
-        blockAtlas, g_Textures, g_ColorArrays,
-        localUv, localDx, localDy, atlasUv, atlasDx, atlasDy);
+    if (kEnableTierATextures == 0u || isTierBHandle(fallbackHandle))
+    {
+        return sampleTierBColorGrad(
+            getTierBBindlessSlot(fallbackHandle), blockAtlas, g_Textures, atlasUv, atlasDx, atlasDy).a;
+    }
+    let poolId = getTierAPoolId(fallbackHandle);
+    let baseLayer = getTierABaseLayer(fallbackHandle);
+    return g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(
+        float3(localUv, float(baseLayer)), localDx, localDy).a;
 }
 
 public float sampleTieredAlphaLevel(
@@ -618,12 +712,10 @@ public float sampleTieredAlphaLevel(
         uint layerB;
         float blend;
         resolveTierALayers(alphaTexHandle, animSlot, animFrames, poolId, layerA, layerB, blend);
-        var aA = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-            float3(localUv, float(layerA)), level);
+        var aA = sampleAlphaArrayLevelUniform(g_AlphaArrays, poolId, localUv, layerA, level);
         if (blend > 0.001)
         {
-            let aB = g_AlphaArrays[NonUniformResourceIndex(poolId)].SampleLevel(
-                float3(localUv, float(layerB)), level);
+            let aB = sampleAlphaArrayLevelUniform(g_AlphaArrays, poolId, localUv, layerB, level);
             aA = lerp(aA, aB, blend);
         }
         return aA;

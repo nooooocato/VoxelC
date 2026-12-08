@@ -158,7 +158,6 @@ final class VoxelCLiveRendererTest {
 
         assertEquals(BackendProfile.IMR_SSBO_MODERN_FP16, bundle.backendProfile());
         assertEquals(384, bundle.specializationConstants().heavyTileChunkQuads());
-        assertTrue(bundle.specializationConstants().enableCutoutAlphaMask());
         assertTrue(capturedRequests.stream()
                 .filter(r -> r.options().target() == ShaderTarget.SPIRV)
                 .allMatch(r -> r.options().overlay().files().containsKey(

@@ -158,12 +158,28 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         let evalDuvDx = duvDx * chainTileSpan;
         let evalDuvDy = duvDy * chainTileSpan;
 
-        var maskRes = CUTOUT_MASK_INDETERMINATE;
-        if (kEnableCutoutAlphaMask != 0u && isCutoutMaskMip0(evalDuvDx, evalDuvDy))
+        let isDyn = isGeneralCameraRelative(gq);
+        var maskId = 0u;
+        var colorTexHandle = packTierBHandle(0u);
+        var alphaTexHandle = ALPHA_HANDLE_NONE;
+        var animSlot = 0u;
+        if (isDyn)
         {
-            let maskId = getCutoutMaskId(gq, uMaterials);
-            maskRes = testCutoutAlphaMask(uCutoutAlphaMasks, maskId, quadUv);
+            colorTexHandle = packTierBHandle(getGeneralTextureSlot(gq));
         }
+        else
+        {
+            let mat = uMaterials[getGeneralMaterialId(gq)];
+            maskId = hasBakedVertexLight(gq) ? (gq.packedLight & 0xFFFFu) : getMaterialMacroMaskId(mat);
+            colorTexHandle = (kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle))
+                ? mat.colorTexHandle
+                : packTierBHandle(0u);
+            alphaTexHandle = mat.alphaTexHandle;
+            animSlot = getMaterialAnimSlot(mat);
+        }
+
+        let maskRes = testMacroBlockMask(
+            uMacroMaskHeaders, uMacroMaskWords, maskId, quadUv, evalDuvDx, evalDuvDy);
 
         if (maskRes == CUTOUT_MASK_EMPTY)
         {
@@ -188,13 +204,16 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         evalAffineUvAndDerivs(
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
             quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
-        let texSlot = (isGeneralCameraRelative(gq) || kEnableStaticBindless == 0u)
-            ? getGeneralTextureSlot(gq)
-            : getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials));
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
-        let alpha = sampleTierBColorGrad(
-            texSlot, uBlockAtlas, g_Textures, texUv, dtexDx, dtexDy).a;
+        let useQuadLocal = isTierBHandle(colorTexHandle);
+        let localUv = useQuadLocal ? quadUv : texUv;
+        let localDx = useQuadLocal ? evalDuvDx : dtexDx;
+        let localDy = useQuadLocal ? evalDuvDy : dtexDy;
+        let alpha = sampleTieredAlphaGrad(
+            alphaTexHandle, colorTexHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays, g_AlphaArrays,
+            localUv, localDx, localDy, texUv, dtexDx, dtexDy);
         return alpha >= threshold;
     }
 

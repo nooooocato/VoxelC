@@ -73,10 +73,6 @@ __exported import common.backend_config;
 #endif
 #endif
 
-#ifndef ENABLE_CUTOUT_ALPHA_MASK
-#define ENABLE_CUTOUT_ALPHA_MASK 1
-#endif
-
 #ifndef ENABLE_DIAG_COUNTERS
 #define ENABLE_DIAG_COUNTERS 0
 #endif
@@ -126,8 +122,6 @@ public const uint kHeavyTileChunkQuads = HEAVY_TILE_CHUNK_QUADS;
 [[vk::constant_id(2)]]
 public const uint kEnableTileLights = ENABLE_TILE_LIGHTS;
 public static const uint kCutoutCompactCap = CUTOUT_COMPACT_CAP;
-[[vk::constant_id(1)]]
-public const uint kEnableCutoutAlphaMask = ENABLE_CUTOUT_ALPHA_MASK;
 [[vk::constant_id(3)]]
 public const uint kEnableDiagCounters = ENABLE_DIAG_COUNTERS;
 [[vk::constant_id(4)]]

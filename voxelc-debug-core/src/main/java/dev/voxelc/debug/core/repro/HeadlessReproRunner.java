@@ -6,7 +6,7 @@ import dev.voxelc.compiler.backend.refux.RefuxSlangBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.hardware.BackendProfile;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
@@ -304,9 +304,27 @@ public final class HeadlessReproRunner {
             MaterialVariantLayout.writeTo(bundle.variants().get(i), varBuf, i * MaterialVariantLayout.BYTE_SIZE);
         }
         int maskCount = Math.max(1, bundle.cutoutMasks().size());
-        ByteBuffer maskBuf = ByteBuffer.allocate(maskCount * CutoutAlphaMaskLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer maskHeaderBuf = ByteBuffer.allocate(maskCount * MacroMaskHeaderLayout.BYTE_SIZE)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        int totalMaskWords = 0;
+        for (MacroMaskHeaderLayout.MacroMaskEntry entry : bundle.cutoutMasks()) {
+            totalMaskWords += entry.wordCount();
+        }
+        ByteBuffer maskWordBuf = ByteBuffer.allocate(Math.max(1, totalMaskWords) * 4)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        int wordCursor = 0;
         for (int i = 0; i < bundle.cutoutMasks().size(); i++) {
-            CutoutAlphaMaskLayout.writeTo(bundle.cutoutMasks().get(i), maskBuf, i * CutoutAlphaMaskLayout.BYTE_SIZE);
+            MacroMaskHeaderLayout.MacroMaskEntry entry = bundle.cutoutMasks().get(i);
+            MacroMaskHeaderLayout.MacroMaskHeader rebased = new MacroMaskHeaderLayout.MacroMaskHeader(
+                    wordCursor,
+                    entry.header().gridW(),
+                    entry.header().gridH(),
+                    entry.header().maxMipThreshold());
+            MacroMaskHeaderLayout.writeTo(rebased, maskHeaderBuf, i * MacroMaskHeaderLayout.BYTE_SIZE);
+            for (int w : entry.words()) {
+                maskWordBuf.putInt(wordCursor * 4, w);
+                wordCursor++;
+            }
         }
         ByteBuffer animBuf = ByteBuffer.allocate(ArenaPoolId.DYNAMIC_ANIM_FRAME.elementByteSize()).order(ByteOrder.LITTLE_ENDIAN);
 
@@ -318,7 +336,8 @@ public final class HeadlessReproRunner {
         allocateAndStage(rt, ArenaPoolId.BIOME_PALETTE, bpBuf, usage);
         allocateAndStage(rt, ArenaPoolId.MATERIAL_TABLE, matBuf, usage);
         allocateAndStage(rt, ArenaPoolId.MATERIAL_VARIANTS, varBuf, usage);
-        allocateAndStage(rt, ArenaPoolId.CUTOUT_ALPHA_MASK, maskBuf, usage);
+        allocateAndStage(rt, ArenaPoolId.MACRO_MASK_WORD, maskWordBuf, usage);
+        allocateAndStage(rt, ArenaPoolId.MACRO_MASK_HEADER, maskHeaderBuf, usage);
         allocateAndStage(rt, ArenaPoolId.DYNAMIC_ANIM_FRAME, animBuf, usage);
         return totalGq > 0;
     }

@@ -6,12 +6,12 @@ import dev.voxelc.adapter.dynamic.DynamicTextureResolver;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
-import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
 import dev.voxelc.core.material.DynamicAnimRegistry;
+import dev.voxelc.core.material.MacroMaskRegistry;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
@@ -20,7 +20,7 @@ import java.util.Objects;
  * Coordinates Phase 3 auxiliary GPU registries and Stream 2 dynamic collection for
  * {@link GpuRenderSession}:
  * <ul>
- *   <li>{@link CutoutAlphaMaskRegistry} incremental 64B uploads to {@link ArenaPoolId#CUTOUT_ALPHA_MASK}</li>
+ *   <li>{@link MacroMaskRegistry} incremental 16B header + 4B word uploads to {@link ArenaPoolId#MACRO_MASK_HEADER} and {@link ArenaPoolId#MACRO_MASK_WORD}</li>
  *   <li>{@link DynamicAnimRegistry} 32B per-frame animated sprite UV packing</li>
  *   <li>{@link DynamicCollectionController}, {@link DynamicQuadRingBuffer}, and
  *       {@link BindlessTextureRegistry} 3D-only Stream 2 lifecycle</li>
@@ -31,7 +31,7 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
     /** Per-slot Stream 2 dynamic quad capacity (65,536 quads = 5 MiB/slot, 15 MiB triple-buffered). */
     public static final int DEFAULT_DYNAMIC_CAPACITY_QUADS = 65_536;
 
-    private final CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry = new CutoutAlphaMaskRegistry();
+    private final MacroMaskRegistry macroMaskRegistry = new MacroMaskRegistry();
     private final DynamicAnimRegistry dynamicAnimRegistry = new DynamicAnimRegistry();
     private volatile DynamicQuadRingBuffer.DynamicQuadRingBackend liveDynamicBackend;
     private volatile BindlessTextureRegistry.BindlessBackend liveBindlessBackend;
@@ -41,7 +41,8 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
     private final BindlessTextureRegistry bindlessTextureRegistry;
     private final DynamicTextureResolver dynamicTextureResolver;
 
-    private int uploadedCutoutMaskCount;
+    private int uploadedMacroMaskHeaderCount;
+    private int uploadedMacroMaskWordCount;
     private int lastDynamicUploadBytes;
     private int lastDynamicQuadCount;
     private long lastUploadedFrameIndex = -1L;
@@ -206,9 +207,9 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
         bindlessTextureRegistry.reclaimRetiredSlots(frameIndex);
     }
 
-    /** @return global 16x16 cutout alpha mask registry. */
-    public CutoutAlphaMaskRegistry cutoutAlphaMaskRegistry() {
-        return cutoutAlphaMaskRegistry;
+    /** @return global dynamic 2-bit macro-block cutout mask registry (Set 0 slots 9 &amp; 14). */
+    public MacroMaskRegistry macroMaskRegistry() {
+        return macroMaskRegistry;
     }
 
     /** @return global animated sprite frame registry. */
@@ -222,36 +223,54 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
     }
 
     /**
-     * Incrementally uploads any newly registered {@link CutoutAlphaMaskLayout.CutoutAlphaMask}
-     * entries to {@link ArenaPoolId#CUTOUT_ALPHA_MASK} and marks the registry clean.
+     * Incrementally uploads any newly registered {@link MacroMaskHeaderLayout.MacroMaskHeader}
+     * headers to {@link ArenaPoolId#MACRO_MASK_HEADER} (Set 0 slot 14) and packed {@code uint32}
+     * state words to {@link ArenaPoolId#MACRO_MASK_WORD} (Set 0 slot 9), then marks clean.
      *
      * @param backend target VMA arena pool backend
-     * @return number of newly uploaded masks ({@code 0} if already clean)
+     * @return number of newly uploaded macro masks ({@code 0} if already clean)
      */
-    public synchronized int syncCutoutAlphaMasks(ArenaPoolBackend backend) {
+    public synchronized int syncMacroMasks(ArenaPoolBackend backend) {
         Objects.requireNonNull(backend, "backend");
-        final ByteBuffer staging;
-        final int written;
-        final long dstOffset;
-        synchronized (cutoutAlphaMaskRegistry) {
-            int total = cutoutAlphaMaskRegistry.size();
-            int dirtyCount = total - uploadedCutoutMaskCount;
-            if (dirtyCount <= 0) {
+        final ByteBuffer headerStaging;
+        final ByteBuffer wordStaging;
+        final int writtenHeaders;
+        final int writtenWords;
+        final long headerDstOffset;
+        final long wordDstOffset;
+        synchronized (macroMaskRegistry) {
+            int dirtyHeaders = macroMaskRegistry.dirtyHeaderCount();
+            int dirtyWords = macroMaskRegistry.dirtyWordCount();
+            if (dirtyHeaders <= 0) {
                 return 0;
             }
-            int bytes = dirtyCount * CutoutAlphaMaskLayout.BYTE_SIZE;
-            staging = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
-            written = cutoutAlphaMaskRegistry.writeDirtyTo(staging, 0);
-            if (written <= 0) {
+            headerStaging = ByteBuffer.allocate(dirtyHeaders * MacroMaskHeaderLayout.BYTE_SIZE)
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            writtenHeaders = macroMaskRegistry.writeDirtyHeadersTo(headerStaging, 0);
+            if (writtenHeaders <= 0) {
                 return 0;
             }
-            cutoutAlphaMaskRegistry.markClean();
-            dstOffset = (long) uploadedCutoutMaskCount * CutoutAlphaMaskLayout.BYTE_SIZE;
-            uploadedCutoutMaskCount += written;
+            if (dirtyWords > 0) {
+                wordStaging = ByteBuffer.allocate(dirtyWords * Integer.BYTES)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                writtenWords = macroMaskRegistry.writeDirtyWordsTo(wordStaging, 0);
+            } else {
+                wordStaging = null;
+                writtenWords = 0;
+            }
+            macroMaskRegistry.markClean();
+            headerDstOffset = (long) uploadedMacroMaskHeaderCount * MacroMaskHeaderLayout.BYTE_SIZE;
+            wordDstOffset = (long) uploadedMacroMaskWordCount * Integer.BYTES;
+            uploadedMacroMaskHeaderCount += writtenHeaders;
+            uploadedMacroMaskWordCount += writtenWords;
         }
-        staging.position(0).limit(written * CutoutAlphaMaskLayout.BYTE_SIZE);
-        backend.writePool(ArenaPoolId.CUTOUT_ALPHA_MASK, dstOffset, staging);
-        return written;
+        if (wordStaging != null && writtenWords > 0) {
+            wordStaging.position(0).limit(writtenWords * Integer.BYTES);
+            backend.writePool(ArenaPoolId.MACRO_MASK_WORD, wordDstOffset, wordStaging);
+        }
+        headerStaging.position(0).limit(writtenHeaders * MacroMaskHeaderLayout.BYTE_SIZE);
+        backend.writePool(ArenaPoolId.MACRO_MASK_HEADER, headerDstOffset, headerStaging);
+        return writtenHeaders;
     }
 
     /**
@@ -357,11 +376,12 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
             long fallbackAtlasView,
             long fallbackAtlasSampler) {
         resetDynamicQuadRing();
-        cutoutAlphaMaskRegistry.clear();
+        macroMaskRegistry.clear();
         dynamicAnimRegistry.clear();
         bindlessTextureRegistry.beginResourceReload(Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
         bindlessGeneration++;
-        uploadedCutoutMaskCount = 0;
+        uploadedMacroMaskHeaderCount = 0;
+        uploadedMacroMaskWordCount = 0;
         pinnedAtlasView = 0L;
         pinnedAtlasSampler = 0L;
     }

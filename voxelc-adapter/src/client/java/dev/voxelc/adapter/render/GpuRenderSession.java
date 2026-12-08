@@ -859,7 +859,7 @@ public final class GpuRenderSession implements AutoCloseable {
             uploadedMaterialVersion = currentVersion;
         }
         if (runtime != null) {
-            registrySync.syncCutoutAlphaMasks(runtime);
+            registrySync.syncMacroMasks(runtime);
             ByteBuffer animBuf = registrySync.packDynamicAnimFrames();
             if (animBuf.remaining() > 0) {
                 runtime.writePool(ArenaPoolId.DYNAMIC_ANIM_FRAME, 0L, animBuf);

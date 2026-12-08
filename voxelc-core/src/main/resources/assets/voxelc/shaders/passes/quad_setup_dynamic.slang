@@ -99,7 +99,7 @@ void quadSetupDynamicMain(uint3 tid : SV_DispatchThreadID)
         rasterizeMicroQuadCutoutHomography(
             setup, frame.viewportAndTiles,
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-            uCutoutAlphaMasks, BindlessAlbedoSampler<DynamicTierBMode>(texSlot),
+            uMacroMaskHeaders, uMacroMaskWords, BindlessAlbedoSampler<DynamicTierBMode>(texSlot),
             uVisBuffer, uTileTotalCounts, uDiagCounters);
         addMicroQuadDiagWave(uDiagCounters);
         return;

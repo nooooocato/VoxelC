@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.repro;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
@@ -29,8 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Red/Green TDD test suite for {@link ReproBundleCodec} and {@link ProprietaryTextureScrubber}:
  * validates compact remapping of sparse ownerSlots/materials/variants/masks, deterministic Hi-Z
- * metadata, {@code SCRUBBED_CI} 100% proprietary RGB erasure preserving exact alpha &amp; 1-bit
- * {@code CutoutAlphaMask}, and ZIP archive round-trip fidelity.
+ * metadata, {@code SCRUBBED_CI} 100% proprietary RGB erasure preserving exact alpha &amp; 2-bit
+ * {@code MacroMaskHeader}, and ZIP archive round-trip fidelity.
  */
 final class ReproBundlePackagerAndScrubberTest {
 
@@ -62,11 +62,9 @@ final class ReproBundlePackagerAndScrubberTest {
         MaterialVariantLayout.MaterialVariant v501 = new MaterialVariantLayout.MaterialVariant(
                 0.5f, 0.0f, 1.0f, 0.5f, 1, PackedTextureHandle.blockAtlas());
 
-        int[] opq = new int[8];
-        int[] emp = new int[8];
-        opq[0] = 0x0000FFFF;
-        emp[0] = 0xFFFF0000;
-        CutoutAlphaMaskLayout.CutoutAlphaMask mask9 = new CutoutAlphaMaskLayout.CutoutAlphaMask(opq, emp);
+        int[] maskWords = new int[]{0x55550000};
+        MacroMaskHeaderLayout.MacroMaskEntry mask9 = new MacroMaskHeaderLayout.MacroMaskEntry(
+                new MacroMaskHeaderLayout.MacroMaskHeader(42, 4, 4, 1), maskWords);
 
         // Proprietary 16x16 texture with distinct RGB values and mixed cutout/translucent alpha
         byte[] proprietaryAtlas = new byte[16 * 16 * 4];
@@ -119,8 +117,9 @@ final class ReproBundlePackagerAndScrubberTest {
         assertTrue(remappedMat.variantOffset() + remappedMat.variantCount() <= compacted.variants().size());
         int remappedMaskId = (remappedMat.animAndMacroId() >>> 16) & 0xFFFF;
         assertEquals(1, remappedMaskId, "Sparse maskId=9 must compact to 1-based index 1");
-        assertArrayEquals(opq, compacted.cutoutMasks().getFirst().opaqueBits());
-        assertArrayEquals(emp, compacted.cutoutMasks().getFirst().emptyBits());
+        assertEquals(0, compacted.cutoutMasks().getFirst().header().wordOffset(),
+                "Compacted macro mask header wordOffset must be rebased to 0");
+        assertArrayEquals(maskWords, compacted.cutoutMasks().getFirst().words());
 
         // Verify SCRUBBED_CI 100% erases proprietary RGB while preserving exact alpha channel
         assertTrue(ProprietaryTextureScrubber.verifyExactAlphaPreserved(proprietaryAtlas, compacted.atlasRgbaBytes()));

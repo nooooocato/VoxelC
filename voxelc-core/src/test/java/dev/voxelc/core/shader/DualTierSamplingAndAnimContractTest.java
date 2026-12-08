@@ -195,9 +195,9 @@ final class DualTierSamplingAndAnimContractTest {
         assertTrue(quadSetupGeneral.contains("kEnableStaticBindless != 0u")
                         && quadSetupGeneral.contains("getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials))"),
                 "quad_setup_general.slang must resolve static Tier B cutout texture slot via uMaterials when kEnableStaticBindless != 0u");
-        assertTrue(rasterLarrabee.contains("isGeneralCameraRelative(gq) || kEnableStaticBindless == 0u")
-                        && rasterLarrabee.contains("getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials))"),
-                "raster_larrabee.slang must resolve static Tier B cutout texture slot via uMaterials when !cameraRelative && kEnableStaticBindless != 0u");
+        assertTrue(rasterLarrabee.contains("kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle)")
+                        && rasterLarrabee.contains("sampleTieredAlphaGrad("),
+                "raster_larrabee.slang must resolve static Tier A/B cutout handles via uMaterials and sampleTieredAlphaGrad");
     }
 
     @Test

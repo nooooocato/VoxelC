@@ -59,7 +59,7 @@ final class IdleCaptureZeroAllocIntegrationTest {
         try (FrameCaptureCoordinator coordinator = new FrameCaptureCoordinator(unusedOps, 3)) {
             final long[] frameCounter = {0L};
             AllocationAssertions.assertZeroAllocations(
-                    500,
+                    2_000,
                     500,
                     () -> {
                         long f = frameCounter[0]++;

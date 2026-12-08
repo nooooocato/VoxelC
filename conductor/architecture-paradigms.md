@@ -1,6 +1,6 @@
 # VoxelC Architecture Paradigms Constitution (8-Module Software Engineering Standard)
 
-> **Status**: Authoritative Architecture Standard (Aligned with `[DEC-20261207-01..06]` in [decisions/ACTIVE.md](./decisions/ACTIVE.md))  
+> **Status**: Authoritative Architecture Standard (Aligned with `[DEC-20261207-01..06]` and `[DEC-20261208-01]` in [decisions/ACTIVE.md](./decisions/ACTIVE.md))  
 > **Scope**: All 8 Gradle modules (`voxelc-api`, `voxelc-texture`, `voxelc-shader-compiler`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent`, plus dev-only `voxelc-debug-core` and `voxelc-debug-fabric`) and Slang shaders (`voxelc-core/src/main/resources/assets/voxelc/shaders/`).
 
 ---
@@ -44,6 +44,11 @@
    - **Observational Repo Atlas & Code Review Radar (`./gradlew repoAtlas`, Non-Blocking)**:
      - Files `>= 800` lines (plus `600–799` watchlist) are surfaced in `build/reports/atlas/large-files.md` as a **soft review warning** for `conductor-review` (never a hard CI failure, preventing artificial companion-class splitting).
      - Observational PMD 7 hotspot reports and ArchUnit 1.4.1 intra-module package cycle radar (`arch-cycles.md`) guide targeted refactoring without forcing artificial class splits.
+
+7. **Source-Resident Exhaustive Table Dispatch & In-Memory Shader Expansion (`[DEC-20261208-01]`)**
+   - Internal `voxelc-core` frame resource handles and conditional pass toggles MUST NOT rely on unverified codegen (`build/generated`, `buildSrc`, APT) or runtime `Map<String, Object>` string registries; all binding/lifecycle routing converges into package-private `FrameResourceTable` + `default`-free Java 25 exhaustive enum `switch` tables (`FrameResourceTableFiller` over `EngineGraphResource`, `FramePassActivation` over `ComputePassId`) inside `voxelc-core` (enforced by `ArchitectureBoundaryGuardTest`, invisible to `voxelc-adapter`).
+   - `binAndDebug.z` frame flag bits are governed solely by `FrameFlagBit` (paired with `v2_types.slang`), serialized directly into reusable `ByteBuffer` slices with zero per-frame `float[]` / `Matrix4f` / `.duplicate()` allocations.
+   - Compiler-generated shader glue (e.g., Stage 3 `IShadingOperator` table expansion) uses strictly in-memory `VirtualShaderOverlay` compilation overlays rather than disk codegen.
 
 ---
 

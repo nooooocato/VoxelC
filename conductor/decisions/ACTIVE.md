@@ -51,6 +51,7 @@
 - **核心取舍 (Why & Rejected Alternatives)**: 针对“AI Agent 主力开发、无 LSP、依赖 `rg` + `javac` 闭环”现实，拒绝 `build/generated` 代码生成（避免 `.gitignore` 致 `rg` 失明、误改产物死循环与撕裂 `F9` 热重载）及“精简成不校验偏移的跨语言魔法”幻想，换取：① `rg <ENUM_NAME>` 在 `src/` 真身内三点星型全命中；② 漏填资源或 Pass 时 `javac` 当场红灯阻断（配 L0 探针按名报出缺失槽位 + 读集位掩码防 `0L` `DEVICE_LOST`）；③ 多 Agent 并行开发零构造器/`switch` 撞车；④ 0% GPU 硅片税（保 1 周期 `LDC`、`<= 64/96 VGPR`、`Local Memory == 0 B`、`F9` 热重载零撕裂）。
 - **成立前提 (Assumptions)**: 内置 `EngineGraphResource` 规模处于数十槽量级（`tableswitch` 单帧 `< 0.2 µs`）；主力研发以 CLI Agent（`rg` + `javac` + `fastTest/contractTest`）为主；内置 UBO 严格维持 `16B`（`vec4/uint4/float4x4`）行排布使 `std140 == std430`。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: (a) `#3 P5` 过 128 区块飞行门禁后，若单 Track 内仍发生 `>= 2` 次 `FrameUniforms` Slang↔Java 偏移手写错位，则单独解冻评估“从 SPIR-V 反射单向生成并**提交入库 `src/`**（严禁入 `build/generated`）的 Java Offset 常量”；(b) 若 Stage 3 光影包动态图资源与内置槽合计突破 `64` 槽（超出 `long` 容量），则将 `populatedMask/requiredResourceMask` 升级为 `long[2]` 定长位集。
+- **落地状态 (Delivery)**: 已由 `exhaustive_frame_table_p0_20261208` 全量交付（`FrameResourceTable`/`FrameResourceTableFiller`、`FramePassActivation`、`FrameFlagBit`、直写复用 `ByteBuffer` 的零分配 `FrameUniforms`、`SpirvInspector` `wc >= 4` `RowMajor`/`ColMajor` 修复、L1 `std140` 校验及 `ArchitectureBoundaryGuardTest` 守卫）；`stage1_tile_dispatch_and_blit_opt_20261206` 已于此前并入 `main` 并归档至 `conductor/archive/stage1_tile_dispatch_and_blit_opt_20261206/`。
 
 <!-- Entry Schema (managed by voxelc-council scribe):
 ### [DEC-YYYYMMDD-XX] <简明决策标题>

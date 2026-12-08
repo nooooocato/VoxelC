@@ -151,6 +151,8 @@ class ArchitectureBoundaryGuardTest {
                 "org.lwjgl.opencl.",
                 "dev.voxelc.agent.",
                 "dev.voxelc.debug.",
+                "dev.voxelc.core.vulkan.runtime.FrameResourceTable",
+                "dev.voxelc.core.rendergraph.FramePassActivation",
                 REFUX_SLANG_PREFIX
         ));
         rules.put("voxelc-agent", List.of(
@@ -548,6 +550,40 @@ class ArchitectureBoundaryGuardTest {
                             || containsPackagePrefix(stripped, "com.sun."),
                     toUnixRelative(repoRoot, file) + " must depend exclusively on java.base types");
         }
+    }
+
+    @Test
+    void enforceExhaustiveFrameTableAndPassActivationBoundaries() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+
+        for (Path file : listModuleJavaFiles(repoRoot, "voxelc-adapter")) {
+            String stripped = stripCommentsAndLiterals(Files.readString(file));
+            for (String forbiddenType : List.of(
+                    "FrameResourceTable",
+                    "FrameResourceTableFiller",
+                    "FramePassActivation")) {
+                if (containsWholeWord(stripped, forbiddenType)) {
+                    violations.add(toUnixRelative(repoRoot, file)
+                            + " must not reference core-internal " + forbiddenType);
+                }
+            }
+        }
+
+        Pattern defaultArmPattern = Pattern.compile("(?<![A-Za-z0-9_$])default\\s*(?:->|:)");
+        for (String switchRelPath : List.of(
+                "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/FrameResourceTableFiller.java",
+                "voxelc-core/src/main/java/dev/voxelc/core/rendergraph/FramePassActivation.java")) {
+            Path switchFile = repoRoot.resolve(switchRelPath);
+            assertTrue(Files.isRegularFile(switchFile), "Missing exhaustive switch source: " + switchRelPath);
+            String stripped = stripCommentsAndLiterals(Files.readString(switchFile));
+            if (defaultArmPattern.matcher(stripped).find()) {
+                violations.add(switchRelPath + " must remain a default-free exhaustive enum switch");
+            }
+        }
+
+        assertTrue(violations.isEmpty(),
+                "Exhaustive table boundary violations:\n  " + String.join("\n  ", violations));
     }
 
     static boolean containsPackagePrefix(String strippedSource, String packagePrefix) {

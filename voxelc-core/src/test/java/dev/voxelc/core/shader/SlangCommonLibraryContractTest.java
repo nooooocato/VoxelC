@@ -190,8 +190,9 @@ final class SlangCommonLibraryContractTest {
                     return;
                 }
                 let depth = voxelcReadVisDepth(g_PassVisBuffer, px);
-                let tex = g_Textures[0].SampleLevel(float2(0.5, 0.5), 0.0);
-                g_SceneColor[px] = float4(tex.rgb + hashMaterialColor(payload.lo32) * 0.01, 1.0);
+                let atlas = voxelcSampleBlockAtlas(float2(0.5, 0.5), 0.0);
+                let lm = voxelcSampleLightmap(float2(15.0, 15.0));
+                g_SceneColor[px] = float4(atlas.rgb * lm.rgb, 1.0);
                 g_SceneDepth[px] = depth;
             }
             """;

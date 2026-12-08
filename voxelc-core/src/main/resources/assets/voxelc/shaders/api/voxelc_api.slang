@@ -1,27 +1,25 @@
 module voxelc_api;
 
 __exported import common.config;
-__exported import common.v2_types;
+import common.v2_types;
 __exported import common.sky_types;
 __exported import common.visibility;
 __exported import common.packing;
 __exported import common.quad_math;
 __exported import common.light_sampling;
-__exported import common.shading_common;
-__exported import common.frame_bindings;
-__exported import common.bindless_bindings;
+import common.frame_bindings;
 
 // ============================================================================
 // Public VoxelC Shader Pack SDK (One-Shot Frozen Contract — Track 0)
 // ============================================================================
 // Descriptor Set Ownership (Zero Collisions Across Engine & Shader Packs):
-//   Set 0: Engine persistent read-only globals (imported via common.frame_bindings:
-//          uFrame, uShading, uSkyCloud, uSectionOrder, uDynamicGeneralQuads,
-//          Arena pools 5..15, uBlockAtlas=16, uLightmap=17).
+//   Set 0: Engine persistent read-only globals (accessed exclusively via the
+//          stable voxelcGet*/voxelcSample* accessors below backed by
+//          uFrame, uShading, uSkyCloud, uLightGridWords, uBlockAtlas=16, uLightmap=17).
 //   Set 1: Pass-local push descriptors (0 hardcoded globals in this SDK!).
 //          Shader packs declare pass-local targets/buffers on Set 1 or Set 3.
-//   Set 2: Engine Vulkan 1.2 bindless texture arrays (imported via
-//          common.bindless_bindings: g_Textures[]=0, g_ColorArrays[]=1, g_AlphaArrays[]=2).
+//   Set 2: Reserved for engine Vulkan 1.2 bindless texture arrays
+//          (g_Textures[]=0, g_ColorArrays[]=1, g_AlphaArrays[]=2; internal-only).
 //          Note: Tier-A material sampling (common.material_eval) is engine-internal; public
 //          material access becomes available in Stage 3 via CanvasSurface / voxelcSampleMaterial.
 //   Set 3+: Reserved exclusively for external Shader Pack custom resources.

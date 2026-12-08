@@ -70,7 +70,7 @@ class ShaderPackSdkContractTest {
     }
 
     @Test
-    void shaderPackCallingShadeGeneralQuadPixelCompilesWithZeroSet0BindingCollisions() {
+    void shaderPackUsingPublicVoxelcApiCompilesWithZeroSet0BindingCollisions() {
         String packShader = """
                 import api.voxelc_api;
 
@@ -86,6 +86,68 @@ class ShaderPackSdkContractTest {
                         return;
                     }
                     let shading = voxelcGetShading();
+                    let skyCloud = voxelcGetSkyCloud();
+                    let uv = (float2(tid.xy) + float2(0.5, 0.5)) / max(float2(frame.viewportAndTiles.xy), float2(1.0, 1.0));
+                    let atlasSample = voxelcSampleBlockAtlas(uv, 0.0);
+                    let smoothLight = voxelcSampleSmoothLight(
+                        0u, float3(8.0, 8.0, 8.0), float3(0.0, 1.0, 0.0), 0.0);
+                    let lightRgb = voxelcSampleLightmap(smoothLight).rgb;
+                    g_CustomColortex[0][tid.xy] = float4(
+                        atlasSample.rgb * lightRgb + shading.fogColor.rgb * 0.001 + skyCloud.skyColorAndMode.rgb * 0.001,
+                        atlasSample.a);
+                }
+                """;
+
+        try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
+            for (BackendProfile profile : BackendProfile.values()) {
+                ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
+                        Map.of(), BackendConfigGenerator.generateOverlay(profile));
+                CompiledArtifact artifact = backend.compile(CompileRequest.inline(
+                        "sample_pack_public_api_set0", packShader, "packShadeMain", ShaderStage.COMPUTE, opts));
+                SpirvTestAssertions.assertValidSpirv(artifact.bytecode());
+
+                ShaderReflection reflection = SpirvInspector.inspect(artifact.bytecode());
+                Map<Integer, String> set0NamesByBinding = new HashMap<>();
+                for (ShaderReflection.DescriptorBinding binding : reflection.bindings()) {
+                    if (binding.set() == 0) {
+                        String previous = set0NamesByBinding.put(binding.binding(), binding.name());
+                        assertNull(previous,
+                                "Set 0 binding collision at binding=" + binding.binding()
+                                        + " between " + previous + " and " + binding.name());
+                        assertEquals(EngineGraphResource.bySet0Binding(binding.binding()).slangName(), binding.name(),
+                                "Set 0 binding must match EngineGraphResource canonical name");
+                    }
+                }
+                assertEquals("uFrame", set0NamesByBinding.get(0), "Expected canonical uFrame at Set 0 binding 0");
+                assertEquals("uShading", set0NamesByBinding.get(1), "Expected canonical uShading at Set 0 binding 1");
+                assertEquals("uSkyCloud", set0NamesByBinding.get(2), "Expected canonical uSkyCloud at Set 0 binding 2");
+                assertEquals("uLightGridWords", set0NamesByBinding.get(10),
+                        "Expected canonical uLightGridWords at Set 0 binding 10");
+                assertEquals("uBlockAtlas", set0NamesByBinding.get(16),
+                        "Expected canonical uBlockAtlas at Set 0 binding 16");
+                assertEquals("uLightmap", set0NamesByBinding.get(17),
+                        "Expected canonical uLightmap at Set 0 binding 17");
+            }
+        }
+    }
+
+    @Test
+    void internalShadeGeneralQuadPixelCompilesWhenExplicitlyImportingCommonGeneralShading() {
+        String internalShader = """
+                import common.v2_types;
+                import common.frame_bindings;
+                import common.general_shading;
+
+                [[vk::binding(0, 3)]] RWTexture2D<float4> g_InternalOut;
+
+                [shader("compute")]
+                [numthreads(8, 8, 1)]
+                void internalShadeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    if (tid.x >= uFrame.viewportAndTiles.x || tid.y >= uFrame.viewportAndTiles.y)
+                    {
+                        return;
+                    }
                     GeneralQuad gq;
                     gq.origin = float3(0.0, 0.0, 0.0);
                     gq.packedMeta = 0u;
@@ -108,43 +170,23 @@ class ShaderPackSdkContractTest {
                         float3(8.0, 8.0, 8.0),
                         0u,
                         false,
-                        frame.binAndDebug.y,
-                        frame.timingAndClip.x,
-                        shading,
+                        uFrame.binAndDebug.y,
+                        uFrame.timingAndClip.x,
+                        uShading,
                         uLightGridWords,
                         uBlockAtlas,
                         uLightmap);
-                    let smoothLight = voxelcSampleSmoothLight(
-                        0u, float3(8.0, 8.0, 8.0), float3(0.0, 1.0, 0.0), 0.0);
-                    g_CustomColortex[0][tid.xy] = color + float4(smoothLight * 0.001, 0.0, 0.0);
+                    g_InternalOut[tid.xy] = color;
                 }
                 """;
 
         try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
-            for (BackendProfile profile : BackendProfile.values()) {
-                ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
-                        Map.of(), BackendConfigGenerator.generateOverlay(profile));
-                CompiledArtifact artifact = backend.compile(CompileRequest.inline(
-                        "sample_pack_shade_general", packShader, "packShadeMain", ShaderStage.COMPUTE, opts));
-                SpirvTestAssertions.assertValidSpirv(artifact.bytecode());
-
-                ShaderReflection reflection = SpirvInspector.inspect(artifact.bytecode());
-                Map<Integer, String> set0NamesByBinding = new HashMap<>();
-                for (ShaderReflection.DescriptorBinding binding : reflection.bindings()) {
-                    if (binding.set() == 0) {
-                        String previous = set0NamesByBinding.put(binding.binding(), binding.name());
-                        assertNull(previous,
-                                "Set 0 binding collision at binding=" + binding.binding()
-                                        + " between " + previous + " and " + binding.name());
-                        assertEquals(EngineGraphResource.bySet0Binding(binding.binding()).slangName(), binding.name(),
-                                "Set 0 binding must match EngineGraphResource canonical name");
-                    }
-                }
-                assertEquals("uFrame", set0NamesByBinding.get(0), "Expected canonical uFrame at Set 0 binding 0");
-                assertEquals("uShading", set0NamesByBinding.get(1), "Expected canonical uShading at Set 0 binding 1");
-                assertEquals("uLightGridWords", set0NamesByBinding.get(10),
-                        "Expected canonical uLightGridWords at Set 0 binding 10");
-            }
+            ShaderCompileOptions opts = ShaderCompileOptions.spirv15(
+                    Map.of(), BackendConfigGenerator.generateOverlay(BackendProfile.BASELINE_SSBO));
+            CompiledArtifact artifact = backend.compile(CompileRequest.inline(
+                    "internal_shade_general_probe", internalShader, "internalShadeMain", ShaderStage.COMPUTE, opts));
+            SpirvTestAssertions.assertValidSpirv(artifact.bytecode());
+            assertTrue(artifact.bytecode().length > 32);
         }
     }
 

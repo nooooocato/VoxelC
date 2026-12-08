@@ -10,10 +10,12 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -643,18 +645,60 @@ class ArchitectureBoundaryGuardTest {
             }
         }
 
-        // Also enforce that voxelc_api.slang never re-exports internal common.material_eval ([DEC-20261207-04]).
-        Path apiSlang = repoRoot.resolve(
-                "voxelc-core/src/main/resources/assets/voxelc/shaders/api/voxelc_api.slang");
-        String strippedApi = stripCommentsAndLiterals(Files.readString(apiSlang));
-        if (strippedApi.contains("common.material_eval")) {
-            violations.add("voxelc_api.slang must not export internal common.material_eval");
+        // Enforce transitive __exported import firewall on voxelc_api.slang ([DEC-20261207-04], [DEC-20261208-04]).
+        Path shadersRoot = repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders");
+        Set<String> forbiddenExportedModules = Set.of(
+                "common.material_eval",
+                "common.general_shading",
+                "common.general_quad_resolve",
+                "common.bindless_bindings",
+                "common.lod_profile_table",
+                "common.cutout_lod",
+                "common.chain_lod");
+        Set<String> exportedModules = collectTransitiveExportedSlangModules(shadersRoot, "api.voxelc_api");
+        for (String mod : exportedModules) {
+            if (forbiddenExportedModules.contains(mod)) {
+                violations.add("voxelc_api.slang transitively __exported imports forbidden internal module: " + mod);
+            }
+            Path modFile = shadersRoot.resolve(mod.replace('.', '/') + ".slang");
+            if (Files.isRegularFile(modFile)) {
+                String strippedMod = stripCommentsAndLiterals(Files.readString(modFile));
+                if (containsPackagePrefix(strippedMod, "StaticGeneralLodSidecar")) {
+                    violations.add("voxelc_api.slang transitively exports forbidden V3 symbol StaticGeneralLodSidecar via " + mod);
+                }
+            }
         }
 
         assertTrue(checkedPackFiles > 0,
                 "Expected at least one pack .slang fixture under assets/voxelc/shaders/packs/");
         assertTrue(violations.isEmpty(),
                 "Shader pack import boundary violations:\n  " + String.join("\n  ", violations));
+    }
+
+    private static final Pattern EXPORTED_SLANG_IMPORT_PATTERN =
+            Pattern.compile("(?<![A-Za-z0-9_])__exported\\s+import\\s+([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*)\\s*;");
+
+    private static Set<String> collectTransitiveExportedSlangModules(Path shadersRoot, String rootModule)
+            throws IOException {
+        Set<String> visited = new LinkedHashSet<>();
+        Queue<String> queue = new ArrayDeque<>();
+        queue.add(rootModule);
+        while (!queue.isEmpty()) {
+            String mod = queue.poll();
+            Path modFile = shadersRoot.resolve(mod.replace('.', '/') + ".slang");
+            if (!Files.isRegularFile(modFile)) {
+                continue;
+            }
+            String stripped = stripCommentsAndLiterals(Files.readString(modFile));
+            Matcher matcher = EXPORTED_SLANG_IMPORT_PATTERN.matcher(stripped);
+            while (matcher.find()) {
+                String imported = matcher.group(1);
+                if (visited.add(imported)) {
+                    queue.add(imported);
+                }
+            }
+        }
+        return visited;
     }
 
     static boolean containsPackagePrefix(String strippedSource, String packagePrefix) {

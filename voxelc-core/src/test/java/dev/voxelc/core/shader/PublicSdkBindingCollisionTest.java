@@ -25,9 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Contract test guarding the frozen one-shot {@code api/voxelc_api.slang} public Shader Pack SDK:
- * Set 0 and Set 2 bindings are imported directly from {@code common.frame_bindings} and
- * {@code common.bindless_bindings} with zero hardcoded Set 1 globals, zero collisions with
- * engine Set 0/2 slots, opaque {@code struct VisPayload { uint lo32; uint hi8; }}, and stable
+ * Set 0 bindings are accessed exclusively via {@code voxelcGet*} / {@code voxelcSample*} helpers
+ * with zero hardcoded Set 1 globals, zero leaked internal Set 2 bindless bindings, zero collisions
+ * with engine Set 0 slots, opaque {@code struct VisPayload { uint lo32; uint hi8; }}, and stable
  * {@code voxelcGetFrame()} / {@code voxelcSampleSmoothLight()} accessors.
  */
 @Tag("contract")
@@ -62,12 +62,11 @@ final class PublicSdkBindingCollisionTest {
                         0u, float3(8.0, 8.0, 8.0), float3(0.0, 1.0, 0.0), 0.0);
                     let lightRgb = voxelcSampleLightmap(smoothLight).rgb;
                     let atlasRgba = voxelcSampleBlockAtlas(float2(0.25, 0.25), 0.0);
-                    let bindlessRgba = g_Textures[0].SampleLevel(float2(0.5, 0.5), 0.0);
                     if (!voxelcIsSkyPayload(payload) && !occluded)
                     {
                         float payloadMarker = float((payload.lo32 ^ payload.hi8) & 1u);
                         g_PackOutput[tid.xy] = float4(
-                            atlasRgba.rgb * lightRgb + bindlessRgba.rgb * 0.01
+                            atlasRgba.rgb * lightRgb
                                 + shading.fogColor.rgb * 0.001 + skyCloud.skyColorAndMode.rgb * 0.001,
                             payloadMarker);
                     }
@@ -111,8 +110,8 @@ final class PublicSdkBindingCollisionTest {
                         case 1 -> assertTrue(
                                 "g_PassVisBuffer".equals(b.name()) || "g_PassHiZ".equals(b.name()),
                                 "SDK must declare 0 Set 1 globals; unexpected Set 1 binding: " + b);
-                        case 2 -> assertEquals("g_Textures", b.name(),
-                                "Set 2 binding 0 must be canonical bindless g_Textures");
+                        case 2 -> throw new AssertionError(
+                                "Public voxelc_api.slang must not transitively leak internal Set 2 bindless bindings: " + b);
                         case 3 -> assertEquals("g_PackOutput", b.name(),
                                 "Set 3 binding 0 must be pack-owned g_PackOutput");
                         default -> throw new AssertionError("Unexpected descriptor set " + b.set());
@@ -125,7 +124,7 @@ final class PublicSdkBindingCollisionTest {
                 assertTrue(seenSetBinding.containsKey("0:10"), "Expected canonical uLightGridWords at 0:10");
                 assertTrue(seenSetBinding.containsKey("0:16"), "Expected canonical uBlockAtlas at 0:16");
                 assertTrue(seenSetBinding.containsKey("0:17"), "Expected canonical uLightmap at 0:17");
-                assertTrue(seenSetBinding.containsKey("2:0"), "Expected canonical bindless g_Textures at 2:0");
+                assertFalse(seenSetBinding.containsKey("2:0"), "Internal Set 2 g_Textures must not leak from voxelc_api");
                 assertTrue(seenSetBinding.containsKey("3:0"), "Expected pack-owned g_PackOutput at 3:0");
             }
         }

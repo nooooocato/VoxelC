@@ -1,0 +1,118 @@
+package dev.voxelc.adapter.backend;
+
+import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.layout.FrameFlagBit;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.testutil.AllocationAssertions;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * Tests byte-for-byte parity and zero-allocation steady-state direct {@link ByteBuffer}
+ * serialization in {@link RenderpearlCameraExtractor}.
+ */
+class RenderpearlCameraExtractorTest {
+
+    @Test
+    void directWorldAndHandWritersMatchFrameUniformsBuilderByteForByte() {
+        Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 256.0f, true);
+        Matrix4f hudProj = new Matrix4f().perspective((float) Math.toRadians(65.0), 16.0f / 9.0f, 0.05f, 128.0f, true);
+        Matrix4f viewRot = new Matrix4f().rotateX((float) Math.toRadians(-12.0)).rotateY((float) Math.toRadians(35.0));
+        Matrix4f revWorld = RenderpearlCameraExtractor.ensureReversedZProjection(proj).mul(viewRot);
+
+        RenderpearlCameraExtractor.CapturedCameraFrame frame =
+                new RenderpearlCameraExtractor.CapturedCameraFrame(
+                        revWorld,
+                        -42.375, 71.125, 19.875,
+                        1920, 1080,
+                        0.4f, 0.5f, 0.6f, 1.0f,
+                        16.0f, 192.0f, 128.0f, 224.0f, 256.0f, 384.0f, 256.0f,
+                        0.0f, 0.0f, -1.0f,
+                        viewRot,
+                        1.25f,
+                        true);
+
+        TerrainConfig config = new TerrainConfig();
+        int flags = FrameUniformsLayout.packFrameFlags(512);
+
+        ByteBuffer expectedWorld = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer actualWorld = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        FrameUniformsLayout.FrameUniforms builtWorld = RenderpearlCameraExtractor.buildFrameUniforms(
+                frame, config, 123, 5, flags, 9.75f, 8192.0f, 1, 24, 12);
+        FrameUniformsLayout.writeTo(builtWorld, expectedWorld, 0);
+        RenderpearlCameraExtractor.writeWorldFrameUniforms(
+                frame, config, 123, 5, flags, 9.75f, 8192.0f, 1, 24, 12, actualWorld, 0);
+
+        for (int i = 0; i < FrameUniformsLayout.BYTE_SIZE; i++) {
+            assertEquals(expectedWorld.get(i), actualWorld.get(i), "World byte mismatch at offset " + i);
+        }
+
+        // Hand with explicit HUD projection
+        ByteBuffer expectedHand = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer actualHand = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        FrameUniformsLayout.FrameUniforms builtHand = RenderpearlCameraExtractor.buildHandFrameUniforms(
+                frame, hudProj, config, 5, flags, 9.75f, 8192.0f, 24, 12);
+        FrameUniformsLayout.writeTo(builtHand, expectedHand, 0);
+
+        Matrix4f scratchProj = new Matrix4f();
+        Matrix4f scratchCombined = new Matrix4f();
+        RenderpearlCameraExtractor.writeHandFrameUniforms(
+                frame, hudProj, config, 5, flags, 9.75f, 8192.0f, 24, 12,
+                scratchProj, scratchCombined, actualHand, 0);
+
+        for (int i = 0; i < FrameUniformsLayout.BYTE_SIZE; i++) {
+            assertEquals(expectedHand.get(i), actualHand.get(i), "Hand byte mismatch at offset " + i);
+        }
+
+        // Hand with null HUD projection fallback
+        ByteBuffer expectedHandNull = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer actualHandNull = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        FrameUniformsLayout.writeTo(
+                RenderpearlCameraExtractor.buildHandFrameUniforms(
+                        frame, null, config, 0, FrameFlagBit.CLOUD_LAYER_ACTIVE.mask(), 1.5f, 4096.0f, 16, 8),
+                expectedHandNull, 0);
+        RenderpearlCameraExtractor.writeHandFrameUniforms(
+                frame, null, config, 0, FrameFlagBit.CLOUD_LAYER_ACTIVE.mask(), 1.5f, 4096.0f, 16, 8,
+                scratchProj, scratchCombined, actualHandNull, 0);
+        for (int i = 0; i < FrameUniformsLayout.BYTE_SIZE; i++) {
+            assertEquals(expectedHandNull.get(i), actualHandNull.get(i), "Hand (null proj) byte mismatch at offset " + i);
+        }
+    }
+
+    @Test
+    @Tag("integration")
+    void directWorldAndHandUniformWritersAllocateZeroHeapBytesInSteadyState() {
+        Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 256.0f, true);
+        Matrix4f hudProj = new Matrix4f().perspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 256.0f, true);
+        Matrix4f viewRot = new Matrix4f().rotateY((float) Math.toRadians(20.0));
+        Matrix4f revWorld = RenderpearlCameraExtractor.ensureReversedZProjection(proj).mul(viewRot);
+        RenderpearlCameraExtractor.CapturedCameraFrame frame =
+                new RenderpearlCameraExtractor.CapturedCameraFrame(
+                        revWorld, 10.25, 64.5, -3.75, 1920, 1080,
+                        0.5f, 0.6f, 0.7f, 1.0f, 16.0f, 192.0f, 128.0f, 224.0f, 256.0f, 384.0f, 256.0f,
+                        0.0f, 0.0f, -1.0f, viewRot, 1.0f, false);
+        TerrainConfig config = new TerrainConfig();
+        int flags = FrameUniformsLayout.packFrameFlags(256);
+        ByteBuffer worldDst = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer handDst = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        Matrix4f scratchProj = new Matrix4f();
+        Matrix4f scratchCombined = new Matrix4f();
+
+        AllocationAssertions.assertZeroAllocations(
+                500,
+                100,
+                () -> {
+                    RenderpearlCameraExtractor.writeWorldFrameUniforms(
+                            frame, config, 64, 5, flags, 12.0f, 4096.0f, 1, 16, 8, worldDst, 0);
+                    RenderpearlCameraExtractor.writeHandFrameUniforms(
+                            frame, hudProj, config, 5, flags, 12.0f, 4096.0f, 16, 8,
+                            scratchProj, scratchCombined, handDst, 0);
+                },
+                "RenderpearlCameraExtractor.writeWorldAndHandFrameUniforms");
+    }
+}

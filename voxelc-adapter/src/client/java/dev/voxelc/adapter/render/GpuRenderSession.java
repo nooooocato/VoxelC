@@ -71,6 +71,8 @@ public final class GpuRenderSession implements AutoCloseable {
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final ByteBuffer handShadingUniformsBuf =
             ByteBuffer.allocateDirect(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final Matrix4f handScratchProj = new Matrix4f();
+    private final Matrix4f handScratchCombined = new Matrix4f();
 
     private final SectionUploadController sectionUploadController;
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
@@ -378,22 +380,13 @@ public final class GpuRenderSession implements AutoCloseable {
         int frameFlags = FrameUniformsLayout.packFrameFlags(ctx.heavyTileChunkQuads());
         int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(twoPhaseHiZEnabled, hiZPyramidPrimed);
 
-        FrameUniformsLayout.FrameUniforms frameUniforms = RenderpearlCameraExtractor.buildFrameUniforms(
-                camFrame,
-                config,
-                arena.activeSectionSlotBound(),
-                effectiveShaderModeId,
-                frameFlags,
-                ctx.elapsedSeconds(),
-                maxWorkItems,
-                effectiveHiZMode,
-                ctx.microMaxPixels(),
-                ctx.microCutoutMaxPixels());
-
         evictRetentionSectionsIfDue(frameIndex, config, frustumPlanes, camX, camY, camZ);
         final int dispatchedSections = prepareSectionDispatchAndUploadFlags(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, trackedPredicate);
-        writeFrameAndShadingUniformBuffers(frameUniforms, dispatchedSections, camFrame);
+        writeFrameAndShadingUniformBuffers(
+                camFrame, config, dispatchedSections, effectiveShaderModeId, frameFlags,
+                ctx.elapsedSeconds(), maxWorkItems, effectiveHiZMode,
+                ctx.microMaxPixels(), ctx.microCutoutMaxPixels());
 
         HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
         HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
@@ -538,14 +531,23 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     private void writeFrameAndShadingUniformBuffers(
-            FrameUniformsLayout.FrameUniforms frameUniforms,
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            TerrainConfig config,
             int dispatchedSections,
-            RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
+            int effectiveShaderModeId,
+            int frameFlags,
+            float elapsedSeconds,
+            int maxWorkItems,
+            int effectiveHiZMode,
+            int microMaxPixels,
+            int microCutoutMaxPixels) {
         ShadingUniformsLayout.ShadingUniforms shadingUniforms =
                 RenderpearlCameraExtractor.buildShadingUniforms(camFrame);
         frameUniformsBuf.clear();
-        FrameUniformsLayout.writeTo(frameUniforms, frameUniformsBuf, 0);
-        frameUniformsBuf.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, dispatchedSections);
+        RenderpearlCameraExtractor.writeWorldFrameUniforms(
+                camFrame, config, dispatchedSections, effectiveShaderModeId, frameFlags,
+                elapsedSeconds, maxWorkItems, effectiveHiZMode, microMaxPixels, microCutoutMaxPixels,
+                frameUniformsBuf, 0);
         frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
 
         shadingUniformsBuf.clear();
@@ -646,16 +648,15 @@ public final class GpuRenderSession implements AutoCloseable {
         float maxWorkItems = vr.sizing().maxWorkItemsPerBin();
         Matrix4f hudProjection = ctx.hudProjectionOrNull();
 
-        FrameUniformsLayout.FrameUniforms handFrameUniforms = RenderpearlCameraExtractor.buildHandFrameUniforms(
-                camFrame, hudProjection, config, effectiveShaderModeId, frameFlags,
-                ctx.elapsedSeconds(), maxWorkItems, ctx.microMaxPixels(), ctx.microCutoutMaxPixels());
-        ShadingUniformsLayout.ShadingUniforms handShadingUniforms =
-                RenderpearlCameraExtractor.buildHandShadingUniforms(camFrame);
-
         handFrameUniformsBuf.clear();
-        FrameUniformsLayout.writeTo(handFrameUniforms, handFrameUniformsBuf, 0);
+        RenderpearlCameraExtractor.writeHandFrameUniforms(
+                camFrame, hudProjection, config, effectiveShaderModeId, frameFlags,
+                ctx.elapsedSeconds(), maxWorkItems, ctx.microMaxPixels(), ctx.microCutoutMaxPixels(),
+                handScratchProj, handScratchCombined, handFrameUniformsBuf, 0);
         handFrameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
 
+        ShadingUniformsLayout.ShadingUniforms handShadingUniforms =
+                RenderpearlCameraExtractor.buildHandShadingUniforms(camFrame);
         handShadingUniformsBuf.clear();
         ShadingUniformsLayout.writeTo(handShadingUniforms, handShadingUniformsBuf, 0);
         handShadingUniformsBuf.position(0).limit(ShadingUniformsLayout.BYTE_SIZE);
@@ -675,7 +676,7 @@ public final class GpuRenderSession implements AutoCloseable {
                 ? HandTileRoi.fromAabb(
                         cpuDynRing.subRangeMinX(), cpuDynRing.subRangeMinY(), cpuDynRing.subRangeMinZ(),
                         cpuDynRing.subRangeMaxX(), cpuDynRing.subRangeMaxY(), cpuDynRing.subRangeMaxZ(),
-                        handFrameUniforms.camera().camRelViewProj(),
+                        handFrameUniformsBuf, 0,
                         w, h,
                         Math.min(config.nearEpsilon(), 0.02f))
                 : HandTileRoi.fullScreen(w, h);

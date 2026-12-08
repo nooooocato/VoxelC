@@ -1,6 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.GpuPassId;
+import dev.voxelc.core.layout.FrameFlagBit;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.rendergraph.HandTileRoi;
@@ -104,7 +105,8 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         }
         if (!isHand) {
             runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
-            ByteBuffer patchedFrame = patchFrameFlags(frameUniformsBytes, dispatchSkyClouds, hasVanillaSolidSeed, null);
+            ByteBuffer patchedFrame = patchFrameFlags(
+                    frameUniformsBytes, frameUniformsUploadScratch, dispatchSkyClouds, hasVanillaSolidSeed, null);
             runtime.writeBufferOrUpdate(
                     ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_FRAME, false), 0L, patchedFrame);
             runtime.writeBufferOrUpdate(
@@ -115,7 +117,8 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             VK10.vkCmdFillBuffer(
                     ctx.cmd(), ctx.table().bufferHandle(EngineGraphResource.OCCLUDED_LIST.ordinal()), 0L, Integer.BYTES, 0);
         } else {
-            ByteBuffer patchedHandFrame = patchFrameFlags(frameUniformsBytes, false, false, handTileRoi);
+            ByteBuffer patchedHandFrame = patchFrameFlags(
+                    frameUniformsBytes, frameUniformsUploadScratch, false, false, handTileRoi);
             runtime.writeBufferOrUpdate(
                     ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_FRAME, true), 0L, patchedHandFrame);
             runtime.writeBufferOrUpdate(
@@ -130,31 +133,25 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                 ctx.table());
     }
 
-    private ByteBuffer patchFrameFlags(
+    static ByteBuffer patchFrameFlags(
             ByteBuffer src,
+            ByteBuffer dstScratch,
             boolean cloudLayerActive,
             boolean vanillaSolidFallback,
             HandTileRoi roi) {
-        frameUniformsUploadScratch.clear();
-        frameUniformsUploadScratch.put(src.duplicate());
+        dstScratch.clear();
+        dstScratch.put(0, src, src.position(), FrameUniformsLayout.BYTE_SIZE);
         int flagOff = FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 8;
-        int rawFlags = frameUniformsUploadScratch.getInt(flagOff);
-        int patchedFlags = cloudLayerActive
-                ? (rawFlags | FrameUniformsLayout.FRAME_FLAG_CLOUD_LAYER_ACTIVE)
-                : (rawFlags & ~FrameUniformsLayout.FRAME_FLAG_CLOUD_LAYER_ACTIVE);
-        patchedFlags = vanillaSolidFallback
-                ? (patchedFlags | FrameUniformsLayout.FRAME_FLAG_VANILLA_SOLID_FALLBACK)
-                : (patchedFlags & ~FrameUniformsLayout.FRAME_FLAG_VANILLA_SOLID_FALLBACK);
+        int patchedFlags = FrameFlagBit.CLOUD_LAYER_ACTIVE.set(dstScratch.getInt(flagOff), cloudLayerActive);
+        patchedFlags = FrameFlagBit.VANILLA_SOLID_FALLBACK.set(patchedFlags, vanillaSolidFallback);
+        patchedFlags = FrameFlagBit.TILE_ROI_ACTIVE.set(patchedFlags, roi != null);
         if (roi != null) {
-            patchedFlags |= FrameUniformsLayout.FRAME_FLAG_TILE_ROI_ACTIVE;
-            frameUniformsUploadScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS, roi.packedMin());
-            frameUniformsUploadScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4, roi.packedMax());
-        } else {
-            patchedFlags &= ~FrameUniformsLayout.FRAME_FLAG_TILE_ROI_ACTIVE;
+            dstScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS, roi.packedMin());
+            dstScratch.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 4, roi.packedMax());
         }
-        frameUniformsUploadScratch.putInt(flagOff, patchedFlags);
-        frameUniformsUploadScratch.flip();
-        return frameUniformsUploadScratch;
+        dstScratch.putInt(flagOff, patchedFlags);
+        dstScratch.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
+        return dstScratch;
     }
 
     private ByteBuffer resolveSkyCloudUniformsUpload(ByteBuffer providedSkyBytes, ByteBuffer frameBytes) {

@@ -71,13 +71,13 @@ public final class FrameUniformsLayout {
             | CUTOUT_LOD_FLAG_OVERLAY_CULL;
 
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 0: tile-gated {@code uCloudLayer} active. */
-    public static final int FRAME_FLAG_CLOUD_LAYER_ACTIVE = 1 << 0;
+    public static final int FRAME_FLAG_CLOUD_LAYER_ACTIVE = FrameFlagBit.CLOUD_LAYER_ACTIVE.mask();
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 1: Nether dynamic entity dual-light orientation. */
-    public static final int FRAME_FLAG_NETHER_ENTITY_LIGHT = 1 << 1;
+    public static final int FRAME_FLAG_NETHER_ENTITY_LIGHT = FrameFlagBit.NETHER_ENTITY_LIGHT.mask();
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 2: Vanilla solid fallback prepass depth seeded in {@code uOutDepth}. */
-    public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK = 1 << 2;
+    public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK = FrameFlagBit.VANILLA_SOLID_FALLBACK.mask();
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 3: {@code HandTileRoi} active (packed in {@code camSectionAndSlots.xy}). */
-    public static final int FRAME_FLAG_TILE_ROI_ACTIVE = 1 << 3;
+    public static final int FRAME_FLAG_TILE_ROI_ACTIVE = FrameFlagBit.TILE_ROI_ACTIVE.mask();
     /** Default distance dither half-band width in meters. */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 
@@ -602,45 +602,135 @@ public final class FrameUniformsLayout {
         for (int i = 0; i < FRUSTUM_FLOATS; i++) {
             buf.putFloat(byteOffset + OFFSET_FRUSTUM_PLANES + i * 4, cam.frustumPlanes[i]);
         }
-        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS, cam.camSecX());
-        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 4, cam.camSecY());
-        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 8, cam.camSecZ());
-        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 12, cam.activeSectionSlots());
-
-        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST, cam.camFracX());
-        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 4, cam.camFracY());
-        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 8, cam.camFracZ());
-        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 12, cam.maxFrustumDistBlocks());
-
         ViewportBlock vp = u.viewport();
-        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES, vp.viewportWidth());
-        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 4, vp.viewportHeight());
-        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 8, vp.numTilesX());
-        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 12, vp.numTilesY());
-
         FrameControls ctrl = u.controls();
-        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG, ctrl.maxTileQuadIndicesPerBin());
-        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG + 4, ctrl.debugModeId());
-        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG + 8, ctrl.flags());
-        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG + 12, ctrl.maxSetupQuads());
-
-        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP, ctrl.elapsedSeconds());
-        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 4, ctrl.nearEpsilon());
-        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 8, ctrl.bobMargin());
-        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 12, ctrl.maxWorkItemsPerBin());
-
         HiZBlock hz = u.hiZ();
-        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS, hz.hiZPhaseMode());
-        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 4, hz.hiZMipCount());
-        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 8, hz.hiZWidth());
-        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 12, hz.hiZHeight());
-
         LodTuning lod = u.lodTuning();
-        int packedTuningX = (lod.microMaxPixels() & MICRO_THRESHOLD_MAX) | (lod.activeSectionSlotCap() << 8);
+        writeScalarBlocks(
+                buf, byteOffset,
+                cam.camSecX(), cam.camSecY(), cam.camSecZ(), cam.activeSectionSlots(),
+                cam.camFracX(), cam.camFracY(), cam.camFracZ(), cam.maxFrustumDistBlocks(),
+                vp.viewportWidth(), vp.viewportHeight(), vp.numTilesX(), vp.numTilesY(),
+                ctrl.maxTileQuadIndicesPerBin(), ctrl.debugModeId(), ctrl.flags(), ctrl.maxSetupQuads(),
+                ctrl.elapsedSeconds(), ctrl.nearEpsilon(), ctrl.bobMargin(), ctrl.maxWorkItemsPerBin(),
+                hz.hiZPhaseMode(), hz.hiZMipCount(), hz.hiZWidth(), hz.hiZHeight(),
+                lod.microMaxPixels(), lod.microCutoutMaxPixels(), lod.cutoutLodDistances(),
+                lod.cutoutLodParams(), lod.activeSectionSlotCap());
+    }
+
+    /**
+     * Zero-allocation direct writer for scalar, integer, and packed-tuning blocks of
+     * {@code FrameUniforms} ({@code [OFFSET_CAM_SECTION_AND_SLOTS .. BYTE_SIZE)}) with full
+     * validation parity against {@link FrameUniforms}.
+     */
+    public static void writeScalarBlocks(
+            ByteBuffer buf,
+            int byteOffset,
+            int camSecX,
+            int camSecY,
+            int camSecZ,
+            int activeSectionSlots,
+            float camFracX,
+            float camFracY,
+            float camFracZ,
+            float maxFrustumDistBlocks,
+            int viewportWidth,
+            int viewportHeight,
+            int numTilesX,
+            int numTilesY,
+            int maxTileQuadIndicesPerBin,
+            int debugModeId,
+            int flags,
+            int maxSetupQuads,
+            float elapsedSeconds,
+            float nearEpsilon,
+            float bobMargin,
+            float maxWorkItemsPerBin,
+            int hiZPhaseMode,
+            int hiZMipCount,
+            int hiZWidth,
+            int hiZHeight,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            int cutoutLodDistances,
+            int cutoutLodParams,
+            int activeSectionSlotCap
+    ) {
+        LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
+        LayoutBuffers.requireRange("activeSectionSlots", activeSectionSlots, 0, PrimId.ABI_MAX_OWNER_SLOTS);
+        CameraBlock.validateFrac("camFracX", camFracX);
+        CameraBlock.validateFrac("camFracY", camFracY);
+        CameraBlock.validateFrac("camFracZ", camFracZ);
+        if (!Float.isFinite(maxFrustumDistBlocks) || maxFrustumDistBlocks <= 0.0f) {
+            throw new IllegalArgumentException("maxFrustumDistBlocks must be > 0");
+        }
+        LayoutBuffers.requireRange("maxSetupQuads", maxSetupQuads, 1, MAX_RASTER_QUADS);
+        if (!Float.isFinite(nearEpsilon) || nearEpsilon <= 0.0f) {
+            throw new IllegalArgumentException("nearEpsilon must be > 0");
+        }
+        if (!Float.isFinite(bobMargin) || bobMargin < 0.0f) {
+            throw new IllegalArgumentException("bobMargin must be >= 0");
+        }
+        LayoutBuffers.requireRange("hiZPhaseMode", hiZPhaseMode, 0, 2);
+        if (hiZMipCount < 1) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 1, got " + hiZMipCount);
+        }
+        requireField("microMaxPixels", microMaxPixels, MICRO_THRESHOLD_MAX);
+        requireField("microCutoutMaxPixels", microCutoutMaxPixels, MICRO_THRESHOLD_MAX);
+        requireField("activeSectionSlotCap", activeSectionSlotCap, PrimId.ABI_MAX_OWNER_SLOTS);
+
+        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS, camSecX);
+        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 4, camSecY);
+        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 8, camSecZ);
+        buf.putInt(byteOffset + OFFSET_CAM_SECTION_AND_SLOTS + 12, activeSectionSlots);
+
+        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST, camFracX);
+        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 4, camFracY);
+        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 8, camFracZ);
+        buf.putFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 12, maxFrustumDistBlocks);
+
+        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES, viewportWidth);
+        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 4, viewportHeight);
+        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 8, numTilesX);
+        buf.putInt(byteOffset + OFFSET_VIEWPORT_AND_TILES + 12, numTilesY);
+
+        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG, maxTileQuadIndicesPerBin);
+        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG + 4, debugModeId);
+        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG + 8, flags);
+        buf.putInt(byteOffset + OFFSET_BIN_AND_DEBUG + 12, maxSetupQuads);
+
+        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP, elapsedSeconds);
+        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 4, nearEpsilon);
+        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 8, bobMargin);
+        buf.putFloat(byteOffset + OFFSET_TIMING_AND_CLIP + 12, maxWorkItemsPerBin);
+
+        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS, hiZPhaseMode);
+        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 4, hiZMipCount);
+        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 8, hiZWidth);
+        buf.putInt(byteOffset + OFFSET_HIZ_PARAMS + 12, hiZHeight);
+
+        int packedTuningX = (microMaxPixels & MICRO_THRESHOLD_MAX) | (activeSectionSlotCap << 8);
         buf.putInt(byteOffset + OFFSET_TUNING_PARAMS, packedTuningX);
-        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 4, lod.microCutoutMaxPixels());
-        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 8, lod.cutoutLodDistances());
-        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 12, lod.cutoutLodParams());
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 4, microCutoutMaxPixels);
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 8, cutoutLodDistances);
+        buf.putInt(byteOffset + OFFSET_TUNING_PARAMS + 12, cutoutLodParams);
+    }
+
+    /** Zero-allocation helper writing one normalized {@code float4(nx, ny, nz, d)} plane into {@code buf}. */
+    public static void writeNormalizedPlane(ByteBuffer buf, int byteOffset, float nx, float ny, float nz, float d) {
+        float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-12f) {
+            float inv = 1.0f / len;
+            buf.putFloat(byteOffset, nx * inv);
+            buf.putFloat(byteOffset + 4, ny * inv);
+            buf.putFloat(byteOffset + 8, nz * inv);
+            buf.putFloat(byteOffset + 12, d * inv);
+        } else {
+            buf.putFloat(byteOffset, 0.0f);
+            buf.putFloat(byteOffset + 4, 0.0f);
+            buf.putFloat(byteOffset + 8, 0.0f);
+            buf.putFloat(byteOffset + 12, 0.0f);
+        }
     }
 
     /** Reads {@link FrameUniforms} from little-endian layout at {@code byteOffset}. */

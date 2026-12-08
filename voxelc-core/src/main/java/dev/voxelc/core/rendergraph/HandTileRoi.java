@@ -1,6 +1,7 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import java.nio.ByteBuffer;
 
 /**
  * Inclusive 32x32 screen-space tile Region-of-Interest ({@code [minTileX..maxTileX] x [minTileY..maxTileY]})
@@ -37,6 +38,33 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
     }
 
     /**
+     * Zero-copy variant of {@link #fromAabb} reading column-major {@code camRelViewProj} directly
+     * from {@code frameUniformsBuf} at {@code byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ}.
+     */
+    public static HandTileRoi fromAabb(
+            float minX, float minY, float minZ,
+            float maxX, float maxY, float maxZ,
+            ByteBuffer frameUniformsBuf,
+            int byteOffset,
+            int width,
+            int height,
+            float nearEps
+    ) {
+        if (frameUniformsBuf == null || width <= 0 || height <= 0
+                || minX > maxX || minY > maxY || minZ > maxZ) {
+            return fullScreen(width, height);
+        }
+        int base = byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ;
+        return fromAabbMatrixElements(
+                minX, minY, minZ, maxX, maxY, maxZ,
+                frameUniformsBuf.getFloat(base), frameUniformsBuf.getFloat(base + 4), frameUniformsBuf.getFloat(base + 12),
+                frameUniformsBuf.getFloat(base + 16), frameUniformsBuf.getFloat(base + 20), frameUniformsBuf.getFloat(base + 28),
+                frameUniformsBuf.getFloat(base + 32), frameUniformsBuf.getFloat(base + 36), frameUniformsBuf.getFloat(base + 44),
+                frameUniformsBuf.getFloat(base + 48), frameUniformsBuf.getFloat(base + 52), frameUniformsBuf.getFloat(base + 60),
+                width, height, nearEps);
+    }
+
+    /**
      * Projects a camera-relative 3D AABB through column-major {@code camRelViewProj} with exact
      * near-plane ({@code w >= nearEps}) edge clipping and a conservative +1 tile safety margin.
      */
@@ -52,11 +80,27 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
                 || minX > maxX || minY > maxY || minZ > maxZ) {
             return fullScreen(width, height);
         }
+        return fromAabbMatrixElements(
+                minX, minY, minZ, maxX, maxY, maxZ,
+                camRelViewProj[0], camRelViewProj[1], camRelViewProj[3],
+                camRelViewProj[4], camRelViewProj[5], camRelViewProj[7],
+                camRelViewProj[8], camRelViewProj[9], camRelViewProj[11],
+                camRelViewProj[12], camRelViewProj[13], camRelViewProj[15],
+                width, height, nearEps);
+    }
+
+    private static HandTileRoi fromAabbMatrixElements(
+            float minX, float minY, float minZ,
+            float maxX, float maxY, float maxZ,
+            float m0, float m1, float m3,
+            float m4, float m5, float m7,
+            float m8, float m9, float m11,
+            float m12, float m13, float m15,
+            int width,
+            int height,
+            float nearEps
+    ) {
         float eps = Math.max(nearEps, 1e-4f);
-        float m0 = camRelViewProj[0], m1 = camRelViewProj[1], m3 = camRelViewProj[3];
-        float m4 = camRelViewProj[4], m5 = camRelViewProj[5], m7 = camRelViewProj[7];
-        float m8 = camRelViewProj[8], m9 = camRelViewProj[9], m11 = camRelViewProj[11];
-        float m12 = camRelViewProj[12], m13 = camRelViewProj[13], m15 = camRelViewProj[15];
 
         float[] cx = new float[8];
         float[] cy = new float[8];

@@ -3,8 +3,11 @@ package dev.voxelc.adapter.backend;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.layout.FrameFlagBit;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.fog.FogData;
@@ -229,12 +232,14 @@ public final class RenderpearlCameraExtractor {
      */
     public static boolean isReversedZProjection(Matrix4f projection) {
         Objects.requireNonNull(projection, "projection");
-        Vector4f nearSample = new Vector4f(0.0f, 0.0f, -1.0f, 1.0f).mul(projection);
-        Vector4f farSample = new Vector4f(0.0f, 0.0f, -100.0f, 1.0f).mul(projection);
-        if (nearSample.w <= 0.0f || farSample.w <= 0.0f) {
+        float nearZ = -projection.m22() + projection.m32();
+        float nearW = -projection.m23() + projection.m33();
+        float farZ = projection.m22() * -100.0f + projection.m32();
+        float farW = projection.m23() * -100.0f + projection.m33();
+        if (nearW <= 0.0f || farW <= 0.0f) {
             return false;
         }
-        return (nearSample.z / nearSample.w) > (farSample.z / farSample.w);
+        return (nearZ / nearW) > (farZ / farW);
     }
 
     /**
@@ -245,17 +250,23 @@ public final class RenderpearlCameraExtractor {
      * @return Reversed-Z {@code [0, 1]} projection matrix
      */
     public static Matrix4f ensureReversedZProjection(Matrix4f projection) {
+        return ensureReversedZProjection(projection, new Matrix4f());
+    }
+
+    /** Zero-allocation variant storing a Vulkan Reversed-Z {@code [0, 1]} projection into {@code dst}. */
+    public static Matrix4f ensureReversedZProjection(Matrix4f projection, Matrix4f dst) {
         Objects.requireNonNull(projection, "projection");
+        Objects.requireNonNull(dst, "dst");
         if (isReversedZProjection(projection)) {
-            return new Matrix4f(projection);
+            return dst.set(projection);
         }
-        Matrix4f zFlip = new Matrix4f().set(
+        dst.set(
                 1.0f, 0.0f, 0.0f, 0.0f,
                 0.0f, 1.0f, 0.0f, 0.0f,
                 0.0f, 0.0f, -1.0f, 0.0f,
                 0.0f, 0.0f, 1.0f, 1.0f
         );
-        return zFlip.mul(projection, new Matrix4f());
+        return dst.mul(projection);
     }
 
     /**
@@ -342,66 +353,10 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
-     * Builds a 272-byte {@link FrameUniformsLayout.FrameUniforms} from a captured camera frame and config.
-     *
-     * @param frame              captured camera frame
-     * @param config             active {@link TerrainConfig}
-     * @param activeSectionSlots active resident section slot bound in {@code [0, 16_384]}
-     * @param debugModeId        shader debug mode ID
-     * @param flags              frame flags bitmask
-     * @param elapsedSeconds     elapsed render seconds
-     * @param maxWorkItemsPerBin per-bin {@code activeTileWorkList} capacity
-     * @return immutable {@link FrameUniformsLayout.FrameUniforms}
+     * Zero-allocation World {@code FrameUniforms} serializer writing 272 bytes directly into
+     * {@code dst} at {@code byteOffset}.
      */
-    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
-            CapturedCameraFrame frame,
-            TerrainConfig config,
-            int activeSectionSlots,
-            int debugModeId,
-            int flags,
-            float elapsedSeconds,
-            float maxWorkItemsPerBin
-    ) {
-        return buildFrameUniforms(
-                frame, config, activeSectionSlots, debugModeId, flags, elapsedSeconds, maxWorkItemsPerBin, 0);
-    }
-
-    /**
-     * Builds a 272-byte {@link FrameUniformsLayout.FrameUniforms} with explicit Two-Phase Hi-Z mode
-     * ({@code 0 = off}, {@code 1 = Two-Phase Hi-Z}).
-     */
-    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
-            CapturedCameraFrame frame,
-            TerrainConfig config,
-            int activeSectionSlots,
-            int debugModeId,
-            int flags,
-            float elapsedSeconds,
-            float maxWorkItemsPerBin,
-            int hiZMode
-    ) {
-        return buildFrameUniforms(
-                frame, config, activeSectionSlots, debugModeId, flags, elapsedSeconds,
-                maxWorkItemsPerBin, hiZMode, DEFAULT_MICRO_MAX_PIXELS, DEFAULT_MICRO_CUTOUT_MAX_PIXELS);
-    }
-
-    /**
-     * Builds a {@link FrameUniformsLayout.FrameUniforms} with explicit Two-Phase Hi-Z mode and
-     * runtime device-adaptive micro-quad thresholds (FR-1).
-     *
-     * @param frame                  captured camera frame
-     * @param config                 active terrain configuration
-     * @param activeSectionSlots     dispatched section slot bound
-     * @param debugModeId            shader debug mode id
-     * @param flags                  packed frame flags
-     * @param elapsedSeconds         elapsed render time in seconds
-     * @param maxWorkItemsPerBin     per-bin work-list capacity
-     * @param hiZMode                Hi-Z phase mode
-     * @param microMaxPixels         runtime opaque micro-quad pixel threshold
-     * @param microCutoutMaxPixels   runtime cutout micro-quad pixel threshold
-     * @return immutable {@link FrameUniformsLayout.FrameUniforms}
-     */
-    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
+    public static void writeWorldFrameUniforms(
             CapturedCameraFrame frame,
             TerrainConfig config,
             int activeSectionSlots,
@@ -411,14 +366,12 @@ public final class RenderpearlCameraExtractor {
             float maxWorkItemsPerBin,
             int hiZMode,
             int microMaxPixels,
-            int microCutoutMaxPixels
+            int microCutoutMaxPixels,
+            ByteBuffer dst,
+            int byteOffset
     ) {
         Objects.requireNonNull(frame, "frame");
         Objects.requireNonNull(config, "config");
-
-        float[] mat = new float[16];
-        frame.camRelViewProj().get(mat);
-        float[] planes = extractReversedZFrustumPlanes(frame.camRelViewProj());
 
         int camSecX = Math.floorDiv((int) Math.floor(frame.camPosX()), 16);
         int camSecY = Math.floorDiv((int) Math.floor(frame.camPosY()), 16);
@@ -434,30 +387,161 @@ public final class RenderpearlCameraExtractor {
         int tilesY = FrameUniformsLayout.tileCount(h);
         int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
         float maxDistBlocks = Math.max(16.0f, config.maxFrustumDistance() * 16.0f);
+        int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
+                flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
 
-        int effectiveFlags = frame.netherEntityLight()
-                ? (flags | FrameUniformsLayout.FRAME_FLAG_NETHER_ENTITY_LIGHT)
-                : flags;
-
-        return FrameUniformsLayout.FrameUniforms.builder()
-                .camRelViewProj(mat)
-                .frustumPlanes(planes)
-                .cameraSection(camSecX, camSecY, camSecZ,
-                        Math.min(Math.max(0, activeSectionSlots), config.maxResidentSections()))
-                .cameraFrac(camFracX, camFracY, camFracZ, maxDistBlocks)
-                .viewport(w, h, tilesX, tilesY)
-                .binningAndDebug(2_097_152, debugModeId, effectiveFlags, config.maxSetupQuads())
-                .timingAndClip(elapsedSeconds, config.nearEpsilon(), config.bobMargin(), maxWorkItemsPerBin)
-                .hiZ(hiZMode, hiZMipCount, w, h)
-                .lodTuning(microMaxPixels, microCutoutMaxPixels,
-                        FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
-                        config.packCutoutLodParams())
-                .activeSectionSlotCap(config.maxResidentSections())
-                .build();
+        writeFrameUniformsDirect(
+                dst, byteOffset,
+                frame.camRelViewProj(),
+                camSecX, camSecY, camSecZ,
+                Math.min(Math.max(0, activeSectionSlots), config.maxResidentSections()),
+                camFracX, camFracY, camFracZ, maxDistBlocks,
+                w, h, tilesX, tilesY,
+                debugModeId, effectiveFlags, config.maxSetupQuads(),
+                elapsedSeconds, config.nearEpsilon(), config.bobMargin(), maxWorkItemsPerBin,
+                hiZMode, hiZMipCount,
+                microMaxPixels, microCutoutMaxPixels,
+                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
+                config.packCutoutLodParams(),
+                config.maxResidentSections());
     }
 
     /**
-     * Builds a camera-relative {@link FrameUniformsLayout.FrameUniforms} using the HUD projection
+     * Zero-allocation Hand {@code FrameUniforms} serializer writing 272 bytes directly into
+     * {@code dst} at {@code byteOffset} using caller-owned matrix scratch instances.
+     */
+    public static void writeHandFrameUniforms(
+            CapturedCameraFrame frame,
+            Matrix4f rawHudProjection,
+            TerrainConfig config,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            Matrix4f scratchProj,
+            Matrix4f scratchCombined,
+            ByteBuffer dst,
+            int byteOffset
+    ) {
+        Objects.requireNonNull(frame, "frame");
+        Objects.requireNonNull(config, "config");
+        Objects.requireNonNull(scratchProj, "scratchProj");
+        Objects.requireNonNull(scratchCombined, "scratchCombined");
+
+        if (rawHudProjection != null) {
+            ensureReversedZProjection(rawHudProjection, scratchProj);
+            scratchCombined.set(scratchProj).mul(frame.viewRotation());
+        } else {
+            scratchCombined.set(frame.camRelViewProj());
+        }
+
+        int w = Math.max(1, frame.viewportWidth());
+        int h = Math.max(1, frame.viewportHeight());
+        int tilesX = FrameUniformsLayout.tileCount(w);
+        int tilesY = FrameUniformsLayout.tileCount(h);
+        int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
+        int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
+                flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
+
+        writeFrameUniformsDirect(
+                dst, byteOffset,
+                scratchCombined,
+                0, 0, 0, 0,
+                0.0f, 0.0f, 0.0f, Math.max(64.0f, frame.depthFar()),
+                w, h, tilesX, tilesY,
+                debugModeId, effectiveFlags, config.maxSetupQuads(),
+                elapsedSeconds, Math.min(config.nearEpsilon(), 0.02f), config.bobMargin(), maxWorkItemsPerBin,
+                0, hiZMipCount,
+                microMaxPixels, microCutoutMaxPixels,
+                FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
+                config.packCutoutLodParams(),
+                0);
+    }
+
+    private static void writeFrameUniformsDirect(
+            ByteBuffer dst,
+            int byteOffset,
+            Matrix4f combined,
+            int camSecX, int camSecY, int camSecZ, int activeSectionSlots,
+            float camFracX, float camFracY, float camFracZ, float maxDistBlocks,
+            int w, int h, int tilesX, int tilesY,
+            int debugModeId, int effectiveFlags, int maxSetupQuads,
+            float elapsedSeconds, float nearEpsilon, float bobMargin, float maxWorkItemsPerBin,
+            int hiZMode, int hiZMipCount,
+            int microMaxPixels, int microCutoutMaxPixels,
+            int packedFocalGain, int packedCutoutParams, int activeSectionSlotCap
+    ) {
+        // Write 16 column-major floats directly via putFloat instead of JOML Matrix4f.get(..., ByteBuffer),
+        // whose MemUtilUnsafe path crashes on JDK 25 when accessing Buffer.address via Unsafe.
+        int matOff = byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ;
+        dst.putFloat(matOff, combined.m00());
+        dst.putFloat(matOff + 4, combined.m01());
+        dst.putFloat(matOff + 8, combined.m02());
+        dst.putFloat(matOff + 12, combined.m03());
+        dst.putFloat(matOff + 16, combined.m10());
+        dst.putFloat(matOff + 20, combined.m11());
+        dst.putFloat(matOff + 24, combined.m12());
+        dst.putFloat(matOff + 28, combined.m13());
+        dst.putFloat(matOff + 32, combined.m20());
+        dst.putFloat(matOff + 36, combined.m21());
+        dst.putFloat(matOff + 40, combined.m22());
+        dst.putFloat(matOff + 44, combined.m23());
+        dst.putFloat(matOff + 48, combined.m30());
+        dst.putFloat(matOff + 52, combined.m31());
+        dst.putFloat(matOff + 56, combined.m32());
+        dst.putFloat(matOff + 60, combined.m33());
+        writeReversedZFrustumPlanes(combined, dst, byteOffset + FrameUniformsLayout.OFFSET_FRUSTUM_PLANES);
+        FrameUniformsLayout.writeScalarBlocks(
+                dst, byteOffset,
+                camSecX, camSecY, camSecZ, activeSectionSlots,
+                camFracX, camFracY, camFracZ, maxDistBlocks,
+                w, h, tilesX, tilesY,
+                2_097_152, debugModeId, effectiveFlags, maxSetupQuads,
+                elapsedSeconds, nearEpsilon, bobMargin, maxWorkItemsPerBin,
+                hiZMode, hiZMipCount, w, h,
+                microMaxPixels, microCutoutMaxPixels, packedFocalGain, packedCutoutParams,
+                activeSectionSlotCap);
+    }
+
+    /** Cold-path immutable {@link FrameUniformsLayout.FrameUniforms} builder (tests &amp; repro). */
+    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
+            CapturedCameraFrame frame,
+            TerrainConfig config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin
+    ) {
+        return buildFrameUniforms(
+                frame, config, activeSectionSlots, debugModeId, flags, elapsedSeconds,
+                maxWorkItemsPerBin, 0, DEFAULT_MICRO_MAX_PIXELS, DEFAULT_MICRO_CUTOUT_MAX_PIXELS);
+    }
+
+    /** Cold-path immutable {@link FrameUniformsLayout.FrameUniforms} builder (tests &amp; repro). */
+    public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
+            CapturedCameraFrame frame,
+            TerrainConfig config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int hiZMode,
+            int microMaxPixels,
+            int microCutoutMaxPixels
+    ) {
+        ByteBuffer tmp = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeWorldFrameUniforms(
+                frame, config, activeSectionSlots, debugModeId, flags, elapsedSeconds,
+                maxWorkItemsPerBin, hiZMode, microMaxPixels, microCutoutMaxPixels, tmp, 0);
+        return FrameUniformsLayout.readFrom(tmp, 0);
+    }
+
+    /**
+     * Cold-path immutable {@link FrameUniformsLayout.FrameUniforms} builder using the HUD projection
      * matrix ({@code GameRenderer.hudProjection}, {@code 0.05f} near plane) for the Stream 2 hand sub-frame.
      */
     public static FrameUniformsLayout.FrameUniforms buildHandFrameUniforms(
@@ -471,35 +555,12 @@ public final class RenderpearlCameraExtractor {
             int microMaxPixels,
             int microCutoutMaxPixels
     ) {
-        Objects.requireNonNull(frame, "frame");
-        Objects.requireNonNull(config, "config");
-        Matrix4f hudProj = rawHudProjection != null
-                ? ensureReversedZProjection(rawHudProjection)
-                : new Matrix4f(frame.camRelViewProj());
-        Matrix4f combined = rawHudProjection != null
-                ? new Matrix4f(hudProj).mul(frame.viewRotation())
-                : hudProj;
-        float[] mat = new float[16];
-        combined.get(mat);
-        float[] planes = extractReversedZFrustumPlanes(combined);
-        int w = Math.max(1, frame.viewportWidth());
-        int h = Math.max(1, frame.viewportHeight());
-        int effectiveFlags = frame.netherEntityLight()
-                ? (flags | FrameUniformsLayout.FRAME_FLAG_NETHER_ENTITY_LIGHT)
-                : flags;
-        return FrameUniformsLayout.FrameUniforms.builder()
-                .camRelViewProj(mat)
-                .frustumPlanes(planes)
-                .cameraSection(0, 0, 0, 0)
-                .cameraFrac(0.0f, 0.0f, 0.0f, Math.max(64.0f, frame.depthFar()))
-                .viewport(w, h)
-                .binningAndDebug(2_097_152, debugModeId, effectiveFlags, config.maxSetupQuads())
-                .timingAndClip(elapsedSeconds, Math.min(config.nearEpsilon(), 0.02f), config.bobMargin(), maxWorkItemsPerBin)
-                .hiZ(0, Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h))), w, h)
-                .lodTuning(microMaxPixels, microCutoutMaxPixels,
-                        FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
-                        config.packCutoutLodParams())
-                .build();
+        ByteBuffer tmp = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeHandFrameUniforms(
+                frame, rawHudProjection, config, debugModeId, flags, elapsedSeconds,
+                maxWorkItemsPerBin, microMaxPixels, microCutoutMaxPixels,
+                new Matrix4f(), new Matrix4f(), tmp, 0);
+        return FrameUniformsLayout.readFrom(tmp, 0);
     }
 
     /**
@@ -573,6 +634,27 @@ public final class RenderpearlCameraExtractor {
         float[] planes = new float[24];
         extractReversedZFrustumPlanes(m, planes);
         return planes;
+    }
+
+    /**
+     * Zero-allocation variant writing 6 normalized Vulkan Reversed-Z frustum planes directly into
+     * {@code dst} starting at {@code planeByteOffset} (96 bytes).
+     */
+    public static void writeReversedZFrustumPlanes(Matrix4f m, ByteBuffer dst, int planeByteOffset) {
+        Objects.requireNonNull(m, "m");
+        Objects.requireNonNull(dst, "dst");
+        FrameUniformsLayout.writeNormalizedPlane(
+                dst, planeByteOffset, m.m03() + m.m00(), m.m13() + m.m10(), m.m23() + m.m20(), m.m33() + m.m30());
+        FrameUniformsLayout.writeNormalizedPlane(
+                dst, planeByteOffset + 16, m.m03() - m.m00(), m.m13() - m.m10(), m.m23() - m.m20(), m.m33() - m.m30());
+        FrameUniformsLayout.writeNormalizedPlane(
+                dst, planeByteOffset + 32, m.m03() + m.m01(), m.m13() + m.m11(), m.m23() + m.m21(), m.m33() + m.m31());
+        FrameUniformsLayout.writeNormalizedPlane(
+                dst, planeByteOffset + 48, m.m03() - m.m01(), m.m13() - m.m11(), m.m23() - m.m21(), m.m33() - m.m31());
+        FrameUniformsLayout.writeNormalizedPlane(
+                dst, planeByteOffset + 64, m.m03() - m.m02(), m.m13() - m.m12(), m.m23() - m.m22(), m.m33() - m.m32());
+        FrameUniformsLayout.writeNormalizedPlane(
+                dst, planeByteOffset + 80, m.m02(), m.m12(), m.m22(), m.m32());
     }
 
     /**

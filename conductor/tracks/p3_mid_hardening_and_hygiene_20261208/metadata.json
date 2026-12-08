@@ -1,0 +1,8 @@
+{
+  "track_id": "p3_mid_hardening_and_hygiene_20261208",
+  "type": "chore",
+  "status": "new",
+  "created_at": "2026-12-08T23:56:00+08:00",
+  "updated_at": "2026-12-08T23:56:00+08:00",
+  "description": "P3-Mid Checkpoint Hardening ([DEC-20261208-04]): executes between P3 Phase 2 (329f8e3f) and P3 Phase 3. Closes the HeadlessVulkanGpuSmokeTest kEnableTierATextures=0 CI blind spot (<=64 VGPR & 0 B LocalMem under production Tier-A), fixes quad_setup_dynamic.slang uFrame LDC copy, adds L2 + live E2A TierATextureCoordinator reload/cancel/pack-swap deadlock soak, collapses SubchunkExtractor.BlockClassification 5 telescoping constructors onto BlockStateDescriptorTable, seals voxelc_api.slang transitive __exported import firewall, and clears stale PAUSED_DUAL_TIER_ALLOWLIST, ClientFramePipeline raw VK10 probe, and dead V2 FrameUniformsLayout packers."
+}

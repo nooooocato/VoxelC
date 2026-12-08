@@ -153,6 +153,26 @@ public final class GpuScreenHomographyMath {
         };
     }
 
+    /** Exact mirror of {@code material_eval.slang::applyD4UvAndDerivs} for UV screen-space derivatives. */
+    public static float[] applyD4UvDeriv(float du, float dv, int rawTransform) {
+        int rot = rawTransform & 0x3;
+        int flipU = (rawTransform >>> 2) & 0x1;
+        int flipV = (rawTransform >>> 3) & 0x1;
+        if (flipU != 0 && flipV != 0) {
+            rot = (rot + 2) & 0x3;
+            flipU = 0;
+            flipV = 0;
+        }
+        float dx = flipU != 0 ? -du : du;
+        float dy = flipV != 0 ? -dv : dv;
+        return switch (rot) {
+            case 1 -> new float[]{-dy, dx};
+            case 2 -> new float[]{-dx, -dy};
+            case 3 -> new float[]{dy, -dx};
+            default -> new float[]{dx, dy};
+        };
+    }
+
     /** Exact mirror of {@code material_eval.slang::selectVariantIndex}. */
     public static int selectVariantIndex(int variantOffset, int variantCount, int worldX, int worldY, int worldZ) {
         if (variantCount <= 1) {

@@ -269,7 +269,7 @@ public enum ComputePassId {
                     .storageImage(EngineGraphResource.OUT_COLOR, ResourceAccessMode.WRITE_STORAGE)
                     .storageImage(EngineGraphResource.OUT_DEPTH, ResourceAccessMode.WRITE_STORAGE)
                     .pushConstants(0)
-                    .bindless(false)
+                    .bindless(true)
                     .build()
     ),
 

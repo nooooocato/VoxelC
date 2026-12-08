@@ -88,7 +88,7 @@ public final class PixelXRayAnalyzer {
                     0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
                     -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
                     MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
-                    "SKY", neighbors, snapshot.stageColors(), md);
+                    "SKY", neighbors, snapshot.stageColors(), PixelXRayReport.LodProbe.NONE, md);
         }
 
         float revZ = VisBuffer64.unpackRevZ(centerVis);
@@ -172,11 +172,29 @@ public final class PixelXRayAnalyzer {
         float texU = stU;
         float texV = stV;
         String tierInfo = "UNKNOWN";
+        PixelXRayReport.LodProbe lodProbe = PixelXRayReport.LodProbe.NONE;
+        float dstDxU = basis.stSignU() * solved.duDx() * q.width();
+        float dstDxV = basis.stSignV() * solved.dvDx() * q.height();
+        float dstDyU = basis.stSignU() * solved.duDy() * q.width();
+        float dstDyV = basis.stSignV() * solved.dvDy() * q.height();
         if (variant != null) {
             float[] d4 = GpuScreenHomographyMath.applyD4Uv(stU, stV, variant.uvTransform());
-            texU = variant.uvMinU() + d4[0] * (variant.uvMaxU() - variant.uvMinU());
-            texV = variant.uvMinV() + d4[1] * (variant.uvMaxV() - variant.uvMinV());
-            tierInfo = describeTextureHandle(variant.colorTexHandle());
+            float uvSpanU = variant.uvMaxU() - variant.uvMinU();
+            float uvSpanV = variant.uvMaxV() - variant.uvMinV();
+            texU = variant.uvMinU() + d4[0] * uvSpanU;
+            texV = variant.uvMinV() + d4[1] * uvSpanV;
+            PackedTextureHandle handle = variant.colorTexHandle();
+            tierInfo = describeTextureHandle(handle);
+            float[] d4Dx = GpuScreenHomographyMath.applyD4UvDeriv(dstDxU, dstDxV, variant.uvTransform());
+            float[] d4Dy = GpuScreenHomographyMath.applyD4UvDeriv(dstDyU, dstDyV, variant.uvTransform());
+            PixelXRaySnapshot.TextureDims dims = resolveTextureDims(snap, handle);
+            if (dims != null) {
+                float sx = (handle == null || handle.isTierB()) ? uvSpanU : 1.0f;
+                float sy = (handle == null || handle.isTierB()) ? uvSpanV : 1.0f;
+                lodProbe = PixelXRayReport.LodProbe.compute(
+                        d4Dx[0] * sx, d4Dx[1] * sy, d4Dy[0] * sx, d4Dy[1] * sy,
+                        dims.width(), dims.height(), dims.mipCount());
+            }
         } else if (mat != null) {
             tierInfo = describeTextureHandle(mat.colorTexHandle());
         }
@@ -192,7 +210,7 @@ public final class PixelXRayAnalyzer {
         String md = buildMarkdown("STREAM_0_VOXEL", x, y, revZ, payload40, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, q.materialId(), tierInfo, light[0], light[1],
-                0, 0, MacroMaskHeaderLayout.MaskClassification.OPAQUE, -1, -1);
+                0, 0, MacroMaskHeaderLayout.MaskClassification.OPAQUE, -1, -1, lodProbe);
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
@@ -202,7 +220,7 @@ public final class PixelXRayAnalyzer {
                 q.materialId(), varIdx, mat != null ? mat.tintType() : 0, biomeArgb,
                 light[0], light[1], GeneralQuadLayout.LAYER_OPAQUE, 0, 0, -1, -1,
                 MacroMaskHeaderLayout.MaskClassification.OPAQUE,
-                tierInfo, neighbors, snap.stageColors(), md);
+                tierInfo, neighbors, snap.stageColors(), lodProbe, md);
     }
 
     private static PixelXRayReport analyzeStream1General(
@@ -259,8 +277,29 @@ public final class PixelXRayAnalyzer {
                 ? (sidecar.lodMeta() & StaticGeneralLodSidecarLayout.LOD_PROFILE_MASK)
                 : 0;
 
-        int[] light;
+        float spanU = 1.0f;
+        float spanV = 1.0f;
         boolean useSmoothLightGrid = (gq.packedMeta() & GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID) != 0;
+        if (useSmoothLightGrid && (gq.bakedShadeOrAux() & 0xFFFF) != 0) {
+            spanU *= (gq.bakedShadeOrAux() & 0xFF);
+            spanV *= ((gq.bakedShadeOrAux() >>> 8) & 0xFF);
+        }
+        if (sidecar != null) {
+            int greedyU = ((sidecar.lodMeta() >>> StaticGeneralLodSidecarLayout.GREEDY_SPAN_U_SHIFT)
+                    & StaticGeneralLodSidecarLayout.GREEDY_SPAN_MASK) + 1;
+            int greedyV = ((sidecar.lodMeta() >>> StaticGeneralLodSidecarLayout.GREEDY_SPAN_V_SHIFT)
+                    & StaticGeneralLodSidecarLayout.GREEDY_SPAN_MASK) + 1;
+            spanU *= greedyU;
+            spanV *= greedyV;
+        }
+        float evalDuDx = solved.duDx() * spanU;
+        float evalDvDx = solved.dvDx() * spanV;
+        float evalDuDy = solved.duDy() * spanU;
+        float evalDvDy = solved.dvDy() * spanV;
+        PixelXRayReport.LodProbe lodProbe = computeGeneralLodProbe(
+                snap, gq, evalDuDx, evalDvDx, evalDuDy, evalDvDy, mat != null ? mat.colorTexHandle() : null);
+
+        int[] light;
         if (hasBakedLight || useSmoothLightGrid) {
             int localX = (int) Math.floor(gq.ox() + gq.ux() * solved.u() + gq.vx() * solved.v());
             int localY = (int) Math.floor(gq.oy() + gq.uy() * solved.u() + gq.vy() * solved.v());
@@ -274,7 +313,7 @@ public final class PixelXRayAnalyzer {
         String md = buildMarkdown("STREAM_1_STATIC_GENERAL", x, y, revZ, payload40, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, matId, tierInfo, light[0], light[1],
-                renderLayer, lodProfileId, maskSample.classification(), maskSample.tx(), maskSample.ty());
+                renderLayer, lodProfileId, maskSample.classification(), maskSample.tx(), maskSample.ty(), lodProbe);
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
@@ -284,7 +323,7 @@ public final class PixelXRayAnalyzer {
                 matId, -1, mat != null ? mat.tintType() : 0, gq.packedColor(),
                 light[0], light[1], renderLayer, lodProfileId, maskId,
                 maskSample.tx(), maskSample.ty(), maskSample.classification(),
-                tierInfo, neighbors, snap.stageColors(), md);
+                tierInfo, neighbors, snap.stageColors(), lodProbe, md);
     }
 
     private static PixelXRayReport analyzeStream2Dynamic(
@@ -319,11 +358,14 @@ public final class PixelXRayAnalyzer {
         int blockLight = gq.packedLight() & 0xFF;
         int skyLight = (gq.packedLight() >>> 8) & 0xFF;
         String tierInfo = "TIER_B(bindlessSlot=" + bindlessSlot + ")";
+        PixelXRayReport.LodProbe lodProbe = computeGeneralLodProbe(
+                snap, gq, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
+                PackedTextureHandle.tierB(bindlessSlot));
 
         String md = buildMarkdown("STREAM_2_DYNAMIC", x, y, revZ, payload40, -1, dynIdx,
                 0, 0, 0, worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, -1, tierInfo, blockLight, skyLight,
-                renderLayer, 0, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE, -1, -1);
+                renderLayer, 0, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE, -1, -1, lodProbe);
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
@@ -332,7 +374,7 @@ public final class PixelXRayAnalyzer {
                 solved.u(), solved.v(), texU, texV, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
                 -1, -1, 0, gq.packedColor(), blockLight, skyLight, renderLayer, 0, 0, -1, -1,
                 MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
-                tierInfo, neighbors, snap.stageColors(), md);
+                tierInfo, neighbors, snap.stageColors(), lodProbe, md);
     }
 
     private static PixelXRayReport partialMissingSliceReport(
@@ -347,7 +389,7 @@ public final class PixelXRayAnalyzer {
                 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
                 -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
                 MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
-                "", neighbors, snap.stageColors(),
+                "", neighbors, snap.stageColors(), PixelXRayReport.LodProbe.NONE,
                 "### Pixel X-Ray Partial (ARENA_SLICE_MISSING)\n- " + msg);
     }
 
@@ -391,22 +433,59 @@ public final class PixelXRayAnalyzer {
         return "TIER_A(pool=" + handle.tierAPoolId() + ",layer=" + handle.tierABaseLayer() + ")";
     }
 
+    private static PixelXRaySnapshot.TextureDims resolveTextureDims(
+            PixelXRaySnapshot snap, PackedTextureHandle handle) {
+        if (handle == null) {
+            return null;
+        }
+        if (handle.isTierB()) {
+            int slot = handle.tierBBindlessSlot();
+            return slot == 0 ? snap.blockAtlasDims() : snap.bindlessTex2DDims(slot);
+        }
+        return snap.tierAColorPoolDims(handle.tierAPoolId());
+    }
+
+    private static PixelXRayReport.LodProbe computeGeneralLodProbe(
+            PixelXRaySnapshot snap,
+            PixelXRaySnapshot.GeneralQuadInfo gq,
+            float duDx, float dvDx, float duDy, float dvDy,
+            PackedTextureHandle handle) {
+        PixelXRaySnapshot.TextureDims dims = resolveTextureDims(snap, handle);
+        if (dims == null) {
+            return PixelXRayReport.LodProbe.NONE;
+        }
+        float dtexDxU = gq.uvUx() * duDx + gq.uvVx() * dvDx;
+        float dtexDxV = gq.uvUy() * duDx + gq.uvVy() * dvDx;
+        float dtexDyU = gq.uvUx() * duDy + gq.uvVx() * dvDy;
+        float dtexDyV = gq.uvUy() * duDy + gq.uvVy() * dvDy;
+        return PixelXRayReport.LodProbe.compute(
+                dtexDxU, dtexDxV, dtexDyU, dtexDyV,
+                dims.width(), dims.height(), dims.mipCount());
+    }
+
     private static String buildMarkdown(
             String streamName, int x, int y, float revZ, long payload40, int ownerSlot, int idx,
             int secX, int secY, int secZ, double wx, double wy, double wz,
             float pu, float pv, float tu, float tv, int matId, String tierInfo,
             int blockLight, int skyLight, int renderLayer, int lodProfileId,
-            MacroMaskHeaderLayout.MaskClassification maskClass, int maskTx, int maskTy) {
+            MacroMaskHeaderLayout.MaskClassification maskClass, int maskTx, int maskTy,
+            PixelXRayReport.LodProbe lodProbe) {
+        String lodLine = (lodProbe != null && Float.isFinite(lodProbe.computedMipLod()))
+                ? String.format(Locale.ROOT, "lod=%.3f | band=`%s` | tex=`%dx%d` mips=%d | clipmapLod=%d",
+                lodProbe.computedMipLod(), lodProbe.mipBand(),
+                lodProbe.texelWidth(), lodProbe.texelHeight(), lodProbe.mipCount(), lodProbe.clipmapLod())
+                : "NONE (clipmapLod=-1)";
         return String.format(Locale.ROOT, """
                 ### Pixel X-Ray (%d, %d) Tile (%d, %d)
                 - **Stream**: `%s` | `payload40=0x%010X` | `ownerSlot=%d` | `index=%d` | `revZ=%.6f`
                 - **World**: `(%.3f, %.3f, %.3f)` | Section `(%d, %d, %d)`
                 - **UV**: plane=`(%.4f, %.4f)` tex=`(%.4f, %.4f)`
                 - **Material**: `matId=%d` | `%s` | `layer=%d` | `lodProfile=%d`
+                - **LodProbe**: %s
                 - **Light**: `block=%d`, `sky=%d` | **CutoutMask**: `%s` cell=`(%d, %d)`
                 """,
                 x, y, x >> 5, y >> 5, streamName, payload40, ownerSlot, idx, revZ,
                 wx, wy, wz, secX, secY, secZ, pu, pv, tu, tv, matId, tierInfo,
-                renderLayer, lodProfileId, blockLight, skyLight, maskClass, maskTx, maskTy);
+                renderLayer, lodProfileId, lodLine, blockLight, skyLight, maskClass, maskTx, maskTy);
     }
 }

@@ -1,6 +1,7 @@
 package dev.voxelc.debug.fabric.xray;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
@@ -209,6 +210,7 @@ public final class PixelXRayJsonFormatter {
         g.addProperty("renderLayer", gpu.renderLayer());
         g.addProperty("lodProfileId", gpu.lodProfileId());
         g.addProperty("cutoutMaskClassification", gpu.cutoutMaskClassification().name());
+        g.add("lodProbe", buildLodProbeJson(gpu.lodProbe()));
         JsonObject stages = new JsonObject();
         for (Map.Entry<String, float[]> e : gpu.stageColors().entrySet()) {
             JsonArray rgba = new JsonArray();
@@ -230,6 +232,22 @@ public final class PixelXRayJsonFormatter {
         }
         g.add("neighborhood3x3", nb);
         return g;
+    }
+
+    private static JsonObject buildLodProbeJson(PixelXRayReport.LodProbe probe) {
+        PixelXRayReport.LodProbe lp = probe != null ? probe : PixelXRayReport.LodProbe.NONE;
+        JsonObject obj = new JsonObject();
+        if (Float.isFinite(lp.computedMipLod())) {
+            obj.addProperty("computedMipLod", lp.computedMipLod());
+        } else {
+            obj.add("computedMipLod", JsonNull.INSTANCE);
+        }
+        obj.addProperty("mipCount", lp.mipCount());
+        obj.addProperty("texelWidth", lp.texelWidth());
+        obj.addProperty("texelHeight", lp.texelHeight());
+        obj.addProperty("mipBand", lp.mipBand());
+        obj.addProperty("clipmapLod", lp.clipmapLod());
+        return obj;
     }
 
     private static JsonObject buildCpuJson(CpuPixelRaycastReconciler.CpuRaycastHit cpu) {

@@ -23,9 +23,10 @@ class DebugViewModeTest {
                 DebugViewMode.UV_AO,
                 DebugViewMode.HIZ_PYRAMID,
                 DebugViewMode.WIREFRAME,
+                DebugViewMode.TEXTURE_MIP_LOD,
                 DebugViewMode.WHITE_AO
         );
-        assertEquals(10, DebugViewMode.values().length);
+        assertEquals(11, DebugViewMode.values().length);
         assertEquals(expectedOrder, List.of(DebugViewMode.values()));
     }
 
@@ -40,6 +41,7 @@ class DebugViewModeTest {
         assertMode(DebugViewMode.UV_AO, 7, DebugViewMode.BlitBranch.DEBUG_BLIT, false, true, false, true);
         assertMode(DebugViewMode.HIZ_PYRAMID, 8, DebugViewMode.BlitBranch.DEBUG_BLIT, false, true, false, false);
         assertMode(DebugViewMode.WIREFRAME, 9, DebugViewMode.BlitBranch.DEBUG_BLIT, false, true, false, true);
+        assertMode(DebugViewMode.TEXTURE_MIP_LOD, 11, DebugViewMode.BlitBranch.DEBUG_BLIT, false, true, false, false);
         assertMode(DebugViewMode.WHITE_AO, 10, DebugViewMode.BlitBranch.SHADED_SPLIT, true, false, true, true);
     }
 
@@ -71,12 +73,14 @@ class DebugViewModeTest {
     void parsesByNameIgnoreCaseAndShaderModeId() {
         assertEquals(Optional.of(DebugViewMode.SHADED), DebugViewMode.fromNameIgnoreCase("shaded"));
         assertEquals(Optional.of(DebugViewMode.SECTION_BOUNDARY), DebugViewMode.fromNameIgnoreCase("Section_Boundary"));
+        assertEquals(Optional.of(DebugViewMode.TEXTURE_MIP_LOD), DebugViewMode.fromNameIgnoreCase("texture_mip_lod"));
         assertEquals(Optional.empty(), DebugViewMode.fromNameIgnoreCase("PHASE1_OVERLAY"));
         assertEquals(Optional.empty(), DebugViewMode.fromNameIgnoreCase(null));
 
         assertEquals(Optional.of(DebugViewMode.OFF), DebugViewMode.fromShaderModeId(0));
         assertEquals(Optional.of(DebugViewMode.SHADED), DebugViewMode.fromShaderModeId(5));
         assertEquals(Optional.of(DebugViewMode.WHITE_AO), DebugViewMode.fromShaderModeId(10));
+        assertEquals(Optional.of(DebugViewMode.TEXTURE_MIP_LOD), DebugViewMode.fromShaderModeId(11));
         assertEquals(Optional.empty(), DebugViewMode.fromShaderModeId(4));
         assertEquals(Optional.empty(), DebugViewMode.fromShaderModeId(-1));
     }

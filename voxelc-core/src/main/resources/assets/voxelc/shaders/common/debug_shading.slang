@@ -93,3 +93,48 @@ public float4 evalGeneralQuadDebugColor(
     let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
     return float4(hashMaterialColor(slot * 2654435761u), translucent ? 0.55 : 0.85);
 }
+
+// Standalone cold-pass Material Texture Mip LOD heatmap (called ONLY by debug_blit.slang,
+// never referenced by hot shading passes blit_voxel, blit_general, or raster_translucent).
+// Encoding (FR-4.1):
+//   lod < 0             -> Blue ramp (magnification)
+//   0 <= lod <= maxMip  -> Discrete/smooth Green -> Yellow-Amber bands per integer mip level
+//   lod > maxMip        -> Vivid Red warning (mip chain exhausted / aliasing risk)
+//   Overlay pattern     -> Subtle 2x2 pixel checker (Tier A) vs 4px diagonal stripe (Tier B)
+public float3 evalTextureMipLodHeatmap(float lod, uint mipCount, bool isTierA, uint2 pixelCoord)
+{
+    let maxMip = float(max(mipCount, 1u) - 1u);
+    var rgb = float3(0.0, 0.0, 0.0);
+    if (lod < 0.0)
+    {
+        let t = saturate(1.0 + lod * 0.25);
+        rgb = lerp(float3(0.06, 0.18, 0.85), float3(0.18, 0.56, 1.00), t);
+    }
+    else if (lod <= maxMip)
+    {
+        let normDenom = max(maxMip, 1.0);
+        let smoothT = saturate(lod / normDenom);
+        let bandT = saturate(floor(lod) / normDenom);
+        let t = lerp(bandT, smoothT, 0.30);
+        rgb = t < 0.65
+            ? lerp(float3(0.10, 0.82, 0.26), float3(0.96, 0.92, 0.14), t / 0.65)
+            : lerp(float3(0.96, 0.92, 0.14), float3(1.00, 0.58, 0.08), (t - 0.65) / 0.35);
+    }
+    else
+    {
+        let overT = saturate((lod - maxMip) * 0.5);
+        rgb = lerp(float3(0.96, 0.14, 0.12), float3(1.00, 0.05, 0.38), overT);
+    }
+
+    if (isTierA)
+    {
+        let checker = (((pixelCoord.x >> 1u) ^ (pixelCoord.y >> 1u)) & 1u) != 0u;
+        rgb *= checker ? 1.05 : 0.92;
+    }
+    else
+    {
+        let stripe = (((pixelCoord.x + pixelCoord.y) >> 1u) & 1u) != 0u;
+        rgb *= stripe ? 1.08 : 0.84;
+    }
+    return saturate(rgb);
+}

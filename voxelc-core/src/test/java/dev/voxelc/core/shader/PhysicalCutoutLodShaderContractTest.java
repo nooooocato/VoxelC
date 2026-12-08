@@ -232,8 +232,8 @@ final class PhysicalCutoutLodShaderContractTest {
     void onDemandSidecarRemovesFullTableScanDeadHiZAndRestoresExactPidAndCutoutGating() throws IOException {
         assertEquals(7, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.set0Binding(),
                 "STATIC_GENERAL_LOD_SIDECARS must live at fixed Set 0 binding 7");
-        assertFalse(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindless(),
-                "DEBUG_BLIT must keep bindless(false)");
+        assertTrue(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindless(),
+                "DEBUG_BLIT requires bindless(true) for TEXTURE_MIP_LOD Set 2 GetDimensions queries");
         DescriptorPlan rtPlan = ComputePassId.RASTER_TRANSLUCENT.descriptorPlan();
         assertTrue(rtPlan.totalBindings() <= 10,
                 "RASTER_TRANSLUCENT Set 1 push bindings must stay <= 10 (got " + rtPlan.totalBindings() + ")");

@@ -45,6 +45,16 @@ public final class PixelXRaySnapshot {
     public record StaticPrimKey(int ownerSlot, int localIndex) {
     }
 
+    /** Texture mip-chain metadata {@code (width, height, mipCount)} for CPU↔GPU Mip LOD parity. */
+    public record TextureDims(int width, int height, int mipCount) {
+        public TextureDims {
+            if (width <= 0 || height <= 0 || mipCount <= 0) {
+                throw new IllegalArgumentException(
+                        "TextureDims must be positive: " + width + "x" + height + " mips=" + mipCount);
+            }
+        }
+    }
+
     private final int viewportWidth;
     private final int viewportHeight;
     private final float[] camRelViewProj;
@@ -66,6 +76,9 @@ public final class PixelXRaySnapshot {
     private final Map<Integer, byte[]> lightGrids;
     private final Map<Integer, int[]> biomePalettes;
     private final Map<String, float[]> stageColors;
+    private final TextureDims blockAtlasDims;
+    private final Map<Integer, TextureDims> tierAColorPoolDims;
+    private final Map<Integer, TextureDims> bindlessTex2DDims;
 
     private PixelXRaySnapshot(Builder b) {
         this.viewportWidth = b.viewportWidth;
@@ -93,6 +106,9 @@ public final class PixelXRaySnapshot {
             copiedStages.put(e.getKey(), e.getValue().clone());
         }
         this.stageColors = Map.copyOf(copiedStages);
+        this.blockAtlasDims = b.blockAtlasDims;
+        this.tierAColorPoolDims = Map.copyOf(b.tierAColorPoolDims);
+        this.bindlessTex2DDims = Map.copyOf(b.bindlessTex2DDims);
     }
 
     public int viewportWidth() { return viewportWidth; }
@@ -118,6 +134,9 @@ public final class PixelXRaySnapshot {
     public byte[] lightGrid(int slot) { return lightGrids.get(slot); }
     public int[] biomePalette(int ownerSlot) { return biomePalettes.get(ownerSlot); }
     public Map<String, float[]> stageColors() { return stageColors; }
+    public TextureDims blockAtlasDims() { return blockAtlasDims; }
+    public TextureDims tierAColorPoolDims(int poolId) { return tierAColorPoolDims.get(poolId); }
+    public TextureDims bindlessTex2DDims(int slot) { return bindlessTex2DDims.get(slot); }
 
     /** Fluent builder for {@link PixelXRaySnapshot}. */
     public static final class Builder {
@@ -142,6 +161,9 @@ public final class PixelXRaySnapshot {
         private final Map<Integer, byte[]> lightGrids = new LinkedHashMap<>();
         private final Map<Integer, int[]> biomePalettes = new LinkedHashMap<>();
         private final Map<String, float[]> stageColors = new LinkedHashMap<>();
+        private TextureDims blockAtlasDims;
+        private final Map<Integer, TextureDims> tierAColorPoolDims = new LinkedHashMap<>();
+        private final Map<Integer, TextureDims> bindlessTex2DDims = new LinkedHashMap<>();
 
         public Builder(int viewportWidth, int viewportHeight, float[] camRelViewProj) {
             if (viewportWidth <= 0 || viewportHeight <= 0) {
@@ -239,6 +261,21 @@ public final class PixelXRaySnapshot {
         public Builder stageColor(String stageName, float[] rgba) {
             this.stageColors.put(Objects.requireNonNull(stageName, "stageName"),
                     Objects.requireNonNull(rgba, "rgba").clone());
+            return this;
+        }
+
+        public Builder blockAtlasDims(TextureDims dims) {
+            this.blockAtlasDims = dims;
+            return this;
+        }
+
+        public Builder tierAColorPoolDims(int poolId, TextureDims dims) {
+            this.tierAColorPoolDims.put(poolId, Objects.requireNonNull(dims, "dims"));
+            return this;
+        }
+
+        public Builder bindlessTex2DDims(int bindlessSlot, TextureDims dims) {
+            this.bindlessTex2DDims.put(bindlessSlot, Objects.requireNonNull(dims, "dims"));
             return this;
         }
 

@@ -1,6 +1,7 @@
 package dev.voxelc.debug.fabric.xray;
 
 import com.google.gson.JsonObject;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.render.ClientFramePipeline;
@@ -33,6 +34,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,6 +44,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 
 /**
  * Live arbitrary-pixel X-ray inspection service handling {@code /api/inspect/pixel}: performs
@@ -166,27 +170,28 @@ public final class ClientPixelXRayService {
             if (VisBuffer64.isSkyVis(centerVis)) {
                 return cpuFuture.thenCompose(cpuHit -> resolveAssignedSlotAsync(cpuHit)
                         .thenApply(assignedSlot -> finalizeReport(
-                                x, y, snapGpuY, expectedVp, snapA, null, vis3x3, assignedSlot,
+                                x, y, snapGpuY, expectedVp, snapA, null, vis3x3, assignedSlot, TextureDimsSnapshot.EMPTY,
                                 fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
                                 fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit, exportPatch)));
             }
 
-            // Pass B: marshal ArenaResidentTracker lookup onto render thread, then read ~7 KiB GPU slices.
-            return runOnRenderThreadAsync(() -> buildTargetedArenaSlices(centerVis))
-                    .thenCompose(slices -> {
-                        if (slices.isEmpty()) {
+            // Pass B: marshal ArenaResidentTracker + texture dimension lookup onto render thread, then read ~7 KiB GPU slices.
+            return runOnRenderThreadAsync(() -> new TargetedPassBPlan(
+                    buildTargetedArenaSlices(centerVis), captureTextureDimsSnapshot()))
+                    .thenCompose(plan -> {
+                        if (plan.slices().isEmpty()) {
                             return cpuFuture.thenCompose(cpuHit -> resolveAssignedSlotAsync(cpuHit)
                                     .thenApply(assignedSlot -> finalizeReport(
-                                            x, y, snapGpuY, expectedVp, snapA, null, vis3x3, assignedSlot,
+                                            x, y, snapGpuY, expectedVp, snapA, null, vis3x3, assignedSlot, plan.textureDims(),
                                             fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
                                             fallbackFracX, fallbackFracY, fallbackFracZ, cpuHit, exportPatch)));
                         }
                         CaptureRequest passBReq = CaptureRequest.multiSlices(
-                                "xray_p2_" + x + "_" + y, "present_transition", slices);
+                                "xray_p2_" + x + "_" + y, "present_transition", plan.slices());
                         return coordinator.armCapture(passBReq).thenCombine(cpuFuture, PassBAndCpu::new)
                                 .thenCompose(pair -> resolveAssignedSlotAsync(pair.cpuHit())
                                         .thenApply(assignedSlot -> finalizeReport(
-                                                x, y, snapGpuY, expectedVp, snapA, pair.snapB(), vis3x3, assignedSlot,
+                                                x, y, snapGpuY, expectedVp, snapA, pair.snapB(), vis3x3, assignedSlot, plan.textureDims(),
                                                 fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
                                                 fallbackFracX, fallbackFracY, fallbackFracZ, pair.cpuHit(), exportPatch)));
                     });
@@ -194,6 +199,43 @@ public final class ClientPixelXRayService {
     }
 
     private record PassBAndCpu(CaptureSnapshot snapB, CpuPixelRaycastReconciler.CpuRaycastHit cpuHit) {
+    }
+
+    private record TargetedPassBPlan(
+            List<CaptureRequest.BufferSliceSpec> slices,
+            TextureDimsSnapshot textureDims) {
+    }
+
+    private record TextureDimsSnapshot(
+            PixelXRaySnapshot.TextureDims blockAtlas,
+            Map<Integer, PixelXRaySnapshot.TextureDims> tierAColorPools) {
+        static final TextureDimsSnapshot EMPTY = new TextureDimsSnapshot(null, Map.of());
+    }
+
+    private TextureDimsSnapshot captureTextureDimsSnapshot() {
+        PixelXRaySnapshot.TextureDims atlasDims = null;
+        Minecraft mc = safeMinecraft();
+        if (mc != null && mc.getTextureManager() != null) {
+            try {
+                AbstractTexture atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+                GpuTexture gpuTex = atlas != null ? atlas.getTexture() : null;
+                if (gpuTex != null && gpuTex.getWidth(0) > 0 && gpuTex.getHeight(0) > 0 && gpuTex.getMipLevels() > 0) {
+                    atlasDims = new PixelXRaySnapshot.TextureDims(
+                            gpuTex.getWidth(0), gpuTex.getHeight(0), gpuTex.getMipLevels());
+                }
+            } catch (Throwable _) {
+                // Keep null atlasDims if texture manager is mid-reload
+            }
+        }
+        Map<Integer, PixelXRaySnapshot.TextureDims> pools = new LinkedHashMap<>();
+        Map<Integer, int[]> rawPools = framePipeline.gpuSession().snapshotTierAColorPoolDimensions();
+        for (Map.Entry<Integer, int[]> e : rawPools.entrySet()) {
+            int[] d = e.getValue();
+            if (d != null && d.length >= 3 && d[0] > 0 && d[1] > 0 && d[2] > 0) {
+                pools.put(e.getKey(), new PixelXRaySnapshot.TextureDims(d[0], d[1], d[2]));
+            }
+        }
+        return new TextureDimsSnapshot(atlasDims, Map.copyOf(pools));
     }
 
     private CompletableFuture<Integer> resolveAssignedSlotAsync(CpuPixelRaycastReconciler.CpuRaycastHit cpuHit) {
@@ -254,6 +296,7 @@ public final class ClientPixelXRayService {
     private String finalizeReport(
             int x, int screenY, int gpuY, int[] expectedVp,
             CaptureSnapshot snapA, CaptureSnapshot snapB, long[] vis3x3, int assignedSlot,
+            TextureDimsSnapshot textureDims,
             float[] fallbackVpMat, int fallbackSecX, int fallbackSecY, int fallbackSecZ,
             float fallbackFracX, float fallbackFracY, float fallbackFracZ,
             CpuPixelRaycastReconciler.CpuRaycastHit cpuHit,
@@ -287,6 +330,14 @@ public final class ClientPixelXRayService {
                 .cameraSection(camSecX, camSecY, camSecZ)
                 .cameraFrac(camFracX, camFracY, camFracZ)
                 .visWindow3x3(vis3x3);
+        if (textureDims != null) {
+            if (textureDims.blockAtlas() != null) {
+                sb.blockAtlasDims(textureDims.blockAtlas());
+            }
+            for (Map.Entry<Integer, PixelXRaySnapshot.TextureDims> e : textureDims.tierAColorPools().entrySet()) {
+                sb.tierAColorPoolDims(e.getKey(), e.getValue());
+            }
+        }
 
         for (Map.Entry<CaptureStage, byte[]> e : snapA.stageColors().entrySet()) {
             float[] rgba = sampleStagePixel(e.getValue(), snapA.width(), x, gpuY, snapA.colorPrecision());

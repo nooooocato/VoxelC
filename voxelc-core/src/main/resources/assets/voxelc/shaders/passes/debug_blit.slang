@@ -6,19 +6,95 @@ import common.visibility;
 import common.packing;
 import common.quad_math;
 import common.cutout_lod;
+import common.material_eval;
 import common.shading_common;
 import common.debug_shading;
 import common.frame_bindings;
+import common.bindless_bindings;
 
 // Pass 4c: Debug view blit covering Modes 1, 2, 3, 6 (SECTION_BOUNDARY),
-// 7 (UV_AO with fixed CCW unpackCornerAo), 8 (HIZ_PYRAMID), and 9 (WIREFRAME)
-// (Spec 3.2, 3.4, 5.1 #3).
+// 7 (UV_AO with fixed CCW unpackCornerAo), 8 (HIZ_PYRAMID), 9 (WIREFRAME),
+// and 11 (TEXTURE_MIP_LOD) (Spec 3.2, 3.4, FR-4.1).
 
 [[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
 [[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(2, 1)]] Sampler2D<float> uHiZSampler;
 [[vk::binding(3, 1)]] RWTexture2D<float4> uOutColor;
 [[vk::binding(4, 1)]] RWTexture2D<float> uOutDepth;
+
+void queryTextureDims(
+    uint texHandle,
+    bool staticPass,
+    out uint texW,
+    out uint texH,
+    out uint mipCount,
+    out bool isTierA)
+{
+    texW = 1u;
+    texH = 1u;
+    mipCount = 1u;
+    if (kEnableTierATextures != 0u && !isTierBHandle(texHandle))
+    {
+        isTierA = true;
+        let poolId = getTierAPoolId(texHandle);
+        __target_switch
+        {
+        case spirv:
+            uint layers = 1u;
+            if (WaveActiveAllEqual(poolId))
+            {
+                g_ColorArrays[WaveReadLaneFirst(poolId)].GetDimensions(0u, texW, texH, layers, mipCount);
+            }
+            else
+            {
+                g_ColorArrays[NonUniformResourceIndex(poolId)].GetDimensions(0u, texW, texH, layers, mipCount);
+            }
+            break;
+        default:
+            // CUDA PTX proxy lacks SPIR-V OpImageQuerySizeLod/OpImageQueryLevels on combined samplers;
+            // retain uniform-warp poolId dependency for ptxas register/spill analysis.
+            texW = 256u + (poolId & 1u);
+            texH = 256u;
+            mipCount = 9u;
+            break;
+        }
+        return;
+    }
+    isTierA = false;
+    let slot = getTierBBindlessSlot(texHandle);
+    __target_switch
+    {
+    case spirv:
+        if ((staticPass && kEnableStaticBindless == 0u) || slot == 0u)
+        {
+            uBlockAtlas.GetDimensions(0u, texW, texH, mipCount);
+            return;
+        }
+        if (WaveActiveAllEqual(slot))
+        {
+            g_Textures[WaveReadLaneFirst(slot)].GetDimensions(0u, texW, texH, mipCount);
+        }
+        else
+        {
+            g_Textures[NonUniformResourceIndex(slot)].GetDimensions(0u, texW, texH, mipCount);
+        }
+        break;
+    default:
+        texW = 1024u + (slot & 1u);
+        texH = 1024u;
+        mipCount = 5u;
+        break;
+    }
+}
+
+float computeIsotropicMipLod(float2 dUvDx, float2 dUvDy, uint texW, uint texH)
+{
+    let texDim = float2(float(max(texW, 1u)), float(max(texH, 1u)));
+    let dTx = dUvDx * texDim;
+    let dTy = dUvDy * texDim;
+    let rhoSq = max(dot(dTx, dTx), dot(dTy, dTy));
+    return 0.5 * log2(max(rhoSq, 1.0e-12));
+}
 
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
@@ -116,6 +192,11 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
     let payload40 = unpackVisPayload40(packed);
     let streamType = unpackPayloadStreamType(payload40.y);
     var outRgb = float3(0.5, 0.5, 0.5);
+    var mipSampleDx = float2(0.0, 0.0);
+    var mipSampleDy = float2(0.0, 0.0);
+    var mipTexHandle = 0u;
+    var mipStaticPass = false;
+    var mipTierBUvSpan = float2(1.0, 1.0);
 
     if (mode == DEBUG_MODE_REVERSED_Z_DEPTH)
     {
@@ -185,56 +266,68 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         {
             outRgb = lerp(basis.normal * 0.5 + 0.5, hashMaterialColor(unpackQuadMaterialId(q)), 0.35);
         }
-        else if (mode == DEBUG_MODE_UV_AO)
-        {
-            let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
-            let pos = float3(unpackQuadPos(q));
-            let size = float2(unpackQuadSize(q));
-            let quadOrigin = secRel + pos + basis.originOffset;
-            float3 invH0, invH1, invH2;
-            computeInvScreenHomography(
-                quadOrigin, basis.tU * size.x, basis.tV * size.y,
-                uFrame.camRelViewProj, float2(float(width), float(height)),
-                invH0, invH1, invH2);
-            float2 dUvDx, dUvDy;
-            let quadUv = clamp(
-                solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
-                float2(0.0, 0.0), float2(1.0, 1.0));
-            let st = frac(quadUv * size);
-            let ao = evalBilinearCornerAo(unpackQuadCornerAoBits(q), quadUv);
-            let texelGrid = (frac(st.x * 16.0) < 0.08) || (frac(st.y * 16.0) < 0.08);
-            var uvAoCol = float3(st.x, st.y, ao);
-            if (texelGrid)
-            {
-                uvAoCol *= 0.82;
-            }
-            outRgb = uvAoCol;
-        }
         else
         {
-            // Mode 9: WIREFRAME (perspective-correct edge distance in pixels).
+            // Shared plane-space homography for UV_AO, TEXTURE_MIP_LOD, and WIREFRAME (avoids triple-inlining).
             let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
+            let sectionLod = getSectionLod(meta);
+            let lodScale = float(1u << sectionLod);
             let pos = float3(unpackQuadPos(q));
             let size = float2(unpackQuadSize(q));
-            let quadOrigin = secRel + pos + basis.originOffset;
+            let quadOrigin = secRel + (pos + basis.originOffset) * lodScale;
             float3 invH0, invH1, invH2;
             computeInvScreenHomography(
-                quadOrigin, basis.tU, basis.tV,
+                quadOrigin, basis.tU * lodScale, basis.tV * lodScale,
                 uFrame.camRelViewProj, float2(float(width), float(height)),
                 invH0, invH1, invH2);
             float2 dUvDx, dUvDy;
             let uvPlane = solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy);
-            let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
-            let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
-            let minSpanPx = min(size.x / pxScaleU, size.y / pxScaleV);
-            let fade = saturate((minSpanPx - 2.0) / 3.0);
-            let distU = min(uvPlane.x, size.x - uvPlane.x);
-            let distV = min(uvPlane.y, size.y - uvPlane.y);
-            let edgePx = min(distU / pxScaleU, distV / pxScaleV);
-            let wire = (1.0 - smoothstep(0.0, 1.0, edgePx)) * fade;
-            let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(payload40.x ^ (payload40.y * 2654435761u)), 0.55)
-                * (0.55 + 0.45 * dirHintShade(dir));
-            outRgb = lerp(pastel, float3(0.98, 0.98, 0.90), wire);
+            if (mode == DEBUG_MODE_UV_AO)
+            {
+                let tiledUv = clamp(uvPlane, float2(0.0, 0.0), size);
+                let quadUv = tiledUv / size;
+                let st = frac(tiledUv);
+                let ao = evalBilinearCornerAo(unpackQuadCornerAoBits(q), quadUv);
+                let texelGrid = (frac(st.x * 16.0) < 0.08) || (frac(st.y * 16.0) < 0.08);
+                var uvAoCol = float3(st.x, st.y, ao);
+                if (texelGrid)
+                {
+                    uvAoCol *= 0.82;
+                }
+                outRgb = uvAoCol;
+            }
+            else if (mode == DEBUG_MODE_TEXTURE_MIP_LOD)
+            {
+                let tiledUv = clamp(uvPlane, float2(0.0, 0.0), size);
+                let voxelCell = min(floor(tiledUv), size - float2(1.0, 1.0));
+                let localVoxel = int3(pos + basis.tU * voxelCell.x + basis.tV * voxelCell.y);
+                let worldVoxel = meta.sectionCoord * 16 + (localVoxel << sectionLod);
+                let mat = uMaterials[unpackQuadMaterialId(q)];
+                let varIdx = selectVariantIndex(mat.variantOffset, mat.variantCount, worldVoxel);
+                let variant = uMaterialVariants[varIdx];
+                float2 d4Uv;
+                applyD4UvAndDerivs(
+                    float2(0.5, 0.5), basis.stSign * dUvDx, basis.stSign * dUvDy,
+                    variant.uvTransform, d4Uv, mipSampleDx, mipSampleDy);
+                mipTexHandle = variant.colorTexHandle;
+                mipStaticPass = true;
+                mipTierBUvSpan = variant.uvMax - variant.uvMin;
+            }
+            else
+            {
+                // Mode 9: WIREFRAME (perspective-correct edge distance in pixels).
+                let pxScaleU = max(length(float2(dUvDx.x, dUvDy.x)), 1.0e-5);
+                let pxScaleV = max(length(float2(dUvDx.y, dUvDy.y)), 1.0e-5);
+                let minSpanPx = min(size.x / pxScaleU, size.y / pxScaleV);
+                let fade = saturate((minSpanPx - 2.0) / 3.0);
+                let distU = min(uvPlane.x, size.x - uvPlane.x);
+                let distV = min(uvPlane.y, size.y - uvPlane.y);
+                let edgePx = min(distU / pxScaleU, distV / pxScaleV);
+                let wire = (1.0 - smoothstep(0.0, 1.0, edgePx)) * fade;
+                let pastel = lerp(float3(0.42, 0.44, 0.48), hashMaterialColor(payload40.x ^ (payload40.y * 2654435761u)), 0.55)
+                    * (0.55 + 0.45 * dirHintShade(dir));
+                outRgb = lerp(pastel, float3(0.98, 0.98, 0.90), wire);
+            }
         }
     }
     else
@@ -247,12 +340,51 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             solveScreenToPlaneUv(
                 invH.row0, invH.row1, invH.row2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
             float2(0.0, 0.0), float2(1.0, 1.0));
-        let uvDebug = (mode == DEBUG_MODE_UV_AO
-            && (resolved.chainTileSpan.x > 1.0 || resolved.chainTileSpan.y > 1.0))
-            ? frac(uvC * resolved.chainTileSpan)
-            : uvC;
-        outRgb = evalGeneralQuadDebugColor(
-            mode, resolved.gq, payload40, revZ, uvDebug, dUvDx, dUvDy, resolved.isDynamic, false).rgb;
+        if (mode == DEBUG_MODE_TEXTURE_MIP_LOD)
+        {
+            var evalDuvDx = dUvDx;
+            var evalDuvDy = dUvDy;
+            let hasTileRepeat = !resolved.isDynamic
+                && useGeneralSmoothLightGrid(resolved.gq)
+                && (resolved.gq.bakedShadeOrAux & 0xFFFFu) != 0u;
+            let hasTileSpan = !resolved.isDynamic
+                && (resolved.chainTileSpan.x > 1.0 || resolved.chainTileSpan.y > 1.0);
+            if (hasTileRepeat || hasTileSpan)
+            {
+                let baseSpan = hasTileRepeat
+                    ? float2(float(resolved.gq.bakedShadeOrAux & 0xFFu), float((resolved.gq.bakedShadeOrAux >> 8u) & 0xFFu))
+                    : float2(1.0, 1.0);
+                let tileSpan = baseSpan * (hasTileSpan ? resolved.chainTileSpan : float2(1.0, 1.0));
+                evalDuvDx = dUvDx * tileSpan;
+                evalDuvDy = dUvDy * tileSpan;
+            }
+            mipSampleDx = resolved.gq.uvAxisU * evalDuvDx.x + resolved.gq.uvAxisV * evalDuvDx.y;
+            mipSampleDy = resolved.gq.uvAxisU * evalDuvDy.x + resolved.gq.uvAxisV * evalDuvDy.y;
+            mipTexHandle = resolveGeneralTexHandle(resolved.gq, uMaterials);
+        }
+        else
+        {
+            let uvDebug = (mode == DEBUG_MODE_UV_AO
+                && (resolved.chainTileSpan.x > 1.0 || resolved.chainTileSpan.y > 1.0))
+                ? frac(uvC * resolved.chainTileSpan)
+                : uvC;
+            outRgb = evalGeneralQuadDebugColor(
+                mode, resolved.gq, payload40, revZ, uvDebug, dUvDx, dUvDy, resolved.isDynamic, false).rgb;
+        }
+    }
+
+    if (mode == DEBUG_MODE_TEXTURE_MIP_LOD)
+    {
+        uint texW, texH, mipCount;
+        bool isTierA;
+        queryTextureDims(mipTexHandle, mipStaticPass, texW, texH, mipCount, isTierA);
+        if (!isTierA)
+        {
+            mipSampleDx *= mipTierBUvSpan;
+            mipSampleDy *= mipTierBUvSpan;
+        }
+        let lod = computeIsotropicMipLod(mipSampleDx, mipSampleDy, texW, texH);
+        outRgb = evalTextureMipLodHeatmap(lod, mipCount, isTierA, pixelCoord);
     }
 
     uOutColor[pixelCoord] = float4(outRgb * 0.85, 0.85);

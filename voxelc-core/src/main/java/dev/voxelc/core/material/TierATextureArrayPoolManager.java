@@ -294,6 +294,26 @@ public final class TierATextureArrayPoolManager {
         return (poolId >= 0 && poolId < kindPools.size()) ? kindPools.get(poolId).gpuHandle : null;
     }
 
+    /** Returns immutable {@code [width, height, mipLevels]} metadata for {@code (kind, poolId)}, or {@code null}. */
+    public synchronized int[] poolDimensions(PoolKind kind, int poolId) {
+        List<PoolState> kindPools = poolsByKind.get(Objects.requireNonNull(kind, "kind"));
+        if (poolId < 0 || poolId >= kindPools.size()) {
+            return null;
+        }
+        PoolState state = kindPools.get(poolId);
+        return new int[]{state.key.width(), state.key.height(), state.mipLevels};
+    }
+
+    /** Returns a point-in-time map of {@code poolId -> [width, height, mipLevels]} for all active pools of {@code kind}. */
+    public synchronized Map<Integer, int[]> snapshotPoolDimensions(PoolKind kind) {
+        List<PoolState> kindPools = poolsByKind.get(Objects.requireNonNull(kind, "kind"));
+        Map<Integer, int[]> out = new HashMap<>(kindPools.size());
+        for (PoolState state : kindPools) {
+            out.put(state.poolId, new int[]{state.key.width(), state.key.height(), state.mipLevels});
+        }
+        return out;
+    }
+
     /** Returns the number of dynamically created pools for {@code kind}. */
     public synchronized int poolCount(PoolKind kind) {
         return poolsByKind.get(Objects.requireNonNull(kind, "kind")).size();

@@ -30,8 +30,8 @@ import net.minecraft.client.Minecraft;
 /**
  * Single- and multi-view {@link DebugViewMode} exporter (covering {@code WIREFRAME},
  * {@code NORMAL_MATERIAL}, {@code REVERSED_Z_DEPTH}, {@code TILE_HEATMAP},
- * {@code SECTION_BOUNDARY}, {@code UV_AO}, {@code HIZ_PYRAMID}, {@code WHITE_AO}, and
- * {@code SHADED}). Temporarily switches view mode on the client thread, captures top-left PNGs
+ * {@code SECTION_BOUNDARY}, {@code UV_AO}, {@code HIZ_PYRAMID}, {@code TEXTURE_MIP_LOD},
+ * {@code WHITE_AO}, and {@code SHADED}). Temporarily switches view mode on the client thread, captures top-left PNGs
  * plus a labeled {@code views_grid.png} contact sheet, and always restores the original mode.
  */
 final class ClientDebugViewExporter {
@@ -75,7 +75,7 @@ final class ClientDebugViewExporter {
             DebugViewMode mode = DebugViewMode.fromNameIgnoreCase(trimmed)
                     .orElseThrow(() -> new IllegalArgumentException(
                             "Unknown DebugViewMode '" + trimmed + "' (valid: all, shaded, wireframe, normal_material, "
-                                    + "reversed_z_depth, tile_heatmap, section_boundary, uv_ao, hiz_pyramid, white_ao)"));
+                                    + "reversed_z_depth, tile_heatmap, section_boundary, uv_ao, hiz_pyramid, texture_mip_lod, white_ao)"));
             if (!mode.isEnabled()) {
                 throw new IllegalArgumentException("DebugViewMode.OFF cannot be captured via debug view export");
             }

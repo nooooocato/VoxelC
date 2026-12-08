@@ -55,8 +55,61 @@ public record PixelXRayReport(
         String tierInfo,
         List<NeighborSample> neighborhood3x3,
         Map<String, float[]> stageColors,
+        LodProbe lodProbe,
         String markdownSummary
 ) {
+
+    /**
+     * Quantitative material texture Mip LOD diagnostic matching
+     * {@code debug_blit.slang::DEBUG_MODE_TEXTURE_MIP_LOD} ({@code FR-4.2}).
+     */
+    public record LodProbe(
+            float computedMipLod,
+            int mipCount,
+            int texelWidth,
+            int texelHeight,
+            String mipBand,
+            int clipmapLod
+    ) {
+        /** Sentinel probe for sky pixels or unresolved textures. */
+        public static final LodProbe NONE = new LodProbe(Float.NaN, 0, 0, 0, "NONE", -1);
+
+        public LodProbe {
+            mipBand = Objects.requireNonNullElse(mipBand, "NONE");
+        }
+
+        /** Classifies an isotropic mip LOD into {@code MAGNIFIED}, {@code MIP_0..N}, or {@code EXHAUSTED_ALIASING}. */
+        public static String classifyMipBand(float lod, int mipCount) {
+            if (!Float.isFinite(lod) || mipCount <= 0) {
+                return "NONE";
+            }
+            if (lod < 0.0f) {
+                return "MAGNIFIED";
+            }
+            int maxMip = Math.max(0, mipCount - 1);
+            if (lod > maxMip) {
+                return "EXHAUSTED_ALIASING";
+            }
+            int bandIdx = Math.min((int) Math.floor(lod), maxMip);
+            return "MIP_" + bandIdx;
+        }
+
+        /** Computes isotropic upper-bound mip LOD {@code 0.5 * log2(max(|dTx|^2, |dTy|^2))}. */
+        public static LodProbe compute(
+                float duDx, float dvDx, float duDy, float dvDy,
+                int texelWidth, int texelHeight, int mipCount) {
+            if (texelWidth <= 0 || texelHeight <= 0 || mipCount <= 0) {
+                return NONE;
+            }
+            double dTxX = (double) duDx * texelWidth;
+            double dTxY = (double) dvDx * texelHeight;
+            double dTyX = (double) duDy * texelWidth;
+            double dTyY = (double) dvDy * texelHeight;
+            double rhoSq = Math.max(dTxX * dTxX + dTxY * dTxY, dTyX * dTyX + dTyY * dTyY);
+            float lod = (float) (0.5 * (Math.log(Math.max(rhoSq, 1.0e-12)) / Math.log(2.0)));
+            return new LodProbe(lod, mipCount, texelWidth, texelHeight, classifyMipBand(lod, mipCount), -1);
+        }
+    }
 
     /** One entry in the {@code 3x3} visibility window centered at {@code (pixelX, pixelY)}. */
     public record NeighborSample(
@@ -69,6 +122,7 @@ public record PixelXRayReport(
         tierInfo = Objects.requireNonNullElse(tierInfo, "");
         neighborhood3x3 = neighborhood3x3 != null ? List.copyOf(neighborhood3x3) : List.of();
         stageColors = stageColors != null ? Map.copyOf(stageColors) : Map.of();
+        lodProbe = Objects.requireNonNullElse(lodProbe, LodProbe.NONE);
         markdownSummary = Objects.requireNonNullElse(markdownSummary, "");
     }
 
@@ -83,7 +137,7 @@ public record PixelXRayReport(
                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                 -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
                 MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
-                "", List.of(), Map.of(),
+                "", List.of(), Map.of(), LodProbe.NONE,
                 "### Pixel X-Ray Error (" + errorCode + ")\n" + error);
     }
 }

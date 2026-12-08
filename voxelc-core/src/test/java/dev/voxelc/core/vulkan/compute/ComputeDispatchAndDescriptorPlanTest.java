@@ -72,7 +72,7 @@ class ComputeDispatchAndDescriptorPlanTest {
         assertPassSchema(ComputePassId.BLIT_VOXEL, 2, 0, 2, 0, true);
         assertPassSchema(ComputePassId.BLIT_GENERAL, 3, 0, 2, 0, true);
         assertPassSchema(ComputePassId.ENV_SKY_CLOUDS, 1, 1, 2, 0, true);
-        assertPassSchema(ComputePassId.DEBUG_BLIT, 2, 1, 2, 0, false);
+        assertPassSchema(ComputePassId.DEBUG_BLIT, 2, 1, 2, 0, true);
         assertPassSchema(ComputePassId.RASTER_TRANSLUCENT, 6, 1, 2, 0, true);
 
         assertEquals(

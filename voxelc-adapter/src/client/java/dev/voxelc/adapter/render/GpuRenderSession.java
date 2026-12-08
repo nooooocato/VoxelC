@@ -45,6 +45,7 @@ import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.core.vulkan.runtime.VulkanTierAArrayBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -930,6 +931,14 @@ public final class GpuRenderSession implements AutoCloseable {
         Objects.requireNonNull(backend, "backend");
         Objects.requireNonNull(materials, "materials");
         materials.uploadTo(backend);
+    }
+
+    /** Returns a point-in-time {@code poolId -> [width, height, mipLevels]} snapshot for active Tier A color pools. */
+    public Map<Integer, int[]> snapshotTierAColorPoolDimensions() {
+        TierATextureArrayPoolManager mgr = this.tierAPoolManager;
+        return mgr != null
+                ? mgr.snapshotPoolDimensions(TierATextureArrayPoolManager.PoolKind.COLOR)
+                : Map.of();
     }
 
     @Override

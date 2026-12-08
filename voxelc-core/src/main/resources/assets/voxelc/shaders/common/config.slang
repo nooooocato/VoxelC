@@ -182,6 +182,7 @@ public static const uint DEBUG_MODE_UV_AO = 7u;
 public static const uint DEBUG_MODE_HIZ_PYRAMID = 8u;
 public static const uint DEBUG_MODE_WIREFRAME = 9u;
 public static const uint DEBUG_MODE_WHITE_AO = 10u;
+public static const uint DEBUG_MODE_TEXTURE_MIP_LOD = 11u;
 
 // --- GpuDiagnosticCounters Indices (Spec 3.3, 20 x uint32 = 80B) ---
 public static const uint DIAG_BIN_INDEX_OVERFLOWS = 0u;

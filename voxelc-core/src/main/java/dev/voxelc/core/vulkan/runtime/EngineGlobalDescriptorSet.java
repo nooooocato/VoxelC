@@ -83,7 +83,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
 
         void updateDescriptors(
                 long dstSet,
-                int dirtyMask,
+                long dirtyMask,
                 int dirtyBufCount,
                 int dirtyImgCount,
                 long[] handles,
@@ -96,15 +96,16 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     }
 
     private final DescriptorOps ops;
+    private final int bindingCount;
     private final long descriptorSetLayout;
     private final long descriptorPool;
     private final long[] sets;
-    private final long[][] cachedHandles = new long[TOTAL_SET_SLOTS][BINDING_COUNT];
-    private final long[][] cachedSamplers = new long[TOTAL_SET_SLOTS][BINDING_COUNT];
-    private final int[][] cachedLayouts = new int[TOTAL_SET_SLOTS][BINDING_COUNT];
-    private final long[] scratchHandles = new long[BINDING_COUNT];
-    private final long[] scratchSamplers = new long[BINDING_COUNT];
-    private final int[] scratchLayouts = new int[BINDING_COUNT];
+    private final long[][] cachedHandles;
+    private final long[][] cachedSamplers;
+    private final int[][] cachedLayouts;
+    private final long[] scratchHandles;
+    private final long[] scratchSamplers;
+    private final int[] scratchLayouts;
     private boolean closed;
 
     /** Creates the Set 0 layout, dedicated descriptor pool, and 6 triple-buffered sets (world + hand). */
@@ -113,7 +114,22 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     }
 
     EngineGlobalDescriptorSet(DescriptorOps ops) {
+        this(ops, BINDING_COUNT);
+    }
+
+    EngineGlobalDescriptorSet(DescriptorOps ops, int bindingCount) {
         this.ops = Objects.requireNonNull(ops, "ops");
+        if (bindingCount < 1 || bindingCount > Long.SIZE) {
+            throw new IllegalArgumentException(
+                    "bindingCount must be in [1, " + Long.SIZE + "], got " + bindingCount);
+        }
+        this.bindingCount = bindingCount;
+        this.cachedHandles = new long[TOTAL_SET_SLOTS][bindingCount];
+        this.cachedSamplers = new long[TOTAL_SET_SLOTS][bindingCount];
+        this.cachedLayouts = new int[TOTAL_SET_SLOTS][bindingCount];
+        this.scratchHandles = new long[bindingCount];
+        this.scratchSamplers = new long[bindingCount];
+        this.scratchLayouts = new int[bindingCount];
         long layoutHandle = 0L;
         long poolHandle = 0L;
         long[] allocatedSets;
@@ -224,7 +240,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     /**
      * Performs zero-allocation dirty checking against the cached descriptors for {@code (isHand, slot)},
      * issues a single batched {@code vkUpdateDescriptorSets} if any binding changed, and binds
-     * {@code set=0} once for the frame (remaining undisturbed across all 15 compute pipelines per
+     * {@code set=0} once for the frame (remaining undisturbed across all compute pipelines per
      * Vulkan Spec 14.2.2).
      */
     void updateAndBind(
@@ -232,46 +248,27 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
             long pipelineLayout,
             int uniformSlot,
             boolean isHand,
-            VulkanFrameExecutor.FrameRecordContext ctx
+            FrameResourceTable table
     ) {
         ensureOpen();
-        for (int b = 0; b < BINDING_COUNT; b++) {
+        for (int b = 0; b < bindingCount; b++) {
             EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
-            switch (res) {
-                case U_FRAME, U_SHADING, U_SKY_CLOUD, SECTION_ORDER,
-                        DYNAMIC_GENERAL_QUADS,
-                        QUADS, STATIC_GENERAL_QUADS, STATIC_GENERAL_LOD_SIDECARS,
-                        SECTION_METAS, RESERVED_SLOT_9, LIGHT_GRID_WORDS,
-                        BIOME_PALETTES, MATERIALS, MATERIAL_VARIANTS,
-                        CUTOUT_ALPHA_MASKS, DYNAMIC_ANIM_FRAMES -> {
-                    scratchHandles[b] = VulkanFrameDescriptorBinder.resolveBufferHandle(res, ctx, true);
-                    scratchSamplers[b] = 0L;
-                    scratchLayouts[b] = 0;
-                }
-                case BLOCK_ATLAS -> {
-                    scratchHandles[b] = ctx.atlasView();
-                    scratchSamplers[b] = ctx.atlasSmp();
-                    scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
-                }
-                case LIGHTMAP -> {
-                    scratchHandles[b] = ctx.lmView();
-                    scratchSamplers[b] = ctx.lmSmp();
-                    scratchLayouts[b] = VK10.VK_IMAGE_LAYOUT_GENERAL;
-                }
-                case VIS_BUFFER, TILE_COUNTS, TILE_OFFSETS, TILE_CURSORS,
-                        TILE_TOTAL_COUNTS, TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST, TILE_META,
-                        RASTER_QUADS, QUAD_TILE_RECTS, SETUP_COUNT_BUF, INDIRECT_ARGS,
-                        OCCLUDED_LIST, OCCLUDED_QUADS, DIAG_COUNTERS,
-                        HIZ_PYRAMID, CLOUD_LAYER, OUT_COLOR, OUT_DEPTH,
-                        VANILLA_SOLID_COLOR, VANILLA_SOLID_DEPTH ->
-                        throw new IllegalStateException("Non-Set-0 resource registered in Set 0 catalog: " + res);
+            int ord = res.ordinal();
+            if (res.kind() == ResourceKind.BUFFER) {
+                scratchHandles[b] = table.bufferHandle(ord);
+                scratchSamplers[b] = 0L;
+                scratchLayouts[b] = 0;
+            } else {
+                scratchHandles[b] = table.imageView(ord);
+                scratchSamplers[b] = table.sampler(ord);
+                scratchLayouts[b] = table.imageLayout(ord);
             }
         }
         applyDirtyTrackingAndBind(
                 cmd, pipelineLayout, uniformSlot, isHand, scratchHandles, scratchSamplers, scratchLayouts);
     }
 
-    int applyDirtyTrackingAndBind(
+    long applyDirtyTrackingAndBind(
             VkCommandBuffer cmd,
             long pipelineLayout,
             int uniformSlot,
@@ -287,14 +284,13 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         long[] prevSamplers = cachedSamplers[slotIdx];
         int[] prevLayouts = cachedLayouts[slotIdx];
 
-        int dirtyMask = 0;
+        long dirtyMask = 0L;
         int dirtyBufCount = 0;
         int dirtyImgCount = 0;
-        for (int b = 0; b < BINDING_COUNT; b++) {
-            EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
+        for (int b = 0; b < bindingCount; b++) {
             if (prevHandles[b] != handles[b] || prevSamplers[b] != samplers[b] || prevLayouts[b] != layouts[b]) {
-                dirtyMask |= (1 << b);
-                if (res.kind() == ResourceKind.BUFFER) {
+                dirtyMask |= (1L << b);
+                if (bindingKind(b) == ResourceKind.BUFFER) {
                     dirtyBufCount++;
                 } else {
                     dirtyImgCount++;
@@ -303,10 +299,10 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         }
 
         long set0 = sets[slotIdx];
-        if (dirtyMask != 0) {
+        if (dirtyMask != 0L) {
             ops.updateDescriptors(set0, dirtyMask, dirtyBufCount, dirtyImgCount, handles, samplers, layouts);
-            for (int b = 0; b < BINDING_COUNT; b++) {
-                if ((dirtyMask & (1 << b)) != 0) {
+            for (int b = 0; b < bindingCount; b++) {
+                if ((dirtyMask & (1L << b)) != 0L) {
                     prevHandles[b] = handles[b];
                     prevSamplers[b] = samplers[b];
                     prevLayouts[b] = layouts[b];
@@ -315,6 +311,12 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         }
         ops.bindSet0(cmd, pipelineLayout, set0);
         return dirtyMask;
+    }
+
+    private static ResourceKind bindingKind(int binding) {
+        return binding < BINDING_COUNT
+                ? EngineGraphResource.bySet0Binding(binding).kind()
+                : ResourceKind.BUFFER;
     }
 
     private static long createPool(VkDevice device) {
@@ -391,7 +393,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
         @Override
         public void updateDescriptors(
                 long dstSet,
-                int dirtyMask,
+                long dirtyMask,
                 int dirtyBufCount,
                 int dirtyImgCount,
                 long[] handles,
@@ -410,7 +412,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
                 int bufCursor = 0;
                 int imgCursor = 0;
                 for (int b = 0; b < BINDING_COUNT; b++) {
-                    if ((dirtyMask & (1 << b)) == 0) {
+                    if ((dirtyMask & (1L << b)) == 0L) {
                         continue;
                     }
                     EngineGraphResource res = EngineGraphResource.bySet0Binding(b);

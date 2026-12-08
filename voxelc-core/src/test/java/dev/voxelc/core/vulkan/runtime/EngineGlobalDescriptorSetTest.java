@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  */
 final class EngineGlobalDescriptorSetTest {
 
-    private record UpdateCall(long dstSet, int dirtyMask, int dirtyBufCount, int dirtyImgCount) {
+    private record UpdateCall(long dstSet, long dirtyMask, int dirtyBufCount, int dirtyImgCount) {
     }
 
     private static final class RecordingOps implements EngineGlobalDescriptorSet.DescriptorOps {
@@ -49,7 +49,7 @@ final class EngineGlobalDescriptorSetTest {
         @Override
         public void updateDescriptors(
                 long dstSet,
-                int dirtyMask,
+                long dirtyMask,
                 int dirtyBufCount,
                 int dirtyImgCount,
                 long[] handles,
@@ -102,46 +102,75 @@ final class EngineGlobalDescriptorSetTest {
         int[] handLayouts = sampleLayouts(VK10.VK_IMAGE_LAYOUT_GENERAL);
 
         try (EngineGlobalDescriptorSet set = new EngineGlobalDescriptorSet(ops)) {
-            int all18Mask = (1 << EngineGlobalDescriptorSet.BINDING_COUNT) - 1;
+            long all18Mask = (1L << EngineGlobalDescriptorSet.BINDING_COUNT) - 1L;
 
             // Initial bind on world slot 0 marks all 18 bindings dirty (16 SSBO + 2 sampled images).
-            int mask0 = set.applyDirtyTrackingAndBind(null, 0x55L, 0, false, worldHandles, worldSamplers, worldLayouts);
+            long mask0 = set.applyDirtyTrackingAndBind(null, 0x55L, 0, false, worldHandles, worldSamplers, worldLayouts);
             assertEquals(all18Mask, mask0);
             assertEquals(1, ops.updates.size());
             assertEquals(new UpdateCall(0x1000L, all18Mask, 16, 2), ops.updates.getLast());
             assertEquals(0x1000L, ops.boundSets.getLast());
 
             // Steady-state repeat on world slot 0 performs zero descriptor updates but still binds Set 0.
-            int maskSteady = set.applyDirtyTrackingAndBind(
+            long maskSteady = set.applyDirtyTrackingAndBind(
                     null, 0x55L, 0, false, worldHandles, worldSamplers, worldLayouts);
-            assertEquals(0, maskSteady);
+            assertEquals(0L, maskSteady);
             assertEquals(1, ops.updates.size());
             assertEquals(2, ops.boundSets.size());
 
             // Hand slot 0 maps to isolated set index 3 (0x2000L) without polluting world slot 0.
-            int handMask = set.applyDirtyTrackingAndBind(null, 0x55L, 0, true, handHandles, handSamplers, handLayouts);
+            long handMask = set.applyDirtyTrackingAndBind(null, 0x55L, 0, true, handHandles, handSamplers, handLayouts);
             assertEquals(all18Mask, handMask);
             assertEquals(0x2000L, ops.boundSets.getLast());
             assertEquals(2, ops.updates.size());
 
             // Re-binding world slot 0 (with wrapped slot index 3) remains clean.
-            assertEquals(0, set.applyDirtyTrackingAndBind(
+            assertEquals(0L, set.applyDirtyTrackingAndBind(
                     null, 0x55L, 3, false, worldHandles, worldSamplers, worldLayouts));
             assertEquals(0x1000L, ops.boundSets.getLast());
             assertEquals(2, ops.updates.size());
 
             // Mutating only binding 16 (BLOCK_ATLAS) dirties strictly bit 16 (0 buffers, 1 image).
             worldHandles[16] = 9999L;
-            int atlasMask = set.applyDirtyTrackingAndBind(
+            long atlasMask = set.applyDirtyTrackingAndBind(
                     null, 0x55L, 0, false, worldHandles, worldSamplers, worldLayouts);
-            assertEquals(1 << 16, atlasMask);
-            assertEquals(new UpdateCall(0x1000L, 1 << 16, 0, 1), ops.updates.getLast());
+            assertEquals(1L << 16, atlasMask);
+            assertEquals(new UpdateCall(0x1000L, 1L << 16, 0, 1), ops.updates.getLast());
 
             // Mutating only binding 4 (DYNAMIC_GENERAL_QUADS) on hand slot 0 dirties strictly bit 4.
             handHandles[4] = 8888L;
-            int dynMask = set.applyDirtyTrackingAndBind(null, 0x55L, 0, true, handHandles, handSamplers, handLayouts);
-            assertEquals(1 << 4, dynMask);
-            assertEquals(new UpdateCall(0x2000L, 1 << 4, 1, 0), ops.updates.getLast());
+            long dynMask = set.applyDirtyTrackingAndBind(null, 0x55L, 0, true, handHandles, handSamplers, handLayouts);
+            assertEquals(1L << 4, dynMask);
+            assertEquals(new UpdateCall(0x2000L, 1L << 4, 1, 0), ops.updates.getLast());
+        }
+    }
+
+    @Test
+    void dirtyTrackingSupportsBitPositionsAtAndAbove31WithoutWrapAround() {
+        RecordingOps ops = new RecordingOps();
+        int wideBindings = 40;
+        long[] handles = new long[wideBindings];
+        long[] samplers = new long[wideBindings];
+        int[] layouts = new int[wideBindings];
+        for (int i = 0; i < wideBindings; i++) {
+            handles[i] = 1000L + i;
+        }
+        samplers[16] = 2000L;
+        samplers[17] = 2001L;
+        layouts[16] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+        layouts[17] = VK10.VK_IMAGE_LAYOUT_GENERAL;
+
+        try (EngineGlobalDescriptorSet set = new EngineGlobalDescriptorSet(ops, wideBindings)) {
+            long initialMask = set.applyDirtyTrackingAndBind(null, 0x55L, 0, false, handles, samplers, layouts);
+            assertEquals((1L << wideBindings) - 1L, initialMask);
+
+            handles[31] = 9931L;
+            handles[32] = 9932L;
+            handles[39] = 9939L;
+            long highMask = set.applyDirtyTrackingAndBind(null, 0x55L, 0, false, handles, samplers, layouts);
+            long expectedHighMask = (1L << 31) | (1L << 32) | (1L << 39);
+            assertEquals(expectedHighMask, highMask);
+            assertEquals(new UpdateCall(0x1000L, expectedHighMask, 3, 0), ops.updates.getLast());
         }
     }
 

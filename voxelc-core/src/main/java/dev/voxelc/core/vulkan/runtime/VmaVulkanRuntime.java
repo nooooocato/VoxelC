@@ -39,7 +39,8 @@ import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
  * Real LWJGL Vulkan 1.2 + VMA GPU resource runtime implementing {@link ArenaPoolBackend}
  * and managing per-viewport resources, RenderGraph execution state, and custom target retirement.
  */
-public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
+public final class VmaVulkanRuntime
+        implements ArenaPoolBackend, FrameResourceTableFiller.SlotSource, AutoCloseable {
 
     /** Triple-buffered slot count for persistently mapped ReBAR per-frame buffers. */
     public static final int BAR_RING_SLOTS = 3;
@@ -81,6 +82,8 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     private final Phase2SkipPolicy phase2SkipPolicy = new Phase2SkipPolicy();
     private final DeferredCloseQueue<AutoCloseable> retiredViewportResources = new DeferredCloseQueue<>(3);
     private final VulkanRenderGraphCommandSink commandSink = new VulkanRenderGraphCommandSink();
+    private final VulkanFrameExecutor.FrameRecordContext reusableRecordContext =
+            new VulkanFrameExecutor.FrameRecordContext(new FrameResourceTable(EngineGraphResource.COUNT));
     private final EngineGlobalDescriptorSet globalDescriptorSet;
 
     private RingStagingBelt stagingBelt;
@@ -209,6 +212,10 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return commandSink;
     }
 
+    VulkanFrameExecutor.FrameRecordContext reusableRecordContext() {
+        return reusableRecordContext;
+    }
+
     /**
      * Returns the active {@link EngineGraphResource.StorageClass#FRAME_RING} buffer for {@code res}
      * in either the World frame ({@code isHand == false}) or First-Person Hand sub-frame
@@ -220,29 +227,15 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
         return viewportResources != null ? viewportResources.ringBuffer(res, slot, isHand) : null;
     }
 
-    /** @return active frame's {@code frameUniforms} buffer. */
-    public GpuBuffer activeFrameUniforms() {
-        return activeRingBuffer(EngineGraphResource.U_FRAME, false);
+    @Override
+    public long ringBufferHandle(EngineGraphResource res, boolean isHand) {
+        GpuBuffer buf = activeRingBuffer(res, isHand);
+        return buf != null ? buf.buffer() : 0L;
     }
 
-    /** @return active frame's {@code shadingUniforms} buffer. */
-    public GpuBuffer activeShadingUniforms() {
-        return activeRingBuffer(EngineGraphResource.U_SHADING, false);
-    }
-
-    /** @return active frame's {@code skyCloudUniforms} buffer. */
-    public GpuBuffer activeSkyCloudUniforms() {
-        return activeRingBuffer(EngineGraphResource.U_SKY_CLOUD, false);
-    }
-
-    /** @return active frame's isolated {@code handFrameUniforms} buffer. */
-    public GpuBuffer activeHandFrameUniforms() {
-        return activeRingBuffer(EngineGraphResource.U_FRAME, true);
-    }
-
-    /** @return active frame's isolated {@code handShadingUniforms} buffer. */
-    public GpuBuffer activeHandShadingUniforms() {
-        return activeRingBuffer(EngineGraphResource.U_SHADING, true);
+    @Override
+    public long fallbackStorageBufferHandle() {
+        return fallbackStorageBuffer().buffer();
     }
 
     /** @return active {@code sectionOrder} buffer. */
@@ -330,7 +323,8 @@ public final class VmaVulkanRuntime implements ArenaPoolBackend, AutoCloseable {
     }
 
     /** Lazily allocates a 1x1 {@code VK_FORMAT_R8G8B8A8_UNORM} fallback sampled image for missing external textures. */
-    GpuImage fallbackSampledImage() {
+    @Override
+    public GpuImage fallbackSampledImage() {
         ensureOpen();
         if (fallbackSampledImage == null) {
             fallbackSampledImage = createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);

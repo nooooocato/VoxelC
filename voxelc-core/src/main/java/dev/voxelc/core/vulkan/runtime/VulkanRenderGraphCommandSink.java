@@ -29,8 +29,6 @@ import org.lwjgl.vulkan.VkImageSubresourceRange;
  */
 final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
-    private static final EngineGraphResource[] RESOURCES = EngineGraphResource.values();
-
     private final Sync2BarrierEmitter barrierEmitter =
             new Sync2BarrierEmitter(VulkanSync2::cmdPipelineBarrier2);
     private final ByteBuffer frameUniformsUploadScratch =
@@ -47,24 +45,6 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     private boolean hasVanillaSolidSeed;
     private HandTileRoi handTileRoi;
     private Runnable preBarrierTransfers;
-
-    private final RuntimeResourceStateTracker.ResourceHandleTable handleTable =
-            new RuntimeResourceStateTracker.ResourceHandleTable() {
-                @Override
-                public long handle(int ord) {
-                    return VulkanFrameDescriptorBinder.resolveBarrierHandle(RESOURCES[ord], ctx);
-                }
-
-                @Override
-                public int mipLevels(int ord) {
-                    return RESOURCES[ord].computeMipCount(ctx.vr().sizing());
-                }
-
-                @Override
-                public int aspectMask(int ord) {
-                    return VK10.VK_IMAGE_ASPECT_COLOR_BIT;
-                }
-            };
 
     void bind(
             VulkanFrameExecutor.FrameRecordContext ctx,
@@ -88,7 +68,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
     @Override
     public RuntimeResourceStateTracker.ResourceHandleTable handleTable() {
-        return handleTable;
+        return ctx.table();
     }
 
     @Override
@@ -125,16 +105,21 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         if (!isHand) {
             runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
             ByteBuffer patchedFrame = patchFrameFlags(frameUniformsBytes, dispatchSkyClouds, hasVanillaSolidSeed, null);
-            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeFrameUniforms(), 0L, patchedFrame);
-            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeShadingUniforms(), 0L, shadingUniformsBytes);
+            runtime.writeBufferOrUpdate(
+                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_FRAME, false), 0L, patchedFrame);
+            runtime.writeBufferOrUpdate(
+                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_SHADING, false), 0L, shadingUniformsBytes);
             ByteBuffer skyUpload = resolveSkyCloudUniformsUpload(skyCloudUniformsBytes, frameUniformsBytes);
-            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeSkyCloudUniforms(), 0L, skyUpload);
+            runtime.writeBufferOrUpdate(
+                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_SKY_CLOUD, false), 0L, skyUpload);
             VK10.vkCmdFillBuffer(
-                    ctx.cmd(), ctx.vr().buffer(EngineGraphResource.OCCLUDED_LIST).buffer(), 0L, Integer.BYTES, 0);
+                    ctx.cmd(), ctx.table().bufferHandle(EngineGraphResource.OCCLUDED_LIST.ordinal()), 0L, Integer.BYTES, 0);
         } else {
             ByteBuffer patchedHandFrame = patchFrameFlags(frameUniformsBytes, false, false, handTileRoi);
-            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandFrameUniforms(), 0L, patchedHandFrame);
-            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeHandShadingUniforms(), 0L, shadingUniformsBytes);
+            runtime.writeBufferOrUpdate(
+                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_FRAME, true), 0L, patchedHandFrame);
+            runtime.writeBufferOrUpdate(
+                    ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_SHADING, true), 0L, shadingUniformsBytes);
         }
         runtime.markViewportImagesInitialized();
         runtime.globalDescriptorSet().updateAndBind(
@@ -142,7 +127,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                 ctx.pipelines().globalPipelineLayout(),
                 runtime.activeUniformSlot(),
                 isHand,
-                ctx);
+                ctx.table());
     }
 
     private ByteBuffer patchFrameFlags(
@@ -210,9 +195,11 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     @Override
     public void performPhase2Transfers() {
         ViewportResourceSet vr = ctx.vr();
-        long setupCountBuf = vr.buffer(EngineGraphResource.SETUP_COUNT_BUF).buffer();
-        long tileCountsBuf = vr.buffer(EngineGraphResource.TILE_COUNTS).buffer();
-        long indirectBuf = vr.buffer(EngineGraphResource.INDIRECT_ARGS).buffer();
+        FrameResourceTable table = ctx.table();
+        long setupCountBuf = table.bufferHandle(EngineGraphResource.SETUP_COUNT_BUF.ordinal());
+        long tileCountsBuf = table.bufferHandle(EngineGraphResource.TILE_COUNTS.ordinal());
+        long indirectBuf = table.bufferHandle(EngineGraphResource.INDIRECT_ARGS.ordinal());
+        long uFrameBuf = table.bufferHandle(EngineGraphResource.U_FRAME.ordinal());
         long bin0ByteSize = (long) vr.sizing().totalTiles() * Integer.BYTES;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
@@ -222,7 +209,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
 
             ByteBuffer phase2Mode = stack.malloc(Integer.BYTES);
             phase2Mode.putInt(0, 2);
-            VK10.vkCmdUpdateBuffer(ctx.cmd(), ctx.frameUniformsBuffer(),
+            VK10.vkCmdUpdateBuffer(ctx.cmd(), uFrameBuf,
                     FrameUniformsLayout.OFFSET_HIZ_PARAMS, phase2Mode);
 
             ByteBuffer zeroDispatch = stack.malloc(16);

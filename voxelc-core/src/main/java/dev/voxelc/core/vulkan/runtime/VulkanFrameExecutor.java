@@ -2,7 +2,6 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.GpuPassId;
-import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
@@ -11,6 +10,7 @@ import dev.voxelc.core.rendergraph.DispatchRule;
 import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RenderGraphExecutor;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import java.nio.ByteBuffer;
@@ -19,7 +19,8 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
  * Thin production entry point delegating World and First-Person Hand frame recording to the
- * unified {@link RenderGraphExecutor} and {@link VulkanRenderGraphCommandSink}.
+ * unified {@link RenderGraphExecutor}, {@link FrameResourceTableFiller}, and
+ * {@link VulkanRenderGraphCommandSink}.
  */
 public final class VulkanFrameExecutor {
 
@@ -29,27 +30,47 @@ public final class VulkanFrameExecutor {
         void record(GpuPassId pass, boolean isStart);
     }
 
-    record FrameRecordContext(
-            VkCommandBuffer cmd,
-            VulkanComputePipelineSet pipelines,
-            VmaVulkanRuntime runtime,
-            ViewportResourceSet vr,
-            ComputeOutputTarget target,
-            long activeVisBuffer,
-            int effectiveShaderModeId,
-            long frameUniformsBuffer,
-            long shadingUniformsBuffer,
-            long dynBuf,
-            long atlasView,
-            long atlasSmp,
-            long lmView,
-            long lmSmp,
-            long bindlessDescriptorSet,
-            long vanillaSolidColorView,
-            long vanillaSolidDepthView,
-            long vanillaSolidSampler,
-            PassTimestampSink timestampSink
-    ) {
+    /** Reusable zero-allocation recording context backed by {@link FrameResourceTable}. */
+    static final class FrameRecordContext {
+        private VkCommandBuffer cmd;
+        private VulkanComputePipelineSet pipelines;
+        private VmaVulkanRuntime runtime;
+        private ViewportResourceSet vr;
+        private final FrameResourceTable table;
+        private int effectiveShaderModeId;
+        private long bindlessDescriptorSet;
+        private PassTimestampSink timestampSink;
+
+        FrameRecordContext(FrameResourceTable table) {
+            this.table = Objects.requireNonNull(table, "table");
+        }
+
+        void rebind(
+                VkCommandBuffer cmd,
+                VulkanComputePipelineSet pipelines,
+                VmaVulkanRuntime runtime,
+                ViewportResourceSet vr,
+                int effectiveShaderModeId,
+                long bindlessDescriptorSet,
+                PassTimestampSink timestampSink
+        ) {
+            this.cmd = cmd;
+            this.pipelines = pipelines;
+            this.runtime = runtime;
+            this.vr = vr;
+            this.effectiveShaderModeId = effectiveShaderModeId;
+            this.bindlessDescriptorSet = bindlessDescriptorSet;
+            this.timestampSink = timestampSink;
+        }
+
+        VkCommandBuffer cmd() { return cmd; }
+        VulkanComputePipelineSet pipelines() { return pipelines; }
+        VmaVulkanRuntime runtime() { return runtime; }
+        ViewportResourceSet vr() { return vr; }
+        FrameResourceTable table() { return table; }
+        int effectiveShaderModeId() { return effectiveShaderModeId; }
+        long bindlessDescriptorSet() { return bindlessDescriptorSet; }
+        PassTimestampSink timestampSink() { return timestampSink; }
     }
 
     private VulkanFrameExecutor() {
@@ -103,14 +124,22 @@ public final class VulkanFrameExecutor {
         int effectiveShaderModeId = req.frameUniformsBytes().getInt(
                 req.frameUniformsBytes().position() + FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4);
         long worldVisBuf = vr.worldVisBuffer(runtime.activeFrameIndex()).buffer();
-        FrameRecordContext ctx = buildContext(
-                req.cmd(), req.pipelines(), runtime, vr, target, worldVisBuf, effectiveShaderModeId,
-                runtime.activeFrameUniforms().buffer(),
-                runtime.activeShadingUniforms().buffer(),
-                req.dynamicQuadsBuffer() != 0L ? req.dynamicQuadsBuffer()
-                        : VulkanFrameDescriptorBinder.poolOrFallback(
-                                runtime, ArenaPoolId.STATIC_GENERAL_QUAD, worldVisBuf),
-                req.externalTextures(), vanillaSeed, req.timestampSink());
+        FrameRecordContext ctx = runtime.reusableRecordContext();
+        FrameResourceTableFiller.fill(
+                ctx.table(),
+                runtime,
+                vr,
+                target,
+                worldVisBuf,
+                req.dynamicQuadsBuffer(),
+                req.externalTextures(),
+                vanillaSeed,
+                false);
+        ctx.table().validateRequired(computeRequiredResourceMask(
+                false, dispatchSkyClouds, hasVanillaSolidSeed, req.mode().dispatchesTranslucent()));
+        ctx.rebind(
+                req.cmd(), req.pipelines(), runtime, vr, effectiveShaderModeId,
+                req.externalTextures().bindlessDescriptorSet(), req.timestampSink());
 
         VulkanRenderGraphCommandSink sink = runtime.commandSink();
         sink.bind(ctx, req.frameUniformsBytes(), req.shadingUniformsBytes(),
@@ -149,12 +178,22 @@ public final class VulkanFrameExecutor {
         int effectiveShaderModeId = req.handFrameUniformsBytes().getInt(
                 req.handFrameUniformsBytes().position() + FrameUniformsLayout.OFFSET_BIN_AND_DEBUG + 4);
         long handVisBuf = vr.handVisBuffer(runtime.activeFrameIndex()).buffer();
-        FrameRecordContext ctx = buildContext(
-                req.cmd(), req.pipelines(), runtime, vr, req.outputTarget(), handVisBuf, effectiveShaderModeId,
-                runtime.activeHandFrameUniforms().buffer(),
-                runtime.activeHandShadingUniforms().buffer(),
+        FrameRecordContext ctx = runtime.reusableRecordContext();
+        FrameResourceTableFiller.fill(
+                ctx.table(),
+                runtime,
+                vr,
+                req.outputTarget(),
+                handVisBuf,
                 req.dynamicQuadsBuffer(),
-                req.externalTextures(), FrameDispatchRequest.VanillaSolidSeedInput.NONE, req.timestampSink());
+                req.externalTextures(),
+                FrameDispatchRequest.VanillaSolidSeedInput.NONE,
+                true);
+        ctx.table().validateRequired(computeRequiredResourceMask(
+                true, false, false, req.mode().dispatchesTranslucent()));
+        ctx.rebind(
+                req.cmd(), req.pipelines(), runtime, vr, effectiveShaderModeId,
+                req.externalTextures().bindlessDescriptorSet(), req.timestampSink());
         VulkanRenderGraphCommandSink sink = runtime.commandSink();
         sink.bind(ctx, req.handFrameUniformsBytes(), req.handShadingUniformsBytes(),
                 null, false, false, resolvedRoi, req.preBarrierTransfers());
@@ -223,31 +262,45 @@ public final class VulkanFrameExecutor {
         }
     }
 
-    private static FrameRecordContext buildContext(
-            VkCommandBuffer cmd, VulkanComputePipelineSet pipelines, VmaVulkanRuntime runtime,
-            ViewportResourceSet vr, ComputeOutputTarget target, long activeVisBuffer, int effectiveShaderModeId,
-            long frameBuf, long shadingBuf,
-            long dynBuf, FrameDispatchRequest.ExternalTextures textures,
-            FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed, PassTimestampSink tsSink
+    private static long computeRequiredResourceMask(
+            boolean isHand,
+            boolean dispatchSkyClouds,
+            boolean hasVanillaSolidSeed,
+            boolean dispatchesTranslucent
     ) {
-        boolean needsFallback = textures.blockAtlasView() == 0L
-                || textures.blockAtlasSampler() == 0L
-                || textures.lightmapView() == 0L
-                || textures.lightmapSampler() == 0L
-                || vanillaSeed.colorView() == 0L
-                || vanillaSeed.depthView() == 0L
-                || vanillaSeed.sampler() == 0L;
-        VmaVulkanRuntime.GpuImage fallbackTex = needsFallback ? runtime.fallbackSampledImage() : null;
-        long atlasView = textures.blockAtlasView() != 0L ? textures.blockAtlasView() : fallbackTex.fullView();
-        long atlasSmp = textures.blockAtlasSampler() != 0L ? textures.blockAtlasSampler() : fallbackTex.sampler();
-        long lmView = textures.lightmapView() != 0L ? textures.lightmapView() : fallbackTex.fullView();
-        long lmSmp = textures.lightmapSampler() != 0L ? textures.lightmapSampler() : fallbackTex.sampler();
-        long vsColor = vanillaSeed.colorView() != 0L ? vanillaSeed.colorView() : fallbackTex.fullView();
-        long vsDepth = vanillaSeed.depthView() != 0L ? vanillaSeed.depthView() : fallbackTex.fullView();
-        long vsSmp = vanillaSeed.sampler() != 0L ? vanillaSeed.sampler() : fallbackTex.sampler();
-        return new FrameRecordContext(
-                cmd, pipelines, runtime, vr, target, activeVisBuffer, effectiveShaderModeId, frameBuf, shadingBuf,
-                dynBuf, atlasView, atlasSmp, lmView, lmSmp,
-                textures.bindlessDescriptorSet(), vsColor, vsDepth, vsSmp, tsSink);
+        long mask = (1L << EngineGraphResource.VIS_BUFFER.ordinal())
+                | (1L << EngineGraphResource.TILE_COUNTS.ordinal())
+                | (1L << EngineGraphResource.TILE_OFFSETS.ordinal())
+                | (1L << EngineGraphResource.TILE_CURSORS.ordinal())
+                | (1L << EngineGraphResource.TILE_TOTAL_COUNTS.ordinal())
+                | (1L << EngineGraphResource.TILE_QUAD_INDICES.ordinal())
+                | (1L << EngineGraphResource.ACTIVE_TILE_WORK_LIST.ordinal())
+                | (1L << EngineGraphResource.TILE_META.ordinal())
+                | (1L << EngineGraphResource.RASTER_QUADS.ordinal())
+                | (1L << EngineGraphResource.QUAD_TILE_RECTS.ordinal())
+                | (1L << EngineGraphResource.SETUP_COUNT_BUF.ordinal())
+                | (1L << EngineGraphResource.INDIRECT_ARGS.ordinal())
+                | (1L << EngineGraphResource.OCCLUDED_LIST.ordinal())
+                | (1L << EngineGraphResource.OCCLUDED_QUADS.ordinal())
+                | (1L << EngineGraphResource.DIAG_COUNTERS.ordinal())
+                | (1L << EngineGraphResource.U_FRAME.ordinal())
+                | (1L << EngineGraphResource.U_SHADING.ordinal())
+                | (1L << EngineGraphResource.U_SKY_CLOUD.ordinal())
+                | (1L << EngineGraphResource.SECTION_ORDER.ordinal())
+                | (1L << EngineGraphResource.DYNAMIC_GENERAL_QUADS.ordinal())
+                | (1L << EngineGraphResource.RESERVED_SLOT_9.ordinal())
+                | (1L << EngineGraphResource.HIZ_PYRAMID.ordinal())
+                | (1L << EngineGraphResource.OUT_COLOR.ordinal())
+                | (1L << EngineGraphResource.OUT_DEPTH.ordinal())
+                | (1L << EngineGraphResource.BLOCK_ATLAS.ordinal())
+                | (1L << EngineGraphResource.LIGHTMAP.ordinal());
+        if (dispatchSkyClouds || dispatchesTranslucent) {
+            mask |= 1L << EngineGraphResource.CLOUD_LAYER.ordinal();
+        }
+        if (!isHand && hasVanillaSolidSeed) {
+            mask |= (1L << EngineGraphResource.VANILLA_SOLID_COLOR.ordinal())
+                    | (1L << EngineGraphResource.VANILLA_SOLID_DEPTH.ordinal());
+        }
+        return mask;
     }
 }

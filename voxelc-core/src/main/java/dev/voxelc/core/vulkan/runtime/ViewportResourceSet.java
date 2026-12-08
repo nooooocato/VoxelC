@@ -145,6 +145,16 @@ public final class ViewportResourceSet {
                 newWorldRings.clone(), newHandRings.clone());
     }
 
+    ViewportResourceSet withViewportHandlesForTest(
+            VmaVulkanRuntime.GpuBuffer[] newBuffers,
+            VmaVulkanRuntime.GpuImage[] newImages) {
+        Objects.requireNonNull(newBuffers, "newBuffers");
+        Objects.requireNonNull(newImages, "newImages");
+        return new ViewportResourceSet(
+                sizing, newBuffers.clone(), visBufferRing, newImages.clone(),
+                worldRings, handRings);
+    }
+
     /** Returns whether both lazy internal overlay images have been allocated. */
     public boolean hasInternalOverlayImages() {
         return overlayColor() != null && overlayDepth() != null;

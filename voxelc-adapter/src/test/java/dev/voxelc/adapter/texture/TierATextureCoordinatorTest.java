@@ -111,7 +111,7 @@ final class TierATextureCoordinatorTest {
         }
     }
 
-    private static byte[] solidRgba(int width, int height, int r, int g, int b, int a) {
+    static byte[] solidRgba(int width, int height, int r, int g, int b, int a) {
         byte[] out = new byte[width * height * 4];
         for (int i = 0; i < width * height; i++) {
             out[i * 4] = (byte) r;
@@ -122,7 +122,7 @@ final class TierATextureCoordinatorTest {
         return out;
     }
 
-    private static byte[] halfCutoutRgba(int width, int height) {
+    static byte[] halfCutoutRgba(int width, int height) {
         byte[] out = new byte[width * height * 4];
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
@@ -648,7 +648,7 @@ final class TierATextureCoordinatorTest {
         assertEquals(0x80, abgrOut[3] & 0xFF, "TYPE_4BYTE_ABGR A channel");
     }
 
-    private static byte[] encodePng(int width, int height, byte[] rgba) throws Exception {
+    static byte[] encodePng(int width, int height, byte[] rgba) throws Exception {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         int idx = 0;
         for (int y = 0; y < height; y++) {
@@ -665,7 +665,7 @@ final class TierATextureCoordinatorTest {
         return baos.toByteArray();
     }
 
-    private static ResourceManager inMemoryResourceManager(Map<Identifier, byte[]> entries) {
+    static ResourceManager inMemoryResourceManager(Map<Identifier, byte[]> entries) {
         return new ResourceManager() {
             @Override
             public Set<String> getNamespaces() {

@@ -31,3 +31,8 @@
   - [x] Implement `DebugViewMode.TEXTURE_MIP_LOD`, cold `debug_blit.slang` / `debug_shading.slang` mip heatmap + Tier-A/B pattern overlay, and `PixelXRayReport.LodProbe` + `PixelXRayJsonFormatter` + `PixelXRaySnapshot` `mipCount` plumbing
 - [x] Task: Phase 2 Verification & Track E2E Checkpoint (Refer to `conductor/workflow.md`) 2ff1232
   - [x] Run live `runClientVvl` + `liveGpuCheck` + `java tools/VoxelCDebugCli.java capture --view TEXTURE_MIP_LOD` + `java tools/VoxelCDebugCli.java xray`, confirming `< 0.25 s` warm reload, `0` VVL errors, `LocalMem == 0 B`, `0` hot-pass VGPR delta, `./gradlew repoAtlas build gpuSmoke`, and 8-module `npx jscpd < 3%`
+
+---
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions 99c760d

@@ -62,7 +62,7 @@ final class MacroBlockCutoutContractTest {
 
     @Test
     void set0Slots9And14ReplaceReservedAndLegacyCutoutMaskInPlace() {
-        assertEquals(18, EngineGraphResource.SET0_BINDING_COUNT);
+        assertEquals(20, EngineGraphResource.SET0_BINDING_COUNT);
         EngineGraphResource slot9 = EngineGraphResource.bySet0Binding(9);
         EngineGraphResource slot14 = EngineGraphResource.bySet0Binding(14);
         assertEquals(EngineGraphResource.MACRO_MASK_WORDS, slot9);

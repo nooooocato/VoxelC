@@ -25,10 +25,12 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.lod.ClipmapVolume3DManager;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
+import dev.voxelc.core.vulkan.runtime.AsyncTransferUploadDispatcher;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
 import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
@@ -36,6 +38,7 @@ import dev.voxelc.core.vulkan.runtime.ViewportResourceSet;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
+import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Map;
@@ -80,8 +83,12 @@ public final class GpuRenderSession implements AutoCloseable {
     private final VoxelCGpuTelemetry gpuTelemetry = new VoxelCGpuTelemetry();
     private final DeferredCloseQueue<VulkanComputePipelineSet> retiredPipelines =
             new DeferredCloseQueue<>(3);
+    private final ClipmapVolume3DManager clipmapVolume3D =
+            new ClipmapVolume3DManager((_, _, _, _, _, _, _, _, _) -> { });
 
     private VmaVulkanRuntime runtime;
+    private VulkanHostGraphicsPort.TransferQueueInfo transferQueueInfo;
+    private AsyncTransferUploadDispatcher asyncTransferDispatcher;
     private VulkanComputePipelineSet pipelines;
     private GpuFrameLifecycleHook frameLifecycleHook;
     private CompiledPipelineBundle activeBundle;
@@ -238,6 +245,12 @@ public final class GpuRenderSession implements AutoCloseable {
                     device, runtime, bindlessTexturesEnabled, samplerAnisotropyEnabled,
                     config, compressionCapabilities);
             gpuTelemetry.ensureReady(runtime);
+            VulkanHostGraphicsPort.TransferQueueInfo qInfo = transferQueueInfoOrNull();
+            if (qInfo != null && qInfo.hasDedicatedTransferQueue()) {
+                asyncTransferDispatcher = new AsyncTransferUploadDispatcher(
+                        runtime, qInfo.transferQueue(), qInfo.transferQueueFamily(),
+                        qInfo.graphicsQueue(), qInfo.graphicsQueueFamily());
+            }
             if (frameLifecycleHook != null) {
                 frameLifecycleHook.onGpuInitialized(runtime);
             }
@@ -388,6 +401,8 @@ public final class GpuRenderSession implements AutoCloseable {
         int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(twoPhaseHiZEnabled, hiZPyramidPrimed);
 
         sectionResidency.evictRetentionSectionsIfDue(frameIndex, config, frustumPlanes, camX, camY, camZ);
+        clipmapVolume3D.updateCamera((int) Math.floor(camX), (int) Math.floor(camY), (int) Math.floor(camZ), -64, 320);
+        clipmapVolume3D.flushDirtySlicesWithinBudget(ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, trackedPredicate);
         writeFrameAndShadingUniformBuffers(
@@ -439,6 +454,9 @@ public final class GpuRenderSession implements AutoCloseable {
                     .preBarrierTransfers(() -> {
                         sectionResidency.flushSectionOrderTransfers(
                                 cmd, runtime, camX, camY, camZ, dispatchedSections);
+                        if (asyncTransferDispatcher != null) {
+                            asyncTransferDispatcher.recordPendingGraphicsAcquires(cmd);
+                        }
                         bindlessMaterials.flushPendingTransfers(cmd, frameIndex, dynamicQuadCount);
                     })
                     .timestampSink((pass, isStart) -> gpuTelemetry.recordPassTimestamp(cmd, frameIndex, pass, isStart))
@@ -725,8 +743,21 @@ public final class GpuRenderSession implements AutoCloseable {
         }
     }
 
+    /** Configures host transfer &amp; graphics queue info for {@link AsyncTransferUploadDispatcher}. */
+    void setTransferQueueInfo(VulkanHostGraphicsPort.TransferQueueInfo info) {
+        this.transferQueueInfo = info;
+    }
+
+    private VulkanHostGraphicsPort.TransferQueueInfo transferQueueInfoOrNull() {
+        return transferQueueInfo;
+    }
+
     /** Clears all GPU-resident sections on world unload / dimension switch / resource reload. */
     public void resetWorld() {
+        if (asyncTransferDispatcher != null) {
+            asyncTransferDispatcher.fenceForWorldReset();
+        }
+        clipmapVolume3D.reset();
         sectionResidency.resetWorld();
         bindlessMaterials.invalidateUploadedMaterialVersion();
         hiZPyramidPrimed = false;
@@ -779,6 +810,10 @@ public final class GpuRenderSession implements AutoCloseable {
             retiredPipelines.close();
             bindlessMaterials.close();
             sectionResidency.close();
+            if (asyncTransferDispatcher != null) {
+                asyncTransferDispatcher.close();
+                asyncTransferDispatcher = null;
+            }
             if (runtime != null) {
                 runtime.close();
                 runtime = null;

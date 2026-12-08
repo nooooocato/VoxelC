@@ -25,6 +25,10 @@ final class FrameResourceTableFiller {
         long fallbackStorageBufferHandle();
 
         VmaVulkanRuntime.GpuImage fallbackSampledImage();
+
+        default VmaVulkanRuntime.GpuImage3D clipmapVolume3D() {
+            return null;
+        }
     }
 
     private static final EngineGraphResource[] RESOURCES = EngineGraphResource.values();
@@ -86,6 +90,8 @@ final class FrameResourceTableFiller {
                         table, source, res, textures.blockAtlasView(), textures.blockAtlasSampler());
                 case LIGHTMAP -> bindExternalSampled(
                         table, source, res, textures.lightmapView(), textures.lightmapSampler());
+                case CLIPMAP_VOLUME_3D -> bindClipmapVolume3D(table, source, res, false);
+                case CLIPMAP_VOLUME_3D_MAX -> bindClipmapVolume3D(table, source, res, true);
                 case VANILLA_SOLID_COLOR -> bindVanillaSeed(
                         table, res, vanillaSeed.colorView(), vanillaSeed.sampler());
                 case VANILLA_SOLID_DEPTH -> bindVanillaSeed(
@@ -229,6 +235,22 @@ final class FrameResourceTableFiller {
     ) {
         if (view != 0L && sampler != 0L) {
             table.bindImage(res, 0L, view, sampler, VK10.VK_IMAGE_LAYOUT_GENERAL, 1, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+            return true;
+        }
+        VmaVulkanRuntime.GpuImage fallback = source.fallbackSampledImage();
+        table.bindFallbackImage(res, fallback.fullView(), fallback.sampler(), VK10.VK_IMAGE_LAYOUT_GENERAL);
+        return true;
+    }
+
+    private static boolean bindClipmapVolume3D(
+            FrameResourceTable table,
+            SlotSource source,
+            EngineGraphResource res,
+            boolean maxSampler) {
+        VmaVulkanRuntime.GpuImage3D vol = source.clipmapVolume3D();
+        if (vol != null && vol.imageView() != 0L) {
+            long sampler = maxSampler ? vol.maxSampler() : vol.linearSampler();
+            table.bindFallbackImage(res, vol.imageView(), sampler, VK10.VK_IMAGE_LAYOUT_GENERAL);
             return true;
         }
         VmaVulkanRuntime.GpuImage fallback = source.fallbackSampledImage();

@@ -103,6 +103,10 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         if (fallbackImageToInit != 0L) {
             emitFallbackImageInitBarrier(ctx.cmd(), fallbackImageToInit);
         }
+        long clipmapVolToInit = runtime.consumeClipmapVolume3DNeedsInit();
+        if (clipmapVolToInit != 0L) {
+            emitFallbackImageInitBarrier(ctx.cmd(), clipmapVolToInit);
+        }
         if (!isHand) {
             runtime.flushPendingUploads(ctx.cmd(), runtime.activeFrameIndex());
             ByteBuffer patchedFrame = patchFrameFlags(

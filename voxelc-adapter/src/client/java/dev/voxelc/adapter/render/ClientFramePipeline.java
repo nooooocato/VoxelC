@@ -639,6 +639,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
         boolean samplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy");
         boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
+        if (backendPort instanceof VulkanHostGraphicsPort vkPort) {
+            gpuSession.setTransferQueueInfo(vkPort.transferQueueInfo());
+        }
         gpuSession.ensureReady(
                 vkDevice, bundle, controller.config(), subgroupControl,
                 lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, samplerAnisotropy, frameIndex,

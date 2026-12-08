@@ -239,7 +239,9 @@ final class ReproBundlePackagerAndScrubberTest {
                 org.junit.jupiter.api.Assertions.assertNull(
                         entry, "Set 1 transient resource must map to null archive entry: " + res);
             } else if (res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.LIGHTMAP
-                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.DYNAMIC_ANIM_FRAMES) {
+                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.DYNAMIC_ANIM_FRAMES
+                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D
+                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D_MAX) {
                 org.junit.jupiter.api.Assertions.assertNull(
                         entry, "Replay-synthesized Set 0 resource must map to null archive entry: " + res);
             } else {

@@ -72,6 +72,19 @@ public final class VmaVulkanRuntime
     ) {
     }
 
+    /** Allocated VMA 3D image + single shared {@code VK_IMAGE_VIEW_TYPE_3D} view + dual {@code LINEAR}/{@code MAX} samplers. */
+    public record GpuImage3D(
+            long image,
+            long allocation,
+            long imageView,
+            long linearSampler,
+            long maxSampler,
+            int width,
+            int height,
+            int depth
+    ) {
+    }
+
     private final VkDevice device;
     private final long allocator;
     private final boolean samplerFilterMinmax;
@@ -102,6 +115,8 @@ public final class VmaVulkanRuntime
     private boolean viewportImagesInitialized;
     private GpuImage fallbackSampledImage;
     private boolean fallbackSampledImageInitialized;
+    private GpuImage3D clipmapVolume3D;
+    private boolean clipmapVolume3DInitialized;
     private GpuBuffer fallbackStorageBuffer;
     private boolean closed;
 
@@ -349,6 +364,52 @@ public final class VmaVulkanRuntime
      * Returns the fallback image handle if allocated and not yet transitioned from
      * {@code VK_IMAGE_LAYOUT_UNDEFINED} to {@code VK_IMAGE_LAYOUT_GENERAL}, marking it initialized.
      */
+    /**
+     * Returns the active {@link GpuImage3D} backing Set 0 bindings 18 ({@code uClipmapVolume3D},
+     * {@code LINEAR}) and 19 ({@code uClipmapVolume3DMax}, {@code MAX} sharing the same view),
+     * lazily allocating a 1x1x1 fallback 3D image if {@link #allocateFullClipmapVolume3D()} has not
+     * yet been called.
+     */
+    @Override
+    public GpuImage3D clipmapVolume3D() {
+        ensureOpen();
+        if (clipmapVolume3D == null) {
+            clipmapVolume3D = createClipmapImage3D(1, 1, 1);
+            clipmapVolume3DInitialized = false;
+        }
+        return clipmapVolume3D;
+    }
+
+    /** Allocates the full 24 MiB ({@code 128 x 384 x 128} {@code R8G8B8A8_UNORM}) toroidal ClipmapVolume3D. */
+    public GpuImage3D allocateFullClipmapVolume3D() {
+        ensureOpen();
+        if (clipmapVolume3D != null
+                && clipmapVolume3D.width() == dev.voxelc.core.lod.ClipmapVolume3DManager.DIM_XZ
+                && clipmapVolume3D.height() == dev.voxelc.core.lod.ClipmapVolume3DManager.STACKED_DIM_Y
+                && clipmapVolume3D.depth() == dev.voxelc.core.lod.ClipmapVolume3DManager.DIM_XZ) {
+            return clipmapVolume3D;
+        }
+        if (clipmapVolume3D != null) {
+            destroyImage3D(clipmapVolume3D);
+            clipmapVolume3D = null;
+        }
+        clipmapVolume3D = createClipmapImage3D(
+                dev.voxelc.core.lod.ClipmapVolume3DManager.DIM_XZ,
+                dev.voxelc.core.lod.ClipmapVolume3DManager.STACKED_DIM_Y,
+                dev.voxelc.core.lod.ClipmapVolume3DManager.DIM_XZ);
+        clipmapVolume3DInitialized = false;
+        return clipmapVolume3D;
+    }
+
+    /** Returns the 3D volume image handle once if allocated and awaiting initial layout transition. */
+    long consumeClipmapVolume3DNeedsInit() {
+        if (clipmapVolume3D != null && !clipmapVolume3DInitialized) {
+            clipmapVolume3DInitialized = true;
+            return clipmapVolume3D.image();
+        }
+        return 0L;
+    }
+
     long consumeFallbackImageNeedsInit() {
         if (fallbackSampledImage != null && !fallbackSampledImageInitialized) {
             fallbackSampledImageInitialized = true;
@@ -705,6 +766,90 @@ public final class VmaVulkanRuntime
         return pSampler.get(0);
     }
 
+    private GpuImage3D createClipmapImage3D(int width, int height, int depth) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageCreateInfo imgInfo = VkImageCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                    .imageType(VK10.VK_IMAGE_TYPE_3D)
+                    .format(VK10.VK_FORMAT_R8G8B8A8_UNORM)
+                    .extent(e -> e.width(width).height(height).depth(depth))
+                    .mipLevels(1).arrayLayers(1).samples(VK10.VK_SAMPLE_COUNT_1_BIT)
+                    .tiling(VK10.VK_IMAGE_TILING_OPTIMAL)
+                    .usage(VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE)
+                    .initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_GPU_ONLY);
+            LongBuffer pImg = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            int err = Vma.vmaCreateImage(allocator, imgInfo, allocInfo, pImg, pAlloc, null);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vmaCreateImage (3D clipmap) failed with VkResult " + err);
+            }
+            long image = pImg.get(0);
+            long allocation = pAlloc.get(0);
+            long view = 0L;
+            long linearSampler = 0L;
+            long maxSampler = 0L;
+            try {
+                VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                        .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_3D)
+                        .format(VK10.VK_FORMAT_R8G8B8A8_UNORM)
+                        .subresourceRange(r -> r.aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                                .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1));
+                LongBuffer pView = stack.mallocLong(1);
+                err = VK10.vkCreateImageView(device, viewInfo, null, pView);
+                if (err != VK10.VK_SUCCESS) {
+                    throw new IllegalStateException("vkCreateImageView (3D) failed with VkResult " + err);
+                }
+                view = pView.get(0);
+                linearSampler = createVolume3DSampler(stack, false);
+                maxSampler = createVolume3DSampler(stack, samplerFilterMinmax);
+                return new GpuImage3D(image, allocation, view, linearSampler, maxSampler, width, height, depth);
+            } catch (RuntimeException ex) {
+                if (maxSampler != 0L) VK10.vkDestroySampler(device, maxSampler, null);
+                if (linearSampler != 0L) VK10.vkDestroySampler(device, linearSampler, null);
+                if (view != 0L) VK10.vkDestroyImageView(device, view, null);
+                Vma.vmaDestroyImage(allocator, image, allocation);
+                throw ex;
+            }
+        }
+    }
+
+    private long createVolume3DSampler(MemoryStack stack, boolean maxReduction) {
+        int filter = VK10.VK_FILTER_LINEAR;
+        VkSamplerCreateInfo samplerInfo = VkSamplerCreateInfo.calloc(stack)
+                .sType(VK10.VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)
+                .magFilter(filter).minFilter(filter).mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
+                .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
+                .minLod(0.0f).maxLod(0.0f);
+        if (maxReduction) {
+            VkSamplerReductionModeCreateInfo reduction = VkSamplerReductionModeCreateInfo.calloc(stack)
+                    .sType(VK12.VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
+                    .reductionMode(VK12.VK_SAMPLER_REDUCTION_MODE_MAX);
+            samplerInfo.pNext(reduction.address());
+        }
+        LongBuffer pSampler = stack.mallocLong(1);
+        int err = VK10.vkCreateSampler(device, samplerInfo, null, pSampler);
+        if (err != VK10.VK_SUCCESS) {
+            throw new IllegalStateException("vkCreateSampler (3D volume) failed with VkResult " + err);
+        }
+        return pSampler.get(0);
+    }
+
+    private void destroyImage3D(GpuImage3D img) {
+        if (img == null) {
+            return;
+        }
+        VK10.vkDestroySampler(device, img.maxSampler(), null);
+        VK10.vkDestroySampler(device, img.linearSampler(), null);
+        VK10.vkDestroyImageView(device, img.imageView(), null);
+        Vma.vmaDestroyImage(allocator, img.image(), img.allocation());
+    }
+
     private void ensureOpen() {
         if (closed) {
             throw new IllegalStateException("VmaVulkanRuntime is closed");
@@ -731,6 +876,11 @@ public final class VmaVulkanRuntime
             destroyImage(fallbackSampledImage);
             fallbackSampledImage = null;
             fallbackSampledImageInitialized = false;
+        }
+        if (clipmapVolume3D != null) {
+            destroyImage3D(clipmapVolume3D);
+            clipmapVolume3D = null;
+            clipmapVolume3DInitialized = false;
         }
         if (fallbackStorageBuffer != null) {
             destroyBuffer(fallbackStorageBuffer);

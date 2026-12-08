@@ -131,6 +131,10 @@ public final class SizeClassSlabAllocator {
             order++;
         }
         pushHead(leaf, order);
+        int mergedEnd = leaf + (1 << order);
+        if (leaf < activeBoundLeaves && mergedEnd >= activeBoundLeaves) {
+            activeBoundLeaves = leaf;
+        }
         shrinkActiveBound();
         return (1 << order) << minSlabShift;
     }

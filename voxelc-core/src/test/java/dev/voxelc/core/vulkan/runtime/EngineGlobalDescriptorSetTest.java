@@ -104,11 +104,11 @@ final class EngineGlobalDescriptorSetTest {
         try (EngineGlobalDescriptorSet set = new EngineGlobalDescriptorSet(ops)) {
             long all18Mask = (1L << EngineGlobalDescriptorSet.BINDING_COUNT) - 1L;
 
-            // Initial bind on world slot 0 marks all 18 bindings dirty (16 SSBO + 2 sampled images).
+            // Initial bind on world slot 0 marks all 20 bindings dirty (16 buffers + 4 sampled images).
             long mask0 = set.applyDirtyTrackingAndBind(null, 0x55L, 0, false, worldHandles, worldSamplers, worldLayouts);
             assertEquals(all18Mask, mask0);
             assertEquals(1, ops.updates.size());
-            assertEquals(new UpdateCall(0x1000L, all18Mask, 16, 2), ops.updates.getLast());
+            assertEquals(new UpdateCall(0x1000L, all18Mask, 16, 4), ops.updates.getLast());
             assertEquals(0x1000L, ops.boundSets.getLast());
 
             // Steady-state repeat on world slot 0 performs zero descriptor updates but still binds Set 0.

@@ -299,7 +299,9 @@ public final class VulkanFrameExecutor {
                 | (1L << EngineGraphResource.OUT_COLOR.ordinal())
                 | (1L << EngineGraphResource.OUT_DEPTH.ordinal())
                 | (1L << EngineGraphResource.BLOCK_ATLAS.ordinal())
-                | (1L << EngineGraphResource.LIGHTMAP.ordinal());
+                | (1L << EngineGraphResource.LIGHTMAP.ordinal())
+                | (1L << EngineGraphResource.CLIPMAP_VOLUME_3D.ordinal())
+                | (1L << EngineGraphResource.CLIPMAP_VOLUME_3D_MAX.ordinal());
         if (dispatchSkyClouds || dispatchesTranslucent) {
             mask |= 1L << EngineGraphResource.CLOUD_LAYER.ordinal();
         }

@@ -39,20 +39,19 @@ class VmaRegionArenaEvictionIsolationTest {
     }
 
     @Test
-    void regionArenaAllocatorFreeAndMergedLengthReportsCoalescedSpanSize() {
-        RegionArenaAllocator alloc = new RegionArenaAllocator(100);
-        int a = alloc.allocate(20);
-        int b = alloc.allocate(30);
-        int c = alloc.allocate(15);
+    void sizeClassSlabAllocatorFreeAndMergedLengthReportsCoalescedBuddySize() {
+        SizeClassSlabAllocator alloc = new SizeClassSlabAllocator(128, 1);
+        int a = alloc.allocate(32);
+        int b = alloc.allocate(32);
+        int c = alloc.allocate(64);
         assertEquals(0, a);
-        assertEquals(20, b);
-        assertEquals(50, c);
+        assertEquals(32, b);
+        assertEquals(64, c);
 
-        // Tail free block is [65, 100) of size 35; freeing c merges into [50, 100) = 50
-        assertEquals(50, alloc.freeAndMergedLength(c, 15));
-        assertEquals(20, alloc.freeAndMergedLength(a, 20));
-        // Freeing b bridges [0, 20) + [20, 50) + [50, 100) = 100
-        assertEquals(100, alloc.freeAndMergedLength(b, 30));
+        assertEquals(64, alloc.freeAndMergedLength(c, 64));
+        assertEquals(32, alloc.freeAndMergedLength(a, 32));
+        // Freeing b coalesces [0,32) + [32,64) = [0,64) + [64,128) = 128
+        assertEquals(128, alloc.freeAndMergedLength(b, 32));
     }
 
     @Test

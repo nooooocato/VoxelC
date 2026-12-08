@@ -3,8 +3,8 @@ module frame_bindings;
 import common.v2_types;
 import common.sky_types;
 
-// Persistent read-only global descriptor set (Set 0, fixed bindings 0..17).
-// Matches EngineGraphResource.bySet0Binding(0..17) verbatim; bound once per frame.
+// Persistent read-only global descriptor set (Set 0, fixed bindings 0..19).
+// Matches EngineGraphResource.bySet0Binding(0..19) verbatim; bound once per frame.
 
 // Triple-buffered per-frame rings (0..2 = Uniform Buffers for LDC constant-cache folding, 3 = SSBO)
 [[vk::binding(0, 0)]]  public ConstantBuffer<FrameUniforms> uFrame;
@@ -28,6 +28,8 @@ import common.sky_types;
 [[vk::binding(14, 0)]] public StructuredBuffer<MacroMaskHeader> uMacroMaskHeaders;
 [[vk::binding(15, 0)]] public StructuredBuffer<DynamicAnimFrame> uDynamicAnimFrames;
 
-// Global external sampled textures (16..17)
+// Global external sampled textures (16..19: 18=LINEAR + 19=MAX sharing 24 MiB ClipmapVolume3D view)
 [[vk::binding(16, 0)]] public Sampler2D<float4> uBlockAtlas;
 [[vk::binding(17, 0)]] public Sampler2D<float4> uLightmap;
+[[vk::binding(18, 0)]] public Sampler3D<float4> uClipmapVolume3D;
+[[vk::binding(19, 0)]] public Sampler3D<float4> uClipmapVolume3DMax;

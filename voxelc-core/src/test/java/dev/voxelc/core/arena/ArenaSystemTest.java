@@ -19,39 +19,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ArenaSystemTest {
 
     @Test
-    void regionArenaAllocatorBestFitCoalescingTailShrinkAndZeroSlot() {
-        RegionArenaAllocator alloc = new RegionArenaAllocator(100);
+    void sizeClassSlabAllocatorBuddyCoalescingTailShrinkAndZeroSlot() {
+        SizeClassSlabAllocator alloc = new SizeClassSlabAllocator(128, 1);
         assertEquals(0, alloc.allocate(0));
         assertEquals(0, alloc.usedSlots());
         assertEquals(0, alloc.activeBound());
 
-        int a = alloc.allocate(20);
-        int b = alloc.allocate(10);
-        int c = alloc.allocate(30);
-        int d = alloc.allocate(15);
+        int a = alloc.allocate(16);
+        int b = alloc.allocate(16);
+        int c = alloc.allocate(32);
+        int d = alloc.allocate(16);
         assertEquals(0, a);
-        assertEquals(20, b);
-        assertEquals(30, c);
-        assertEquals(60, d);
-        assertEquals(75, alloc.activeBound());
+        assertEquals(16, b);
+        assertEquals(32, c);
+        assertEquals(64, d);
+        assertEquals(80, alloc.activeBound());
 
-        // Free b (10) and c (30) -> coalesces to [20, 60) of size 40
-        alloc.free(b, 10);
-        alloc.free(c, 30);
-        assertEquals(2, alloc.freeBlockCount()); // [20, 60) and [75, 100)
-
-        // Best-fit for 25 picks [75, 100) (exact fit 25) over [20, 60) (40)
-        int e = alloc.allocate(25);
-        assertEquals(75, e);
-        assertEquals(100, alloc.activeBound());
-
-        // Freeing tail blocks shrinks activeBound back to 20
-        alloc.free(e, 25);
-        alloc.free(d, 15);
-        assertEquals(20, alloc.activeBound());
-        alloc.free(a, 20);
+        // Free b (16) and c (32) and d (16) -> tail shrinks cleanly back to 16
+        alloc.free(b, 16);
+        alloc.free(c, 32);
+        alloc.free(d, 16);
+        assertEquals(16, alloc.activeBound());
+        alloc.free(a, 16);
         assertEquals(0, alloc.activeBound());
         assertEquals(0, alloc.usedSlots());
+        assertEquals(128, alloc.largestContiguousFreeBlock());
     }
 
     @Test

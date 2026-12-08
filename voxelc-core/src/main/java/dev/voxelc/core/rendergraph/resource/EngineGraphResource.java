@@ -116,7 +116,7 @@ public enum EngineGraphResource {
             null, null, 0, _ -> 1, false, true),
 
     // -------------------------------------------------------------------------
-    // Global external sampled images (Set 0 bindings 16..17 & Set 1 transient)
+    // Global external sampled images (Set 0 bindings 16..19 & Set 1 transient)
     // -------------------------------------------------------------------------
     BLOCK_ATLAS("uBlockAtlas", "uBlockAtlas", StorageClass.GLOBAL_EXTERNAL,
             ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, true, true, true, 16,
@@ -124,6 +124,12 @@ public enum EngineGraphResource {
     LIGHTMAP("uLightmap", "uLightmap", StorageClass.GLOBAL_EXTERNAL,
             ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, true, true, 17,
             null, null, 0, _ -> 1, false, false),
+    CLIPMAP_VOLUME_3D("uClipmapVolume3D", "uClipmapVolume3D", StorageClass.GLOBAL_EXTERNAL,
+            ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, true, true, 18,
+            null, null, 0, _ -> 1, false, false),
+    CLIPMAP_VOLUME_3D_MAX("uClipmapVolume3DMax", "uClipmapVolume3DMax", StorageClass.GLOBAL_EXTERNAL,
+            ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, true, true, 19,
+            null, null, 0, _ -> 1, true, false),
     VANILLA_SOLID_COLOR("uVanillaSolidColor", "uVanillaSolidColor", StorageClass.GLOBAL_EXTERNAL,
             ResourceKind.IMAGE, VK10.VK_FORMAT_R8G8B8A8_UNORM, false, false, true, -1,
             null, null, 0, _ -> 1, false, false),
@@ -159,8 +165,8 @@ public enum EngineGraphResource {
 
     /** Total number of engine graph resources in the flat ordinal space. */
     public static final int COUNT = values().length;
-    /** Number of fixed read-only Set 0 descriptor bindings ({@code 0..17}). */
-    public static final int SET0_BINDING_COUNT = 18;
+    /** Number of fixed read-only Set 0 descriptor bindings ({@code 0..19}). */
+    public static final int SET0_BINDING_COUNT = 20;
     /** Number of Shader Pack custom color target reservation slots ({@code custom_colortex0..7}). */
     public static final int CUSTOM_COLORTEX_COUNT = 8;
 

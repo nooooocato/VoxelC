@@ -6,6 +6,7 @@ import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.backend.api.GpuDeviceBackend;
 import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanQueue;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
 import dev.voxelc.adapter.mixin.accessor.FrontendGpuDeviceAccessor;
@@ -130,6 +131,11 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
         /** Returns the live LWJGL {@link VkCommandBuffer}, or {@code null}. */
         default VkCommandBuffer currentVkCommandBuffer() {
             return null;
+        }
+
+        /** Returns host {@code transferQueue} and {@code graphicsQueue} handles/families directly from Renderpearl. */
+        default TransferQueueInfo transferQueueInfo() {
+            return TransferQueueInfo.UNAVAILABLE;
         }
 
         /** Probes physical device properties and limits for capability evaluation. */
@@ -275,6 +281,11 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
     @Override
     public VkCommandBuffer currentVkCommandBuffer() {
         return source.currentVkCommandBuffer();
+    }
+
+    @Override
+    public TransferQueueInfo transferQueueInfo() {
+        return source.transferQueueInfo();
     }
 
     @Override
@@ -581,6 +592,22 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
         @Override
         public VkCommandBuffer currentVkCommandBuffer() {
             return unwrapCommandBuffer();
+        }
+
+        @Override
+        public TransferQueueInfo transferQueueInfo() {
+            VulkanDevice vd = unwrapVulkanDevice();
+            if (vd == null) {
+                return TransferQueueInfo.UNAVAILABLE;
+            }
+            VulkanQueue tq = vd.transferQueue();
+            VulkanQueue gq = vd.graphicsQueue();
+            if (tq == null || gq == null) {
+                return TransferQueueInfo.UNAVAILABLE;
+            }
+            return new TransferQueueInfo(
+                    tq.vkQueue(), tq.queueFamilyIndex(),
+                    gq.vkQueue(), gq.queueFamilyIndex());
         }
 
         @Override

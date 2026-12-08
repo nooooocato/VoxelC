@@ -180,7 +180,9 @@ final class ShaderDescriptorBindingParityTest {
             String expectedType = switch (res.set0VkDescriptorType()) {
                 case VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER -> "ConstantBuffer";
                 case VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER -> "StructuredBuffer";
-                default -> "Sampler2D";
+                default -> (res == EngineGraphResource.CLIPMAP_VOLUME_3D
+                        || res == EngineGraphResource.CLIPMAP_VOLUME_3D_MAX)
+                        ? "Sampler3D" : "Sampler2D";
             };
             assertEquals(expectedType, decl[0],
                     "frame_bindings.slang type mismatch at set=0 binding=" + b);
@@ -214,10 +216,10 @@ final class ShaderDescriptorBindingParityTest {
     }
 
     @Test
-    void engineGlobalDescriptorSetMatches18BindingCatalog() {
+    void engineGlobalDescriptorSetMatches20BindingCatalog() {
         List<EngineGlobalDescriptorSet.BindingSpec> specs = EngineGlobalDescriptorSet.describeBindings();
-        assertEquals(18, specs.size());
-        for (int i = 0; i < 18; i++) {
+        assertEquals(20, specs.size());
+        for (int i = 0; i < 20; i++) {
             EngineGlobalDescriptorSet.BindingSpec spec = specs.get(i);
             assertEquals(i, spec.binding());
             assertEquals(EngineGraphResource.bySet0Binding(i), spec.resource());

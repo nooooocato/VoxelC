@@ -84,7 +84,7 @@ public final class ReproBundleCodec {
             case MATERIAL_VARIANTS -> ENTRY_VARIANTS;
             case BLOCK_ATLAS -> ENTRY_ATLAS_RGBA;
             // Set 0 resources synthesized deterministically on headless replay
-            case LIGHTMAP, DYNAMIC_ANIM_FRAMES -> null;
+            case LIGHTMAP, DYNAMIC_ANIM_FRAMES, CLIPMAP_VOLUME_3D, CLIPMAP_VOLUME_3D_MAX -> null;
             // Set 1 transient viewport buffers, images, and output/external targets
             case VIS_BUFFER, TILE_COUNTS, TILE_OFFSETS, TILE_CURSORS, TILE_TOTAL_COUNTS,
                  TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST, TILE_META, RASTER_QUADS,

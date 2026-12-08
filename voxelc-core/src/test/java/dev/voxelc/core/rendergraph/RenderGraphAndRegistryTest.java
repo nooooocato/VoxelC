@@ -20,8 +20,8 @@ class RenderGraphAndRegistryTest {
 
     @Test
     void definesDeclarativeEngineGraphResourceCatalogWithSet0BindingsAndCustomColorTex() {
-        assertEquals(39, EngineGraphResource.COUNT);
-        assertEquals(18, EngineGraphResource.SET0_BINDING_COUNT);
+        assertEquals(41, EngineGraphResource.COUNT);
+        assertEquals(20, EngineGraphResource.SET0_BINDING_COUNT);
         ViewportSizing sizing = ViewportSizing.compute(1920, 1080, 4096, 4096);
         assertEquals(2040L * 1024L * 8L, EngineGraphResource.VIS_BUFFER.computeByteSize(sizing));
         assertTrue(EngineGraphResource.HIZ_PYRAMID.mipmapped());

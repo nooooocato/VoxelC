@@ -377,13 +377,14 @@ public final class RenderGraphExecutor {
                 : fullScreenRoi;
     }
 
-    private static boolean shouldExecutePass(RenderPassSpec spec, ExecutionParams params, boolean isHand) {
+    static boolean shouldExecutePass(RenderPassSpec spec, ExecutionParams params, boolean isHand) {
         if (spec.stage() == RenderStageId.HIZ_PHASE2
                 && !FramePassActivation.isPhase2Active(params.activePassMask())) {
             return false;
         }
-        if (spec.computePassId() != null) {
-            return FramePassActivation.isActive(params.activePassMask(), spec.computePassId());
+        if (spec.computePassId() != null
+                && !FramePassActivation.isActive(params.activePassMask(), spec.computePassId())) {
+            return false;
         }
         return spec.condition().shouldExecute(params, isHand);
     }

@@ -117,14 +117,17 @@ final class Track0ScaffoldingAndChipRoutingTest {
                         && s.descriptorCount() == 3 * EngineGlobalDescriptorSet.TOTAL_SET_SLOTS));
         assertTrue(stage1Sizes.stream().allMatch(s -> s.descriptorCount() > 0));
 
-        // Exhaustive switch rejects non-Set-0 / non-image resources instead of blindly falling back to lightmap
+        // FrameResourceTable rejects silent 0L Set-0 sampled image bindings and routes BLOCK_ATLAS/LIGHTMAP directly
+        FrameResourceTable table = new FrameResourceTable(EngineGraphResource.COUNT);
         assertThrows(IllegalArgumentException.class,
-                () -> EngineGlobalDescriptorSet.resolveSet0SamplerHandle(
-                        EngineGraphResource.HIZ_PYRAMID, 11L, 12L, 21L, 22L));
-        assertEquals(11L, EngineGlobalDescriptorSet.resolveSet0SamplerHandle(
-                EngineGraphResource.BLOCK_ATLAS, 11L, 12L, 21L, 22L)[0]);
-        assertEquals(21L, EngineGlobalDescriptorSet.resolveSet0SamplerHandle(
-                EngineGraphResource.LIGHTMAP, 11L, 12L, 21L, 22L)[0]);
+                () -> table.bindImage(EngineGraphResource.BLOCK_ATLAS, 0L, 0L, 12L,
+                        VK10.VK_IMAGE_LAYOUT_GENERAL, 1, VK10.VK_IMAGE_ASPECT_COLOR_BIT));
+        table.bindImage(EngineGraphResource.BLOCK_ATLAS, 0L, 11L, 12L,
+                VK10.VK_IMAGE_LAYOUT_GENERAL, 1, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+        table.bindImage(EngineGraphResource.LIGHTMAP, 0L, 21L, 22L,
+                VK10.VK_IMAGE_LAYOUT_GENERAL, 1, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+        assertEquals(11L, table.imageView(EngineGraphResource.BLOCK_ATLAS.ordinal()));
+        assertEquals(21L, table.imageView(EngineGraphResource.LIGHTMAP.ordinal()));
     }
 
     @Test

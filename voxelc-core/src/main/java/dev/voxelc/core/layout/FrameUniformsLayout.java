@@ -591,6 +591,11 @@ public final class FrameUniformsLayout {
         buf.putInt(byteOffset + OFFSET_HIZ_PARAMS, phaseMode);
     }
 
+    /** Validates that {@code buf} is non-null, little-endian, and has {@value #BYTE_SIZE} bytes at {@code byteOffset}. */
+    public static void requireWritable(ByteBuffer buf, int byteOffset) {
+        LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
+    }
+
     /** Writes {@link FrameUniforms} in little-endian layout at {@code byteOffset}. */
     public static void writeTo(FrameUniforms u, ByteBuffer buf, int byteOffset) {
         Objects.requireNonNull(u, "u");

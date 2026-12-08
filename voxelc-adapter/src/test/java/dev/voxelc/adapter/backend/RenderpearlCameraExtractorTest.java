@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Tests byte-for-byte parity and zero-allocation steady-state direct {@link ByteBuffer}
@@ -82,6 +83,14 @@ class RenderpearlCameraExtractorTest {
         for (int i = 0; i < FrameUniformsLayout.BYTE_SIZE; i++) {
             assertEquals(expectedHandNull.get(i), actualHandNull.get(i), "Hand (null proj) byte mismatch at offset " + i);
         }
+
+        // Reject BIG_ENDIAN buffer upfront without mutating any matrix bytes
+        ByteBuffer bigEndianDst = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.BIG_ENDIAN);
+        bigEndianDst.putInt(0, 0x12345678);
+        assertThrows(IllegalArgumentException.class, () -> RenderpearlCameraExtractor.writeWorldFrameUniforms(
+                frame, config, 123, 5, flags, 9.75f, 8192.0f, 1, 24, 12, bigEndianDst, 0));
+        assertEquals(0x12345678, bigEndianDst.getInt(0),
+                "Failed endianness check must not partially overwrite destination buffer");
     }
 
     @Test

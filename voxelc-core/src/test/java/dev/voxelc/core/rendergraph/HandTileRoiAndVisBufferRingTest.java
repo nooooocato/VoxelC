@@ -8,12 +8,15 @@ import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -54,6 +57,18 @@ final class HandTileRoiAndVisBufferRingTest {
                 "Tight hand ROI must cover < 12.5% of 1440p tiles, got " + roi.tileCount());
         assertEquals((roi.minTileY() << 16) | roi.minTileX(), roi.packedMin());
         assertEquals((roi.maxTileY() << 16) | roi.maxTileX(), roi.packedMax());
+
+        // ByteBuffer overload matches float[] overload and rejects BIG_ENDIAN or out-of-bounds offsets
+        ByteBuffer leBuf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < identity.length; i++) {
+            leBuf.putFloat(i * 4, identity[i]);
+        }
+        assertEquals(roi, HandTileRoi.fromAabb(0.5f, 0.5f, 0.2f, 0.9f, 0.9f, 0.8f, leBuf, 0, 2560, 1440, 0.02f));
+        ByteBuffer beBuf = ByteBuffer.allocate(64).order(ByteOrder.BIG_ENDIAN);
+        assertThrows(IllegalArgumentException.class,
+                () -> HandTileRoi.fromAabb(0.5f, 0.5f, 0.2f, 0.9f, 0.9f, 0.8f, beBuf, 0, 2560, 1440, 0.02f));
+        assertThrows(IndexOutOfBoundsException.class,
+                () -> HandTileRoi.fromAabb(0.5f, 0.5f, 0.2f, 0.9f, 0.9f, 0.8f, leBuf, 4, 2560, 1440, 0.02f));
     }
 
     @Test

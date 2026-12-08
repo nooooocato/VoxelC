@@ -473,6 +473,7 @@ public final class RenderpearlCameraExtractor {
             int microMaxPixels, int microCutoutMaxPixels,
             int packedFocalGain, int packedCutoutParams, int activeSectionSlotCap
     ) {
+        FrameUniformsLayout.requireWritable(dst, byteOffset);
         // Write 16 column-major floats directly via putFloat instead of JOML Matrix4f.get(..., ByteBuffer),
         // whose MemUtilUnsafe path crashes on JDK 25 when accessing Buffer.address via Unsafe.
         int matOff = byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ;

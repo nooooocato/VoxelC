@@ -2,6 +2,7 @@ package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * Inclusive 32x32 screen-space tile Region-of-Interest ({@code [minTileX..maxTileX] x [minTileY..maxTileY]})
@@ -54,7 +55,14 @@ public record HandTileRoi(int minTileX, int minTileY, int maxTileX, int maxTileY
                 || minX > maxX || minY > maxY || minZ > maxZ) {
             return fullScreen(width, height);
         }
+        if (frameUniformsBuf.order() != ByteOrder.LITTLE_ENDIAN) {
+            throw new IllegalArgumentException("GPU layout buffers must use LITTLE_ENDIAN byte order");
+        }
         int base = byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ;
+        if (byteOffset < 0 || base > frameUniformsBuf.capacity() - 64) {
+            throw new IndexOutOfBoundsException(
+                    "Offset " + base + " + size 64 exceeds capacity " + frameUniformsBuf.capacity());
+        }
         return fromAabbMatrixElements(
                 minX, minY, minZ, maxX, maxY, maxZ,
                 frameUniformsBuf.getFloat(base), frameUniformsBuf.getFloat(base + 4), frameUniformsBuf.getFloat(base + 12),

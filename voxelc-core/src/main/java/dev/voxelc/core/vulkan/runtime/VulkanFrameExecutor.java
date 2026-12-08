@@ -262,7 +262,8 @@ public final class VulkanFrameExecutor {
                     + "B FrameUniforms, got " + frameUniformsBytes.remaining());
         }
         if (shadingUniformsBytes.remaining() != ShadingUniformsLayout.BYTE_SIZE) {
-            throw new IllegalArgumentException("Expected 80B ShadingUniforms, got " + shadingUniformsBytes.remaining());
+            throw new IllegalArgumentException("Expected " + ShadingUniformsLayout.BYTE_SIZE
+                    + "B ShadingUniforms, got " + shadingUniformsBytes.remaining());
         }
     }
 

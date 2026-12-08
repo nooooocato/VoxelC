@@ -1,7 +1,10 @@
 package dev.voxelc.core.rendergraph;
 
 import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.RenderStageId;
+import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
@@ -57,5 +60,38 @@ class RenderGraphExecutorTest {
         assertTrue(sink.executedPasses().contains("hand_blit_general"));
         assertTrue(sink.executedPasses().contains("hand_raster_translucent"));
         assertFalse(sink.executedPasses().contains("hand_debug_blit"));
+    }
+
+    @Test
+    void shouldExecutePassHonorsCustomPassConditionAlongsideComputePassMask() {
+        ComputeOutputTarget target = ComputeOutputTarget.externalDirect(
+                1001L, 1002L, 1003L, 1004L,
+                VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        RenderPassSpec gatedSpec = new RenderPassSpec(
+                "custom_gated_sky",
+                RenderStageId.DEFERRED_LIGHTING,
+                HookPoint.AFTER,
+                10,
+                false,
+                true,
+                DispatchRule.FullScreen8x8.INSTANCE,
+                List.of(),
+                RenderPassSpec.ExecutionKind.COMPUTE,
+                (p, _) -> p.activeSectionSlots() > 0,
+                RenderPassSpec.PushConstantBinding.NONE,
+                ComputePassId.ENV_SKY_CLOUDS,
+                null,
+                null);
+        long skyActiveMask = FramePassActivation.worldMask(DebugViewMode.SHADED, false, 0, false, true, false);
+        RenderGraphExecutor.ExecutionParams zeroSections = new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 0, 0, 0, skyActiveMask, true, target);
+        RenderGraphExecutor.ExecutionParams withSections = new RenderGraphExecutor.ExecutionParams(
+                DebugViewMode.SHADED, 4, 0, 0, skyActiveMask, true, target);
+
+        assertFalse(RenderGraphExecutor.shouldExecutePass(gatedSpec, zeroSections, false),
+                "Custom PassCondition returning false must gate pass even when ComputePassId bit is active");
+        assertTrue(RenderGraphExecutor.shouldExecutePass(gatedSpec, withSections, false));
     }
 }

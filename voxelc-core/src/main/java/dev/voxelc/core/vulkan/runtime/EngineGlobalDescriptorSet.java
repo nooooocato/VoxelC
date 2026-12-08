@@ -182,26 +182,6 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     }
 
     /**
-     * Exhaustively resolves a Set 0 sampled image resource to {@code [imageView, sampler, layout]},
-     * rejecting any non-Set-0 or non-image resource instead of silently falling back to lightmap.
-     */
-    static long[] resolveSet0SamplerHandle(
-            EngineGraphResource res,
-            long atlasView,
-            long atlasSmp,
-            long lmView,
-            long lmSmp
-    ) {
-        Objects.requireNonNull(res, "res");
-        return switch (res) {
-            case BLOCK_ATLAS -> new long[] { atlasView, atlasSmp, VK10.VK_IMAGE_LAYOUT_GENERAL };
-            case LIGHTMAP -> new long[] { lmView, lmSmp, VK10.VK_IMAGE_LAYOUT_GENERAL };
-            default -> throw new IllegalArgumentException(
-                    "Unexpected non-Set-0 sampled image resource in EngineGlobalDescriptorSet: " + res);
-        };
-    }
-
-    /**
      * Creates a deterministic, Vulkan Spec 14.2.2 layout-compatible Set 0
      * {@code VkDescriptorSetLayout} owned by the caller.
      */

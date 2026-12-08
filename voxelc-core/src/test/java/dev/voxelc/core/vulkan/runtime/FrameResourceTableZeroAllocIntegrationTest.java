@@ -16,6 +16,7 @@ import java.nio.ByteOrder;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
  * L2 {@code ThreadMXBean} zero-allocation audit covering {@link FrameUniformsLayout} direct
@@ -81,38 +82,77 @@ final class FrameResourceTableZeroAllocIntegrationTest {
         HandTileRoi roi = new HandTileRoi(10, 10, 20, 20);
         int baseFlags = FrameUniformsLayout.packFrameFlags(256);
 
-        AllocationAssertions.assertZeroAllocations(
-                500,
-                100,
-                () -> {
-                    FrameUniformsLayout.writeScalarBlocks(
-                            worldSrc, 0,
-                            0, 4, 0, 64,
-                            0.5f, 0.5f, 0.5f, 128.0f,
-                            1920, 1080, 60, 34,
-                            2_097_152, 5, baseFlags, 4096,
-                            1.0f, 0.05f, 0.15f, 4096.0f,
-                            1, 11, 1920, 1080,
-                            16, 8, 0, 0, 16384);
-                    VulkanRenderGraphCommandSink.patchFrameFlags(worldSrc, scratch, true, false, null);
-                    FrameResourceTableFiller.fill(
-                            table, slotSource, vr, target, 0x9001L, 0x9010L, ext, seed, false);
+        long[] stubSets = new long[EngineGlobalDescriptorSet.TOTAL_SET_SLOTS];
+        for (int i = 0; i < stubSets.length; i++) {
+            stubSets[i] = 0xA000L + i;
+        }
+        EngineGlobalDescriptorSet.DescriptorOps noOpDescriptorOps = new EngineGlobalDescriptorSet.DescriptorOps() {
+            @Override
+            public long createLayout() {
+                return 0xA100L;
+            }
 
-                    FrameUniformsLayout.writeScalarBlocks(
-                            handSrc, 0,
-                            0, 0, 0, 0,
-                            0.0f, 0.0f, 0.0f, 128.0f,
-                            1920, 1080, 60, 34,
-                            2_097_152, 5, FrameFlagBit.NETHER_ENTITY_LIGHT.set(baseFlags, true), 4096,
-                            1.0f, 0.02f, 0.15f, 4096.0f,
-                            0, 11, 1920, 1080,
-                            16, 8, 0, 0, 0);
-                    VulkanRenderGraphCommandSink.patchFrameFlags(handSrc, scratch, false, false, roi);
-                    FrameResourceTableFiller.fill(
-                            table, slotSource, vr, target, 0x9002L, 0x9020L, ext, seed, true);
-                    long _ = FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false);
-                    long _ = FramePassActivation.handMask(DebugViewMode.SHADED, 8);
-                },
-                "FrameUniformsDirectWrite+PatchFrameFlags+FrameResourceTableFiller");
+            @Override
+            public long createPool() {
+                return 0xA200L;
+            }
+
+            @Override
+            public long[] allocateSets(long pool, long layout) {
+                return stubSets;
+            }
+
+            @Override
+            public void updateDescriptors(
+                    long dstSet, long dirtyMask, int dirtyBufCount, int dirtyImgCount,
+                    long[] handles, long[] samplers, int[] layouts) {
+            }
+
+            @Override
+            public void bindSet0(VkCommandBuffer cmd, long pipelineLayout, long set0) {
+            }
+
+            @Override
+            public void destroy(long pool, long layout) {
+            }
+        };
+
+        try (EngineGlobalDescriptorSet globalSet = new EngineGlobalDescriptorSet(noOpDescriptorOps)) {
+            AllocationAssertions.assertZeroAllocations(
+                    2_000,
+                    100,
+                    () -> {
+                        FrameUniformsLayout.writeScalarBlocks(
+                                worldSrc, 0,
+                                0, 4, 0, 64,
+                                0.5f, 0.5f, 0.5f, 128.0f,
+                                1920, 1080, 60, 34,
+                                2_097_152, 5, baseFlags, 4096,
+                                1.0f, 0.05f, 0.15f, 4096.0f,
+                                1, 11, 1920, 1080,
+                                16, 8, 0, 0, 16384);
+                        VulkanRenderGraphCommandSink.patchFrameFlags(worldSrc, scratch, true, false, null);
+                        FrameResourceTableFiller.fill(
+                                table, slotSource, vr, target, 0x9001L, 0x9010L, ext, seed, false);
+                        globalSet.updateAndBind(null, 0xB000L, 0, false, table);
+
+                        FrameUniformsLayout.writeScalarBlocks(
+                                handSrc, 0,
+                                0, 0, 0, 0,
+                                0.0f, 0.0f, 0.0f, 128.0f,
+                                1920, 1080, 60, 34,
+                                2_097_152, 5, FrameFlagBit.NETHER_ENTITY_LIGHT.set(baseFlags, true), 4096,
+                                1.0f, 0.02f, 0.15f, 4096.0f,
+                                0, 11, 1920, 1080,
+                                16, 8, 0, 0, 0);
+                        VulkanRenderGraphCommandSink.patchFrameFlags(handSrc, scratch, false, false, roi);
+                        FrameResourceTableFiller.fill(
+                                table, slotSource, vr, target, 0x9002L, 0x9020L, ext, seed, true);
+                        globalSet.updateAndBind(null, 0xB000L, 0, true, table);
+                        long _ = FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false);
+                        long _ = FramePassActivation.handMask(DebugViewMode.SHADED, 8);
+                    },
+                    "FrameUniformsDirectWrite+PatchFrameFlags+FrameResourceTableFiller+EngineGlobalDescriptorSet");
+        }
     }
 }

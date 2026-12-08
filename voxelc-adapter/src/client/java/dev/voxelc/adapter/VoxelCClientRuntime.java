@@ -130,7 +130,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.gpuSession = new GpuRenderSession(
                 this.sectionCompileHooks, this.skyAndCloudExtractor, this.resourcePackAssets, this.resolveBridge);
         Path textureCacheDir = gameDir != null ? gameDir.resolve(".voxelc-cache").resolve("textures") : null;
-        this.tierATextureCoordinator = new TierATextureCoordinator(textureCacheDir);
+        this.tierATextureCoordinator = new TierATextureCoordinator(textureCacheDir, options.textureEncodeThreads());
         this.gpuSession.setTierATextureCoordinator(this.tierATextureCoordinator);
         this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
                 (sprite, matId, varIndices) -> this.tierATextureCoordinator.ingestAtlasSprite(

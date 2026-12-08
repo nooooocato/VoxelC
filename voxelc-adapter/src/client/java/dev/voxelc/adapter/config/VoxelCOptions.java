@@ -17,10 +17,16 @@ import java.util.List;
  * not exist yet, it is automatically created with conservative defaults that avoid starving the host
  * OS scheduler or audio subsystem.
  *
- * @param mesherThreads     total VoxelC mesher thread budget (default {@code 3}: 2 background + 1 priority)
- * @param maxQueuedSections maximum pending section extraction closures retained in the priority queue
+ * @param mesherThreads        total VoxelC mesher thread budget (default {@code 3}: 2 background + 1 priority)
+ * @param maxQueuedSections    maximum pending section extraction closures retained in the priority queue
+ * @param textureEncodeThreads worker thread budget for KTX2 texture pre-caching/encoding (default {@code 3})
  */
-public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
+public record VoxelCOptions(int mesherThreads, int maxQueuedSections, int textureEncodeThreads) {
+
+    /** Backwards-compatible constructor using {@link #DEFAULT_TEXTURE_ENCODE_THREADS}. */
+    public VoxelCOptions(int mesherThreads, int maxQueuedSections) {
+        this(mesherThreads, maxQueuedSections, DEFAULT_TEXTURE_ENCODE_THREADS);
+    }
 
     /** File name co-located with vanilla {@code options.txt} inside {@code gameDirectory}. */
     public static final String FILE_NAME = "VoxelCoptions.txt";
@@ -28,8 +34,14 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
     /** Optional JVM system property overriding {@code mesherThreads}. */
     public static final String PROP_MESHER_THREADS = "voxelc.mesher.threads";
 
+    /** Optional JVM system property overriding {@code textureEncodeThreads}. */
+    public static final String PROP_TEXTURE_ENCODE_THREADS = "voxelc.texture.encode.threads";
+
     /** Conservative default total mesher thread budget (2 background + 1 priority = 3 threads). */
     public static final int DEFAULT_MESHER_THREADS = 3;
+
+    /** Conservative default KTX2 texture pre-encoding thread budget (3 threads) to avoid CPU saturation. */
+    public static final int DEFAULT_TEXTURE_ENCODE_THREADS = 3;
 
     /** Default cap on queued section extraction tasks to bound {@code RenderSectionRegion} heap retention. */
     public static final int DEFAULT_MAX_QUEUED_SECTIONS = 1024;
@@ -44,7 +56,7 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
 
     /**
      * Loads {@code VoxelCoptions.txt} from {@code gameDirectory}, creating it with defaults if missing,
-     * and applies any {@code -Dvoxelc.mesher.threads} system property override.
+     * and applies any {@code -Dvoxelc.mesher.threads} / {@code -Dvoxelc.texture.encode.threads} overrides.
      *
      * @param gameDirectory Minecraft game directory (same folder as vanilla {@code options.txt}), may be {@code null}
      * @return loaded and clamped {@link VoxelCOptions}
@@ -53,13 +65,24 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
         return loadOrCreate(
                 gameDirectory,
                 Runtime.getRuntime().availableProcessors(),
-                System.getProperty(PROP_MESHER_THREADS));
+                System.getProperty(PROP_MESHER_THREADS),
+                System.getProperty(PROP_TEXTURE_ENCODE_THREADS));
     }
 
     static VoxelCOptions loadOrCreate(Path gameDirectory, int availableProcessors, String propMesherThreads) {
+        return loadOrCreate(gameDirectory, availableProcessors, propMesherThreads, null);
+    }
+
+    static VoxelCOptions loadOrCreate(
+            Path gameDirectory,
+            int availableProcessors,
+            String propMesherThreads,
+            String propTextureEncodeThreads) {
         int maxThreads = Math.max(1, availableProcessors);
         int mesherThreads = Math.min(DEFAULT_MESHER_THREADS, maxThreads);
         int maxQueuedSections = DEFAULT_MAX_QUEUED_SECTIONS;
+        int textureEncodeThreads = Math.min(DEFAULT_TEXTURE_ENCODE_THREADS, maxThreads);
+        boolean sawTextureEncodeThreads = false;
 
         if (gameDirectory != null) {
             Path file = gameDirectory.resolve(FILE_NAME);
@@ -87,13 +110,22 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
                             if (parsed != null) {
                                 maxQueuedSections = parsed;
                             }
+                        } else if ("textureEncodeThreads".equals(key)) {
+                            sawTextureEncodeThreads = true;
+                            Integer parsed = tryParseInt(value);
+                            if (parsed != null) {
+                                textureEncodeThreads = parsed;
+                            }
                         }
+                    }
+                    if (!sawTextureEncodeThreads) {
+                        appendTextureEncodeThreadsOption(file, textureEncodeThreads);
                     }
                 } catch (IOException ex) {
                     LOGGER.warn("Failed to read {}: {}; using defaults.", file, ex.getMessage());
                 }
             } else {
-                writeDefaultFile(file, mesherThreads, maxQueuedSections);
+                writeDefaultFile(file, mesherThreads, maxQueuedSections, textureEncodeThreads);
             }
         }
 
@@ -103,10 +135,17 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
                 mesherThreads = parsed;
             }
         }
+        if (propTextureEncodeThreads != null && !propTextureEncodeThreads.isBlank()) {
+            Integer parsed = tryParseInt(propTextureEncodeThreads.trim());
+            if (parsed != null) {
+                textureEncodeThreads = parsed;
+            }
+        }
 
         mesherThreads = Math.clamp(mesherThreads, 1, maxThreads);
         maxQueuedSections = Math.clamp(maxQueuedSections, MIN_QUEUED_SECTIONS, MAX_QUEUED_SECTIONS);
-        return new VoxelCOptions(mesherThreads, maxQueuedSections);
+        textureEncodeThreads = Math.clamp(textureEncodeThreads, 1, maxThreads);
+        return new VoxelCOptions(mesherThreads, maxQueuedSections, textureEncodeThreads);
     }
 
     /**
@@ -123,14 +162,17 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
         return 1;
     }
 
-    private static void writeDefaultFile(Path file, int mesherThreads, int maxQueuedSections) {
+    private static void writeDefaultFile(
+            Path file, int mesherThreads, int maxQueuedSections, int textureEncodeThreads) {
         String content = """
                 # VoxelC Client Options (co-located with vanilla options.txt)
                 # mesherThreads: total VoxelC mesher threads (default 3 = 2 background + 1 priority; overridable via -Dvoxelc.mesher.threads)
                 mesherThreads:%d
                 # maxQueuedSections: max queued section extraction jobs retained in memory (128..8192, default 1024)
                 maxQueuedSections:%d
-                """.formatted(mesherThreads, maxQueuedSections);
+                # textureEncodeThreads: worker threads for KTX2 texture pre-caching/encoding (default 3; overridable via -Dvoxelc.texture.encode.threads)
+                textureEncodeThreads:%d
+                """.formatted(mesherThreads, maxQueuedSections, textureEncodeThreads);
         try {
             Path parent = file.getParent();
             if (parent != null) {
@@ -139,6 +181,20 @@ public record VoxelCOptions(int mesherThreads, int maxQueuedSections) {
             Files.writeString(file, content, StandardCharsets.UTF_8);
         } catch (IOException ex) {
             LOGGER.warn("Failed to create default {}: {}", file, ex.getMessage());
+        }
+    }
+
+    private static void appendTextureEncodeThreadsOption(Path file, int textureEncodeThreads) {
+        String addition = """
+                # textureEncodeThreads: worker threads for KTX2 texture pre-caching/encoding (default 3; overridable via -Dvoxelc.texture.encode.threads)
+                textureEncodeThreads:%d
+                """.formatted(textureEncodeThreads);
+        try {
+            String existing = Files.readString(file, StandardCharsets.UTF_8);
+            String prefix = existing.isEmpty() || existing.endsWith("\n") ? "" : "\n";
+            Files.writeString(file, existing + prefix + addition, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            LOGGER.warn("Failed to append textureEncodeThreads to {}: {}", file, ex.getMessage());
         }
     }
 

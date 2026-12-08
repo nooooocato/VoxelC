@@ -33,6 +33,9 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class AsyncTextureCompiler implements AutoCloseable {
 
+    /** Conservative default worker thread budget to avoid starving the OS, UI, or audio thread. */
+    public static final int DEFAULT_WORKER_THREADS = 3;
+
     private final PackTextureDiskCache diskCache;
     private final TextureRuleResolver ruleResolver;
     private final ExecutorService executor;
@@ -46,10 +49,12 @@ public final class AsyncTextureCompiler implements AutoCloseable {
     private final AtomicInteger pendingCount = new AtomicInteger();
 
     /**
-     * Creates an async texture compiler using {@code max(1, availableProcessors - 1)} daemon workers.
+     * Creates an async texture compiler using a conservative default of up to
+     * {@value #DEFAULT_WORKER_THREADS} daemon workers (clamped to available processors).
      */
     public AsyncTextureCompiler(PackTextureDiskCache diskCache, TextureRuleResolver ruleResolver) {
-        this(diskCache, ruleResolver, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        this(diskCache, ruleResolver,
+                Math.min(DEFAULT_WORKER_THREADS, Math.max(1, Runtime.getRuntime().availableProcessors())));
     }
 
     /**
@@ -63,6 +68,7 @@ public final class AsyncTextureCompiler implements AutoCloseable {
         }
         ThreadFactory factory = Thread.ofPlatform()
                 .daemon(true)
+                .priority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1))
                 .name("voxelc-texture-compiler-", 1)
                 .factory();
         this.executor = Executors.newFixedThreadPool(workerThreads, factory);

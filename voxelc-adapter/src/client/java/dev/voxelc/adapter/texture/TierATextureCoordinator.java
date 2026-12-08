@@ -147,9 +147,10 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             new GpuTextureFormatNegotiator(GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED);
     private volatile boolean closed;
 
-    /** Creates a coordinator using default worker concurrency and {@code cacheRootDir}. */
+    /** Creates a coordinator using conservative default concurrency (3 threads) and {@code cacheRootDir}. */
     public TierATextureCoordinator(Path cacheRootDir) {
-        this(cacheRootDir, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        this(cacheRootDir,
+                Math.min(AsyncTextureCompiler.DEFAULT_WORKER_THREADS, Math.max(1, Runtime.getRuntime().availableProcessors())));
     }
 
     /** Creates a coordinator with an explicit disk cache directory and worker thread count. */
@@ -300,10 +301,10 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
 
         PrewarmSummary summary = compilePrewarmBatch(inputs, resources.size(), skippedSidecars, skippedIneligible, startNanos);
         LOGGER.info(
-                "VoxelC Tier A pre-cache complete: {}/{} block sprites cached (hits={}, encoded={}, skippedSidecars={}, skippedIneligible={}) in {} ms.",
+                "VoxelC Tier A pre-cache complete: {}/{} block sprites cached (hits={}, encoded={}, skippedSidecars={}, skippedIneligible={}, threads={}) in {} ms.",
                 summary.prewarmedCount(), summary.totalDiscovered(),
                 summary.cacheHits(), summary.freshlyEncoded(),
-                summary.skippedSidecars(), summary.skippedIneligible(), summary.elapsedMs());
+                summary.skippedSidecars(), summary.skippedIneligible(), workerThreads, summary.elapsedMs());
         return summary;
     }
 

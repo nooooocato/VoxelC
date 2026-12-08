@@ -52,3 +52,6 @@
   - [x] Execute closed-loop live E2A verification following `.agents/skills/voxelc-render-debug/SKILL.md` (`runClientVvl -Dvoxelc.automation=true` + `tools/VoxelCDebugCli.java`), performing repeated live reloads and pulling `GET http://127.0.0.1:26300/api/shader-isa` + `/api/gpu-profile` under production `kEnableTierATextures=1` (caught & fixed 2 early-init unbound-tags crashes in `BlockStateLookupCache` & `BlockProfileRegistry`)
   - [x] Confirm `0` client hangs/deadlocks, `0` VVL errors, `Local Memory == 0 B`, `0/0` spills, and `<= 64` live VGPRs across `RASTER_TRANSLUCENT` (`64`), `BLIT_VOXEL` (`48`), and `BLIT_GENERAL` (`56`)
 - [x] Task: Phase Verification & Track Final E2E Checkpoint (Refer to `workflow.md` — run full `.\gradlew build`, `.\gradlew gpuSmoke`, 8-module `npx jscpd` `< 3%`, `.\gradlew repoAtlas`, independent E2A rollup, present final Track E2E Verification Checklist for user sign-off, attach git notes, and record final checkpoint SHA) (`8b3847e0`)
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions f951912

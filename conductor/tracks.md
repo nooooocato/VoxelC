@@ -21,7 +21,6 @@ Development track registry for VoxelC.
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
-| `stage1_tile_dispatch_and_blit_opt_20261206` | **P1 (Stage 1):** 40-Bit VisBuffer64, Tile Dispatch, Blit Opt & GP104 Silicon Tuning | [x] Completed | [index](./tracks/stage1_tile_dispatch_and_blit_opt_20261206/index.md) |
 | `track0_anti_bloat_sanitization_20261207` | **P0:** Anti-Bloat Sanitization, Dead-Path Removal & Hardware Routing Scaffold | [x] Completed | [index](./tracks/track0_anti_bloat_sanitization_20261207/index.md) |
 
 ## Dropped / Cancelled

@@ -23,11 +23,11 @@
 
 ---
 
-## Phase 2: Zero-Hot-VGPR `DebugViewMode.TEXTURE_MIP_LOD` & `VoxelCDebugCli xray` `LodProbe` (`FR-4`)
+## Phase 2: Zero-Hot-VGPR `DebugViewMode.TEXTURE_MIP_LOD` & `VoxelCDebugCli xray` `LodProbe` (`FR-4`) [checkpoint: 2ff1232]
 *Goal: Deliver material texture mip-level heatmap visualization (`F8` + `VoxelCDebugCli capture`) and quantitative per-pixel `xray` `lodProbe` diagnostics with 0 VGPR delta on hot shading passes.*
 
 - [x] Task: `DebugViewMode.TEXTURE_MIP_LOD` (`id = 11`) Cold-Pass Shader & `xray` `LodProbe` 9aad184
   - [x] Write failing tests in `DebugViewModeTest`, `PixelXRayUvParityTest` / `PixelXRayLodProbeTest`, and `ShaderStaticMetricsReportTest` verifying `TEXTURE_MIP_LOD (id=11, dispatchesTranslucent=false)`, exact texel-derivative `0.5*log2(...)` mip math & band classification (`MAGNIFIED`, `MIP_0..N`, `EXHAUSTED_ALIASING`, `clipmapLod=-1`), `lodProbe` JSON serialization, and `0` VGPR increase on `BLIT_VOXEL`/`BLIT_GENERAL`/`RASTER_TRANSLUCENT`
   - [x] Implement `DebugViewMode.TEXTURE_MIP_LOD`, cold `debug_blit.slang` / `debug_shading.slang` mip heatmap + Tier-A/B pattern overlay, and `PixelXRayReport.LodProbe` + `PixelXRayJsonFormatter` + `PixelXRaySnapshot` `mipCount` plumbing
-- [~] Task: Phase 2 Verification & Track E2E Checkpoint (Refer to `conductor/workflow.md`)
-  - [~] Run live `runClientVvl` + `liveGpuCheck` + `java tools/VoxelCDebugCli.java capture --view TEXTURE_MIP_LOD` + `java tools/VoxelCDebugCli.java xray`, confirming `< 0.25 s` warm reload, `0` VVL errors, `LocalMem == 0 B`, `0` hot-pass VGPR delta, `./gradlew repoAtlas build gpuSmoke`, and 8-module `npx jscpd < 3%`
+- [x] Task: Phase 2 Verification & Track E2E Checkpoint (Refer to `conductor/workflow.md`) 2ff1232
+  - [x] Run live `runClientVvl` + `liveGpuCheck` + `java tools/VoxelCDebugCli.java capture --view TEXTURE_MIP_LOD` + `java tools/VoxelCDebugCli.java xray`, confirming `< 0.25 s` warm reload, `0` VVL errors, `LocalMem == 0 B`, `0` hot-pass VGPR delta, `./gradlew repoAtlas build gpuSmoke`, and 8-module `npx jscpd < 3%`

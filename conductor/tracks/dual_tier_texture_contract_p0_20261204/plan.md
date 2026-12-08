@@ -42,9 +42,9 @@
 - [x] Task: 3-Tier Layered Semantic JSON Rule Engine (1ed21e2)
   - [x] Write failing unit tests for rule parsing and 3-tier precedence merging (`defaults` resolution thresholds → wildcard `overrides` → exact single-sprite overrides) over semantic profiles (`LOSSLESS`, `UASTC`, `ETC1S`) plus invalid-config fallback
   - [x] Implement `TextureRuleConfig` and `TextureRuleResolver` in `voxelc-texture`
-- [ ] Task: Coverage-Preserving Alpha Mips & Dynamic 2-Bit Macro-Block Baker
-  - [ ] Write failing unit tests for coverage-preserving alpha mip chain generation (verifying alpha coverage preservation across mip levels) and dynamic `cellSize` 2-bit macro-block grid packing (`empty`/`solid`/`mixed` -> `g_MacroMaskWords` + `MacroMaskHeader`)
-  - [ ] Implement `CoveragePreservingMipGenerator` and `MacroBlockMaskBaker` in `voxelc-texture`
+- [x] Task: Coverage-Preserving Alpha Mips & Dynamic 2-Bit Macro-Block Baker (7b61ea4)
+  - [x] Write failing unit tests for coverage-preserving alpha mip chain generation (verifying alpha coverage preservation across mip levels) and dynamic `cellSize` 2-bit macro-block grid packing (`empty`/`solid`/`mixed` -> `g_MacroMaskWords` + `MacroMaskHeader`)
+  - [x] Implement `CoveragePreservingMipGenerator` and `MacroBlockMaskBaker` in `voxelc-texture`
 - [ ] Task: `lwjgl-ktx` KTX2 Basis Universal (`UASTC` / `ETC1S`) Encoder & Multi-Target Transcoder
   - [ ] Write failing unit tests for KTX2 encoding (`UASTC` + Zstd supercompression, `ETC1S`, and `LOSSLESS` RGBA8/R8), full mip-chain storage down to `1×1`, and runtime transcoding to `BC7_SRGB`, `BC4_UNORM`, `ASTC_4x4_SRGB`, `EAC_R11_UNORM`, `RGBA8_SRGB`, and `R8_UNORM`
   - [ ] Implement `Ktx2TextureCodec` and `TextureTranscodeTarget` SPI in `voxelc-texture` backed by `org.lwjgl:lwjgl-ktx`

@@ -24,6 +24,9 @@ final class ClientDebugViewExporterTest {
         List<DebugViewMode> singleLod = ClientDebugViewExporter.parseRequestedViews("TEXTURE_MIP_LOD");
         assertEquals(List.of(DebugViewMode.TEXTURE_MIP_LOD), singleLod);
 
+        List<DebugViewMode> geoLod = ClientDebugViewExporter.parseRequestedViews("GEOMETRY_LOD");
+        assertEquals(List.of(DebugViewMode.GEOMETRY_LOD), geoLod);
+
         List<DebugViewMode> subset = ClientDebugViewExporter.parseRequestedViews("wireframe, tile_heatmap, uv_ao, wireframe");
         assertEquals(List.of(DebugViewMode.WIREFRAME, DebugViewMode.TILE_HEATMAP, DebugViewMode.UV_AO), subset);
 

@@ -14,13 +14,22 @@ import common.bindless_bindings;
 
 // Pass 4c: Debug view blit covering Modes 1, 2, 3, 6 (SECTION_BOUNDARY),
 // 7 (UV_AO with fixed CCW unpackCornerAo), 8 (HIZ_PYRAMID), 9 (WIREFRAME),
-// and 11 (TEXTURE_MIP_LOD) (Spec 3.2, 3.4, FR-4.1).
+// 11 (TEXTURE_MIP_LOD), and 12 (GEOMETRY_LOD) (Spec 3.2, 3.4, FR-4.1, FR-5).
 
 [[vk::binding(0, 1)]] VisBufferRO uVisBuffer;
 [[vk::binding(1, 1)]] StructuredBuffer<uint> uTileTotalCounts;
 [[vk::binding(2, 1)]] Sampler2D<float> uHiZSampler;
 [[vk::binding(3, 1)]] RWTexture2D<float4> uOutColor;
 [[vk::binding(4, 1)]] RWTexture2D<float> uOutDepth;
+
+static const uint kClipmapRingRgba[6] = {
+    0xFF8CC726u, // LOD 0: cyan-green
+    0xFF38DB6Bu, // LOD 1: lime-green
+    0xFF29D1F2u, // LOD 2: gold
+    0xFF1F7AF5u, // LOD 3: orange
+    0xFF732EEBu, // LOD 4: crimson-magenta
+    0xFFEB3894u  // LOD 5: violet
+};
 
 void queryTextureDims(
     uint texHandle,
@@ -252,6 +261,38 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 shade = dirHintShade(getGeneralNormalDirHint(gq));
             }
             outRgb = onBoundary ? float3(1.0, 0.98, 0.85) : secCol * shade;
+        }
+    }
+    else if (mode == DEBUG_MODE_GEOMETRY_LOD)
+    {
+        if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
+        {
+            outRgb = float3(0.68, 0.74, 0.82);
+        }
+        else
+        {
+            let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
+            let meta = uSectionMetas[slot];
+            let localIdx = unpackPayloadLocalIndex(payload40.x);
+            var ringCol = unpackRgba8(kClipmapRingRgba[min(getSectionLod(meta), 5u)]).rgb;
+            var dirHint = 2u;
+            if (streamType == PRIM_STREAM_STATIC_VOXEL)
+            {
+                dirHint = unpackQuadDir(uQuads[meta.voxelQuadOffset + localIdx]);
+            }
+            else
+            {
+                let gqIdx = meta.generalQuadOffset + localIdx;
+                let gq = uStaticGeneralQuads[gqIdx];
+                dirHint = getGeneralNormalDirHint(gq);
+                let stripe = ((gq.packedMeta >> 13u) & 1u) & uint(((pixelCoord.x + pixelCoord.y) & 7u) < 2u);
+                if (stripe != 0u)
+                {
+                    let lodProfile = uStaticGeneralLodSidecars[gqIdx].lodMeta & 0xFu;
+                    ringCol = lerp(ringCol, select(lodProfile > 0u, float3(1.0), float3(0.12)), 0.55);
+                }
+            }
+            outRgb = ringCol * (0.55 + 0.45 * dirHintShade(dirHint));
         }
     }
     else if (streamType == PRIM_STREAM_STATIC_VOXEL)

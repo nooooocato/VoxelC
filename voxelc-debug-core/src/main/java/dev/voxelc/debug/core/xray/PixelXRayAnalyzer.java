@@ -174,7 +174,7 @@ public final class PixelXRayAnalyzer {
         float texU = stU;
         float texV = stV;
         String tierInfo = "UNKNOWN";
-        PixelXRayReport.LodProbe lodProbe = PixelXRayReport.LodProbe.NONE;
+        PixelXRayReport.LodProbe lodProbe = new PixelXRayReport.LodProbe(Float.NaN, 0, 0, 0, "NONE", sectionLod);
         float dstDxU = basis.stSignU() * solved.duDx() * q.width();
         float dstDxV = basis.stSignV() * solved.dvDx() * q.height();
         float dstDyU = basis.stSignU() * solved.duDy() * q.width();
@@ -195,7 +195,7 @@ public final class PixelXRayAnalyzer {
                 float sy = (handle == null || handle.isTierB()) ? uvSpanV : 1.0f;
                 lodProbe = PixelXRayReport.LodProbe.compute(
                         d4Dx[0] * sx, d4Dx[1] * sy, d4Dy[0] * sx, d4Dy[1] * sy,
-                        dims.width(), dims.height(), dims.mipCount());
+                        dims.width(), dims.height(), dims.mipCount(), sectionLod);
             }
         } else if (mat != null) {
             tierInfo = describeTextureHandle(mat.colorTexHandle());
@@ -300,8 +300,10 @@ public final class PixelXRayAnalyzer {
         float evalDvDx = solved.dvDx() * spanV;
         float evalDuDy = solved.duDy() * spanU;
         float evalDvDy = solved.dvDy() * spanV;
+        int sectionLod = SectionMetaLayout.unpackLod(meta.lodAndFlags());
         PixelXRayReport.LodProbe lodProbe = computeGeneralLodProbe(
-                snap, gq, evalDuDx, evalDvDx, evalDuDy, evalDvDy, mat != null ? mat.colorTexHandle() : null);
+                snap, gq, evalDuDx, evalDvDx, evalDuDy, evalDvDy,
+                mat != null ? mat.colorTexHandle() : null, sectionLod);
 
         int[] light;
         if (hasBakedLight || useSmoothLightGrid) {
@@ -364,7 +366,7 @@ public final class PixelXRayAnalyzer {
         String tierInfo = "TIER_B(bindlessSlot=" + bindlessSlot + ")";
         PixelXRayReport.LodProbe lodProbe = computeGeneralLodProbe(
                 snap, gq, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
-                PackedTextureHandle.tierB(bindlessSlot));
+                PackedTextureHandle.tierB(bindlessSlot), -1);
 
         String md = buildMarkdown("STREAM_2_DYNAMIC", x, y, revZ, payload40, -1, dynIdx,
                 0, 0, 0, worldX, worldY, worldZ,
@@ -453,15 +455,18 @@ public final class PixelXRayAnalyzer {
             PixelXRaySnapshot snap,
             PixelXRaySnapshot.GeneralQuadInfo gq,
             float duDx, float dvDx, float duDy, float dvDy,
-            PackedTextureHandle handle) {
+            PackedTextureHandle handle,
+            int clipmapLod) {
         PixelXRaySnapshot.TextureDims dims = resolveTextureDims(snap, handle);
         if (dims == null) {
-            return PixelXRayReport.LodProbe.NONE;
+            return clipmapLod >= 0
+                    ? new PixelXRayReport.LodProbe(Float.NaN, 0, 0, 0, "NONE", clipmapLod)
+                    : PixelXRayReport.LodProbe.NONE;
         }
         if (handle != null && !handle.isTierB()) {
             return PixelXRayReport.LodProbe.compute(
                     duDx, dvDx, duDy, dvDy,
-                    dims.width(), dims.height(), dims.mipCount());
+                    dims.width(), dims.height(), dims.mipCount(), clipmapLod);
         }
         float dtexDxU = gq.uvUx() * duDx + gq.uvVx() * dvDx;
         float dtexDxV = gq.uvUy() * duDx + gq.uvVy() * dvDx;
@@ -469,7 +474,7 @@ public final class PixelXRayAnalyzer {
         float dtexDyV = gq.uvUy() * duDy + gq.uvVy() * dvDy;
         return PixelXRayReport.LodProbe.compute(
                 dtexDxU, dtexDxV, dtexDyU, dtexDyV,
-                dims.width(), dims.height(), dims.mipCount());
+                dims.width(), dims.height(), dims.mipCount(), clipmapLod);
     }
 
     private static String buildMarkdown(

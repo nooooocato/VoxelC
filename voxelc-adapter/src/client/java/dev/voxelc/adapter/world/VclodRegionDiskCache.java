@@ -1,0 +1,291 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.streaming.ChunkResidencyTable;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * {@code .vclod} LZ4 region disk cache with 4-layer SSD wear protection and deterministic
+ * flush on {@code onWorldUnload} / client shutdown ({@code FR-5}).
+ *
+ * <ol>
+ *   <li><b>Layer 1 — Write-Behind Coalescing</b>: coalesces repeated edits to the same
+ *       {@code (sectionKey, lod)} inside an in-memory region map (0 writes per individual edit).</li>
+ *   <li><b>Layer 2 — Time + Byte-Threshold Batching</b>: flushes a dirty region only when
+ *       {@code age >= flushAgeNanos} (default {@code 30s}) OR {@code dirtyBytes >= flushThresholdBytes}
+ *       (default {@code 256 KiB}).</li>
+ *   <li><b>Layer 3 — Global Per-Minute Write Budget</b>: caps background SSD writes at
+ *       {@code <= 8 MiB / 60s} (bypassed strictly by deterministic {@link #flushAllSync()}).</li>
+ *   <li><b>Layer 4 — Content-Hash Skip + Atomic Temp-Rename</b>: skips writing when CRC32 matches
+ *       the last flushed archive and writes via {@code *.tmp -> *.vclod} atomic replace.</li>
+ * </ol>
+ */
+public final class VclodRegionDiskCache implements AutoCloseable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
+
+    /** Each {@code .vclod} region file groups {@code 8×8} chunk columns ({@code shift = 3}). */
+    public static final int REGION_SHIFT = 3;
+
+    /** Default Layer-2 coalescing age before background flush ({@code 30 seconds}). */
+    public static final long DEFAULT_FLUSH_AGE_NANOS = 30_000_000_000L;
+
+    /** Default Layer-2 dirty byte threshold per region ({@code 256 KiB}). */
+    public static final int DEFAULT_FLUSH_THRESHOLD_BYTES = 256 * 1024;
+
+    /** Default Layer-3 global per-minute write budget ({@code 8 MiB / 60s}). */
+    public static final long DEFAULT_MAX_BYTES_PER_MINUTE = 8L * 1024L * 1024L;
+
+    private static final long ONE_MINUTE_NANOS = 60_000_000_000L;
+
+    private static final class DirtyRegion {
+        final int regionX;
+        final int regionZ;
+        final Map<Long, VclodCodec.RegionEntry> entriesBySectionAndLod = new HashMap<>();
+        long firstDirtyNanos;
+        int estimatedDirtyBytes;
+
+        DirtyRegion(int regionX, int regionZ, long nowNanos) {
+            this.regionX = regionX;
+            this.regionZ = regionZ;
+            this.firstDirtyNanos = nowNanos;
+        }
+    }
+
+    private final Path cacheDir;
+    private final long flushAgeNanos;
+    private final int flushThresholdBytes;
+    private final long maxBytesPerMinute;
+
+    private final Map<Long, DirtyRegion> dirtyRegions = new HashMap<>();
+    private final Map<Long, Integer> lastFlushedCrcByRegion = new HashMap<>();
+    private long rateWindowStartNanos;
+    private long bytesWrittenInWindow;
+    private long totalDiskWrites;
+    private long totalBytesWritten;
+    private long skippedUnchangedWrites;
+
+    public VclodRegionDiskCache(Path cacheDir) {
+        this(cacheDir, DEFAULT_FLUSH_AGE_NANOS, DEFAULT_FLUSH_THRESHOLD_BYTES, DEFAULT_MAX_BYTES_PER_MINUTE);
+    }
+
+    public VclodRegionDiskCache(
+            Path cacheDir,
+            long flushAgeNanos,
+            int flushThresholdBytes,
+            long maxBytesPerMinute
+    ) {
+        this.cacheDir = Objects.requireNonNull(cacheDir, "cacheDir");
+        this.flushAgeNanos = Math.max(0L, flushAgeNanos);
+        this.flushThresholdBytes = Math.max(1, flushThresholdBytes);
+        this.maxBytesPerMinute = Math.max(1024L, maxBytesPerMinute);
+    }
+
+    /** Packs {@code (regionX, regionZ)} into a 64-bit region key. */
+    public static long packRegionKey(int regionX, int regionZ) {
+        return (((long) regionX) << 32) | (regionZ & 0xFFFFFFFFL);
+    }
+
+    /** Stages a downsampled macro-section into Layer-1 write-behind coalescing memory (0 disk I/O). */
+    public synchronized void putDownsampledSection(
+            long sectionKey,
+            MacroVoxelDownsampler.DownsampledSection section,
+            short visibilityMask,
+            byte uniformLight,
+            long nowNanos
+    ) {
+        Objects.requireNonNull(section, "section");
+        VclodCodec.RegionEntry entry = new VclodCodec.RegionEntry(
+                sectionKey,
+                (byte) section.lodLevel(),
+                visibilityMask,
+                uniformLight,
+                section.packedVoxelQuads(),
+                java.util.Arrays.copyOf(section.biomePalette(), section.biomePaletteCount()));
+        putEntry(entry, nowNanos);
+    }
+
+    /** Stages a raw {@link VclodCodec.RegionEntry} into Layer-1 write-behind coalescing memory. */
+    public synchronized void putEntry(VclodCodec.RegionEntry entry, long nowNanos) {
+        Objects.requireNonNull(entry, "entry");
+        int sx = ChunkResidencyTable.unpackX(entry.sectionKey());
+        int sz = ChunkResidencyTable.unpackZ(entry.sectionKey());
+        int rx = sx >> REGION_SHIFT;
+        int rz = sz >> REGION_SHIFT;
+        long rKey = packRegionKey(rx, rz);
+
+        DirtyRegion region = dirtyRegions.computeIfAbsent(rKey, _ -> new DirtyRegion(rx, rz, nowNanos));
+        long subKey = entry.sectionKey() ^ ((long) (entry.lodLevel() & 0x7) << 60);
+        VclodCodec.RegionEntry prev = region.entriesBySectionAndLod.put(subKey, entry);
+        if (prev != null) {
+            region.estimatedDirtyBytes = Math.max(0, region.estimatedDirtyBytes - prev.rawByteEstimate());
+        }
+        region.estimatedDirtyBytes += entry.rawByteEstimate();
+    }
+
+    /**
+     * Background flush enforcing Layer-2 (age/size threshold), Layer-3 (per-minute write budget),
+     * and Layer-4 (CRC skip + atomic temp-rename).
+     *
+     * @return number of regions flushed or resolved during this tick
+     */
+    public synchronized int flushDueRegions(long nowNanos) {
+        if (dirtyRegions.isEmpty()) {
+            return 0;
+        }
+        if (rateWindowStartNanos == 0L || (nowNanos - rateWindowStartNanos) >= ONE_MINUTE_NANOS) {
+            rateWindowStartNanos = nowNanos;
+            bytesWrittenInWindow = 0L;
+        }
+        int flushed = 0;
+        Iterator<Map.Entry<Long, DirtyRegion>> it = dirtyRegions.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Long, DirtyRegion> e = it.next();
+            DirtyRegion region = e.getValue();
+            boolean ageDue = (nowNanos - region.firstDirtyNanos) >= flushAgeNanos;
+            boolean sizeDue = region.estimatedDirtyBytes >= flushThresholdBytes;
+            if (!ageDue && !sizeDue) {
+                continue;
+            }
+            if (bytesWrittenInWindow >= maxBytesPerMinute) {
+                break; // Layer-3 global per-minute SSD wear cap reached
+            }
+            long written = writeRegionFile(e.getKey(), region);
+            if (written >= 0L) {
+                bytesWrittenInWindow += written;
+                it.remove();
+                flushed++;
+            }
+        }
+        return flushed;
+    }
+
+    /**
+     * Deterministic synchronous flush invoked on {@code onWorldUnload} and client shutdown:
+     * bypasses Layer-2 age/size thresholds and Layer-3 rate budget so zero cached LOD work is lost.
+     *
+     * @return number of dirty regions flushed
+     */
+    public synchronized int flushAllSync() {
+        if (dirtyRegions.isEmpty()) {
+            return 0;
+        }
+        int flushed = 0;
+        Iterator<Map.Entry<Long, DirtyRegion>> it = dirtyRegions.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Long, DirtyRegion> e = it.next();
+            if (writeRegionFile(e.getKey(), e.getValue()) >= 0L) {
+                it.remove();
+                flushed++;
+            }
+        }
+        return flushed;
+    }
+
+    /** Loads and verifies a {@code .vclod} region archive from disk (returns empty list if missing or corrupt). */
+    public synchronized List<VclodCodec.RegionEntry> loadRegion(int regionX, int regionZ) {
+        Path path = regionPath(regionX, regionZ);
+        if (!Files.isRegularFile(path)) {
+            return List.of();
+        }
+        try {
+            byte[] bytes = Files.readAllBytes(path);
+            List<VclodCodec.RegionEntry> entries = VclodCodec.decodeRegion(bytes);
+            lastFlushedCrcByRegion.put(packRegionKey(regionX, regionZ), VclodCodec.contentCrc32(bytes));
+            return entries;
+        } catch (IOException | IllegalArgumentException ex) {
+            LOGGER.warn("VoxelC ignoring corrupted .vclod region {}: {}", path.getFileName(), ex.getMessage());
+            return List.of();
+        }
+    }
+
+    public Path regionPath(int regionX, int regionZ) {
+        return cacheDir.resolve("r." + regionX + "." + regionZ + ".vclod");
+    }
+
+    public synchronized int pendingDirtyRegionCount() {
+        return dirtyRegions.size();
+    }
+
+    public synchronized long totalDiskWrites() {
+        return totalDiskWrites;
+    }
+
+    public synchronized long totalBytesWritten() {
+        return totalBytesWritten;
+    }
+
+    public synchronized long skippedUnchangedWrites() {
+        return skippedUnchangedWrites;
+    }
+
+    @Override
+    public void close() {
+        flushAllSync();
+    }
+
+    /** Returns bytes written ({@code 0} when skipped via Layer-4 CRC match, {@code -1} on I/O failure). */
+    private long writeRegionFile(long regionKey, DirtyRegion region) {
+        List<VclodCodec.RegionEntry> merged = mergeWithExistingOnDisk(region);
+        byte[] archive = VclodCodec.encodeRegion(merged);
+        int crc = VclodCodec.contentCrc32(archive);
+
+        // Layer 4a: skip physical SSD write when encoded content matches last flushed CRC32.
+        Integer prevCrc = lastFlushedCrcByRegion.get(regionKey);
+        Path target = regionPath(region.regionX, region.regionZ);
+        if (prevCrc != null && prevCrc == crc && Files.isRegularFile(target)) {
+            skippedUnchangedWrites++;
+            return 0L;
+        }
+
+        // Layer 4b: atomic temp-file write + rename so crashes never corrupt .vclod archives.
+        try {
+            Files.createDirectories(cacheDir);
+            Path tmp = cacheDir.resolve("r." + region.regionX + "." + region.regionZ + ".vclod.tmp");
+            Files.write(tmp, archive);
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException _) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            lastFlushedCrcByRegion.put(regionKey, crc);
+            totalDiskWrites++;
+            totalBytesWritten += archive.length;
+            return archive.length;
+        } catch (IOException ex) {
+            LOGGER.warn("VoxelC failed to flush .vclod region ({}, {}): {}",
+                    region.regionX, region.regionZ, ex.getMessage());
+            return -1L;
+        }
+    }
+
+    private List<VclodCodec.RegionEntry> mergeWithExistingOnDisk(DirtyRegion region) {
+        Path target = regionPath(region.regionX, region.regionZ);
+        Map<Long, VclodCodec.RegionEntry> combined = new HashMap<>();
+        if (Files.isRegularFile(target)) {
+            try {
+                for (VclodCodec.RegionEntry existing : VclodCodec.decodeRegion(Files.readAllBytes(target))) {
+                    long subKey = existing.sectionKey() ^ ((long) (existing.lodLevel() & 0x7) << 60);
+                    combined.put(subKey, existing);
+                }
+            } catch (IOException | IllegalArgumentException _) {
+                // Overwrite corrupted on-disk region with clean dirty entries.
+            }
+        }
+        combined.putAll(region.entriesBySectionAndLod);
+        return new ArrayList<>(combined.values());
+    }
+}

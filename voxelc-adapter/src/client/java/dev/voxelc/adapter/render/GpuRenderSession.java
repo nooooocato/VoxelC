@@ -29,7 +29,9 @@ import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.ClipmapVolume3DManager;
+import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.rendergraph.HandTileRoi;
@@ -89,6 +91,7 @@ public final class GpuRenderSession implements AutoCloseable {
             new DeferredCloseQueue<>(3);
     private final ClipmapVolume3DManager clipmapVolume3D =
             new ClipmapVolume3DManager((_, _, _, _, _, _, _, _, _) -> { });
+    private final ClipmapLodManager clipmapLodManager = new ClipmapLodManager();
 
     private VmaVulkanRuntime runtime;
     private VulkanHostGraphicsPort.TransferQueueInfo transferQueueInfo;
@@ -421,7 +424,10 @@ public final class GpuRenderSession implements AutoCloseable {
         int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(twoPhaseHiZEnabled, hiZPyramidPrimed);
 
         sectionResidency.evictRetentionSectionsIfDue(frameIndex, config, frustumPlanes, camX, camY, camZ);
-        clipmapVolume3D.updateCamera((int) Math.floor(camX), (int) Math.floor(camY), (int) Math.floor(camZ), -64, 320);
+        float absProjM11 = LodParameterSolver.absProjM11FromFocalGain(camFrame.lodFocalGain());
+        int minY = (mc != null && mc.level != null) ? mc.level.getMinY() : -64;
+        int maxY = (mc != null && mc.level != null) ? (mc.level.getMinY() + mc.level.getHeight()) : 320;
+        clipmapLodManager.updateFrame(config, h, absProjM11, camX, camY, camZ, minY, maxY, clipmapVolume3D);
         clipmapVolume3D.flushDirtySlicesWithinBudget(ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare);

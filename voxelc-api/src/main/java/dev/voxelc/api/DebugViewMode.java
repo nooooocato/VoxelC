@@ -17,6 +17,7 @@ public enum DebugViewMode {
     HIZ_PYRAMID(8, "Hi-Z Pyramid", BlitBranch.DEBUG_BLIT, false, false, false),
     WIREFRAME(9, "Wireframe", BlitBranch.DEBUG_BLIT, false, false, true),
     TEXTURE_MIP_LOD(11, "Texture Mip LOD", BlitBranch.DEBUG_BLIT, false, false, false),
+    GEOMETRY_LOD(12, "Geometry LOD", BlitBranch.DEBUG_BLIT, false, false, false),
     WHITE_AO(10, "White AO", BlitBranch.SHADED_SPLIT, true, true, true);
 
     private static final DebugViewMode[] VALUES = values();

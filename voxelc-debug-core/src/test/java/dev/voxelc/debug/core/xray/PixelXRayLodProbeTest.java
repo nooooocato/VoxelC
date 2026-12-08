@@ -148,7 +148,7 @@ final class PixelXRayLodProbeTest {
         assertEquals(512, repA.lodProbe().texelWidth());
         assertEquals(512, repA.lodProbe().texelHeight());
         assertEquals("MIP_3", repA.lodProbe().mipBand());
-        assertEquals(-1, repA.lodProbe().clipmapLod());
+        assertEquals(0, repA.lodProbe().clipmapLod());
 
         // Case B: Tier B block atlas 1024x1024 (5 mips), 16x16 sprite rect (uvSpan = 16/1024)
         MaterialEntryLayout.MaterialEntry matB = new MaterialEntryLayout.MaterialEntry(
@@ -178,7 +178,7 @@ final class PixelXRayLodProbeTest {
         assertEquals(1024, repB.lodProbe().texelWidth());
         assertEquals(1024, repB.lodProbe().texelHeight());
         assertEquals("MAGNIFIED", repB.lodProbe().mipBand());
-        assertEquals(-1, repB.lodProbe().clipmapLod());
+        assertEquals(0, repB.lodProbe().clipmapLod());
     }
 
     @Test
@@ -223,7 +223,24 @@ final class PixelXRayLodProbeTest {
         // At z=-80, 1px ≈ 0.1556 blocks; quad is 4 blocks wide -> dU/dpx ≈ 0.0389 -> *64 ≈ 2.49 texels/px -> lod ≈ 1.316 > maxMip(1)
         assertTrue(rep1.lodProbe().computedMipLod() > 1.0f);
         assertEquals("EXHAUSTED_ALIASING", rep1.lodProbe().mipBand());
-        assertEquals(-1, rep1.lodProbe().clipmapLod());
+        assertEquals(0, rep1.lodProbe().clipmapLod());
+
+        // Stream 1 Static General quad at Clipmap LOD 3 reports clipmapLod = 3
+        PixelXRaySnapshot.SectionMetaInfo metaLod3 = new PixelXRaySnapshot.SectionMetaInfo(
+                0, 0, -5, 0, 0, 0, 1,
+                dev.voxelc.core.layout.SectionMetaLayout.packLodAndFlags(3, true, false, false, false),
+                -1, 0xFF);
+        PixelXRaySnapshot snapLod3 = new PixelXRaySnapshot.Builder(width, height, vp)
+                .visCenterOnly(vis1)
+                .sectionMeta(ownerSlot, metaLod3)
+                .staticGeneralQuad(ownerSlot, localIdx, gq1, null)
+                .material(4, mat1)
+                .tierAColorPoolDims(1, new PixelXRaySnapshot.TextureDims(64, 64, 2))
+                .build();
+        PixelXRayReport repLod3 = PixelXRayAnalyzer.analyze(snapLod3, 640, 360, width, height);
+        assertTrue(repLod3.ok());
+        assertEquals(3, repLod3.lodProbe().clipmapLod(),
+                "X-Ray LodProbe must report active Clipmap LOD ring 0..5 from SectionMeta");
 
         // Stream 2 Dynamic quad with Tier B bindless slot 9 (64x64, 1 mip)
         long primId2 = PrimId.packDynamic40(0);

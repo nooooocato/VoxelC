@@ -16,6 +16,7 @@ import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
+import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
@@ -93,6 +94,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final FrameContext frameContext = new FrameContext();
     private final CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
     private final float[] clipmapRingRadiiScratch = new float[6];
+    private final VclodRegionDiskCache vclodDiskCache;
     private final long startNanos;
 
     private volatile CapabilityEvaluator.CapabilityDecision lastCapabilityDecision;
@@ -187,6 +189,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
+        this.vclodDiskCache = new VclodRegionDiskCache(resolveVclodCacheDir());
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
         this.terrainCoordinator.setSectionDropListener(this.streamDriver::onSectionDropped);
         this.gpuSession.setStreamingOutcomeListeners(
@@ -212,6 +215,9 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Returns the authoritative COW world streaming driver. */
     public CowSectionStreamDriver streamDriver() { return streamDriver; }
+
+    /** Returns the {@code .vclod} LZ4 region disk cache with 4-layer SSD wear protection. */
+    public VclodRegionDiskCache vclodDiskCache() { return vclodDiskCache; }
 
     /** Returns the live {@link GpuRenderSession}. */
     public GpuRenderSession gpuSession() { return gpuSession; }
@@ -791,6 +797,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
         dynamicCaptureSession.endFrameOrAbort();
         frameContext.endFrame();
+        if (!closed && (frameIndex & 63L) == 0L) {
+            vclodDiskCache.flushDueRegions(nanoTimeSupplier.getAsLong());
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -902,6 +911,9 @@ public final class ClientFramePipeline implements AutoCloseable {
      * world unload (invoked by {@code ClientLifecycleBus} after Participant #1 advances epoch).
      */
     public void resetGpuAndVisibility(boolean worldUnloaded) {
+        if (worldUnloaded) {
+            vclodDiskCache.flushAllSync();
+        }
         streamDriver.onWorldReset();
         gpuSession.resetWorld();
         sectionCompileHooks.clearKnownNonEmptySections();
@@ -1074,6 +1086,14 @@ public final class ClientFramePipeline implements AutoCloseable {
         return vkCmd != null ? vkCmd : RenderpearlVulkanBackendPort.tryUnwrapCommandBuffer();
     }
 
+    private static Path resolveVclodCacheDir() {
+        Minecraft mc = safeMinecraft();
+        Path base = (mc != null && mc.gameDirectory != null)
+                ? mc.gameDirectory.toPath()
+                : Path.of(System.getProperty("java.io.tmpdir", "."));
+        return base.resolve("cache").resolve("voxelc").resolve("lod");
+    }
+
     private static Minecraft safeMinecraft() {
         try {
             return Minecraft.getInstance();
@@ -1091,6 +1111,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             sectionCompileHooks.clearKnownNonEmptySections();
             dynamicCaptureSession.reset();
             frameContext.resetWorld();
+            vclodDiskCache.close();
             gpuSession.close();
             shaderManager.close();
             terrainCoordinator.close();

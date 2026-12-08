@@ -105,8 +105,17 @@ public record PixelXRayReport(
         public static LodProbe compute(
                 float duDx, float dvDx, float duDy, float dvDy,
                 int texelWidth, int texelHeight, int mipCount) {
+            return compute(duDx, dvDx, duDy, dvDy, texelWidth, texelHeight, mipCount, -1);
+        }
+
+        /** Computes isotropic upper-bound mip LOD with an explicit Clipmap geometry LOD ({@code 0..5} or {@code -1}). */
+        public static LodProbe compute(
+                float duDx, float dvDx, float duDy, float dvDy,
+                int texelWidth, int texelHeight, int mipCount, int clipmapLod) {
             if (texelWidth <= 0 || texelHeight <= 0 || mipCount <= 0) {
-                return NONE;
+                return clipmapLod >= 0
+                        ? new LodProbe(Float.NaN, 0, 0, 0, "NONE", clipmapLod)
+                        : NONE;
             }
             double dTxX = (double) duDx * texelWidth;
             double dTxY = (double) dvDx * texelHeight;
@@ -114,7 +123,7 @@ public record PixelXRayReport(
             double dTyY = (double) dvDy * texelHeight;
             double rhoSq = Math.max(dTxX * dTxX + dTxY * dTxY, dTyX * dTyX + dTyY * dTyY);
             float lod = (float) (0.5 * (Math.log(Math.max(rhoSq, 1.0e-12)) / Math.log(2.0)));
-            return new LodProbe(lod, mipCount, texelWidth, texelHeight, classifyMipBand(lod, mipCount), -1);
+            return new LodProbe(lod, mipCount, texelWidth, texelHeight, classifyMipBand(lod, mipCount), clipmapLod);
         }
     }
 

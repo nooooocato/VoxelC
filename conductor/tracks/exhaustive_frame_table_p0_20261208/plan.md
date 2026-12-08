@@ -23,7 +23,7 @@
   - [x] Implement `FrameFlagBit` and direct `ByteBuffer` `FrameUniforms` writers (eliminating per-frame `new float[16]`, `new float[24]`, `CameraBlock` `.clone()`, and `VulkanRenderGraphCommandSink.patchFrameFlags` `src.duplicate()`)
 - [x] Task: Phase 2 Verification & Checkpoint (Refer to `workflow.md`: `./gradlew fastTest integrationTest gpuSmoke`)
 
-## Phase 3: `SpirvInspector` Matrix-Majorness Fix, L1 `std140` & Architecture Boundary Guards, Constitution Promotion & Final Sign-Off
+## Phase 3: `SpirvInspector` Matrix-Majorness Fix, L1 `std140` & Architecture Boundary Guards, Constitution Promotion & Final Sign-Off [checkpoint: de8aeee]
 *Goal: Close the `wc == 4` `RowMajor`/`ColMajor` blind spot in `SpirvInspector`, lock L1 `std140` and exhaustive-switch CI guards ahead of Stage 1, and sync architectural governance documents.*
 
 - [x] Task: Fix `SpirvInspector` (`wc >= 4` `DECORATION_ROW_MAJOR` / `DECORATION_COL_MAJOR`) and add `std140` zero-padding + matrix-majorness assertions to `ShaderStructLayoutParityTest` (a37de77)
@@ -36,4 +36,4 @@
 - [x] Task: Sync `voxelc-api`, `voxelc-agent` probes/serializers, Web Inspector UI, `voxelc_api.slang`, and `LiveGpuCheck` with `Track 0` & `Stage 1` contracts (de8aeee)
   - [x] Write failing unit & integration tests covering `GpuPassId.TILE_CLASSIFY` (ordinal 20) + `HIZ_BUILD_PASS_A` + `HAND_FAST_*` retirement, cross-ClassLoader & JSON `HardwareSnapshot.hasPackedDp4a` preservation, `VoxelCBytecodeProbeTransformer` live method/package targets, `LdsWrites` HUD/UI labeling, and `LiveGpuCheck` strict `0 B` local-memory fallback
   - [x] Implement fixes across `voxelc-api`, `voxelc-core`, `voxelc-adapter`, `voxelc-agent` (Java + Web Inspector JS), `voxelc_api.slang`, and `tools/LiveGpuCheck.java`, then re-run full 5-tier quality gates
-- [~] Task: Phase 3 Verification & Checkpoint (Refer to `workflow.md`)
+- [x] Task: Phase 3 Verification & Checkpoint (Refer to `workflow.md`)

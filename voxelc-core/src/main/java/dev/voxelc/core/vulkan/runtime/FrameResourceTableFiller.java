@@ -71,12 +71,12 @@ final class FrameResourceTableFiller {
                 case STATIC_GENERAL_QUADS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case STATIC_GENERAL_LOD_SIDECARS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case SECTION_METAS -> bindArenaPool(table, source, res, activeVisBuffer);
-                case RESERVED_SLOT_9 -> bindBuffer(table, res, source.fallbackStorageBufferHandle());
+                case MACRO_MASK_WORDS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case LIGHT_GRID_WORDS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case BIOME_PALETTES -> bindArenaPool(table, source, res, activeVisBuffer);
                 case MATERIALS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case MATERIAL_VARIANTS -> bindArenaPool(table, source, res, activeVisBuffer);
-                case CUTOUT_ALPHA_MASKS -> bindArenaPool(table, source, res, activeVisBuffer);
+                case MACRO_MASK_HEADERS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case DYNAMIC_ANIM_FRAMES -> bindArenaPool(table, source, res, activeVisBuffer);
                 case HIZ_PYRAMID -> bindHiZ(table, vr);
                 case CLOUD_LAYER -> bindCloudLayer(table, vr);

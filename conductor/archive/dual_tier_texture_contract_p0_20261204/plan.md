@@ -36,36 +36,39 @@
   - [x] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
   - [x] Run `:voxelc-adapter:runClientWithAgent` verifying animated blocks (water/lava/prismarine/fire), random multi-texture variants, and entity Tier B fallback + pull `/api/shader-isa` (GTX 1070 @ 1920x1009, 7521 resident sections: GPU 2.68ms / ~148 FPS, real SASS VGPRs: RASTER_LARRABEE=46, RASTER_CUTOUT=56, BLIT_VOXEL=40, BLIT_GENERAL=48, RASTER_TRANSLUCENT=64, 0/0 spill)
 
-## Phase 3: Standalone `voxelc-texture` Module (JSON Rules, Mips, Macro-Blocks, KTX2 Basis Universal & Pack Cache)
+## Phase 3: Standalone `voxelc-texture` Module (JSON Rules, Mips, Macro-Blocks, KTX2 Basis Universal & Pack Cache) [checkpoint: 65a64f7]
 *Goal: Deliver the offline/async texture processing pipeline in `voxelc-texture` with 3-tier semantic JSON rules, coverage-preserving alpha mips, dynamic 2-bit macro-blocks, `lwjgl-ktx` Basis Universal (`UASTC`/`ETC1S`) encoding & multi-target transcoding, and GPU-agnostic pack-scoped persistent disk caching.*
 
-- [ ] Task: 3-Tier Layered Semantic JSON Rule Engine
-  - [ ] Write failing unit tests for rule parsing and 3-tier precedence merging (`defaults` resolution thresholds → wildcard `overrides` → exact single-sprite overrides) over semantic profiles (`LOSSLESS`, `UASTC`, `ETC1S`) plus invalid-config fallback
-  - [ ] Implement `TextureRuleConfig` and `TextureRuleResolver` in `voxelc-texture`
-- [ ] Task: Coverage-Preserving Alpha Mips & Dynamic 2-Bit Macro-Block Baker
-  - [ ] Write failing unit tests for coverage-preserving alpha mip chain generation (verifying alpha coverage preservation across mip levels) and dynamic `cellSize` 2-bit macro-block grid packing (`empty`/`solid`/`mixed` -> `g_MacroMaskWords` + `MacroMaskHeader`)
-  - [ ] Implement `CoveragePreservingMipGenerator` and `MacroBlockMaskBaker` in `voxelc-texture`
-- [ ] Task: `lwjgl-ktx` KTX2 Basis Universal (`UASTC` / `ETC1S`) Encoder & Multi-Target Transcoder
-  - [ ] Write failing unit tests for KTX2 encoding (`UASTC` + Zstd supercompression, `ETC1S`, and `LOSSLESS` RGBA8/R8), full mip-chain storage down to `1×1`, and runtime transcoding to `BC7_SRGB`, `BC4_UNORM`, `ASTC_4x4_SRGB`, `EAC_R11_UNORM`, `RGBA8_SRGB`, and `R8_UNORM`
-  - [ ] Implement `Ktx2TextureCodec` and `TextureTranscodeTarget` SPI in `voxelc-texture` backed by `org.lwjgl:lwjgl-ktx`
-- [ ] Task: GPU-Agnostic Pack-Scoped Persistent Disk Cache, Async Batch Pre-Encoding & Progressive Encoding
-  - [ ] Write failing unit tests for GPU-agnostic `SHA-256(rawBytes + mcmeta + effectiveConfig + encoderVersion)` cache keying, startup batch pre-encoding, hot-reload incremental single-sprite re-encoding, progressive on-demand encoding, KTX2 header + CRC32 corruption self-healing, and stale/orphan entry GC (without fixed MiB quota thrashing)
-  - [ ] Implement `PackTextureDiskCache` and multithreaded `AsyncTextureCompiler` in `voxelc-texture`
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] Run `./gradlew :voxelc-texture:test` (verify `> 80%` coverage) and full `./gradlew test`
+- [x] Task: 3-Tier Layered Semantic JSON Rule Engine (1ed21e2)
+  - [x] Write failing unit tests for rule parsing and 3-tier precedence merging (`defaults` resolution thresholds → wildcard `overrides` → exact single-sprite overrides) over semantic profiles (`LOSSLESS`, `UASTC`, `ETC1S`) plus invalid-config fallback
+  - [x] Implement `TextureRuleConfig` and `TextureRuleResolver` in `voxelc-texture`
+- [x] Task: Coverage-Preserving Alpha Mips & Dynamic 2-Bit Macro-Block Baker (7b61ea4)
+  - [x] Write failing unit tests for coverage-preserving alpha mip chain generation (verifying alpha coverage preservation across mip levels) and dynamic `cellSize` 2-bit macro-block grid packing (`empty`/`solid`/`mixed` -> `g_MacroMaskWords` + `MacroMaskHeader`)
+  - [x] Implement `CoveragePreservingMipGenerator` and `MacroBlockMaskBaker` in `voxelc-texture`
+- [x] Task: `lwjgl-ktx` KTX2 Basis Universal (`UASTC` / `ETC1S`) Encoder & Multi-Target Transcoder (c462f92)
+  - [x] Write failing unit tests for KTX2 encoding (`UASTC` + Zstd supercompression, `ETC1S`, and `LOSSLESS` RGBA8/R8), full mip-chain storage down to `1×1`, and runtime transcoding to `BC7_SRGB`, `BC4_UNORM`, `ASTC_4x4_SRGB`, `EAC_R11_UNORM`, `RGBA8_SRGB`, and `R8_UNORM`
+  - [x] Implement `Ktx2TextureCodec` and `TextureTranscodeTarget` SPI in `voxelc-texture` backed by `org.lwjgl:lwjgl-ktx`
+- [x] Task: GPU-Agnostic Pack-Scoped Persistent Disk Cache, Async Batch Pre-Encoding & Progressive Encoding (65a64f7)
+  - [x] Write failing unit tests for GPU-agnostic `SHA-256(rawBytes + mcmeta + effectiveConfig + encoderVersion)` cache keying, startup batch pre-encoding, hot-reload incremental single-sprite re-encoding, progressive on-demand encoding, KTX2 header + CRC32 corruption self-healing, and stale/orphan entry GC (without fixed MiB quota thrashing)
+  - [x] Implement `PackTextureDiskCache` and multithreaded `AsyncTextureCompiler` in `voxelc-texture`
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (65a64f7)
+  - [x] Run `./gradlew :voxelc-texture:test` (verify `> 80%` coverage) and full `./gradlew test`
 
 ## Phase 4: Cutout Rasterization Switch, Adapter Integration & Real-GPU High-Res Validation
 *Goal: Switch `raster_larrabee` `CutoutPolicy` to analytic-derivative macro-block + `g_AlphaArrays` sampling, wire `voxelc-adapter` resource reload & mod sprite fallback, and verify performance/ISA gates on real GPU.*
 
-- [ ] Task: `raster_larrabee` `CutoutPolicy` Analytic-Derivative + In-Place `Set 0 (9 & 14)` Macro-Block + `Set 2 (binding 2)` `g_AlphaArrays` Integration
-  - [ ] Write failing shader contract & static metrics tests for in-place `Set 0 binding 9 = uMacroMaskWords` + `Set 0 binding 14 = uMacroMaskHeaders` (`SET0_BINDING_COUNT = 18`), `[[vk::binding(2, 2)]] g_AlphaArrays[]`, and `CutoutPolicy` near-range macro-block (`empty` discard / `solid` opaque promote / `mixed` `g_AlphaArrays` sample) vs mid/far-range direct analytic-mip sampling
-  - [ ] Update `raster_larrabee.slang` (`CutoutPolicy`) and `material_eval.slang` (adding `WaveActiveAllEqual` uniform-warp fast path before `NonUniformResourceIndex` to bypass pre-Turing `GP104` bindless waterfall loops), scale `TierATextureArrayPoolManager` initial layers inversely by resolution (`64/16/4..8`), and remove obsolete fixed 16×16 `CutoutAlphaMask` (64B, including `PixelXRayReport.java` import & `SpecializationConstants` `ID = 1` cleanly via `Track 0` `CONSTANT_IDS[]`) once parity is verified
-  - [ ] Verify `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`): `0/0` spill, `Local Memory == 0 B`, `RASTER_LARRABEE <= 64` VGPRs
-- [ ] Task: `voxelc-adapter` Resource-Pack Reload, Non-Blocking Cold HD Pack Tier-B Fallback & Mod API Bridge
-  - [ ] Write failing integration/unit tests for adapter sprite ingestion, non-blocking cold first-load async encoding (displaying immediate raw/Tier-B textures with `0` freeze / `0` missing checkers and swapping atomically to Tier-A `BC7/BC4` at Stage-0 frame boundary), `TextureRegistryApi` mod registration into Tier A (`PackedTextureHandle`), and automatic Tier B `g_Tex2D[]` fallback for unregistered/non-PoT/UV-escaping models
-  - [ ] Integrate `AsyncTextureCompiler`, `Ktx2TextureCodec` transcoding, `VulkanTierAArrayBackend` (`flushPendingOperations` in `RenderGraph` pre-frame transfer), and `TierATextureArrayPoolManager` into `VoxelCClientRuntime`'s `ClientResourceReloadCoordinator` / `ClientLifecycleParticipant` bus and `DynamicAnimRegistry` sprite animation hooks (established in Tracks A–E)
-- [ ] Task: Final Quality Gates & Real-GPU High-Res Validation
-  - [ ] Run full `./gradlew repoAtlas build gpuSmoke` across all 8 Gradle modules (preserving Stage-1 `40-bit VisBuffer64` & `Track 0` PMD complexity gate)
-  - [ ] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication
-  - [ ] Run `:voxelc-adapter:runClientWithAgent` on vanilla 16² and high-res (`128²–1024²`) cutout foliage scenes; capture `/api/shader-isa` + `/api/metrics` (`VulkanTimestampProfiler`) and verify GTX 1070 TMU `BC7/BC4` bandwidth/ms reduction and `0/0` spill health
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
+- [x] Task: `raster_larrabee` `CutoutPolicy` Analytic-Derivative + In-Place `Set 0 (9 & 14)` Macro-Block + `Set 2 (binding 2)` `g_AlphaArrays` Integration (f0ed90f)
+  - [x] Write failing shader contract & static metrics tests for in-place `Set 0 binding 9 = uMacroMaskWords` + `Set 0 binding 14 = uMacroMaskHeaders` (`SET0_BINDING_COUNT = 18`), `[[vk::binding(2, 2)]] g_AlphaArrays[]`, and `CutoutPolicy` near-range macro-block (`empty` discard / `solid` opaque promote / `mixed` `g_AlphaArrays` sample) vs mid/far-range direct analytic-mip sampling
+  - [x] Update `raster_larrabee.slang` (`CutoutPolicy`) and `material_eval.slang` (adding `WaveActiveAllEqual` uniform-warp fast path before `NonUniformResourceIndex` to bypass pre-Turing `GP104` bindless waterfall loops), scale `TierATextureArrayPoolManager` initial layers inversely by resolution (`64/16/4..8`), and remove obsolete fixed 16×16 `CutoutAlphaMask` (64B, including `PixelXRayReport.java` import & `SpecializationConstants` `ID = 1` cleanly via `Track 0` `CONSTANT_IDS[]`) once parity is verified
+  - [x] Verify `ShaderStaticMetricsReportTest` (`IMR_SSBO_MINMAX`, `sm_61` / `sm_86`): `0/0` spill, `Local Memory == 0 B`, `RASTER_LARRABEE <= 64` VGPRs
+- [x] Task: `voxelc-adapter` Resource-Pack Reload, Non-Blocking Cold HD Pack Tier-B Fallback & Mod API Bridge (c6d97c1)
+  - [x] Write failing integration/unit tests for adapter sprite ingestion, non-blocking cold first-load async encoding (displaying immediate raw/Tier-B textures with `0` freeze / `0` missing checkers and swapping atomically to Tier-A `BC7/BC4` at Stage-0 frame boundary), `TextureRegistryApi` mod registration into Tier A (`PackedTextureHandle`), and automatic Tier B `g_Tex2D[]` fallback for unregistered/non-PoT/UV-escaping models
+  - [x] Integrate `AsyncTextureCompiler`, `Ktx2TextureCodec` transcoding, `VulkanTierAArrayBackend` (`flushPendingOperations` in `RenderGraph` pre-frame transfer), and `TierATextureArrayPoolManager` into `VoxelCClientRuntime`'s `ClientResourceReloadCoordinator` / `ClientLifecycleParticipant` bus and `DynamicAnimRegistry` sprite animation hooks (established in Tracks A–E)
+- [x] Task: Final Quality Gates & Real-GPU High-Res Validation (21437f2)
+  - [x] Run full `./gradlew repoAtlas build gpuSmoke` across all 8 Gradle modules (preserving Stage-1 `40-bit VisBuffer64` & `Track 0` PMD complexity gate)
+  - [x] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication
+  - [x] Run `:voxelc-adapter:runClientWithAgent` on vanilla 16² and high-res (`128²–1024²`) cutout foliage scenes; capture `/api/shader-isa` + `/api/metrics` (`VulkanTimestampProfiler`) and verify GTX 1070 TMU `BC7/BC4` bandwidth/ms reduction and `0/0` spill health
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 21437f2]
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions bab1eb0

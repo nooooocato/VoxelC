@@ -176,7 +176,6 @@ public record ComputePipelineCompilePlan(
         BackendProfile effectiveProfile = clampProfile(requestedProfile, samplerFilterMinmax, fastHalfSupported);
         Map<String, String> macros = buildComputeMacros(hw);
         SpecializationConstants spec = SpecializationConstants.fromHardware(hw)
-                .enableCutoutAlphaMask(enableCutoutAlphaMask)
                 .enableTileLights(enableTileLights)
                 .enableDiagCounters(enableDiagCounters)
                 .build();
@@ -192,6 +191,20 @@ public record ComputePipelineCompilePlan(
         }
         SpecializationConstants updatedSpec = specializationConstants.toBuilder()
                 .enableDiagCounters(enableDiagCounters)
+                .build();
+        return new ComputePipelineCompilePlan(
+                backendProfile, computeMacros, updatedSpec, supportsWave32, hasPackedDp4a);
+    }
+
+    /**
+     * Returns a copy of this plan with {@code kEnableTierATextures} toggled.
+     */
+    public ComputePipelineCompilePlan withTierATextures(boolean enableTierATextures) {
+        if (specializationConstants.enableTierATextures() == enableTierATextures) {
+            return this;
+        }
+        SpecializationConstants updatedSpec = specializationConstants.toBuilder()
+                .enableTierATextures(enableTierATextures)
                 .build();
         return new ComputePipelineCompilePlan(
                 backendProfile, computeMacros, updatedSpec, supportsWave32, hasPackedDp4a);

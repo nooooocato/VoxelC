@@ -6,7 +6,7 @@ import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
@@ -16,7 +16,7 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
-import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
+import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
@@ -211,7 +211,7 @@ public final class ClientReproExportService {
             List<ReproBundleCodec.RawSectionInput> rawSections = new ArrayList<>();
             Map<Integer, MaterialEntryLayout.MaterialEntry> mats = new LinkedHashMap<>();
             Map<Integer, MaterialVariantLayout.MaterialVariant> vars = new LinkedHashMap<>();
-            Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> masks = new LinkedHashMap<>();
+            Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> masks = new LinkedHashMap<>();
 
             if (snap2 != null) {
                 for (int slot : slots) {
@@ -265,7 +265,7 @@ public final class ClientReproExportService {
             byte[] bytes,
             Map<Integer, MaterialEntryLayout.MaterialEntry> mats,
             Map<Integer, MaterialVariantLayout.MaterialVariant> vars,
-            Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> masks) {
+            Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> masks) {
         if (bytes == null || bytes.length < QuadData.BYTE_SIZE) {
             return List.of();
         }
@@ -284,7 +284,7 @@ public final class ClientReproExportService {
             byte[] bytes,
             Map<Integer, MaterialEntryLayout.MaterialEntry> mats,
             Map<Integer, MaterialVariantLayout.MaterialVariant> vars,
-            Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> masks) {
+            Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> masks) {
         if (bytes == null || bytes.length < GeneralQuadLayout.BYTE_SIZE) {
             return List.of();
         }
@@ -331,7 +331,7 @@ public final class ClientReproExportService {
             int matId,
             Map<Integer, MaterialEntryLayout.MaterialEntry> mats,
             Map<Integer, MaterialVariantLayout.MaterialVariant> vars,
-            Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> masks) {
+            Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> masks) {
         if (assetContext == null || matId <= 0 || mats.containsKey(matId)) {
             return;
         }
@@ -356,16 +356,16 @@ public final class ClientReproExportService {
         }
     }
 
-    private void collectCutoutMask(int maskId, Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> masks) {
+    private void collectCutoutMask(int maskId, Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> masks) {
         if (maskId <= 0 || masks.containsKey(maskId)) {
             return;
         }
-        CutoutAlphaMaskRegistry reg = framePipeline.gpuSession().registrySync().cutoutAlphaMaskRegistry();
+        MacroMaskRegistry reg = framePipeline.gpuSession().registrySync().macroMaskRegistry();
         if (reg == null || maskId > reg.size()) {
             return;
         }
         try {
-            masks.put(maskId, reg.getMask(maskId));
+            masks.put(maskId, reg.getEntry(maskId));
         } catch (IllegalArgumentException _) {
             // Concurrent resource-pack reload cleared mask table
         }

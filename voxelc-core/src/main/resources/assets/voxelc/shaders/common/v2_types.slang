@@ -462,13 +462,6 @@ public float2 unpackUniformLightCoords(uint lightSlotOrUniform)
     return float2(float(lightSlotOrUniform & 0xFu), float((lightSlotOrUniform >> 4u) & 0xFu));
 }
 
-// --- 2.6 CutoutAlphaMask (64 Bytes, std430 ArrayStride = 64) ---
-public struct CutoutAlphaMask
-{
-    public uint opaqueBits[8];
-    public uint emptyBits[8];
-};
-
 // --- 2.6 MacroMaskHeader (16 Bytes, std430 ArrayStride = 16) ---
 public static const uint MACRO_STATE_EMPTY = 0u;
 public static const uint MACRO_STATE_SOLID = 1u;

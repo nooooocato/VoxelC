@@ -8,7 +8,6 @@ import dev.voxelc.compiler.api.ShaderReflection;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.compiler.inspect.SpirvInspector;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
@@ -73,18 +72,13 @@ final class ShaderStructLayoutParityTest {
         // Probe staged v2_types structs not yet bound by active compute passes.
         String stagedProbe = """
                 import common.v2_types;
-                [[vk::binding(0, 0)]] StructuredBuffer<MacroMaskHeader> g_MacroHeaders;
-                [[vk::binding(1, 0)]] StructuredBuffer<LodProfileGpu> g_LodProfiles;
-                [[vk::binding(2, 0)]] RWStructuredBuffer<uint> g_Sink;
+                [[vk::binding(0, 0)]] StructuredBuffer<LodProfileGpu> g_LodProfiles;
+                [[vk::binding(1, 0)]] RWStructuredBuffer<uint> g_Sink;
                 [shader("compute")]
                 [numthreads(1, 1, 1)]
                 void probeMain(uint3 tid : SV_DispatchThreadID)
                 {
-                    g_Sink[0] = g_MacroHeaders[0].wordOffset
-                              + g_MacroHeaders[0].gridW
-                              + g_MacroHeaders[0].gridH
-                              + g_MacroHeaders[0].maxMipThreshold
-                              + g_LodProfiles[0].actionAndDist.x
+                    g_Sink[0] = g_LodProfiles[0].actionAndDist.x
                               + g_LodProfiles[0].extraParams.x;
                 }
                 """;
@@ -204,11 +198,6 @@ final class ShaderStructLayoutParityTest {
                 Map.entry("voxelDirEnd23", SectionMetaLayout.OFFSET_VOXEL_DIR_END_23),
                 Map.entry("voxelDirEnd45", SectionMetaLayout.OFFSET_VOXEL_DIR_END_45),
                 Map.entry("uniformLightAndReserved", SectionMetaLayout.OFFSET_UNIFORM_LIGHT_AND_RESERVED)
-        ));
-
-        assertLayout("CutoutAlphaMask", CutoutAlphaMaskLayout.BYTE_SIZE, Map.of(
-                "opaqueBits", CutoutAlphaMaskLayout.OFFSET_OPAQUE_BITS,
-                "emptyBits", CutoutAlphaMaskLayout.OFFSET_EMPTY_BITS
         ));
 
         assertLayout("MacroMaskHeader", MacroMaskHeaderLayout.BYTE_SIZE, Map.of(

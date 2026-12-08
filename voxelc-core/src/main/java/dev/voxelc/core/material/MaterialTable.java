@@ -158,6 +158,22 @@ public final class MaterialTable {
         return materialId;
     }
 
+    /**
+     * Computes the exact GCD-normalized, {@value #MAX_EXPANDED_VARIANTS}-capped expansion repeat
+     * counts matching {@link #registerMaterial} so callers can align per-input metadata (such as
+     * {@code TextureAtlasSprite} bindings) with every expanded {@code MaterialVariant} index.
+     *
+     * @param weighted list of weighted variant inputs
+     * @return repeat count per input in {@code weighted} order (empty if {@code weighted} is empty)
+     */
+    public static int[] expandedVariantCounts(List<WeightedVariantInput> weighted) {
+        Objects.requireNonNull(weighted, "weighted");
+        if (weighted.isEmpty()) {
+            return new int[0];
+        }
+        return expandWeights(weighted);
+    }
+
     private static int[] expandWeights(List<WeightedVariantInput> weighted) {
         int n = weighted.size();
         int g = weighted.getFirst().weight();
@@ -234,6 +250,49 @@ public final class MaterialTable {
     /** @param variantIndex variant index @return {@link MaterialVariantLayout.MaterialVariant}. */
     public MaterialVariantLayout.MaterialVariant variant(int variantIndex) {
         return variants.get(variantIndex);
+    }
+
+    /**
+     * Atomically updates an existing {@link MaterialEntryLayout.MaterialEntry}'s Tier A/B texture
+     * handles, animation slot, and macro-block mask ID in-place (preserving variant span, tint,
+     * flags, and overlay links) for Stage-0 progressive Tier B to Tier A promotion.
+     */
+    public void updateMaterialHandles(
+            int materialId,
+            PackedTextureHandle colorTexHandle,
+            PackedTextureHandle alphaTexHandle,
+            int animSlot,
+            int macroMaskId
+    ) {
+        Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
+        Objects.requireNonNull(alphaTexHandle, "alphaTexHandle");
+        MaterialEntryLayout.MaterialEntry prev = entries.get(materialId);
+        int animAndMacroId = MaterialEntryLayout.packAnimAndMacroId(animSlot, macroMaskId);
+        entries.set(materialId, new MaterialEntryLayout.MaterialEntry(
+                prev.variantOffset(),
+                prev.variantCount(),
+                prev.tintType(),
+                prev.flags(),
+                prev.overlayMatId(),
+                colorTexHandle,
+                alphaTexHandle,
+                animAndMacroId));
+    }
+
+    /**
+     * Atomically updates an existing {@link MaterialVariantLayout.MaterialVariant}'s color texture
+     * handle in-place while preserving its fallback atlas UV bounds and D4 {@code uvTransform}.
+     */
+    public void updateVariantColorHandle(int variantIndex, PackedTextureHandle colorTexHandle) {
+        Objects.requireNonNull(colorTexHandle, "colorTexHandle").requireColorHandle();
+        MaterialVariantLayout.MaterialVariant prev = variants.get(variantIndex);
+        variants.set(variantIndex, new MaterialVariantLayout.MaterialVariant(
+                prev.uvMinU(),
+                prev.uvMinV(),
+                prev.uvMaxU(),
+                prev.uvMaxV(),
+                prev.uvTransform(),
+                colorTexHandle));
     }
 
     /** @return number of registered material entries. */

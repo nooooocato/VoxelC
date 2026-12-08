@@ -1,9 +1,9 @@
 package dev.voxelc.core.material;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.testutil.RecordingBindlessBackend;
@@ -21,14 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MaterialRegistriesTest {
 
     @Test
-    void cutoutAlphaMaskRegistryBakesVanilla100PercentAndMixedHdIndeterminate() {
-        CutoutAlphaMaskRegistry registry = new CutoutAlphaMaskRegistry();
+    void macroMaskRegistryBakesTwoBitCellsAndMixedHdIndeterminate() {
+        MacroMaskRegistry registry = new MacroMaskRegistry();
 
-        // Vanilla 16x16 checkerboard -> 100% hit rate
+        // 16x16 left-half solid, right-half empty -> 2x2 grid (cellSize=8): (0,0) OPAQUE, (1,0) EMPTY
         byte[] vanillaAlpha = new byte[16 * 16];
         for (int y = 0; y < 16; y++) {
             for (int x = 0; x < 16; x++) {
-                vanillaAlpha[y * 16 + x] = ((x + y) & 1) == 0 ? (byte) 255 : (byte) 0;
+                vanillaAlpha[y * 16 + x] = (x < 8) ? (byte) 255 : (byte) 0;
             }
         }
         int id = registry.registerOrGet("block/oak_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
@@ -41,21 +41,19 @@ class MaterialRegistriesTest {
         assertEquals(0, registry.registerOrGet("block/fire", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
                 16, 16, vanillaAlpha, true));
 
-        CutoutAlphaMaskLayout.CutoutAlphaMask mask = registry.getMask(id);
-        assertTrue(mask.isFullHitRate());
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.OPAQUE, mask.classifyCell(0, 0));
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.EMPTY, mask.classifyCell(1, 0));
+        MacroMaskHeaderLayout.MacroMaskEntry mask = registry.getEntry(id);
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, mask.classifyCell(0, 0));
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.EMPTY, mask.classifyCell(1, 0));
 
         // 32x32 HD sprite with mixed cell (0,0) -> INDETERMINATE
         byte[] hdAlpha = new byte[32 * 32];
-        hdAlpha[0] = (byte) 255; // (0,0) top-left subpixel opaque, other 3 subpixels 0
+        hdAlpha[0] = (byte) 255;
         int hdId = registry.registerOrGet("block/hd_leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5,
                 32, 32, hdAlpha, false);
         assertEquals(2, hdId);
-        CutoutAlphaMaskLayout.CutoutAlphaMask hdMask = registry.getMask(hdId);
-        assertFalse(hdMask.isFullHitRate());
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE, hdMask.classifyCell(0, 0));
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.EMPTY, hdMask.classifyCell(1, 0));
+        MacroMaskHeaderLayout.MacroMaskEntry hdMask = registry.getEntry(hdId);
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.INDETERMINATE, hdMask.classifyCell(0, 0));
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.EMPTY, hdMask.classifyCell(1, 0));
 
         // Clear on pack reload resets IDs
         registry.clear();
@@ -63,8 +61,8 @@ class MaterialRegistriesTest {
     }
 
     @Test
-    void cutoutAlphaMaskRegistryIsThreadSafeUnderConcurrentRegistrationAndDirtyUpload() throws Exception {
-        CutoutAlphaMaskRegistry registry = new CutoutAlphaMaskRegistry();
+    void macroMaskRegistryIsThreadSafeUnderConcurrentRegistrationAndDirtyUpload() throws Exception {
+        MacroMaskRegistry registry = new MacroMaskRegistry();
         int threads = 8;
         int spritesPerThread = 150;
         byte[] alpha = new byte[16 * 16];
@@ -90,8 +88,8 @@ class MaterialRegistriesTest {
                         int id = registry.registerOrGet(
                                 key, GeneralQuadLayout.ALPHA_CUTOFF_0_5, 16, 16, alpha, false);
                         assertTrue(id > 0, "Expected positive mask ID");
-                        CutoutAlphaMaskLayout.CutoutAlphaMask mask = registry.getMask(id);
-                        assertTrue(mask.isFullHitRate());
+                        MacroMaskHeaderLayout.MacroMaskEntry mask = registry.getEntry(id);
+                        assertEquals(2, mask.header().gridW());
                     }
                 } catch (Throwable ex) {
                     errors.add(ex);
@@ -102,17 +100,21 @@ class MaterialRegistriesTest {
         java.util.concurrent.Future<?> uploader = pool.submit(() -> {
             try {
                 start.await();
-                ByteBuffer buf = ByteBuffer.allocate(CutoutAlphaMaskLayout.MAX_MASKS * CutoutAlphaMaskLayout.BYTE_SIZE)
+                ByteBuffer buf = ByteBuffer.allocate(MacroMaskHeaderLayout.MAX_MASKS * MacroMaskHeaderLayout.BYTE_SIZE)
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                ByteBuffer wordBuf = ByteBuffer.allocate(MacroMaskHeaderLayout.MAX_WORDS * Integer.BYTES)
                         .order(ByteOrder.LITTLE_ENDIAN);
                 while (!writersDone.get()) {
-                    int uploaded = registry.writeDirtyTo(buf, 0);
+                    int uploaded = registry.writeDirtyHeadersTo(buf, 0);
+                    registry.writeDirtyWordsTo(wordBuf, 0);
                     if (uploaded > 0) {
                         registry.markClean();
                         totalUploaded.addAndGet(uploaded);
                     }
                     Thread.yield();
                 }
-                int finalUploaded = registry.writeDirtyTo(buf, 0);
+                int finalUploaded = registry.writeDirtyHeadersTo(buf, 0);
+                registry.writeDirtyWordsTo(wordBuf, 0);
                 if (finalUploaded > 0) {
                     registry.markClean();
                     totalUploaded.addAndGet(finalUploaded);
@@ -231,5 +233,32 @@ class MaterialRegistriesTest {
         ByteBuffer buf = ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         anims.writeAllTo(buf, 0);
         assertEquals(frame, DynamicAnimFrameLayout.readFrom(buf, 0));
+    }
+
+    @Test
+    void expandedVariantCountsAndMacroMaskCellSizePackingContracts() {
+        List<MaterialTable.WeightedVariantInput> weighted = List.of(
+                MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 0.5f, 0.5f, 0, 6),
+                MaterialTable.WeightedVariantInput.blockAtlas(0.5f, 0f, 1f, 0.5f, 0, 2));
+        int[] counts = MaterialTable.expandedVariantCounts(weighted);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{3, 1}, counts);
+
+        // Default cellSize=8 encodes upper 16 bits as 0 for backward compatibility
+        int defaultPacked = MacroMaskHeaderLayout.packMipAndCellSize(1, 8);
+        assertEquals(1, defaultPacked);
+        assertEquals(1, MacroMaskHeaderLayout.unpackMaxMipThreshold(defaultPacked));
+        assertEquals(8, MacroMaskHeaderLayout.unpackCellSize(defaultPacked));
+
+        // Custom cellSize=4 and 16 round-trip via MacroMaskHeaderLayout & MacroMaskRegistry
+        int packed4 = MacroMaskHeaderLayout.packMipAndCellSize(2, 4);
+        assertEquals(2, MacroMaskHeaderLayout.unpackMaxMipThreshold(packed4));
+        assertEquals(4, MacroMaskHeaderLayout.unpackCellSize(packed4));
+
+        MacroMaskRegistry registry = new MacroMaskRegistry();
+        int id = registry.registerPrebaked("test:custom_cell", 2, 4, 4, 1, 16, new int[]{0x55555555}, 1.0f);
+        assertTrue(id > 0);
+        MacroMaskHeaderLayout.MacroMaskHeader hdr = registry.getHeader(id);
+        assertEquals(1, hdr.unpackedMaxMipThreshold());
+        assertEquals(16, hdr.cellSize());
     }
 }

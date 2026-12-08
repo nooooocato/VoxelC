@@ -1,6 +1,6 @@
 package dev.voxelc.debug.core.xray;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
 import java.util.List;
@@ -27,7 +27,7 @@ final class MissingGeometryTracerTest {
                 Set.of(), Set.of(),
                 List.of(), List.of(),
                 GeneralQuadLayout.LAYER_OPAQUE,
-                CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
+                MacroMaskHeaderLayout.MaskClassification.OPAQUE,
                 0.05f,
                 true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
@@ -48,7 +48,7 @@ final class MissingGeometryTracerTest {
                 Set.of(ownerSlot), // placed into OCCLUDED_LIST and never recovered in Phase 2
                 List.of(), List.of(),
                 GeneralQuadLayout.LAYER_OPAQUE,
-                CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
+                MacroMaskHeaderLayout.MaskClassification.OPAQUE,
                 0.04f,
                 true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
@@ -70,7 +70,7 @@ final class MissingGeometryTracerTest {
                 List.of(PrimId.packStaticVoxel40(99, 1)), // Phase 1 tile bin has unrelated ownerSlot=99
                 List.of(PrimId.packStaticGeneral40(88, 2)), // Phase 2 tile bin has unrelated ownerSlot=88
                 GeneralQuadLayout.LAYER_OPAQUE,
-                CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
+                MacroMaskHeaderLayout.MaskClassification.OPAQUE,
                 0.05f,
                 true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
@@ -92,7 +92,7 @@ final class MissingGeometryTracerTest {
                 Set.of(),
                 List.of(), List.of(),
                 GeneralQuadLayout.LAYER_TRANSLUCENT,
-                CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
                 0.05f,
                 true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
@@ -109,7 +109,7 @@ final class MissingGeometryTracerTest {
                 Set.of(),
                 List.of(), List.of(),
                 GeneralQuadLayout.LAYER_TRANSLUCENT,
-                CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
                 0.05f,
                 false, 0.01f, PrimId.packStaticVoxel40(ownerSlot, 11));
         assertEquals(MissingGeometryTracer.DropCause.TRANSLUCENT_ROUTED,
@@ -127,7 +127,7 @@ final class MissingGeometryTracerTest {
                 List.of(),
                 List.of(cutoutPrim),
                 GeneralQuadLayout.LAYER_CUTOUT,
-                CutoutAlphaMaskLayout.MaskClassification.EMPTY,
+                MacroMaskHeaderLayout.MaskClassification.EMPTY,
                 0.05f,
                 true, 0.0f, PrimId.EMPTY_VIS_PAYLOAD_40);
 
@@ -150,7 +150,7 @@ final class MissingGeometryTracerTest {
                 List.of(PrimId.packStaticVoxel40(expectedSlot, 0)),
                 List.of(),
                 GeneralQuadLayout.LAYER_OPAQUE,
-                CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
+                MacroMaskHeaderLayout.MaskClassification.OPAQUE,
                 0.02f, // expected far revZ
                 false, 0.15f, PrimId.packStaticVoxel40(nearerSlot, 3)); // actual nearer revZ
 
@@ -167,7 +167,7 @@ final class MissingGeometryTracerTest {
                 List.of(PrimId.packStaticVoxel40(expectedSlot, 0)),
                 List.of(),
                 GeneralQuadLayout.LAYER_OPAQUE,
-                CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
+                MacroMaskHeaderLayout.MaskClassification.OPAQUE,
                 0.05f,
                 false, 0.05f, PrimId.packStaticVoxel40(expectedSlot, 0));
 

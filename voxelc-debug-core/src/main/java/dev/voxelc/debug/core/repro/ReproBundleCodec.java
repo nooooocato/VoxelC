@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.repro;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
@@ -108,7 +108,7 @@ public final class ReproBundleCodec {
             List<RawSectionInput> sections,
             Map<Integer, MaterialEntryLayout.MaterialEntry> materialsById,
             Map<Integer, MaterialVariantLayout.MaterialVariant> variantsByIndex,
-            Map<Integer, CutoutAlphaMaskLayout.CutoutAlphaMask> cutoutMasksById,
+            Map<Integer, MacroMaskHeaderLayout.MacroMaskEntry> cutoutMasksById,
             List<GeneralQuadLayout.GeneralQuad> dynamicQuads,
             byte[] atlasRgbaBytes,
             int atlasWidth,
@@ -127,7 +127,7 @@ public final class ReproBundleCodec {
         Map<Integer, Integer> maskRemap = new LinkedHashMap<>();
         List<MaterialEntryLayout.MaterialEntry> denseMaterials = new ArrayList<>();
         List<MaterialVariantLayout.MaterialVariant> denseVariants = new ArrayList<>();
-        List<CutoutAlphaMaskLayout.CutoutAlphaMask> denseMasks = new ArrayList<>();
+        List<MacroMaskHeaderLayout.MacroMaskEntry> denseMasks = new ArrayList<>();
 
         // Slot 0 reserved as default sentinel material
         denseMaterials.add(defaultSentinelMaterial());
@@ -268,7 +268,7 @@ public final class ReproBundleCodec {
         List<ReproBundle.SectionSlice> sections = readSections(requireEntry(entries, ENTRY_SECTIONS));
         List<MaterialEntryLayout.MaterialEntry> materials = readMaterials(requireEntry(entries, ENTRY_MATERIALS));
         List<MaterialVariantLayout.MaterialVariant> variants = readVariants(requireEntry(entries, ENTRY_VARIANTS));
-        List<CutoutAlphaMaskLayout.CutoutAlphaMask> masks = readCutoutMasks(requireEntry(entries, ENTRY_CUTOUT_MASKS));
+        List<MacroMaskHeaderLayout.MacroMaskEntry> masks = readCutoutMasks(requireEntry(entries, ENTRY_CUTOUT_MASKS));
         List<GeneralQuadLayout.GeneralQuad> dynQuads = readGeneralQuads(requireEntry(entries, ENTRY_DYNAMIC_QUADS));
         byte[] atlas = entries.getOrDefault(ENTRY_ATLAS_RGBA, new byte[0]);
         return new ReproBundle.ReproBundleData(
@@ -300,7 +300,7 @@ public final class ReproBundleCodec {
             Map<Integer, Integer> maskRemap,
             List<MaterialEntryLayout.MaterialEntry> denseMaterials,
             List<MaterialVariantLayout.MaterialVariant> denseVariants,
-            List<CutoutAlphaMaskLayout.CutoutAlphaMask> denseMasks) {
+            List<MacroMaskHeaderLayout.MacroMaskEntry> denseMasks) {
         Integer existing = matRemap.get(origMatId);
         if (existing != null) {
             return existing;
@@ -327,17 +327,7 @@ public final class ReproBundleCodec {
             }
         }
         int origMaskId = (orig.animAndMacroId() >>> 16) & 0xFFFF;
-        int newMaskId = 0;
-        if (origMaskId > 0 && raw.cutoutMasksById() != null && raw.cutoutMasksById().containsKey(origMaskId)) {
-            Integer existingMask = maskRemap.get(origMaskId);
-            if (existingMask != null) {
-                newMaskId = existingMask;
-            } else {
-                denseMasks.add(raw.cutoutMasksById().get(origMaskId));
-                newMaskId = denseMasks.size(); // 1-based macroMaskId
-                maskRemap.put(origMaskId, newMaskId);
-            }
-        }
+        int newMaskId = remapMaskId(origMaskId, raw, maskRemap, denseMasks);
         // Clear low 16-bit animSlot (DYNAMIC_ANIM_FRAME is not serialized in repro bundles) to avoid GPU OOB reads.
         int newAnimAndMacro = (newMaskId & 0xFFFF) << 16;
         int newMatId = denseMaterials.size();
@@ -360,7 +350,7 @@ public final class ReproBundleCodec {
             Map<Integer, Integer> maskRemap,
             List<MaterialEntryLayout.MaterialEntry> denseMaterials,
             List<MaterialVariantLayout.MaterialVariant> denseVariants,
-            List<CutoutAlphaMaskLayout.CutoutAlphaMask> denseMasks) {
+            List<MacroMaskHeaderLayout.MacroMaskEntry> denseMasks) {
         int meta = gq.packedMeta();
         if ((meta & GeneralQuadLayout.META_IS_CAMERA_RELATIVE) != 0) {
             return gq;
@@ -369,12 +359,44 @@ public final class ReproBundleCodec {
         int newMatId = remapMaterial(origMatId, raw, matRemap, maskRemap,
                 denseMaterials, denseVariants, denseMasks);
         int newMeta = (meta & 0xFFFF) | ((newMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
+        int newPackedLight = gq.packedLight();
+        if ((meta & 0x3) == GeneralQuadLayout.LAYER_CUTOUT
+                && (meta & GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT) != 0) {
+            int origQuadMaskId = newPackedLight & 0xFFFF;
+            int remappedQuadMaskId = remapMaskId(origQuadMaskId, raw, maskRemap, denseMasks);
+            newPackedLight = (newPackedLight & 0xFFFF0000) | (remappedQuadMaskId & 0xFFFF);
+        }
         return new GeneralQuadLayout.GeneralQuad(
                 gq.originX(), gq.originY(), gq.originZ(), newMeta,
                 gq.edgeUX(), gq.edgeUY(), gq.edgeUZ(), gq.packedColor(),
-                gq.edgeVX(), gq.edgeVY(), gq.edgeVZ(), gq.packedLight(),
+                gq.edgeVX(), gq.edgeVY(), gq.edgeVZ(), newPackedLight,
                 gq.uvOriginU(), gq.uvOriginV(), gq.uvAxisUU(), gq.uvAxisUV(),
                 gq.uvAxisVU(), gq.uvAxisVV(), gq.bakedShadeOrAux(), gq.auxFlags());
+    }
+
+    private static int remapMaskId(
+            int origMaskId,
+            RawCaptureInput raw,
+            Map<Integer, Integer> maskRemap,
+            List<MacroMaskHeaderLayout.MacroMaskEntry> denseMasks) {
+        if (origMaskId <= 0 || raw.cutoutMasksById() == null || !raw.cutoutMasksById().containsKey(origMaskId)) {
+            return 0;
+        }
+        Integer existingMask = maskRemap.get(origMaskId);
+        if (existingMask != null) {
+            return existingMask;
+        }
+        MacroMaskHeaderLayout.MacroMaskEntry src = raw.cutoutMasksById().get(origMaskId);
+        int nextWordOffset = 0;
+        for (MacroMaskHeaderLayout.MacroMaskEntry e : denseMasks) {
+            nextWordOffset += e.wordCount();
+        }
+        MacroMaskHeaderLayout.MacroMaskHeader rebasedHeader = new MacroMaskHeaderLayout.MacroMaskHeader(
+                nextWordOffset, src.header().gridW(), src.header().gridH(), src.header().maxMipThreshold());
+        denseMasks.add(new MacroMaskHeaderLayout.MacroMaskEntry(rebasedHeader, src.words()));
+        int newMaskId = denseMasks.size(); // 1-based macroMaskId
+        maskRemap.put(origMaskId, newMaskId);
+        return newMaskId;
     }
 
     private static MaterialEntryLayout.MaterialEntry defaultSentinelMaterial() {
@@ -542,21 +564,51 @@ public final class ReproBundleCodec {
         return out;
     }
 
-    private static void writeCutoutMasksEntry(ZipOutputStream zos, List<CutoutAlphaMaskLayout.CutoutAlphaMask> masks) throws IOException {
-        ByteBuffer buf = ByteBuffer.allocate(4 + masks.size() * CutoutAlphaMaskLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private static void writeCutoutMasksEntry(
+            ZipOutputStream zos, List<MacroMaskHeaderLayout.MacroMaskEntry> masks) throws IOException {
+        int totalBytes = 4;
+        for (MacroMaskHeaderLayout.MacroMaskEntry m : masks) {
+            totalBytes += MacroMaskHeaderLayout.BYTE_SIZE + 4 + m.wordCount() * 4;
+        }
+        ByteBuffer buf = ByteBuffer.allocate(totalBytes).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(0, masks.size());
-        for (int i = 0; i < masks.size(); i++) {
-            CutoutAlphaMaskLayout.writeTo(masks.get(i), buf, 4 + i * CutoutAlphaMaskLayout.BYTE_SIZE);
+        int cursor = 4;
+        for (MacroMaskHeaderLayout.MacroMaskEntry m : masks) {
+            MacroMaskHeaderLayout.writeTo(m.header(), buf, cursor);
+            cursor += MacroMaskHeaderLayout.BYTE_SIZE;
+            int[] words = m.words();
+            buf.putInt(cursor, words.length);
+            cursor += 4;
+            for (int w : words) {
+                buf.putInt(cursor, w);
+                cursor += 4;
+            }
         }
         writeEntry(zos, ENTRY_CUTOUT_MASKS, buf.array());
     }
 
-    private static List<CutoutAlphaMaskLayout.CutoutAlphaMask> readCutoutMasks(byte[] bytes) throws IOException {
-        int count = readValidatedBufferCount(bytes, CutoutAlphaMaskLayout.BYTE_SIZE, ENTRY_CUTOUT_MASKS);
+    private static List<MacroMaskHeaderLayout.MacroMaskEntry> readCutoutMasks(byte[] bytes) throws IOException {
+        int count = readValidatedBufferCount(bytes, MacroMaskHeaderLayout.BYTE_SIZE + 4, ENTRY_CUTOUT_MASKS);
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        List<CutoutAlphaMaskLayout.CutoutAlphaMask> out = new ArrayList<>(count);
+        List<MacroMaskHeaderLayout.MacroMaskEntry> out = new ArrayList<>(count);
+        int cursor = 4;
         for (int i = 0; i < count; i++) {
-            out.add(CutoutAlphaMaskLayout.readFrom(buf, 4 + i * CutoutAlphaMaskLayout.BYTE_SIZE));
+            if (cursor + MacroMaskHeaderLayout.BYTE_SIZE + 4 > bytes.length) {
+                throw new IOException("Truncated macro mask header in " + ENTRY_CUTOUT_MASKS);
+            }
+            MacroMaskHeaderLayout.MacroMaskHeader header = MacroMaskHeaderLayout.readFrom(buf, cursor);
+            cursor += MacroMaskHeaderLayout.BYTE_SIZE;
+            int wordCount = buf.getInt(cursor);
+            cursor += 4;
+            if (wordCount != header.wordCount() || wordCount < 0 || cursor + (long) wordCount * 4L > bytes.length) {
+                throw new IOException("Invalid macro mask wordCount in " + ENTRY_CUTOUT_MASKS + ": " + wordCount);
+            }
+            int[] words = new int[wordCount];
+            for (int w = 0; w < wordCount; w++) {
+                words[w] = buf.getInt(cursor);
+                cursor += 4;
+            }
+            out.add(new MacroMaskHeaderLayout.MacroMaskEntry(header, words));
         }
         return out;
     }

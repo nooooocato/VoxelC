@@ -136,6 +136,7 @@ final class ShaderDescriptorBindingParityTest {
                         String expectedName = switch (binding) {
                             case 0 -> "g_Textures";
                             case 1 -> "g_ColorArrays";
+                            case 2 -> "g_AlphaArrays";
                             default -> throw new AssertionError(
                                     passId + " emitted unexpected set=2 binding " + binding);
                         };

@@ -1,6 +1,6 @@
 package dev.voxelc.debug.core.repro;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
@@ -13,7 +13,7 @@ import java.util.Objects;
 /**
  * Immutable data model for compact, self-contained {@code .voxelc-repro} headless GPU reproduction
  * archives. Supports both {@link TextureMode#SCRUBBED_CI} (100% proprietary RGB erased, exact
- * alpha &amp; 1-bit {@code CutoutAlphaMask} preserved) and {@link TextureMode#LOCAL_EXACT}.
+ * alpha &amp; 2-bit {@code MacroMaskHeader} preserved) and {@link TextureMode#LOCAL_EXACT}.
  */
 public final class ReproBundle {
 
@@ -106,7 +106,7 @@ public final class ReproBundle {
             List<SectionSlice> sections,
             List<MaterialEntryLayout.MaterialEntry> materials,
             List<MaterialVariantLayout.MaterialVariant> variants,
-            List<CutoutAlphaMaskLayout.CutoutAlphaMask> cutoutMasks,
+            List<MacroMaskHeaderLayout.MacroMaskEntry> cutoutMasks,
             List<GeneralQuadLayout.GeneralQuad> dynamicQuads,
             byte[] atlasRgbaBytes
     ) {

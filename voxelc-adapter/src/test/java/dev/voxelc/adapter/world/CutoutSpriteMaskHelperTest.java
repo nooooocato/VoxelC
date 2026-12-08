@@ -65,8 +65,8 @@ final class CutoutSpriteMaskHelperTest {
 
     @Test
     void exposesOpaqueRatioLookupViaRegistryWithSafeFallbacks() {
-        dev.voxelc.core.material.CutoutAlphaMaskRegistry registry =
-                new dev.voxelc.core.material.CutoutAlphaMaskRegistry();
+        dev.voxelc.core.material.MacroMaskRegistry registry =
+                new dev.voxelc.core.material.MacroMaskRegistry();
         byte[] alpha = new byte[256];
         for (int i = 0; i < 192; i++) {
             alpha[i] = (byte) 0xFF;
@@ -78,5 +78,15 @@ final class CutoutSpriteMaskHelperTest {
                 0.0f, CutoutSpriteMaskHelper.opaqueRatio(registry, 0), 1e-6f);
         org.junit.jupiter.api.Assertions.assertEquals(
                 0.0f, CutoutSpriteMaskHelper.opaqueRatio(null, id), 1e-6f);
+    }
+
+    @Test
+    void groupsWeightedExpandedVariantIndicesAcrossAllExpandedSlots() {
+        java.util.Map<String, int[]> grouped = BlockMaterialRegistry.groupExpandedVariantIndices(
+                10, 4, new int[]{3, 1}, java.util.List.of("minecraft:block/stone_a", "minecraft:block/stone_b"));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+                new int[]{10, 11, 12}, grouped.get("minecraft:block/stone_a"));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+                new int[]{13}, grouped.get("minecraft:block/stone_b"));
     }
 }

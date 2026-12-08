@@ -165,71 +165,36 @@ class MaterialAndMaskLayoutsTest {
     }
 
     @Test
-    void cutoutAlphaMask64BytesBitIndexingAndConservativeClassification() {
-        assertEquals(64, CutoutAlphaMaskLayout.BYTE_SIZE);
-        assertEquals(4, CutoutAlphaMaskLayout.ALIGNMENT);
-        assertEquals(4_096, CutoutAlphaMaskLayout.MAX_MASKS);
-        assertEquals(0, CutoutAlphaMaskLayout.OFFSET_OPAQUE_BITS);
-        assertEquals(32, CutoutAlphaMaskLayout.OFFSET_EMPTY_BITS);
+    void macroMaskHeader16BytesAndTwoBitClassification() {
+        assertEquals(16, MacroMaskHeaderLayout.BYTE_SIZE);
+        assertEquals(4, MacroMaskHeaderLayout.ALIGNMENT);
+        assertEquals(16_384, MacroMaskHeaderLayout.MAX_MASKS);
+        assertEquals(0, MacroMaskHeaderLayout.OFFSET_WORD_OFFSET);
+        assertEquals(4, MacroMaskHeaderLayout.OFFSET_GRID_W);
+        assertEquals(8, MacroMaskHeaderLayout.OFFSET_GRID_H);
+        assertEquals(12, MacroMaskHeaderLayout.OFFSET_MAX_MIP_THRESHOLD);
 
-        assertEquals(0, CutoutAlphaMaskLayout.bitIndex(0, 0));
-        assertEquals(15, CutoutAlphaMaskLayout.bitIndex(15, 0));
-        assertEquals(16, CutoutAlphaMaskLayout.bitIndex(0, 1));
-        assertEquals(255, CutoutAlphaMaskLayout.bitIndex(15, 15));
+        MacroMaskHeaderLayout.MacroMaskHeader hdr = new MacroMaskHeaderLayout.MacroMaskHeader(4, 2, 2, 1);
+        int word = (MacroMaskHeaderLayout.STATE_SOLID)
+                | (MacroMaskHeaderLayout.STATE_EMPTY << 2)
+                | (MacroMaskHeaderLayout.STATE_MIXED << 4)
+                | (MacroMaskHeaderLayout.STATE_SOLID << 6);
+        MacroMaskHeaderLayout.MacroMaskEntry entry = new MacroMaskHeaderLayout.MacroMaskEntry(hdr, new int[]{word});
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, entry.classifyCell(0, 0));
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.EMPTY, entry.classifyCell(1, 0));
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.INDETERMINATE, entry.classifyCell(0, 1));
+        assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, entry.classifyCell(1, 1));
+        assertEquals(0.5f, entry.opaqueRatio(), 1e-6f);
 
-        int[] opaque = new int[8];
-        int[] empty = new int[8];
-        // Cell (3, 0) -> bit 3 -> word 0, bit 3: OPAQUE
-        opaque[0] |= 1 << 3;
-        // Cell (5, 2) -> bit 37 -> word 1, bit 5: EMPTY
-        empty[1] |= 1 << 5;
-        // Cell (15, 15) -> bit 255 -> word 7, bit 31: OPAQUE
-        opaque[7] |= 1 << 31;
-
-        CutoutAlphaMaskLayout.CutoutAlphaMask mask = new CutoutAlphaMaskLayout.CutoutAlphaMask(opaque, empty);
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.OPAQUE, mask.classifyCell(3, 0));
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.EMPTY, mask.classifyCell(5, 2));
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.OPAQUE, mask.classifyCell(15, 15));
-        assertEquals(CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE, mask.classifyCell(0, 0));
-        assertFalse(mask.isFullHitRate());
-
-        ByteBuffer buf = ByteBuffer.allocate(CutoutAlphaMaskLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        CutoutAlphaMaskLayout.writeTo(mask, buf, 0);
-        assertEquals(1 << 3, buf.getInt(0));
-        assertEquals(1 << 31, buf.getInt(28));
-        assertEquals(1 << 5, buf.getInt(36));
-        assertEquals(mask, CutoutAlphaMaskLayout.readFrom(buf, 0));
-
-        // Overlap between opaqueBits and emptyBits must be rejected
-        int[] badEmpty = new int[8];
-        badEmpty[0] = 1 << 3;
-        assertThrows(IllegalArgumentException.class,
-                () -> new CutoutAlphaMaskLayout.CutoutAlphaMask(opaque, badEmpty));
-
-        // Vanilla 16x16 full hit-rate check: opaque | empty == all 1s
-        int[] vanillaOpaque = new int[8];
-        int[] vanillaEmpty = new int[8];
-        for (int i = 0; i < 8; i++) {
-            vanillaOpaque[i] = 0x55555555;
-            vanillaEmpty[i] = 0xAAAAAAAA;
-        }
-        CutoutAlphaMaskLayout.CutoutAlphaMask vanillaMask =
-                new CutoutAlphaMaskLayout.CutoutAlphaMask(vanillaOpaque, vanillaEmpty);
-        assertTrue(vanillaMask.isFullHitRate());
-        assertEquals(0.5f, vanillaMask.opaqueRatio(), 1e-6f);
-
-        // Empty mask -> 0.0, full-opaque mask -> 1.0
-        int[] allZero = new int[8];
-        int[] allOnes = new int[8];
-        java.util.Arrays.fill(allOnes, -1);
-        assertEquals(0.0f, new CutoutAlphaMaskLayout.CutoutAlphaMask(allZero, allOnes).opaqueRatio(), 1e-6f);
-        assertEquals(1.0f, new CutoutAlphaMaskLayout.CutoutAlphaMask(allOnes, allZero).opaqueRatio(), 1e-6f);
+        ByteBuffer buf = ByteBuffer.allocate(MacroMaskHeaderLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        MacroMaskHeaderLayout.writeTo(hdr, buf, 0);
+        assertEquals(hdr, MacroMaskHeaderLayout.readFrom(buf, 0));
     }
 
     @Test
-    void cutoutAlphaMaskRegistryExposesOpaqueRatioInO1() {
-        dev.voxelc.core.material.CutoutAlphaMaskRegistry registry =
-                new dev.voxelc.core.material.CutoutAlphaMaskRegistry();
+    void macroMaskRegistryExposesPixelAccurateOpaqueRatioInO1() {
+        dev.voxelc.core.material.MacroMaskRegistry registry =
+                new dev.voxelc.core.material.MacroMaskRegistry();
         assertEquals(0.0f, registry.opaqueRatio(0), 1e-6f);
         assertEquals(0.0f, registry.opaqueRatio(99), 1e-6f);
 

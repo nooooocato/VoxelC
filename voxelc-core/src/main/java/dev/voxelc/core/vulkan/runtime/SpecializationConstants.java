@@ -17,10 +17,13 @@ import org.lwjgl.vulkan.VkSpecializationMapEntry;
  *
  * <p>Allows driver-level constant folding and dead-branch elimination at {@code vkCreateComputePipelines}
  * time without triggering Slang recompilation or invalidating shader cache keys.
+ *
+ * <p>Note: constant ID {@code 1} (legacy 16x16 {@code kEnableCutoutAlphaMask}) was retired in
+ * {@code dual_tier_texture_contract_p0_20261204} Phase 4; remaining IDs {@code {0, 2, 3, 4, 5, 6}}
+ * stay anchored via {@link #CONSTANT_IDS}.
  */
 public record SpecializationConstants(
         int heavyTileChunkQuads,
-        boolean enableCutoutAlphaMask,
         boolean enableTileLights,
         boolean enableDiagCounters,
         boolean enableTierATextures,
@@ -30,8 +33,6 @@ public record SpecializationConstants(
 
     /** {@code [[vk::constant_id(0)]]} for {@code kHeavyTileChunkQuads}. */
     public static final int ID_HEAVY_TILE_CHUNK_QUADS = 0;
-    /** {@code [[vk::constant_id(1)]]} for {@code kEnableCutoutAlphaMask}. */
-    public static final int ID_ENABLE_CUTOUT_ALPHA_MASK = 1;
     /** {@code [[vk::constant_id(2)]]} for {@code kEnableTileLights}. */
     public static final int ID_ENABLE_TILE_LIGHTS = 2;
     /** {@code [[vk::constant_id(3)]]} for {@code kEnableDiagCounters}. */
@@ -47,7 +48,6 @@ public record SpecializationConstants(
 
     private static final int[] CONSTANT_IDS = {
             ID_HEAVY_TILE_CHUNK_QUADS,
-            ID_ENABLE_CUTOUT_ALPHA_MASK,
             ID_ENABLE_TILE_LIGHTS,
             ID_ENABLE_DIAG_COUNTERS,
             ID_ENABLE_TIER_A_TEXTURES,
@@ -57,7 +57,6 @@ public record SpecializationConstants(
 
     private static final String[] METADATA_NAMES = {
             "kHeavyTileChunkQuads",
-            "kEnableCutoutAlphaMask",
             "kEnableTileLights",
             "kEnableDiagCounters",
             "kEnableTierATextures",
@@ -72,7 +71,7 @@ public record SpecializationConstants(
 
     /** Default specialization constants matching {@code common/config.slang} defaults. */
     public static final SpecializationConstants DEFAULT =
-            new SpecializationConstants(256, true, false, false, false, false, DEFAULT_DEBUG_VIEW_MODE);
+            new SpecializationConstants(256, false, false, false, false, DEFAULT_DEBUG_VIEW_MODE);
 
     public SpecializationConstants {
         if (heavyTileChunkQuads <= 0) {
@@ -83,16 +82,15 @@ public record SpecializationConstants(
         }
     }
 
-    /** Backward-compatible 6-argument constructor defaulting {@code debugViewMode} to {@code 5 = SHADED}. */
+    /** Convenience 5-argument constructor defaulting {@code debugViewMode} to {@code 5 = SHADED}. */
     public SpecializationConstants(
             int heavyTileChunkQuads,
-            boolean enableCutoutAlphaMask,
             boolean enableTileLights,
             boolean enableDiagCounters,
             boolean enableTierATextures,
             boolean enableStaticBindless
     ) {
-        this(heavyTileChunkQuads, enableCutoutAlphaMask, enableTileLights, enableDiagCounters,
+        this(heavyTileChunkQuads, enableTileLights, enableDiagCounters,
                 enableTierATextures, enableStaticBindless, DEFAULT_DEBUG_VIEW_MODE);
     }
 
@@ -122,7 +120,6 @@ public record SpecializationConstants(
     /** Fluent builder for {@link SpecializationConstants}. */
     public static final class Builder {
         private int heavyTileChunkQuads;
-        private boolean enableCutoutAlphaMask;
         private boolean enableTileLights;
         private boolean enableDiagCounters;
         private boolean enableTierATextures;
@@ -131,7 +128,6 @@ public record SpecializationConstants(
 
         private Builder(SpecializationConstants base) {
             this.heavyTileChunkQuads = base.heavyTileChunkQuads;
-            this.enableCutoutAlphaMask = base.enableCutoutAlphaMask;
             this.enableTileLights = base.enableTileLights;
             this.enableDiagCounters = base.enableDiagCounters;
             this.enableTierATextures = base.enableTierATextures;
@@ -141,11 +137,6 @@ public record SpecializationConstants(
 
         public Builder heavyTileChunkQuads(int value) {
             this.heavyTileChunkQuads = value;
-            return this;
-        }
-
-        public Builder enableCutoutAlphaMask(boolean value) {
-            this.enableCutoutAlphaMask = value;
             return this;
         }
 
@@ -177,7 +168,6 @@ public record SpecializationConstants(
         public SpecializationConstants build() {
             return new SpecializationConstants(
                     heavyTileChunkQuads,
-                    enableCutoutAlphaMask,
                     enableTileLights,
                     enableDiagCounters,
                     enableTierATextures,
@@ -189,7 +179,6 @@ public record SpecializationConstants(
     private int[] toIntValues() {
         return new int[] {
                 heavyTileChunkQuads,
-                enableCutoutAlphaMask ? 1 : 0,
                 enableTileLights ? 1 : 0,
                 enableDiagCounters ? 1 : 0,
                 enableTierATextures ? 1 : 0,

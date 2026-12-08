@@ -1,0 +1,8 @@
+{
+  "track_id": "frapi_ctm_hybrid_and_stream1_tier_a_20261208",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-08T14:15:00+08:00",
+  "updated_at": "2026-12-08T14:15:00+08:00",
+  "description": "Fabric Rendering API (FRAPI) hybrid Stream 0 / Stream 1 block model compatibility (Continuity CTM & modded blocks while preserving Stream 0 8B greedy meshing), Stream 1 GeneralQuad Tier A BC7/BC4 + dynamic 2-bit MacroMask promotion, CTM standard .ktx2 pre-caching, and enableStreamingTextureCompile release toggle with pre-cache progress reporting."
+}

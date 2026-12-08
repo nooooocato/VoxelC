@@ -13,6 +13,7 @@ import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.adapter.dynamic.Stream2ConsumerPool;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
+import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -26,6 +27,7 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -91,6 +93,9 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile HardwareSnapshot lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
     private volatile int lastMinSubgroupSize = 32;
     private volatile int lastMaxSubgroupSize = 32;
+    private volatile GpuTextureFormatNegotiator.CompressionCapabilities lastCompressionCapabilities =
+            GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
+    private volatile TierATextureCoordinator tierATextureCoordinator;
 
     private int cachedSolvedViewportWidth = -1;
     private int cachedSolvedViewportHeight = -1;
@@ -178,7 +183,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
         SectionCompileHooks.installCompileHook(
                 this.terrainCoordinator, this.sectionCompileHooks,
-                this.gpuSession.registrySync().cutoutAlphaMaskRegistry(), this.assetContext);
+                this.gpuSession.registrySync().macroMaskRegistry(), this.assetContext);
     }
 
     /** Creates an on-disk shader compiler factory and cache for production live startup. */
@@ -261,6 +266,11 @@ public final class ClientFramePipeline implements AutoCloseable {
     /** Registers an optional filter overriding {@code elapsedSeconds} (used by deterministic Pose Lock). */
     public void setElapsedSecondsFilter(DoubleUnaryOperator filter) { this.elapsedSecondsFilter = filter; }
 
+    /** Attaches the runtime-owned {@link TierATextureCoordinator} for Stage-0 promotions &amp; animation ticks. */
+    public void setTierATextureCoordinator(TierATextureCoordinator coordinator) {
+        this.tierATextureCoordinator = coordinator;
+    }
+
     /**
      * Copies {@code projection} into {@link FrameContext}'s reusable level projection matrix.
      *
@@ -332,6 +342,16 @@ public final class ClientFramePipeline implements AutoCloseable {
         DebugViewMode activeMode = controller.viewMode();
         boolean diffCompare = FrameContext.isDiffCompareActive(activeMode, controller.config());
         float elapsedSeconds = computeElapsedSeconds();
+
+        TierATextureCoordinator tierACoord = this.tierATextureCoordinator;
+        if (tierACoord != null) {
+            tierACoord.drainAndPromoteAtStage0(
+                    frameIndex, 64,
+                    assetContext.blockMaterials(),
+                    gpuSession.registrySync().macroMaskRegistry(),
+                    gpuSession.registrySync().dynamicAnimRegistry());
+            tierACoord.advanceAnimations(elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());
+        }
 
         frameContext.beginFrame(
                 frameIndex, viewportWidth, viewportHeight, windowIconified,
@@ -614,7 +634,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         gpuSession.ensureReady(
                 vkDevice, bundle, controller.config(), subgroupControl,
                 lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, frameIndex,
-                shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice));
+                shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice),
+                lastCompressionCapabilities);
         gpuSession.setDirectDepthStorageSupported(r32SfloatStorage);
     }
 
@@ -752,11 +773,13 @@ public final class ClientFramePipeline implements AutoCloseable {
             lastHardwareSnapshot = probe.hardwareSnapshot();
             lastMinSubgroupSize = probe.minSubgroupSize();
             lastMaxSubgroupSize = probe.maxSubgroupSize();
+            lastCompressionCapabilities = probe.compressionCapabilities();
         } else {
             decision = RenderpearlVulkanBackendPort.evaluateFallbackCapabilities(backendPort);
             lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
             lastMinSubgroupSize = 32;
             lastMaxSubgroupSize = 32;
+            lastCompressionCapabilities = GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
         }
         lastCapabilityDecision = decision;
         controller.setBackendStatus(decision.status(), decision.reason());

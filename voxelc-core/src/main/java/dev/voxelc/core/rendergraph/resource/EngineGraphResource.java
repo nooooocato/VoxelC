@@ -79,22 +79,20 @@ public enum EngineGraphResource {
             null, null, 0, null, false, false),
 
     // -------------------------------------------------------------------------
-    // Persistent ArenaPoolId buffers & reserved Set 0 slot 9 (bindings 5..15)
-    // Roadmap: 0..17 through P4, 9 replaced in-place by uMacroMaskWords in P4 Phase 4,
+    // Persistent ArenaPoolId buffers (bindings 5..15)
+    // Roadmap: 0..17 through P4 (9 = uMacroMaskWords, 14 = uMacroMaskHeaders),
     // 18..19 uClipmapVolume3D / uClipmapVolume3DMax (P5), 20 uTemporal (Stage 2).
     // -------------------------------------------------------------------------
     QUADS(ArenaPoolId.QUAD_DATA, "uQuads", 5),
     STATIC_GENERAL_QUADS(ArenaPoolId.STATIC_GENERAL_QUAD, "uStaticGeneralQuads", 6),
     STATIC_GENERAL_LOD_SIDECARS(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR, "uStaticGeneralLodSidecars", 7),
     SECTION_METAS(ArenaPoolId.SECTION_META, "uSectionMetas", 8),
-    RESERVED_SLOT_9("reservedSlot9", "uReservedSlot9", StorageClass.GLOBAL_EXTERNAL,
-            ResourceKind.BUFFER, VK10.VK_FORMAT_UNDEFINED, false, true, true, 9,
-            null, null, 0, null, false, false),
+    MACRO_MASK_WORDS(ArenaPoolId.MACRO_MASK_WORD, "uMacroMaskWords", 9),
     LIGHT_GRID_WORDS(ArenaPoolId.LIGHT_GRID, "uLightGridWords", 10),
     BIOME_PALETTES(ArenaPoolId.BIOME_PALETTE, "uBiomePalettes", 11),
     MATERIALS(ArenaPoolId.MATERIAL_TABLE, "uMaterials", 12),
     MATERIAL_VARIANTS(ArenaPoolId.MATERIAL_VARIANTS, "uMaterialVariants", 13),
-    CUTOUT_ALPHA_MASKS(ArenaPoolId.CUTOUT_ALPHA_MASK, "uCutoutAlphaMasks", 14),
+    MACRO_MASK_HEADERS(ArenaPoolId.MACRO_MASK_HEADER, "uMacroMaskHeaders", 14),
     DYNAMIC_ANIM_FRAMES(ArenaPoolId.DYNAMIC_ANIM_FRAME, "uDynamicAnimFrames", 15),
 
     // -------------------------------------------------------------------------

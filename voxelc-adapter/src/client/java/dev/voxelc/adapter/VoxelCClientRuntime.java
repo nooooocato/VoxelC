@@ -20,10 +20,12 @@ import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.render.GpuRenderSession;
 import dev.voxelc.adapter.render.ShaderPipelineManager;
+import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.VoxelCApi;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
@@ -89,6 +91,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final DynamicFrameCaptureSession dynamicCaptureSession;
     private final ShaderPipelineManager shaderManager;
     private final GpuRenderSession gpuSession;
+    private final TierATextureCoordinator tierATextureCoordinator;
     private final VoxelCControlController controller;
     private final ClientFramePipeline framePipeline;
     private final ClientLifecycleBus lifecycleBus;
@@ -126,6 +129,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
         this.gpuSession = new GpuRenderSession(
                 this.sectionCompileHooks, this.skyAndCloudExtractor, this.resourcePackAssets, this.resolveBridge);
+        Path textureCacheDir = gameDir != null ? gameDir.resolve(".voxelc-cache").resolve("textures") : null;
+        this.tierATextureCoordinator = new TierATextureCoordinator(textureCacheDir, options.textureEncodeThreads());
+        this.gpuSession.setTierATextureCoordinator(this.tierATextureCoordinator);
+        this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
+                (sprite, matId, varIndices) -> this.tierATextureCoordinator.ingestAtlasSprite(
+                        sprite, matId, varIndices, false, this.resourcePackAssets.blockMaterials()));
 
         this.controller = new VoxelCControlController(config, createRuntimeHooks());
         this.gpuSession.onConfigChanged(config);
@@ -143,6 +152,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.gpuSession,
                 nanoTimeSupplier,
                 RenderpearlHandleUnwrapper::unwrapBlockAtlas);
+        this.framePipeline.setTierATextureCoordinator(this.tierATextureCoordinator);
 
         this.lifecycleBus = buildLifecycleBus(gameDir);
         this.framePipeline.setFallbackReloadHandler(this.lifecycleBus::onFallbackAtlasChanged);
@@ -176,6 +186,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
         this.keybinds = registerLiveKeybinds ? VoxelCKeybinds.register() : null;
         if (registerLiveKeybinds) {
+            VoxelCApi.registerTextureRegistry(this.tierATextureCoordinator);
             DiagnosticsSpi.registerControlHost(this.controller);
             DiagnosticsSpi.discoverFromServiceLoader();
         }
@@ -244,6 +255,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         Path userLodConfig = gameDir != null
                 ? gameDir.resolve(MicroLodGsonLoader.USER_CONFIG_RELATIVE_PATH)
                 : null;
+        Path userTextureRules = gameDir != null
+                ? gameDir.resolve(TierATextureCoordinator.USER_RULES_RELATIVE_PATH)
+                : null;
         return new ClientLifecycleBus(
                 framePipeline::frameIndex,
                 RenderpearlHandleUnwrapper::unwrapBlockAtlas,
@@ -292,17 +306,20 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                 }
                             }
                         },
-                        // Participant #4: Clear GPU cutout-mask, animation, and bindless registries (3-frame deferred reclaim).
+                        // Participant #4: Clear GPU cutout-mask, animation, Tier A pool, and bindless registries (3-frame deferred reclaim).
                         // Strict split: resource reload resets pack caches; world unload preserves them and retires only dynamic slots.
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
+                                tierATextureCoordinator.onResourceReload(
+                                        ctx.frameIndex(), ctx.resourceManager(), userTextureRules);
                                 gpuSession.registrySync().clearOnResourceReload(
                                         ctx.frameIndex(), ctx.atlasViewHandle(), ctx.atlasSamplerHandle());
                             }
 
                             @Override
                             public void onWorldUnload() {
+                                tierATextureCoordinator.onWorldUnload();
                                 HostGraphicsPort.SamplerImageHandles atlas =
                                         RenderpearlHandleUnwrapper.unwrapBlockAtlas();
                                 long atlasView = atlas != null ? atlas.imageViewHandle() : 0L;
@@ -458,6 +475,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Returns the live {@link GpuRenderSession}. */
     public GpuRenderSession gpuSession() { return gpuSession; }
+
+    /** Returns the runtime-owned {@link TierATextureCoordinator} and {@code TextureRegistryApi} host. */
+    public TierATextureCoordinator tierATextureCoordinator() { return tierATextureCoordinator; }
 
     /** Returns the synchronous {@link ClientLifecycleBus}. */
     public ClientLifecycleBus lifecycleBus() { return lifecycleBus; }
@@ -701,8 +721,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            if (VoxelCApi.textureRegistry() == tierATextureCoordinator) {
+                VoxelCApi.resetTextureRegistry();
+            }
             debugExtension.close();
             framePipeline.close();
+            tierATextureCoordinator.close();
             graphicsPort.close();
         }
     }

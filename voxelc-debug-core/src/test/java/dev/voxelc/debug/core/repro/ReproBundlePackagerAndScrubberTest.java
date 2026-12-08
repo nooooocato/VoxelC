@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.repro;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
@@ -29,8 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Red/Green TDD test suite for {@link ReproBundleCodec} and {@link ProprietaryTextureScrubber}:
  * validates compact remapping of sparse ownerSlots/materials/variants/masks, deterministic Hi-Z
- * metadata, {@code SCRUBBED_CI} 100% proprietary RGB erasure preserving exact alpha &amp; 1-bit
- * {@code CutoutAlphaMask}, and ZIP archive round-trip fidelity.
+ * metadata, {@code SCRUBBED_CI} 100% proprietary RGB erasure preserving exact alpha &amp; 2-bit
+ * {@code MacroMaskHeader}, and ZIP archive round-trip fidelity.
  */
 final class ReproBundlePackagerAndScrubberTest {
 
@@ -62,11 +62,9 @@ final class ReproBundlePackagerAndScrubberTest {
         MaterialVariantLayout.MaterialVariant v501 = new MaterialVariantLayout.MaterialVariant(
                 0.5f, 0.0f, 1.0f, 0.5f, 1, PackedTextureHandle.blockAtlas());
 
-        int[] opq = new int[8];
-        int[] emp = new int[8];
-        opq[0] = 0x0000FFFF;
-        emp[0] = 0xFFFF0000;
-        CutoutAlphaMaskLayout.CutoutAlphaMask mask9 = new CutoutAlphaMaskLayout.CutoutAlphaMask(opq, emp);
+        int[] maskWords = new int[]{0x55550000};
+        MacroMaskHeaderLayout.MacroMaskEntry mask9 = new MacroMaskHeaderLayout.MacroMaskEntry(
+                new MacroMaskHeaderLayout.MacroMaskHeader(42, 4, 4, 1), maskWords);
 
         // Proprietary 16x16 texture with distinct RGB values and mixed cutout/translucent alpha
         byte[] proprietaryAtlas = new byte[16 * 16 * 4];
@@ -119,8 +117,9 @@ final class ReproBundlePackagerAndScrubberTest {
         assertTrue(remappedMat.variantOffset() + remappedMat.variantCount() <= compacted.variants().size());
         int remappedMaskId = (remappedMat.animAndMacroId() >>> 16) & 0xFFFF;
         assertEquals(1, remappedMaskId, "Sparse maskId=9 must compact to 1-based index 1");
-        assertArrayEquals(opq, compacted.cutoutMasks().getFirst().opaqueBits());
-        assertArrayEquals(emp, compacted.cutoutMasks().getFirst().emptyBits());
+        assertEquals(0, compacted.cutoutMasks().getFirst().header().wordOffset(),
+                "Compacted macro mask header wordOffset must be rebased to 0");
+        assertArrayEquals(maskWords, compacted.cutoutMasks().getFirst().words());
 
         // Verify SCRUBBED_CI 100% erases proprietary RGB while preserving exact alpha channel
         assertTrue(ProprietaryTextureScrubber.verifyExactAlphaPreserved(proprietaryAtlas, compacted.atlasRgbaBytes()));
@@ -180,6 +179,54 @@ final class ReproBundlePackagerAndScrubberTest {
         // 3. Negative dimensions in ProprietaryTextureScrubber
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> ProprietaryTextureScrubber.scrubRgba8(new byte[0], -4, 4, 1));
+    }
+
+    @Test
+    void preservesTranslucentNoZeroAlphaTagWhenRemappingBakedVertexLightStream1Quads(@TempDir Path tempDir)
+            throws Exception {
+        int meta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, false, false, false, 1, true, false, false, 1);
+        int packedLight = (0x1234 << 16) | GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG;
+        GeneralQuadLayout.GeneralQuad translucentQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, meta,
+                1f, 0f, 0f, 0x80FFFFFF,
+                0f, 0f, 1f, packedLight,
+                0f, 0f, 1f, 0f, 0f, 1f,
+                0xFFFFFFFF, 0xFFFFFFFF);
+        MaterialEntryLayout.MaterialEntry mat = new MaterialEntryLayout.MaterialEntry(
+                0, 1, MaterialEntryLayout.TINT_NONE, 0, 0,
+                PackedTextureHandle.blockAtlas(), PackedTextureHandle.alphaNone(), 0);
+        MaterialVariantLayout.MaterialVariant var0 = new MaterialVariantLayout.MaterialVariant(
+                0f, 0f, 1f, 1f, 0, PackedTextureHandle.blockAtlas());
+
+        ReproBundleCodec.RawCaptureInput raw = new ReproBundleCodec.RawCaptureInput(
+                "translucent-tag",
+                ReproBundle.TextureMode.SCRUBBED_CI,
+                ReproBundle.HiZInitMode.SINGLE_FRAME_HIZ0,
+                16, 16,
+                new byte[FrameUniformsLayout.BYTE_SIZE],
+                new byte[ShadingUniformsLayout.BYTE_SIZE],
+                new byte[0],
+                List.of(new ReproBundleCodec.RawSectionInput(
+                        0, 0, 0, 0, 0, 0, 0,
+                        List.of(), List.of(translucentQuad), List.of(),
+                        new byte[SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION],
+                        new int[256])),
+                Map.of(1, mat),
+                Map.of(0, var0),
+                Map.of(),
+                List.of(),
+                new byte[16 * 16 * 4],
+                16, 16);
+
+        Path archive = tempDir.resolve("translucent_tag.voxelc-repro");
+        ReproBundle.ReproBundleData compacted = ReproBundleCodec.compactAndBuild(raw);
+        ReproBundleCodec.writeArchive(compacted, archive);
+        ReproBundle.ReproBundleData reloaded = ReproBundleCodec.readArchive(archive);
+        GeneralQuadLayout.GeneralQuad remapped = reloaded.sections().getFirst().generalQuads().getFirst();
+        assertEquals(GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG, remapped.packedLight() & 0xFFFF,
+                "Translucent Stream 1 quads must preserve TRANSLUCENT_NO_ZERO_ALPHA_TAG in packedLight[15:0]");
     }
 
     private static void writeZip(java.util.zip.ZipOutputStream zos, String name, byte[] data) throws Exception {

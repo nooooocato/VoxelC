@@ -2,9 +2,8 @@ package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.material.CutoutAlphaMaskRegistry;
+import dev.voxelc.core.material.MacroMaskRegistry;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,7 +31,7 @@ import org.slf4j.LoggerFactory;
 public final class CutoutSpriteMaskCache {
 
     private record CacheGeneration(
-            CutoutAlphaMaskRegistry registry,
+            MacroMaskRegistry registry,
             ConcurrentHashMap<SpriteContents, AtomicIntegerArray> resolvedMasks,
             ConcurrentHashMap<BlockState, Boolean> volumetricCutouts
     ) {
@@ -73,7 +72,7 @@ public final class CutoutSpriteMaskCache {
         return spriteAlphaCache.size();
     }
 
-    private CacheGeneration generationFor(CutoutAlphaMaskRegistry registry) {
+    private CacheGeneration generationFor(MacroMaskRegistry registry) {
         CacheGeneration gen = cacheGen.get();
         if (gen != null && gen.registry() == registry) {
             return gen;
@@ -100,7 +99,7 @@ public final class CutoutSpriteMaskCache {
             BlockGetter level,
             BlockPos pos,
             BlockStateModelSet modelSet,
-            CutoutAlphaMaskRegistry registry,
+            MacroMaskRegistry registry,
             RandomSource random,
             List<BlockStateModelPart> scratchParts
     ) {
@@ -130,7 +129,7 @@ public final class CutoutSpriteMaskCache {
             BlockGetter level,
             BlockPos pos,
             BlockStateModelSet modelSet,
-            CutoutAlphaMaskRegistry registry,
+            MacroMaskRegistry registry,
             RandomSource random,
             List<BlockStateModelPart> scratchParts
     ) {
@@ -243,7 +242,7 @@ public final class CutoutSpriteMaskCache {
             float dvU,
             float duV,
             float dvV,
-            CutoutAlphaMaskRegistry registry
+            MacroMaskRegistry registry
     ) {
         if (quad == null) {
             return 0;
@@ -273,7 +272,7 @@ public final class CutoutSpriteMaskCache {
         }
         int width = contents.width();
         int height = contents.height();
-        if (width < CutoutAlphaMaskLayout.GRID_SIZE || height < CutoutAlphaMaskLayout.GRID_SIZE) {
+        if (width <= 0 || height <= 0) {
             return 0;
         }
         boolean transposed = orientation == CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED;

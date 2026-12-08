@@ -244,20 +244,37 @@ public final class Stream2PipelineClassifier {
         boolean hasLayeringOffset = layering != null && layering != LayeringTransform.NO_LAYERING;
         boolean hasPolygonOffset = depthState != null
                 && (depthState.depthBiasConstant() != 0.0f || depthState.depthBiasScaleFactor() != 0.0f);
-        boolean isDecalNoDepthWrite = blended && depthState != null && !depthState.writeDepth();
-        int depthBiasTier;
-        if (renderer instanceof ShadowFeatureRenderer || hasLayeringOffset) {
-            depthBiasTier = 2;
-        } else if (hasPolygonOffset || isDecalNoDepthWrite) {
-            depthBiasTier = 1;
-        } else {
-            depthBiasTier = 0;
-        }
+        int depthBiasTier = resolveDepthBiasTier(
+                renderer instanceof ShadowFeatureRenderer, hasLayeringOffset, hasPolygonOffset, blended);
 
         BatchConfig cfg = new BatchConfig(
                 renderLayer, alphaCutoffMode, doubleSided, disableDirShade, emissive, texSlot, depthBiasTier);
         logPipelineDecisionOnce(phaseName, renderer, renderType, "CAPTURED", cfg);
         return cfg;
+    }
+
+    /**
+     * Resolves the Stream 2 depth-bias tier for a dynamic batch:
+     * <ul>
+     *   <li>{@code 2}: ground shadows and explicit {@link LayeringTransform} overlays.</li>
+     *   <li>{@code 1}: polygon-offset decals and blended ({@code LAYER_TRANSLUCENT}) entity overlays
+     *       such as {@code HorseMarkingLayer} ({@code entity_translucent}, {@code writeDepth=true}),
+     *       preventing coplanar z-fighting against 24-bit quantized {@code VisBuffer64} depths.</li>
+     *   <li>{@code 0}: opaque/cutout base geometry.</li>
+     * </ul>
+     */
+    static int resolveDepthBiasTier(
+            boolean isShadowRenderer,
+            boolean hasLayeringOffset,
+            boolean hasPolygonOffset,
+            boolean blended) {
+        if (isShadowRenderer || hasLayeringOffset) {
+            return 2;
+        }
+        if (hasPolygonOffset || blended) {
+            return 1;
+        }
+        return 0;
     }
 
     private void logPipelineDecisionOnce(

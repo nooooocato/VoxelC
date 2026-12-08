@@ -10,6 +10,7 @@ import common.frame_bindings;
 
 [[vk::binding(0, 2)]] public Sampler2D<float4> g_Textures[];
 [[vk::binding(1, 2)]] public Sampler2DArray<float4> g_ColorArrays[];
+[[vk::binding(2, 2)]] public Sampler2DArray<float> g_AlphaArrays[];
 
 // Compile-time mode policy specializing BindlessAlbedoSampler across all 4 consumer passes
 // without pulling Tier A g_ColorArrays[] or uDynamicAnimFrames into Tier B setup passes.

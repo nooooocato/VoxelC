@@ -1,6 +1,6 @@
 package dev.voxelc.debug.core.xray;
 
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
 import java.util.List;
@@ -18,7 +18,7 @@ import java.util.Set;
  *   <li>Active {@code SECTION_ORDER} submission vs. {@code OCCLUDED_LIST} Hi-Z culling</li>
  *   <li>Translucent Bin-1 routing (does not write opaque {@code VIS_BUFFER})</li>
  *   <li>Phase 1 &amp; Phase 2 {@code 32x32} tile {@code TILE_QUAD_INDICES} membership</li>
- *   <li>{@code CutoutAlphaMask} {@code EMPTY} ({@code bit=0}) alpha discard</li>
+ *   <li>{@code MacroMaskHeader} {@code EMPTY} ({@code 0b00}) alpha discard</li>
  *   <li>Nearer primitive depth competition ({@code actualRevZ > expectedRevZ})</li>
  * </ol>
  */
@@ -57,7 +57,7 @@ public final class MissingGeometryTracer {
             List<Long> phase1TilePrimIds,
             List<Long> phase2TilePrimIds,
             int expectedRenderLayer,
-            CutoutAlphaMaskLayout.MaskClassification cutoutMaskClass,
+            MacroMaskHeaderLayout.MaskClassification cutoutMaskClass,
             float expectedRevZ,
             boolean actualVisIsSky,
             float actualVisRevZ,
@@ -70,7 +70,7 @@ public final class MissingGeometryTracer {
             phase2TilePrimIds = phase2TilePrimIds != null ? List.copyOf(phase2TilePrimIds) : List.of();
             cutoutMaskClass = cutoutMaskClass != null
                     ? cutoutMaskClass
-                    : CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE;
+                    : MacroMaskHeaderLayout.MaskClassification.INDETERMINATE;
         }
     }
 
@@ -150,12 +150,12 @@ public final class MissingGeometryTracer {
                             + " (quad frustum/backface/Micro-LOD culled or tile overflow).");
         }
 
-        // Stage 5: CutoutAlphaMask bit=0 discard
+        // Stage 5: MacroMaskHeader EMPTY discard
         if (in.expectedRenderLayer() == GeneralQuadLayout.LAYER_CUTOUT
-                && in.cutoutMaskClass() == CutoutAlphaMaskLayout.MaskClassification.EMPTY) {
+                && in.cutoutMaskClass() == MacroMaskHeaderLayout.MaskClassification.EMPTY) {
             return buildReport(DropCause.CUTOUT_ALPHA_MASK_EMPTY, in, inOrder, inOccluded, inP1, inP2,
                     "ownerSlot=" + slot + " reached tile (" + in.tileX() + ", " + in.tileY()
-                            + "), but CutoutAlphaMask bit at hit UV is EMPTY (bit=0 alpha discard).");
+                            + "), but MacroMaskHeader cell at hit UV is EMPTY (0b00 alpha discard).");
         }
 
         // Stage 6: Lost depth race to nearer primitive in VIS_BUFFER
@@ -168,7 +168,7 @@ public final class MissingGeometryTracer {
 
         return buildReport(DropCause.RASTER_NOT_WRITTEN_UNKNOWN, in, inOrder, inOccluded, inP1, inP2,
                 "ownerSlot=" + slot + " reached tile (" + in.tileX() + ", " + in.tileY()
-                        + ") without Hi-Z or CutoutAlphaMask EMPTY rejection, yet did not win VIS_BUFFER["
+                        + ") without Hi-Z or MacroMask EMPTY rejection, yet did not win VIS_BUFFER["
                         + in.pixelX() + ", " + in.pixelY() + "] (check edge-equation coverage or alpha test).");
     }
 

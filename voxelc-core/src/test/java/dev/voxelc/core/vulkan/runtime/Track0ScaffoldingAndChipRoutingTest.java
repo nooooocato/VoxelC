@@ -175,7 +175,6 @@ final class Track0ScaffoldingAndChipRoutingTest {
         int[] ids = SpecializationConstants.constantIds();
         assertArrayEquals(new int[] {
                 SpecializationConstants.ID_HEAVY_TILE_CHUNK_QUADS,
-                SpecializationConstants.ID_ENABLE_CUTOUT_ALPHA_MASK,
                 SpecializationConstants.ID_ENABLE_TILE_LIGHTS,
                 SpecializationConstants.ID_ENABLE_DIAG_COUNTERS,
                 SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES,

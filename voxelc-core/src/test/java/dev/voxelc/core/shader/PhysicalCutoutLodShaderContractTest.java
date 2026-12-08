@@ -80,8 +80,8 @@ final class PhysicalCutoutLodShaderContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(microQuadRaster.contains("WaveActiveSum(maskHits)"),
                 "micro_quad_raster.slang must aggregate DIAG_CUTOUT_MASK_HITS with WaveActiveSum");
-        assertTrue(microQuadRaster.contains("isCutoutMaskMip0("),
-                "micro_quad_raster.slang must use shared isCutoutMaskMip0 helper from material_eval.slang");
+        assertTrue(microQuadRaster.contains("testMacroBlockMask("),
+                "micro_quad_raster.slang must use shared testMacroBlockMask helper from material_eval.slang");
 
         CompiledArtifact setupGeneralSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

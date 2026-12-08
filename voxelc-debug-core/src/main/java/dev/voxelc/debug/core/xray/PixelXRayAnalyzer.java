@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
-import dev.voxelc.core.layout.CutoutAlphaMaskLayout;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
@@ -21,7 +21,7 @@ import java.util.Objects;
  * clip Y; call {@link #analyzeTopLeft} when passing top-left screen coordinates for OpenGL/Renderpearl
  * Y-up projection matrices), reconstructs hit world coordinates and UV using the exact GPU inverse
  * screen homography from {@code quad_math.slang}, and resolves Arena/Dynamic geometry, Material/Variant/Tier
- * handles, {@code CutoutAlphaMask} bit, {@code LightGrid}, {@code BiomePalette}, and
+ * handles, {@code MacroMaskHeader} 2-bit cell, {@code LightGrid}, {@code BiomePalette}, and
  * {@code StaticGeneralLodSidecar}.
  */
 public final class PixelXRayAnalyzer {
@@ -87,7 +87,7 @@ public final class PixelXRayAnalyzer {
                     0, 0, 0, 0.0, 0.0, 0.0,
                     0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
                     -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
-                    CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                    MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
                     "SKY", neighbors, snapshot.stageColors(), md);
         }
 
@@ -192,7 +192,7 @@ public final class PixelXRayAnalyzer {
         String md = buildMarkdown("STREAM_0_VOXEL", x, y, revZ, payload40, ownerSlot, localIdx,
                 meta.secX(), meta.secY(), meta.secZ(), worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, q.materialId(), tierInfo, light[0], light[1],
-                0, 0, CutoutAlphaMaskLayout.MaskClassification.OPAQUE, -1, -1);
+                0, 0, MacroMaskHeaderLayout.MaskClassification.OPAQUE, -1, -1);
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
@@ -201,7 +201,7 @@ public final class PixelXRayAnalyzer {
                 solved.u(), solved.v(), texU, texV, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
                 q.materialId(), varIdx, mat != null ? mat.tintType() : 0, biomeArgb,
                 light[0], light[1], GeneralQuadLayout.LAYER_OPAQUE, 0, 0, -1, -1,
-                CutoutAlphaMaskLayout.MaskClassification.OPAQUE,
+                MacroMaskHeaderLayout.MaskClassification.OPAQUE,
                 tierInfo, neighbors, snap.stageColors(), md);
     }
 
@@ -251,8 +251,8 @@ public final class PixelXRayAnalyzer {
                 ? (gq.packedLight() & 0xFFFF)
                 : (mat != null ? ((mat.animAndMacroId() >>> 16) & 0xFFFF) : 0);
         GpuScreenHomographyMath.CutoutMaskSample maskSample = maskId > 0
-                ? GpuScreenHomographyMath.sampleCutoutAlphaMask(snap.cutoutMask(maskId), solved.u(), solved.v())
-                : new GpuScreenHomographyMath.CutoutMaskSample(-1, -1, -1, CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE);
+                ? GpuScreenHomographyMath.sampleMacroMask(snap.cutoutMask(maskId), solved.u(), solved.v())
+                : new GpuScreenHomographyMath.CutoutMaskSample(-1, -1, -1, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE);
 
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = snap.staticSidecar(ownerSlot, localIdx);
         int lodProfileId = sidecar != null
@@ -323,7 +323,7 @@ public final class PixelXRayAnalyzer {
         String md = buildMarkdown("STREAM_2_DYNAMIC", x, y, revZ, payload40, -1, dynIdx,
                 0, 0, 0, worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, -1, tierInfo, blockLight, skyLight,
-                renderLayer, 0, CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE, -1, -1);
+                renderLayer, 0, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE, -1, -1);
 
         return new PixelXRayReport(
                 true, "", "", x, y, x >> 5, y >> 5, snap.viewportWidth(), snap.viewportHeight(),
@@ -331,7 +331,7 @@ public final class PixelXRayAnalyzer {
                 0, 0, 0, worldX, worldY, worldZ,
                 solved.u(), solved.v(), texU, texV, solved.duDx(), solved.dvDx(), solved.duDy(), solved.dvDy(),
                 -1, -1, 0, gq.packedColor(), blockLight, skyLight, renderLayer, 0, 0, -1, -1,
-                CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
                 tierInfo, neighbors, snap.stageColors(), md);
     }
 
@@ -346,7 +346,7 @@ public final class PixelXRayAnalyzer {
                 0, 0, 0, 0.0, 0.0, 0.0,
                 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
                 -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1,
-                CutoutAlphaMaskLayout.MaskClassification.INDETERMINATE,
+                MacroMaskHeaderLayout.MaskClassification.INDETERMINATE,
                 "", neighbors, snap.stageColors(),
                 "### Pixel X-Ray Partial (ARENA_SLICE_MISSING)\n- " + msg);
     }
@@ -396,7 +396,7 @@ public final class PixelXRayAnalyzer {
             int secX, int secY, int secZ, double wx, double wy, double wz,
             float pu, float pv, float tu, float tv, int matId, String tierInfo,
             int blockLight, int skyLight, int renderLayer, int lodProfileId,
-            CutoutAlphaMaskLayout.MaskClassification maskClass, int maskTx, int maskTy) {
+            MacroMaskHeaderLayout.MaskClassification maskClass, int maskTx, int maskTy) {
         return String.format(Locale.ROOT, """
                 ### Pixel X-Ray (%d, %d) Tile (%d, %d)
                 - **Stream**: `%s` | `payload40=0x%010X` | `ownerSlot=%d` | `index=%d` | `revZ=%.6f`

@@ -36,7 +36,7 @@
   - [x] Run `./gradlew test` and `ShaderStaticMetricsReportTest`
   - [x] Run `:voxelc-adapter:runClientWithAgent` verifying animated blocks (water/lava/prismarine/fire), random multi-texture variants, and entity Tier B fallback + pull `/api/shader-isa` (GTX 1070 @ 1920x1009, 7521 resident sections: GPU 2.68ms / ~148 FPS, real SASS VGPRs: RASTER_LARRABEE=46, RASTER_CUTOUT=56, BLIT_VOXEL=40, BLIT_GENERAL=48, RASTER_TRANSLUCENT=64, 0/0 spill)
 
-## Phase 3: Standalone `voxelc-texture` Module (JSON Rules, Mips, Macro-Blocks, KTX2 Basis Universal & Pack Cache)
+## Phase 3: Standalone `voxelc-texture` Module (JSON Rules, Mips, Macro-Blocks, KTX2 Basis Universal & Pack Cache) [checkpoint: 65a64f7]
 *Goal: Deliver the offline/async texture processing pipeline in `voxelc-texture` with 3-tier semantic JSON rules, coverage-preserving alpha mips, dynamic 2-bit macro-blocks, `lwjgl-ktx` Basis Universal (`UASTC`/`ETC1S`) encoding & multi-target transcoding, and GPU-agnostic pack-scoped persistent disk caching.*
 
 - [x] Task: 3-Tier Layered Semantic JSON Rule Engine (1ed21e2)
@@ -51,8 +51,8 @@
 - [x] Task: GPU-Agnostic Pack-Scoped Persistent Disk Cache, Async Batch Pre-Encoding & Progressive Encoding (65a64f7)
   - [x] Write failing unit tests for GPU-agnostic `SHA-256(rawBytes + mcmeta + effectiveConfig + encoderVersion)` cache keying, startup batch pre-encoding, hot-reload incremental single-sprite re-encoding, progressive on-demand encoding, KTX2 header + CRC32 corruption self-healing, and stale/orphan entry GC (without fixed MiB quota thrashing)
   - [x] Implement `PackTextureDiskCache` and multithreaded `AsyncTextureCompiler` in `voxelc-texture`
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [~] Run `./gradlew :voxelc-texture:test` (verify `> 80%` coverage) and full `./gradlew test`
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) (65a64f7)
+  - [x] Run `./gradlew :voxelc-texture:test` (verify `> 80%` coverage) and full `./gradlew test`
 
 ## Phase 4: Cutout Rasterization Switch, Adapter Integration & Real-GPU High-Res Validation
 *Goal: Switch `raster_larrabee` `CutoutPolicy` to analytic-derivative macro-block + `g_AlphaArrays` sampling, wire `voxelc-adapter` resource reload & mod sprite fallback, and verify performance/ISA gates on real GPU.*

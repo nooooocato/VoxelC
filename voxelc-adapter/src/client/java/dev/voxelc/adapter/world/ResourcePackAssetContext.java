@@ -34,6 +34,7 @@ public final class ResourcePackAssetContext {
     private final VanillaModelPrototypeScanner modelPrototypeScanner;
     private final CutoutSpriteMaskCache cutoutSpriteMasks;
     private final BlockStateLookupCache blockStateLookups;
+    private final Custom3DModelCache custom3DModels = new Custom3DModelCache();
     private final AtomicLong reloadGeneration = new AtomicLong(0L);
 
     private ResourcePackAssetContext(
@@ -113,6 +114,11 @@ public final class ResourcePackAssetContext {
         return blockStateLookups;
     }
 
+    /** Returns the instance-scoped resource-pack custom 3D model cache. */
+    public Custom3DModelCache custom3DModels() {
+        return custom3DModels;
+    }
+
     /** Returns the number of resource-pack reloads executed on this context. */
     public long reloadGeneration() {
         return reloadGeneration.get();
@@ -136,6 +142,7 @@ public final class ResourcePackAssetContext {
         blockProfiles.clearCache();
         cutoutSpriteMasks.clearCache();
         blockStateLookups.clearCache();
+        custom3DModels.clearCache();
         blockMaterials.reset();
 
         if (resourceManager != null) {

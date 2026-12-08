@@ -88,6 +88,30 @@ public final class GpuTextureFormatNegotiator {
     }
 
     /**
+     * Negotiates the optimal native Vulkan color {@code VkFormat} for VoxelC's vanilla-parity
+     * sRGB-encoded LDR pipeline ({@code UNORM}, avoiding hardware sRGB-to-linear darkening on
+     * {@code uOutColor} UNORM targets while preserving bit-identical compressed block payloads).
+     */
+    public int negotiateLdrColorFormat(SpriteCompressionProfile profile) {
+        return toUnormColorFormat(negotiateColorFormat(profile));
+    }
+
+    /**
+     * Converts an {@code *_SRGB} color {@code VkFormat} to its bit-identical {@code *_UNORM}
+     * counterpart so GPU sampling matches Minecraft's sRGB-encoded {@code uBlockAtlas} UNORM
+     * pipeline without unintended hardware {@code sRGB -> linear} darkening.
+     */
+    public static int toUnormColorFormat(int vkFormat) {
+        return switch (vkFormat) {
+            case VK10.VK_FORMAT_BC7_SRGB_BLOCK -> VK10.VK_FORMAT_BC7_UNORM_BLOCK;
+            case VK10.VK_FORMAT_ASTC_4x4_SRGB_BLOCK -> VK10.VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+            case VK10.VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK -> VK10.VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+            case VK10.VK_FORMAT_R8G8B8A8_SRGB -> VK10.VK_FORMAT_R8G8B8A8_UNORM;
+            default -> vkFormat;
+        };
+    }
+
+    /**
      * Negotiates the optimal native Vulkan single-channel cutout alpha {@code VkFormat} for {@code profile}.
      *
      * @param profile semantic sprite compression profile

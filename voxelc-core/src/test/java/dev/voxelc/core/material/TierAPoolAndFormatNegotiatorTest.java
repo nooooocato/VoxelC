@@ -88,8 +88,19 @@ final class TierAPoolAndFormatNegotiatorTest {
                 tbdrDevice, GpuArchitectureTier.TBDR);
         assertEquals(VK10.VK_FORMAT_ASTC_4x4_SRGB_BLOCK,
                 fromTbdr.negotiateColorFormat(SpriteCompressionProfile.UASTC));
+        assertEquals(VK10.VK_FORMAT_ASTC_4x4_UNORM_BLOCK,
+                fromTbdr.negotiateLdrColorFormat(SpriteCompressionProfile.UASTC));
         assertEquals(VK10.VK_FORMAT_EAC_R11_UNORM_BLOCK,
                 fromTbdr.negotiateAlphaFormat(SpriteCompressionProfile.UASTC));
+
+        // Verify sRGB -> UNORM mapping for LDR vanilla-parity pools preserves block byte size.
+        assertEquals(VK10.VK_FORMAT_BC7_UNORM_BLOCK,
+                GpuTextureFormatNegotiator.toUnormColorFormat(VK10.VK_FORMAT_BC7_SRGB_BLOCK));
+        assertEquals(VK10.VK_FORMAT_R8G8B8A8_UNORM,
+                GpuTextureFormatNegotiator.toUnormColorFormat(VK10.VK_FORMAT_R8G8B8A8_SRGB));
+        assertEquals(VK10.VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,
+                GpuTextureFormatNegotiator.toUnormColorFormat(VK10.VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK));
+        assertEquals(256, GpuTextureFormatNegotiator.mipByteSize(VK10.VK_FORMAT_BC7_UNORM_BLOCK, 16, 16));
     }
 
     @Test

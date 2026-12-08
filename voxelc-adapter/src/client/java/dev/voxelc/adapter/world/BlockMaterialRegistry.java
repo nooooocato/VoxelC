@@ -216,28 +216,46 @@ public final class BlockMaterialRegistry {
         if (resolved.overlayUv() != null) {
             float[] ov = resolved.overlayUv();
             overlayMatId = registerDirect(MaterialEntryLayout.TINT_GRASS, ov[0], ov[1], ov[2], ov[3]);
+            if (resolved.overlaySprite() != null) {
+                notifyVariantSpritesIngestion(overlayMatId, List.of(resolved.overlaySprite()));
+            }
         }
         int id = registerDirect(
                 resolved.tintType(), resolved.emissive(), resolved.lightEmission(),
                 overlayMatId, resolved.variants());
         idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
-        notifySpriteIngestion(id, resolved.primarySprite());
+        notifyVariantSpritesIngestion(id, resolved.variantSprites());
         return id;
     }
 
-    private void notifySpriteIngestion(int materialId, TextureAtlasSprite primarySprite) {
+    private void notifyVariantSpritesIngestion(int materialId, List<TextureAtlasSprite> variantSprites) {
         SpriteIngestionListener listener = this.spriteIngestionListener;
-        if (listener == null || primarySprite == null || materialId <= 0) {
+        if (listener == null || variantSprites == null || variantSprites.isEmpty() || materialId <= 0) {
             return;
         }
         MaterialEntryLayout.MaterialEntry entry = table.entry(materialId);
-        int count = entry.variantCount();
-        int[] indices = new int[count];
+        int count = Math.min(entry.variantCount(), variantSprites.size());
+        Map<String, List<Integer>> indicesBySpriteName = new LinkedHashMap<>();
+        Map<String, TextureAtlasSprite> spriteByName = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) {
-            indices[i] = entry.variantOffset() + i;
+            TextureAtlasSprite sprite = variantSprites.get(i);
+            if (sprite == null || sprite.contents() == null) {
+                continue;
+            }
+            String spriteName = sprite.contents().name().toString();
+            spriteByName.putIfAbsent(spriteName, sprite);
+            indicesBySpriteName.computeIfAbsent(spriteName, _ -> new ArrayList<>())
+                    .add(entry.variantOffset() + i);
         }
-        listener.onMaterialSpriteResolved(primarySprite, materialId, indices);
+        for (Map.Entry<String, List<Integer>> group : indicesBySpriteName.entrySet()) {
+            List<Integer> list = group.getValue();
+            int[] indices = new int[list.size()];
+            for (int i = 0; i < list.size(); i++) {
+                indices[i] = list.get(i);
+            }
+            listener.onMaterialSpriteResolved(spriteByName.get(group.getKey()), materialId, indices);
+        }
     }
 
     /** @return monotonic version incremented whenever a new material is registered. */
@@ -290,13 +308,25 @@ public final class BlockMaterialRegistry {
         if (materialId <= 0 || materialId >= table.entryCount()) {
             return false;
         }
-        table.updateMaterialHandles(materialId, colorHandle, alphaHandle, animSlot, macroMaskId);
+        MaterialEntryLayout.MaterialEntry existing = table.entry(materialId);
+        boolean includesFirstVariant = variantIndices == null || variantIndices.length == 0;
         if (variantIndices != null) {
             for (int varIdx : variantIndices) {
+                if (varIdx == existing.variantOffset()) {
+                    includesFirstVariant = true;
+                }
                 if (varIdx >= 0 && varIdx < table.variantCount()) {
                     table.updateVariantColorHandle(varIdx, colorHandle);
                 }
             }
+        }
+        if (includesFirstVariant || existing.colorTexHandle().isTierB()) {
+            int existingAnim = existing.animAndMacroId() & 0xFFFF;
+            int existingMacro = existing.animAndMacroId() >>> 16;
+            int effectiveAnimSlot = animSlot != 0 ? animSlot : existingAnim;
+            int effectiveMacroMaskId = macroMaskId != 0 ? macroMaskId : existingMacro;
+            table.updateMaterialHandles(
+                    materialId, colorHandle, alphaHandle, effectiveAnimSlot, effectiveMacroMaskId);
         }
         version.incrementAndGet();
         return true;
@@ -333,6 +363,13 @@ public final class BlockMaterialRegistry {
     private record VariantKey(float u0, float v0, float u1, float v1, int uvTransform) {
     }
 
+    private record ExtractedVariants(
+            List<MaterialTable.WeightedVariantInput> variants,
+            List<TextureAtlasSprite> variantSprites
+    ) {
+        static final ExtractedVariants EMPTY = new ExtractedVariants(List.of(), List.of());
+    }
+
     private record ResolvedFaceMaterial(
             int tintType,
             int tintIndex,
@@ -340,12 +377,13 @@ public final class BlockMaterialRegistry {
             int lightEmission,
             List<MaterialTable.WeightedVariantInput> variants,
             float[] overlayUv,
-            TextureAtlasSprite primarySprite
+            TextureAtlasSprite overlaySprite,
+            List<TextureAtlasSprite> variantSprites
     ) {
         ResolvedFaceMaterial(
                 int tintType, int tintIndex, boolean emissive, int lightEmission,
                 List<MaterialTable.WeightedVariantInput> variants, float[] overlayUv) {
-            this(tintType, tintIndex, emissive, lightEmission, variants, overlayUv, null);
+            this(tintType, tintIndex, emissive, lightEmission, variants, overlayUv, null, List.of());
         }
     }
 
@@ -379,52 +417,51 @@ public final class BlockMaterialRegistry {
             int tintType = detectedTint.tintType();
             int tintIndex = detectedTint.tintIndex();
             float[] overlayUv = detectedTint.overlayUv();
+            TextureAtlasSprite overlaySprite = detectedTint.overlaySprite();
 
-            List<MaterialTable.WeightedVariantInput> direct = tryExtractWeightedVariants(
-                    model, dir, mcDir, tintType, parts);
-            if (!direct.isEmpty()) {
-                TextureAtlasSprite primarySprite = allSameSpriteRect(direct)
-                        ? resolvePrimarySprite(model, parts, mcDir, tintType)
-                        : null;
+            ExtractedVariants direct = tryExtractWeightedVariants(model, dir, mcDir, tintType, parts);
+            if (!direct.variants().isEmpty()) {
                 return new ResolvedFaceMaterial(
-                        tintType, tintIndex, emissive, lightEmission, direct, overlayUv, primarySprite);
+                        tintType, tintIndex, emissive, lightEmission,
+                        direct.variants(), overlayUv, overlaySprite, direct.variantSprites());
             }
 
             Map<VariantKey, Integer> variantCounts = new LinkedHashMap<>();
-            TextureAtlasSprite primarySprite = null;
+            Map<VariantKey, TextureAtlasSprite> variantSpriteMap = new LinkedHashMap<>();
             for (int probe = 0; probe < 16; probe++) {
                 parts.clear();
                 model.collectParts(RandomSource.create(0x9E3779B97F4A7C15L * (probe + 1L)), parts);
                 BakedQuad primary = findFirstQuad(parts, mcDir, tintType);
-                if (primarySprite == null) {
-                    primarySprite = primary != null && primary.materialInfo().sprite() != null
-                            ? primary.materialInfo().sprite()
-                            : (model.particleMaterial() != null ? model.particleMaterial().sprite() : null);
-                }
+                TextureAtlasSprite sprite = extractSprite(model, primary);
                 VariantKey vk = buildVariantKey(model, primary, dir);
                 variantCounts.merge(vk, 1, Integer::sum);
+                if (sprite != null) {
+                    variantSpriteMap.putIfAbsent(vk, sprite);
+                }
             }
 
             List<MaterialTable.WeightedVariantInput> variants = new ArrayList<>(variantCounts.size());
+            List<TextureAtlasSprite> variantSprites = new ArrayList<>(variantCounts.size());
             for (Map.Entry<VariantKey, Integer> e : variantCounts.entrySet()) {
                 VariantKey vk = e.getKey();
                 variants.add(MaterialTable.WeightedVariantInput.blockAtlas(
                         vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), e.getValue()));
+                variantSprites.add(variantSpriteMap.get(vk));
             }
             if (variants.isEmpty()) {
                 return new ResolvedFaceMaterial(tintType, tintIndex, emissive, lightEmission, fallback, overlayUv);
             }
             return new ResolvedFaceMaterial(
-                    tintType, tintIndex, emissive, lightEmission, List.copyOf(variants), overlayUv,
-                    variantCounts.size() == 1 ? primarySprite : null);
+                    tintType, tintIndex, emissive, lightEmission,
+                    List.copyOf(variants), overlayUv, overlaySprite, variantSprites);
         } catch (Throwable _) {
             return new ResolvedFaceMaterial(
                     fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
         }
     }
 
-    record DetectedFaceTint(int tintType, int tintIndex, float[] overlayUv) {
-        static final DetectedFaceTint NONE = new DetectedFaceTint(MaterialEntryLayout.TINT_NONE, -1, null);
+    record DetectedFaceTint(int tintType, int tintIndex, float[] overlayUv, TextureAtlasSprite overlaySprite) {
+        static final DetectedFaceTint NONE = new DetectedFaceTint(MaterialEntryLayout.TINT_NONE, -1, null, null);
     }
 
     private static DetectedFaceTint detectFaceTint(
@@ -469,14 +506,14 @@ public final class BlockMaterialRegistry {
         }
         int idx = firstTinted.materialInfo().tintIndex();
         if (firstUntinted == null) {
-            return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS, idx, null);
+            return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS, idx, null, null);
         }
         TextureAtlasSprite s = firstTinted.materialInfo().sprite();
         float[] ovUv = s != null ? new float[]{s.getU0(), s.getV0(), s.getU1(), s.getV1()} : null;
-        return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS_SIDE, idx, ovUv);
+        return new DetectedFaceTint(MaterialEntryLayout.TINT_GRASS_SIDE, idx, ovUv, s);
     }
 
-    private static List<MaterialTable.WeightedVariantInput> tryExtractWeightedVariants(
+    private static ExtractedVariants tryExtractWeightedVariants(
             BlockStateModel model,
             QuadDirection dir,
             Direction mcDir,
@@ -484,18 +521,19 @@ public final class BlockMaterialRegistry {
             List<BlockStateModelPart> parts
     ) {
         if (!(model instanceof WeightedVariants weighted) || WEIGHTED_LIST_FIELD == null) {
-            return List.of();
+            return ExtractedVariants.EMPTY;
         }
         try {
             Object rawList = WEIGHTED_LIST_FIELD.get(weighted);
             if (!(rawList instanceof WeightedList<?> weightedList)) {
-                return List.of();
+                return ExtractedVariants.EMPTY;
             }
             List<? extends Weighted<?>> entries = weightedList.unwrap();
             if (entries == null || entries.isEmpty()) {
-                return List.of();
+                return ExtractedVariants.EMPTY;
             }
             List<MaterialTable.WeightedVariantInput> result = new ArrayList<>(entries.size());
+            List<TextureAtlasSprite> sprites = new ArrayList<>(entries.size());
             for (Weighted<?> entry : entries) {
                 if (!(entry.value() instanceof BlockStateModel sub)) {
                     continue;
@@ -506,11 +544,19 @@ public final class BlockMaterialRegistry {
                 VariantKey vk = buildVariantKey(sub, primary, dir);
                 result.add(MaterialTable.WeightedVariantInput.blockAtlas(
                         vk.u0(), vk.v0(), vk.u1(), vk.v1(), vk.uvTransform(), Math.max(1, entry.weight())));
+                sprites.add(extractSprite(sub, primary));
             }
-            return List.copyOf(result);
+            return new ExtractedVariants(List.copyOf(result), sprites);
         } catch (Throwable _) {
-            return List.of();
+            return ExtractedVariants.EMPTY;
         }
+    }
+
+    private static TextureAtlasSprite extractSprite(BlockStateModel model, BakedQuad quad) {
+        if (quad != null && quad.materialInfo().sprite() != null) {
+            return quad.materialInfo().sprite();
+        }
+        return model != null && model.particleMaterial() != null ? model.particleMaterial().sprite() : null;
     }
 
     static BakedQuad findFirstQuad(List<BlockStateModelPart> parts, Direction mcDir, int tintType) {
@@ -531,31 +577,6 @@ public final class BlockMaterialRegistry {
             }
         }
         return fallback;
-    }
-
-    private static boolean allSameSpriteRect(List<MaterialTable.WeightedVariantInput> variants) {
-        MaterialTable.WeightedVariantInput first = variants.getFirst();
-        for (int i = 1; i < variants.size(); i++) {
-            MaterialTable.WeightedVariantInput v = variants.get(i);
-            if (Float.compare(v.uvMinU(), first.uvMinU()) != 0
-                    || Float.compare(v.uvMinV(), first.uvMinV()) != 0
-                    || Float.compare(v.uvMaxU(), first.uvMaxU()) != 0
-                    || Float.compare(v.uvMaxV(), first.uvMaxV()) != 0) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static TextureAtlasSprite resolvePrimarySprite(
-            BlockStateModel model, List<BlockStateModelPart> parts, Direction mcDir, int tintType) {
-        parts.clear();
-        model.collectParts(RandomSource.create(42L), parts);
-        BakedQuad first = findFirstQuad(parts, mcDir, tintType);
-        if (first != null && first.materialInfo().sprite() != null) {
-            return first.materialInfo().sprite();
-        }
-        return model.particleMaterial() != null ? model.particleMaterial().sprite() : null;
     }
 
     private static VariantKey buildVariantKey(BlockStateModel model, BakedQuad quad, QuadDirection dir) {

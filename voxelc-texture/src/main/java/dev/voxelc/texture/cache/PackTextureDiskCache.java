@@ -162,6 +162,11 @@ public final class PackTextureDiskCache {
         lastSeenLaunch.put(cacheKey, currentLaunchGeneration);
     }
 
+    /** Persists the current in-memory usage manifest to disk without pruning entries. */
+    public synchronized void flushManifest() {
+        persistManifest();
+    }
+
     /**
      * Reads and validates a cached entry by {@code cacheKey}, verifying envelope magic, CRC32,
      * and KTX2 headers. Corrupted files are deleted automatically and reported as a cache miss.

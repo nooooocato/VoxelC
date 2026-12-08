@@ -183,10 +183,10 @@ final class TierATextureCoordinatorTest {
             assertEquals(0.125f, afterVar.uvMinU(), 1e-6f);
             assertEquals(0.375f, afterVar.uvMaxV(), 1e-6f);
 
-            // Verify both COLOR (BC7_SRGB) and ALPHA (BC4_UNORM) pools were created and all 5 mip levels uploaded
+            // Verify both COLOR (BC7_UNORM for vanilla LDR gamma parity) and ALPHA (BC4_UNORM) pools were created
             assertTrue(poolBackend.createdKeys.stream().anyMatch(k ->
                     k.kind() == TierATextureArrayPoolManager.PoolKind.COLOR
-                            && k.vkFormat() == VK10.VK_FORMAT_BC7_SRGB_BLOCK));
+                            && k.vkFormat() == VK10.VK_FORMAT_BC7_UNORM_BLOCK));
             assertTrue(poolBackend.createdKeys.stream().anyMatch(k ->
                     k.kind() == TierATextureArrayPoolManager.PoolKind.ALPHA
                             && k.vkFormat() == VK10.VK_FORMAT_BC4_UNORM_BLOCK));
@@ -296,6 +296,80 @@ final class TierATextureCoordinatorTest {
             assertEquals(1, poolBackend.retiredPools.size(), "onResourceReload must retire old Tier A pools");
             assertEquals(0, poolManager.poolCount(TierATextureArrayPoolManager.PoolKind.COLOR));
             assertTrue(coordinator.resolveHandleForSprite("minecraft:block/stone", true).isTierB());
+        }
+    }
+
+    @Test
+    void prewarmBatchCachesOnReloadAndHonorsMcmetaAnimationTimingWithStreamingDisabled() {
+        RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+        BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+        TierATextureArrayPoolManager poolManager = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+        BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+        MacroMaskRegistry macroMasks = new MacroMaskRegistry();
+        DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+
+        byte[] animPixels = new byte[16 * 16 * 4 * 3];
+        System.arraycopy(solidRgba(16, 16, 255, 0, 0, 255), 0, animPixels, 0, 16 * 16 * 4);
+        System.arraycopy(solidRgba(16, 16, 0, 255, 0, 255), 0, animPixels, 16 * 16 * 4, 16 * 16 * 4);
+        System.arraycopy(solidRgba(16, 16, 0, 0, 255, 255), 0, animPixels, 16 * 16 * 4 * 2, 16 * 16 * 4);
+        byte[] mcmeta = """
+                {"animation":{"frametime":10,"interpolate":true,"frames":[0,2,1]}}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        try (TierATextureCoordinator coordinator = new TierATextureCoordinator(tempDir.resolve("prewarm-cache"), 2)) {
+            coordinator.attachGpuBackend(
+                    poolManager, (img, layer, mip, w, h, bytes) -> { }, DESKTOP_BC_NEGOTIATOR);
+            coordinator.setStreamingCompilationEnabled(false);
+
+            TierATextureCoordinator.PrewarmSummary summary = coordinator.prewarmBatch(List.of(
+                    new SpriteCompileInput(
+                            "minecraft:block/sea_lantern", 16, 16, 3, animPixels, mcmeta, false,
+                            SpriteCompressionProfile.LOSSLESS)));
+            assertEquals(1, summary.prewarmedCount());
+            assertEquals(1, coordinator.prewarmedCount());
+            assertTrue(TierATextureCoordinator.isLabPbrSidecarPath("textures/block/stone_n.png"));
+            assertTrue(TierATextureCoordinator.isLabPbrSidecarPath("textures/block/stone_s.png"));
+            assertFalse(TierATextureCoordinator.isLabPbrSidecarPath("textures/block/stone.png"));
+
+            // Submitting a prewarmed sprite promotes even when runtime streaming compilation is disabled
+            assertNotNull(coordinator.submitSpriteForTierA(new SpriteCompileInput(
+                    "minecraft:block/sea_lantern", 16, 16, 3, animPixels, mcmeta, false,
+                    SpriteCompressionProfile.LOSSLESS)));
+            assertEquals(1, coordinator.drainAndPromoteAtStage0(1L, 16, blockMaterials, macroMasks, animRegistry));
+
+            // At t = 0.25s = 5 ticks (halfway through 10-tick frametime), frames[0]=0 -> frames[1]=2, blend=0.5
+            coordinator.advanceAnimations(0.25f, animRegistry);
+            ByteBuffer animBytes = ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            animRegistry.writeAllTo(animBytes, 0);
+            DynamicAnimFrameLayout.DynamicAnimFrame frame = DynamicAnimFrameLayout.readFrom(animBytes, 0);
+            assertTrue(frame.isLayerMode());
+            assertEquals(0, frame.layerOffsetA());
+            assertEquals(2, frame.layerOffsetB());
+            assertEquals(0.5f, frame.blendFactor(), 0.01f);
+        }
+    }
+
+    @Test
+    void warmCachePersistsManifestAcrossSixRestartsWithoutOrphanWipe() {
+        Path cacheDir = tempDir.resolve("warm-restart-cache");
+        SpriteCompileInput stone = new SpriteCompileInput(
+                "minecraft:block/stone", 16, 16, 1,
+                solidRgba(16, 16, 128, 128, 128, 255), null, false, SpriteCompressionProfile.LOSSLESS);
+
+        for (int launch = 0; launch < 7; launch++) {
+            try (TierATextureCoordinator coordinator = new TierATextureCoordinator(cacheDir, 2)) {
+                coordinator.onResourceReload(0L, null, null);
+                TierATextureCoordinator.PrewarmSummary summary = coordinator.prewarmBatch(List.of(stone));
+                assertEquals(1, summary.prewarmedCount());
+                if (launch == 0) {
+                    assertEquals(1, summary.freshlyEncoded());
+                    assertEquals(0, summary.cacheHits());
+                } else {
+                    assertEquals(1, summary.cacheHits(), "Launch #" + launch + " must hit disk cache");
+                    assertEquals(0, summary.freshlyEncoded(), "Launch #" + launch + " must not re-encode");
+                }
+            }
         }
     }
 }

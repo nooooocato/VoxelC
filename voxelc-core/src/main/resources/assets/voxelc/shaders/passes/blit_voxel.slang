@@ -285,7 +285,11 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let useFarLightLod = (sectionLod > 0u) | WaveActiveAllTrue(dot(camRelPos, camRelPos) >= 4096.0);
 
     let mat = uMaterials[unpackQuadMaterialId(q)];
+    let matTintType = mat.tintType;
+    let matOverlayMatId = mat.overlayMatId;
     let isMatEmissive = isMaterialEmissive(mat);
+    let matAnimSlot = getMaterialAnimSlot(mat);
+    let selfEmit = float(getMaterialLightEmission(mat));
     var varIdx = mat.variantOffset;
     if (!waveUniformVoxel || WaveIsFirstLane())
     {
@@ -303,16 +307,10 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     float2 d4Dy;
     applyD4UvAndDerivs(st, dstDx, dstDy, variant.uvTransform, d4Uv, d4Dx, d4Dy);
 
-    let uvSpan = variant.uvMax - variant.uvMin;
-    let atlasUv = variant.uvMin + d4Uv * uvSpan;
-    let atlasDx = d4Dx * uvSpan;
-    let atlasDy = d4Dy * uvSpan;
-
-    let matAnimSlot = getMaterialAnimSlot(mat);
-    var albedo = sampleTieredColorGrad(
+    var albedo = sampleTieredColorGradRect(
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
-        d4Uv, d4Dx, d4Dy, atlasUv, atlasDx, atlasDy, true).rgb;
+        d4Uv, d4Dx, d4Dy, variant.uvMin, variant.uvMax, true).rgb;
     if (uFrame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
@@ -321,9 +319,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     {
         let biomePacked = uBiomePalettes[slot * 256u + unpackQuadBiomeIdx(q)];
         let tint = unpackArgb8(biomePacked).rgb;
-        if (mat.tintType == TINT_GRASS_SIDE && mat.overlayMatId != 0u)
+        if (matTintType == TINT_GRASS_SIDE && matOverlayMatId != 0u)
         {
-            let ovMat = uMaterials[mat.overlayMatId];
+            let ovMat = uMaterials[matOverlayMatId];
             let ovVar = uMaterialVariants[ovMat.variantOffset];
             let ovSpan = ovVar.uvMax - ovVar.uvMin;
             let ovSample = sampleTieredColorStaticGrad(
@@ -342,7 +340,6 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     // coalesced 1-tap LightGrid lookup for distant (>= 64m) or LOD > 0 sections, with
     // baseSectionWord = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION hoisted once per quad.
     let isUniformLight = isUniformLightState(lightGridSlot);
-    let selfEmit = float(getMaterialLightEmission(mat));
     var smoothLightCoord = float2(0.0, 0.0);
     if (isUniformLight)
     {
@@ -351,8 +348,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     else if (!isMatEmissive)
     {
         let baseSectionWord = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION;
-        let iU = int3(basis.tU);
-        let iV = int3(basis.tV);
+        let lightBasis = buildPlaneBasis(dir);
+        let iU = int3(lightBasis.tU);
+        let iV = int3(lightBasis.tV);
         let pLocal = int3(
             int(packedLocalVoxel & 15u),
             int((packedLocalVoxel >> 4u) & 15u),

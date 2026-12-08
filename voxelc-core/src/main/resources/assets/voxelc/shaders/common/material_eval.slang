@@ -553,6 +553,55 @@ T sampleTieredGradCore<T, TTap : IColorChannelTap<T>>(
     return cA;
 }
 
+public float4 sampleTieredColorGradRect(
+    uint texHandle, uint animSlot, StructuredBuffer<DynamicAnimFrame> animFrames,
+    Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],
+    float2 localUv, float2 localDx, float2 localDy,
+    float2 uvMin, float2 uvMax,
+    bool staticPass = false)
+{
+    if (kEnableTierATextures == 0u || isTierBHandle(texHandle))
+    {
+        let slot = getTierBBindlessSlot(texHandle);
+        let uvSpan = uvMax - uvMin;
+        var uvA = uvMin + localUv * uvSpan;
+        var uvB = uvA;
+        var dx = localDx * uvSpan;
+        var dy = localDy * uvSpan;
+        var blend = 0.0;
+        if (animSlot != 0u)
+        {
+            let anim = animFrames[animSlot - 1u];
+            evalAnimFrameUvs(anim, localUv, uvA, uvB, blend);
+            dx = localDx * anim.uvSize;
+            dy = localDy * anim.uvSize;
+        }
+        var cA = sampleTierBColorGrad(slot, blockAtlas, g_Textures, uvA, dx, dy, staticPass);
+        if (blend > 0.001)
+        {
+            let cB = ((staticPass && kEnableStaticBindless == 0u) || slot == 0u)
+                ? blockAtlas.SampleGrad(uvB, dx, dy)
+                : g_Textures[NonUniformResourceIndex(slot)].SampleGrad(uvB, dx, dy);
+            cA = lerp(cA, cB, blend);
+        }
+        return cA;
+    }
+    uint poolId;
+    uint layerA;
+    uint layerB;
+    float blend;
+    resolveTierALayers(texHandle, animSlot, animFrames, poolId, layerA, layerB, blend);
+    var cA = sampleColorArrayGradUniform(g_ColorArrays, poolId, localUv, layerA, localDx, localDy);
+    if (blend > 0.001)
+    {
+        cA = lerp(
+            cA,
+            g_ColorArrays[NonUniformResourceIndex(poolId)].SampleGrad(float3(localUv, float(layerB)), localDx, localDy),
+            blend);
+    }
+    return cA;
+}
+
 public float4 sampleTieredColorStaticGrad(
     uint texHandle,
     Sampler2D<float4> blockAtlas, Sampler2D<float4> g_Textures[], Sampler2DArray<float4> g_ColorArrays[],

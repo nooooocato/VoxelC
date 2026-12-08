@@ -70,6 +70,9 @@ public final class SizeClassSlabAllocator {
         if (requestedCount == 0) {
             return 0;
         }
+        if (requestedCount > capacity) {
+            return -1;
+        }
         int targetOrder = orderForCount(requestedCount);
         if (targetOrder > maxOrder) {
             return -1;

@@ -22,7 +22,7 @@ import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 /**
- * Owns the persistent read-only global descriptor set ({@code set=0}, 18 fixed bindings derived
+ * Owns the persistent read-only global descriptor set ({@code set=0}, 20 fixed bindings derived
  * from {@link EngineGraphResource#bySet0Binding(int)}):
  * <ul>
  *   <li>{@code 0..3}: Triple-buffered per-frame rings ({@code uFrame}, {@code uShading},
@@ -30,6 +30,7 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
  *   <li>{@code 4}: Stream 2 dynamic quads ({@code uDynamicGeneralQuads})</li>
  *   <li>{@code 5..15}: 11 persistent {@code ArenaPoolId} SSBOs</li>
  *   <li>{@code 16..17}: Global external samplers ({@code uBlockAtlas}, {@code uLightmap})</li>
+ *   <li>{@code 18..19}: Toroidal 3D clipmap volume dual samplers ({@code uClipmapVolume3D}, {@code uClipmapVolume3DMax})</li>
  * </ul>
  *
  * <p>Allocates triple-buffered {@code worldSets[3]} and {@code handSets[3]} from a dedicated
@@ -39,7 +40,7 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
  */
 public final class EngineGlobalDescriptorSet implements AutoCloseable {
 
-    /** Number of fixed Set 0 bindings ({@code 0..17}). */
+    /** Number of fixed Set 0 bindings ({@code 0..19}). */
     public static final int BINDING_COUNT = EngineGraphResource.SET0_BINDING_COUNT;
 
     /** Total pre-allocated sets: 3 world ring slots + 3 hand ring slots. */
@@ -48,7 +49,7 @@ public final class EngineGlobalDescriptorSet implements AutoCloseable {
     /**
      * Pure-Java Set 0 binding specification for headless contract verification.
      *
-     * @param binding        zero-based Set 0 binding index in {@code [0, 17]}
+     * @param binding        zero-based Set 0 binding index in {@code [0, 19]}
      * @param descriptorType Vulkan {@code VkDescriptorType} constant
      * @param stageFlags     Vulkan {@code VkShaderStageFlags} mask
      * @param resource       canonical {@link EngineGraphResource} bound at this slot

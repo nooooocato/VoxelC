@@ -1,0 +1,63 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Verifies {@link BlockStateDescriptorBaker} across the entire bootstrapped Minecraft
+ * {@link Block#BLOCK_STATE_REGISTRY} including dynamic-shape blocks (ShulkerBox, MovingPiston,
+ * Scaffolding) to guard against {@code null} {@code BlockGetter}/{@code BlockPos} NPEs.
+ */
+final class BlockStateDescriptorBakerTest {
+
+    @BeforeAll
+    static void bootstrapMinecraftRegistries() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @Test
+    void bakesEntireMinecraftBlockStateRegistryIncludingDynamicShapeBlocksWithoutNpe() {
+        BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
+                null, null, null, null);
+        assertTrue(table.size() > 1000,
+                "Expected full bootstrapped BlockState registry, got " + table.size());
+
+        int airId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.AIR.defaultBlockState());
+        assertTrue(table.hasFlag(airId, BlockStateFlagBit.AIR));
+        assertFalse(table.hasFlag(airId, BlockStateFlagBit.FULL_OPAQUE_CUBE));
+
+        int stoneId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.STONE.defaultBlockState());
+        assertTrue(table.hasFlag(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE));
+        assertEquals(0, table.lightEmission(stoneId));
+
+        int shulkerId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SHULKER_BOX.defaultBlockState());
+        assertTrue(table.hasFlag(shulkerId, BlockStateFlagBit.STATIC_BE_PROXY));
+        assertTrue(table.requiresFrapiEmit(shulkerId));
+
+        int glowstoneId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.GLOWSTONE.defaultBlockState());
+        assertEquals(15, table.lightEmission(glowstoneId));
+
+        int grassId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.GRASS_BLOCK.defaultBlockState());
+        assertTrue(table.hasFlag(grassId, BlockStateFlagBit.GRASS_SIDE_OVERLAY));
+        assertTrue(table.hasFlag(grassId, BlockStateFlagBit.BIOME_TINTED));
+
+        int leavesId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.OAK_LEAVES.defaultBlockState());
+        assertTrue(table.hasFlag(leavesId, BlockStateFlagBit.FOLIAGE_CANOPY));
+        assertTrue(table.hasFlag(leavesId, BlockStateFlagBit.CUTOUT));
+
+        int portalId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.NETHER_PORTAL.defaultBlockState());
+        assertTrue(table.hasFlag(portalId, BlockStateFlagBit.PORTAL_EMISSIVE));
+        assertEquals(11, table.lightEmission(portalId));
+    }
+}

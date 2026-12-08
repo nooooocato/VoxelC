@@ -113,4 +113,51 @@ final class ClipmapVolume3DManagerTest {
         assertEquals(0, mgr.pendingSunRelightCascadeCount());
         assertEquals(-1, mgr.stepAmortizedSunRelight(0.95f, 0.8f, 0.9f, 1.0f));
     }
+
+    @Test
+    void wrapSeamCrossingAndVerticalMovementStayStrictlyInBoundsWithFullTransverseCoverage() {
+        List<SliceUpload> uploads = new ArrayList<>();
+        ClipmapVolume3DManager mgr = new ClipmapVolume3DManager((c, x, y, z, w, h, d, clearOnly, data) ->
+                uploads.add(new SliceUpload(c, x, y, z, w, h, d, clearOnly, data != null ? data.remaining() : w * h * d * 4)));
+
+        // Start right before the toroidal wrap seam (127 -> 0 -> 1 -> 2)
+        mgr.updateCamera(62, 64, 62, -64, 320);
+        // Drain initial guard slices
+        while (mgr.pendingDirtySliceCount() > 0) {
+            int bytes = mgr.flushDirtySlicesWithinBudget(ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
+            assertTrue(bytes > 0 && bytes <= ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
+        }
+        uploads.clear();
+
+        // Cross wrap seam in X and Z simultaneously by 4 blocks
+        mgr.updateCamera(66, 64, 66, -64, 320);
+        while (mgr.pendingDirtySliceCount() > 0) {
+            int bytes = mgr.flushDirtySlicesWithinBudget(ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
+            assertTrue(bytes > 0 && bytes <= ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
+        }
+        assertFalse(uploads.isEmpty());
+        for (SliceUpload u : uploads) {
+            assertTrue(u.x() >= 0 && u.w() > 0 && u.x() + u.w() <= ClipmapVolume3DManager.DIM_XZ,
+                    "X slice OOB across wrap seam: " + u);
+            assertTrue(u.y() >= 0 && u.h() > 0 && u.y() + u.h() <= ClipmapVolume3DManager.DIM_Y,
+                    "Y slice OOB: " + u);
+            assertTrue(u.z() >= 0 && u.d() > 0 && u.z() + u.d() <= ClipmapVolume3DManager.DIM_XZ,
+                    "Z slice OOB across wrap seam: " + u);
+        }
+        // Verify full DIM_XZ transverse coverage on both X and Z guard/delta slices
+        assertTrue(uploads.stream().anyMatch(u -> u.d() == ClipmapVolume3DManager.DIM_XZ),
+                "X slices must span full DIM_XZ (128) in Z");
+        assertTrue(uploads.stream().anyMatch(u -> u.w() == ClipmapVolume3DManager.DIM_XZ),
+                "Z slices must span full DIM_XZ (128) in X");
+
+        // Verify pure vertical-only camera travel (dy != 0, dx == dz == 0) enqueues bounded Y-slab slices
+        uploads.clear();
+        mgr.updateCamera(66, 72, 66, -64, 320);
+        assertTrue(mgr.pendingDirtySliceCount() > 0, "Vertical-only camera movement must enqueue Y-slab dirty slices");
+        while (mgr.pendingDirtySliceCount() > 0) {
+            int bytes = mgr.flushDirtySlicesWithinBudget(ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
+            assertTrue(bytes > 0 && bytes <= ClipmapVolume3DManager.MAX_UPLOAD_BYTES_PER_FRAME);
+        }
+        assertTrue(uploads.stream().anyMatch(u -> u.w() == ClipmapVolume3DManager.DIM_XZ && u.h() == 1));
+    }
 }

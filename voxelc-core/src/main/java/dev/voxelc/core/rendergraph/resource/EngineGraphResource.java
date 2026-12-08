@@ -19,8 +19,8 @@ import org.lwjgl.vulkan.VK10;
  * output targets, and global external samplers/buffers).
  *
  * <p>Ordinals index directly into {@code ViewportResourceSet}, {@code RuntimeResourceStateTracker},
- * and descriptor resolvers for zero-allocation steady-state execution. The 18 read-only Set 0
- * resources pre-assign canonical {@link #set0Binding()} indices {@code [0, 17]} for the 3-Set
+ * and descriptor resolvers for zero-allocation steady-state execution. The 20 read-only Set 0
+ * resources pre-assign canonical {@link #set0Binding()} indices {@code [0, 19]} for the 3-Set
  * descriptor architecture.
  */
 public enum EngineGraphResource {
@@ -325,7 +325,7 @@ public enum EngineGraphResource {
         return hasHandRing;
     }
 
-    /** @return canonical Set 0 binding index in {@code [0, 17]}, or {@code -1} for Set 1 transient resources. */
+    /** @return canonical Set 0 binding index in {@code [0, 19]}, or {@code -1} for Set 1 transient resources. */
     public int set0Binding() {
         return set0Binding;
     }
@@ -383,7 +383,7 @@ public enum EngineGraphResource {
         return byteSizeFormula != null ? byteSizeFormula.applyAsLong(sizing) : 0L;
     }
 
-    /** Returns the Set 0 resource bound at {@code binding} in {@code [0, 17]}. */
+    /** Returns the Set 0 resource bound at {@code binding} in {@code [0, 19]}. */
     public static EngineGraphResource bySet0Binding(int binding) {
         if (binding < 0 || binding >= SET0_BINDING_COUNT) {
             throw new IllegalArgumentException(

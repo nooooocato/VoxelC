@@ -8,6 +8,7 @@ import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.PointerBuffer;
@@ -71,9 +72,8 @@ final class AsyncTransferAndVolume3DGpuSmokeTest {
                 instInfo.ppEnabledExtensionNames(stack.pointers(stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)));
             }
             PointerBuffer pInst = stack.mallocPointer(1);
-            if (VK10.vkCreateInstance(instInfo, null, pInst) != VK10.VK_SUCCESS) {
-                return; // Headless environment without Vulkan ICD
-            }
+            Assumptions.assumeTrue(VK10.vkCreateInstance(instInfo, null, pInst) == VK10.VK_SUCCESS,
+                    "Headless environment without Vulkan ICD");
             VkInstance instance = new VkInstance(pInst.get(0), instInfo);
             long messenger = 0L;
             VkDebugUtilsMessengerCallbackEXT cb = null;
@@ -101,9 +101,7 @@ final class AsyncTransferAndVolume3DGpuSmokeTest {
 
                 IntBuffer pCount = stack.mallocInt(1);
                 VK10.vkEnumeratePhysicalDevices(instance, pCount, null);
-                if (pCount.get(0) == 0) {
-                    return;
-                }
+                Assumptions.assumeTrue(pCount.get(0) > 0, "No Vulkan physical devices available");
                 PointerBuffer pDevs = stack.mallocPointer(pCount.get(0));
                 VK10.vkEnumeratePhysicalDevices(instance, pCount, pDevs);
                 VkPhysicalDevice phys = null;
@@ -119,9 +117,7 @@ final class AsyncTransferAndVolume3DGpuSmokeTest {
                         }
                     }
                 }
-                if (phys == null) {
-                    return;
-                }
+                Assumptions.assumeTrue(phys != null, "No suitable Vulkan physical device found");
 
                 IntBuffer qCount = stack.mallocInt(1);
                 VK10.vkGetPhysicalDeviceQueueFamilyProperties(phys, qCount, null);
@@ -234,13 +230,22 @@ final class AsyncTransferAndVolume3DGpuSmokeTest {
                             assertTrue(dispatcher.enqueue(ep, dstBuf, (cycle & 7) * 1024L, payload.duplicate()));
                             assertEquals(1, dispatcher.flushTransferQueue());
 
+                            // Exercise both normal (acquire-before-reset) and un-acquired portal-switch race
+                            // (fenceForWorldReset BEFORE recordPendingGraphicsAcquires -> Acquire still runs cleanly!)
+                            boolean resetBeforeAcquire = (cycle & 1) == 1;
+                            if (resetBeforeAcquire) {
+                                long nextEp = dispatcher.fenceForWorldReset();
+                                assertEquals(ep + 1, nextEp);
+                            }
+
                             // Submit Graphics Acquire barrier on graphicsQueue
                             try (MemoryStack iterStack = MemoryStack.stackPush()) {
                                 VK10.vkResetCommandBuffer(gfxCmd, 0);
                                 VK10.vkBeginCommandBuffer(gfxCmd, VkCommandBufferBeginInfo.calloc(iterStack)
                                         .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
                                         .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT));
-                                dispatcher.recordPendingGraphicsAcquires(gfxCmd);
+                                int acq = dispatcher.recordPendingGraphicsAcquires(gfxCmd);
+                                assertEquals(1, acq, "Released QFOT range must still be acquired even after world reset");
                                 VK10.vkEndCommandBuffer(gfxCmd);
                                 assertEquals(VK10.VK_SUCCESS, VK10.vkQueueSubmit(gfxQueue,
                                         VkSubmitInfo.calloc(iterStack).sType(VK10.VK_STRUCTURE_TYPE_SUBMIT_INFO)
@@ -249,9 +254,10 @@ final class AsyncTransferAndVolume3DGpuSmokeTest {
                                 VK10.vkQueueWaitIdle(gfxQueue);
                             }
 
-                            // Simulate rapid Nether <-> Overworld portal reset & stale-epoch rejection
-                            long nextEp = dispatcher.fenceForWorldReset();
-                            assertEquals(ep + 1, nextEp);
+                            if (!resetBeforeAcquire) {
+                                long nextEp = dispatcher.fenceForWorldReset();
+                                assertEquals(ep + 1, nextEp);
+                            }
                             dispatcher.enqueue(ep, dstBuf, 0L, payload.duplicate());
                             assertEquals(0, dispatcher.flushTransferQueue());
                         }

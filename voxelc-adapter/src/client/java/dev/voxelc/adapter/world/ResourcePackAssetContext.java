@@ -140,6 +140,8 @@ public final class ResourcePackAssetContext {
     public void loadInitialFromClient() {
         microLodLoader.reloadFromClient();
         modelPrototypeScanner.reloadFromClient();
+        setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
+                blockMaterials, null, activeLodTable(), blockStateLookups));
     }
 
     /**
@@ -172,6 +174,8 @@ public final class ResourcePackAssetContext {
         } else {
             lodResult = microLodLoader.reloadFromClient();
         }
+        setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
+                blockMaterials, null, activeLodTable(), blockStateLookups));
         reloadGeneration.incrementAndGet();
         return lodResult;
     }

@@ -47,6 +47,17 @@ public final class ClipmapVolume3DManager {
     }
 
     private record DirtySlice(int cascade, int x, int y, int z, int w, int h, int d, boolean clearOnly) {
+        DirtySlice {
+            if (cascade < 0 || cascade >= CASCADE_COUNT
+                    || x < 0 || w <= 0 || x + w > DIM_XZ
+                    || y < 0 || h <= 0 || y + h > DIM_Y
+                    || z < 0 || d <= 0 || z + d > DIM_XZ) {
+                throw new IllegalArgumentException(
+                        "DirtySlice out of bounds: cascade=" + cascade
+                                + " origin=(" + x + "," + y + "," + z + ") size=(" + w + "," + h + "," + d + ")");
+            }
+        }
+
         int byteSize() {
             return w * h * d * BYTES_PER_TEXEL;
         }
@@ -126,7 +137,7 @@ public final class ClipmapVolume3DManager {
             centerVoxelX[k] = nextVx;
             centerVoxelY[k] = nextVy;
             centerVoxelZ[k] = nextVz;
-            enqueueDeltaSlices(k, nextVx, nextVz, dx, dz);
+            enqueueDeltaSlices(k, nextVx, nextVz, dx, dy, dz);
         }
     }
 
@@ -239,27 +250,44 @@ public final class ClipmapVolume3DManager {
     private void enqueueGuardSlices(int cascade, int vx, int vz) {
         int guardX = toroidalWrapXz(vx - (DIM_XZ / 2));
         int guardZ = toroidalWrapXz(vz - (DIM_XZ / 2));
-        dirtyQueue.addLast(new DirtySlice(cascade, guardX, 0, 0, GUARD_BAND_TEXELS, DIM_Y, 16, true));
-        dirtyQueue.addLast(new DirtySlice(cascade, 0, 0, guardZ, 16, DIM_Y, GUARD_BAND_TEXELS, true));
+        // Full DIM_XZ transverse coverage (1 * 64 * 128 * 4 = 32 KiB <= 48 KiB budget)
+        dirtyQueue.addLast(new DirtySlice(cascade, guardX, 0, 0, GUARD_BAND_TEXELS, DIM_Y, DIM_XZ, true));
+        dirtyQueue.addLast(new DirtySlice(cascade, 0, 0, guardZ, DIM_XZ, DIM_Y, GUARD_BAND_TEXELS, true));
     }
 
-    private void enqueueDeltaSlices(int cascade, int nextVx, int nextVz, int dx, int dz) {
+    private void enqueueDeltaSlices(int cascade, int nextVx, int nextVz, int dx, int dy, int dz) {
         if (dx != 0) {
-            int steps = Math.min(Math.abs(dx), DIM_XZ);
+            int steps = Math.min(Math.abs(dx), 4);
             int leadEdge = dx > 0 ? (nextVx + (DIM_XZ / 2) - 1) : (nextVx - (DIM_XZ / 2));
             int guardX = toroidalWrapXz(leadEdge);
-            // 1-texel cleared guard band strictly precedes newly exposed wrap boundary
-            dirtyQueue.addLast(new DirtySlice(cascade, guardX, 0, 0, GUARD_BAND_TEXELS, DIM_Y, 16, true));
-            int fillX = toroidalWrapXz(dx > 0 ? (leadEdge - steps + 1) : (leadEdge + 1));
-            dirtyQueue.addLast(new DirtySlice(cascade, fillX, 0, 0, Math.min(steps, 4), DIM_Y, 16, false));
+            // 1-texel cleared guard band strictly precedes newly exposed wrap boundary across full DIM_XZ
+            dirtyQueue.addLast(new DirtySlice(cascade, guardX, 0, 0, GUARD_BAND_TEXELS, DIM_Y, DIM_XZ, true));
+            for (int i = 0; i < steps; i++) {
+                int worldX = dx > 0 ? (leadEdge - i) : (leadEdge + 1 + i);
+                int sliceX = toroidalWrapXz(worldX);
+                dirtyQueue.addLast(new DirtySlice(cascade, sliceX, 0, 0, 1, DIM_Y, DIM_XZ, false));
+            }
         }
         if (dz != 0) {
-            int steps = Math.min(Math.abs(dz), DIM_XZ);
+            int steps = Math.min(Math.abs(dz), 4);
             int leadEdge = dz > 0 ? (nextVz + (DIM_XZ / 2) - 1) : (nextVz - (DIM_XZ / 2));
             int guardZ = toroidalWrapXz(leadEdge);
-            dirtyQueue.addLast(new DirtySlice(cascade, 0, 0, guardZ, 16, DIM_Y, GUARD_BAND_TEXELS, true));
-            int fillZ = toroidalWrapXz(dz > 0 ? (leadEdge - steps + 1) : (leadEdge + 1));
-            dirtyQueue.addLast(new DirtySlice(cascade, 0, 0, fillZ, 16, DIM_Y, Math.min(steps, 4), false));
+            dirtyQueue.addLast(new DirtySlice(cascade, 0, 0, guardZ, DIM_XZ, DIM_Y, GUARD_BAND_TEXELS, true));
+            for (int i = 0; i < steps; i++) {
+                int worldZ = dz > 0 ? (leadEdge - i) : (leadEdge + 1 + i);
+                int sliceZ = toroidalWrapXz(worldZ);
+                dirtyQueue.addLast(new DirtySlice(cascade, 0, 0, sliceZ, DIM_XZ, DIM_Y, 1, false));
+            }
+        }
+        if (dy != 0) {
+            int ySteps = Math.min(Math.abs(dy), 4);
+            int startY = dy > 0 ? (DIM_Y - ySteps) : 0;
+            // Split each full 128x1x128 Y-slab (64 KiB) into two 128x1x64 halves (32 KiB <= 48 KiB)
+            for (int i = 0; i < ySteps; i++) {
+                int y = startY + i;
+                dirtyQueue.addLast(new DirtySlice(cascade, 0, y, 0, DIM_XZ, 1, DIM_XZ / 2, false));
+                dirtyQueue.addLast(new DirtySlice(cascade, 0, y, DIM_XZ / 2, DIM_XZ, 1, DIM_XZ / 2, false));
+            }
         }
     }
 

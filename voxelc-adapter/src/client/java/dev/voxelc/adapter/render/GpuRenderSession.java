@@ -21,7 +21,11 @@ import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
+import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.hardware.AdaptiveParameterSolver;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
@@ -238,9 +242,21 @@ public final class GpuRenderSession implements AutoCloseable {
 
         if (runtime == null) {
             runtime = new VmaVulkanRuntime(device);
-            int quadCap = config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS);
-            int maxSections = config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
-            sectionResidency.initializeArena(runtime, quadCap, maxSections);
+            VulkanPhysicalDeviceInfo probedInfo = VulkanPhysicalDeviceProber.probe(
+                    device.getPhysicalDevice(), true, true, false,
+                    bindlessTexturesEnabled, subgroupSizeControlEnabled);
+            VmaBufferFactory.ArenaCapacityConfig solvedCap =
+                    AdaptiveParameterSolver.solveArenaCapacityConfig(probedInfo);
+            int quadCap = Math.min(config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS), solvedCap.voxelQuadCapacity());
+            int maxSections = Math.min(config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS), solvedCap.maxSectionSlots());
+            VmaBufferFactory.ArenaCapacityConfig effectiveCap = new VmaBufferFactory.ArenaCapacityConfig(
+                    quadCap,
+                    Math.min(Math.max(1, quadCap / 4), solvedCap.generalQuadCapacity()),
+                    maxSections,
+                    Math.min(maxSections, solvedCap.maxLightGridSlots()),
+                    Math.min(maxSections, solvedCap.maxBiomePaletteSlots()));
+            sectionResidency.initializeArena(runtime, effectiveCap);
+            runtime.allocateFullClipmapVolume3D();
             bindlessMaterials.initialize(
                     device, runtime, bindlessTexturesEnabled, samplerAnisotropyEnabled,
                     config, compressionCapabilities);

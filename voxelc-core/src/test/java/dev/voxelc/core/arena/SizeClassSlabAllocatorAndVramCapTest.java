@@ -154,4 +154,67 @@ final class SizeClassSlabAllocatorAndVramCapTest {
             assertTrue(arena.containsSection(i, 0, 0), "Near LOD 0 section must remain protected");
         }
     }
+
+    @Test
+    void reuploadDroppingLightGridRollbackNeverDoubleFreesAndLodGe1IgnoresLightGridPayload() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // Tiny voxelQuadCapacity (256) so an oversized re-upload fails after aux-slot phase
+        VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
+                256, 256, 8, 4, 4);
+        VmaRegionArena arena = new VmaRegionArena(backend, cap);
+
+        ByteBuffer smallVoxel = ByteBuffer.allocate(64 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer lightBuf = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer biomeBuf = ByteBuffer.allocate(SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION)
+                .order(ByteOrder.LITTLE_ENDIAN);
+
+        // 1. Defensive M3: LOD >= 1 with non-null lightGrid payload must STILL skip LightGrid (0xFFFFFFFF)
+        var farWithLight = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(10, 0, 0), 1L, _ -> true, _ -> 10)
+                .voxelQuads(smallVoxel.duplicate(), 64)
+                .lightGrid(lightBuf.duplicate())
+                .lodLevel(1)
+                .build());
+        assertNotNull(farWithLight);
+        SectionMetaLayout.SectionMeta farMeta = SectionMetaLayout.readFrom(
+                backend.poolBuffer(ArenaPoolId.SECTION_META), farWithLight.sectionSlot() * SectionMetaLayout.BYTE_SIZE);
+        assertEquals(0xFFFFFFFF, farMeta.lightGridSlot(),
+                "LOD >= 1 must unconditionally skip LightGrid even if caller supplies a non-null buffer");
+
+        // 2. B2 regression: resident LOD 0 section (holding LightGrid + BiomePalette) re-uploads as LOD 1
+        //    (dropping LightGrid & BiomePalette) while another section occupies 192 quads and the re-upload
+        //    requests 200 quads (fails voxel allocation -> rollback must NOT double-free prevLight/prevBiome!)
+        var anchor = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(0, 0, 0), 2L, _ -> true, _ -> 0)
+                .voxelQuads(smallVoxel.duplicate(), 64)
+                .lightGrid(lightBuf.duplicate())
+                .biomePalette(biomeBuf.duplicate())
+                .lodLevel(0)
+                .build());
+        assertNotNull(anchor);
+
+        // Fill remaining 128 quads with an in-frustum LOD 0 blocker that cannot be evicted by a farther LOD 1
+        ByteBuffer blockerVoxel = ByteBuffer.allocate(128 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        var blocker = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(1, 0, 0), 3L, _ -> true, _ -> 0)
+                .voxelQuads(blockerVoxel, 128)
+                .lodLevel(0)
+                .build());
+        assertNotNull(blocker);
+
+        // Re-upload anchor (slot 0,0,0) as LOD 1 (dropping light+biome) requesting 192 quads while 128 remain locked
+        // by blocker -> allocation fails, rollback runs, must return null cleanly with ZERO Double-free exception!
+        ByteBuffer tooBigVoxel = ByteBuffer.allocate(192 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        var rolledBack = arena.uploadSection(SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(0, 0, 0), 4L, _ -> true, _ -> 5)
+                .voxelQuads(tooBigVoxel, 192)
+                .lodLevel(1)
+                .build());
+        assertNull(rolledBack, "Failed re-upload rollback must return null without double-freeing aux slots");
+
+        // 3. m3 regression: requesting Integer.MAX_VALUE must return -1 without signed int overflow
+        SizeClassSlabAllocator slab = new SizeClassSlabAllocator(1024, 64);
+        assertEquals(-1, slab.allocate(Integer.MAX_VALUE));
+    }
 }

@@ -101,13 +101,15 @@ final class AsyncTransferUploadDispatcherTest {
                     "Stale-epoch DMA jobs must be dropped without touching GPU buffers");
             assertEquals(2, ops.submitted.size());
 
-            // Nether job with current epoch succeeds and emits graphics Acquire barrier
+            // Nether job with current epoch succeeds and emits graphics Acquire barriers for ALL
+            // previously released QFOT buffers (including the 2 Overworld copies released before reset
+            // so Vulkan VK_SHARING_MODE_EXCLUSIVE ownership never leaks Release-without-Acquire!)
             dispatcher.enqueue(netherEpoch, 0xB001L, 0L, payload.duplicate());
             assertEquals(1, dispatcher.flushTransferQueue());
             assertEquals(3, ops.submitted.size());
             int acquired = dispatcher.recordPendingGraphicsAcquires("gfxCmd");
-            assertEquals(1, acquired, "Only current-epoch submitted transfers emit Acquire barriers");
-            assertEquals(List.of(0xB001L), ops.acquiredBuffers);
+            assertEquals(3, acquired, "All previously released QFOT copies must emit matching Acquire barriers");
+            assertEquals(List.of(0xA001L, 0xA002L, 0xB001L), ops.acquiredBuffers);
 
             // Stress 50 rapid portal transitions
             for (int i = 0; i < 50; i++) {

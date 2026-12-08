@@ -390,7 +390,8 @@ public final class VmaVulkanRuntime
             return clipmapVolume3D;
         }
         if (clipmapVolume3D != null) {
-            destroyImage3D(clipmapVolume3D);
+            GpuImage3D old = clipmapVolume3D;
+            retiredViewportResources.retire(() -> destroyImage3D(old), activeFrameIndex);
             clipmapVolume3D = null;
         }
         clipmapVolume3D = createClipmapImage3D(

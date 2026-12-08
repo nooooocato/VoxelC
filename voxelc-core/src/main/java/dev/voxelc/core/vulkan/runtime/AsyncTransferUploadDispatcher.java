@@ -178,7 +178,7 @@ public final class AsyncTransferUploadDispatcher implements AutoCloseable {
         return submitted;
     }
 
-    /** Records {@link VulkanSync2} Acquire QFOT barriers on {@code graphicsCmd} for completed current-epoch copies. */
+    /** Records {@link VulkanSync2} Acquire QFOT barriers on {@code graphicsCmd} for all previously released copies. */
     public synchronized int recordPendingGraphicsAcquires(Object graphicsCmd) {
         if (closed || !requiresQfot || pendingAcquires.isEmpty()) {
             return 0;
@@ -186,13 +186,9 @@ public final class AsyncTransferUploadDispatcher implements AutoCloseable {
         if (lastSubmittedTimelineValue > 0L) {
             ops.waitTimelineValue(lastSubmittedTimelineValue);
         }
-        long activeEpoch = worldEpoch.get();
         int acquired = 0;
         while (!pendingAcquires.isEmpty()) {
             PendingAcquire acq = pendingAcquires.pollFirst();
-            if (acq.worldEpoch() != activeEpoch) {
-                continue;
-            }
             ops.recordGraphicsAcquireBarrier(
                     graphicsCmd, acq.dstBuffer(), acq.dstOffset(), acq.byteSize(),
                     transferQueueFamily, graphicsQueueFamily);
@@ -202,9 +198,10 @@ public final class AsyncTransferUploadDispatcher implements AutoCloseable {
     }
 
     /**
-     * Advances {@code worldEpoch}, purges all queued stale jobs/acquires, and waits the
+     * Advances {@code worldEpoch}, purges all queued unsubmitted stale jobs, and waits the
      * {@code timelineSemaphore} for any in-flight DMA transfers before {@code resetWorld()}
-     * recycles Arena V3 slabs.
+     * recycles Arena V3 slabs. Already-released QFOT ranges remain in {@code pendingAcquires} so
+     * the next graphics command buffer completes their matching Acquire barriers with 0 VVL errors.
      *
      * @return the newly active {@code worldEpoch}
      */
@@ -212,7 +209,6 @@ public final class AsyncTransferUploadDispatcher implements AutoCloseable {
         long nextEpoch = worldEpoch.incrementAndGet();
         droppedStaleEpochJobs += pendingJobs.size();
         pendingJobs.clear();
-        pendingAcquires.clear();
         if (asyncTransferActive && lastSubmittedTimelineValue > 0L) {
             ops.waitTimelineValue(lastSubmittedTimelineValue);
         }

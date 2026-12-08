@@ -108,7 +108,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int voxelSlices = sliceCountFor(payload.voxelQuadCount());
         int generalSlices = sliceCountFor(payload.generalQuadCount());
         int totalSlices = Math.max(1, Math.max(voxelSlices, generalSlices));
-        boolean needsLightGrid = payload.lightGrid() != null && payload.lightGrid().remaining() > 0;
+        boolean needsLightGrid = incomingLod == 0
+                && payload.lightGrid() != null && payload.lightGrid().remaining() > 0;
         boolean needsBiomePalette = payload.biomePalette() != null && payload.biomePalette().remaining() > 0;
 
         ResidentSection existing = tracker.get(key);
@@ -143,6 +144,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
         int lightGridSlot = prevLightGridSlot;
         boolean allocatedNewLightSlot = false;
+        boolean releasePrevLightOnSuccess = false;
         if (needsLightGrid && lightGridSlot == NO_LIGHT_GRID_SLOT) {
             int ls = allocatePoolWithEviction(
                     EvictionPoolKind.LIGHT_GRID_SLOT, 1, key, incomingLod,
@@ -154,12 +156,13 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             lightGridSlot = ls;
             allocatedNewLightSlot = true;
         } else if (!needsLightGrid && lightGridSlot != NO_LIGHT_GRID_SLOT) {
-            lightGridSlotAllocator.freeOne(lightGridSlot);
+            releasePrevLightOnSuccess = true;
             lightGridSlot = NO_LIGHT_GRID_SLOT;
         }
 
         int biomePaletteSlot = prevBiomeSlot;
         boolean allocatedNewBiomeSlot = false;
+        boolean releasePrevBiomeOnSuccess = false;
         if (needsBiomePalette && biomePaletteSlot == SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
             int bs = allocatePoolWithEviction(
                     EvictionPoolKind.BIOME_PALETTE_SLOT, 1, key, incomingLod,
@@ -174,7 +177,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             biomePaletteSlot = bs;
             allocatedNewBiomeSlot = true;
         } else if (!needsBiomePalette && biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
-            biomePaletteSlotAllocator.freeOne(biomePaletteSlot);
+            releasePrevBiomeOnSuccess = true;
             biomePaletteSlot = SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
         }
 
@@ -217,6 +220,12 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             return null;
         }
 
+        if (releasePrevLightOnSuccess) {
+            lightGridSlotAllocator.freeOne(prevLightGridSlot);
+        }
+        if (releasePrevBiomeOnSuccess) {
+            biomePaletteSlotAllocator.freeOne(prevBiomeSlot);
+        }
         logicalVoxelQuads += payload.voxelQuadCount();
         logicalGeneralQuads += payload.generalQuadCount();
         poolWriter.writeSectionDataPools(

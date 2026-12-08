@@ -4,6 +4,7 @@ import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
@@ -24,7 +25,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private final SectionUploadController sectionUploadController;
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
-    private final int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
+    private int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
 
     private VmaRegionArena arena;
     private int allocatedQuadSlots;
@@ -41,6 +42,20 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         this.vanillaVisibilityBridge = new VanillaVisibilityBridge(sectionCompileHooks);
     }
 
+    /** Allocates the backing {@link VmaRegionArena} with decoupled Arena V3 capacities. */
+    void initializeArena(VmaVulkanRuntime runtime, VmaBufferFactory.ArenaCapacityConfig capacityConfig) {
+        Objects.requireNonNull(runtime, "runtime");
+        Objects.requireNonNull(capacityConfig, "capacityConfig");
+        if (closed || arena != null) {
+            return;
+        }
+        this.arena = new VmaRegionArena(runtime, capacityConfig);
+        int dispatchCap = Math.max(PrimId.MAX_RESIDENT_SECTIONS, capacityConfig.maxSectionSlots());
+        if (compactDispatchSlots.length < dispatchCap) {
+            compactDispatchSlots = new int[dispatchCap];
+        }
+    }
+
     /** Allocates the backing {@link VmaRegionArena} once the {@link VmaVulkanRuntime} is created. */
     void initializeArena(VmaVulkanRuntime runtime, int quadCapacitySlots, int maxResidentSections) {
         Objects.requireNonNull(runtime, "runtime");
@@ -48,6 +63,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return;
         }
         this.arena = new VmaRegionArena(runtime, quadCapacitySlots, maxResidentSections);
+        int dispatchCap = Math.max(PrimId.MAX_RESIDENT_SECTIONS, maxResidentSections);
+        if (compactDispatchSlots.length < dispatchCap) {
+            compactDispatchSlots = new int[dispatchCap];
+        }
     }
 
     boolean isReady() {

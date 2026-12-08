@@ -78,6 +78,7 @@ public final class SubchunkExtractor {
             int cutoutLodOverride,
             boolean emissiveRendering
     ) {
+        /** Canonical empty air block classification (non-solid, light-permeable, zero motion). */
         public static final BlockClassification AIR = new BlockClassification(
                 false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, false,
                 0xFFFFFFFF, 0f, 0f, false, 0, false, false, -1, false);

@@ -637,6 +637,7 @@ class ArchitectureBoundaryGuardTest {
         // Enforce transitive __exported import firewall on voxelc_api.slang ([DEC-20261207-04], [DEC-20261208-04]).
         Path shadersRoot = repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders");
         Set<String> forbiddenExportedModules = Set.of(
+                "common.shading_common",
                 "common.material_eval",
                 "common.general_shading",
                 "common.general_quad_resolve",

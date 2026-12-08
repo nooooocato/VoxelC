@@ -49,11 +49,13 @@ public final class RenderpearlVulkanBackendPort implements VulkanHostGraphicsPor
     /**
      * Immutable outcome of lazy hardware probing and capability evaluation.
      *
-     * @param decision         evaluated backend capability decision
-     * @param hardwareSnapshot probed GPU hardware snapshot
-     * @param solvedParameters solved adaptive parameters when probing succeeded
-     * @param minSubgroupSize  minimum Vulkan subgroup size reported by the physical device
-     * @param maxSubgroupSize  maximum Vulkan subgroup size reported by the physical device
+     * @param decision                evaluated backend capability decision
+     * @param hardwareSnapshot        probed GPU hardware snapshot
+     * @param solvedParameters        solved adaptive parameters when probing succeeded
+     * @param minSubgroupSize         minimum Vulkan subgroup size reported by the physical device
+     * @param maxSubgroupSize         maximum Vulkan subgroup size reported by the physical device
+     * @param compressionCapabilities negotiated GPU texture compression capabilities
+     * @param maxSamplerAnisotropy    clamped physical device {@code maxSamplerAnisotropy} limit
      */
     public record ProbeResult(
             CapabilityEvaluator.CapabilityDecision decision,

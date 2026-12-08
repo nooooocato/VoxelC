@@ -26,9 +26,9 @@
 *Goal: 建立间接块分类与同图元免读短路，并以默认值为 `5 (DEBUG_MODE_SHADED)` 的特化常量将生产态 `RASTER_TRANSLUCENT` 压回 `<= 64` VGPR (`Occ >= 50.0%`)。*
 
 - [x] Task: 实现 `16B TileMeta`、`passes/tile_classify.slang` 与 `[numthreads(64,1,1)]` `swizzleQuad8x4(gtid)` `9747b5d`
-- [~] Task: 在 `SpecializationConstants.CONSTANT_IDS[]` 接入 `ID_DEBUG_VIEW_MODE = 6`（**默认值严锁 `5 = DEBUG_MODE_SHADED`**）+ `raster_translucent` 40-bit tie-break 寄存器缓存
-  - [ ] 验证生产 `SHADED` 态 `RASTER_TRANSLUCENT <= 64` VGPR (`Occ >= 50.0%`) 且 `F8` 切换冷特化正常
-- [ ] Task: Phase 3 Verification (`./gradlew build gpuSmoke` + `ShaderStaticMetricsReportTest`)
+- [x] Task: 在 `SpecializationConstants.CONSTANT_IDS[]` 接入 `ID_DEBUG_VIEW_MODE = 6`（**默认值严锁 `5 = DEBUG_MODE_SHADED`**）+ `raster_translucent` 40-bit tie-break 寄存器缓存 `26f1ab3`
+  - [x] 验证生产 `SHADED` 态 `RASTER_TRANSLUCENT <= 64` VGPR (`Occ >= 50.0%`) 且 `F8` 切换冷特化正常 `26f1ab3`
+- [~] Task: Phase 3 Verification (`./gradlew build gpuSmoke` + `ShaderStaticMetricsReportTest`)
 
 ## Phase 4: `BLIT_VOXEL` & `ENV_SKY_CLOUDS` 伪加速大扫除与 GTX 1070 实机签收
 *Goal: 扫清 `3×3` 求逆、`64×64` 变体乘法、128 步云 `%` 取模与近景冗余 `MUFU.RSQ`，完成全门禁真机签收。*

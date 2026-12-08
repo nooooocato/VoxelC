@@ -88,7 +88,8 @@ public final class VulkanFrameExecutor {
         validateUniformSizes(req.frameUniformsBytes(), req.shadingUniformsBytes());
         boolean dispatchSkyClouds = req.skyCloudUniformsBytes() != null
                 && req.pipelines().get(ComputePassId.ENV_SKY_CLOUDS) != null;
-        if (dispatchSkyClouds && req.skyCloudUniformsBytes().remaining() != SkyAndCloudUniformsLayout.BYTE_SIZE) {
+        if (req.skyCloudUniformsBytes() != null
+                && req.skyCloudUniformsBytes().remaining() != SkyAndCloudUniformsLayout.BYTE_SIZE) {
             throw new IllegalArgumentException("Expected " + SkyAndCloudUniformsLayout.BYTE_SIZE
                     + "B SkyAndCloudUniforms, got " + req.skyCloudUniformsBytes().remaining());
         }

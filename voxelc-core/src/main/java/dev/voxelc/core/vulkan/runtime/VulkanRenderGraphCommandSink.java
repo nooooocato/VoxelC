@@ -2,6 +2,7 @@ package dev.voxelc.core.vulkan.runtime;
 
 import dev.voxelc.api.GpuPassId;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.rendergraph.RenderGraphCommandSink;
 import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
@@ -34,6 +35,10 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             new Sync2BarrierEmitter(VulkanSync2::cmdPipelineBarrier2);
     private final ByteBuffer frameUniformsUploadScratch =
             ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer skyCloudFallbackScratch =
+            ByteBuffer.allocateDirect(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final float[] camMatScratch = new float[16];
+    private final float[] invCamMatScratch = new float[16];
     private VulkanFrameExecutor.FrameRecordContext ctx;
     private ByteBuffer frameUniformsBytes;
     private ByteBuffer shadingUniformsBytes;
@@ -122,9 +127,8 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             ByteBuffer patchedFrame = patchFrameFlags(frameUniformsBytes, dispatchSkyClouds, hasVanillaSolidSeed, null);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeFrameUniforms(), 0L, patchedFrame);
             runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeShadingUniforms(), 0L, shadingUniformsBytes);
-            if (dispatchSkyClouds) {
-                runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeSkyCloudUniforms(), 0L, skyCloudUniformsBytes);
-            }
+            ByteBuffer skyUpload = resolveSkyCloudUniformsUpload(skyCloudUniformsBytes, frameUniformsBytes);
+            runtime.writeBufferOrUpdate(ctx.cmd(), runtime.activeSkyCloudUniforms(), 0L, skyUpload);
             VK10.vkCmdFillBuffer(
                     ctx.cmd(), ctx.vr().buffer(EngineGraphResource.OCCLUDED_LIST).buffer(), 0L, Integer.BYTES, 0);
         } else {
@@ -166,6 +170,15 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         frameUniformsUploadScratch.putInt(flagOff, patchedFlags);
         frameUniformsUploadScratch.flip();
         return frameUniformsUploadScratch;
+    }
+
+    private ByteBuffer resolveSkyCloudUniformsUpload(ByteBuffer providedSkyBytes, ByteBuffer frameBytes) {
+        if (providedSkyBytes != null) {
+            return providedSkyBytes;
+        }
+        SkyAndCloudUniformsLayout.writeMinimalInvViewProj(
+                frameBytes, skyCloudFallbackScratch, camMatScratch, invCamMatScratch);
+        return skyCloudFallbackScratch;
     }
 
     private static void emitFallbackImageInitBarrier(VkCommandBuffer cmd, long image) {

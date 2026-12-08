@@ -818,6 +818,10 @@ final class HeadlessVulkanGpuSmokeTest {
 
     private static ByteBuffer createTestSkyUniforms() {
         ByteBuffer buf = ByteBuffer.allocate(SkyAndCloudUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ, 1.0f);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ + 5 * Float.BYTES, 1.0f);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ + 10 * Float.BYTES, 1.0f);
+        buf.putFloat(SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ + 15 * Float.BYTES, 1.0f);
         buf.putInt(SkyAndCloudUniformsLayout.OFFSET_SKY_COLOR_AND_MODE + 12, SkyAndCloudUniformsLayout.SKY_MODE_NONE);
         buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS, SkyAndCloudUniformsLayout.NO_TEX_SLOT);
         buf.putInt(SkyAndCloudUniformsLayout.OFFSET_TEX_SLOTS + 4, SkyAndCloudUniformsLayout.NO_TEX_SLOT);

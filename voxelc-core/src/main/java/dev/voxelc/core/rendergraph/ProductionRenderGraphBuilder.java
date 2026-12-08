@@ -347,14 +347,25 @@ public final class ProductionRenderGraphBuilder {
         DescriptorPlan plan = passId.descriptorPlan();
         boolean readsFrameUniforms =
                 passId != ComputePassId.HIZ_BUILD_PASS_A && passId != ComputePassId.HIZ_BUILD_PASS_B;
+        boolean readsSkyCloudUniforms =
+                passId == ComputePassId.BLIT_VOXEL || passId == ComputePassId.ENV_SKY_CLOUDS;
         List<ResourceUsage> usages = new ArrayList<>(
-                plan.totalBindings() + extraUsages.size() + (readsFrameUniforms ? 1 : 0));
+                plan.totalBindings() + extraUsages.size()
+                        + (readsFrameUniforms ? 1 : 0)
+                        + (readsSkyCloudUniforms ? 1 : 0));
         if (readsFrameUniforms) {
             ResourceAccessMode frameReadMode =
                     EngineGraphResource.U_FRAME.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                             ? ResourceAccessMode.READ_UNIFORM
                             : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
             usages.add(ResourceUsage.of(EngineGraphResource.U_FRAME, frameReadMode));
+        }
+        if (readsSkyCloudUniforms) {
+            ResourceAccessMode skyReadMode =
+                    EngineGraphResource.U_SKY_CLOUD.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                            ? ResourceAccessMode.READ_UNIFORM
+                            : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
+            usages.add(ResourceUsage.of(EngineGraphResource.U_SKY_CLOUD, skyReadMode));
         }
         usages.addAll(extraUsages);
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {

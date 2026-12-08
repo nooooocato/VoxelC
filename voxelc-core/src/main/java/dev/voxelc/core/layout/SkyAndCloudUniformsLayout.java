@@ -417,6 +417,97 @@ public final class SkyAndCloudUniformsLayout {
                         buf.getFloat(byteOffset + OFFSET_CLOUD_GEOM_PARAMS + 12)));
     }
 
+    /**
+     * Inverts a 4x4 column-major matrix using double-precision cofactors with zero heap allocation.
+     * Falls back to identity and returns {@code false} if the matrix is singular.
+     *
+     * @param src source 16-float column-major matrix
+     * @param dst destination 16-float column-major inverse (may alias {@code src} safely)
+     * @return {@code true} if invertible, {@code false} if singular (identity written to {@code dst})
+     */
+    public static boolean invertColumnMajor4x4(float[] src, float[] dst) {
+        double m00 = src[0], m10 = src[1], m20 = src[2], m30 = src[3];
+        double m01 = src[4], m11 = src[5], m21 = src[6], m31 = src[7];
+        double m02 = src[8], m12 = src[9], m22 = src[10], m32 = src[11];
+        double m03 = src[12], m13 = src[13], m23 = src[14], m33 = src[15];
+
+        double a0 = m00 * m11 - m10 * m01;
+        double a1 = m00 * m21 - m20 * m01;
+        double a2 = m00 * m31 - m30 * m01;
+        double a3 = m10 * m21 - m20 * m11;
+        double a4 = m10 * m31 - m30 * m11;
+        double a5 = m20 * m31 - m30 * m21;
+
+        double b0 = m02 * m13 - m12 * m03;
+        double b1 = m02 * m23 - m22 * m03;
+        double b2 = m02 * m33 - m32 * m03;
+        double b3 = m12 * m23 - m22 * m13;
+        double b4 = m12 * m33 - m32 * m13;
+        double b5 = m22 * m33 - m32 * m23;
+
+        double det = a0 * b5 - a1 * b4 + a2 * b3 + a3 * b2 - a4 * b1 + a5 * b0;
+        if (!Double.isFinite(det) || Math.abs(det) < 1e-20) {
+            System.arraycopy(IDENTITY_4X4, 0, dst, 0, 16);
+            return false;
+        }
+        double invDet = 1.0 / det;
+        dst[0] = (float) ((+m11 * b5 - m21 * b4 + m31 * b3) * invDet);
+        dst[1] = (float) ((-m10 * b5 + m20 * b4 - m30 * b3) * invDet);
+        dst[2] = (float) ((+m13 * a5 - m23 * a4 + m33 * a3) * invDet);
+        dst[3] = (float) ((-m12 * a5 + m22 * a4 - m32 * a3) * invDet);
+
+        dst[4] = (float) ((-m01 * b5 + m21 * b2 - m31 * b1) * invDet);
+        dst[5] = (float) ((+m00 * b5 - m20 * b2 + m30 * b1) * invDet);
+        dst[6] = (float) ((-m03 * a5 + m23 * a2 - m33 * a1) * invDet);
+        dst[7] = (float) ((+m02 * a5 - m22 * a2 + m32 * a1) * invDet);
+
+        dst[8] = (float) ((+m01 * b4 - m11 * b2 + m31 * b0) * invDet);
+        dst[9] = (float) ((-m00 * b4 + m10 * b2 - m30 * b0) * invDet);
+        dst[10] = (float) ((+m03 * a4 - m13 * a2 + m33 * a0) * invDet);
+        dst[11] = (float) ((-m02 * a4 + m12 * a2 - m32 * a0) * invDet);
+
+        dst[12] = (float) ((-m01 * b3 + m11 * b1 - m21 * b0) * invDet);
+        dst[13] = (float) ((+m00 * b3 - m10 * b1 + m20 * b0) * invDet);
+        dst[14] = (float) ((-m03 * a3 + m13 * a1 - m23 * a0) * invDet);
+        dst[15] = (float) ((+m02 * a3 - m12 * a1 + m22 * a0) * invDet);
+        return true;
+    }
+
+    /**
+     * Synthesizes a minimal 320B {@code SkyAndCloudUniforms} buffer containing {@code invCamRelViewProj}
+     * inverted from {@code frameUniformsBytes[0..64]} and {@link #SKY_MODE_DISABLED}, so {@code BLIT_VOXEL}
+     * always has a valid inverse view-projection matrix even when {@code ENV_SKY_CLOUDS} is inactive.
+     *
+     * @param frameUniformsBytes 272B {@code FrameUniforms} source buffer
+     * @param dstSkyUniforms     320B little-endian destination buffer (cleared and flipped)
+     * @param srcScratch         reusable 16-float scratch array
+     * @param invScratch         reusable 16-float scratch array
+     */
+    public static void writeMinimalInvViewProj(
+            ByteBuffer frameUniformsBytes,
+            ByteBuffer dstSkyUniforms,
+            float[] srcScratch,
+            float[] invScratch
+    ) {
+        int base = frameUniformsBytes.position() + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ;
+        for (int i = 0; i < 16; i++) {
+            srcScratch[i] = frameUniformsBytes.getFloat(base + i * Float.BYTES);
+        }
+        invertColumnMajor4x4(srcScratch, invScratch);
+        dstSkyUniforms.clear();
+        for (int i = 0; i < BYTE_SIZE; i += Integer.BYTES) {
+            dstSkyUniforms.putInt(i, 0);
+        }
+        for (int i = 0; i < 16; i++) {
+            dstSkyUniforms.putFloat(OFFSET_INV_CAM_REL_VIEW_PROJ + i * Float.BYTES, invScratch[i]);
+        }
+        dstSkyUniforms.putInt(OFFSET_SKY_COLOR_AND_MODE + 12, SKY_MODE_DISABLED);
+        dstSkyUniforms.putInt(OFFSET_TEX_SLOTS, NO_TEX_SLOT);
+        dstSkyUniforms.putInt(OFFSET_TEX_SLOTS + 4, NO_TEX_SLOT);
+        dstSkyUniforms.putInt(OFFSET_TEX_SLOTS + 8, NO_TEX_SLOT);
+        dstSkyUniforms.position(0).limit(BYTE_SIZE);
+    }
+
     private static void putVec4f(ByteBuffer buf, int off, float x, float y, float z, float w) {
         buf.putFloat(off, x);
         buf.putFloat(off + 4, y);

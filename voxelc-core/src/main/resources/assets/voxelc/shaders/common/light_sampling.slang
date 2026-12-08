@@ -24,28 +24,36 @@ float2 unpackLightByte(uint byteVal)
     return float2(float(byteVal & 0xFu), float((byteVal >> 4u) & 0xFu));
 }
 
-public float2 sampleLightGrid(
+public float2 sampleLightGridAtBase(
     StructuredBuffer<uint> lightGridWords,
-    uint lightGridSlot,
+    uint baseSectionWord,
     int3 localCoord)
 {
     let byteIdx = lightGridByteIndex(localCoord);
-    let wordIdx = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION + (byteIdx >> 2u);
+    let wordIdx = baseSectionWord + (byteIdx >> 2u);
     let shift = (byteIdx & 0x3u) * 8u;
     let packedByte = (lightGridWords[wordIdx] >> shift) & 0xFFu;
     return unpackLightByte(packedByte);
 }
 
-// Coalesced 3-voxel X-row read returning (xCenter-1, xCenter, xCenter+1) using at most 1-2 uint32 SSBO loads.
-public void sampleLightGridRow3X(
+public float2 sampleLightGrid(
     StructuredBuffer<uint> lightGridWords,
     uint lightGridSlot,
+    int3 localCoord)
+{
+    return sampleLightGridAtBase(lightGridWords, lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION, localCoord);
+}
+
+// Coalesced 3-voxel X-row read returning (xCenter-1, xCenter, xCenter+1) from a pre-hoisted
+// section base word offset using at most 1-2 uint32 SSBO loads.
+public void sampleLightGridRow3XAtBase(
+    StructuredBuffer<uint> lightGridWords,
+    uint baseSectionWord,
     int xCenter,
     int y,
     int z,
     out float2 rowOut[3])
 {
-    let baseSectionWord = lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION;
     let py = clamp(y + 1, 0, 17);
     let pz = clamp(z + 1, 0, 17);
     let rowBase = uint((py * 18 + pz) * 18);
@@ -69,6 +77,19 @@ public void sampleLightGridRow3X(
     rowOut[0] = unpackLightByte((word0 >> ((b0 & 0x3u) * 8u)) & 0xFFu);
     rowOut[1] = unpackLightByte((word1 >> ((b1 & 0x3u) * 8u)) & 0xFFu);
     rowOut[2] = unpackLightByte((word2 >> ((b2 & 0x3u) * 8u)) & 0xFFu);
+}
+
+// Coalesced 3-voxel X-row read returning (xCenter-1, xCenter, xCenter+1) using at most 1-2 uint32 SSBO loads.
+public void sampleLightGridRow3X(
+    StructuredBuffer<uint> lightGridWords,
+    uint lightGridSlot,
+    int xCenter,
+    int y,
+    int z,
+    out float2 rowOut[3])
+{
+    sampleLightGridRow3XAtBase(
+        lightGridWords, lightGridSlot * LIGHT_GRID_WORDS_PER_SECTION, xCenter, y, z, rowOut);
 }
 
 // Coalesced 4-voxel X-row read returning (x0, x0+1, x0+2, x0+3) as float2[4].

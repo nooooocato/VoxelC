@@ -80,7 +80,7 @@ class RenderpearlCameraAndSectionTest {
         assertEquals(0.75f, FrameUniformsLayout.decodeLodFocalGain(fu.cutoutLodDistances()), 2e-3f);
         assertEquals(ConfigResolver.packCutoutLodParams(config), fu.cutoutLodParams());
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
-                FrameUniformsLayout.decodeCutoutLodFlags(fu.cutoutLodParams()));
+                (fu.cutoutLodParams() >>> 24) & 0xFF);
 
         // Verify equal-pixel-error resolution coupling: 720p (0.5x) < 1440p (1.0x) < 4K (1.5x)
         RenderpearlCameraExtractor.CapturedCameraFrame frame720p = new RenderpearlCameraExtractor.CapturedCameraFrame(
@@ -122,7 +122,7 @@ class RenderpearlCameraAndSectionTest {
         FrameUniformsLayout.FrameUniforms disabledFu = RenderpearlCameraExtractor.buildFrameUniforms(
                 frame, config, 42, 5, 0, 12.5f, 4096.0f
         );
-        assertEquals(0, FrameUniformsLayout.decodeCutoutLodFlags(disabledFu.cutoutLodParams()));
+        assertEquals(0, (disabledFu.cutoutLodParams() >>> 24) & 0xFF);
         assertFalse(FrameUniformsLayout.isNetherEntityLight(disabledFu.flags()));
 
         RenderpearlCameraExtractor.CapturedCameraFrame netherFrame =

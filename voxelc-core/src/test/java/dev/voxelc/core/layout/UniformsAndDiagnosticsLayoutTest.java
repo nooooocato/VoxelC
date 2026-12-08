@@ -62,19 +62,12 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(12, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 4));
         assertEquals(uniforms, FrameUniformsLayout.readFrom(buf, 0));
 
-        // tuningParams.zw Cutout LOD distance and promotion/cull parameter packing
-        int lodDistances = FrameUniformsLayout.packCutoutLodDistances(36, 22, 12, 56);
-        int lodParams = FrameUniformsLayout.packCutoutLodParams(
-                16, 1, 4, FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL);
-        assertEquals(36, FrameUniformsLayout.decodeShell1MaxDist(lodDistances));
-        assertEquals(22, FrameUniformsLayout.decodeShell2MaxDist(lodDistances));
-        assertEquals(12, FrameUniformsLayout.decodeShell3MaxDist(lodDistances));
-        assertEquals(56, FrameUniformsLayout.decodeClutterMaxDist(lodDistances));
-        assertEquals(16, FrameUniformsLayout.decodeOpaquePromoMaxPixels(lodParams));
-        assertEquals(1, FrameUniformsLayout.decodeOverlayCullMaxPixels(lodParams));
-        assertEquals(4, FrameUniformsLayout.decodeDitherHalfBandMeters(lodParams));
-        assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
-                FrameUniformsLayout.decodeCutoutLodFlags(lodParams));
+        // tuningParams.z (lodFocalGain float bits) and tuningParams.w (dither band + master LOD flags)
+        int lodFocalGainBits = FrameUniformsLayout.packLodFocalGain(1.5f);
+        int lodParams = ((FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS & 0xFF) << 16)
+                | ((FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL & 0xFF) << 24);
+        assertEquals(1.5f, FrameUniformsLayout.decodeLodFocalGain(lodFocalGainBits), 1e-6f);
+        assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL, (lodParams >>> 24) & 0xFF);
 
         FrameUniformsLayout.FrameUniforms lodUniforms = FrameUniformsLayout.FrameUniforms.builder()
                 .camRelViewProj(mat)
@@ -85,10 +78,10 @@ class UniformsAndDiagnosticsLayoutTest {
                 .binningAndDebug(2_097_152, 5, 1, FrameUniformsLayout.MAX_RASTER_QUADS)
                 .timingAndClip(12.5f, 0.05f, 0.15f, 10_240.0f)
                 .hiZ(1, 8, 1920, 1080)
-                .lodTuning(24, 12, lodDistances, lodParams)
+                .lodTuning(24, 12, lodFocalGainBits, lodParams)
                 .build();
         FrameUniformsLayout.writeTo(lodUniforms, buf, 0);
-        assertEquals(lodDistances, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 8));
+        assertEquals(lodFocalGainBits, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 8));
         assertEquals(lodParams, buf.getInt(FrameUniformsLayout.OFFSET_TUNING_PARAMS + 12));
         assertEquals(lodUniforms, FrameUniformsLayout.readFrom(buf, 0));
 

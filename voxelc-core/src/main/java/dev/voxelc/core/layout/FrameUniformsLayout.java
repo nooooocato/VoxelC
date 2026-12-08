@@ -532,46 +532,6 @@ public final class FrameUniformsLayout {
         return (Float.isFinite(v) && v > 0.0f) ? Math.clamp(v, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN) : 1.0f;
     }
 
-    public static int packCutoutLodDistances(
-            int shell1MaxDist, int shell2MaxDist, int shell3MaxDist, int clutterMaxDist) {
-        return packUint8x4(
-                "shell1MaxDist", shell1MaxDist,
-                "shell2MaxDist", shell2MaxDist,
-                "shell3MaxDist", shell3MaxDist,
-                "clutterMaxDist", clutterMaxDist);
-    }
-
-    public static int packCutoutLodParams(
-            int opaquePromoMaxPixels, int overlayCullMaxPixels, int ditherHalfBandMeters, int lodFlags) {
-        return packUint8x4(
-                "opaquePromoMaxPixels", opaquePromoMaxPixels,
-                "overlayCullMaxPixels", overlayCullMaxPixels,
-                "ditherHalfBandMeters", ditherHalfBandMeters,
-                "lodFlags", lodFlags);
-    }
-
-    public static int decodeShell1MaxDist(int packed) { return unpackByte(packed, 0); }
-    public static int decodeShell2MaxDist(int packed) { return unpackByte(packed, 1); }
-    public static int decodeShell3MaxDist(int packed) { return unpackByte(packed, 2); }
-    public static int decodeClutterMaxDist(int packed) { return unpackByte(packed, 3); }
-    public static int decodeOpaquePromoMaxPixels(int packed) { return unpackByte(packed, 0); }
-    public static int decodeOverlayCullMaxPixels(int packed) { return unpackByte(packed, 1); }
-    public static int decodeDitherHalfBandMeters(int packed) { return unpackByte(packed, 2); }
-    public static int decodeCutoutLodFlags(int packed) { return unpackByte(packed, 3); }
-
-    private static int packUint8x4(
-            String n0, int v0, String n1, int v1, String n2, int v2, String n3, int v3) {
-        requireField(n0, v0, CUTOUT_PARAM_MAX);
-        requireField(n1, v1, CUTOUT_PARAM_MAX);
-        requireField(n2, v2, CUTOUT_PARAM_MAX);
-        requireField(n3, v3, CUTOUT_PARAM_MAX);
-        return v0 | (v1 << 8) | (v2 << 16) | (v3 << 24);
-    }
-
-    private static int unpackByte(int word, int lane) {
-        return (word >>> (lane * 8)) & CUTOUT_PARAM_MAX;
-    }
-
     private static void requireField(String name, int value, int max) {
         if (value < 0 || value > max) {
             throw new IllegalArgumentException(name + " must be in [0, " + max + "], got " + value);

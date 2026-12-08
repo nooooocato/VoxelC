@@ -51,7 +51,8 @@ public final class ConfigResolver {
     public static int packCutoutLodParams(ConfigTable config) {
         int flags = Objects.requireNonNull(config, "config").getBool(ConfigKey.CUTOUT_LOD_ENABLED)
                 ? FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL : 0;
-        return FrameUniformsLayout.packCutoutLodParams(0, 0, FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS, flags);
+        return ((FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS & 0xFF) << 16)
+                | ((flags & 0xFF) << 24);
     }
 
     private static void setClamped(ConfigTable solver, ConfigKey k, int v) {

@@ -86,6 +86,8 @@ public final class ShaderIsaStore implements ShaderInspectionSink {
         StringBuilder sb = new StringBuilder(1024);
         sb.append("{\"archProfile\":\"").append(MetricsJsonSerializer.escapeJson(profile.id())).append('"');
         sb.append(",\"gpuName\":\"").append(MetricsJsonSerializer.escapeJson(hw.gpuName())).append('"');
+        sb.append(",\"passCatalog\":");
+        MetricsJsonSerializer.appendPassCatalogJson(sb);
         sb.append(",\"compileConfig\":");
         appendCompileConfigJson(sb, compileConfig);
         sb.append(",\"reports\":[");

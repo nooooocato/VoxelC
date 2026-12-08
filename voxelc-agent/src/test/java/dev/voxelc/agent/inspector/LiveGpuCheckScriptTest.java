@@ -266,6 +266,40 @@ class LiveGpuCheckScriptTest {
                 assertEquals(2, runInProcess(runMethod, rawPort, fallbackFailOut));
                 assertTrue(Files.readString(fallbackFailOut)
                         .contains("QUAD_SETUP_DYNAMIC spill/scratch=160 B (instr=0) > baseline 0 B"));
+
+                // Case F: Dynamic passCatalog served by /api/metrics & /api/shader-isa drives timing labels & ISA validation
+                HttpServer dynamicServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+                try {
+                    String dynCatalog = "[{\"ordinal\":0,\"name\":\"SYNTH_PASS_A\",\"displayName\":\"SynthA\",\"shaderPassNames\":[\"SYNTH_PASS_A\"]}]";
+                    dynamicServer.createContext("/api/metrics", ex -> {
+                        byte[] body = ("{\"latest\":{\"viewMode\":\"SHADED\",\"passTimingsMs\":[0.42]},"
+                                + "\"history\":[],\"hardware\":{\"gpuName\":\"MockGPU\"},\"passCatalog\":" + dynCatalog + "}")
+                                .getBytes(StandardCharsets.UTF_8);
+                        ex.getResponseHeaders().set("Content-Type", "application/json");
+                        ex.sendResponseHeaders(200, body.length);
+                        try (OutputStream out = ex.getResponseBody()) {
+                            out.write(body);
+                        }
+                    });
+                    dynamicServer.createContext("/api/shader-isa", ex -> {
+                        byte[] body = ("{\"archProfile\":\"sm_61\",\"passCatalog\":" + dynCatalog
+                                + ",\"reports\":[{\"passName\":\"SYNTH_PASS_A\",\"subgroupSize\":32,\"statistics\":[]}]}")
+                                .getBytes(StandardCharsets.UTF_8);
+                        ex.getResponseHeaders().set("Content-Type", "application/json");
+                        ex.sendResponseHeaders(200, body.length);
+                        try (OutputStream out = ex.getResponseBody()) {
+                            out.write(body);
+                        }
+                    });
+                    dynamicServer.start();
+                    Path dynOut = tempDir.resolve("dynamic-catalog.md");
+                    assertEquals(0, runInProcess(runMethod, dynamicServer.getAddress().getPort(), dynOut));
+                    String dynMd = Files.readString(dynOut);
+                    assertTrue(dynMd.contains("`SYNTH_PASS_A`"),
+                            "LiveGpuCheck must resolve per-pass timing labels dynamically from served passCatalog");
+                } finally {
+                    dynamicServer.stop(0);
+                }
             } finally {
                 rawServer.stop(0);
             }

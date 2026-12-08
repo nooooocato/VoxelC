@@ -76,6 +76,8 @@ public final class MetricsJsonSerializer {
         sb.append(serializeHardware(hardware == null ? HardwareSnapshot.UNKNOWN : hardware));
         sb.append(",\"passOrdinals\":");
         appendPassOrdinalsJson(sb);
+        sb.append(",\"passCatalog\":");
+        appendPassCatalogJson(sb);
         sb.append('}');
         return sb.toString();
     }
@@ -94,6 +96,36 @@ public final class MetricsJsonSerializer {
             }
         }
         sb.append('}');
+    }
+
+    /**
+     * Appends the ordered canonical {@link GpuPassId} catalog as a JSON array so external tools
+     * (such as {@code tools/LiveGpuCheck.java}) never hardcode duplicate pass-name lists.
+     */
+    public static void appendPassCatalogJson(StringBuilder sb) {
+        sb.append('[');
+        GpuPassId[] passes = GpuPassId.values();
+        for (int i = 0; i < passes.length; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            GpuPassId pass = passes[i];
+            sb.append("{\"ordinal\":").append(pass.ordinal())
+                    .append(",\"name\":\"").append(escapeJson(pass.name())).append('"')
+                    .append(",\"displayName\":\"").append(escapeJson(pass.displayName())).append('"')
+                    .append(",\"hasHardwareQueries\":").append(pass.hasHardwareQueries())
+                    .append(",\"includedInGpuTotal\":").append(pass.includedInGpuTotal())
+                    .append(",\"shaderPassNames\":[");
+            List<String> names = pass.shaderPassNames();
+            for (int j = 0; j < names.size(); j++) {
+                if (j > 0) {
+                    sb.append(',');
+                }
+                sb.append('"').append(escapeJson(names.get(j))).append('"');
+            }
+            sb.append("]}");
+        }
+        sb.append(']');
     }
 
     /**

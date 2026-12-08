@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -19,36 +20,13 @@ import java.util.TreeMap;
 /**
  * L3 live GPU telemetry &amp; pipeline ISA verification script against {@code voxelc-agent}'s Web Inspector.
  *
- * <p>Uses a dependency-free recursive-descent JSON parser ({@link MiniJson}), trusts server-side
- * {@code analysis} when present (NVIDIA/AMD/Intel/UNMODELED) and applies cross-vendor fallbacks
- * otherwise, and fails non-zero if a live server reports 0 pipelines unless {@code --allow-empty-isa}
- * is specified.
+ * <p>Uses a dependency-free recursive-descent JSON parser ({@link MiniJson}), dynamically consumes
+ * the server-served {@code passCatalog} from {@code /api/metrics} &amp; {@code /api/shader-isa},
+ * trusts server-side {@code analysis} when present (NVIDIA/AMD/Intel/UNMODELED) and applies
+ * cross-vendor fallbacks otherwise, and fails non-zero if a live server reports 0 pipelines unless
+ * {@code --allow-empty-isa} is specified.
  */
 public final class LiveGpuCheck {
-
-    private static final String[] PASS_NAMES = {
-            "CLEAR",
-            "QUAD_SETUP",
-            "TILE_PREFIX_SUM",
-            "TILE_SCATTER",
-            "RASTER_LARRABEE",
-            "HIZ_BUILD",
-            "PHASE2",
-            "BLIT_VOXEL",
-            "BLIT_GENERAL",
-            "TRANSLUCENT",
-            "RESOLVE",
-            "DEBUG_BLIT",
-            "FRAME_SPAN",
-            "QUAD_SETUP_DYNAMIC",
-            "TRANSFER",
-            "QUAD_SETUP_GENERAL",
-            "POST_PROCESS",
-            "ENV_SKY_CLOUDS",
-            "HAND_SUBFRAME",
-            "SEED_VANILLA_SOLID",
-            "TILE_CLASSIFY"
-    };
 
     /** Stage 1+ enforces strict 0 B local/scratch memory repo-wide across all compute passes. */
     private static final Set<String> KNOWN_DYNAMIC_LOCAL_ARRAY_PASSES = Set.of();
@@ -111,6 +89,12 @@ public final class LiveGpuCheck {
         Map<String, Object> hardware = optObject(metricsRoot.get("hardware"));
         Map<String, Object> compileConfig = optObject(isaRoot.get("compileConfig"));
         List<Object> reports = optArray(isaRoot.get("reports"));
+        List<Object> servedCatalog = optArray(metricsRoot.get("passCatalog"));
+        if (servedCatalog == null) {
+            servedCatalog = optArray(isaRoot.get("passCatalog"));
+        }
+        Map<Integer, String> ordinalPassNames = parseOrderedPassNames(servedCatalog);
+        Set<String> catalogShaderPassNames = parseKnownShaderPassNames(servedCatalog);
 
         StringBuilder md = new StringBuilder(2048);
         md.append("# Live GPU Check (`127.0.0.1:").append(port).append("`)\n\n");
@@ -140,7 +124,7 @@ public final class LiveGpuCheck {
                 .append("` | **handQuadCount**: `").append(numOrStr(latest, "handQuadCount", "0")).append("`\n");
         md.append("- **bottleneck**: `").append(strVal(latest, "bottleneck", "null")).append("`\n\n");
 
-        appendPerPassTimings(md, latest);
+        appendPerPassTimings(md, latest, ordinalPassNames);
 
         md.append("## Pipeline ISA & Register Audit (`/api/shader-isa`)\n\n");
         if (reports == null || reports.isEmpty()) {
@@ -242,6 +226,9 @@ public final class LiveGpuCheck {
             if (sgprFail) {
                 violations.add(passName + " SGPR=" + sgpr + " > arch cap for " + archProfile);
             }
+            if (!catalogShaderPassNames.isEmpty() && !catalogShaderPassNames.contains(passName)) {
+                violations.add(passName + " is not registered in served GpuPassId passCatalog");
+            }
 
             String occStr = "N/A (unmodeled)";
             if (analysis != null && Boolean.TRUE.equals(analysis.get("modeled"))
@@ -338,7 +325,53 @@ public final class LiveGpuCheck {
         md.append('\n');
     }
 
-    private static void appendPerPassTimings(StringBuilder md, Map<String, Object> latest) {
+    private static Map<Integer, String> parseOrderedPassNames(List<Object> catalog) {
+        Map<Integer, String> out = new TreeMap<>();
+        if (catalog == null) {
+            return out;
+        }
+        for (int i = 0; i < catalog.size(); i++) {
+            Map<String, Object> entry = optObject(catalog.get(i));
+            if (entry == null) {
+                continue;
+            }
+            int ordinal = (int) asLong(entry.get("ordinal"), i);
+            String name = strVal(entry, "name", "PASS_" + ordinal);
+            out.put(ordinal, name);
+        }
+        return out;
+    }
+
+    private static Set<String> parseKnownShaderPassNames(List<Object> catalog) {
+        Set<String> known = new HashSet<>();
+        if (catalog == null) {
+            return known;
+        }
+        for (Object item : catalog) {
+            Map<String, Object> entry = optObject(item);
+            if (entry == null) {
+                continue;
+            }
+            String name = strVal(entry, "name", "");
+            if (!name.isEmpty()) {
+                known.add(name);
+            }
+            List<Object> shaderNames = optArray(entry.get("shaderPassNames"));
+            if (shaderNames != null) {
+                for (Object sn : shaderNames) {
+                    if (sn != null && !sn.toString().isEmpty()) {
+                        known.add(sn.toString());
+                    }
+                }
+            }
+        }
+        return known;
+    }
+
+    private static void appendPerPassTimings(
+            StringBuilder md,
+            Map<String, Object> latest,
+            Map<Integer, String> ordinalPassNames) {
         md.append("## Per-Pass GPU Timings\n\n");
         List<Object> passTimings = latest != null ? optArray(latest.get("passTimingsMs")) : null;
         if (passTimings == null || passTimings.isEmpty()) {
@@ -346,11 +379,11 @@ public final class LiveGpuCheck {
             return;
         }
         StringBuilder rows = new StringBuilder();
-        int count = Math.min(PASS_NAMES.length, passTimings.size());
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < passTimings.size(); i++) {
             Object val = passTimings.get(i);
             if (val instanceof Number n) {
-                rows.append("| ").append(i).append(" | `").append(PASS_NAMES[i]).append("` | ")
+                String label = ordinalPassNames.getOrDefault(i, "PASS_" + i);
+                rows.append("| ").append(i).append(" | `").append(label).append("` | ")
                         .append(String.format(Locale.ROOT, "%.4f", n.doubleValue())).append(" |\n");
             }
         }

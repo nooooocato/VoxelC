@@ -45,31 +45,38 @@ class ApiContractsTest {
     }
 
     @Test
-    void gpuPassIdDefinesExactTwentyOneCanonicalPassesAndTelemetryHelpers() {
-        assertEquals(21, GpuPassId.COUNT);
+    void gpuPassIdDefinesValidCanonicalPassCatalogAndTelemetryHelpers() {
+        assertEquals(GpuPassId.values().length, GpuPassId.COUNT);
         assertEquals(GpuPassId.COUNT, FrameTelemetryRecord.PASS_COUNT);
+        assertTrue(GpuPassId.COUNT > 0 && GpuPassId.COUNT <= 32,
+                "GpuPassId.COUNT must fit inside the 32-bit measuredPassesMask");
         assertEquals(0, GpuPassId.CLEAR.ordinal());
-        assertEquals(14, GpuPassId.TRANSFER.ordinal());
-        assertEquals(18, GpuPassId.HAND_SUBFRAME.ordinal());
-        assertEquals(19, GpuPassId.SEED_VANILLA_SOLID.ordinal());
-        assertEquals(20, GpuPassId.valueOf("TILE_CLASSIFY").ordinal());
         assertFalse(GpuPassId.POST_PROCESS.hasHardwareQueries());
         assertTrue(GpuPassId.TRANSFER.hasHardwareQueries());
         assertTrue(GpuPassId.SEED_VANILLA_SOLID.hasHardwareQueries());
-        assertTrue(GpuPassId.valueOf("TILE_CLASSIFY").hasHardwareQueries());
+        assertTrue(GpuPassId.TILE_CLASSIFY.hasHardwareQueries());
         assertFalse(GpuPassId.HIZ_BUILD.includedInGpuTotal());
         assertFalse(GpuPassId.FRAME_SPAN.includedInGpuTotal());
         assertFalse(GpuPassId.HAND_SUBFRAME.includedInGpuTotal());
         assertTrue(GpuPassId.ENV_SKY_CLOUDS.includedInGpuTotal());
         assertTrue(GpuPassId.SEED_VANILLA_SOLID.includedInGpuTotal());
-        assertTrue(GpuPassId.valueOf("TILE_CLASSIFY").includedInGpuTotal());
+        assertTrue(GpuPassId.TILE_CLASSIFY.includedInGpuTotal());
+        assertTrue(GpuPassId.RASTER_LARRABEE.shaderPassNames().contains("RASTER_LARRABEE_CUTOUT"));
+        assertTrue(GpuPassId.HIZ_BUILD.shaderPassNames().containsAll(List.of("HIZ_BUILD_PASS_A", "HIZ_BUILD_PASS_B")));
         assertEquals(List.of("RASTER_TRANSLUCENT"), GpuPassId.TRANSLUCENT.shaderPassNames());
         assertEquals(List.of("SEED_VANILLA_SOLID"), GpuPassId.SEED_VANILLA_SOLID.shaderPassNames());
-        assertEquals(List.of("TILE_CLASSIFY"), GpuPassId.valueOf("TILE_CLASSIFY").shaderPassNames());
-        assertTrue(GpuPassId.HIZ_BUILD.shaderPassNames().contains("HIZ_BUILD_PASS_A"));
+        assertEquals(List.of("TILE_CLASSIFY"), GpuPassId.TILE_CLASSIFY.shaderPassNames());
         assertEquals(List.of("HAND_SUBFRAME"), GpuPassId.HAND_SUBFRAME.shaderPassNames());
+
+        java.util.Set<String> seenShaderNames = new java.util.HashSet<>();
         for (GpuPassId pass : GpuPassId.values()) {
             assertEquals(1 << pass.ordinal(), pass.bit());
+            assertFalse(pass.displayName().isBlank(), "Blank displayName on " + pass);
+            for (String shaderName : pass.shaderPassNames()) {
+                assertFalse(shaderName.isBlank(), "Blank shaderPassName on " + pass);
+                assertTrue(seenShaderNames.add(shaderName),
+                        "Duplicate shaderPassName across GpuPassId: " + shaderName);
+            }
         }
     }
 

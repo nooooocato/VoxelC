@@ -2,8 +2,8 @@ package dev.voxelc.testutil;
 
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import java.util.Objects;
 
 /**
@@ -12,65 +12,46 @@ import java.util.Objects;
  */
 public final class FakeClientHost implements ControlHostBridge {
 
-    private DebugViewMode viewMode = DebugViewMode.OFF;
-    private boolean manualSuppression;
+    private final ConfigTable config = ConfigTable.defaults();
+    private final ConfigTable defaults = ConfigTable.defaults();
     private boolean levelLoaded = true;
     private boolean reloadSucceeds = true;
     private int rebuildCount;
     private int reloadCount;
     private int resetCount;
-    private final Map<String, Object> configValues = new LinkedHashMap<>();
-    private final Map<String, Object> configDefaults = new LinkedHashMap<>();
 
     /** Creates a fake client host initialized to {@link DebugViewMode#OFF}. */
     public FakeClientHost() {
-        configDefaults.put("viewMode", DebugViewMode.OFF.name());
-        configValues.putAll(configDefaults);
+        defaults.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
+        config.copyFrom(defaults);
     }
 
-    /** Configures whether a client level is loaded (controls {@link #rebuildSections()} return value). */
     public FakeClientHost levelLoaded(boolean loaded) {
         this.levelLoaded = loaded;
         return this;
     }
 
-    /** Configures whether {@link #reloadShaders()} succeeds. */
     public FakeClientHost reloadSucceeds(boolean succeeds) {
         this.reloadSucceeds = succeeds;
         return this;
     }
 
-    /** Sets manual vanilla suppression flag. */
     public FakeClientHost manualSuppression(boolean suppressed) {
-        this.manualSuppression = suppressed;
+        config.setBool(ConfigKey.SUPPRESS_VANILLA_FULL_BLOCKS, suppressed, ConfigKey.LAYER_SESSION);
         return this;
     }
 
-    /** Returns total number of {@link #rebuildSections()} calls. */
-    public int rebuildCount() {
-        return rebuildCount;
-    }
-
-    /** Returns total number of {@link #reloadShaders()} calls. */
-    public int reloadCount() {
-        return reloadCount;
-    }
-
-    /** Returns total number of {@link #resetDefaults()} calls. */
-    public int resetCount() {
-        return resetCount;
-    }
+    public int rebuildCount() { return rebuildCount; }
+    public int reloadCount() { return reloadCount; }
+    public int resetCount() { return resetCount; }
 
     @Override
-    public DebugViewMode viewMode() {
-        return viewMode;
-    }
+    public DebugViewMode viewMode() { return config.getViewMode(); }
 
     @Override
     public void setViewMode(DebugViewMode mode) {
         boolean before = isVanillaSuppressionEffective();
-        this.viewMode = Objects.requireNonNull(mode, "mode");
-        configValues.put("viewMode", mode.name());
+        config.setViewMode(Objects.requireNonNull(mode, "mode"), ConfigKey.LAYER_SESSION);
         if (before != isVanillaSuppressionEffective()) {
             rebuildSections();
         }
@@ -78,7 +59,7 @@ public final class FakeClientHost implements ControlHostBridge {
 
     @Override
     public boolean isVanillaSuppressionEffective() {
-        return viewMode.autoSuppressesVanilla() || (viewMode.isOverlay() && manualSuppression);
+        return config.isVanillaSuppressionEffective();
     }
 
     @Override
@@ -97,10 +78,7 @@ public final class FakeClientHost implements ControlHostBridge {
     public boolean resetDefaults() {
         resetCount++;
         boolean before = isVanillaSuppressionEffective();
-        this.viewMode = DebugViewMode.OFF;
-        this.manualSuppression = false;
-        configValues.clear();
-        configValues.putAll(configDefaults);
+        config.copyFrom(defaults);
         if (before != isVanillaSuppressionEffective()) {
             rebuildSections();
         }
@@ -108,28 +86,15 @@ public final class FakeClientHost implements ControlHostBridge {
     }
 
     @Override
-    public Map<String, Object> configValues() {
-        return Map.copyOf(configValues);
-    }
+    public int[] configRawBits() { return config.snapshotRawBits(); }
 
     @Override
-    public Map<String, Object> configDefaults() {
-        return Map.copyOf(configDefaults);
-    }
+    public int[] configDefaultBits() { return defaults.snapshotRawBits(); }
 
     @Override
-    public boolean applyConfigPatch(Map<String, Object> patch) {
-        Objects.requireNonNull(patch, "patch");
+    public boolean applyConfigRawPatch(int[] rawBits, long presentMask) {
         boolean before = isVanillaSuppressionEffective();
-        configValues.putAll(patch);
-        Object rawMode = patch.get("viewMode");
-        if (rawMode instanceof String s) {
-            DebugViewMode.fromNameIgnoreCase(s).ifPresent(m -> this.viewMode = m);
-        }
-        Object rawSuppress = patch.get("suppressVanillaFullBlocks");
-        if (rawSuppress instanceof Boolean b) {
-            this.manualSuppression = b;
-        }
+        config.applyRawPatch(rawBits, presentMask, ConfigKey.LAYER_SESSION);
         if (before != isVanillaSuppressionEffective()) {
             rebuildSections();
         }

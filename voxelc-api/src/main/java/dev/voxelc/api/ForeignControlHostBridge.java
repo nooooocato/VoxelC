@@ -2,12 +2,11 @@ package dev.voxelc.api;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * Cross-ClassLoader {@link ControlHostBridge} adapter translating {@link DebugViewMode} enums and
- * runtime control actions between the agent and child-first mod {@link ClassLoader}s.
+ * primitive {@code int[]}/{@code long} configuration payloads between the agent and child-first
+ * mod {@link ClassLoader}s.
  */
 final class ForeignControlHostBridge implements ControlHostBridge {
 
@@ -18,9 +17,10 @@ final class ForeignControlHostBridge implements ControlHostBridge {
     private final Method rebuildMethod;
     private final Method reloadMethod;
     private final Method resetMethod;
-    private final Method configValuesMethod;
-    private final Method configDefaultsMethod;
-    private final Method applyPatchMethod;
+    private final Method configRawBitsMethod;
+    private final Method configDefaultBitsMethod;
+    private final Method configClampedMaskMethod;
+    private final Method applyRawPatchMethod;
     private final Method inspectCrosshairMethod;
 
     ForeignControlHostBridge(Object delegate) {
@@ -33,18 +33,21 @@ final class ForeignControlHostBridge implements ControlHostBridge {
             this.rebuildMethod = DiagnosticsSpiBridge.findMethod(cls, "rebuildSections", 0);
             this.reloadMethod = DiagnosticsSpiBridge.findMethod(cls, "reloadShaders", 0);
             this.resetMethod = DiagnosticsSpiBridge.findMethod(cls, "resetDefaults", 0);
-            this.configValuesMethod = DiagnosticsSpiBridge.findMethod(cls, "configValues", 0);
-            this.configDefaultsMethod = DiagnosticsSpiBridge.findMethod(cls, "configDefaults", 0);
-            this.applyPatchMethod = DiagnosticsSpiBridge.findMethod(cls, "applyConfigPatch", 1);
-            Method inspectMethod;
-            try {
-                inspectMethod = DiagnosticsSpiBridge.findMethod(cls, "inspectCrosshair", 0);
-            } catch (NoSuchMethodException _) {
-                inspectMethod = null;
-            }
-            this.inspectCrosshairMethod = inspectMethod;
+            this.configRawBitsMethod = DiagnosticsSpiBridge.findMethod(cls, "configRawBits", 0);
+            this.configDefaultBitsMethod = DiagnosticsSpiBridge.findMethod(cls, "configDefaultBits", 0);
+            this.configClampedMaskMethod = findOptional(cls, "configClampedMask", 0);
+            this.applyRawPatchMethod = DiagnosticsSpiBridge.findMethod(cls, "applyConfigRawPatch", 2);
+            this.inspectCrosshairMethod = findOptional(cls, "inspectCrosshair", 0);
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("Incompatible foreign ControlHostBridge", e);
+        }
+    }
+
+    private static Method findOptional(Class<?> cls, String name, int paramCount) {
+        try {
+            return DiagnosticsSpiBridge.findMethod(cls, name, paramCount);
+        } catch (NoSuchMethodException _) {
+            return null;
         }
     }
 
@@ -70,58 +73,51 @@ final class ForeignControlHostBridge implements ControlHostBridge {
     }
 
     @Override
-    public boolean isVanillaSuppressionEffective() {
-        return invokeBool(suppressionMethod);
-    }
+    public boolean isVanillaSuppressionEffective() { return invokeBool(suppressionMethod); }
 
     @Override
-    public boolean rebuildSections() {
-        return invokeBool(rebuildMethod);
-    }
+    public boolean rebuildSections() { return invokeBool(rebuildMethod); }
 
     @Override
-    public boolean reloadShaders() {
-        return invokeBool(reloadMethod);
-    }
+    public boolean reloadShaders() { return invokeBool(reloadMethod); }
 
     @Override
-    public boolean resetDefaults() {
-        return invokeBool(resetMethod);
-    }
+    public boolean resetDefaults() { return invokeBool(resetMethod); }
 
     @Override
-    @SuppressWarnings("unchecked")
-    public Map<String, Object> configValues() {
+    public int[] configRawBits() {
         try {
-            return (Map<String, Object>) configValuesMethod.invoke(delegate);
+            return (int[]) configRawBitsMethod.invoke(delegate);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
     }
 
     @Override
-    @SuppressWarnings("unchecked")
-    public Map<String, Object> configDefaults() {
+    public int[] configDefaultBits() {
         try {
-            return (Map<String, Object>) configDefaultsMethod.invoke(delegate);
+            return (int[]) configDefaultBitsMethod.invoke(delegate);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
     }
 
     @Override
-    public boolean applyConfigPatch(Map<String, Object> patch) {
+    public long configClampedMask() {
+        if (configClampedMaskMethod == null) {
+            return 0L;
+        }
         try {
-            Map<String, Object> converted = new LinkedHashMap<>(patch.size());
-            ClassLoader targetLoader = delegate.getClass().getClassLoader();
-            for (Map.Entry<String, Object> entry : patch.entrySet()) {
-                Object val = entry.getValue();
-                if (val instanceof DebugViewMode mode) {
-                    val = DiagnosticsSpiBridge.convertEnumByName(mode, targetLoader, DebugViewMode.class.getName());
-                }
-                converted.put(entry.getKey(), val);
-            }
-            return (boolean) applyPatchMethod.invoke(delegate, converted);
+            return (long) configClampedMaskMethod.invoke(delegate);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public boolean applyConfigRawPatch(int[] rawBits, long presentMask) {
+        try {
+            return (boolean) applyRawPatchMethod.invoke(delegate, rawBits, presentMask);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause();
             if (cause instanceof RuntimeException re) {

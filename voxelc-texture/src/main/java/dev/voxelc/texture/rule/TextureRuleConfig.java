@@ -1,5 +1,11 @@
 package dev.voxelc.texture.rule;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSyntaxException;
 import dev.voxelc.api.SpriteCompressionProfile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -161,18 +167,26 @@ public record TextureRuleConfig(
      * @throws IllegalArgumentException if syntax, types, enum names, or numeric bounds are invalid
      */
     public static TextureRuleConfig parseJson(String json) {
-        Object parsed = MiniJsonParser.parse(json);
-        Map<String, Object> root = requireObject(parsed, "root");
+        if (json == null) {
+            throw new IllegalArgumentException("JSON input must not be null");
+        }
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(json);
+        } catch (JsonSyntaxException ex) {
+            throw new IllegalArgumentException("Invalid JSON syntax: " + ex.getMessage(), ex);
+        }
+        JsonObject root = requireObject(parsed, "root");
         Defaults defaults = parseDefaults(root.get("defaults"));
 
         List<RuleOverride> wildcards = new ArrayList<>();
         Map<String, RuleOverride> exacts = new LinkedHashMap<>();
 
-        Object overridesRaw = root.get("overrides");
-        if (overridesRaw != null) {
-            List<Object> list = requireArray(overridesRaw, "overrides");
+        JsonElement overridesRaw = root.get("overrides");
+        if (overridesRaw != null && !overridesRaw.isJsonNull()) {
+            JsonArray list = requireArray(overridesRaw, "overrides");
             for (int i = 0; i < list.size(); i++) {
-                Map<String, Object> obj = requireObject(list.get(i), "overrides[" + i + "]");
+                JsonObject obj = requireObject(list.get(i), "overrides[" + i + "]");
                 String match = requireString(obj.get("match"), "overrides[" + i + "].match");
                 RuleOverride override = parseOverrideFields(match, obj, "overrides[" + i + "]");
                 if (override.isWildcard()) {
@@ -183,12 +197,12 @@ public record TextureRuleConfig(
             }
         }
 
-        Object exactsRaw = root.get("exactOverrides");
-        if (exactsRaw != null) {
-            Map<String, Object> exactMap = requireObject(exactsRaw, "exactOverrides");
-            for (Map.Entry<String, Object> entry : exactMap.entrySet()) {
+        JsonElement exactsRaw = root.get("exactOverrides");
+        if (exactsRaw != null && !exactsRaw.isJsonNull()) {
+            JsonObject exactMap = requireObject(exactsRaw, "exactOverrides");
+            for (Map.Entry<String, JsonElement> entry : exactMap.entrySet()) {
                 String spriteKey = entry.getKey();
-                Map<String, Object> obj = requireObject(entry.getValue(), "exactOverrides." + spriteKey);
+                JsonObject obj = requireObject(entry.getValue(), "exactOverrides." + spriteKey);
                 RuleOverride override = parseOverrideFields(spriteKey, obj, "exactOverrides." + spriteKey);
                 exacts.put(spriteKey, override);
             }
@@ -216,11 +230,11 @@ public record TextureRuleConfig(
         }
     }
 
-    private static Defaults parseDefaults(Object raw) {
-        if (raw == null) {
+    private static Defaults parseDefaults(JsonElement raw) {
+        if (raw == null || raw.isJsonNull()) {
             return Defaults.STANDARD;
         }
-        Map<String, Object> obj = requireObject(raw, "defaults");
+        JsonObject obj = requireObject(raw, "defaults");
         Defaults base = Defaults.STANDARD;
 
         int losslessMaxRes = optionalInt(obj, "losslessMaxRes", base.losslessMaxRes(), "defaults");
@@ -235,9 +249,9 @@ public record TextureRuleConfig(
         int macroCellSize = optionalInt(obj, "macroBlockCellSize", base.macroBlockCellSize(), "defaults");
         int macroMaxMip = optionalInt(obj, "macroBlockMaxMipThreshold", base.macroBlockMaxMipThreshold(), "defaults");
 
-        Object macroRaw = obj.get("macroBlock");
-        if (macroRaw != null) {
-            Map<String, Object> macroObj = requireObject(macroRaw, "defaults.macroBlock");
+        JsonElement macroRaw = obj.get("macroBlock");
+        if (macroRaw != null && !macroRaw.isJsonNull()) {
+            JsonObject macroObj = requireObject(macroRaw, "defaults.macroBlock");
             macroEnabled = optionalBool(macroObj, "enabled", macroEnabled, "defaults.macroBlock");
             macroMinRes = optionalInt(macroObj, "enabledMinRes", macroMinRes, "defaults.macroBlock");
             macroCellSize = optionalInt(macroObj, "cellSize", macroCellSize, "defaults.macroBlock");
@@ -256,7 +270,7 @@ public record TextureRuleConfig(
         );
     }
 
-    private static RuleOverride parseOverrideFields(String match, Map<String, Object> obj, String path) {
+    private static RuleOverride parseOverrideFields(String match, JsonObject obj, String path) {
         SpriteCompressionProfile color = optionalProfile(obj, "colorProfile", null, path);
         SpriteCompressionProfile alpha = optionalProfile(obj, "alphaProfile", null, path);
         Boolean macroEnabled = optionalNullableBool(obj, "macroBlockEnabled", path);
@@ -265,69 +279,56 @@ public record TextureRuleConfig(
         Float alphaCutoff = optionalNullableFloat(obj, "alphaCutoff", path);
         String debugTarget = optionalNullableString(obj, "debugTargetOverride", path);
 
-        Object macroRaw = obj.get("macroBlock");
-        if (macroRaw != null) {
-            Map<String, Object> macroObj = requireObject(macroRaw, path + ".macroBlock");
+        JsonElement macroRaw = obj.get("macroBlock");
+        if (macroRaw != null && !macroRaw.isJsonNull()) {
+            JsonObject macroObj = requireObject(macroRaw, path + ".macroBlock");
             Boolean nestedEnabled = optionalNullableBool(macroObj, "enabled", path + ".macroBlock");
             Integer nestedCell = optionalNullableInt(macroObj, "cellSize", path + ".macroBlock");
             Integer nestedMaxMip = optionalNullableInt(macroObj, "maxMipThreshold", path + ".macroBlock");
-            if (nestedEnabled != null) {
-                macroEnabled = nestedEnabled;
-            }
-            if (nestedCell != null) {
-                macroCell = nestedCell;
-            }
-            if (nestedMaxMip != null) {
-                macroMaxMip = nestedMaxMip;
-            }
+            if (nestedEnabled != null) { macroEnabled = nestedEnabled; }
+            if (nestedCell != null) { macroCell = nestedCell; }
+            if (nestedMaxMip != null) { macroMaxMip = nestedMaxMip; }
         }
 
         return new RuleOverride(match, color, alpha, macroEnabled, macroCell, macroMaxMip, alphaCutoff, debugTarget);
     }
 
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> requireObject(Object raw, String path) {
-        if (raw instanceof Map<?, ?> map) {
-            return (Map<String, Object>) map;
+    private static JsonObject requireObject(JsonElement raw, String path) {
+        if (raw != null && raw.isJsonObject()) {
+            return raw.getAsJsonObject();
         }
         throw new IllegalArgumentException(path + " must be a JSON object");
     }
 
-    @SuppressWarnings("unchecked")
-    private static List<Object> requireArray(Object raw, String path) {
-        if (raw instanceof List<?> list) {
-            return (List<Object>) list;
+    private static JsonArray requireArray(JsonElement raw, String path) {
+        if (raw != null && raw.isJsonArray()) {
+            return raw.getAsJsonArray();
         }
         throw new IllegalArgumentException(path + " must be a JSON array");
     }
 
-    private static String requireString(Object raw, String path) {
-        if (raw instanceof String s && !s.isBlank()) {
-            return s;
+    private static String requireString(JsonElement raw, String path) {
+        if (raw instanceof JsonPrimitive p && p.isString() && !p.getAsString().isBlank()) {
+            return p.getAsString();
         }
         throw new IllegalArgumentException(path + " must be a non-blank string");
     }
 
-    private static String optionalNullableString(Map<String, Object> obj, String key, String path) {
-        Object raw = obj.get(key);
-        if (raw == null) {
-            return null;
-        }
-        if (raw instanceof String s) {
-            return s;
-        }
+    private static String optionalNullableString(JsonObject obj, String key, String path) {
+        JsonElement raw = obj.get(key);
+        if (raw == null || raw.isJsonNull()) { return null; }
+        if (raw instanceof JsonPrimitive p && p.isString()) { return p.getAsString(); }
         throw new IllegalArgumentException(path + "." + key + " must be a string");
     }
 
     private static SpriteCompressionProfile optionalProfile(
-            Map<String, Object> obj, String key, SpriteCompressionProfile fallback, String path) {
-        Object raw = obj.get(key);
-        if (raw == null) {
-            return fallback;
-        }
-        if (!(raw instanceof String s)) {
+            JsonObject obj, String key, SpriteCompressionProfile fallback, String path) {
+        JsonElement raw = obj.get(key);
+        if (raw == null || raw.isJsonNull()) { return fallback; }
+        if (!(raw instanceof JsonPrimitive p && p.isString())) {
             throw new IllegalArgumentException(path + "." + key + " must be a profile string");
         }
+        String s = p.getAsString();
         try {
             return SpriteCompressionProfile.valueOf(s.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
@@ -337,51 +338,48 @@ public record TextureRuleConfig(
         }
     }
 
-    private static boolean optionalBool(Map<String, Object> obj, String key, boolean fallback, String path) {
+    private static boolean optionalBool(JsonObject obj, String key, boolean fallback, String path) {
         Boolean parsed = optionalNullableBool(obj, key, path);
         return parsed != null ? parsed : fallback;
     }
 
-    private static Boolean optionalNullableBool(Map<String, Object> obj, String key, String path) {
-        Object raw = obj.get(key);
-        if (raw == null) {
-            return null;
-        }
-        if (raw instanceof Boolean b) {
-            return b;
-        }
+    private static Boolean optionalNullableBool(JsonObject obj, String key, String path) {
+        JsonElement raw = obj.get(key);
+        if (raw == null || raw.isJsonNull()) { return null; }
+        if (raw instanceof JsonPrimitive p && p.isBoolean()) { return p.getAsBoolean(); }
         throw new IllegalArgumentException(path + "." + key + " must be a boolean");
     }
 
-    private static int optionalInt(Map<String, Object> obj, String key, int fallback, String path) {
+    private static int optionalInt(JsonObject obj, String key, int fallback, String path) {
         Integer parsed = optionalNullableInt(obj, key, path);
         return parsed != null ? parsed : fallback;
     }
 
-    private static Integer optionalNullableInt(Map<String, Object> obj, String key, String path) {
-        Object raw = obj.get(key);
-        if (raw == null) {
-            return null;
-        }
-        if (raw instanceof Long l) {
-            return Math.toIntExact(l);
+    private static Integer optionalNullableInt(JsonObject obj, String key, String path) {
+        JsonElement raw = obj.get(key);
+        if (raw == null || raw.isJsonNull()) { return null; }
+        if (raw instanceof JsonPrimitive p && p.isNumber()) {
+            String text = p.getAsString();
+            if (text.indexOf('.') < 0 && text.indexOf('e') < 0 && text.indexOf('E') < 0) {
+                try {
+                    return Math.toIntExact(Long.parseLong(text));
+                } catch (NumberFormatException | ArithmeticException _) {
+                    // Fall through to throw
+                }
+            }
         }
         throw new IllegalArgumentException(path + "." + key + " must be an integer");
     }
 
-    private static float optionalFloat(Map<String, Object> obj, String key, float fallback, String path) {
+    private static float optionalFloat(JsonObject obj, String key, float fallback, String path) {
         Float parsed = optionalNullableFloat(obj, key, path);
         return parsed != null ? parsed : fallback;
     }
 
-    private static Float optionalNullableFloat(Map<String, Object> obj, String key, String path) {
-        Object raw = obj.get(key);
-        if (raw == null) {
-            return null;
-        }
-        if (raw instanceof Number n) {
-            return n.floatValue();
-        }
+    private static Float optionalNullableFloat(JsonObject obj, String key, String path) {
+        JsonElement raw = obj.get(key);
+        if (raw == null || raw.isJsonNull()) { return null; }
+        if (raw instanceof JsonPrimitive p && p.isNumber()) { return p.getAsFloat(); }
         throw new IllegalArgumentException(path + "." + key + " must be a number");
     }
 }

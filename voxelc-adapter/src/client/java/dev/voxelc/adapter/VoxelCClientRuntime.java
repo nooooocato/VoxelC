@@ -6,8 +6,8 @@ import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
+import dev.voxelc.adapter.config.GsonConfigStore;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
-import dev.voxelc.adapter.config.VoxelCOptions;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
@@ -26,11 +26,13 @@ import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.VoxelCApi;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.core.VoxelCCore;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.core.config.VulkanCapabilityClamp;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -79,7 +81,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         @Override public boolean isSubgroupSizeControlEnabled() { return false; }
     };
 
-    private final TerrainConfig config;
+    private final ConfigTable config;
     private final ResourcePackAssetContext resourcePackAssets;
     private final CrosshairRenderInspector crosshairInspector;
     private final RenderpearlResolveBridge resolveBridge;
@@ -102,7 +104,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private volatile boolean closed;
 
     private VoxelCClientRuntime(
-            TerrainConfig config,
+            ConfigTable config,
+            ConfigTable[] initialLayers,
             HostGraphicsPort graphicsPort,
             RenderpearlResolveBridge sharedResolveBridge,
             ResourcePackAssetContext resourcePackAssets,
@@ -111,7 +114,6 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             Path gameDir,
             boolean registerLiveKeybinds
     ) {
-        this.config = Objects.requireNonNull(config, "config");
         this.graphicsPort = Objects.requireNonNull(graphicsPort, "graphicsPort");
         this.resourcePackAssets = Objects.requireNonNull(resourcePackAssets, "resourcePackAssets");
         this.crosshairInspector = new CrosshairRenderInspector(this.resourcePackAssets);
@@ -121,8 +123,17 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.sectionCompileHooks = new SectionCompileHooks();
         this.dynamicCaptureSession = new DynamicFrameCaptureSession();
 
-        VoxelCOptions options = VoxelCOptions.loadOrCreate(gameDir);
-        this.terrainCoordinator = new TerrainCoordinator(options);
+        ConfigTable[] bootLayers = initialLayers != null
+                ? initialLayers : new ConfigTable[ConfigKey.LAYER_COUNT];
+        if (gameDir != null) {
+            GsonConfigStore.loadBootLayers(gameDir, bootLayers);
+        }
+        VulkanCapabilityClamp.HardwareLimits limits =
+                VulkanCapabilityClamp.HardwareLimits.forHostCpu(Runtime.getRuntime().availableProcessors());
+        this.controller = new VoxelCControlController(config, bootLayers, limits, createRuntimeHooks());
+        this.config = this.controller.config();
+
+        this.terrainCoordinator = new TerrainCoordinator(this.config);
 
         this.shaderManager = compilerFactory != null
                 ? new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null, this.resourcePackAssets::activeLodTable)
@@ -131,15 +142,16 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.gpuSession = new GpuRenderSession(
                 this.sectionCompileHooks, this.skyAndCloudExtractor, this.resourcePackAssets, this.resolveBridge);
         Path textureCacheDir = gameDir != null ? gameDir.resolve(".voxelc-cache").resolve("textures") : null;
-        this.tierATextureCoordinator = new TierATextureCoordinator(textureCacheDir, options.textureEncodeThreads());
-        this.tierATextureCoordinator.setStreamingCompilationEnabled(options.enableStreamingTextureCompile());
+        this.tierATextureCoordinator = new TierATextureCoordinator(
+                textureCacheDir, this.config.getInt(ConfigKey.TEXTURE_ENCODE_THREADS));
+        this.tierATextureCoordinator.setStreamingCompilationEnabled(
+                this.config.getBool(ConfigKey.ENABLE_STREAMING_TEXTURE_COMPILE));
         this.gpuSession.setTierATextureCoordinator(this.tierATextureCoordinator);
         this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
                 (sprite, matId, varIndices) -> this.tierATextureCoordinator.ingestAtlasSprite(
                         sprite, matId, varIndices, false, this.resourcePackAssets.blockMaterials()));
 
-        this.controller = new VoxelCControlController(config, createRuntimeHooks());
-        this.gpuSession.onConfigChanged(config);
+        this.gpuSession.onConfigChanged(this.config);
 
         this.framePipeline = new ClientFramePipeline(
                 this.controller,
@@ -234,7 +246,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             }
 
             @Override
-            public void onConfigChanged(TerrainConfig updated) {
+            public void onConfigChanged(ConfigTable updated) {
                 notifyConfigChanged(updated);
             }
         };
@@ -246,7 +258,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 || terrainCoordinator.currentEpochInFlightCount() > 0;
     }
 
-    private void notifyConfigChanged(TerrainConfig updated) {
+    private void notifyConfigChanged(ConfigTable updated) {
         ClientLifecycleBus bus = this.lifecycleBus;
         if (bus != null && !closed) {
             bus.onConfigChanged(updated);
@@ -301,6 +313,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                         new ClientLifecycleParticipant() {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
+                                controller.applyPackLodLayer(GsonConfigStore.loadPackLodLayer(ctx.resourceManager()));
                                 MicroLodGsonLoader.ReloadResult lodResult =
                                         resourcePackAssets.reload(ctx.resourceManager(), null, userLodConfig);
                                 if (lodResult.requiresRemesh()) {
@@ -383,7 +396,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                             }
 
                             @Override
-                            public void onConfigChanged(TerrainConfig updated) {
+                            public void onConfigChanged(ConfigTable updated) {
                                 gpuSession.onConfigChanged(updated);
                             }
                         }));
@@ -395,12 +408,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 VoxelCCore.modId(), System.getProperty("java.version"));
         ResourcePackAssetContext assets = ResourcePackAssetContext.createWithServiceLoader();
         assets.loadInitialFromClient();
-        TerrainConfig config = new TerrainConfig();
         RenderpearlResolveBridge sharedResolveBridge = new RenderpearlResolveBridge();
         HostGraphicsPort backendPort = discoverVulkanBackendPort(sharedResolveBridge);
         Path gameDir = resolveCacheRoot();
         VoxelCClientRuntime runtime = new VoxelCClientRuntime(
-                config, backendPort, sharedResolveBridge, assets, null, System::nanoTime, gameDir, true);
+                null, null, backendPort, sharedResolveBridge, assets, null, System::nanoTime, gameDir, true);
         LOGGER.info("VoxelC client adapter initialized (mod id: {}, agent attached: {}, backendPort: {}).",
                 VoxelCCore.modId(), DiagnosticsSpi.isAgentAttached(), backendPort.getClass().getSimpleName());
         return runtime;
@@ -408,7 +420,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Creates an isolated headless {@link VoxelCClientRuntime} for unit tests. */
     public static VoxelCClientRuntime createForTesting(
-            TerrainConfig config,
+            ConfigTable config,
             HostGraphicsPort graphicsPort,
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier
@@ -418,6 +430,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 : new RenderpearlResolveBridge();
         return new VoxelCClientRuntime(
                 config,
+                null,
                 graphicsPort,
                 sharedBridge,
                 ResourcePackAssetContext.createDefault(),
@@ -449,8 +462,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
-    /** Returns the active {@link TerrainConfig}. */
-    public TerrainConfig config() { return config; }
+    /** Returns the active resolved {@link ConfigTable}. */
+    public ConfigTable config() { return config; }
 
     /** Returns the resource-pack-scoped {@link ResourcePackAssetContext}. */
     public ResourcePackAssetContext resourcePackAssets() { return resourcePackAssets; }
@@ -504,8 +517,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             int renderDist = client.options.renderDistance().get();
             if (renderDist != lastSyncedRenderDistance) {
                 lastSyncedRenderDistance = renderDist;
-                config.applyAutoRenderDistance(renderDist);
-                lifecycleBus.onConfigChanged(config);
+                controller.applyAutoRenderDistance(renderDist);
             }
         }
         boolean shiftHeld = client != null && client.hasShiftDown();
@@ -682,7 +694,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     private List<String> buildRawHudLines() {
         CompactF3HudFormatter.CompactHudSnapshot snapshot = framePipeline.buildCompactHudSnapshot();
-        return CompactF3HudFormatter.buildHudLines(snapshot, config.detailedF3Mode());
+        return CompactF3HudFormatter.buildHudLines(snapshot, config.getBool(ConfigKey.DETAILED_F3_MODE));
     }
 
     /** Records a Vanilla section compile event and schedules extraction on VoxelC workers. */

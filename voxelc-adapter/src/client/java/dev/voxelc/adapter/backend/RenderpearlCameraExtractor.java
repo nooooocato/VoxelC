@@ -2,7 +2,9 @@ package dev.voxelc.adapter.backend;
 
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameFlagBit;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -358,7 +360,7 @@ public final class RenderpearlCameraExtractor {
      */
     public static void writeWorldFrameUniforms(
             CapturedCameraFrame frame,
-            TerrainConfig config,
+            ConfigTable config,
             int activeSectionSlots,
             int debugModeId,
             int flags,
@@ -386,7 +388,8 @@ public final class RenderpearlCameraExtractor {
         int tilesX = FrameUniformsLayout.tileCount(w);
         int tilesY = FrameUniformsLayout.tileCount(h);
         int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
-        float maxDistBlocks = Math.max(16.0f, config.maxFrustumDistance() * 16.0f);
+        float maxDistBlocks = Math.max(16.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
+        int maxResidentSections = config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
 
@@ -394,16 +397,17 @@ public final class RenderpearlCameraExtractor {
                 dst, byteOffset,
                 frame.camRelViewProj(),
                 camSecX, camSecY, camSecZ,
-                Math.min(Math.max(0, activeSectionSlots), config.maxResidentSections()),
+                Math.min(Math.max(0, activeSectionSlots), maxResidentSections),
                 camFracX, camFracY, camFracZ, maxDistBlocks,
                 w, h, tilesX, tilesY,
-                debugModeId, effectiveFlags, config.maxSetupQuads(),
-                elapsedSeconds, config.nearEpsilon(), config.bobMargin(), maxWorkItemsPerBin,
+                debugModeId, effectiveFlags, config.getInt(ConfigKey.MAX_SETUP_QUADS),
+                elapsedSeconds, config.getFloat(ConfigKey.NEAR_EPSILON),
+                config.getFloat(ConfigKey.BOB_MARGIN), maxWorkItemsPerBin,
                 hiZMode, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
                 FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
-                config.packCutoutLodParams(),
-                config.maxResidentSections());
+                ConfigResolver.packCutoutLodParams(config),
+                maxResidentSections);
     }
 
     /**
@@ -413,7 +417,7 @@ public final class RenderpearlCameraExtractor {
     public static void writeHandFrameUniforms(
             CapturedCameraFrame frame,
             Matrix4f rawHudProjection,
-            TerrainConfig config,
+            ConfigTable config,
             int debugModeId,
             int flags,
             float elapsedSeconds,
@@ -451,12 +455,13 @@ public final class RenderpearlCameraExtractor {
                 0, 0, 0, 0,
                 0.0f, 0.0f, 0.0f, Math.max(64.0f, frame.depthFar()),
                 w, h, tilesX, tilesY,
-                debugModeId, effectiveFlags, config.maxSetupQuads(),
-                elapsedSeconds, Math.min(config.nearEpsilon(), 0.02f), config.bobMargin(), maxWorkItemsPerBin,
+                debugModeId, effectiveFlags, config.getInt(ConfigKey.MAX_SETUP_QUADS),
+                elapsedSeconds, Math.min(config.getFloat(ConfigKey.NEAR_EPSILON), 0.02f),
+                config.getFloat(ConfigKey.BOB_MARGIN), maxWorkItemsPerBin,
                 0, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
                 FrameUniformsLayout.packLodFocalGain(frame.lodFocalGain()),
-                config.packCutoutLodParams(),
+                ConfigResolver.packCutoutLodParams(config),
                 0);
     }
 
@@ -509,7 +514,7 @@ public final class RenderpearlCameraExtractor {
     /** Cold-path immutable {@link FrameUniformsLayout.FrameUniforms} builder (tests &amp; repro). */
     public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
             CapturedCameraFrame frame,
-            TerrainConfig config,
+            ConfigTable config,
             int activeSectionSlots,
             int debugModeId,
             int flags,
@@ -524,7 +529,7 @@ public final class RenderpearlCameraExtractor {
     /** Cold-path immutable {@link FrameUniformsLayout.FrameUniforms} builder (tests &amp; repro). */
     public static FrameUniformsLayout.FrameUniforms buildFrameUniforms(
             CapturedCameraFrame frame,
-            TerrainConfig config,
+            ConfigTable config,
             int activeSectionSlots,
             int debugModeId,
             int flags,
@@ -548,7 +553,7 @@ public final class RenderpearlCameraExtractor {
     public static FrameUniformsLayout.FrameUniforms buildHandFrameUniforms(
             CapturedCameraFrame frame,
             Matrix4f rawHudProjection,
-            TerrainConfig config,
+            ConfigTable config,
             int debugModeId,
             int flags,
             float elapsedSeconds,

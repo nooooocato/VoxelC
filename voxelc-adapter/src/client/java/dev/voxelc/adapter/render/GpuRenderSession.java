@@ -14,13 +14,14 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.GpuPassId;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
@@ -87,7 +88,7 @@ public final class GpuRenderSession implements AutoCloseable {
     private BackendStrategyBundle activeStrategies = BackendStrategyBundle.BASELINE;
     private BiConsumer<CompiledPipelineBundle, Integer> pipelineSwapObserver;
 
-    private boolean twoPhaseHiZEnabled = TerrainConfig.DEFAULT_TWO_PHASE_HIZ;
+    private boolean twoPhaseHiZEnabled = ConfigKey.TWO_PHASE_HIZ_ENABLED.defaultBool();
     private boolean twoPhaseHiZInitialized;
     private boolean closed;
     private boolean hiZPyramidPrimed;
@@ -167,11 +168,11 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     /** Applies runtime configuration updates pushed by {@code ClientLifecycleBus#onConfigChanged}. */
-    public void onConfigChanged(TerrainConfig config) {
+    public void onConfigChanged(ConfigTable config) {
         if (config == null) {
             return;
         }
-        boolean nextTwoPhase = config.twoPhaseHiZEnabled();
+        boolean nextTwoPhase = config.getBool(ConfigKey.TWO_PHASE_HIZ_ENABLED);
         if (twoPhaseHiZInitialized
                 && VanillaVisibilityBridge.shouldResetHiZPrimeOnToggle(twoPhaseHiZEnabled, nextTwoPhase)) {
             hiZPyramidPrimed = false;
@@ -187,7 +188,7 @@ public final class GpuRenderSession implements AutoCloseable {
     void ensureReady(
             VkDevice device,
             CompiledPipelineBundle bundle,
-            TerrainConfig config,
+            ConfigTable config,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
             int maxSubgroupSize,
@@ -204,7 +205,7 @@ public final class GpuRenderSession implements AutoCloseable {
     void ensureReady(
             VkDevice device,
             CompiledPipelineBundle bundle,
-            TerrainConfig config,
+            ConfigTable config,
             boolean subgroupSizeControlEnabled,
             int minSubgroupSize,
             int maxSubgroupSize,
@@ -220,14 +221,15 @@ public final class GpuRenderSession implements AutoCloseable {
             return;
         }
         if (!twoPhaseHiZInitialized) {
-            twoPhaseHiZEnabled = config.twoPhaseHiZEnabled();
+            twoPhaseHiZEnabled = config.getBool(ConfigKey.TWO_PHASE_HIZ_ENABLED);
             twoPhaseHiZInitialized = true;
         }
 
         if (runtime == null) {
             runtime = new VmaVulkanRuntime(device);
-            sectionResidency.initializeArena(
-                    runtime, config.quadArenaCapacitySlots(), config.maxResidentSections());
+            int quadCap = config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS);
+            int maxSections = config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
+            sectionResidency.initializeArena(runtime, quadCap, maxSections);
             bindlessMaterials.initialize(device, runtime, bindlessTexturesEnabled, compressionCapabilities);
             gpuTelemetry.ensureReady(runtime);
             if (frameLifecycleHook != null) {
@@ -235,8 +237,8 @@ public final class GpuRenderSession implements AutoCloseable {
             }
             LOGGER.info(
                     "VoxelC initialized VmaVulkanRuntime, 9-pool VmaRegionArena (quadCap={}, maxSections={}), Stream 2 ring ({} quads), bindless={}.",
-                    config.quadArenaCapacitySlots(),
-                    config.maxResidentSections(),
+                    quadCap,
+                    maxSections,
                     VoxelCRegistrySync.DEFAULT_DYNAMIC_CAPACITY_QUADS,
                     bindlessMaterials.isBindlessReady());
         }
@@ -330,7 +332,7 @@ public final class GpuRenderSession implements AutoCloseable {
             VkCommandBuffer cmd,
             Minecraft mc,
             RenderTarget mainTarget,
-            TerrainConfig config,
+            ConfigTable config,
             FrameContext ctx,
             VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate) {
         executeWorldFrame(cmd, mc, mainTarget, config, ctx, trackedPredicate, null);
@@ -346,7 +348,7 @@ public final class GpuRenderSession implements AutoCloseable {
             VkCommandBuffer cmd,
             Minecraft mc,
             RenderTarget mainTarget,
-            TerrainConfig config,
+            ConfigTable config,
             FrameContext ctx,
             VanillaVisibilityBridge.SectionCoordPredicate trackedPredicate,
             Consumer<RenderPass> vanillaSolidPrepassDrawer) {
@@ -463,10 +465,10 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     private ViewportResourceSet ensureViewportResourcesForFrame(
-            int w, int h, TerrainConfig config, boolean diffCompare, long frameIndex) {
+            int w, int h, ConfigTable config, boolean diffCompare, long frameIndex) {
         ViewportResourceSet prevVr = runtime.viewportResources();
         ViewportResourceSet vr = runtime.allocateViewportResources(
-                w, h, config.maxSetupQuads(), MAX_INDICES_PER_BIN, frameIndex,
+                w, h, config.getInt(ConfigKey.MAX_SETUP_QUADS), MAX_INDICES_PER_BIN, frameIndex,
                 activeStrategies.hiZStrategy().usesSamplerFilterMinmax());
         if (vr != prevVr) {
             sectionResidency.markSortDirty();
@@ -478,7 +480,7 @@ public final class GpuRenderSession implements AutoCloseable {
 
     private void writeFrameAndShadingUniformBuffers(
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
-            TerrainConfig config,
+            ConfigTable config,
             int dispatchedSections,
             int effectiveShaderModeId,
             int frameFlags,
@@ -543,7 +545,7 @@ public final class GpuRenderSession implements AutoCloseable {
     boolean executeHandSubFrame(
             VkCommandBuffer cmd,
             RenderTarget mainTarget,
-            TerrainConfig config,
+            ConfigTable config,
             FrameContext ctx) {
         if (closed || ctx == null) {
             return false;
@@ -608,7 +610,7 @@ public final class GpuRenderSession implements AutoCloseable {
                         cpuDynRing.subRangeMaxX(), cpuDynRing.subRangeMaxY(), cpuDynRing.subRangeMaxZ(),
                         handFrameUniformsBuf, 0,
                         w, h,
-                        Math.min(config.nearEpsilon(), 0.02f))
+                        Math.min(config.getFloat(ConfigKey.NEAR_EPSILON), 0.02f))
                 : HandTileRoi.fullScreen(w, h);
         try {
             VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()

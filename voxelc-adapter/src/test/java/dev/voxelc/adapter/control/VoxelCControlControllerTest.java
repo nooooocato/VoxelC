@@ -1,10 +1,10 @@
 package dev.voxelc.adapter.control;
 
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.testutil.FakeClientHost;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -20,14 +20,14 @@ class VoxelCControlControllerTest {
     @Test
     void handlesF7F8ShiftF8F9AndF10KeybindSemantics() {
         RecordingHooks hooks = new RecordingHooks();
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
         // F7 toggles detailed F3 mode
-        assertFalse(config.detailedF3Mode());
+        assertFalse(config.getBool(ConfigKey.DETAILED_F3_MODE));
         assertTrue(controller.toggleDetailedF3());
-        assertTrue(config.detailedF3Mode());
+        assertTrue(config.getBool(ConfigKey.DETAILED_F3_MODE));
         assertFalse(controller.toggleDetailedF3());
 
         // F9 when OFF -> async queued shader reload (never blocks render thread)
@@ -65,50 +65,54 @@ class VoxelCControlControllerTest {
     }
 
     @Test
-    void resetDefaultsPreservesStartupOnlyTerrainConfigFields() {
+    void resetDefaultsPreservesStartupOnlyFields() {
         RecordingHooks hooks = new RecordingHooks();
-        TerrainConfig config = new TerrainConfig();
-        config.setQuadArenaCapacitySlots(1_048_576);
-        config.setMaxResidentSections(8_192);
+        ConfigTable config = ConfigTable.defaults();
+        config.setInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS, 1_048_576, ConfigKey.LAYER_USER);
+        config.setInt(ConfigKey.MAX_RESIDENT_SECTIONS, 8_192, ConfigKey.LAYER_USER);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
         controller.setViewMode(DebugViewMode.OFF);
-        controller.applyConfigPatch(Map.of("maxFrustumDistance", 64, "detailedF3Mode", true));
+        int[] patchBits = new int[ConfigKey.COUNT];
+        patchBits[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = 64;
+        patchBits[ConfigKey.DETAILED_F3_MODE.ordinal()] = 1;
+        controller.applyConfigRawPatch(patchBits,
+                ConfigKey.MAX_FRUSTUM_DISTANCE.bit() | ConfigKey.DETAILED_F3_MODE.bit());
         assertEquals(1, hooks.rebuilds.get());
 
         assertTrue(controller.resetDefaults());
         assertEquals(DebugViewMode.SHADED, controller.viewMode());
-        assertEquals(TerrainConfig.DEFAULT_MAX_FRUSTUM_DISTANCE, config.maxFrustumDistance());
-        assertFalse(config.detailedF3Mode());
+        assertEquals(ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(), config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertFalse(config.getBool(ConfigKey.DETAILED_F3_MODE));
         // Startup-only fields preserved
-        assertEquals(1_048_576, config.quadArenaCapacitySlots());
-        assertEquals(8_192, config.maxResidentSections());
+        assertEquals(1_048_576, config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
+        assertEquals(8_192, config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS));
         // Suppression flipped false -> true on reset to SHADED
         assertEquals(2, hooks.rebuilds.get());
     }
 
     @Test
-    void applyConfigPatchIsAtomicOnValidationFailure() {
+    void applyConfigRawPatchIsAtomicOnValidationFailure() {
         RecordingHooks hooks = new RecordingHooks();
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
+        int[] badBits = new int[ConfigKey.COUNT];
+        badBits[ConfigKey.MAX_FRUSTUM_DISTANCE.ordinal()] = 48;
+        badBits[ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.ordinal()] = 1024;
         assertThrows(IllegalArgumentException.class, () ->
-                controller.applyConfigPatch(Map.of(
-                        "maxFrustumDistance", 48,
-                        "unknownField", true
-                ))
-        );
+                controller.applyConfigRawPatch(badBits,
+                        ConfigKey.MAX_FRUSTUM_DISTANCE.bit() | ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.bit()));
         // Original value untouched because patch validation is atomic
-        assertEquals(TerrainConfig.DEFAULT_MAX_FRUSTUM_DISTANCE, config.maxFrustumDistance());
+        assertEquals(ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt(), config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
     }
 
     @Test
     void failSafeOnFrameThrowableMarksInitFailedAndRestoresVanillaRendering() {
         RecordingHooks hooks = new RecordingHooks();
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
         controller.setViewMode(DebugViewMode.SHADED);
         assertEquals(1, hooks.rebuilds.get());
@@ -140,14 +144,14 @@ class VoxelCControlControllerTest {
     @Test
     void exposesAndPatchesCutoutLodMasterToggleWithoutSectionRebuild() {
         RecordingHooks hooks = new RecordingHooks();
-        TerrainConfig config = new TerrainConfig();
+        ConfigTable config = ConfigTable.defaults();
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
-        assertEquals(true, controller.configValues().get("cutoutLodEnabled"));
-        assertEquals(true, controller.configDefaults().get("cutoutLodEnabled"));
+        assertEquals(1, controller.configRawBits()[ConfigKey.CUTOUT_LOD_ENABLED.ordinal()]);
+        assertEquals(1, controller.configDefaultBits()[ConfigKey.CUTOUT_LOD_ENABLED.ordinal()]);
 
-        assertTrue(controller.applyConfigPatch(Map.of("cutoutLodEnabled", false)));
-        assertFalse(config.cutoutLodEnabled());
+        controller.setCutoutLodEnabled(false);
+        assertFalse(config.getBool(ConfigKey.CUTOUT_LOD_ENABLED));
         assertEquals(0, hooks.rebuilds.get(), "Cutout LOD master toggle must not force section rebuild");
     }
 

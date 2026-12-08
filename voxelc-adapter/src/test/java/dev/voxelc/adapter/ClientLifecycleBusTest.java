@@ -7,7 +7,8 @@ import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
@@ -171,7 +172,7 @@ final class ClientLifecycleBusTest {
                 List.of(new ClientLifecycleParticipant() {
                     @Override public void onWorldUnload() { events.add("unload"); }
                     @Override public void onChunkUnload(int cx, int cz) { events.add("chunk:" + cx + "," + cz); }
-                    @Override public void onConfigChanged(TerrainConfig cfg) { events.add("cfg:" + cfg.twoPhaseHiZEnabled()); }
+                    @Override public void onConfigChanged(ConfigTable cfg) { events.add("cfg:" + cfg.getBool(ConfigKey.TWO_PHASE_HIZ_ENABLED)); }
                 }));
 
         // Simulate 3x consecutive Minecraft disconnect / resetData / AFTER_CLIENT_LEVEL_CHANGE(null)
@@ -187,8 +188,8 @@ final class ClientLifecycleBusTest {
 
         // Chunk unload & config change fan out synchronously
         bus.onChunkUnload(3, -7);
-        TerrainConfig cfg = new TerrainConfig();
-        cfg.setTwoPhaseHiZEnabled(false);
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setBool(ConfigKey.TWO_PHASE_HIZ_ENABLED, false, ConfigKey.LAYER_SESSION);
         bus.onConfigChanged(cfg);
         assertEquals(List.of("unload", "unload", "chunk:3,-7", "cfg:false"), events);
     }
@@ -198,8 +199,8 @@ final class ClientLifecycleBusTest {
         assertThrows(NoSuchFieldException.class,
                 () -> ClientFramePipeline.class.getDeclaredField("lastObservedLevel"));
 
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
                 config,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
@@ -256,8 +257,8 @@ final class ClientLifecycleBusTest {
 
     @Test
     void worldUnloadAdvancesEpochFirstPreservesResourcePackCachesAndCoalescesDuplicateTriggers() throws Exception {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
                 config,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),

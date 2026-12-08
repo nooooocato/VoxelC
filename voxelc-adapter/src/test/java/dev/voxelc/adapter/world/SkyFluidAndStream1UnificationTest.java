@@ -3,7 +3,6 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.config.MicroLodGsonLoader;
-import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.lod.Stream1QuadList;

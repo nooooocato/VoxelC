@@ -20,6 +20,7 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
@@ -900,7 +901,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 gpuSession.telemetry().gpuTotalMs(),
                 lastCpuTotalMs,
                 residentSections,
-                controller.config().maxResidentSections(),
+                controller.config().getInt(ConfigKey.MAX_RESIDENT_SECTIONS),
                 allocatedQuadSlots,
                 shaderManager.pipelineState().name(),
                 effectiveError);
@@ -924,7 +925,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     private int currentUploadBudget() {
         return initialTakeoverReady
-                ? Math.max(controller.config().maxUploadsPerFrame(), 64)
+                ? Math.max(controller.config().getInt(ConfigKey.MAX_UPLOADS_PER_FRAME), 64)
                 : TerrainCoordinator.MAX_PENDING_UPLOADS;
     }
 
@@ -935,7 +936,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                     Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),
                     Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16),
                     camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
-                    controller.config().maxFrustumDistance());
+                    controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         }
     }
 

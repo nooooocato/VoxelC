@@ -6,7 +6,7 @@ import dev.voxelc.adapter.VoxelCClientRuntime;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -56,7 +56,7 @@ class ClientAutomationControllerTest {
         };
 
         try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
-                new TerrainConfig(),
+                ConfigTable.defaults(),
                 fakeGraphics,
                 StubShaderCompilerBackend::new,
                 System::nanoTime)) {
@@ -65,8 +65,7 @@ class ClientAutomationControllerTest {
                     bootCfg,
                     gameDir,
                     runtime.controller(),
-                    new dev.voxelc.adapter.world.TerrainCoordinator(
-                            dev.voxelc.adapter.config.VoxelCOptions.loadOrCreate(gameDir)),
+                    new dev.voxelc.adapter.world.TerrainCoordinator(runtime.config()),
                     runtime.framePipeline().shaderPipelineManager(),
                     runtime.framePipeline(),
                     runtime.hostClientPort());

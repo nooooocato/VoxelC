@@ -3,7 +3,8 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Arrays;
 import net.minecraft.client.renderer.Projection;
@@ -58,8 +59,10 @@ public final class FrameContext {
      * Returns whether the real-time Vanilla pixel-diff heatmap is active:
      * active only in {@link DebugViewMode#SHADED} when F10 is toggled ON.
      */
-    public static boolean isDiffCompareActive(DebugViewMode mode, TerrainConfig config) {
-        return mode == DebugViewMode.SHADED && config != null && config.suppressVanillaFullBlocks();
+    public static boolean isDiffCompareActive(DebugViewMode mode, ConfigTable config) {
+        return mode == DebugViewMode.SHADED
+                && config != null
+                && config.getBool(ConfigKey.SUPPRESS_VANILLA_FULL_BLOCKS);
     }
 
     /** Copies {@code projection} into the reusable level projection matrix (zero heap allocation). */

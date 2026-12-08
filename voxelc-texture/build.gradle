@@ -14,6 +14,7 @@ dependencies {
 
     implementation libs.lwjgl.core
     implementation libs.lwjgl.ktx
+    implementation libs.gson
     implementation libs.slf4j.api
 
     runtimeOnly "org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:${lwjglNatives}"

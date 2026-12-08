@@ -1,6 +1,6 @@
 package dev.voxelc.adapter;
 
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigTable;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -96,7 +96,7 @@ public interface ClientLifecycleParticipant {
     default void onChunkUnload(int chunkX, int chunkZ) {
     }
 
-    /** Invoked synchronously when runtime {@link TerrainConfig} settings change. */
-    default void onConfigChanged(TerrainConfig config) {
+    /** Invoked synchronously when runtime {@link ConfigTable} settings change. */
+    default void onConfigChanged(ConfigTable config) {
     }
 }

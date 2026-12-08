@@ -213,18 +213,23 @@ public final class AgentRuntime {
         }
 
         @Override
-        public Map<String, Object> configValues() {
-            return DiagnosticsSpi.controlHostBridge().configValues();
+        public int[] configRawBits() {
+            return DiagnosticsSpi.controlHostBridge().configRawBits();
         }
 
         @Override
-        public Map<String, Object> configDefaults() {
-            return DiagnosticsSpi.controlHostBridge().configDefaults();
+        public int[] configDefaultBits() {
+            return DiagnosticsSpi.controlHostBridge().configDefaultBits();
         }
 
         @Override
-        public boolean applyConfigPatch(Map<String, Object> patch) {
-            return DiagnosticsSpi.controlHostBridge().applyConfigPatch(patch);
+        public long configClampedMask() {
+            return DiagnosticsSpi.controlHostBridge().configClampedMask();
+        }
+
+        @Override
+        public boolean applyConfigRawPatch(int[] rawBits, long presentMask) {
+            return DiagnosticsSpi.controlHostBridge().applyConfigRawPatch(rawBits, presentMask);
         }
 
         @Override

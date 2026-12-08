@@ -5,7 +5,8 @@ import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -40,8 +41,8 @@ final class ResizeDoesNotRecompileShadersTest {
     @Test
     void repeatedViewportChangesKeepThePipelineReadyWithoutRecompiling() throws Exception {
         AtomicInteger compilerCreations = new AtomicInteger();
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
         try (ClientFramePipeline renderer = new ClientFramePipeline(

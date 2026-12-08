@@ -1,150 +1,85 @@
 package dev.voxelc.api;
 
-import java.util.Map;
-
 /**
- * Runtime control bridge exposed by the client host to an attached {@code voxelc-agent} Web Inspector.
+ * Runtime control bridge exposed by the client host to an attached {@code voxelc-agent} Web
+ * Inspector using primitive {@code int[]}/{@code long} transport across ClassLoader boundaries.
  */
 public interface ControlHostBridge {
 
     /** Config key for Cutout LOD master enable flag. */
-    String KEY_CUTOUT_LOD_ENABLED = "cutoutLodEnabled";
+    String KEY_CUTOUT_LOD_ENABLED = ConfigKey.CUTOUT_LOD_ENABLED.apiKey();
 
     /** Default Cutout LOD master enable state. */
-    boolean DEFAULT_CUTOUT_LOD_ENABLED = true;
+    boolean DEFAULT_CUTOUT_LOD_ENABLED = ConfigKey.CUTOUT_LOD_ENABLED.defaultBool();
 
-    /**
-     * Zero-allocation no-op bridge used when no client host is registered.
-     */
+    /** Zero-allocation no-op bridge used when no client host is registered. */
     ControlHostBridge NO_OP = new ControlHostBridge() {
-        @Override
-        public DebugViewMode viewMode() {
-            return DebugViewMode.OFF;
-        }
-
-        @Override
-        public void setViewMode(DebugViewMode mode) {
-        }
-
-        @Override
-        public boolean isVanillaSuppressionEffective() {
-            return false;
-        }
-
-        @Override
-        public boolean rebuildSections() {
-            return false;
-        }
-
-        @Override
-        public boolean reloadShaders() {
-            return false;
-        }
-
-        @Override
-        public boolean resetDefaults() {
-            return false;
-        }
-
-        @Override
-        public Map<String, Object> configValues() {
-            return Map.of();
-        }
-
-        @Override
-        public Map<String, Object> configDefaults() {
-            return Map.of();
-        }
-
-        @Override
-        public boolean applyConfigPatch(Map<String, Object> patch) {
-            return false;
-        }
+        @Override public DebugViewMode viewMode() { return DebugViewMode.OFF; }
+        @Override public void setViewMode(DebugViewMode mode) { }
+        @Override public boolean isVanillaSuppressionEffective() { return false; }
+        @Override public boolean rebuildSections() { return false; }
+        @Override public boolean reloadShaders() { return false; }
+        @Override public boolean resetDefaults() { return false; }
+        @Override public int[] configRawBits() { return new int[0]; }
+        @Override public int[] configDefaultBits() { return new int[0]; }
+        @Override public boolean applyConfigRawPatch(int[] rawBits, long presentMask) { return false; }
     };
 
-    /**
-     * Returns the active {@link DebugViewMode}.
-     *
-     * @return current view mode
-     */
+    /** Returns the active {@link DebugViewMode}. */
     DebugViewMode viewMode();
 
-    /**
-     * Updates the active {@link DebugViewMode}.
-     *
-     * @param mode target view mode
-     */
+    /** Updates the active {@link DebugViewMode}. */
     void setViewMode(DebugViewMode mode);
 
-    /**
-     * Returns whether vanilla terrain suppression is effectively active for the current mode and F10 toggle.
-     *
-     * @return {@code true} if vanilla terrain is currently suppressed
-     */
+    /** Returns whether vanilla terrain suppression is effectively active for the current mode and F10 toggle. */
     boolean isVanillaSuppressionEffective();
 
-    /**
-     * Requests a full terrain section rebuild on the client thread.
-     *
-     * @return {@code true} if the rebuild request was accepted
-     */
+    /** Requests a full terrain section rebuild on the client thread. */
     boolean rebuildSections();
 
-    /**
-     * Queues an asynchronous shader hot-reload.
-     *
-     * @return {@code true} if the reload request was accepted
-     */
+    /** Queues an asynchronous shader hot-reload. */
     boolean reloadShaders();
 
-    /**
-     * Resets mutable runtime configuration parameters to their defaults.
-     *
-     * @return {@code true} if defaults were restored
-     */
+    /** Resets mutable runtime configuration parameters to their defaults. */
     boolean resetDefaults();
 
-    /**
-     * Returns an immutable snapshot of current runtime configuration values.
-     *
-     * @return current configuration map
-     */
-    Map<String, Object> configValues();
+    /** Returns a primitive snapshot of current resolved configuration raw bits ({@code int[ConfigKey.COUNT]}). */
+    int[] configRawBits();
+
+    /** Returns a primitive snapshot of default configuration raw bits ({@code int[ConfigKey.COUNT]}). */
+    int[] configDefaultBits();
+
+    /** Returns the 64-bit mask of {@link ConfigKey} ordinals clamped by hardware/correctness limits. */
+    default long configClampedMask() {
+        return 0L;
+    }
 
     /**
-     * Returns an immutable snapshot of default runtime configuration values.
+     * Atomically applies a validated partial runtime configuration patch into the {@code SESSION}
+     * layer (never persisted to {@code client.json}).
      *
-     * @return default configuration map
-     */
-    Map<String, Object> configDefaults();
-
-    /**
-     * Applies a validated partial runtime configuration patch atomically.
-     *
-     * @param patch key-value configuration updates
+     * @param rawBits     canonical raw bit values indexed by {@link ConfigKey#ordinal()}
+     * @param presentMask 64-bit mask of {@link ConfigKey} ordinals included in the patch
      * @return {@code true} if the patch was applied
      */
-    boolean applyConfigPatch(Map<String, Object> patch);
+    boolean applyConfigRawPatch(int[] rawBits, long presentMask);
 
-    /**
-     * Inspects the block or entity currently targeted by the client crosshair and returns a
-     * formatted diagnostic report (or empty string if unavailable).
-     *
-     * @return diagnostic report text
-     */
+    /** Inspects the block or entity currently targeted by the client crosshair. */
     default String inspectCrosshair() {
         return "";
     }
 
     /** @return whether Cutout LOD is enabled. */
     default boolean cutoutLodEnabled() {
-        return configValues().get(KEY_CUTOUT_LOD_ENABLED) instanceof Boolean b
-                ? b
-                : DEFAULT_CUTOUT_LOD_ENABLED;
+        int[] bits = configRawBits();
+        int ord = ConfigKey.CUTOUT_LOD_ENABLED.ordinal();
+        return bits != null && bits.length > ord ? bits[ord] != 0 : DEFAULT_CUTOUT_LOD_ENABLED;
     }
 
     /** @param enabled master Cutout LOD enable flag. */
     default void setCutoutLodEnabled(boolean enabled) {
-        applyConfigPatch(Map.of(KEY_CUTOUT_LOD_ENABLED, enabled));
+        int[] bits = new int[ConfigKey.COUNT];
+        bits[ConfigKey.CUTOUT_LOD_ENABLED.ordinal()] = enabled ? 1 : 0;
+        applyConfigRawPatch(bits, ConfigKey.CUTOUT_LOD_ENABLED.bit());
     }
 }

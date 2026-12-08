@@ -13,7 +13,7 @@ import dev.voxelc.adapter.world.MinecraftSubchunkSource;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.VanillaModelPrototypeScanner;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
@@ -56,12 +56,12 @@ final class ClientRuntimeAndMixinAclTest {
     @Test
     void clientRuntimeOwnsIsolatedStateAndBindsThroughLifecycleBridge() {
         try (VoxelCClientRuntime rtA = VoxelCClientRuntime.createForTesting(
-                new TerrainConfig(),
+                ConfigTable.defaults(),
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                 StubShaderCompilerBackend::new,
                 System::nanoTime);
              VoxelCClientRuntime rtB = VoxelCClientRuntime.createForTesting(
-                     new TerrainConfig(),
+                     ConfigTable.defaults(),
                      TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
                      StubShaderCompilerBackend::new,
                      System::nanoTime)) {
@@ -195,7 +195,7 @@ final class ClientRuntimeAndMixinAclTest {
                 () -> null,
                 sharedBridge);
         try (VoxelCClientRuntime rt = VoxelCClientRuntime.createForTesting(
-                new TerrainConfig(), port, StubShaderCompilerBackend::new, System::nanoTime)) {
+                ConfigTable.defaults(), port, StubShaderCompilerBackend::new, System::nanoTime)) {
             assertSame(sharedBridge, port.resolveBridge(),
                     "RenderpearlVulkanBackendPort must reuse injected RenderpearlResolveBridge");
             assertSame(sharedBridge, rt.resolveBridge(),

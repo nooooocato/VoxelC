@@ -4,6 +4,8 @@ import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import org.junit.jupiter.api.Test;
 
 import java.io.BufferedReader;
@@ -31,7 +33,11 @@ class WebInspectorTest {
         final AtomicInteger rebuildCount = new AtomicInteger();
         final AtomicInteger reloadCount = new AtomicInteger();
         final AtomicInteger resetCount = new AtomicInteger();
-        final Map<String, Object> values = new HashMap<>(RuntimeConfigSchema.defaultValues());
+        final ConfigTable table = ConfigTable.defaults();
+
+        FakeControlHost() {
+            table.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
+        }
 
         @Override
         public DebugViewMode viewMode() {
@@ -41,7 +47,7 @@ class WebInspectorTest {
         @Override
         public void setViewMode(DebugViewMode mode) {
             this.mode = mode;
-            values.put("viewMode", mode.name());
+            table.setViewMode(mode, ConfigKey.LAYER_SESSION);
         }
 
         @Override
@@ -68,25 +74,21 @@ class WebInspectorTest {
         }
 
         @Override
-        public Map<String, Object> configValues() {
-            return Map.copyOf(values);
+        public int[] configRawBits() {
+            return table.snapshotRawBits();
         }
 
         @Override
-        public Map<String, Object> configDefaults() {
-            return RuntimeConfigSchema.defaultValues();
+        public int[] configDefaultBits() {
+            return ConfigTable.defaults().snapshotRawBits();
         }
 
         @Override
-        public boolean applyConfigPatch(Map<String, Object> patch) {
+        public boolean applyConfigRawPatch(int[] rawBits, long presentMask) {
             boolean beforeSuppressed = isVanillaSuppressionEffective();
-            if (patch.containsKey("suppressVanillaFullBlocks")) {
-                suppressManual = (Boolean) patch.get("suppressVanillaFullBlocks");
-            }
-            if (patch.containsKey("viewMode")) {
-                setViewMode((DebugViewMode) patch.get("viewMode"));
-            }
-            patch.forEach((k, v) -> values.put(k, v instanceof DebugViewMode m ? m.name() : v));
+            table.applyRawPatch(rawBits, presentMask, ConfigKey.LAYER_SESSION);
+            suppressManual = table.getBool(ConfigKey.SUPPRESS_VANILLA_FULL_BLOCKS);
+            mode = table.getViewMode();
             if (isVanillaSuppressionEffective() != beforeSuppressed) {
                 rebuildSections();
             }

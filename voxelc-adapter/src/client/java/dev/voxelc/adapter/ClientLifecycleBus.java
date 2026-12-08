@@ -1,7 +1,7 @@
 package dev.voxelc.adapter;
 
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.core.config.TerrainConfig;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +23,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
  *       {@code backgroundExecutor} + atomic apply on {@code gameExecutor}, plus Stage-0 fallback)</li>
  *   <li>{@link #onWorldUnload()} (with idempotency guard against consecutive 3x disconnect hooks)</li>
  *   <li>{@link #onChunkUnload(int, int)}</li>
- *   <li>{@link #onConfigChanged(TerrainConfig)}</li>
+ *   <li>{@link #onConfigChanged(ConfigTable)}</li>
  * </ol>
  */
 public final class ClientLifecycleBus implements PreparableReloadListener {
@@ -190,7 +190,7 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
     }
 
     /** Runs the ordered {@link ClientLifecycleParticipant#onConfigChanged} sequence synchronously. */
-    public void onConfigChanged(TerrainConfig config) {
+    public void onConfigChanged(ConfigTable config) {
         Objects.requireNonNull(config, "config");
         for (ClientLifecycleParticipant participant : participants) {
             participant.onConfigChanged(config);

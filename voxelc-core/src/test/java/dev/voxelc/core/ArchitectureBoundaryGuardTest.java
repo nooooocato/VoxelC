@@ -587,6 +587,35 @@ class ArchitectureBoundaryGuardTest {
     }
 
     @Test
+    void enforceUnifiedConfigSpineInvariantsAndLegacyDeletions() throws IOException {
+        Path repoRoot = findRepoRoot();
+        assertFalse(Files.exists(repoRoot.resolve("voxelc-core/src/main/java/dev/voxelc/core/config/TerrainConfig.java")),
+                "Legacy TerrainConfig.java must stay physically deleted");
+        assertFalse(Files.exists(repoRoot.resolve("voxelc-adapter/src/client/java/dev/voxelc/adapter/config/VoxelCOptions.java")),
+                "Legacy VoxelCOptions.java must stay physically deleted");
+        assertFalse(Files.exists(repoRoot.resolve("voxelc-texture/src/main/java/dev/voxelc/texture/rule/MiniJsonParser.java")),
+                "Legacy MiniJsonParser.java must stay physically deleted");
+
+        Path coreConfigDir = repoRoot.resolve("voxelc-core/src/main/java/dev/voxelc/core/config");
+        assertTrue(Files.isDirectory(coreConfigDir), "voxelc-core config package must exist");
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(coreConfigDir)) {
+            for (Path file : walk.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".java")).toList()) {
+                String name = file.getFileName().toString();
+                if (name.startsWith("ShaderPack") || name.equals("ClampedField.java")) {
+                    violations.add(toUnixRelative(repoRoot, file) + " is a forbidden premature Stage-3/bonsai class");
+                }
+                String stripped = stripCommentsAndLiterals(Files.readString(file));
+                if (containsPackagePrefix(stripped, "java.nio.file.")) {
+                    violations.add(toUnixRelative(repoRoot, file) + " must not perform java.nio.file disk I/O in voxelc-core");
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(),
+                "Unified Config Spine boundary violations:\n  " + String.join("\n  ", violations));
+    }
+
+    @Test
     void enforcePackShadersNeverImportCommonDirectly() throws IOException {
         Path repoRoot = findRepoRoot();
         Pattern commonImportPattern = Pattern.compile("(?<![A-Za-z0-9_$])import\\s+common\\.");

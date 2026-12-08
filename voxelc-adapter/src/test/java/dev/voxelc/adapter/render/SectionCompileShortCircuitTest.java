@@ -7,7 +7,8 @@ import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
@@ -55,9 +56,9 @@ final class SectionCompileShortCircuitTest {
             }
         };
 
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
-        config.setSuppressVanillaFullBlocks(false);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
+        config.setBool(ConfigKey.SUPPRESS_VANILLA_FULL_BLOCKS, false, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
 
         SectionCompileHooks compileHooks = new SectionCompileHooks();
@@ -81,7 +82,7 @@ final class SectionCompileShortCircuitTest {
             assertEquals(0, forceRebuildCalls.get());
 
             // F10 Vanilla Diff toggled ON -> exits short-circuit and triggers one rebuild.
-            config.setSuppressVanillaFullBlocks(true);
+            config.setBool(ConfigKey.SUPPRESS_VANILLA_FULL_BLOCKS, true, ConfigKey.LAYER_SESSION);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
             assertFalse(compileHooks.isVanillaCompileShortCircuited());
@@ -94,14 +95,14 @@ final class SectionCompileShortCircuitTest {
             assertEquals(1, forceRebuildCalls.get());
 
             // Exit Diff mode -> re-enters short-circuit without triggering vanilla rebuild.
-            config.setSuppressVanillaFullBlocks(false);
+            config.setBool(ConfigKey.SUPPRESS_VANILLA_FULL_BLOCKS, false, ConfigKey.LAYER_SESSION);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
             assertTrue(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(1, forceRebuildCalls.get());
 
             // F8 toggled to OFF -> exits short-circuit and triggers one rebuild.
-            config.setViewMode(DebugViewMode.OFF);
+            config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
             assertFalse(compileHooks.isVanillaCompileShortCircuited());
@@ -113,14 +114,14 @@ final class SectionCompileShortCircuitTest {
             assertEquals(2, forceRebuildCalls.get());
 
             // Return to SHADED -> re-enters short-circuit.
-            config.setViewMode(DebugViewMode.SHADED);
+            config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
             assertTrue(compileHooks.isVanillaCompileShortCircuited());
             assertEquals(2, forceRebuildCalls.get());
 
             // Switch to overlay debug view WITHOUT vanilla suppression -> must exit short-circuit and rebuild.
-            config.setViewMode(DebugViewMode.NORMAL_MATERIAL);
+            config.setViewMode(DebugViewMode.NORMAL_MATERIAL, ConfigKey.LAYER_SESSION);
             clock.addAndGet(16_000_000L);
             renderer.onLevelRenderFrame(1280, 720);
             assertFalse(compileHooks.isVanillaCompileShortCircuited());

@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.backend;
 
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.FrameFlagBit;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.testutil.AllocationAssertions;
@@ -38,7 +38,7 @@ class RenderpearlCameraExtractorTest {
                         1.25f,
                         true);
 
-        TerrainConfig config = new TerrainConfig();
+        ConfigTable config = ConfigTable.defaults();
         int flags = FrameUniformsLayout.packFrameFlags(512);
 
         ByteBuffer expectedWorld = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
@@ -105,7 +105,7 @@ class RenderpearlCameraExtractorTest {
                         revWorld, 10.25, 64.5, -3.75, 1920, 1080,
                         0.5f, 0.6f, 0.7f, 1.0f, 16.0f, 192.0f, 128.0f, 224.0f, 256.0f, 384.0f, 256.0f,
                         0.0f, 0.0f, -1.0f, viewRot, 1.0f, false);
-        TerrainConfig config = new TerrainConfig();
+        ConfigTable config = ConfigTable.defaults();
         int flags = FrameUniformsLayout.packFrameFlags(256);
         ByteBuffer worldDst = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer handDst = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);

@@ -11,7 +11,8 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
@@ -74,8 +75,8 @@ final class HexagonalFourPortAndViewportTest {
 
     @Test
     void liveRendererShortCircuitsZeroOrIconifiedViewportWithoutAllocatingOneByOneResources() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config,
                 new VoxelCControlController.ClientRuntimeHooks() {
                     @Override

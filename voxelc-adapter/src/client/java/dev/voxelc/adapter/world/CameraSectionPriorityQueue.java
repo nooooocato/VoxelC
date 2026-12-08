@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.config.VoxelCOptions;
+import dev.voxelc.api.ConfigKey;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,7 +38,7 @@ final class CameraSectionPriorityQueue {
     private boolean heapNeedsResort;
 
     CameraSectionPriorityQueue() {
-        this(VoxelCOptions.DEFAULT_MAX_QUEUED_SECTIONS);
+        this(ConfigKey.MAX_QUEUED_SECTIONS.defaultInt());
     }
 
     CameraSectionPriorityQueue(int maxQueuedSections) {

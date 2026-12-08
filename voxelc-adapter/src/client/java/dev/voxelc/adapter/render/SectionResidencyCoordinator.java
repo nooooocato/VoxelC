@@ -2,8 +2,9 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.config.TerrainConfig;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
@@ -100,7 +101,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     void evictRetentionSectionsIfDue(
             long frameIndex,
-            TerrainConfig config,
+            ConfigTable config,
             float[] frustumPlanes,
             double camX,
             double camY,
@@ -111,8 +112,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         int evicted = arena.evictOutOfRetentionWithGrace(
-                config.maxFrustumDistance(),
-                config.outOfFrustumRetentionDistance(),
+                config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+                config.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE),
                 0,
                 frameIndex,
                 60L,
@@ -127,7 +128,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     int prepareSectionDispatch(
             Minecraft mc,
-            TerrainConfig config,
+            ConfigTable config,
             float[] frustumPlanes,
             double camX,
             double camY,
@@ -146,7 +147,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                         : null;
         boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, camX, camY, camZ);
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
-                arena, config.maxFrustumDistance(), frustumPlanes, camX, camY, camZ,
+                arena, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
                 compactDispatchSlots, frameIndex, trackedPredicate, recoveryAction, cameraInsideSolid);
         boolean useHybridSlots = dispatchedSections >= 0;
         pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());

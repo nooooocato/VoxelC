@@ -17,7 +17,8 @@ import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostGraphicsPort;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
@@ -53,7 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>{@link FrameContext} zero-alloc reuse of {@link Matrix4f} projections &amp; current-frame frustum planes</li>
  *   <li>Stage 0 frame-boundary atlas diff detection running strictly before Stage 1 capture</li>
  *   <li>Single-drain tracking ({@code sectionsDrainedThisFrame}) &amp; Stage 2 Frame-0 fallback flag</li>
- *   <li>{@link GpuRenderSession#onConfigChanged(TerrainConfig)} replacing shadow-field diff</li>
+ *   <li>{@link GpuRenderSession#onConfigChanged(ConfigTable)} replacing shadow-field diff</li>
  * </ul>
  */
 final class ClientFramePipelineAndContextTest {
@@ -124,8 +125,8 @@ final class ClientFramePipelineAndContextTest {
         List<String> events = new ArrayList<>();
         AtomicInteger reloadCount = new AtomicInteger();
 
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
         SectionCompileHooks hooks = new SectionCompileHooks();
@@ -183,18 +184,18 @@ final class ClientFramePipelineAndContextTest {
     @Test
     void gpuRenderSessionConfigChangedResetsHiZPrimeOnlyOnFalseToTrueTransition() {
         try (GpuRenderSession session = new GpuRenderSession()) {
-            TerrainConfig config = new TerrainConfig();
-            config.setTwoPhaseHiZEnabled(true);
+            ConfigTable config = ConfigTable.defaults();
+            config.setBool(ConfigKey.TWO_PHASE_HIZ_ENABLED, true, ConfigKey.LAYER_SESSION);
             session.onConfigChanged(config);
             session.setHiZPyramidPrimedForTest(true);
 
             // Turning OFF -> ON resets hiZPyramidPrimed cleanly without per-frame shadow diff fields.
-            config.setTwoPhaseHiZEnabled(false);
+            config.setBool(ConfigKey.TWO_PHASE_HIZ_ENABLED, false, ConfigKey.LAYER_SESSION);
             session.onConfigChanged(config);
             assertTrue(session.isHiZPyramidPrimedForTest(),
                     "Turning twoPhaseHiZ off should not require priming reset yet");
 
-            config.setTwoPhaseHiZEnabled(true);
+            config.setBool(ConfigKey.TWO_PHASE_HIZ_ENABLED, true, ConfigKey.LAYER_SESSION);
             session.onConfigChanged(config);
             assertFalse(session.isHiZPyramidPrimedForTest(),
                     "Enabling twoPhaseHiZ (false -> true) must reset hiZPyramidPrimed for a clean Phase-1 prime frame");
@@ -224,8 +225,8 @@ final class ClientFramePipelineAndContextTest {
 
     @Test
     void recordFailureClearsVanillaSolidPrepassedAndFallsBackToOff() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
         HostGraphicsPort throwingPort = new HostGraphicsPort() {
             @Override public boolean isVulkanBackendActive() { throw new IllegalStateException("simulated mid-frame failure"); }
@@ -264,8 +265,8 @@ final class ClientFramePipelineAndContextTest {
 
     @Test
     void onBeginWorldRenderRecoversWedgedDynamicCaptureSessionAcrossFrames() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
                 config,
                 TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
@@ -306,8 +307,8 @@ final class ClientFramePipelineAndContextTest {
 
     @Test
     void shouldRunVanillaSolidPrepassGatesOnModeTakeoverSuppressionFallbackAndPreparedFrame() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
         SectionCompileHooks hooks = new SectionCompileHooks();
@@ -383,8 +384,8 @@ final class ClientFramePipelineAndContextTest {
 
     @Test
     void endFirstPersonHandShortCircuitsWhenWindowIconified() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, TestHostPorts.noopHooks());
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
         SectionCompileHooks hooks = new SectionCompileHooks();

@@ -2,7 +2,7 @@ package dev.voxelc.adapter.backend;
 
 import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -132,7 +132,7 @@ final class SkyCloudsAndHandIntegrationTest {
                         4.0f, 64.0f, 50.0f, 64.0f, 64.0f, 128.0f, 256.0f,
                         0.0f, 0.0f, -1.0f, viewRot);
 
-        TerrainConfig config = new TerrainConfig();
+        ConfigTable config = ConfigTable.defaults();
         FrameUniformsLayout.FrameUniforms handFrame = RenderpearlCameraExtractor.buildHandFrameUniforms(
                 camFrame, hudProj, config, 1, 0, 12.5f, 1024.0f, 16, 8);
 

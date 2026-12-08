@@ -22,7 +22,8 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.GreedyMesher;
 import dev.voxelc.core.meshing.SectionSnapshot;
@@ -189,8 +190,9 @@ final class WiringVerificationTest {
                     (_, method, _) -> switch (method.getName()) {
                         case "viewMode" -> shadedEnum;
                         case "isVanillaSuppressionEffective", "rebuildSections",
-                                "reloadShaders", "resetDefaults", "applyConfigPatch" -> true;
-                        case "configValues", "configDefaults" -> Map.of();
+                                "reloadShaders", "resetDefaults", "applyConfigRawPatch" -> true;
+                        case "configRawBits", "configDefaultBits" -> new int[ConfigKey.COUNT];
+                        case "configClampedMask" -> 0L;
                         default -> null;
                     });
             childSpi.getMethod("registerControlHost", childHostIface).invoke(null, childHostProxy);
@@ -203,7 +205,7 @@ final class WiringVerificationTest {
     @Test
     void liveRendererRegistersSectionCompileListenerOnInitAndClearsOnClose() throws Exception {
         SectionCompileHooks compileHooks = new SectionCompileHooks();
-        TerrainConfig config = new TerrainConfig();
+        ConfigTable config = ConfigTable.defaults();
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,
@@ -276,7 +278,7 @@ final class WiringVerificationTest {
     @Test
     @SuppressWarnings("unchecked")
     void reloadShadersImmediatePublishesCompiledBundleIntoHotReloadBridge() throws Exception {
-        TerrainConfig config = new TerrainConfig();
+        ConfigTable config = ConfigTable.defaults();
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         try (ClientFramePipeline renderer = new ClientFramePipeline(
                 controller,

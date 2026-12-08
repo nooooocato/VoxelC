@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.List;
@@ -167,7 +167,7 @@ final class TerrainCoordinatorRaceAndUnloadTest {
         assertThrows(NoSuchMethodException.class,
                 () -> VoxelCRegistrySync.class.getDeclaredMethod(
                         "installSectionCompileHook", TerrainCoordinator.class, SectionCompileHooks.class));
-        assertTrue(TerrainConfig.DEFAULT_MAX_FRUSTUM_DISTANCE > 0);
+        assertTrue(ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt() > 0);
     }
 
     @Test

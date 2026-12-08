@@ -4,7 +4,8 @@ import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import org.junit.jupiter.api.Test;
 
@@ -42,8 +43,8 @@ final class VoxelCLiveRendererHotReloadTest {
 
     @Test
     void hotReloadKeepsReadyStateDuringInFlightCompileAndOnFailure() throws Exception {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         AtomicLong clock = new AtomicLong(1_000_000_000L);
 

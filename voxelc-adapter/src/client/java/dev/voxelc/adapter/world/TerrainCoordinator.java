@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.config.VoxelCOptions;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,7 +27,7 @@ public final class TerrainCoordinator implements AutoCloseable {
      */
     public static int computeMesherThreadCount(int availableProcessors) {
         int maxTotal = Math.max(1, availableProcessors);
-        int defaultTotal = Math.min(VoxelCOptions.DEFAULT_MESHER_THREADS, maxTotal);
+        int defaultTotal = Math.min(ConfigKey.MESHER_THREADS.defaultInt(), maxTotal);
         return Math.max(1, defaultTotal - 1);
     }
 
@@ -164,21 +165,21 @@ public final class TerrainCoordinator implements AutoCloseable {
      */
     public TerrainCoordinator() {
         this(MESHER_THREAD_COUNT, DEFAULT_PRIORITY_THREAD_COUNT,
-                MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS, VoxelCOptions.DEFAULT_MAX_QUEUED_SECTIONS);
+                MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS, ConfigKey.MAX_QUEUED_SECTIONS.defaultInt());
     }
 
     /**
-     * Creates a coordinator configured from {@link VoxelCOptions} ({@code VoxelCoptions.txt}).
+     * Creates a coordinator configured from the resolved {@link ConfigTable}.
      *
-     * @param options loaded client options
+     * @param config resolved configuration table
      */
-    public TerrainCoordinator(VoxelCOptions options) {
+    public TerrainCoordinator(ConfigTable config) {
         this(
-                Objects.requireNonNull(options, "options").backgroundMesherThreads(),
-                options.priorityMesherThreads(),
+                Math.max(1, Objects.requireNonNull(config, "config").getInt(ConfigKey.MESHER_THREADS) - 1),
+                DEFAULT_PRIORITY_THREAD_COUNT,
                 MAX_PENDING_UPLOAD_BYTES,
                 MAX_PENDING_UPLOADS,
-                options.maxQueuedSections());
+                config.getInt(ConfigKey.MAX_QUEUED_SECTIONS));
     }
 
     /**
@@ -190,7 +191,7 @@ public final class TerrainCoordinator implements AutoCloseable {
      */
     public TerrainCoordinator(int mesherThreads, long maxPendingUploadBytes, int maxPendingUploads) {
         this(mesherThreads, DEFAULT_PRIORITY_THREAD_COUNT,
-                maxPendingUploadBytes, maxPendingUploads, VoxelCOptions.DEFAULT_MAX_QUEUED_SECTIONS);
+                maxPendingUploadBytes, maxPendingUploads, ConfigKey.MAX_QUEUED_SECTIONS.defaultInt());
     }
 
     /**

@@ -10,7 +10,8 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import org.junit.jupiter.api.AfterEach;
@@ -87,8 +88,8 @@ final class VoxelCLiveRendererUnitTest {
         List<FrameTelemetryRecord> recorded = new ArrayList<>();
         DiagnosticsSpi.registerProvider(recordingProvider(recorded));
 
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
 
@@ -122,8 +123,8 @@ final class VoxelCLiveRendererUnitTest {
 
     @Test
     void shaderCompilationFailureMarksInitFailedAndRestoresVanillaMode() throws Exception {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
         try (ClientFramePipeline renderer = new ClientFramePipeline(
@@ -146,8 +147,8 @@ final class VoxelCLiveRendererUnitTest {
 
     @Test
     void unsupportedBackendSetsExplicitStatusAndNeverSilentlyStaysActive() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
         try (ClientFramePipeline renderer = new ClientFramePipeline(
@@ -167,8 +168,8 @@ final class VoxelCLiveRendererUnitTest {
 
     @Test
     void takeoverReadinessWaitsForUploadedSectionsAndTracksPendingBacklog() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         TerrainCoordinator coordinator = new TerrainCoordinator();
 
@@ -195,8 +196,8 @@ final class VoxelCLiveRendererUnitTest {
 
     @Test
     void resourceReloadClearsStaleSectionsAdvancesEpochAndTriggersSectionRebuild() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         AtomicInteger rebuildCalls = new AtomicInteger();
         VoxelCControlController.ClientRuntimeHooks hooks = new VoxelCControlController.ClientRuntimeHooks() {
             @Override

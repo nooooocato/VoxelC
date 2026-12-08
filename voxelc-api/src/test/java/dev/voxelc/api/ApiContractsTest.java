@@ -263,18 +263,26 @@ class ApiContractsTest {
             }
 
             @Override
-            public Map<String, Object> configValues() {
-                return Map.copyOf(backing);
+            public int[] configRawBits() {
+                int[] bits = dev.voxelc.api.ConfigTable.defaults().snapshotRawBits();
+                if (backing.containsKey(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED)) {
+                    bits[dev.voxelc.api.ConfigKey.CUTOUT_LOD_ENABLED.ordinal()] =
+                            Boolean.TRUE.equals(backing.get(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED)) ? 1 : 0;
+                }
+                return bits;
             }
 
             @Override
-            public Map<String, Object> configDefaults() {
-                return Map.of();
+            public int[] configDefaultBits() {
+                return dev.voxelc.api.ConfigTable.defaults().snapshotRawBits();
             }
 
             @Override
-            public boolean applyConfigPatch(Map<String, Object> patch) {
-                backing.putAll(patch);
+            public boolean applyConfigRawPatch(int[] rawBits, long presentMask) {
+                if ((presentMask & dev.voxelc.api.ConfigKey.CUTOUT_LOD_ENABLED.bit()) != 0L) {
+                    backing.put(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED,
+                            rawBits[dev.voxelc.api.ConfigKey.CUTOUT_LOD_ENABLED.ordinal()] != 0);
+                }
                 return true;
             }
         };

@@ -2,7 +2,7 @@ package dev.voxelc.core.layout;
 
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaBufferFactory;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
@@ -29,7 +29,7 @@ final class VisBuffer64Payload40Test {
     void abiMaxOwnerSlotsDecoupledFromStage1RuntimeCapPrevents8GbOom() {
         assertEquals(1 << 22, PrimId.ABI_MAX_OWNER_SLOTS);
         assertEquals((1 << 22) - 1, PrimId.ABI_MAX_OWNER_SLOT);
-        assertEquals(16_384, TerrainConfig.DEFAULT_MAX_RESIDENT_SECTIONS);
+        assertEquals(16_384, ConfigKey.MAX_RESIDENT_SECTIONS.defaultInt());
         assertEquals(16_384, FrameUniformsLayout.MAX_RESIDENT_SECTIONS);
 
         // Simulate 8 GiB desktop GPU (GTX 1070 GP104)

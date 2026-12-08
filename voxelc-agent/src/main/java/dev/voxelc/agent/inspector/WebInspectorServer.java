@@ -284,9 +284,9 @@ public final class WebInspectorServer implements AutoCloseable {
         if (body == null) {
             return;
         }
-        Map<String, Object> patch = RuntimeConfigSchema.validateConfigPatch(body);
+        dev.voxelc.api.ConfigTable patch = RuntimeConfigSchema.validateConfigPatch(body);
         String responseJson = runOnClientThread(() -> {
-            controlHost.applyConfigPatch(patch);
+            controlHost.applyConfigRawPatch(patch.snapshotRawBits(), patch.presentMask());
             return RuntimeConfigSchema.serializeConfigResponse(controlHost);
         });
         sendJson(ex, 200, responseJson);

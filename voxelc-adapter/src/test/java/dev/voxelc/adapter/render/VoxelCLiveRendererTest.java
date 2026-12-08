@@ -10,7 +10,8 @@ import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderTarget;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
@@ -54,8 +55,8 @@ final class VoxelCLiveRendererTest {
 
     @Test
     void lazyInitCompilesAll11PassesAndResolveShadersAndReachesReadyState() throws Exception {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
 
@@ -94,8 +95,8 @@ final class VoxelCLiveRendererTest {
 
     @Test
     void prewarmShadersAsyncCompilesInBackgroundBeforeFirstRenderFrame() throws Exception {
-        TerrainConfig config = new TerrainConfig();
-        assertEquals(DebugViewMode.SHADED, config.viewMode());
+        ConfigTable config = ConfigTable.defaults();
+        assertEquals(DebugViewMode.SHADED, config.getViewMode());
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
         AtomicLong clockNanos = new AtomicLong(1_000_000_000L);
 

@@ -1,6 +1,8 @@
 package dev.voxelc.debug.fabric;
 
 import dev.voxelc.adapter.control.VoxelCControlController;
+import dev.voxelc.api.DebugViewMode;
+import dev.voxelc.api.ConfigKey;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
@@ -172,7 +174,32 @@ final class MinecraftRollbackApplier implements UndoSnapshotJournal.RollbackAppl
 
     @Override
     public void restoreConfigOverrides(Map<String, Object> originals) {
-        controlController.applyConfigPatch(originals);
+        if (originals == null || originals.isEmpty()) {
+            return;
+        }
+        int[] bits = new int[ConfigKey.COUNT];
+        long mask = 0L;
+        for (Map.Entry<String, Object> entry : originals.entrySet()) {
+            ConfigKey key = ConfigKey.byApiKey(entry.getKey());
+            Object val = entry.getValue();
+            if (key == null || val == null || !key.isSessionMutable()) {
+                continue;
+            }
+            int raw = switch (key.kind()) {
+                case INT -> ((Number) val).intValue();
+                case FLOAT -> Float.floatToRawIntBits(((Number) val).floatValue());
+                case BOOL -> Boolean.TRUE.equals(val) ? 1 : 0;
+                case ENUM -> val instanceof DebugViewMode m
+                        ? m.ordinal()
+                        : DebugViewMode.fromNameIgnoreCase(String.valueOf(val))
+                                .orElse(DebugViewMode.SHADED).ordinal();
+            };
+            bits[key.ordinal()] = raw;
+            mask |= key.bit();
+        }
+        if (mask != 0L) {
+            controlController.applyConfigRawPatch(bits, mask);
+        }
     }
 
     @Override

@@ -9,6 +9,7 @@ slang-java = "0.0.12"
 slf4j = "2.0.17"
 junit = "5.12.2"
 archunit = "1.4.1"
+gson = "2.14.0"
 continuity = "3.0.1+26.3"
 entity-model-features = "3.3.15-fabric-26.3"
 entity-texture-features = "7.2.8-fabric-26.3"
@@ -27,6 +28,7 @@ joml = { module = "org.joml:joml", version.ref = "joml" }
 slang-java = { module = "io.github.refux:slang-java", version.ref = "slang-java" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

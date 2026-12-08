@@ -10,7 +10,8 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,8 +50,8 @@ final class LiveRendererPcieTelemetryTest {
 
     @Test
     void builtRecordForwardsPcieCountersVerbatimAndNeverStagesZero() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
         try (ClientFramePipeline renderer = new ClientFramePipeline(
@@ -77,8 +78,8 @@ final class LiveRendererPcieTelemetryTest {
 
     @Test
     void activeRecordUsesDispatchedSlotBoundWhileOffRecordFallsBackToResidentSections() {
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
         try (ClientFramePipeline renderer = new ClientFramePipeline(
@@ -107,8 +108,8 @@ final class LiveRendererPcieTelemetryTest {
         List<FrameTelemetryRecord> records = new ArrayList<>();
         DiagnosticsSpi.registerProvider(recordingProvider(records));
 
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.SHADED);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.SHADED, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
         try (ClientFramePipeline renderer = new ClientFramePipeline(
@@ -134,8 +135,8 @@ final class LiveRendererPcieTelemetryTest {
         List<FrameTelemetryRecord> records = new ArrayList<>();
         DiagnosticsSpi.registerProvider(recordingProvider(records));
 
-        TerrainConfig config = new TerrainConfig();
-        config.setViewMode(DebugViewMode.OFF);
+        ConfigTable config = ConfigTable.defaults();
+        config.setViewMode(DebugViewMode.OFF, ConfigKey.LAYER_SESSION);
         VoxelCControlController controller = new VoxelCControlController(config, NOOP_HOOKS);
 
         try (ClientFramePipeline renderer = new ClientFramePipeline(

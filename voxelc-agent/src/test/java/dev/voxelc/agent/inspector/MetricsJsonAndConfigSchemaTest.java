@@ -3,10 +3,11 @@ package dev.voxelc.agent.inspector;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -104,7 +105,7 @@ class MetricsJsonAndConfigSchemaTest {
 
     @Test
     void runtimeConfigSchemaValidatesBoundsAndRejectsInvalidJson() {
-        Map<String, Object> valid = RuntimeConfigSchema.validateConfigPatch("""
+        ConfigTable valid = RuntimeConfigSchema.validateConfigPatch("""
                 {
                   "viewMode": "shaded",
                   "twoPhaseHiZEnabled": true,
@@ -114,10 +115,11 @@ class MetricsJsonAndConfigSchemaTest {
                   "bobMargin": 0.15
                 }
                 """);
-        assertEquals(DebugViewMode.SHADED, valid.get("viewMode"));
-        assertEquals(true, valid.get("twoPhaseHiZEnabled"));
-        assertEquals(64, valid.get("maxFrustumDistance"));
-        assertEquals(4_194_304, valid.get("maxSetupQuads"));
+        assertEquals(DebugViewMode.SHADED, valid.getViewMode());
+        assertEquals(ConfigKey.LAYER_SESSION, valid.sourceLayer(ConfigKey.VIEW_MODE));
+        assertTrue(valid.getBool(ConfigKey.TWO_PHASE_HIZ_ENABLED));
+        assertEquals(64, valid.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(4_194_304, valid.getInt(ConfigKey.MAX_SETUP_QUADS));
 
         // Rejects nested objects, arrays, nulls, duplicate keys, unknown fields, out-of-bounds, startup-only
         assertThrows(RuntimeConfigSchema.ValidationException.class,
@@ -139,31 +141,37 @@ class MetricsJsonAndConfigSchemaTest {
 
         assertFalse(RuntimeConfigSchema.MUTABLE_KEYS.contains("quadArenaCapacitySlots"));
         assertFalse(RuntimeConfigSchema.MUTABLE_KEYS.contains("maxResidentSections"));
+        assertTrue(RuntimeConfigSchema.STARTUP_ONLY_KEYS.contains("quadArenaCapacitySlots"));
+        assertTrue(RuntimeConfigSchema.STARTUP_ONLY_KEYS.contains("maxResidentSections"));
     }
 
     @Test
     void allMutableDefaultValuesPassConfigPatchValidation() {
-        Map<String, Object> defaults = RuntimeConfigSchema.defaultValues();
         StringBuilder json = new StringBuilder("{");
         boolean first = true;
-        for (String key : RuntimeConfigSchema.MUTABLE_KEYS) {
-            assertTrue(defaults.containsKey(key), "Missing default for mutable key: " + key);
+        int expectedCount = 0;
+        for (ConfigKey key : ConfigKey.values()) {
+            if (!key.isSessionMutable()) {
+                continue;
+            }
+            expectedCount++;
             if (!first) {
                 json.append(',');
             }
             first = false;
-            json.append('"').append(key).append("\":");
-            Object val = defaults.get(key);
-            if (val instanceof String s) {
-                json.append('"').append(s).append('"');
-            } else {
-                json.append(val);
+            json.append('"').append(key.apiKey()).append("\":");
+            switch (key.kind()) {
+                case INT -> json.append(key.defaultInt());
+                case FLOAT -> json.append(key.defaultFloat());
+                case BOOL -> json.append(key.defaultBool());
+                case ENUM -> json.append('"').append(key.defaultViewMode().name()).append('"');
             }
         }
         json.append('}');
 
-        Map<String, Object> validated = RuntimeConfigSchema.validateConfigPatch(json.toString());
-        assertEquals(RuntimeConfigSchema.MUTABLE_KEYS.size(), validated.size());
+        ConfigTable validated = RuntimeConfigSchema.validateConfigPatch(json.toString());
+        assertEquals(expectedCount, Long.bitCount(validated.presentMask()));
+        assertEquals(RuntimeConfigSchema.MUTABLE_KEYS.size(), expectedCount);
     }
 
     @Test
@@ -171,12 +179,12 @@ class MetricsJsonAndConfigSchemaTest {
         assertTrue(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodEnabled"));
         assertFalse(RuntimeConfigSchema.MUTABLE_KEYS.contains("cutoutLodShell1MaxDist"));
 
-        Map<String, Object> patch = RuntimeConfigSchema.validateConfigPatch("""
+        ConfigTable patch = RuntimeConfigSchema.validateConfigPatch("""
                 {
                   "cutoutLodEnabled": false
                 }
                 """);
-        assertEquals(false, patch.get("cutoutLodEnabled"));
+        assertFalse(patch.getBool(ConfigKey.CUTOUT_LOD_ENABLED));
 
         assertThrows(RuntimeConfigSchema.ValidationException.class,
                 () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodEnabled\":1}"));

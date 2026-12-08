@@ -22,7 +22,7 @@
 
 ## Texture Pipeline (`voxelc-texture`)
 - **Compression & Container**: KTX2 + Basis Universal via `org.lwjgl:lwjgl-ktx:3.4.3` (wrapping Khronos `libktx` for `UASTC`/`ETC1S` encode and multi-platform BC7/BC4/ASTC/EAC/RGBA8 transcode) + `org.lwjgl:lwjgl:3.4.3`
-- **Logging**: SLF4J (zero Vulkan, VMA, JOML, Minecraft, or Fabric dependencies)
+- **Rule Parsing & Logging**: `com.google.code.gson:gson:2.14.0` (shared with Minecraft runtime classpath) + SLF4J (zero Vulkan, VMA, JOML, Minecraft, or Fabric dependencies)
 
 ## Shader Compiler (`voxelc-shader-compiler`)
 - **Shader Language & Compiler**: Slang runtime compilation via `io.github.refux:slang-java:0.0.12` (natives per platform, including `windows-x86_64`, strictly confined to `dev.voxelc.compiler.backend.refux`) targeting SPIR-V `1.5` (compute passes) and GLSL `460` (fullscreen hardware resolve)

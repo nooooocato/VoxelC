@@ -1,6 +1,8 @@
 package dev.voxelc.adapter.backend;
 
-import dev.voxelc.core.config.TerrainConfig;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import org.joml.Matrix4f;
@@ -38,7 +40,7 @@ class RenderpearlCameraAndSectionTest {
                 256.0f
         );
 
-        TerrainConfig config = new TerrainConfig();
+        ConfigTable config = ConfigTable.defaults();
         FrameUniformsLayout.FrameUniforms fu = RenderpearlCameraExtractor.buildFrameUniforms(
                 frame, config, 42, 5, 0, 12.5f, 4096.0f
         );
@@ -75,7 +77,7 @@ class RenderpearlCameraAndSectionTest {
 
         // Cutout LOD master toggle flows into FrameUniforms.tuningParams.w and focal gain flows into tuningParams.z
         assertEquals(1.0f, FrameUniformsLayout.decodeLodFocalGain(fu.cutoutLodDistances()), 1e-4f);
-        assertEquals(config.packCutoutLodParams(), fu.cutoutLodParams());
+        assertEquals(ConfigResolver.packCutoutLodParams(config), fu.cutoutLodParams());
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
                 FrameUniformsLayout.decodeCutoutLodFlags(fu.cutoutLodParams()));
 
@@ -95,7 +97,7 @@ class RenderpearlCameraAndSectionTest {
                 spyglassFrame, config, 42, 5, 0, 12.5f, 4096.0f);
         assertTrue(FrameUniformsLayout.decodeLodFocalGain(spyFu.cutoutLodDistances()) > 10.0f);
 
-        config.setCutoutLodEnabled(false);
+        config.setBool(ConfigKey.CUTOUT_LOD_ENABLED, false, ConfigKey.LAYER_SESSION);
         FrameUniformsLayout.FrameUniforms disabledFu = RenderpearlCameraExtractor.buildFrameUniforms(
                 frame, config, 42, 5, 0, 12.5f, 4096.0f
         );

@@ -69,3 +69,6 @@
   - [x] Run `npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3` and verify `< 3%` duplication
   - [x] Run `:voxelc-adapter:runClientWithAgent` on vanilla 16² and high-res (`128²–1024²`) cutout foliage scenes; capture `/api/shader-isa` + `/api/metrics` (`VulkanTimestampProfiler`) and verify GTX 1070 TMU `BC7/BC4` bandwidth/ms reduction and `0/0` spill health
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) [checkpoint: 21437f2]
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions bab1eb0

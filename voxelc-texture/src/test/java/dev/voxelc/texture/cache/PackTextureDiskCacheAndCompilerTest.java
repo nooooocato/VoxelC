@@ -45,7 +45,7 @@ class PackTextureDiskCacheAndCompilerTest {
         String k1Repeat = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, rule, Ktx2TextureCodec.ENCODER_VERSION);
         String kDiffRaw = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawB, mcmetaA, rule, Ktx2TextureCodec.ENCODER_VERSION);
         String kDiffMcmeta = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaB, rule, Ktx2TextureCodec.ENCODER_VERSION);
-        String kDiffVersion = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, rule, "ktx2-basisu-v2");
+        String kDiffVersion = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, rule, Ktx2TextureCodec.ENCODER_VERSION + "-next");
         ResolvedTextureRule otherRule = new ResolvedTextureRule(
                 SpriteCompressionProfile.ETC1S, rule.alphaProfile(), true, 8, 1, 0.5f, null);
         String kDiffRule = PackTextureDiskCache.computeCacheKey(64, 64, 1, true, rawA, mcmetaA, otherRule, Ktx2TextureCodec.ENCODER_VERSION);

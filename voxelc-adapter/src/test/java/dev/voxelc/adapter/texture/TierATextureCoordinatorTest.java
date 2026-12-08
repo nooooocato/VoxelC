@@ -607,6 +607,47 @@ final class TierATextureCoordinatorTest {
         }
     }
 
+    @Test
+    void grayscalePngDecodesRawChannelBytesWithoutJavaCsGrayGammaLift() throws Exception {
+        // Reproduce Minecraft's colorType=0 grayscale PNGs (grass_block_top.png, stone.png):
+        // BufferedImage.getRGB() lifts gray=128 -> ~186 via CS_GRAY->CS_sRGB, turning grass neon green!
+        BufferedImage grayImg = new BufferedImage(16, 16, BufferedImage.TYPE_BYTE_GRAY);
+        var raster = grayImg.getRaster();
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                raster.setSample(x, y, 0, (x == 0 && y == 0) ? 128 : 96);
+            }
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(grayImg, "PNG", baos);
+        byte[] grayPng = baos.toByteArray();
+
+        ResourceManager rm = inMemoryResourceManager(Map.of(
+                Identifier.fromNamespaceAndPath("minecraft", "textures/block/grass_block_top.png"), grayPng));
+        var id = Identifier.fromNamespaceAndPath("minecraft", "textures/block/grass_block_top.png");
+        var res = rm.getResource(id).orElseThrow();
+        var candidate = ResourcePackSpriteDecoder.inspectResourceHeader(rm, id, res);
+        assertNotNull(candidate);
+        SpriteCompileInput decoded = ResourcePackSpriteDecoder.decodeCandidateToCompileInput(candidate, null);
+        assertNotNull(decoded);
+
+        byte[] rgba = decoded.rgba8Pixels();
+        assertEquals(128, rgba[0] & 0xFF, "Grayscale pixel 128 R must remain 128 (no CS_GRAY gamma lift to ~186)");
+        assertEquals(128, rgba[1] & 0xFF, "Grayscale pixel 128 G must remain 128");
+        assertEquals(128, rgba[2] & 0xFF, "Grayscale pixel 128 B must remain 128");
+        assertEquals(255, rgba[3] & 0xFF, "Opaque grayscale pixel A must be 255");
+        assertEquals(96, rgba[4] & 0xFF, "Grayscale pixel 96 R must remain 96 (no CS_GRAY gamma lift)");
+
+        // Also verify 3-byte BGR and 4-byte ABGR channel order stays R, G, B, A verbatim
+        BufferedImage abgr = new BufferedImage(4, 4, BufferedImage.TYPE_4BYTE_ABGR);
+        abgr.setRGB(0, 0, 0x80123456); // A=0x80, R=0x12, G=0x34, B=0x56
+        byte[] abgrOut = ResourcePackSpriteDecoder.extractRawRgba8(abgr, 4, 4);
+        assertEquals(0x12, abgrOut[0] & 0xFF, "TYPE_4BYTE_ABGR R channel");
+        assertEquals(0x34, abgrOut[1] & 0xFF, "TYPE_4BYTE_ABGR G channel");
+        assertEquals(0x56, abgrOut[2] & 0xFF, "TYPE_4BYTE_ABGR B channel");
+        assertEquals(0x80, abgrOut[3] & 0xFF, "TYPE_4BYTE_ABGR A channel");
+    }
+
     private static byte[] encodePng(int width, int height, byte[] rgba) throws Exception {
         BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         int idx = 0;

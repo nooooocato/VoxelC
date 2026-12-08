@@ -26,7 +26,7 @@ import java.util.Objects;
 public final class Ktx2TextureCodec {
 
     /** Canonical encoder version token embedded into GPU-agnostic SHA-256 disk cache keys. */
-    public static final String ENCODER_VERSION = "ktx2-basisu-v1";
+    public static final String ENCODER_VERSION = "ktx2-basisu-v2";
 
     /** Official 12-byte KTX2 file identifier magic sequence. */
     private static final byte[] KTX2_MAGIC = {

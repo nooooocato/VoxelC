@@ -3,7 +3,11 @@ package dev.voxelc.adapter.texture;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.texture.cache.SpriteCompileInput;
 import dev.voxelc.texture.rule.TextureRuleConfig;
+import java.awt.color.ColorSpace;
 import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
+import java.awt.image.ComponentColorModel;
+import java.awt.image.Raster;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -163,17 +167,7 @@ final class ResourcePackSpriteDecoder {
             if (img.getWidth() < frameW || img.getHeight() < totalH) {
                 return null;
             }
-            byte[] rgba = new byte[frameW * totalH * 4];
-            int outIdx = 0;
-            for (int y = 0; y < totalH; y++) {
-                for (int x = 0; x < frameW; x++) {
-                    int argb = img.getRGB(x, y);
-                    rgba[outIdx++] = (byte) ((argb >>> 16) & 0xFF);
-                    rgba[outIdx++] = (byte) ((argb >>> 8) & 0xFF);
-                    rgba[outIdx++] = (byte) (argb & 0xFF);
-                    rgba[outIdx++] = (byte) ((argb >>> 24) & 0xFF);
-                }
-            }
+            byte[] rgba = extractRawRgba8(img, frameW, totalH);
             boolean cutout = isCutoutAlphaProfile(rgba);
             return new SpriteCompileInput(
                     candidate.spriteKey(),
@@ -187,6 +181,77 @@ final class ResourcePackSpriteDecoder {
         } catch (IOException | RuntimeException _) {
             return null;
         }
+    }
+
+    /**
+     * Extracts verbatim 8-bit RGBA channel samples from {@code img} without Java AWT's
+     * {@code ColorSpace.CS_GRAY -> CS_sRGB} gamma conversion ({@code x^(1/2.2)}) that
+     * {@link BufferedImage#getRGB(int, int)} applies to PNG {@code colorType=0/4} grayscale
+     * sprites such as Minecraft's {@code grass_block_top.png} and {@code stone.png}.
+     */
+    static byte[] extractRawRgba8(BufferedImage img, int width, int height) {
+        ColorModel cm = img.getColorModel();
+        Raster raster = img.getRaster();
+        byte[] rgba = new byte[width * height * 4];
+        int outIdx = 0;
+
+        if (cm instanceof ComponentColorModel && !cm.isAlphaPremultiplied()) {
+            int csType = cm.getColorSpace().getType();
+            if (csType == ColorSpace.TYPE_GRAY) {
+                boolean hasAlpha = cm.hasAlpha() && raster.getNumBands() >= 2;
+                int grayBits = cm.getComponentSize(0);
+                int alphaBits = hasAlpha ? cm.getComponentSize(1) : 8;
+                for (int y = 0; y < height; y++) {
+                    for (int x = 0; x < width; x++) {
+                        int g = normalizeSampleTo8Bit(raster.getSample(x, y, 0), grayBits);
+                        int a = hasAlpha ? normalizeSampleTo8Bit(raster.getSample(x, y, 1), alphaBits) : 255;
+                        rgba[outIdx++] = (byte) g;
+                        rgba[outIdx++] = (byte) g;
+                        rgba[outIdx++] = (byte) g;
+                        rgba[outIdx++] = (byte) a;
+                    }
+                }
+                return rgba;
+            }
+            if (csType == ColorSpace.TYPE_RGB && raster.getNumBands() >= 3) {
+                boolean hasAlpha = cm.hasAlpha() && raster.getNumBands() >= 4;
+                int rBits = cm.getComponentSize(0);
+                int gBits = cm.getComponentSize(1);
+                int bBits = cm.getComponentSize(2);
+                int aBits = hasAlpha ? cm.getComponentSize(3) : 8;
+                for (int y = 0; y < height; y++) {
+                    for (int x = 0; x < width; x++) {
+                        rgba[outIdx++] = (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 0), rBits);
+                        rgba[outIdx++] = (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 1), gBits);
+                        rgba[outIdx++] = (byte) normalizeSampleTo8Bit(raster.getSample(x, y, 2), bBits);
+                        rgba[outIdx++] = (byte) (hasAlpha ? normalizeSampleTo8Bit(raster.getSample(x, y, 3), aBits) : 255);
+                    }
+                }
+                return rgba;
+            }
+        }
+
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int argb = img.getRGB(x, y);
+                rgba[outIdx++] = (byte) ((argb >>> 16) & 0xFF);
+                rgba[outIdx++] = (byte) ((argb >>> 8) & 0xFF);
+                rgba[outIdx++] = (byte) (argb & 0xFF);
+                rgba[outIdx++] = (byte) ((argb >>> 24) & 0xFF);
+            }
+        }
+        return rgba;
+    }
+
+    private static int normalizeSampleTo8Bit(int sample, int bits) {
+        if (bits == 8) {
+            return sample & 0xFF;
+        }
+        if (bits == 16) {
+            return (sample >>> 8) & 0xFF;
+        }
+        int max = (1 << Math.clamp(bits, 1, 16)) - 1;
+        return Math.clamp((sample * 255 + (max / 2)) / max, 0, 255);
     }
 
     /**

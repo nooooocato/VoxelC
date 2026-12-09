@@ -1,0 +1,367 @@
+package dev.voxelc.debug.core.probe;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
+import java.util.Objects;
+import java.util.TreeSet;
+
+/**
+ * Pure-Java zero-MC-dependency temporal rendering oscilloscope evaluating {@code abaFlicker},
+ * exact zero-parallax 2D homography {@code rotationalHole}, {@code flash}, and {@code steadyRef}
+ * directly over mapped or heap {@link ByteBuffer}s without intermediate {@code byte[]} copies.
+ */
+public final class TemporalOscilloscope {
+
+    private static final float Z_EPS = 1e-6f;
+    private static final int ABA_CLUSTER_MIN_PX = 64;
+    private static final int ROT_HOLE_MIN_PX = 32;
+    private static final int ABA_LUMA_SPIKE = 24;
+    private static final int ABA_LUMA_RETURN = 8;
+
+    private TemporalOscilloscope() {
+    }
+
+    /** Per-frame scalar telemetry captured alongside each burst frame (includes Stage-2 reserved fields). */
+    public record FrameMeta(
+            long frameIndex,
+            long gameTick,
+            boolean uploadedThisFrame,
+            int terrainPendingCount,
+            float yawDeg,
+            float pitchDeg,
+            float fovDeg,
+            double posX,
+            double posY,
+            double posZ,
+            float stage2Reserved0,
+            float stage2Reserved1
+    ) {
+    }
+
+    /** Zero-copy view into one burst frame's RGBA8 color and R32F reversed-Z depth planes. */
+    public record FrameSample(
+            int burstIndex,
+            int width,
+            int height,
+            ByteBuffer colorBuf,
+            int colorOffset,
+            ByteBuffer depthBuf,
+            int depthOffset,
+            FrameMeta meta
+    ) {
+    }
+
+    /** Aggregated temporal probe verdict and deterministic frame-statistics digest. */
+    public record Report(
+            boolean passed,
+            int frameCount,
+            int abaFlickerCount,
+            int rotationalHoleCount,
+            int flashCount,
+            double steadyRefMae,
+            int framesToConverge,
+            List<Integer> flaggedFrames,
+            String statsHash,
+            String summary
+    ) {
+    }
+
+    /** Evaluates all enabled oracles in {@code spec} over {@code frames} and optional {@code steadyRefs}. */
+    public static Report evaluate(ProbeSpec spec, List<FrameSample> frames, List<FrameSample> steadyRefs) {
+        Objects.requireNonNull(spec, "spec");
+        Objects.requireNonNull(frames, "frames");
+        if (frames.isEmpty()) {
+            return new Report(false, 0, 0, 0, 0, 0.0, -1, List.of(), "", "empty_burst");
+        }
+        TreeSet<Integer> flagged = new TreeSet<>();
+        int aba = spec.hasOracle(ProbeSpec.ORACLE_ABA_FLICKER) ? evalAbaFlicker(frames, flagged) : 0;
+        int rot = spec.hasOracle(ProbeSpec.ORACLE_ROTATIONAL_HOLE) ? evalRotationalHole(frames, flagged) : 0;
+        int flash = spec.hasOracle(ProbeSpec.ORACLE_FLASH) ? evalFlash(frames, flagged) : 0;
+        double[] steadyRes = spec.hasOracle(ProbeSpec.ORACLE_STEADY_REF)
+                ? evalSteadyRef(frames, steadyRefs, flagged) : new double[]{0.0, 0.0};
+        boolean passed = flagged.isEmpty() && aba == 0 && rot == 0 && flash == 0;
+        String hash = computeStatsHash(frames);
+        String summary = "passed=" + passed + " aba=" + aba + " rotHole=" + rot
+                + " flash=" + flash + " steadyMae=" + String.format(java.util.Locale.ROOT, "%.4f", steadyRes[0])
+                + " convergeFrame=" + (int) steadyRes[1];
+        return new Report(passed, frames.size(), aba, rot, flash, steadyRes[0], (int) steadyRes[1],
+                List.copyOf(flagged), hash, summary);
+    }
+
+    private static int evalAbaFlicker(List<FrameSample> frames, TreeSet<Integer> flagged) {
+        int n = frames.size();
+        int total = 0;
+        for (int k = 1; k < n - 1; k++) {
+            FrameSample prev = frames.get(k - 1);
+            FrameSample cur = frames.get(k);
+            FrameSample next = frames.get(k + 1);
+            FrameSample next2 = (k + 2 < n) ? frames.get(k + 2) : null;
+            int pxCount = cur.width() * cur.height();
+            boolean sameTick = prev.meta().gameTick() == cur.meta().gameTick()
+                    && cur.meta().gameTick() == next.meta().gameTick();
+            int dropPx = 0;
+            int blinkPx = 0;
+            for (int p = 0; p < pxCount; p++) {
+                float z0 = depthAt(prev, p);
+                float z1 = depthAt(cur, p);
+                float z2 = depthAt(next, p);
+                if (z0 > Z_EPS && z1 <= Z_EPS && (z2 > Z_EPS || (next2 != null && depthAt(next2, p) > Z_EPS))) {
+                    dropPx++;
+                } else if (sameTick) {
+                    int l0 = lumaAt(prev, p);
+                    int l1 = lumaAt(cur, p);
+                    int l2 = lumaAt(next, p);
+                    if (Math.abs(l1 - l0) >= ABA_LUMA_SPIKE && Math.abs(l2 - l0) <= ABA_LUMA_RETURN) {
+                        blinkPx++;
+                    }
+                }
+            }
+            int hits = (dropPx >= ABA_CLUSTER_MIN_PX ? dropPx : 0) + (blinkPx >= ABA_CLUSTER_MIN_PX ? blinkPx : 0);
+            if (hits > 0) {
+                total += hits;
+                flagged.add(k);
+            }
+        }
+        return total;
+    }
+
+    private static int evalRotationalHole(List<FrameSample> frames, TreeSet<Integer> flagged) {
+        int n = frames.size();
+        int total = 0;
+        for (int k = 0; k < n - 1; k++) {
+            FrameSample cur = frames.get(k);
+            FrameSample next1 = frames.get(k + 1);
+            float dYaw = wrapDeltaDeg(next1.meta().yawDeg() - cur.meta().yawDeg());
+            float dPitch = next1.meta().pitchDeg() - cur.meta().pitchDeg();
+            if (Math.abs(dYaw) < 0.05f && Math.abs(dPitch) < 0.05f) {
+                continue;
+            }
+            int holes = countLeadingEdgeHoles(frames, k, dYaw, dPitch);
+            if (holes >= ROT_HOLE_MIN_PX) {
+                total += holes;
+                flagged.add(k);
+            }
+        }
+        return total;
+    }
+
+    private static int countLeadingEdgeHoles(List<FrameSample> frames, int k, float dYaw, float dPitch) {
+        FrameSample cur = frames.get(k);
+        int w = cur.width();
+        int h = cur.height();
+        int bandW = Math.max(8, w / 5);
+        int bandH = Math.max(8, h / 5);
+        double focal = (h * 0.5) / Math.tan(Math.toRadians(Math.max(10f, cur.meta().fovDeg())) * 0.5);
+        double cx = w * 0.5;
+        double cy = h * 0.5;
+        double[] b0 = cameraBasis(cur.meta().yawDeg(), cur.meta().pitchDeg());
+        int maxM = Math.min(3, frames.size() - 1 - k);
+        double[][] bm = new double[maxM][];
+        for (int m = 0; m < maxM; m++) {
+            FrameMeta fm = frames.get(k + 1 + m).meta();
+            bm[m] = cameraBasis(fm.yawDeg(), fm.pitchDeg());
+        }
+        int holes = 0;
+        for (int y = 0; y < h; y++) {
+            boolean inYBand = (dPitch > 0.05f && y >= h - bandH) || (dPitch < -0.05f && y < bandH);
+            double yn = -(y + 0.5 - cy) / focal;
+            for (int x = 0; x < w; x++) {
+                boolean inXBand = (dYaw > 0.05f && x >= w - bandW) || (dYaw < -0.05f && x < bandW);
+                if (!inXBand && !inYBand) {
+                    continue;
+                }
+                if (depthAt(cur, y * w + x) > Z_EPS) {
+                    continue;
+                }
+                double xn = (x + 0.5 - cx) / focal;
+                double wx = b0[6] + xn * b0[0] + yn * b0[3];
+                double wy = b0[7] + xn * b0[1] + yn * b0[4];
+                double wz = b0[8] + xn * b0[2] + yn * b0[5];
+                if (reprojectsToInteriorSolid(frames, k, bm, wx, wy, wz, focal, cx, cy, w, h)) {
+                    holes++;
+                }
+            }
+        }
+        return holes;
+    }
+
+    private static boolean reprojectsToInteriorSolid(
+            List<FrameSample> frames, int k, double[][] bm,
+            double wx, double wy, double wz, double focal, double cx, double cy, int w, int h) {
+        for (int m = 0; m < bm.length; m++) {
+            double[] b = bm[m];
+            double zProj = wx * b[6] + wy * b[7] + wz * b[8];
+            if (zProj <= 1e-5) {
+                continue;
+            }
+            int ix = (int) Math.floor(cx + focal * ((wx * b[0] + wy * b[1] + wz * b[2]) / zProj));
+            int iy = (int) Math.floor(cy - focal * ((wx * b[3] + wy * b[4] + wz * b[5]) / zProj));
+            if (ix >= 1 && ix < w - 1 && iy >= 1 && iy < h - 1 && isSolid3x3(frames.get(k + 1 + m), ix, iy)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSolid3x3(FrameSample f, int cx, int cy) {
+        int w = f.width();
+        for (int dy = -1; dy <= 1; dy++) {
+            int row = (cy + dy) * w;
+            for (int dx = -1; dx <= 1; dx++) {
+                if (depthAt(f, row + cx + dx) <= Z_EPS) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static int evalFlash(List<FrameSample> frames, TreeSet<Integer> flagged) {
+        int n = frames.size();
+        double[] meanLuma = new double[n];
+        int flash = 0;
+        for (int k = 0; k < n; k++) {
+            FrameSample f = frames.get(k);
+            int pxCount = f.width() * f.height();
+            long lumaSum = 0L;
+            boolean badFloat = false;
+            for (int p = 0; p < pxCount; p++) {
+                if (!Float.isFinite(depthAt(f, p))) {
+                    badFloat = true;
+                }
+                lumaSum += lumaAt(f, p);
+            }
+            meanLuma[k] = lumaSum / (255.0 * Math.max(1, pxCount));
+            if (badFloat) {
+                flash++;
+                flagged.add(k);
+            }
+        }
+        if (n < 2) {
+            return flash;
+        }
+        for (int k = 0; k < n; k++) {
+            double base = k == 0 ? meanLuma[1]
+                    : (k == n - 1 ? meanLuma[n - 2] : (meanLuma[k - 1] + meanLuma[k + 1]) * 0.5);
+            if ((meanLuma[k] < 0.01 && base > 0.08) || Math.abs(meanLuma[k] - base) >= 0.30) {
+                flash++;
+                flagged.add(k);
+            }
+        }
+        return flash;
+    }
+
+    private static double[] evalSteadyRef(
+            List<FrameSample> frames, List<FrameSample> steadyRefs, TreeSet<Integer> flagged) {
+        if (steadyRefs == null || steadyRefs.isEmpty()) {
+            return new double[]{0.0, 0.0};
+        }
+        FrameSample ref = steadyRefs.getLast();
+        int n = frames.size();
+        double[] maes = new double[n];
+        double[] depthDiffs = new double[n];
+        for (int k = 0; k < n; k++) {
+            FrameSample f = frames.get(k);
+            int pxCount = Math.min(f.width() * f.height(), ref.width() * ref.height());
+            double rgbErr = 0.0;
+            int dMis = 0;
+            for (int p = 0; p < pxCount; p++) {
+                int o1 = f.colorOffset() + (p << 2);
+                int o2 = ref.colorOffset() + (p << 2);
+                rgbErr += Math.abs((f.colorBuf().get(o1) & 0xFF) - (ref.colorBuf().get(o2) & 0xFF))
+                        + Math.abs((f.colorBuf().get(o1 + 1) & 0xFF) - (ref.colorBuf().get(o2 + 1) & 0xFF))
+                        + Math.abs((f.colorBuf().get(o1 + 2) & 0xFF) - (ref.colorBuf().get(o2 + 2) & 0xFF));
+                float z1 = depthAt(f, p);
+                float z2 = depthAt(ref, p);
+                if ((z1 > Z_EPS) != (z2 > Z_EPS) || Math.abs(z1 - z2) > 1e-3f) {
+                    dMis++;
+                }
+            }
+            maes[k] = rgbErr / (3.0 * 255.0 * Math.max(1, pxCount));
+            depthDiffs[k] = (double) dMis / Math.max(1, pxCount);
+        }
+        int converge = -1;
+        for (int k = 0; k < n; k++) {
+            boolean allGood = true;
+            for (int j = k; j < n; j++) {
+                if (maes[j] > 0.03 || depthDiffs[j] > 0.02) {
+                    allGood = false;
+                    break;
+                }
+            }
+            if (allGood) {
+                converge = k;
+                break;
+            }
+        }
+        if (maes[n - 1] > 0.05 || depthDiffs[n - 1] > 0.03) {
+            flagged.add(n - 1);
+        }
+        return new double[]{maes[n - 1], converge};
+    }
+
+    /** Returns {@code [Rx,Ry,Rz, Ux,Uy,Uz, Fx,Fy,Fz]} camera basis matching Minecraft yaw/pitch. */
+    static double[] cameraBasis(float yawDeg, float pitchDeg) {
+        double yaw = Math.toRadians(yawDeg);
+        double pitch = Math.toRadians(pitchDeg);
+        double fx = -Math.sin(yaw) * Math.cos(pitch);
+        double fy = -Math.sin(pitch);
+        double fz = Math.cos(yaw) * Math.cos(pitch);
+        double rx = -Math.cos(yaw);
+        double rz = -Math.sin(yaw);
+        double ux = -rz * fy;
+        double uy = rz * fx - rx * fz;
+        double uz = rx * fy;
+        return new double[]{rx, 0.0, rz, ux, uy, uz, fx, fy, fz};
+    }
+
+    private static float wrapDeltaDeg(float d) {
+        float r = (d + 180f) % 360f;
+        return r < 0f ? r + 360f - 180f : r - 180f;
+    }
+
+    private static float depthAt(FrameSample f, int pixelIndex) {
+        int off = f.depthOffset() + (pixelIndex << 2);
+        ByteBuffer db = f.depthBuf();
+        if (db.order() == ByteOrder.LITTLE_ENDIAN) {
+            return db.getFloat(off);
+        }
+        int bits = (db.get(off) & 0xFF) | ((db.get(off + 1) & 0xFF) << 8)
+                | ((db.get(off + 2) & 0xFF) << 16) | ((db.get(off + 3) & 0xFF) << 24);
+        return Float.intBitsToFloat(bits);
+    }
+
+    private static int lumaAt(FrameSample f, int pixelIndex) {
+        int off = f.colorOffset() + (pixelIndex << 2);
+        ByteBuffer cb = f.colorBuf();
+        int r = cb.get(off) & 0xFF;
+        int g = cb.get(off + 1) & 0xFF;
+        int b = cb.get(off + 2) & 0xFF;
+        return (77 * r + 150 * g + 29 * b) >>> 8;
+    }
+
+    private static String computeStatsHash(List<FrameSample> frames) {
+        long h = 0xcbf29ce484222325L;
+        for (FrameSample f : frames) {
+            int pxCount = f.width() * f.height();
+            long lumaSum = 0L;
+            int nonZeroZ = 0;
+            for (int p = 0; p < pxCount; p++) {
+                lumaSum += lumaAt(f, p);
+                if (depthAt(f, p) > Z_EPS) {
+                    nonZeroZ++;
+                }
+            }
+            h = fnvMix(h, f.width());
+            h = fnvMix(h, f.height());
+            h = fnvMix(h, lumaSum);
+            h = fnvMix(h, nonZeroZ);
+        }
+        return String.format(java.util.Locale.ROOT, "%016x", h);
+    }
+
+    private static long fnvMix(long h, long v) {
+        return (h ^ v) * 0x100000001b3L;
+    }
+}

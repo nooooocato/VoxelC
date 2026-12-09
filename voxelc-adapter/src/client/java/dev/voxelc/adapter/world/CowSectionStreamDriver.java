@@ -230,12 +230,15 @@ public final class CowSectionStreamDriver {
         scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
 
-        // Worker-paced queue cap prevents over-stuffing 512..2048 stale COW snapshots ahead of 3 workers,
-        // eliminating drop-ring churn, wasted DataLayer/PalettedContainer copies, and per-frame dirty scans.
+        // Worker-paced queue cap + hysteresis refill prevents scanning dirty lists every frame for 2-3 sections.
         int workerPacedCap = Math.min(
                 coordinator.maxQueuedSections(),
                 Math.max(24, coordinator.totalWorkerThreadCount() * 8));
-        int queueHeadroom = Math.max(0, workerPacedCap - coordinator.queuedCount());
+        int queued = coordinator.queuedCount();
+        if (!scheduler.residency().hasHighPriorityDirty() && queued > workerPacedCap / 3) {
+            return 0;
+        }
+        int queueHeadroom = Math.max(0, workerPacedCap - queued);
         int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
         int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),
                 Math.min(queueHeadroom, pendingHeadroom));

@@ -85,14 +85,14 @@ final class E2aLiveEvaluatorTest {
         E2aLiveEvaluator.LiveMetrics badThresholds = new E2aLiveEvaluator.LiveMetrics(
                 "nonce-1", 100L, "newhead9", "newdiff", false,
                 2560, 1440, 12, 128,
-                42.0, 18.0, 3, 2.8, 120.0, 8.5, 950.0,
+                42.0, 18.0, 3, 2.8, 220.0, 8.5, 950.0,
                 2, 1, 0, 0, 0, 64, 0L, true, true);
         E2aLiveEvaluator.Verdict breach = E2aLiveEvaluator.evaluate(
                 badThresholds, E2aLiveEvaluator.Thresholds.DEFAULT, "nonce-1", "newhead9", "newdiff");
         assertFalse(breach.passed());
         assertTrue(breach.failedGates().containsAll(List.of(
                 "onePercentLowFps", "pointOnePercentLowFps", "frameSpikesOver50Ms",
-                "rtVoxelCP99Ms", "zgcAllocMBps", "vclodWriteAmp", "exitFlushMs",
+                "rtVoxelCP99Ms", "gcAllocMBps", "vclodWriteAmp", "exitFlushMs",
                 "horizonHoleCount", "vvlVoxelCErrorCount")));
     }
 

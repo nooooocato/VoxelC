@@ -64,47 +64,26 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
 
     private final PalettedContainer<BlockState>[] blockStates;
     private final PalettedContainerRO<Holder<Biome>>[] biomes;
-    private final DataLayer[] skyLight;
-    private final DataLayer[] blockLight;
+    private final byte[] packedLightHalo;
 
     CowSectionSnapshot(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            int minY,
-            int height,
-            long worldEpoch,
-            long generation,
-            boolean centerOnlyAir,
-            int biomeBlendRadius,
+            int sectionX, int sectionY, int sectionZ, int minY, int height,
+            long worldEpoch, long generation, boolean centerOnlyAir, int biomeBlendRadius,
             CardinalLighting cardinalLighting,
-            PalettedContainer<BlockState>[] blockStates,
-            PalettedContainerRO<Holder<Biome>>[] biomes,
-            DataLayer[] skyLight,
-            DataLayer[] blockLight
-    ) {
+            PalettedContainer<BlockState>[] blockStates, PalettedContainerRO<Holder<Biome>>[] biomes,
+            DataLayer[] skyLight, DataLayer[] blockLight) {
         this(sectionX, sectionY, sectionZ, minY, height, worldEpoch, generation, centerOnlyAir,
-                biomeBlendRadius, 0x3F, false, cardinalLighting, blockStates, biomes, skyLight, blockLight);
+                biomeBlendRadius, 0x3F, false, cardinalLighting, blockStates, biomes,
+                packFromDataLayers(Objects.requireNonNull(skyLight, "skyLight"),
+                        Objects.requireNonNull(blockLight, "blockLight")));
     }
 
     CowSectionSnapshot(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            int minY,
-            int height,
-            long worldEpoch,
-            long generation,
-            boolean centerOnlyAir,
-            int biomeBlendRadius,
-            int residentCardinalMask,
-            boolean dimensionHasSkyLight,
-            CardinalLighting cardinalLighting,
-            PalettedContainer<BlockState>[] blockStates,
-            PalettedContainerRO<Holder<Biome>>[] biomes,
-            DataLayer[] skyLight,
-            DataLayer[] blockLight
-    ) {
+            int sectionX, int sectionY, int sectionZ, int minY, int height,
+            long worldEpoch, long generation, boolean centerOnlyAir, int biomeBlendRadius,
+            int residentCardinalMask, boolean dimensionHasSkyLight, CardinalLighting cardinalLighting,
+            PalettedContainer<BlockState>[] blockStates, PalettedContainerRO<Holder<Biome>>[] biomes,
+            byte[] packedLightHalo) {
         this.sectionX = sectionX;
         this.sectionY = sectionY;
         this.sectionZ = sectionZ;
@@ -122,8 +101,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         this.cardinalLighting = cardinalLighting != null ? cardinalLighting : CardinalLighting.DEFAULT;
         this.blockStates = Objects.requireNonNull(blockStates, "blockStates");
         this.biomes = Objects.requireNonNull(biomes, "biomes");
-        this.skyLight = Objects.requireNonNull(skyLight, "skyLight");
-        this.blockLight = Objects.requireNonNull(blockLight, "blockLight");
+        this.packedLightHalo = Objects.requireNonNull(packedLightHalo, "packedLightHalo");
     }
 
     /**
@@ -193,8 +171,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         boolean macroFastPath = targetLod > 0;
         PalettedContainer<BlockState>[] states = new PalettedContainer[NEIGHBOR_COUNT];
         PalettedContainerRO<Holder<Biome>>[] biomeContainers = new PalettedContainerRO[NEIGHBOR_COUNT];
-        DataLayer[] skyLayers = new DataLayer[NEIGHBOR_COUNT];
-        DataLayer[] blockLayers = new DataLayer[NEIGHBOR_COUNT];
+        byte[] packedLightHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
 
         LevelLightEngine lightEngine = level.getLightEngine();
         LayerLightEventListener skyListener = lightEngine != null ? lightEngine.getLayerListener(LightLayer.SKY) : null;
@@ -255,8 +232,8 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                         }
                     }
                     if (chunk != null) {
-                        captureSectionLightLayers(skyListener, blockListener, hasSkyLight,
-                                ncx, nsy, ncz, maxSectionY, idx, skyLayers, blockLayers);
+                        packNeighborLightIntoHalo(skyListener, blockListener, hasSkyLight,
+                                ncx, nsy, ncz, maxSectionY, dx, dy, dz, packedLightHalo);
                     }
                 }
             }
@@ -265,10 +242,10 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         return new CowSectionSnapshot(
                 sx, sy, sz, level.getMinY(), level.getHeight(), worldEpoch, generation, centerOnlyAir,
                 blendRadius, residentMask, hasSkyLight, level.cardinalLighting(),
-                states, biomeContainers, skyLayers, blockLayers);
+                states, biomeContainers, packedLightHalo);
     }
 
-    /** Captures ONLY the {@code 3×3×3} sky/block {@link DataLayer}s for {@code DIRTY_LIGHT} fast-path updates. */
+    /** Captures ONLY the {@code 18×18×18} sky/block light halo for {@code DIRTY_LIGHT} fast-path updates. */
     @SuppressWarnings("unchecked")
     public static CowSectionSnapshot captureLightOnly(
             ClientLevel level, int sx, int sy, int sz, long worldEpoch, long generation) {
@@ -280,16 +257,15 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         LayerLightEventListener blockListener = lightEngine.getLayerListener(LightLayer.BLOCK);
         boolean hasSkyLight = level.dimensionType().hasSkyLight();
         int maxSectionY = level.getMaxSectionY();
-        DataLayer[] skyLayers = new DataLayer[NEIGHBOR_COUNT];
-        DataLayer[] blockLayers = new DataLayer[NEIGHBOR_COUNT];
+        byte[] packedLightHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 if (level.getChunkSource().getChunk(sx + dx, sz + dz, ChunkStatus.FULL, false) == null) {
                     continue;
                 }
                 for (int dy = -1; dy <= 1; dy++) {
-                    captureSectionLightLayers(skyListener, blockListener, hasSkyLight,
-                            sx + dx, sy + dy, sz + dz, maxSectionY, neighborIndex(dx, dy, dz), skyLayers, blockLayers);
+                    packNeighborLightIntoHalo(skyListener, blockListener, hasSkyLight,
+                            sx + dx, sy + dy, sz + dz, maxSectionY, dx, dy, dz, packedLightHalo);
                 }
             }
         }
@@ -297,36 +273,88 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 sx, sy, sz, level.getMinY(), level.getHeight(), worldEpoch, generation, false,
                 0, 0x3F, hasSkyLight, level.cardinalLighting(),
                 new PalettedContainer[NEIGHBOR_COUNT], new PalettedContainerRO[NEIGHBOR_COUNT],
-                skyLayers, blockLayers);
+                packedLightHalo);
     }
 
-    private static void captureSectionLightLayers(
+    private static void packNeighborLightIntoHalo(
             LayerLightEventListener skyListener, LayerLightEventListener blockListener,
-            boolean hasSkyLight, int ncx, int nsy, int ncz, int maxSectionY, int idx,
-            DataLayer[] skyLayers, DataLayer[] blockLayers) {
-        if (skyListener != null) {
-            skyLayers[idx] = resolveSkyLayer(hasSkyLight,
-                    queryY -> skyListener.getDataLayerData(SectionPos.of(ncx, queryY, ncz)), nsy, maxSectionY);
-        }
-        if (blockListener != null) {
-            DataLayer dl = blockListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz));
-            if (dl != null && !dl.isDefinitelyFilledWith(0)) {
-                blockLayers[idx] = dl.copy();
+            boolean hasSkyLight, int ncx, int nsy, int ncz, int maxSectionY,
+            int dx, int dy, int dz, byte[] outHalo) {
+        DataLayer skyDl = null;
+        boolean extrudeSky = false;
+        int uniformSky = 0;
+        if (hasSkyLight && skyListener != null) {
+            skyDl = skyListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz));
+            if (skyDl == null) {
+                int searchTop = Math.max(nsy, maxSectionY + 1);
+                for (int upY = nsy + 1; upY <= searchTop; upY++) {
+                    DataLayer above = skyListener.getDataLayerData(SectionPos.of(ncx, upY, ncz));
+                    if (above != null) { skyDl = above; extrudeSky = true; break; }
+                }
+                if (skyDl == null) uniformSky = 15;
+            }
+            if (skyDl != null) {
+                if (skyDl.isDefinitelyFilledWith(15)) { uniformSky = 15; skyDl = null; }
+                else if (skyDl.isDefinitelyFilledWith(0)) { uniformSky = 0; skyDl = null; }
             }
         }
-    }
+        DataLayer blkDl = blockListener != null ? blockListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz)) : null;
+        if (blkDl != null && blkDl.isDefinitelyFilledWith(0)) blkDl = null;
+        if (skyDl == null && blkDl == null && uniformSky == 0) return;
 
-    /** Packs the {@code 18×18×18} halo sky/block light grid ({@code (sky << 4) | block}) off-thread. */
-    public byte[] packLightGrid() {
-        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
-        for (int ly = -1; ly <= 16; ly++) {
-            for (int lz = -1; lz <= 16; lz++) {
-                for (int lx = -1; lx <= 16; lx++) {
-                    light[VoxelSectionSnapshot.index(lx, ly, lz)] = (byte) samplePackedLightLocal(lx, ly, lz);
+        int lx0 = dx < 0 ? -1 : (dx > 0 ? 16 : 0), lx1 = dx < 0 ? -1 : (dx > 0 ? 16 : 15);
+        int ly0 = dy < 0 ? -1 : (dy > 0 ? 16 : 0), ly1 = dy < 0 ? -1 : (dy > 0 ? 16 : 15);
+        int lz0 = dz < 0 ? -1 : (dz > 0 ? 16 : 0), lz1 = dz < 0 ? -1 : (dz > 0 ? 16 : 15);
+        if (skyDl == null && blkDl == null) {
+            byte val = (byte) (uniformSky << 4);
+            for (int ly = ly0; ly <= ly1; ly++) {
+                int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+                for (int lz = lz0; lz <= lz1; lz++) {
+                    int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+                    java.util.Arrays.fill(outHalo, rowBase + lx0 + 1, rowBase + lx1 + 2, val);
+                }
+            }
+            return;
+        }
+        for (int ly = ly0; ly <= ly1; ly++) {
+            int syLocal = ly & 15, skyY = extrudeSky ? 0 : syLocal;
+            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+            for (int lz = lz0; lz <= lz1; lz++) {
+                int szLocal = lz & 15;
+                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+                for (int lx = lx0; lx <= lx1; lx++) {
+                    int sxLocal = lx & 15;
+                    int sky = skyDl != null ? (skyDl.get(sxLocal, skyY, szLocal) & 0xF) : uniformSky;
+                    int blk = blkDl != null ? (blkDl.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
+                    outHalo[rowBase + lx + 1] = (byte) ((sky << 4) | blk);
                 }
             }
         }
-        return light;
+    }
+
+    private static byte[] packFromDataLayers(DataLayer[] skyLayers, DataLayer[] blockLayers) {
+        byte[] out = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int ly = -1; ly <= 16; ly++) {
+            int dy = Math.floorDiv(ly, 16), syLocal = ly & 15;
+            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+            for (int lz = -1; lz <= 16; lz++) {
+                int dz = Math.floorDiv(lz, 16), szLocal = lz & 15;
+                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+                for (int lx = -1; lx <= 16; lx++) {
+                    int nIdx = neighborIndex(Math.floorDiv(lx, 16), dy, dz);
+                    DataLayer sl = skyLayers[nIdx], bl = blockLayers[nIdx];
+                    int sky = sl != null ? (sl.get(lx & 15, syLocal, szLocal) & 0xF) : 0;
+                    int blk = bl != null ? (bl.get(lx & 15, syLocal, szLocal) & 0xF) : 0;
+                    out[rowBase + lx + 1] = (byte) ((sky << 4) | blk);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Returns the pre-packed {@code 18×18×18} halo sky/block light grid ({@code 0 B} allocation). */
+    public byte[] packLightGrid() {
+        return packedLightHalo;
     }
 
     /** Returns a 6-bit mask of resident cardinal neighbors indexed by {@code QuadDirection.dir()}. */
@@ -483,40 +511,35 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         return container.get(lx & 15, ly & 15, lz & 15);
     }
 
-    /** Fast local-coordinate {@code [-16..31]^3} packed {@code (sky << 4) | block} light lookup. */
+    /** Fast local-coordinate {@code [-1..16]^3} packed {@code (sky << 4) | block} light lookup. */
     public int samplePackedLightLocal(int lx, int ly, int lz) {
-        int sky = sampleLayerLocal(skyLight, lx, ly, lz);
-        int block = sampleLayerLocal(blockLight, lx, ly, lz);
-        return (sky << 4) | block;
+        if (lx < -1 || lx > 16 || ly < -1 || ly > 16 || lz < -1 || lz > 16) {
+            return 0;
+        }
+        return packedLightHalo[VoxelSectionSnapshot.index(lx, ly, lz)] & 0xFF;
     }
 
     /** Materializes the pure-Java {@code 18×18×18} {@link VoxelSectionSnapshot} on a background worker thread. */
     public VoxelSectionSnapshot toCoreSnapshot() {
         int[] stateIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
-        byte[] packedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
         int[] biomeIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
-        fillCoreArrays(stateIds, packedLight, biomeIds, false);
+        fillCoreArrays(stateIds, biomeIds, false);
         return new VoxelSectionSnapshot(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
-                residentCardinalMask, dimensionHasSkyLight, stateIds, packedLight, biomeIds);
+                residentCardinalMask, dimensionHasSkyLight, stateIds, packedLightHalo.clone(), biomeIds);
     }
 
-    private static final class MacroSnapScratch {
-        final int[] stateIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
-        final byte[] packedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
-    }
-
-    private static final ThreadLocal<MacroSnapScratch> MACRO_SNAP_SCRATCH =
-            ThreadLocal.withInitial(MacroSnapScratch::new);
+    private static final ThreadLocal<int[]> MACRO_STATE_SCRATCH =
+            ThreadLocal.withInitial(() -> new int[VoxelSectionSnapshot.HALO_VOLUME]);
 
     /** Zero-array-allocation worker-side conversion for {@code LOD >= 1} macro downsampling. */
     public VoxelSectionSnapshot toCoreSnapshotForMacro() {
-        MacroSnapScratch scratch = MACRO_SNAP_SCRATCH.get();
-        fillCoreArrays(scratch.stateIds, scratch.packedLight, null, true);
+        int[] stateIds = MACRO_STATE_SCRATCH.get();
+        fillCoreArrays(stateIds, null, true);
         return new VoxelSectionSnapshot(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
-                residentCardinalMask, dimensionHasSkyLight, scratch.stateIds, scratch.packedLight, EMPTY_BIOME_IDS);
+                residentCardinalMask, dimensionHasSkyLight, stateIds, packedLightHalo, EMPTY_BIOME_IDS);
     }
 
-    private void fillCoreArrays(int[] stateIds, byte[] packedLight, int[] biomeIds, boolean cardinalOnly) {
+    private void fillCoreArrays(int[] stateIds, int[] biomeIds, boolean cardinalOnly) {
         Holder<Biome> cachedBiomeHolder = null;
         int cachedBiomeId = 0;
         for (int ly = -1; ly <= 16; ly++) {
@@ -536,10 +559,6 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                     PalettedContainer<BlockState> container = blockStates[nIdx];
                     BlockState st = container != null ? container.get(sxLocal, syLocal, szLocal) : null;
                     stateIds[dstIdx] = st != null ? Block.BLOCK_STATE_REGISTRY.getId(st) : 0;
-                    DataLayer sLayer = skyLight[nIdx], bLayer = blockLight[nIdx];
-                    int sky = sLayer != null ? (sLayer.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
-                    int blk = bLayer != null ? (bLayer.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
-                    packedLight[dstIdx] = (byte) ((sky << 4) | blk);
                     if (biomeIds != null) {
                         PalettedContainerRO<Holder<Biome>> bContainer = biomes[nIdx];
                         Holder<Biome> holder = bContainer != null
@@ -583,20 +602,14 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
 
     @Override
     public int getBrightness(LightLayer layer, BlockPos pos) {
-        int lx = pos.getX() - minBlockX;
-        int ly = pos.getY() - minBlockY;
-        int lz = pos.getZ() - minBlockZ;
-        return sampleLayerLocal(layer == LightLayer.SKY ? skyLight : blockLight, lx, ly, lz);
+        int packed = samplePackedLightLocal(pos.getX() - minBlockX, pos.getY() - minBlockY, pos.getZ() - minBlockZ);
+        return layer == LightLayer.SKY ? (packed >>> 4) : (packed & 0xF);
     }
 
     @Override
     public int getRawBrightness(BlockPos pos, int skyDarken) {
-        int lx = pos.getX() - minBlockX;
-        int ly = pos.getY() - minBlockY;
-        int lz = pos.getZ() - minBlockZ;
-        int sky = sampleLayerLocal(skyLight, lx, ly, lz) - skyDarken;
-        int blk = sampleLayerLocal(blockLight, lx, ly, lz);
-        return Math.max(blk, sky);
+        int packed = samplePackedLightLocal(pos.getX() - minBlockX, pos.getY() - minBlockY, pos.getZ() - minBlockZ);
+        return Math.max(packed & 0xF, (packed >>> 4) - skyDarken);
     }
 
     @Override
@@ -680,16 +693,5 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         } catch (Throwable _) {
         }
         return DEFAULT_BIOME_BLEND_RADIUS;
-    }
-
-    private static int sampleLayerLocal(DataLayer[] layers, int lx, int ly, int lz) {
-        int dx = Math.floorDiv(lx, 16);
-        int dy = Math.floorDiv(ly, 16);
-        int dz = Math.floorDiv(lz, 16);
-        if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || dz < -1 || dz > 1) {
-            return 0;
-        }
-        DataLayer dl = layers[neighborIndex(dx, dy, dz)];
-        return dl != null ? (dl.get(lx & 15, ly & 15, lz & 15) & 0xF) : 0;
     }
 }

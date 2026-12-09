@@ -158,18 +158,19 @@ public final class SectionVisibilityTraverser {
 
         int head = 0;
         int tail = 0;
-        boolean cameraAboveWindow = camSecY > winMaxY;
-        boolean cameraBelowWindow = camSecY < winMinY;
-        boolean cameraUnderSolidRoof = !cameraAboveWindow
-                && isCameraUnderSolidRoof(arena, camSecY - winMinY, winMaxY - winMinY);
+        int topContentLy = Math.clamp(resMaxY - winMinY, 0, WINDOW_DIM_Y - 1);
+        int botContentLy = Math.clamp(resMinY - winMinY, 0, WINDOW_DIM_Y - 1);
+        boolean cameraAboveTerrain = camSecY > resMaxY;
+        boolean cameraBelowTerrain = camSecY < resMinY;
+        boolean cameraUnderSolidRoof = !cameraAboveTerrain && !cameraBelowTerrain
+                && isCameraUnderSolidRoof(arena, camSecY - winMinY, topContentLy);
 
-        if (cameraAboveWindow || cameraBelowWindow) {
-            // Seed only the single facing boundary plane of the 37x24x37 window (<= 1,369 cells, 0 overflow).
-            int seedLy = cameraAboveWindow ? (WINDOW_DIM_Y - 1) : 0;
-            int seedSy = winMinY + seedLy;
+        if (cameraAboveTerrain || cameraBelowTerrain) {
+            // Seed only the single facing terrain boundary plane (skips empty sky layers above resMaxY!).
+            int seedLy = cameraAboveTerrain ? topContentLy : botContentLy;
             byte entryBit = (byte) (BIT_QUEUED | ALL_FACES_MASK);
-            float colMinY = (float) ((winMinY << 4) - camY);
-            float colMaxY = (float) (((winMaxY + 1) << 4) - camY);
+            float colMinY = (float) ((Math.max(winMinY, resMinY) << 4) - camY);
+            float colMaxY = (float) (((Math.min(winMaxY, resMaxY) + 1) << 4) - camY);
             for (int r = 0; r <= effectiveBfsDist; r++) {
                 int perim = (r == 0) ? 1 : (r * 8);
                 int sideLen = r * 2;
@@ -221,8 +222,8 @@ public final class SectionVisibilityTraverser {
         int maxLx = WINDOW_RADIUS_XZ + effectiveBfsDist;
         int minLz = WINDOW_RADIUS_XZ - effectiveBfsDist;
         int maxLz = WINDOW_RADIUS_XZ + effectiveBfsDist;
-        int minLy = Math.max(0, resMinY - winMinY - 1);
-        int maxLy = Math.min(WINDOW_DIM_Y - 1, Math.max(camSecY, resMaxY) - winMinY + 1);
+        int minLy = Math.max(0, resMinY - winMinY);
+        int maxLy = Math.min(WINDOW_DIM_Y - 1, Math.max(cameraAboveTerrain ? resMaxY : camSecY, resMaxY) - winMinY);
         int camRefY = Math.clamp(camSecY, winMinY, winMaxY);
         float winBaseX = (float) ((winMinX << 4) - camX);
         float winBaseY = (float) ((winMinY << 4) - camY);
@@ -488,6 +489,9 @@ public final class SectionVisibilityTraverser {
         int activeCount = arena.activePrimaryCount();
         int[] activeSlots = arena.activePrimarySlotsArray();
         long[] activePacked = arena.activePrimaryPackedPosLodArray();
+        float camFracX = (float) (camX - ((long) camSecX << 4));
+        float camFracY = (float) (camY - ((long) camSecY << 4));
+        float camFracZ = (float) (camZ - ((long) camSecZ << 4));
         for (int i = 0; i < activeCount && outCount < outSlots.length; i++) {
             int slot = activeSlots[i];
             if (slotEmittedStamp[slot] == stamp) {
@@ -513,9 +517,9 @@ public final class SectionVisibilityTraverser {
                     continue;
                 }
             }
-            farBatchMinX[batchCount] = (float) ((sx << 4) - camX);
-            farBatchMinY[batchCount] = (float) ((sy << 4) - camY);
-            farBatchMinZ[batchCount] = (float) ((sz << 4) - camZ);
+            farBatchMinX[batchCount] = ((sx - camSecX) << 4) - camFracX;
+            farBatchMinY[batchCount] = ((sy - camSecY) << 4) - camFracY;
+            farBatchMinZ[batchCount] = ((sz - camSecZ) << 4) - camFracZ;
             farBatchSlots[batchCount] = slot;
             batchCount++;
             if (batchCount == FAR_CULL_BATCH_SIZE) {

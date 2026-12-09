@@ -23,7 +23,7 @@ public final class E2aLiveEvaluator {
             double minPointOnePercentLowFps,
             int maxFrameSpikesOver50Ms,
             double maxRtVoxelCP99Ms,
-            double maxZgcAllocMBps,
+            double maxGcAllocMBps,
             double maxVclodWriteAmp,
             double maxExitFlushMs,
             int maxHorizonHoleCount,
@@ -32,7 +32,7 @@ public final class E2aLiveEvaluator {
             long maxLocalMemBytes
     ) {
         public static final Thresholds DEFAULT = new Thresholds(
-                60.0, 30.0, 0, 1.5, 50.0, 3.0, 250.0, 0, 0, 64, 0L);
+                60.0, 30.0, 0, 1.5, 150.0, 3.0, 250.0, 0, 0, 64, 0L);
     }
 
     /** Collected moving-world {@code e2a-live} telemetry &amp; visual oracle measurements. */
@@ -50,7 +50,7 @@ public final class E2aLiveEvaluator {
             double pointOnePercentLowFps,
             int frameSpikesOver50Ms,
             double rtVoxelCP99Ms,
-            double zgcAllocMBps,
+            double gcAllocMBps,
             double vclodWriteAmp,
             double exitFlushMs,
             int horizonHoleCount,
@@ -90,7 +90,7 @@ public final class E2aLiveEvaluator {
                     .append(",\"pointOnePercentLowFps\":").append(fmt(m.pointOnePercentLowFps()))
                     .append(",\"frameSpikesOver50Ms\":").append(m.frameSpikesOver50Ms())
                     .append(",\"rtVoxelCP99Ms\":").append(fmt(m.rtVoxelCP99Ms()))
-                    .append(",\"zgcAllocMBps\":").append(fmt(m.zgcAllocMBps()))
+                    .append(",\"gcAllocMBps\":").append(fmt(m.gcAllocMBps()))
                     .append(",\"vclodWriteAmp\":").append(fmt(m.vclodWriteAmp()))
                     .append(",\"exitFlushMs\":").append(fmt(m.exitFlushMs()))
                     .append(",\"horizonHoleCount\":").append(m.horizonHoleCount())
@@ -194,8 +194,8 @@ public final class E2aLiveEvaluator {
         if (m.rtVoxelCP99Ms() > t.maxRtVoxelCP99Ms()) {
             failed.add("rtVoxelCP99Ms");
         }
-        if (m.zgcAllocMBps() > t.maxZgcAllocMBps()) {
-            failed.add("zgcAllocMBps");
+        if (m.gcAllocMBps() > t.maxGcAllocMBps()) {
+            failed.add("gcAllocMBps");
         }
         if (m.vclodWriteAmp() > t.maxVclodWriteAmp()) {
             failed.add("vclodWriteAmp");

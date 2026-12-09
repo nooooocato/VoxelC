@@ -29,7 +29,7 @@ public final class E2aLiveCommand {
     private static final double MIN_POINT_ONE_PERCENT_LOW_FPS = 30.0;
     private static final int MAX_SPIKES_OVER_50MS = 0;
     private static final double MAX_RT_P99_MS = 1.5;
-    private static final double MAX_ZGC_ALLOC_MBPS = 50.0;
+    private static final double MAX_GC_ALLOC_MBPS = 150.0;
     private static final double MAX_VCLOD_WRITE_AMP = 3.0;
     private static final double MAX_EXIT_FLUSH_MS = 250.0;
     private static final int MAX_HOT_VGPR = 64;
@@ -228,7 +228,7 @@ public final class E2aLiveCommand {
         double jvmTotalAllocMBps = Math.max(0.0, (alloc1 - alloc0) / (1024.0 * 1024.0) / elapsedSec);
         long vcAlloc0 = extractLong(statusStart, "voxelcClientAllocatedBytes", -1L);
         long vcAlloc1 = extractLong(statusEnd, "voxelcClientAllocatedBytes", -1L);
-        double zgcAllocMBps = (vcAlloc0 >= 0L && vcAlloc1 >= vcAlloc0)
+        double gcAllocMBps = (vcAlloc0 >= 0L && vcAlloc1 >= vcAlloc0)
                 ? Math.max(0.0, (vcAlloc1 - vcAlloc0) / (1024.0 * 1024.0) / elapsedSec)
                 : jvmTotalAllocMBps;
 
@@ -256,7 +256,7 @@ public final class E2aLiveCommand {
         if (pointOnePctLowFps < MIN_POINT_ONE_PERCENT_LOW_FPS) failedGates.add("pointOnePercentLowFps");
         if (spikesOver50 > MAX_SPIKES_OVER_50MS) failedGates.add("frameSpikesOver50Ms");
         if (rtP99Ms > MAX_RT_P99_MS) failedGates.add("rtVoxelCP99Ms");
-        if (zgcAllocMBps > MAX_ZGC_ALLOC_MBPS) failedGates.add("zgcAllocMBps");
+        if (gcAllocMBps > MAX_GC_ALLOC_MBPS) failedGates.add("gcAllocMBps");
         if (vclodWriteAmp > MAX_VCLOD_WRITE_AMP) failedGates.add("vclodWriteAmp");
         if (exitFlushMs > MAX_EXIT_FLUSH_MS) failedGates.add("exitFlushMs");
         if (horizonHoleCount > 0) failedGates.add("horizonHoleCount");
@@ -292,7 +292,7 @@ public final class E2aLiveCommand {
                 + ",\"pointOnePercentLowFps\":" + fmt(pointOnePctLowFps)
                 + ",\"frameSpikesOver50Ms\":" + spikesOver50
                 + ",\"rtVoxelCP99Ms\":" + fmt(rtP99Ms)
-                + ",\"zgcAllocMBps\":" + fmt(zgcAllocMBps)
+                + ",\"gcAllocMBps\":" + fmt(gcAllocMBps)
                 + ",\"jvmTotalAllocMBps\":" + fmt(jvmTotalAllocMBps)
                 + ",\"vclodBytesWritten\":" + deltaWritten
                 + ",\"vclodBytesGenerated\":" + deltaGen

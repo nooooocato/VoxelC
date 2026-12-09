@@ -40,7 +40,8 @@ final class SeqlockedColumnTopTable {
         long s = writeSeq.getPlain();
         writeSeq.setRelease(s + 1L);
         try {
-            table.topSy[findOrInsertSlot(colKey)] = (short) Math.clamp(topSecY, Short.MIN_VALUE, Short.MAX_VALUE);
+            int idx = findOrInsertSlot(colKey);
+            table.topSy[idx] = (short) Math.clamp(topSecY, Short.MIN_VALUE, Short.MAX_VALUE);
         } finally { writeSeq.setRelease(s + 2L); }
     }
 

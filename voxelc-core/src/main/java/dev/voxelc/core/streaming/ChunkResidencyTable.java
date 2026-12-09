@@ -64,6 +64,8 @@ public final class ChunkResidencyTable {
     private int size;
     private int usedSlots;
     private int dirtyCount;
+    private int dirtyScanCursor;
+    private boolean anyHighPriorityDirty;
     private int residentCount;
     private int pressureEvictedCount;
     private volatile long worldEpoch;
@@ -184,6 +186,9 @@ public final class ChunkResidencyTable {
         states[idx] = STATE_DIRTY;
         addDirtySlot(idx);
         dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | cleanFlags);
+        if ((cleanFlags & DIRTY_HIGH_PRIORITY) != 0) {
+            anyHighPriorityDirty = true;
+        }
         long nextGen = ++nextGeneration;
         generations[idx] = nextGen;
         return nextGen;
@@ -212,6 +217,9 @@ public final class ChunkResidencyTable {
         states[idx] = STATE_DIRTY;
         addDirtySlot(idx);
         dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | cleanFlags);
+        if ((cleanFlags & DIRTY_HIGH_PRIORITY) != 0) {
+            anyHighPriorityDirty = true;
+        }
         generations[idx] = ++nextGeneration;
         return true;
     }
@@ -465,6 +473,38 @@ public final class ChunkResidencyTable {
         return readmitted;
     }
 
+    /** Returns {@code true} if any high-priority player edit section may currently be {@code STATE_DIRTY}. */
+    public boolean hasHighPriorityDirty() {
+        return anyHighPriorityDirty && dirtyCount > 0;
+    }
+
+    public void forEachDirtyBounded(int maxEntries, DirtyEntryVisitor visitor) {
+        drainPendingWorkerEvents();
+        int count = dirtyCount;
+        if (count == 0) { anyHighPriorityDirty = false; return; }
+        if (count <= maxEntries) { forEachDirty(visitor); return; }
+        iteratingDirty = true;
+        try {
+            int start = dirtyScanCursor >= count ? 0 : dirtyScanCursor;
+            for (int k = 0; k < maxEntries; k++) {
+                int idx = dirtySlotList[(start + k) % count];
+                visitor.accept(keys[idx], dirtyFlags[idx] & 0xFF, generations[idx], residentLods[idx]);
+            }
+            dirtyScanCursor = (start + maxEntries) % count;
+            if (anyHighPriorityDirty) {
+                boolean foundHigh = false;
+                for (int i = 0; i < count; i++) {
+                    int idx = dirtySlotList[i], fl = dirtyFlags[idx] & 0xFF;
+                    if ((fl & DIRTY_HIGH_PRIORITY) != 0) {
+                        foundHigh = true;
+                        visitor.accept(keys[idx], fl, generations[idx], residentLods[idx]);
+                    }
+                }
+                anyHighPriorityDirty = foundHigh;
+            }
+        } finally { iteratingDirty = false; }
+    }
+
     /** Visits every {@code STATE_DIRTY} entry sequentially in {@code O(dirtyCount)} with zero allocations. */
     public void forEachDirty(DirtyEntryVisitor visitor) {
         drainPendingWorkerEvents();
@@ -590,34 +630,23 @@ public final class ChunkResidencyTable {
     }
 
     private void allocateTables(int capacity) {
-        this.keys = new long[capacity];
-        this.slotOccupancy = new byte[capacity];
-        this.states = new byte[capacity];
-        this.dirtyFlags = new byte[capacity];
-        this.residentLods = new byte[capacity];
-        this.gpuPresence = new byte[capacity];
-        this.generations = new long[capacity];
-        this.dirtySlotList = new int[capacity];
+        this.keys = new long[capacity]; this.slotOccupancy = new byte[capacity];
+        this.states = new byte[capacity]; this.dirtyFlags = new byte[capacity];
+        this.residentLods = new byte[capacity]; this.gpuPresence = new byte[capacity];
+        this.generations = new long[capacity]; this.dirtySlotList = new int[capacity];
         this.slotToDirtyIdx = new int[capacity];
         Arrays.fill(this.slotToDirtyIdx, -1);
         this.mask = capacity - 1;
-        this.size = 0;
-        this.usedSlots = 0;
-        this.dirtyCount = 0;
-        this.residentCount = 0;
-        this.pressureEvictedCount = 0;
+        this.size = this.usedSlots = this.dirtyCount = this.dirtyScanCursor = this.residentCount = this.pressureEvictedCount = 0;
+        this.anyHighPriorityDirty = false;
     }
 
     private int findSlot(long key) {
         int slot = mixHash(key) & mask;
         while (true) {
             byte occ = slotOccupancy[slot];
-            if (occ == SLOT_EMPTY) {
-                return -1;
-            }
-            if (occ == SLOT_OCCUPIED && keys[slot] == key) {
-                return slot;
-            }
+            if (occ == SLOT_EMPTY) return -1;
+            if (occ == SLOT_OCCUPIED && keys[slot] == key) return slot;
             slot = (slot + 1) & mask;
         }
     }
@@ -626,28 +655,17 @@ public final class ChunkResidencyTable {
         if ((usedSlots + 1) * 10 >= keys.length * 7) {
             rehash(size * 2 >= keys.length ? keys.length * 2 : keys.length);
         }
-        int slot = mixHash(key) & mask;
-        int firstTombstone = -1;
+        int slot = mixHash(key) & mask, firstTombstone = -1;
         while (true) {
             byte occ = slotOccupancy[slot];
-            if (occ == SLOT_OCCUPIED && keys[slot] == key) {
-                return slot;
-            }
-            if (occ == SLOT_TOMBSTONE && firstTombstone < 0) {
-                firstTombstone = slot;
-            } else if (occ == SLOT_EMPTY) {
+            if (occ == SLOT_OCCUPIED && keys[slot] == key) return slot;
+            if (occ == SLOT_TOMBSTONE && firstTombstone < 0) firstTombstone = slot;
+            else if (occ == SLOT_EMPTY) {
                 int target = firstTombstone >= 0 ? firstTombstone : slot;
-                if (firstTombstone < 0) {
-                    usedSlots++;
-                }
-                slotOccupancy[target] = SLOT_OCCUPIED;
-                keys[target] = key;
-                states[target] = STATE_UNLOADED;
-                dirtyFlags[target] = 0;
-                residentLods[target] = 0;
-                gpuPresence[target] = 0;
-                generations[target] = 0L;
-                slotToDirtyIdx[target] = -1;
+                if (firstTombstone < 0) usedSlots++;
+                slotOccupancy[target] = SLOT_OCCUPIED; keys[target] = key; states[target] = STATE_UNLOADED;
+                dirtyFlags[target] = residentLods[target] = gpuPresence[target] = 0;
+                generations[target] = 0L; slotToDirtyIdx[target] = -1;
                 size++;
                 return target;
             }
@@ -656,42 +674,25 @@ public final class ChunkResidencyTable {
     }
 
     private void rehash(int newCapacity) {
-        long[] oldKeys = keys;
-        byte[] oldOcc = slotOccupancy;
-        byte[] oldStates = states;
-        byte[] oldDirty = dirtyFlags;
-        byte[] oldLods = residentLods;
-        byte[] oldGpu = gpuPresence;
-        long[] oldGens = generations;
-        int oldResidentCount = residentCount;
-        int oldPressureEvictedCount = pressureEvictedCount;
-
+        long[] oldKeys = keys, oldGens = generations;
+        byte[] oldOcc = slotOccupancy, oldStates = states, oldDirty = dirtyFlags, oldLods = residentLods, oldGpu = gpuPresence;
+        int oldRes = residentCount, oldEvict = pressureEvictedCount;
         allocateTables(newCapacity);
         for (int i = 0; i < oldKeys.length; i++) {
-            if (oldOcc[i] != SLOT_OCCUPIED) {
-                continue;
-            }
+            if (oldOcc[i] != SLOT_OCCUPIED) continue;
             long k = oldKeys[i];
             int slot = mixHash(k) & mask;
-            while (slotOccupancy[slot] != SLOT_EMPTY) {
-                slot = (slot + 1) & mask;
-            }
-            slotOccupancy[slot] = SLOT_OCCUPIED;
-            keys[slot] = k;
-            byte st = oldStates[i];
-            states[slot] = st;
-            dirtyFlags[slot] = oldDirty[i];
-            residentLods[slot] = oldLods[i];
-            gpuPresence[slot] = oldGpu[i];
-            generations[slot] = oldGens[i];
-            if (st == STATE_DIRTY) {
+            while (slotOccupancy[slot] != SLOT_EMPTY) slot = (slot + 1) & mask;
+            slotOccupancy[slot] = SLOT_OCCUPIED; keys[slot] = k; states[slot] = oldStates[i];
+            dirtyFlags[slot] = oldDirty[i]; residentLods[slot] = oldLods[i];
+            gpuPresence[slot] = oldGpu[i]; generations[slot] = oldGens[i];
+            if (oldStates[i] == STATE_DIRTY) {
                 addDirtySlot(slot);
+                if ((oldDirty[i] & DIRTY_HIGH_PRIORITY) != 0) anyHighPriorityDirty = true;
             }
-            size++;
-            usedSlots++;
+            size++; usedSlots++;
         }
-        residentCount = oldResidentCount;
-        pressureEvictedCount = oldPressureEvictedCount;
+        residentCount = oldRes; pressureEvictedCount = oldEvict;
     }
 
     static int mixHash(long k) {

@@ -24,7 +24,7 @@ final class ArenaResidentTracker {
     private static final byte KIND_PRIMARY = 1;
     private static final byte KIND_CONTINUATION = 2;
     private static final int CLOCK_SCAN_BUDGET = 512;
-    private static final int MUTATION_DELTA_CAP = 64;
+    private static final int MUTATION_DELTA_CAP = 256;
     private static final int MUTATION_DELTA_MASK = MUTATION_DELTA_CAP - 1;
     private static final int DELTA_CELL_AIR = -1;
     private static final int DELTA_CELL_OPAQUE_EMPTY = -2;

@@ -339,4 +339,19 @@ final class WorldStreamingAndSnapshotTest {
                 "Lock-free MPSC worker drop must drain into STATE_DIRTY on Render Thread");
         assertEquals(51, table.dirtyCount());
     }
+
+    @Test
+    void seqlockedColumnTopTableHandlesMultipleRehashesWithoutArrayBoundsError() {
+        ChunkResidencyTable table = new ChunkResidencyTable();
+        for (int cx = -25; cx <= 25; cx++) {
+            for (int cz = -25; cz <= 25; cz++) {
+                table.setColumnTopSectionY(cx, cz, (cx ^ cz) & 15);
+            }
+        }
+        for (int cx = -25; cx <= 25; cx++) {
+            for (int cz = -25; cz <= 25; cz++) {
+                assertEquals((cx ^ cz) & 15, table.columnTopSectionY(cx, cz));
+            }
+        }
+    }
 }

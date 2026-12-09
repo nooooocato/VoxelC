@@ -386,7 +386,7 @@ public final class WorldStreamingScheduler {
         pollCameraOnOrAboveSurface = camColTopSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
                 || camSecY >= camColTopSy - 2;
 
-        residency.forEachDirty(pollVisitor);
+        residency.forEachDirtyBounded(640, pollVisitor);
 
         int count = pollSelected;
         for (int i = 1; i < count; i++) {
@@ -586,8 +586,7 @@ public final class WorldStreamingScheduler {
             double cosHoriz = (dxFocus * pollHorizDirNormX + dzFocus * pollHorizDirNormZ) / horizDist;
             directionalWeight = Math.min(directionalWeight, 1.0 - 0.30 * cosHoriz);
         } else if (!pollFastFlight && pollHasHorizFwd && horizDist > 1.0) {
-            double horizCamDist = Math.max(1.0, Math.sqrt(dxCam * dxCam + dzCam * dzCam));
-            double cosLook = (dxCam * pollHorizFwdNormX + dzCam * pollHorizFwdNormZ) / horizCamDist;
+            double cosLook = (dxCam * pollHorizFwdNormX + dzCam * pollHorizFwdNormZ) / horizDist;
             directionalWeight = 1.0 - 0.20 * cosLook;
         }
 

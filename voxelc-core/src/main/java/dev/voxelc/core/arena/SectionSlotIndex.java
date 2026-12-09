@@ -95,6 +95,33 @@ final class SectionSlotIndex {
         size = 0;
     }
 
+    void stampValuesIntoWindow(
+            int winMinX, int winMinY, int winMinZ, int dimXz, int dimY,
+            int targetValueMatch, int[] outWindow, int stampValue) {
+        if (size == 0) {
+            return;
+        }
+        int slice = dimXz * dimXz;
+        for (int i = 0; i < keys.length; i++) {
+            long k = keys[i];
+            if (k == EMPTY || values[i] != targetValueMatch) {
+                continue;
+            }
+            int sx = (int) (k >> 42);
+            int sz = (int) ((k << 22) >> 42);
+            int sy = (int) ((k << 44) >> 44);
+            int lx = sx - winMinX;
+            int ly = sy - winMinY;
+            int lz = sz - winMinZ;
+            if ((lx | ly | lz) >= 0 && lx < dimXz && ly < dimY && lz < dimXz) {
+                int idx = ly * slice + lz * dimXz + lx;
+                if (outWindow[idx] == ABSENT) {
+                    outWindow[idx] = stampValue;
+                }
+            }
+        }
+    }
+
     private void shiftDelete(int pos) {
         int last = pos;
         int cur = (pos + 1) & mask;

@@ -209,7 +209,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return 0;
         }
         boolean bypassCaveCulling = shouldBypassCaveCulling(mc, camX, camY, camZ);
-        int bfsCap = (!maskFarLodRings && config.getInt(ConfigKey.CLIPMAP_MAX_LOD) > 0) ? 18 : 32;
+        int bfsCap = dev.voxelc.core.visibility.SectionVisibilityTraverser.MAX_BFS_DISTANCE;
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena, bfsCap, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
                 compactDispatchSlots, bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);

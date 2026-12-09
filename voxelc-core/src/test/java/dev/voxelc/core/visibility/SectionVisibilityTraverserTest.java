@@ -335,6 +335,57 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void localWindowBfsUses37x24x37WorkingSetNeverOverflowsAtY400AndKeepsUndergroundCaveOcclusionOnFastTurn() {
+        // (c) Verify 37x24x37 L1/L2 local-window working set constants (32,856 cells).
+        assertEquals(37, SectionVisibilityTraverser.WINDOW_DIM_XZ);
+        assertEquals(24, SectionVisibilityTraverser.WINDOW_DIM_Y);
+        assertEquals(37 * 24 * 37, SectionVisibilityTraverser.WINDOW_CELLS);
+        SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+        assertTrue(traverser.localWindowWorkingSetBytes() <= 320 * 1024,
+                "37x24x37 working set must stay within ~32 KB mask + 128 KB slot window + 128 KB queue");
+
+        // (a) Open-sky Y = 240..400 never overflows queue or skips chebXz <= 18 near terrain.
+        RecordingArenaPoolBackend backendA = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backendA, 1024, 512)) {
+            int[] nearTerrain = new int[19];
+            for (int r = 0; r <= 18; r++) {
+                nearTerrain[r] = uploadSection(arena, r, 4, 0, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            }
+            int[] outSlots = new int[512];
+            for (double y : new double[]{240.0, 320.0, 400.0}) {
+                int count = traverser.traverse(
+                        arena, CameraView.of(8.0, y, 8.0, allPassFrustumPlanes(), 18, 64), outSlots);
+                for (int r = 0; r <= 18; r++) {
+                    assertTrue(indexOf(outSlots, count, nearTerrain[r]) >= 0,
+                            "Open-sky Y=" + y + " must emit near terrain at chebXz=" + r);
+                }
+            }
+        }
+
+        // (b) Underground Y = -30 (camSecY = -2) under solid rock roof keeps cave occlusion active during rapid 90-deg turn!
+        RecordingArenaPoolBackend backendB = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backendB, 1024, 256)) {
+            // Solid rock roof at sy = -1 above camera at (0, -2, 0), and solid wall at z = -2 blocking cave at (0, -2, -5).
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    uploadSection(arena, x, -1, z, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+                    uploadSection(arena, x, -3, z, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+                    if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                        uploadSection(arena, x, -2, z, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+                    }
+                }
+            }
+            int sealedUndergroundCave = uploadSection(arena, 0, -2, -5, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int[] outSlots = new int[256];
+            CameraView fastTurnUnderground = CameraView.of(
+                    8.0, -30.0, 8.0, allPassFrustumPlanes(), 18, 64, false, false, 360.0f);
+            int count = traverser.traverse(arena, fastTurnUnderground, outSlots);
+            assertEquals(-1, indexOf(outSlots, count, sealedUndergroundCave),
+                    "Underground Y=-30 cave occlusion must stay active during rapid 90-deg turn");
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

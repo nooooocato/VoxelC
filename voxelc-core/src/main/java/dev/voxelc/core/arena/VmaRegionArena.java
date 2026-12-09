@@ -491,6 +491,12 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return tracker.opaqueEmptyCount();
     }
 
+    /** Stamps CPU-only {@code NONE_VISIBLE} empty occluders inside {@code [winMin..winMin+dim)} into {@code outWindow}. */
+    public void stampOpaqueEmptyIntoWindow(
+            int winMinX, int winMinY, int winMinZ, int dimXz, int dimY, int[] outWindow, int sentinel) {
+        tracker.stampOpaqueEmptyIntoWindow(winMinX, winMinY, winMinZ, dimXz, dimY, outWindow, sentinel);
+    }
+
     /** @return configured maximum resident section capacity. */
     public int maxResidentSections() {
         return maxResidentSections;

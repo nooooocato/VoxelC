@@ -3,72 +3,102 @@ package dev.voxelc.core.visibility;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
-
 import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Zero-allocation synchronous front-to-back CPU BFS section visibility traverser parameterized over
- * stateless {@link CameraView} (FR-4).
+ * Zero-allocation synchronous front-to-back CPU BFS section visibility traverser backed by an
+ * overflow-proof {@code 37×24×37} ({@code 32,856}-cell) camera-local dense L1/L2 window.
  *
- * <p>Traverses near-field {@code LOD 0} sections (up to {@code bfsMaxDistance <= 32}) from the
- * camera's exact current-frame section using 15-bit {@link SectionVisibilityBuilder} masks,
- * non-backtracking cave-graph rules, and {@link SectionFrustumCuller}. Far-field and Clipmap
- * {@code LOD >= 1} sections bypass 16x16x16 cave BFS and merge directly into {@code outSlots} via
- * frustum culling + GPU Two-Phase Hi-Z. When {@link CameraView#maskFarLodRings()} is {@code true}
- * ({@code F10} Diff View), all {@code LOD >= 1} Clipmap rings are masked out cleanly.
+ * <p>Uses strictly three reusable local arrays:
+ * <ul>
+ *   <li>{@code byte[32856] visitedFaceMask} ({@code ~32 KB}, L1d-resident): 6-bit entered-face
+ *       accumulation + single-enqueue flag;</li>
+ *   <li>{@code int[32856] slotWindow} ({@code ~128 KB}, L2-resident): incrementally refreshed
+ *       camera-local slot cache eliminating global hash probes inside BFS;</li>
+ *   <li>{@code int[32856] bfsQueue} ({@code ~128 KB}, L2-resident): single-enqueue packed cell
+ *       index queue (mathematically impossible to overflow because non-backtracking Manhattan BFS
+ *       reaches every cell strictly at level {@code d = |dx|+|dy|+|dz|}).</li>
+ * </ul>
  */
 public final class SectionVisibilityTraverser {
 
-    /** Maximum radius (in sections) for 16^3 cave-graph BFS before far/LOD bypass takes over. */
-    public static final int MAX_BFS_DISTANCE = 32;
+    /** Horizontal radius of the camera-local dense BFS window ({@code 18} chunks = {@code 288 m}). */
+    public static final int WINDOW_RADIUS_XZ = 18;
+    /** Horizontal dimension of the camera-local dense BFS window ({@code 2 * 18 + 1 = 37}). */
+    public static final int WINDOW_DIM_XZ = 2 * WINDOW_RADIUS_XZ + 1;
+    /** Vertical dimension of the camera-local dense BFS window ({@code 24} sections = full Overworld height). */
+    public static final int WINDOW_DIM_Y = 24;
+    /** Slice size ({@code 37 * 37 = 1,369}) and total cell count ({@code 37 * 24 * 37 = 32,856}). */
+    public static final int WINDOW_SLICE_XZ = WINDOW_DIM_XZ * WINDOW_DIM_XZ;
+    public static final int WINDOW_CELLS = WINDOW_SLICE_XZ * WINDOW_DIM_Y;
+
+    /** Maximum radius (in sections) for 16^3 cave-graph BFS inside the local dense window. */
+    public static final int MAX_BFS_DISTANCE = WINDOW_RADIUS_XZ;
     /** Frustum plane outward inflation (in meters) guarding against single-frame rotational edge holes. */
     public static final float BFS_FRUSTUM_INFLATION_METERS = 16.0f;
-    /** Camera angular velocity threshold ({@code deg/s}) above which near {@code LOD 0} BFS pruning is bypassed. */
+    /** Camera angular velocity threshold ({@code deg/s}) above which open-surface near pruning is relaxed. */
     public static final float FAST_ROTATION_BYPASS_DEG_PER_SEC = 45.0f;
 
-    private static final int MAX_QUEUE_CAPACITY = 131_072;
+    private static final int CELL_AIR = -1;
+    private static final int CELL_OPAQUE_EMPTY = -2;
+    private static final int BIT_QUEUED = 0x40;
+    private static final int ALL_FACES_MASK = 0x3F;
     private static final int FAR_CULL_BATCH_SIZE = 64;
-    private static final int GRID_DIM = 2 * MAX_BFS_DISTANCE + 1; // 65
-    private static final int GRID_SLICE = GRID_DIM * GRID_DIM;    // 4,225
-    private static final int AIR_BITSET_WORDS = (GRID_SLICE * GRID_DIM + 63) >>> 6; // 4,292 longs (~33.5 KB)
 
     // Canonical QuadDirection order: 0=EAST(+X), 1=WEST(-X), 2=UP(+Y), 3=DOWN(-Y), 4=SOUTH(+Z), 5=NORTH(-Z)
     private static final int[] DX = {1, -1, 0, 0, 0, 0};
     private static final int[] DY = {0, 0, 1, -1, 0, 0};
     private static final int[] DZ = {0, 0, 0, 0, 1, -1};
+    private static final int[] D_IDX = {1, -1, WINDOW_SLICE_XZ, -WINDOW_SLICE_XZ, WINDOW_DIM_XZ, -WINDOW_DIM_XZ};
 
-    private final int[] queueX = new int[MAX_QUEUE_CAPACITY];
-    private final int[] queueY = new int[MAX_QUEUE_CAPACITY];
-    private final int[] queueZ = new int[MAX_QUEUE_CAPACITY];
-    private final int[] queueSlot = new int[MAX_QUEUE_CAPACITY];
-    private final byte[] queueEntryFace = new byte[MAX_QUEUE_CAPACITY];
+    /** Precomputed 15-bit visibility pair bitmask for {@code (entryFace, outDir)} lookup in 2 ops. */
+    private static final int[][] PAIR_VIS_BIT = buildPairVisBits();
+
+    private static int[][] buildPairVisBits() {
+        int[][] table = new int[6][6];
+        for (int a = 0; a < 6; a++) {
+            for (int b = 0; b < 6; b++) {
+                table[a][b] = (a == b) ? 0 : (1 << pairIndex(a, b));
+            }
+        }
+        return table;
+    }
+
+    private static int pairIndex(int f1, int f2) {
+        int lo = Math.min(f1, f2);
+        int hi = Math.max(f1, f2);
+        return (lo * (11 - lo)) / 2 + (hi - lo - 1);
+    }
+
+    // 3 camera-local L1/L2 arrays: 32,856 B + 131,424 B + 131,424 B = 295,704 B (~289 KB total).
+    private final byte[] visitedFaceMask = new byte[WINDOW_CELLS];
+    private final int[] slotWindow = new int[WINDOW_CELLS];
+    private final int[] bfsQueue = new int[WINDOW_CELLS];
 
     private int[] slotEmittedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
-    private int[] slotVisitedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
-    private byte[] slotVisitedFaces = new byte[PrimId.MAX_RESIDENT_SECTIONS];
-
-    /** Camera-centered 65×65×65 3D bitset (~33.5 KB, L1/L2 resident) for zero-hash air deduplication. */
-    private final long[] airVisitedBits = new long[AIR_BITSET_WORDS];
-
-    /** Zero-allocation SoA scratch buffers for explicit SIMD batch frustum culling of far LOD 0 sections. */
     private final float[] farBatchMinX = new float[FAR_CULL_BATCH_SIZE];
     private final float[] farBatchMinY = new float[FAR_CULL_BATCH_SIZE];
     private final float[] farBatchMinZ = new float[FAR_CULL_BATCH_SIZE];
     private final int[] farBatchSlots = new int[FAR_CULL_BATCH_SIZE];
-    /** Reusable +16m inflated frustum planes preventing fast-turn edge culling holes. */
     private final float[] inflatedFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
 
+    // Cached slotWindow anchor for incremental camera-step refresh.
+    private VmaRegionArena cachedArena;
+    private long cachedMutationVersion = Long.MIN_VALUE;
+    private int cachedWinMinX = Integer.MIN_VALUE;
+    private int cachedWinMinY = Integer.MIN_VALUE;
+    private int cachedWinMinZ = Integer.MIN_VALUE;
     private int currentStamp;
+
+    /** @return byte footprint of the three camera-local {@code 37×24×37} BFS working-set arrays. */
+    public int localWindowWorkingSetBytes() {
+        return visitedFaceMask.length + slotWindow.length * Integer.BYTES + bfsQueue.length * Integer.BYTES;
+    }
 
     /**
      * Traverses visible resident sections synchronously for {@code view} and writes front-to-back
      * ordered slot indices into {@code outSlots}.
-     *
-     * @param arena    resident section arena with 15-bit visibility masks and LOD metadata
-     * @param view     stateless camera frustum, distance, cave-bypass, and far-LOD-mask parameters
-     * @param outSlots destination slot array (length {@code >= 1})
-     * @return number of resident section slots written into {@code outSlots}
      */
     public int traverse(VmaRegionArena arena, CameraView view, int[] outSlots) {
         Objects.requireNonNull(arena, "arena");
@@ -84,17 +114,15 @@ public final class SectionVisibilityTraverser {
         double camX = view.camX();
         double camY = view.camY();
         double camZ = view.camZ();
-        float[] frustumPlanes = view.frustumPlanes();
-        inflateFrustumPlanes(frustumPlanes, inflatedFrustumPlanes, BFS_FRUSTUM_INFLATION_METERS);
+        inflateFrustumPlanes(view.frustumPlanes(), inflatedFrustumPlanes, BFS_FRUSTUM_INFLATION_METERS);
         boolean maskFarLod = view.maskFarLodRings();
-        boolean fastRotateBypass = view.angularVelocityDegPerSec() > FAST_ROTATION_BYPASS_DEG_PER_SEC;
 
         int stamp = nextStamp();
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecY = Math.floorDiv((int) Math.floor(camY), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
 
-        int effectiveBfsDist = Math.clamp(view.bfsMaxDistance(), 1, MAX_BFS_DISTANCE);
+        int effectiveBfsDist = Math.clamp(view.bfsMaxDistance(), 1, WINDOW_RADIUS_XZ);
         int effectiveMaxFrustumDist = Math.max(effectiveBfsDist, view.maxFrustumDistance());
         int outCount = 0;
 
@@ -113,267 +141,357 @@ public final class SectionVisibilityTraverser {
 
         int resMinY = arena.minResidentY();
         int resMaxY = arena.maxResidentY();
-        boolean hasOpaqueEmpty = arena.opaqueEmptyCount() > 0;
-        int skyCeilingY = resMaxY + 2;
-        boolean highAltitudeOpenSky = camSecY > skyCeilingY;
-        int gridCenterY = highAltitudeOpenSky ? skyCeilingY : camSecY;
-        int minBfsY = Math.max(gridCenterY - effectiveBfsDist, Math.min(gridCenterY, resMinY - 1));
-        int maxBfsY = highAltitudeOpenSky
-                ? skyCeilingY
-                : Math.min(camSecY + effectiveBfsDist, Math.max(camSecY, resMaxY + 1));
+        int winMinX = camSecX - WINDOW_RADIUS_XZ;
+        int winMinZ = camSecZ - WINDOW_RADIUS_XZ;
+        int winMinY = chooseWindowMinY(camSecY, resMinY, resMaxY);
+        int winMaxY = winMinY + WINDOW_DIM_Y - 1;
+        refreshSlotWindow(arena, winMinX, winMinY, winMinZ);
 
-        // Clear only the active Y-slice of the camera-centered 3D air bitset (~7-10 KB typical).
-        int minLy = Math.max(0, minBfsY - gridCenterY + MAX_BFS_DISTANCE);
-        int maxLy = Math.min(GRID_DIM - 1, maxBfsY - gridCenterY + MAX_BFS_DISTANCE);
-        int clearStartWord = (minLy * GRID_SLICE) >>> 6;
-        int clearEndWord = Math.min(AIR_BITSET_WORDS, (((maxLy + 1) * GRID_SLICE) + 63) >>> 6);
-        Arrays.fill(airVisitedBits, clearStartWord, clearEndWord, 0L);
+        // Clear only the active Y range of visitedFaceMask (<= 32 KB L1d).
+        int activeMinLy = Math.max(0, Math.min(camSecY, resMinY) - winMinY);
+        int activeMaxLy = Math.min(WINDOW_DIM_Y - 1, Math.max(camSecY, resMaxY) - winMinY);
+        if (activeMaxLy >= activeMinLy) {
+            Arrays.fill(visitedFaceMask, activeMinLy * WINDOW_SLICE_XZ, (activeMaxLy + 1) * WINDOW_SLICE_XZ, (byte) 0);
+        } else {
+            Arrays.fill(visitedFaceMask, (byte) 0);
+        }
 
         int head = 0;
         int tail = 0;
+        boolean cameraAboveWindow = camSecY > winMaxY;
+        boolean cameraBelowWindow = camSecY < winMinY;
+        boolean cameraUnderSolidRoof = !cameraAboveWindow
+                && isCameraUnderSolidRoof(arena, camSecY - winMinY, winMaxY - winMinY);
 
-        if (highAltitudeOpenSky) {
-            // Camera hovers in open sky above all resident sections: seed the 2D ceiling plane
-            // (resMaxY + 2) front-to-back directly, skipping 100% of empty upper-sky 3D air layers.
-            tail = seedOpenSkyCeilingPlane(
-                    inflatedFrustumPlanes, camX, camY, camZ,
-                    camSecX, gridCenterY, camSecZ, effectiveBfsDist, resMinY, skyCeilingY);
-        } else {
-            int outCountLocal = outCount;
-            // 1. Unconditionally emit camera's own section first, then dist <= 1 neighbors (zero near-camera holes).
-            int camSlot = arena.findSectionSlot(camSecX, camSecY, camSecZ);
-            if (camSlot >= 0 && camSlot < bound) {
-                outCountLocal = emitSlotWithContinuations(arena, bound, camSlot, stamp, maskFarLod, outSlots, outCountLocal);
-                slotVisitedStamp[camSlot] = stamp;
-                slotVisitedFaces[camSlot] = 0x3F;
-            } else {
-                markAirVisited(camSecX, camSecY, camSecZ, camSecX, gridCenterY, camSecZ);
+        if (cameraAboveWindow || cameraBelowWindow) {
+            // Seed only the single facing boundary plane of the 37x24x37 window (<= 1,369 cells, 0 overflow).
+            int seedLy = cameraAboveWindow ? (WINDOW_DIM_Y - 1) : 0;
+            int seedSy = winMinY + seedLy;
+            byte entryBit = (byte) (BIT_QUEUED | ALL_FACES_MASK);
+            float colMinY = (float) ((winMinY << 4) - camY);
+            float colMaxY = (float) (((winMaxY + 1) << 4) - camY);
+            for (int r = 0; r <= effectiveBfsDist; r++) {
+                int perim = (r == 0) ? 1 : (r * 8);
+                int sideLen = r * 2;
+                for (int p = 0; p < perim; p++) {
+                    int dx = 0, dz = 0;
+                    if (r > 0) {
+                        if (p < sideLen) { dx = -r + p; dz = -r; }
+                        else if (p < sideLen * 2) { dx = r; dz = -r + (p - sideLen); }
+                        else if (p < sideLen * 3) { dx = r - (p - sideLen * 2); dz = r; }
+                        else { dx = -r; dz = r - (p - sideLen * 3); }
+                    }
+                    int lx = WINDOW_RADIUS_XZ + dx;
+                    int lz = WINDOW_RADIUS_XZ + dz;
+                    int sx = winMinX + lx;
+                    int sz = winMinZ + lz;
+                    if (r > 1) {
+                        float minX = (float) ((sx << 4) - camX);
+                        float minZ = (float) ((sz << 4) - camZ);
+                        if (!intersectsRelativeAabb(
+                                inflatedFrustumPlanes, minX, colMinY, minZ, minX + 16.0f, colMaxY, minZ + 16.0f)) {
+                            continue;
+                        }
+                    }
+                    int idx = seedLy * WINDOW_SLICE_XZ + lz * WINDOW_DIM_XZ + lx;
+                    int slot = slotWindow[idx];
+                    if (slot == CELL_OPAQUE_EMPTY) {
+                        continue;
+                    }
+                    if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
+                        outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
+                    }
+                    visitedFaceMask[idx] = entryBit;
+                    bfsQueue[tail++] = idx;
+                }
             }
-
-            outCount = emitImmediateNeighbors(
-                    arena, bound, camSecX, camSecY, camSecZ, stamp, maskFarLod, outSlots, outCountLocal);
-
-            // 2. Seed synchronous BFS from camera section (entryFace = -1 allows all 6 outgoing directions).
-            queueX[tail] = camSecX;
-            queueY[tail] = camSecY;
-            queueZ[tail] = camSecZ;
-            queueSlot[tail] = camSlot;
-            queueEntryFace[tail] = -1;
-            tail++;
+        } else {
+            int camLy = camSecY - winMinY;
+            int camIdx = camLy * WINDOW_SLICE_XZ + WINDOW_RADIUS_XZ * WINDOW_DIM_XZ + WINDOW_RADIUS_XZ;
+            int camSlot = slotWindow[camIdx];
+            if (camSlot >= 0 && camSlot < bound) {
+                outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, maskFarLod, outSlots, outCount);
+            }
+            outCount = emitImmediateNeighborsWindow(arena, bound, camLy, stamp, maskFarLod, outSlots, outCount);
+            visitedFaceMask[camIdx] = (byte) (BIT_QUEUED | ALL_FACES_MASK);
+            bfsQueue[tail++] = camIdx;
         }
 
-        while (head < tail) {
-            int sx = queueX[head];
-            int sy = queueY[head];
-            int sz = queueZ[head];
-            int slot = queueSlot[head];
-            int entryFace = queueEntryFace[head];
-            head++;
+        int minLx = WINDOW_RADIUS_XZ - effectiveBfsDist;
+        int maxLx = WINDOW_RADIUS_XZ + effectiveBfsDist;
+        int minLz = WINDOW_RADIUS_XZ - effectiveBfsDist;
+        int maxLz = WINDOW_RADIUS_XZ + effectiveBfsDist;
+        int minLy = Math.max(0, resMinY - winMinY - 1);
+        int maxLy = Math.min(WINDOW_DIM_Y - 1, Math.max(camSecY, resMaxY) - winMinY + 1);
+        int camRefY = Math.clamp(camSecY, winMinY, winMaxY);
 
+        while (head < tail) {
+            int idx = bfsQueue[head++];
+            int ly = idx / WINDOW_SLICE_XZ;
+            int rem = idx - ly * WINDOW_SLICE_XZ;
+            int lz = rem / WINDOW_DIM_XZ;
+            int lx = rem - lz * WINDOW_DIM_XZ;
+
+            int sx = winMinX + lx;
+            int sy = winMinY + ly;
+            int sz = winMinZ + lz;
+            int slot = slotWindow[idx];
+            int enteredFaces = visitedFaceMask[idx] & ALL_FACES_MASK;
             short visMask = (slot >= 0 && slot < bound)
                     ? arena.visibilityMask(slot)
                     : SectionVisibilityBuilder.ALL_VISIBLE;
+            if (visMask == SectionVisibilityBuilder.NONE_VISIBLE && !(sx == camSecX && sy == camRefY && sz == camSecZ)) {
+                continue;
+            }
+            boolean allVis = (visMask == SectionVisibilityBuilder.ALL_VISIBLE)
+                    || (enteredFaces == ALL_FACES_MASK);
 
             for (int outDir = 0; outDir < 6; outDir++) {
                 if (isBacktrackingTowardCamera(outDir, sx, sy, sz, camSecX, camSecY, camSecZ)) {
                     continue;
                 }
-                if (entryFace >= 0 && !SectionVisibilityBuilder.canSeeThrough(visMask, entryFace, outDir)) {
+                if (!allVis && !canSeeThroughAnyFace(visMask, enteredFaces, outDir)) {
+                    continue;
+                }
+                int nlx = lx + DX[outDir];
+                int nly = ly + DY[outDir];
+                int nlz = lz + DZ[outDir];
+                if (nlx < minLx || nlx > maxLx || nlz < minLz || nlz > maxLz || nly < minLy || nly > maxLy) {
+                    continue;
+                }
+                int nIdx = idx + D_IDX[outDir];
+                int nSlot = slotWindow[nIdx];
+                if (nSlot == CELL_OPAQUE_EMPTY) {
+                    continue;
+                }
+                int nEntryBit = 1 << (outDir ^ 1);
+                int prevMask = visitedFaceMask[nIdx] & 0xFF;
+                if ((prevMask & BIT_QUEUED) != 0) {
+                    if ((prevMask & nEntryBit) == 0) {
+                        visitedFaceMask[nIdx] = (byte) (prevMask | nEntryBit);
+                    }
                     continue;
                 }
 
-                int nx = sx + DX[outDir];
-                int ny = sy + DY[outDir];
-                int nz = sz + DZ[outDir];
-                int chebXz = Math.max(Math.abs(nx - camSecX), Math.abs(nz - camSecZ));
-                if (chebXz > effectiveBfsDist || ny < minBfsY || ny > maxBfsY) {
-                    continue;
-                }
-                if (isAirVisited(nx, ny, nz, camSecX, gridCenterY, camSecZ)) {
-                    continue;
-                }
-
-                int cheb3d = Math.max(chebXz, Math.abs(ny - camSecY));
+                int nx = winMinX + nlx;
+                int ny = winMinY + nly;
+                int nz = winMinZ + nlz;
+                int cheb3d = Math.max(Math.max(Math.abs(nx - camSecX), Math.abs(nz - camSecZ)), Math.abs(ny - camSecY));
                 if (cheb3d > 1 && !SectionFrustumCuller.intersectsSection(
                         inflatedFrustumPlanes, nx, ny, nz, camX, camY, camZ)) {
                     continue;
                 }
-
-                int nEntryFace = outDir ^ 1;
-                int nEntryBit = 1 << nEntryFace;
-                int nSlot = (ny >= resMinY && ny <= resMaxY) ? arena.findSectionSlot(nx, ny, nz) : -1;
 
                 if (nSlot >= 0 && nSlot < bound) {
                     if (slotEmittedStamp[nSlot] != stamp && outCount < outSlots.length) {
                         outCount = emitSlotWithContinuations(
                                 arena, bound, nSlot, stamp, maskFarLod, outSlots, outCount);
                     }
-                    if (tail < MAX_QUEUE_CAPACITY) {
-                        if (slotVisitedStamp[nSlot] != stamp) {
-                            slotVisitedStamp[nSlot] = stamp;
-                            slotVisitedFaces[nSlot] =
-                                    arena.visibilityMask(nSlot) == SectionVisibilityBuilder.ALL_VISIBLE
-                                            ? (byte) 0x3F
-                                            : (byte) nEntryBit;
-                            queueX[tail] = nx;
-                            queueY[tail] = ny;
-                            queueZ[tail] = nz;
-                            queueSlot[tail] = nSlot;
-                            queueEntryFace[tail] = (byte) nEntryFace;
-                            tail++;
-                        } else if ((slotVisitedFaces[nSlot] & nEntryBit) == 0) {
-                            slotVisitedFaces[nSlot] |= (byte) nEntryBit;
-                            queueX[tail] = nx;
-                            queueY[tail] = ny;
-                            queueZ[tail] = nz;
-                            queueSlot[tail] = nSlot;
-                            queueEntryFace[tail] = (byte) nEntryFace;
-                            tail++;
-                        }
-                    }
-                } else if (tail < MAX_QUEUE_CAPACITY
-                        && markAirVisited(nx, ny, nz, camSecX, gridCenterY, camSecZ)) {
-                    if (hasOpaqueEmpty && ny <= resMaxY + 1
-                            && arena.emptySectionVisibilityMask(nx, ny, nz) == SectionVisibilityBuilder.NONE_VISIBLE) {
-                        // Buried 0-quad solid stone occluder: blocks cave sightline with zero GPU slot.
+                    short nVis = arena.visibilityMask(nSlot);
+                    if (nVis == SectionVisibilityBuilder.NONE_VISIBLE) {
+                        visitedFaceMask[nIdx] = (byte) (BIT_QUEUED | ALL_FACES_MASK);
                         continue;
                     }
-                    queueX[tail] = nx;
-                    queueY[tail] = ny;
-                    queueZ[tail] = nz;
-                    queueSlot[tail] = -1;
-                    queueEntryFace[tail] = (byte) nEntryFace;
-                    tail++;
+                    visitedFaceMask[nIdx] = (byte) (BIT_QUEUED | (nVis == SectionVisibilityBuilder.ALL_VISIBLE
+                            ? ALL_FACES_MASK : nEntryBit));
+                } else {
+                    visitedFaceMask[nIdx] = (byte) (BIT_QUEUED | ALL_FACES_MASK);
                 }
+                bfsQueue[tail++] = nIdx;
             }
         }
 
-        // 3. Far-field & Clipmap LOD >= 1 merge: frustum-cull far LOD 0 sections and any un-emitted LOD >= 1 rings.
-        // Under rapid rotation (|omega| > 45 deg/s), bypass near LOD 0 chebXz <= bfsMaxDistance prune for surface/sky
-        // sections (sy >= camSecY - 2) while keeping buried caves culled.
-        int minExclusiveChebXz = fastRotateBypass ? -1 : effectiveBfsDist;
-        if (outCount < outSlots.length && (fastRotateBypass || effectiveMaxFrustumDist > effectiveBfsDist || !maskFarLod)) {
+        // Far-field & Clipmap LOD >= 1 merge over dense activePrimarySlots[0..residentCount].
+        // Underground solid-roof cameras keep cave occlusion strictly active during rapid 90-deg turns;
+        // open-surface/sky cameras relax near surface pruning during rapid turns (zero edge holes).
+        boolean fastRotateSurfaceBypass = !cameraUnderSolidRoof
+                && view.angularVelocityDegPerSec() > FAST_ROTATION_BYPASS_DEG_PER_SEC;
+        int minExclusiveChebXz = fastRotateSurfaceBypass ? -1 : effectiveBfsDist;
+        if (outCount < outSlots.length
+                && (fastRotateSurfaceBypass || effectiveMaxFrustumDist > effectiveBfsDist || !maskFarLod)) {
             outCount = emitFrustumBatch(
                     arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
                     camSecX, camSecY, camSecZ, minExclusiveChebXz, effectiveMaxFrustumDist,
-                    fastRotateBypass, stamp, maskFarLod, outSlots, outCount);
+                    fastRotateSurfaceBypass, stamp, maskFarLod, outSlots, outCount);
         }
-
         return outCount;
     }
 
-    private int seedOpenSkyCeilingPlane(
-            float[] frustumPlanes,
-            double camX,
-            double camY,
-            double camZ,
-            int camSecX,
-            int gridCenterY,
-            int camSecZ,
-            int maxRadius,
-            int resMinY,
-            int seedY
-    ) {
-        float colMinY = (float) ((resMinY << 4) - camY);
-        float colMaxY = (float) (((seedY + 1) << 4) - camY);
-        int tail = 0;
-        if (markAirVisited(camSecX, seedY, camSecZ, camSecX, gridCenterY, camSecZ)) {
-            queueX[tail] = camSecX;
-            queueY[tail] = seedY;
-            queueZ[tail] = camSecZ;
-            queueSlot[tail] = -1;
-            queueEntryFace[tail] = -1;
-            tail++;
+    private static int chooseWindowMinY(int camSecY, int resMinY, int resMaxY) {
+        if (resMaxY < resMinY) {
+            return camSecY - (WINDOW_DIM_Y / 2);
         }
-        for (int r = 1; r <= maxRadius && tail < MAX_QUEUE_CAPACITY; r++) {
-            int sideLen = r * 2;
-            int perim = r * 8;
-            for (int idx = 0; idx < perim && tail < MAX_QUEUE_CAPACITY; idx++) {
-                int dx;
-                int dz;
-                if (idx < sideLen) {
-                    dx = -r + idx;
-                    dz = -r;
-                } else if (idx < sideLen * 2) {
-                    dx = r;
-                    dz = -r + (idx - sideLen);
-                } else if (idx < sideLen * 3) {
-                    dx = r - (idx - sideLen * 2);
-                    dz = r;
-                } else {
-                    dx = -r;
-                    dz = r - (idx - sideLen * 3);
-                }
-                int sx = camSecX + dx;
-                int sz = camSecZ + dz;
-                float minX = (float) ((sx << 4) - camX);
-                float minZ = (float) ((sz << 4) - camZ);
-                if (!intersectsRelativeAabb(
-                        frustumPlanes, minX, colMinY, minZ, minX + 16.0f, colMaxY, minZ + 16.0f)) {
-                    continue;
-                }
-                if (markAirVisited(sx, seedY, sz, camSecX, gridCenterY, camSecZ)) {
-                    queueX[tail] = sx;
-                    queueY[tail] = seedY;
-                    queueZ[tail] = sz;
-                    queueSlot[tail] = -1;
-                    queueEntryFace[tail] = -1;
-                    tail++;
+        int span = resMaxY - resMinY + 1;
+        if (span <= WINDOW_DIM_Y) {
+            return resMinY;
+        }
+        int ideal = camSecY - (WINDOW_DIM_Y / 2);
+        return Math.clamp(ideal, resMinY, resMaxY - WINDOW_DIM_Y + 1);
+    }
+
+    private boolean isCameraUnderSolidRoof(VmaRegionArena arena, int camLy, int maxLy) {
+        int baseXz = WINDOW_RADIUS_XZ * WINDOW_DIM_XZ + WINDOW_RADIUS_XZ;
+        for (int ly = Math.max(0, camLy + 1); ly <= maxLy; ly++) {
+            int cell = slotWindow[ly * WINDOW_SLICE_XZ + baseXz];
+            if (cell == CELL_OPAQUE_EMPTY
+                    || (cell >= 0 && arena.visibilityMask(cell) == SectionVisibilityBuilder.NONE_VISIBLE)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void refreshSlotWindow(VmaRegionArena arena, int winMinX, int winMinY, int winMinZ) {
+        long ver = arena.mutationVersion();
+        if (arena == cachedArena && ver == cachedMutationVersion) {
+            int dx = winMinX - cachedWinMinX;
+            int dy = winMinY - cachedWinMinY;
+            int dz = winMinZ - cachedWinMinZ;
+            if (dx == 0 && dy == 0 && dz == 0) {
+                return;
+            }
+            if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && Math.abs(dz) <= 2) {
+                shiftAndRefreshBoundary(arena, winMinX, winMinY, winMinZ, dx, dy, dz);
+                cachedWinMinX = winMinX;
+                cachedWinMinY = winMinY;
+                cachedWinMinZ = winMinZ;
+                return;
+            }
+        }
+        Arrays.fill(slotWindow, CELL_AIR);
+        int activeCount = arena.activePrimaryCount();
+        int[] activeSlots = arena.activePrimarySlotsArray();
+        long[] activePacked = arena.activePrimaryPackedPosLodArray();
+        for (int i = 0; i < activeCount; i++) {
+            long packed = activePacked[i];
+            int lx = VmaRegionArena.unpackPackedX(packed) - winMinX;
+            int ly = VmaRegionArena.unpackPackedY(packed) - winMinY;
+            int lz = VmaRegionArena.unpackPackedZ(packed) - winMinZ;
+            if ((lx | ly | lz) >= 0 && lx < WINDOW_DIM_XZ && ly < WINDOW_DIM_Y && lz < WINDOW_DIM_XZ) {
+                slotWindow[ly * WINDOW_SLICE_XZ + lz * WINDOW_DIM_XZ + lx] = activeSlots[i];
+            }
+        }
+        if (arena.opaqueEmptyCount() > 0) {
+            arena.stampOpaqueEmptyIntoWindow(
+                    winMinX, winMinY, winMinZ, WINDOW_DIM_XZ, WINDOW_DIM_Y, slotWindow, CELL_OPAQUE_EMPTY);
+        }
+        cachedArena = arena;
+        cachedMutationVersion = ver;
+        cachedWinMinX = winMinX;
+        cachedWinMinY = winMinY;
+        cachedWinMinZ = winMinZ;
+    }
+
+    private void shiftAndRefreshBoundary(
+            VmaRegionArena arena, int winMinX, int winMinY, int winMinZ, int dx, int dy, int dz) {
+        boolean hasOpaqueEmpty = arena.opaqueEmptyCount() > 0;
+        int yStart = dy >= 0 ? 0 : WINDOW_DIM_Y - 1;
+        int yEnd = dy >= 0 ? WINDOW_DIM_Y : -1;
+        int yStep = dy >= 0 ? 1 : -1;
+        int zStart = dz >= 0 ? 0 : WINDOW_DIM_XZ - 1;
+        int zEnd = dz >= 0 ? WINDOW_DIM_XZ : -1;
+        int zStep = dz >= 0 ? 1 : -1;
+        int xStart = dx >= 0 ? 0 : WINDOW_DIM_XZ - 1;
+        int xEnd = dx >= 0 ? WINDOW_DIM_XZ : -1;
+        int xStep = dx >= 0 ? 1 : -1;
+        for (int ly = yStart; ly != yEnd; ly += yStep) {
+            int oldLy = ly + dy;
+            boolean yIn = oldLy >= 0 && oldLy < WINDOW_DIM_Y;
+            int dstYOff = ly * WINDOW_SLICE_XZ;
+            int srcYOff = oldLy * WINDOW_SLICE_XZ;
+            for (int lz = zStart; lz != zEnd; lz += zStep) {
+                int oldLz = lz + dz;
+                boolean zIn = yIn && oldLz >= 0 && oldLz < WINDOW_DIM_XZ;
+                int dstZOff = dstYOff + lz * WINDOW_DIM_XZ;
+                int srcZOff = srcYOff + oldLz * WINDOW_DIM_XZ;
+                for (int lx = xStart; lx != xEnd; lx += xStep) {
+                    int oldLx = lx + dx;
+                    if (zIn && oldLx >= 0 && oldLx < WINDOW_DIM_XZ) {
+                        slotWindow[dstZOff + lx] = slotWindow[srcZOff + oldLx];
+                    } else {
+                        int sx = winMinX + lx;
+                        int sy = winMinY + ly;
+                        int sz = winMinZ + lz;
+                        int slot = arena.findSectionSlot(sx, sy, sz);
+                        if (slot < 0 && hasOpaqueEmpty
+                                && arena.emptySectionVisibilityMask(sx, sy, sz) == SectionVisibilityBuilder.NONE_VISIBLE) {
+                            slot = CELL_OPAQUE_EMPTY;
+                        }
+                        slotWindow[dstZOff + lx] = slot;
+                    }
                 }
             }
         }
-        return tail;
     }
 
-    private static boolean intersectsRelativeAabb(
-            float[] planes, float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
-        for (int i = 0; i < 6; i++) {
-            int b = i << 2;
-            float nx = planes[b], ny = planes[b + 1], nz = planes[b + 2], d = planes[b + 3];
-            float px = nx >= 0.0f ? maxX : minX;
-            float py = ny >= 0.0f ? maxY : minY;
-            float pz = nz >= 0.0f ? maxZ : minZ;
-            if (nx * px + ny * py + nz * pz + d < 0.0f) {
-                return false;
+    private static boolean canSeeThroughAnyFace(short visMask, int enteredFacesMask, int outDir) {
+        int mask = visMask & 0x7FFF;
+        int[] row = PAIR_VIS_BIT[outDir];
+        for (int f = 0; f < 6; f++) {
+            if ((enteredFacesMask & (1 << f)) != 0 && (f == outDir || (mask & row[f]) != 0)) {
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
-    private static void inflateFrustumPlanes(float[] src, float[] dst, float inflationMeters) {
-        for (int i = 0; i < 6; i++) {
-            int base = i << 2;
-            float nx = src[base];
-            float ny = src[base + 1];
-            float nz = src[base + 2];
-            float d = src[base + 3];
-            float lenSq = nx * nx + ny * ny + nz * nz;
-            float bias = lenSq > 1e-12f ? inflationMeters * (float) Math.sqrt(lenSq) : 0.0f;
-            dst[base] = nx;
-            dst[base + 1] = ny;
-            dst[base + 2] = nz;
-            dst[base + 3] = d + bias;
+    private int emitImmediateNeighborsWindow(
+            VmaRegionArena arena, int bound, int camLy, int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
+        int centerIdx = camLy * WINDOW_SLICE_XZ + WINDOW_RADIUS_XZ * WINDOW_DIM_XZ + WINDOW_RADIUS_XZ;
+        for (int dir = 0; dir < 6 && outCount < outSlots.length; dir++) {
+            int nly = camLy + DY[dir];
+            if (nly < 0 || nly >= WINDOW_DIM_Y) continue;
+            int slot = slotWindow[centerIdx + D_IDX[dir]];
+            if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
+                outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
+            }
         }
+        for (int dy = -1; dy <= 1 && outCount < outSlots.length; dy++) {
+            int nly = camLy + dy;
+            if (nly < 0 || nly >= WINDOW_DIM_Y) continue;
+            for (int dz = -1; dz <= 1 && outCount < outSlots.length; dz++) {
+                for (int dx = -1; dx <= 1 && outCount < outSlots.length; dx++) {
+                    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) <= 1) continue;
+                    int idx = nly * WINDOW_SLICE_XZ + (WINDOW_RADIUS_XZ + dz) * WINDOW_DIM_XZ + (WINDOW_RADIUS_XZ + dx);
+                    int slot = slotWindow[idx];
+                    if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
+                        outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
+                    }
+                }
+            }
+        }
+        return outCount;
+    }
+
+    private int emitImmediateNeighbors(
+            VmaRegionArena arena, int bound, int camSecX, int camSecY, int camSecZ,
+            int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
+        for (int dir = 0; dir < 6 && outCount < outSlots.length; dir++) {
+            int slot = arena.findSectionSlot(camSecX + DX[dir], camSecY + DY[dir], camSecZ + DZ[dir]);
+            if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
+                outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
+            }
+        }
+        for (int dy = -1; dy <= 1 && outCount < outSlots.length; dy++) {
+            for (int dz = -1; dz <= 1 && outCount < outSlots.length; dz++) {
+                for (int dx = -1; dx <= 1 && outCount < outSlots.length; dx++) {
+                    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) <= 1) continue;
+                    int slot = arena.findSectionSlot(camSecX + dx, camSecY + dy, camSecZ + dz);
+                    if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
+                        outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
+                    }
+                }
+            }
+        }
+        return outCount;
     }
 
     private int emitFrustumBatch(
-            VmaRegionArena arena,
-            int bound,
-            float[] frustumPlanes,
-            double camX,
-            double camY,
-            double camZ,
-            int camSecX,
-            int camSecY,
-            int camSecZ,
-            int minExclusiveChebXz,
-            int maxInclusiveChebXz,
-            boolean fastRotateSurfaceOnly,
-            int stamp,
-            boolean maskFarLod,
-            int[] outSlots,
-            int outCount
-    ) {
+            VmaRegionArena arena, int bound, float[] frustumPlanes,
+            double camX, double camY, double camZ,
+            int camSecX, int camSecY, int camSecZ,
+            int minExclusiveChebXz, int maxInclusiveChebXz, boolean fastRotateSurfaceOnly,
+            int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
         int batchCount = 0;
         int activeCount = arena.activePrimaryCount();
         int[] activeSlots = arena.activePrimarySlotsArray();
@@ -429,22 +547,15 @@ public final class SectionVisibilityTraverser {
     }
 
     private int flushFarBatch(
-            VmaRegionArena arena,
-            int bound,
-            float[] frustumPlanes,
-            int batchCount,
-            int stamp,
-            int[] outSlots,
-            int outCount
-    ) {
+            VmaRegionArena arena, int bound, float[] frustumPlanes, int batchCount,
+            int stamp, int[] outSlots, int outCount) {
         int newOutCount = SectionFrustumCuller.filterIntersectingBatch(
                 frustumPlanes, farBatchMinX, farBatchMinY, farBatchMinZ, farBatchSlots, batchCount, outSlots, outCount);
         int cursor = newOutCount;
         for (int i = outCount; i < newOutCount; i++) {
             int slot = outSlots[i];
             slotEmittedStamp[slot] = stamp;
-            int[] cont = arena.continuationSlots(slot);
-            for (int cs : cont) {
+            for (int cs : arena.continuationSlots(slot)) {
                 if (cs >= 0 && cs < bound && slotEmittedStamp[cs] != stamp && cursor < outSlots.length) {
                     slotEmittedStamp[cs] = stamp;
                     outSlots[cursor++] = cs;
@@ -454,52 +565,14 @@ public final class SectionVisibilityTraverser {
         return cursor;
     }
 
-    private int emitImmediateNeighbors(
-            VmaRegionArena arena,
-            int bound,
-            int camSecX,
-            int camSecY,
-            int camSecZ,
-            int stamp,
-            boolean maskFarLod,
-            int[] outSlots,
-            int outCount
-    ) {
-        // Face-adjacent (Manhattan distance 1) first, then edge/corner (Manhattan distance 2..3).
-        for (int dir = 0; dir < 6 && outCount < outSlots.length; dir++) {
-            int slot = arena.findSectionSlot(camSecX + DX[dir], camSecY + DY[dir], camSecZ + DZ[dir]);
-            if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
-                outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
-            }
-        }
-        for (int dy = -1; dy <= 1 && outCount < outSlots.length; dy++) {
-            for (int dz = -1; dz <= 1 && outCount < outSlots.length; dz++) {
-                for (int dx = -1; dx <= 1 && outCount < outSlots.length; dx++) {
-                    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) <= 1) {
-                        continue;
-                    }
-                    int slot = arena.findSectionSlot(camSecX + dx, camSecY + dy, camSecZ + dz);
-                    if (slot >= 0 && slot < bound && slotEmittedStamp[slot] != stamp) {
-                        outCount = emitSlotWithContinuations(arena, bound, slot, stamp, maskFarLod, outSlots, outCount);
-                    }
-                }
-            }
-        }
-        return outCount;
-    }
-
     private int emitSlotWithContinuations(
             VmaRegionArena arena, int bound, int slot, int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
-        if (outCount >= outSlots.length) {
-            return outCount;
-        }
-        if (maskFarLod && arena.sectionLod(slot) > 0) {
+        if (outCount >= outSlots.length || (maskFarLod && arena.sectionLod(slot) > 0)) {
             return outCount;
         }
         slotEmittedStamp[slot] = stamp;
         outSlots[outCount++] = slot;
-        int[] cont = arena.continuationSlots(slot);
-        for (int cs : cont) {
+        for (int cs : arena.continuationSlots(slot)) {
             if (cs >= 0 && cs < bound && slotEmittedStamp[cs] != stamp && outCount < outSlots.length) {
                 slotEmittedStamp[cs] = stamp;
                 outSlots[outCount++] = cs;
@@ -508,45 +581,45 @@ public final class SectionVisibilityTraverser {
         return outCount;
     }
 
+    private static boolean intersectsRelativeAabb(
+            float[] planes, float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+        for (int i = 0; i < 6; i++) {
+            int b = i << 2;
+            float nx = planes[b], ny = planes[b + 1], nz = planes[b + 2], d = planes[b + 3];
+            float px = nx >= 0.0f ? maxX : minX;
+            float py = ny >= 0.0f ? maxY : minY;
+            float pz = nz >= 0.0f ? maxZ : minZ;
+            if (nx * px + ny * py + nz * pz + d < 0.0f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void inflateFrustumPlanes(float[] src, float[] dst, float inflationMeters) {
+        for (int i = 0; i < 6; i++) {
+            int base = i << 2;
+            float nx = src[base], ny = src[base + 1], nz = src[base + 2], d = src[base + 3];
+            float lenSq = nx * nx + ny * ny + nz * nz;
+            float bias = lenSq > 1e-12f ? inflationMeters * (float) Math.sqrt(lenSq) : 0.0f;
+            dst[base] = nx;
+            dst[base + 1] = ny;
+            dst[base + 2] = nz;
+            dst[base + 3] = d + bias;
+        }
+    }
+
     private static boolean isBacktrackingTowardCamera(
             int outDir, int sx, int sy, int sz, int camSecX, int camSecY, int camSecZ) {
         return switch (outDir) {
-            case 0 -> sx < camSecX; // EAST (+X) forbidden when strictly WEST of camera
-            case 1 -> sx > camSecX; // WEST (-X) forbidden when strictly EAST of camera
-            case 2 -> sy < camSecY; // UP   (+Y) forbidden when strictly BELOW camera
-            case 3 -> sy > camSecY; // DOWN (-Y) forbidden when strictly ABOVE camera
-            case 4 -> sz < camSecZ; // SOUTH(+Z) forbidden when strictly NORTH of camera
-            case 5 -> sz > camSecZ; // NORTH(-Z) forbidden when strictly SOUTH of camera
+            case 0 -> sx < camSecX;
+            case 1 -> sx > camSecX;
+            case 2 -> sy < camSecY;
+            case 3 -> sy > camSecY;
+            case 4 -> sz < camSecZ;
+            case 5 -> sz > camSecZ;
             default -> false;
         };
-    }
-
-    private boolean isAirVisited(int nx, int ny, int nz, int camSecX, int centerSecY, int camSecZ) {
-        int lx = nx - camSecX + MAX_BFS_DISTANCE;
-        int ly = ny - centerSecY + MAX_BFS_DISTANCE;
-        int lz = nz - camSecZ + MAX_BFS_DISTANCE;
-        if ((lx | ly | lz) < 0 || lx >= GRID_DIM || ly >= GRID_DIM || lz >= GRID_DIM) {
-            return false;
-        }
-        int bitIdx = ly * GRID_SLICE + lz * GRID_DIM + lx;
-        return (airVisitedBits[bitIdx >>> 6] & (1L << (bitIdx & 63))) != 0L;
-    }
-
-    private boolean markAirVisited(int nx, int ny, int nz, int camSecX, int centerSecY, int camSecZ) {
-        int lx = nx - camSecX + MAX_BFS_DISTANCE;
-        int ly = ny - centerSecY + MAX_BFS_DISTANCE;
-        int lz = nz - camSecZ + MAX_BFS_DISTANCE;
-        if ((lx | ly | lz) < 0 || lx >= GRID_DIM || ly >= GRID_DIM || lz >= GRID_DIM) {
-            return false;
-        }
-        int bitIdx = ly * GRID_SLICE + lz * GRID_DIM + lx;
-        int word = bitIdx >>> 6;
-        long mask = 1L << (bitIdx & 63);
-        if ((airVisitedBits[word] & mask) != 0L) {
-            return false;
-        }
-        airVisitedBits[word] |= mask;
-        return true;
     }
 
     private void ensureSlotCapacity(int bound) {
@@ -555,15 +628,12 @@ public final class SectionVisibilityTraverser {
         }
         int newCap = Math.min(PrimId.ABI_MAX_OWNER_SLOTS, Math.max(bound, slotEmittedStamp.length * 2));
         slotEmittedStamp = Arrays.copyOf(slotEmittedStamp, newCap);
-        slotVisitedStamp = Arrays.copyOf(slotVisitedStamp, newCap);
-        slotVisitedFaces = Arrays.copyOf(slotVisitedFaces, newCap);
     }
 
     private int nextStamp() {
         int next = ++currentStamp;
         if (next == 0) {
             Arrays.fill(slotEmittedStamp, 0);
-            Arrays.fill(slotVisitedStamp, 0);
             currentStamp = 1;
             next = 1;
         }

@@ -319,6 +319,12 @@ final class ArenaResidentTracker {
         return opaqueEmptyIndex.size();
     }
 
+    void stampOpaqueEmptyIntoWindow(
+            int winMinX, int winMinY, int winMinZ, int dimXz, int dimY, int[] outWindow, int sentinel) {
+        opaqueEmptyIndex.stampValuesIntoWindow(
+                winMinX, winMinY, winMinZ, dimXz, dimY, SectionVisibilityBuilder.NONE_VISIBLE, outWindow, sentinel);
+    }
+
     void touchSectionSlots(int[] slots, int count, long frameIndex) {
         Objects.requireNonNull(slots, "slots");
         int limit = Math.min(count, slots.length);

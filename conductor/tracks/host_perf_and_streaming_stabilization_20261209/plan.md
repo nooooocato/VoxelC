@@ -4,7 +4,7 @@
 
 ---
 
-## Phase 0 (`S0`): Bonsai Purge, Data-Plane CI Guard, Dev-Mod Isolation & Moving-World `e2a-live` Baseline
+## Phase 0 (`S0`): Bonsai Purge, Data-Plane CI Guard, Dev-Mod Isolation & Moving-World `e2a-live` Baseline `[checkpoint: be1b228]`
 
 *Goal: Strip dead/unwired subsystems (`-700L+`), lock mechanical data-plane reachability in CI, separate `C2ME`/`ScalableLux` from the vanilla baseline, and capture an honest moving-world `e2a-live` + JFR "before" baseline on `ec61972b`.*
 
@@ -14,7 +14,7 @@
 - [x] Task: Flip `perfCompatMods` (`c2me`, `scalablelux`) to default-OFF opt-in (`-Dvoxelc.perfCompat=true`) and implement moving-world `e2a-live` harness in `voxelc-debug-core` + `tools/ProbeCommand.java` (freezing `ClientCaptureService` at `799L`) `be1b228`
   - [x] Write failing L0 `fastTest` unit tests for `e2a-live` verdict schema, stale `gitHead != HEAD` / dirty-diff mechanical failure, and threshold evaluators (`1% Low >= 60`, `0.1% Low >= 30`, `RT p99 <= 1.5 ms`, `alloc <= 50 MB/s`, `write-amp <= 3×`, `exit <= 250 ms`, `horizonHoleCount == 0`)
   - [x] Implement `e2a-live` mode (`1440p`, `tickFreeze=false`, `128c` horizon, `30 m/s` flight + `360°` sweep + `Y=400` dive + world exit) + Gradle `perfCompat` toggle (`default OFF`), and capture the initial `ec61972b` baseline `e2a-live` + JFR snapshot (establishing red "before" numbers)
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-3 `runClientSyncVal` for `RingStagingBelt`/`ClipmapVolume3D` dummy binding, and attach E2A verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-3 `runClientSyncVal` for `RingStagingBelt`/`ClipmapVolume3D` dummy binding, and attach E2A verification git note)
 
 ---
 
@@ -22,8 +22,8 @@
 
 *Goal: Eliminate the `33.3 MB` L3 AoS scan, full-`HashMap` eviction sorts, `131,072` BFS queue overflow holes, `synchronized` scheduler full-table scans, `3×3` cliff stalls, and permanent `horizonColumns` holes — driving Render-Thread visibility/scheduling well under `1.0 ms` p99 with zero shader edits.*
 
-- [ ] Task: Collapse `ArenaResidentTracker` to flat compacted SoA & replace `VmaRegionArena:508` full-`HashMap` sort with clock-hand eviction
-  - [ ] Write failing L0/L2 tests (`fastTest` + `ThreadMXBean` `0 B` steady-state `integrationTest`) covering dense `int[] activeSlots[0..residentCount]` iteration, swap-remove slot stability, and `O(K)` clock-hand eviction over dense `int[] lastUsedFrame`
+- [~] Task: Collapse `ArenaResidentTracker` to flat compacted SoA & replace `VmaRegionArena:508` full-`HashMap` sort with clock-hand eviction
+  - [~] Write failing L0/L2 tests (`fastTest` + `ThreadMXBean` `0 B` steady-state `integrationTest`) covering dense `int[] activeSlots[0..residentCount]` iteration, swap-remove slot stability, and `O(K)` clock-hand eviction over dense `int[] lastUsedFrame`
   - [ ] Refactor `ArenaResidentTracker` into contiguous `long[] packedPosLod` + `int[] activeSlots` + `int[] lastUsedFrame` (deleting redundant boxed maps/arrays), migrate `VmaRegionArena` eviction to bounded clock-hand selection, and verify `0 B` hot-path allocation
 - [ ] Task: Replace `SectionVisibilityTraverser` global hash BFS & `highAltitudeOpenSky` with an overflow-proof `37×24×37` camera-local dense window
   - [ ] Write failing L0 unit tests in `SectionVisibilityTraverserTest` proving: (a) open-sky `Y=240..400` never overflows queue or skips `chebXz <= 18` near terrain, (b) underground `Y=-30` cave occlusion stays active during rapid `90°` turns, and (c) working set stays within `32 KB` visited-face mask + `128 KB` slot window + `128 KB` single-enqueue queue (`0 B` steady-state alloc)

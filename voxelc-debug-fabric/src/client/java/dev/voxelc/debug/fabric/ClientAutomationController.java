@@ -111,9 +111,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.instanceLock = (bootConfig.automationEnabled() && gameDir != null)
                 ? AutomationInstanceLock.acquireOrThrow(gameDir)
                 : null;
-        long pid = ProcessHandle.current().pid();
+        ProcessHandle self = ProcessHandle.current();
+        long startedAtMs = self.info().startInstant()
+                .map(java.time.Instant::toEpochMilli)
+                .orElse(System.currentTimeMillis());
         this.instanceDiscovery = new InstanceDiscoveryManager(
-                gameDir, pid, System.currentTimeMillis(),
+                gameDir, self.pid(), startedAtMs,
                 bootConfig.javaBuildStamp(), bootConfig.automationEnabled());
         this.vvlTracker = new VvlErrorTracker(
                 gameDir != null ? gameDir.resolve("logs").resolve("latest.log") : null);

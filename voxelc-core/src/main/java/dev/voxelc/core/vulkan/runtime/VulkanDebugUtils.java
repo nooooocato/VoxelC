@@ -1,6 +1,9 @@
 package dev.voxelc.core.vulkan.runtime;
 
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentHashMap;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -69,17 +72,45 @@ public final class VulkanDebugUtils {
         nameObject(device, VK10.VK_OBJECT_TYPE_PIPELINE, pipeline, localName);
     }
 
-    /** Opens a {@code VoxelC::*} command-buffer label scope when supported. */
+    private static final ConcurrentHashMap<String, byte[]> LABEL_UTF8_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, byte[]> PASS_LABEL_UTF8_CACHE = new ConcurrentHashMap<>();
+
+    private static byte[] toUtf8NullTerminated(String fullName) {
+        byte[] raw = fullName.getBytes(StandardCharsets.UTF_8);
+        byte[] nt = new byte[raw.length + 1];
+        System.arraycopy(raw, 0, nt, 0, raw.length);
+        return nt;
+    }
+
+    /** Opens a {@code VoxelC::pass/<passId>} command-buffer label scope with zero per-call allocation. */
+    public static boolean beginPassLabel(VkCommandBuffer cmd, String passId) {
+        if (passId == null || passId.isBlank() || !isLabelSupported(cmd)) {
+            return false;
+        }
+        byte[] ntBytes = PASS_LABEL_UTF8_CACHE.computeIfAbsent(passId, id -> toUtf8NullTerminated(PREFIX + "pass/" + id));
+        return emitBeginLabel(cmd, ntBytes);
+    }
+
+    /** Opens a {@code VoxelC::*} command-buffer label scope when supported (zero steady-state alloc). */
     public static boolean beginLabel(VkCommandBuffer cmd, String localScope) {
         if (localScope == null || localScope.isBlank() || !isLabelSupported(cmd)) {
             return false;
         }
-        String fullName = localScope.startsWith(PREFIX) ? localScope : PREFIX + localScope;
+        byte[] ntBytes = LABEL_UTF8_CACHE.computeIfAbsent(localScope,
+                key -> toUtf8NullTerminated(key.startsWith(PREFIX) ? key : PREFIX + key));
+        return emitBeginLabel(cmd, ntBytes);
+    }
+
+    private static boolean emitBeginLabel(VkCommandBuffer cmd, byte[] ntBytes) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDebugUtilsLabelEXT label = VkDebugUtilsLabelEXT.calloc(stack)
-                    .sType(EXTDebugUtils.VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT)
-                    .pLabelName(stack.UTF8(fullName));
-            EXTDebugUtils.vkCmdBeginDebugUtilsLabelEXT(cmd, label);
+            long nameAddr = stack.nmalloc(1, ntBytes.length);
+            for (int i = 0; i < ntBytes.length; i++) {
+                MemoryUtil.memPutByte(nameAddr + i, ntBytes[i]);
+            }
+            long labelAddr = stack.ncalloc(VkDebugUtilsLabelEXT.ALIGNOF, 1, VkDebugUtilsLabelEXT.SIZEOF);
+            VkDebugUtilsLabelEXT.nsType(labelAddr, EXTDebugUtils.VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
+            MemoryUtil.memPutAddress(labelAddr + VkDebugUtilsLabelEXT.PLABELNAME, nameAddr);
+            EXTDebugUtils.nvkCmdBeginDebugUtilsLabelEXT(cmd, labelAddr);
         }
         return true;
     }

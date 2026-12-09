@@ -44,7 +44,6 @@ public final class SectionVisibilityTraverser {
     private static final int CELL_OPAQUE_EMPTY = -2;
     private static final int BIT_QUEUED = 0x40;
     private static final int ALL_FACES_MASK = 0x3F;
-    private static final int FAR_CULL_BATCH_SIZE = 512;
 
     // Canonical QuadDirection order: 0=EAST(+X), 1=WEST(-X), 2=UP(+Y), 3=DOWN(-Y), 4=SOUTH(+Z), 5=NORTH(-Z)
     private static final int[] DX = {1, -1, 0, 0, 0, 0};
@@ -78,11 +77,8 @@ public final class SectionVisibilityTraverser {
     private final byte[] colFrustumState = new byte[WINDOW_SLICE_XZ];
 
     private int[] slotEmittedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
-    private final float[] farBatchMinX = new float[FAR_CULL_BATCH_SIZE];
-    private final float[] farBatchMinY = new float[FAR_CULL_BATCH_SIZE];
-    private final float[] farBatchMinZ = new float[FAR_CULL_BATCH_SIZE];
-    private final int[] farBatchSlots = new int[FAR_CULL_BATCH_SIZE];
     private final float[] inflatedFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private final float[] foldedFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
 
     // Cached slotWindow anchor for incremental camera-step refresh.
     private VmaRegionArena cachedArena;
@@ -116,6 +112,7 @@ public final class SectionVisibilityTraverser {
         double camY = view.camY();
         double camZ = view.camZ();
         inflateFrustumPlanes(view.frustumPlanes(), inflatedFrustumPlanes, BFS_FRUSTUM_INFLATION_METERS);
+        foldBoxExtentIntoPlanes(inflatedFrustumPlanes, foldedFrustumPlanes, 16.0f);
         boolean maskFarLod = view.maskFarLodRings();
 
         int stamp = nextStamp();
@@ -294,9 +291,9 @@ public final class SectionVisibilityTraverser {
                     if (colState == 0) {
                         continue;
                     }
-                    if (colState == 1 && !SectionFrustumCuller.intersectsRelativeBox(
-                            inflatedFrustumPlanes,
-                            winBaseX + (nlx << 4), winBaseY + (nly << 4), winBaseZ + (nlz << 4), 16.0f)) {
+                    if (colState == 1 && !intersectsFoldedBox(
+                            foldedFrustumPlanes,
+                            winBaseX + (nlx << 4), winBaseY + (nly << 4), winBaseZ + (nlz << 4))) {
                         continue;
                     }
                 }
@@ -540,61 +537,83 @@ public final class SectionVisibilityTraverser {
             int minExclusiveChebXz, int maxInclusiveChebXz, boolean fastRotateSurfaceOnly,
             int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
         boolean hasContinuations = arena.hasAnyContinuations();
-        int batchCount = 0;
         int activeCount = arena.activePrimaryCount();
         int[] activeSlots = arena.activePrimarySlotsArray();
         long[] activePacked = arena.activePrimaryPackedPosLodArray();
         float camFracX = (float) (camX - ((long) camSecX << 4));
         float camFracY = (float) (camY - ((long) camSecY << 4));
         float camFracZ = (float) (camZ - ((long) camSecZ << 4));
-        for (int i = 0; i < activeCount && outCount < outSlots.length; i++) {
+
+        // Pre-fold 16m section extent (p-vertex offset) and camera sub-section fraction into 6 scalar planes
+        // so each candidate evaluates 3 FMAs/plane with zero branches, zero batch-array traffic, and early exit.
+        float[] fp = foldedFrustumPlanes;
+        float nx0 = fp[0] * 16.0f, ny0 = fp[1] * 16.0f, nz0 = fp[2] * 16.0f,
+                c0 = fp[3] - fp[0] * camFracX - fp[1] * camFracY - fp[2] * camFracZ;
+        float nx1 = fp[4] * 16.0f, ny1 = fp[5] * 16.0f, nz1 = fp[6] * 16.0f,
+                c1 = fp[7] - fp[4] * camFracX - fp[5] * camFracY - fp[6] * camFracZ;
+        float nx2 = fp[8] * 16.0f, ny2 = fp[9] * 16.0f, nz2 = fp[10] * 16.0f,
+                c2 = fp[11] - fp[8] * camFracX - fp[9] * camFracY - fp[10] * camFracZ;
+        float nx3 = fp[12] * 16.0f, ny3 = fp[13] * 16.0f, nz3 = fp[14] * 16.0f,
+                c3 = fp[15] - fp[12] * camFracX - fp[13] * camFracY - fp[14] * camFracZ;
+        float nx4 = fp[16] * 16.0f, ny4 = fp[17] * 16.0f, nz4 = fp[18] * 16.0f,
+                c4 = fp[19] - fp[16] * camFracX - fp[17] * camFracY - fp[18] * camFracZ;
+        float nx5 = fp[20] * 16.0f, ny5 = fp[21] * 16.0f, nz5 = fp[22] * 16.0f,
+                c5 = fp[23] - fp[20] * camFracX - fp[21] * camFracY - fp[22] * camFracZ;
+
+        int outLimit = outSlots.length;
+        for (int i = 0; i < activeCount && outCount < outLimit; i++) {
             long packed = activePacked[i];
             int lod = VmaRegionArena.unpackPackedLod(packed);
             if (maskFarLod && lod > 0) continue;
-            int sx = VmaRegionArena.unpackPackedX(packed);
-            int sz = VmaRegionArena.unpackPackedZ(packed);
-            int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
+            int dx = VmaRegionArena.unpackPackedX(packed) - camSecX;
+            int dz = VmaRegionArena.unpackPackedZ(packed) - camSecZ;
+            int chebXz = Math.max(Math.abs(dx), Math.abs(dz));
             if (chebXz > maxInclusiveChebXz) continue;
             if (lod == 0 && chebXz <= minExclusiveChebXz) continue;
             int slot = activeSlots[i];
             if (chebXz <= WINDOW_RADIUS_XZ && slotEmittedStamp[slot] == stamp) continue;
             int sy = VmaRegionArena.unpackPackedY(packed);
             if (lod == 0 && fastRotateSurfaceOnly && sy < camSecY - 2) continue;
-            farBatchMinX[batchCount] = ((sx - camSecX) << 4) - camFracX;
-            farBatchMinY[batchCount] = ((sy - camSecY) << 4) - camFracY;
-            farBatchMinZ[batchCount] = ((sz - camSecZ) << 4) - camFracZ;
-            farBatchSlots[batchCount] = slot;
-            batchCount++;
-            if (batchCount == FAR_CULL_BATCH_SIZE) {
-                outCount = flushFarBatch(arena, bound, frustumPlanes, batchCount, stamp, hasContinuations, outSlots, outCount);
-                batchCount = 0;
+            float fx = (float) dx, fy = (float) (sy - camSecY), fz = (float) dz;
+            if (Math.fma(nx0, fx, Math.fma(ny0, fy, Math.fma(nz0, fz, c0))) < 0.0f) continue;
+            if (Math.fma(nx1, fx, Math.fma(ny1, fy, Math.fma(nz1, fz, c1))) < 0.0f) continue;
+            if (Math.fma(nx2, fx, Math.fma(ny2, fy, Math.fma(nz2, fz, c2))) < 0.0f) continue;
+            if (Math.fma(nx3, fx, Math.fma(ny3, fy, Math.fma(nz3, fz, c3))) < 0.0f) continue;
+            if (Math.fma(nx4, fx, Math.fma(ny4, fy, Math.fma(nz4, fz, c4))) < 0.0f) continue;
+            if (Math.fma(nx5, fx, Math.fma(ny5, fy, Math.fma(nz5, fz, c5))) < 0.0f) continue;
+            outSlots[outCount++] = slot;
+            if (hasContinuations) {
+                for (int cs : arena.continuationSlots(slot)) {
+                    if (cs >= 0 && cs < bound && slotEmittedStamp[cs] != stamp && outCount < outLimit) {
+                        slotEmittedStamp[cs] = stamp;
+                        outSlots[outCount++] = cs;
+                    }
+                }
             }
-        }
-        if (batchCount > 0 && outCount < outSlots.length) {
-            outCount = flushFarBatch(arena, bound, frustumPlanes, batchCount, stamp, hasContinuations, outSlots, outCount);
         }
         return outCount;
     }
 
-    private int flushFarBatch(
-            VmaRegionArena arena, int bound, float[] frustumPlanes, int batchCount,
-            int stamp, boolean hasContinuations, int[] outSlots, int outCount) {
-        int newOutCount = SectionFrustumCuller.filterIntersectingBatch(
-                frustumPlanes, farBatchMinX, farBatchMinY, farBatchMinZ, farBatchSlots, batchCount, outSlots, outCount);
-        if (!hasContinuations) {
-            return newOutCount;
+    private static void foldBoxExtentIntoPlanes(float[] src, float[] dst, float extent) {
+        for (int i = 0; i < 6; i++) {
+            int b = i << 2;
+            float nx = src[b], ny = src[b + 1], nz = src[b + 2], d = src[b + 3];
+            dst[b] = nx;
+            dst[b + 1] = ny;
+            dst[b + 2] = nz;
+            dst[b + 3] = d + (nx > 0.0f ? nx * extent : 0.0f)
+                    + (ny > 0.0f ? ny * extent : 0.0f)
+                    + (nz > 0.0f ? nz * extent : 0.0f);
         }
-        int cursor = newOutCount;
-        for (int i = outCount; i < newOutCount; i++) {
-            int slot = outSlots[i];
-            for (int cs : arena.continuationSlots(slot)) {
-                if (cs >= 0 && cs < bound && slotEmittedStamp[cs] != stamp && cursor < outSlots.length) {
-                    slotEmittedStamp[cs] = stamp;
-                    outSlots[cursor++] = cs;
-                }
-            }
-        }
-        return cursor;
+    }
+
+    private static boolean intersectsFoldedBox(float[] fp, float minX, float minY, float minZ) {
+        if (Math.fma(fp[0], minX, Math.fma(fp[1], minY, Math.fma(fp[2], minZ, fp[3]))) < 0.0f) return false;
+        if (Math.fma(fp[4], minX, Math.fma(fp[5], minY, Math.fma(fp[6], minZ, fp[7]))) < 0.0f) return false;
+        if (Math.fma(fp[8], minX, Math.fma(fp[9], minY, Math.fma(fp[10], minZ, fp[11]))) < 0.0f) return false;
+        if (Math.fma(fp[12], minX, Math.fma(fp[13], minY, Math.fma(fp[14], minZ, fp[15]))) < 0.0f) return false;
+        if (Math.fma(fp[16], minX, Math.fma(fp[17], minY, Math.fma(fp[18], minZ, fp[19]))) < 0.0f) return false;
+        return Math.fma(fp[20], minX, Math.fma(fp[21], minY, Math.fma(fp[22], minZ, fp[23]))) >= 0.0f;
     }
 
     private void computeColumnFrustumStates(

@@ -344,17 +344,32 @@ final class ArenaResidentTracker {
         Objects.requireNonNull(slots, "slots");
         int limit = Math.min(count, slots.length);
         int f32 = (int) frameIndex;
-        int maxSlots = slotPrimaryOwner.length;
+        int maxSlots = slotToDenseIdx.length;
+        int[] denseLookup = slotToDenseIdx;
+        int[] lastUsed = activeLastUsedFrame;
+        if (continuationOwnerCount == 0) {
+            for (int i = 0; i < limit; i++) {
+                int slot = slots[i];
+                if (slot >= 0 && slot < maxSlots) {
+                    int dense = denseLookup[slot];
+                    if (dense >= 0 && (lastUsed[dense] - f32) < 0) {
+                        lastUsed[dense] = f32;
+                    }
+                }
+            }
+            return;
+        }
+        int[] owners = slotPrimaryOwner;
         for (int i = 0; i < limit; i++) {
             int slot = slots[i];
             if (slot < 0 || slot >= maxSlots) {
                 continue;
             }
-            int owner = slotPrimaryOwner[slot];
+            int owner = owners[slot];
             if (owner >= 0) {
-                int dense = slotToDenseIdx[owner];
-                if (dense >= 0 && (activeLastUsedFrame[dense] - f32) < 0) {
-                    activeLastUsedFrame[dense] = f32;
+                int dense = denseLookup[owner];
+                if (dense >= 0 && (lastUsed[dense] - f32) < 0) {
+                    lastUsed[dense] = f32;
                 }
             }
         }

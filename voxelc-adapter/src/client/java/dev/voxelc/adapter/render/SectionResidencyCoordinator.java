@@ -210,7 +210,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
         boolean bypassCaveCulling = shouldBypassCaveCulling(mc, camX, camY, camZ);
         int liveRd = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
-        int bfsCap = Math.clamp(liveRd, 6, 10);
+        int bfsCap = Math.clamp(liveRd, 6, 8);
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena, bfsCap, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
                 compactDispatchSlots, bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);

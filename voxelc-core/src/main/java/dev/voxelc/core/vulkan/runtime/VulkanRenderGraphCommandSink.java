@@ -91,8 +91,7 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
     @Override
     public void onPassBoundary(String passId, boolean begin) {
         if (begin) {
-            activePassLabelOpen = VulkanDebugUtils.isLabelSupported(ctx.cmd())
-                    && VulkanDebugUtils.beginLabel(ctx.cmd(), "pass/" + passId);
+            activePassLabelOpen = VulkanDebugUtils.beginPassLabel(ctx.cmd(), passId);
         } else if (activePassLabelOpen) {
             VulkanDebugUtils.endLabel(ctx.cmd(), true);
             activePassLabelOpen = false;

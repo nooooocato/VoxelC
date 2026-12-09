@@ -16,7 +16,6 @@ final class SectionFrustumVectorKernel {
 
     private static final VectorSpecies<Float> SPECIES = FloatVector.SPECIES_PREFERRED;
     private static final int LANES = SPECIES.length();
-    private static final FloatVector SIXTEEN = FloatVector.broadcast(SPECIES, 16.0f);
 
     private SectionFrustumVectorKernel() {
     }
@@ -44,69 +43,33 @@ final class SectionFrustumVectorKernel {
         int upperBound = SPECIES.loopBound(count);
 
         if (upperBound > 0 && out < outLimit) {
-            float nx0 = frustumPlanes[0], ny0 = frustumPlanes[1], nz0 = frustumPlanes[2], d0 = frustumPlanes[3];
-            float nx1 = frustumPlanes[4], ny1 = frustumPlanes[5], nz1 = frustumPlanes[6], d1 = frustumPlanes[7];
-            float nx2 = frustumPlanes[8], ny2 = frustumPlanes[9], nz2 = frustumPlanes[10], d2 = frustumPlanes[11];
-            float nx3 = frustumPlanes[12], ny3 = frustumPlanes[13], nz3 = frustumPlanes[14], d3 = frustumPlanes[15];
-            float nx4 = frustumPlanes[16], ny4 = frustumPlanes[17], nz4 = frustumPlanes[18], d4 = frustumPlanes[19];
-            float nx5 = frustumPlanes[20], ny5 = frustumPlanes[21], nz5 = frustumPlanes[22], d5 = frustumPlanes[23];
-
-            FloatVector vNx0 = FloatVector.broadcast(SPECIES, nx0), vNy0 = FloatVector.broadcast(SPECIES, ny0),
-                    vNz0 = FloatVector.broadcast(SPECIES, nz0), vD0 = FloatVector.broadcast(SPECIES, d0);
-            FloatVector vNx1 = FloatVector.broadcast(SPECIES, nx1), vNy1 = FloatVector.broadcast(SPECIES, ny1),
-                    vNz1 = FloatVector.broadcast(SPECIES, nz1), vD1 = FloatVector.broadcast(SPECIES, d1);
-            FloatVector vNx2 = FloatVector.broadcast(SPECIES, nx2), vNy2 = FloatVector.broadcast(SPECIES, ny2),
-                    vNz2 = FloatVector.broadcast(SPECIES, nz2), vD2 = FloatVector.broadcast(SPECIES, d2);
-            FloatVector vNx3 = FloatVector.broadcast(SPECIES, nx3), vNy3 = FloatVector.broadcast(SPECIES, ny3),
-                    vNz3 = FloatVector.broadcast(SPECIES, nz3), vD3 = FloatVector.broadcast(SPECIES, d3);
-            FloatVector vNx4 = FloatVector.broadcast(SPECIES, nx4), vNy4 = FloatVector.broadcast(SPECIES, ny4),
-                    vNz4 = FloatVector.broadcast(SPECIES, nz4), vD4 = FloatVector.broadcast(SPECIES, d4);
-            FloatVector vNx5 = FloatVector.broadcast(SPECIES, nx5), vNy5 = FloatVector.broadcast(SPECIES, ny5),
-                    vNz5 = FloatVector.broadcast(SPECIES, nz5), vD5 = FloatVector.broadcast(SPECIES, d5);
-
-            boolean px0 = nx0 >= 0.0f, py0 = ny0 >= 0.0f, pz0 = nz0 >= 0.0f;
-            boolean px1 = nx1 >= 0.0f, py1 = ny1 >= 0.0f, pz1 = nz1 >= 0.0f;
-            boolean px2 = nx2 >= 0.0f, py2 = ny2 >= 0.0f, pz2 = nz2 >= 0.0f;
-            boolean px3 = nx3 >= 0.0f, py3 = ny3 >= 0.0f, pz3 = nz3 >= 0.0f;
-            boolean px4 = nx4 >= 0.0f, py4 = ny4 >= 0.0f, pz4 = nz4 >= 0.0f;
-            boolean px5 = nx5 >= 0.0f, py5 = ny5 >= 0.0f, pz5 = nz5 >= 0.0f;
+            // Fold +16m p-vertex extent into plane d once so the inner loop has zero FloatVector phi-nodes
+            // and stays strictly within x86-64 YMM register budget (preventing C2 FloatVector heap boxing).
+            float nx0 = frustumPlanes[0], ny0 = frustumPlanes[1], nz0 = frustumPlanes[2];
+            float d0 = frustumPlanes[3] + (nx0 > 0.0f ? nx0 * 16.0f : 0.0f) + (ny0 > 0.0f ? ny0 * 16.0f : 0.0f) + (nz0 > 0.0f ? nz0 * 16.0f : 0.0f);
+            float nx1 = frustumPlanes[4], ny1 = frustumPlanes[5], nz1 = frustumPlanes[6];
+            float d1 = frustumPlanes[7] + (nx1 > 0.0f ? nx1 * 16.0f : 0.0f) + (ny1 > 0.0f ? ny1 * 16.0f : 0.0f) + (nz1 > 0.0f ? nz1 * 16.0f : 0.0f);
+            float nx2 = frustumPlanes[8], ny2 = frustumPlanes[9], nz2 = frustumPlanes[10];
+            float d2 = frustumPlanes[11] + (nx2 > 0.0f ? nx2 * 16.0f : 0.0f) + (ny2 > 0.0f ? ny2 * 16.0f : 0.0f) + (nz2 > 0.0f ? nz2 * 16.0f : 0.0f);
+            float nx3 = frustumPlanes[12], ny3 = frustumPlanes[13], nz3 = frustumPlanes[14];
+            float d3 = frustumPlanes[15] + (nx3 > 0.0f ? nx3 * 16.0f : 0.0f) + (ny3 > 0.0f ? ny3 * 16.0f : 0.0f) + (nz3 > 0.0f ? nz3 * 16.0f : 0.0f);
+            float nx4 = frustumPlanes[16], ny4 = frustumPlanes[17], nz4 = frustumPlanes[18];
+            float d4 = frustumPlanes[19] + (nx4 > 0.0f ? nx4 * 16.0f : 0.0f) + (ny4 > 0.0f ? ny4 * 16.0f : 0.0f) + (nz4 > 0.0f ? nz4 * 16.0f : 0.0f);
+            float nx5 = frustumPlanes[20], ny5 = frustumPlanes[21], nz5 = frustumPlanes[22];
+            float d5 = frustumPlanes[23] + (nx5 > 0.0f ? nx5 * 16.0f : 0.0f) + (ny5 > 0.0f ? ny5 * 16.0f : 0.0f) + (nz5 > 0.0f ? nz5 * 16.0f : 0.0f);
 
             for (; i < upperBound && out < outLimit; i += LANES) {
-                FloatVector vMinX = FloatVector.fromArray(SPECIES, minX, i);
-                FloatVector vMinY = FloatVector.fromArray(SPECIES, minY, i);
-                FloatVector vMinZ = FloatVector.fromArray(SPECIES, minZ, i);
-                FloatVector vMaxX = vMinX.add(SIXTEEN);
-                FloatVector vMaxY = vMinY.add(SIXTEEN);
-                FloatVector vMaxZ = vMinZ.add(SIXTEEN);
+                FloatVector vx = FloatVector.fromArray(SPECIES, minX, i);
+                FloatVector vy = FloatVector.fromArray(SPECIES, minY, i);
+                FloatVector vz = FloatVector.fromArray(SPECIES, minZ, i);
 
-                VectorMask<Float> alive = (px0 ? vMaxX : vMinX).fma(vNx0,
-                        (py0 ? vMaxY : vMinY).fma(vNy0, (pz0 ? vMaxZ : vMinZ).fma(vNz0, vD0)))
-                        .compare(VectorOperators.GE, 0.0f);
-                if (!alive.anyTrue()) continue;
+                VectorMask<Float> alive = vx.mul(nx0).add(vy.mul(ny0)).add(vz.fma(nz0, d0)).compare(VectorOperators.GE, 0.0f);
+                alive = alive.and(vx.mul(nx1).add(vy.mul(ny1)).add(vz.fma(nz1, d1)).compare(VectorOperators.GE, 0.0f));
+                alive = alive.and(vx.mul(nx2).add(vy.mul(ny2)).add(vz.fma(nz2, d2)).compare(VectorOperators.GE, 0.0f));
+                alive = alive.and(vx.mul(nx3).add(vy.mul(ny3)).add(vz.fma(nz3, d3)).compare(VectorOperators.GE, 0.0f));
+                alive = alive.and(vx.mul(nx4).add(vy.mul(ny4)).add(vz.fma(nz4, d4)).compare(VectorOperators.GE, 0.0f));
+                alive = alive.and(vx.mul(nx5).add(vy.mul(ny5)).add(vz.fma(nz5, d5)).compare(VectorOperators.GE, 0.0f));
 
-                alive = alive.and((px1 ? vMaxX : vMinX).fma(vNx1,
-                        (py1 ? vMaxY : vMinY).fma(vNy1, (pz1 ? vMaxZ : vMinZ).fma(vNz1, vD1)))
-                        .compare(VectorOperators.GE, 0.0f));
-                if (!alive.anyTrue()) continue;
-
-                alive = alive.and((px2 ? vMaxX : vMinX).fma(vNx2,
-                        (py2 ? vMaxY : vMinY).fma(vNy2, (pz2 ? vMaxZ : vMinZ).fma(vNz2, vD2)))
-                        .compare(VectorOperators.GE, 0.0f));
-                if (!alive.anyTrue()) continue;
-
-                alive = alive.and((px3 ? vMaxX : vMinX).fma(vNx3,
-                        (py3 ? vMaxY : vMinY).fma(vNy3, (pz3 ? vMaxZ : vMinZ).fma(vNz3, vD3)))
-                        .compare(VectorOperators.GE, 0.0f));
-                if (!alive.anyTrue()) continue;
-
-                alive = alive.and((px4 ? vMaxX : vMinX).fma(vNx4,
-                        (py4 ? vMaxY : vMinY).fma(vNy4, (pz4 ? vMaxZ : vMinZ).fma(vNz4, vD4)))
-                        .compare(VectorOperators.GE, 0.0f));
-                if (!alive.anyTrue()) continue;
-
-                alive = alive.and((px5 ? vMaxX : vMinX).fma(vNx5,
-                        (py5 ? vMaxY : vMinY).fma(vNy5, (pz5 ? vMaxZ : vMinZ).fma(vNz5, vD5)))
-                        .compare(VectorOperators.GE, 0.0f));
                 long maskBits = alive.toLong();
                 while (maskBits != 0L && out < outLimit) {
                     int lane = Long.numberOfTrailingZeros(maskBits);

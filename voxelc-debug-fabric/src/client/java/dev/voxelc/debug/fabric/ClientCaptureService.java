@@ -64,6 +64,7 @@ public final class ClientCaptureService {
     private volatile ClientDiagnosticBundleService diagnosticBundleService;
     private volatile Supplier<ClientPixelXRayService> xraySupplier;
     private final Path capturesRoot;
+    private final boolean syncValCaptureDisabled = Boolean.getBoolean("voxelc.syncVal.captureDisabled");
     private volatile FrameCaptureCoordinator captureCoordinator;
 
     public ClientCaptureService(
@@ -90,7 +91,7 @@ public final class ClientCaptureService {
             public void onGpuInitialized(VmaVulkanRuntime runtime) {
                 if (runtime != null) {
                     vvlTracker.attachDebugMessengerIfSupported(runtime.device());
-                    if (captureCoordinator == null) {
+                    if (!syncValCaptureDisabled && captureCoordinator == null) {
                         captureCoordinator = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle());
                     }
                 }
@@ -188,6 +189,10 @@ public final class ClientCaptureService {
 
     /** Executes an async N+3 pass capture and writes decoded PNG/JSON artifacts off the render thread. */
     public CompletableFuture<String> runPassCapture(JsonObject req) {
+        if (syncValCaptureDisabled) {
+            return CompletableFuture.completedFuture(errorJson("SYNCVAL_CAPTURE_DISABLED",
+                    "Frame capture is disabled under runClientSyncVal so readback barriers never mask engine races"));
+        }
         FrameCaptureCoordinator coordinator = this.captureCoordinator;
         if (coordinator == null) {
             return CompletableFuture.completedFuture(errorJson("GPU_SESSION_NOT_READY",

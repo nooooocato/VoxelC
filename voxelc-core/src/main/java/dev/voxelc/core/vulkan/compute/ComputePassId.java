@@ -98,7 +98,7 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.WRITE_STORAGE)
                     .ssbo(EngineGraphResource.SETUP_COUNT_BUF)
                     .ssbo(EngineGraphResource.OCCLUDED_LIST)
-                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.READ_WRITE_STORAGE)
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS)
                     .pushConstants(0)
                     .bindless(false)

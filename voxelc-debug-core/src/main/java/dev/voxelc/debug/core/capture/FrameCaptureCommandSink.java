@@ -22,6 +22,14 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  */
 public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
 
+    private static final EngineGraphResource[] HAND_SCATTER_COUNTER_BUFFERS = {
+            EngineGraphResource.SETUP_COUNT_BUF,
+            EngineGraphResource.INDIRECT_ARGS,
+            EngineGraphResource.TILE_COUNTS,
+            EngineGraphResource.TILE_TOTAL_COUNTS,
+            EngineGraphResource.OCCLUDED_LIST
+    };
+
     private static final EngineGraphResource[] PHASE_COUNTER_BUFFERS = {
             EngineGraphResource.SETUP_COUNT_BUF,
             EngineGraphResource.INDIRECT_ARGS,
@@ -194,7 +202,7 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 return;
             }
             if (!begin && "hand_tile_scatter".equals(passId)) {
-                captureHandBuffers(PHASE_COUNTER_BUFFERS, tracker, sink);
+                captureHandBuffers(HAND_SCATTER_COUNTER_BUFFERS, tracker, sink);
             } else if (begin && "present_transition".equals(passId)) {
                 session.markHandCaptured();
                 captureColorAndDepthStage(CaptureStage.AFTER_HAND, tracker, sink);

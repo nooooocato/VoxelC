@@ -171,6 +171,7 @@ public final class RenderGraphExecutor {
             return;
         }
         tracker.beginFrame(params.preservePersistentHiZ());
+        tracker.selectVisBufferHandle(sink.handleTable().handle(EngineGraphResource.VIS_BUFFER.ordinal()));
         executeCompiledPasses(worldPasses, params, sink, false);
     }
 
@@ -182,6 +183,7 @@ public final class RenderGraphExecutor {
             return;
         }
         tracker.beginSubFramePreservingBuffers();
+        tracker.selectVisBufferHandle(sink.handleTable().handle(EngineGraphResource.VIS_BUFFER.ordinal()));
         sink.timestamp(GpuPassId.HAND_SUBFRAME, true);
         executeCompiledPasses(handPasses, params, sink, true);
         sink.timestamp(GpuPassId.HAND_SUBFRAME, false);

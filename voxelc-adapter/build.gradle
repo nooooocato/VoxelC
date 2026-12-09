@@ -61,7 +61,8 @@ def autoWorldPropRaw = providers.systemProperty('voxelc.autoWorld')
 def autoWorldEnabled = explicitWorldName.isEmpty() && (autoWorldPropRaw != null
         ? Boolean.parseBoolean(autoWorldPropRaw.toString().trim())
         : automationEnabled)
-def automationSizeRaw = propOrSys('voxelc.automationSize', 'automationSize', '1280x720').trim()
+def isSyncValRequested = gradle.startParameter.taskNames.any { it.contains('runClientSyncVal') }
+def automationSizeRaw = propOrSys('voxelc.automationSize', 'automationSize', isSyncValRequested ? '640x360' : '1280x720').trim()
 def sizeParts = automationSizeRaw.toLowerCase().split('x')
 def autoWidth = (sizeParts.length == 2 && sizeParts[0].isInteger()) ? sizeParts[0] : '1280'
 def autoHeight = (sizeParts.length == 2 && sizeParts[1].isInteger()) ? sizeParts[1] : '720'
@@ -162,6 +163,20 @@ loom {
             environmentVariable 'VK_INSTANCE_LAYERS', 'VK_LAYER_KHRONOS_validation'
             property('org.lwjgl.util.DebugAllocator', 'true')
         }
+        clientSyncVal {
+            inherit client
+            applyAgentRunConfig(delegate)
+            environmentVariable 'VK_INSTANCE_LAYERS', 'VK_LAYER_KHRONOS_validation'
+            environmentVariable 'VK_LAYER_ENABLES', 'VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT'
+            environmentVariable 'VK_KHRONOS_VALIDATION_SYNCVAL_SUBMIT_TIME_VALIDATION', 'true'
+            property('org.lwjgl.util.DebugAllocator', 'true')
+            property('voxelc.syncVal', 'true')
+            property('voxelc.syncVal.captureDisabled', 'true')
+            property('voxelc.syncVal.renderDistance', '8')
+            if (!automationEnabled) {
+                programArgs '--width', '640', '--height', '360'
+            }
+        }
     }
 
     mods {
@@ -227,7 +242,7 @@ tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
 }
 
-tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || (it.name == 'runClient' && (withAgent || automationEnabled || withDebugHarness)) }.configureEach {
+tasks.matching { it.name == 'runClientWithAgent' || it.name == 'runClientVvl' || it.name == 'runClientSyncVal' || (it.name == 'runClient' && (withAgent || automationEnabled || withDebugHarness)) }.configureEach {
     dependsOn ':voxelc-api:jar', ':voxelc-agent:jar', ':voxelc-debug-core:jar', ':voxelc-debug-fabric:jar'
 }
 

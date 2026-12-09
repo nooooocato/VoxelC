@@ -164,6 +164,11 @@ final class FrameResourceTableFiller {
             table.bindBuffer(res, h);
             return true;
         }
+        long fallback = source.fallbackStorageBufferHandle();
+        if (fallback != 0L) {
+            table.bindBuffer(res, fallback, 0L);
+            return true;
+        }
         if (activeVisBuffer != 0L) {
             table.bindBuffer(res, activeVisBuffer, 0L);
             return true;

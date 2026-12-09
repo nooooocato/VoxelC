@@ -26,11 +26,11 @@ public final class RuntimeResourceStateTracker {
         int aspectMask(int resourceOrdinal);
     }
 
+    private static final int VIS_ORD = EngineGraphResource.VIS_BUFFER.ordinal();
     private static final byte FLAG_BUFFER = 1 << 0;
-    private static final byte FLAG_PERSISTENT_HIZ = 1 << 1;
+    private static final byte FLAG_PERSISTENT_IMAGE = 1 << 1;
     private static final byte FLAG_INDIRECT_ARGS = 1 << 2;
     private static final byte FLAG_UNIFORM_BUFFER = 1 << 3;
-    private static final byte FLAG_RESET_ON_SUBFRAME = 1 << 4;
 
     private static final byte[] ENGINE_SLOT_FLAGS = buildEngineSlotFlags();
 
@@ -43,17 +43,14 @@ public final class RuntimeResourceStateTracker {
             if (res.kind() == ResourceKind.BUFFER) {
                 f |= FLAG_BUFFER;
             }
-            if (res == EngineGraphResource.HIZ_PYRAMID) {
-                f |= FLAG_PERSISTENT_HIZ;
+            if (res.storageClass() == EngineGraphResource.StorageClass.VIEWPORT_IMAGE) {
+                f |= FLAG_PERSISTENT_IMAGE;
             }
             if (res == EngineGraphResource.INDIRECT_ARGS) {
                 f |= FLAG_INDIRECT_ARGS;
             }
             if ((res.vkBufferUsageFlags() & VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) != 0) {
                 f |= FLAG_UNIFORM_BUFFER;
-            }
-            if (res == EngineGraphResource.VIS_BUFFER) {
-                f |= FLAG_RESET_ON_SUBFRAME;
             }
             flags[i] = f;
         }
@@ -68,6 +65,16 @@ public final class RuntimeResourceStateTracker {
     private final boolean[] wasWrite;
     private final boolean[] known;
     private final ResourceAccessMode[] concurrentMode;
+
+    // 2-slot handle-keyed shadow state for ping-ponged visBufferRing (0 B per-frame allocation)
+    private final long[] visSlotHandle = new long[2];
+    private final long[] visSlotStage = new long[2];
+    private final long[] visSlotAccess = new long[2];
+    private final boolean[] visSlotWasWrite = new boolean[2];
+    private final boolean[] visSlotKnown = new boolean[2];
+    private final ResourceAccessMode[] visSlotConcurrentMode = new ResourceAccessMode[2];
+    private long activeVisHandle;
+    private int nextVisEvictSlot;
 
     // Pre-allocated barrier scratch arrays (zero per-frame heap allocation)
     private final long[] bufHandles;
@@ -151,53 +158,117 @@ public final class RuntimeResourceStateTracker {
     }
 
     /**
-     * Resets transient per-frame image states while preserving persistent {@code hiz_pyramid} and
-     * shared GPU buffer states when {@code preservePersistentState} is {@code true} (Frame {@code N >= 1}),
-     * so Frame {@code N}'s {@code world_pre_transfer} ({@code vkCmdUpdateBuffer}/{@code vkCmdCopyBuffer})
-     * and {@code world_clear} emit exact inter-frame Sync2 WAR/WAW barriers against Frame {@code N - 1}'s
-     * in-flight compute passes across all single-buffered Arena, uniform, section-order, and tile buffers.
+     * Resets transient per-frame image states while preserving persistent viewport images
+     * ({@code hiz_pyramid}, {@code uCloudLayer}) and shared GPU buffer states when
+     * {@code preservePersistentState} is {@code true} (Frame {@code N >= 1}), so Frame {@code N}'s
+     * {@code world_pre_transfer} and {@code world_clear} emit exact inter-frame Sync2 WAR/WAW
+     * barriers against Frame {@code N - 1}'s in-flight compute passes.
      */
     public void beginFrame(boolean preservePersistentState) {
+        if (!preservePersistentState) {
+            clearVisRingSlots();
+        }
         for (int i = 0; i < slotCount; i++) {
             if (preservePersistentState && known[i]) {
                 byte flags = slotFlags[i];
-                boolean keepPersistentHiZ = (flags & FLAG_PERSISTENT_HIZ) != 0;
-                boolean keepSharedBuffer = (flags & (FLAG_BUFFER | FLAG_RESET_ON_SUBFRAME)) == FLAG_BUFFER;
-                if (keepPersistentHiZ || keepSharedBuffer) {
+                boolean keepPersistentImg = (flags & FLAG_PERSISTENT_IMAGE) != 0;
+                boolean keepBuffer = (flags & FLAG_BUFFER) != 0;
+                if (keepPersistentImg || keepBuffer) {
                     continue;
                 }
             }
-            stageMask[i] = 0L;
-            accessMask[i] = 0L;
-            imageLayout[i] = VK10.VK_IMAGE_LAYOUT_UNDEFINED;
-            wasWrite[i] = false;
-            known[i] = false;
-            concurrentMode[i] = null;
+            clearSlot(i);
         }
     }
 
     /**
-     * Resets transient image states and the disjoint {@code Prev} {@code visBufferRing} slot for a
-     * same-command-buffer sub-frame (such as First-Person Hand recorded immediately after World)
-     * while preserving persistent {@code hiz_pyramid} and all shared scratch buffer states so
-     * subsequent sub-frame transfer/compute passes emit exact intra-CB WAR/WAW buffer barriers
-     * with zero World -&gt; Hand {@code VIS_BUFFER} dependency.
+     * Resets transient image states for a same-command-buffer sub-frame (such as First-Person Hand
+     * recorded immediately after World) while preserving persistent viewport images
+     * ({@code hiz_pyramid}, {@code uCloudLayer}) and all shared GPU buffer states. Call
+     * {@link #selectVisBufferHandle(long)} immediately after to park/load the active
+     * {@code visBufferRing} handle slot with zero false intra-frame World -&gt; Hand dependency.
      */
     public void beginSubFramePreservingBuffers() {
         for (int i = 0; i < slotCount; i++) {
             byte flags = slotFlags[i];
-            boolean keepBuffer = (flags & (FLAG_BUFFER | FLAG_RESET_ON_SUBFRAME)) == FLAG_BUFFER;
-            boolean keepPersistentHiZ = (flags & FLAG_PERSISTENT_HIZ) != 0 && known[i];
-            if (keepBuffer || keepPersistentHiZ) {
+            boolean keepBuffer = (flags & FLAG_BUFFER) != 0;
+            boolean keepPersistentImg = (flags & FLAG_PERSISTENT_IMAGE) != 0 && known[i];
+            if (keepBuffer || keepPersistentImg) {
                 continue;
             }
-            stageMask[i] = 0L;
-            accessMask[i] = 0L;
-            imageLayout[i] = VK10.VK_IMAGE_LAYOUT_UNDEFINED;
-            wasWrite[i] = false;
-            known[i] = false;
-            concurrentMode[i] = null;
+            clearSlot(i);
         }
+    }
+
+    /**
+     * Parks the previously active {@code VIS_BUFFER} handle's Sync2 state into its 2-slot shadow
+     * entry and loads the tracked state for {@code nextVisHandle} (clearing {@code VIS_BUFFER} only
+     * if {@code nextVisHandle} is unseen, such as first use of {@code Prev} or post-resize handles).
+     */
+    public void selectVisBufferHandle(long nextVisHandle) {
+        if (activeVisHandle != 0L && known[VIS_ORD]) {
+            parkActiveVisSlot();
+        }
+        if (nextVisHandle != 0L && nextVisHandle == activeVisHandle) {
+            return;
+        }
+        activeVisHandle = nextVisHandle;
+        if (nextVisHandle != 0L) {
+            for (int s = 0; s < 2; s++) {
+                if (visSlotHandle[s] == nextVisHandle && visSlotKnown[s]) {
+                    stageMask[VIS_ORD] = visSlotStage[s];
+                    accessMask[VIS_ORD] = visSlotAccess[s];
+                    wasWrite[VIS_ORD] = visSlotWasWrite[s];
+                    known[VIS_ORD] = true;
+                    concurrentMode[VIS_ORD] = visSlotConcurrentMode[s];
+                    return;
+                }
+            }
+        }
+        clearSlot(VIS_ORD);
+    }
+
+    private void parkActiveVisSlot() {
+        int dst = -1;
+        for (int s = 0; s < 2; s++) {
+            if (visSlotHandle[s] == activeVisHandle) {
+                dst = s;
+                break;
+            }
+            if (dst < 0 && visSlotHandle[s] == 0L) {
+                dst = s;
+            }
+        }
+        if (dst < 0) {
+            dst = nextVisEvictSlot;
+            nextVisEvictSlot ^= 1;
+        }
+        visSlotHandle[dst] = activeVisHandle;
+        visSlotStage[dst] = stageMask[VIS_ORD];
+        visSlotAccess[dst] = accessMask[VIS_ORD];
+        visSlotWasWrite[dst] = wasWrite[VIS_ORD];
+        visSlotKnown[dst] = known[VIS_ORD];
+        visSlotConcurrentMode[dst] = concurrentMode[VIS_ORD];
+    }
+
+    private void clearSlot(int i) {
+        stageMask[i] = 0L;
+        accessMask[i] = 0L;
+        imageLayout[i] = VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+        wasWrite[i] = false;
+        known[i] = false;
+        concurrentMode[i] = null;
+    }
+
+    private void clearVisRingSlots() {
+        Arrays.fill(visSlotHandle, 0L);
+        Arrays.fill(visSlotStage, 0L);
+        Arrays.fill(visSlotAccess, 0L);
+        Arrays.fill(visSlotWasWrite, false);
+        Arrays.fill(visSlotKnown, false);
+        Arrays.fill(visSlotConcurrentMode, null);
+        activeVisHandle = 0L;
+        nextVisEvictSlot = 0;
     }
 
     /**
@@ -247,6 +318,7 @@ public final class RuntimeResourceStateTracker {
         Arrays.fill(wasWrite, false);
         Arrays.fill(known, false);
         Arrays.fill(concurrentMode, null);
+        clearVisRingSlots();
     }
 
     /** Primes the current known GPU state of an external/imported or persistent image. */
@@ -306,10 +378,14 @@ public final class RuntimeResourceStateTracker {
         if (handle == 0L) {
             return false;
         }
-        if (known[ord] && wasWrite[ord]) {
+        if (known[ord]) {
             bufHandles[0] = handle;
-            bufSrcStage[0] = stageMask[ord] != 0L ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            bufSrcAccess[0] = accessMask[ord];
+            long priorStage = stageMask[ord] != 0L ? stageMask[ord] : VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            bufSrcStage[0] = priorStage | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                    | VK13.VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+            bufSrcAccess[0] = wasWrite[ord]
+                    ? accessMask[ord]
+                    : (VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT);
             bufDstStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
             bufDstAccess[0] = VK13.VK_ACCESS_2_TRANSFER_READ_BIT;
             sink.emitSync2Barriers(
@@ -428,6 +504,9 @@ public final class RuntimeResourceStateTracker {
             long handle = handles.handle(ord);
 
             if ((slotFlags[ord] & FLAG_BUFFER) != 0) {
+                if (ord == VIS_ORD && handle != 0L && activeVisHandle == 0L) {
+                    activeVisHandle = handle;
+                }
                 if (known[ord] && handle != 0L) {
                     boolean rar = !wasWrite[ord] && !mode.isWrite();
                     boolean sameConcurrent = concurrentMode[ord] != null && concurrentMode[ord] == mode;

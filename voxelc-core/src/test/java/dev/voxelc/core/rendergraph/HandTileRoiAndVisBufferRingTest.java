@@ -108,6 +108,7 @@ final class HandTileRoiAndVisBufferRingTest {
 
         // 1. Shaded mode: routes through unified ROI hand subgraph (never retired hand_fast_*)
         sink.reset();
+        sink.setVisBufferHandle(0x20001L);
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 0, 24, 0,
                 FramePassActivation.handMask(DebugViewMode.SHADED, 24),

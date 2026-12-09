@@ -59,11 +59,16 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
     private String currentPassId;
     private boolean fastCleared;
     private boolean phase2Transferred;
+    private long visBufferHandleOverride;
 
     private final RuntimeResourceStateTracker.ResourceHandleTable handleTable =
             new RuntimeResourceStateTracker.ResourceHandleTable() {
                 @Override
                 public long handle(int resourceOrdinal) {
+                    if (resourceOrdinal == EngineGraphResource.VIS_BUFFER.ordinal()
+                            && visBufferHandleOverride != 0L) {
+                        return visBufferHandleOverride;
+                    }
                     return 0x10000L + resourceOrdinal;
                 }
 
@@ -77,6 +82,10 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
                     return 1; // VK_IMAGE_ASPECT_COLOR_BIT
                 }
             };
+
+    public void setVisBufferHandle(long visBufferHandle) {
+        this.visBufferHandleOverride = visBufferHandle;
+    }
 
     public void reset() {
         executedPasses.clear();

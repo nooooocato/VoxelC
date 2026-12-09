@@ -78,8 +78,8 @@ class VulkanFrameExecutorTest {
         assertEquals(0x1002L, worldTableA.bufferHandle(EngineGraphResource.U_SHADING.ordinal()));
         assertEquals(0x3005L, worldTableA.bufferHandle(EngineGraphResource.QUADS.ordinal()));
         assertEquals(0x3005L, worldTableA.handle(EngineGraphResource.QUADS.ordinal()));
-        // Unallocated arena pool uses activeVisBuffer fallback for Set 0 binding, 0L for barriers.
-        assertEquals(0x9001L, worldTableA.bufferHandle(EngineGraphResource.MATERIALS.ordinal()));
+        // Unallocated arena pool uses fallbackStorageBuffer (not activeVisBuffer) for Set 0 binding, 0L for barriers.
+        assertEquals(0x4009L, worldTableA.bufferHandle(EngineGraphResource.MATERIALS.ordinal()));
         assertEquals(0L, worldTableA.handle(EngineGraphResource.MATERIALS.ordinal()));
         // Missing external atlas/lightmap use fallback sampled image.
         assertEquals(0x5001L, worldTableA.imageView(EngineGraphResource.BLOCK_ATLAS.ordinal()));

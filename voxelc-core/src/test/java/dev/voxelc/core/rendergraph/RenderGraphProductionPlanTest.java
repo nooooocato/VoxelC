@@ -620,11 +620,13 @@ class RenderGraphProductionPlanTest {
 
         // World -> unified ROI Hand path: shared scratch buffers synchronize against World,
         // while Prev visBufferRing slot is physically disjoint from World's Curr slot (zero VIS_BUFFER barrier).
+        sink.setVisBufferHandle(0x20000L);
         executor.executeWorld(new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 64, 16, 0,
                 FramePassActivation.worldMask(DebugViewMode.SHADED, true, 16, true, true, false),
                 false, target), sink);
         sink.reset();
+        sink.setVisBufferHandle(0x20001L);
         executor.executeHand(new RenderGraphExecutor.ExecutionParams(
                 DebugViewMode.SHADED, 0, 12, 4,
                 FramePassActivation.handMask(DebugViewMode.SHADED, 12),

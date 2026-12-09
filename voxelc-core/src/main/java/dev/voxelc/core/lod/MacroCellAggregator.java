@@ -5,14 +5,13 @@ import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Optical and geometric macro-voxel cell aggregator for Clipmap {@code LOD 1..3} ({@code FR-5}).
- *
- * <p>Downsamples fine {@code N×N×N} volumes ({@code N = 1 << lod}) into {@link MacroVoxelDownsampler.MacroCell}s
- * with mode voting, Beer-Lambert canopy survival, {@code topDrop4} surface alignment, real flora
- * coverage {@code w ∈ [0, 0.75]}, and {@code LOD 2..3} CPU Beer-Lambert water absorption.
+ * Zero-allocation thread-local flat-SoA optical and geometric macro-voxel cell aggregator for
+ * Clipmap {@code LOD 1..3} ({@code FR-5}), plus {@code ~8 KB} L1d {@code LOD 1 (8^3) -> LOD 2 (4^3)}
+ * {@code 2×2×2} folding preserving {@code min(topDrop4)} and {@code max(exposedWaterTopSky)}.
  */
 public final class MacroCellAggregator {
 
@@ -22,21 +21,154 @@ public final class MacroCellAggregator {
     private static final double WATER_ABSORPTION_BETA = 0.22;
     private static final int DEEP_SEABED_FALLBACK_ARGB = 0xFF4A5044;
 
+    static final int FLAG_SOLID = 1;
+    static final int FLAG_TOP_TINTED = 1 << 1;
+    static final int FLAG_SIDE_TINTED = 1 << 2;
+    static final int FLAG_FLORA_SPLATTED = 1 << 3;
+    static final int FLAG_FLUID = 1 << 4;
+    static final int FLAG_TRANSLUCENT_FLUID = 1 << 5;
+    static final int FLAG_GLASS = 1 << 6;
+    static final int FLAG_EXPOSED_WATER_TOP = 1 << 7;
+
+    private static final ThreadLocal<MacroScratch> SCRATCH = ThreadLocal.withInitial(MacroScratch::new);
+
     private MacroCellAggregator() {
     }
 
-    record GridBuildResult(MacroVoxelDownsampler.MacroCell[] grid, int cellsPerAxis, int cellDim, short visibilityMask) {
+    /**
+     * Reusable flat primitive SoA grid for {@code LOD 1..3} ({@code <= 512} cells = {@code ~15 KB};
+     * {@code LOD 2} {@code 64} cells = {@code ~2 KB} L1d resident).
+     */
+    static final class MacroCellGridSoa {
+        final byte[] flags;
+        final int[] topMat;
+        final int[] sideMat;
+        final int[] topArgb;
+        final int[] sideArgb;
+        final int[] volumeAlbedo;
+        final byte[] porosityAo;
+        final byte[] emittedLight;
+        final byte[] topDrop4;
+        final byte[] exposedWaterTopSky;
+        final float[] opacity;
+        final float[] skyVis;
+        final float[] fluidAlphaNorm;
+        final float[] fluidLumaNorm;
+
+        int cellsPerAxis;
+        int cellDim;
+        int lodLevel;
+        int maxEmittedLight;
+        short visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
+
+        MacroCellGridSoa(int maxCells) {
+            this.flags = new byte[maxCells];
+            this.topMat = new int[maxCells];
+            this.sideMat = new int[maxCells];
+            this.topArgb = new int[maxCells];
+            this.sideArgb = new int[maxCells];
+            this.volumeAlbedo = new int[maxCells];
+            this.porosityAo = new byte[maxCells];
+            this.emittedLight = new byte[maxCells];
+            this.topDrop4 = new byte[maxCells];
+            this.exposedWaterTopSky = new byte[maxCells];
+            this.opacity = new float[maxCells];
+            this.skyVis = new float[maxCells];
+            this.fluidAlphaNorm = new float[maxCells];
+            this.fluidLumaNorm = new float[maxCells];
+        }
+
+        void reset(int lodLevel, int cellsPerAxis, int cellDim) {
+            this.lodLevel = lodLevel;
+            this.cellsPerAxis = cellsPerAxis;
+            this.cellDim = cellDim;
+            this.maxEmittedLight = 0;
+            this.visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
+            int total = cellsPerAxis * cellsPerAxis * cellsPerAxis;
+            Arrays.fill(flags, 0, total, (byte) 0);
+            Arrays.fill(emittedLight, 0, total, (byte) 0);
+            Arrays.fill(exposedWaterTopSky, 0, total, (byte) 0);
+        }
+
+        int index(int x, int y, int z) {
+            int d = cellsPerAxis;
+            return (y * d + z) * d + x;
+        }
+
+        boolean isSolid(int idx) { return (flags[idx] & FLAG_SOLID) != 0; }
+        boolean isTopTinted(int idx) { return (flags[idx] & FLAG_TOP_TINTED) != 0; }
+        boolean isSideTinted(int idx) { return (flags[idx] & FLAG_SIDE_TINTED) != 0; }
+        boolean isFloraSplatted(int idx) { return (flags[idx] & FLAG_FLORA_SPLATTED) != 0; }
+        boolean isFluid(int idx) { return (flags[idx] & FLAG_FLUID) != 0; }
+        boolean isTranslucentFluid(int idx) { return (flags[idx] & FLAG_TRANSLUCENT_FLUID) != 0; }
+        boolean isGlass(int idx) { return (flags[idx] & FLAG_GLASS) != 0; }
+        boolean hasExposedWaterTop(int idx) { return (flags[idx] & FLAG_EXPOSED_WATER_TOP) != 0; }
+        int topDrop4(int idx) { return topDrop4[idx] & 0xF; }
+        int exposedWaterTopSky(int idx) { return exposedWaterTopSky[idx] & 0xF; }
+        int emittedLight(int idx) { return emittedLight[idx] & 0xF; }
+        int porosityAo(int idx) { return porosityAo[idx] & 3; }
+
+        void setCell(
+                int idx, int cellFlags, int topM, int sideM, int topC, int sideC, int volAlbedo,
+                int ao, int emit, int drop4, int waterTopSky, float op, float sv, float fAlpha, float fLuma) {
+            flags[idx] = (byte) cellFlags;
+            topMat[idx] = topM;
+            sideMat[idx] = sideM;
+            topArgb[idx] = topC;
+            sideArgb[idx] = sideC;
+            volumeAlbedo[idx] = volAlbedo;
+            porosityAo[idx] = (byte) (ao & 3);
+            emittedLight[idx] = (byte) (emit & 0xF);
+            topDrop4[idx] = (byte) (drop4 & 0xF);
+            exposedWaterTopSky[idx] = (byte) (waterTopSky & 0xF);
+            opacity[idx] = op;
+            skyVis[idx] = sv;
+            fluidAlphaNorm[idx] = fAlpha;
+            fluidLumaNorm[idx] = fLuma;
+            if (emit > maxEmittedLight) {
+                maxEmittedLight = emit;
+            }
+        }
+
+        MacroVoxelDownsampler.MacroCell toRecord(int idx) {
+            int f = flags[idx] & 0xFF;
+            if ((f & FLAG_SOLID) == 0 && (emittedLight[idx] & 0xF) == 0) {
+                return MacroVoxelDownsampler.MacroCell.EMPTY;
+            }
+            return new MacroVoxelDownsampler.MacroCell(
+                    (f & FLAG_SOLID) != 0, topMat[idx], sideMat[idx], topArgb[idx], sideArgb[idx],
+                    (f & FLAG_TOP_TINTED) != 0, (f & FLAG_SIDE_TINTED) != 0, (f & FLAG_FLORA_SPLATTED) != 0,
+                    porosityAo[idx] & 3, emittedLight[idx] & 0xF, opacity[idx], skyVis[idx], volumeAlbedo[idx],
+                    (f & FLAG_FLUID) != 0, (f & FLAG_TRANSLUCENT_FLUID) != 0, topDrop4[idx] & 0xF, (f & FLAG_GLASS) != 0);
+        }
     }
 
-    static GridBuildResult buildGrid(
+    private static final class MacroScratch {
+        final int[] cellStates = new int[512];
+        final int[] aboveStates = new int[64];
+        final CellAccum accum = new CellAccum();
+        final MacroCellGridSoa primaryGrid = new MacroCellGridSoa(512);
+        final MacroCellGridSoa lod2FoldGrid = new MacroCellGridSoa(64);
+        final MacroCellGridSoa singleCellScratch = new MacroCellGridSoa(1);
+    }
+
+    /**
+     * Builds a flat primitive SoA macro grid for {@code lod ∈ [1..3]} directly into the thread-local
+     * scratchpad ({@code 0 B} steady-state heap allocation).
+     */
+    static MacroCellGridSoa buildGridSoaIntoScratch(
             VoxelSectionSnapshot snapshot, int lod, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
-        int cellDim = 1 << lod;
+        int clampedLod = Math.clamp(lod, 1, 3);
+        int cellDim = 1 << clampedLod;
         int cellsPerAxis = 16 / cellDim;
         int slice = cellDim * cellDim;
-        int[] cellStates = new int[slice * cellDim];
-        int[] aboveStates = new int[slice];
-        MacroVoxelDownsampler.MacroCell[] grid = new MacroVoxelDownsampler.MacroCell[4096];
+        MacroScratch scratch = SCRATCH.get();
+        MacroCellGridSoa grid = scratch.primaryGrid;
+        grid.reset(clampedLod, cellsPerAxis, cellDim);
+        int[] cellStates = scratch.cellStates;
+        int[] aboveStates = scratch.aboveStates;
+        int vol = slice * cellDim;
         int fullyOpaqueSolidCells = 0;
 
         for (int my = 0; my < cellsPerAxis; my++) {
@@ -52,26 +184,195 @@ public final class MacroCellAggregator {
                     copyAboveStates(snapshot, baseX, aboveY, baseZ, cellDim, aboveStates);
                     int waterDepth = 4;
                     int seabedRgb = DEEP_SEABED_FALLBACK_ARGB;
-                    if (lod >= 2 && containsTranslucentFluid(cellStates, descriptors)) {
+                    if (clampedLod >= 2 && containsTranslucentFluid(cellStates, vol, descriptors)) {
                         long depthAndBed = probeWaterColumn(snapshot, descriptors, baseX, baseY, baseZ, cellDim);
                         waterDepth = (int) (depthAndBed >>> 32);
                         seabedRgb = (int) depthAndBed;
                     }
-                    MacroVoxelDownsampler.MacroCell cell = downsampleCell(
-                            cellStates, aboveStates, cellDim, lod, descriptors,
-                            grassTintArgb, foliageTintArgb, waterTintArgb, waterDepth, seabedRgb);
-                    grid[(my << 8) | (mz << 4) | mx] = cell;
-                    if (cell.solid() && !cell.isFluid() && !cell.isGlass() && cell.opacity() >= 0.99f) {
+                    int cellIdx = grid.index(mx, my, mz);
+                    downsampleCellIntoSoa(
+                            scratch.accum, cellStates, aboveStates, cellDim, clampedLod, descriptors,
+                            grassTintArgb, foliageTintArgb, waterTintArgb, waterDepth, seabedRgb,
+                            grid, cellIdx);
+                    if (grid.isFluid(cellIdx) && grid.hasExposedWaterTop(cellIdx)) {
+                        int topSky = sampleWaterTopSky(snapshot, baseX, baseY, baseZ, cellDim, grid.topDrop4(cellIdx));
+                        grid.exposedWaterTopSky[cellIdx] = (byte) topSky;
+                    }
+                    if (grid.isSolid(cellIdx) && !grid.isFluid(cellIdx) && !grid.isGlass(cellIdx)
+                            && grid.opacity[cellIdx] >= 0.99f) {
                         fullyOpaqueSolidCells++;
                     }
                 }
             }
         }
         int totalCells = cellsPerAxis * cellsPerAxis * cellsPerAxis;
-        short visMask = (fullyOpaqueSolidCells == totalCells)
+        grid.visibilityMask = (fullyOpaqueSolidCells == totalCells)
                 ? SectionVisibilityBuilder.NONE_VISIBLE
                 : SectionVisibilityBuilder.ALL_VISIBLE;
-        return new GridBuildResult(grid, cellsPerAxis, cellDim, visMask);
+        return grid;
+    }
+
+    /**
+     * Folds a {@code LOD 1 (8^3)} SoA grid into a {@code LOD 2 (4^3)} SoA grid strictly in L1d
+     * ({@code 0 B} steady-state heap allocation), preserving {@code min(topDrop4)} ({@code 0.000m}
+     * sea level) and {@code max(exposedWaterTopSky)} plus Stream-0 Beer-Lambert water color.
+     */
+    static MacroCellGridSoa foldLod1ToLod2IntoScratch(
+            MacroCellGridSoa lod1, VoxelSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors, int waterTintArgb) {
+        MacroCellGridSoa out = SCRATCH.get().lod2FoldGrid;
+        out.reset(2, 4, 4);
+        int fullyOpaqueSolidCells = 0;
+
+        for (int cy = 0; cy < 4; cy++) {
+            for (int cz = 0; cz < 4; cz++) {
+                for (int cx = 0; cx < 4; cx++) {
+                    int dstIdx = out.index(cx, cy, cz);
+                    foldSingle2x2x2Cell(lod1, out, dstIdx, cx, cy, cz, snapshot, descriptors, waterTintArgb);
+                    if (out.isSolid(dstIdx) && !out.isFluid(dstIdx) && !out.isGlass(dstIdx)
+                            && out.opacity[dstIdx] >= 0.99f) {
+                        fullyOpaqueSolidCells++;
+                    }
+                }
+            }
+        }
+        out.visibilityMask = (fullyOpaqueSolidCells == 64)
+                ? SectionVisibilityBuilder.NONE_VISIBLE
+                : SectionVisibilityBuilder.ALL_VISIBLE;
+        return out;
+    }
+
+    private static void foldSingle2x2x2Cell(
+            MacroCellGridSoa lod1, MacroCellGridSoa out, int dstIdx,
+            int cx, int cy, int cz, VoxelSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors, int waterTintArgb) {
+        int bx = cx << 1, by = cy << 1, bz = cz << 1;
+        int solidCount = 0, fluidCount = 0, transFluidCount = 0, glassCount = 0;
+        int fluidTopCount = 0, solidTopCount = 0;
+        int maxEmit = 0, maxWaterTopSky = 0;
+        boolean anyExposedWaterTop = false;
+        int minFluidDrop = 7, minSolidDrop = 7, minGlassDrop = 7;
+        boolean fluidInsetOnMin = false;
+
+        int repFluidIdx = -1, repSolidIdx = -1, repGlassIdx = -1;
+        float opSum = 0.0f, svSum = 0.0f, fluidAlphaSum = 0.0f, fluidLumaSum = 0.0f;
+
+        for (int dy = 1; dy >= 0; dy--) {
+            int dropBias = dy == 1 ? 0 : 2;
+            for (int dz = 0; dz < 2; dz++) {
+                for (int dx = 0; dx < 2; dx++) {
+                    int sIdx = lod1.index(bx + dx, by + dy, bz + dz);
+                    int emit = lod1.emittedLight(sIdx);
+                    if (emit > maxEmit) {
+                        maxEmit = emit;
+                    }
+                    if (!lod1.isSolid(sIdx)) {
+                        continue;
+                    }
+                    opSum += lod1.opacity[sIdx];
+                    svSum += lod1.skyVis[sIdx];
+                    int drop4 = lod1.topDrop4(sIdx);
+                    int localDrop = Math.min(7, dropBias + (drop4 & 7));
+
+                    if (lod1.isFluid(sIdx)) {
+                        fluidCount++;
+                        if (dy == 1) {
+                            fluidTopCount++;
+                        }
+                        if (lod1.isTranslucentFluid(sIdx)) {
+                            transFluidCount++;
+                        }
+                        fluidAlphaSum += lod1.fluidAlphaNorm[sIdx];
+                        fluidLumaSum += lod1.fluidLumaNorm[sIdx];
+                        if (lod1.hasExposedWaterTop(sIdx)) {
+                            anyExposedWaterTop = true;
+                            int wSky = lod1.exposedWaterTopSky(sIdx);
+                            if (wSky > maxWaterTopSky) {
+                                maxWaterTopSky = wSky;
+                            }
+                        }
+                        if (localDrop < minFluidDrop) {
+                            minFluidDrop = localDrop;
+                            fluidInsetOnMin = (drop4 & 8) != 0;
+                            repFluidIdx = sIdx;
+                        } else if (localDrop == minFluidDrop) {
+                            fluidInsetOnMin |= (drop4 & 8) != 0;
+                            if (repFluidIdx < 0) {
+                                repFluidIdx = sIdx;
+                            }
+                        }
+                    } else if (lod1.isGlass(sIdx)) {
+                        glassCount++;
+                        if (localDrop < minGlassDrop) {
+                            minGlassDrop = localDrop;
+                            repGlassIdx = sIdx;
+                        }
+                    } else {
+                        solidCount++;
+                        if (dy == 1) {
+                            solidTopCount++;
+                        }
+                        if (localDrop < minSolidDrop) {
+                            minSolidDrop = localDrop;
+                            repSolidIdx = sIdx;
+                        }
+                    }
+                }
+            }
+        }
+
+        int totalPopulated = solidCount + fluidCount + glassCount;
+        if (totalPopulated == 0) {
+            if (maxEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) {
+                out.setCell(dstIdx, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFD88A,
+                        3, maxEmit, 0, 0, 0.15f, 1.0f, 0f, 0f);
+            }
+            return;
+        }
+
+        boolean chooseFluid = fluidCount > 0 && (fluidCount >= solidCount || fluidTopCount > solidTopCount);
+        if (chooseFluid && repFluidIdx >= 0) {
+            boolean tinted = lod1.isTopTinted(repFluidIdx);
+            boolean translucent = transFluidCount > 0;
+            float avgAlpha = fluidAlphaSum / fluidCount;
+            float avgLuma = fluidLumaSum / fluidCount;
+            int faceTint = lod1.topArgb[repFluidIdx];
+            if (tinted && translucent) {
+                long depthAndBed = snapshot != null && descriptors != null
+                        ? probeWaterColumn(snapshot, descriptors, cx * 4, cy * 4, cz * 4, 4)
+                        : ((4L << 32) | (DEEP_SEABED_FALLBACK_ARGB & 0xFFFFFFFFL));
+                faceTint = beerLambertWaterTint(
+                        waterTintArgb, (int) depthAndBed, (int) (depthAndBed >>> 32), avgAlpha, avgLuma);
+            }
+            int cellFlags = FLAG_SOLID | FLAG_FLUID
+                    | (tinted ? (FLAG_TOP_TINTED | FLAG_SIDE_TINTED) : 0)
+                    | (translucent ? FLAG_TRANSLUCENT_FLUID : 0)
+                    | (anyExposedWaterTop ? FLAG_EXPOSED_WATER_TOP : 0);
+            int drop4 = QuadData.packTopDrop4(minFluidDrop, fluidInsetOnMin);
+            float op = Math.clamp(opSum / 8.0f * 1.15f, 0.55f, translucent ? 0.95f : 1.0f);
+            out.setCell(dstIdx, cellFlags, lod1.topMat[repFluidIdx], lod1.sideMat[repFluidIdx],
+                    faceTint, faceTint, lod1.volumeAlbedo[repFluidIdx], 3, maxEmit, drop4, maxWaterTopSky,
+                    op, translucent ? (1.0f - op * 0.5f) : 0.0f, avgAlpha, avgLuma);
+            return;
+        }
+        if (solidCount > 0 && repSolidIdx >= 0) {
+            int cellFlags = FLAG_SOLID
+                    | (lod1.isTopTinted(repSolidIdx) ? FLAG_TOP_TINTED : 0)
+                    | (lod1.isSideTinted(repSolidIdx) ? FLAG_SIDE_TINTED : 0)
+                    | (lod1.isFloraSplatted(repSolidIdx) ? FLAG_FLORA_SPLATTED : 0);
+            float op = solidCount >= 4 ? Math.clamp(opSum / solidCount, 0.5f, 1.0f)
+                    : Math.clamp((solidCount / 8.0f) * 1.25f, 0.5f, 1.0f);
+            out.setCell(dstIdx, cellFlags, lod1.topMat[repSolidIdx], lod1.sideMat[repSolidIdx],
+                    lod1.topArgb[repSolidIdx], lod1.sideArgb[repSolidIdx], lod1.volumeAlbedo[repSolidIdx],
+                    lod1.porosityAo(repSolidIdx), maxEmit, QuadData.packTopDrop4(minSolidDrop, false), 0,
+                    op, Math.clamp(svSum / totalPopulated, 0.0f, 1.0f), 0f, 0f);
+            return;
+        }
+        if (glassCount > 0 && repGlassIdx >= 0) {
+            out.setCell(dstIdx, FLAG_SOLID | FLAG_GLASS, lod1.topMat[repGlassIdx], lod1.sideMat[repGlassIdx],
+                    0xFFFFFFFF, 0xFFFFFFFF, lod1.volumeAlbedo[repGlassIdx],
+                    3, maxEmit, QuadData.packTopDrop4(minGlassDrop, false), 0, 0.60f, 0.76f, 0f, 0f);
+        }
     }
 
     /** Evaluates optical survival, {@code topDrop4}, and flora splatting for a single {@code N×N×N} volume. */
@@ -88,15 +389,28 @@ public final class MacroCellAggregator {
             int waterDepthBlocks, int seabedRgb) {
         Objects.requireNonNull(stateIds, "stateIds");
         Objects.requireNonNull(descriptors, "descriptors");
+        MacroScratch scratch = SCRATCH.get();
+        scratch.singleCellScratch.reset(lodLevel, 1, Math.max(1, cellDim));
+        downsampleCellIntoSoa(
+                scratch.accum, stateIds, aboveStateIds, cellDim, lodLevel, descriptors,
+                grassTintArgb, foliageTintArgb, waterTintArgb, waterDepthBlocks, seabedRgb,
+                scratch.singleCellScratch, 0);
+        return scratch.singleCellScratch.toRecord(0);
+    }
+
+    private static void downsampleCellIntoSoa(
+            CellAccum acc, int[] stateIds, int[] aboveStateIds, int cellDim, int lodLevel,
+            BlockStateDescriptorTable descriptors, int grassTintArgb, int foliageTintArgb, int waterTintArgb,
+            int waterDepthBlocks, int seabedRgb, MacroCellGridSoa outGrid, int dstIdx) {
         int n = Math.max(1, cellDim);
-        CellAccum acc = new CellAccum(n);
+        acc.reset(n);
         if (stateIds.length < acc.vol) {
             throw new IllegalArgumentException("stateIds length " + stateIds.length + " < " + acc.vol);
         }
         accumulateInteriorVoxels(acc, stateIds, lodLevel, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
         boolean aboveHasFluid = accumulateAboveLayer(acc, aboveStateIds, descriptors, grassTintArgb);
-        return resolveMacroCell(acc, lodLevel, grassTintArgb, foliageTintArgb, waterTintArgb,
-                aboveHasFluid, waterDepthBlocks, seabedRgb);
+        resolveMacroCellIntoSoa(acc, lodLevel, grassTintArgb, foliageTintArgb, waterTintArgb,
+                aboveHasFluid, waterDepthBlocks, seabedRgb, outGrid, dstIdx);
     }
 
     /** Computes Beer-Lambert column-attenuated Stream-0 water tint using default vanilla water alpha/luma. */
@@ -117,6 +431,17 @@ public final class MacroCellAggregator {
         return packRgb(Math.round(a * tr + sbScale * sr),
                 Math.round(a * tg + sbScale * sg),
                 Math.round(a * tb + sbScale * sb));
+    }
+
+    private static int sampleWaterTopSky(
+            VoxelSectionSnapshot snapshot, int baseX, int baseY, int baseZ, int cellDim, int drop4) {
+        int half = cellDim >> 1;
+        int sx = Math.clamp(baseX + half, -1, 16);
+        int sy = Math.clamp(baseY + cellDim - (drop4 & 7), -1, 16);
+        int sz = Math.clamp(baseZ + half, -1, 16);
+        int s0 = (snapshot.packedLight(sx, sy, sz) >>> 4) & 0xF;
+        int s1 = (snapshot.packedLight(sx, Math.clamp(sy + 1, -1, 16), sz) >>> 4) & 0xF;
+        return Math.max(s0, s1);
     }
 
     private static boolean copyCellStates(
@@ -144,8 +469,9 @@ public final class MacroCellAggregator {
         }
     }
 
-    private static boolean containsTranslucentFluid(int[] stateIds, BlockStateDescriptorTable descriptors) {
-        for (int sid : stateIds) {
+    private static boolean containsTranslucentFluid(int[] stateIds, int len, BlockStateDescriptorTable descriptors) {
+        for (int i = 0; i < len; i++) {
+            int sid = stateIds[i];
             if (sid > 0) {
                 int f = descriptors.flags(sid);
                 if (BlockStateFlagBit.FLUID.isSet(f) && BlockStateFlagBit.TRANSLUCENT.isSet(f)) {
@@ -188,6 +514,18 @@ public final class MacroCellAggregator {
         int bucketCount, samples, topLayerCount, maxY = -1;
         double rSum, gSum, bSum, aSum, rawLumaSum;
 
+        void reset() {
+            bucketCount = 0;
+            samples = 0;
+            topLayerCount = 0;
+            maxY = -1;
+            rSum = 0.0;
+            gSum = 0.0;
+            bSum = 0.0;
+            aSum = 0.0;
+            rawLumaSum = 0.0;
+        }
+
         void record(int topMat, int sideMat, boolean isTinted, boolean hasGrassSide, int weight, int argb, int y, boolean topLayer) {
             record(topMat, sideMat, isTinted, hasGrassSide, false, weight, argb, argb, y, topLayer);
         }
@@ -228,13 +566,8 @@ public final class MacroCellAggregator {
             }
         }
 
-        float avgAlphaNorm() {
-            return (float) ((aSum / Math.max(1, samples)) / 255.0);
-        }
-
-        float avgRawLumaNorm() {
-            return (float) ((rawLumaSum / Math.max(1, samples)) / 255.0);
-        }
+        float avgAlphaNorm() { return (float) ((aSum / Math.max(1, samples)) / 255.0); }
+        float avgRawLumaNorm() { return (float) ((rawLumaSum / Math.max(1, samples)) / 255.0); }
 
         int winner() {
             int best = -1, bestW = -1;
@@ -254,19 +587,42 @@ public final class MacroCellAggregator {
     }
 
     private static final class CellAccum {
-        final int n, slice, vol;
-        final int[] colVerticalCounts;
+        int n, slice, vol;
+        int[] colVerticalCounts = new int[64];
         final VoteChannel solid = new VoteChannel(), fluid = new VoteChannel();
         final VoteChannel canopy = new VoteChannel(), column = new VoteChannel();
-        int glassCount, portalCount, staticBeCount, maxEmit, maxVerticalCol, maxSpecialY = -1;
-        int specialTopMat, specialSideMat, specialArgb = 0xFF99CCFF;
+        int glassCount, portalCount, staticBeCount, maxEmit, maxVerticalCol, maxSpecialY;
+        int specialTopMat, specialSideMat, specialArgb;
         double sigmaTotal, floraWeightedSum, floraR, floraG, floraB, floraColorW;
 
-        CellAccum(int n) {
-            this.n = n;
-            this.slice = n * n;
-            this.vol = slice * n;
-            this.colVerticalCounts = new int[slice];
+        void reset(int cellDim) {
+            this.n = cellDim;
+            this.slice = cellDim * cellDim;
+            this.vol = slice * cellDim;
+            if (colVerticalCounts.length < slice) {
+                colVerticalCounts = new int[slice];
+            } else {
+                Arrays.fill(colVerticalCounts, 0, slice, 0);
+            }
+            solid.reset();
+            fluid.reset();
+            canopy.reset();
+            column.reset();
+            glassCount = 0;
+            portalCount = 0;
+            staticBeCount = 0;
+            maxEmit = 0;
+            maxVerticalCol = 0;
+            maxSpecialY = -1;
+            specialTopMat = 0;
+            specialSideMat = 0;
+            specialArgb = 0xFF99CCFF;
+            sigmaTotal = 0.0;
+            floraWeightedSum = 0.0;
+            floraR = 0.0;
+            floraG = 0.0;
+            floraB = 0.0;
+            floraColorW = 0.0;
         }
 
         void addFlora(int argb, float cov, float height) {
@@ -392,72 +748,94 @@ public final class MacroCellAggregator {
         return anyFluidAbove;
     }
 
-    private static MacroVoxelDownsampler.MacroCell resolveMacroCell(
+    private static void resolveMacroCellIntoSoa(
             CellAccum acc, int lodLevel, int grassTintArgb, int foliageTintArgb, int waterTintArgb,
-            boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb) {
+            boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb, MacroCellGridSoa out, int idx) {
         int solidTotal = acc.solid.samples + acc.fluid.samples;
         float solidFill = (float) solidTotal / (float) acc.vol;
         float canopySurvival = (float) (1.0 - Math.exp(-acc.sigmaTotal / (double) acc.slice));
         float tau = MacroVoxelDownsampler.canopyThresholdForLod(lodLevel);
 
         if (acc.canopy.samples > 0 && canopySurvival >= tau && acc.canopy.samples > solidTotal) {
-            return buildCanopyCell(acc, canopySurvival, foliageTintArgb);
+            writeCanopyCell(acc, canopySurvival, foliageTintArgb, out, idx);
+            return;
         }
         if (solidFill >= 0.25f || acc.solid.samples >= acc.slice) {
             boolean preferFluid = acc.fluid.samples > 0 && !aboveHasFluid
                     && (acc.fluid.samples >= acc.solid.samples
                             || acc.fluid.topLayerCount > acc.solid.topLayerCount);
             if (preferFluid) {
-                return buildFluidCell(acc, solidFill, lodLevel, waterTintArgb, aboveHasFluid, waterDepthBlocks, seabedRgb);
+                writeFluidCell(acc, solidFill, lodLevel, waterTintArgb, aboveHasFluid, waterDepthBlocks, seabedRgb, out, idx);
+                return;
             }
             if (acc.solid.samples > 0) {
-                return buildSolidCell(acc, solidFill, grassTintArgb);
+                writeSolidCell(acc, solidFill, grassTintArgb, out, idx);
+                return;
             }
-            return buildFluidCell(acc, solidFill, lodLevel, waterTintArgb, aboveHasFluid, waterDepthBlocks, seabedRgb);
+            writeFluidCell(acc, solidFill, lodLevel, waterTintArgb, aboveHasFluid, waterDepthBlocks, seabedRgb, out, idx);
+            return;
         }
         if (acc.canopy.samples > 0 && canopySurvival >= tau) {
-            return buildCanopyCell(acc, canopySurvival, foliageTintArgb);
+            writeCanopyCell(acc, canopySurvival, foliageTintArgb, out, idx);
+            return;
         }
         if (acc.maxVerticalCol >= Math.max(1, acc.n / 2) && acc.column.samples > 0) {
             int w = acc.column.winner();
             float op = Math.clamp((float) acc.maxVerticalCol / (float) acc.n, 0.45f, 1.0f);
-            return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.column.topMats[w] : 0,
-                    w >= 0 ? acc.column.sideMats[w] : 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
-                    2, acc.maxEmit, op, 1.0f - op * 0.5f, acc.column.avgArgb(), false, false, 0, false);
+            out.setCell(idx, FLAG_SOLID, w >= 0 ? acc.column.topMats[w] : 0, w >= 0 ? acc.column.sideMats[w] : 0,
+                    0xFFFFFFFF, 0xFFFFFFFF, acc.column.avgArgb(), 2, acc.maxEmit, 0, 0, op, 1.0f - op * 0.5f, 0f, 0f);
+            return;
         }
-        return resolveSpecialOrEmptyCell(acc);
+        boolean isGlass = acc.portalCount == 0 && acc.glassCount >= Math.max(1, acc.slice / 2);
+        if (acc.portalCount > 0 || isGlass || acc.staticBeCount >= Math.max(1, acc.vol / 4)) {
+            float op = acc.portalCount > 0 ? 0.95f : 0.60f;
+            out.setCell(idx, FLAG_SOLID | (isGlass ? FLAG_GLASS : 0),
+                    acc.specialTopMat, acc.specialSideMat, 0xFFFFFFFF, 0xFFFFFFFF, acc.specialArgb,
+                    3, acc.maxEmit, packCellDrop4(acc.n, acc.maxSpecialY, false), 0, op, 1.0f - op * 0.4f, 0f, 0f);
+            return;
+        }
+        if (acc.maxEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) {
+            out.setCell(idx, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFD88A, 3, acc.maxEmit, 0, 0, 0.15f, 1.0f, 0f, 0f);
+        }
     }
 
-    private static MacroVoxelDownsampler.MacroCell buildCanopyCell(CellAccum acc, float canopySurvival, int foliageTintArgb) {
+    private static void writeCanopyCell(
+            CellAccum acc, float canopySurvival, int foliageTintArgb, MacroCellGridSoa out, int idx) {
         int w = acc.canopy.winner();
         boolean tinted = w >= 0 && acc.canopy.tinted[w];
         int faceTint = tinted ? foliageTintArgb : 0xFFFFFFFF;
         int ao = Math.clamp(Math.round((1.0f - canopySurvival * 0.55f) * 3.0f), 1, 3);
-        return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.canopy.topMats[w] : 0,
-                w >= 0 ? acc.canopy.sideMats[w] : 0, faceTint, faceTint, tinted, tinted, false, ao,
-                acc.maxEmit, canopySurvival, 1.0f - canopySurvival * 0.7f, acc.canopy.avgArgb(), false, false,
-                packCellDrop4(acc.n, acc.canopy.maxY, false), false);
+        int cellFlags = FLAG_SOLID | (tinted ? (FLAG_TOP_TINTED | FLAG_SIDE_TINTED) : 0);
+        out.setCell(idx, cellFlags, w >= 0 ? acc.canopy.topMats[w] : 0, w >= 0 ? acc.canopy.sideMats[w] : 0,
+                faceTint, faceTint, acc.canopy.avgArgb(), ao, acc.maxEmit,
+                packCellDrop4(acc.n, acc.canopy.maxY, false), 0, canopySurvival, 1.0f - canopySurvival * 0.7f, 0f, 0f);
     }
 
-    private static MacroVoxelDownsampler.MacroCell buildFluidCell(
+    private static void writeFluidCell(
             CellAccum acc, float solidFill, int lodLevel, int waterTintArgb,
-            boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb) {
+            boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb, MacroCellGridSoa out, int idx) {
         int w = acc.fluid.winner();
         boolean tinted = w >= 0 && acc.fluid.tinted[w];
         boolean translucent = w >= 0 && acc.fluid.translucent[w];
         boolean exposedTop = (acc.fluid.maxY < acc.n - 1) || !aboveHasFluid;
+        float alphaNorm = acc.fluid.avgAlphaNorm();
+        float lumaNorm = acc.fluid.avgRawLumaNorm();
         int faceTint = (tinted && translucent && lodLevel >= 2)
-                ? beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks,
-                        acc.fluid.avgAlphaNorm(), acc.fluid.avgRawLumaNorm())
+                ? beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks, alphaNorm, lumaNorm)
                 : (tinted ? waterTintArgb : 0xFFFFFFFF);
         float op = translucent ? Math.clamp(solidFill * 1.15f, 0.55f, 0.95f) : 1.0f;
-        return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.fluid.topMats[w] : 0,
-                w >= 0 ? acc.fluid.sideMats[w] : 0, faceTint, faceTint, tinted, tinted, false, 3, acc.maxEmit,
-                op, translucent ? (1.0f - op * 0.5f) : 0.0f, acc.fluid.avgArgb(), true, translucent,
-                packCellDrop4(acc.n, acc.fluid.maxY, exposedTop), false);
+        int cellFlags = FLAG_SOLID | FLAG_FLUID
+                | (tinted ? (FLAG_TOP_TINTED | FLAG_SIDE_TINTED) : 0)
+                | (translucent ? FLAG_TRANSLUCENT_FLUID : 0)
+                | (exposedTop ? FLAG_EXPOSED_WATER_TOP : 0);
+        out.setCell(idx, cellFlags, w >= 0 ? acc.fluid.topMats[w] : 0, w >= 0 ? acc.fluid.sideMats[w] : 0,
+                faceTint, faceTint, acc.fluid.avgArgb(), 3, acc.maxEmit,
+                packCellDrop4(acc.n, acc.fluid.maxY, exposedTop), 0, op,
+                translucent ? (1.0f - op * 0.5f) : 0.0f, alphaNorm, lumaNorm);
     }
 
-    private static MacroVoxelDownsampler.MacroCell buildSolidCell(CellAccum acc, float solidFill, int grassTintArgb) {
+    private static void writeSolidCell(
+            CellAccum acc, float solidFill, int grassTintArgb, MacroCellGridSoa out, int idx) {
         int w = acc.solid.winner();
         boolean tinted = w >= 0 && (acc.solid.tinted[w] || acc.solid.grassSide[w]);
         int volumeAlbedo = acc.solid.avgArgb();
@@ -479,25 +857,11 @@ public final class MacroCellAggregator {
             }
         }
         float op = Math.clamp(solidFill * 1.25f, 0.5f, 1.0f);
-        return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.solid.topMats[w] : 0,
-                w >= 0 ? acc.solid.sideMats[w] : 0, topColor, sideColor, topTinted, tinted, splatted,
-                3, acc.maxEmit, op, 1.0f - op * 0.8f, volumeAlbedo, false, false,
-                packCellDrop4(acc.n, acc.solid.maxY, false), false);
-    }
-
-    private static MacroVoxelDownsampler.MacroCell resolveSpecialOrEmptyCell(CellAccum acc) {
-        boolean isGlass = acc.portalCount == 0 && acc.glassCount >= Math.max(1, acc.slice / 2);
-        if (acc.portalCount > 0 || isGlass || acc.staticBeCount >= Math.max(1, acc.vol / 4)) {
-            float op = acc.portalCount > 0 ? 0.95f : 0.60f;
-            return new MacroVoxelDownsampler.MacroCell(true, acc.specialTopMat, acc.specialSideMat,
-                    0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, acc.maxEmit, op, 1.0f - op * 0.4f,
-                    acc.specialArgb, false, false, packCellDrop4(acc.n, acc.maxSpecialY, false), isGlass);
-        }
-        if (acc.maxEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) {
-            return new MacroVoxelDownsampler.MacroCell(false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
-                    3, acc.maxEmit, 0.15f, 1.0f, 0xFFFFD88A, false, false, 0, false);
-        }
-        return MacroVoxelDownsampler.MacroCell.EMPTY;
+        int cellFlags = FLAG_SOLID | (topTinted ? FLAG_TOP_TINTED : 0) | (tinted ? FLAG_SIDE_TINTED : 0)
+                | (splatted ? FLAG_FLORA_SPLATTED : 0);
+        out.setCell(idx, cellFlags, w >= 0 ? acc.solid.topMats[w] : 0, w >= 0 ? acc.solid.sideMats[w] : 0,
+                topColor, sideColor, volumeAlbedo, 3, acc.maxEmit,
+                packCellDrop4(acc.n, acc.solid.maxY, false), 0, op, 1.0f - op * 0.8f, 0f, 0f);
     }
 
     private static int packCellDrop4(int cellDim, int maxFilledY, boolean fluidInset) {

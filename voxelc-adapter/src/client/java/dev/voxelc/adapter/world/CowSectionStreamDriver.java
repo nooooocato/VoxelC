@@ -489,28 +489,32 @@ public final class CowSectionStreamDriver {
         MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) ->
                 resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
         var coreSnapshot = snapshot.toCoreSnapshotForMacro();
+        if (targetLod == 1) {
+            boolean needLod2Archive = diskCache != null && diskCache.findSectionInRam(sectionKey, (byte) 2) == null;
+            MacroVoxelDownsampler.Lod1WithLod2Fold folded = MacroVoxelDownsampler.downsampleLod1WithLod2Fold(
+                    coreSnapshot, assetContext.blockStateDescriptors(),
+                    grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
+            MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
+            if (diskCache != null) {
+                long now = System.nanoTime();
+                if (lod1.generalQuads().isEmpty()) {
+                    diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);
+                }
+                MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
+                if (lod2 != null && lod2.generalQuads().isEmpty()) {
+                    diskCache.putDownsampledSection(sectionKey, lod2, lod2.visibilityMask(), lod2.uniformLight(), now);
+                }
+            }
+            return BackgroundSectionPacker.packMacroSection(lod1, lod1.visibilityMask(), lod1.uniformLight());
+        }
         MacroVoxelDownsampler.DownsampledSection downsampled =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(
                         coreSnapshot, targetLod, assetContext.blockStateDescriptors(),
                         grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
-        if (diskCache != null) {
-            if (downsampled.generalQuads().isEmpty()) {
-                diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
-            } else if (targetLod == 1 && diskCache.findSectionInRam(sectionKey, (byte) 2) == null) {
-                // LOD 1 water/glass emits Stream-1 translucent sheets (not stored in Stream-0 .vclod);
-                // pre-bake a Stream-0 Beer-Lambert LOD 2 archive entry so out-of-RD horizon oceans never bald!
-                MacroVoxelDownsampler.DownsampledSection lod2Fallback =
-                        MacroVoxelDownsampler.downsampleSectionSnapshot(
-                                coreSnapshot, 2, assetContext.blockStateDescriptors(),
-                                grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
-                if (lod2Fallback.generalQuads().isEmpty()) {
-                    diskCache.putDownsampledSection(
-                            sectionKey, lod2Fallback, lod2Fallback.visibilityMask(),
-                            lod2Fallback.uniformLight(), System.nanoTime());
-                }
-            }
+        if (diskCache != null && downsampled.generalQuads().isEmpty()) {
+            diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
         }
         return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);
     }

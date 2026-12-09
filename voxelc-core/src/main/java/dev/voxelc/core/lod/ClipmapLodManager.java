@@ -71,6 +71,15 @@ public final class ClipmapLodManager {
         return ringRadiiBlocks[Math.clamp(lod, 0, CASCADE_COUNT - 1)];
     }
 
+    /**
+     * Returns {@code true} if {@code dist3dBlocks} lies within the fixed {@code R_1} translucent
+     * optical transition radius (driving {@code ITranslucentOperator -> MAT_CLASS_WATER} handoff
+     * independently of Vanilla's live render distance).
+     */
+    public boolean isWithinTranslucentOpticalRadius(double dist3dBlocks) {
+        return dist3dBlocks <= ringRadiiBlocks[1];
+    }
+
     /** Copies the 6 solved Clipmap ring radii into {@code out6} without allocating. */
     public void copyRingRadiiBlocks(float[] out6) {
         System.arraycopy(ringRadiiBlocks, 0, out6, 0, CASCADE_COUNT);

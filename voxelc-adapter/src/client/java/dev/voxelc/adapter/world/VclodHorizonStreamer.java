@@ -233,7 +233,7 @@ public final class VclodHorizonStreamer {
         inFlightHorizonColumns.remove(colKey);
 
         ChunkResidencyTable residency = streamDriver.scheduler().residency();
-        int minHorizonLod = Math.min(2, clipmapMaxLod);
+        int minHorizonLod = 1;
         int levelMinSecY = level.getMinSectionY();
         long epoch = terrainCoordinator.worldEpoch();
         LevelChunkSection[] sections = chunk.getSections();
@@ -368,7 +368,7 @@ public final class VclodHorizonStreamer {
             scanPerimeterIdx = 0;
         }
 
-        int minHorizonLod = Math.min(2, clipmapMaxLod);
+        int minHorizonLod = 1;
         int scanned = 0;
         int dispatched = 0;
         boolean ringAwaitingAsyncLoad = false;

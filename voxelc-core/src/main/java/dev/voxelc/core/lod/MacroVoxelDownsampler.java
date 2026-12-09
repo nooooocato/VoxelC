@@ -72,6 +72,10 @@ public final class MacroVoxelDownsampler {
         }
     }
 
+    /** Paired {@code LOD 1} live section and L1d-folded Stream-0 {@code LOD 2} archive section. */
+    public record Lod1WithLod2Fold(DownsampledSection lod1, DownsampledSection lod2) {
+    }
+
     /** Beer-Lambert canopy survival threshold {@code tau(L)} for Clipmap ring {@code lod ∈ [1..3]}. */
     public static float canopyThresholdForLod(int lodLevel) {
         int l = Math.clamp(lodLevel, 1, 3);
@@ -100,11 +104,32 @@ public final class MacroVoxelDownsampler {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
         int lod = Math.clamp(lodLevel, 1, 3);
-        MacroCellAggregator.GridBuildResult built = MacroCellAggregator.buildGrid(
+        MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
                 snapshot, lod, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
-        return MacroSectionMesher.emitMacroSection(
-                lod, built.grid(), built.cellsPerAxis(), built.cellDim(),
-                snapshot, descriptors, uvLookup, built.visibilityMask());
+        return MacroSectionMesher.emitMacroSectionSoa(lod, grid, snapshot, descriptors, uvLookup);
+    }
+
+    /**
+     * Downsamples {@code LOD 1 (8^3)} once into thread-local flat SoA and optionally folds
+     * {@code LOD 1 -> LOD 2 (4^3)} strictly in L1d cache (eliminating double-downsampling).
+     */
+    public static Lod1WithLod2Fold downsampleLod1WithLod2Fold(
+            VoxelSectionSnapshot snapshot, BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb,
+            MaterialUvLookup uvLookup, boolean alsoFoldLod2) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        Objects.requireNonNull(descriptors, "descriptors");
+        MacroCellAggregator.MacroCellGridSoa lod1Grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                snapshot, 1, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
+        DownsampledSection lod1 = MacroSectionMesher.emitMacroSectionSoa(
+                1, lod1Grid, snapshot, descriptors, uvLookup);
+        DownsampledSection lod2 = null;
+        if (alsoFoldLod2) {
+            MacroCellAggregator.MacroCellGridSoa lod2Grid = MacroCellAggregator.foldLod1ToLod2IntoScratch(
+                    lod1Grid, snapshot, descriptors, waterTintArgb);
+            lod2 = MacroSectionMesher.emitMacroSectionSoa(2, lod2Grid, snapshot, descriptors, uvLookup);
+        }
+        return new Lod1WithLod2Fold(lod1, lod2);
     }
 
     /** Convenience overload sharing {@code biomeTintArgb} for grass/foliage and default water tint. */

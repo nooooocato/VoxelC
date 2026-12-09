@@ -101,10 +101,10 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
-        mutablePos.set(
-                sectionPos.minBlockX() + x,
-                sectionPos.minBlockY() + y,
-                sectionPos.minBlockZ() + z);
+        int bx = sectionPos.minBlockX() + x;
+        int by = sectionPos.minBlockY() + y;
+        int bz = sectionPos.minBlockZ() + z;
+        mutablePos.set(bx, by, bz);
         BlockState state = region.getBlockState(mutablePos);
         BlockRenderProfile profile = blockProfiles.resolve(state);
         BlockRenderProfile.StreamRoute route = profile.streamRoute();
@@ -112,11 +112,22 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             return SubchunkExtractor.BlockClassification.AIR;
         }
 
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        boolean hasDescriptor = stateId >= 0 && stateId < blockDescriptors.size();
+        int descFlags = hasDescriptor ? blockDescriptors.flags(stateId) : 0;
+        boolean modelFlagsBaked = hasDescriptor && BlockStateFlagBit.MODEL_FLAGS_BAKED.isSet(descFlags);
+
         boolean fullSolid = route == BlockRenderProfile.StreamRoute.STREAM0_SOLID;
         boolean hasBe = route == BlockRenderProfile.StreamRoute.BLOCK_ENTITY;
-        BlockStateModelSet modelSet = resolveModelSet();
-        boolean routedCustom3D = fullSolid
-                && assetContext.custom3DModels().isCustom3DModel(state, modelSet, blockSeedRandom, reusableParts);
+        BlockStateModelSet modelSet = null;
+        boolean routedCustom3D;
+        if (modelFlagsBaked) {
+            routedCustom3D = fullSolid && BlockStateFlagBit.CUSTOM_3D_MODEL.isSet(descFlags);
+        } else {
+            modelSet = resolveModelSet();
+            routedCustom3D = fullSolid
+                    && assetContext.custom3DModels().isCustom3DModel(state, modelSet, blockSeedRandom, reusableParts);
+        }
         if (routedCustom3D) {
             fullSolid = false;
         }
@@ -132,10 +143,23 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         float flowZ = 0.0f;
         if (fluidKind != FluidQuadExtractor.FluidKind.NONE) {
             FluidState fluid = region.getFluidState(mutablePos);
-            fluidHeight = fluid.getHeight(region, mutablePos);
-            Vec3 flow = fluid.getFlow(region, mutablePos);
-            flowX = (float) flow.x;
-            flowZ = (float) flow.z;
+            boolean submergedSameSource = false;
+            if (fluid.isSource()) {
+                mutablePos.set(bx, by + 1, bz);
+                FluidState aboveFluid = region.getFluidState(mutablePos);
+                mutablePos.set(bx, by, bz);
+                if (!aboveFluid.isEmpty() && aboveFluid.getType().isSame(fluid.getType())) {
+                    submergedSameSource = true;
+                }
+            }
+            if (submergedSameSource) {
+                fluidHeight = 1.0f;
+            } else {
+                fluidHeight = fluid.getHeight(region, mutablePos);
+                Vec3 flow = fluid.getFlow(region, mutablePos);
+                flowX = (float) flow.x;
+                flowZ = (float) flow.z;
+            }
             if (fluidKind == FluidQuadExtractor.FluidKind.WATER) {
                 int rgb = quadCollector.getOrComputeWaterTint(x, z, mutablePos);
                 int r = (rgb >>> 16) & 0xFF;
@@ -151,9 +175,6 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                         || fluidKind != FluidQuadExtractor.FluidKind.NONE)
                     && profile.hasRandomOffset());
         float shadeBrightness = state.getShadeBrightness(region, mutablePos);
-        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
-        boolean hasDescriptor = stateId >= 0 && stateId < blockDescriptors.size();
-        int descFlags = hasDescriptor ? blockDescriptors.flags(stateId) : 0;
         boolean lightPermeable = hasDescriptor
                 ? BlockStateFlagBit.LIGHT_PERMEABLE.isSet(descFlags)
                 : profile.lightPermeable();
@@ -166,9 +187,17 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean blocksMotion = fullSolid || (hasDescriptor
                 ? BlockStateFlagBit.BLOCKS_MOTION.isSet(descFlags)
                 : !state.getCollisionShape(region, mutablePos).isEmpty());
-        boolean volumetricCutout = assetContext.cutoutSpriteMasks().isVolumetricHighFillCutout(
-                state, profile, region, mutablePos, modelSet,
-                cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
+        boolean volumetricCutout;
+        if (modelFlagsBaked) {
+            volumetricCutout = BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.isSet(descFlags);
+        } else {
+            if (modelSet == null) {
+                modelSet = resolveModelSet();
+            }
+            volumetricCutout = assetContext.cutoutSpriteMasks().isVolumetricHighFillCutout(
+                    state, profile, region, mutablePos, modelSet,
+                    cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
+        }
         int lodOverride = profile.cutoutLodTagOverride();
         boolean emissiveRendering = hasDescriptor
                 ? BlockStateFlagBit.EMISSIVE_RENDERING.isSet(descFlags)

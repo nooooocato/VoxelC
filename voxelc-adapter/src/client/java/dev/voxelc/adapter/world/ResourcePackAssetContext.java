@@ -128,7 +128,8 @@ public final class ResourcePackAssetContext {
             synchronized (this) {
                 if (!blockStateDescriptorsHasMaterials && BlockStateDescriptorBaker.isClientModelSetReady()) {
                     setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
-                            blockMaterials, null, activeLodTable(), blockStateLookups));
+                            blockMaterials, null, activeLodTable(), blockStateLookups,
+                            blockProfiles, custom3DModels, cutoutSpriteMasks));
                     blockStateDescriptorsHasMaterials = true;
                 }
             }
@@ -153,7 +154,8 @@ public final class ResourcePackAssetContext {
         modelPrototypeScanner.reloadFromClient();
         boolean ready = BlockStateDescriptorBaker.isClientModelSetReady();
         setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
-                blockMaterials, null, activeLodTable(), blockStateLookups));
+                blockMaterials, null, activeLodTable(), blockStateLookups,
+                blockProfiles, custom3DModels, cutoutSpriteMasks));
         blockStateDescriptorsHasMaterials = ready;
     }
 
@@ -189,7 +191,8 @@ public final class ResourcePackAssetContext {
         }
         boolean ready = BlockStateDescriptorBaker.isClientModelSetReady();
         setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
-                blockMaterials, null, activeLodTable(), blockStateLookups));
+                blockMaterials, null, activeLodTable(), blockStateLookups,
+                blockProfiles, custom3DModels, cutoutSpriteMasks));
         blockStateDescriptorsHasMaterials = ready;
         reloadGeneration.incrementAndGet();
         return lodResult;

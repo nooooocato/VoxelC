@@ -24,7 +24,13 @@ public enum BlockStateFlagBit {
     LIGHT_PERMEABLE,
     FLUID_SOLID_OCCLUDES,
     BLOCKS_MOTION,
-    EMISSIVE_RENDERING;
+    EMISSIVE_RENDERING,
+    /** Full-cube block whose active resource pack replaced the standard 6-face unit cube with a custom 3D model. */
+    CUSTOM_3D_MODEL,
+    /** Full-cube non-emissive cutout block with high opaque sprite fill ratio (>= 0.55) eligible for volumetric LOD. */
+    VOLUMETRIC_HIGH_FILL_CUTOUT,
+    /** Set when reload-time baking evaluated live model flags so hot extractors skip CHM model lookups. */
+    MODEL_FLAGS_BAKED;
 
     /** Bitmask for this ordinal ({@code 1 << ordinal()}). */
     public int mask() {

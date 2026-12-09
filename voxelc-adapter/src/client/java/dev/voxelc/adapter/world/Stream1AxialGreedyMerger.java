@@ -180,10 +180,10 @@ final class Stream1AxialGreedyMerger {
                 ? StaticGeneralLodSidecarLayout.lodProfileId(lodMeta)
                 : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         if (pid != GeneralQuadLayout.CUTOUT_LOD_PROTECTED) {
-            if (lodTable == null || pid >= lodTable.gpuProfiles().length) {
+            if (lodTable == null || pid >= lodTable.gpuProfileCount()) {
                 return false;
             }
-            if ((lodTable.gpuProfiles()[pid].actionFlags() & DISALLOWED_PROFILE_ACTIONS) != 0) {
+            if ((lodTable.gpuProfileActionFlags(pid) & DISALLOWED_PROFILE_ACTIONS) != 0) {
                 return false;
             }
         }

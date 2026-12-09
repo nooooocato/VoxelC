@@ -1,6 +1,8 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.voxelc.adapter.registry.BlockProfileRegistry;
+import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
@@ -81,12 +83,32 @@ public final class BlockStateDescriptorBaker {
             MacroMaskRegistry macroMasks,
             CompiledLodTable lodTable,
             BlockStateLookupCache lookups) {
+        return bakeFromRegistry(materials, macroMasks, lodTable, lookups, null, null, null);
+    }
+
+    /**
+     * Bakes descriptors for all registered {@link BlockState}s, including reload-time
+     * {@link BlockStateFlagBit#CUSTOM_3D_MODEL} and {@link BlockStateFlagBit#VOLUMETRIC_HIGH_FILL_CUTOUT}
+     * when a live {@link BlockStateModelSet} and caches are present.
+     */
+    public static BlockStateDescriptorTable bakeFromRegistry(
+            BlockMaterialRegistry materials,
+            MacroMaskRegistry macroMasks,
+            CompiledLodTable lodTable,
+            BlockStateLookupCache lookups,
+            BlockProfileRegistry profiles,
+            Custom3DModelCache custom3DModels,
+            CutoutSpriteMaskCache cutoutSpriteMasks) {
         int totalStates = Block.BLOCK_STATE_REGISTRY.size();
         if (totalStates <= 0) {
             return BlockStateDescriptorTable.EMPTY;
         }
         // Avoid caching fallback full-atlas UVs in BlockMaterialRegistry before Minecraft finishes loading models.
         BlockMaterialRegistry activeMaterials = isClientModelSetReady() ? materials : null;
+        BlockStateModelSet liveModelSet = (activeMaterials != null && profiles != null
+                && custom3DModels != null && cutoutSpriteMasks != null) ? resolveLiveModelSet() : null;
+        RandomSource scratchRandom = liveModelSet != null ? RandomSource.create(42L) : null;
+        List<BlockStateModelPart> scratchParts = liveModelSet != null ? new ArrayList<>(4) : null;
         // Deduplicate proxy material resolution per (Block, pillarAxis, snowy) so 30k+ BlockStates
         // register only ~2k MaterialTable entries instead of overflowing MAX_ENTRIES (65,536)!
         Map<ProxyMatKey, ResolvedProxyMats> proxyMatCache = activeMaterials != null ? new HashMap<>(2048) : null;
@@ -98,9 +120,19 @@ public final class BlockStateDescriptorBaker {
                 continue;
             }
             bakeSingleState(builder, stateId, state, activeMaterials, macroMasks, lodTable, lookups,
-                    proxyMatCache, spriteMeanCache);
+                    proxyMatCache, spriteMeanCache, liveModelSet, profiles, custom3DModels,
+                    cutoutSpriteMasks, scratchRandom, scratchParts);
         }
         return builder.build();
+    }
+
+    private static BlockStateModelSet resolveLiveModelSet() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            return (mc != null && mc.getModelManager() != null) ? mc.getModelManager().getBlockStateModelSet() : null;
+        } catch (Throwable _) {
+            return null;
+        }
     }
 
     static boolean isClientModelSetReady() {
@@ -123,7 +155,8 @@ public final class BlockStateDescriptorBaker {
             MacroMaskRegistry macroMasks,
             CompiledLodTable lodTable,
             BlockStateLookupCache lookups) {
-        bakeSingleState(builder, stateId, state, materials, macroMasks, lodTable, lookups, null, null);
+        bakeSingleState(builder, stateId, state, materials, macroMasks, lodTable, lookups,
+                null, null, null, null, null, null, null, null);
     }
 
     private static void bakeSingleState(
@@ -135,16 +168,34 @@ public final class BlockStateDescriptorBaker {
             CompiledLodTable lodTable,
             BlockStateLookupCache lookups,
             Map<ProxyMatKey, ResolvedProxyMats> proxyMatCache,
-            Map<SpriteContents, Integer> spriteMeanCache) {
+            Map<SpriteContents, Integer> spriteMeanCache,
+            BlockStateModelSet liveModelSet,
+            BlockProfileRegistry profiles,
+            Custom3DModelCache custom3DModels,
+            CutoutSpriteMaskCache cutoutSpriteMasks,
+            RandomSource scratchRandom,
+            List<BlockStateModelPart> scratchParts) {
         if (state.isAir()) {
-            builder.set(stateId,
-                    BlockStateFlagBit.AIR.mask() | BlockStateFlagBit.LIGHT_PERMEABLE.mask(),
-                    0, 0, 0.0f, 0, 0, 0, 0, 0.0f, 0.0f);
+            int airFlags = BlockStateFlagBit.AIR.mask() | BlockStateFlagBit.LIGHT_PERMEABLE.mask()
+                    | (liveModelSet != null ? BlockStateFlagBit.MODEL_FLAGS_BAKED.mask() : 0);
+            builder.set(stateId, airFlags, 0, 0, 0.0f, 0, 0, 0, 0, 0.0f, 0.0f);
             return;
         }
         Block block = state.getBlock();
         Identifier blockId = BuiltInRegistries.BLOCK.getKey(block);
         int flags = classifyBlockFlags(state, block, blockId, null);
+        if (liveModelSet != null) {
+            flags |= BlockStateFlagBit.MODEL_FLAGS_BAKED.mask();
+            BlockRenderProfile profile = profiles.resolve(state);
+            if (profile.streamRoute() == BlockRenderProfile.StreamRoute.STREAM0_SOLID
+                    && custom3DModels.isCustom3DModel(state, liveModelSet, scratchRandom, scratchParts)) {
+                flags |= BlockStateFlagBit.CUSTOM_3D_MODEL.mask();
+            }
+            if (cutoutSpriteMasks.bakeVolumetricHighFillCutout(
+                    state, profile, liveModelSet, scratchRandom, scratchParts)) {
+                flags |= BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.mask();
+            }
+        }
         int emission = state.getLightEmission() & 0xF;
         int topMatId = 0;
         int sideMatId = 0;

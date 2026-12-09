@@ -8,6 +8,7 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
@@ -43,8 +44,15 @@ public final class CutoutSpriteMaskCache {
 
     private final ConcurrentHashMap<String, byte[]> spriteAlphaCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<SpriteContents, Boolean> spriteNoZeroAlphaCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<SpriteContents, Float> spriteOpaqueRatioCache = new ConcurrentHashMap<>();
     private final AtomicReference<CacheGeneration> cacheGen = new AtomicReference<>();
+    private final AtomicLong volumetricLookupCounter = new AtomicLong();
     private final Object cacheGenLock = new Object();
+
+    /** Returns the number of runtime volumetric cutout CHM lookups executed against this cache. */
+    public long volumetricLookupCount() {
+        return volumetricLookupCounter.get();
+    }
 
     private static Field findOriginalImageField() {
         try {
@@ -62,6 +70,7 @@ public final class CutoutSpriteMaskCache {
     public void clearCache() {
         spriteAlphaCache.clear();
         spriteNoZeroAlphaCache.clear();
+        spriteOpaqueRatioCache.clear();
         synchronized (cacheGenLock) {
             cacheGen.set(null);
         }
@@ -113,6 +122,7 @@ public final class CutoutSpriteMaskCache {
                 || profile.cutoutLodTagOverride() >= 0) {
             return false;
         }
+        volumetricLookupCounter.incrementAndGet();
         CacheGeneration gen = generationFor(registry);
         Boolean cached = gen.volumetricCutouts().get(state);
         if (cached != null) {
@@ -181,6 +191,100 @@ public final class CutoutSpriteMaskCache {
         }
         return ratioCount > 0
                 && PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(ratioSum / ratioCount);
+    }
+
+    /**
+     * Reload-time direct volumetric high-fill cutout classification (zero {@link MacroMaskRegistry}
+     * dependency) baked into {@link dev.voxelc.core.world.BlockStateFlagBit#VOLUMETRIC_HIGH_FILL_CUTOUT}.
+     */
+    boolean bakeVolumetricHighFillCutout(
+            BlockState state,
+            BlockRenderProfile profile,
+            BlockStateModelSet modelSet,
+            RandomSource random,
+            List<BlockStateModelPart> scratchParts
+    ) {
+        if (state == null
+                || profile == null
+                || modelSet == null
+                || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
+                || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
+                || profile.emissive()
+                || profile.cutoutLodTagOverride() >= 0
+                || !state.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
+            return false;
+        }
+        BlockStateModel model = modelSet.get(state);
+        if (model == null) {
+            return false;
+        }
+        scratchParts.clear();
+        random.setSeed(42L);
+        model.collectParts(random, scratchParts);
+        if (scratchParts.isEmpty()) {
+            return false;
+        }
+        float ratioSum = 0.0f;
+        int ratioCount = 0;
+        for (BlockStateModelPart part : scratchParts) {
+            for (int d = -1; d < ALL_DIRECTIONS.length; d++) {
+                Direction dir = d < 0 ? null : ALL_DIRECTIONS[d];
+                for (BakedQuad q : part.getQuads(dir)) {
+                    if (q.materialInfo().layer() != null
+                            && q.materialInfo().layer() != ChunkSectionLayer.CUTOUT) {
+                        continue;
+                    }
+                    TextureAtlasSprite sprite = q.materialInfo().sprite();
+                    if (sprite == null || sprite.contents() == null || sprite.contents().isAnimated()) {
+                        continue;
+                    }
+                    float ratio = spriteOpaqueRatio(sprite.contents());
+                    if (ratio >= 0.0f) {
+                        ratioSum += ratio;
+                        ratioCount++;
+                    }
+                }
+            }
+        }
+        return ratioCount > 0 && PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(ratioSum / ratioCount);
+    }
+
+    private float spriteOpaqueRatio(SpriteContents contents) {
+        Float cached = spriteOpaqueRatioCache.get(contents);
+        if (cached != null) {
+            return cached;
+        }
+        float ratio = computeSpriteOpaqueRatio(contents);
+        spriteOpaqueRatioCache.putIfAbsent(contents, ratio);
+        return ratio;
+    }
+
+    private static float computeSpriteOpaqueRatio(SpriteContents contents) {
+        if (ORIGINAL_IMAGE_FIELD == null) {
+            return -1.0f;
+        }
+        try {
+            if (!(ORIGINAL_IMAGE_FIELD.get(contents) instanceof NativeImage img)) {
+                return -1.0f;
+            }
+            int w = Math.min(contents.width(), img.getWidth());
+            int h = Math.min(contents.height(), img.getHeight());
+            if (w <= 0 || h <= 0) {
+                return -1.0f;
+            }
+            int opaque = 0;
+            int total = w * h;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    if (((img.getPixel(x, y) >>> 24) & 0xFF) >= 128) {
+                        opaque++;
+                    }
+                }
+            }
+            return (float) opaque / (float) total;
+        } catch (ReflectiveOperationException _) {
+            return -1.0f;
+        }
     }
 
     /**

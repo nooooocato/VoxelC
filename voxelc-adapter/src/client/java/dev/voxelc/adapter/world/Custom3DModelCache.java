@@ -2,6 +2,7 @@ package dev.voxelc.adapter.world;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
@@ -25,6 +26,12 @@ public final class Custom3DModelCache {
     private static final float PLANE_EPS = 1e-3f;
 
     private final ConcurrentHashMap<BlockState, Boolean> custom3dByState = new ConcurrentHashMap<>();
+    private final AtomicLong lookupCounter = new AtomicLong();
+
+    /** Returns the number of runtime CHM lookups executed against this cache. */
+    public long lookupCount() {
+        return lookupCounter.get();
+    }
 
     /** Clears all cached model geometry classifications on resource-pack reload. */
     public void clearCache() {
@@ -44,6 +51,7 @@ public final class Custom3DModelCache {
         if (state == null || modelSet == null) {
             return false;
         }
+        lookupCounter.incrementAndGet();
         Boolean cached = custom3dByState.get(state);
         if (cached != null) {
             return cached;

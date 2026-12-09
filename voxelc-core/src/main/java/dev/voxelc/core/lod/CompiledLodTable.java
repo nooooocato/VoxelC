@@ -119,6 +119,16 @@ public record CompiledLodTable(
         return gpuProfiles.clone();
     }
 
+    /** Zero-allocation profile count accessor (avoids cloning {@link #gpuProfiles()} in hot loops). */
+    public int gpuProfileCount() {
+        return gpuProfiles.length;
+    }
+
+    /** Zero-allocation action-flags accessor for profile {@code pid}. */
+    public int gpuProfileActionFlags(int pid) {
+        return (pid >= 0 && pid < gpuProfiles.length) ? gpuProfiles[pid].actionFlags() : 0;
+    }
+
     @Override
     public int[] slotSurvivalBuckets() {
         return slotSurvivalBuckets.clone();

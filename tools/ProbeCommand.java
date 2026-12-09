@@ -157,11 +157,12 @@ public final class ProbeCommand {
     private record SemanticOutcome(boolean passed, String json) { }
 
     private static SemanticOutcome runB1OceanProbe(HttpClient http, int port) throws Exception {
-        // eyeY = 96.6 (dy=33.7m above sea level 62.9), pitch=20 -> y=660 (~48m LOD0), y=430 (~77m LOD1), y=310 (~130m LOD2)
-        lockPoseAndSteady(http, port, 0.5, 95.0, 0.5, 35.0, 20.0, true);
+        // 25m out along yaw=35 over uniform y=48 deep ocean (avoids coastal y=54 sandbar); eyeY=77.6 gives
+        // dy=21.6m to secY=3 center so y=700 has 3D dist 28.8m < R0-32m (hysteresis-free LOD 0 -> 1 -> 2).
+        lockPoseAndSteady(http, port, -14.0, 76.0, 21.0, 35.0, 15.0, true);
         waitUntilPixelLoaded(http, port, 640, 540, 15_000L);
         waitForPendingZero(http, port, 15_000L);
-        int[] probeYs = {620, 560, 520, 480, 450, 420, 380, 340, 310, 290};
+        int[] probeYs = {700, 640, 560, 480, 420, 360, 320, 300, 290, 280};
         double maxDeltaY = 0.0;
         double maxDeltaE = 0.0;
         float[][] firstRgbByLod = new float[4][];

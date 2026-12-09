@@ -55,8 +55,7 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
 
     let secDelta = meta.sectionCoord - frame.camSectionAndSlots.xyz;
     let originCamRel = float3(secDelta) * 16.0 - frame.camFracAndMaxDist.xyz;
-    let sectionLod = getSectionLod(meta);
-    let sectionExtent = sectionLod <= 4u ? 16.0 : (16.0 * float(1u << sectionLod));
+    let sectionExtent = 16.0;
     g_SectionOriginCamRel = originCamRel;
     g_GeneralQuadOffset = meta.generalQuadOffset;
 

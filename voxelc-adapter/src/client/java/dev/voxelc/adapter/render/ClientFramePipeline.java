@@ -32,6 +32,7 @@ import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.nio.file.Path;
@@ -93,7 +94,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final Supplier<HostGraphicsPort.SamplerImageHandles> blockAtlasSupplier;
     private final FrameContext frameContext = new FrameContext();
     private final CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
-    private final float[] clipmapRingRadiiScratch = new float[6];
+    private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
     private final VclodRegionDiskCache vclodDiskCache;
     private final long startNanos;
 

@@ -37,7 +37,7 @@ public final class WorldStreamingScheduler {
     private int camSecX;
     private int camSecY;
     private int camSecZ;
-    private float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f, 3072f, 6144f};
+    private float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f};
 
     // Zero-allocation top-K selection scratch buffers and per-poll state (main thread only).
     private final long[] bestKeys = new long[MAX_POLL_BATCH];
@@ -99,7 +99,7 @@ public final class WorldStreamingScheduler {
         this.camSecY = Math.floorDiv((int) Math.floor(camY), 16);
         this.camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         velocityPredictor.update(camX, camY, camZ, dtSeconds);
-        if (clipmapRingRadiiBlocks != null && clipmapRingRadiiBlocks.length >= 6) {
+        if (clipmapRingRadiiBlocks != null && clipmapRingRadiiBlocks.length >= 4) {
             this.lodRingRadiiBlocks = clipmapRingRadiiBlocks;
         }
         reconcileResidentLodsIfMoved();
@@ -280,26 +280,26 @@ public final class WorldStreamingScheduler {
         return emitted;
     }
 
-    /** Selects target Clipmap LOD {@code [0..5]} from 3D Euclidean camera distance in blocks. */
+    /** Selects target Clipmap LOD {@code [0..3]} from 3D Euclidean camera distance in blocks. */
     public byte selectTargetLod(double dist3dBlocks) {
         return selectTargetLod(dist3dBlocks, -1);
     }
 
     /**
-     * Selects target Clipmap LOD {@code [0..5]} using the bound {@link LodRingSelector}
+     * Selects target Clipmap LOD {@code [0..3]} using the bound {@link LodRingSelector}
      * when present (enforcing {@code >= 2}-chunk hysteresis around {@code currentLod}).
      */
     public byte selectTargetLod(double dist3dBlocks, int currentLod) {
         LodRingSelector selector = lodRingSelector;
         if (selector != null) {
-            return (byte) selector.selectLodWithHysteresis(dist3dBlocks, currentLod);
+            return (byte) Math.clamp(selector.selectLodWithHysteresis(dist3dBlocks, currentLod), 0, 3);
         }
-        for (int lod = 0; lod < 5; lod++) {
+        for (int lod = 0; lod < 3; lod++) {
             if (dist3dBlocks <= lodRingRadiiBlocks[lod]) {
                 return (byte) lod;
             }
         }
-        return 5;
+        return 3;
     }
 
     private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {
@@ -375,7 +375,7 @@ public final class WorldStreamingScheduler {
                 distScore = (long) (distScore * (1.0 - 0.45 * cosAngle));
             }
             if (targetLod > 0) {
-                long coarseTier = (long) (6 - targetLod) * 2_000_000L;
+                long coarseTier = (long) (4 - targetLod) * 2_000_000L;
                 return 10_000_000L + coarseTier + distScore;
             }
             return 30_000_000L + distScore;

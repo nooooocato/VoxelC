@@ -34,7 +34,7 @@ final class ClipmapLodAndDownsamplerTest {
     void clipmapLodManagerCoversFullHeightDuringHighAltitudeFlightAndEnforcesTwoChunkHysteresis() {
         ConfigTable cfg = ConfigTable.defaults();
         cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
-        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 5, ConfigKey.LAYER_SESSION);
+        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
 
         ClipmapVolume3DManager vol3d = new ClipmapVolume3DManager((_, _, _, _, _, _, _, _, _) -> { });
         ClipmapLodManager mgr = new ClipmapLodManager();
@@ -47,7 +47,7 @@ final class ClipmapLodAndDownsamplerTest {
                 "2D XZ cylindrical coverage must never evict ground below Y=500 high-altitude flight");
         // 2. 3D Euclidean distance from Y=500 to Y=72 is ~428m -> ground shifts cleanly to LOD >= 1!
         int groundLod = mgr.selectSectionLod(0, 4, 0, -1);
-        assertTrue(groundLod >= 1 && groundLod <= 5,
+        assertTrue(groundLod >= 1 && groundLod <= 3,
                 "High-altitude ground must smoothly select LOD >= 1 via 3D distance, got " + groundLod);
         // 3. ClipmapVolume3D volCenterY[0] stays terrain-anchored (NOT centered at Y=500 empty sky)!
         assertTrue(vol3d.volumeCenterYBlocks(0) < 320,
@@ -71,7 +71,7 @@ final class ClipmapLodAndDownsamplerTest {
         // 5. Saturated render distance (e.g. 16 chunks = 256m at 720p) must NOT skip straight to LOD 5!
         ConfigTable cfg16 = ConfigTable.defaults();
         cfg16.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 16, ConfigKey.LAYER_SESSION);
-        cfg16.setInt(ConfigKey.CLIPMAP_MAX_LOD, 5, ConfigKey.LAYER_SESSION);
+        cfg16.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
         ClipmapLodManager mgr16 = new ClipmapLodManager();
         mgr16.updateFrame(cfg16, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
         assertEquals(1, mgr16.effectiveActiveMaxLod(),
@@ -329,7 +329,7 @@ final class ClipmapLodAndDownsamplerTest {
     void worldStreamingSchedulerRefinesResidentAndCoarseEmptySectionsWhenCameraApproaches() {
         ConfigTable cfg = ConfigTable.defaults();
         cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 32, ConfigKey.LAYER_SESSION);
-        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 5, ConfigKey.LAYER_SESSION);
+        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
         ClipmapLodManager mgr = new ClipmapLodManager();
         mgr.updateFrame(cfg, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
         float r0 = mgr.ringOuterRadiusBlocks(0);
@@ -337,8 +337,8 @@ final class ClipmapLodAndDownsamplerTest {
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
         scheduler.setLodRingSelector(mgr::selectLodWithHysteresis);
         float[] radii = {
-                mgr.ringOuterRadiusBlocks(0), mgr.ringOuterRadiusBlocks(1), mgr.ringOuterRadiusBlocks(2),
-                mgr.ringOuterRadiusBlocks(3), mgr.ringOuterRadiusBlocks(4), mgr.ringOuterRadiusBlocks(5)
+                mgr.ringOuterRadiusBlocks(0), mgr.ringOuterRadiusBlocks(1),
+                mgr.ringOuterRadiusBlocks(2), mgr.ringOuterRadiusBlocks(3)
         };
         scheduler.updateCamera(0.0, 64.0, 0.0, 0.016, radii);
 

@@ -123,7 +123,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
     let originCamRel = float3(secDelta) * 16.0 - camFracAndMaxDist.xyz;
     let sectionLod = getSectionLod(meta);
     let lodScale = float(1u << sectionLod);
-    let sectionExtent = sectionLod <= 4u ? 16.0 : (16.0 * lodScale);
+    let sectionExtent = 16.0;
     g_LodScale = lodScale;
     g_SectionOriginCamRel = originCamRel;
     g_VoxelQuadOffset = meta.voxelQuadOffset;

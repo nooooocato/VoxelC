@@ -72,7 +72,7 @@ final class WorldStreamingAndSnapshotTest {
     @Test
     void schedulerPrioritizesNearEditsThenCoarseBeforeFineAndVelocityConeDuringElytraFlight() {
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
-        float[] ringRadii = {96f, 192f, 384f, 768f, 1536f, 3072f};
+        float[] ringRadii = {96f, 192f, 384f, 768f};
 
         // Simulate steady elytra flight toward -Z at 40 blocks/s.
         double z = 0.0;

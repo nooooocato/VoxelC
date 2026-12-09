@@ -121,9 +121,9 @@ public final class MacroVoxelDownsampler {
         }
     }
 
-    /** Beer-Lambert canopy survival threshold {@code tau(L)} for Clipmap ring {@code lod ∈ [1..5]}. */
+    /** Beer-Lambert canopy survival threshold {@code tau(L)} for Clipmap ring {@code lod ∈ [1..3]}. */
     public static float canopyThresholdForLod(int lodLevel) {
-        int l = Math.clamp(lodLevel, 1, 5);
+        int l = Math.clamp(lodLevel, 1, 3);
         return 0.28f + 0.03f * (l - 1);
     }
 
@@ -153,7 +153,7 @@ public final class MacroVoxelDownsampler {
     ) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
-        int lod = Math.clamp(lodLevel, 1, 4);
+        int lod = Math.clamp(lodLevel, 1, 3);
         int cellDim = 1 << lod;
         int cellsPerAxis = 16 / cellDim;
         int slice = cellDim * cellDim;
@@ -297,10 +297,6 @@ public final class MacroVoxelDownsampler {
 
         double floraWeightedSum;
         double floraR, floraG, floraB, floraColorW;
-
-        double aboveCanopySigma;
-        double aboveCanopyR, aboveCanopyG, aboveCanopyB;
-        int aboveCanopyCount;
 
         CellAccum(int n) {
             this.n = n;
@@ -498,14 +494,6 @@ public final class MacroVoxelDownsampler {
                     || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)) {
                 acc.addFlora(tinted ? multiplyArgb(argb, grassTintArgb) : argb,
                         descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
-            } else if (lodLevel >= 4 && BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)) {
-                int leafArgb = tinted ? multiplyArgb(argb, foliageTintArgb) : argb;
-                float alpha = Math.clamp(descriptors.opaqueRatio(sid), 0.15f, 0.99f);
-                acc.aboveCanopySigma += -Math.log(1.0 - alpha);
-                acc.aboveCanopyR += (leafArgb >>> 16) & 0xFF;
-                acc.aboveCanopyG += (leafArgb >>> 8) & 0xFF;
-                acc.aboveCanopyB += leafArgb & 0xFF;
-                acc.aboveCanopyCount++;
             }
         }
     }
@@ -641,19 +629,6 @@ public final class MacroVoxelDownsampler {
             }
         }
 
-        // LOD 4..5 sparse canopy-to-terrain top-splat
-        if (lodLevel >= 4 && acc.aboveCanopySigma > 0.0 && acc.aboveCanopyCount > 0) {
-            int avgAboveCanopy = packRgb(
-                    (int) Math.round(acc.aboveCanopyR / acc.aboveCanopyCount),
-                    (int) Math.round(acc.aboveCanopyG / acc.aboveCanopyCount),
-                    (int) Math.round(acc.aboveCanopyB / acc.aboveCanopyCount));
-            float canopyW = (float) (1.0 - Math.exp(-acc.aboveCanopySigma / (double) acc.slice));
-            volumeAlbedo = lerpArgb(volumeAlbedo, avgAboveCanopy, Math.clamp(canopyW * 0.85f, 0.0f, 0.90f));
-            topColor = volumeAlbedo;
-            topTinted = true;
-            splatted = true;
-        }
-
         float opacity = Math.clamp(solidFill * 1.25f, 0.5f, 1.0f);
         return new MacroCell(
                 true, topMat, sideMat,
@@ -666,8 +641,9 @@ public final class MacroVoxelDownsampler {
      * grid of {@link MacroCell}s without halo neighbor culling (for direct unit testing).
      */
     public static DownsampledSection emitMacroQuads(int lodLevel, MacroCell[] cells16x16x16) {
+        int lod = Math.clamp(lodLevel, 1, 3);
         return emitMacroQuadsInternal(
-                lodLevel, cells16x16x16, 16, 1 << Math.clamp(lodLevel, 1, 4),
+                lod, cells16x16x16, 16, 1 << lod,
                 null, null, SectionVisibilityBuilder.ALL_VISIBLE);
     }
 

@@ -40,7 +40,7 @@ public enum ConfigKey {
             fBits(1.0f), fBits(0.25f), fBits(4.0f), ReloadImpact.NONE, Layers.PACK_RUNTIME, false),
     CLIPMAP_LOD_SCALE("clipmapLodScale", "clipmapLod.scale", Kind.FLOAT,
             fBits(1.0f), fBits(0.25f), fBits(4.0f), ReloadImpact.NONE, Layers.PACK_RUNTIME, false),
-    CLIPMAP_MAX_LOD("clipmapMaxLod", "clipmapLod.maxLod", Kind.INT, 5, 0, 5,
+    CLIPMAP_MAX_LOD("clipmapMaxLod", "clipmapLod.maxLod", Kind.INT, 3, 0, 3,
             ReloadImpact.NONE, Layers.SOLVER_RUNTIME, false),
     CLIPMAP_DISABLE_VANILLA_FOG("clipmapDisableVanillaFog", "clipmapLod.disableVanillaFog", Kind.BOOL, 1, 0, 1,
             ReloadImpact.NONE, Layers.RUNTIME, false),

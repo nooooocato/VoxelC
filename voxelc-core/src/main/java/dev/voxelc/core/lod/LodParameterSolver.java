@@ -6,7 +6,7 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 
 /**
  * Stateless, zero-allocation 3-domain optical LOD solver coupling texture mipmap sampling,
- * Stream-1 Micro-LOD, and Clipmap Voxel LOD ({@code 0..5}) to screen-space focal pixels
+ * Stream-1 Micro-LOD, and Clipmap Voxel LOD ({@code 0..3}) to screen-space focal pixels
  * {@code f_y = 0.5 * H * |P_11|} and master perceptual error {@code quality.errorPx}.
  */
 public final class LodParameterSolver {
@@ -15,8 +15,8 @@ public final class LodParameterSolver {
     public static final float REFERENCE_FOCAL_PX = 1028.3f;
     /** Reference perceptual error threshold in pixels matching {@link ConfigKey#QUALITY_ERROR_PX} default. */
     public static final float REFERENCE_ERROR_PX = 1.5f;
-    /** Number of Clipmap Voxel LOD cascades ({@code LOD 0..5}). */
-    public static final int CLIPMAP_CASCADE_COUNT = 6;
+    /** Number of Clipmap Voxel LOD cascades ({@code LOD 0..3}, single source from {@link ConfigKey#CLIPMAP_MAX_LOD}). */
+    public static final int CLIPMAP_CASCADE_COUNT = ConfigKey.CLIPMAP_MAX_LOD.maxBits() + 1;
 
     private LodParameterSolver() { }
 

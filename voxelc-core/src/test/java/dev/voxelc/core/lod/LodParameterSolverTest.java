@@ -71,7 +71,6 @@ final class LodParameterSolverTest {
         float[] capped = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
         LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, 1440, p11, capped);
         assertEquals(capped[2], capped[3], 1e-6f);
-        assertEquals(capped[2], capped[5], 1e-6f);
     }
 
     @Test

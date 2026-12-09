@@ -6,18 +6,18 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import java.util.Objects;
 
 /**
- * 2D XZ cylindrical full-height Clipmap Voxel LOD manager ({@code LOD 0..5}, {@code FR-5}).
+ * 2D XZ cylindrical full-height Clipmap Voxel LOD manager ({@code LOD 0..3}, {@code FR-5}).
  *
  * <p>Covers every world section vertically across {@code [minSecY..maxSecY]} within the 2D XZ
  * horizon {@code R_max}, selecting each section's Clipmap ring via 3D Euclidean distance with a
  * {@code >= 2}-chunk ({@code 32}-block) hysteresis band driven by {@link LodParameterSolver}.
- * High-altitude flight ({@code Y = 320..1000}) smoothly shifts ground below to {@code LOD 1/2}
+ * High-altitude flight ({@code Y = 320..1000}) smoothly shifts ground below to {@code LOD 1..3}
  * without ever evicting the ground beneath the player, and feeds terrain-anchored vertical bounds
  * into {@link ClipmapVolume3DManager}.
  */
 public final class ClipmapLodManager {
 
-    /** Number of Clipmap LOD cascades ({@code 0..5}). */
+    /** Number of Clipmap LOD cascades ({@code 0..3}). */
     public static final int CASCADE_COUNT = LodParameterSolver.CLIPMAP_CASCADE_COUNT;
 
     /** Minimum hysteresis band in blocks ({@code 2} chunks = {@code 32} blocks) preventing ring thrashing. */

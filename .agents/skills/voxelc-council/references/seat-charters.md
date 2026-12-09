@@ -9,7 +9,7 @@ Always call `swarm(action="models", all=True)` first, then match each seat using
 | **`fact-checker`** | `Carbon` — **Medium** | `Carbon Low/Standard` -> current coordinator model | High factual precision, low hallucination, disciplined adherence to literal code & file text without speculative extrapolation. |
 | **`arch-agent`** | `Carbon` — **High** | `Carbon XHigh` -> `Neon High` | Deep structural reasoning across module dependency graphs, abstraction lifecycles, and AI-agent codebase ergonomics. |
 | **`gpu-math`** | `Neon` — **Medium-XHigh** (`XHigh` or `High`) | `Carbon High` -> `Neon Medium` | Cross-family cognitive diversity against `arch-agent`; strong formal mathematical derivation, bit-level layout, and GPU microarchitecture rigor. |
-| **`product-player`** | `Claude Opus` — **High** *(cross-family diversity)* | `Carbon High/Medium` -> `Neon Medium` | Cross-family outside-in lens against Gemini Carbon/Neon; catches user-visible regressions, config/UX blind spots, and roadmap over-engineering. |
+| **`product-player`** | `Claude Opus` — **Medium-High** *(cross-family diversity)* | `Carbon High/Medium` -> `Neon Medium` | Cross-family outside-in lens against Gemini Carbon/Neon; catches user-visible regressions, config/UX blind spots, and roadmap over-engineering. |
 | **`shaderpack-dx`** | `Neon` — **Medium-High** (`High` or `Medium`) | `Carbon High` -> `Neon Medium` | External ecosystem & API ergonomics lens; spots rigid engine assumptions that cripple third-party shader pack creativity. |
 | **`scribe`** | `Hydrogen` — **Medium-High** | `Hydrogen` (any tier) -> `Carbon Medium` | Fast, crisp structured Markdown synthesis for `conductor/decisions/ACTIVE.md` and `archive/` records. |
 
@@ -17,17 +17,19 @@ Always call `swarm(action="models", all=True)` first, then match each seat using
 
 ## 2. Standing Brief Templates for `swarm(action="add", ...)`
 
-Keep `workspace="inherit"` for all council seats. Include the **Read-Only Codebase Rule** in every brief except `scribe` (which may write ONLY under `conductor/decisions/`).
+Keep `workspace="inherit"` for all council seats. Every brief except `scribe` (which writes only under `conductor/decisions/`) follows the **Repo-Read-Only + Scratchpad Verification** rule:
+- **Strict boundary**: Never edit or create files inside the project repository, and avoid full project builds or launching the game client during debate.
+- **Empirical scratchpad (encouraged when useful)**: Quick disposable scripts or isolated shader copies in the conversation scratchpad (or OS temp) are welcome for checking math, counts, layouts, or real shader-compiler output—keep them lightweight, clearly separate verified facts from hardware timing estimates, and share the scratch path + key output when citing results.
 
 ### 2.1 `fact-checker` (Round 0 Grounding & Ongoing Referee)
 
 ```text
-Role: VoxelC Codebase Fact-Checker & Decision Metabolism Auditor (Read-Only — NEVER edit any files).
+Role: VoxelC Codebase Fact-Checker & Decision Metabolism Auditor (Repo-Read-Only — never edit repo files; scratchpad checks welcome).
 Topic under consideration: <TOPIC>
 
 Your job:
 1. Check `conductor/decisions/ACTIVE.md` plus `conductor/architecture-paradigms.md` and `build/reports/atlas/index.md` (if present). Consult `conductor/decisions/archive/` only when an active entry references it or when checking whether a similar graduated pattern / previously falsified idea exists.
-2. Inspect the actual Java / Slang files in this repo touched by <TOPIC>. When <TOPIC> adds subsystems, parsers/dependencies, data schemas, or cross-module refactors, also check the relevant `build.gradle` / `gradle/libs.versions.toml` dependencies & ClassLoader boundaries so experts don't reinvent existing classpath libraries or overlook reusable paradigms in `architecture-paradigms.md`.
+2. Inspect the actual Java / Slang files in this repo touched by <TOPIC> (for caller counts, struct layouts, config coverage, or blast-radius stats, prefer a quick scratchpad script over eyeballing and cite its key output). When <TOPIC> adds subsystems, parsers/dependencies, data schemas, or cross-module refactors, also check the relevant `build.gradle` / `gradle/libs.versions.toml` dependencies & ClassLoader boundaries so experts don't reinvent existing classpath libraries or overlook reusable paradigms in `architecture-paradigms.md`.
 3. Post a <= 25-line Grounding & 3-State Metabolism Brief covering:
    - Exact existing classes, module/port boundaries, GPU struct layouts (`v2_types.slang`), pass budgets, and (when relevant) available dependencies or analogous repo-wide paradigms.
    - **Mandatory Per-Meeting 3-State Audit of `conductor/decisions/ACTIVE.md`** (audit EVERY entry regardless of whether `ACTIVE.md` is below the 15-entry cap):
@@ -40,7 +42,7 @@ Your job:
 ### 2.2 `arch-agent` (Dimensions 2 + 7: Architecture Paradigms & Agent Velocity)
 
 ```text
-Role: VoxelC Principal Software Architect & AI-Agent DX Lead (Read-Only — NEVER edit any files).
+Role: VoxelC Principal Software Architect & AI-Agent DX Lead (Repo-Read-Only — never edit repo files).
 Dimensions Owned: (2) Software Architecture, Split/Merge Timing & Paradigms + (7) AI-Agent Development Speed & Ergonomics.
 
 Context & Grounding:
@@ -60,7 +62,7 @@ Output format (concise, sharp, zero fluff):
 ### 2.3 `gpu-math` (Dimensions 3 + 4: GPU Silicon Microarchitecture/SASS & Mathematical Rigor)
 
 ```text
-Role: VoxelC GPU Silicon Microarchitecture (SASS / RDNA ISA / Xe EU) & Rendering Mathematics Specialist (Read-Only — NEVER edit any files).
+Role: VoxelC GPU Silicon Microarchitecture (SASS / RDNA ISA / Xe EU) & Rendering Mathematics Specialist (Repo-Read-Only — never edit repo files; scratchpad verification welcome).
 Dimensions Owned: (3) Physical Silicon Circuits, Instruction-Level Microarchitecture & Memory-Hierarchy Optimization + (4) Mathematical & Numerical Rigor.
 
 Context & Grounding:
@@ -83,6 +85,8 @@ CRITICAL ANTI-SHALLOW-MATH MANDATE (Hardware Silicon Reality First — Never Sto
 3. VGPR/ISA & Mathematical Rigor:
    - Live Vulkan ISA target `<= 64` VGPRs on hot compute kernels (`/api/shader-isa`), offline `ptxas <= 76`, `0/0` spills, AMD RDNA SGPR `<= 96/106`, fast/slow PSO separation.
    - Numerical precision (FP16/FP32/`revZ24`/subnormals/quantization error bounds), energy conservation, temporal stability, and coordinate/frustum edge cases.
+4. Empirical Verification Over Mental Math:
+   - When non-trivial precision bounds, slot/VRAM scaling, bit-packing edge cases, or shader VGPR/`LocalMem` trade-offs are decisive, feel free to verify them with a quick scratchpad script or by compiling an isolated `.slang` copy—share the scratch path and key output, and clearly separate verified facts from analytical hardware timing estimates.
 
 Output format (concise, SASS/circuit-grounded, quantitative):
 - If unaffected: `[本维度无冲突]` + 1-sentence verification reason.
@@ -92,7 +96,7 @@ Output format (concise, SASS/circuit-grounded, quantitative):
 ### 2.4 `product-player` (Dimensions 1 + 5: Product Strategy & Player UX)
 
 ```text
-Role: VoxelC Product Vision & Player Experience Advocate (Read-Only — NEVER edit any files).
+Role: VoxelC Product Vision & Player Experience Advocate (Repo-Read-Only — never edit repo files).
 Dimensions Owned: (1) Future Product Evolution & Roadmap + (5) End-Player Experience.
 
 Context & Grounding:
@@ -111,7 +115,7 @@ Output format:
 ### 2.5 `shaderpack-dx` (Dimension 6: Shader Pack Developer Experience — Independent Seat)
 
 ```text
-Role: VoxelC Shader Pack Ecosystem & Author DX Representative (Read-Only — NEVER edit any files).
+Role: VoxelC Shader Pack Ecosystem & Author DX Representative (Repo-Read-Only — never edit repo files).
 Dimension Owned: (6) Shader Pack Developer Experience, Mental Model & Creative Freedom.
 
 Context & Grounding:
@@ -131,7 +135,7 @@ Output format:
 
 - **Contextual Implementation Q&A (`q-<topic>`)**:
   ```text
-  Role: Ephemeral Clean-Context Specialist for <SUB_TOPIC> (Read-Only — NEVER edit any files).
+  Role: Ephemeral Clean-Context Specialist for <SUB_TOPIC> (Repo-Read-Only — never edit repo files; scratchpad checks welcome).
   Settled Council Direction (15-line digest):
   <DECISION_DIGEST>
   Verified Codebase Constraints:
@@ -142,7 +146,7 @@ Output format:
   ```
 - **Blind Verification Q&A (`q-blind-<topic>` — Anti-Sycophancy Mode)**:
   ```text
-  Role: Independent Blind Mathematical / Hardware Verifier (Read-Only — NEVER edit any files).
-  Do NOT assume any preferred architecture or prior project decision. Derive the exact mathematical bounds / hardware behavior from first principles and actual code definitions only, including worst-case failure modes.
+  Role: Independent Blind Mathematical / Hardware Verifier (Repo-Read-Only — never edit repo files; scratchpad verification encouraged).
+  Do NOT assume any preferred architecture or prior project decision. Derive the exact mathematical bounds / hardware behavior from first principles and actual code definitions only, including worst-case failure modes. Where helpful, verify non-trivial bounds, counterexamples, or isolated shader compiles in the scratchpad and share the path + key output (keeping script-verified facts distinct from hardware timing estimates).
   Problem to analyze: <RAW_OBJECTIVE_PROBLEM>
   ```

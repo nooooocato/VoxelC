@@ -16,9 +16,10 @@ description: >-
 ## 1. Scope & Non-Negotiable Guardrails
 
 1. **Strictly User-Triggered**: Activate this workflow ONLY when the user explicitly asks to convene the council / expert panel (e.g., `/voxelc-council`, "开启议会", "召开专家会", "让专家讨论一下"). Never hijack normal coding or debugging requests.
-2. **Advisory vs. Execution Separation ("参谋部与施工队分离")**:
-   - During a council session, **neither you (the Front-Desk Coordinator) nor any background worker may modify production or test source code** (`*.java`, `*.slang`, `*.js`, `*.gradle*`).
-   - Permitted file writes are strictly confined to `conductor/decisions/**` (via `scribe` after the user makes a decision) and — **only if the user explicitly confirms at final wrap-up** — syncing notes/specs into `conductor/tracks/**`.
+2. **Advisory vs. Execution Separation — Repo-Read-Only + Scratchpad Verification ("仓库只读 + 沙箱实证")**:
+   - **Hard Boundary (Repository)**: During a council session, **neither the Coordinator nor any worker may modify production/test/build files** (`*.java`, `*.slang`, `*.js`, `*.gradle*`) or dirty `git status`. Permitted repository writes are strictly limited to `conductor/decisions/**` (via `scribe` after the user rules) and — only with explicit user confirmation — syncing notes/specs into `conductor/tracks/**`.
+   - **Guiding Practice (Isolated Scratchpad)**: To avoid relying on mental arithmetic or eyeballing, seats are encouraged to run quick, disposable verification scripts or compile isolated shader copies inside the conversation's scratch directory (or OS temp) — e.g., checking precision bounds, bit-packing edge cases, slot/memory scaling, exact symbol/caller counts, or real shader-compiler VGPR/`LocalMem` output.
+   - **Verification Hygiene**: Keep checks lightweight and non-intrusive (avoid full project builds, launching the game client, or heavy background runs during debate); clearly distinguish empirically verified facts (math/counts/compiler output) from analytical hardware timing estimates rather than treating rough script timings as real JVM/GPU latency; and reference the scratch file and key output when citing computed numbers so peers can verify them.
 3. **Explicit Native `swarm` Authorization**:
    - This skill explicitly authorizes and instructs you (the Coordinator) to call the `swarm` tool (`models`, `title`, `add`, `model`, `status`, `kill`) to run the multi-model expert board.
    - Before adding your first workers, read the built-in `swarm_pane` skill so the Swarm Overview UI stays informative for the user.
@@ -77,7 +78,7 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
    - Otherwise, post a targeted Round $r$ moderator prompt on the board naming the specific clashing `@seat`s (and `@fact-checker` if any factual claim needs code verification) to attack concrete blind spots and propose actionable compromises.
    - **Contextual Counter-Creep & Sanity Guidance *(use judgment — do NOT turn into boilerplate on small/pure-shader topics)***:
      - *Occam Check against Additive Creep*: Multi-expert compromises tend to stack every seat's wish-list together. Whenever proposals add new layers, classes, or forward hooks for future tracks, nudge seats to ask what can be cut, deferred to its real track (Law 5), or replaced by an existing repo paradigm / classpath library.
-     - *Blast-Radius Sanity Check*: Never present guessed LOC budgets or wide deletion scopes (`"~350 LOC + delete Foo"`) as verified fact. When a leading option proposes deleting/refactoring a widely referenced class or adding a cross-module subsystem, ask `@fact-checker` for a quick `rg` caller/complexity sanity check (or explicitly mark rough size estimates as unverified).
+     - *Blast-Radius & Quantitative Sanity Check*: Avoid presenting guessed LOC budgets, rough numeric bounds, or wide deletion scopes (`"~350 LOC + delete Foo"`) as verified fact. When a pivotal claim depends on caller counts, bit-packing/scale bounds, or shader register deltas, invite `@fact-checker` or `@gpu-math` to verify it with a quick scratchpad check (or explicitly mark unverified figures as rough analytical estimates).
    - **Hard Round Cap**: Never exceed round $X$. If sharp disagreement remains after round $X$, halt debate immediately — unresolved value trade-offs belong on the user's desk, not in infinite agent loops.
 
 ### Phase 3 — Anti-Sycophancy Synthesis Report ("禁止和稀泥")
@@ -105,7 +106,7 @@ Once a direction is chosen (or while the user explores), the user chats naturall
 3. **Objective Math / Hardware Limit / Challenging the Decision (`盲测白板求证 — 防迎合偏见`)**:
    - Whenever the user asks an objective mathematical derivation, hardware limit calculation, or questions whether the chosen plan has a flaw:
    - Immediately `kill` any previous `q-*` worker and `add` a **blind clean-room worker** `q-blind-<slug>` (`Carbon High` or `Neon XHigh`).
-   - **CRITICAL**: Strip ALL mention of what the council or user decided! Present only the raw mathematical/hardware problem objectively so the model cannot rationalize or flatter the chosen option. Compare its raw answer against the decision when reporting back.
+   - **CRITICAL**: Strip ALL mention of what the council or user decided! Present only the raw mathematical/hardware problem objectively so the model cannot rationalize or flatter the chosen option; where helpful, invite it to check bounds or isolated shader compiles in the scratchpad rather than doing pure mental math. Compare its raw answer against the decision when reporting back.
 4. **Cross-Dimension Re-Collision Alert**:
    - If an answer reveals a fresh conflict across two dimensions (e.g., solving a math edge case blows past `64` VGPRs or breaks ShaderPack hooks), explicitly alert the user and ask if they want a 1-round micro-duel between those two standing seats.
 

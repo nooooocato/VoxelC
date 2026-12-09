@@ -45,8 +45,7 @@ public final class MacroSectionMesher {
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
         int[] paletteCount = {1};
-        int[] volTexels = new int[4096];
-        int maxEmit = extractVolumeAndEmit(grid, volTexels);
+        int maxEmit = findMaxEmittedLight(grid);
 
         // Suppress completely sealed, zero-skylight subterranean cave/aquifer sections at far Clipmap LOD >= 2
         // (ocean surface & shallow water have skylight > 0, LOD 1 translucent water keeps its seabed, and Nether/End have authoritativeSkyLight=false).
@@ -55,7 +54,7 @@ public final class MacroSectionMesher {
                 && snapshot.hasAuthoritativeSkyLight()
                 && snapshot.maxSkyLightWithTopHalo() == 0) {
             return new MacroVoxelDownsampler.DownsampledSection(
-                    lodLevel, new int[0], 0, palette, 1, maxEmit, volTexels,
+                    lodLevel, new int[0], 0, palette, 1, maxEmit,
                     (byte) (maxEmit & 0xF), SectionVisibilityBuilder.NONE_VISIBLE, Stream1QuadList.EMPTY);
         }
 
@@ -71,16 +70,15 @@ public final class MacroSectionMesher {
                 ? state.stream1Builder.build() : Stream1QuadList.EMPTY;
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(state.quads, state.quadCount * 2), state.quadCount,
-                palette, paletteCount[0], maxEmit, volTexels, uniformLight, visibilityMask, generalQuads);
+                palette, paletteCount[0], maxEmit, uniformLight, visibilityMask, generalQuads);
     }
 
-    private static int extractVolumeAndEmit(MacroVoxelDownsampler.MacroCell[] grid, int[] volTexels) {
+    private static int findMaxEmittedLight(MacroVoxelDownsampler.MacroCell[] grid) {
         int maxEmit = 0;
         for (int i = 0; i < 4096; i++) {
             MacroVoxelDownsampler.MacroCell c = grid[i];
             if (c != null) {
                 maxEmit = Math.max(maxEmit, c.emittedLight());
-                volTexels[i] = c.toVolume3DTexelRgba8();
             }
         }
         return maxEmit;

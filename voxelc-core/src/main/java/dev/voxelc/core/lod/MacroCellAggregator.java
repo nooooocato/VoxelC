@@ -423,7 +423,7 @@ public final class MacroCellAggregator {
             float op = Math.clamp((float) acc.maxVerticalCol / (float) acc.n, 0.45f, 1.0f);
             return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.column.topMats[w] : 0,
                     w >= 0 ? acc.column.sideMats[w] : 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
-                    2, acc.maxEmit, op, 1.0f - op * 0.5f, acc.column.avgArgb(), false, 0, false);
+                    2, acc.maxEmit, op, 1.0f - op * 0.5f, acc.column.avgArgb(), false, false, 0, false);
         }
         return resolveSpecialOrEmptyCell(acc);
     }
@@ -435,7 +435,7 @@ public final class MacroCellAggregator {
         int ao = Math.clamp(Math.round((1.0f - canopySurvival * 0.55f) * 3.0f), 1, 3);
         return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.canopy.topMats[w] : 0,
                 w >= 0 ? acc.canopy.sideMats[w] : 0, faceTint, faceTint, tinted, tinted, false, ao,
-                acc.maxEmit, canopySurvival, 1.0f - canopySurvival * 0.7f, acc.canopy.avgArgb(), false,
+                acc.maxEmit, canopySurvival, 1.0f - canopySurvival * 0.7f, acc.canopy.avgArgb(), false, false,
                 packCellDrop4(acc.n, acc.canopy.maxY, false), false);
     }
 
@@ -481,7 +481,7 @@ public final class MacroCellAggregator {
         float op = Math.clamp(solidFill * 1.25f, 0.5f, 1.0f);
         return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.solid.topMats[w] : 0,
                 w >= 0 ? acc.solid.sideMats[w] : 0, topColor, sideColor, topTinted, tinted, splatted,
-                3, acc.maxEmit, op, 1.0f - op * 0.8f, volumeAlbedo, false,
+                3, acc.maxEmit, op, 1.0f - op * 0.8f, volumeAlbedo, false, false,
                 packCellDrop4(acc.n, acc.solid.maxY, false), false);
     }
 
@@ -491,11 +491,11 @@ public final class MacroCellAggregator {
             float op = acc.portalCount > 0 ? 0.95f : 0.60f;
             return new MacroVoxelDownsampler.MacroCell(true, acc.specialTopMat, acc.specialSideMat,
                     0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, acc.maxEmit, op, 1.0f - op * 0.4f,
-                    acc.specialArgb, false, packCellDrop4(acc.n, acc.maxSpecialY, false), isGlass);
+                    acc.specialArgb, false, false, packCellDrop4(acc.n, acc.maxSpecialY, false), isGlass);
         }
         if (acc.maxEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) {
             return new MacroVoxelDownsampler.MacroCell(false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
-                    3, acc.maxEmit, 0.15f, 1.0f, 0xFFFFD88A, false, 0, false);
+                    3, acc.maxEmit, 0.15f, 1.0f, 0xFFFFD88A, false, false, 0, false);
         }
         return MacroVoxelDownsampler.MacroCell.EMPTY;
     }

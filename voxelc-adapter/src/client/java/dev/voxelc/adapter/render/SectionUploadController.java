@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
 final class SectionUploadController {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VoxelCCore.modId());
-    static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 2_000_000L;
+    static final long DEFAULT_UPLOAD_TIME_BUDGET_NANOS = 350_000L;
     static final double DEFAULT_STAGING_WATERMARK_RATIO = 0.75;
 
     /** Callback notifying Minecraft's renderer to retire {@code TransientBlock}s replaced by a compiled section. */

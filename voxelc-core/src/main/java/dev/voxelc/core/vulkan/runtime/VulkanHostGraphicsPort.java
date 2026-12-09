@@ -62,25 +62,6 @@ public interface VulkanHostGraphicsPort extends HostGraphicsPort {
         return null;
     }
 
-    /** Host Vulkan transfer &amp; graphics queue handles/families for {@link AsyncTransferUploadDispatcher}. */
-    record TransferQueueInfo(
-            VkQueue transferQueue,
-            int transferQueueFamily,
-            VkQueue graphicsQueue,
-            int graphicsQueueFamily) {
-        public static final TransferQueueInfo UNAVAILABLE = new TransferQueueInfo(null, -1, null, -1);
-
-        public boolean hasDedicatedTransferQueue() {
-            return transferQueue != null && graphicsQueue != null
-                    && transferQueue.address() != graphicsQueue.address();
-        }
-    }
-
-    /** Returns host {@code transferQueue} and {@code graphicsQueue} handles/families when available. */
-    default TransferQueueInfo transferQueueInfo() {
-        return TransferQueueInfo.UNAVAILABLE;
-    }
-
     /**
      * Copies internal VMA overlay targets into host resolve targets when direct-write is inactive.
      */

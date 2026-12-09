@@ -53,6 +53,13 @@ final class DualBudgetUploadTest {
     }
 
     @Test
+    void defaultUploadTimeBudgetEnforcesSubPointThreeFiveMillisecondDrainCap() {
+        assertTrue(SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS <= 350_000L,
+                "Render-Thread staging drain budget must be <= 0.35 ms/f (350,000 ns), got "
+                        + SectionUploadController.DEFAULT_UPLOAD_TIME_BUDGET_NANOS);
+    }
+
+    @Test
     void drainsUpToMaxUploadsWhenWithinTimeAndSlabBudgets() throws Exception {
         try (TerrainCoordinator coordinator = new TerrainCoordinator()) {
             submitAndWait(coordinator, 10);

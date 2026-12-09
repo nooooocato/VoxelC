@@ -451,8 +451,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                         Math.max(1, viewportHeight),
                         absProjM11,
                         camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
-                        mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
-                        null);
+                        mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight());
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
                 if (!gpuSession.isArenaAdmissionPaused()) {
                     int maxFrustumDist = controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
@@ -735,9 +734,6 @@ public final class ClientFramePipeline implements AutoCloseable {
         boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
         boolean samplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy");
         boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
-        if (backendPort instanceof VulkanHostGraphicsPort vkPort) {
-            gpuSession.setTransferQueueInfo(vkPort.transferQueueInfo());
-        }
         gpuSession.ensureReady(
                 vkDevice, bundle, controller.config(), subgroupControl,
                 lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, samplerAnisotropy, frameIndex,

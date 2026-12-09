@@ -51,64 +51,11 @@ public final class MacroVoxelDownsampler {
             int topDrop4,
             boolean isGlass
     ) {
-        /** Backward-compatible constructor defaulting {@code isFluid = false, topDrop4 = 0, isGlass = false}. */
-        public MacroCell(
-                boolean solid, int materialId, int sideMaterialId,
-                int topArgb, int sideArgb,
-                boolean topBiomeTinted, boolean sideBiomeTinted, boolean floraSplatted,
-                int porosityAo, int emittedLight, float opacity, float skyVis, int volumeAlbedoArgb) {
-            this(solid, materialId, sideMaterialId, topArgb, sideArgb,
-                    topBiomeTinted, sideBiomeTinted, floraSplatted,
-                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, false, false, 0, false);
-        }
-
-        /** Backward-compatible constructor defaulting {@code isTranslucentFluid = isFluid, topDrop4 = 0, isGlass = false}. */
-        public MacroCell(
-                boolean solid, int materialId, int sideMaterialId,
-                int topArgb, int sideArgb,
-                boolean topBiomeTinted, boolean sideBiomeTinted, boolean floraSplatted,
-                int porosityAo, int emittedLight, float opacity, float skyVis, int volumeAlbedoArgb,
-                boolean isFluid) {
-            this(solid, materialId, sideMaterialId, topArgb, sideArgb,
-                    topBiomeTinted, sideBiomeTinted, floraSplatted,
-                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, isFluid, isFluid, 0, false);
-        }
-
-        /** Backward-compatible constructor defaulting {@code isTranslucentFluid = isFluid}. */
-        public MacroCell(
-                boolean solid, int materialId, int sideMaterialId,
-                int topArgb, int sideArgb,
-                boolean topBiomeTinted, boolean sideBiomeTinted, boolean floraSplatted,
-                int porosityAo, int emittedLight, float opacity, float skyVis, int volumeAlbedoArgb,
-                boolean isFluid, int topDrop4, boolean isGlass) {
-            this(solid, materialId, sideMaterialId, topArgb, sideArgb,
-                    topBiomeTinted, sideBiomeTinted, floraSplatted,
-                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, isFluid, isFluid, topDrop4, isGlass);
-        }
-
         public static final MacroCell EMPTY = new MacroCell(
                 false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, 0, 0.0f, 1.0f, 0, false, false, 0, false);
-
-        /** Packs this cell into a single {@code R8G8B8A8_UNORM} {@code ClipmapVolume3D} texel. */
-        public int toVolume3DTexelRgba8() {
-            if (!solid && opacity <= 0.01f && emittedLight == 0) {
-                return 0;
-            }
-            int r = (volumeAlbedoArgb >>> 16) & 0xFF;
-            int g = (volumeAlbedoArgb >>> 8) & 0xFF;
-            int b = volumeAlbedoArgb & 0xFF;
-            if (emittedLight >= NIGHT_VILLAGE_EMISSION_THRESHOLD) {
-                float boost = Math.min(1.0f, emittedLight / 15.0f) * 0.45f;
-                r = Math.min(255, Math.round(r + (255 - r) * boost));
-                g = Math.min(255, Math.round(g + (225 - g) * boost));
-                b = Math.min(255, Math.round(b + (155 - b) * boost));
-            }
-            int a = Math.clamp(Math.round(Math.max(opacity, solid ? 0.85f : 0.0f) * 255.0f), 0, 255);
-            return (a << 24) | (b << 16) | (g << 8) | r;
-        }
     }
 
-    /** Downsampled macro-section output ready for Arena V3 upload, {@code ClipmapVolume3D}, or {@code .vclod} cache. */
+    /** Downsampled macro-section output ready for Arena V3 upload or {@code .vclod} cache. */
     public record DownsampledSection(
             int lodLevel,
             int[] packedVoxelQuads,
@@ -116,31 +63,12 @@ public final class MacroVoxelDownsampler {
             int[] biomePalette,
             int biomePaletteCount,
             int maxEmittedLight,
-            int[] volume3DTexels,
             byte uniformLight,
             short visibilityMask,
             Stream1QuadList generalQuads
     ) {
         public DownsampledSection {
             generalQuads = generalQuads != null ? generalQuads : Stream1QuadList.EMPTY;
-        }
-
-        /** Backward-compatible constructor defaulting daylight uniform light, {@code ALL_VISIBLE}, and no Stream-1 quads. */
-        public DownsampledSection(
-                int lodLevel, int[] packedVoxelQuads, int quadCount,
-                int[] biomePalette, int biomePaletteCount, int maxEmittedLight, int[] volume3DTexels) {
-            this(lodLevel, packedVoxelQuads, quadCount, biomePalette, biomePaletteCount,
-                    maxEmittedLight, volume3DTexels,
-                    (byte) (0xF0 | (maxEmittedLight & 0xF)), SectionVisibilityBuilder.ALL_VISIBLE, Stream1QuadList.EMPTY);
-        }
-
-        /** Backward-compatible constructor defaulting empty {@code generalQuads}. */
-        public DownsampledSection(
-                int lodLevel, int[] packedVoxelQuads, int quadCount,
-                int[] biomePalette, int biomePaletteCount, int maxEmittedLight, int[] volume3DTexels,
-                byte uniformLight, short visibilityMask) {
-            this(lodLevel, packedVoxelQuads, quadCount, biomePalette, biomePaletteCount,
-                    maxEmittedLight, volume3DTexels, uniformLight, visibilityMask, Stream1QuadList.EMPTY);
         }
     }
 

@@ -36,11 +36,10 @@ final class ClipmapLodAndDownsamplerTest {
         cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
         cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
 
-        ClipmapVolume3DManager vol3d = new ClipmapVolume3DManager((_, _, _, _, _, _, _, _, _) -> { });
         ClipmapLodManager mgr = new ClipmapLodManager();
 
         // High-altitude flight at Y = 500 blocks above Overworld terrain [-64..320]!
-        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 500.0, 0.0, -64, 320, vol3d);
+        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 500.0, 0.0, -64, 320);
 
         // 1. Ground directly below (sx=0, sy=4 [Y=64..80], sz=0) MUST stay covered (2D XZ cylindrical)!
         assertTrue(mgr.isWithinCylindricalCoverage(0, 4, 0, -4, 19),
@@ -49,9 +48,6 @@ final class ClipmapLodAndDownsamplerTest {
         int groundLod = mgr.selectSectionLod(0, 4, 0, -1);
         assertTrue(groundLod >= 1 && groundLod <= 3,
                 "High-altitude ground must smoothly select LOD >= 1 via 3D distance, got " + groundLod);
-        // 3. ClipmapVolume3D volCenterY[0] stays terrain-anchored (NOT centered at Y=500 empty sky)!
-        assertTrue(vol3d.volumeCenterYBlocks(0) < 320,
-                "Terrain-clamped ClipmapVolume3D must remain anchored to terrain during Y=500 flight");
 
         // 4. >= 2-chunk (32-block) hysteresis band prevents ring-boundary thrashing!
         float r0 = mgr.ringOuterRadiusBlocks(0);
@@ -74,7 +70,7 @@ final class ClipmapLodAndDownsamplerTest {
         cfg16.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 16, ConfigKey.LAYER_SESSION);
         cfg16.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
         ClipmapLodManager mgr16 = new ClipmapLodManager();
-        mgr16.updateFrame(cfg16, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
+        mgr16.updateFrame(cfg16, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320);
         assertEquals(2, mgr16.effectiveActiveMaxLod(),
                 "At 16-chunk render distance (720p), effectiveMaxLod must stop at saturated ring 2, never jumping to LOD 3");
         assertEquals(2, mgr16.selectLodWithHysteresis(264.0, -1),
@@ -243,7 +239,7 @@ final class ClipmapLodAndDownsamplerTest {
         ConfigTable cfg = ConfigTable.defaults();
         cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
         ClipmapLodManager mgr = new ClipmapLodManager();
-        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
+        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 64.0, 0.0, -64, 320);
 
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
         scheduler.setLodRingSelector(mgr::selectLodWithHysteresis);
@@ -332,7 +328,7 @@ final class ClipmapLodAndDownsamplerTest {
         cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 32, ConfigKey.LAYER_SESSION);
         cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
         ClipmapLodManager mgr = new ClipmapLodManager();
-        mgr.updateFrame(cfg, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
+        mgr.updateFrame(cfg, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320);
         float r0 = mgr.ringOuterRadiusBlocks(0);
 
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();

@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.lwjgl.system.MemoryUtil;
 
 /**
  * Triple-buffered persistent mapped staging belt (FR-3) replacing per-write
@@ -107,9 +108,11 @@ public final class RingStagingBelt implements AutoCloseable {
         if (len <= slabBytes && alignedHead + len <= slabBytes) {
             SlabBuffer slab = slabs[activeSlot];
             ByteBuffer mapped = slab.mapped();
-            ByteBuffer dstSlice = mapped.duplicate();
-            dstSlice.position((int) alignedHead);
-            dstSlice.put(src.slice());
+            if (mapped.isDirect() && src.isDirect()) {
+                MemoryUtil.memCopy(MemoryUtil.memAddress(src), MemoryUtil.memAddress(mapped) + alignedHead, len);
+            } else {
+                mapped.put((int) alignedHead, src, src.position(), len);
+            }
             headOffset = alignedHead + len;
             if (!overflowCopies.isEmpty()) {
                 carveOutOverflowOverlap(dstBuffer, dstOffset, dstEnd);

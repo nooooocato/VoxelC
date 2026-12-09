@@ -417,6 +417,129 @@ class ArchitectureBoundaryGuardTest {
     }
 
     @Test
+    void enforceDataPlaneClosureAndZeroCeremonialBonsai() throws IOException {
+        Path repoRoot = findRepoRoot();
+        List<String> violations = new ArrayList<>();
+
+        // 1. Deleted unwired bonsai must remain physically absent ([DEC-20261207-01], [DEC-20261208-03]).
+        for (String retiredRel : List.of(
+                "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/AsyncTransferUploadDispatcher.java",
+                "voxelc-core/src/main/java/dev/voxelc/core/lod/ClipmapVolume3DManager.java")) {
+            if (Files.exists(repoRoot.resolve(retiredRel))) {
+                violations.add(retiredRel + " is a retired ceremonial bonsai and must stay physically deleted");
+            }
+        }
+
+        // 2. Method-level data-plane reachability guard: every production AutoCloseable type in voxelc-core
+        //    must have at least one non-lifecycle public data-plane method called in production code
+        //    (catches new()/close()/reset()/fence()-only ceremonial mounts).
+        Map<String, String> allProdSources = new LinkedHashMap<>();
+        for (String module : List.of("voxelc-core", "voxelc-adapter")) {
+            for (Path file : listProductionJavaFiles(repoRoot, module)) {
+                allProdSources.put(toUnixRelative(repoRoot, file), stripCommentsAndLiterals(Files.readString(file)));
+            }
+        }
+        Pattern publicMethodPattern = Pattern.compile(
+                "(?m)^\\s+public\\s+(?:synchronized\\s+)?(?:final\\s+)?(?!static\\b)(?!class\\b)(?!interface\\b)"
+                        + "(?!record\\b)(?!enum\\b)(?:<[^>]+>\\s+)?[A-Za-z0-9_$.<>\\[\\]]+\\s+([a-z][A-Za-z0-9_]*)\\s*\\(");
+        Set<String> lifecycleOrPureQueryPrefixes = Set.of(
+                "close", "reset", "destroy", "shutdown", "fence", "drainExpired",
+                "toString", "hashCode", "equals");
+
+        for (Path coreFile : listProductionJavaFiles(repoRoot, "voxelc-core")) {
+            String rel = toUnixRelative(repoRoot, coreFile);
+            String stripped = allProdSources.get(rel);
+            if (!stripped.contains("implements AutoCloseable") && !stripped.contains(", AutoCloseable")) {
+                continue;
+            }
+            if (stripped.contains("interface ") && !stripped.contains("class ")) {
+                continue;
+            }
+            Set<String> dataPlaneMethods = new LinkedHashSet<>();
+            Matcher m = publicMethodPattern.matcher(stripped);
+            while (m.find()) {
+                String method = m.group(1);
+                boolean ceremonial = false;
+                for (String prefix : lifecycleOrPureQueryPrefixes) {
+                    if (method.equals(prefix) || method.startsWith(prefix)) {
+                        ceremonial = true;
+                        break;
+                    }
+                }
+                if (!ceremonial) {
+                    dataPlaneMethods.add(method);
+                }
+            }
+            if (dataPlaneMethods.isEmpty()) {
+                continue;
+            }
+            boolean hasExternalDataPlaneCaller = false;
+            for (Map.Entry<String, String> caller : allProdSources.entrySet()) {
+                if (caller.getKey().equals(rel)) {
+                    continue;
+                }
+                String callerSrc = caller.getValue();
+                for (String method : dataPlaneMethods) {
+                    if (callerSrc.contains("." + method + "(") || callerSrc.contains("::" + method)) {
+                        hasExternalDataPlaneCaller = true;
+                        break;
+                    }
+                }
+                if (hasExternalDataPlaneCaller) {
+                    break;
+                }
+            }
+            if (!hasExternalDataPlaneCaller) {
+                violations.add(rel + " has 0 external production callers on its data-plane methods "
+                        + dataPlaneMethods + " (ceremonial lifecycle-only mount)");
+            }
+        }
+
+        // 3. When 0 shaders sample uClipmapVolume3D / uClipmapVolume3DMax, Set 0 [18..19] must stay
+        //    gated on a 1x1x1 dummy (zero 24 MiB allocation, zero per-frame uploads, zero 16 KB volTexels).
+        Path shadersRoot = repoRoot.resolve("voxelc-core/src/main/resources/assets/voxelc/shaders");
+        boolean hasClipmapVolumeReader = false;
+        Pattern volReadPattern = Pattern.compile("uClipmapVolume3D(?:Max)?\\s*\\.\\s*(?:Sample|Load)");
+        try (Stream<Path> walk = Files.walk(shadersRoot)) {
+            for (Path slang : walk.filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().endsWith(".slang")).toList()) {
+                String stripped = stripCommentsAndLiterals(Files.readString(slang));
+                if (volReadPattern.matcher(stripped).find()) {
+                    hasClipmapVolumeReader = true;
+                    break;
+                }
+            }
+        }
+        if (!hasClipmapVolumeReader) {
+            String runtimeSrc = allProdSources.get(
+                    "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/VmaVulkanRuntime.java");
+            if (runtimeSrc.contains("allocateFullClipmapVolume3D")
+                    || runtimeSrc.contains("recordClipmapVolume3DUpload")) {
+                violations.add("VmaVulkanRuntime must bind 1x1x1 dummy for Set 0 [18..19] with 0 full-volume uploads while uClipmapVolume3D has 0 shader readers");
+            }
+            if (!runtimeSrc.contains("createClipmapImage3D(1, 1, 1)")) {
+                violations.add("VmaVulkanRuntime.clipmapVolume3D() must bind a 1x1x1 dummy image for Set 0 [18..19]");
+            }
+            String mesherSrc = allProdSources.get(
+                    "voxelc-core/src/main/java/dev/voxelc/core/lod/MacroSectionMesher.java");
+            if (mesherSrc.contains("volTexels") || mesherSrc.contains("toVolume3DTexelRgba8")) {
+                violations.add("MacroSectionMesher must not allocate dead 16 KB volTexels while uClipmapVolume3D has 0 shader readers");
+            }
+            String downsamplerSrc = allProdSources.get(
+                    "voxelc-core/src/main/java/dev/voxelc/core/lod/MacroVoxelDownsampler.java");
+            if (downsamplerSrc.contains("volume3DTexels") || downsamplerSrc.contains("toVolume3DTexelRgba8")) {
+                violations.add("MacroVoxelDownsampler must not retain dead volume3DTexels / toVolume3DTexelRgba8");
+            }
+            if (downsamplerSrc.contains("public MacroCell(") || downsamplerSrc.contains("public DownsampledSection(")) {
+                violations.add("MacroVoxelDownsampler must not retain telescoping backward-compat record constructors");
+            }
+        }
+
+        assertTrue(violations.isEmpty(),
+                "Data-plane closure / zero-bonsai violations detected:\n  " + String.join("\n  ", violations));
+    }
+
+    @Test
     void enforceUnifiedVulkanSync2BarrierOwnership() throws IOException {
         Path repoRoot = findRepoRoot();
         List<String> violations = new ArrayList<>();

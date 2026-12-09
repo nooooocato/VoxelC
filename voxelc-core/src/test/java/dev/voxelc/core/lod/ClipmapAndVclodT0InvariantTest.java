@@ -31,7 +31,7 @@ final class ClipmapAndVclodT0InvariantTest {
 
         ClipmapLodManager mgr = new ClipmapLodManager();
         ConfigTable cfg = ConfigTable.defaults();
-        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
+        mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 64.0, 0.0, -64, 320);
         assertEquals(3, mgr.maxLod(), "ClipmapLodManager.maxLod() must default to 3");
         assertTrue(mgr.selectLodWithHysteresis(10_000.0, -1) <= 3,
                 "Far horizon selection must never exceed LOD 3");

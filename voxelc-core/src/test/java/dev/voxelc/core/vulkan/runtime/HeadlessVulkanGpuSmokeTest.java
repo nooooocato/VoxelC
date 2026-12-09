@@ -825,11 +825,11 @@ final class HeadlessVulkanGpuSmokeTest {
         quadBytes.putInt(0, 0x00000101).putInt(4, 0x00000000);
         ByteBuffer matBytes = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer secOrderBytes = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 0);
-        ByteBuffer clipSlice = ByteBuffer.allocate(8 * 8 * 8 * 4).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < 8 * 8 * 8; i++) {
-            clipSlice.putInt(i * 4, 0xFF338844);
-        }
-        runtime.allocateFullClipmapVolume3D();
+        VmaVulkanRuntime.GpuImage3D dummyVol = runtime.clipmapVolume3D();
+        assertEquals(1, dummyVol.width());
+        assertEquals(1, dummyVol.height());
+        assertEquals(1, dummyVol.depth());
+        assertNotEquals(dummyVol.linearSampler(), dummyVol.maxSampler());
 
         ByteBuffer frameBytes = createTestFrameUniforms(vr.sizing());
         ByteBuffer shadingBytes = createTestShadingUniforms();
@@ -843,16 +843,16 @@ final class HeadlessVulkanGpuSmokeTest {
                 device, queue, cmds, fence, 10L, true,
                 runtime, tierAPipelines, bindless, dummyAtlas, dynBuf,
                 frameBytes, shadingBytes, skyBytes, strategies, steadyTarget, tightHandRoi,
-                quadBytes, matBytes, secOrderBytes, clipSlice, stack);
+                quadBytes, matBytes, secOrderBytes, stack);
 
         // Burst B: 3 unfenced World-only frames (tests skipped-Hand World(N-1)->World(N+1) visBufferRing reuse)
         submitThreeUnfencedFrames(
                 device, queue, cmds, fence, 13L, false,
                 runtime, tierAPipelines, bindless, dummyAtlas, dynBuf,
                 frameBytes, shadingBytes, skyBytes, strategies, steadyTarget, tightHandRoi,
-                quadBytes, matBytes, secOrderBytes, clipSlice, stack);
+                quadBytes, matBytes, secOrderBytes, stack);
 
-        return "SyncVal 2x3f unfenced (World+Hand & World-only, TierA=1, ClipmapVolume3D, activeSectionSlots=1)";
+        return "SyncVal 2x3f unfenced (World+Hand & World-only, TierA=1, 1x1x1 ClipmapDummy, activeSectionSlots=1)";
     }
 
     private static void submitThreeUnfencedFrames(
@@ -876,7 +876,6 @@ final class HeadlessVulkanGpuSmokeTest {
             ByteBuffer quadBytes,
             ByteBuffer matBytes,
             ByteBuffer secOrderBytes,
-            ByteBuffer clipSlice,
             MemoryStack stack
     ) {
         VK10.vkResetFences(device, fence);
@@ -911,8 +910,6 @@ final class HeadlessVulkanGpuSmokeTest {
                     .preBarrierTransfers(() -> {
                         runtime.writeBufferOrUpdate(
                                 cb, runtime.activeSectionOrder(), 0L, secOrderBytes.duplicate().rewind());
-                        runtime.recordClipmapVolume3DUpload(
-                                cb, 0, 0, 0, 0, 8, 8, 8, clipSlice.duplicate().rewind());
                     })
                     .build());
             if (includeHand) {

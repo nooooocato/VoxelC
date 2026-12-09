@@ -12,8 +12,7 @@ import java.util.Objects;
  * horizon {@code R_max}, selecting each section's Clipmap ring via 3D Euclidean distance with a
  * {@code >= 2}-chunk ({@code 32}-block) hysteresis band driven by {@link LodParameterSolver}.
  * High-altitude flight ({@code Y = 320..1000}) smoothly shifts ground below to {@code LOD 1..3}
- * without ever evicting the ground beneath the player, and feeds terrain-anchored vertical bounds
- * into {@link ClipmapVolume3DManager}.
+ * without ever evicting the ground beneath the player.
  */
 public final class ClipmapLodManager {
 
@@ -42,8 +41,7 @@ public final class ClipmapLodManager {
 
     /**
      * Re-solves optical Clipmap ring radii {@code R_0..R_5} from {@link ConfigTable} and camera
-     * projection parameters, updates camera position and terrain vertical envelope, and syncs
-     * {@link ClipmapVolume3DManager} if provided.
+     * projection parameters and updates camera position and terrain vertical envelope.
      */
     public void updateFrame(
             ConfigTable config,
@@ -53,8 +51,7 @@ public final class ClipmapLodManager {
             double camY,
             double camZ,
             int observedTerrainMinY,
-            int observedTerrainMaxY,
-            ClipmapVolume3DManager volume3D
+            int observedTerrainMaxY
     ) {
         Objects.requireNonNull(config, "config");
         this.camX = camX;
@@ -67,14 +64,6 @@ public final class ClipmapLodManager {
             this.terrainMaxY = observedTerrainMaxY;
         }
         LodParameterSolver.solveClipmapRingRadiiBlocks(config, viewportHeight, absProjM11, ringRadiiBlocks);
-        if (volume3D != null) {
-            volume3D.updateCamera(
-                    (int) Math.floor(camX),
-                    (int) Math.floor(camY),
-                    (int) Math.floor(camZ),
-                    this.terrainMinY,
-                    this.terrainMaxY);
-        }
     }
 
     /** Returns the solved outer radius (in blocks) for Clipmap ring {@code lod ∈ [0..5]}. */

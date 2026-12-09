@@ -348,6 +348,53 @@ final class RingStagingBeltTest {
         }
     }
 
+    @Test
+    void stagesDirectBuffersViaZeroAllocMemCopyWithoutMutatingSourcePosition() {
+        ByteBuffer[] capturedSlab = new ByteBuffer[1];
+        RingStagingBelt.SlabOps ops = new RingStagingBelt.SlabOps() {
+            @Override
+            public RingStagingBelt.SlabBuffer createSlab(long byteSize) {
+                ByteBuffer direct = ByteBuffer.allocateDirect((int) byteSize).order(ByteOrder.LITTLE_ENDIAN);
+                if (capturedSlab[0] == null) {
+                    capturedSlab[0] = direct;
+                }
+                return new RingStagingBelt.SlabBuffer(0x1000L, 0x2000L, direct, byteSize);
+            }
+
+            @Override
+            public RingStagingBelt.SlabBuffer createOverflowBuffer(ByteBuffer src) {
+                throw new AssertionError("unexpected overflow");
+            }
+
+            @Override public void destroyBuffer(RingStagingBelt.SlabBuffer buffer) { }
+            @Override public void flushSlabRange(RingStagingBelt.SlabBuffer slab, long offset, long size) { }
+            @Override public void cmdCopyRegions(long srcBuffer, long dstBuffer, List<RingStagingBelt.CopyRegion> regions) { }
+        };
+
+        try (RingStagingBelt belt = new RingStagingBelt(4096, ops)) {
+            ByteBuffer directSrc = ByteBuffer.allocateDirect(64).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < 64; i++) {
+                directSrc.put(i, (byte) (i + 11));
+            }
+            directSrc.position(8).limit(40); // 32-byte window
+            belt.stage(0xAAL, 0L, directSrc);
+            assertEquals(8, directSrc.position(), "stage() must preserve source ByteBuffer position");
+            assertEquals(40, directSrc.limit(), "stage() must preserve source ByteBuffer limit");
+
+            ByteBuffer heapSrc = ByteBuffer.wrap(sequentialBytes(48, 3)).position(16).limit(48); // 32-byte window
+            belt.stage(0xAAL, 32L, heapSrc);
+            assertEquals(16, heapSrc.position(), "stage() must preserve heap source ByteBuffer position");
+            assertEquals(48, heapSrc.limit(), "stage() must preserve heap source ByteBuffer limit");
+
+            // First 32 bytes at offset 0..31, next 32 bytes aligned to 32..63
+            for (int i = 0; i < 32; i++) {
+                assertEquals((byte) (8 + i + 11), capturedSlab[0].get(i));
+                assertEquals(heapSrc.get(16 + i), capturedSlab[0].get(32 + i));
+            }
+            assertEquals(1, belt.flush(0L));
+        }
+    }
+
     private static void stageAndApplyExpected(
             RingStagingBelt belt, long dst, int offset, byte[] data, byte[] expected) {
         System.arraycopy(data, 0, expected, offset, data.length);

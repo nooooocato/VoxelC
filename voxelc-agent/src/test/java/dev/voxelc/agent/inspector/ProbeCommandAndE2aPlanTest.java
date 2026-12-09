@@ -137,17 +137,31 @@ final class ProbeCommandAndE2aPlanTest {
                 RunOut pFail = invoke(runMethod, new String[]{"--instance-file", instFile.toString(), "probe", "--frames", "8"});
                 assertNotEquals(0, pFail.exitCode(), "Failed temporal probe must return non-zero exit");
 
-                // e2a-run against warm mock client -> writes signed e2a_verdict.json
+                // e2a-run against warm mock client -> executes sweep + fixed flight + seeded random flight and writes signed e2a_verdict.json
                 probePass[0] = true;
                 Path verdictPath = tempDir.resolve("e2a_verdict.json");
                 RunOut e2a = invoke(runMethod, new String[]{
                         "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
-                        "e2a-run", "--reuse-running", "--nonce", testNonce, "--out", verdictPath.toString()});
+                        "e2a-run", "--reuse-running", "--nonce", testNonce,
+                        "--flight-seed", "20260326", "--out", verdictPath.toString()});
                 assertEquals(0, e2a.exitCode(), "e2a-run stderr=" + e2a.stderr() + " stdout=" + e2a.stdout());
                 assertTrue(Files.isRegularFile(verdictPath));
                 String verdictContent = Files.readString(verdictPath, StandardCharsets.UTF_8);
                 assertTrue((Boolean) validate.invoke(null, testNonce, verdictContent), verdictContent);
                 assertTrue(verdictContent.contains("\"gitHead\":") && verdictContent.contains("\"dirtyDiffSha\":"));
+                assertTrue(verdictContent.contains("\"flightSeed\":20260326"), verdictContent);
+                assertTrue(verdictContent.contains("\"fixedFlightPassed\":true"), verdictContent);
+                assertTrue(verdictContent.contains("\"randomFlightPassed\":true"), verdictContent);
+                assertTrue(verdictContent.contains("\"randomFlightYawDeg\":"), verdictContent);
+
+                // Verify exact Minecraft heading -> horizontal flight vector math
+                Method flightVec = probeClass.getDeclaredMethod("computeFlightVector", double.class, double.class);
+                double[] south = (double[]) flightVec.invoke(null, 0.0, 0.75);
+                assertEquals(0.0, south[0], 1e-6);
+                assertEquals(0.75, south[1], 1e-6);
+                double[] west = (double[]) flightVec.invoke(null, 90.0, 0.75);
+                assertEquals(-0.75, west[0], 1e-6);
+                assertEquals(0.0, west[1], 1e-6);
             } finally {
                 DiagnosticsSpi.registerAutomationHost(prev);
             }

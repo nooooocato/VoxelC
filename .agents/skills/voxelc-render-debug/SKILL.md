@@ -102,7 +102,7 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
 Use the 3-lane split (`tools/ProbeCommand.java` + `:voxelc-adapter:runClientSyncVal`) to catch transient flicker, rotation edge holes, and cross-frame GPU races without disturbing 60Hz timing:
 - **Lane 1 (`./gradlew gpuSmoke`, `< 20 s`)**: Always-on SyncVal over an unfenced 3-frame back-to-back World+Hand submission.
-- **Lane 2 (`runClientVvl`, SyncVal OFF, `720p` on warm `voxelc_autotest_terrain`)**: Run `java tools/VoxelCDebugCli.java probe --frames 32 --yaw-rate 6 --oracles abaFlicker,rotationalHole,flash` (single pre-allocated `HOST_CACHED` slab, `0` mid-burst `ImageIO`, PNG triplets exported post-burst only on flagged frames) or one-shot `e2a-run` (nonce-signed `e2a_verdict.json`).
+- **Lane 2 (`runClientVvl`, SyncVal OFF, `720p` on warm `voxelc_autotest_terrain`)**: Run `java tools/VoxelCDebugCli.java probe --frames 32 --yaw-rate 6 --oracles abaFlicker,rotationalHole,flash` (single pre-allocated `HOST_CACHED` slab, `0` mid-burst `ImageIO`, PNG triplets exported post-burst only on flagged frames) or one-shot `e2a-run` (executes yaw sweep + fixed-heading flight + seeded random-heading flight `--flight-seed <seed>` and writes nonce-signed `e2a_verdict.json`). Default automation render distance is `8` in-memory (restored on shutdown without mutating `options.txt`); pass `-Dvoxelc.automation.renderDistance=16` (or `0` to inherit `options.txt`) when stress-testing high-RD streaming / arena pressure.
 - **Lane 3 (`:voxelc-adapter:runClientSyncVal`, Capture OFF, `VoxelC::*`-scoped)**: Run automatically when `e2a-plan --base <sha>` flags `VulkanSync2` / `RenderGraph*` / `*ResourceState*` / `ViewportResourceSet` / `AsyncTransfer` / ring changes.
 
 ## CLI Quick Reference

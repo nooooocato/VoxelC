@@ -10,6 +10,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -112,6 +113,12 @@ public final class ProbeCommand {
                 && json.contains("\"teardownVerified\":true");
     }
 
+    /** Computes exact Minecraft horizontal forward flight vector {@code [dx, dz]} for {@code yawDeg} and {@code speed}. */
+    public static double[] computeFlightVector(double yawDeg, double speed) {
+        double rad = Math.toRadians(yawDeg);
+        return new double[]{-Math.sin(rad) * speed, Math.cos(rad) * speed};
+    }
+
     static int handleE2aRun(
             HttpClient http, int port, VoxelCDebugCli.InstanceInfo inst, Path instanceFile, Path repoRoot,
             List<String> args, PrintStream out, PrintStream err) throws Exception {
@@ -120,6 +127,13 @@ public final class ProbeCommand {
         boolean keepRunning = args.contains("--keep-running");
         boolean compareVanilla = args.contains("--compare-vanilla");
         boolean doubleDeterminism = args.contains("--double-run-determinism");
+        boolean skipFlight = args.contains("--no-flight");
+        String seedRaw = VoxelCDebugCli.parseStrOpt(args, "--flight-seed", "");
+        long flightSeed = seedRaw.isBlank()
+                ? (System.currentTimeMillis() ^ ((long) nonce.hashCode() << 32))
+                : Long.parseLong(seedRaw.trim());
+        double randomYawDeg = Math.round(new Random(flightSeed).nextDouble() * 3600.0) / 10.0;
+        double[] randomMove = computeFlightVector(randomYawDeg, 0.75);
         String outFileArg = VoxelCDebugCli.parseStrOpt(args, "--out", "");
         Path verdictPath = outFileArg.isBlank()
                 ? repoRoot.resolve("build/reports/e2a/e2a_verdict.json")
@@ -128,10 +142,14 @@ public final class ProbeCommand {
         Process launched = null;
         String statusBody = "";
         String probeBody = "";
+        String fixedFlightBody = "";
+        String randomFlightBody = "";
         String probeHash2 = "";
         String compareBody = "";
         int maxHotVgpr = 0;
         long maxLocalMemBytes = 0L;
+        boolean fixedFlightOk = true;
+        boolean randomFlightOk = true;
         boolean runPassed = false;
         boolean teardownVerified = false;
         try {
@@ -156,8 +174,14 @@ public final class ProbeCommand {
 
             String probeReq = buildProbeBody(args);
             probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
-            boolean probeOk = probeBody != null && !probeBody.contains("\"passed\":false")
-                    && !probeBody.contains("\"ok\":false");
+            boolean probeOk = isProbeOk(probeBody);
+
+            if (!skipFlight && probeOk) {
+                fixedFlightBody = runFlightLeg(http, livePort, 0.0, 0.0, 0.75, "e2a_fixed_flight");
+                fixedFlightOk = isProbeOk(fixedFlightBody);
+                randomFlightBody = runFlightLeg(http, livePort, randomYawDeg, randomMove[0], randomMove[1], "e2a_random_flight");
+                randomFlightOk = isProbeOk(randomFlightBody);
+            }
 
             boolean determinismOk = true;
             if (doubleDeterminism && probeOk) {
@@ -176,7 +200,7 @@ public final class ProbeCommand {
                         65).body();
                 compareOk = compareBody != null && !compareBody.contains("\"ok\":false");
             }
-            runPassed = probeOk && determinismOk && compareOk && maxLocalMemBytes == 0L;
+            runPassed = probeOk && fixedFlightOk && randomFlightOk && determinismOk && compareOk && maxLocalMemBytes == 0L;
         } finally {
             VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
             if (tearInst == null) tearInst = inst;
@@ -201,12 +225,14 @@ public final class ProbeCommand {
         long seed = VoxelCDebugCli.extractLong(probeBody, "worldSeed",
                 VoxelCDebugCli.extractLong(statusBody, "worldSeed", 0L));
         int vvlCount = Math.max(
-                VoxelCDebugCli.extractInt(probeBody, "vvlVoxelCErrorCount", 0),
-                VoxelCDebugCli.extractInt(statusBody, "vvlVoxelCErrorCount", 0));
+                Math.max(VoxelCDebugCli.extractInt(probeBody, "vvlVoxelCErrorCount", 0),
+                        VoxelCDebugCli.extractInt(statusBody, "vvlVoxelCErrorCount", 0)),
+                Math.max(VoxelCDebugCli.extractInt(fixedFlightBody, "vvlVoxelCErrorCount", 0),
+                        VoxelCDebugCli.extractInt(randomFlightBody, "vvlVoxelCErrorCount", 0)));
         int extWarn = VoxelCDebugCli.extractInt(statusBody, "externalHostWarningCount", 0);
         String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
         String dirtyDiffSha = sha256Hex(runGit(repoRoot, "diff", "HEAD"));
-        String artifactSha = sha256Hex(probeBody + "|" + compareBody);
+        String artifactSha = sha256Hex(probeBody + "|" + fixedFlightBody + "|" + randomFlightBody + "|" + compareBody);
         boolean finalPassed = runPassed && teardownVerified && vvlCount == 0 && nonce.equals(clientNonce) && pid > 0L;
 
         String verdict = "{"
@@ -226,6 +252,18 @@ public final class ProbeCommand {
                 + ",\"rotationalHoleCount\":" + VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", 0)
                 + ",\"flashCount\":" + VoxelCDebugCli.extractInt(probeBody, "flashCount", 0)
                 + ",\"statsHash\":" + VoxelCDebugCli.quote(extractStr(probeBody, "statsHash", ""))
+                + ",\"flightSeed\":" + flightSeed
+                + ",\"fixedFlightYawDeg\":0.0"
+                + ",\"fixedFlightPassed\":" + fixedFlightOk
+                + ",\"fixedFlightStatsHash\":" + VoxelCDebugCli.quote(extractStr(fixedFlightBody, "statsHash", ""))
+                + ",\"fixedFlightAbaFlicker\":" + VoxelCDebugCli.extractInt(fixedFlightBody, "abaFlickerCount", 0)
+                + ",\"fixedFlightFlash\":" + VoxelCDebugCli.extractInt(fixedFlightBody, "flashCount", 0)
+                + ",\"randomFlightYawDeg\":" + randomYawDeg
+                + ",\"randomFlightMoveVec\":[" + String.format(Locale.ROOT, "%.4f,0.0,%.4f", randomMove[0], randomMove[1]) + "]"
+                + ",\"randomFlightPassed\":" + randomFlightOk
+                + ",\"randomFlightStatsHash\":" + VoxelCDebugCli.quote(extractStr(randomFlightBody, "statsHash", ""))
+                + ",\"randomFlightAbaFlicker\":" + VoxelCDebugCli.extractInt(randomFlightBody, "abaFlickerCount", 0)
+                + ",\"randomFlightFlash\":" + VoxelCDebugCli.extractInt(randomFlightBody, "flashCount", 0)
                 + ",\"determinismSecondHash\":" + VoxelCDebugCli.quote(probeHash2)
                 + ",\"maxHotVgpr\":" + maxHotVgpr
                 + ",\"localMemBytes\":" + maxLocalMemBytes
@@ -242,6 +280,25 @@ public final class ProbeCommand {
             return 1;
         }
         return 0;
+    }
+
+    private static boolean isProbeOk(String body) {
+        return body != null && !body.contains("\"passed\":false") && !body.contains("\"ok\":false")
+                && VoxelCDebugCli.extractInt(body, "vvlVoxelCErrorCount", 0) == 0;
+    }
+
+    private static String runFlightLeg(
+            HttpClient http, int port, double yawDeg, double dx, double dz, String label) throws Exception {
+        String poseReq = String.format(Locale.ROOT,
+                "{\"x\":0.5,\"y\":145.0,\"z\":0.5,\"yaw\":%.2f,\"pitch\":18.0,\"fov\":70,\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":true}",
+                yawDeg);
+        VoxelCDebugCli.post(http, port, "/api/automation/pose", poseReq, 30);
+        String probeReq = String.format(Locale.ROOT,
+                "{\"schema\":1,\"frames\":24,\"yawDegPerFrame\":0.0,\"pitchDegPerFrame\":0.0,"
+                        + "\"moveVecPerFrame\":[%.4f,0.0,%.4f],\"settle\":\"none\","
+                        + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":%s}",
+                dx, dz, VoxelCDebugCli.quote(label));
+        return VoxelCDebugCli.post(http, port, "/api/capture/probe", probeReq, 65).body();
     }
 
     private static String buildProbeBody(List<String> args) throws IOException {

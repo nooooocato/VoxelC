@@ -54,10 +54,10 @@ public record AutomationBootConfig(
     public static final String PROP_E2A_PARENT_PID = "voxelc.e2a.parentPid";
     /** JVM system property clamping render distance under {@code runClientSyncVal}. */
     public static final String PROP_SYNCVAL_RENDER_DISTANCE = "voxelc.syncVal.renderDistance";
-    /** JVM system property clamping in-memory render distance under automation mode (default {@code 10}). */
+    /** JVM system property clamping in-memory render distance under automation mode (default {@code 8}; {@code 0} inherits {@code options.txt}). */
     public static final String PROP_AUTOMATION_RENDER_DISTANCE = "voxelc.automation.renderDistance";
-    /** Default deterministic in-memory render distance for 3D terrain automation runs. */
-    public static final int DEFAULT_AUTOMATION_RENDER_DISTANCE = 10;
+    /** Default deterministic in-memory render distance for 3D terrain automation runs (pass {@code -Dvoxelc.automation.renderDistance=16} or {@code 0} to stress higher RD). */
+    public static final int DEFAULT_AUTOMATION_RENDER_DISTANCE = 8;
 
     /** Pure-ASCII folder name of the persisted fixed-seed 3D terrain test world (default). */
     public static final String AUTOTEST_TERRAIN_WORLD_NAME = "voxelc_autotest_terrain";

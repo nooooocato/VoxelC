@@ -120,6 +120,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             this.vertexCount = 0;
             this.targetOut = null;
             this.activeBlockEmissive = false;
+            this.activeBlockTags = Set.of();
         }
         return true;
     }

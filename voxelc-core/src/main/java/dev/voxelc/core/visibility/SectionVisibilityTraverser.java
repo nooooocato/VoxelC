@@ -587,7 +587,18 @@ public final class SectionVisibilityTraverser {
             int[] bSlots = bucket.slots;
             long[] bPacked = bucket.packedPosLod;
             boolean fullyInside = (rState == 2);
-            boolean regOutsideBfs = Math.max(nearestDx, nearestDz) > WINDOW_RADIUS_XZ;
+            int nearestCheb = Math.max(nearestDx, nearestDz);
+            boolean regOutsideBfs = nearestCheb > WINDOW_RADIUS_XZ;
+            int farthestDx = Math.max(Math.abs(regMinSx - camSecX), Math.abs(regMaxSx - camSecX));
+            int farthestDz = Math.max(Math.abs(regMinSz - camSecZ), Math.abs(regMaxSz - camSecZ));
+            boolean regFullyInRange = Math.max(farthestDx, farthestDz) <= maxInclusiveChebXz;
+            if (fullyInside && regOutsideBfs && regFullyInRange && !maskFarLod && !hasContinuations
+                    && !fastRotateSurfaceOnly) {
+                int copyLen = Math.min(count, outLimit - outCount);
+                System.arraycopy(bSlots, 0, outSlots, outCount, copyLen);
+                outCount += copyLen;
+                continue;
+            }
             for (int i = 0; i < count && outCount < outLimit; i++) {
                 long packed = bPacked[i];
                 int lod = VmaRegionArena.unpackPackedLod(packed);

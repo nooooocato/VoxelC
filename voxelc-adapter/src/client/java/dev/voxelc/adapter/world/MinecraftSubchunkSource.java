@@ -38,6 +38,9 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class MinecraftSubchunkSource implements SubchunkExtractor.SubchunkSource {
 
+    private static final ThreadLocal<VanillaFluidQuadBridge> FLUID_BRIDGE_POOL =
+            ThreadLocal.withInitial(VanillaFluidQuadBridge::new);
+
     private final SectionPos sectionPos;
     private final BlockAndTintGetter region;
     private final ResourcePackAssetContext assetContext;
@@ -46,7 +49,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final MacroMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final MinecraftSubchunkQuadCollector quadCollector;
-    private final VanillaFluidQuadBridge fluidQuadBridge = new VanillaFluidQuadBridge();
+    private final VanillaFluidQuadBridge fluidQuadBridge = FLUID_BRIDGE_POOL.get();
     private final RandomSource blockSeedRandom = RandomSource.create(0L);
     private final List<BlockStateModelPart> reusableParts = new ArrayList<>(4);
     private final List<SubchunkExtractor.StaticModelQuad> reusableModelQuads = new ArrayList<>(16);

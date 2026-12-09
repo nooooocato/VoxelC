@@ -437,17 +437,12 @@ public final class SubchunkExtractor {
                 List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutSidecars = stream1Builder.mutableSidecars();
                 QuadLodBaker.bakeHorizontalChains(mutQuads, mutSidecars, scratch.stream1StateHashes, lodTable);
                 if (hasAnyFluid && mutQuads.size() >= 2) {
-                    Stream1QuadList merged = FluidQuadGreedyMerger.merge(stream1Builder.build());
-                    merged = Stream1AxialGreedyMerger.merge(merged, lodTable);
-                    merged = QuadLodBaker.sortStream1BySurvivalOrder(merged, lodTable);
-                    finalQuads = merged.quads();
-                    finalSidecars = merged.sidecars();
-                } else {
-                    Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
-                    QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
-                    finalQuads = mutQuads;
-                    finalSidecars = mutSidecars;
+                    FluidQuadGreedyMerger.mergeInPlace(mutQuads, mutSidecars);
                 }
+                Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
+                QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
+                finalQuads = mutQuads;
+                finalSidecars = mutSidecars;
             }
             SectionSnapshot snapshot = new SectionSnapshot(
                     solidOpaque, aoSolid, lightBlocking, lightGrid, biomePalette,
@@ -575,14 +570,11 @@ public final class SubchunkExtractor {
             List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutSidecars = stream1Builder.mutableSidecars();
             QuadLodBaker.bakeHorizontalChains(mutQuads, mutSidecars, scratch.stream1StateHashes, lodTable);
             if (hasAnyFluid && mutQuads.size() >= 2) {
-                Stream1QuadList merged = FluidQuadGreedyMerger.merge(stream1Builder.build());
-                merged = Stream1AxialGreedyMerger.merge(merged, lodTable);
-                stream1 = QuadLodBaker.sortStream1BySurvivalOrder(merged, lodTable);
-            } else {
-                Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
-                QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
-                stream1 = stream1Builder.build();
+                FluidQuadGreedyMerger.mergeInPlace(mutQuads, mutSidecars);
             }
+            Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
+            QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
+            stream1 = stream1Builder.build();
         }
 
         SectionSnapshot snapshot = new SectionSnapshot(

@@ -50,13 +50,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final RandomSource blockSeedRandom = RandomSource.create(0L);
     private final List<BlockStateModelPart> reusableParts = new ArrayList<>(4);
     private final List<SubchunkExtractor.StaticModelQuad> reusableModelQuads = new ArrayList<>(16);
-    private final BlockState[] stateClassCacheKeys = new BlockState[32];
-    private final float[] stateClassCacheShades = new float[32];
+    private final boolean nativeFluidsActive;
+    private final BlockState[] stateClassCacheKeys = new BlockState[128];
+    private final float[] stateClassCacheShades = new float[128];
     private final SubchunkExtractor.BlockClassification[] stateClassCacheVals =
-            new SubchunkExtractor.BlockClassification[32];
-    private int lastSubmergedWaterColor = 0;
-    private boolean hasLastSubmergedWater;
-    private SubchunkExtractor.BlockClassification lastSubmergedWaterClass;
+            new SubchunkExtractor.BlockClassification[128];
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
 
@@ -99,6 +97,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector = new MinecraftSubchunkQuadCollector(
                 this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.cutoutSpriteMasks());
+        Minecraft mc = Minecraft.getInstance();
+        this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
     }
 
@@ -149,7 +149,8 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         int fluidColor = 0xFFFFFFFF;
         float flowX = 0.0f;
         float flowZ = 0.0f;
-        if (fluidKind != FluidQuadExtractor.FluidKind.NONE) {
+        boolean canCacheByState = (fluidKind == FluidQuadExtractor.FluidKind.NONE) || nativeFluidsActive;
+        if (fluidKind != FluidQuadExtractor.FluidKind.NONE && !nativeFluidsActive) {
             FluidState fluid = region.getFluidState(mutablePos);
             boolean submergedSameSource = false;
             if (fluid.isSource()) {
@@ -183,16 +184,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                         || fluidKind != FluidQuadExtractor.FluidKind.NONE)
                     && profile.hasRandomOffset());
         float shadeBrightness = state.getShadeBrightness(region, mutablePos);
-        if (fluidKind == FluidQuadExtractor.FluidKind.NONE) {
-            int cacheSlot = stateId & 31;
+        if (canCacheByState && stateId >= 0) {
+            int cacheSlot = stateId & 127;
             if (stateClassCacheKeys[cacheSlot] == state && stateClassCacheShades[cacheSlot] == shadeBrightness) {
                 return stateClassCacheVals[cacheSlot];
             }
-        } else if (fluidKind == FluidQuadExtractor.FluidKind.WATER
-                && fluidHeight == 1.0f && flowX == 0.0f && flowZ == 0.0f
-                && !hasBe && !hasStaticModel && shadeBrightness == 1.0f
-                && hasLastSubmergedWater && lastSubmergedWaterColor == fluidColor) {
-            return lastSubmergedWaterClass;
         }
         boolean lightPermeable = hasDescriptor
                 ? BlockStateFlagBit.LIGHT_PERMEABLE.isSet(descFlags)
@@ -253,17 +249,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                     lodOverride,
                     emissiveRendering);
         }
-        if (fluidKind == FluidQuadExtractor.FluidKind.NONE) {
-            int cacheSlot = stateId & 31;
+        if (canCacheByState && stateId >= 0) {
+            int cacheSlot = stateId & 127;
             stateClassCacheKeys[cacheSlot] = state;
             stateClassCacheShades[cacheSlot] = shadeBrightness;
             stateClassCacheVals[cacheSlot] = result;
-        } else if (fluidKind == FluidQuadExtractor.FluidKind.WATER
-                && fluidHeight == 1.0f && flowX == 0.0f && flowZ == 0.0f
-                && !hasBe && !hasStaticModel && shadeBrightness == 1.0f) {
-            hasLastSubmergedWater = true;
-            lastSubmergedWaterColor = fluidColor;
-            lastSubmergedWaterClass = result;
         }
         return result;
     }

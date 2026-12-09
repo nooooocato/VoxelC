@@ -353,6 +353,10 @@ public final class SubchunkExtractor {
 
     private static final class Scratch {
         final BlockClassification[] cached = new BlockClassification[VoxelCoords.PADDED_VOLUME];
+        final boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
+        final boolean[] aoSolid = new boolean[VoxelCoords.PADDED_VOLUME];
+        final boolean[] lightBlocking = new boolean[VoxelCoords.PADDED_VOLUME];
+        final long[] occupancyBitmap = new long[VoxelCoords.OCCUPANCY_WORDS];
         final boolean[] generalCandidate = new boolean[VoxelCoords.CORE_VOLUME];
         final boolean[] volumetricCutout = new boolean[VoxelCoords.PADDED_VOLUME];
         final boolean[] glassFullCube = new boolean[VoxelCoords.PADDED_VOLUME];
@@ -399,26 +403,64 @@ public final class SubchunkExtractor {
     }
 
     /**
-     * Runs the 3-pass {@code 18^3} extraction pipeline on {@code source}.
-     *
-     * @param source       world section sampling source
-     * @param biomePalette 256-entry packed ARGB biome palette (padded with {@code 0xFFFFFFFF})
-     * @return extracted section DTOs
+     * Zero-intermediate-array fused extraction and binary GPU packing for hot background streaming.
+     * Reuses thread-local {@code solidOpaque/aoSolid/lightBlocking/occupancyBitmap} and mutable
+     * Stream 1 lists directly inside {@link BackgroundSectionPacker#packDirect}.
      */
-    public static ExtractedSection extract(SubchunkSource source, int[] biomePalette) {
+    public static BackgroundSectionPacker.PackedSectionPayload extractAndPack(
+            SubchunkSource source, int[] biomePalette) {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(biomePalette, "biomePalette");
-
-        boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
-        boolean[] aoSolid = new boolean[VoxelCoords.PADDED_VOLUME];
-        boolean[] lightBlocking = new boolean[VoxelCoords.PADDED_VOLUME];
-        // Solid opaque cells stay 0x00 so shader fixZeroLightNeighbor treats them as occluded
-        // instead of leaking sky=15 (0xF0) into caves and concave corners.
-        byte[] lightGrid = new byte[VoxelCoords.PADDED_VOLUME];
-        long[] occupancyBitmap = new long[VoxelCoords.OCCUPANCY_WORDS];
-
         Scratch scratch = SCRATCH.get();
         scratch.reset();
+        boolean[] solidOpaque = scratch.solidOpaque;
+        boolean[] aoSolid = scratch.aoSolid;
+        boolean[] lightBlocking = scratch.lightBlocking;
+        long[] occupancyBitmap = scratch.occupancyBitmap;
+        Arrays.fill(occupancyBitmap, 0L);
+        byte[] lightGrid = new byte[VoxelCoords.PADDED_VOLUME];
+        try {
+            int solidVoxelCount = runPass1Classify(
+                    source, scratch, solidOpaque, aoSolid, lightBlocking, occupancyBitmap);
+            runPass2LightGrid(source, scratch.cached, solidOpaque, lightGrid);
+            CompiledLodTable lodTable = Objects.requireNonNullElseGet(
+                    source.compiledLodTable(), MicroLodGsonLoader::defaultTable);
+            boolean hasAnyFluid = runPass3Stream1(source, scratch, solidOpaque, lodTable);
+            Stream1QuadList.Builder stream1Builder = scratch.stream1Builder;
+            List<GeneralQuadLayout.GeneralQuad> finalQuads;
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> finalSidecars;
+            if (stream1Builder.isEmpty()) {
+                finalQuads = List.of();
+                finalSidecars = List.of();
+            } else {
+                List<GeneralQuadLayout.GeneralQuad> mutQuads = stream1Builder.mutableQuads();
+                List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutSidecars = stream1Builder.mutableSidecars();
+                QuadLodBaker.bakeHorizontalChains(mutQuads, mutSidecars, scratch.stream1StateHashes, lodTable);
+                if (hasAnyFluid && mutQuads.size() >= 2) {
+                    Stream1QuadList merged = FluidQuadGreedyMerger.merge(stream1Builder.build());
+                    merged = Stream1AxialGreedyMerger.merge(merged, lodTable);
+                    merged = QuadLodBaker.sortStream1BySurvivalOrder(merged, lodTable);
+                    finalQuads = merged.quads();
+                    finalSidecars = merged.sidecars();
+                } else {
+                    Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
+                    QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
+                    finalQuads = mutQuads;
+                    finalSidecars = mutSidecars;
+                }
+            }
+            SectionSnapshot snapshot = new SectionSnapshot(
+                    solidOpaque, aoSolid, lightBlocking, lightGrid, biomePalette,
+                    solidVoxelCount, source::resolveSolidFaceMaterial);
+            return BackgroundSectionPacker.packDirect(snapshot, finalQuads, finalSidecars, lodTable, false);
+        } finally {
+            scratch.clearReferences();
+        }
+    }
+
+    private static boolean runPass3Stream1(
+            SubchunkSource source, Scratch scratch, boolean[] solidOpaque, CompiledLodTable lodTable) {
+        boolean hasAnyFluid = false;
         BlockClassification[] cached = scratch.cached;
         boolean[] generalCandidate = scratch.generalCandidate;
         boolean[] volumetricCutout = scratch.volumetricCutout;
@@ -426,15 +468,6 @@ public final class SubchunkExtractor {
         byte[] shellDepth = scratch.shellDepth;
         byte[] vineRankFromTop = scratch.vineRankFromTop;
         byte[] vineBelowCount = scratch.vineBelowCount;
-        try {
-        int solidVoxelCount = runPass1Classify(
-                source, scratch, solidOpaque, aoSolid, lightBlocking, occupancyBitmap);
-        int lightQueries = runPass2LightGrid(
-                source, cached, solidOpaque, lightGrid);
-
-        // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
-        int buriedSkipped = 0;
-        boolean hasAnyFluid = false;
         Stream1QuadList.Builder stream1Builder = scratch.stream1Builder;
         QuadLodBaker.InputQuadBuffer cellQuadBuf = scratch.cellQuadBuf;
         FluidQuadExtractor.FluidFieldSource fluidSource = (fx, fy, fz) -> {
@@ -446,25 +479,15 @@ public final class SubchunkExtractor {
                     bc.fluidKind(), bc.fluidHeight(), bc.fluidSolidOccludes(), bc.fluidColor(),
                     bc.fluidFlowX(), bc.fluidFlowZ());
         };
-
-        CompiledLodTable lodTable = Objects.requireNonNullElseGet(
-                source.compiledLodTable(), MicroLodGsonLoader::defaultTable);
-
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
                     int pIdx = VoxelCoords.paddedIndex(x, y, z);
-                    if (solidOpaque[pIdx]) {
-                        if (isBuriedBySixSolids(solidOpaque, x, y, z)) {
-                            buriedSkipped++;
-                        }
-                        continue;
-                    }
-                    if (!generalCandidate[VoxelCoords.coreIndex(x, y, z)]
+                    if (solidOpaque[pIdx]
+                            || !generalCandidate[VoxelCoords.coreIndex(x, y, z)]
                             || stream1Builder.size() >= MAX_STREAM1_QUADS) {
                         continue;
                     }
-
                     BlockClassification bc = cached[pIdx];
                     String blockId = source.blockId(x, y, z);
                     Set<String> blockTags = source.blockTags(x, y, z);
@@ -487,18 +510,14 @@ public final class SubchunkExtractor {
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
                             && stream1Builder.size() < MAX_STREAM1_QUADS) {
                         int beforeFluid = stream1Builder.size();
-                        if (!source.extractNativeFluidQuads(
-                                x, y, z, stream1Builder, MAX_STREAM1_QUADS)) {
+                        if (!source.extractNativeFluidQuads(x, y, z, stream1Builder, MAX_STREAM1_QUADS)) {
                             float[] suv = source.resolveFluidSpriteUv(bc.fluidKind());
                             float[] fuv = source.resolveFluidFlowSpriteUv(bc.fluidKind());
                             FluidQuadExtractor.extractCell(
-                                    fluidSource,
-                                    source::shouldRenderFluidFace,
-                                    x, y, z,
+                                    fluidSource, source::shouldRenderFluidFace, x, y, z,
                                     suv[0], suv[1], suv[2] - suv[0], suv[3] - suv[1],
                                     fuv[0], fuv[1], fuv[2] - fuv[0], fuv[3] - fuv[1],
-                                    lodTable, blockId, blockTags,
-                                    stream1Builder, MAX_STREAM1_QUADS);
+                                    lodTable, blockId, blockTags, stream1Builder, MAX_STREAM1_QUADS);
                         }
                         if (stream1Builder.size() > beforeFluid) {
                             hasAnyFluid = true;
@@ -510,6 +529,43 @@ public final class SubchunkExtractor {
                 }
             }
         }
+        return hasAnyFluid;
+    }
+
+    /**
+     * Runs the 3-pass {@code 18^3} extraction pipeline on {@code source}.
+     *
+     * @param source       world section sampling source
+     * @param biomePalette 256-entry packed ARGB biome palette (padded with {@code 0xFFFFFFFF})
+     * @return extracted section DTOs
+     */
+    public static ExtractedSection extract(SubchunkSource source, int[] biomePalette) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(biomePalette, "biomePalette");
+
+        boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
+        boolean[] aoSolid = new boolean[VoxelCoords.PADDED_VOLUME];
+        boolean[] lightBlocking = new boolean[VoxelCoords.PADDED_VOLUME];
+        // Solid opaque cells stay 0x00 so shader fixZeroLightNeighbor treats them as occluded
+        // instead of leaking sky=15 (0xF0) into caves and concave corners.
+        byte[] lightGrid = new byte[VoxelCoords.PADDED_VOLUME];
+        long[] occupancyBitmap = new long[VoxelCoords.OCCUPANCY_WORDS];
+
+        Scratch scratch = SCRATCH.get();
+        scratch.reset();
+        BlockClassification[] cached = scratch.cached;
+        try {
+        int solidVoxelCount = runPass1Classify(
+                source, scratch, solidOpaque, aoSolid, lightBlocking, occupancyBitmap);
+        int lightQueries = runPass2LightGrid(
+                source, cached, solidOpaque, lightGrid);
+
+        // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
+        int buriedSkipped = countBuriedSolids(solidOpaque);
+        CompiledLodTable lodTable = Objects.requireNonNullElseGet(
+                source.compiledLodTable(), MicroLodGsonLoader::defaultTable);
+        boolean hasAnyFluid = runPass3Stream1(source, scratch, solidOpaque, lodTable);
+        Stream1QuadList.Builder stream1Builder = scratch.stream1Builder;
 
         Stream1QuadList stream1;
         if (stream1Builder.isEmpty()) {
@@ -713,6 +769,20 @@ public final class SubchunkExtractor {
             }
         }
         return lightQueries;
+    }
+
+    private static int countBuriedSolids(boolean[] solidOpaque) {
+        int buried = 0;
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    if (solidOpaque[VoxelCoords.paddedIndex(x, y, z)] && isBuriedBySixSolids(solidOpaque, x, y, z)) {
+                        buried++;
+                    }
+                }
+            }
+        }
+        return buried;
     }
 
     private static boolean isBuriedBySixSolids(boolean[] solidOpaque, int x, int y, int z) {

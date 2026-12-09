@@ -383,8 +383,8 @@ public final class CowSectionStreamDriver {
                         }
                         return buildAndCacheMacroPayload(key, liveLod, snapshot, assetContext, diskCache);
                     }
-                    BackgroundSectionPacker.PackedSectionPayload lod0Packed = BackgroundSectionPacker.pack(
-                            extractFullLod0Section(sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry));
+                    BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
+                            sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
                     int colTopSy = scheduler.residency().columnTopSectionY(sx, sz);
                     if (diskCache != null
                             && colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
@@ -398,6 +398,22 @@ public final class CowSectionStreamDriver {
             dispatched++;
         }
         return dispatched;
+    }
+
+    private static BackgroundSectionPacker.PackedSectionPayload extractAndPackFullLod0Section(
+            SectionPos sectionPos,
+            CowSectionSnapshot snapshot,
+            ResourcePackAssetContext assetContext,
+            MacroMaskRegistry cutoutAlphaMaskRegistry
+    ) {
+        BlockModelLighter.enableCaching();
+        try {
+            MinecraftSubchunkSource source = new MinecraftSubchunkSource(
+                    sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
+            return SubchunkExtractor.extractAndPack(source, source.biomePalette());
+        } finally {
+            BlockModelLighter.clearCache();
+        }
     }
 
     private static SubchunkExtractor.ExtractedSection extractFullLod0Section(

@@ -121,13 +121,26 @@ public final class BackgroundSectionPacker {
      */
     public static PackedSectionPayload pack(SubchunkExtractor.ExtractedSection extracted) {
         Objects.requireNonNull(extracted, "extracted");
-        SectionSnapshot snap = extracted.snapshot();
+        Stream1QuadList stream1 = extracted.stream1();
+        CompiledLodTable activeLodTable = extracted.lodTable() != null
+                ? extracted.lodTable()
+                : MicroLodGsonLoader.defaultTable();
+        return packDirect(extracted.snapshot(), stream1.quads(), stream1.sidecars(), activeLodTable, true);
+    }
+
+    /**
+     * Packs directly from caller-owned {@link SectionSnapshot} and lockstep Stream 1 lists without
+     * copying immutable {@link Stream1QuadList} views or redundantly cloning freshly-allocated light grids.
+     */
+    static PackedSectionPayload packDirect(
+            SectionSnapshot snap,
+            List<GeneralQuadLayout.GeneralQuad> generalQuads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars,
+            CompiledLodTable activeLodTable,
+            boolean copyLightGrid) {
         GreedyMesher.PackedBytesResult mesh = GreedyMesher.meshToPackedBytes(snap);
         byte[] voxelBytes = mesh.voxelQuadBytes();
         int voxelCount = mesh.quadCount();
-        Stream1QuadList stream1 = extracted.stream1();
-        List<GeneralQuadLayout.GeneralQuad> generalQuads = stream1.quads();
-        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars = stream1.sidecars();
         ThreadScratch scratch = SCRATCH.get();
 
         byte[] generalBytes = EMPTY_BYTES;
@@ -161,9 +174,14 @@ public final class BackgroundSectionPacker {
         }
 
         byte[] rawLight = snap.lightGrid();
-        byte[] lightBytes = rawLight != null
-                ? Arrays.copyOf(rawLight, VoxelCoords.PADDED_VOLUME)
-                : new byte[VoxelCoords.PADDED_VOLUME];
+        byte[] lightBytes;
+        if (rawLight == null) {
+            lightBytes = new byte[VoxelCoords.PADDED_VOLUME];
+        } else if (copyLightGrid || rawLight.length != VoxelCoords.PADDED_VOLUME) {
+            lightBytes = Arrays.copyOf(rawLight, VoxelCoords.PADDED_VOLUME);
+        } else {
+            lightBytes = rawLight;
+        }
 
         int[] rawPalette = snap.biomePalette();
         int paletteCount = effectiveBiomePaletteCount(rawPalette);
@@ -177,11 +195,8 @@ public final class BackgroundSectionPacker {
         }
 
         short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
-        CompiledLodTable activeLodTable = extracted.lodTable() != null
-                ? extracted.lodTable()
-                : MicroLodGsonLoader.defaultTable();
-        SectionMetaLayout.Stream1Bounds stream1Bounds = stream1.computeSortedBounds(
-                activeLodTable::survivalBucket);
+        SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(
+                generalQuads, generalSidecars, activeLodTable::survivalBucket);
         SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
                 mesh.dirEnds(),
                 SectionMetaLayout.detectUniformLight(lightBytes));

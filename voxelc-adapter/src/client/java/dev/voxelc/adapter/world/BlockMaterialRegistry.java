@@ -84,6 +84,7 @@ public final class BlockMaterialRegistry {
     private volatile SpriteIngestionListener spriteIngestionListener;
     private volatile int[] fastMatIdByStateDir = newFilledArray(4096 * 6, -1);
     private volatile int[] fastTintByStateDir = newFilledArray(4096 * 6, Integer.MIN_VALUE);
+    private volatile VclodCodec.MaterialKey[] fastStableKeyById = new VclodCodec.MaterialKey[1024];
 
     private static int[] newFilledArray(int len, int fill) {
         int[] arr = new int[len];
@@ -295,6 +296,14 @@ public final class BlockMaterialRegistry {
         VclodCodec.MaterialKey stableKey = buildStableMaterialKey(key, resolved, overlayMatId != 0);
         stableKeyById.put(id, stableKey);
         idByStableKey.putIfAbsent(stableKey, id);
+        if (id >= 0) {
+            VclodCodec.MaterialKey[] skArr = fastStableKeyById;
+            if (id >= skArr.length) {
+                skArr = java.util.Arrays.copyOf(skArr, Math.max(id + 1, skArr.length * 2));
+                fastStableKeyById = skArr;
+            }
+            skArr[id] = stableKey;
+        }
         notifyVariantSpritesIngestion(
                 id, MaterialTable.expandedVariantCounts(resolved.variants()), resolved.variantSprites());
         return id;
@@ -309,6 +318,13 @@ public final class BlockMaterialRegistry {
     public VclodCodec.MaterialKey stableKeyForMaterialId(int materialId) {
         if (materialId <= 0) {
             return VclodCodec.MaterialKey.SENTINEL;
+        }
+        VclodCodec.MaterialKey[] skArr = fastStableKeyById;
+        if (materialId < skArr.length) {
+            VclodCodec.MaterialKey fast = skArr[materialId];
+            if (fast != null) {
+                return fast;
+            }
         }
         return stableKeyById.getOrDefault(materialId, VclodCodec.MaterialKey.SENTINEL);
     }
@@ -506,6 +522,7 @@ public final class BlockMaterialRegistry {
         fastTintByStateDir = newFilledArray(fastTintByStateDir.length, Integer.MIN_VALUE);
         stableKeyById.clear();
         idByStableKey.clear();
+        fastStableKeyById = new VclodCodec.MaterialKey[fastStableKeyById.length];
         version.incrementAndGet();
     }
 

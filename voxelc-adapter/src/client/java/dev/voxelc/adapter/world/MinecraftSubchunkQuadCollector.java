@@ -29,6 +29,9 @@ import org.joml.Vector3fc;
  */
 final class MinecraftSubchunkQuadCollector {
 
+    private static final ThreadLocal<ColumnTintCache> TINT_CACHE_POOL =
+            ThreadLocal.withInitial(ColumnTintCache::new);
+
     private final SectionPos sectionPos;
     private final BlockAndTintGetter region;
     private final MacroMaskRegistry cutoutAlphaMaskRegistry;
@@ -36,7 +39,7 @@ final class MinecraftSubchunkQuadCollector {
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
-    private final ColumnTintCache columnTintCache = new ColumnTintCache();
+    private final ColumnTintCache columnTintCache;
 
     MinecraftSubchunkQuadCollector(
             SectionPos sectionPos,
@@ -47,6 +50,8 @@ final class MinecraftSubchunkQuadCollector {
         this.region = region;
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.cutoutSpriteMasks = cutoutSpriteMasks;
+        this.columnTintCache = TINT_CACHE_POOL.get();
+        this.columnTintCache.reset();
     }
 
     void prepareBlockAo(BlockState state, int wx, int wy, int wz) {

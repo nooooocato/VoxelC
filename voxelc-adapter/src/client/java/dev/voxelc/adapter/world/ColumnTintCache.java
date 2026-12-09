@@ -25,6 +25,11 @@ final class ColumnTintCache {
         Arrays.fill(waterRgb, UNSET_WATER);
     }
 
+    void reset() {
+        Arrays.fill(waterRgb, UNSET_WATER);
+        Arrays.fill(blockStateKey, null);
+    }
+
     int lookupWater(int lx, int lz) {
         return ((lx | lz) >= 0 && lx < 16 && lz < 16) ? waterRgb[(lz << 4) | lx] : UNSET_WATER;
     }

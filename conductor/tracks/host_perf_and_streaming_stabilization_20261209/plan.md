@@ -18,7 +18,7 @@
 
 ---
 
-## Phase 1 (`S1`): Single-Authority Flat SoA Residency, `37×24×37` L1/L2 Local-Window BFS & Callback Horizon State
+## Phase 1 (`S1`): Single-Authority Flat SoA Residency, `37×24×37` L1/L2 Local-Window BFS & Callback Horizon State `[checkpoint: 67773f0]`
 
 *Goal: Eliminate the `33.3 MB` L3 AoS scan, full-`HashMap` eviction sorts, `131,072` BFS queue overflow holes, `synchronized` scheduler full-table scans, `3×3` cliff stalls, and permanent `horizonColumns` holes — driving Render-Thread visibility/scheduling well under `1.0 ms` p99 with zero shader edits.*
 
@@ -31,7 +31,7 @@
 - [x] Task: Replace `WorldStreamingScheduler` `synchronized` scans with lock-free MPSC dirty rings, fix `ChunkResidencyTable` `3×3` cliff stall, and move `VclodHorizonStreamer.horizonColumns` strictly into GPU upload/drop/evict callbacks `77e277f`
   - [x] Write failing L0 unit tests proving: (a) queued-then-trimmed / stale-dropped / 85%-arena-rejected horizon columns are retried instead of stranded forever, (b) cliff/valley borders do not deadlock on `3×3` neighbor caps, and (c) worker completion/drop never blocks Render Thread on a full-table monitor
   - [x] Implement lock-free MPSC dirty-index handoff in `WorldStreamingScheduler` / `ChunkResidencyTable`, remove the `3×3` neighbor-cap cliff deadlock, and enforce callback-only `horizonColumns` transitions in `VclodHorizonStreamer`
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` checking Render-Thread vis p99 `<= 0.5 ms` & `horizonHoleCount == 0`, and attach E2A git note; record escalation check for GPU `SECTION_CULL` only if vis p99 `> 0.5 ms`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` checking Render-Thread vis p99 `<= 0.5 ms` & `horizonHoleCount == 0`, and attach E2A git note; record escalation check for GPU `SECTION_CULL` only if vis p99 `> 0.5 ms`)
 
 ---
 
@@ -39,8 +39,8 @@
 
 *Goal: End `6C/12T` CPU saturation (`~34` threads), `9×` geo + `7×` light remesh storms, `11,664` `CHM.get` model scans, and `~656 KB/section` macro heap churn — bringing steady ZGC allocation `<= 50 MB/s` and unifying `LOD 0..3` optical/material truth.*
 
-- [ ] Task: Consolidate VoxelC worker pools into a unified priority executor (`clamp(P_phys - 3, 1, 4)`), wire `VmaRegionArena.updateSectionLighting`, stop `9×` neighbor remesh & move neighbor edits off Render Thread
-  - [ ] Write failing L0/L2 tests asserting: (a) CPU-hot VoxelC thread count `<= clamp(P_phys - 3, 1, 4)`, (b) `DIRTY_LIGHT` updates invoke `VmaRegionArena.updateSectionLighting` with `0` `SubchunkExtractor`/`GreedyMesher` geometry calls, (c) chunk load dirties neighbors only when shared-face visibility changes, and (d) near edit (`cheb <= 2`) meshes only the edited section synchronously while enqueueing `<= 26` neighbors to the high-priority worker lane
+- [~] Task: Consolidate VoxelC worker pools into a unified priority executor (`clamp(P_phys - 3, 1, 4)`), wire `VmaRegionArena.updateSectionLighting`, stop `9×` neighbor remesh & move neighbor edits off Render Thread
+  - [~] Write failing L0/L2 tests asserting: (a) CPU-hot VoxelC thread count `<= clamp(P_phys - 3, 1, 4)`, (b) `DIRTY_LIGHT` updates invoke `VmaRegionArena.updateSectionLighting` with `0` `SubchunkExtractor`/`GreedyMesher` geometry calls, (c) chunk load dirties neighbors only when shared-face visibility changes, and (d) near edit (`cheb <= 2`) meshes only the edited section synchronously while enqueueing `<= 26` neighbors to the high-priority worker lane
   - [ ] Implement the unified priority executor, wire `updateSectionLighting` into `CowSectionStreamDriver` / `SectionUploadController`, restrict neighbor dirtying to shared-face deltas, and move neighbor edit meshing off the Render Thread
 - [ ] Task: Bake `CUSTOM_3D_MODEL` & `VOLUMETRIC_HIGH_FILL_CUTOUT` into reload-time `BlockStateFlagBit` and replace `MacroCellAggregator` / `LOD 1+2` double-downsampling with `<= 128 KB` thread-local SoA (`~8 KB` L1d `LOD 1->2` fold) + `.vclod` `LOD 1` / `R_1` optical continuity
   - [ ] Write failing L0/L2 tests verifying: (a) `BlockStateFlagBit` parity against `Custom3DModelCache` & `CutoutSpriteMaskCache` with `0` `CHM` lookups in `MinecraftSubchunkSource.classify()`, (b) `LOD 1 (8³) -> LOD 2 (4³)` `2×2×2` fold preserves `min(topDrop4)` (`0.000m` sea level) & `max(exposedWaterTopSky)` at `0 B` steady-state heap alloc (`ThreadMXBean`), and (c) `.vclod` `LOD 1` pure Stream-0 query + fixed-distance `R_1` water/glass optical transition

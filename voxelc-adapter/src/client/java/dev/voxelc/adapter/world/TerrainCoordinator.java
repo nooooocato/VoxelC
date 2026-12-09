@@ -348,84 +348,36 @@ public final class TerrainCoordinator implements AutoCloseable {
         return uploadQueues.trackedSequenceMapSize();
     }
 
-    /**
-     * Enqueues a background section extraction job without dropping it under backpressure.
-     */
     public void enqueueSection(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            Supplier<SubchunkExtractor.ExtractedSection> task
-    ) {
-        enqueueSection(sectionX, sectionY, sectionZ, false, task);
+            int sectionX, int sectionY, int sectionZ, Supplier<SubchunkExtractor.ExtractedSection> task) {
+        enqueueSection(sectionX, sectionY, sectionZ, false, 0L, task);
     }
 
-    /**
-     * Enqueues a section extraction job. When {@code highPriority} is {@code true}, the section
-     * bypasses the background distance heap and backpressure caps, running immediately on the
-     * dedicated priority pool so live block edits and explosions never stall behind world load.
-     */
     public void enqueueSection(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            boolean highPriority,
-            Supplier<SubchunkExtractor.ExtractedSection> task
-    ) {
+            int sectionX, int sectionY, int sectionZ, boolean highPriority,
+            Supplier<SubchunkExtractor.ExtractedSection> task) {
         enqueueSection(sectionX, sectionY, sectionZ, highPriority, 0L, task);
     }
 
-    /**
-     * Enqueues a section extraction job with the captured Vanilla compile start timestamp ({@code Util.getNanos()})
-     * for {@code TransientBlock} eviction once uploaded to GPU.
-     */
     public void enqueueSection(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            boolean highPriority,
-            long compileStartNanos,
-            Supplier<SubchunkExtractor.ExtractedSection> task
-    ) {
-        Objects.requireNonNull(task, "task");
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
-        synchronized (this) {
-            if (closed) {
-                return;
-            }
-            long epoch = worldEpoch.get();
-            if (highPriority) {
-                QueuedSection removed = priorityQueue.remove(key);
-                if (removed != null) {
-                    uploadQueues.decrementTracked(removed.epoch(), sectionX, sectionY, sectionZ);
-                }
-                long seq = uploadQueues.assignSectionSeq(epoch, key);
-                workers.submitPrioritySection(
-                        sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos, task,
-                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
-                return;
-            }
-            long seq = uploadQueues.assignSectionSeq(epoch, key);
-            QueuedSection entry = new QueuedSection(sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos, task);
-            priorityQueue.enqueue(entry, k -> uploadQueues.incrementTracked(epoch, k));
-        }
-        pumpQueuedSections();
+            int sectionX, int sectionY, int sectionZ, boolean highPriority, long compileStartNanos,
+            Supplier<SubchunkExtractor.ExtractedSection> task) {
+        enqueueInternal(sectionX, sectionY, sectionZ, highPriority, compileStartNanos,
+                Objects.requireNonNull(task, "task"), null);
     }
 
-    /**
-     * Enqueues a pre-packed section job (e.g. {@code LOD >= 1} macro-voxel downsampling or warm
-     * {@code .vclod} disk cache load) sharing the same epoch/sequence deduplication and worker pools.
-     */
     public void enqueuePackedSection(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            boolean highPriority,
-            long compileStartNanos,
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask
-    ) {
-        Objects.requireNonNull(packedTask, "packedTask");
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
+            int sectionX, int sectionY, int sectionZ, boolean highPriority, long compileStartNanos,
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask) {
+        enqueueInternal(sectionX, sectionY, sectionZ, highPriority, compileStartNanos,
+                null, Objects.requireNonNull(packedTask, "packedTask"));
+    }
+
+    private void enqueueInternal(
+            int sx, int sy, int sz, boolean highPriority, long compileStartNanos,
+            Supplier<SubchunkExtractor.ExtractedSection> task,
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask) {
+        SectionCoordKey key = new SectionCoordKey(sx, sy, sz);
         synchronized (this) {
             if (closed) {
                 return;
@@ -434,18 +386,24 @@ public final class TerrainCoordinator implements AutoCloseable {
             if (highPriority) {
                 QueuedSection removed = priorityQueue.remove(key);
                 if (removed != null) {
-                    uploadQueues.decrementTracked(removed.epoch(), sectionX, sectionY, sectionZ);
+                    uploadQueues.decrementTracked(removed.epoch(), sx, sy, sz);
                 }
                 long seq = uploadQueues.assignSectionSeq(epoch, key);
-                workers.submitPriorityPackedSection(
-                        sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos, packedTask,
-                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
+                if (packedTask != null) {
+                    workers.submitPriorityPackedSection(
+                            sx, sy, sz, epoch, seq, compileStartNanos, packedTask,
+                            worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
+                } else {
+                    workers.submitPrioritySection(
+                            sx, sy, sz, epoch, seq, compileStartNanos, task,
+                            worldEpoch::get, () -> closed, uploadQueues, priorityQueue);
+                }
                 return;
             }
             long seq = uploadQueues.assignSectionSeq(epoch, key);
-            QueuedSection entry = new QueuedSection(
-                    sectionX, sectionY, sectionZ, epoch, seq, compileStartNanos, null, packedTask);
-            priorityQueue.enqueue(entry, k -> uploadQueues.incrementTracked(epoch, k));
+            priorityQueue.enqueue(
+                    new QueuedSection(sx, sy, sz, epoch, seq, compileStartNanos, task, packedTask),
+                    k -> uploadQueues.incrementTracked(epoch, k));
         }
         pumpQueuedSections();
     }
@@ -534,13 +492,10 @@ public final class TerrainCoordinator implements AutoCloseable {
             int dispatched = 0;
             for (int i = 0; i < batch.size(); i++) {
                 QueuedSection current = batch.get(i);
-                SubmitResult res = current.packedTask() != null
-                        ? submitPackedSectionWithSeq(
-                                current.sectionX(), current.sectionY(), current.sectionZ(),
-                                current.packedTask(), current.compileStartNanos(), current.epoch(), current.seq())
-                        : submitSectionWithSeq(
-                                current.sectionX(), current.sectionY(), current.sectionZ(),
-                                true, false, current.task(), current.compileStartNanos(), current.epoch(), current.seq());
+                SubmitResult res = submitBackgroundInternal(
+                        current.sectionX(), current.sectionY(), current.sectionZ(),
+                        true, false, current.task(), current.packedTask(),
+                        current.compileStartNanos(), current.epoch(), current.seq());
                 if (res == SubmitResult.ACCEPTED) {
                     dispatched++;
                 } else if (res == SubmitResult.REJECTED_IN_FLIGHT_CAP
@@ -563,46 +518,25 @@ public final class TerrainCoordinator implements AutoCloseable {
         return priorityQueue.size();
     }
 
-    /**
-     * Attempts to submit a section extraction job subject to air-only short-circuit and
-     * backpressure caps.
-     *
-     * @param sectionX  world section X
-     * @param sectionY  world section Y
-     * @param sectionZ  world section Z
-     * @param inFrustum whether the section is inside the camera frustum
-     * @param airOnly   {@code true} if the section contains only air (short-circuits immediately)
-     * @param task      background extraction task
-     * @return submission disposition
-     */
     public SubmitResult submitSection(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            boolean inFrustum,
-            boolean airOnly,
+            int sectionX, int sectionY, int sectionZ, boolean inFrustum, boolean airOnly,
             Supplier<SubchunkExtractor.ExtractedSection> task) {
-        return submitSectionWithSeq(sectionX, sectionY, sectionZ, inFrustum, airOnly, task, 0L, -1L, 0L);
+        return submitBackgroundInternal(sectionX, sectionY, sectionZ, inFrustum, airOnly,
+                Objects.requireNonNull(task, "task"), null, 0L, -1L, 0L);
     }
 
-    private SubmitResult submitSectionWithSeq(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            boolean inFrustum,
-            boolean airOnly,
+    private SubmitResult submitBackgroundInternal(
+            int sx, int sy, int sz, boolean inFrustum, boolean airOnly,
             Supplier<SubchunkExtractor.ExtractedSection> task,
-            long compileStartNanos,
-            long preAssignedEpoch,
-            long preAssignedSeq) {
-        Objects.requireNonNull(task, "task");
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            long compileStartNanos, long preAssignedEpoch, long preAssignedSeq) {
         if (closed) {
             return SubmitResult.REJECTED_CLOSED;
         }
         if (airOnly) {
             return SubmitResult.SKIPPED_AIR_ONLY;
         }
-        if (!inFrustum && outOfFrustumThisFrame.get() >= MAX_OUT_OF_FRUSTUM_PER_FRAME) {
+        if (packedTask == null && !inFrustum && outOfFrustumThisFrame.get() >= MAX_OUT_OF_FRUSTUM_PER_FRAME) {
             return SubmitResult.REJECTED_OUT_OF_FRUSTUM_BUDGET;
         }
         if (uploadQueues.backgroundPendingUploadCount() >= maxPendingUploads
@@ -612,68 +546,27 @@ public final class TerrainCoordinator implements AutoCloseable {
         if (!workers.tryAcquireBackgroundSlot()) {
             return SubmitResult.REJECTED_IN_FLIGHT_CAP;
         }
-        if (!inFrustum && !tryReserveOutOfFrustumSlot()) {
+        if (packedTask == null && !inFrustum && !tryReserveOutOfFrustumSlot()) {
             workers.releaseBackgroundSlot();
             return SubmitResult.REJECTED_OUT_OF_FRUSTUM_BUDGET;
         }
-
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
+        SectionCoordKey key = new SectionCoordKey(sx, sy, sz);
         synchronized (this) {
-            if (closed) {
+            if (closed || (preAssignedEpoch >= 0L && preAssignedEpoch != worldEpoch.get())) {
                 workers.releaseBackgroundSlot();
                 return SubmitResult.REJECTED_CLOSED;
             }
             long capturedEpoch = worldEpoch.get();
-            if (preAssignedEpoch >= 0L && preAssignedEpoch != capturedEpoch) {
-                workers.releaseBackgroundSlot();
-                return SubmitResult.REJECTED_CLOSED;
+            long capturedSeq = preAssignedSeq > 0L ? preAssignedSeq : uploadQueues.assignSectionSeq(capturedEpoch, key);
+            if (packedTask != null) {
+                workers.submitBackgroundPackedSection(
+                        sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, packedTask,
+                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
+            } else {
+                workers.submitBackgroundSection(
+                        sx, sy, sz, capturedEpoch, capturedSeq, compileStartNanos, task,
+                        worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
             }
-            long capturedSeq = preAssignedSeq > 0L
-                    ? preAssignedSeq
-                    : uploadQueues.assignSectionSeq(capturedEpoch, key);
-            workers.submitBackgroundSection(
-                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, task,
-                    worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
-        }
-
-        return SubmitResult.ACCEPTED;
-    }
-
-    private SubmitResult submitPackedSectionWithSeq(
-            int sectionX,
-            int sectionY,
-            int sectionZ,
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
-            long compileStartNanos,
-            long preAssignedEpoch,
-            long preAssignedSeq) {
-        if (closed) {
-            return SubmitResult.REJECTED_CLOSED;
-        }
-        if (uploadQueues.backgroundPendingUploadCount() >= maxPendingUploads
-                || uploadQueues.pendingUploadBytes() >= maxPendingUploadBytes) {
-            return SubmitResult.REJECTED_PENDING_UPLOAD_CAP;
-        }
-        if (!workers.tryAcquireBackgroundSlot()) {
-            return SubmitResult.REJECTED_IN_FLIGHT_CAP;
-        }
-        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
-        synchronized (this) {
-            if (closed) {
-                workers.releaseBackgroundSlot();
-                return SubmitResult.REJECTED_CLOSED;
-            }
-            long capturedEpoch = worldEpoch.get();
-            if (preAssignedEpoch >= 0L && preAssignedEpoch != capturedEpoch) {
-                workers.releaseBackgroundSlot();
-                return SubmitResult.REJECTED_CLOSED;
-            }
-            long capturedSeq = preAssignedSeq > 0L
-                    ? preAssignedSeq
-                    : uploadQueues.assignSectionSeq(capturedEpoch, key);
-            workers.submitBackgroundPackedSection(
-                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, packedTask,
-                    worldEpoch::get, () -> closed, uploadQueues, priorityQueue, this::pumpQueuedSections);
         }
         return SubmitResult.ACCEPTED;
     }

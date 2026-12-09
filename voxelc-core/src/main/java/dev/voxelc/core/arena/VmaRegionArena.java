@@ -564,18 +564,18 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return -1;
     }
 
-    private int tryAllocateFromPool(EvictionPoolKind poolKind, int requestedCount) {
-        return switch (poolKind) {
+    private int tryAllocateFromPool(EvictionPoolKind k, int req) {
+        return switch (k) {
             case SECTION_SLOT -> sectionSlotAllocator.allocateOne();
-            case VOXEL_QUADS -> voxelQuadAllocator.allocate(requestedCount);
-            case GENERAL_QUADS -> generalQuadAllocator.allocate(requestedCount);
+            case VOXEL_QUADS -> voxelQuadAllocator.allocate(req);
+            case GENERAL_QUADS -> generalQuadAllocator.allocate(req);
             case LIGHT_GRID_SLOT -> lightGridSlotAllocator.allocateOne();
             case BIOME_PALETTE_SLOT -> biomePaletteSlotAllocator.allocateOne();
         };
     }
 
-    private int poolCapacity(EvictionPoolKind poolKind) {
-        return switch (poolKind) {
+    private int poolCapacity(EvictionPoolKind k) {
+        return switch (k) {
             case SECTION_SLOT -> sectionSlotAllocator.capacity();
             case VOXEL_QUADS -> voxelQuadAllocator.capacity();
             case GENERAL_QUADS -> generalQuadAllocator.capacity();
@@ -584,8 +584,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         };
     }
 
-    private int poolFreeSlots(EvictionPoolKind poolKind) {
-        return switch (poolKind) {
+    private int poolFreeSlots(EvictionPoolKind k) {
+        return switch (k) {
             case SECTION_SLOT -> sectionSlotAllocator.freeSlots();
             case VOXEL_QUADS -> voxelQuadAllocator.freeSlots();
             case GENERAL_QUADS -> generalQuadAllocator.freeSlots();
@@ -594,18 +594,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         };
     }
 
-    private int neededSlabForPool(EvictionPoolKind poolKind, int requestedCount) {
-        return switch (poolKind) {
-            case SECTION_SLOT, LIGHT_GRID_SLOT, BIOME_PALETTE_SLOT -> 1;
-            case VOXEL_QUADS -> voxelQuadAllocator.slabSizeFor(requestedCount);
-            case GENERAL_QUADS -> generalQuadAllocator.slabSizeFor(requestedCount);
+    private int neededSlabForPool(EvictionPoolKind k, int req) {
+        return switch (k) {
+            case VOXEL_QUADS -> voxelQuadAllocator.slabSizeFor(req);
+            case GENERAL_QUADS -> generalQuadAllocator.slabSizeFor(req);
+            default -> 1;
         };
     }
 
-    /**
-     * Evicts a resident section from CPU dispatch immediately and retires its GPU {@code ownerSlot},
-     * geometry slabs, {@code LightGrid}, and {@code BiomePalette} at {@code frameIndex + 3}.
-     */
     public boolean evictSection(SectionKey key) {
         int slot = tracker.findSectionSlot(key.sx(), key.sy(), key.sz());
         return slot >= 0 && evictSlotInternal(slot, null, false) >= 0;
@@ -672,58 +668,36 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return measured;
     }
 
-    /** Registers an optional callback invoked whenever a resident section is evicted from this arena. */
-    public void setEvictionListener(java.util.function.Consumer<SectionKey> listener) {
-        this.evictionListener = listener;
-    }
+    public void setEvictionListener(java.util.function.Consumer<SectionKey> listener) { this.evictionListener = listener; }
 
-    /** Evicts all resident sections failing the Spec 4.2 retention policy. */
     public int evictOutOfRetention(
-            int maxFrustumDist,
-            int outOfFrustumRetentionDist,
-            Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn
-    ) {
-        int count = tracker.collectOutOfRetentionSlots(
-                maxFrustumDist, outOfFrustumRetentionDist, inFrustumFn, chebyshevDistFn);
-        return evictCollectedSlots(count);
+            int maxFrustumDist, int outOfFrustumRetentionDist,
+            Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn) {
+        return evictCollectedSlots(tracker.collectOutOfRetentionSlots(
+                maxFrustumDist, outOfFrustumRetentionDist, inFrustumFn, chebyshevDistFn));
     }
 
-    /** Refreshes {@code lastUsedFrame} for the given active section slots without mutating GPU buffers. */
-    public void touchSectionSlots(int[] slots, int count, long frameIndex) {
-        tracker.touchSectionSlots(slots, count, frameIndex);
+    public void touchSectionSlots(int[] slots, int count, long frameIndex) { tracker.touchSectionSlots(slots, count, frameIndex); }
+    public long slotLastUsedFrame(int slot) { return tracker.slotLastUsedFrame(slot); }
+    public long mutationVersion() { return tracker.mutationVersion(); }
+
+    public boolean applyMutationDeltasToWindow(
+            long fromVersionExclusive, int winMinX, int winMinY, int winMinZ,
+            int dimXz, int dimY, int[] slotWindow) {
+        return tracker.applyMutationDeltasToWindow(
+                fromVersionExclusive, winMinX, winMinY, winMinZ, dimXz, dimY, slotWindow);
     }
 
-    /** Returns the last frame index at which {@code slot} was touched or uploaded. */
-    public long slotLastUsedFrame(int slot) {
-        return tracker.slotLastUsedFrame(slot);
-    }
-
-    /** Returns a monotonic counter incremented on section upload, eviction, or reset. */
-    public long mutationVersion() {
-        return tracker.mutationVersion();
-    }
-
-    /** Two-tier distance eviction with out-of-frustum grace window and shader-pack retention floor. */
     public int evictOutOfRetentionWithGrace(
-            int maxFrustumDist,
-            int outOfFrustumRetentionDist,
-            int minRetentionFloorDist,
-            long currentFrame,
-            long outOfFrustumGraceFrames,
-            Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn
-    ) {
-        int count = tracker.collectOutOfRetentionWithGraceSlots(
+            int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist,
+            long currentFrame, long outOfFrustumGraceFrames,
+            Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn) {
+        return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
                 maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist,
-                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn);
-        return evictCollectedSlots(count);
+                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
     }
 
-    /** @return exclusive upper bound of active section slots. */
-    public int activeSectionSlotBound() {
-        return sectionSlotAllocator.activeBound();
-    }
+    public int activeSectionSlotBound() { return sectionSlotAllocator.activeBound(); }
 
     /** @return number of compacted active primary sections in {@link #activePrimarySlotsArray()}. */
     public int activePrimaryCount() { return tracker.size(); }

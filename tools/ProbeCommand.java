@@ -115,23 +115,26 @@ public final class ProbeCommand {
         String b2Json = "{\"id\":\"B2\",\"skipped\":true,\"passed\":true}";
         String b3Json = "{\"id\":\"B3\",\"skipped\":true,\"passed\":true}";
         boolean b1Ok = true, b2Ok = true, b3Ok = true;
+        String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+        int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
+        int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
         try {
             if (runB1 || runB2) {
                 VoxelCDebugCli.post(http, port, "/api/config",
                         "{\"clipmapMaxLod\":3,\"clipmapLodScale\":4.0,\"qualityErrorPx\":4.0,\"maxFrustumDistance\":16}", 15);
             }
             if (runB1) {
-                SemanticOutcome r = runB1OceanProbe(http, port);
+                SemanticOutcome r = runB1OceanProbe(http, port, liveW, liveH);
                 b1Ok = r.passed();
                 b1Json = r.json();
             }
             if (runB2) {
-                SemanticOutcome r = runB2CanopyProbe(http, port);
+                SemanticOutcome r = runB2CanopyProbe(http, port, liveW, liveH);
                 b2Ok = r.passed();
                 b2Json = r.json();
             }
             if (runB3) {
-                SemanticOutcome r = runB3StainedGlassProbe(http, port);
+                SemanticOutcome r = runB3StainedGlassProbe(http, port, liveW, liveH);
                 b3Ok = r.passed();
                 b3Json = r.json();
             }
@@ -156,11 +159,11 @@ public final class ProbeCommand {
 
     private record SemanticOutcome(boolean passed, String json) { }
 
-    private static SemanticOutcome runB1OceanProbe(HttpClient http, int port) throws Exception {
+    private static SemanticOutcome runB1OceanProbe(HttpClient http, int port, int liveW, int liveH) throws Exception {
         // 25m out along yaw=35 over uniform y=48 deep ocean (avoids coastal y=54 sandbar); eyeY=77.6 gives
         // dy=21.6m to secY=3 center so y=700 has 3D dist 28.8m < R0-32m (hysteresis-free LOD 0 -> 1 -> 2).
         lockPoseAndSteady(http, port, -14.0, 76.0, 21.0, 35.0, 15.0, true);
-        waitUntilPixelLoaded(http, port, 640, 540, 15_000L);
+        waitUntilPixelLoaded(http, port, 640, 540, liveW, liveH, 15_000L);
         waitForPendingZero(http, port, 15_000L);
         int[] probeYs = {700, 640, 560, 480, 420, 360, 320, 300, 290, 280};
         double maxDeltaY = 0.0;
@@ -170,7 +173,7 @@ public final class ProbeCommand {
         String[] sampleLogByLod = new String[4];
         int stream0WaterHits = 0;
         for (int py : probeYs) {
-            String xr = inspectPixel(http, port, 640, py);
+            String xr = inspectPixel(http, port, 640, py, liveW, liveH);
             if (!xr.contains("minecraft:water")) {
                 continue;
             }
@@ -221,11 +224,11 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
-    private static SemanticOutcome runB2CanopyProbe(HttpClient http, int port) throws Exception {
+    private static SemanticOutcome runB2CanopyProbe(HttpClient http, int port, int liveW, int liveH) throws Exception {
         lockPoseAndSteady(http, port, 0.5, 118.0, 0.5, 35.0, 14.0, true);
-        waitUntilPixelLoaded(http, port, 360, 400, 15_000L);
+        waitUntilPixelLoaded(http, port, 360, 400, liveW, liveH, 15_000L);
         waitForPendingZero(http, port, 15_000L);
-        String waterXr = inspectPixel(http, port, 640, 650);
+        String waterXr = inspectPixel(http, port, 640, 650, liveW, liveH);
         double waterU = extractDouble(waterXr, "texU", Double.NaN);
         double waterV = extractDouble(waterXr, "texV", Double.NaN);
 
@@ -233,7 +236,7 @@ public final class ProbeCommand {
         String leafXr1 = "";
         int[][] candidates = {{360, 400}, {340, 410}, {380, 400}, {330, 390}, {410, 405}, {350, 370}};
         for (int[] c : candidates) {
-            String xr = inspectPixel(http, port, c[0], c[1]);
+            String xr = inspectPixel(http, port, c[0], c[1], liveW, liveH);
             int lod = extractNestedInt(xr, "clipmapLod", 0);
             if (xr.contains("_leaves") && lod >= 1) {
                 leafX = c[0];
@@ -249,7 +252,7 @@ public final class ProbeCommand {
         // Unfreeze briefly to catch water_still animated UV jump on waterlogged leaves
         lockPoseAndSteady(http, port, 0.5, 118.0, 0.5, 35.0, 14.0, false);
         Thread.sleep(350L);
-        String leafXr2 = inspectPixel(http, port, leafX, leafY);
+        String leafXr2 = inspectPixel(http, port, leafX, leafY, liveW, liveH);
         float[] rgb1 = extractStageColor(leafXr1, "4_after_translucent");
         double u1 = extractDouble(leafXr1, "texU", Double.NaN);
         double v1 = extractDouble(leafXr1, "texV", Double.NaN);
@@ -268,11 +271,11 @@ public final class ProbeCommand {
         safeCommand(http, port, "fill 112 260 0 143 260 15 minecraft:grass_block");
         safeCommand(http, port, "fill 128 261 0 143 261 15 minecraft:short_grass");
         lockPoseAndSteady(http, port, 128.0, 348.0, 8.0, 0.0, 89.0, true);
-        waitUntilPixelMinY(http, port, 686, 360, 259.0, 10_000L);
-        waitUntilPixelMinY(http, port, 594, 360, 259.0, 10_000L);
+        waitUntilPixelMinY(http, port, 686, 360, liveW, liveH, 259.0, 10_000L);
+        waitUntilPixelMinY(http, port, 594, 360, liveW, liveH, 259.0, 10_000L);
         waitForPendingZero(http, port, 10_000L);
-        String bareXr = inspectPixel(http, port, 686, 360);
-        String floraXr = inspectPixel(http, port, 594, 360);
+        String bareXr = inspectPixel(http, port, 686, 360, liveW, liveH);
+        String floraXr = inspectPixel(http, port, 594, 360, liveW, liveH);
         float[] bareRgb = extractStageColor(bareXr, "4_after_translucent");
         float[] floraRgb = extractStageColor(floraXr, "4_after_translucent");
         double bareY = extractDouble(bareXr, "worldY", Double.NaN);
@@ -292,12 +295,15 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
-    private static SemanticOutcome runB3StainedGlassProbe(HttpClient http, int port) throws Exception {
+    private static SemanticOutcome runB3StainedGlassProbe(HttpClient http, int port, int liveW, int liveH) throws Exception {
         // Keep clipmapMaxLod=1 so CLIPMAP_DISABLE_VANILLA_FOG suppresses RD=8 vanilla fog past 128m,
-        // clipmapLodScale=0.25 so R_0 >> 150m keeps 25..150m in LOD 0, and microLodScale=0.45 at 720p
-        // keeps effEnd = 140*0.90*(0.5/0.45) = 140.0m across the 130->150m probe boundary.
+        // clipmapLodScale=0.25 so R_0 >> 150m keeps 25..150m in LOD 0, and microLodScale scaled by
+        // liveH/720 keeps effEnd = 140.0m across the 130->150m probe boundary at any viewport resolution.
+        double microLodScale = 0.45 * (liveH / 720.0);
         VoxelCDebugCli.post(http, port, "/api/config",
-                "{\"clipmapMaxLod\":1,\"clipmapLodScale\":0.25,\"qualityErrorPx\":1.5,\"microLodScale\":0.45,\"maxFrustumDistance\":16}", 15);
+                String.format(Locale.ROOT,
+                        "{\"clipmapMaxLod\":1,\"clipmapLodScale\":0.25,\"qualityErrorPx\":1.5,\"microLodScale\":%.4f,\"maxFrustumDistance\":16}",
+                        microLodScale), 15);
         safeCommand(http, port, "forceload add 0 0 15 15");
         safeCommand(http, port, "fill 2 260 2 9 268 9 minecraft:black_concrete");
         safeCommand(http, port, "fill 1 260 1 1 268 9 minecraft:red_stained_glass");
@@ -307,11 +313,11 @@ public final class ProbeCommand {
         // (3.5, 264.5, 1.0) rather than the (1.0, 264.5, 1.0) 1px opaque border corner seam; all <= 7 chunks <= RD=8.
         lockPoseAndSteady(http, port, -14.18, 262.9, -16.68, -45.0, 0.0, true);
         waitForPendingZero(http, port, 10_000L);
-        String xr25 = inspectPixel(http, port, 640, 360);
+        String xr25 = inspectPixel(http, port, 640, 360, liveW, liveH);
         lockPoseAndSteady(http, port, -88.42, 262.9, -90.92, -45.0, 0.0, true);
-        String xr130 = inspectPixel(http, port, 640, 360);
+        String xr130 = inspectPixel(http, port, 640, 360, liveW, liveH);
         lockPoseAndSteady(http, port, -102.57, 262.9, -105.07, -45.0, 0.0, true);
-        String xr150 = inspectPixel(http, port, 640, 360);
+        String xr150 = inspectPixel(http, port, 640, 360, liveW, liveH);
 
         float[] rgb25 = extractStageColor(xr25, "4_after_translucent");
         float[] rgb130 = extractStageColor(xr130, "4_after_translucent");
@@ -331,10 +337,11 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
-    private static void waitUntilPixelLoaded(HttpClient http, int port, int x, int y, long timeoutMs) throws Exception {
+    private static void waitUntilPixelLoaded(
+            HttpClient http, int port, int x, int y, int liveW, int liveH, long timeoutMs) throws Exception {
         long end = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < end) {
-            String xr = inspectPixel(http, port, x, y);
+            String xr = inspectPixel(http, port, x, y, liveW, liveH);
             if (xr != null && xr.contains("\"isSky\":false")) {
                 return;
             }
@@ -343,10 +350,10 @@ public final class ProbeCommand {
     }
 
     private static void waitUntilPixelMinY(
-            HttpClient http, int port, int x, int y, double minWorldY, long timeoutMs) throws Exception {
+            HttpClient http, int port, int x, int y, int liveW, int liveH, double minWorldY, long timeoutMs) throws Exception {
         long end = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < end) {
-            String xr = inspectPixel(http, port, x, y);
+            String xr = inspectPixel(http, port, x, y, liveW, liveH);
             double wy = extractDouble(xr, "worldY", Double.NaN);
             if (xr != null && xr.contains("\"isSky\":false") && Double.isFinite(wy) && wy >= minWorldY) {
                 return;
@@ -378,8 +385,11 @@ public final class ProbeCommand {
         VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 60);
     }
 
-    private static String inspectPixel(HttpClient http, int port, int x, int y) throws Exception {
-        String req = "{\"x\":" + x + ",\"y\":" + y + ",\"viewportWidth\":1280,\"viewportHeight\":720,\"exportPatch\":false}";
+    private static String inspectPixel(HttpClient http, int port, int x720, int y720, int liveW, int liveH) throws Exception {
+        int sx = Math.clamp((int) Math.round(x720 * (liveW / 1280.0)), 0, liveW - 1);
+        int sy = Math.clamp((int) Math.round(y720 * (liveH / 720.0)), 0, liveH - 1);
+        String req = "{\"x\":" + sx + ",\"y\":" + sy
+                + ",\"viewportWidth\":" + liveW + ",\"viewportHeight\":" + liveH + ",\"exportPatch\":false}";
         return VoxelCDebugCli.post(http, port, "/api/inspect/pixel", req, 45).body();
     }
 

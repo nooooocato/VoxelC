@@ -103,23 +103,10 @@ public final class CutoutSpriteMaskCache {
      * collision shape, {@code LAYER_CUTOUT}, non-emissive, and {@code opaqueRatio >= 0.55}).
      */
     public boolean isVolumetricHighFillCutout(
-            BlockState state,
-            BlockRenderProfile profile,
-            BlockGetter level,
-            BlockPos pos,
-            BlockStateModelSet modelSet,
-            MacroMaskRegistry registry,
-            RandomSource random,
-            List<BlockStateModelPart> scratchParts
-    ) {
-        if (state == null
-                || profile == null
-                || modelSet == null
-                || registry == null
-                || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
-                || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
-                || profile.emissive()
-                || profile.cutoutLodTagOverride() >= 0) {
+            BlockState state, BlockRenderProfile profile, BlockGetter level, BlockPos pos,
+            BlockStateModelSet modelSet, MacroMaskRegistry registry, RandomSource random,
+            List<BlockStateModelPart> scratchParts) {
+        if (!isVolumetricCutoutCandidate(state, profile, modelSet) || registry == null) {
             return false;
         }
         volumetricLookupCounter.incrementAndGet();
@@ -128,21 +115,35 @@ public final class CutoutSpriteMaskCache {
         if (cached != null) {
             return cached;
         }
-        boolean result = computeVolumetricHighFillCutout(
-                state, level, pos, modelSet, registry, random, scratchParts);
+        boolean result = evaluateVolumetricCutout(state, level, pos, modelSet, registry, random, scratchParts);
         gen.volumetricCutouts().putIfAbsent(state, result);
         return result;
     }
 
-    private boolean computeVolumetricHighFillCutout(
-            BlockState state,
-            BlockGetter level,
-            BlockPos pos,
-            BlockStateModelSet modelSet,
-            MacroMaskRegistry registry,
-            RandomSource random,
-            List<BlockStateModelPart> scratchParts
-    ) {
+    /**
+     * Reload-time direct volumetric high-fill cutout classification (zero {@link MacroMaskRegistry}
+     * dependency) baked into {@link dev.voxelc.core.world.BlockStateFlagBit#VOLUMETRIC_HIGH_FILL_CUTOUT}.
+     */
+    boolean bakeVolumetricHighFillCutout(
+            BlockState state, BlockRenderProfile profile, BlockStateModelSet modelSet,
+            RandomSource random, List<BlockStateModelPart> scratchParts) {
+        return isVolumetricCutoutCandidate(state, profile, modelSet)
+                && evaluateVolumetricCutout(state, net.minecraft.world.level.EmptyBlockGetter.INSTANCE,
+                        BlockPos.ZERO, modelSet, null, random, scratchParts);
+    }
+
+    private static boolean isVolumetricCutoutCandidate(
+            BlockState state, BlockRenderProfile profile, BlockStateModelSet modelSet) {
+        return state != null && profile != null && modelSet != null
+                && profile.streamRoute() == BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
+                && profile.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
+                && !profile.emissive()
+                && profile.cutoutLodTagOverride() < 0;
+    }
+
+    private boolean evaluateVolumetricCutout(
+            BlockState state, BlockGetter level, BlockPos pos, BlockStateModelSet modelSet,
+            MacroMaskRegistry registry, RandomSource random, List<BlockStateModelPart> scratchParts) {
         if (!state.isCollisionShapeFullBlock(level, pos)) {
             return false;
         }
@@ -151,7 +152,7 @@ public final class CutoutSpriteMaskCache {
             return false;
         }
         scratchParts.clear();
-        random.setSeed(state.getSeed(pos));
+        random.setSeed(registry != null ? state.getSeed(pos) : 42L);
         model.collectParts(random, scratchParts);
         if (scratchParts.isEmpty()) {
             return false;
@@ -160,85 +161,12 @@ public final class CutoutSpriteMaskCache {
         int ratioCount = 0;
         for (BlockStateModelPart part : scratchParts) {
             for (int d = -1; d < ALL_DIRECTIONS.length; d++) {
-                Direction dir = d < 0 ? null : ALL_DIRECTIONS[d];
-                for (BakedQuad q : part.getQuads(dir)) {
-                    if (q.materialInfo().layer() != null
-                            && q.materialInfo().layer() != ChunkSectionLayer.CUTOUT) {
+                for (BakedQuad q : part.getQuads(d < 0 ? null : ALL_DIRECTIONS[d])) {
+                    if (q.materialInfo().layer() != null && q.materialInfo().layer() != ChunkSectionLayer.CUTOUT) {
                         continue;
                     }
-                    long uv0 = q.packedUV0();
-                    long uv1 = q.packedUV(1);
-                    long uv3 = q.packedUV(3);
-                    float u0 = UVPair.unpackU(uv0);
-                    float v0 = UVPair.unpackV(uv0);
-                    int maskId = resolveCutoutMaskId(
-                            q,
-                            GeneralQuadLayout.LAYER_CUTOUT,
-                            false,
-                            u0,
-                            v0,
-                            UVPair.unpackU(uv1) - u0,
-                            UVPair.unpackV(uv1) - v0,
-                            UVPair.unpackU(uv3) - u0,
-                            UVPair.unpackV(uv3) - v0,
-                            registry);
-                    if (maskId > 0) {
-                        ratioSum += CutoutSpriteMaskHelper.opaqueRatio(registry, maskId);
-                        ratioCount++;
-                    }
-                }
-            }
-        }
-        return ratioCount > 0
-                && PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(ratioSum / ratioCount);
-    }
-
-    /**
-     * Reload-time direct volumetric high-fill cutout classification (zero {@link MacroMaskRegistry}
-     * dependency) baked into {@link dev.voxelc.core.world.BlockStateFlagBit#VOLUMETRIC_HIGH_FILL_CUTOUT}.
-     */
-    boolean bakeVolumetricHighFillCutout(
-            BlockState state,
-            BlockRenderProfile profile,
-            BlockStateModelSet modelSet,
-            RandomSource random,
-            List<BlockStateModelPart> scratchParts
-    ) {
-        if (state == null
-                || profile == null
-                || modelSet == null
-                || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
-                || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
-                || profile.emissive()
-                || profile.cutoutLodTagOverride() >= 0
-                || !state.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
-            return false;
-        }
-        BlockStateModel model = modelSet.get(state);
-        if (model == null) {
-            return false;
-        }
-        scratchParts.clear();
-        random.setSeed(42L);
-        model.collectParts(random, scratchParts);
-        if (scratchParts.isEmpty()) {
-            return false;
-        }
-        float ratioSum = 0.0f;
-        int ratioCount = 0;
-        for (BlockStateModelPart part : scratchParts) {
-            for (int d = -1; d < ALL_DIRECTIONS.length; d++) {
-                Direction dir = d < 0 ? null : ALL_DIRECTIONS[d];
-                for (BakedQuad q : part.getQuads(dir)) {
-                    if (q.materialInfo().layer() != null
-                            && q.materialInfo().layer() != ChunkSectionLayer.CUTOUT) {
-                        continue;
-                    }
-                    TextureAtlasSprite sprite = q.materialInfo().sprite();
-                    if (sprite == null || sprite.contents() == null || sprite.contents().isAnimated()) {
-                        continue;
-                    }
-                    float ratio = spriteOpaqueRatio(sprite.contents());
+                    float ratio = (registry != null) ? resolveRegistryQuadOpaqueRatio(q, registry)
+                            : resolveSpriteQuadOpaqueRatio(q);
                     if (ratio >= 0.0f) {
                         ratioSum += ratio;
                         ratioCount++;
@@ -247,6 +175,21 @@ public final class CutoutSpriteMaskCache {
             }
         }
         return ratioCount > 0 && PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(ratioSum / ratioCount);
+    }
+
+    private float resolveRegistryQuadOpaqueRatio(BakedQuad q, MacroMaskRegistry registry) {
+        long uv0 = q.packedUV0(), uv1 = q.packedUV(1), uv3 = q.packedUV(3);
+        float u0 = UVPair.unpackU(uv0), v0 = UVPair.unpackV(uv0);
+        int maskId = resolveCutoutMaskId(q, GeneralQuadLayout.LAYER_CUTOUT, false, u0, v0,
+                UVPair.unpackU(uv1) - u0, UVPair.unpackV(uv1) - v0,
+                UVPair.unpackU(uv3) - u0, UVPair.unpackV(uv3) - v0, registry);
+        return maskId > 0 ? CutoutSpriteMaskHelper.opaqueRatio(registry, maskId) : -1.0f;
+    }
+
+    private float resolveSpriteQuadOpaqueRatio(BakedQuad q) {
+        TextureAtlasSprite sprite = q.materialInfo().sprite();
+        return (sprite != null && sprite.contents() != null && !sprite.contents().isAnimated())
+                ? spriteOpaqueRatio(sprite.contents()) : -1.0f;
     }
 
     private float spriteOpaqueRatio(SpriteContents contents) {

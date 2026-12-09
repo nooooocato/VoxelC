@@ -74,6 +74,14 @@ public final class WorldStreamingScheduler {
     private double pollDirX;
     private double pollDirY;
     private double pollDirZ;
+    private double pollHorizDirNormX;
+    private double pollHorizDirNormZ;
+    private boolean pollHasHorizDir;
+    private double pollHorizFwdNormX;
+    private double pollHorizFwdNormZ;
+    private boolean pollHasHorizFwd;
+    private boolean pollFastRotating;
+    private long pollOutOfFrustumPenalty;
     private boolean pollCameraOnOrAboveSurface;
     private final ChunkResidencyTable.DirtyEntryVisitor pollVisitor = this::visitDirtyForPoll;
     private final ChunkResidencyTable.ResidentLodPredicate lodReconcilePredicate = this::needsLodTransition;
@@ -360,6 +368,20 @@ public final class WorldStreamingScheduler {
         pollDirX = velocityPredictor.dirX();
         pollDirY = velocityPredictor.dirY();
         pollDirZ = velocityPredictor.dirZ();
+        double hDirLen = Math.sqrt(pollDirX * pollDirX + pollDirZ * pollDirZ);
+        pollHasHorizDir = pollFastFlight && hDirLen > 1e-4;
+        if (pollHasHorizDir) {
+            pollHorizDirNormX = pollDirX / hDirLen;
+            pollHorizDirNormZ = pollDirZ / hDirLen;
+        }
+        double hFwdLen = hasCamForward ? Math.sqrt(camFwdX * camFwdX + camFwdZ * camFwdZ) : 0.0;
+        pollHasHorizFwd = hasCamForward && hFwdLen > 1e-4;
+        if (pollHasHorizFwd) {
+            pollHorizFwdNormX = camFwdX / hFwdLen;
+            pollHorizFwdNormZ = camFwdZ / hFwdLen;
+        }
+        pollFastRotating = angularVelocityDegPerSec > FAST_ROTATION_DEG_PER_SEC_THRESHOLD;
+        pollOutOfFrustumPenalty = pollFastRotating ? 25_000_000L : 8_000_000L;
         int camColTopSy = residency.columnTopSectionY(camSecX, camSecZ);
         pollCameraOnOrAboveSurface = camColTopSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
                 || camSecY >= camColTopSy - 2;
@@ -434,32 +456,61 @@ public final class WorldStreamingScheduler {
         double centerY = (sy << 4) + 8.0;
         double centerZ = (sz << 4) + 8.0;
 
-        // Exact branch-and-bound lower-bound prune: when top-K is full, reject far non-priority
-        // sections before touching columnTopSectionY, hasGpuSlot, sqrt, or SectionFrustumCuller!
-        if (pollSelected == pollLimit
-                && (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) == 0
-                && chebXz > IMMEDIATE_EDIT_RADIUS_SECTIONS) {
-            double dxF = centerX - pollPredX;
-            double dzF = centerZ - pollPredZ;
-            // Lowest possible score assumes inFrustum=true (0 penalty), min directionalWeight=0.55, topDownBias=0.
-            long maxAllowedRadial = pollWorstScore - 10_000_000L;
-            if (maxAllowedRadial <= 0L) {
+        boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
+        int chebCam = Math.max(chebXz, Math.abs(sy - camSecY));
+        boolean immediate = highPrio || chebCam <= IMMEDIATE_EDIT_RADIUS_SECTIONS;
+
+        // Exact branch-and-bound lower-bound prune BEFORE frustum/colTopSy/hasGpuSlot/targetLod!
+        boolean inFrustumKnown = false;
+        boolean inFrustumVal = true;
+        if (pollSelected == pollLimit && !immediate) {
+            long worstAboveBase = pollWorstScore - 10_000_000L;
+            if (worstAboveBase <= 0L) {
                 return;
             }
-            if (maxAllowedRadial < 4_000_000L) {
-                double maxAllowedDist = (maxAllowedRadial / (64.0 * 0.55)) + 1.0;
-                if (dxF * dxF + dzF * dzF >= maxAllowedDist * maxAllowedDist) {
+            double dxF = centerX - pollPredX;
+            double dzF = centerZ - pollPredZ;
+            double horizDistSq = dxF * dxF + dzF * dzF;
+            if (worstAboveBase < pollOutOfFrustumPenalty) {
+                // Entire top-K is already in-frustum: reject out-of-frustum or radially-far sections early.
+                double maxDist = (worstAboveBase / (64.0 * 0.55)) + 1.0;
+                if (horizDistSq >= maxDist * maxDist) {
                     return;
+                }
+                if (hasFrustumPlanes) {
+                    inFrustumKnown = true;
+                    inFrustumVal = SectionFrustumCuller.intersectsSection(
+                            frustumPlanes, sx, sy, sz, camX, camY, camZ);
+                    if (!inFrustumVal) {
+                        return;
+                    }
+                }
+            } else {
+                long oofRadialBudget = worstAboveBase - pollOutOfFrustumPenalty;
+                double maxOofDist = (oofRadialBudget / (64.0 * 0.55)) + 1.0;
+                if (horizDistSq >= maxOofDist * maxOofDist && hasFrustumPlanes) {
+                    inFrustumKnown = true;
+                    inFrustumVal = SectionFrustumCuller.intersectsSection(
+                            frustumPlanes, sx, sy, sz, camX, camY, camZ);
+                    if (!inFrustumVal) {
+                        return;
+                    }
                 }
             }
         }
 
-        // Surface-Before-Cave Gate: query columnTopSectionY ONCE and reuse for both gating and target LOD.
+        long score = computePriorityScore(
+                sx, sy, sz, centerX, centerY, centerZ, immediate, inFrustumKnown, inFrustumVal);
+        if (pollSelected == pollLimit && score >= pollWorstScore) {
+            return;
+        }
+
+        // Only evaluate Surface-Before-Cave Gate, hasGpuSlot, and targetLod for top-K candidates (~50/frame vs 6,000)!
         int colTopSy = cameraSubterranean ? ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
                 : residency.columnTopSectionY(sx, sz);
         if (pollCameraOnOrAboveSurface
                 && chebXz > IMMEDIATE_EDIT_RADIUS_SECTIONS
-                && (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) == 0
+                && !highPrio
                 && colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
                 && sy < colTopSy - 1
                 && residency.isColumnSurfaceCapPending(sx, sz, colTopSy)) {
@@ -469,12 +520,6 @@ public final class WorldStreamingScheduler {
         int currentLodForHysteresis = residency.hasGpuSlot(key) ? (residentLod & 0x7) : -1;
         byte targetLod = currentTargetLodWithColumnTop(sx, sy, sz, currentLodForHysteresis, colTopSy);
 
-        long score = computePriorityScore(
-                sx, sy, sz, centerX, centerY, centerZ, flags, targetLod);
-
-        if (pollSelected == pollLimit && score >= pollWorstScore) {
-            return;
-        }
         if (pollSelected < pollLimit) {
             int idx = pollSelected++;
             bestKeys[idx] = key;
@@ -506,55 +551,48 @@ public final class WorldStreamingScheduler {
     private long computePriorityScore(
             int sx, int sy, int sz,
             double centerX, double centerY, double centerZ,
-            int dirtyFlags,
-            byte targetLod
+            boolean immediate,
+            boolean inFrustumKnown,
+            boolean inFrustumVal
     ) {
-        int chebCam = Math.max(Math.abs(sx - camSecX), Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
         double dxCam = centerX - camX;
-        double dyCam = centerY - camY;
         double dzCam = centerZ - camZ;
-        double dist3dCam = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
-
-        if ((dirtyFlags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0
-                || chebCam <= IMMEDIATE_EDIT_RADIUS_SECTIONS) {
+        if (immediate) {
+            double dyCam = centerY - camY;
+            double dist3dCam = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
             return Math.min(1_000_000L, (long) (dist3dCam * 16.0));
         }
 
-        // Monotonic center-outward 2D XZ radial expansion with top-down vertical tie-breaker
-        // (uses hardware sqrt instead of software StrictMath.hypot to save ~12% Render-Thread CPU).
         double dxFocus = centerX - pollPredX;
         double dzFocus = centerZ - pollPredZ;
         double horizDist = Math.sqrt(dxFocus * dxFocus + dzFocus * dzFocus);
         long topDownBias = (long) Math.clamp(32 - sy, 0, 64) * 8L;
         double directionalWeight = 1.0;
 
-        boolean inFrustum = !hasFrustumPlanes
-                || SectionFrustumCuller.intersectsSection(frustumPlanes, sx, sy, sz, camX, camY, camZ);
-        boolean fastRotating = angularVelocityDegPerSec > FAST_ROTATION_DEG_PER_SEC_THRESHOLD;
-        if (fastRotating && hasCamForward && dist3dCam > 1.0) {
-            double lookCos = (dxCam * camFwdX + dyCam * camFwdY + dzCam * camFwdZ) / dist3dCam;
-            if (lookCos > 0.15) {
-                directionalWeight = Math.min(directionalWeight, 1.0 - 0.35 * lookCos);
+        boolean inFrustum = inFrustumKnown ? inFrustumVal
+                : (!hasFrustumPlanes
+                        || SectionFrustumCuller.intersectsSection(frustumPlanes, sx, sy, sz, camX, camY, camZ));
+        if (pollFastRotating && hasCamForward) {
+            double dyCam = centerY - camY;
+            double dist3dCam = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
+            if (dist3dCam > 1.0) {
+                double lookCos = (dxCam * camFwdX + dyCam * camFwdY + dzCam * camFwdZ) / dist3dCam;
+                if (lookCos > 0.15) {
+                    directionalWeight = Math.min(directionalWeight, 1.0 - 0.35 * lookCos);
+                }
             }
         }
-        if (pollFastFlight && horizDist > 1.0) {
-            double horizDirLen = Math.sqrt(pollDirX * pollDirX + pollDirZ * pollDirZ);
-            if (horizDirLen > 1e-4) {
-                double cosHoriz = (dxFocus * (pollDirX / horizDirLen) + dzFocus * (pollDirZ / horizDirLen)) / horizDist;
-                directionalWeight = Math.min(directionalWeight, 1.0 - 0.30 * cosHoriz);
-            }
-        } else if (hasCamForward && horizDist > 1.0) {
-            double horizFwdLen = Math.sqrt(camFwdX * camFwdX + camFwdZ * camFwdZ);
-            if (horizFwdLen > 1e-4) {
-                double horizCamDist = Math.max(1.0, Math.sqrt(dxCam * dxCam + dzCam * dzCam));
-                double cosLook = (dxCam * (camFwdX / horizFwdLen) + dzCam * (camFwdZ / horizFwdLen)) / horizCamDist;
-                directionalWeight = 1.0 - 0.20 * cosLook;
-            }
+        if (pollHasHorizDir && horizDist > 1.0) {
+            double cosHoriz = (dxFocus * pollHorizDirNormX + dzFocus * pollHorizDirNormZ) / horizDist;
+            directionalWeight = Math.min(directionalWeight, 1.0 - 0.30 * cosHoriz);
+        } else if (!pollFastFlight && pollHasHorizFwd && horizDist > 1.0) {
+            double horizCamDist = Math.max(1.0, Math.sqrt(dxCam * dxCam + dzCam * dzCam));
+            double cosLook = (dxCam * pollHorizFwdNormX + dzCam * pollHorizFwdNormZ) / horizCamDist;
+            directionalWeight = 1.0 - 0.20 * cosLook;
         }
 
         long radialScore = Math.min(4_000_000L, (long) (horizDist * 64.0 * Math.clamp(directionalWeight, 0.55, 1.45)))
                 + topDownBias;
-        long frustumPenalty = inFrustum ? 0L : (fastRotating ? 25_000_000L : 8_000_000L);
-        return 10_000_000L + frustumPenalty + radialScore;
+        return 10_000_000L + (inFrustum ? 0L : pollOutOfFrustumPenalty) + radialScore;
     }
 }

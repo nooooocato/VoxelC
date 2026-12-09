@@ -90,43 +90,20 @@ public final class VclodHorizonStreamer {
         }
     }
 
-    /** Returns {@code true} if this frame still has unload fallback capture budget remaining. */
-    public boolean hasUnloadCaptureBudgetRemaining() {
-        return unloadCaptureUsedNanos < UNLOAD_CAPTURE_BUDGET_NANOS;
-    }
+    public boolean hasUnloadCaptureBudgetRemaining() { return unloadCaptureUsedNanos < UNLOAD_CAPTURE_BUDGET_NANOS; }
+    public void recordUnloadCaptureNanos(long elapsedNanos) { if (elapsedNanos > 0L) unloadCaptureUsedNanos += elapsedNanos; }
 
-    /** Charges {@code elapsedNanos} against this frame's {@code <= 0.3 ms/f} unload fallback capture budget. */
-    public void recordUnloadCaptureNanos(long elapsedNanos) {
-        if (elapsedNanos > 0L) {
-            unloadCaptureUsedNanos += elapsedNanos;
-        }
-    }
-
-    /**
-     * Prefetches on-disk {@code .vclod} regions in the {@code [RD-2, RD]} travel-ahead / unload-edge
-     * band onto {@code LoadDeque} so unloading chunks hit {@code findSectionInRam} and skip
-     * {@code captureForLod}.
-     */
+    /** Prefetches on-disk {@code .vclod} regions in the {@code [RD-2, RD]} travel-ahead / unload-edge band. */
     public int prefetchTravelAheadRegions(
             int camCx, int camCz, int liveRdChunks, double dirX, double dirZ, VclodRegionDiskCache diskCache) {
-        if (diskCache == null || liveRdChunks < 2 || !diskCache.hasAnyKnownRegions()) {
-            return 0;
-        }
+        if (diskCache == null || liveRdChunks < 2 || !diskCache.hasAnyKnownRegions()) return 0;
         if (lastPrefetchCx != Integer.MIN_VALUE
-                && Math.abs(camCx - lastPrefetchCx) < 2
-                && Math.abs(camCz - lastPrefetchCz) < 2) {
-            return 0;
-        }
-        lastPrefetchCx = camCx;
-        lastPrefetchCz = camCz;
-        int minBand = Math.max(1, liveRdChunks - 2);
-        int maxBand = liveRdChunks + 1;
+                && Math.abs(camCx - lastPrefetchCx) < 2 && Math.abs(camCz - lastPrefetchCz) < 2) return 0;
+        lastPrefetchCx = camCx; lastPrefetchCz = camCz;
+        int minBand = Math.max(1, liveRdChunks - 2), maxBand = liveRdChunks + 1;
         double dirLen = Math.sqrt(dirX * dirX + dirZ * dirZ);
-        double ux = dirLen > 1e-4 ? (dirX / dirLen) : 0.0;
-        double uz = dirLen > 1e-4 ? (dirZ / dirLen) : 0.0;
-
-        int requested = 0;
-        int step = Math.max(2, VclodRegionDiskCache.REGION_SIZE_CHUNKS / 2);
+        double ux = dirLen > 1e-4 ? (dirX / dirLen) : 0.0, uz = dirLen > 1e-4 ? (dirZ / dirLen) : 0.0;
+        int requested = 0, step = Math.max(2, VclodRegionDiskCache.REGION_SIZE_CHUNKS / 2);
         for (int r = minBand; r <= maxBand && requested < 8; r += 2) {
             for (int off = -r; off <= r && requested < 8; off += step) {
                 requested += tryPrefetchRegion(camCx + r, camCz + off, ux, uz, dirLen > 1e-4, camCx, camCz, diskCache);
@@ -141,15 +118,8 @@ public final class VclodHorizonStreamer {
     private static int tryPrefetchRegion(
             int cx, int cz, double ux, double uz, boolean directional,
             int camCx, int camCz, VclodRegionDiskCache diskCache) {
-        if (directional) {
-            double dot = (cx - camCx) * ux + (cz - camCz) * uz;
-            // Prefetch both travel-ahead arc and trailing unload edge (skip pure lateral wings only if moving fast).
-            if (Math.abs(dot) < 1.0) {
-                return 0;
-            }
-        }
-        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
-        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (directional && Math.abs((cx - camCx) * ux + (cz - camCz) * uz) < 1.0) return 0;
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT, rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
         if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
             diskCache.requestAsyncRegionLoad(rx, rz);
             return 1;
@@ -159,31 +129,19 @@ public final class VclodHorizonStreamer {
 
     /** Clears all tracked out-of-RD horizon columns and restarts progressive ring scanning. */
     public void onWorldReset() {
-        pendingDroppedColumns.clear();
-        residentHorizonColumns.clear();
-        inFlightHorizonColumns.clear();
-        columnScratch.clear();
-        scanOriginCx = Integer.MIN_VALUE;
-        scanOriginCz = Integer.MIN_VALUE;
-        scanMaxRadius = 0;
-        scanRing = 1;
-        scanPerimeterIdx = 0;
-        lastBudgetFrameIndex = Long.MIN_VALUE;
-        unloadCaptureUsedNanos = 0L;
-        lastPrefetchCx = Integer.MIN_VALUE;
-        lastPrefetchCz = Integer.MIN_VALUE;
+        pendingDroppedColumns.clear(); residentHorizonColumns.clear();
+        inFlightHorizonColumns.clear(); columnScratch.clear();
+        scanOriginCx = scanOriginCz = lastPrefetchCx = lastPrefetchCz = Integer.MIN_VALUE;
+        scanMaxRadius = scanPerimeterIdx = 0; scanRing = 1;
+        lastBudgetFrameIndex = Long.MIN_VALUE; unloadCaptureUsedNanos = 0L;
     }
 
-    /** Returns {@code true} while near-horizon {@code .vclod} rings ({@code <= 24} chunks) are still sweeping. */
     public boolean isNearRingScanPending(VclodRegionDiskCache diskCache) {
         drainPendingDrops();
-        return diskCache != null
-                && diskCache.hasAnyKnownRegions()
-                && scanMaxRadius > 0
-                && scanRing <= Math.min(scanMaxRadius, 24);
+        return diskCache != null && diskCache.hasAnyKnownRegions()
+                && scanMaxRadius > 0 && scanRing <= Math.min(scanMaxRadius, 24);
     }
 
-    /** Hands ownership of {@code (chunkX, chunkZ)} back to {@link CowSectionStreamDriver} when Vanilla loads it. */
     public void onLiveChunkLoaded(int chunkX, int chunkZ) {
         drainPendingDrops();
         long colKey = ChunkResidencyTable.packColumnPos(chunkX, chunkZ);
@@ -191,54 +149,36 @@ public final class VclodHorizonStreamer {
         inFlightHorizonColumns.remove(colKey);
     }
 
-    /**
-     * Thread-safe worker drop listener: records a dropped/trimmed/stale section so its horizon
-     * column is removed from tracking and retried on subsequent {@link #pumpOutOfRdHorizon} frames.
-     */
     public void onSectionDropped(int sectionX, int sectionY, int sectionZ) {
         pendingDroppedColumns.offer(ChunkResidencyTable.packColumnPos(sectionX, sectionZ));
     }
 
-    /**
-     * Render-thread GPU upload outcome callback: commits a horizon column into
-     * {@code residentHorizonColumns} strictly upon confirmed non-empty GPU upload, or clears and
-     * rewinds the scanner upon 85% arena-pressure rejection so zero permanent holes form.
-     */
     public void onSectionUploadOutcome(
             int sectionX, int sectionY, int sectionZ, byte lodLevel, boolean uploaded, boolean empty) {
         drainPendingDrops();
         long colKey = ChunkResidencyTable.packColumnPos(sectionX, sectionZ);
         Integer inFlight = inFlightHorizonColumns.get(colKey);
-        boolean tracked = inFlight != null || residentHorizonColumns.contains(colKey);
-        if (!tracked) {
-            return;
-        }
+        if (inFlight == null && !residentHorizonColumns.contains(colKey)) return;
         if (uploaded && !empty) {
             residentHorizonColumns.add(colKey);
             decrementInFlight(colKey, inFlight);
-            return;
-        }
-        if (empty) {
+        } else if (empty) {
             decrementInFlight(colKey, inFlight);
-            return;
-        }
-        // Arena full / 85% Schmidt-trigger rejection: clear & rewind so column retries once pressure drops.
-        inFlightHorizonColumns.remove(colKey);
-        residentHorizonColumns.remove(colKey);
-        rewindScanForColumn(sectionX, sectionZ);
-    }
-
-    /** Clears cached horizon tracking when {@link VmaRegionArena} evicts a section and rewinds scanner for retry. */
-    public void onArenaSectionEvicted(int sectionX, int sectionZ) {
-        drainPendingDrops();
-        long colKey = ChunkResidencyTable.packColumnPos(sectionX, sectionZ);
-        boolean wasTracked = residentHorizonColumns.remove(colKey) | (inFlightHorizonColumns.remove(colKey) != null);
-        if (wasTracked) {
+        } else {
+            inFlightHorizonColumns.remove(colKey);
+            residentHorizonColumns.remove(colKey);
             rewindScanForColumn(sectionX, sectionZ);
         }
     }
 
-    /** Returns the number of confirmed GPU-resident out-of-RD horizon chunk columns. */
+    public void onArenaSectionEvicted(int sectionX, int sectionZ) {
+        drainPendingDrops();
+        long colKey = ChunkResidencyTable.packColumnPos(sectionX, sectionZ);
+        if (residentHorizonColumns.remove(colKey) | (inFlightHorizonColumns.remove(colKey) != null)) {
+            rewindScanForColumn(sectionX, sectionZ);
+        }
+    }
+
     public int trackedHorizonColumnCount() {
         drainPendingDrops();
         return residentHorizonColumns.size();
@@ -279,276 +219,140 @@ public final class VclodHorizonStreamer {
      * resident until GPU upload confirms.
      */
     public void onLiveChunkUnloading(
-            ClientLevel level,
-            LevelChunk chunk,
-            boolean horizonEnabled,
-            double camX,
-            double camY,
-            double camZ,
-            int maxFrustumDistance,
-            int clipmapMaxLod,
-            ClipmapLodManager clipmapLodManager,
-            CowSectionStreamDriver streamDriver,
-            TerrainCoordinator terrainCoordinator,
-            SectionCompileHooks sectionCompileHooks,
-            ResidentSectionPredicate residentPredicate,
-            ResourcePackAssetContext assetContext,
-            VclodRegionDiskCache diskCache,
-            HardColumnEvictor hardEvictor
-    ) {
+            ClientLevel level, LevelChunk chunk, boolean horizonEnabled,
+            double camX, double camY, double camZ, int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, CowSectionStreamDriver streamDriver,
+            TerrainCoordinator terrainCoordinator, SectionCompileHooks sectionCompileHooks,
+            ResidentSectionPredicate residentPredicate, ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache, HardColumnEvictor hardEvictor) {
         drainPendingDrops();
-        int cx = chunk.getPos().x();
-        int cz = chunk.getPos().z();
+        int cx = chunk.getPos().x(), cz = chunk.getPos().z();
         long colKey = ChunkResidencyTable.packColumnPos(cx, cz);
-        int camCx = Math.floorDiv((int) Math.floor(camX), 16);
-        int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
-        int chebXz = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
-
-        if (!horizonEnabled || level == null || diskCache == null
-                || clipmapMaxLod <= 0 || chebXz > maxFrustumDistance + 2) {
-            residentHorizonColumns.remove(colKey);
-            inFlightHorizonColumns.remove(colKey);
+        int chebXz = Math.max(Math.abs(cx - Math.floorDiv((int) Math.floor(camX), 16)),
+                Math.abs(cz - Math.floorDiv((int) Math.floor(camZ), 16)));
+        if (!horizonEnabled || level == null || diskCache == null || clipmapMaxLod <= 0 || chebXz > maxFrustumDistance + 2) {
+            residentHorizonColumns.remove(colKey); inFlightHorizonColumns.remove(colKey);
             hardEvictor.evict(cx, cz);
             return;
         }
-
-        // Purge stale live-chunk mesher jobs FIRST without dropping the currently visible GPU column!
         terrainCoordinator.onChunkUnload(cx, cz);
         sectionCompileHooks.onChunkColumnUnload(cx, cz);
-        residentHorizonColumns.remove(colKey);
-        inFlightHorizonColumns.remove(colKey);
-
+        residentHorizonColumns.remove(colKey); inFlightHorizonColumns.remove(colKey);
         ChunkResidencyTable residency = streamDriver.scheduler().residency();
-        int minHorizonLod = 1;
         int levelMinSecY = level.getMinSectionY();
         long epoch = terrainCoordinator.worldEpoch();
         LevelChunkSection[] sections = chunk.getSections();
-        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
-        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT, rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
         if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
             diskCache.requestAsyncRegionLoad(rx, rz);
         }
-
         int enqueuedNonEmpty = 0;
         boolean hasResidentMacroSlot = false;
         for (int i = sections.length - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
             LevelChunkSection sec = sections[i];
-            boolean onlyAir = (sec == null || sec.hasOnlyAir());
             boolean hasExistingSlot = residentPredicate.isResident(cx, sy, cz);
-            if (onlyAir) {
-                if (hasExistingSlot) {
-                    terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> EMPTY_HORIZON_PAYLOAD);
-                }
+            if (sec == null || sec.hasOnlyAir()) {
+                if (hasExistingSlot) terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> EMPTY_HORIZON_PAYLOAD);
                 continue;
             }
-
             long sectionKey = ChunkResidencyTable.packSectionPos(cx, sy, cz);
-            double dx = (cx << 4) + 8.0 - camX;
-            double dy = (sy << 4) + 8.0 - camY;
-            double dz = (cz << 4) + 8.0 - camZ;
-            double dist3d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            double dx = (cx << 4) + 8.0 - camX, dy = (sy << 4) + 8.0 - camY, dz = (cz << 4) + 8.0 - camZ;
             byte targetLod = (byte) Math.clamp(
-                    clipmapLodManager.selectLodWithHysteresis(dist3d, -1), minHorizonLod, clipmapMaxLod);
+                    clipmapLodManager.selectLodWithHysteresis(Math.sqrt(dx * dx + dy * dy + dz * dz), -1), 1, clipmapMaxLod);
             int prevLod = residency.hasGpuSlot(sectionKey) ? (residency.residentLodOf(sectionKey) & 0xFF) : -1;
-            if (hasExistingSlot
-                    && prevLod >= minHorizonLod
-                    && diskCache.findSectionInRam(sectionKey, (byte) prevLod) != null) {
-                hasResidentMacroSlot = true;
-                continue;
+            if (hasExistingSlot && prevLod >= 1 && diskCache.findSectionInRam(sectionKey, (byte) prevLod) != null) {
+                hasResidentMacroSlot = true; continue;
             }
-
             VclodCodec.RegionEntry ramCached = diskCache.findSectionInRam(sectionKey, targetLod);
             if (ramCached != null) {
-                terrainCoordinator.enqueuePackedSection(
-                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(ramCached));
-                enqueuedNonEmpty++;
-                continue;
+                terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(ramCached));
+                enqueuedNonEmpty++; continue;
             }
-
-            if (!hasUnloadCaptureBudgetRemaining()) {
-                continue;
-            }
+            if (!hasUnloadCaptureBudgetRemaining()) continue;
             long capStart = System.nanoTime();
-            CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
-                    level, chunk, cx, sy, cz, targetLod, epoch, 0L);
+            CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, targetLod, epoch, 0L);
             recordUnloadCaptureNanos(System.nanoTime() - capStart);
             if (snapshot != null && !snapshot.centerOnlyAir()) {
-                terrainCoordinator.enqueuePackedSection(
-                        cx, sy, cz, false, 0L,
-                        () -> {
-                            VclodCodec.RegionEntry diskHit = diskCache.findSection(sectionKey, targetLod);
-                            if (diskHit != null) {
-                                return BackgroundSectionPacker.packVclodEntry(diskHit);
-                            }
-                            return CowSectionStreamDriver.buildAndCacheMacroPayload(
-                                    sectionKey, targetLod, snapshot, assetContext, diskCache);
-                        });
+                terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> {
+                    VclodCodec.RegionEntry diskHit = diskCache.findSection(sectionKey, targetLod);
+                    return diskHit != null ? BackgroundSectionPacker.packVclodEntry(diskHit)
+                            : CowSectionStreamDriver.buildAndCacheMacroPayload(sectionKey, targetLod, snapshot, assetContext, diskCache);
+                });
                 enqueuedNonEmpty++;
             } else if (hasExistingSlot) {
                 terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> EMPTY_HORIZON_PAYLOAD);
             }
         }
-        if (hasResidentMacroSlot) {
-            residentHorizonColumns.add(colKey);
-        }
-        if (enqueuedNonEmpty > 0) {
-            inFlightHorizonColumns.put(colKey, enqueuedNonEmpty);
-        }
+        if (hasResidentMacroSlot) residentHorizonColumns.add(colKey);
+        if (enqueuedNonEmpty > 0) inFlightHorizonColumns.put(colKey, enqueuedNonEmpty);
         streamDriver.onChunkUnload(cx, cz);
     }
 
-    /**
-     * Progressively scans concentric square rings {@code r = 1..maxFrustumDistance} outward from
-     * {@code (camX, camZ)}, streaming any on-disk {@code .vclod} columns outside Vanilla's loaded
-     * chunks into {@link TerrainCoordinator} when background queue headroom is available.
-     */
     public int pumpOutOfRdHorizon(
-            ClientLevel level,
-            double camX,
-            double camZ,
-            int maxFrustumDistance,
-            int clipmapMaxLod,
-            ClipmapLodManager clipmapLodManager,
-            TerrainCoordinator terrainCoordinator,
-            ResidentSectionPredicate residentPredicate,
-            VclodRegionDiskCache diskCache
-    ) {
-        if (level == null) {
-            return 0;
-        }
-        return pumpOutOfRdHorizon(
-                level.dimensionType().hasSkyLight(),
+            ClientLevel level, double camX, double camZ, int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
+        if (level == null) return 0;
+        return pumpOutOfRdHorizon(level.dimensionType().hasSkyLight(),
                 (cx, cz) -> level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null,
                 camX, camZ, maxFrustumDistance, clipmapMaxLod, clipmapLodManager,
                 terrainCoordinator, residentPredicate, diskCache);
     }
 
-    /** Testable core outward ring scanner decoupled from {@link ClientLevel}. */
     int pumpOutOfRdHorizon(
-            boolean hasSkyLight,
-            LiveChunkLoadedPredicate liveChunkPredicate,
-            double camX,
-            double camZ,
-            int maxFrustumDistance,
-            int clipmapMaxLod,
-            ClipmapLodManager clipmapLodManager,
-            TerrainCoordinator terrainCoordinator,
-            ResidentSectionPredicate residentPredicate,
-            VclodRegionDiskCache diskCache
-    ) {
+            boolean hasSkyLight, LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX, double camZ, int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
         drainPendingDrops();
-        if (liveChunkPredicate == null || diskCache == null || clipmapMaxLod <= 0 || maxFrustumDistance <= 2) {
-            return 0;
-        }
+        if (liveChunkPredicate == null || diskCache == null || clipmapMaxLod <= 0 || maxFrustumDistance <= 2) return 0;
         if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() / 2
-                || terrainCoordinator.pendingUploadCount() >= TerrainCoordinator.MAX_PENDING_UPLOADS / 2) {
-            return 0;
-        }
-
-        int camCx = Math.floorDiv((int) Math.floor(camX), 16);
-        int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
-        if (Math.abs(camCx - scanOriginCx) >= 2
-                || Math.abs(camCz - scanOriginCz) >= 2
-                || maxFrustumDistance != scanMaxRadius) {
+                || terrainCoordinator.pendingUploadCount() >= TerrainCoordinator.MAX_PENDING_UPLOADS / 2) return 0;
+        int camCx = Math.floorDiv((int) Math.floor(camX), 16), camCz = Math.floorDiv((int) Math.floor(camZ), 16);
+        if (Math.abs(camCx - scanOriginCx) >= 2 || Math.abs(camCz - scanOriginCz) >= 2 || maxFrustumDistance != scanMaxRadius) {
             pruneFarHorizonColumns(camCx, camCz, maxFrustumDistance + 2);
-            scanOriginCx = camCx;
-            scanOriginCz = camCz;
-            scanMaxRadius = maxFrustumDistance;
-            scanRing = 1;
-            scanPerimeterIdx = 0;
+            scanOriginCx = camCx; scanOriginCz = camCz; scanMaxRadius = maxFrustumDistance;
+            scanRing = 1; scanPerimeterIdx = 0;
         }
-
-        int minHorizonLod = 1;
-        int scanned = 0;
-        int dispatched = 0;
+        int scanned = 0, dispatched = 0;
         boolean ringAwaitingAsyncLoad = false;
-
-        while (scanRing <= scanMaxRadius
-                && scanned < MAX_COLUMNS_SCANNED_PER_FRAME
-                && dispatched < MAX_HORIZON_SECTIONS_PER_FRAME) {
-            int perimeterLen = scanRing * 8;
-            if (scanPerimeterIdx >= perimeterLen) {
-                if (ringAwaitingAsyncLoad) {
-                    scanPerimeterIdx = 0;
-                    break;
-                }
-                scanRing++;
-                scanPerimeterIdx = 0;
-                continue;
+        while (scanRing <= scanMaxRadius && scanned < MAX_COLUMNS_SCANNED_PER_FRAME && dispatched < MAX_HORIZON_SECTIONS_PER_FRAME) {
+            if (scanPerimeterIdx >= scanRing * 8) {
+                if (ringAwaitingAsyncLoad) { scanPerimeterIdx = 0; break; }
+                scanRing++; scanPerimeterIdx = 0; continue;
             }
-            int idx = scanPerimeterIdx++;
+            int idx = scanPerimeterIdx++, sideLen = scanRing * 2;
             scanned++;
-            int sideLen = scanRing * 2;
-            int dx;
-            int dz;
-            if (idx < sideLen) {
-                dx = -scanRing + idx;
-                dz = -scanRing;
-            } else if (idx < sideLen * 2) {
-                dx = scanRing;
-                dz = -scanRing + (idx - sideLen);
-            } else if (idx < sideLen * 3) {
-                dx = scanRing - (idx - sideLen * 2);
-                dz = scanRing;
-            } else {
-                dx = -scanRing;
-                dz = scanRing - (idx - sideLen * 3);
-            }
-
-            int cx = scanOriginCx + dx;
-            int cz = scanOriginCz + dz;
-            int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
-            int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-            if (!diskCache.hasRegionData(rx, rz)) {
-                continue;
-            }
+            int dx = idx < sideLen ? (-scanRing + idx) : idx < sideLen * 2 ? scanRing
+                    : idx < sideLen * 3 ? (scanRing - (idx - sideLen * 2)) : -scanRing;
+            int dz = idx < sideLen ? -scanRing : idx < sideLen * 2 ? (-scanRing + (idx - sideLen))
+                    : idx < sideLen * 3 ? scanRing : (scanRing - (idx - sideLen * 3));
+            int cx = scanOriginCx + dx, cz = scanOriginCz + dz;
+            int rx = cx >> VclodRegionDiskCache.REGION_SHIFT, rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+            if (!diskCache.hasRegionData(rx, rz)) continue;
             long colKey = ChunkResidencyTable.packColumnPos(cx, cz);
-            if (residentHorizonColumns.contains(colKey) || inFlightHorizonColumns.containsKey(colKey)) {
-                continue;
-            }
+            if (residentHorizonColumns.contains(colKey) || inFlightHorizonColumns.containsKey(colKey)) continue;
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
-                diskCache.requestAsyncRegionLoad(rx, rz);
-                ringAwaitingAsyncLoad = true;
-                continue;
+                diskCache.requestAsyncRegionLoad(rx, rz); ringAwaitingAsyncLoad = true; continue;
             }
-            if (liveChunkPredicate.isLiveChunkLoaded(cx, cz)) {
-                continue;
-            }
-
-            byte preferredLod = (byte) Math.clamp(
-                    clipmapLodManager.selectSectionLod(cx, 4, cz, -1), minHorizonLod, clipmapMaxLod);
+            if (liveChunkPredicate.isLiveChunkLoaded(cx, cz)) continue;
+            byte preferredLod = (byte) Math.clamp(clipmapLodManager.selectSectionLod(cx, 4, cz, -1), 1, clipmapMaxLod);
             int entryCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
-            if (entryCount <= 0) {
-                continue;
-            }
-            if (hasSkyLight && (columnScratch.getFirst().uniformLight() & 0xF0) == 0) {
-                // Incomplete column lacking a sky-lit surface cap: never render headless underground fragments.
-                continue;
-            }
+            if (entryCount <= 0 || (hasSkyLight && (columnScratch.getFirst().uniformLight() & 0xF0) == 0)) continue;
             int enqueued = 0;
             boolean alreadyResident = false;
             for (int i = 0; i < entryCount; i++) {
                 VclodCodec.RegionEntry entry = columnScratch.get(i);
                 int sy = ChunkResidencyTable.unpackY(entry.sectionKey());
-                if (residentPredicate.isResident(cx, sy, cz)) {
-                    alreadyResident = true;
-                    continue;
-                }
-                terrainCoordinator.enqueuePackedSection(
-                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(entry));
-                enqueued++;
-                dispatched++;
+                if (residentPredicate.isResident(cx, sy, cz)) { alreadyResident = true; continue; }
+                terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(entry));
+                enqueued++; dispatched++;
             }
-            if (enqueued > 0) {
-                inFlightHorizonColumns.put(colKey, enqueued);
-            } else if (alreadyResident) {
-                residentHorizonColumns.add(colKey);
-            }
+            if (enqueued > 0) inFlightHorizonColumns.put(colKey, enqueued);
+            else if (alreadyResident) residentHorizonColumns.add(colKey);
         }
-        if (ringAwaitingAsyncLoad && scanPerimeterIdx >= scanRing * 8) {
-            scanPerimeterIdx = 0;
-        }
+        if (ringAwaitingAsyncLoad && scanPerimeterIdx >= scanRing * 8) scanPerimeterIdx = 0;
         return dispatched;
     }
 

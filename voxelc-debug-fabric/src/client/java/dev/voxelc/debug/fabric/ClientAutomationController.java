@@ -364,7 +364,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         refreshClientSnapshot(mc);
         captureService.recordFrameUploadFlag(uploadedThisFrame);
         FrameContext ctx = framePipeline.frameContext();
-        int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingCount() : 0;
+        int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingFastCheck() : 0;
         steadyCoordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
                 framePipeline.frameIndex(),
                 mc == null || cachedWorldLoaded,
@@ -475,16 +475,25 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         ThreadMXBean tmx = ManagementFactory.getThreadMXBean();
         host.addProperty("liveThreadCount", tmx.getThreadCount());
         long allocBytes = 0L;
+        long voxelcClientAllocBytes = 0L;
         if (tmx instanceof com.sun.management.ThreadMXBean sunTmx && sunTmx.isThreadAllocatedMemorySupported()) {
             long[] ids = tmx.getAllThreadIds();
             long[] perThread = sunTmx.getThreadAllocatedBytes(ids);
-            for (long b : perThread) {
+            java.lang.management.ThreadInfo[] infos = tmx.getThreadInfo(ids, 0);
+            for (int i = 0; i < perThread.length; i++) {
+                long b = perThread[i];
                 if (b > 0L) {
                     allocBytes += b;
+                    String name = (infos != null && i < infos.length && infos[i] != null)
+                            ? infos[i].getThreadName() : null;
+                    if (name != null && ("Render thread".equals(name) || name.startsWith("voxelc-"))) {
+                        voxelcClientAllocBytes += b;
+                    }
                 }
             }
         }
         host.addProperty("totalAllocatedBytes", allocBytes);
+        host.addProperty("voxelcClientAllocatedBytes", voxelcClientAllocBytes);
         long gcCount = 0L;
         long gcTimeMs = 0L;
         for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
@@ -571,6 +580,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         ItemStack stack = mc.player.getMainHandItem();
         return stack.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+    }
+
+    private int terrainPendingFastCheck() {
+        int active = terrainCoordinator.queuedCount()
+                + terrainCoordinator.pendingUploadCount()
+                + terrainCoordinator.currentEpochInFlightCount();
+        if (active > 0) {
+            return active;
+        }
+        return framePipeline != null ? framePipeline.streamDriver().scheduler().inRangeDirtyCount() : 0;
     }
 
     private int terrainPendingCount() {

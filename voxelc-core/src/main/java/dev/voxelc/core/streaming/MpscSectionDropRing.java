@@ -26,6 +26,7 @@ final class MpscSectionDropRing {
     private final long[] epochs = new long[CAPACITY];
     private final int[] flags = new int[CAPACITY];
     private final ConcurrentLinkedQueue<OverflowDrop> overflow = new ConcurrentLinkedQueue<>();
+    private volatile boolean hasOverflow;
     private long head;
 
     MpscSectionDropRing() {
@@ -49,6 +50,7 @@ final class MpscSectionDropRing {
                 }
             } else if (diff < 0L) {
                 overflow.offer(new OverflowDrop(sectionKey, epoch, restoredFlags));
+                hasOverflow = true;
                 return;
             }
         }
@@ -70,11 +72,14 @@ final class MpscSectionDropRing {
             consumer.accept(k, ep, fl);
             drained++;
         }
-        if (!overflow.isEmpty()) {
+        if (hasOverflow) {
             OverflowDrop drop;
             while ((drop = overflow.poll()) != null) {
                 consumer.accept(drop.sectionKey(), drop.epoch(), drop.restoredFlags());
                 drained++;
+            }
+            if (overflow.isEmpty()) {
+                hasOverflow = false;
             }
         }
         return drained;

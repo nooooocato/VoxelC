@@ -115,20 +115,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
 
     @Override
     public void close() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
-        }
-        signalWorker();
-        try {
-            workerThread.join(5_000L);
-        } catch (InterruptedException _) {
-            Thread.currentThread().interrupt();
-        }
-        if (workerThread.isAlive()) {
-            flushDeque.clear();
-            loadDeque.clear();
-            workerThread.interrupt();
-        }
+        closeWithin(TimeUnit.SECONDS.toNanos(5));
     }
 
     private void runLoop() {

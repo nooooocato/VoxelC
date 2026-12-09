@@ -155,91 +155,48 @@ public final class CowSectionStreamDriver {
      * {@code 18×18×18} halo AO, face culling, and future CTM stay exact on the same frame.
      */
     public void onBlockDirty(BlockPos pos) {
-        if (pos == null) {
-            return;
-        }
-        int bx = pos.getX();
-        int by = pos.getY();
-        int bz = pos.getZ();
-        int sx = SectionPos.blockToSectionCoord(bx);
-        int sy = SectionPos.blockToSectionCoord(by);
-        int sz = SectionPos.blockToSectionCoord(bz);
-        int lx = bx & 15;
-        int ly = by & 15;
-        int lz = bz & 15;
-        int dxMin = lx == 0 ? -1 : 0;
-        int dxMax = lx == 15 ? 1 : 0;
-        int dyMin = ly == 0 ? -1 : 0;
-        int dyMax = ly == 15 ? 1 : 0;
-        int dzMin = lz == 0 ? -1 : 0;
-        int dzMax = lz == 15 ? 1 : 0;
+        if (pos == null) return;
+        int bx = pos.getX(), by = pos.getY(), bz = pos.getZ();
+        int sx = SectionPos.blockToSectionCoord(bx), sy = SectionPos.blockToSectionCoord(by), sz = SectionPos.blockToSectionCoord(bz);
+        int lx = bx & 15, ly = by & 15, lz = bz & 15;
         int neighborFlags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
         int syncFlags = neighborFlags | ChunkResidencyTable.DIRTY_SYNC_EDIT;
-        for (int nsy = sy + dyMin; nsy <= sy + dyMax; nsy++) {
-            for (int nsz = sz + dzMin; nsz <= sz + dzMax; nsz++) {
-                for (int nsx = sx + dxMin; nsx <= sx + dxMax; nsx++) {
-                    boolean isCenter = (nsx == sx && nsy == sy && nsz == sz);
-                    scheduler.onSectionDirty(nsx, nsy, nsz, isCenter ? syncFlags : neighborFlags);
+        for (int nsy = sy + (ly == 0 ? -1 : 0); nsy <= sy + (ly == 15 ? 1 : 0); nsy++) {
+            for (int nsz = sz + (lz == 0 ? -1 : 0); nsz <= sz + (lz == 15 ? 1 : 0); nsz++) {
+                for (int nsx = sx + (lx == 0 ? -1 : 0); nsx <= sx + (lx == 15 ? 1 : 0); nsx++) {
+                    scheduler.onSectionDirty(nsx, nsy, nsz, (nsx == sx && nsy == sy && nsz == sz) ? syncFlags : neighborFlags);
                 }
             }
         }
     }
 
-    /** Marks the edited section for immediate sync and its 26 neighbors for high-priority worker meshing. */
     public void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
         int neighborFlags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
         scheduler.onSectionRangeDirty(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1, neighborFlags);
         scheduler.onSectionDirty(sx, sy, sz, neighborFlags | ChunkResidencyTable.DIRTY_SYNC_EDIT);
     }
 
-    /** Marks an inclusive 3D section range dirty. */
     public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
         scheduler.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ, ChunkResidencyTable.DIRTY_GEO);
     }
 
-    /**
-     * Marks {@code (sx, sy, sz)} light-dirty AND re-dirties any already-tracked face-adjacent
-     * neighbor so light changes in air sections (e.g. roof overhang above ground) update the
-     * neighbor's {@code ±1} smooth-light halo.
-     */
     public void onLightUpdate(int sx, int sy, int sz) {
         scheduler.onSectionDirty(sx, sy, sz, ChunkResidencyTable.DIRTY_LIGHT);
         for (int d = 0; d < 6; d++) {
-            scheduler.onTrackedSectionDirty(
-                    sx + FACE_DX[d], sy + FACE_DY[d], sz + FACE_DZ[d], ChunkResidencyTable.DIRTY_LIGHT);
+            scheduler.onTrackedSectionDirty(sx + FACE_DX[d], sy + FACE_DY[d], sz + FACE_DZ[d], ChunkResidencyTable.DIRTY_LIGHT);
         }
     }
 
-    /** Requests a full re-seed of currently loaded client chunks on the next frame (used by {@code forceRebuildSections}). */
-    public void requestFullReseed() {
-        initialWorldSeeded = false;
-    }
-
-    /** Resets scheduler state and initial seeding flag on world/dimension switch. */
-    public void onWorldReset() {
-        initialWorldSeeded = false;
-        scheduler.onWorldReset();
-    }
-
-    /** Callback from {@link TerrainCoordinator} whenever an in-flight/queued section is dropped or pruned. */
-    public void onSectionDropped(int sx, int sy, int sz) {
-        scheduler.onSectionDropped(sx, sy, sz);
-    }
-
-    /** Callback from {@code SectionUploadController} reflecting the real GPU upload/eviction outcome. */
+    public void requestFullReseed() { initialWorldSeeded = false; }
+    public void onWorldReset() { initialWorldSeeded = false; scheduler.onWorldReset(); }
+    public void onSectionDropped(int sx, int sy, int sz) { scheduler.onSectionDropped(sx, sy, sz); }
     public void onSectionUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
         scheduler.onSectionUploadOutcome(sx, sy, sz, lodLevel, uploaded, empty);
     }
-
-    /** Convenience overload for legacy {@code LOD 0} callers/tests. */
     public void onSectionUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty) {
         scheduler.onSectionUploadOutcome(sx, sy, sz, (byte) 0, uploaded, empty);
     }
-
-    /** Callback from {@code VmaRegionArena} whenever a resident section is evicted (retention or slab pressure). */
-    public void onArenaSectionEvicted(int sx, int sy, int sz) {
-        scheduler.onArenaSectionEvicted(sx, sy, sz);
-    }
+    public void onArenaSectionEvicted(int sx, int sy, int sz) { scheduler.onArenaSectionEvicted(sx, sy, sz); }
 
     /**
      * Advances velocity prediction, seeds already-loaded spawn chunks once on world entry, polls a
@@ -273,8 +230,12 @@ public final class CowSectionStreamDriver {
         scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
 
-        // Gate polling by TerrainCoordinator headroom so sections are never trimmed/dropped on ingress.
-        int queueHeadroom = Math.max(0, coordinator.maxQueuedSections() - coordinator.queuedCount());
+        // Worker-paced queue cap prevents over-stuffing 512..2048 stale COW snapshots ahead of 3 workers,
+        // eliminating drop-ring churn, wasted DataLayer/PalettedContainer copies, and per-frame dirty scans.
+        int workerPacedCap = Math.min(
+                coordinator.maxQueuedSections(),
+                Math.max(24, coordinator.totalWorkerThreadCount() * 8));
+        int queueHeadroom = Math.max(0, workerPacedCap - coordinator.queuedCount());
         int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
         int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),
                 Math.min(queueHeadroom, pendingHeadroom));
@@ -520,21 +481,11 @@ public final class CowSectionStreamDriver {
     }
 
     private static boolean resolveMaterialAtlasUv(BlockMaterialRegistry materials, int materialId, float[] outUv4) {
-        if (materials == null || materialId <= 0) {
-            return false;
-        }
-        var entry = materials.entry(materialId);
-        if (entry == null || entry.variantCount() <= 0) {
-            return false;
-        }
-        var variant = materials.variant(entry.variantOffset());
-        if (variant == null) {
-            return false;
-        }
-        outUv4[0] = variant.uvMinU();
-        outUv4[1] = variant.uvMinV();
-        outUv4[2] = variant.uvMaxU();
-        outUv4[3] = variant.uvMaxV();
+        var entry = (materials != null && materialId > 0) ? materials.entry(materialId) : null;
+        var variant = (entry != null && entry.variantCount() > 0) ? materials.variant(entry.variantOffset()) : null;
+        if (variant == null) return false;
+        outUv4[0] = variant.uvMinU(); outUv4[1] = variant.uvMinV();
+        outUv4[2] = variant.uvMaxU(); outUv4[3] = variant.uvMaxV();
         return true;
     }
 
@@ -543,32 +494,21 @@ public final class CowSectionStreamDriver {
         ChunkResidencyTable residency = scheduler.residency();
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
-                if (dx == 0 && dz == 0) {
-                    continue;
-                }
-                int ncx = chunkX + dx;
-                int ncz = chunkZ + dz;
+                if (dx == 0 && dz == 0) continue;
+                int ncx = chunkX + dx, ncz = chunkZ + dz;
                 LevelChunk neighborChunk = level.getChunkSource().getChunk(ncx, ncz, ChunkStatus.FULL, false);
-                if (neighborChunk == null) {
-                    continue;
-                }
+                if (neighborChunk == null) continue;
                 LevelChunkSection[] neighborSections = neighborChunk.getSections();
                 int count = Math.min(loadedSections.length, neighborSections.length);
                 for (int i = 0; i < count; i++) {
-                    LevelChunkSection loaded = loadedSections[i];
-                    LevelChunkSection neighbor = neighborSections[i];
-                    if (loaded == null || loaded.hasOnlyAir() || neighbor == null || neighbor.hasOnlyAir()) {
-                        continue;
-                    }
+                    LevelChunkSection loaded = loadedSections[i], neighbor = neighborSections[i];
+                    if (loaded == null || loaded.hasOnlyAir() || neighbor == null || neighbor.hasOnlyAir()) continue;
                     int sy = levelMinSecY + i;
                     long nKey = ChunkResidencyTable.packSectionPos(ncx, sy, ncz);
                     byte nState = residency.stateOf(nKey);
-                    if (nState != ChunkResidencyTable.STATE_RESIDENT
-                            && nState != ChunkResidencyTable.STATE_IN_FLIGHT
-                            && !residency.hasGpuSlot(nKey)) {
-                        continue;
-                    }
-                    if (hasSharedBoundaryFaceChange(loaded.getStates(), neighbor.getStates(), dx, dz)) {
+                    if ((nState == ChunkResidencyTable.STATE_RESIDENT || nState == ChunkResidencyTable.STATE_IN_FLIGHT
+                            || residency.hasGpuSlot(nKey))
+                            && hasSharedBoundaryFaceChange(loaded.getStates(), neighbor.getStates(), dx, dz)) {
                         scheduler.onTrackedSectionDirty(ncx, sy, ncz, ChunkResidencyTable.DIRTY_GEO);
                     }
                 }
@@ -576,50 +516,19 @@ public final class CowSectionStreamDriver {
         }
     }
 
-    /**
-     * Returns {@code true} iff the touching boundary face (or vertical corner edge for diagonal
-     * neighbors {@code dx != 0 && dz != 0}) between {@code loadedStates} and {@code neighborStates}
-     * at offset {@code (dx, dz)} has at least one touching pair of non-air blocks.
-     */
     public static boolean hasSharedBoundaryFaceChange(
-            PalettedContainer<BlockState> loadedStates,
-            PalettedContainer<BlockState> neighborStates,
-            int dx,
-            int dz
-    ) {
-        if (loadedStates == null || neighborStates == null || (dx == 0 && dz == 0)) {
-            return false;
-        }
-        if (dx != 0 && dz != 0) {
-            int lx = dx > 0 ? 15 : 0;
-            int lz = dz > 0 ? 15 : 0;
-            int nx = dx > 0 ? 0 : 15;
-            int nz = dz > 0 ? 0 : 15;
-            for (int y = 0; y < 16; y++) {
-                if (!loadedStates.get(lx, y, lz).isAir() && !neighborStates.get(nx, y, nz).isAir()) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        if (dx != 0) {
-            int lx = dx > 0 ? 15 : 0;
-            int nx = dx > 0 ? 0 : 15;
-            for (int y = 0; y < 16; y++) {
-                for (int z = 0; z < 16; z++) {
-                    if (!loadedStates.get(lx, y, z).isAir() && !neighborStates.get(nx, y, z).isAir()) {
+            PalettedContainer<BlockState> loadedStates, PalettedContainer<BlockState> neighborStates, int dx, int dz) {
+        if (loadedStates == null || neighborStates == null || (dx == 0 && dz == 0)) return false;
+        int lx0 = dx > 0 ? 15 : 0, lx1 = dx == 0 ? 15 : lx0;
+        int lz0 = dz > 0 ? 15 : 0, lz1 = dz == 0 ? 15 : lz0;
+        int nxOff = dx > 0 ? -15 : (dx < 0 ? 15 : 0);
+        int nzOff = dz > 0 ? -15 : (dz < 0 ? 15 : 0);
+        for (int y = 0; y < 16; y++) {
+            for (int z = lz0; z <= lz1; z++) {
+                for (int x = lx0; x <= lx1; x++) {
+                    if (!loadedStates.get(x, y, z).isAir() && !neighborStates.get(x + nxOff, y, z + nzOff).isAir()) {
                         return true;
                     }
-                }
-            }
-            return false;
-        }
-        int lz = dz > 0 ? 15 : 0;
-        int nz = dz > 0 ? 0 : 15;
-        for (int y = 0; y < 16; y++) {
-            for (int x = 0; x < 16; x++) {
-                if (!loadedStates.get(x, y, lz).isAir() && !neighborStates.get(x, y, nz).isAir()) {
-                    return true;
                 }
             }
         }

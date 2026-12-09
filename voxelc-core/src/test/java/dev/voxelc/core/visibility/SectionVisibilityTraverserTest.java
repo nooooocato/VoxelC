@@ -386,6 +386,35 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void incrementalDeltaPatchMatchesFullRebuildAcrossMutationsAndCameraShifts() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 256)) {
+            int s1 = uploadSection(arena, 2, 0, 0, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int s2 = uploadSection(arena, 4, 0, 0, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            SectionVisibilityTraverser incremental = new SectionVisibilityTraverser();
+            int[] incOut = new int[128];
+            int[] refOut = new int[128];
+
+            // Warm cache at (0,0,0), then upload, evict, and shift camera by +1 cell simultaneously.
+            int c0 = incremental.traverse(arena, CameraView.of(8.0, 8.0, 8.0, allPassFrustumPlanes(), 18, 64), incOut);
+            assertTrue(indexOf(incOut, c0, s1) >= 0 && indexOf(incOut, c0, s2) >= 0);
+
+            int s3 = uploadSection(arena, 5, 0, 1, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            arena.evictSection(new SectionKey(2, 0, 0));
+            CameraView shifted = CameraView.of(24.0, 8.0, 8.0, allPassFrustumPlanes(), 18, 64);
+            int incCount = incremental.traverse(arena, shifted, incOut);
+            int refCount = new SectionVisibilityTraverser().traverse(arena, shifted, refOut);
+
+            Set<Integer> incSet = new HashSet<>();
+            for (int i = 0; i < incCount; i++) incSet.add(incOut[i]);
+            Set<Integer> refSet = new HashSet<>();
+            for (int i = 0; i < refCount; i++) refSet.add(refOut[i]);
+            assertEquals(refSet, incSet, "Incremental delta patch + camera shift must match fresh rebuild");
+            assertTrue(incSet.contains(s2) && incSet.contains(s3) && !incSet.contains(s1));
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

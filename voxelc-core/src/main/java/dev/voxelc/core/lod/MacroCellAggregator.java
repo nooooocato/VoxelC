@@ -35,43 +35,25 @@ public final class MacroCellAggregator {
     private MacroCellAggregator() {
     }
 
-    /**
-     * Reusable flat primitive SoA grid for {@code LOD 1..3} ({@code <= 512} cells = {@code ~15 KB};
-     * {@code LOD 2} {@code 64} cells = {@code ~2 KB} L1d resident).
-     */
+    /** Reusable flat primitive SoA grid for {@code LOD 1..3} ({@code <= 512} cells). */
     static final class MacroCellGridSoa {
-        final byte[] flags;
-        final int[] topMat;
-        final int[] sideMat;
-        final int[] topArgb;
-        final int[] sideArgb;
-        final int[] volumeAlbedo;
-        final byte[] porosityAo;
-        final byte[] emittedLight;
-        final byte[] topDrop4;
-        final byte[] exposedWaterTopSky;
-        final float[] opacity;
-        final float[] skyVis;
-        final float[] fluidAlphaNorm;
-        final float[] fluidLumaNorm;
-
-        int cellsPerAxis;
-        int cellDim;
-        int lodLevel;
-        int maxEmittedLight;
+        final byte[] flags, porosityAo, emittedLight, topDrop4, exposedWaterTopSky;
+        final int[] topMat, sideMat, topArgb, sideArgb, volumeAlbedo;
+        final float[] opacity, skyVis, fluidAlphaNorm, fluidLumaNorm;
+        int cellsPerAxis, cellDim, lodLevel, maxEmittedLight;
         short visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
 
         MacroCellGridSoa(int maxCells) {
             this.flags = new byte[maxCells];
+            this.porosityAo = new byte[maxCells];
+            this.emittedLight = new byte[maxCells];
+            this.topDrop4 = new byte[maxCells];
+            this.exposedWaterTopSky = new byte[maxCells];
             this.topMat = new int[maxCells];
             this.sideMat = new int[maxCells];
             this.topArgb = new int[maxCells];
             this.sideArgb = new int[maxCells];
             this.volumeAlbedo = new int[maxCells];
-            this.porosityAo = new byte[maxCells];
-            this.emittedLight = new byte[maxCells];
-            this.topDrop4 = new byte[maxCells];
-            this.exposedWaterTopSky = new byte[maxCells];
             this.opacity = new float[maxCells];
             this.skyVis = new float[maxCells];
             this.fluidAlphaNorm = new float[maxCells];
@@ -90,56 +72,41 @@ public final class MacroCellAggregator {
             Arrays.fill(exposedWaterTopSky, 0, total, (byte) 0);
         }
 
-        int index(int x, int y, int z) {
-            int d = cellsPerAxis;
-            return (y * d + z) * d + x;
-        }
-
-        boolean isSolid(int idx) { return (flags[idx] & FLAG_SOLID) != 0; }
-        boolean isTopTinted(int idx) { return (flags[idx] & FLAG_TOP_TINTED) != 0; }
-        boolean isSideTinted(int idx) { return (flags[idx] & FLAG_SIDE_TINTED) != 0; }
-        boolean isFloraSplatted(int idx) { return (flags[idx] & FLAG_FLORA_SPLATTED) != 0; }
-        boolean isFluid(int idx) { return (flags[idx] & FLAG_FLUID) != 0; }
-        boolean isTranslucentFluid(int idx) { return (flags[idx] & FLAG_TRANSLUCENT_FLUID) != 0; }
-        boolean isGlass(int idx) { return (flags[idx] & FLAG_GLASS) != 0; }
-        boolean hasExposedWaterTop(int idx) { return (flags[idx] & FLAG_EXPOSED_WATER_TOP) != 0; }
-        int topDrop4(int idx) { return topDrop4[idx] & 0xF; }
-        int exposedWaterTopSky(int idx) { return exposedWaterTopSky[idx] & 0xF; }
-        int emittedLight(int idx) { return emittedLight[idx] & 0xF; }
-        int porosityAo(int idx) { return porosityAo[idx] & 3; }
+        int index(int x, int y, int z) { return (y * cellsPerAxis + z) * cellsPerAxis + x; }
+        boolean isSolid(int i) { return (flags[i] & FLAG_SOLID) != 0; }
+        boolean isTopTinted(int i) { return (flags[i] & FLAG_TOP_TINTED) != 0; }
+        boolean isSideTinted(int i) { return (flags[i] & FLAG_SIDE_TINTED) != 0; }
+        boolean isFloraSplatted(int i) { return (flags[i] & FLAG_FLORA_SPLATTED) != 0; }
+        boolean isFluid(int i) { return (flags[i] & FLAG_FLUID) != 0; }
+        boolean isTranslucentFluid(int i) { return (flags[i] & FLAG_TRANSLUCENT_FLUID) != 0; }
+        boolean isGlass(int i) { return (flags[i] & FLAG_GLASS) != 0; }
+        boolean hasExposedWaterTop(int i) { return (flags[i] & FLAG_EXPOSED_WATER_TOP) != 0; }
+        int topDrop4(int i) { return topDrop4[i] & 0xF; }
+        int exposedWaterTopSky(int i) { return exposedWaterTopSky[i] & 0xF; }
+        int emittedLight(int i) { return emittedLight[i] & 0xF; }
+        int porosityAo(int i) { return porosityAo[i] & 3; }
 
         void setCell(
-                int idx, int cellFlags, int topM, int sideM, int topC, int sideC, int volAlbedo,
+                int i, int cellFlags, int topM, int sideM, int topC, int sideC, int volAlbedo,
                 int ao, int emit, int drop4, int waterTopSky, float op, float sv, float fAlpha, float fLuma) {
-            flags[idx] = (byte) cellFlags;
-            topMat[idx] = topM;
-            sideMat[idx] = sideM;
-            topArgb[idx] = topC;
-            sideArgb[idx] = sideC;
-            volumeAlbedo[idx] = volAlbedo;
-            porosityAo[idx] = (byte) (ao & 3);
-            emittedLight[idx] = (byte) (emit & 0xF);
-            topDrop4[idx] = (byte) (drop4 & 0xF);
-            exposedWaterTopSky[idx] = (byte) (waterTopSky & 0xF);
-            opacity[idx] = op;
-            skyVis[idx] = sv;
-            fluidAlphaNorm[idx] = fAlpha;
-            fluidLumaNorm[idx] = fLuma;
-            if (emit > maxEmittedLight) {
-                maxEmittedLight = emit;
-            }
+            flags[i] = (byte) cellFlags; topMat[i] = topM; sideMat[i] = sideM;
+            topArgb[i] = topC; sideArgb[i] = sideC; volumeAlbedo[i] = volAlbedo;
+            porosityAo[i] = (byte) (ao & 3); emittedLight[i] = (byte) (emit & 0xF);
+            topDrop4[i] = (byte) (drop4 & 0xF); exposedWaterTopSky[i] = (byte) (waterTopSky & 0xF);
+            opacity[i] = op; skyVis[i] = sv; fluidAlphaNorm[i] = fAlpha; fluidLumaNorm[i] = fLuma;
+            if (emit > maxEmittedLight) maxEmittedLight = emit;
         }
 
-        MacroVoxelDownsampler.MacroCell toRecord(int idx) {
-            int f = flags[idx] & 0xFF;
-            if ((f & FLAG_SOLID) == 0 && (emittedLight[idx] & 0xF) == 0) {
+        MacroVoxelDownsampler.MacroCell toRecord(int i) {
+            int f = flags[i] & 0xFF;
+            if ((f & FLAG_SOLID) == 0 && (emittedLight[i] & 0xF) == 0) {
                 return MacroVoxelDownsampler.MacroCell.EMPTY;
             }
             return new MacroVoxelDownsampler.MacroCell(
-                    (f & FLAG_SOLID) != 0, topMat[idx], sideMat[idx], topArgb[idx], sideArgb[idx],
+                    (f & FLAG_SOLID) != 0, topMat[i], sideMat[i], topArgb[i], sideArgb[i],
                     (f & FLAG_TOP_TINTED) != 0, (f & FLAG_SIDE_TINTED) != 0, (f & FLAG_FLORA_SPLATTED) != 0,
-                    porosityAo[idx] & 3, emittedLight[idx] & 0xF, opacity[idx], skyVis[idx], volumeAlbedo[idx],
-                    (f & FLAG_FLUID) != 0, (f & FLAG_TRANSLUCENT_FLUID) != 0, topDrop4[idx] & 0xF, (f & FLAG_GLASS) != 0);
+                    porosityAo[i] & 3, emittedLight[i] & 0xF, opacity[i], skyVis[i], volumeAlbedo[i],
+                    (f & FLAG_FLUID) != 0, (f & FLAG_TRANSLUCENT_FLUID) != 0, topDrop4[i] & 0xF, (f & FLAG_GLASS) != 0);
         }
     }
 
@@ -262,60 +229,35 @@ public final class MacroCellAggregator {
             for (int dz = 0; dz < 2; dz++) {
                 for (int dx = 0; dx < 2; dx++) {
                     int sIdx = lod1.index(bx + dx, by + dy, bz + dz);
-                    int emit = lod1.emittedLight(sIdx);
-                    if (emit > maxEmit) {
-                        maxEmit = emit;
-                    }
-                    if (!lod1.isSolid(sIdx)) {
-                        continue;
-                    }
+                    maxEmit = Math.max(maxEmit, lod1.emittedLight(sIdx));
+                    if (!lod1.isSolid(sIdx)) continue;
                     opSum += lod1.opacity[sIdx];
                     svSum += lod1.skyVis[sIdx];
                     int drop4 = lod1.topDrop4(sIdx);
                     int localDrop = Math.min(7, dropBias + (drop4 & 7));
-
                     if (lod1.isFluid(sIdx)) {
                         fluidCount++;
-                        if (dy == 1) {
-                            fluidTopCount++;
-                        }
-                        if (lod1.isTranslucentFluid(sIdx)) {
-                            transFluidCount++;
-                        }
+                        if (dy == 1) fluidTopCount++;
+                        if (lod1.isTranslucentFluid(sIdx)) transFluidCount++;
                         fluidAlphaSum += lod1.fluidAlphaNorm[sIdx];
                         fluidLumaSum += lod1.fluidLumaNorm[sIdx];
                         if (lod1.hasExposedWaterTop(sIdx)) {
                             anyExposedWaterTop = true;
-                            int wSky = lod1.exposedWaterTopSky(sIdx);
-                            if (wSky > maxWaterTopSky) {
-                                maxWaterTopSky = wSky;
-                            }
+                            maxWaterTopSky = Math.max(maxWaterTopSky, lod1.exposedWaterTopSky(sIdx));
                         }
                         if (localDrop < minFluidDrop) {
-                            minFluidDrop = localDrop;
-                            fluidInsetOnMin = (drop4 & 8) != 0;
-                            repFluidIdx = sIdx;
+                            minFluidDrop = localDrop; fluidInsetOnMin = (drop4 & 8) != 0; repFluidIdx = sIdx;
                         } else if (localDrop == minFluidDrop) {
                             fluidInsetOnMin |= (drop4 & 8) != 0;
-                            if (repFluidIdx < 0) {
-                                repFluidIdx = sIdx;
-                            }
+                            if (repFluidIdx < 0) repFluidIdx = sIdx;
                         }
                     } else if (lod1.isGlass(sIdx)) {
                         glassCount++;
-                        if (localDrop < minGlassDrop) {
-                            minGlassDrop = localDrop;
-                            repGlassIdx = sIdx;
-                        }
+                        if (localDrop < minGlassDrop) { minGlassDrop = localDrop; repGlassIdx = sIdx; }
                     } else {
                         solidCount++;
-                        if (dy == 1) {
-                            solidTopCount++;
-                        }
-                        if (localDrop < minSolidDrop) {
-                            minSolidDrop = localDrop;
-                            repSolidIdx = sIdx;
-                        }
+                        if (dy == 1) solidTopCount++;
+                        if (localDrop < minSolidDrop) { minSolidDrop = localDrop; repSolidIdx = sIdx; }
                     }
                 }
             }
@@ -515,15 +457,8 @@ public final class MacroCellAggregator {
         double rSum, gSum, bSum, aSum, rawLumaSum;
 
         void reset() {
-            bucketCount = 0;
-            samples = 0;
-            topLayerCount = 0;
-            maxY = -1;
-            rSum = 0.0;
-            gSum = 0.0;
-            bSum = 0.0;
-            aSum = 0.0;
-            rawLumaSum = 0.0;
+            bucketCount = samples = topLayerCount = 0; maxY = -1;
+            rSum = gSum = bSum = aSum = rawLumaSum = 0.0;
         }
 
         void record(int topMat, int sideMat, boolean isTinted, boolean hasGrassSide, int weight, int argb, int y, boolean topLayer) {
@@ -533,36 +468,23 @@ public final class MacroCellAggregator {
         void record(int topMat, int sideMat, boolean isTinted, boolean hasGrassSide, boolean isTranslucent,
                     int weight, int argb, int rawArgb, int y, boolean topLayer) {
             samples++;
-            if (y > maxY) {
-                maxY = y;
-            }
-            if (topLayer) {
-                topLayerCount++;
-            }
-            rSum += (argb >>> 16) & 0xFF;
-            gSum += (argb >>> 8) & 0xFF;
-            bSum += argb & 0xFF;
+            if (y > maxY) maxY = y;
+            if (topLayer) topLayerCount++;
+            rSum += (argb >>> 16) & 0xFF; gSum += (argb >>> 8) & 0xFF; bSum += argb & 0xFF;
             aSum += (rawArgb >>> 24) & 0xFF;
             rawLumaSum += 0.2126 * ((rawArgb >>> 16) & 0xFF)
-                    + 0.7152 * ((rawArgb >>> 8) & 0xFF)
-                    + 0.0722 * (rawArgb & 0xFF);
+                    + 0.7152 * ((rawArgb >>> 8) & 0xFF) + 0.0722 * (rawArgb & 0xFF);
             for (int i = 0; i < bucketCount; i++) {
                 if (topMats[i] == topMat && sideMats[i] == sideMat) {
-                    weights[i] += weight;
-                    tinted[i] |= isTinted;
-                    grassSide[i] |= hasGrassSide;
-                    translucent[i] |= isTranslucent;
+                    weights[i] += weight; tinted[i] |= isTinted;
+                    grassSide[i] |= hasGrassSide; translucent[i] |= isTranslucent;
                     return;
                 }
             }
             if (bucketCount < MAX_VOTE_BUCKETS) {
                 int i = bucketCount++;
-                topMats[i] = topMat;
-                sideMats[i] = sideMat;
-                weights[i] = weight;
-                tinted[i] = isTinted;
-                grassSide[i] = hasGrassSide;
-                translucent[i] = isTranslucent;
+                topMats[i] = topMat; sideMats[i] = sideMat; weights[i] = weight;
+                tinted[i] = isTinted; grassSide[i] = hasGrassSide; translucent[i] = isTranslucent;
             }
         }
 
@@ -573,16 +495,15 @@ public final class MacroCellAggregator {
             int best = -1, bestW = -1;
             for (int i = 0; i < bucketCount; i++) {
                 if (weights[i] > bestW || (weights[i] == bestW && grassSide[i] && best >= 0 && !grassSide[best])) {
-                    bestW = weights[i];
-                    best = i;
+                    bestW = weights[i]; best = i;
                 }
             }
             return best;
         }
 
         int avgArgb() {
-            int denom = Math.max(1, samples);
-            return packRgb((int) Math.round(rSum / denom), (int) Math.round(gSum / denom), (int) Math.round(bSum / denom));
+            int d = Math.max(1, samples);
+            return packRgb((int) Math.round(rSum / d), (int) Math.round(gSum / d), (int) Math.round(bSum / d));
         }
     }
 
@@ -596,33 +517,13 @@ public final class MacroCellAggregator {
         double sigmaTotal, floraWeightedSum, floraR, floraG, floraB, floraColorW;
 
         void reset(int cellDim) {
-            this.n = cellDim;
-            this.slice = cellDim * cellDim;
-            this.vol = slice * cellDim;
-            if (colVerticalCounts.length < slice) {
-                colVerticalCounts = new int[slice];
-            } else {
-                Arrays.fill(colVerticalCounts, 0, slice, 0);
-            }
-            solid.reset();
-            fluid.reset();
-            canopy.reset();
-            column.reset();
-            glassCount = 0;
-            portalCount = 0;
-            staticBeCount = 0;
-            maxEmit = 0;
-            maxVerticalCol = 0;
-            maxSpecialY = -1;
-            specialTopMat = 0;
-            specialSideMat = 0;
-            specialArgb = 0xFF99CCFF;
-            sigmaTotal = 0.0;
-            floraWeightedSum = 0.0;
-            floraR = 0.0;
-            floraG = 0.0;
-            floraB = 0.0;
-            floraColorW = 0.0;
+            this.n = cellDim; this.slice = cellDim * cellDim; this.vol = slice * cellDim;
+            if (colVerticalCounts.length < slice) colVerticalCounts = new int[slice];
+            else Arrays.fill(colVerticalCounts, 0, slice, 0);
+            solid.reset(); fluid.reset(); canopy.reset(); column.reset();
+            glassCount = portalCount = staticBeCount = maxEmit = maxVerticalCol = specialTopMat = specialSideMat = 0;
+            maxSpecialY = -1; specialArgb = 0xFF99CCFF;
+            sigmaTotal = floraWeightedSum = floraR = floraG = floraB = floraColorW = 0.0;
         }
 
         void addFlora(int argb, float cov, float height) {

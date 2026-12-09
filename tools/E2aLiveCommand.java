@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
  * JDK 25 JEP 458 sibling CLI handler for moving-world {@code e2a-live} verification
  * ({@code [DEC-20261209-01]}): {@code 1440p}, {@code tickFreeze=false}, {@code 128c} horizon,
  * scripted {@code 30 m/s} elytra flight + {@code 360°} yaw sweep + {@code Y=400} dive + world exit,
- * collecting real frame-time percentiles, Render-Thread p99, ZGC allocation rate, {@code .vclod}
+ * collecting real frame-time percentiles, Render-Thread p99, GC allocation rate, {@code .vclod}
  * write amplification, exit flush latency, permanent horizon-hole counts, and optional JFR recording.
  */
 public final class E2aLiveCommand {
@@ -54,6 +54,7 @@ public final class E2aLiveCommand {
         boolean reuseRunning = args.contains("--reuse-running");
         boolean keepRunning = args.contains("--keep-running");
         boolean perfCompat = args.contains("--perf-compat");
+        boolean noVvl = args.contains("--no-vvl");
         boolean baselineOnly = args.contains("--baseline-only");
         boolean skipSemantic = args.contains("--skip-semantic");
         String size = VoxelCDebugCli.parseStrOpt(args, "--size", "2560x1440");
@@ -87,7 +88,7 @@ public final class E2aLiveCommand {
 
         try {
             if (!reuseRunning) {
-                launched = spawnLiveClient(repoRoot, nonce, size, rd, perfCompat, Math.max(300, flightSeconds + 240));
+                launched = spawnLiveClient(repoRoot, nonce, size, rd, perfCompat, !noVvl, Math.max(300, flightSeconds + 240));
                 waitForInstanceFile(instanceFile, 150_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
@@ -224,7 +225,12 @@ public final class E2aLiveCommand {
         double elapsedSec = Math.max(0.001, (t1 - t0) / 1_000_000_000.0);
         long alloc0 = extractLong(statusStart, "totalAllocatedBytes", 0L);
         long alloc1 = extractLong(statusEnd, "totalAllocatedBytes", 0L);
-        double zgcAllocMBps = Math.max(0.0, (alloc1 - alloc0) / (1024.0 * 1024.0) / elapsedSec);
+        double jvmTotalAllocMBps = Math.max(0.0, (alloc1 - alloc0) / (1024.0 * 1024.0) / elapsedSec);
+        long vcAlloc0 = extractLong(statusStart, "voxelcClientAllocatedBytes", -1L);
+        long vcAlloc1 = extractLong(statusEnd, "voxelcClientAllocatedBytes", -1L);
+        double zgcAllocMBps = (vcAlloc0 >= 0L && vcAlloc1 >= vcAlloc0)
+                ? Math.max(0.0, (vcAlloc1 - vcAlloc0) / (1024.0 * 1024.0) / elapsedSec)
+                : jvmTotalAllocMBps;
 
         long written0 = extractLong(statusStart, "vclodBytesWritten", 0L);
         long written1 = extractLong(statusEnd, "vclodBytesWritten", 0L);
@@ -287,6 +293,7 @@ public final class E2aLiveCommand {
                 + ",\"frameSpikesOver50Ms\":" + spikesOver50
                 + ",\"rtVoxelCP99Ms\":" + fmt(rtP99Ms)
                 + ",\"zgcAllocMBps\":" + fmt(zgcAllocMBps)
+                + ",\"jvmTotalAllocMBps\":" + fmt(jvmTotalAllocMBps)
                 + ",\"vclodBytesWritten\":" + deltaWritten
                 + ",\"vclodBytesGenerated\":" + deltaGen
                 + ",\"vclodWriteAmp\":" + fmt(vclodWriteAmp)
@@ -331,11 +338,12 @@ public final class E2aLiveCommand {
     }
 
     private static Process spawnLiveClient(
-            Path repoRoot, String nonce, String size, int rd, boolean perfCompat, int ttlSec) throws IOException {
+            Path repoRoot, String nonce, String size, int rd, boolean perfCompat, boolean useVvl, int ttlSec) throws IOException {
         boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         String gradle = win ? repoRoot.resolve("gradlew.bat").toString() : "./gradlew";
+        String task = useVvl ? ":voxelc-adapter:runClientVvl" : ":voxelc-adapter:runClientWithAgent";
         ProcessBuilder pb = new ProcessBuilder(
-                gradle, ":voxelc-adapter:runClientVvl",
+                gradle, task,
                 "-Dvoxelc.automation=true",
                 "-Dvoxelc.automationSize=" + size,
                 "-Dvoxelc.automation.renderDistance=" + rd,

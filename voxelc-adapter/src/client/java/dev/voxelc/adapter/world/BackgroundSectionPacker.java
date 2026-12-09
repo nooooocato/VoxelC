@@ -31,108 +31,61 @@ public final class BackgroundSectionPacker {
 
     /** Pre-meshed, pre-packed binary payloads ready for direct GPU staging. */
     public record PackedSectionPayload(
-            byte[] voxelQuads,
-            int voxelQuadCount,
-            byte[] generalQuads,
-            byte[] generalLodSidecars,
-            int generalQuadCount,
-            byte[] lightGrid,
-            byte[] biomePalette,
-            int biomePaletteBytes,
-            boolean hasTranslucent,
-            short visibilityMask,
-            SectionMetaLayout.Stream1Bounds stream1Bounds,
-            SectionMetaLayout.Stream0LayoutHints stream0Hints,
-            int lodLevel,
-            boolean lightOnly
-    ) {
+            byte[] voxelQuads, int voxelQuadCount,
+            byte[] generalQuads, byte[] generalLodSidecars, int generalQuadCount,
+            byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
+            boolean hasTranslucent, short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints,
+            int lodLevel, boolean lightOnly) {
         public PackedSectionPayload {
             lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
         }
 
-        /** Constructor defaulting {@code lightOnly = false}. */
         public PackedSectionPayload(
-                byte[] voxelQuads,
-                int voxelQuadCount,
-                byte[] generalQuads,
-                byte[] generalLodSidecars,
-                int generalQuadCount,
-                byte[] lightGrid,
-                byte[] biomePalette,
-                int biomePaletteBytes,
-                boolean hasTranslucent,
-                short visibilityMask,
-                SectionMetaLayout.Stream1Bounds stream1Bounds,
-                SectionMetaLayout.Stream0LayoutHints stream0Hints,
-                int lodLevel
-        ) {
+                byte[] voxelQuads, int voxelQuadCount,
+                byte[] generalQuads, byte[] generalLodSidecars, int generalQuadCount,
+                byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
+                boolean hasTranslucent, short visibilityMask,
+                SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints,
+                int lodLevel) {
             this(voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
                     lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
                     stream1Bounds, stream0Hints, lodLevel, false);
         }
 
-        /** Backward-compatible constructor defaulting {@code lodLevel = 0, lightOnly = false}. */
         public PackedSectionPayload(
-                byte[] voxelQuads,
-                int voxelQuadCount,
-                byte[] generalQuads,
-                byte[] generalLodSidecars,
-                int generalQuadCount,
-                byte[] lightGrid,
-                byte[] biomePalette,
-                int biomePaletteBytes,
-                boolean hasTranslucent,
-                short visibilityMask,
-                SectionMetaLayout.Stream1Bounds stream1Bounds,
-                SectionMetaLayout.Stream0LayoutHints stream0Hints
-        ) {
+                byte[] voxelQuads, int voxelQuadCount,
+                byte[] generalQuads, byte[] generalLodSidecars, int generalQuadCount,
+                byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
+                boolean hasTranslucent, short visibilityMask,
+                SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints) {
             this(voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
                     lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
                     stream1Bounds, stream0Hints, 0, false);
         }
 
-        /** Returns total packed byte size across all GPU upload buffers for this section. */
         public long totalBytes() {
-            return (long) voxelQuads.length
-                    + generalQuads.length
-                    + generalLodSidecars.length
-                    + lightGrid.length
-                    + biomePaletteBytes;
+            return (long) voxelQuads.length + generalQuads.length + generalLodSidecars.length
+                    + lightGrid.length + biomePaletteBytes;
         }
     }
 
     private static final class ThreadScratch {
-        ByteBuffer voxelBuf = ByteBuffer.allocate(4096 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer generalBuf = ByteBuffer.allocate(1024 * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer sidecarBuf = ByteBuffer.allocate(1024 * StaticGeneralLodSidecarLayout.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer voxelBuf = allocLe(4096 * QuadData.BYTE_SIZE);
+        ByteBuffer generalBuf = allocLe(1024 * GeneralQuadLayout.BYTE_SIZE);
+        ByteBuffer sidecarBuf = allocLe(1024 * StaticGeneralLodSidecarLayout.BYTE_SIZE);
 
-        ByteBuffer ensureVoxelCapacity(int bytes) {
-            if (voxelBuf.capacity() < bytes) {
-                voxelBuf = ByteBuffer.allocate(Math.max(bytes, voxelBuf.capacity() * 2))
-                        .order(ByteOrder.LITTLE_ENDIAN);
-            }
-            voxelBuf.clear();
-            return voxelBuf;
+        private static ByteBuffer allocLe(int bytes) {
+            return ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
         }
 
-        ByteBuffer ensureGeneralCapacity(int bytes) {
-            if (generalBuf.capacity() < bytes) {
-                generalBuf = ByteBuffer.allocate(Math.max(bytes, generalBuf.capacity() * 2))
-                        .order(ByteOrder.LITTLE_ENDIAN);
-            }
-            generalBuf.clear();
-            return generalBuf;
+        private static ByteBuffer ensure(ByteBuffer buf, int bytes) {
+            return (buf.capacity() < bytes ? allocLe(Math.max(bytes, buf.capacity() * 2)) : buf).clear();
         }
 
-        ByteBuffer ensureSidecarCapacity(int bytes) {
-            if (sidecarBuf.capacity() < bytes) {
-                sidecarBuf = ByteBuffer.allocate(Math.max(bytes, sidecarBuf.capacity() * 2))
-                        .order(ByteOrder.LITTLE_ENDIAN);
-            }
-            sidecarBuf.clear();
-            return sidecarBuf;
-        }
+        ByteBuffer ensureVoxelCapacity(int bytes) { return voxelBuf = ensure(voxelBuf, bytes); }
+        ByteBuffer ensureGeneralCapacity(int bytes) { return generalBuf = ensure(generalBuf, bytes); }
+        ByteBuffer ensureSidecarCapacity(int bytes) { return sidecarBuf = ensure(sidecarBuf, bytes); }
     }
 
     private static final ThreadLocal<ThreadScratch> SCRATCH = ThreadLocal.withInitial(ThreadScratch::new);

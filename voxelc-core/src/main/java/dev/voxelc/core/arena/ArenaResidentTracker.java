@@ -24,6 +24,10 @@ final class ArenaResidentTracker {
     private static final byte KIND_PRIMARY = 1;
     private static final byte KIND_CONTINUATION = 2;
     private static final int CLOCK_SCAN_BUDGET = 512;
+    private static final int MUTATION_DELTA_CAP = 64;
+    private static final int MUTATION_DELTA_MASK = MUTATION_DELTA_CAP - 1;
+    private static final int DELTA_CELL_AIR = -1;
+    private static final int DELTA_CELL_OPAQUE_EMPTY = -2;
 
     private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
     private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
@@ -52,6 +56,8 @@ final class ArenaResidentTracker {
     private final long[] clockScores;
     private int[] evictionSlotScratch = new int[256];
 
+    private final long[] deltaPackedPos = new long[MUTATION_DELTA_CAP];
+    private final int[] deltaCellValue = new int[MUTATION_DELTA_CAP];
     private long mutationVersion;
     private int minResidentY = Integer.MAX_VALUE;
     private int maxResidentY = Integer.MIN_VALUE;
@@ -79,73 +85,27 @@ final class ArenaResidentTracker {
         this.clockScores = new long[128];
     }
 
-    /** Packs Far-Lands-safe {@code (sx:22b, sz:22b, sy:17b, lod:3b)} into one 64-bit {@code long}. */
     static long packPosLod(int sx, int sy, int sz, int lod) {
-        return (((long) sx & 0x3FFFFFL) << 42)
-                | (((long) sz & 0x3FFFFFL) << 20)
-                | (((long) sy & 0x1FFFFL) << 3)
-                | ((long) lod & 0x7L);
+        return (((long) sx & 0x3FFFFFL) << 42) | (((long) sz & 0x3FFFFFL) << 20)
+                | (((long) sy & 0x1FFFFL) << 3) | ((long) lod & 0x7L);
     }
 
-    static int unpackX(long packed) {
-        return (int) (packed >> 42);
-    }
+    static int unpackX(long packed) { return (int) (packed >> 42); }
+    static int unpackY(long packed) { return (int) ((packed << 44) >> 47); }
+    static int unpackZ(long packed) { return (int) ((packed << 22) >> 42); }
+    static int unpackLod(long packed) { return (int) (packed & 0x7L); }
 
-    static int unpackY(long packed) {
-        return (int) ((packed << 44) >> 47);
-    }
-
-    static int unpackZ(long packed) {
-        return (int) ((packed << 22) >> 42);
-    }
-
-    static int unpackLod(long packed) {
-        return (int) (packed & 0x7L);
-    }
-
-    int size() {
-        return residentCount;
-    }
-
-    int[] activeSlotsArray() {
-        return activeSlots;
-    }
-
-    long[] activePackedPosLodArray() {
-        return activePackedPosLod;
-    }
-
-    int[] activeLastUsedFrameArray() {
-        return activeLastUsedFrame;
-    }
-
-    boolean containsKey(VmaRegionArena.SectionKey key) {
-        return slotIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0;
-    }
-
-    boolean containsSection(int sx, int sy, int sz) {
-        return slotIndex.getSlot(sx, sy, sz) >= 0;
-    }
-
-    int findSectionSlot(int sx, int sy, int sz) {
-        return slotIndex.getSlot(sx, sy, sz);
-    }
-
-    int voxelOffsetAt(int primarySlot) {
-        return slotVoxelOffset[primarySlot];
-    }
-
-    int voxelCountAt(int primarySlot) {
-        return slotVoxelCount[primarySlot];
-    }
-
-    int generalOffsetAt(int primarySlot) {
-        return slotGeneralOffset[primarySlot];
-    }
-
-    int generalCountAt(int primarySlot) {
-        return slotGeneralCount[primarySlot];
-    }
+    int size() { return residentCount; }
+    int[] activeSlotsArray() { return activeSlots; }
+    long[] activePackedPosLodArray() { return activePackedPosLod; }
+    int[] activeLastUsedFrameArray() { return activeLastUsedFrame; }
+    boolean containsKey(VmaRegionArena.SectionKey key) { return slotIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0; }
+    boolean containsSection(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz) >= 0; }
+    int findSectionSlot(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz); }
+    int voxelOffsetAt(int primarySlot) { return slotVoxelOffset[primarySlot]; }
+    int voxelCountAt(int primarySlot) { return slotVoxelCount[primarySlot]; }
+    int generalOffsetAt(int primarySlot) { return slotGeneralOffset[primarySlot]; }
+    int generalCountAt(int primarySlot) { return slotGeneralCount[primarySlot]; }
 
     void recordUpload(
             VmaRegionArena.SectionKey key,
@@ -210,7 +170,7 @@ final class ArenaResidentTracker {
                 maxResidentY = key.sy();
             }
         }
-        mutationVersion++;
+        recordMutationDelta(packed, sectionSlot);
     }
 
     boolean removePrimarySlot(int primarySlot) {
@@ -247,29 +207,37 @@ final class ArenaResidentTracker {
         }
 
         clearContinuationEntries(primarySlot);
-        primaryToContinuations[primarySlot] = null;
-        slotKind[primarySlot] = KIND_FREE;
-        slotPrimaryOwner[primarySlot] = -1;
-        slotPackedPosLod[primarySlot] = 0L;
-        slotVoxelOffset[primarySlot] = 0;
-        slotVoxelCount[primarySlot] = 0;
-        slotGeneralOffset[primarySlot] = 0;
-        slotGeneralCount[primarySlot] = 0;
-        slotToMeta[primarySlot] = null;
-        slotVisibilityMasks[primarySlot] = SectionVisibilityBuilder.ALL_VISIBLE;
-
+        clearPrimaryMetadata(primarySlot);
         markYBoundsAfterRemoval(sy);
-        mutationVersion++;
+        if (removeFromIndex) {
+            int emptyMask = opaqueEmptyIndex.getSlot(sx, sy, sz);
+            recordMutationDelta(packed, emptyMask == SectionVisibilityBuilder.NONE_VISIBLE
+                    ? DELTA_CELL_OPAQUE_EMPTY : DELTA_CELL_AIR);
+        } else {
+            mutationVersion++;
+        }
+    }
+
+    private void clearPrimaryMetadata(int slot) {
+        primaryToContinuations[slot] = null;
+        slotToDenseIdx[slot] = -1;
+        slotVoxelOffset[slot] = 0; slotVoxelCount[slot] = 0;
+        slotGeneralOffset[slot] = 0; slotGeneralCount[slot] = 0;
+        clearSlotHeader(slot);
+    }
+
+    private void clearSlotHeader(int slot) {
+        slotKind[slot] = KIND_FREE;
+        slotPrimaryOwner[slot] = -1;
+        slotPackedPosLod[slot] = 0L;
+        slotToMeta[slot] = null;
+        slotVisibilityMasks[slot] = SectionVisibilityBuilder.ALL_VISIBLE;
     }
 
     private void clearContinuationEntries(int primarySlot) {
         for (int oldCs : continuationSlots(primarySlot)) {
             if (oldCs >= 0 && oldCs < slotKind.length) {
-                slotKind[oldCs] = KIND_FREE;
-                slotPrimaryOwner[oldCs] = -1;
-                slotPackedPosLod[oldCs] = 0L;
-                slotToMeta[oldCs] = null;
-                slotVisibilityMasks[oldCs] = SectionVisibilityBuilder.ALL_VISIBLE;
+                clearSlotHeader(oldCs);
             }
         }
     }
@@ -304,11 +272,49 @@ final class ArenaResidentTracker {
     void recordEmptyMask(VmaRegionArena.SectionKey key, short visibilityMask) {
         if (visibilityMask != SectionVisibilityBuilder.ALL_VISIBLE) {
             opaqueEmptyIndex.put(key.sx(), key.sy(), key.sz(), visibilityMask & 0x7FFF);
-            mutationVersion++;
+            if (slotIndex.getSlot(key.sx(), key.sy(), key.sz()) < 0) {
+                recordMutationDelta(packPosLod(key.sx(), key.sy(), key.sz(), 0),
+                        visibilityMask == SectionVisibilityBuilder.NONE_VISIBLE
+                                ? DELTA_CELL_OPAQUE_EMPTY : DELTA_CELL_AIR);
+            } else {
+                mutationVersion++;
+            }
         } else if (opaqueEmptyIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0) {
             opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
-            mutationVersion++;
+            if (slotIndex.getSlot(key.sx(), key.sy(), key.sz()) < 0) {
+                recordMutationDelta(packPosLod(key.sx(), key.sy(), key.sz(), 0), DELTA_CELL_AIR);
+            } else {
+                mutationVersion++;
+            }
         }
+    }
+
+    private void recordMutationDelta(long packedPos, int cellValue) {
+        long nextVer = ++mutationVersion;
+        int idx = (int) (nextVer & MUTATION_DELTA_MASK);
+        deltaPackedPos[idx] = packedPos;
+        deltaCellValue[idx] = cellValue;
+    }
+
+    boolean applyMutationDeltasToWindow(
+            long fromVersionExclusive, int winMinX, int winMinY, int winMinZ,
+            int dimXz, int dimY, int[] slotWindow) {
+        long delta = mutationVersion - fromVersionExclusive;
+        if (delta < 0L || delta > MUTATION_DELTA_CAP) {
+            return false;
+        }
+        int sliceXz = dimXz * dimXz;
+        for (long v = fromVersionExclusive + 1L; v <= mutationVersion; v++) {
+            int idx = (int) (v & MUTATION_DELTA_MASK);
+            long packed = deltaPackedPos[idx];
+            int lx = unpackX(packed) - winMinX;
+            int ly = unpackY(packed) - winMinY;
+            int lz = unpackZ(packed) - winMinZ;
+            if ((lx | ly | lz) >= 0 && lx < dimXz && ly < dimY && lz < dimXz) {
+                slotWindow[ly * sliceXz + lz * dimXz + lx] = deltaCellValue[idx];
+            }
+        }
+        return true;
     }
 
     int emptySectionVisibilityMask(int sx, int sy, int sz) {
@@ -354,72 +360,35 @@ final class ArenaResidentTracker {
         return dense >= 0 ? Integer.toUnsignedLong(activeLastUsedFrame[dense]) : 0L;
     }
 
-    long mutationVersion() {
-        return mutationVersion;
-    }
-
+    long mutationVersion() { return mutationVersion; }
     short visibilityMask(int slot) {
-        if (slot < 0 || slot >= slotVisibilityMasks.length || slotKind[slot] == KIND_FREE) {
-            return SectionVisibilityBuilder.ALL_VISIBLE;
-        }
-        return slotVisibilityMasks[slot];
+        return (slot < 0 || slot >= slotVisibilityMasks.length || slotKind[slot] == KIND_FREE)
+                ? SectionVisibilityBuilder.ALL_VISIBLE : slotVisibilityMasks[slot];
     }
-
-    int minResidentY() {
-        ensureYBounds();
-        return minResidentY;
-    }
-
-    int maxResidentY() {
-        ensureYBounds();
-        return maxResidentY;
-    }
+    int minResidentY() { ensureYBounds(); return minResidentY; }
+    int maxResidentY() { ensureYBounds(); return maxResidentY; }
+    boolean isActive(int slot) { return slot >= 0 && slot < slotKind.length && slotKind[slot] != KIND_FREE; }
+    int sectionX(int slot) { return slotKind[slot] != KIND_FREE ? unpackX(slotPackedPosLod[slot]) : 0; }
+    int sectionY(int slot) { return slotKind[slot] != KIND_FREE ? unpackY(slotPackedPosLod[slot]) : 0; }
+    int sectionZ(int slot) { return slotKind[slot] != KIND_FREE ? unpackZ(slotPackedPosLod[slot]) : 0; }
+    int sectionLod(int slot) { return isActive(slot) ? unpackLod(slotPackedPosLod[slot]) : 0; }
 
     VmaRegionArena.ResidentSection residentAtSlot(int slot) {
-        if (slot < 0 || slot >= slotKind.length || slotKind[slot] == KIND_FREE) {
-            return null;
-        }
+        if (!isActive(slot)) return null;
         int primary = slotPrimaryOwner[slot];
-        if (primary < 0 || slotKind[primary] != KIND_PRIMARY) {
-            return null;
-        }
+        if (primary < 0 || slotKind[primary] != KIND_PRIMARY) return null;
         long packed = slotPackedPosLod[primary];
         int dense = slotToDenseIdx[primary];
         long lastUsed = dense >= 0 ? Integer.toUnsignedLong(activeLastUsedFrame[dense]) : 0L;
         return new VmaRegionArena.ResidentSection(
                 new VmaRegionArena.SectionKey(unpackX(packed), unpackY(packed), unpackZ(packed)),
-                primary,
-                slotVoxelOffset[primary],
-                slotVoxelCount[primary],
-                slotGeneralOffset[primary],
-                slotGeneralCount[primary],
-                lastUsed);
+                primary, slotVoxelOffset[primary], slotVoxelCount[primary],
+                slotGeneralOffset[primary], slotGeneralCount[primary], lastUsed);
     }
 
     Optional<VmaRegionArena.ResidentSection> findSection(VmaRegionArena.SectionKey key) {
         int slot = slotIndex.getSlot(key.sx(), key.sy(), key.sz());
         return slot >= 0 ? Optional.ofNullable(residentAtSlot(slot)) : Optional.empty();
-    }
-
-    boolean isActive(int slot) {
-        return slot >= 0 && slot < slotKind.length && slotKind[slot] != KIND_FREE;
-    }
-
-    int sectionX(int slot) {
-        return slotKind[slot] != KIND_FREE ? unpackX(slotPackedPosLod[slot]) : 0;
-    }
-
-    int sectionY(int slot) {
-        return slotKind[slot] != KIND_FREE ? unpackY(slotPackedPosLod[slot]) : 0;
-    }
-
-    int sectionZ(int slot) {
-        return slotKind[slot] != KIND_FREE ? unpackZ(slotPackedPosLod[slot]) : 0;
-    }
-
-    int sectionLod(int slot) {
-        return (slot >= 0 && slot < slotKind.length && slotKind[slot] != KIND_FREE)
-                ? unpackLod(slotPackedPosLod[slot]) : 0;
     }
 
     /**
@@ -622,26 +591,15 @@ final class ArenaResidentTracker {
         for (int i = 0; i < residentCount; i++) {
             int slot = activeSlots[i];
             clearContinuationEntries(slot);
-            primaryToContinuations[slot] = null;
-            slotToDenseIdx[slot] = -1;
-            slotKind[slot] = KIND_FREE;
-            slotPrimaryOwner[slot] = -1;
-            slotPackedPosLod[slot] = 0L;
-            slotVoxelOffset[slot] = 0;
-            slotVoxelCount[slot] = 0;
-            slotGeneralOffset[slot] = 0;
-            slotGeneralCount[slot] = 0;
-            slotToMeta[slot] = null;
-            slotVisibilityMasks[slot] = SectionVisibilityBuilder.ALL_VISIBLE;
+            clearPrimaryMetadata(slot);
         }
-        residentCount = 0;
-        evictionClockHand = 0;
+        residentCount = evictionClockHand = 0;
         slotIndex.clear();
         opaqueEmptyIndex.clear();
         minResidentY = Integer.MAX_VALUE;
         maxResidentY = Integer.MIN_VALUE;
         yBoundsDirty = false;
-        mutationVersion++;
+        mutationVersion += MUTATION_DELTA_CAP + 1L;
     }
 
     private void markYBoundsAfterRemoval(int removedSy) {

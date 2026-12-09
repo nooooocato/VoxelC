@@ -29,19 +29,24 @@ import org.joml.Vector3fc;
  */
 final class MinecraftSubchunkQuadCollector {
 
-    private static final ThreadLocal<ColumnTintCache> TINT_CACHE_POOL =
-            ThreadLocal.withInitial(ColumnTintCache::new);
-
-    private final SectionPos sectionPos;
-    private final BlockAndTintGetter region;
-    private final MacroMaskRegistry cutoutAlphaMaskRegistry;
-    private final CutoutSpriteMaskCache cutoutSpriteMasks;
+    private SectionPos sectionPos;
+    private BlockAndTintGetter region;
+    private MacroMaskRegistry cutoutAlphaMaskRegistry;
+    private CutoutSpriteMaskCache cutoutSpriteMasks;
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
-    private final ColumnTintCache columnTintCache;
+    private final ColumnTintCache columnTintCache = new ColumnTintCache();
 
     MinecraftSubchunkQuadCollector(
+            SectionPos sectionPos,
+            BlockAndTintGetter region,
+            MacroMaskRegistry cutoutAlphaMaskRegistry,
+            CutoutSpriteMaskCache cutoutSpriteMasks) {
+        rebind(sectionPos, region, cutoutAlphaMaskRegistry, cutoutSpriteMasks);
+    }
+
+    void rebind(
             SectionPos sectionPos,
             BlockAndTintGetter region,
             MacroMaskRegistry cutoutAlphaMaskRegistry,
@@ -50,7 +55,15 @@ final class MinecraftSubchunkQuadCollector {
         this.region = region;
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.cutoutSpriteMasks = cutoutSpriteMasks;
-        this.columnTintCache = TINT_CACHE_POOL.get();
+        this.columnTintCache.reset();
+    }
+
+    void clearTransientRefs() {
+        this.sectionPos = null;
+        this.region = null;
+        this.cutoutAlphaMaskRegistry = null;
+        this.cutoutSpriteMasks = null;
+        this.smoothLighter.clearLevelRef();
         this.columnTintCache.reset();
     }
 

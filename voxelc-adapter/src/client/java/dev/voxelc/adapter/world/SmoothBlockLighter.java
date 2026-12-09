@@ -63,6 +63,12 @@ public final class SmoothBlockLighter {
         }
     }
 
+    /** Drops transient level/block references when pooling across sections. */
+    public void clearLevelRef() {
+        this.level = null;
+        this.blockState = null;
+    }
+
     /** Resets per-block cached face planes for a new block position. */
     public void prepareBlock(BlockAndTintGetter level, BlockState state, int wx, int wy, int wz) {
         this.level = level;

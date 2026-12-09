@@ -407,11 +407,12 @@ public final class CowSectionStreamDriver {
             MacroMaskRegistry cutoutAlphaMaskRegistry
     ) {
         BlockModelLighter.enableCaching();
+        MinecraftSubchunkSource source = MinecraftSubchunkSource.acquirePooled(
+                sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
         try {
-            MinecraftSubchunkSource source = new MinecraftSubchunkSource(
-                    sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
             return SubchunkExtractor.extractAndPack(source, source.biomePalette());
         } finally {
+            source.releasePooled();
             BlockModelLighter.clearCache();
         }
     }

@@ -40,20 +40,21 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     private static final ThreadLocal<VanillaFluidQuadBridge> FLUID_BRIDGE_POOL =
             ThreadLocal.withInitial(VanillaFluidQuadBridge::new);
+    private static final ThreadLocal<MinecraftSubchunkSource> REUSABLE_SOURCE_POOL = new ThreadLocal<>();
 
-    private final SectionPos sectionPos;
-    private final BlockAndTintGetter region;
-    private final ResourcePackAssetContext assetContext;
-    private final BlockProfileRegistry blockProfiles;
-    private final BlockStateDescriptorTable blockDescriptors;
-    private final MacroMaskRegistry cutoutAlphaMaskRegistry;
+    private SectionPos sectionPos;
+    private BlockAndTintGetter region;
+    private ResourcePackAssetContext assetContext;
+    private BlockProfileRegistry blockProfiles;
+    private BlockStateDescriptorTable blockDescriptors;
+    private MacroMaskRegistry cutoutAlphaMaskRegistry;
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     private final MinecraftSubchunkQuadCollector quadCollector;
     private final VanillaFluidQuadBridge fluidQuadBridge = FLUID_BRIDGE_POOL.get();
     private final RandomSource blockSeedRandom = RandomSource.create(0L);
     private final List<BlockStateModelPart> reusableParts = new ArrayList<>(4);
     private final List<SubchunkExtractor.StaticModelQuad> reusableModelQuads = new ArrayList<>(16);
-    private final boolean nativeFluidsActive;
+    private boolean nativeFluidsActive;
     private final BlockState[] stateClassCacheKeys = new BlockState[128];
     private final float[] stateClassCacheShades = new float[128];
     private final SubchunkExtractor.BlockClassification[] stateClassCacheVals =
@@ -103,6 +104,59 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         Minecraft mc = Minecraft.getInstance();
         this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
+    }
+
+    /** Borrows a thread-local {@link MinecraftSubchunkSource} bound to this section (must call {@link #releasePooled()}). */
+    static MinecraftSubchunkSource acquirePooled(
+            SectionPos sectionPos,
+            BlockAndTintGetter region,
+            ResourcePackAssetContext assetContext,
+            MacroMaskRegistry cutoutAlphaMaskRegistry) {
+        MinecraftSubchunkSource src = REUSABLE_SOURCE_POOL.get();
+        if (src == null) {
+            src = new MinecraftSubchunkSource(sectionPos, region, assetContext, cutoutAlphaMaskRegistry);
+            REUSABLE_SOURCE_POOL.set(src);
+            return src;
+        }
+        src.rebind(sectionPos, region, assetContext, cutoutAlphaMaskRegistry);
+        return src;
+    }
+
+    private void rebind(
+            SectionPos sectionPos,
+            BlockAndTintGetter region,
+            ResourcePackAssetContext assetContext,
+            MacroMaskRegistry cutoutAlphaMaskRegistry) {
+        this.sectionPos = Objects.requireNonNull(sectionPos, "sectionPos");
+        this.region = Objects.requireNonNull(region, "region");
+        if (this.assetContext != assetContext) {
+            Arrays.fill(this.stateClassCacheKeys, null);
+            Arrays.fill(this.stateClassCacheVals, null);
+        }
+        this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
+        this.blockProfiles = assetContext.blockProfiles();
+        this.blockDescriptors = assetContext.blockStateDescriptors();
+        this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
+        this.quadCollector.rebind(
+                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.cutoutSpriteMasks());
+        Minecraft mc = Minecraft.getInstance();
+        this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
+        if (this.biomePaletteCount > 1) {
+            Arrays.fill(this.biomePalette, 1, this.biomePaletteCount, 0xFFFFFFFF);
+        }
+        this.biomePalette[0] = 0xFFFFFFFF;
+        this.biomePaletteCount = 1;
+        this.reusableParts.clear();
+        this.reusableModelQuads.clear();
+    }
+
+    /** Drops transient per-section snapshot references after {@link SubchunkExtractor#extractAndPack} finishes. */
+    void releasePooled() {
+        this.sectionPos = null;
+        this.region = null;
+        this.quadCollector.clearTransientRefs();
+        this.reusableParts.clear();
+        this.reusableModelQuads.clear();
     }
 
     /** @return 256-entry packed ARGB biome palette populated during solid face material resolution. */

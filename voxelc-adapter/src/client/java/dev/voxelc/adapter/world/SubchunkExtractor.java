@@ -503,7 +503,8 @@ public final class SubchunkExtractor {
                         }
                     }
                     if (bc.fluidKind() != FluidQuadExtractor.FluidKind.NONE
-                            && stream1Builder.size() < MAX_STREAM1_QUADS) {
+                            && stream1Builder.size() < MAX_STREAM1_QUADS
+                            && !isFluidCompletelyBuried(cached, solidOpaque, x, y, z, bc.fluidKind())) {
                         int beforeFluid = stream1Builder.size();
                         if (!source.extractNativeFluidQuads(x, y, z, stream1Builder, MAX_STREAM1_QUADS)) {
                             float[] suv = source.resolveFluidSpriteUv(bc.fluidKind());
@@ -775,6 +776,24 @@ public final class SubchunkExtractor {
             }
         }
         return buried;
+    }
+
+    private static boolean isFluidCompletelyBuried(
+            BlockClassification[] cached, boolean[] solidOpaque, int x, int y, int z,
+            FluidQuadExtractor.FluidKind fk) {
+        return isFluidFaceHidden(cached, solidOpaque, x + 1, y, z, fk)
+                && isFluidFaceHidden(cached, solidOpaque, x - 1, y, z, fk)
+                && isFluidFaceHidden(cached, solidOpaque, x, y + 1, z, fk)
+                && isFluidFaceHidden(cached, solidOpaque, x, y - 1, z, fk)
+                && isFluidFaceHidden(cached, solidOpaque, x, y, z + 1, fk)
+                && isFluidFaceHidden(cached, solidOpaque, x, y, z - 1, fk);
+    }
+
+    private static boolean isFluidFaceHidden(
+            BlockClassification[] cached, boolean[] solidOpaque, int x, int y, int z,
+            FluidQuadExtractor.FluidKind fk) {
+        int nIdx = VoxelCoords.paddedIndex(x, y, z);
+        return solidOpaque[nIdx] || cached[nIdx].fluidKind() == fk;
     }
 
     private static boolean isBuriedBySixSolids(boolean[] solidOpaque, int x, int y, int z) {

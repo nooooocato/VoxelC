@@ -1,0 +1,299 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.ClipmapLodManager;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+
+/**
+ * Retains and progressively streams {@code .vclod} macro-terrain columns beyond Vanilla's live
+ * {@code ClientChunkCache} render distance up to {@code maxFrustumDistance} (e.g. {@code 128} chunks).
+ *
+ * <p>Operates strictly outside Vanilla's loaded chunk radius so live chunks remain 100% owned by
+ * {@link CowSectionStreamDriver}, while unloaded horizon columns transition seamlessly to compact
+ * {@code LOD 2..3} GPU slots (freeing {@code LOD 0} quads and {@code LightGrid} memory via COW
+ * {@code N+3}) and reload radially center-outward from {@link VclodRegionDiskCache}.
+ */
+public final class VclodHorizonStreamer {
+
+    /** Maximum column coordinates inspected per frame during progressive outward ring scanning. */
+    private static final int MAX_COLUMNS_SCANNED_PER_FRAME = 256;
+
+    /** Maximum cached {@code .vclod} sections queued for background packing per frame. */
+    private static final int MAX_HORIZON_SECTIONS_PER_FRAME = 24;
+
+    private static final BackgroundSectionPacker.PackedSectionPayload EMPTY_HORIZON_PAYLOAD =
+            new BackgroundSectionPacker.PackedSectionPayload(
+                    new byte[0], 0,
+                    new byte[0], new byte[0], 0,
+                    new byte[0],
+                    new byte[0], 0,
+                    false,
+                    SectionVisibilityBuilder.ALL_VISIBLE,
+                    SectionMetaLayout.Stream1Bounds.EMPTY,
+                    SectionMetaLayout.Stream0LayoutHints.EMPTY,
+                    2);
+
+    /** Callback used when a chunk unloads completely outside the active Clipmap horizon. */
+    @FunctionalInterface
+    public interface HardColumnEvictor {
+        void evict(int chunkX, int chunkZ);
+    }
+
+    /** Zero-allocation predicate querying whether {@code (sx, sy, sz)} already owns a GPU section slot. */
+    @FunctionalInterface
+    public interface ResidentSectionPredicate {
+        boolean isResident(int sx, int sy, int sz);
+    }
+
+    private final Set<Long> horizonColumns = new HashSet<>();
+    private final List<VclodCodec.RegionEntry> columnScratch = new ArrayList<>(24);
+
+    private int scanOriginCx = Integer.MIN_VALUE;
+    private int scanOriginCz = Integer.MIN_VALUE;
+    private int scanMaxRadius;
+    private int scanRing = 1;
+    private int scanPerimeterIdx;
+
+    /** Clears all tracked out-of-RD horizon columns and restarts progressive ring scanning. */
+    public void onWorldReset() {
+        horizonColumns.clear();
+        columnScratch.clear();
+        scanOriginCx = Integer.MIN_VALUE;
+        scanOriginCz = Integer.MIN_VALUE;
+        scanMaxRadius = 0;
+        scanRing = 1;
+        scanPerimeterIdx = 0;
+    }
+
+    /** Hands ownership of {@code (chunkX, chunkZ)} back to {@link CowSectionStreamDriver} when Vanilla loads it. */
+    public void onLiveChunkLoaded(int chunkX, int chunkZ) {
+        horizonColumns.remove(ChunkResidencyTable.packColumnPos(chunkX, chunkZ));
+    }
+
+    /** Clears cached horizon tracking when {@link VmaRegionArena} evicts a section (retention or pressure). */
+    public void onArenaSectionEvicted(int sectionX, int sectionZ) {
+        horizonColumns.remove(ChunkResidencyTable.packColumnPos(sectionX, sectionZ));
+    }
+
+    /**
+     * Handles {@code ClientLevel.unload(LevelChunk)} at {@code @At("HEAD")}: if the unloading chunk
+     * still lies inside the Clipmap horizon, retains its GPU visibility by transitioning non-air
+     * sections top-down to {@code .vclod} macro {@code LOD 2..3} (capturing a final COW snapshot to
+     * populate {@code .vclod} on cache miss); otherwise delegates to {@code hardEvictor}.
+     */
+    public void onLiveChunkUnloading(
+            ClientLevel level,
+            LevelChunk chunk,
+            boolean horizonEnabled,
+            double camX,
+            double camY,
+            double camZ,
+            int maxFrustumDistance,
+            int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager,
+            CowSectionStreamDriver streamDriver,
+            TerrainCoordinator terrainCoordinator,
+            SectionCompileHooks sectionCompileHooks,
+            ResidentSectionPredicate residentPredicate,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache,
+            HardColumnEvictor hardEvictor
+    ) {
+        int cx = chunk.getPos().x();
+        int cz = chunk.getPos().z();
+        long colKey = ChunkResidencyTable.packColumnPos(cx, cz);
+        int camCx = Math.floorDiv((int) Math.floor(camX), 16);
+        int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
+        int chebXz = Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz));
+
+        if (!horizonEnabled || level == null || diskCache == null
+                || clipmapMaxLod <= 0 || chebXz > maxFrustumDistance + 2) {
+            horizonColumns.remove(colKey);
+            hardEvictor.evict(cx, cz);
+            return;
+        }
+
+        // Purge stale live-chunk mesher jobs FIRST without dropping the currently visible GPU column!
+        terrainCoordinator.onChunkUnload(cx, cz);
+        sectionCompileHooks.onChunkColumnUnload(cx, cz);
+        horizonColumns.add(colKey);
+
+        ChunkResidencyTable residency = streamDriver.scheduler().residency();
+        int minHorizonLod = Math.min(2, clipmapMaxLod);
+        int levelMinSecY = level.getMinSectionY();
+        long epoch = terrainCoordinator.worldEpoch();
+        LevelChunkSection[] sections = chunk.getSections();
+
+        for (int i = sections.length - 1; i >= 0; i--) {
+            int sy = levelMinSecY + i;
+            LevelChunkSection sec = sections[i];
+            boolean onlyAir = (sec == null || sec.hasOnlyAir());
+            boolean hasExistingSlot = residentPredicate.isResident(cx, sy, cz);
+            if (onlyAir) {
+                if (hasExistingSlot) {
+                    terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> EMPTY_HORIZON_PAYLOAD);
+                }
+                continue;
+            }
+
+            long sectionKey = ChunkResidencyTable.packSectionPos(cx, sy, cz);
+            double dx = (cx << 4) + 8.0 - camX;
+            double dy = (sy << 4) + 8.0 - camY;
+            double dz = (cz << 4) + 8.0 - camZ;
+            double dist3d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            byte targetLod = (byte) Math.clamp(
+                    clipmapLodManager.selectLodWithHysteresis(dist3d, -1), minHorizonLod, clipmapMaxLod);
+            int prevLod = residency.hasGpuSlot(sectionKey) ? (residency.residentLodOf(sectionKey) & 0xFF) : -1;
+            if (hasExistingSlot
+                    && prevLod >= minHorizonLod
+                    && diskCache.findSection(sectionKey, (byte) prevLod) != null) {
+                continue;
+            }
+
+            VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
+            if (cached != null) {
+                terrainCoordinator.enqueuePackedSection(
+                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(cached));
+                continue;
+            }
+
+            CowSectionSnapshot snapshot = CowSectionSnapshot.captureWithCenterChunk(
+                    level, chunk, cx, sy, cz, epoch, 0L);
+            if (snapshot != null && !snapshot.centerOnlyAir()) {
+                terrainCoordinator.enqueuePackedSection(
+                        cx, sy, cz, false, 0L,
+                        () -> CowSectionStreamDriver.buildAndCacheMacroPayload(
+                                sectionKey, targetLod, snapshot, assetContext, diskCache));
+            } else if (hasExistingSlot) {
+                terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> EMPTY_HORIZON_PAYLOAD);
+            }
+        }
+        streamDriver.onChunkUnload(cx, cz);
+    }
+
+    /**
+     * Progressively scans concentric square rings {@code r = 1..maxFrustumDistance} outward from
+     * {@code (camX, camZ)}, streaming any on-disk {@code .vclod} columns outside Vanilla's loaded
+     * chunks into {@link TerrainCoordinator} when background queue headroom is available.
+     */
+    public int pumpOutOfRdHorizon(
+            ClientLevel level,
+            double camX,
+            double camZ,
+            int maxFrustumDistance,
+            int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager,
+            TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate,
+            VclodRegionDiskCache diskCache
+    ) {
+        if (level == null || diskCache == null || clipmapMaxLod <= 0 || maxFrustumDistance <= 2) {
+            return 0;
+        }
+        if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() / 2
+                || terrainCoordinator.pendingUploadCount() >= TerrainCoordinator.MAX_PENDING_UPLOADS / 2) {
+            return 0;
+        }
+
+        int camCx = Math.floorDiv((int) Math.floor(camX), 16);
+        int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
+        if (Math.abs(camCx - scanOriginCx) >= 2
+                || Math.abs(camCz - scanOriginCz) >= 2
+                || maxFrustumDistance != scanMaxRadius) {
+            pruneFarHorizonColumns(camCx, camCz, maxFrustumDistance + 2);
+            scanOriginCx = camCx;
+            scanOriginCz = camCz;
+            scanMaxRadius = maxFrustumDistance;
+            scanRing = 1;
+            scanPerimeterIdx = 0;
+        }
+
+        int minHorizonLod = Math.min(2, clipmapMaxLod);
+        int scanned = 0;
+        int dispatched = 0;
+
+        while (scanRing <= scanMaxRadius
+                && scanned < MAX_COLUMNS_SCANNED_PER_FRAME
+                && dispatched < MAX_HORIZON_SECTIONS_PER_FRAME) {
+            int perimeterLen = scanRing * 8;
+            if (scanPerimeterIdx >= perimeterLen) {
+                scanRing++;
+                scanPerimeterIdx = 0;
+                continue;
+            }
+            int idx = scanPerimeterIdx++;
+            scanned++;
+            int sideLen = scanRing * 2;
+            int dx;
+            int dz;
+            if (idx < sideLen) {
+                dx = -scanRing + idx;
+                dz = -scanRing;
+            } else if (idx < sideLen * 2) {
+                dx = scanRing;
+                dz = -scanRing + (idx - sideLen);
+            } else if (idx < sideLen * 3) {
+                dx = scanRing - (idx - sideLen * 2);
+                dz = scanRing;
+            } else {
+                dx = -scanRing;
+                dz = scanRing - (idx - sideLen * 3);
+            }
+
+            int cx = scanOriginCx + dx;
+            int cz = scanOriginCz + dz;
+            if (!diskCache.hasRegionData(cx >> VclodRegionDiskCache.REGION_SHIFT, cz >> VclodRegionDiskCache.REGION_SHIFT)) {
+                continue;
+            }
+            long colKey = ChunkResidencyTable.packColumnPos(cx, cz);
+            if (horizonColumns.contains(colKey)) {
+                continue;
+            }
+            if (level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null) {
+                continue;
+            }
+
+            byte preferredLod = (byte) Math.clamp(
+                    clipmapLodManager.selectSectionLod(cx, 4, cz, -1), minHorizonLod, clipmapMaxLod);
+            int entryCount = diskCache.collectColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
+            horizonColumns.add(colKey);
+            for (int i = 0; i < entryCount; i++) {
+                VclodCodec.RegionEntry entry = columnScratch.get(i);
+                int sy = ChunkResidencyTable.unpackY(entry.sectionKey());
+                if (residentPredicate.isResident(cx, sy, cz)) {
+                    continue;
+                }
+                terrainCoordinator.enqueuePackedSection(
+                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(entry));
+                dispatched++;
+            }
+        }
+        return dispatched;
+    }
+
+    private void pruneFarHorizonColumns(int camCx, int camCz, int maxChebXz) {
+        if (horizonColumns.isEmpty()) {
+            return;
+        }
+        Iterator<Long> it = horizonColumns.iterator();
+        while (it.hasNext()) {
+            long colKey = it.next();
+            int cx = (int) (colKey >> 32);
+            int cz = (int) colKey;
+            if (Math.max(Math.abs(cx - camCx), Math.abs(cz - camCz)) > maxChebXz) {
+                it.remove();
+            }
+        }
+    }
+}

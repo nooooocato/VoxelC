@@ -11,11 +11,14 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -57,6 +60,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private record SectionLodKey(long sectionKey, byte lodLevel) {
     }
 
+    private record CachedRegion(
+            Map<SectionLodKey, VclodCodec.RegionEntry> byKey,
+            Map<Long, List<VclodCodec.RegionEntry>> byColumn
+    ) {
+    }
+
     private static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
             Comparator.comparingLong(VclodCodec.RegionEntry::sectionKey)
                     .thenComparingInt(e -> e.lodLevel() & 0xFF);
@@ -87,10 +96,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private VclodCodec.MaterialIdResolver materialIdResolver = VclodCodec.IDENTITY_ID_RESOLVER;
     private final Map<Long, DirtyRegion> dirtyRegions = new HashMap<>();
     private final Map<Long, Integer> lastFlushedCrcByRegion = new HashMap<>();
-    private final Map<Long, Map<SectionLodKey, VclodCodec.RegionEntry>> readCacheByRegion =
+    private final Set<Long> knownRegionKeys = new HashSet<>();
+    private final Map<Long, CachedRegion> readCacheByRegion =
             new LinkedHashMap<>(32, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<Long, Map<SectionLodKey, VclodCodec.RegionEntry>> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<Long, CachedRegion> eldest) {
                     return size() > MAX_READ_CACHE_REGIONS;
                 }
             };
@@ -115,6 +125,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         this.flushAgeNanos = Math.max(0L, flushAgeNanos);
         this.flushThresholdBytes = Math.max(1, flushThresholdBytes);
         this.maxBytesPerMinute = Math.max(1024L, maxBytesPerMinute);
+        scanKnownRegionsOnDisk();
     }
 
     /**
@@ -132,6 +143,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         readCacheByRegion.clear();
         activeWorldScope = sanitized;
         activeCacheDir = sanitized.isEmpty() ? baseCacheDir : baseCacheDir.resolve(sanitized);
+        scanKnownRegionsOnDisk();
     }
 
     /**
@@ -169,8 +181,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         StringBuilder sb = new StringBuilder(rawScope.length());
         for (int i = 0; i < rawScope.length(); i++) {
             char c = rawScope.charAt(i);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            if (Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == '.') {
                 sb.append(c);
             } else {
                 sb.append('_');
@@ -223,10 +234,18 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             region.estimatedDirtyBytes = Math.max(0, region.estimatedDirtyBytes - prev.rawByteEstimate());
         }
         region.estimatedDirtyBytes += entry.rawByteEstimate();
-        Map<SectionLodKey, VclodCodec.RegionEntry> cachedRegion = readCacheByRegion.get(rKey);
+        knownRegionKeys.add(rKey);
+        CachedRegion cachedRegion = readCacheByRegion.get(rKey);
         if (cachedRegion != null) {
-            cachedRegion.put(subKey, entry);
+            cachedRegion.byKey().put(subKey, entry);
+            indexEntryByColumn(cachedRegion.byColumn(), entry);
         }
+    }
+
+    /** Returns {@code true} in O(1) (0 disk syscalls) if region {@code (regionX, regionZ)} exists in memory or on disk. */
+    public synchronized boolean hasRegionData(int regionX, int regionZ) {
+        long rKey = packRegionKey(regionX, regionZ);
+        return knownRegionKeys.contains(rKey) || dirtyRegions.containsKey(rKey);
     }
 
     /**
@@ -248,16 +267,85 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 return pending;
             }
         }
-        Map<SectionLodKey, VclodCodec.RegionEntry> regionMap = readCacheByRegion.get(rKey);
-        if (regionMap == null) {
-            List<VclodCodec.RegionEntry> loaded = loadRegion(rx, rz);
-            regionMap = new HashMap<>(Math.max(4, loaded.size() * 2));
-            for (VclodCodec.RegionEntry e : loaded) {
-                regionMap.put(new SectionLodKey(e.sectionKey(), e.lodLevel()), e);
-            }
-            readCacheByRegion.put(rKey, regionMap);
+        if (!knownRegionKeys.contains(rKey)) {
+            return null;
         }
-        return regionMap.get(subKey);
+        return ensureRegionLoaded(rx, rz, rKey).byKey().get(subKey);
+    }
+
+    /**
+     * Looks up the closest available {@code LOD 1..3} cached entry for {@code sectionKey},
+     * preferring {@code preferredLod}, then coarser cascades, then finer cascades.
+     */
+    public synchronized VclodCodec.RegionEntry findNearestLodSection(long sectionKey, byte preferredLod) {
+        int pref = Math.clamp(preferredLod & 0xFF, 1, 3);
+        VclodCodec.RegionEntry exact = findSection(sectionKey, (byte) pref);
+        if (exact != null) {
+            return exact;
+        }
+        for (int delta = 1; delta <= 2; delta++) {
+            if (pref + delta <= 3) {
+                VclodCodec.RegionEntry coarser = findSection(sectionKey, (byte) (pref + delta));
+                if (coarser != null) {
+                    return coarser;
+                }
+            }
+            if (pref - delta >= 1) {
+                VclodCodec.RegionEntry finer = findSection(sectionKey, (byte) (pref - delta));
+                if (finer != null) {
+                    return finer;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Collects the best available {@code LOD 1..3} cached entry per section Y in column
+     * {@code (chunkX, chunkZ)}, ordered top-down (descending {@code sy}) into {@code outTopDown}.
+     */
+    public synchronized int collectColumnBestLodEntries(
+            int chunkX,
+            int chunkZ,
+            byte preferredLod,
+            List<VclodCodec.RegionEntry> outTopDown
+    ) {
+        outTopDown.clear();
+        int rx = chunkX >> REGION_SHIFT;
+        int rz = chunkZ >> REGION_SHIFT;
+        long rKey = packRegionKey(rx, rz);
+        DirtyRegion dirty = dirtyRegions.get(rKey);
+        if (dirty == null && !knownRegionKeys.contains(rKey)) {
+            return 0;
+        }
+        int pref = Math.clamp(preferredLod & 0xFF, 1, 3);
+        long colKey = ChunkResidencyTable.packColumnPos(chunkX, chunkZ);
+        Map<Integer, VclodCodec.RegionEntry> bestBySy = new HashMap<>();
+
+        if (knownRegionKeys.contains(rKey)) {
+            List<VclodCodec.RegionEntry> colEntries = ensureRegionLoaded(rx, rz, rKey).byColumn().get(colKey);
+            if (colEntries != null) {
+                for (VclodCodec.RegionEntry e : colEntries) {
+                    mergeBestLodEntry(bestBySy, e, pref);
+                }
+            }
+        }
+        if (dirty != null) {
+            for (VclodCodec.RegionEntry e : dirty.entriesBySectionAndLod.values()) {
+                long sk = e.sectionKey();
+                if (ChunkResidencyTable.unpackX(sk) == chunkX && ChunkResidencyTable.unpackZ(sk) == chunkZ) {
+                    mergeBestLodEntry(bestBySy, e, pref);
+                }
+            }
+        }
+        if (bestBySy.isEmpty()) {
+            return 0;
+        }
+        outTopDown.addAll(bestBySy.values());
+        outTopDown.sort((a, b) -> Integer.compare(
+                ChunkResidencyTable.unpackY(b.sectionKey()),
+                ChunkResidencyTable.unpackY(a.sectionKey())));
+        return outTopDown.size();
     }
 
     /**
@@ -387,6 +475,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             lastFlushedCrcByRegion.put(regionKey, crc);
+            knownRegionKeys.add(regionKey);
             totalDiskWrites++;
             totalBytesWritten += archive.length;
             return archive.length;
@@ -414,5 +503,87 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         List<VclodCodec.RegionEntry> sorted = new ArrayList<>(combined.values());
         sorted.sort(DETERMINISTIC_ENTRY_ORDER);
         return sorted;
+    }
+
+    private CachedRegion ensureRegionLoaded(int rx, int rz, long rKey) {
+        CachedRegion cached = readCacheByRegion.get(rKey);
+        if (cached != null) {
+            return cached;
+        }
+        List<VclodCodec.RegionEntry> loaded = loadRegion(rx, rz);
+        Map<SectionLodKey, VclodCodec.RegionEntry> byKey = new HashMap<>(Math.max(4, loaded.size() * 2));
+        Map<Long, List<VclodCodec.RegionEntry>> byColumn = new HashMap<>();
+        for (VclodCodec.RegionEntry e : loaded) {
+            byKey.put(new SectionLodKey(e.sectionKey(), e.lodLevel()), e);
+            indexEntryByColumn(byColumn, e);
+        }
+        cached = new CachedRegion(byKey, byColumn);
+        readCacheByRegion.put(rKey, cached);
+        return cached;
+    }
+
+    private static void indexEntryByColumn(
+            Map<Long, List<VclodCodec.RegionEntry>> byColumn,
+            VclodCodec.RegionEntry entry
+    ) {
+        long sk = entry.sectionKey();
+        long colKey = ChunkResidencyTable.packColumnPos(
+                ChunkResidencyTable.unpackX(sk),
+                ChunkResidencyTable.unpackZ(sk));
+        List<VclodCodec.RegionEntry> list = byColumn.computeIfAbsent(colKey, _ -> new ArrayList<>(8));
+        for (int i = 0; i < list.size(); i++) {
+            VclodCodec.RegionEntry prev = list.get(i);
+            if (prev.sectionKey() == sk && prev.lodLevel() == entry.lodLevel()) {
+                list.set(i, entry);
+                return;
+            }
+        }
+        list.add(entry);
+    }
+
+    private static void mergeBestLodEntry(
+            Map<Integer, VclodCodec.RegionEntry> bestBySy,
+            VclodCodec.RegionEntry candidate,
+            int preferredLod
+    ) {
+        int sy = ChunkResidencyTable.unpackY(candidate.sectionKey());
+        VclodCodec.RegionEntry existing = bestBySy.get(sy);
+        if (existing == null || lodDistanceScore(candidate.lodLevel() & 0xFF, preferredLod)
+                < lodDistanceScore(existing.lodLevel() & 0xFF, preferredLod)) {
+            bestBySy.put(sy, candidate);
+        }
+    }
+
+    private static int lodDistanceScore(int lod, int preferredLod) {
+        int diff = Math.abs(lod - preferredLod) * 2;
+        return lod >= preferredLod ? diff : (diff + 1);
+    }
+
+    private void scanKnownRegionsOnDisk() {
+        knownRegionKeys.clear();
+        if (!Files.isDirectory(activeCacheDir)) {
+            return;
+        }
+        try (Stream<Path> stream = Files.list(activeCacheDir)) {
+            stream.forEach(p -> {
+                String name = p.getFileName().toString();
+                if (!name.startsWith("r.") || !name.endsWith(".vclod")) {
+                    return;
+                }
+                int secondDot = name.indexOf('.', 2);
+                int thirdDot = secondDot > 2 ? name.indexOf('.', secondDot + 1) : -1;
+                if (secondDot > 2 && thirdDot == name.length() - 6) {
+                    try {
+                        int rx = Integer.parseInt(name.substring(2, secondDot));
+                        int rz = Integer.parseInt(name.substring(secondDot + 1, thirdDot));
+                        knownRegionKeys.add(packRegionKey(rx, rz));
+                    } catch (NumberFormatException _) {
+                        // Ignore non-region filenames.
+                    }
+                }
+            });
+        } catch (IOException _) {
+            // Directory unreadable or not yet created; populated dynamically on putEntry/writeRegionFile.
+        }
     }
 }

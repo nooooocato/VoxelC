@@ -26,7 +26,7 @@ public abstract class ClientLevelMixin {
 
     @Inject(method = "unload", at = @At("HEAD"))
     private void voxelc$onChunkUnload(LevelChunk chunk, CallbackInfo ci) {
-        ClientFrameLifecycleBridge.onChunkUnload(chunk);
+        ClientFrameLifecycleBridge.onChunkUnload((ClientLevel) (Object) this, chunk);
     }
 
     @Inject(method = "setBlocksDirty", at = @At("HEAD"))

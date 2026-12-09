@@ -44,8 +44,21 @@ public final class ConfigResolver {
         setClamped(solver, ConfigKey.MAX_RESIDENT_SECTIONS, solved.maxResidentSections());
     }
 
+    /**
+     * Ensures {@code LAYER_SOLVER}'s Clipmap horizon and retention radii cover at least the host
+     * client's live chunk render distance without shrinking the hardware-solved Clipmap horizon
+     * (e.g. {@code 128} chunks on 8 GB GPUs when Vanilla Render Distance is {@code 16} or {@code 32}).
+     */
     public static void applyAutoRenderDistance(ConfigTable solver, int chunkRenderDistance) {
-        setClamped(Objects.requireNonNull(solver, "solver"), ConfigKey.MAX_FRUSTUM_DISTANCE, chunkRenderDistance);
+        Objects.requireNonNull(solver, "solver");
+        int currentFrustum = solver.isPresent(ConfigKey.MAX_FRUSTUM_DISTANCE)
+                ? solver.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE)
+                : ConfigKey.MAX_FRUSTUM_DISTANCE.defaultInt();
+        int currentRetention = solver.isPresent(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE)
+                ? solver.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE)
+                : ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE.defaultInt();
+        setClamped(solver, ConfigKey.MAX_FRUSTUM_DISTANCE, Math.max(currentFrustum, chunkRenderDistance));
+        setClamped(solver, ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE, Math.max(currentRetention, chunkRenderDistance));
     }
 
     public static int packCutoutLodParams(ConfigTable config) {

@@ -32,6 +32,9 @@ public final class ChunkResidencyTable {
     private static final byte SLOT_OCCUPIED = 1;
     private static final byte SLOT_TOMBSTONE = 2;
     private static final int INITIAL_CAPACITY = 4096;
+    private static final int INITIAL_COLUMN_CAPACITY = 1024;
+    /** Sentinel returned when a chunk column has no recorded top non-air section Y. */
+    public static final int UNKNOWN_TOP_SECTION_Y = Integer.MIN_VALUE;
 
     /** Zero-allocation visitor for dirty section entries. */
     @FunctionalInterface
@@ -61,6 +64,14 @@ public final class ChunkResidencyTable {
     private long worldEpoch;
     private long nextGeneration;
 
+    // Zero-allocation primitive open-addressed column table: packed (cx, cz) -> topNonAirSecY.
+    private long[] colKeys;
+    private byte[] colOccupancy;
+    private short[] colTopSy;
+    private int colMask;
+    private int colSize;
+    private int colUsedSlots;
+
     public ChunkResidencyTable() {
         this(INITIAL_CAPACITY);
     }
@@ -68,6 +79,12 @@ public final class ChunkResidencyTable {
     public ChunkResidencyTable(int initialCapacity) {
         int cap = Integer.highestOneBit(Math.max(16, initialCapacity) - 1) << 1;
         allocateTables(cap);
+        allocateColumnTable(INITIAL_COLUMN_CAPACITY);
+    }
+
+    /** Packs 2D chunk coordinates {@code (chunkX, chunkZ)} into a collision-free 64-bit key. */
+    public static long packColumnPos(int chunkX, int chunkZ) {
+        return (((long) chunkX) << 32) | (chunkZ & 0xFFFFFFFFL);
     }
 
     /** Packs {@code (sx, sy, sz)} using Minecraft's exact {@code SectionPos.asLong} bit layout. */
@@ -200,6 +217,7 @@ public final class ChunkResidencyTable {
 
     /** Removes all sections belonging to unloaded chunk column {@code (chunkX, chunkZ)}. */
     public synchronized int markChunkColumnUnloaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
+        clearColumnTopSectionY(chunkX, chunkZ);
         int removed = 0;
         for (int sy = minSecY; sy <= maxSecY; sy++) {
             if (removeSection(packSectionPos(chunkX, sy, chunkZ))) {
@@ -207,6 +225,52 @@ public final class ChunkResidencyTable {
             }
         }
         return removed;
+    }
+
+    /** Records the highest non-air section Y for column {@code (chunkX, chunkZ)} to gate subsurface caves. */
+    public synchronized void setColumnTopSectionY(int chunkX, int chunkZ, int topSecY) {
+        if (topSecY == UNKNOWN_TOP_SECTION_Y) {
+            clearColumnTopSectionY(chunkX, chunkZ);
+            return;
+        }
+        int idx = findOrInsertColumnSlot(packColumnPos(chunkX, chunkZ));
+        colTopSy[idx] = (short) Math.clamp(topSecY, Short.MIN_VALUE, Short.MAX_VALUE);
+    }
+
+    /** Returns the highest non-air section Y for {@code (chunkX, chunkZ)}, or {@link #UNKNOWN_TOP_SECTION_Y}. */
+    public synchronized int columnTopSectionY(int chunkX, int chunkZ) {
+        int idx = findColumnSlot(packColumnPos(chunkX, chunkZ));
+        return idx >= 0 ? colTopSy[idx] : UNKNOWN_TOP_SECTION_Y;
+    }
+
+    /** Removes any recorded top section Y for {@code (chunkX, chunkZ)}. */
+    public synchronized void clearColumnTopSectionY(int chunkX, int chunkZ) {
+        int idx = findColumnSlot(packColumnPos(chunkX, chunkZ));
+        if (idx >= 0) {
+            colOccupancy[idx] = SLOT_TOMBSTONE;
+            colKeys[idx] = 0L;
+            colTopSy[idx] = 0;
+            colSize--;
+        }
+    }
+
+    /**
+     * Returns {@code true} if the surface/canopy cap ({@code topSy} or {@code topSy - 1}) of column
+     * {@code (chunkX, chunkZ)} is still {@code STATE_DIRTY} or {@code STATE_IN_FLIGHT} without an
+     * existing GPU slot, indicating subsurface caves below it should wait for the surface cap first.
+     */
+    public synchronized boolean isColumnSurfaceCapPending(int chunkX, int chunkZ, int topSy) {
+        return isCapSectionPending(packSectionPos(chunkX, topSy, chunkZ))
+                || isCapSectionPending(packSectionPos(chunkX, topSy - 1, chunkZ));
+    }
+
+    private boolean isCapSectionPending(long key) {
+        int idx = findSlot(key);
+        if (idx < 0 || gpuPresence[idx] != 0) {
+            return false;
+        }
+        byte st = states[idx];
+        return st == STATE_DIRTY || st == STATE_IN_FLIGHT;
     }
 
     /** Removes a single section from the residency table. */
@@ -443,6 +507,11 @@ public final class ChunkResidencyTable {
         dirtyCount = 0;
         residentCount = 0;
         pressureEvictedCount = 0;
+        Arrays.fill(colOccupancy, SLOT_EMPTY);
+        Arrays.fill(colKeys, 0L);
+        Arrays.fill(colTopSy, (short) 0);
+        colSize = 0;
+        colUsedSlots = 0;
         return worldEpoch;
     }
 
@@ -568,5 +637,77 @@ public final class ChunkResidencyTable {
     private static int mixHash(long k) {
         long h = k * 0x9E3779B97F4A7C15L;
         return (int) (h ^ (h >>> 32));
+    }
+
+    private void allocateColumnTable(int capacity) {
+        this.colKeys = new long[capacity];
+        this.colOccupancy = new byte[capacity];
+        this.colTopSy = new short[capacity];
+        this.colMask = capacity - 1;
+        this.colSize = 0;
+        this.colUsedSlots = 0;
+    }
+
+    private int findColumnSlot(long colKey) {
+        int slot = mixHash(colKey) & colMask;
+        while (true) {
+            byte occ = colOccupancy[slot];
+            if (occ == SLOT_EMPTY) {
+                return -1;
+            }
+            if (occ == SLOT_OCCUPIED && colKeys[slot] == colKey) {
+                return slot;
+            }
+            slot = (slot + 1) & colMask;
+        }
+    }
+
+    private int findOrInsertColumnSlot(long colKey) {
+        if ((colUsedSlots + 1) * 10 >= colKeys.length * 7) {
+            rehashColumns(colSize * 2 >= colKeys.length ? colKeys.length * 2 : colKeys.length);
+        }
+        int slot = mixHash(colKey) & colMask;
+        int firstTombstone = -1;
+        while (true) {
+            byte occ = colOccupancy[slot];
+            if (occ == SLOT_OCCUPIED && colKeys[slot] == colKey) {
+                return slot;
+            }
+            if (occ == SLOT_TOMBSTONE && firstTombstone < 0) {
+                firstTombstone = slot;
+            } else if (occ == SLOT_EMPTY) {
+                int target = firstTombstone >= 0 ? firstTombstone : slot;
+                if (firstTombstone < 0) {
+                    colUsedSlots++;
+                }
+                colOccupancy[target] = SLOT_OCCUPIED;
+                colKeys[target] = colKey;
+                colTopSy[target] = 0;
+                colSize++;
+                return target;
+            }
+            slot = (slot + 1) & colMask;
+        }
+    }
+
+    private void rehashColumns(int newCap) {
+        long[] oldKeys = colKeys;
+        byte[] oldOcc = colOccupancy;
+        short[] oldTop = colTopSy;
+        allocateColumnTable(newCap);
+        for (int i = 0; i < oldKeys.length; i++) {
+            if (oldOcc[i] != SLOT_OCCUPIED) {
+                continue;
+            }
+            int slot = mixHash(oldKeys[i]) & colMask;
+            while (colOccupancy[slot] != SLOT_EMPTY) {
+                slot = (slot + 1) & colMask;
+            }
+            colOccupancy[slot] = SLOT_OCCUPIED;
+            colKeys[slot] = oldKeys[i];
+            colTopSy[slot] = oldTop[i];
+            colSize++;
+            colUsedSlots++;
+        }
     }
 }

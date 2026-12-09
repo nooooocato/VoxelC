@@ -70,7 +70,7 @@ final class WorldStreamingAndSnapshotTest {
     }
 
     @Test
-    void schedulerPrioritizesNearEditsThenCoarseBeforeFineAndVelocityConeDuringElytraFlight() {
+    void schedulerExpandsCenterOutwardDuringElytraFlightAndGatesSubsurfaceCavesBehindSurfaceCap() {
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
         float[] ringRadii = {96f, 192f, 384f, 768f};
 
@@ -87,7 +87,7 @@ final class WorldStreamingAndSnapshotTest {
 
         int camSecZ = Math.floorDiv((int) Math.floor(z), 16);
         long nearEdit = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 1);
-        long midFine = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 4);     // ~64m -> LOD 0
+        long midFine = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 4);     // ~64m -> LOD 0 (must NOT starve!)
         long farCoarseAhead = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 20); // ~320m -> LOD 2 ahead
         long farCoarseBehind = ChunkResidencyTable.packSectionPos(0, 8, camSecZ + 20); // ~320m -> LOD 2 behind
 
@@ -104,15 +104,40 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(4, count);
 
         assertEquals(nearEdit, outKeys[0], "High-priority near edit must preempt all flight streaming");
-        assertEquals(farCoarseAhead, outKeys[1],
-                "During fast flight, coarse ahead-of-flight section must beat behind and mid-fine sections");
-        assertEquals(farCoarseBehind, outKeys[2],
-                "Coarse-Before-Fine schedules horizon ring ahead of distant LOD 0 fine detail");
-        assertEquals(midFine, outKeys[3]);
+        assertEquals(midFine, outKeys[1],
+                "Near LOD 0 (~64m ahead) must refine center-outward during flight (zero stop-flight mass refresh)");
+        assertEquals(farCoarseAhead, outKeys[2],
+                "Ahead-of-flight horizon section (~320m) must beat equal-radius behind-flight section");
+        assertEquals(farCoarseBehind, outKeys[3]);
 
         // Cancelled section restores DIRTY so zero sections are ever dropped!
-        assertTrue(scheduler.onSectionCancelled(midFine, scheduler.worldEpoch(), outGens[3], outFlags[3]));
+        assertTrue(scheduler.onSectionCancelled(midFine, scheduler.worldEpoch(), outGens[1], outFlags[1]));
         assertEquals(ChunkResidencyTable.STATE_DIRTY, scheduler.residency().stateOf(midFine));
+
+        // Surface-Before-Cave Gate: in a distant mountain column (cx=10, cz=-10) with topSy=10,
+        // deep cave sy=2 MUST NOT poll until surface cap (sy=10 and sy=9) finishes GPU upload!
+        scheduler.onWorldReset();
+        scheduler.updateCamera(0.0, 68.0, 0.0, 0.05, ringRadii); // player in Y=68 valley (camSecY=4)
+        scheduler.setColumnTopSectionY(0, 0, 4);
+        scheduler.setColumnTopSectionY(10, -10, 10); // mountain peak at Y=160 (sy=10)
+        long mountainPeak = ChunkResidencyTable.packSectionPos(10, 10, -10);
+        long mountainSubCap = ChunkResidencyTable.packSectionPos(10, 9, -10);
+        long deepCave = ChunkResidencyTable.packSectionPos(10, 2, -10);
+        scheduler.onSectionDirty(10, 2, -10, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(10, 9, -10, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(10, 10, -10, ChunkResidencyTable.DIRTY_GEO);
+
+        int gatedCount = scheduler.pollNextBatch(8, outKeys, outLods, outFlags, outGens);
+        assertEquals(2, gatedCount, "Deep cave sy=2 must stay gated while mountain surface cap sy=10,9 is pending");
+        assertEquals(mountainPeak, outKeys[0], "Top surface section sy=10 must dispatch before sy=9");
+        assertEquals(mountainSubCap, outKeys[1]);
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, scheduler.residency().stateOf(deepCave));
+
+        // Once surface cap uploads to GPU, deep cave unblocks cleanly!
+        assertTrue(scheduler.onSectionUploadOutcome(10, 10, -10, outLods[0], true, false));
+        assertTrue(scheduler.onSectionUploadOutcome(10, 9, -10, outLods[1], true, false));
+        assertEquals(1, scheduler.pollNextBatch(8, outKeys, outLods, outFlags, outGens));
+        assertEquals(deepCave, outKeys[0]);
     }
 
     @Test

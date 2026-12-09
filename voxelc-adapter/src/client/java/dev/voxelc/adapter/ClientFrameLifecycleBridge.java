@@ -168,11 +168,16 @@ public final class ClientFrameLifecycleBridge {
         }
     }
 
-    /** Evicts unloaded chunk column entries from VoxelC's mesher queues and GPU arena. */
+    /** Evicts (or transitions to {@code .vclod} horizon) an unloading chunk column. */
     public static void onChunkUnload(LevelChunk chunk) {
+        onChunkUnload(chunk != null && chunk.getLevel() instanceof ClientLevel cl ? cl : null, chunk);
+    }
+
+    /** Evicts or transitions an unloading {@link ClientLevel} chunk column to {@code .vclod} horizon LOD. */
+    public static void onChunkUnload(ClientLevel level, LevelChunk chunk) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null && chunk != null) {
-            rt.onChunkUnload(chunk.getPos().x(), chunk.getPos().z());
+            rt.onChunkUnload(level, chunk);
         }
     }
 

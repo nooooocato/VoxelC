@@ -16,6 +16,7 @@ import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
+import dev.voxelc.adapter.world.VclodHorizonStreamer;
 import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -43,10 +44,12 @@ import java.util.function.DoubleUnaryOperator;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -94,6 +97,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final Supplier<HostGraphicsPort.SamplerImageHandles> blockAtlasSupplier;
     private final FrameContext frameContext = new FrameContext();
     private final CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
+    private final VclodHorizonStreamer horizonStreamer = new VclodHorizonStreamer();
     private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
     private final VclodRegionDiskCache vclodDiskCache;
     private final long startNanos;
@@ -203,7 +207,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.terrainCoordinator.setSectionDropListener(this.streamDriver::onSectionDropped);
         this.gpuSession.setStreamingOutcomeListeners(
                 this.streamDriver::onSectionUploadOutcome,
-                this.streamDriver::onArenaSectionEvicted);
+                (sx, sy, sz) -> {
+                    this.streamDriver.onArenaSectionEvicted(sx, sy, sz);
+                    this.horizonStreamer.onArenaSectionEvicted(sx, sz);
+                });
     }
 
     /** Creates an on-disk shader compiler factory and cache for production live startup. */
@@ -225,6 +232,9 @@ public final class ClientFramePipeline implements AutoCloseable {
     /** Returns the authoritative COW world streaming driver. */
     public CowSectionStreamDriver streamDriver() { return streamDriver; }
 
+    /** Returns the out-of-RD {@code .vclod} horizon retention and progressive ring streamer. */
+    public VclodHorizonStreamer horizonStreamer() { return horizonStreamer; }
+
     /** Returns the {@code .vclod} LZ4 region disk cache with 4-layer SSD wear protection. */
     public VclodRegionDiskCache vclodDiskCache() { return vclodDiskCache; }
 
@@ -232,6 +242,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     public void switchVclodWorldScope(String worldScopeId) {
         if (!closed) {
             vclodDiskCache.switchWorldScope(worldScopeId);
+            horizonStreamer.onWorldReset();
         }
     }
 
@@ -305,11 +316,21 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     /**
-     * Copies {@code projection} into {@link FrameContext}'s reusable level projection matrix.
+     * Extends the far plane when Clipmap LOD is active (preventing Vanilla's {@code 4 * RD} far plane
+     * from clipping 128-chunk horizon rings) and copies {@code projection} into {@link FrameContext}.
      *
-     * @param projection Minecraft level projection matrix
+     * @param projection Minecraft level projection matrix (mutated in-place before {@code ProjectionMatrixBuffer})
      */
-    public void captureLevelProjectionMatrix(Matrix4f projection) { frameContext.captureLevelProjection(projection); }
+    public void captureLevelProjectionMatrix(Matrix4f projection) {
+        if (projection != null
+                && controller.viewMode().isEnabled()
+                && controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD) > 0
+                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config())) {
+            float minFar = Math.max(2048.0f, controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 32.0f);
+            RenderpearlCameraExtractor.extendReversedZFarPlaneInPlace(projection, minFar);
+        }
+        frameContext.captureLevelProjection(projection);
+    }
 
     /**
      * Copies {@code projection} into {@link FrameContext}'s reusable 3D HUD projection matrix.
@@ -431,12 +452,21 @@ public final class ClientFramePipeline implements AutoCloseable {
                         null);
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
                 if (!gpuSession.isArenaAdmissionPaused()) {
+                    int maxFrustumDist = controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
                     streamDriver.pumpMainThreadSnapshots(
                             mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
-                            controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+                            maxFrustumDist,
                             clipmapRingRadiiScratch, terrainCoordinator,
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+                    if (!diffCompare) {
+                        horizonStreamer.pumpOutOfRdHorizon(
+                                mc.level, camFrame.camPosX(), camFrame.camPosZ(), maxFrustumDist,
+                                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
+                                gpuSession.clipmapLodManager(), terrainCoordinator,
+                                (sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0,
+                                vclodDiskCache);
+                    }
                 }
             }
             if (gpuSession.isArenaReady()) {
@@ -967,11 +997,35 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Evicts GPU arena and compile-hook tracking for an unloaded chunk column. */
     public void onChunkColumnEvicted(int chunkX, int chunkZ) {
+        horizonStreamer.onLiveChunkLoaded(chunkX, chunkZ);
         streamDriver.onChunkUnload(chunkX, chunkZ);
         gpuSession.evictChunkColumn(chunkX, chunkZ);
         sectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);
         residentSections = gpuSession.residentSections();
         LOGGER.debug("VoxelC chunk unloaded: ({}, {}).", chunkX, chunkZ);
+    }
+
+    /** Transitions an unloading live chunk into the {@code .vclod} horizon or delegates to {@code hardEvictor}. */
+    public void onLiveChunkUnloading(
+            ClientLevel level, LevelChunk chunk, VclodHorizonStreamer.HardColumnEvictor hardEvictor) {
+        Minecraft mc = safeMinecraft();
+        RenderpearlCameraExtractor.CapturedCameraFrame cam = frameContext.cameraFrame();
+        double camX = (mc != null && mc.player != null) ? mc.player.getX()
+                : (cam != null ? cam.camPosX() : (chunk.getPos().x() * 16.0));
+        double camY = (mc != null && mc.player != null) ? mc.player.getEyeY()
+                : (cam != null ? cam.camPosY() : 128.0);
+        double camZ = (mc != null && mc.player != null) ? mc.player.getZ()
+                : (cam != null ? cam.camPosZ() : (chunk.getPos().z() * 16.0));
+        boolean horizonEnabled = controller.viewMode().isEnabled()
+                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
+        horizonStreamer.onLiveChunkUnloading(
+                level, chunk, horizonEnabled, camX, camY, camZ,
+                controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
+                gpuSession.clipmapLodManager(), streamDriver, terrainCoordinator, sectionCompileHooks,
+                (sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0,
+                assetContext, vclodDiskCache, hardEvictor);
+        residentSections = gpuSession.residentSections();
     }
 
     /**
@@ -982,6 +1036,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (worldUnloaded) {
             vclodDiskCache.flushAllSync();
         }
+        horizonStreamer.onWorldReset();
         streamDriver.onWorldReset();
         gpuSession.resetWorld();
         sectionCompileHooks.clearKnownNonEmptySections();
@@ -1190,10 +1245,11 @@ public final class ClientFramePipeline implements AutoCloseable {
             sectionCompileHooks.clearKnownNonEmptySections();
             dynamicCaptureSession.reset();
             frameContext.resetWorld();
+            // Stop background worker producers & flush disk cache BEFORE destroying Vulkan/VMA state.
+            terrainCoordinator.close();
+            shaderManager.close();
             vclodDiskCache.close();
             gpuSession.close();
-            shaderManager.close();
-            terrainCoordinator.close();
             LOGGER.info("VoxelC client frame pipeline closed cleanly.");
         }
     }

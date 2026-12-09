@@ -285,12 +285,12 @@ public final class AdaptiveParameterSolver {
             retentionDist = 16;
         } else if (vram >= VRAM_7_GIB) {
             maxSetupQuads = 2_097_152;
-            maxFrustumDist = 32;
-            retentionDist = 32;
+            maxFrustumDist = 128;
+            retentionDist = 128;
         } else {
             maxSetupQuads = 1_048_576;
-            maxFrustumDist = 24;
-            retentionDist = 24;
+            maxFrustumDist = 64;
+            retentionDist = 64;
         }
 
         maxSetupQuads = Math.min(maxSetupQuads, FrameUniformsLayout.MAX_RASTER_QUADS);

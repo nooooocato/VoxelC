@@ -48,6 +48,8 @@ public final class VoxelCControlController implements ControlHostBridge {
     private final ConfigTable activeConfig;
     private final ClientRuntimeHooks hooks;
     private VulkanCapabilityClamp.HardwareLimits hardwareLimits;
+    private AdaptiveParameterSolver.SolvedParameters lastSolvedBaseline;
+    private int lastClientRenderDistance;
     private volatile CapabilityEvaluator.BackendStatus backendStatus = CapabilityEvaluator.BackendStatus.ACTIVE;
     private volatile String failureReason = "";
 
@@ -105,13 +107,21 @@ public final class VoxelCControlController implements ControlHostBridge {
 
     /** Applies hardware solver baseline into {@code LAYER_SOLVER} without overriding higher layers. */
     public void applyAutoBaseline(AdaptiveParameterSolver.SolvedParameters solved) {
+        this.lastSolvedBaseline = Objects.requireNonNull(solved, "solved");
         ConfigResolver.applyAutoBaseline(layers[ConfigKey.LAYER_SOLVER], solved);
+        if (lastClientRenderDistance > 0) {
+            ConfigResolver.applyAutoRenderDistance(layers[ConfigKey.LAYER_SOLVER], lastClientRenderDistance);
+        }
         reResolveIntoActive();
         hooks.onConfigChanged(activeConfig);
     }
 
-    /** Synchronizes client chunk render distance into {@code LAYER_SOLVER} unless overridden. */
+    /** Synchronizes client chunk render distance into {@code LAYER_SOLVER} without shrinking the Clipmap horizon. */
     public void applyAutoRenderDistance(int chunkRenderDistance) {
+        this.lastClientRenderDistance = chunkRenderDistance;
+        if (lastSolvedBaseline != null) {
+            ConfigResolver.applyAutoBaseline(layers[ConfigKey.LAYER_SOLVER], lastSolvedBaseline);
+        }
         ConfigResolver.applyAutoRenderDistance(layers[ConfigKey.LAYER_SOLVER], chunkRenderDistance);
         reResolveIntoActive();
         hooks.onConfigChanged(activeConfig);

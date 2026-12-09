@@ -15,6 +15,8 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ResourceManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Ordered 1-to-N cold-path lifecycle bus coordinating:
@@ -27,6 +29,8 @@ import net.minecraft.server.packs.resources.ResourceManager;
  * </ol>
  */
 public final class ClientLifecycleBus implements PreparableReloadListener {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
 
     private final LongSupplier frameIndexSupplier;
     private final Supplier<HostGraphicsPort.SamplerImageHandles> atlasHandlesSupplier;
@@ -177,7 +181,12 @@ public final class ClientLifecycleBus implements PreparableReloadListener {
         }
         worldUnloadedSinceActive = true;
         for (ClientLifecycleParticipant participant : participants) {
-            participant.onWorldUnload();
+            try {
+                participant.onWorldUnload();
+            } catch (Throwable t) {
+                // Never allow a teardown exception to abort Minecraft.exitWorldAndClose() before IntegratedServer stops.
+                LOGGER.error("VoxelC participant failed during onWorldUnload; continuing teardown.", t);
+            }
         }
         return true;
     }

@@ -627,6 +627,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public void onChunkLoaded(net.minecraft.client.multiplayer.ClientLevel level, int chunkX, int chunkZ) {
         if (!closed) {
             lifecycleBus.markWorldActive();
+            framePipeline.horizonStreamer().onLiveChunkLoaded(chunkX, chunkZ);
             framePipeline.streamDriver().onChunkLoaded(level, chunkX, chunkZ);
         }
     }
@@ -678,6 +679,15 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
+    /** Retains unloading chunks within VoxelC's 128-chunk {@code .vclod} horizon or hard-evicts beyond it. */
+    public void onChunkUnload(
+            net.minecraft.client.multiplayer.ClientLevel level,
+            net.minecraft.world.level.chunk.LevelChunk chunk) {
+        if (!closed && chunk != null) {
+            framePipeline.onLiveChunkUnloading(level, chunk, lifecycleBus::onChunkUnload);
+        }
+    }
+
     /** Tears down per-world GPU/sky/camera state idempotently via {@link ClientLifecycleBus}. */
     public void onWorldUnload() {
         if (!closed) {
@@ -702,8 +712,14 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         try {
             net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
             if (mc != null) {
-                if (mc.getSingleplayerServer() != null) {
-                    worldName = "sp_" + mc.getSingleplayerServer().getWorldData().getLevelName();
+                var sp = mc.getSingleplayerServer();
+                if (sp != null) {
+                    Path saveDir = sp.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                            .toAbsolutePath().normalize().getFileName();
+                    String folderId = (saveDir != null && !saveDir.toString().isBlank())
+                            ? saveDir.toString()
+                            : sp.getWorldData().getLevelName();
+                    worldName = "sp_" + folderId;
                 } else if (mc.getCurrentServer() != null && mc.getCurrentServer().ip != null) {
                     worldName = "mp_" + mc.getCurrentServer().ip;
                 }
@@ -822,8 +838,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 VoxelCApi.resetTextureRegistry();
             }
             debugExtension.close();
-            framePipeline.close();
+            // Halt async texture compilation threads before framePipeline destroys Tier-A Vulkan pools & VMA.
             tierATextureCoordinator.close();
+            framePipeline.close();
             graphicsPort.close();
         }
     }

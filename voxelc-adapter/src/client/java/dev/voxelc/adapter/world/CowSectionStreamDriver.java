@@ -103,11 +103,16 @@ public final class CowSectionStreamDriver {
         LevelChunkSection[] sections = chunk.getSections();
         int levelMinSecY = level.getMinSectionY();
         int levelMaxSecY = levelMinSecY + sections.length - 1;
-        for (int i = 0; i < sections.length; i++) {
+        int topNonAirSy = ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
+        // Top-down iteration ensures surface & canopy sections enter residency first and records topNonAirSy.
+        for (int i = sections.length - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
             LevelChunkSection sec = sections[i];
             boolean onlyAir = (sec == null || sec.hasOnlyAir());
             if (!onlyAir) {
+                if (topNonAirSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                    topNonAirSy = sy;
+                }
                 scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
             } else {
                 // If a chunk packet replaced a previously resident section with all-air, re-dirty to evict ghost GPU geometry.
@@ -118,6 +123,7 @@ public final class CowSectionStreamDriver {
                 }
             }
         }
+        scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
         dirtyTrackedHorizontalNeighbors(chunkX, chunkZ, levelMinSecY, levelMaxSecY, ChunkResidencyTable.DIRTY_GEO);
     }
 
@@ -249,7 +255,7 @@ public final class CowSectionStreamDriver {
         }
         updateVerticalBounds(level);
         if (!initialWorldSeeded) {
-            seedLoadedChunksOnce(level, camX, camZ, Math.clamp(seedRadiusChunks, 4, 32));
+            seedLoadedChunksOnce(level, camX, camZ, Math.clamp(seedRadiusChunks, 4, 64));
             initialWorldSeeded = true;
         }
         scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
@@ -392,8 +398,22 @@ public final class CowSectionStreamDriver {
                         grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
-        if (diskCache != null && downsampled.generalQuads().isEmpty()) {
-            diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
+        if (diskCache != null) {
+            if (downsampled.generalQuads().isEmpty()) {
+                diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
+            } else if (targetLod == 1 && diskCache.findSection(sectionKey, (byte) 2) == null) {
+                // LOD 1 water/glass emits Stream-1 translucent sheets (not stored in Stream-0 .vclod);
+                // pre-bake a Stream-0 Beer-Lambert LOD 2 archive entry so out-of-RD horizon oceans never bald!
+                MacroVoxelDownsampler.DownsampledSection lod2Fallback =
+                        MacroVoxelDownsampler.downsampleSectionSnapshot(
+                                snapshot.toCoreSnapshot(), 2, assetContext.blockStateDescriptors(),
+                                grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
+                if (lod2Fallback.generalQuads().isEmpty()) {
+                    diskCache.putDownsampledSection(
+                            sectionKey, lod2Fallback, lod2Fallback.visibilityMask(),
+                            lod2Fallback.uniformLight(), System.nanoTime());
+                }
+            }
         }
         return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);
     }
@@ -443,12 +463,18 @@ public final class CowSectionStreamDriver {
                     continue;
                 }
                 LevelChunkSection[] sections = chunk.getSections();
-                for (int i = 0; i < sections.length; i++) {
+                int topNonAirSy = ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
+                for (int i = sections.length - 1; i >= 0; i--) {
                     LevelChunkSection sec = sections[i];
                     if (sec != null && !sec.hasOnlyAir()) {
-                        scheduler.onSectionDirty(cx, levelMinSecY + i, cz, ChunkResidencyTable.DIRTY_GEO);
+                        int sy = levelMinSecY + i;
+                        if (topNonAirSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                            topNonAirSy = sy;
+                        }
+                        scheduler.onSectionDirty(cx, sy, cz, ChunkResidencyTable.DIRTY_GEO);
                     }
                 }
+                scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);
             }
         }
     }

@@ -68,16 +68,17 @@ final class ClipmapLodAndDownsamplerTest {
         assertTrue(SectionMetaLayout.isFadeIn(fadePacked));
         assertTrue(SectionMetaLayout.unpackFadePhase8(fadePacked) >= 120);
 
-        // 5. Saturated render distance (e.g. 16 chunks = 256m at 720p) must NOT skip straight to LOD 5!
+        // 5. Saturated render distance (e.g. 16 chunks = 256m at 720p: R_0=85.7m, R_1=171.4m, R_2=256m)
+        // must stop at saturated ring 2 and NEVER jump past collapsed cascades!
         ConfigTable cfg16 = ConfigTable.defaults();
         cfg16.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 16, ConfigKey.LAYER_SESSION);
         cfg16.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
         ClipmapLodManager mgr16 = new ClipmapLodManager();
         mgr16.updateFrame(cfg16, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
-        assertEquals(1, mgr16.effectiveActiveMaxLod(),
-                "At 16-chunk render distance (720p), effectiveMaxLod must stop at saturated ring 1, never jumping to LOD 5");
-        assertEquals(1, mgr16.selectLodWithHysteresis(264.0, -1),
-                "Section at 264m with 16-chunk render distance must select LOD 1, not LOD 5");
+        assertEquals(2, mgr16.effectiveActiveMaxLod(),
+                "At 16-chunk render distance (720p), effectiveMaxLod must stop at saturated ring 2, never jumping to LOD 3");
+        assertEquals(2, mgr16.selectLodWithHysteresis(264.0, -1),
+                "Section at 264m with 16-chunk render distance must select LOD 2, not LOD 3");
     }
 
     @Test

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests byte-for-byte parity and zero-allocation steady-state direct {@link ByteBuffer}
@@ -154,5 +155,33 @@ class RenderpearlCameraExtractorTest {
                             scratchProj, scratchCombined, handDst, 0);
                 },
                 "RenderpearlCameraExtractor.writeWorldAndHandFrameUniforms");
+    }
+
+    @Test
+    void extendReversedZFarPlaneInPlaceExtendsMc26ReversedZAndForwardZWithoutDistortingNearOrFov() {
+        // Exact MC 26.3 Projection.getMatrix Reversed-Z call: setPerspective(fov, aspect, zFar, zNear, true)
+        float fov = (float) Math.toRadians(70.0);
+        Matrix4f revZ = new Matrix4f().setPerspective(fov, 16.0f / 9.0f, 1024.0f, 0.05f, true);
+        float origM00 = revZ.m00();
+        float origM11 = revZ.m11();
+        assertTrue(RenderpearlCameraExtractor.isReversedZProjection(revZ));
+
+        RenderpearlCameraExtractor.extendReversedZFarPlaneInPlace(revZ, 4096.0f);
+        assertTrue(RenderpearlCameraExtractor.isReversedZProjection(revZ));
+        assertEquals(origM00, revZ.m00(), 1e-6f);
+        assertEquals(origM11, revZ.m11(), 1e-6f);
+
+        org.joml.Vector4f nearPt = new org.joml.Vector4f(0.0f, 0.0f, -0.05f, 1.0f).mul(revZ);
+        org.joml.Vector4f oldFarPt = new org.joml.Vector4f(0.0f, 0.0f, -1024.0f, 1.0f).mul(revZ);
+        org.joml.Vector4f newFarPt = new org.joml.Vector4f(0.0f, 0.0f, -4096.0f, 1.0f).mul(revZ);
+        assertEquals(1.0f, nearPt.z / nearPt.w, 1e-5f, "Reversed-Z near plane (0.05m) must still map to NDC z = 1.0");
+        assertTrue((oldFarPt.z / oldFarPt.w) > 0.0f, "2048m/1024m horizon beyond Vanilla RD=16 must no longer clip");
+        assertEquals(0.0f, newFarPt.z / newFarPt.w, 1e-5f, "Extended 4096m far plane must map to NDC z = 0.0");
+
+        // Orthographic matrices must remain 100% untouched.
+        Matrix4f ortho = new Matrix4f().setOrtho(-10f, 10f, -10f, 10f, 0.05f, 256.0f, true);
+        Matrix4f orthoCopy = new Matrix4f(ortho);
+        RenderpearlCameraExtractor.extendReversedZFarPlaneInPlace(ortho, 4096.0f);
+        assertEquals(orthoCopy, ortho);
     }
 }

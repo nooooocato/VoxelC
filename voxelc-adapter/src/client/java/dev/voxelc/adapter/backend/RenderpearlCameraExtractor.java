@@ -223,6 +223,43 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
+     * Extends a perspective projection matrix's far clip plane in-place to at least {@code minFarBlocks}
+     * (supporting both Vulkan Reversed-Z {@code [0, 1]} and Forward-Z {@code [0, 1]} perspective matrices)
+     * so Clipmap LOD rings beyond Vanilla's {@code 4 * renderDistance} {@code depthFar} are never clipped
+     * while preserving exact 1:1 depth buffer parity with Vanilla 3D entities/particles/clouds.
+     */
+    public static Matrix4f extendReversedZFarPlaneInPlace(Matrix4f projection, float minFarBlocks) {
+        if (projection == null || !Float.isFinite(minFarBlocks) || minFarBlocks <= 64.0f) {
+            return projection;
+        }
+        if (projection.m23() > -0.5f || Math.abs(projection.m33()) > 1e-5f) {
+            return projection; // Not a standard perspective projection (e.g. orthographic).
+        }
+        float m22 = projection.m22();
+        float m32 = projection.m32();
+        if (m22 > 1e-8f && m32 > 0.0f) {
+            // Vulkan Reversed-Z [0, 1]: m22 = N / (F - N), m32 = (F * N) / (F - N)
+            float currentFar = m32 / m22;
+            float zNear = m32 / (1.0f + m22);
+            if (zNear > 1e-4f && minFarBlocks > currentFar + 1.0f && minFarBlocks > zNear * 2.0f) {
+                float denom = minFarBlocks - zNear;
+                projection.m22(zNear / denom);
+                projection.m32((minFarBlocks * zNear) / denom);
+            }
+        } else if (m22 < -1.0f && m32 < 0.0f) {
+            // Forward-Z [0, 1]: m22 = F / (N - F), m32 = (F * N) / (N - F)
+            float currentFar = m32 / (1.0f + m22);
+            float zNear = m32 / m22;
+            if (zNear > 1e-4f && minFarBlocks > currentFar + 1.0f && minFarBlocks > zNear * 2.0f) {
+                float denom = zNear - minFarBlocks;
+                projection.m22(minFarBlocks / denom);
+                projection.m32((minFarBlocks * zNear) / denom);
+            }
+        }
+        return projection;
+    }
+
+    /**
      * Purely extracts camera and fog state from {@code LevelRenderer.render(...)} without mutating
      * per-frame mailbox fields on this extractor.
      *

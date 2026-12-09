@@ -207,4 +207,49 @@ final class VclodRegionDiskCacheTest {
                     "LOD >= 1 section must allocate 0 LightGrid slots in Arena V3");
         }
     }
+
+    @Test
+    void reopenedDiskCacheIndexesRegionsWithoutSyscallsAndCollectsColumnBestLodTopDown(@TempDir Path tempDir) {
+        int[] quads = {0x11223344, 0x55667788};
+        int[] pal = {0xFFFFFFFF};
+        long colBottom = ChunkResidencyTable.packSectionPos(20, -2, -18);
+        long colMid = ChunkResidencyTable.packSectionPos(20, 4, -18);
+        long colTop = ChunkResidencyTable.packSectionPos(20, 7, -18);
+
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.switchWorldScope("sp_horizon__minecraft:overworld");
+            writer.putEntry(new VclodCodec.RegionEntry(colBottom, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 10L);
+            writer.putEntry(new VclodCodec.RegionEntry(colMid, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 10L);
+            writer.putEntry(new VclodCodec.RegionEntry(colMid, (byte) 3, (short) 0x7FFF, (byte) 0xF0, quads, pal), 10L);
+            writer.putEntry(new VclodCodec.RegionEntry(colTop, (byte) 3, (short) 0x7FFF, (byte) 0xF0, quads, pal), 10L);
+            assertEquals(1, writer.flushAllSync());
+        }
+
+        // Freshly reopened cache must discover on-disk region (rx=2, rz=-3) on switchWorldScope!
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            reopened.switchWorldScope("sp_horizon__minecraft:overworld");
+            assertTrue(reopened.hasRegionData(20 >> VclodRegionDiskCache.REGION_SHIFT, -18 >> VclodRegionDiskCache.REGION_SHIFT));
+            assertFalse(reopened.hasRegionData(99, -99));
+
+            // Nearest LOD fallback when exact LOD 2 is missing on colTop (stored at LOD 3)
+            VclodCodec.RegionEntry nearestTop = reopened.findNearestLodSection(colTop, (byte) 2);
+            assertNotNull(nearestTop);
+            assertEquals(3, nearestTop.lodLevel());
+
+            java.util.List<VclodCodec.RegionEntry> topDown = new java.util.ArrayList<>();
+            assertEquals(3, reopened.collectColumnBestLodEntries(20, -18, (byte) 3, topDown));
+            assertEquals(7, ChunkResidencyTable.unpackY(topDown.get(0).sectionKey()), "Highest sy=7 must come first");
+            assertEquals(4, ChunkResidencyTable.unpackY(topDown.get(1).sectionKey()), "Middle sy=4 must come second");
+            assertEquals(3, topDown.get(1).lodLevel(), "sy=4 must pick preferred LOD 3 over LOD 2");
+            assertEquals(-2, ChunkResidencyTable.unpackY(topDown.get(2).sectionKey()), "Deep sy=-2 must come last");
+            assertEquals(2, topDown.get(2).lodLevel(), "sy=-2 must fall back to available LOD 2");
+        }
+
+        // Distinct Unicode/Chinese world names of equal length must NEVER collide into sp_______!
+        String scopeCnA = VclodRegionDiskCache.sanitizeScopeId("sp_新的世界__minecraft:overworld");
+        String scopeCnB = VclodRegionDiskCache.sanitizeScopeId("sp_测试存档__minecraft:overworld");
+        assertTrue(scopeCnA.contains("新的世界"));
+        assertTrue(scopeCnB.contains("测试存档"));
+        assertFalse(scopeCnA.equals(scopeCnB), "Chinese world names must never collide in .vclod scope directories");
+    }
 }

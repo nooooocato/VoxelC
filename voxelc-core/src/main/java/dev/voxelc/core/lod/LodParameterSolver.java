@@ -59,8 +59,13 @@ public final class LodParameterSolver {
     }
 
     /**
-     * Populates caller-owned {@code outRadii6} ({@code length >= 6}) with Clipmap ring outer radii
-     * in blocks: {@code R_L = clamp((f_y * 2^(L-1)) / (eps_px * k_macro), R_{L-1} + 32 * 2^(L-1), R_max)}.
+     * Populates caller-owned {@code outRadii6} ({@code length >= 4}) with Clipmap ring outer radii
+     * in blocks: {@code R_L = clamp((f_y * 0.25 * 2^L) / (eps_px * k_macro), R_{L-1} + 32 * 2^(L-1), R_max)}.
+     *
+     * <p>Calibrated for {@code topDrop4} ({@code 0.125m} vertical quantization) + greedy subchunk
+     * macro geometry: at 1440p ({@code f_y = 1028.3}, {@code eps_px = 1.5}, {@code k_macro = 1.0}),
+     * {@code R_0 ≈ 171m (~10.7 chunks)}, {@code R_1 ≈ 343m (~21.4 chunks)}, {@code R_2 ≈ 686m (~42.8 chunks)},
+     * and {@code R_3 = R_max (2048m = 128 chunks)}.
      */
     public static void solveClipmapRingRadiiBlocks(
             ConfigTable config, int viewportHeight, float absProjM11, float[] outRadii6) {
@@ -73,14 +78,15 @@ public final class LodParameterSolver {
         float rMax = Math.max(32.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
         int maxLod = Math.clamp(config.getInt(ConfigKey.CLIPMAP_MAX_LOD), 0, CLIPMAP_CASCADE_COUNT - 1);
 
-        outRadii6[0] = maxLod == 0 ? rMax : Math.clamp((fy * 0.5f) / (epsPx * kMacro), 64.0f, rMax);
+        outRadii6[0] = maxLod == 0 ? rMax : Math.clamp((fy * 0.25f) / (epsPx * kMacro), 64.0f, rMax);
         for (int l = 1; l < CLIPMAP_CASCADE_COUNT; l++) {
             if (l > maxLod) {
                 outRadii6[l] = outRadii6[l - 1];
             } else {
-                float scale = (float) (1 << (l - 1));
-                float minR = Math.min(rMax, outRadii6[l - 1] + 32.0f * scale);
-                float target = (fy * scale) / (epsPx * kMacro);
+                float stepHysteresisScale = (float) (1 << (l - 1));
+                float opticalScale = 0.25f * (float) (1 << l);
+                float minR = Math.min(rMax, outRadii6[l - 1] + 32.0f * stepHysteresisScale);
+                float target = (fy * opticalScale) / (epsPx * kMacro);
                 outRadii6[l] = Math.clamp(target, minR, rMax);
             }
         }

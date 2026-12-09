@@ -101,6 +101,16 @@ final class ConfigResolverAndClampTest {
         assertEquals(6_000_000, solverLayer.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
         assertEquals(12_288, solverLayer.getInt(ConfigKey.MAX_RESIDENT_SECTIONS));
 
+        // Vanilla RD=16 sync must NEVER shrink a 128-chunk hardware Clipmap horizon, while RD=160 expands it!
+        solverLayer.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SOLVER);
+        solverLayer.setInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE, 128, ConfigKey.LAYER_SOLVER);
+        ConfigResolver.applyAutoRenderDistance(solverLayer, 16);
+        assertEquals(128, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(128, solverLayer.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
+        ConfigResolver.applyAutoRenderDistance(solverLayer, 160);
+        assertEquals(160, solverLayer.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(160, solverLayer.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
+
         ConfigTable table = ConfigTable.defaults();
         int enabledWord = ConfigResolver.packCutoutLodParams(table);
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL, (enabledWord >>> 24) & 0xFF);

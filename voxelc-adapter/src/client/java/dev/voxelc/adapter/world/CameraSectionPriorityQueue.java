@@ -56,17 +56,24 @@ final class CameraSectionPriorityQueue {
     }
 
     double priorityScore(int sx, int sy, int sz) {
-        long distSq = distanceSqToCamera(sx, sy, sz);
-        if (!hasForwardVector || distSq == 0L) {
-            return (double) distSq;
+        if (!hasCameraSection) {
+            return 0.0;
         }
-        double dx = (double) sx - cameraSecX;
-        double dy = (double) sy - cameraSecY;
-        double dz = (double) sz - cameraSecZ;
-        double len = Math.sqrt((double) distSq);
-        double dot = (dx * forwardX + dy * forwardY + dz * forwardZ) / len;
-        double weight = 1.0 - 0.5 * dot + (dot < 0.0 ? -0.5 * dot : 0.0);
-        return distSq * weight;
+        long dx = (long) sx - cameraSecX;
+        long dz = (long) sz - cameraSecZ;
+        long horizDistSq = dx * dx + dz * dz;
+        double topDownBias = Math.clamp(32 - sy, 0, 64) * 0.005;
+        if (!hasForwardVector || horizDistSq == 0L) {
+            return (double) horizDistSq + topDownBias;
+        }
+        double horizFwdLen = Math.hypot(forwardX, forwardZ);
+        if (horizFwdLen <= 1e-4) {
+            return (double) horizDistSq + topDownBias;
+        }
+        double len = Math.sqrt((double) horizDistSq);
+        double dot = (dx * (forwardX / horizFwdLen) + dz * (forwardZ / horizFwdLen)) / len;
+        double weight = 1.0 - 0.35 * dot + (dot < 0.0 ? -0.35 * dot : 0.0);
+        return horizDistSq * weight + topDownBias;
     }
 
     long distanceSqToCamera(int sx, int sy, int sz) {

@@ -18,6 +18,11 @@ def propOrSys = { String dotted, String shortAlias, String fallback ->
             .getOrElse(fallback)
 }
 def compatModsEnabled = Boolean.parseBoolean(propOrSys('voxelc.compatMods', 'compatMods', 'true').trim())
+def automationEnabled = Boolean.parseBoolean(propOrSys('voxelc.automation', 'automation', 'false').trim())
+def perfModsEnabled = Boolean.parseBoolean(propOrSys('voxelc.perfMods', 'perfMods', (!automationEnabled).toString()).trim())
+// Upstream RelativityMC disabled c2me-opts-dfc in final 26.3 c2me-fabric (c2me-ocl only exists for 26.3-snapshot-3);
+// keep c2me-ocl wired opt-in (-Dvoxelc.c2meOcl=true) until upstream publishes a 26.3 release with c2me-opts-dfc.
+def c2meOclEnabled = Boolean.parseBoolean(propOrSys('voxelc.c2meOcl', 'c2meOcl', 'false').trim())
 
 repositories {
     exclusiveContent {
@@ -39,20 +44,32 @@ configurations {
         canBeResolved = true
         transitive = false
     }
+    perfCompatMods {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+    c2meOclCompatMods {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
 }
 
 dependencies {
-    // Dev/test-only compatibility mods (never included in release voxelc.jar or test classpath)
+    // Dev/test-only compatibility & chunkgen performance mods (0 bytes in release voxelc.jar or test classpath)
     compatMods libs.compat.continuity
     compatMods libs.compat.emf
     compatMods libs.compat.etf
+    perfCompatMods libs.compat.c2me
+    perfCompatMods libs.compat.scalablelux
+    c2meOclCompatMods libs.compat.c2me.ocl
 }
 
 def liveShaderDir = providers.systemProperty('voxelc.shaderDir')
         .orElse(providers.gradleProperty('voxelc.shaderDir'))
         .getOrElse(rootProject.file('voxelc-core/src/main/resources/assets/voxelc/shaders').absolutePath)
 
-def automationEnabled = Boolean.parseBoolean(propOrSys('voxelc.automation', 'automation', 'false').trim())
 def explicitWorldName = propOrSys('voxelc.world', 'world', '').trim()
 def autoWorldPropRaw = providers.systemProperty('voxelc.autoWorld')
         .orElse(providers.gradleProperty('voxelc.autoWorld'))
@@ -107,6 +124,20 @@ def buildAddModsArg = { boolean includeDevHarness ->
         configurations.compatMods.files.sort { it.name }.each { File jar ->
             if (!localModNames.contains(jar.name.toLowerCase())) {
                 paths.add(jar.absolutePath)
+            }
+        }
+        if (perfModsEnabled) {
+            configurations.perfCompatMods.files.sort { it.name }.each { File jar ->
+                if (!localModNames.contains(jar.name.toLowerCase())) {
+                    paths.add(jar.absolutePath)
+                }
+            }
+            if (c2meOclEnabled) {
+                configurations.c2meOclCompatMods.files.sort { it.name }.each { File jar ->
+                    if (!localModNames.contains(jar.name.toLowerCase())) {
+                        paths.add(jar.absolutePath)
+                    }
+                }
             }
         }
     }

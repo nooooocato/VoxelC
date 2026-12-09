@@ -155,6 +155,36 @@ class VoxelCControlControllerTest {
         assertEquals(0, hooks.rebuilds.get(), "Cutout LOD master toggle must not force section rebuild");
     }
 
+    @Test
+    void autoRenderDistanceNeverShrinksHardwareClipmapHorizonRegardlessOfCallOrder() {
+        RecordingHooks hooks = new RecordingHooks();
+        ConfigTable config = ConfigTable.defaults();
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+        var solved8Gb = dev.voxelc.core.hardware.AdaptiveParameterSolver.solve(
+                dev.voxelc.testutil.HardwareProbeFixtures.pascal1070());
+        assertEquals(128, solved8Gb.maxFrustumDistance());
+
+        // Order A: tick syncs RD=16 BEFORE Vulkan probe applies 128-chunk baseline
+        controller.applyAutoRenderDistance(16);
+        controller.applyAutoBaseline(solved8Gb);
+        assertEquals(128, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        assertEquals(128, config.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE));
+
+        // Order B: user lowers Vanilla RD to 8 or raises to 32 AFTER baseline -> still keeps 128-chunk horizon!
+        controller.applyAutoRenderDistance(8);
+        assertEquals(128, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        controller.applyAutoRenderDistance(32);
+        assertEquals(128, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+
+        // Order C: mobile TBDR (16-chunk baseline) with RD=12 -> stays at 16 (not 128)!
+        var solvedMobile = dev.voxelc.core.hardware.AdaptiveParameterSolver.solve(
+                dev.voxelc.testutil.HardwareProbeFixtures.armMaliTbdr());
+        VoxelCControlController mobileCtrl = new VoxelCControlController(ConfigTable.defaults(), hooks);
+        mobileCtrl.applyAutoRenderDistance(12);
+        mobileCtrl.applyAutoBaseline(solvedMobile);
+        assertEquals(16, mobileCtrl.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+    }
+
     private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {
         final AtomicInteger rebuilds = new AtomicInteger();
         final AtomicInteger queuedReloads = new AtomicInteger();

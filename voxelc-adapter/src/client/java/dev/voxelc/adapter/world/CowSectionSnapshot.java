@@ -126,9 +126,26 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
      * Captures a microsecond COW snapshot of section {@code (sx, sy, sz)} and its {@code 3×3×3}
      * neighborhood on the main client thread. Returns {@code null} if the center chunk is unloaded.
      */
-    @SuppressWarnings("unchecked")
     public static CowSectionSnapshot capture(
             ClientLevel level,
+            int sx,
+            int sy,
+            int sz,
+            long worldEpoch,
+            long generation
+    ) {
+        return captureWithCenterChunk(level, null, sx, sy, sz, worldEpoch, generation);
+    }
+
+    /**
+     * Captures a microsecond COW snapshot using {@code centerChunkOverride} when invoked from
+     * {@code ClientLevel.unload(LevelChunk)} after {@code ClientChunkCache} already detached the
+     * unloading chunk from its live storage grid.
+     */
+    @SuppressWarnings("unchecked")
+    public static CowSectionSnapshot captureWithCenterChunk(
+            ClientLevel level,
+            LevelChunk centerChunkOverride,
             int sx,
             int sy,
             int sz,
@@ -138,7 +155,9 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         if (level == null) {
             return null;
         }
-        LevelChunk centerChunk = level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
+        LevelChunk centerChunk = centerChunkOverride != null
+                ? centerChunkOverride
+                : level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
         if (centerChunk == null) {
             return null;
         }

@@ -1044,10 +1044,20 @@ public final class VmaVulkanRuntime
         }
     }
 
+    /** Waits for all queues on the logical {@code VkDevice} to become idle before resource teardown. */
+    public void waitDeviceIdle() {
+        if (!closed && device != null) {
+            VK10.vkDeviceWaitIdle(device);
+        }
+    }
+
     @Override
     public void close() {
         if (closed) {
             return;
+        }
+        if (device != null) {
+            VK10.vkDeviceWaitIdle(device);
         }
         closed = true;
         destroyAll();

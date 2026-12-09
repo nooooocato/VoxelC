@@ -921,6 +921,9 @@ public final class GpuRenderSession implements AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
+            if (runtime != null) {
+                runtime.waitDeviceIdle();
+            }
             if (frameLifecycleHook != null) {
                 frameLifecycleHook.close();
                 frameLifecycleHook = null;

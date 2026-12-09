@@ -24,6 +24,9 @@ import net.minecraft.world.item.ItemStack;
 import org.lwjgl.vulkan.VkDevice;
 
 import java.io.IOException;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -66,6 +69,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile String cachedBlockingScreenClass;
     private volatile int cachedVanillaChunksCompiling;
     private volatile String cachedActiveWorldName = "";
+    private volatile int cachedHorizonHoleCount;
+    private long lastHorizonHoleScanFrame = -1L;
 
     /**
      * Creates an instance-scoped automation controller owned by {@code VoxelCClientRuntime}.
@@ -384,6 +389,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         cachedBlockingScreenClass = screen;
         cachedVanillaChunksCompiling = vanillaChunksCompiling(mc);
         cachedActiveWorldName = resolveActiveWorldName(mc);
+        long fi = framePipeline.frameIndex();
+        if (loaded && (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L)) {
+            lastHorizonHoleScanFrame = fi;
+            cachedHorizonHoleCount = framePipeline.horizonStreamer().countEmptyTrackedHorizonColumns(
+                    (sx, sy, sz) -> framePipeline.gpuSession().findResidentSectionSlot(sx, sy, sz) >= 0,
+                    mc.level.getMinSectionY(),
+                    mc.level.getMaxSectionY());
+        } else if (!loaded) {
+            cachedHorizonHoleCount = 0;
+        }
     }
 
     @Override
@@ -450,7 +465,46 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         out.addProperty("busy", actionDispatcher != null && actionDispatcher.isBusy());
         out.addProperty("activeAction", actionDispatcher != null ? actionDispatcher.activeActionName() : "");
+        out.add("hostTelemetry", buildHostTelemetryJson(mc));
         return out.toString();
+    }
+
+    private JsonObject buildHostTelemetryJson(Minecraft mc) {
+        JsonObject host = new JsonObject();
+        host.addProperty("timestampNanos", System.nanoTime());
+        ThreadMXBean tmx = ManagementFactory.getThreadMXBean();
+        host.addProperty("liveThreadCount", tmx.getThreadCount());
+        long allocBytes = 0L;
+        if (tmx instanceof com.sun.management.ThreadMXBean sunTmx && sunTmx.isThreadAllocatedMemorySupported()) {
+            long[] ids = tmx.getAllThreadIds();
+            long[] perThread = sunTmx.getThreadAllocatedBytes(ids);
+            for (long b : perThread) {
+                if (b > 0L) {
+                    allocBytes += b;
+                }
+            }
+        }
+        host.addProperty("totalAllocatedBytes", allocBytes);
+        long gcCount = 0L;
+        long gcTimeMs = 0L;
+        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+            long c = gc.getCollectionCount();
+            long t = gc.getCollectionTime();
+            if (c > 0L) gcCount += c;
+            if (t > 0L) gcTimeMs += t;
+        }
+        host.addProperty("gcCollectionCount", gcCount);
+        host.addProperty("gcCollectionTimeMs", gcTimeMs);
+        var disk = framePipeline.vclodDiskCache();
+        host.addProperty("vclodBytesWritten", disk.totalBytesWritten());
+        host.addProperty("vclodBytesGenerated", disk.totalBytesGenerated());
+        host.addProperty("vclodDiskWrites", disk.totalDiskWrites());
+        host.addProperty("vclodDirtyRegions", disk.pendingDirtyRegionCount());
+        var horizon = framePipeline.horizonStreamer();
+        host.addProperty("horizonColumnCount", horizon.trackedHorizonColumnCount());
+        host.addProperty("horizonHoleCount", cachedHorizonHoleCount);
+        host.addProperty("residentSections", framePipeline.residentSections());
+        return host;
     }
 
     @Override

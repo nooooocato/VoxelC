@@ -94,6 +94,38 @@ public final class VclodHorizonStreamer {
         horizonColumns.remove(ChunkResidencyTable.packColumnPos(sectionX, sectionZ));
     }
 
+    /** Returns the number of currently tracked out-of-RD horizon chunk columns. */
+    public int trackedHorizonColumnCount() {
+        return horizonColumns.size();
+    }
+
+    /**
+     * Counts tracked horizon columns that currently have zero GPU-resident sections across
+     * {@code [minSecY..maxSecY]} (used by {@code e2a-live} to detect permanent horizon holes).
+     */
+    public int countEmptyTrackedHorizonColumns(
+            ResidentSectionPredicate residentPredicate, int minSecY, int maxSecY) {
+        if (residentPredicate == null || horizonColumns.isEmpty() || maxSecY < minSecY) {
+            return 0;
+        }
+        int holes = 0;
+        for (long colKey : horizonColumns) {
+            int cx = (int) (colKey >>> 32);
+            int cz = (int) colKey;
+            boolean anyResident = false;
+            for (int sy = minSecY; sy <= maxSecY; sy++) {
+                if (residentPredicate.isResident(cx, sy, cz)) {
+                    anyResident = true;
+                    break;
+                }
+            }
+            if (!anyResident) {
+                holes++;
+            }
+        }
+        return holes;
+    }
+
     /**
      * Handles {@code ClientLevel.unload(LevelChunk)} at {@code @At("HEAD")}: if the unloading chunk
      * still lies inside the Clipmap horizon, retains its GPU visibility by transitioning non-air

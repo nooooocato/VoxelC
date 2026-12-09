@@ -19,7 +19,15 @@ def propOrSys = { String dotted, String shortAlias, String fallback ->
 }
 def compatModsEnabled = Boolean.parseBoolean(propOrSys('voxelc.compatMods', 'compatMods', 'true').trim())
 def automationEnabled = Boolean.parseBoolean(propOrSys('voxelc.automation', 'automation', 'false').trim())
-def perfModsEnabled = Boolean.parseBoolean(propOrSys('voxelc.perfMods', 'perfMods', (!automationEnabled).toString()).trim())
+// Keep perfCompatMods (c2me, scalablelux) strictly default-OFF; opt-in via -Dvoxelc.perfCompat=true for dual-matrix testing.
+def perfCompatProp = providers.systemProperty('voxelc.perfCompat')
+        .orElse(providers.gradleProperty('voxelc.perfCompat'))
+        .orElse(providers.gradleProperty('perfCompat'))
+        .orElse(providers.systemProperty('voxelc.perfMods'))
+        .orElse(providers.gradleProperty('voxelc.perfMods'))
+        .orElse(providers.gradleProperty('perfMods'))
+        .getOrElse('false')
+def perfModsEnabled = Boolean.parseBoolean(perfCompatProp.trim())
 // Upstream RelativityMC disabled c2me-opts-dfc in final 26.3 c2me-fabric (c2me-ocl only exists for 26.3-snapshot-3);
 // keep c2me-ocl wired opt-in (-Dvoxelc.c2meOcl=true) until upstream publishes a 26.3 release with c2me-opts-dfc.
 def c2meOclEnabled = Boolean.parseBoolean(propOrSys('voxelc.c2meOcl', 'c2meOcl', 'false').trim())

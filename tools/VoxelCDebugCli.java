@@ -159,6 +159,7 @@ public final class VoxelCDebugCli {
                 case "probe" -> ProbeCommand.handleProbe(http, port, subArgs, out, err);
                 case "semantic-probe" -> ProbeCommand.handleSemanticProbe(http, port, subArgs, out, err);
                 case "e2a-run" -> ProbeCommand.handleE2aRun(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
+                case "e2a-live" -> E2aLiveCommand.handleE2aLive(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
                 case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
                 default -> {

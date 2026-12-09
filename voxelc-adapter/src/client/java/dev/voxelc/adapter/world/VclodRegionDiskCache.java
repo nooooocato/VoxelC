@@ -81,6 +81,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private long bytesWrittenInWindow;
     private final AtomicLong totalDiskWrites = new AtomicLong();
     private final AtomicLong totalBytesWritten = new AtomicLong();
+    private final AtomicLong totalBytesGenerated = new AtomicLong();
     private final AtomicLong skippedUnchangedWrites = new AtomicLong();
 
     public VclodRegionDiskCache(Path cacheDir) {
@@ -209,6 +210,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
         VclodRegionScopeState scope = this.activeScope;
         RegionRamState reg = scope.getOrCreateRegion(rx, rz, rKey);
+        totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
         synchronized (reg.stateLock) {
             reg.writeVersion++;
             VclodCodec.RegionEntry prev = reg.byKey.put(subKey, entry);
@@ -454,14 +456,23 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return totalBytesWritten.get();
     }
 
+    public long totalBytesGenerated() {
+        return totalBytesGenerated.get();
+    }
+
     public long skippedUnchangedWrites() {
         return skippedUnchangedWrites.get();
     }
 
     @Override
     public void close() {
+        long startNs = System.nanoTime();
         flushAllSync();
         ioWorker.close();
+        double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
+        LOGGER.info("VoxelC .vclod cache closed in {} ms (written={} B, generated={} B, writes={}).",
+                String.format(java.util.Locale.ROOT, "%.2f", elapsedMs),
+                totalBytesWritten.get(), totalBytesGenerated.get(), totalDiskWrites.get());
     }
 
     private VclodRegionScopeState getOrCreateScope(String sanitizedScopeId) {

@@ -148,8 +148,10 @@ public final class ProbeCommand {
         String compareBody = "";
         int maxHotVgpr = 0;
         long maxLocalMemBytes = 0L;
-        boolean fixedFlightOk = true;
-        boolean randomFlightOk = true;
+        boolean fixedFlightOk = skipFlight;
+        boolean randomFlightOk = skipFlight;
+        boolean determinismOk = !doubleDeterminism;
+        boolean compareOk = !compareVanilla;
         boolean runPassed = false;
         boolean teardownVerified = false;
         try {
@@ -176,15 +178,14 @@ public final class ProbeCommand {
             probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
             boolean probeOk = isProbeOk(probeBody);
 
-            if (!skipFlight && probeOk) {
+            if (!skipFlight) {
                 fixedFlightBody = runFlightLeg(http, livePort, 0.0, 0.0, 0.75, "e2a_fixed_flight");
                 fixedFlightOk = isProbeOk(fixedFlightBody);
                 randomFlightBody = runFlightLeg(http, livePort, randomYawDeg, randomMove[0], randomMove[1], "e2a_random_flight");
                 randomFlightOk = isProbeOk(randomFlightBody);
             }
 
-            boolean determinismOk = true;
-            if (doubleDeterminism && probeOk) {
+            if (doubleDeterminism) {
                 String detReq = "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":0.0,\"settle\":\"steady\","
                         + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":\"e2a_det\"}";
                 String r1 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
@@ -193,7 +194,6 @@ public final class ProbeCommand {
                 probeHash2 = extractStr(r2, "statsHash", "");
                 determinismOk = !h1.isEmpty() && h1.equals(probeHash2);
             }
-            boolean compareOk = true;
             if (compareVanilla) {
                 compareBody = VoxelCDebugCli.post(http, livePort, "/api/capture/run",
                         "{\"mode\":\"compare\",\"oracle\":\"vanilla\",\"label\":\"e2a_vanilla\",\"name\":\"e2a_vanilla\",\"autoXRay\":false}",

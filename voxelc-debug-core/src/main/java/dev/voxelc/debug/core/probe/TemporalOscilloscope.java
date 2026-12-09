@@ -49,12 +49,19 @@ public final class TemporalOscilloscope {
             int colorBpp,
             ByteBuffer depthBuf,
             int depthOffset,
+            boolean bottomUp,
             FrameMeta meta
     ) {
-        /** Convenience constructor for 4-byte {@code RGBA8} color buffers. */
+        /** Convenience constructor for top-down 4-byte {@code RGBA8} color buffers (L0 tests). */
         public FrameSample(int burstIndex, int width, int height, ByteBuffer colorBuf, int colorOffset,
                            ByteBuffer depthBuf, int depthOffset, FrameMeta meta) {
-            this(burstIndex, width, height, colorBuf, colorOffset, 4, depthBuf, depthOffset, meta);
+            this(burstIndex, width, height, colorBuf, colorOffset, 4, depthBuf, depthOffset, false, meta);
+        }
+
+        /** Convenience constructor for GPU {@code bottomUp} color/depth slabs. */
+        public FrameSample(int burstIndex, int width, int height, ByteBuffer colorBuf, int colorOffset, int colorBpp,
+                           ByteBuffer depthBuf, int depthOffset, FrameMeta meta) {
+            this(burstIndex, width, height, colorBuf, colorOffset, colorBpp, depthBuf, depthOffset, true, meta);
         }
     }
 
@@ -103,33 +110,105 @@ public final class TemporalOscilloscope {
             FrameSample cur = frames.get(k);
             FrameSample next = frames.get(k + 1);
             FrameSample next2 = (k + 2 < n) ? frames.get(k + 2) : null;
-            int pxCount = cur.width() * cur.height();
-            boolean sameTick = prev.meta().gameTick() == cur.meta().gameTick()
-                    && cur.meta().gameTick() == next.meta().gameTick();
-            int dropPx = 0;
-            int blinkPx = 0;
-            for (int p = 0; p < pxCount; p++) {
-                float z0 = depthAt(prev, p);
-                float z1 = depthAt(cur, p);
-                float z2 = depthAt(next, p);
-                if (z0 > Z_EPS && z1 <= Z_EPS && (z2 > Z_EPS || (next2 != null && depthAt(next2, p) > Z_EPS))) {
-                    dropPx++;
-                } else if (sameTick) {
-                    int l0 = lumaAt(prev, p);
-                    int l1 = lumaAt(cur, p);
-                    int l2 = lumaAt(next, p);
-                    if (Math.abs(l1 - l0) >= ABA_LUMA_SPIKE && Math.abs(l2 - l0) <= ABA_LUMA_RETURN) {
-                        blinkPx++;
-                    }
-                }
+            boolean rotating = isRotating(prev.meta(), cur.meta()) || isRotating(cur.meta(), next.meta());
+            boolean translating = isTranslating(prev.meta(), cur.meta()) || isTranslating(cur.meta(), next.meta());
+            int hits;
+            if (!rotating && !translating) {
+                hits = evalStationaryAba(prev, cur, next, next2);
+            } else if (!translating) {
+                hits = evalRotationalDepthDropout(prev, cur, next);
+            } else {
+                hits = evalFlightTileDropout(prev, cur, next);
             }
-            int hits = (dropPx >= ABA_CLUSTER_MIN_PX ? dropPx : 0) + (blinkPx >= ABA_CLUSTER_MIN_PX ? blinkPx : 0);
             if (hits > 0) {
                 total += hits;
                 flagged.add(k);
             }
         }
         return total;
+    }
+
+    private static int evalStationaryAba(FrameSample prev, FrameSample cur, FrameSample next, FrameSample next2) {
+        int pxCount = cur.width() * cur.height();
+        boolean sameTick = prev.meta().gameTick() == cur.meta().gameTick()
+                && cur.meta().gameTick() == next.meta().gameTick();
+        int dropPx = 0;
+        int blinkPx = 0;
+        for (int p = 0; p < pxCount; p++) {
+            float z0 = depthAt(prev, p);
+            float z1 = depthAt(cur, p);
+            float z2 = depthAt(next, p);
+            if (z0 > Z_EPS && z1 <= Z_EPS && (z2 > Z_EPS || (next2 != null && depthAt(next2, p) > Z_EPS))) {
+                dropPx++;
+            } else if (sameTick) {
+                int l0 = lumaAt(prev, p);
+                int l1 = lumaAt(cur, p);
+                int l2 = lumaAt(next, p);
+                if (Math.abs(l1 - l0) >= ABA_LUMA_SPIKE && Math.abs(l2 - l0) <= ABA_LUMA_RETURN) {
+                    blinkPx++;
+                }
+            }
+        }
+        return (dropPx >= ABA_CLUSTER_MIN_PX ? dropPx : 0) + (blinkPx >= ABA_CLUSTER_MIN_PX ? blinkPx : 0);
+    }
+
+    private static int evalRotationalDepthDropout(FrameSample prev, FrameSample cur, FrameSample next) {
+        int w = cur.width(), h = cur.height();
+        double focal = (h * 0.5) / Math.tan(Math.toRadians(Math.max(10f, cur.meta().fovDeg())) * 0.5);
+        double cx = w * 0.5, cy = h * 0.5;
+        double[] bc = cameraBasis(cur.meta().yawDeg(), cur.meta().pitchDeg());
+        double[] bp = cameraBasis(prev.meta().yawDeg(), prev.meta().pitchDeg());
+        double[] bn = cameraBasis(next.meta().yawDeg(), next.meta().pitchDeg());
+        int drops = 0;
+        for (int bufY = 0; bufY < h; bufY++) {
+            int scrY = cur.bottomUp() ? (h - 1 - bufY) : bufY;
+            double yn = -(scrY + 0.5 - cy) / focal;
+            int row = bufY * w;
+            for (int x = 0; x < w; x++) {
+                if (depthAt(cur, row + x) > Z_EPS) continue;
+                double xn = (x + 0.5 - cx) / focal;
+                double wx = bc[6] + xn * bc[0] + yn * bc[3];
+                double wy = bc[7] + xn * bc[1] + yn * bc[4];
+                double wz = bc[8] + xn * bc[2] + yn * bc[5];
+                if (projectsToSolid3x3(prev, bp, wx, wy, wz, focal, cx, cy, w, h)
+                        && projectsToSolid3x3(next, bn, wx, wy, wz, focal, cx, cy, w, h)) {
+                    drops++;
+                }
+            }
+        }
+        return drops >= ABA_CLUSTER_MIN_PX ? drops : 0;
+    }
+
+    private static int evalFlightTileDropout(FrameSample prev, FrameSample cur, FrameSample next) {
+        int w = cur.width(), h = cur.height();
+        int dropPx = 0;
+        for (int ty = 0; ty + 8 <= h; ty += 8) {
+            for (int tx = 0; tx + 8 <= w; tx += 8) {
+                boolean tileDrop = true;
+                for (int dy = 0; dy < 8 && tileDrop; dy++) {
+                    int row = (ty + dy) * w + tx;
+                    for (int dx = 0; dx < 8; dx++) {
+                        int p = row + dx;
+                        if (!(depthAt(prev, p) > Z_EPS && depthAt(cur, p) <= Z_EPS && depthAt(next, p) > Z_EPS)) {
+                            tileDrop = false;
+                            break;
+                        }
+                    }
+                }
+                if (tileDrop) dropPx += 64;
+            }
+        }
+        return dropPx >= ABA_CLUSTER_MIN_PX ? dropPx : 0;
+    }
+
+    private static boolean isRotating(FrameMeta a, FrameMeta b) {
+        return Math.abs(wrapDeltaDeg(b.yawDeg() - a.yawDeg())) >= 0.05f
+                || Math.abs(b.pitchDeg() - a.pitchDeg()) >= 0.05f;
+    }
+
+    private static boolean isTranslating(FrameMeta a, FrameMeta b) {
+        double dx = b.posX() - a.posX(), dy = b.posY() - a.posY(), dz = b.posZ() - a.posZ();
+        return (dx * dx + dy * dy + dz * dz) >= 1e-4;
     }
 
     private static int evalRotationalHole(List<FrameSample> frames, TreeSet<Integer> flagged) {
@@ -169,15 +248,16 @@ public final class TemporalOscilloscope {
             bm[m] = cameraBasis(fm.yawDeg(), fm.pitchDeg());
         }
         int holes = 0;
-        for (int y = 0; y < h; y++) {
-            boolean inYBand = (dPitch > 0.05f && y >= h - bandH) || (dPitch < -0.05f && y < bandH);
-            double yn = -(y + 0.5 - cy) / focal;
+        for (int bufY = 0; bufY < h; bufY++) {
+            int scrY = cur.bottomUp() ? (h - 1 - bufY) : bufY;
+            boolean inYBand = (dPitch > 0.05f && scrY >= h - bandH) || (dPitch < -0.05f && scrY < bandH);
+            double yn = -(scrY + 0.5 - cy) / focal;
             for (int x = 0; x < w; x++) {
                 boolean inXBand = (dYaw > 0.05f && x >= w - bandW) || (dYaw < -0.05f && x < bandW);
                 if (!inXBand && !inYBand) {
                     continue;
                 }
-                if (depthAt(cur, y * w + x) > Z_EPS) {
+                if (depthAt(cur, bufY * w + x) > Z_EPS) {
                     continue;
                 }
                 double xn = (x + 0.5 - cx) / focal;
@@ -196,18 +276,24 @@ public final class TemporalOscilloscope {
             List<FrameSample> frames, int k, double[][] bm,
             double wx, double wy, double wz, double focal, double cx, double cy, int w, int h) {
         for (int m = 0; m < bm.length; m++) {
-            double[] b = bm[m];
-            double zProj = wx * b[6] + wy * b[7] + wz * b[8];
-            if (zProj <= 1e-5) {
-                continue;
-            }
-            int ix = (int) Math.floor(cx + focal * ((wx * b[0] + wy * b[1] + wz * b[2]) / zProj));
-            int iy = (int) Math.floor(cy - focal * ((wx * b[3] + wy * b[4] + wz * b[5]) / zProj));
-            if (ix >= 1 && ix < w - 1 && iy >= 1 && iy < h - 1 && isSolid3x3(frames.get(k + 1 + m), ix, iy)) {
+            if (projectsToSolid3x3(frames.get(k + 1 + m), bm[m], wx, wy, wz, focal, cx, cy, w, h)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean projectsToSolid3x3(
+            FrameSample target, double[] b, double wx, double wy, double wz,
+            double focal, double cx, double cy, int w, int h) {
+        double zProj = wx * b[6] + wy * b[7] + wz * b[8];
+        if (zProj <= 1e-5) {
+            return false;
+        }
+        int ix = (int) Math.floor(cx + focal * ((wx * b[0] + wy * b[1] + wz * b[2]) / zProj));
+        int scrIy = (int) Math.floor(cy - focal * ((wx * b[3] + wy * b[4] + wz * b[5]) / zProj));
+        int bufIy = target.bottomUp() ? (h - 1 - scrIy) : scrIy;
+        return ix >= 1 && ix < w - 1 && bufIy >= 1 && bufIy < h - 1 && isSolid3x3(target, ix, bufIy);
     }
 
     private static boolean isSolid3x3(FrameSample f, int cx, int cy) {

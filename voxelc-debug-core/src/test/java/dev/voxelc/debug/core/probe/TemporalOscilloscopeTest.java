@@ -141,6 +141,45 @@ class TemporalOscilloscopeTest {
         assertFalse(rHole.passed(), "Leading-edge rotational hole on frame 3 must fail Red");
         assertTrue(rHole.rotationalHoleCount() >= 32);
         assertTrue(rHole.flaggedFrames().contains(3));
+
+        // 3. Bottom-up GPU framebuffer with pitch=+14deg + rotating textured colors -> 0% FP on both abaFlicker & rotationalHole
+        ProbeSpec fullSweepSpec = ProbeSpec.fromJson(
+                "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":6.0,\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"]}");
+        List<TemporalOscilloscope.FrameSample> bottomUpSweep = new ArrayList<>();
+        for (int k = 0; k < 8; k++) {
+            float yaw = 35.0f + k * yawStep;
+            ByteBuffer topDownDepth = renderSyntheticMountainDepth(W, H, yaw, 14.0f, FOV, -1, 0);
+            ByteBuffer bottomUpDepth = flipRows(topDownDepth, W, H);
+            ByteBuffer noisyColor = ByteBuffer.allocate(W * H * 4);
+            for (int y = 0; y < H; y++) {
+                for (int x = 0; x < W; x++) {
+                    int stripe = (((x + k * 7) ^ y) & 1) == 0 ? 70 : 190;
+                    noisyColor.put((byte) stripe).put((byte) stripe).put((byte) 140).put((byte) 255);
+                }
+            }
+            noisyColor.rewind();
+            bottomUpSweep.add(new TemporalOscilloscope.FrameSample(
+                    k, W, H, noisyColor, 0, 4, bottomUpDepth, 0, true,
+                    new TemporalOscilloscope.FrameMeta(k, 500L, false, 0, yaw, 14.0f, FOV, 0, 118, 0, 0f, 0f)));
+        }
+        TemporalOscilloscope.Report rBottomUp = TemporalOscilloscope.evaluate(fullSweepSpec, bottomUpSweep, List.of());
+        assertTrue(rBottomUp.passed(), "Bottom-up pitched yaw sweep over textured terrain must yield 0 FP: " + rBottomUp.summary());
+        assertEquals(0, rBottomUp.abaFlickerCount());
+        assertEquals(0, rBottomUp.rotationalHoleCount());
+    }
+
+    private static ByteBuffer flipRows(ByteBuffer src, int w, int h) {
+        ByteBuffer dst = ByteBuffer.allocate(w * h * 4).order(ByteOrder.LITTLE_ENDIAN);
+        int rowBytes = w * 4;
+        for (int y = 0; y < h; y++) {
+            int srcOff = (h - 1 - y) * rowBytes;
+            int dstOff = y * rowBytes;
+            for (int i = 0; i < rowBytes; i++) {
+                dst.put(dstOff + i, src.get(srcOff + i));
+            }
+        }
+        dst.rewind();
+        return dst;
     }
 
     @Test

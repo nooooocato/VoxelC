@@ -640,15 +640,28 @@ public final class ClientCaptureService {
         long tick = mc != null && mc.level != null ? mc.level.getGameTime() : 0L;
         float yaw = 0f, pitch = 0f, fov = 70f;
         double px = 0, py = 0, pz = 0;
-        if (mc != null && mc.player != null) {
+        var cam = framePipeline.frameContext().cameraFrame();
+        if (cam != null) {
+            yaw = (float) Math.toDegrees(Math.atan2(-cam.forwardX(), cam.forwardZ()));
+            pitch = (float) Math.toDegrees(Math.asin(Math.clamp(-cam.forwardY(), -1.0f, 1.0f)));
+            px = cam.camPosX();
+            py = cam.camPosY();
+            pz = cam.camPosZ();
+            var vp = cam.camRelViewProj();
+            double fyNorm = Math.sqrt((double) vp.m01() * vp.m01()
+                    + (double) vp.m11() * vp.m11() + (double) vp.m21() * vp.m21());
+            if (Double.isFinite(fyNorm) && fyNorm > 1e-4) {
+                fov = (float) Math.toDegrees(2.0 * Math.atan(1.0 / fyNorm));
+            }
+        } else if (mc != null && mc.player != null) {
             yaw = mc.player.getYRot();
             pitch = mc.player.getXRot();
             px = mc.player.getX();
             py = mc.player.getY();
             pz = mc.player.getZ();
-        }
-        if (mc != null && mc.options != null) {
-            fov = mc.options.fov().get();
+            if (mc.options != null) {
+                fov = mc.options.fov().get();
+            }
         }
         ClientAutomationController host = activeProbeHost;
         int pending = host != null ? host.currentTerrainPendingCount() : 0;

@@ -273,10 +273,16 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         List<Path> written = new ArrayList<>(indices.size());
         for (int idx : indices) {
             TemporalOscilloscope.FrameSample s = samples.get(idx);
-            BufferedImage img = new BufferedImage(s.width(), s.height(), BufferedImage.TYPE_INT_ARGB);
+            int w = s.width();
+            int h = s.height();
+            BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
             int[] dst = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
-            for (int p = 0; p < dst.length; p++) {
-                dst[p] = TemporalOscilloscope.rgb8At(s, p);
+            for (int gpuY = 0; gpuY < h; gpuY++) {
+                int dstRow = (s.bottomUp() ? (h - 1 - gpuY) : gpuY) * w;
+                int srcRow = gpuY * w;
+                for (int x = 0; x < w; x++) {
+                    dst[dstRow + x] = TemporalOscilloscope.rgb8At(s, srcRow + x);
+                }
             }
             Path p = outDir.resolve(String.format(java.util.Locale.ROOT, "anomaly_frame_%03d.png", idx));
             ImageIO.write(img, "png", p.toFile());

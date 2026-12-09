@@ -22,6 +22,9 @@ public final class WorldStreamingScheduler {
     /** Near-camera Chebyshev radius (in sections) unconditionally promoted to immediate tier. */
     public static final int IMMEDIATE_EDIT_RADIUS_SECTIONS = 2;
 
+    /** Minimum full-detail {@code LOD 0} radius (in blocks) around an underground / spectator camera. */
+    public static final double UNDERGROUND_MIN_LOD0_RADIUS_BLOCKS = 192.0;
+
     /** Maximum batch size supported by internal zero-allocation selection scratch arrays. */
     public static final int MAX_POLL_BATCH = 64;
 
@@ -35,13 +38,14 @@ public final class WorldStreamingScheduler {
     private final VelocityPredictor velocityPredictor;
     private LodRingSelector lodRingSelector;
 
-    private double camX;
-    private double camY;
-    private double camZ;
-    private int camSecX;
-    private int camSecY;
-    private int camSecZ;
-    private float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f};
+    private volatile double camX;
+    private volatile double camY;
+    private volatile double camZ;
+    private volatile int camSecX;
+    private volatile int camSecY;
+    private volatile int camSecZ;
+    private volatile boolean cameraSubterranean;
+    private volatile float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f};
     private final float[] frustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private boolean hasFrustumPlanes;
     private double angularVelocityDegPerSec;
@@ -174,6 +178,9 @@ public final class WorldStreamingScheduler {
         this.camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         this.camSecY = Math.floorDiv((int) Math.floor(camY), 16);
         this.camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        int camColTopSy = residency.columnTopSectionY(this.camSecX, this.camSecZ);
+        this.cameraSubterranean = camColTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+                && this.camSecY < camColTopSy - 1;
         velocityPredictor.update(camX, camY, camZ, dtSeconds);
         if (clipmapRingRadiiBlocks != null && clipmapRingRadiiBlocks.length >= 4) {
             this.lodRingRadiiBlocks = clipmapRingRadiiBlocks;
@@ -190,7 +197,7 @@ public final class WorldStreamingScheduler {
             double dx = camX - lastReconcileCamX;
             double dy = camY - lastReconcileCamY;
             double dz = camZ - lastReconcileCamZ;
-            movedEnough = (dx * dx + dy * dy + dz * dz) >= 4.0;
+            movedEnough = (dx * dx + dy * dy + dz * dz) >= 256.0;
         }
         if (!ringsChanged && !movedEnough) {
             return 0;
@@ -206,13 +213,21 @@ public final class WorldStreamingScheduler {
         int sx = ChunkResidencyTable.unpackX(key);
         int sy = ChunkResidencyTable.unpackY(key);
         int sz = ChunkResidencyTable.unpackZ(key);
+        int current = residentLod & 0x7;
+        int target = currentTargetLodForSection(sx, sy, sz, current) & 0x7;
+        return isEmpty ? (target < current) : (target != current);
+    }
+
+    /** Thread-safe live target LOD evaluation for section {@code (sx, sy, sz)} relative to current camera. */
+    public byte currentTargetLodForSection(int sx, int sy, int sz, int currentLod) {
         double dx = (sx << 4) + 8.0 - camX;
         double dy = (sy << 4) + 8.0 - camY;
         double dz = (sz << 4) + 8.0 - camZ;
-        double dist3dBlocks = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        int current = residentLod & 0x7;
-        int target = selectTargetLod(dist3dBlocks, current) & 0x7;
-        return isEmpty ? (target < current) : (target != current);
+        double effectiveDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (cameraSubterranean && effectiveDist <= UNDERGROUND_MIN_LOD0_RADIUS_BLOCKS) {
+            return 0;
+        }
+        return selectTargetLod(effectiveDist, currentLod);
     }
 
     /** Records that chunk column {@code (chunkX, chunkZ)} loaded with sections {@code [minSecY..maxSecY]}. */
@@ -287,6 +302,7 @@ public final class WorldStreamingScheduler {
         velocityPredictor.reset();
         hasFrustumPlanes = false;
         hasCamForward = false;
+        cameraSubterranean = false;
         angularVelocityDegPerSec = 0.0;
         lastReconcileCamX = Double.NaN;
         lastReconcileCamY = Double.NaN;
@@ -420,12 +436,8 @@ public final class WorldStreamingScheduler {
         double centerX = (sx << 4) + 8.0;
         double centerY = (sy << 4) + 8.0;
         double centerZ = (sz << 4) + 8.0;
-        double dxCam = centerX - camX;
-        double dyCam = centerY - camY;
-        double dzCam = centerZ - camZ;
-        double dist3dBlocks = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
         int currentLodForHysteresis = residency.hasGpuSlot(key) ? (residentLod & 0x7) : -1;
-        byte targetLod = selectTargetLod(dist3dBlocks, currentLodForHysteresis);
+        byte targetLod = currentTargetLodForSection(sx, sy, sz, currentLodForHysteresis);
 
         long score = computePriorityScore(
                 sx, sy, sz, centerX, centerY, centerZ, flags, targetLod);

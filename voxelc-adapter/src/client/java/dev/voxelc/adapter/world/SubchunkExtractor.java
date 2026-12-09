@@ -581,10 +581,63 @@ public final class SubchunkExtractor {
             }
         }
 
+        sealUnloadedHorizontalBorders(source.residentNeighborMask(), solidOpaque, aoSolid, lightBlocking);
         PhysicalCutoutLodClassifier.computeShellDepthField(volumetricCutout, scratch.shellDepth);
         PhysicalCutoutLodClassifier.computeVineChainMetrics(
                 vineCore, scratch.vineRankFromTop, scratch.vineBelowCount);
         return solidVoxelCount;
+    }
+
+    private static void sealUnloadedHorizontalBorders(
+            int residentNeighborMask,
+            boolean[] solidOpaque,
+            boolean[] aoSolid,
+            boolean[] lightBlocking
+    ) {
+        int horizMask = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5);
+        if ((residentNeighborMask & horizMask) == horizMask) {
+            return;
+        }
+        if ((residentNeighborMask & (1 << 0)) == 0) {
+            sealHorizontalBorderPlane(true, 15, 16, solidOpaque, aoSolid, lightBlocking);
+        }
+        if ((residentNeighborMask & (1 << 1)) == 0) {
+            sealHorizontalBorderPlane(true, 0, -1, solidOpaque, aoSolid, lightBlocking);
+        }
+        if ((residentNeighborMask & (1 << 4)) == 0) {
+            sealHorizontalBorderPlane(false, 15, 16, solidOpaque, aoSolid, lightBlocking);
+        }
+        if ((residentNeighborMask & (1 << 5)) == 0) {
+            sealHorizontalBorderPlane(false, 0, -1, solidOpaque, aoSolid, lightBlocking);
+        }
+    }
+
+    private static void sealHorizontalBorderPlane(
+            boolean alongX,
+            int innerCoord,
+            int haloCoord,
+            boolean[] solidOpaque,
+            boolean[] aoSolid,
+            boolean[] lightBlocking
+    ) {
+        for (int y = -1; y <= 15; y++) {
+            for (int u = 0; u < 16; u++) {
+                int innerNow = alongX
+                        ? VoxelCoords.paddedIndex(innerCoord, y, u)
+                        : VoxelCoords.paddedIndex(u, y, innerCoord);
+                int innerUp = alongX
+                        ? VoxelCoords.paddedIndex(innerCoord, y + 1, u)
+                        : VoxelCoords.paddedIndex(u, y + 1, innerCoord);
+                if (solidOpaque[innerNow] && solidOpaque[innerUp]) {
+                    int halo = alongX
+                            ? VoxelCoords.paddedIndex(haloCoord, y, u)
+                            : VoxelCoords.paddedIndex(u, y, haloCoord);
+                    solidOpaque[halo] = true;
+                    aoSolid[halo] = true;
+                    lightBlocking[halo] = true;
+                }
+            }
+        }
     }
 
     private static int runPass2LightGrid(

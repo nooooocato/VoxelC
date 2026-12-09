@@ -36,6 +36,10 @@ public final class CowSectionStreamDriver {
 
     /** Maximum COW snapshots captured on the main client thread per frame. */
     public static final int DEFAULT_MAX_SNAPSHOTS_PER_FRAME = 32;
+    /** Minimum COW snapshots guaranteed per frame before enforcing the main-thread capture time budget. */
+    private static final int MIN_SNAPSHOTS_PER_FRAME = 4;
+    /** Soft main-thread COW snapshot capture time budget ({@code 1.25 ms}) preventing 10+ ms spikes. */
+    private static final long MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS = 1_250_000L;
 
     private static final int[] FACE_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] FACE_DY = {0, 0, 1, -1, 0, 0};
@@ -278,41 +282,74 @@ public final class CowSectionStreamDriver {
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecY = Math.floorDiv((int) Math.floor(camY), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        int levelMinSecY = level.getMinSectionY();
+        int levelMaxSecY = level.getMaxSectionY();
         long epoch = scheduler.worldEpoch();
         long compileStartNanos = Util.getNanos();
+        VclodRegionDiskCache diskCache = this.vclodDiskCache;
         int dispatched = 0;
 
         for (int i = 0; i < polled; i++) {
+            int flags = batchFlags[i];
+            boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
+            if (!highPrio && dispatched >= MIN_SNAPSHOTS_PER_FRAME
+                    && (Util.getNanos() - compileStartNanos) >= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS) {
+                for (int j = i; j < polled; j++) {
+                    scheduler.onSectionCancelled(batchKeys[j], epoch, batchGens[j], batchFlags[j]);
+                }
+                break;
+            }
+
             long key = batchKeys[i];
             int sx = ChunkResidencyTable.unpackX(key);
             int sy = ChunkResidencyTable.unpackY(key);
             int sz = ChunkResidencyTable.unpackZ(key);
             byte targetLod = batchLods[i];
-            int flags = batchFlags[i];
             long gen = batchGens[i];
 
-            CowSectionSnapshot snapshot = CowSectionSnapshot.capture(level, sx, sy, sz, epoch, gen);
-            if (snapshot == null) {
+            LevelChunk centerChunk = level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
+            if (centerChunk == null || sy < levelMinSecY || sy > levelMaxSecY) {
                 scheduler.residency().removeSection(key);
                 continue;
             }
-            if (snapshot.centerOnlyAir()) {
+            LevelChunkSection[] chunkSections = centerChunk.getSections();
+            int secIdx = level.getSectionIndexFromSectionY(sy);
+            LevelChunkSection centerSec = (secIdx >= 0 && secIdx < chunkSections.length) ? chunkSections[secIdx] : null;
+            if (centerSec == null || centerSec.hasOnlyAir()) {
                 if (!scheduler.residency().hasGpuSlot(key)) {
                     scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
                     continue;
                 }
-                // Previously resident section became all-air: push empty section through upload queue to evict GPU slot!
                 coordinator.enqueueSection(sx, sy, sz, true, compileStartNanos, () -> EMPTY_AIR_SECTION);
                 dispatched++;
                 continue;
             }
 
-            int chebCam = Math.max(Math.abs(sx - camSecX),
-                    Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
-            boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
             boolean bypassDiskCache = (flags & (ChunkResidencyTable.DIRTY_HIGH_PRIORITY
                     | ChunkResidencyTable.DIRTY_LIGHT
                     | ChunkResidencyTable.DIRTY_BIOME)) != 0;
+            if (targetLod > 0 && !bypassDiskCache && diskCache != null) {
+                VclodCodec.RegionEntry ramHit = diskCache.findSectionInRam(key, targetLod);
+                if (ramHit != null) {
+                    coordinator.enqueuePackedSection(
+                            sx, sy, sz, false, compileStartNanos,
+                            () -> BackgroundSectionPacker.packVclodEntry(ramHit));
+                    dispatched++;
+                    continue;
+                }
+                int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+                int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+                if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                    diskCache.requestAsyncRegionLoad(rx, rz);
+                }
+            }
+
+            CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
+                    level, centerChunk, sx, sy, sz, targetLod, epoch, gen);
+            if (snapshot == null) {
+                scheduler.residency().removeSection(key);
+                continue;
+            }
 
             if (targetLod > 0) {
                 dispatchMacroLodSection(
@@ -322,30 +359,62 @@ public final class CowSectionStreamDriver {
                 continue;
             }
 
+            int chebCam = Math.max(Math.abs(sx - camSecX),
+                    Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
             SectionPos sectionPos = snapshot.sectionPos();
-            java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor = () -> {
-                BlockModelLighter.enableCaching();
-                try {
-                    MinecraftSubchunkSource source = new MinecraftSubchunkSource(
-                            sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
-                    return SubchunkExtractor.extract(source, source.biomePalette());
-                } finally {
-                    BlockModelLighter.clearCache();
+            if (highPrio) {
+                java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor =
+                        () -> extractFullLod0Section(sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
+                if (chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
+                    coordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
+                } else {
+                    coordinator.enqueueSection(sx, sy, sz, true, compileStartNanos, extractor);
                 }
-            };
-
-            if (highPrio && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
-                coordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
             } else {
-                coordinator.enqueueSection(
-                        sx, sy, sz,
-                        highPrio || chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS,
-                        compileStartNanos,
-                        extractor);
+                // Route background LOD 0 streaming through CameraSectionPriorityQueue (zero FIFO trail backlog!)
+                // and short-circuit to macro LOD 1..3 if the player already flew past R_0 + 32m while queued.
+                coordinator.enqueuePackedSection(sx, sy, sz, false, compileStartNanos, () -> {
+                    byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
+                    if (liveLod > 0) {
+                        if (!bypassDiskCache && diskCache != null) {
+                            VclodCodec.RegionEntry cached = diskCache.findSection(key, liveLod);
+                            if (cached != null) {
+                                return BackgroundSectionPacker.packVclodEntry(cached);
+                            }
+                        }
+                        return buildAndCacheMacroPayload(key, liveLod, snapshot, assetContext, diskCache);
+                    }
+                    BackgroundSectionPacker.PackedSectionPayload lod0Packed = BackgroundSectionPacker.pack(
+                            extractFullLod0Section(sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry));
+                    int colTopSy = scheduler.residency().columnTopSectionY(sx, sz);
+                    if (diskCache != null
+                            && colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+                            && sy >= colTopSy - 1
+                            && diskCache.findSectionInRam(key, (byte) 2) == null) {
+                        buildAndCacheMacroPayload(key, 2, snapshot, assetContext, diskCache);
+                    }
+                    return lod0Packed;
+                });
             }
             dispatched++;
         }
         return dispatched;
+    }
+
+    private static SubchunkExtractor.ExtractedSection extractFullLod0Section(
+            SectionPos sectionPos,
+            CowSectionSnapshot snapshot,
+            ResourcePackAssetContext assetContext,
+            MacroMaskRegistry cutoutAlphaMaskRegistry
+    ) {
+        BlockModelLighter.enableCaching();
+        try {
+            MinecraftSubchunkSource source = new MinecraftSubchunkSource(
+                    sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
+            return SubchunkExtractor.extract(source, source.biomePalette());
+        } finally {
+            BlockModelLighter.clearCache();
+        }
     }
 
     private void dispatchMacroLodSection(
@@ -362,18 +431,17 @@ public final class CowSectionStreamDriver {
             ResourcePackAssetContext assetContext
     ) {
         VclodRegionDiskCache diskCache = this.vclodDiskCache;
-        if (!bypassDiskCache && diskCache != null) {
-            VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
-            if (cached != null) {
-                coordinator.enqueuePackedSection(
-                        sx, sy, sz, false, compileStartNanos,
-                        () -> BackgroundSectionPacker.packVclodEntry(cached));
-                return;
-            }
-        }
         coordinator.enqueuePackedSection(
                 sx, sy, sz, highPrio, compileStartNanos,
-                () -> buildAndCacheMacroPayload(sectionKey, targetLod, snapshot, assetContext, diskCache));
+                () -> {
+                    if (!bypassDiskCache && diskCache != null) {
+                        VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
+                        if (cached != null) {
+                            return BackgroundSectionPacker.packVclodEntry(cached);
+                        }
+                    }
+                    return buildAndCacheMacroPayload(sectionKey, targetLod, snapshot, assetContext, diskCache);
+                });
     }
 
     static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
@@ -392,21 +460,22 @@ public final class CowSectionStreamDriver {
                 | (snapshot.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
         MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) ->
                 resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
+        var coreSnapshot = snapshot.toCoreSnapshotForMacro();
         MacroVoxelDownsampler.DownsampledSection downsampled =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(
-                        snapshot.toCoreSnapshot(), targetLod, assetContext.blockStateDescriptors(),
+                        coreSnapshot, targetLod, assetContext.blockStateDescriptors(),
                         grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
         if (diskCache != null) {
             if (downsampled.generalQuads().isEmpty()) {
                 diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
-            } else if (targetLod == 1 && diskCache.findSection(sectionKey, (byte) 2) == null) {
+            } else if (targetLod == 1 && diskCache.findSectionInRam(sectionKey, (byte) 2) == null) {
                 // LOD 1 water/glass emits Stream-1 translucent sheets (not stored in Stream-0 .vclod);
                 // pre-bake a Stream-0 Beer-Lambert LOD 2 archive entry so out-of-RD horizon oceans never bald!
                 MacroVoxelDownsampler.DownsampledSection lod2Fallback =
                         MacroVoxelDownsampler.downsampleSectionSnapshot(
-                                snapshot.toCoreSnapshot(), 2, assetContext.blockStateDescriptors(),
+                                coreSnapshot, 2, assetContext.blockStateDescriptors(),
                                 grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
                 if (lod2Fallback.generalQuads().isEmpty()) {
                     diskCache.putDownsampledSection(

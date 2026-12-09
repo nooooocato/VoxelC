@@ -36,7 +36,7 @@ public final class VclodCodec {
      * archives (lacking {@code topDrop4}, Beer-Lambert ocean tint, and exposed-top skylight clamp)
      * automatically invalidate on upgrade without breaking the v3 binary wire format.
      */
-    public static final long MACRO_GEOMETRY_ABI_SALT = 0x56434C44_3434_0006L;
+    public static final long MACRO_GEOMETRY_ABI_SALT = 0x56434C44_3434_0007L;
 
     /** Header byte size: magic(4) + version(4) + packHash(8) + entryCount(4) + rawLen(4) + crc32(4) = 28 bytes. */
     public static final int HEADER_BYTES = 28;

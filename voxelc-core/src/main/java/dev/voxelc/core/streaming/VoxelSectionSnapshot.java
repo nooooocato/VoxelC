@@ -32,6 +32,8 @@ public final class VoxelSectionSnapshot {
     private final long worldEpoch;
     private final long generation;
     private final boolean centerOnlyAir;
+    private final int residentCardinalMask;
+    private final boolean authoritativeSkyLight;
     private final int[] blockStateIds;
     private final byte[] packedLight;
     private final int[] biomeIds;
@@ -43,6 +45,23 @@ public final class VoxelSectionSnapshot {
             long worldEpoch,
             long generation,
             boolean centerOnlyAir,
+            int[] blockStateIds,
+            byte[] packedLight,
+            int[] biomeIds
+    ) {
+        this(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
+                0x3F, false, blockStateIds, packedLight, biomeIds);
+    }
+
+    public VoxelSectionSnapshot(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long worldEpoch,
+            long generation,
+            boolean centerOnlyAir,
+            int residentCardinalMask,
+            boolean authoritativeSkyLight,
             int[] blockStateIds,
             byte[] packedLight,
             int[] biomeIds
@@ -68,6 +87,8 @@ public final class VoxelSectionSnapshot {
         this.worldEpoch = worldEpoch;
         this.generation = generation;
         this.centerOnlyAir = centerOnlyAir;
+        this.residentCardinalMask = residentCardinalMask & 0x3F;
+        this.authoritativeSkyLight = authoritativeSkyLight;
         this.blockStateIds = blockStateIds;
         this.packedLight = packedLight;
         this.biomeIds = biomeIds;
@@ -131,5 +152,36 @@ public final class VoxelSectionSnapshot {
     /** Returns biome ID at {@code (lx, ly, lz) ∈ [-1, 16]^3}. */
     public int biomeId(int lx, int ly, int lz) {
         return biomeIds[index(lx, ly, lz)];
+    }
+
+    /** Returns 6-bit mask of resident cardinal neighbor chunks indexed by {@code QuadDirection.dir()}. */
+    public int residentCardinalMask() {
+        return residentCardinalMask;
+    }
+
+    /** Returns {@code true} when {@link #packedLight} holds authoritative sky light from a sky-lit dimension. */
+    public boolean hasAuthoritativeSkyLight() {
+        return authoritativeSkyLight;
+    }
+
+    /** Returns the maximum sky light nibble {@code [0..15]} across interior {@code [0..15]^3} plus {@code +Y} ceiling {@code ly=16}. */
+    public int maxSkyLightWithTopHalo() {
+        int maxSky = 0;
+        for (int ly = 0; ly <= 16; ly++) {
+            int yBase = (ly + 1) * HALO_SLICE;
+            for (int lz = 0; lz < 16; lz++) {
+                int rowBase = yBase + (lz + 1) * HALO_DIM + 1;
+                for (int lx = 0; lx < 16; lx++) {
+                    int sky = (packedLight[rowBase + lx] >>> 4) & 0xF;
+                    if (sky > maxSky) {
+                        maxSky = sky;
+                        if (maxSky == 15) {
+                            return 15;
+                        }
+                    }
+                }
+            }
+        }
+        return maxSky;
     }
 }

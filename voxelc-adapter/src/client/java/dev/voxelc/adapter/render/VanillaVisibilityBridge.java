@@ -136,6 +136,25 @@ final class VanillaVisibilityBridge {
             boolean maskFarLodRings,
             float angularVelocityDegPerSec
     ) {
+        return preparePrimaryCameraDispatch(
+                arena, SectionVisibilityTraverser.MAX_BFS_DISTANCE, maxFrustumDistance,
+                frustumPlanes, camX, camY, camZ, outSlots,
+                bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);
+    }
+
+    int preparePrimaryCameraDispatch(
+            VmaRegionArena arena,
+            int maxBfsRadiusCap,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots,
+            boolean bypassCaveCulling,
+            boolean maskFarLodRings,
+            float angularVelocityDegPerSec
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
@@ -158,7 +177,8 @@ final class VanillaVisibilityBridge {
         lastCleanFastRotateBypass = fastRotateBypass;
 
         int safeMaxDist = Math.max(1, maxFrustumDistance);
-        int bfsMaxDist = Math.min(safeMaxDist, SectionVisibilityTraverser.MAX_BFS_DISTANCE);
+        int bfsCap = Math.clamp(maxBfsRadiusCap, 1, SectionVisibilityTraverser.MAX_BFS_DISTANCE);
+        int bfsMaxDist = Math.min(safeMaxDist, bfsCap);
         CameraView view = CameraView.of(
                 camX, camY, camZ, frustumPlanes, bfsMaxDist, safeMaxDist,
                 bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);

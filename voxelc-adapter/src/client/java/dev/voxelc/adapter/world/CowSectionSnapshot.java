@@ -42,6 +42,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
 
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private static final DataLayer FULL_SKY_LIGHT = new DataLayer(15);
+    private static final int[] EMPTY_BIOME_IDS = new int[VoxelSectionSnapshot.HALO_VOLUME];
     private static final int NEIGHBOR_COUNT = 27; // 3x3x3
     private static final int DEFAULT_BIOME_BLEND_RADIUS = 2;
 
@@ -58,6 +59,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     private final boolean centerOnlyAir;
     private final int biomeBlendRadius;
     private final int residentCardinalMask;
+    private final boolean dimensionHasSkyLight;
     private final CardinalLighting cardinalLighting;
 
     private final PalettedContainer<BlockState>[] blockStates;
@@ -82,7 +84,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
             DataLayer[] blockLight
     ) {
         this(sectionX, sectionY, sectionZ, minY, height, worldEpoch, generation, centerOnlyAir,
-                biomeBlendRadius, 0x3F, cardinalLighting, blockStates, biomes, skyLight, blockLight);
+                biomeBlendRadius, 0x3F, false, cardinalLighting, blockStates, biomes, skyLight, blockLight);
     }
 
     CowSectionSnapshot(
@@ -96,6 +98,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
             boolean centerOnlyAir,
             int biomeBlendRadius,
             int residentCardinalMask,
+            boolean dimensionHasSkyLight,
             CardinalLighting cardinalLighting,
             PalettedContainer<BlockState>[] blockStates,
             PalettedContainerRO<Holder<Biome>>[] biomes,
@@ -115,6 +118,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         this.centerOnlyAir = centerOnlyAir;
         this.biomeBlendRadius = Math.clamp(biomeBlendRadius, 0, 7);
         this.residentCardinalMask = residentCardinalMask & 0x3F;
+        this.dimensionHasSkyLight = dimensionHasSkyLight;
         this.cardinalLighting = cardinalLighting != null ? cardinalLighting : CardinalLighting.DEFAULT;
         this.blockStates = Objects.requireNonNull(blockStates, "blockStates");
         this.biomes = Objects.requireNonNull(biomes, "biomes");
@@ -142,13 +146,32 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
      * {@code ClientLevel.unload(LevelChunk)} after {@code ClientChunkCache} already detached the
      * unloading chunk from its live storage grid.
      */
-    @SuppressWarnings("unchecked")
     public static CowSectionSnapshot captureWithCenterChunk(
             ClientLevel level,
             LevelChunk centerChunkOverride,
             int sx,
             int sy,
             int sz,
+            long worldEpoch,
+            long generation
+    ) {
+        return captureForLod(level, centerChunkOverride, sx, sy, sz, (byte) 0, worldEpoch, generation);
+    }
+
+    /**
+     * Captures a COW snapshot tailored to {@code targetLod}: full {@code 3×3×3} ({@code 27}-section)
+     * halo for {@code LOD 0} smooth lighting/AO/CTM, or a lightweight {@code 7}-cardinal-neighbor
+     * snapshot ({@code |dx| + |dy| + |dz| <= 1} block states + center biome + cardinal lights) for
+     * {@code LOD >= 1} macro downsampling (cutting Render-Thread container & light copies by {@code ~5×}).
+     */
+    @SuppressWarnings("unchecked")
+    public static CowSectionSnapshot captureForLod(
+            ClientLevel level,
+            LevelChunk centerChunkOverride,
+            int sx,
+            int sy,
+            int sz,
+            byte targetLod,
             long worldEpoch,
             long generation
     ) {
@@ -167,6 +190,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
             return null;
         }
 
+        boolean macroFastPath = targetLod > 0;
         PalettedContainer<BlockState>[] states = new PalettedContainer[NEIGHBOR_COUNT];
         PalettedContainerRO<Holder<Biome>>[] biomeContainers = new PalettedContainerRO[NEIGHBOR_COUNT];
         DataLayer[] skyLayers = new DataLayer[NEIGHBOR_COUNT];
@@ -180,11 +204,13 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
 
         boolean centerOnlyAir = true;
         // Bits 0..5 match QuadDirection.dir() (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z).
-        // Vertical neighbors share centerChunk (always resident when center is loaded).
         int residentMask = (1 << 2) | (1 << 3);
         for (int dx = -1; dx <= 1; dx++) {
             int ncx = sx + dx;
             for (int dz = -1; dz <= 1; dz++) {
+                if (macroFastPath && dx != 0 && dz != 0) {
+                    continue; // Macro LOD >= 1 never accesses diagonal XZ edge/corner columns.
+                }
                 int ncz = sz + dz;
                 LevelChunk chunk = (dx == 0 && dz == 0)
                         ? centerChunk
@@ -202,6 +228,9 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 }
                 LevelChunkSection[] chunkSections = chunk != null ? chunk.getSections() : null;
                 for (int dy = -1; dy <= 1; dy++) {
+                    if (macroFastPath && (Math.abs(dx) + Math.abs(dy) + Math.abs(dz)) > 1) {
+                        continue; // Macro LOD >= 1 only reads center + 6 cardinal face neighbors.
+                    }
                     int nsy = sy + dy;
                     int idx = neighborIndex(dx, dy, dz);
                     if (chunkSections != null && nsy >= minSectionY && nsy <= maxSectionY) {
@@ -216,21 +245,24 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                                 if (!onlyAir) {
                                     states[idx] = sec.getStates().copy();
                                 }
-                                PalettedContainerRO<Holder<Biome>> secBiomes = sec.getBiomes();
-                                if (secBiomes != null) {
-                                    biomeContainers[idx] = secBiomes.copy();
+                                if (!macroFastPath || (dx == 0 && dy == 0 && dz == 0)) {
+                                    PalettedContainerRO<Holder<Biome>> secBiomes = sec.getBiomes();
+                                    if (secBiomes != null) {
+                                        biomeContainers[idx] = secBiomes.copy();
+                                    }
                                 }
                             }
                         }
                     }
-                    if (skyListener != null) {
+                    // Only copy light layers when neighbor chunk is actually loaded (prevents unloaded border sky=15 leak!).
+                    if (chunk != null && skyListener != null) {
                         skyLayers[idx] = resolveSkyLayer(
                                 hasSkyLight,
                                 queryY -> skyListener.getDataLayerData(SectionPos.of(ncx, queryY, ncz)),
                                 nsy,
                                 maxSectionY);
                     }
-                    if (blockListener != null) {
+                    if (chunk != null && blockListener != null) {
                         DataLayer dl = blockListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz));
                         if (dl != null) {
                             blockLayers[idx] = dl.copy();
@@ -246,6 +278,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 worldEpoch, generation, centerOnlyAir,
                 blendRadius,
                 residentMask,
+                hasSkyLight,
                 level.cardinalLighting(),
                 states, biomeContainers, skyLayers, blockLayers);
     }
@@ -457,7 +490,52 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         }
         return new VoxelSectionSnapshot(
                 sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
+                residentCardinalMask, dimensionHasSkyLight,
                 stateIds, packedLight, biomeIds);
+    }
+
+    /**
+     * Fast worker-side conversion for {@code LOD >= 1} macro downsampling: unpacks only the center
+     * {@code [0..15]^3} volume plus the 6 cardinal face slabs (skipping 5,832 unused biome lookups
+     * and 12 edge + 8 corner halos).
+     */
+    public VoxelSectionSnapshot toCoreSnapshotForMacro() {
+        int[] stateIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] packedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int ly = -1; ly <= 16; ly++) {
+            int dy = Math.floorDiv(ly, 16);
+            int syLocal = ly & 15;
+            for (int lz = -1; lz <= 16; lz++) {
+                int dz = Math.floorDiv(lz, 16);
+                if (dy != 0 && dz != 0) {
+                    continue;
+                }
+                int szLocal = lz & 15;
+                int rowBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
+                int lxMin = (dy != 0 || dz != 0) ? 0 : -1;
+                int lxMax = (dy != 0 || dz != 0) ? 15 : 16;
+                for (int lx = lxMin; lx <= lxMax; lx++) {
+                    int dx = Math.floorDiv(lx, 16);
+                    int sxLocal = lx & 15;
+                    int nIdx = neighborIndex(dx, dy, dz);
+                    int dstIdx = rowBase + (lx + 1);
+                    PalettedContainer<BlockState> container = blockStates[nIdx];
+                    if (container != null) {
+                        BlockState st = container.get(sxLocal, syLocal, szLocal);
+                        stateIds[dstIdx] = st != null ? Block.BLOCK_STATE_REGISTRY.getId(st) : 0;
+                    }
+                    DataLayer sLayer = skyLight[nIdx];
+                    DataLayer bLayer = blockLight[nIdx];
+                    int sky = sLayer != null ? (sLayer.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
+                    int blk = bLayer != null ? (bLayer.get(sxLocal, syLocal, szLocal) & 0xF) : 0;
+                    packedLight[dstIdx] = (byte) ((sky << 4) | blk);
+                }
+            }
+        }
+        return new VoxelSectionSnapshot(
+                sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
+                residentCardinalMask, dimensionHasSkyLight,
+                stateIds, packedLight, EMPTY_BIOME_IDS);
     }
 
     // -------------------------------------------------------------------------

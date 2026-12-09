@@ -11,31 +11,32 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Stream;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import dev.voxelc.adapter.world.VclodRegionScopeState.RegionRamState;
+import dev.voxelc.adapter.world.VclodRegionScopeState.SectionLodKey;
 
 /**
- * {@code .vclod} LZ4 region disk cache with 4-layer SSD wear protection and deterministic
- * flush on {@code onWorldUnload} / client shutdown ({@code FR-5}).
+ * Lock-free RAM-first {@code .vclod} LZ4 region cache backed by {@link VclodAsyncIoWorker} with
+ * 4-layer SSD wear protection and zero Render-Thread disk I/O ({@code FR-5}).
  *
  * <ol>
- *   <li><b>Layer 1 — Write-Behind Coalescing</b>: coalesces repeated edits to the same
- *       {@code (sectionKey, lod)} inside an in-memory region map (0 writes per individual edit).</li>
+ *   <li><b>Layer 1 — Write-Behind RAM Coalescing</b>: coalesces repeated edits inside per-region
+ *       concurrent maps without touching disk or blocking Render-Thread lookups.</li>
  *   <li><b>Layer 2 — Time + Byte-Threshold Batching</b>: flushes a dirty region only when
  *       {@code age >= flushAgeNanos} (default {@code 30s}) OR {@code dirtyBytes >= flushThresholdBytes}
  *       (default {@code 256 KiB}).</li>
  *   <li><b>Layer 3 — Global Per-Minute Write Budget</b>: caps background SSD writes at
- *       {@code <= 8 MiB / 60s} (bypassed strictly by deterministic {@link #flushAllSync()}).</li>
- *   <li><b>Layer 4 — Content-Hash Skip + Atomic Temp-Rename</b>: skips writing when CRC32 matches
- *       the last flushed archive and writes via {@code *.tmp -> *.vclod} atomic replace.</li>
+ *       {@code <= 8 MiB / 60s} (bypassed strictly by world-unload / shutdown flush).</li>
+ *   <li><b>Layer 4 — Content-Hash Skip + Atomic Temp-Rename</b>: merges on-disk baseline at most once
+ *       into RAM, skips writes when CRC32 matches, and writes via {@code *.tmp -> *.vclod}.</li>
  * </ol>
  */
 public final class VclodRegionDiskCache implements AutoCloseable {
@@ -44,71 +45,41 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Each {@code .vclod} region file groups {@code 8×8} chunk columns ({@code shift = 3}). */
     public static final int REGION_SHIFT = 3;
-
     /** Default Layer-2 coalescing age before background flush ({@code 30 seconds}). */
     public static final long DEFAULT_FLUSH_AGE_NANOS = 30_000_000_000L;
-
     /** Default Layer-2 dirty byte threshold per region ({@code 256 KiB}). */
     public static final int DEFAULT_FLUSH_THRESHOLD_BYTES = 256 * 1024;
-
     /** Default Layer-3 global per-minute write budget ({@code 8 MiB / 60s}). */
     public static final long DEFAULT_MAX_BYTES_PER_MINUTE = 8L * 1024L * 1024L;
 
     private static final long ONE_MINUTE_NANOS = 60_000_000_000L;
-    private static final int MAX_READ_CACHE_REGIONS = 64;
-
-    private record SectionLodKey(long sectionKey, byte lodLevel) {
-    }
-
-    private record CachedRegion(
-            Map<SectionLodKey, VclodCodec.RegionEntry> byKey,
-            Map<Long, List<VclodCodec.RegionEntry>> byColumn
-    ) {
-    }
+    private static final int MAX_CLEAN_RAM_REGIONS = 1024;
+    private static final int MAX_ASYNC_DUE_FLUSH_PER_SWEEP = 4;
 
     private static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
             Comparator.comparingLong(VclodCodec.RegionEntry::sectionKey)
                     .thenComparingInt(e -> e.lodLevel() & 0xFF);
 
-    private static final class DirtyRegion {
-        final int regionX;
-        final int regionZ;
-        final Map<SectionLodKey, VclodCodec.RegionEntry> entriesBySectionAndLod = new HashMap<>();
-        long firstDirtyNanos;
-        int estimatedDirtyBytes;
-
-        DirtyRegion(int regionX, int regionZ, long nowNanos) {
-            this.regionX = regionX;
-            this.regionZ = regionZ;
-            this.firstDirtyNanos = nowNanos;
-        }
-    }
-
     private final Path baseCacheDir;
     private final long flushAgeNanos;
     private final int flushThresholdBytes;
     private final long maxBytesPerMinute;
+    private final VclodAsyncIoWorker ioWorker = new VclodAsyncIoWorker();
+    private final ConcurrentHashMap<String, VclodRegionScopeState> scopesById = new ConcurrentHashMap<>();
+    private final Object scopeAdminLock = new Object();
+    private final Object rateLock = new Object();
+    private final AtomicBoolean dueSweepQueued = new AtomicBoolean(false);
 
-    private Path activeCacheDir;
-    private String activeWorldScope = "";
-    private long resourcePackHash;
-    private VclodCodec.MaterialKeyLookup materialKeyLookup = VclodCodec.IDENTITY_KEY_LOOKUP;
-    private VclodCodec.MaterialIdResolver materialIdResolver = VclodCodec.IDENTITY_ID_RESOLVER;
-    private final Map<Long, DirtyRegion> dirtyRegions = new HashMap<>();
-    private final Map<Long, Integer> lastFlushedCrcByRegion = new HashMap<>();
-    private final Set<Long> knownRegionKeys = new HashSet<>();
-    private final Map<Long, CachedRegion> readCacheByRegion =
-            new LinkedHashMap<>(32, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<Long, CachedRegion> eldest) {
-                    return size() > MAX_READ_CACHE_REGIONS;
-                }
-            };
+    private volatile VclodRegionScopeState activeScope;
+    private volatile long resourcePackHash;
+    private volatile VclodCodec.MaterialKeyLookup materialKeyLookup = VclodCodec.IDENTITY_KEY_LOOKUP;
+    private volatile VclodCodec.MaterialIdResolver materialIdResolver = VclodCodec.IDENTITY_ID_RESOLVER;
+
     private long rateWindowStartNanos;
     private long bytesWrittenInWindow;
-    private long totalDiskWrites;
-    private long totalBytesWritten;
-    private long skippedUnchangedWrites;
+    private final AtomicLong totalDiskWrites = new AtomicLong();
+    private final AtomicLong totalBytesWritten = new AtomicLong();
+    private final AtomicLong skippedUnchangedWrites = new AtomicLong();
 
     public VclodRegionDiskCache(Path cacheDir) {
         this(cacheDir, DEFAULT_FLUSH_AGE_NANOS, DEFAULT_FLUSH_THRESHOLD_BYTES, DEFAULT_MAX_BYTES_PER_MINUTE);
@@ -121,56 +92,62 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             long maxBytesPerMinute
     ) {
         this.baseCacheDir = Objects.requireNonNull(cacheDir, "cacheDir");
-        this.activeCacheDir = this.baseCacheDir;
         this.flushAgeNanos = Math.max(0L, flushAgeNanos);
         this.flushThresholdBytes = Math.max(1, flushThresholdBytes);
         this.maxBytesPerMinute = Math.max(1024L, maxBytesPerMinute);
-        scanKnownRegionsOnDisk();
+        this.activeScope = getOrCreateScope("");
     }
 
     /**
-     * Switches the active world/dimension storage subdirectory, synchronously flushing any dirty
-     * regions from the previous world/dimension first so Overworld/Nether/End/multi-server caches
-     * never collide or leak across worlds.
+     * Switches the active world/dimension storage subdirectory, queuing an asynchronous background
+     * flush of the previous scope so world/portal transitions never stall the Render Thread.
      */
-    public synchronized void switchWorldScope(String worldScopeId) {
+    public void switchWorldScope(String worldScopeId) {
         String sanitized = sanitizeScopeId(worldScopeId);
-        if (sanitized.equals(activeWorldScope)) {
-            return;
+        synchronized (scopeAdminLock) {
+            VclodRegionScopeState prev = this.activeScope;
+            if (prev != null && sanitized.equals(prev.scopeId)) {
+                return;
+            }
+            if (prev != null && !prev.dirtyRegionKeys.isEmpty()) {
+                ioWorker.submit(() -> flushScopeAll(prev));
+            }
+            this.activeScope = getOrCreateScope(sanitized);
         }
-        flushAllSync();
-        lastFlushedCrcByRegion.clear();
-        readCacheByRegion.clear();
-        activeWorldScope = sanitized;
-        activeCacheDir = sanitized.isEmpty() ? baseCacheDir : baseCacheDir.resolve(sanitized);
-        scanKnownRegionsOnDisk();
     }
 
     /**
      * Installs the active resource-pack hash and stable {@code (spriteKey, faceRole)} palette
-     * adapter for {@code .vclod} v3 encoding/decoding. Flushes pending dirty regions and clears
-     * stale in-memory read caches whenever the resource-pack hash changes.
+     * adapter for {@code .vclod} v3 encoding/decoding.
      */
-    public synchronized void setMaterialPaletteAdapter(
+    public void setMaterialPaletteAdapter(
             long resourcePackHash,
             VclodCodec.MaterialKeyLookup keyLookup,
             VclodCodec.MaterialIdResolver idResolver
     ) {
         VclodCodec.MaterialKeyLookup nextLookup = keyLookup != null ? keyLookup : VclodCodec.IDENTITY_KEY_LOOKUP;
         VclodCodec.MaterialIdResolver nextResolver = idResolver != null ? idResolver : VclodCodec.IDENTITY_ID_RESOLVER;
-        if (this.resourcePackHash != resourcePackHash) {
-            flushAllSync();
-            lastFlushedCrcByRegion.clear();
-            readCacheByRegion.clear();
+        synchronized (scopeAdminLock) {
+            boolean hashChanged = this.resourcePackHash != resourcePackHash;
             this.resourcePackHash = resourcePackHash;
+            this.materialKeyLookup = nextLookup;
+            this.materialIdResolver = nextResolver;
+            if (hashChanged) {
+                String currentScopeId = activeScope != null ? activeScope.scopeId : "";
+                scopesById.clear();
+                this.activeScope = getOrCreateScope(currentScopeId);
+            } else {
+                for (VclodRegionScopeState s : scopesById.values()) {
+                    s.keyLookup = nextLookup;
+                    s.idResolver = nextResolver;
+                }
+            }
         }
-        this.materialKeyLookup = nextLookup;
-        this.materialIdResolver = nextResolver;
     }
 
     /** Returns the currently active world/dimension cache directory. */
-    public synchronized Path activeCacheDir() {
-        return activeCacheDir;
+    public Path activeCacheDir() {
+        return activeScope.cacheDir;
     }
 
     /** Sanitizes a world/server/dimension identifier into a portable subdirectory name. */
@@ -199,8 +176,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return (((long) regionX) << 32) | (regionZ & 0xFFFFFFFFL);
     }
 
-    /** Stages a downsampled macro-section into Layer-1 write-behind coalescing memory (0 disk I/O). */
-    public synchronized void putDownsampledSection(
+    /** Stages a downsampled macro-section into Layer-1 write-behind coalescing RAM (0 disk I/O). */
+    public void putDownsampledSection(
             long sectionKey,
             MacroVoxelDownsampler.DownsampledSection section,
             short visibilityMask,
@@ -208,51 +185,105 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             long nowNanos
     ) {
         Objects.requireNonNull(section, "section");
-        VclodCodec.RegionEntry entry = new VclodCodec.RegionEntry(
+        putEntry(new VclodCodec.RegionEntry(
                 sectionKey,
                 (byte) section.lodLevel(),
                 visibilityMask,
                 uniformLight,
                 section.packedVoxelQuads(),
-                java.util.Arrays.copyOf(section.biomePalette(), section.biomePaletteCount()));
-        putEntry(entry, nowNanos);
+                java.util.Arrays.copyOf(section.biomePalette(), section.biomePaletteCount())), nowNanos);
     }
 
-    /** Stages a raw {@link VclodCodec.RegionEntry} into Layer-1 write-behind coalescing memory. */
-    public synchronized void putEntry(VclodCodec.RegionEntry entry, long nowNanos) {
+    /** Stages a raw {@link VclodCodec.RegionEntry} into Layer-1 write-behind coalescing RAM (0 disk I/O). */
+    public void putEntry(VclodCodec.RegionEntry entry, long nowNanos) {
         Objects.requireNonNull(entry, "entry");
         int sx = ChunkResidencyTable.unpackX(entry.sectionKey());
         int sz = ChunkResidencyTable.unpackZ(entry.sectionKey());
         int rx = sx >> REGION_SHIFT;
         int rz = sz >> REGION_SHIFT;
         long rKey = packRegionKey(rx, rz);
-
-        DirtyRegion region = dirtyRegions.computeIfAbsent(rKey, _ -> new DirtyRegion(rx, rz, nowNanos));
+        long colKey = ChunkResidencyTable.packColumnPos(sx, sz);
         SectionLodKey subKey = new SectionLodKey(entry.sectionKey(), entry.lodLevel());
-        VclodCodec.RegionEntry prev = region.entriesBySectionAndLod.put(subKey, entry);
-        if (prev != null) {
-            region.estimatedDirtyBytes = Math.max(0, region.estimatedDirtyBytes - prev.rawByteEstimate());
+
+        VclodRegionScopeState scope = this.activeScope;
+        RegionRamState reg = scope.getOrCreateRegion(rx, rz, rKey);
+        synchronized (reg.stateLock) {
+            reg.writeVersion++;
+            VclodCodec.RegionEntry prev = reg.byKey.put(subKey, entry);
+            reg.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>()).put(subKey, entry);
+            int delta = entry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
+            reg.estimatedDirtyBytes = Math.max(0, reg.estimatedDirtyBytes + delta);
+            if (!reg.dirty) {
+                reg.firstDirtyNanos = nowNanos;
+                reg.dirty = true;
+            }
+            scope.dirtyRegionKeys.add(rKey);
         }
-        region.estimatedDirtyBytes += entry.rawByteEstimate();
-        knownRegionKeys.add(rKey);
-        CachedRegion cachedRegion = readCacheByRegion.get(rKey);
-        if (cachedRegion != null) {
-            cachedRegion.byKey().put(subKey, entry);
-            indexEntryByColumn(cachedRegion.byColumn(), entry);
+        scope.knownRegionKeys.add(rKey);
+    }
+
+    /** Returns {@code true} in O(1) (0 locks, 0 disk syscalls) if region {@code (regionX, regionZ)} exists. */
+    public boolean hasRegionData(int regionX, int regionZ) {
+        return activeScope.knownRegionKeys.contains(packRegionKey(regionX, regionZ));
+    }
+
+    /** Returns {@code true} in O(1) (0 locks, 0 disk I/O) if region {@code (regionX, regionZ)} is warm in RAM. */
+    public boolean isRegionLoadedInRam(int regionX, int regionZ) {
+        long rKey = packRegionKey(regionX, regionZ);
+        VclodRegionScopeState scope = this.activeScope;
+        if (!scope.knownRegionKeys.contains(rKey)) {
+            return true;
+        }
+        RegionRamState reg = scope.regions.get(rKey);
+        return reg != null && reg.loadedFromDisk;
+    }
+
+    /** Queues an asynchronous, deduplicated background disk load for cold region {@code (regionX, regionZ)}. */
+    public void requestAsyncRegionLoad(int regionX, int regionZ) {
+        long rKey = packRegionKey(regionX, regionZ);
+        VclodRegionScopeState scope = this.activeScope;
+        if (!scope.knownRegionKeys.contains(rKey)) {
+            return;
+        }
+        RegionRamState reg = scope.getOrCreateRegion(regionX, regionZ, rKey);
+        if (!reg.loadedFromDisk && reg.loadQueued.compareAndSet(false, true)) {
+            if (!ioWorker.submit(() -> loadRegionIntoRam(scope, reg))) {
+                reg.loadQueued.set(false);
+            }
         }
     }
 
-    /** Returns {@code true} in O(1) (0 disk syscalls) if region {@code (regionX, regionZ)} exists in memory or on disk. */
-    public synchronized boolean hasRegionData(int regionX, int regionZ) {
-        long rKey = packRegionKey(regionX, regionZ);
-        return knownRegionKeys.contains(rKey) || dirtyRegions.containsKey(rKey);
+    /** Wait-free, zero-disk-I/O RAM lookup safe for the Minecraft Render Thread. */
+    public VclodCodec.RegionEntry findSectionInRam(long sectionKey, byte lodLevel) {
+        int rx = ChunkResidencyTable.unpackX(sectionKey) >> REGION_SHIFT;
+        int rz = ChunkResidencyTable.unpackZ(sectionKey) >> REGION_SHIFT;
+        RegionRamState reg = activeScope.regions.get(packRegionKey(rx, rz));
+        return reg != null ? reg.byKey.get(new SectionLodKey(sectionKey, lodLevel)) : null;
     }
 
     /**
-     * Looks up a cached macro-section by exact {@code (sectionKey, lodLevel)} from pending dirty
-     * memory first, then the bounded LRU region cache / on-disk {@code .vclod} archive.
+     * Wait-free, zero-disk-I/O column lookup for {@link VclodHorizonStreamer} on the Render Thread.
+     * Reads strictly from already-warm {@link RegionRamState} entries.
      */
-    public synchronized VclodCodec.RegionEntry findSection(long sectionKey, byte lodLevel) {
+    public int collectLoadedColumnBestLodEntries(
+            int chunkX,
+            int chunkZ,
+            byte preferredLod,
+            List<VclodCodec.RegionEntry> outTopDown
+    ) {
+        outTopDown.clear();
+        RegionRamState reg = activeScope.regions.get(packRegionKey(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
+        if (reg == null) {
+            return 0;
+        }
+        return collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, outTopDown);
+    }
+
+    /**
+     * Worker/test lookup by exact {@code (sectionKey, lodLevel)}: checks RAM first without locking,
+     * falling back to a one-time disk load into {@link RegionRamState} when cold.
+     */
+    public VclodCodec.RegionEntry findSection(long sectionKey, byte lodLevel) {
         int sx = ChunkResidencyTable.unpackX(sectionKey);
         int sz = ChunkResidencyTable.unpackZ(sectionKey);
         int rx = sx >> REGION_SHIFT;
@@ -260,24 +291,24 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         long rKey = packRegionKey(rx, rz);
         SectionLodKey subKey = new SectionLodKey(sectionKey, lodLevel);
 
-        DirtyRegion dirty = dirtyRegions.get(rKey);
-        if (dirty != null) {
-            VclodCodec.RegionEntry pending = dirty.entriesBySectionAndLod.get(subKey);
-            if (pending != null) {
-                return pending;
+        VclodRegionScopeState scope = this.activeScope;
+        RegionRamState reg = scope.regions.get(rKey);
+        if (reg != null) {
+            VclodCodec.RegionEntry hit = reg.byKey.get(subKey);
+            if (hit != null || reg.loadedFromDisk) {
+                return hit;
             }
         }
-        if (!knownRegionKeys.contains(rKey)) {
+        if (!scope.knownRegionKeys.contains(rKey)) {
             return null;
         }
-        return ensureRegionLoaded(rx, rz, rKey).byKey().get(subKey);
+        RegionRamState target = reg != null ? reg : scope.getOrCreateRegion(rx, rz, rKey);
+        loadRegionIntoRam(scope, target);
+        return target.byKey.get(subKey);
     }
 
-    /**
-     * Looks up the closest available {@code LOD 1..3} cached entry for {@code sectionKey},
-     * preferring {@code preferredLod}, then coarser cascades, then finer cascades.
-     */
-    public synchronized VclodCodec.RegionEntry findNearestLodSection(long sectionKey, byte preferredLod) {
+    /** Looks up the closest available {@code LOD 1..3} cached entry for {@code sectionKey}. */
+    public VclodCodec.RegionEntry findNearestLodSection(long sectionKey, byte preferredLod) {
         int pref = Math.clamp(preferredLod & 0xFF, 1, 3);
         VclodCodec.RegionEntry exact = findSection(sectionKey, (byte) pref);
         if (exact != null) {
@@ -300,11 +331,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return null;
     }
 
-    /**
-     * Collects the best available {@code LOD 1..3} cached entry per section Y in column
-     * {@code (chunkX, chunkZ)}, ordered top-down (descending {@code sy}) into {@code outTopDown}.
-     */
-    public synchronized int collectColumnBestLodEntries(
+    /** Collects the best available {@code LOD 1..3} entry per section Y in column {@code (chunkX, chunkZ)} top-down. */
+    public int collectColumnBestLodEntries(
             int chunkX,
             int chunkZ,
             byte preferredLod,
@@ -314,32 +342,318 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int rx = chunkX >> REGION_SHIFT;
         int rz = chunkZ >> REGION_SHIFT;
         long rKey = packRegionKey(rx, rz);
-        DirtyRegion dirty = dirtyRegions.get(rKey);
-        if (dirty == null && !knownRegionKeys.contains(rKey)) {
+        VclodRegionScopeState scope = this.activeScope;
+        if (!scope.knownRegionKeys.contains(rKey)) {
+            return 0;
+        }
+        RegionRamState reg = scope.getOrCreateRegion(rx, rz, rKey);
+        if (!reg.loadedFromDisk) {
+            loadRegionIntoRam(scope, reg);
+        }
+        return collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, outTopDown);
+    }
+
+    /** Schedules a non-blocking background Layer-2/3 due-region flush sweep (0 Render-Thread disk I/O). */
+    public void scheduleDueFlushesAsync(long nowNanos) {
+        VclodRegionScopeState scope = this.activeScope;
+        if (scope.dirtyRegionKeys.isEmpty() || !dueSweepQueued.compareAndSet(false, true)) {
+            return;
+        }
+        if (!ioWorker.submit(() -> {
+            try {
+                flushDueRegionsInternal(scope, nowNanos, MAX_ASYNC_DUE_FLUSH_PER_SWEEP);
+            } finally {
+                dueSweepQueued.set(false);
+            }
+        })) {
+            dueSweepQueued.set(false);
+        }
+    }
+
+    /**
+     * Queues an immediate asynchronous flush of all dirty regions in the active scope (invoked on
+     * {@code onWorldUnload} / Quit-to-Title so the Render Thread never stalls on SSD writes).
+     */
+    public void flushAllAsync() {
+        VclodRegionScopeState scope = this.activeScope;
+        if (!scope.dirtyRegionKeys.isEmpty()) {
+            ioWorker.submit(() -> flushScopeAll(scope));
+        }
+    }
+
+    /** Synchronous Layer-2/3/4 due-region flush (used by unit tests and background sweeps). */
+    public int flushDueRegions(long nowNanos) {
+        return flushDueRegionsInternal(this.activeScope, nowNanos, Integer.MAX_VALUE);
+    }
+
+    /** Deterministic synchronous flush draining pending async I/O and flushing all dirty scopes. */
+    public int flushAllSync() {
+        ioWorker.drainPendingSync();
+        int flushed = 0;
+        for (VclodRegionScopeState scope : scopesById.values()) {
+            flushed += flushScopeAll(scope);
+        }
+        return flushed;
+    }
+
+    /** Loads and verifies a {@code .vclod} region archive directly from disk (returns empty list if missing/corrupt). */
+    public List<VclodCodec.RegionEntry> loadRegion(int regionX, int regionZ) {
+        VclodRegionScopeState scope = this.activeScope;
+        Path path = scope.regionPath(regionX, regionZ);
+        if (!Files.isRegularFile(path)) {
+            return List.of();
+        }
+        try {
+            byte[] bytes = Files.readAllBytes(path);
+            List<VclodCodec.RegionEntry> entries =
+                    VclodCodec.decodeRegion(bytes, scope.resourcePackHash, scope.idResolver);
+            RegionRamState reg = scope.regions.get(packRegionKey(regionX, regionZ));
+            if (reg != null && !reg.dirty) {
+                reg.lastFlushedCrc = VclodCodec.contentCrc32(bytes);
+            }
+            return entries;
+        } catch (IOException | IllegalArgumentException ex) {
+            LOGGER.warn("VoxelC ignoring corrupted .vclod region {}: {}", path.getFileName(), ex.getMessage());
+            return List.of();
+        }
+    }
+
+    public Path regionPath(int regionX, int regionZ) {
+        return activeScope.regionPath(regionX, regionZ);
+    }
+
+    public int pendingDirtyRegionCount() {
+        return activeScope.dirtyRegionKeys.size();
+    }
+
+    public long totalDiskWrites() {
+        return totalDiskWrites.get();
+    }
+
+    public long totalBytesWritten() {
+        return totalBytesWritten.get();
+    }
+
+    public long skippedUnchangedWrites() {
+        return skippedUnchangedWrites.get();
+    }
+
+    @Override
+    public void close() {
+        flushAllSync();
+        ioWorker.close();
+    }
+
+    private VclodRegionScopeState getOrCreateScope(String sanitizedScopeId) {
+        return scopesById.computeIfAbsent(sanitizedScopeId, id -> {
+            Path dir = id.isEmpty() ? baseCacheDir : baseCacheDir.resolve(id);
+            return new VclodRegionScopeState(id, dir, resourcePackHash, materialKeyLookup, materialIdResolver);
+        });
+    }
+
+    private int flushDueRegionsInternal(VclodRegionScopeState scope, long nowNanos, int maxRegions) {
+        if (scope.dirtyRegionKeys.isEmpty()) {
+            return 0;
+        }
+        synchronized (rateLock) {
+            if (rateWindowStartNanos == 0L || (nowNanos - rateWindowStartNanos) >= ONE_MINUTE_NANOS) {
+                rateWindowStartNanos = nowNanos;
+                bytesWrittenInWindow = 0L;
+            }
+            if (bytesWrittenInWindow >= maxBytesPerMinute) {
+                return 0;
+            }
+        }
+        int flushed = 0;
+        for (Long rKey : scope.dirtyRegionKeys) {
+            if (flushed >= maxRegions) {
+                break;
+            }
+            RegionRamState reg = scope.regions.get(rKey);
+            if (reg == null || !reg.dirty) {
+                scope.dirtyRegionKeys.remove(rKey);
+                continue;
+            }
+            boolean ageDue;
+            boolean sizeDue;
+            synchronized (reg.stateLock) {
+                ageDue = (nowNanos - reg.firstDirtyNanos) >= flushAgeNanos;
+                sizeDue = reg.estimatedDirtyBytes >= flushThresholdBytes;
+            }
+            if (!ageDue && !sizeDue) {
+                continue;
+            }
+            synchronized (rateLock) {
+                if (bytesWrittenInWindow >= maxBytesPerMinute) {
+                    break;
+                }
+            }
+            long written = flushOneRegion(scope, reg);
+            if (written >= 0L) {
+                synchronized (rateLock) {
+                    bytesWrittenInWindow += written;
+                }
+                flushed++;
+            }
+        }
+        return flushed;
+    }
+
+    private int flushScopeAll(VclodRegionScopeState scope) {
+        if (scope.dirtyRegionKeys.isEmpty()) {
+            return 0;
+        }
+        int flushed = 0;
+        for (Long rKey : scope.dirtyRegionKeys) {
+            RegionRamState reg = scope.regions.get(rKey);
+            if (reg == null || !reg.dirty) {
+                scope.dirtyRegionKeys.remove(rKey);
+                continue;
+            }
+            if (flushOneRegion(scope, reg) >= 0L) {
+                flushed++;
+            }
+        }
+        return flushed;
+    }
+
+    private void loadRegionIntoRam(VclodRegionScopeState scope, RegionRamState reg) {
+        if (reg.loadedFromDisk) {
+            return;
+        }
+        synchronized (reg.ioMonitor) {
+            if (reg.loadedFromDisk) {
+                return;
+            }
+            try {
+                Path path = scope.regionPath(reg.regionX, reg.regionZ);
+                if (Files.isRegularFile(path)) {
+                    byte[] bytes = Files.readAllBytes(path);
+                    List<VclodCodec.RegionEntry> decoded =
+                            VclodCodec.decodeRegion(bytes, scope.resourcePackHash, scope.idResolver);
+                    int diskCrc = VclodCodec.contentCrc32(bytes);
+                    synchronized (reg.stateLock) {
+                        if (!reg.dirty && reg.lastFlushedCrc == null) {
+                            reg.lastFlushedCrc = diskCrc;
+                        }
+                        for (VclodCodec.RegionEntry e : decoded) {
+                            SectionLodKey subKey = new SectionLodKey(e.sectionKey(), e.lodLevel());
+                            if (reg.byKey.putIfAbsent(subKey, e) == null) {
+                                long colKey = ChunkResidencyTable.packColumnPos(
+                                        ChunkResidencyTable.unpackX(e.sectionKey()),
+                                        ChunkResidencyTable.unpackZ(e.sectionKey()));
+                                reg.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>())
+                                        .putIfAbsent(subKey, e);
+                            }
+                        }
+                    }
+                }
+            } catch (IOException | IllegalArgumentException ex) {
+                LOGGER.warn("VoxelC ignoring corrupted .vclod region ({}, {}): {}",
+                        reg.regionX, reg.regionZ, ex.getMessage());
+            } finally {
+                reg.loadedFromDisk = true;
+                reg.loadQueued.set(false);
+            }
+            trimCleanRegionsIfNeeded(scope, reg);
+        }
+    }
+
+    private long flushOneRegion(VclodRegionScopeState scope, RegionRamState reg) {
+        synchronized (reg.ioMonitor) {
+            if (!reg.loadedFromDisk) {
+                loadRegionIntoRam(scope, reg);
+            }
+            final long snapshotVer;
+            final List<VclodCodec.RegionEntry> snapshot;
+            synchronized (reg.stateLock) {
+                if (!reg.dirty) {
+                    scope.dirtyRegionKeys.remove(reg.regionKey);
+                    return -1L;
+                }
+                snapshotVer = reg.writeVersion;
+                snapshot = new ArrayList<>(reg.byKey.values());
+            }
+            snapshot.sort(DETERMINISTIC_ENTRY_ORDER);
+            byte[] archive = VclodCodec.encodeRegion(snapshot, scope.resourcePackHash, scope.keyLookup);
+            int crc = VclodCodec.contentCrc32(archive);
+            Path target = scope.regionPath(reg.regionX, reg.regionZ);
+            Integer prevCrc = reg.lastFlushedCrc;
+            if (prevCrc != null && prevCrc == crc && Files.isRegularFile(target)) {
+                skippedUnchangedWrites.incrementAndGet();
+                markFlushedIfVersionMatches(scope, reg, snapshotVer);
+                return 0L;
+            }
+            try {
+                if (!scope.dirCreated) {
+                    Files.createDirectories(scope.cacheDir);
+                    scope.dirCreated = true;
+                }
+                Path tmp = scope.cacheDir.resolve("r." + reg.regionX + "." + reg.regionZ + ".vclod.tmp");
+                Files.write(tmp, archive);
+                try {
+                    Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException _) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                reg.lastFlushedCrc = crc;
+                scope.knownRegionKeys.add(reg.regionKey);
+                totalDiskWrites.incrementAndGet();
+                totalBytesWritten.addAndGet(archive.length);
+                markFlushedIfVersionMatches(scope, reg, snapshotVer);
+                return archive.length;
+            } catch (IOException ex) {
+                LOGGER.warn("VoxelC failed to flush .vclod region ({}, {}): {}",
+                        reg.regionX, reg.regionZ, ex.getMessage());
+                return -1L;
+            }
+        }
+    }
+
+    private static void markFlushedIfVersionMatches(VclodRegionScopeState scope, RegionRamState reg, long snapshotVer) {
+        synchronized (reg.stateLock) {
+            if (reg.writeVersion == snapshotVer) {
+                reg.dirty = false;
+                reg.estimatedDirtyBytes = 0;
+                scope.dirtyRegionKeys.remove(reg.regionKey);
+            }
+        }
+    }
+
+    private static void trimCleanRegionsIfNeeded(VclodRegionScopeState scope, RegionRamState keep) {
+        if (scope.regions.size() <= MAX_CLEAN_RAM_REGIONS) {
+            return;
+        }
+        Iterator<Map.Entry<Long, RegionRamState>> it = scope.regions.entrySet().iterator();
+        while (scope.regions.size() > MAX_CLEAN_RAM_REGIONS && it.hasNext()) {
+            RegionRamState candidate = it.next().getValue();
+            if (candidate != keep && !candidate.dirty && candidate.loadedFromDisk && !candidate.loadQueued.get()) {
+                it.remove();
+            }
+        }
+    }
+
+    private static int collectFromRegionRam(
+            RegionRamState reg,
+            int chunkX,
+            int chunkZ,
+            byte preferredLod,
+            List<VclodCodec.RegionEntry> outTopDown
+    ) {
+        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colEntries =
+                reg.byColumn.get(ChunkResidencyTable.packColumnPos(chunkX, chunkZ));
+        if (colEntries == null || colEntries.isEmpty()) {
             return 0;
         }
         int pref = Math.clamp(preferredLod & 0xFF, 1, 3);
-        long colKey = ChunkResidencyTable.packColumnPos(chunkX, chunkZ);
         Map<Integer, VclodCodec.RegionEntry> bestBySy = new HashMap<>();
-
-        if (knownRegionKeys.contains(rKey)) {
-            List<VclodCodec.RegionEntry> colEntries = ensureRegionLoaded(rx, rz, rKey).byColumn().get(colKey);
-            if (colEntries != null) {
-                for (VclodCodec.RegionEntry e : colEntries) {
-                    mergeBestLodEntry(bestBySy, e, pref);
-                }
+        for (VclodCodec.RegionEntry e : colEntries.values()) {
+            int sy = ChunkResidencyTable.unpackY(e.sectionKey());
+            VclodCodec.RegionEntry prev = bestBySy.get(sy);
+            if (prev == null || lodDistanceScore(e.lodLevel() & 0xFF, pref)
+                    < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
+                bestBySy.put(sy, e);
             }
-        }
-        if (dirty != null) {
-            for (VclodCodec.RegionEntry e : dirty.entriesBySectionAndLod.values()) {
-                long sk = e.sectionKey();
-                if (ChunkResidencyTable.unpackX(sk) == chunkX && ChunkResidencyTable.unpackZ(sk) == chunkZ) {
-                    mergeBestLodEntry(bestBySy, e, pref);
-                }
-            }
-        }
-        if (bestBySy.isEmpty()) {
-            return 0;
         }
         outTopDown.addAll(bestBySy.values());
         outTopDown.sort((a, b) -> Integer.compare(
@@ -348,242 +662,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return outTopDown.size();
     }
 
-    /**
-     * Background flush enforcing Layer-2 (age/size threshold), Layer-3 (per-minute write budget),
-     * and Layer-4 (CRC skip + atomic temp-rename).
-     *
-     * @return number of regions flushed or resolved during this tick
-     */
-    public synchronized int flushDueRegions(long nowNanos) {
-        if (dirtyRegions.isEmpty()) {
-            return 0;
-        }
-        if (rateWindowStartNanos == 0L || (nowNanos - rateWindowStartNanos) >= ONE_MINUTE_NANOS) {
-            rateWindowStartNanos = nowNanos;
-            bytesWrittenInWindow = 0L;
-        }
-        int flushed = 0;
-        Iterator<Map.Entry<Long, DirtyRegion>> it = dirtyRegions.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<Long, DirtyRegion> e = it.next();
-            DirtyRegion region = e.getValue();
-            boolean ageDue = (nowNanos - region.firstDirtyNanos) >= flushAgeNanos;
-            boolean sizeDue = region.estimatedDirtyBytes >= flushThresholdBytes;
-            if (!ageDue && !sizeDue) {
-                continue;
-            }
-            if (bytesWrittenInWindow >= maxBytesPerMinute) {
-                break; // Layer-3 global per-minute SSD wear cap reached
-            }
-            long written = writeRegionFile(e.getKey(), region);
-            if (written >= 0L) {
-                bytesWrittenInWindow += written;
-                it.remove();
-                flushed++;
-            }
-        }
-        return flushed;
-    }
-
-    /**
-     * Deterministic synchronous flush invoked on {@code onWorldUnload} and client shutdown:
-     * bypasses Layer-2 age/size thresholds and Layer-3 rate budget so zero cached LOD work is lost.
-     *
-     * @return number of dirty regions flushed
-     */
-    public synchronized int flushAllSync() {
-        if (dirtyRegions.isEmpty()) {
-            return 0;
-        }
-        int flushed = 0;
-        Iterator<Map.Entry<Long, DirtyRegion>> it = dirtyRegions.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<Long, DirtyRegion> e = it.next();
-            if (writeRegionFile(e.getKey(), e.getValue()) >= 0L) {
-                it.remove();
-                flushed++;
-            }
-        }
-        return flushed;
-    }
-
-    /** Loads and verifies a {@code .vclod} region archive from disk (returns empty list if missing or corrupt). */
-    public synchronized List<VclodCodec.RegionEntry> loadRegion(int regionX, int regionZ) {
-        Path path = regionPath(regionX, regionZ);
-        if (!Files.isRegularFile(path)) {
-            return List.of();
-        }
-        try {
-            byte[] bytes = Files.readAllBytes(path);
-            List<VclodCodec.RegionEntry> entries = VclodCodec.decodeRegion(
-                    bytes, resourcePackHash, materialIdResolver);
-            lastFlushedCrcByRegion.put(packRegionKey(regionX, regionZ), VclodCodec.contentCrc32(bytes));
-            return entries;
-        } catch (IOException | IllegalArgumentException ex) {
-            LOGGER.warn("VoxelC ignoring corrupted .vclod region {}: {}", path.getFileName(), ex.getMessage());
-            return List.of();
-        }
-    }
-
-    public synchronized Path regionPath(int regionX, int regionZ) {
-        return activeCacheDir.resolve("r." + regionX + "." + regionZ + ".vclod");
-    }
-
-    public synchronized int pendingDirtyRegionCount() {
-        return dirtyRegions.size();
-    }
-
-    public synchronized long totalDiskWrites() {
-        return totalDiskWrites;
-    }
-
-    public synchronized long totalBytesWritten() {
-        return totalBytesWritten;
-    }
-
-    public synchronized long skippedUnchangedWrites() {
-        return skippedUnchangedWrites;
-    }
-
-    @Override
-    public void close() {
-        flushAllSync();
-    }
-
-    /** Returns bytes written ({@code 0} when skipped via Layer-4 CRC match, {@code -1} on I/O failure). */
-    private long writeRegionFile(long regionKey, DirtyRegion region) {
-        List<VclodCodec.RegionEntry> merged = mergeWithExistingOnDisk(region);
-        byte[] archive = VclodCodec.encodeRegion(merged, resourcePackHash, materialKeyLookup);
-        int crc = VclodCodec.contentCrc32(archive);
-
-        // Layer 4a: skip physical SSD write when encoded content matches last flushed CRC32.
-        Integer prevCrc = lastFlushedCrcByRegion.get(regionKey);
-        Path target = regionPath(region.regionX, region.regionZ);
-        if (prevCrc != null && prevCrc == crc && Files.isRegularFile(target)) {
-            skippedUnchangedWrites++;
-            return 0L;
-        }
-
-        // Layer 4b: atomic temp-file write + rename so crashes never corrupt .vclod archives.
-        try {
-            Files.createDirectories(activeCacheDir);
-            Path tmp = activeCacheDir.resolve("r." + region.regionX + "." + region.regionZ + ".vclod.tmp");
-            Files.write(tmp, archive);
-            try {
-                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException _) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-            lastFlushedCrcByRegion.put(regionKey, crc);
-            knownRegionKeys.add(regionKey);
-            totalDiskWrites++;
-            totalBytesWritten += archive.length;
-            return archive.length;
-        } catch (IOException ex) {
-            LOGGER.warn("VoxelC failed to flush .vclod region ({}, {}): {}",
-                    region.regionX, region.regionZ, ex.getMessage());
-            return -1L;
-        }
-    }
-
-    private List<VclodCodec.RegionEntry> mergeWithExistingOnDisk(DirtyRegion region) {
-        Path target = regionPath(region.regionX, region.regionZ);
-        Map<SectionLodKey, VclodCodec.RegionEntry> combined = new HashMap<>();
-        if (Files.isRegularFile(target)) {
-            try {
-                for (VclodCodec.RegionEntry existing : VclodCodec.decodeRegion(
-                        Files.readAllBytes(target), resourcePackHash, materialIdResolver)) {
-                    combined.put(new SectionLodKey(existing.sectionKey(), existing.lodLevel()), existing);
-                }
-            } catch (IOException | IllegalArgumentException _) {
-                // Overwrite corrupted on-disk region with clean dirty entries.
-            }
-        }
-        combined.putAll(region.entriesBySectionAndLod);
-        List<VclodCodec.RegionEntry> sorted = new ArrayList<>(combined.values());
-        sorted.sort(DETERMINISTIC_ENTRY_ORDER);
-        return sorted;
-    }
-
-    private CachedRegion ensureRegionLoaded(int rx, int rz, long rKey) {
-        CachedRegion cached = readCacheByRegion.get(rKey);
-        if (cached != null) {
-            return cached;
-        }
-        List<VclodCodec.RegionEntry> loaded = loadRegion(rx, rz);
-        Map<SectionLodKey, VclodCodec.RegionEntry> byKey = new HashMap<>(Math.max(4, loaded.size() * 2));
-        Map<Long, List<VclodCodec.RegionEntry>> byColumn = new HashMap<>();
-        for (VclodCodec.RegionEntry e : loaded) {
-            byKey.put(new SectionLodKey(e.sectionKey(), e.lodLevel()), e);
-            indexEntryByColumn(byColumn, e);
-        }
-        cached = new CachedRegion(byKey, byColumn);
-        readCacheByRegion.put(rKey, cached);
-        return cached;
-    }
-
-    private static void indexEntryByColumn(
-            Map<Long, List<VclodCodec.RegionEntry>> byColumn,
-            VclodCodec.RegionEntry entry
-    ) {
-        long sk = entry.sectionKey();
-        long colKey = ChunkResidencyTable.packColumnPos(
-                ChunkResidencyTable.unpackX(sk),
-                ChunkResidencyTable.unpackZ(sk));
-        List<VclodCodec.RegionEntry> list = byColumn.computeIfAbsent(colKey, _ -> new ArrayList<>(8));
-        for (int i = 0; i < list.size(); i++) {
-            VclodCodec.RegionEntry prev = list.get(i);
-            if (prev.sectionKey() == sk && prev.lodLevel() == entry.lodLevel()) {
-                list.set(i, entry);
-                return;
-            }
-        }
-        list.add(entry);
-    }
-
-    private static void mergeBestLodEntry(
-            Map<Integer, VclodCodec.RegionEntry> bestBySy,
-            VclodCodec.RegionEntry candidate,
-            int preferredLod
-    ) {
-        int sy = ChunkResidencyTable.unpackY(candidate.sectionKey());
-        VclodCodec.RegionEntry existing = bestBySy.get(sy);
-        if (existing == null || lodDistanceScore(candidate.lodLevel() & 0xFF, preferredLod)
-                < lodDistanceScore(existing.lodLevel() & 0xFF, preferredLod)) {
-            bestBySy.put(sy, candidate);
-        }
-    }
-
     private static int lodDistanceScore(int lod, int preferredLod) {
         int diff = Math.abs(lod - preferredLod) * 2;
         return lod >= preferredLod ? diff : (diff + 1);
-    }
-
-    private void scanKnownRegionsOnDisk() {
-        knownRegionKeys.clear();
-        if (!Files.isDirectory(activeCacheDir)) {
-            return;
-        }
-        try (Stream<Path> stream = Files.list(activeCacheDir)) {
-            stream.forEach(p -> {
-                String name = p.getFileName().toString();
-                if (!name.startsWith("r.") || !name.endsWith(".vclod")) {
-                    return;
-                }
-                int secondDot = name.indexOf('.', 2);
-                int thirdDot = secondDot > 2 ? name.indexOf('.', secondDot + 1) : -1;
-                if (secondDot > 2 && thirdDot == name.length() - 6) {
-                    try {
-                        int rx = Integer.parseInt(name.substring(2, secondDot));
-                        int rz = Integer.parseInt(name.substring(secondDot + 1, thirdDot));
-                        knownRegionKeys.add(packRegionKey(rx, rz));
-                    } catch (NumberFormatException _) {
-                        // Ignore non-region filenames.
-                    }
-                }
-            });
-        } catch (IOException _) {
-            // Directory unreadable or not yet created; populated dynamically on putEntry/writeRegionFile.
-        }
     }
 }

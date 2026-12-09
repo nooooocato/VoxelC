@@ -304,6 +304,37 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void highAltitudeOpenSkyFastPathAndFastRotationKeepSealedSubterraneanCavesCulled() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 128)) {
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    uploadSection(arena, x, 1, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                    uploadSection(arena, x, -2, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                    if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                        uploadSection(arena, x, 0, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                        uploadSection(arena, x, -1, z, SectionVisibilityBuilder.NONE_VISIBLE);
+                    }
+                }
+            }
+            int caveSlot = uploadSection(arena, 0, -1, 0, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int surfaceSlot = uploadSection(arena, 0, 2, -1, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] outSlots = new int[128];
+
+            // Camera hovering high in open sky at Y = 280 (camSecY = 17 >> resMaxY = 2), even while rotating fast (180 deg/s)!
+            CameraView highSkyFastTurn = CameraView.of(
+                    8.0, 280.0, 8.0, allPassFrustumPlanes(), 16, 64, false, false, 180.0f);
+            int count = traverser.traverse(arena, highSkyFastTurn, outSlots);
+            assertTrue(indexOf(outSlots, count, surfaceSlot) >= 0,
+                    "High-altitude open-sky fast path must emit visible terrain surface");
+            assertEquals(-1, indexOf(outSlots, count, caveSlot),
+                    "High-altitude hover and rapid rotation must never leak sealed subterranean caves");
+        }
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

@@ -260,8 +260,25 @@ public final class ChunkResidencyTable {
      * existing GPU slot, indicating subsurface caves below it should wait for the surface cap first.
      */
     public synchronized boolean isColumnSurfaceCapPending(int chunkX, int chunkZ, int topSy) {
-        return isCapSectionPending(packSectionPos(chunkX, topSy, chunkZ))
-                || isCapSectionPending(packSectionPos(chunkX, topSy - 1, chunkZ));
+        if (isCapSectionPending(packSectionPos(chunkX, topSy, chunkZ))
+                || isCapSectionPending(packSectionPos(chunkX, topSy - 1, chunkZ))) {
+            return true;
+        }
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                int colIdx = findColumnSlot(packColumnPos(chunkX + dx, chunkZ + dz));
+                if (colIdx >= 0) {
+                    int nTop = colTopSy[colIdx];
+                    if (isCapSectionPending(packSectionPos(chunkX + dx, nTop, chunkZ + dz))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private boolean isCapSectionPending(long key) {

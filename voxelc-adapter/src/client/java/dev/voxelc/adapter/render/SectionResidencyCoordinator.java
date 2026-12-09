@@ -208,10 +208,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             pendingUploadFallbackSort = false;
             return 0;
         }
-        boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, camX, camY, camZ);
+        boolean bypassCaveCulling = shouldBypassCaveCulling(mc, camX, camY, camZ);
+        int bfsCap = (!maskFarLodRings && config.getInt(ConfigKey.CLIPMAP_MAX_LOD) > 0) ? 18 : 32;
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
-                arena, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
-                compactDispatchSlots, cameraInsideSolid, maskFarLodRings, angularVelocityDegPerSec);
+                arena, bfsCap, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
+                compactDispatchSlots, bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);
         boolean useHybridSlots = dispatchedSections >= 0;
         pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
         pendingUploadFallbackSort = !useHybridSlots;
@@ -298,9 +299,12 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return (dstBuf, dstOff, data) -> runtime.writeBufferOrUpdate(cmd, runtime.activeSectionOrder(), dstOff, data);
     }
 
-    private static boolean isCameraInsideSolidBlock(Minecraft mc, double camX, double camY, double camZ) {
+    private static boolean shouldBypassCaveCulling(Minecraft mc, double camX, double camY, double camZ) {
         if (mc == null || mc.level == null) {
             return false;
+        }
+        if (!mc.smartCull || (mc.player != null && mc.player.isSpectator())) {
+            return true;
         }
         return mc.level.getBlockState(BlockPos.containing(camX, camY, camZ)).isSolidRender();
     }

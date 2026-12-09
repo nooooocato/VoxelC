@@ -862,7 +862,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         dynamicCaptureSession.endFrameOrAbort();
         frameContext.endFrame();
         if (!closed && (frameIndex & 63L) == 0L) {
-            vclodDiskCache.flushDueRegions(nanoTimeSupplier.getAsLong());
+            vclodDiskCache.scheduleDueFlushesAsync(nanoTimeSupplier.getAsLong());
         }
     }
 
@@ -1034,7 +1034,7 @@ public final class ClientFramePipeline implements AutoCloseable {
      */
     public void resetGpuAndVisibility(boolean worldUnloaded) {
         if (worldUnloaded) {
-            vclodDiskCache.flushAllSync();
+            vclodDiskCache.flushAllAsync();
         }
         horizonStreamer.onWorldReset();
         streamDriver.onWorldReset();

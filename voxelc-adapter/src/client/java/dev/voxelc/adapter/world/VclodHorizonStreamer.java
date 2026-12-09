@@ -134,6 +134,11 @@ public final class VclodHorizonStreamer {
         int levelMinSecY = level.getMinSectionY();
         long epoch = terrainCoordinator.worldEpoch();
         LevelChunkSection[] sections = chunk.getSections();
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+            diskCache.requestAsyncRegionLoad(rx, rz);
+        }
 
         for (int i = sections.length - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
@@ -157,24 +162,30 @@ public final class VclodHorizonStreamer {
             int prevLod = residency.hasGpuSlot(sectionKey) ? (residency.residentLodOf(sectionKey) & 0xFF) : -1;
             if (hasExistingSlot
                     && prevLod >= minHorizonLod
-                    && diskCache.findSection(sectionKey, (byte) prevLod) != null) {
+                    && diskCache.findSectionInRam(sectionKey, (byte) prevLod) != null) {
                 continue;
             }
 
-            VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
-            if (cached != null) {
+            VclodCodec.RegionEntry ramCached = diskCache.findSectionInRam(sectionKey, targetLod);
+            if (ramCached != null) {
                 terrainCoordinator.enqueuePackedSection(
-                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(cached));
+                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(ramCached));
                 continue;
             }
 
-            CowSectionSnapshot snapshot = CowSectionSnapshot.captureWithCenterChunk(
-                    level, chunk, cx, sy, cz, epoch, 0L);
+            CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
+                    level, chunk, cx, sy, cz, targetLod, epoch, 0L);
             if (snapshot != null && !snapshot.centerOnlyAir()) {
                 terrainCoordinator.enqueuePackedSection(
                         cx, sy, cz, false, 0L,
-                        () -> CowSectionStreamDriver.buildAndCacheMacroPayload(
-                                sectionKey, targetLod, snapshot, assetContext, diskCache));
+                        () -> {
+                            VclodCodec.RegionEntry diskHit = diskCache.findSection(sectionKey, targetLod);
+                            if (diskHit != null) {
+                                return BackgroundSectionPacker.packVclodEntry(diskHit);
+                            }
+                            return CowSectionStreamDriver.buildAndCacheMacroPayload(
+                                    sectionKey, targetLod, snapshot, assetContext, diskCache);
+                        });
             } else if (hasExistingSlot) {
                 terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> EMPTY_HORIZON_PAYLOAD);
             }
@@ -222,12 +233,17 @@ public final class VclodHorizonStreamer {
         int minHorizonLod = Math.min(2, clipmapMaxLod);
         int scanned = 0;
         int dispatched = 0;
+        boolean ringAwaitingAsyncLoad = false;
 
         while (scanRing <= scanMaxRadius
                 && scanned < MAX_COLUMNS_SCANNED_PER_FRAME
                 && dispatched < MAX_HORIZON_SECTIONS_PER_FRAME) {
             int perimeterLen = scanRing * 8;
             if (scanPerimeterIdx >= perimeterLen) {
+                if (ringAwaitingAsyncLoad) {
+                    scanPerimeterIdx = 0;
+                    break;
+                }
                 scanRing++;
                 scanPerimeterIdx = 0;
                 continue;
@@ -253,11 +269,18 @@ public final class VclodHorizonStreamer {
 
             int cx = scanOriginCx + dx;
             int cz = scanOriginCz + dz;
-            if (!diskCache.hasRegionData(cx >> VclodRegionDiskCache.REGION_SHIFT, cz >> VclodRegionDiskCache.REGION_SHIFT)) {
+            int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+            int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+            if (!diskCache.hasRegionData(rx, rz)) {
                 continue;
             }
             long colKey = ChunkResidencyTable.packColumnPos(cx, cz);
             if (horizonColumns.contains(colKey)) {
+                continue;
+            }
+            if (!diskCache.isRegionLoadedInRam(rx, rz)) {
+                diskCache.requestAsyncRegionLoad(rx, rz);
+                ringAwaitingAsyncLoad = true;
                 continue;
             }
             if (level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null) {
@@ -266,8 +289,15 @@ public final class VclodHorizonStreamer {
 
             byte preferredLod = (byte) Math.clamp(
                     clipmapLodManager.selectSectionLod(cx, 4, cz, -1), minHorizonLod, clipmapMaxLod);
-            int entryCount = diskCache.collectColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
+            int entryCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
             horizonColumns.add(colKey);
+            if (entryCount <= 0) {
+                continue;
+            }
+            if (level.dimensionType().hasSkyLight() && (columnScratch.getFirst().uniformLight() & 0xF0) == 0) {
+                // Incomplete column lacking a sky-lit surface cap: never render headless underground fragments.
+                continue;
+            }
             for (int i = 0; i < entryCount; i++) {
                 VclodCodec.RegionEntry entry = columnScratch.get(i);
                 int sy = ChunkResidencyTable.unpackY(entry.sectionKey());
@@ -278,6 +308,9 @@ public final class VclodHorizonStreamer {
                         cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(entry));
                 dispatched++;
             }
+        }
+        if (ringAwaitingAsyncLoad && scanPerimeterIdx >= scanRing * 8) {
+            scanPerimeterIdx = 0;
         }
         return dispatched;
     }

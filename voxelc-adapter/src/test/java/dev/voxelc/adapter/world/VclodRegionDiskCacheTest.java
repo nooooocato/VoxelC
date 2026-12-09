@@ -252,4 +252,68 @@ final class VclodRegionDiskCacheTest {
         assertTrue(scopeCnB.contains("测试存档"));
         assertFalse(scopeCnA.equals(scopeCnB), "Chinese world names must never collide in .vclod scope directories");
     }
+
+    @Test
+    void asyncLoadAndFlushKeepRenderThreadWaitFreeAndSuppressFarSealedDarkCaves(@TempDir Path tempDir) throws Exception {
+        int[] quads = new int[128];
+        for (int i = 0; i < quads.length; i++) {
+            quads[i] = 0x55000000 | i;
+        }
+        int[] pal = {0xFFFFFFFF};
+
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            for (int r = 0; r < 16; r++) {
+                long k = ChunkResidencyTable.packSectionPos(r * 8 + 2, 4, -3);
+                writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 100L);
+            }
+            // Non-blocking world-unload handoff; close() drains async I/O deterministically.
+            writer.flushAllAsync();
+        }
+
+        long coldKey = ChunkResidencyTable.packSectionPos(2, 4, -3);
+        try (VclodRegionDiskCache reader = new VclodRegionDiskCache(tempDir)) {
+            assertTrue(reader.hasRegionData(0, -1));
+            assertFalse(reader.isRegionLoadedInRam(0, -1), "Cold region must not load synchronously on open");
+            assertNull(reader.findSectionInRam(coldKey, (byte) 2),
+                    "Render-thread findSectionInRam must never perform synchronous disk I/O on cold region");
+
+            reader.requestAsyncRegionLoad(0, -1);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (!reader.isRegionLoadedInRam(0, -1) && System.nanoTime() < deadline) {
+                Thread.sleep(5L);
+            }
+            assertTrue(reader.isRegionLoadedInRam(0, -1), "Background I/O worker must warm cold region into RAM");
+            assertNotNull(reader.findSectionInRam(coldKey, (byte) 2));
+        }
+
+        // Verify far LOD >= 2 suppresses sealed zero-skylight caves (even with glow lichen) while keeping Nether/oceans.
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(4);
+        b.set(1, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 0, 0xFF808080, 0f, 0f);
+        b.set(2, BlockStateFlagBit.THIN_OVERLAY.mask(), 7, 0, 0.2f, 11, 0, 0xFF99BB88, 0.3f, 0.1f);
+        BlockStateDescriptorTable table = b.build();
+
+        int[] caveStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 16; y++) {
+                    boolean tunnel = (x >= 6 && x <= 9 && y >= 6 && y <= 9);
+                    caveStates[VoxelSectionSnapshot.index(x, y, z)] = tunnel ? (y == 6 && x == 6 ? 2 : 0) : 1;
+                }
+            }
+        }
+        byte[] zeroSkyLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        VoxelSectionSnapshot overworldSealedCave = new VoxelSectionSnapshot(
+                0, -2, 0, 1L, 1L, false, 0x3F, true,
+                caveStates, zeroSkyLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection suppressed =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(overworldSealedCave, 2, table, 0xFF45B040);
+        assertEquals(0, suppressed.quadCount(), "Sealed dark Overworld cave at LOD >= 2 must emit 0 floating quads");
+
+        VoxelSectionSnapshot netherCavern = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, 0x3F, false,
+                caveStates, zeroSkyLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection netherOut =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(netherCavern, 2, table, 0xFF45B040);
+        assertTrue(netherOut.quadCount() > 0, "Nether caverns (authoritativeSkyLight=false) must remain intact");
+    }
 }

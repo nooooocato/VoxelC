@@ -28,10 +28,10 @@
 - [x] Task: Replace `SectionVisibilityTraverser` global hash BFS & `highAltitudeOpenSky` with an overflow-proof `37×24×37` camera-local dense window `b176fb8`
   - [x] Write failing L0 unit tests in `SectionVisibilityTraverserTest` proving: (a) open-sky `Y=240..400` never overflows queue or skips `chebXz <= 18` near terrain, (b) underground `Y=-30` cave occlusion stays active during rapid `90°` turns, and (c) working set stays within `32 KB` visited-face mask + `128 KB` slot window + `128 KB` single-enqueue queue (`0 B` steady-state alloc)
   - [x] Implement the `37×24×37` camera-local window BFS with incremental camera-cell slot refresh, delete `highAltitudeOpenSky` and the `chebXz <= 18` veto, and verify tests green
-- [~] Task: Replace `WorldStreamingScheduler` `synchronized` scans with lock-free MPSC dirty rings, fix `ChunkResidencyTable` `3×3` cliff stall, and move `VclodHorizonStreamer.horizonColumns` strictly into GPU upload/drop/evict callbacks
-  - [~] Write failing L0 unit tests proving: (a) queued-then-trimmed / stale-dropped / 85%-arena-rejected horizon columns are retried instead of stranded forever, (b) cliff/valley borders do not deadlock on `3×3` neighbor caps, and (c) worker completion/drop never blocks Render Thread on a full-table monitor
-  - [ ] Implement lock-free MPSC dirty-index handoff in `WorldStreamingScheduler` / `ChunkResidencyTable`, remove the `3×3` neighbor-cap cliff deadlock, and enforce callback-only `horizonColumns` transitions in `VclodHorizonStreamer`
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` checking Render-Thread vis p99 `<= 0.5 ms` & `horizonHoleCount == 0`, and attach E2A git note; record escalation check for GPU `SECTION_CULL` only if vis p99 `> 0.5 ms`)
+- [x] Task: Replace `WorldStreamingScheduler` `synchronized` scans with lock-free MPSC dirty rings, fix `ChunkResidencyTable` `3×3` cliff stall, and move `VclodHorizonStreamer.horizonColumns` strictly into GPU upload/drop/evict callbacks `77e277f`
+  - [x] Write failing L0 unit tests proving: (a) queued-then-trimmed / stale-dropped / 85%-arena-rejected horizon columns are retried instead of stranded forever, (b) cliff/valley borders do not deadlock on `3×3` neighbor caps, and (c) worker completion/drop never blocks Render Thread on a full-table monitor
+  - [x] Implement lock-free MPSC dirty-index handoff in `WorldStreamingScheduler` / `ChunkResidencyTable`, remove the `3×3` neighbor-cap cliff deadlock, and enforce callback-only `horizonColumns` transitions in `VclodHorizonStreamer`
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` checking Render-Thread vis p99 `<= 0.5 ms` & `horizonHoleCount == 0`, and attach E2A git note; record escalation check for GPU `SECTION_CULL` only if vis p99 `> 0.5 ms`)
 
 ---
 

@@ -99,6 +99,23 @@ public final class BookmarkStore {
         saveToDisk();
     }
 
+    /** Seeds any missing default bookmarks without overwriting existing user entries. */
+    public synchronized void seedMissing(List<SceneBookmark> defaults) {
+        if (defaults == null || defaults.isEmpty()) {
+            return;
+        }
+        boolean changed = false;
+        for (SceneBookmark bm : defaults) {
+            if (!bookmarks.containsKey(bm.id())) {
+                bookmarks.put(bm.id(), bm);
+                changed = true;
+            }
+        }
+        if (changed) {
+            saveToDisk();
+        }
+    }
+
     /** Looks up a bookmark by {@code id}. */
     public synchronized Optional<SceneBookmark> get(String id) {
         if (id == null || id.isBlank()) {

@@ -147,6 +147,9 @@ final class AutomationActionDispatcher {
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
         out.addProperty("shuttingDown", true);
+        out.addProperty("pid", ProcessHandle.current().pid());
+        out.addProperty("startedAtEpochMs", host.instanceDiscovery().startedAtEpochMs());
+        out.addProperty("port", host.instanceDiscovery().boundPort());
         return CompletableFuture.completedFuture(out.toString());
     }
 
@@ -453,7 +456,7 @@ final class AutomationActionDispatcher {
                     "Unsupported testbench action: " + subAction + " (expected build|teardown|rollback|status)"));
         }
         int ox = optionalInt(req, "originX", 0);
-        int oy = optionalInt(req, "originY", -60);
+        int oy = optionalInt(req, "originY", host.defaultTestbenchOriginY());
         int oz = optionalInt(req, "originZ", 0);
         host.steadyCoordinator().markWorldMutated();
         RenderTestbenchBuilder.BuildResult res = host.testbenchBuilder().buildAt(ox, oy, oz);

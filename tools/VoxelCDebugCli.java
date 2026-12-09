@@ -4,13 +4,18 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -129,7 +134,7 @@ public final class VoxelCDebugCli {
                 case "isa" -> handleIsa(http, port, subArgs, out, err);
                 case "wait-ready" -> handleWaitReady(http, instanceFile, explicitPort, subArgs, null, null, out, err);
                 case "restore-window" -> postAndCheck(http, port, "/api/automation/window", "{\"action\":\"restore\"}", 15, out, err);
-                case "shutdown" -> postAndCheck(http, port, "/api/automation/shutdown", "{}", 15, out, err);
+                case "shutdown" -> handleShutdown(http, port, inst, instanceFile, out, err);
                 case "restart" -> handleRestart(http, port, instanceFile, repoRoot, subArgs, out, err);
                 case "reload" -> postAndCheck(http, port, "/api/automation/reload", "{}", 50, out, err);
                 case "goto" -> handleGoto(http, port, subArgs, out, err);
@@ -825,7 +830,7 @@ public final class VoxelCDebugCli {
         return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
-    private record InstanceInfo(int port, long pid, long javaBuildStamp) {
+    private record InstanceInfo(int port, long pid, long startedAtEpochMs, long javaBuildStamp) {
     }
 
     private static InstanceInfo readInstanceInfo(Path file) {
@@ -836,19 +841,97 @@ public final class VoxelCDebugCli {
             String json = Files.readString(file, StandardCharsets.UTF_8);
             int port = extractInt(json, "port", -1);
             long pid = extractLong(json, "pid", -1L);
-            long stamp = Math.max(
-                    extractLong(json, "javaBuildStamp", 0L),
-                    extractLong(json, "startedAtEpochMs", 0L));
+            long startedAt = extractLong(json, "startedAtEpochMs", 0L);
+            long stamp = Math.max(extractLong(json, "javaBuildStamp", 0L), startedAt);
             if (pid > 0 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) {
-                return new InstanceInfo(port, pid, stamp);
+                return new InstanceInfo(port, pid, startedAt, stamp);
             }
             if (pid <= 0 && port > 0) {
-                return new InstanceInfo(port, pid, stamp);
+                return new InstanceInfo(port, pid, startedAt, stamp);
             }
         } catch (IOException _) {
             return null;
         }
         return null;
+    }
+
+    static int handleShutdown(
+            HttpClient http, int port, InstanceInfo inst, Path instanceFile, PrintStream out, PrintStream err)
+            throws Exception {
+        long targetPid = inst != null ? inst.pid() : -1L;
+        long targetStartedAt = inst != null ? inst.startedAtEpochMs() : 0L;
+        int targetPort = inst != null && inst.port() > 0 ? inst.port() : port;
+        try {
+            String raw = post(http, targetPort, "/api/automation/shutdown", "{}", 15).body();
+            String body = raw == null ? "" : raw;
+            if (targetPid <= 0L) targetPid = extractLong(body, "pid", -1L);
+            if (targetStartedAt <= 0L) targetStartedAt = extractLong(body, "startedAtEpochMs", 0L);
+        } catch (IOException ex) {
+            if (targetPid <= 0L) throw ex;
+        }
+        boolean forced = false;
+        boolean pidExited = targetPid <= 0L || awaitPidExit(targetPid, targetStartedAt, 15_000L);
+        if (!pidExited) {
+            forced = forceTerminateMatchedProcess(targetPid, targetStartedAt);
+            pidExited = awaitPidExit(targetPid, targetStartedAt, 5_000L);
+        }
+        Path lockFile = instanceFile != null && instanceFile.getParent() != null
+                ? instanceFile.getParent().resolve("automation.lock") : null;
+        boolean lockFree = isLockFree(lockFile);
+        boolean portFree = isPortFree(targetPort);
+        boolean verified = pidExited && lockFree && portFree;
+        out.println("{\"ok\":" + verified + ",\"shuttingDown\":true,\"pid\":" + targetPid + ",\"forced\":" + forced
+                + ",\"lockFree\":" + lockFree + ",\"portFree\":" + portFree + ",\"teardownVerified\":" + verified + "}");
+        if (!verified) {
+            err.println("[TEARDOWN_FAILED] pidExited=" + pidExited + " lockFree=" + lockFree + " portFree=" + portFree);
+            return 1;
+        }
+        return 0;
+    }
+
+    static boolean matchesProcessStartInstant(long expectedEpochMs, ProcessHandle ph) {
+        return expectedEpochMs <= 0L || ph.info().startInstant()
+                .map(i -> Math.abs(i.toEpochMilli() - expectedEpochMs) <= 5_000L).orElse(false);
+    }
+
+    private static boolean isTargetExited(long pid, long expectedStartEpochMs) {
+        var opt = ProcessHandle.of(pid);
+        return opt.isEmpty() || !opt.get().isAlive() || !matchesProcessStartInstant(expectedStartEpochMs, opt.get());
+    }
+
+    private static boolean awaitPidExit(long pid, long expectedStartEpochMs, long timeoutMs) throws InterruptedException {
+        for (long deadline = System.currentTimeMillis() + timeoutMs; System.currentTimeMillis() < deadline; ) {
+            if (isTargetExited(pid, expectedStartEpochMs)) return true;
+            Thread.sleep(200L);
+        }
+        return isTargetExited(pid, expectedStartEpochMs);
+    }
+
+    private static boolean forceTerminateMatchedProcess(long pid, long expectedStartEpochMs) {
+        if (isTargetExited(pid, expectedStartEpochMs)) return false;
+        ProcessHandle ph = ProcessHandle.of(pid).orElseThrow();
+        ph.descendants().forEach(ProcessHandle::destroyForcibly);
+        ph.destroyForcibly();
+        return true;
+    }
+
+    private static boolean isLockFree(Path lockFile) {
+        if (lockFile == null || !Files.exists(lockFile)) return true;
+        try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE); FileLock lock = ch.tryLock()) {
+            return lock != null;
+        } catch (IOException _) {
+            return false;
+        }
+    }
+
+    private static boolean isPortFree(int port) {
+        if (port <= 0) return true;
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress("127.0.0.1", port), 300);
+            return false;
+        } catch (IOException _) {
+            return true;
+        }
     }
 
     /** Scans only runtime Java sources ({@code src/main} &amp; {@code src/client}), ignoring {@code src/test}. */

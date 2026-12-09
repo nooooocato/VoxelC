@@ -23,7 +23,13 @@ public record AutomationBootConfig(
         String explicitWorldName,
         int viewportWidth,
         int viewportHeight,
-        long javaBuildStamp
+        long javaBuildStamp,
+        String autotestPreset,
+        String e2aNonce,
+        int e2aTtlSeconds,
+        int e2aIdleSeconds,
+        long e2aParentPid,
+        int syncValRenderDistance
 ) {
 
     /** JVM system property enabling unobtrusive background automation mode. */
@@ -32,13 +38,29 @@ public record AutomationBootConfig(
     public static final String PROP_AUTOMATION_SIZE = "voxelc.automationSize";
     /** JVM system property enabling built-in auto-test world boot. */
     public static final String PROP_AUTO_WORLD = "voxelc.autoWorld";
+    /** JVM system property selecting auto-test world preset ({@code terrain} default, {@code flat} opt-in). */
+    public static final String PROP_AUTOTEST_PRESET = "voxelc.autotest.preset";
     /** JVM system property specifying an explicit singleplayer save folder name. */
     public static final String PROP_WORLD = "voxelc.world";
     /** JVM system property carrying build-time max {@code .java} source mtime in epoch millis. */
     public static final String PROP_JAVA_BUILD_STAMP = "voxelc.javaBuildStamp";
+    /** JVM system property carrying the orchestrator nonce for formal E2A runs. */
+    public static final String PROP_E2A_NONCE = "voxelc.e2a.nonce";
+    /** JVM system property setting in-client E2A hard TTL seconds. */
+    public static final String PROP_E2A_TTL_SECONDS = "voxelc.e2a.ttlSeconds";
+    /** JVM system property setting in-client E2A HTTP idle timeout seconds. */
+    public static final String PROP_E2A_IDLE_SECONDS = "voxelc.e2a.idleSeconds";
+    /** JVM system property passing parent orchestrator PID for exit watchdog monitoring. */
+    public static final String PROP_E2A_PARENT_PID = "voxelc.e2a.parentPid";
+    /** JVM system property clamping render distance under {@code runClientSyncVal}. */
+    public static final String PROP_SYNCVAL_RENDER_DISTANCE = "voxelc.syncVal.renderDistance";
 
-    /** Pure-ASCII folder &amp; level name of the built-in deterministic superflat test world. */
-    public static final String AUTOTEST_WORLD_NAME = "voxelc_autotest";
+    /** Pure-ASCII folder name of the persisted fixed-seed 3D terrain test world (default). */
+    public static final String AUTOTEST_TERRAIN_WORLD_NAME = "voxelc_autotest_terrain";
+    /** Pure-ASCII folder name of the opt-in superflat test world ({@code -Dvoxelc.autotest.preset=flat}). */
+    public static final String AUTOTEST_FLAT_WORLD_NAME = "voxelc_autotest";
+    /** Default auto-test world folder name ({@value #AUTOTEST_TERRAIN_WORLD_NAME}). */
+    public static final String AUTOTEST_WORLD_NAME = AUTOTEST_TERRAIN_WORLD_NAME;
     /** Default automation viewport width. */
     public static final int DEFAULT_WIDTH = 1280;
     /** Default automation viewport height. */
@@ -49,6 +71,26 @@ public record AutomationBootConfig(
         explicitWorldName = Objects.requireNonNullElse(explicitWorldName, "").trim();
         viewportWidth = Math.max(320, viewportWidth);
         viewportHeight = Math.max(240, viewportHeight);
+        autotestPreset = "flat".equalsIgnoreCase(Objects.requireNonNullElse(autotestPreset, "").trim())
+                ? "flat" : "terrain";
+        e2aNonce = Objects.requireNonNullElse(e2aNonce, "").trim();
+        e2aTtlSeconds = e2aTtlSeconds > 0 ? e2aTtlSeconds : E2aWatchdog.DEFAULT_TTL_SECONDS;
+        e2aIdleSeconds = e2aIdleSeconds > 0 ? e2aIdleSeconds : E2aWatchdog.DEFAULT_IDLE_SECONDS;
+        e2aParentPid = Math.max(0L, e2aParentPid);
+        syncValRenderDistance = Math.max(0, syncValRenderDistance);
+    }
+
+    /** Backwards-compatible constructor using default terrain preset and unarmed E2A watchdog. */
+    public AutomationBootConfig(
+            boolean automationEnabled,
+            boolean autoWorldEnabled,
+            String explicitWorldName,
+            int viewportWidth,
+            int viewportHeight,
+            long javaBuildStamp) {
+        this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
+                javaBuildStamp, "terrain", "", E2aWatchdog.DEFAULT_TTL_SECONDS,
+                E2aWatchdog.DEFAULT_IDLE_SECONDS, 0L, 0);
     }
 
     /**
@@ -98,16 +140,38 @@ public record AutomationBootConfig(
             }
         }
 
-        long buildStamp = 0L;
-        String stampRaw = props.getProperty(PROP_JAVA_BUILD_STAMP, "").trim();
-        if (!stampRaw.isEmpty()) {
-            try {
-                buildStamp = Long.parseLong(stampRaw);
-            } catch (NumberFormatException _) {
-                buildStamp = 0L;
-            }
+        long buildStamp = parseLongProp(props, PROP_JAVA_BUILD_STAMP, 0L);
+        String preset = props.getProperty(PROP_AUTOTEST_PRESET, "terrain").trim();
+        String nonce = props.getProperty(PROP_E2A_NONCE, "").trim();
+        int ttlSec = (int) parseLongProp(props, PROP_E2A_TTL_SECONDS, E2aWatchdog.DEFAULT_TTL_SECONDS);
+        int idleSec = (int) parseLongProp(props, PROP_E2A_IDLE_SECONDS, E2aWatchdog.DEFAULT_IDLE_SECONDS);
+        long parentPid = parseLongProp(props, PROP_E2A_PARENT_PID, 0L);
+        int syncValRd = (int) parseLongProp(props, PROP_SYNCVAL_RENDER_DISTANCE, 0L);
+        return new AutomationBootConfig(
+                automation, autoWorld, explicitWorld, width, height, buildStamp,
+                preset, nonce, ttlSec, idleSec, parentPid, syncValRd);
+    }
+
+    private static long parseLongProp(Properties props, String key, long def) {
+        String raw = props.getProperty(key, "").trim();
+        if (raw.isEmpty()) {
+            return def;
         }
-        return new AutomationBootConfig(automation, autoWorld, explicitWorld, width, height, buildStamp);
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException _) {
+            return def;
+        }
+    }
+
+    /** @return {@code true} when {@code -Dvoxelc.autotest.preset=flat} opt-in superflat mode is active. */
+    public boolean isFlatPreset() {
+        return "flat".equalsIgnoreCase(autotestPreset);
+    }
+
+    /** @return default 5-station testbench {@code originY} ({@code 260} Sky-Deck on terrain, {@code -60} on flat). */
+    public int defaultTestbenchOriginY() {
+        return AutoTestWorldCreator.defaultTestbenchOriginY(isFlatPreset());
     }
 
     /**
@@ -119,7 +183,10 @@ public record AutomationBootConfig(
         if (!explicitWorldName.isEmpty()) {
             return explicitWorldName;
         }
-        return autoWorldEnabled ? AUTOTEST_WORLD_NAME : "";
+        if (!autoWorldEnabled) {
+            return "";
+        }
+        return isFlatPreset() ? AUTOTEST_FLAT_WORLD_NAME : AUTOTEST_TERRAIN_WORLD_NAME;
     }
 
     /** @return {@code true} when physical OS mouse cursor grabbing must be suppressed. */

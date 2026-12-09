@@ -56,8 +56,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final ClientPixelXRayService pixelXRayService;
     private final ClientReproExportService reproExportService;
     private final AutomationActionDispatcher actionDispatcher;
+    private final E2aWatchdog e2aWatchdog;
 
     private IntegratedServer lastStabilizedAutoTestServer;
+    private boolean syncValRenderDistanceApplied;
     private volatile boolean closed;
     private volatile boolean cachedWorldLoaded;
     private volatile boolean cachedPlayerReady;
@@ -119,6 +121,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 new MinecraftWorldAuthorityAdapter(this.controlController));
         this.testbenchBuilder = new RenderTestbenchBuilder(this.puppetController);
         this.bookmarkStore = new BookmarkStore(gameDir);
+        if (!bootConfig.isFlatPreset()) {
+            this.bookmarkStore.seedMissing(AutoTestWorldCreator.defaultTerrainBookmarks());
+        }
         this.traceRecorder = gameDir != null ? new TickTraceRecorder(gameDir) : null;
         this.tracePlayer = new TickTracePlayer(new TickTracePlayer.PlaybackSink() {
             @Override
@@ -146,6 +151,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.reproExportService = new ClientReproExportService(
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
+        this.e2aWatchdog = E2aWatchdog.fromBootConfig(bootConfig, this::requestGracefulShutdown);
+        this.e2aWatchdog.start();
     }
 
     /** @return immutable automation boot configuration. */
@@ -333,7 +340,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     /** Builds the 5-station testbench at default origin and registers preset bookmarks. */
     public String buildDefaultTestbenchSummary() {
-        RenderTestbenchBuilder.BuildResult res = testbenchBuilder.buildAt(0, -60, 0);
+        RenderTestbenchBuilder.BuildResult res = testbenchBuilder.buildAt(0, defaultTestbenchOriginY(), 0);
         if (!res.ok()) {
             return "Testbench build failed: " + res.error();
         }
@@ -389,6 +396,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (bootConfig.shouldMuteMasterInMemory() && mc.getSoundManager() != null) {
             mc.getSoundManager().updateCategoryVolume(SoundSource.MASTER, 0.0f);
         }
+        if (bootConfig.syncValRenderDistance() > 0 && !syncValRenderDistanceApplied && mc.options != null) {
+            syncValRenderDistanceApplied = true;
+            mc.options.renderDistance().set(bootConfig.syncValRenderDistance());
+        }
         refreshClientSnapshot(mc);
         String worldName = cachedActiveWorldName;
         instanceDiscovery.updateWorldName(worldName);
@@ -396,7 +407,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         IntegratedServer server = mc.getSingleplayerServer();
         if (server != null
                 && server != lastStabilizedAutoTestServer
-                && AutomationBootConfig.AUTOTEST_WORLD_NAME.equals(worldName)) {
+                && AutoTestWorldCreator.isAutoTestWorldName(worldName)) {
             lastStabilizedAutoTestServer = server;
             AutoTestWorldCreator.stabilizeServerEnvironment(server);
         } else if (server == null) {
@@ -463,6 +474,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     @Override
     public String statusJson() {
+        e2aWatchdog.touchActivity();
         vvlTracker.pollLogFile();
         Minecraft mc = safeMinecraft();
         if (mc != null && mc.isSameThread()) {
@@ -515,6 +527,13 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("activeWorldName", cachedActiveWorldName);
         out.addProperty("boundPort", instanceDiscovery.boundPort());
         out.addProperty("pid", ProcessHandle.current().pid());
+        out.addProperty("startedAtEpochMs", instanceDiscovery.startedAtEpochMs());
+        out.addProperty("autotestPreset", bootConfig.autotestPreset());
+        out.addProperty("worldSeed", bootConfig.isFlatPreset() ? 0L : AutoTestWorldCreator.TERRAIN_WORLD_SEED);
+        out.addProperty("syncValEnabled", Boolean.getBoolean("voxelc.syncVal"));
+        if (!bootConfig.e2aNonce().isEmpty()) {
+            out.addProperty("e2aNonce", bootConfig.e2aNonce());
+        }
         out.addProperty("busy", actionDispatcher != null && actionDispatcher.isBusy());
         out.addProperty("activeAction", actionDispatcher != null ? actionDispatcher.activeActionName() : "");
         return out.toString();
@@ -525,7 +544,18 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (closed) {
             return NO_OP_FUTURE;
         }
+        e2aWatchdog.touchActivity();
         return actionDispatcher.dispatch(action, requestJson, timeoutMs);
+    }
+
+    int defaultTestbenchOriginY() {
+        boolean isFlat = bootConfig.isFlatPreset()
+                || AutomationBootConfig.AUTOTEST_FLAT_WORLD_NAME.equals(cachedActiveWorldName);
+        return AutoTestWorldCreator.defaultTestbenchOriginY(isFlat);
+    }
+
+    InstanceDiscoveryManager instanceDiscovery() {
+        return instanceDiscovery;
     }
 
     ShaderPipelineManager shaderManager() {
@@ -559,7 +589,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     void requestGracefulShutdown() {
         puppetController.unlockPose();
         Minecraft mc = safeMinecraft();
-        instanceDiscovery.close();
+        instanceDiscovery.markShuttingDown();
         if (mc != null) {
             mc.execute(mc::stop);
         }
@@ -655,6 +685,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public void close() {
         if (!closed) {
             closed = true;
+            e2aWatchdog.close();
             puppetController.unlockPose();
             steadyCoordinator.close();
             instanceDiscovery.close();

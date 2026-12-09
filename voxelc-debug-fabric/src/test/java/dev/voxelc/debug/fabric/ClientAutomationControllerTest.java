@@ -130,17 +130,25 @@ class ClientAutomationControllerTest {
                             allowedReproDir, "bad.txt", "bad"));
 
             // AutoTestWorldCreator returns false safely on null Minecraft instance
-            assertFalse(AutoTestWorldCreator.tryCreateIfMissing(null, bootCfg, "voxelc_autotest"));
+            assertFalse(AutoTestWorldCreator.tryCreateIfMissing(null, bootCfg, "voxelc_autotest_terrain"));
             AutoTestWorldCreator.stabilizeServerEnvironment(null);
 
-            // Shutdown action cleans up instance.json and returns ok=true
+            // Shutdown action keeps instance.json intact until JVM close() to prevent orphan PIDs
             CompletableFuture<String> shutdown =
                     controller.executeAsync(AutomationHostBridge.ACTION_SHUTDOWN, "{}", 1_000L);
             JsonObject shutdownObj = JsonParser.parseString(shutdown.get(1, TimeUnit.SECONDS)).getAsJsonObject();
             assertTrue(shutdownObj.get("ok").getAsBoolean());
-            assertFalse(Files.exists(InstanceDiscoveryManager.instanceFilePath(gameDir)));
+            assertTrue(shutdownObj.get("pid").getAsLong() > 0L);
+            assertTrue(shutdownObj.get("startedAtEpochMs").getAsLong() > 0L);
+            assertTrue(Files.exists(InstanceDiscoveryManager.instanceFilePath(gameDir)));
+            JsonObject shuttingDownInst = JsonParser.parseString(
+                    Files.readString(InstanceDiscoveryManager.instanceFilePath(gameDir))).getAsJsonObject();
+            assertEquals(shutdownObj.get("pid").getAsLong(), shuttingDownInst.get("pid").getAsLong());
+            assertEquals(shutdownObj.get("startedAtEpochMs").getAsLong(),
+                    shuttingDownInst.get("startedAtEpochMs").getAsLong());
 
             controller.close();
+            assertFalse(Files.exists(InstanceDiscoveryManager.instanceFilePath(gameDir)));
             assertFalse(controller.isAvailable());
         }
     }

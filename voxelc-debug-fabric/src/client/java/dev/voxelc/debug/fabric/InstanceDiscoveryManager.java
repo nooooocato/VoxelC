@@ -133,6 +133,20 @@ public final class InstanceDiscoveryManager implements AutoCloseable {
         return boundPort;
     }
 
+    /** @return JVM startup epoch timestamp in milliseconds. */
+    public long startedAtEpochMs() {
+        return startedAtEpochMs;
+    }
+
+    /**
+     * Marks that graceful shutdown was requested while deliberately keeping {@code instance.json}
+     * on disk until actual JVM exit ({@link #close()} or shutdown hook) so external CLI callers
+     * can verify PID + {@code startInstant} termination without race conditions.
+     */
+    public synchronized void markShuttingDown() {
+        // Intentionally preserve instance.json until JVM shutdown hook / close() executes.
+    }
+
     /** @return currently recorded world name. */
     public synchronized String worldName() {
         return worldName;

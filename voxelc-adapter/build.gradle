@@ -66,9 +66,14 @@ def automationSizeRaw = propOrSys('voxelc.automationSize', 'automationSize', isS
 def sizeParts = automationSizeRaw.toLowerCase().split('x')
 def autoWidth = (sizeParts.length == 2 && sizeParts[0].isInteger()) ? sizeParts[0] : '1280'
 def autoHeight = (sizeParts.length == 2 && sizeParts[1].isInteger()) ? sizeParts[1] : '720'
+def autotestPreset = propOrSys('voxelc.autotest.preset', 'autotestPreset', 'terrain').trim().toLowerCase()
+def e2aNonceProp = propOrSys('voxelc.e2a.nonce', 'e2aNonce', '').trim()
+def e2aTtlProp = propOrSys('voxelc.e2a.ttlSeconds', 'e2aTtlSeconds', '').trim()
+def e2aIdleProp = propOrSys('voxelc.e2a.idleSeconds', 'e2aIdleSeconds', '').trim()
+def e2aParentPidProp = propOrSys('voxelc.e2a.parentPid', 'e2aParentPid', '').trim()
 def targetQuickPlayWorld = !explicitWorldName.isEmpty()
         ? explicitWorldName
-        : (autoWorldEnabled ? 'voxelc_autotest' : '')
+        : (autoWorldEnabled ? ('flat'.equals(autotestPreset) ? 'voxelc_autotest' : 'voxelc_autotest_terrain') : '')
 
 def computeMaxJavaSourceMtime = { ->
     long maxMtime = 0L
@@ -110,6 +115,19 @@ def buildAddModsArg = { boolean includeDevHarness ->
 
 def applyAutomationRunConfig = { runCfg ->
     runCfg.property('voxelc.javaBuildStamp', javaBuildStamp.toString())
+    runCfg.property('voxelc.autotest.preset', autotestPreset)
+    if (!e2aNonceProp.isEmpty()) {
+        runCfg.property('voxelc.e2a.nonce', e2aNonceProp)
+    }
+    if (!e2aTtlProp.isEmpty()) {
+        runCfg.property('voxelc.e2a.ttlSeconds', e2aTtlProp)
+    }
+    if (!e2aIdleProp.isEmpty()) {
+        runCfg.property('voxelc.e2a.idleSeconds', e2aIdleProp)
+    }
+    if (!e2aParentPidProp.isEmpty()) {
+        runCfg.property('voxelc.e2a.parentPid', e2aParentPidProp)
+    }
     if (automationEnabled) {
         runCfg.property('voxelc.automation', 'true')
         runCfg.property('voxelc.automationSize', "${autoWidth}x${autoHeight}")

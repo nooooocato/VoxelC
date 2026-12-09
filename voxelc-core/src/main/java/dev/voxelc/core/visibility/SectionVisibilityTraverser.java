@@ -375,21 +375,26 @@ public final class SectionVisibilityTraverser {
             int outCount
     ) {
         int batchCount = 0;
-        for (int slot = 0; slot < bound && outCount < outSlots.length; slot++) {
-            if (slotEmittedStamp[slot] == stamp || !arena.isActive(slot)) {
+        int activeCount = arena.activePrimaryCount();
+        int[] activeSlots = arena.activePrimarySlotsArray();
+        long[] activePacked = arena.activePrimaryPackedPosLodArray();
+        for (int i = 0; i < activeCount && outCount < outSlots.length; i++) {
+            int slot = activeSlots[i];
+            if (slotEmittedStamp[slot] == stamp) {
                 continue;
             }
-            int lod = arena.sectionLod(slot);
+            long packed = activePacked[i];
+            int lod = VmaRegionArena.unpackPackedLod(packed);
             if (maskFarLod && lod > 0) {
                 continue;
             }
-            int sx = arena.sectionX(slot);
-            int sz = arena.sectionZ(slot);
+            int sx = VmaRegionArena.unpackPackedX(packed);
+            int sz = VmaRegionArena.unpackPackedZ(packed);
             int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
             if (chebXz > maxInclusiveChebXz) {
                 continue;
             }
-            int sy = arena.sectionY(slot);
+            int sy = VmaRegionArena.unpackPackedY(packed);
             if (lod == 0) {
                 if (chebXz <= minExclusiveChebXz) {
                     continue;

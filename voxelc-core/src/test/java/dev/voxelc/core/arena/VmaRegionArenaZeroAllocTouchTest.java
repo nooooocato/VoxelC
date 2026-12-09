@@ -48,5 +48,21 @@ final class VmaRegionArenaZeroAllocTouchTest {
                 1_000,
                 () -> arena.touchSectionSlots(slotIds, 1, ++frame[0]),
                 "VmaRegionArena.touchSectionSlots");
+
+        long[] sink = new long[1];
+        AllocationAssertions.assertZeroAllocations(
+                500,
+                1_000,
+                () -> {
+                    int n = arena.activePrimaryCount();
+                    int[] active = arena.activePrimarySlotsArray();
+                    long[] packed = arena.activePrimaryPackedPosLodArray();
+                    long acc = 0L;
+                    for (int i = 0; i < n; i++) {
+                        acc += active[i] + packed[i];
+                    }
+                    sink[0] = acc;
+                },
+                "VmaRegionArena.denseSoAIteration");
     }
 }

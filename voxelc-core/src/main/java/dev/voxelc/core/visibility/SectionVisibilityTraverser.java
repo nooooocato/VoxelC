@@ -75,6 +75,7 @@ public final class SectionVisibilityTraverser {
     private final byte[] visitedFaceMask = new byte[WINDOW_CELLS];
     private final int[] slotWindow = new int[WINDOW_CELLS];
     private final int[] bfsQueue = new int[WINDOW_CELLS];
+    private final byte[] colFrustumState = new byte[WINDOW_SLICE_XZ];
 
     private int[] slotEmittedStamp = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private final float[] farBatchMinX = new float[FAR_CULL_BATCH_SIZE];
@@ -228,6 +229,10 @@ public final class SectionVisibilityTraverser {
         float winBaseX = (float) ((winMinX << 4) - camX);
         float winBaseY = (float) ((winMinY << 4) - camY);
         float winBaseZ = (float) ((winMinZ << 4) - camZ);
+        float colMinYWorld = winBaseY + (minLy << 4);
+        float colMaxYWorld = winBaseY + ((maxLy + 1) << 4);
+        computeColumnFrustumStates(inflatedFrustumPlanes, minLx, maxLx, minLz, maxLz,
+                winBaseX, winBaseZ, colMinYWorld, colMaxYWorld);
 
         while (head < tail) {
             int packedCoord = bfsQueue[head++];
@@ -281,10 +286,16 @@ public final class SectionVisibilityTraverser {
                 int ny = winMinY + nly;
                 int nz = winMinZ + nlz;
                 int cheb3d = Math.max(Math.max(Math.abs(nx - camSecX), Math.abs(nz - camSecZ)), Math.abs(ny - camSecY));
-                if (cheb3d > 1 && !SectionFrustumCuller.intersectsRelativeBox(
-                        inflatedFrustumPlanes,
-                        winBaseX + (nlx << 4), winBaseY + (nly << 4), winBaseZ + (nlz << 4), 16.0f)) {
-                    continue;
+                if (cheb3d > 1) {
+                    byte colState = colFrustumState[nlz * WINDOW_DIM_XZ + nlx];
+                    if (colState == 0) {
+                        continue;
+                    }
+                    if (colState == 1 && !SectionFrustumCuller.intersectsRelativeBox(
+                            inflatedFrustumPlanes,
+                            winBaseX + (nlx << 4), winBaseY + (nly << 4), winBaseZ + (nlz << 4), 16.0f)) {
+                        continue;
+                    }
                 }
 
                 if (nSlot >= 0 && nSlot < bound) {
@@ -485,6 +496,7 @@ public final class SectionVisibilityTraverser {
             int camSecX, int camSecY, int camSecZ,
             int minExclusiveChebXz, int maxInclusiveChebXz, boolean fastRotateSurfaceOnly,
             int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
+        boolean hasContinuations = arena.hasAnyContinuations();
         int batchCount = 0;
         int activeCount = arena.activePrimaryCount();
         int[] activeSlots = arena.activePrimarySlotsArray();
@@ -493,55 +505,45 @@ public final class SectionVisibilityTraverser {
         float camFracY = (float) (camY - ((long) camSecY << 4));
         float camFracZ = (float) (camZ - ((long) camSecZ << 4));
         for (int i = 0; i < activeCount && outCount < outSlots.length; i++) {
-            int slot = activeSlots[i];
-            if (slotEmittedStamp[slot] == stamp) {
-                continue;
-            }
             long packed = activePacked[i];
             int lod = VmaRegionArena.unpackPackedLod(packed);
-            if (maskFarLod && lod > 0) {
-                continue;
-            }
+            if (maskFarLod && lod > 0) continue;
             int sx = VmaRegionArena.unpackPackedX(packed);
             int sz = VmaRegionArena.unpackPackedZ(packed);
             int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
-            if (chebXz > maxInclusiveChebXz) {
-                continue;
-            }
+            if (chebXz > maxInclusiveChebXz) continue;
+            if (lod == 0 && chebXz <= minExclusiveChebXz) continue;
+            int slot = activeSlots[i];
+            if (chebXz <= WINDOW_RADIUS_XZ && slotEmittedStamp[slot] == stamp) continue;
             int sy = VmaRegionArena.unpackPackedY(packed);
-            if (lod == 0) {
-                if (chebXz <= minExclusiveChebXz) {
-                    continue;
-                }
-                if (fastRotateSurfaceOnly && sy < camSecY - 2) {
-                    continue;
-                }
-            }
+            if (lod == 0 && fastRotateSurfaceOnly && sy < camSecY - 2) continue;
             farBatchMinX[batchCount] = ((sx - camSecX) << 4) - camFracX;
             farBatchMinY[batchCount] = ((sy - camSecY) << 4) - camFracY;
             farBatchMinZ[batchCount] = ((sz - camSecZ) << 4) - camFracZ;
             farBatchSlots[batchCount] = slot;
             batchCount++;
             if (batchCount == FAR_CULL_BATCH_SIZE) {
-                outCount = flushFarBatch(arena, bound, frustumPlanes, batchCount, stamp, outSlots, outCount);
+                outCount = flushFarBatch(arena, bound, frustumPlanes, batchCount, stamp, hasContinuations, outSlots, outCount);
                 batchCount = 0;
             }
         }
         if (batchCount > 0 && outCount < outSlots.length) {
-            outCount = flushFarBatch(arena, bound, frustumPlanes, batchCount, stamp, outSlots, outCount);
+            outCount = flushFarBatch(arena, bound, frustumPlanes, batchCount, stamp, hasContinuations, outSlots, outCount);
         }
         return outCount;
     }
 
     private int flushFarBatch(
             VmaRegionArena arena, int bound, float[] frustumPlanes, int batchCount,
-            int stamp, int[] outSlots, int outCount) {
+            int stamp, boolean hasContinuations, int[] outSlots, int outCount) {
         int newOutCount = SectionFrustumCuller.filterIntersectingBatch(
                 frustumPlanes, farBatchMinX, farBatchMinY, farBatchMinZ, farBatchSlots, batchCount, outSlots, outCount);
+        if (!hasContinuations) {
+            return newOutCount;
+        }
         int cursor = newOutCount;
         for (int i = outCount; i < newOutCount; i++) {
             int slot = outSlots[i];
-            slotEmittedStamp[slot] = stamp;
             for (int cs : arena.continuationSlots(slot)) {
                 if (cs >= 0 && cs < bound && slotEmittedStamp[cs] != stamp && cursor < outSlots.length) {
                     slotEmittedStamp[cs] = stamp;
@@ -550,6 +552,33 @@ public final class SectionVisibilityTraverser {
             }
         }
         return cursor;
+    }
+
+    private void computeColumnFrustumStates(
+            float[] planes, int minLx, int maxLx, int minLz, int maxLz,
+            float winBaseX, float winBaseZ, float minY, float maxY) {
+        for (int lz = minLz; lz <= maxLz; lz++) {
+            float minZ = winBaseZ + (lz << 4), maxZ = minZ + 16.0f;
+            int rowBase = lz * WINDOW_DIM_XZ;
+            for (int lx = minLx; lx <= maxLx; lx++) {
+                float minX = winBaseX + (lx << 4), maxX = minX + 16.0f;
+                byte state = 2; // 2=fully inside all 6 planes, 1=straddling, 0=fully outside
+                for (int p = 0; p < 6; p++) {
+                    int b = p << 2;
+                    float nx = planes[b], ny = planes[b + 1], nz = planes[b + 2], d = planes[b + 3];
+                    float px = nx >= 0.0f ? maxX : minX, py = ny >= 0.0f ? maxY : minY, pz = nz >= 0.0f ? maxZ : minZ;
+                    if (Math.fma(nx, px, Math.fma(ny, py, Math.fma(nz, pz, d))) < 0.0f) {
+                        state = 0;
+                        break;
+                    }
+                    float qx = nx >= 0.0f ? minX : maxX, qy = ny >= 0.0f ? minY : maxY, qz = nz >= 0.0f ? minZ : maxZ;
+                    if (Math.fma(nx, qx, Math.fma(ny, qy, Math.fma(nz, qz, d))) < 0.0f) {
+                        state = 1;
+                    }
+                }
+                colFrustumState[rowBase + lx] = state;
+            }
+        }
     }
 
     private int emitSlotWithContinuations(

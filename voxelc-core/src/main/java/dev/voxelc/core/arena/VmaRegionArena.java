@@ -349,6 +349,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return tracker.continuationSlots(primarySlot);
     }
 
+    /** Returns {@code true} iff at least one resident section currently has continuation slices. */
+    public boolean hasAnyContinuations() {
+        return tracker.hasAnyContinuations();
+    }
+
     private void stampLightingOnSlot(
             int slot, int lightGridSlot, int lightFrame16, boolean isUniform, int lightByte, long frameIndex) {
         SectionMetaLayout.SectionMeta prev = tracker.metaAtSlot(slot);

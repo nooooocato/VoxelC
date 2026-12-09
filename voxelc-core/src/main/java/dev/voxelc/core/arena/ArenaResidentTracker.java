@@ -38,6 +38,7 @@ final class ArenaResidentTracker {
     private final int[] activeLastUsedFrame;
     private final int[] slotToDenseIdx;
     private int residentCount;
+    private int continuationOwnerCount;
     private int evictionClockHand;
 
     // Flat per-slot primitive arrays indexed by ownerSlot [0 .. maxSections - 1].
@@ -149,6 +150,9 @@ final class ArenaResidentTracker {
 
         int[] safeCont = (continuationSlots != null && continuationSlots.length > 0) ? continuationSlots : EMPTY_SLOTS;
         primaryToContinuations[sectionSlot] = safeCont;
+        if (safeCont.length > 0) {
+            continuationOwnerCount++;
+        }
         for (int i = 0; i < safeCont.length; i++) {
             int cs = safeCont[i];
             slotPackedPosLod[cs] = packed;
@@ -206,6 +210,9 @@ final class ArenaResidentTracker {
             }
         }
 
+        if (continuationSlots(primarySlot).length > 0) {
+            continuationOwnerCount = Math.max(0, continuationOwnerCount - 1);
+        }
         clearContinuationEntries(primarySlot);
         clearPrimaryMetadata(primarySlot);
         markYBoundsAfterRemoval(sy);
@@ -241,6 +248,8 @@ final class ArenaResidentTracker {
             }
         }
     }
+
+    boolean hasAnyContinuations() { return continuationOwnerCount > 0; }
 
     int[] continuationSlots(int primarySlot) {
         if (primarySlot < 0 || primarySlot >= primaryToContinuations.length) {
@@ -593,7 +602,7 @@ final class ArenaResidentTracker {
             clearContinuationEntries(slot);
             clearPrimaryMetadata(slot);
         }
-        residentCount = evictionClockHand = 0;
+        residentCount = continuationOwnerCount = evictionClockHand = 0;
         slotIndex.clear();
         opaqueEmptyIndex.clear();
         minResidentY = Integer.MAX_VALUE;

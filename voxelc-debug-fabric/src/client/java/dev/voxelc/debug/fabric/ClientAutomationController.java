@@ -589,7 +589,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (active > 0) {
             return active;
         }
-        return framePipeline != null ? framePipeline.streamDriver().scheduler().inRangeDirtyCount() : 0;
+        return (framePipeline != null && framePipeline.streamDriver().scheduler().residency().dirtyCount() > 0)
+                ? framePipeline.streamDriver().scheduler().inRangeDirtyCount() : 0;
     }
 
     private int terrainPendingCount() {

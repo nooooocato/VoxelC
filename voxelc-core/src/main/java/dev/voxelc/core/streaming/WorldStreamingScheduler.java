@@ -249,69 +249,35 @@ public final class WorldStreamingScheduler {
         return currentTargetLodWithColumnTop(sx, sy, sz, currentLod, colTopSy);
     }
 
-    /** Records that chunk column {@code (chunkX, chunkZ)} loaded with sections {@code [minSecY..maxSecY]}. */
     public void onChunkColumnLoaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
         residency.markChunkColumnLoaded(chunkX, chunkZ, minSecY, maxSecY);
     }
-
-    /** Records the highest non-air section Y for column {@code (chunkX, chunkZ)} (Surface-Before-Cave gate). */
-    public void setColumnTopSectionY(int chunkX, int chunkZ, int topSecY) {
-        residency.setColumnTopSectionY(chunkX, chunkZ, topSecY);
-    }
-
-    /** Clears recorded top section Y for unloaded column {@code (chunkX, chunkZ)}. */
-    public void clearColumnTopSectionY(int chunkX, int chunkZ) {
-        residency.clearColumnTopSectionY(chunkX, chunkZ);
-    }
-
-    /** Evicts unloaded chunk column {@code (chunkX, chunkZ)} from the residency table. */
+    public void setColumnTopSectionY(int chunkX, int chunkZ, int topSecY) { residency.setColumnTopSectionY(chunkX, chunkZ, topSecY); }
+    public void clearColumnTopSectionY(int chunkX, int chunkZ) { residency.clearColumnTopSectionY(chunkX, chunkZ); }
     public int onChunkColumnUnloaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
         return residency.markChunkColumnUnloaded(chunkX, chunkZ, minSecY, maxSecY);
     }
-
-    /** Marks a single section dirty (geometry, light, biome, or high-priority player edit). */
-    public long onSectionDirty(int sx, int sy, int sz, int dirtyFlags) {
-        return residency.markSectionDirty(sx, sy, sz, dirtyFlags);
-    }
-
-    /** Marks an already-tracked section dirty without inserting unloaded coordinates. */
+    public long onSectionDirty(int sx, int sy, int sz, int dirtyFlags) { return residency.markSectionDirty(sx, sy, sz, dirtyFlags); }
     public boolean onTrackedSectionDirty(int sx, int sy, int sz, int dirtyFlags) {
         return residency.markDirtyIfTracked(sx, sy, sz, dirtyFlags);
     }
-
-    /** Marks an inclusive 3D range of sections dirty. */
     public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int dirtyFlags) {
-        for (int sy = minY; sy <= maxY; sy++) {
-            for (int sz = minZ; sz <= maxZ; sz++) {
-                for (int sx = minX; sx <= maxX; sx++) {
-                    residency.markSectionDirty(sx, sy, sz, dirtyFlags);
-                }
-            }
-        }
+        for (int sy = minY; sy <= maxY; sy++)
+            for (int sz = minZ; sz <= maxZ; sz++)
+                for (int sx = minX; sx <= maxX; sx++) residency.markSectionDirty(sx, sy, sz, dirtyFlags);
     }
-
-    /** Marks a completed section upload/meshing result (generation-checked). */
     public boolean onSectionCompleted(long sectionKey, long epoch, long generation, byte lod, boolean empty) {
         return residency.markCompleted(sectionKey, epoch, generation, lod, empty);
     }
-
-    /** Records the real GPU upload outcome for {@code (sx, sy, sz)}, retrying on slab-full rejection. */
     public boolean onSectionUploadOutcome(int sx, int sy, int sz, byte lod, boolean uploaded, boolean empty) {
         return residency.markUploadOutcome(ChunkResidencyTable.packSectionPos(sx, sy, sz), lod, uploaded, empty);
     }
-
-    /** Re-queues a dropped/pruned in-flight worker job back to {@code DIRTY} so zero sections leak. */
     public boolean onSectionDropped(int sx, int sy, int sz) {
-        return residency.markInFlightBackToDirty(
-                ChunkResidencyTable.packSectionPos(sx, sy, sz), ChunkResidencyTable.DIRTY_GEO);
+        return residency.markInFlightBackToDirty(ChunkResidencyTable.packSectionPos(sx, sy, sz), ChunkResidencyTable.DIRTY_GEO);
     }
-
-    /** Restores a cancelled/backpressured section to {@code DIRTY} (generation-checked). */
     public boolean onSectionCancelled(long sectionKey, long epoch, long generation, int restoredFlags) {
         return residency.markCancelled(sectionKey, epoch, generation, restoredFlags);
     }
-
-    /** Synchronizes GPU arena retention/pressure eviction so still-loaded sections re-stream on turnaround. */
     public boolean onArenaSectionEvicted(int sx, int sy, int sz) {
         return residency.markEvictedFromArena(ChunkResidencyTable.packSectionPos(sx, sy, sz));
     }

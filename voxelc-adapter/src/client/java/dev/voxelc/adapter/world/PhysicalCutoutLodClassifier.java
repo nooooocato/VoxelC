@@ -134,9 +134,7 @@ public final class PhysicalCutoutLodClassifier {
     }
 
     /**
-     * Resolves per-face glass shell depth: any face pointing toward non-glass, non-solid space is an
-     * exposed exterior face ({@code 0}, never culled by {@code glass_inner}), while faces facing
-     * adjacent glass or solid blocks receive depth {@code 1}.
+     * Resolves per-face glass shell depth assuming all 6 cardinal neighbor chunks are resident.
      */
     public static int glassFaceDepth(
             QuadDirection dir,
@@ -146,11 +144,49 @@ public final class PhysicalCutoutLodClassifier {
             boolean[] glassFullCube,
             boolean[] solidOpaque
     ) {
+        return glassFaceDepth(dir, x, y, z, glassFullCube, solidOpaque, 0x3F);
+    }
+
+    /**
+     * Resolves per-face glass shell depth with neighbor residency deferral: any face on a section
+     * border whose adjacent chunk is not yet resident stays outer ({@code 0}, never culled by
+     * {@code glass_inner}) until the neighbor chunk loads and re-dirties this section.
+     */
+    public static int glassFaceDepth(
+            QuadDirection dir,
+            int x,
+            int y,
+            int z,
+            boolean[] glassFullCube,
+            boolean[] solidOpaque,
+            int residentNeighborMask
+    ) {
+        if (isBorderFacingUnloadedNeighbor(dir, x, y, z, residentNeighborMask)) {
+            return 0;
+        }
         if (dir == null) {
             return isInteriorGlassCell(x, y, z, glassFullCube, solidOpaque) ? 1 : 0;
         }
         int nIdx = VoxelCoords.paddedIndex(x + dir.normalX(), y + dir.normalY(), z + dir.normalZ());
         return (glassFullCube[nIdx] || solidOpaque[nIdx]) ? 1 : 0;
+    }
+
+    private static boolean isBorderFacingUnloadedNeighbor(
+            QuadDirection dir, int x, int y, int z, int residentNeighborMask) {
+        if ((residentNeighborMask & 0x3F) == 0x3F) {
+            return false;
+        }
+        if (dir != null) {
+            int nx = x + dir.normalX();
+            int ny = y + dir.normalY();
+            int nz = z + dir.normalZ();
+            boolean crossesBorder = nx < 0 || nx > 15 || ny < 0 || ny > 15 || nz < 0 || nz > 15;
+            return crossesBorder && ((residentNeighborMask & (1 << dir.dir())) == 0);
+        }
+        return (x == 15 && (residentNeighborMask & (1 << QuadDirection.EAST.dir())) == 0)
+                || (x == 0 && (residentNeighborMask & (1 << QuadDirection.WEST.dir())) == 0)
+                || (z == 15 && (residentNeighborMask & (1 << QuadDirection.SOUTH.dir())) == 0)
+                || (z == 0 && (residentNeighborMask & (1 << QuadDirection.NORTH.dir())) == 0);
     }
 
     /** Returns {@code true} when a full-cube glass block at {@code (x, y, z)} has {@code >= 4} glass/solid neighbors. */

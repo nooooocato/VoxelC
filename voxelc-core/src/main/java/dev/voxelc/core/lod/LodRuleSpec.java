@@ -25,7 +25,6 @@ import java.util.Set;
  * @param chainLod2Dist     1D chain stride-4 distance in meters ({@code 0..255})
  * @param chainFarDist      1D chain far cull distance in meters ({@code 0..255})
  * @param planeCollapseMode {@code LodProfileLayout.PLANE_COLLAPSE_*} mode
- * @param solidifyPreblend  whether quads under this rule enable {@code packedMeta[30]} pre-blend
  * @param excludeBlocks     per-rule excluded block IDs ({@code "ns:id"}) or tags ({@code "#ns:tag"})
  */
 public record LodRuleSpec(
@@ -44,7 +43,6 @@ public record LodRuleSpec(
         int chainLod2Dist,
         int chainFarDist,
         int planeCollapseMode,
-        boolean solidifyPreblend,
         Set<String> excludeBlocks
 ) {
 
@@ -145,7 +143,6 @@ public record LodRuleSpec(
             int chainFarDistValue,
             boolean hasChainFarDist,
             Integer planeCollapseMode,
-            Boolean solidifyPreblend,
             Set<String> excludeBlocks
     ) {
         public Patch {
@@ -168,7 +165,6 @@ public record LodRuleSpec(
                 Integer chainLod2Dist,
                 Integer chainFarDist,
                 Integer planeCollapseMode,
-                Boolean solidifyPreblend,
                 Set<String> excludeBlocks
         ) {
             return new Patch(
@@ -189,7 +185,6 @@ public record LodRuleSpec(
                     chainFarDist != null ? chainFarDist : 0,
                     chainFarDist != null,
                     planeCollapseMode,
-                    solidifyPreblend,
                     excludeBlocks
             );
         }
@@ -241,7 +236,6 @@ public record LodRuleSpec(
                 patch.hasChainLod2Dist() ? patch.chainLod2DistValue() : chainLod2Dist,
                 patch.hasChainFarDist() ? patch.chainFarDistValue() : chainFarDist,
                 patch.planeCollapseMode() != null ? patch.planeCollapseMode() : planeCollapseMode,
-                patch.solidifyPreblend() != null ? patch.solidifyPreblend() : solidifyPreblend,
                 mergedExcludes
         );
     }
@@ -251,7 +245,7 @@ public record LodRuleSpec(
         LodRuleSpec base = new LodRuleSpec(
                 name, true, MatchCriteria.EMPTY, 0,
                 0, 0, 0, 0, 0, 0, null,
-                0, 0, 0, LodProfileLayout.PLANE_COLLAPSE_NONE, false, Set.of());
+                0, 0, 0, LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of());
         return base.applyPatch(patch);
     }
 
@@ -270,7 +264,7 @@ public record LodRuleSpec(
                 LodProfileLayout.packUint8x4(solidifyDist, subpixelMaxPx, effectiveDither, verticalGainByte),
                 LodProfileLayout.packUint8x4(chainLod1Dist, chainLod2Dist, chainFarDist, 0),
                 planeCollapseMode,
-                solidifyPreblend ? 1 : 0,
+                0,
                 0,
                 0
         );

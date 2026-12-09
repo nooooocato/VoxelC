@@ -144,7 +144,7 @@ class GeometryLayoutsTest {
 
     private static StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar dummySidecarWithTag(int cutoutLodTag) {
         return new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                StaticGeneralLodSidecarLayout.packLodMeta(cutoutLodTag, 0, 0, 0, false, false, false),
+                StaticGeneralLodSidecarLayout.packLodMeta(cutoutLodTag, 0, 0, 0, false, false),
                 0
         );
     }
@@ -277,7 +277,7 @@ class GeometryLayoutsTest {
         assertEquals(4, StaticGeneralLodSidecarLayout.ALIGNMENT);
         int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
                 GeneralQuadLayout.LOD_PROFILE_CROP_GRID, 2, GeneralQuadLayout.LOD_FACING_DIAGONAL_B,
-                173, true, true, false);
+                173, true, false);
         int chainMeta = StaticGeneralLodSidecarLayout.packChainMeta(
                 7, 5, GeneralQuadLayout.CHAIN_AXIS_Z, 45);
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
@@ -290,7 +290,6 @@ class GeometryLayoutsTest {
                 StaticGeneralLodSidecarLayout.facingGroup(sidecar.lodMeta()));
         assertEquals(173, StaticGeneralLodSidecarLayout.coherentHash(sidecar.lodMeta()));
         assertTrue(StaticGeneralLodSidecarLayout.canStretch(sidecar.lodMeta()));
-        assertTrue(StaticGeneralLodSidecarLayout.solidifyPreblend(sidecar.lodMeta()));
         assertFalse(StaticGeneralLodSidecarLayout.isOuterShell(sidecar.lodMeta()));
         assertEquals(7, StaticGeneralLodSidecarLayout.chainRank(sidecar.chainMeta()));
         assertEquals(5, StaticGeneralLodSidecarLayout.chainRemaining(sidecar.chainMeta()));

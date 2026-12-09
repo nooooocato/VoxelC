@@ -364,6 +364,11 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     @Override
+    public int residentNeighborMask() {
+        return region instanceof CowSectionSnapshot cow ? cow.residentCardinalMask() : 0x3F;
+    }
+
+    @Override
     public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
         int wx = sectionPos.minBlockX() + x;
         int wy = sectionPos.minBlockY() + y;

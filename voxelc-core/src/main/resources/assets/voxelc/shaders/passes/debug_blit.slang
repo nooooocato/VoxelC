@@ -235,21 +235,24 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 let q = uQuads[meta.voxelQuadOffset + unpackPayloadLocalIndex(payload40.x)];
                 let dir = unpackQuadDir(q);
                 let basis = buildPlaneBasis(dir);
+                let sectionLod = getSectionLod(meta);
+                let lodScale = float(1u << sectionLod);
                 let localOrigin = float3(unpackQuadPos(q));
                 let size = float2(unpackQuadSize(q));
+                var quadOrigin = secRel + (localOrigin + basis.originOffset) * lodScale;
+                quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), 0.0);
                 float3 invH0, invH1, invH2;
                 computeInvScreenHomography(
-                    secRel + localOrigin + basis.originOffset, basis.tU, basis.tV,
+                    quadOrigin, basis.tU * lodScale, basis.tV * lodScale,
                     uFrame.camRelViewProj, float2(float(width), float(height)),
                     invH0, invH1, invH2);
                 float2 dUvDx, dUvDy;
                 let uvPlane = clamp(
                     solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
                     float2(0.0, 0.0), size);
-                let localHit = localOrigin + basis.tU * uvPlane.x + basis.tV * uvPlane.y;
-                let edgeDist = min(
-                    min(min(localHit.x, 16.0 - localHit.x), min(localHit.y, 16.0 - localHit.y)),
-                    min(localHit.z, 16.0 - localHit.z));
+                let localHit = (localOrigin + basis.tU * uvPlane.x + basis.tV * uvPlane.y) * lodScale;
+                let edgeDist = min(min(localHit.x, 16.0 - localHit.x),
+                    min(min(localHit.y, 16.0 - localHit.y), min(localHit.z, 16.0 - localHit.z)));
                 onBoundary = edgeDist < 0.08;
                 shade = dirHintShade(dir);
             }
@@ -313,7 +316,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let lodScale = float(1u << sectionLod);
             let pos = float3(unpackQuadPos(q));
             let size = float2(unpackQuadSize(q));
-            let quadOrigin = secRel + (pos + basis.originOffset) * lodScale;
+            var quadOrigin = secRel + (pos + basis.originOffset) * lodScale;
+            quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), 0.0);
             float3 invH0, invH1, invH2;
             computeInvScreenHomography(
                 quadOrigin, basis.tU * lodScale, basis.tV * lodScale,
@@ -384,7 +388,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             var evalDuvDx = dUvDx;
             var evalDuvDy = dUvDy;
             let hasTileRepeat = !resolved.isDynamic
-                && useGeneralSmoothLightGrid(resolved.gq)
+                && (resolved.gq.packedMeta & 0x800u) == 0u
                 && (resolved.gq.bakedShadeOrAux & 0xFFFFu) != 0u;
             let hasTileSpan = !resolved.isDynamic
                 && (resolved.chainTileSpan.x > 1.0 || resolved.chainTileSpan.y > 1.0);

@@ -32,13 +32,13 @@ final class QuadLodBakerTest {
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CROSS)),
                         LodProfileLayout.ACTION_PLANE_COLLAPSE | LodProfileLayout.ACTION_FAR_CULL,
                         52, 0, 0, 119, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_CROSS, false, Set.of()),
+                        LodProfileLayout.PLANE_COLLAPSE_CROSS, Set.of()),
                 new LodRuleSpec(
                         "fire_multiplane", true,
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.FIRE_MULTIPLANE)),
                         LodProfileLayout.ACTION_PLANE_COLLAPSE,
                         36, 68, 0, 0, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_MULTIPLANE, false, Set.of())
+                        LodProfileLayout.PLANE_COLLAPSE_MULTIPLANE, Set.of())
         );
         CompiledLodTable table = LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), rules);
 
@@ -101,7 +101,7 @@ final class QuadLodBakerTest {
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CROP_GRID)),
                         LodProfileLayout.ACTION_PLANE_COLLAPSE | LodProfileLayout.ACTION_FAR_CULL,
                         28, 52, 0, 88, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_CROP_GRID, false, Set.of()),
+                        LodProfileLayout.PLANE_COLLAPSE_CROP_GRID, Set.of()),
                 new LodRuleSpec(
                         "chain_1d", true,
                         new LodRuleSpec.MatchCriteria(
@@ -109,7 +109,7 @@ final class QuadLodBakerTest {
                                 Set.of("CUTOUT"), false, true, null, null),
                         LodProfileLayout.ACTION_CHAIN_STRETCH,
                         0, 0, 0, 0, 0, 0, 0, 64, 112, 220,
-                        LodProfileLayout.PLANE_COLLAPSE_NONE, false, Set.of())
+                        LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of())
         );
         CompiledLodTable table = LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), rules);
 
@@ -181,7 +181,7 @@ final class QuadLodBakerTest {
                                 Set.of("CUTOUT"), false, true, null, null),
                         LodProfileLayout.ACTION_CHAIN_STRETCH | LodProfileLayout.ACTION_FAR_CULL,
                         0, 0, 0, 202, 0, 0, null, 47, 90, 202,
-                        LodProfileLayout.PLANE_COLLAPSE_NONE, false, Set.of()),
+                        LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of()),
                 new LodRuleSpec(
                         "single_face", true,
                         new LodRuleSpec.MatchCriteria(
@@ -189,7 +189,7 @@ final class QuadLodBakerTest {
                                 Set.of("CUTOUT"), false, false, null, null),
                         LodProfileLayout.ACTION_SUBPIXEL_CULL,
                         0, 0, 0, 0, 0, 1, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_NONE, false, Set.of())
+                        LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of())
         );
         CompiledLodTable table = LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), rules);
         int chainSlot = table.ruleNameToSlot().get("chain_1d");
@@ -233,13 +233,13 @@ final class QuadLodBakerTest {
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CROSS)),
                         LodProfileLayout.ACTION_PLANE_COLLAPSE | LodProfileLayout.ACTION_FAR_CULL,
                         40, 0, 0, 90, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_CROSS, false, Set.of()),
+                        LodProfileLayout.PLANE_COLLAPSE_CROSS, Set.of()),
                 new LodRuleSpec(
                         "leaves_shell_3", true,
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CUBE_VOLUMETRIC)),
                         LodProfileLayout.ACTION_SHELL_CULL,
                         24, 0, 0, 0, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_NONE, false, Set.of())
+                        LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of())
         );
         CompiledLodTable table = LodRuleCompiler.compile(
                 LodGlobalTuning.DEFAULTS, Set.of("minecraft:spruce_leaves"), Map.of(), rules);
@@ -302,7 +302,7 @@ final class QuadLodBakerTest {
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.FIRE_MULTIPLANE)),
                         LodProfileLayout.ACTION_PLANE_COLLAPSE,
                         36, 68, 0, 0, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_MULTIPLANE, false, Set.of())
+                        LodProfileLayout.PLANE_COLLAPSE_MULTIPLANE, Set.of())
         ));
         CompiledLodTable.MatchInput fireMatch = new CompiledLodTable.MatchInput(
                 "minecraft:fire", Set.of(), ModelPrototype.FIRE_MULTIPLANE, "CUTOUT", true, false, 0);
@@ -356,7 +356,7 @@ final class QuadLodBakerTest {
         sidecars.add(slot != 0
                 ? new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
                         StaticGeneralLodSidecarLayout.packLodMeta(
-                                slot, 0, QuadDirection.UP.dir(), 0, false, false, true),
+                                slot, 0, QuadDirection.UP.dir(), 0, false, true),
                         0)
                 : StaticGeneralLodSidecarLayout.EMPTY);
     }

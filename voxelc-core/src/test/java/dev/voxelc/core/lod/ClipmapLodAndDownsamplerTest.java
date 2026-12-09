@@ -458,6 +458,86 @@ final class ClipmapLodAndDownsamplerTest {
                 "Completely solid underground rock section must report NONE_VISIBLE");
     }
 
+    @Test
+    void task44GreedyMeshingTopDrop4OceanLod1TranslucentAndFloraCoverage() {
+        int sandId = 1, waterId = 2, grassId = 3, shortGrassId = 4;
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        b.set(sandId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0, 0xFFDBD3A0, 0f, 0f);
+        b.set(waterId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.74f, 11, 11, 0, 0xFFB8B8B8, 0f, 0f);
+        b.set(grassId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask() | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask(),
+                0, 0, 1.0f, 12, 13, 0, 0xFF909090, 0f, 0f);
+        b.set(shortGrassId, BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.2f, 0, 0, 0, 0xCC888888, 0.65f, 0.7f);
+        BlockStateDescriptorTable table = b.build();
+
+        // Ocean section Y=3 (world y=48..63): sand y=0..7, water y=8..14 (top 62.875m), air y=15..16 (sky=15).
+        int[] halo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    if (y <= 7) {
+                        halo[idx] = sandId;
+                        light[idx] = 0x20; // dim underwater sky=2
+                    } else if (y <= 14) {
+                        halo[idx] = waterId;
+                        light[idx] = 0x40;
+                    } else {
+                        halo[idx] = 0;
+                        light[idx] = (byte) 0xF0; // open sky=15 above sea level
+                    }
+                }
+            }
+        }
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(
+                0, 3, 0, 1L, 1L, false, halo, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+
+        // 1. LOD 1: greedy Stream-1 translucent ocean sheet at exact 14.875m (62.875m) + unoccluded seabed in Stream 0!
+        MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                snap, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
+        assertEquals(1, lod1.generalQuads().size(), "16x16 LOD 1 ocean top must greedy-merge into 1 Stream-1 sheet");
+        var waterSheet = lod1.generalQuads().quad(0);
+        assertEquals(dev.voxelc.core.layout.GeneralQuadLayout.LAYER_TRANSLUCENT,
+                dev.voxelc.core.layout.GeneralQuadLayout.renderLayer(waterSheet.packedMeta()));
+        assertEquals(14.875f, waterSheet.originY(), 1e-4f, "LOD 1 water sheet must align to 62.875m (local 14.875m)");
+        assertEquals(1, lod1.quadCount(), "Seabed beneath LOD 1 translucent water must stay unoccluded and greedy-merged to 1 quad");
+        assertEquals(15, (waterSheet.packedLight() >>> 8) & 0xFF,
+                "LOD 1 Stream-1 water sheet must carry its own exposed sky=15 light");
+        assertEquals(4, (lod1.uniformLight() >>> 4) & 0xF,
+                "LOD 1 seabed uniform skylight must retain underwater light without being over-exposed to sky=15");
+
+        // 2. LOD 2 & LOD 3: greedy Stream-0 Beer-Lambert ocean with exact topDrop4 (1.125m drop -> 62.875m)!
+        for (int lod : new int[]{2, 3}) {
+            MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                    snap, lod, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
+            assertEquals(0, sec.generalQuads().size(), "LOD " + lod + " water uses Stream 0, not Stream 1");
+            assertEquals(1, sec.quadCount(), "Full 16x16 LOD " + lod + " ocean top must greedy-merge to 1 Stream-0 quad");
+            QuadData q = QuadData.unpack(sec.packedVoxelQuads()[0], sec.packedVoxelQuads()[1]);
+            assertEquals(QuadDirection.UP, q.direction());
+            assertEquals(16 >> lod, q.width());
+            assertEquals(16 >> lod, q.height());
+            assertEquals(QuadData.packTopDrop4(1, true), q.topDrop4(), "LOD " + lod + " water topDrop4 must drop 1.125m");
+            double worldY = 48.0 + (q.y() + 1) * (1 << lod) - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? 0.125 : 0.0));
+            assertEquals(62.875, worldY, 1e-6, "LOD " + lod + " water surface must equal exact 62.875m");
+            assertEquals(3, q.ao0());
+            assertEquals(15, (sec.uniformLight() >>> 4) & 0xF, "LOD " + lod + " ocean must clamp uniform sky=15");
+            // Beer-Lambert tint must attenuate raw waterTintArgb for deep water (never washed out at 100%)
+            int palTint = sec.biomePalette()[q.biomeColorIdx()];
+            assertTrue((palTint & 0xFF) < 0xE4, "Beer-Lambert deep water tint must be darker than raw 1.0 waterTint");
+        }
+
+        // 3. Flora-splat coverage packs real w in [0, 0.75] into topArgb alpha byte (<= 191, never 0xFF)!
+        int[] grassCell = {grassId, grassId, grassId, grassId, shortGrassId, shortGrassId, shortGrassId, shortGrassId};
+        MacroVoxelDownsampler.MacroCell floraCell = MacroVoxelDownsampler.downsampleCell(
+                grassCell, null, 2, 1, table, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4);
+        assertTrue(floraCell.floraSplatted());
+        int alpha = (floraCell.topArgb() >>> 24) & 0xFF;
+        assertTrue(alpha >= 20 && alpha <= 191, "Flora coverage alpha must reflect w in [0.08, 0.75], got " + alpha);
+        assertEquals(QuadData.packTopDrop4(1, false), floraCell.topDrop4(), "1-block grass + short_grass drops 1.0m");
+    }
+
     private static byte[] wrapRawAsValidArchive(byte[] raw) {
         byte[] comp = VclodCodec.lz4Compress(raw);
         ByteBuffer out = ByteBuffer.allocate(VclodCodec.HEADER_BYTES + comp.length).order(ByteOrder.LITTLE_ENDIAN);

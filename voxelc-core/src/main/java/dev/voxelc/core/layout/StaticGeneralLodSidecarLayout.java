@@ -38,9 +38,7 @@ public final class StaticGeneralLodSidecarLayout {
     public static final int COHERENT_HASH_MASK = 0xFF;
     /** {@code lodMeta} bit 17: stretchable full-cell 1D chain. */
     public static final int LOD_META_CAN_STRETCH = 1 << 17;
-    /** {@code lodMeta} bit 18: solidify fog pre-blend / hole RGB fallback. */
-    public static final int LOD_META_SOLIDIFY_PREBLEND = 1 << 18;
-    /** {@code lodMeta} bit 19: outer volumetric boundary shell face. */
+    /** {@code lodMeta} bit 19: outer volumetric boundary shell face (bit 18 reserved 0). */
     public static final int LOD_META_IS_OUTER_SHELL = 1 << 19;
     /** {@code lodMeta} bit shift for 4-bit {@code greedySpanU} ({@code [23:20]}, stores {@code spanU - 1}). */
     public static final int GREEDY_SPAN_U_SHIFT = 20;
@@ -69,13 +67,12 @@ public final class StaticGeneralLodSidecarLayout {
     /**
      * Packs {@code lodMeta}.
      *
-     * @param lodProfileId     4-bit Micro-LOD profile ID ({@code 0..15})
-     * @param planeRank        2-bit collapse priority rank ({@code 0..3})
-     * @param facingGroup      3-bit orientation group ({@code 0..7})
-     * @param coherentHash     8-bit block/strand-coherent deterministic hash ({@code 0..255})
-     * @param canStretch       {@code true} when quad belongs to a stretchable 1D chain
-     * @param solidifyPreblend {@code true} when solidify fog pre-blend / hole fallback applies
-     * @param isOuterShell     {@code true} for outer volumetric boundary shell faces
+     * @param lodProfileId 4-bit Micro-LOD profile ID ({@code 0..15})
+     * @param planeRank    2-bit collapse priority rank ({@code 0..3})
+     * @param facingGroup  3-bit orientation group ({@code 0..7})
+     * @param coherentHash 8-bit block/strand-coherent deterministic hash ({@code 0..255})
+     * @param canStretch   {@code true} when quad belongs to a stretchable 1D chain
+     * @param isOuterShell {@code true} for outer volumetric boundary shell faces
      * @return packed 32-bit {@code lodMeta}
      */
     public static int packLodMeta(
@@ -84,7 +81,6 @@ public final class StaticGeneralLodSidecarLayout {
             int facingGroup,
             int coherentHash,
             boolean canStretch,
-            boolean solidifyPreblend,
             boolean isOuterShell
     ) {
         LayoutBuffers.requireRange("lodProfileId", lodProfileId, 0, GeneralQuadLayout.LOD_PROFILE_MAX);
@@ -96,7 +92,6 @@ public final class StaticGeneralLodSidecarLayout {
                 | ((facingGroup & FACING_GROUP_MASK) << FACING_GROUP_SHIFT)
                 | ((coherentHash & COHERENT_HASH_MASK) << COHERENT_HASH_SHIFT)
                 | (canStretch ? LOD_META_CAN_STRETCH : 0)
-                | (solidifyPreblend ? LOD_META_SOLIDIFY_PREBLEND : 0)
                 | (isOuterShell ? LOD_META_IS_OUTER_SHELL : 0);
     }
 
@@ -148,11 +143,6 @@ public final class StaticGeneralLodSidecarLayout {
     /** @param lodMeta packed word @return {@code true} if 1D chain stretching is permitted. */
     public static boolean canStretch(int lodMeta) {
         return (lodMeta & LOD_META_CAN_STRETCH) != 0;
-    }
-
-    /** @param lodMeta packed word @return {@code true} if solidify pre-blend is active. */
-    public static boolean solidifyPreblend(int lodMeta) {
-        return (lodMeta & LOD_META_SOLIDIFY_PREBLEND) != 0;
     }
 
     /** @param lodMeta packed word @return {@code true} if marked as outer shell face. */

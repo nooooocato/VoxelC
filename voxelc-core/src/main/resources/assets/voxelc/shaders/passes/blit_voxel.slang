@@ -42,10 +42,12 @@ void loadVoxelQuad(
     lightAndFadeWord = rawLightState | fadeBits;
 
     q = uQuads[meta.voxelQuadOffset + localIdx];
-    let basis = buildPlaneBasis(unpackQuadDir(q));
+    let dir = unpackQuadDir(q);
+    let basis = buildPlaneBasis(dir);
     let secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
     let lodScale = float(1u << sectionLod);
     quadOrigin = secOrigin + (float3(unpackQuadPos(q)) + basis.originOffset) * lodScale;
+    quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), 0.0);
 }
 
 void sampleLightGridRow3Coalesced(
@@ -334,13 +336,16 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         if (isFloraSplat)
         {
-            // Far-field & high-altitude (-85 deg top-down) surface flora/overlay splat blend:
-            // max(w_dist, smoothstep(0.55, 0.85, |V_y|)) prevents edge-on invisible crops/flowers.
+            // Detail-preserving micro-contrast flora/overlay top-splat blend:
+            // biomeRgba.rgb carries real meanLuma-baked surface/flora albedo; biomeRgba.a holds coverage w in [0, 0.75].
             let distSq = dot(camRelPos, camRelPos);
             let invDist = rsqrt(max(distSq, 1.0e-6));
             let wDist = smoothstep(32.0, 96.0, distSq * invDist);
             let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist);
-            albedo = lerp(albedo, biomeRgba.rgb, max(wDist, wTop) * biomeRgba.a);
+            let texLuma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
+            let microContrast = clamp(0.70 + 0.55 * texLuma, 0.75, 1.25);
+            let blendW = select(matTintType != TINT_NONE, 1.0, max(wDist, wTop) * biomeRgba.a);
+            albedo = lerp(albedo, biomeRgba.rgb * microContrast, blendW);
         }
         else if ((matTintType == TINT_GRASS_SIDE) & (matOverlayMatId != 0u))
         {
@@ -458,10 +463,12 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let fadePhase8 = (lightAndFadeWord >> 22u) & 0xFFu;
     if (fadePhase8 != 0u)
     {
+        let horizonMinDist = 0.85 * uFrame.camFracAndMaxDist.w;
+        let inHorizon = step(horizonMinDist * horizonMinDist, dot(camRelPos, camRelPos));
         let fadeIn = ((lightAndFadeWord >> 30u) & 0x1u) != 0u;
         let fadeT = float(fadePhase8) * (1.0 / 255.0);
         let ign = frac(52.9829189 * frac(dot(float2(pixelCoord), float2(0.06711056, 0.00583715))));
-        let fadeHide = select(fadeIn, step(fadeT, ign), step(ign, fadeT));
+        let fadeHide = select(fadeIn, step(fadeT, ign), step(ign, fadeT)) * inHorizon;
         shaded = lerp(shaded, shading.fogColor.rgb, fadeHide);
     }
 

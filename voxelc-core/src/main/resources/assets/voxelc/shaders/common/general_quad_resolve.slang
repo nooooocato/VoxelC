@@ -118,7 +118,7 @@ public TranslucentAlphaMeta resolveTranslucentAlphaMetaWarp(uint2 payload40)
     {
         bool isDynamic = false;
         let gq = resolveRawGeneralQuadForPrim(payload40, isDynamic);
-        let tileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
+        let tileRepeat = !isDynamic && (gq.packedMeta & 0x800u) == 0u && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let minAlpha = cutoffMode == ALPHA_CUTOFF_NONE
             ? (1.0 / 255.0)

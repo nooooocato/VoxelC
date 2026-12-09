@@ -204,8 +204,11 @@ public final class BlockMaterialRegistry {
             List<MaterialTable.WeightedVariantInput> variants
     ) {
         int clampedEmit = Math.clamp(lightEmission, 0, 15);
+        int matClass = (tintType == MaterialEntryLayout.TINT_WATER)
+                ? MaterialEntryLayout.MAT_CLASS_WATER
+                : MaterialEntryLayout.MAT_CLASS_DEFAULT;
         int flags = MaterialEntryLayout.packFlags(
-                emissive, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0, clampedEmit);
+                emissive, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, matClass, clampedEmit);
         int id = table.registerMaterial(
                 tintType, flags, overlayMatId, DEFAULT_TIER_B_ATLAS_HANDLE, 0, 0, variants);
         version.incrementAndGet();

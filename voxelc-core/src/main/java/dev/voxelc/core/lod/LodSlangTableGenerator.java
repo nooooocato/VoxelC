@@ -49,8 +49,6 @@ public final class LodSlangTableGenerator {
         sb.append("    public float elevGainMax;\n");
         sb.append("    public float elevSlope;\n");
         sb.append("    public float octaveRatio;\n");
-        sb.append("    public float solidifyFogWeight;\n");
-        sb.append("    public float solidifyAlphaBoost;\n");
         sb.append("    public float foliageHoleBlurNearDist;\n");
         sb.append("    public float foliageHoleBlurFarDist;\n");
         sb.append("};\n\n");
@@ -59,7 +57,7 @@ public final class LodSlangTableGenerator {
                 """
                 public static const LodGlobalTuningGpu kLodGlobalTuning = {
                     %.6ff, %.6ff, %.6ff, %.6ff,
-                    %.6ff, %.6ff, %.6ff, %.6ff
+                    %.6ff, %.6ff
                 };
 
                 """,
@@ -67,8 +65,6 @@ public final class LodSlangTableGenerator {
                 tuning.elevGainMax(),
                 tuning.elevSlope(),
                 tuning.octaveRatio(),
-                tuning.solidifyFogWeight(),
-                tuning.solidifyAlphaBoost(),
                 tuning.foliageHoleBlurNearDist(),
                 tuning.foliageHoleBlurFarDist()));
 

@@ -1,0 +1,396 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
+import java.util.Arrays;
+import java.util.Objects;
+
+/**
+ * Full-level {@code LOD 1..3} greedy macro-section mesher emitting canonical 6-direction Stream-0
+ * {@link QuadData} quads ({@code topDrop4} + exposed-top skylight clamp) and {@code LOD 1} Stream-1
+ * greedy translucent water/glass sheets ({@code 1–4} quads/section).
+ */
+public final class MacroSectionMesher {
+
+    private static final int[] DIR_DX = {1, -1, 0, 0, 0, 0};
+    private static final int[] DIR_DY = {0, 0, 1, -1, 0, 0};
+    private static final int[] DIR_DZ = {0, 0, 0, 0, 1, -1};
+    private static final QuadDirection[] ALL_DIRS = QuadDirection.values();
+
+    private MacroSectionMesher() {
+    }
+
+    /** Emits greedy Stream-0 quads from a pre-populated {@code 16×16×16} macro grid (unit tests). */
+    public static MacroVoxelDownsampler.DownsampledSection emitMacroQuads(
+            int lodLevel, MacroVoxelDownsampler.MacroCell[] cells16x16x16) {
+        int lod = Math.clamp(lodLevel, 1, 3);
+        return emitMacroSection(lod, cells16x16x16, 16, 1 << lod,
+                null, null, null, SectionVisibilityBuilder.ALL_VISIBLE);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSection(
+            int lodLevel, MacroVoxelDownsampler.MacroCell[] grid, int activeDim, int cellDim,
+            VoxelSectionSnapshot snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup, short visibilityMask) {
+        Objects.requireNonNull(grid, "grid");
+        if (grid.length != 4096) {
+            throw new IllegalArgumentException("Expected 4096 macro cells, got " + grid.length);
+        }
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        int[] paletteCount = {1};
+        int[] volTexels = new int[4096];
+        int maxEmit = extractVolumeAndEmit(grid, volTexels);
+
+        EmitState state = new EmitState(lodLevel, activeDim, cellDim, snapshot, descriptors, uvLookup);
+        long[] s0Mask = new long[activeDim * activeDim];
+        long[] s1Mask = (lodLevel == 1) ? new long[activeDim * activeDim] : null;
+        for (int d = 0; d < 6; d++) {
+            emitDirectionSlices(state, grid, d, palette, paletteCount, s0Mask, s1Mask);
+        }
+
+        byte uniformLight = state.resolveUniformLight(maxEmit);
+        Stream1QuadList generalQuads = state.stream1Builder != null
+                ? state.stream1Builder.build() : Stream1QuadList.EMPTY;
+        return new MacroVoxelDownsampler.DownsampledSection(
+                lodLevel, Arrays.copyOf(state.quads, state.quadCount * 2), state.quadCount,
+                palette, paletteCount[0], maxEmit, volTexels, uniformLight, visibilityMask, generalQuads);
+    }
+
+    private static int extractVolumeAndEmit(MacroVoxelDownsampler.MacroCell[] grid, int[] volTexels) {
+        int maxEmit = 0;
+        for (int i = 0; i < 4096; i++) {
+            MacroVoxelDownsampler.MacroCell c = grid[i];
+            if (c != null) {
+                maxEmit = Math.max(maxEmit, c.emittedLight());
+                volTexels[i] = c.toVolume3DTexelRgba8();
+            }
+        }
+        return maxEmit;
+    }
+
+    private static void emitDirectionSlices(
+            EmitState st, MacroVoxelDownsampler.MacroCell[] grid, int d,
+            int[] palette, int[] paletteCount, long[] s0Mask, long[] s1Mask) {
+        QuadDirection dir = ALL_DIRS[d];
+        boolean isTop = dir == QuadDirection.UP, isBottom = dir == QuadDirection.DOWN;
+        int dim = st.activeDim, dx = DIR_DX[d], dy = DIR_DY[d], dz = DIR_DZ[d];
+        for (int slice = 0; slice < dim; slice++) {
+            Arrays.fill(s0Mask, 0L);
+            if (s1Mask != null) {
+                Arrays.fill(s1Mask, 0L);
+            }
+            boolean anyS0 = false, anyS1 = false;
+            for (int v = 0; v < dim; v++) {
+                for (int u = 0; u < dim; u++) {
+                    int x = coordX(d, slice, u, v), y = coordY(d, slice, u, v), z = coordZ(d, slice, u, v);
+                    MacroVoxelDownsampler.MacroCell cell = grid[(y << 8) | (z << 4) | x];
+                    if (cell == null || !cell.solid() || isFaceOccluded(st, grid, cell, x, y, z, dx, dy, dz)) {
+                        continue;
+                    }
+                    int sampledLight = st.accumulateLight(cell, x, y, z, dx, dy, dz, isTop);
+                    boolean routeStream1 = st.lodLevel == 1 && (cell.isFluid() || cell.isGlass());
+                    int matId = isTop ? cell.materialId() : cell.sideMaterialId();
+                    int faceArgb = isTop ? cell.topArgb() : cell.sideArgb();
+                    if (routeStream1 && s1Mask != null) {
+                        s1Mask[v * dim + u] = packS1Key(matId, cell.topDrop4(), cell.isFluid(), faceArgb, sampledLight);
+                        anyS1 = true;
+                    } else {
+                        boolean biomeTint = isTop ? cell.topBiomeTinted() : (!isBottom && cell.sideBiomeTinted());
+                        int biomeIdx = biomeTint ? internColor(palette, paletteCount, faceArgb) : 0;
+                        s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, cell.porosityAo() & 3,
+                                biomeTint, isTop && cell.floraSplatted(), cell.topDrop4());
+                        anyS0 = true;
+                    }
+                }
+            }
+            if (anyS0) {
+                greedyEmitStream0(st, dir, d, slice, s0Mask);
+            }
+            if (anyS1 && s1Mask != null) {
+                greedyEmitStream1(st, dir, d, slice, s1Mask);
+            }
+        }
+    }
+
+    private static void greedyEmitStream0(EmitState st, QuadDirection dir, int d, int slice, long[] mask) {
+        int dim = st.activeDim;
+        for (int v = 0; v < dim; v++) {
+            for (int u = 0; u < dim; u++) {
+                long key = mask[v * dim + u];
+                if (key == 0L) {
+                    continue;
+                }
+                int wh = scanAndClearRect(mask, dim, u, v, key);
+                int w = wh >>> 8, h = wh & 0xFF;
+                int ao = (int) ((key >>> 24) & 3L);
+                st.emitS0(new QuadData(
+                        coordX(d, slice, u, v), coordY(d, slice, u, v), coordZ(d, slice, u, v),
+                        w, h, dir, ao, ao, ao, ao,
+                        ((key >>> 26) & 1L) != 0L, (int) (key & 0xFFFFL), false,
+                        (int) ((key >>> 16) & 0xFFL), ((key >>> 27) & 1L) != 0L, (int) ((key >>> 28) & 0xFL)));
+            }
+        }
+    }
+
+    private static void greedyEmitStream1(EmitState st, QuadDirection dir, int d, int slice, long[] mask) {
+        int dim = st.activeDim;
+        float[] uv = st.uvScratch;
+        for (int v = 0; v < dim; v++) {
+            for (int u = 0; u < dim; u++) {
+                long key = mask[v * dim + u];
+                if (key == 0L) {
+                    continue;
+                }
+                int wh = scanAndClearRect(mask, dim, u, v, key);
+                int w = wh >>> 8, h = wh & 0xFF;
+                int matId = (int) (key & 0xFFFFL);
+                int drop4 = (int) ((key >>> 16) & 0xFL);
+                boolean isFluid = ((key >>> 20) & 1L) != 0L;
+                int rgb24 = (int) ((key >>> 21) & 0xFFFFFFL);
+                int lightByte = (int) ((key >>> 45) & 0xFFL);
+                if (st.uvLookup == null || !st.uvLookup.resolveAtlasUv(matId, uv)) {
+                    uv[0] = 0f;
+                    uv[1] = 0f;
+                    uv[2] = 1f;
+                    uv[3] = 1f;
+                }
+                st.emitS1(buildStream1Quad(dir, coordX(d, slice, u, v), coordY(d, slice, u, v),
+                        coordZ(d, slice, u, v), w, h, st.cellDim, drop4, isFluid, rgb24, lightByte, uv));
+            }
+        }
+    }
+
+    private static int scanAndClearRect(long[] mask, int dim, int u, int v, long key) {
+        int w = 1;
+        while (u + w < dim && mask[v * dim + u + w] == key) {
+            w++;
+        }
+        int h = 1;
+        outer:
+        while (v + h < dim) {
+            for (int du = 0; du < w; du++) {
+                if (mask[(v + h) * dim + u + du] != key) {
+                    break outer;
+                }
+            }
+            h++;
+        }
+        for (int dv = 0; dv < h; dv++) {
+            Arrays.fill(mask, (v + dv) * dim + u, (v + dv) * dim + u + w, 0L);
+        }
+        return (w << 8) | h;
+    }
+
+    private static GeneralQuadLayout.GeneralQuad buildStream1Quad(
+            QuadDirection dir, int cx, int cy, int cz, int w, int h, int cellDim,
+            int drop4, boolean isFluid, int rgb24, int lightByte, float[] uv) {
+        float ox = cx * cellDim, oy = cy * cellDim, oz = cz * cellDim;
+        float wu = w * cellDim, hv = h * cellDim;
+        float drop = (drop4 & 7) + ((drop4 & 8) != 0 ? 0.125f : 0.0f);
+        float u0 = uv[0], v0 = uv[1], du = uv[2] - uv[0], dv = uv[3] - uv[1];
+        float px = ox, py = oy, pz = oz, eux = 0, euy = 0, euz = 0, evx = 0, evy = 0, evz = 0;
+        float uo = u0, vo = v0, uau = du, uav = 0, vau = 0, vav = dv;
+        int tileU = Math.max(1, Math.round(wu)), tileV = Math.max(1, Math.round(hv));
+        float spanY = Math.max(0.125f, hv - drop);
+        switch (dir) {
+            case UP -> { py = oy + cellDim - drop; euz = hv; evx = wu; uau = 0; uav = dv; vau = du; vav = 0;
+                tileU = Math.max(1, Math.round(hv)); tileV = Math.max(1, Math.round(wu)); }
+            case DOWN -> { eux = wu; evz = hv; }
+            case EAST -> { px = ox + cellDim; pz = oz + wu; euz = -wu; evy = spanY; vo = uv[3]; vav = -dv;
+                tileV = Math.max(1, Math.round(spanY)); }
+            case WEST -> { euz = wu; evy = spanY; vo = uv[3]; vav = -dv; tileV = Math.max(1, Math.round(spanY)); }
+            case SOUTH -> { pz = oz + cellDim; eux = wu; evy = spanY; vo = uv[3]; vav = -dv;
+                tileV = Math.max(1, Math.round(spanY)); }
+            case NORTH -> { px = ox + wu; eux = -wu; evy = spanY; vo = uv[3]; vav = -dv;
+                tileV = Math.max(1, Math.round(spanY)); }
+        }
+        int packedRgba = 0xFF000000 | ((rgb24 & 0xFF) << 16) | (rgb24 & 0xFF00) | ((rgb24 >>> 16) & 0xFF);
+        int meta = GeneralQuadLayout.packMeta(GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                isFluid && dir == QuadDirection.UP, false, false, false, dir.dir(), false, false, false, 0);
+        int sky = (lightByte >>> 4) & 0xF;
+        int blk = lightByte & 0xF;
+        int packedLight = (sky << 8) | blk;
+        int tileSpan = (Math.min(255, tileU) & 0xFF) | ((Math.min(255, tileV) & 0xFF) << 8);
+        return new GeneralQuadLayout.GeneralQuad(px, py, pz, meta, eux, euy, euz, packedRgba,
+                evx, evy, evz, packedLight, uo, vo, uau, uav, vau, vav, tileSpan, 0);
+    }
+
+    private static boolean isFaceOccluded(
+            EmitState st, MacroVoxelDownsampler.MacroCell[] grid, MacroVoxelDownsampler.MacroCell self,
+            int x, int y, int z, int dx, int dy, int dz) {
+        int selfDrop = self.topDrop4() & 7;
+        // If this cell's top surface dropped down inside its macro box, its UP face is exposed beneath the top boundary.
+        if (dy > 0 && selfDrop > 0) {
+            return false;
+        }
+        int nx = x + dx, ny = y + dy, nz = z + dz;
+        boolean selfTrans = st.lodLevel == 1 && (self.isFluid() || self.isGlass());
+        if (nx >= 0 && nx < st.activeDim && ny >= 0 && ny < st.activeDim && nz >= 0 && nz < st.activeDim) {
+            MacroVoxelDownsampler.MacroCell nb = grid[(ny << 8) | (nz << 4) | nx];
+            if (nb == null || !nb.solid()) {
+                return false;
+            }
+            int nbDrop = nb.topDrop4() & 7;
+            // Watertight topDrop3 occlusion: a shorter neighbor cannot occlude a taller cell's side or bottom face.
+            if (dy == 0 && nbDrop > selfDrop) {
+                return false;
+            }
+            if (dy < 0 && nbDrop > 0) {
+                return false;
+            }
+            boolean nbTrans = st.lodLevel == 1 && (nb.isFluid() || nb.isGlass());
+            return selfTrans ? (!nbTrans || (self.isFluid() == nb.isFluid() && self.isGlass() == nb.isGlass())) : !nbTrans;
+        }
+        return st.snapshot != null && st.descriptors != null
+                && isHaloOccluded(st.snapshot, st.descriptors, self.isFluid(), self.isGlass(),
+                        selfDrop, x, y, z, dx, dy, dz, st.cellDim);
+    }
+
+    private static boolean isHaloOccluded(
+            VoxelSectionSnapshot snap, BlockStateDescriptorTable desc, boolean selfFluid, boolean selfGlass,
+            int topDrop3, int mx, int my, int mz, int dx, int dy, int dz, int cellDim) {
+        int x0 = dx > 0 ? 16 : (dx < 0 ? -1 : mx * cellDim), x1 = dx != 0 ? x0 : mx * cellDim + cellDim - 1;
+        int y0 = dy > 0 ? 16 : (dy < 0 ? -1 : my * cellDim);
+        int y1 = dy != 0 ? y0 : Math.max(y0, my * cellDim + cellDim - 1 - topDrop3);
+        int z0 = dz > 0 ? 16 : (dz < 0 ? -1 : mz * cellDim), z1 = dz != 0 ? z0 : mz * cellDim + cellDim - 1;
+        for (int ly = y0; ly <= y1; ly++) {
+            for (int lz = z0; lz <= z1; lz++) {
+                for (int lx = x0; lx <= x1; lx++) {
+                    int sid = snap.blockStateId(lx, ly, lz);
+                    if (sid <= 0) {
+                        return false;
+                    }
+                    int flags = desc.flags(sid);
+                    boolean occ = BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                            || (selfFluid && BlockStateFlagBit.FLUID.isSet(flags))
+                            || (selfGlass && BlockStateFlagBit.GLASS_SHELL.isSet(flags));
+                    if (!occ) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static final class EmitState {
+        final int lodLevel, activeDim, cellDim;
+        final VoxelSectionSnapshot snapshot;
+        final BlockStateDescriptorTable descriptors;
+        final MacroVoxelDownsampler.MaterialUvLookup uvLookup;
+        final float[] uvScratch = new float[4];
+        int[] quads = new int[512];
+        int quadCount;
+        Stream1QuadList.Builder stream1Builder;
+        long skySum, skyWeight, blkSum, blkWeight;
+        boolean hasExposedWaterTop;
+        int maxWaterTopSky;
+
+        EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionSnapshot snapshot,
+                  BlockStateDescriptorTable descriptors, MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+            this.lodLevel = lodLevel;
+            this.activeDim = activeDim;
+            this.cellDim = cellDim;
+            this.snapshot = snapshot;
+            this.descriptors = descriptors;
+            this.uvLookup = uvLookup;
+        }
+
+        void emitS0(QuadData q) {
+            if ((quadCount + 1) * 2 > quads.length) {
+                quads = Arrays.copyOf(quads, quads.length * 2);
+            }
+            quads[quadCount * 2] = q.packWord0();
+            quads[quadCount * 2 + 1] = q.packWord1();
+            quadCount++;
+        }
+
+        void emitS1(GeneralQuadLayout.GeneralQuad q) {
+            if (stream1Builder == null) {
+                stream1Builder = Stream1QuadList.builder();
+            }
+            stream1Builder.add(q, StaticGeneralLodSidecarLayout.EMPTY);
+        }
+
+        int accumulateLight(MacroVoxelDownsampler.MacroCell cell, int mx, int my, int mz, int dx, int dy, int dz, boolean isTop) {
+            if (snapshot == null) {
+                return 0xF0;
+            }
+            int half = cellDim >> 1;
+            int sx = dx > 0 ? (mx + 1) * cellDim : (dx < 0 ? mx * cellDim - 1 : mx * cellDim + half);
+            int sy = dy > 0 ? (my + 1) * cellDim - (cell.topDrop4() & 7)
+                    : (dy < 0 ? my * cellDim - 1 : my * cellDim + half);
+            int sz = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + half);
+            int packedL = snapshot.packedLight(Math.clamp(sx, -1, 16), Math.clamp(sy, -1, 16), Math.clamp(sz, -1, 16));
+            int sL = (packedL >>> 4) & 0xF, bL = packedL & 0xF;
+            if (isTop && cell.isFluid()) {
+                int aboveSky = (snapshot.packedLight(
+                        Math.clamp(sx, -1, 16), Math.clamp(sy + 1, -1, 16), Math.clamp(sz, -1, 16)) >>> 4) & 0xF;
+                sL = Math.max(sL, aboveSky);
+                hasExposedWaterTop = true;
+                maxWaterTopSky = Math.max(maxWaterTopSky, sL);
+            }
+            // Do not let LOD 1 Stream-1 water/glass top skylight pollute Stream-0 underwater seabed uniformLight.
+            if (!(lodLevel == 1 && (cell.isFluid() || cell.isGlass()))) {
+                int w = isTop ? 2 : 1;
+                if (sL > 0) {
+                    skySum += (long) sL * w;
+                    skyWeight += w;
+                }
+                if (bL > 0) {
+                    blkSum += (long) bL * w;
+                    blkWeight += w;
+                }
+            }
+            return (sL << 4) | bL;
+        }
+
+        byte resolveUniformLight(int maxEmit) {
+            if (snapshot == null) {
+                return (byte) (0xF0 | (maxEmit & 0xF));
+            }
+            int sky = skyWeight > 0L ? Math.clamp((int) Math.round((double) skySum / skyWeight), 1, 15) : 0;
+            if ((lodLevel >= 2 || skyWeight == 0L) && hasExposedWaterTop) {
+                sky = Math.max(sky, maxWaterTopSky);
+            }
+            int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : 0;
+            return (byte) ((sky << 4) | (Math.max(blk, maxEmit & 0xF) & 0xF));
+        }
+    }
+
+    private static int coordX(int d, int s, int u, int v) { return d < 2 ? s : u; }
+    private static int coordY(int d, int s, int u, int v) { return (d == 2 || d == 3) ? s : v; }
+    private static int coordZ(int d, int s, int u, int v) { return d < 2 ? u : ((d == 2 || d == 3) ? v : s); }
+
+    private static long packS0Key(int matId, int biomeIdx, int ao, boolean tint, boolean flora, int drop4) {
+        return (1L << 32) | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
+                | (tint ? (1L << 26) : 0L) | (flora ? (1L << 27) : 0L) | ((drop4 & 0xFL) << 28);
+    }
+
+    private static long packS1Key(int matId, int drop4, boolean fluid, int argb, int lightByte) {
+        return (1L << 53) | (matId & 0xFFFFL) | ((drop4 & 0xFL) << 16) | (fluid ? (1L << 20) : 0L)
+                | ((argb & 0xFFFFFFL) << 21) | ((lightByte & 0xFFL) << 45);
+    }
+
+    private static int internColor(int[] palette, int[] countBox, int argb) {
+        int count = countBox[0];
+        for (int i = 0; i < count; i++) {
+            if (palette[i] == argb) {
+                return i;
+            }
+        }
+        if (count < palette.length) {
+            palette[count] = argb;
+            countBox[0] = count + 1;
+            return count;
+        }
+        return count - 1;
+    }
+}

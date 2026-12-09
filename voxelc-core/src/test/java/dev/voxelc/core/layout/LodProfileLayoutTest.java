@@ -32,7 +32,7 @@ final class LodProfileLayoutTest {
                         0xBEEF
                 );
                 int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
-                        profileId, 0, dirHint, 0, false, false, false);
+                        profileId, 0, dirHint, 0, false, false);
                 assertEquals(profileId, StaticGeneralLodSidecarLayout.lodProfileId(lodMeta));
                 assertEquals(dirHint, GeneralQuadLayout.normalDirHint(meta));
                 assertTrue(GeneralQuadLayout.isTriangle(meta));
@@ -46,7 +46,7 @@ final class LodProfileLayoutTest {
         assertEquals(10, GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER);
         assertEquals(11, GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_INNER);
         assertThrows(IllegalArgumentException.class, () -> StaticGeneralLodSidecarLayout.packLodMeta(
-                16, 0, 0, 0, false, false, false));
+                16, 0, 0, 0, false, false));
     }
 
     @Test
@@ -91,8 +91,8 @@ final class LodProfileLayoutTest {
                 & LodProfileLayout.ACTION_PLANE_COLLAPSE) != 0);
         assertEquals(LodProfileLayout.PLANE_COLLAPSE_CROP_GRID,
                 defaults[GeneralQuadLayout.LOD_PROFILE_CROP_GRID].planeCollapseMode());
-        assertTrue((defaults[GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER].actionFlags()
-                & LodProfileLayout.ACTION_TRANSLUCENT_TO_OPAQUE) != 0);
+        assertEquals(0, defaults[GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER].actionFlags());
+        assertEquals(0, defaults[GeneralQuadLayout.LOD_PROFILE_FLUID_WATER].actionFlags());
 
         ByteBuffer tableBuf = ByteBuffer.allocate(LodProfileLayout.TABLE_BYTE_SIZE)
                 .order(ByteOrder.LITTLE_ENDIAN);

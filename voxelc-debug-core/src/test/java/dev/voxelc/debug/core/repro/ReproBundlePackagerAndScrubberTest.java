@@ -52,7 +52,7 @@ final class ReproBundlePackagerAndScrubberTest {
                 0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
                 new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(1, 0, 0, 42, false, false, true), 0);
+                        StaticGeneralLodSidecarLayout.packLodMeta(1, 0, 0, 42, false, true), 0);
 
         MaterialEntryLayout.MaterialEntry mat335 = new MaterialEntryLayout.MaterialEntry(
                 500, 2, MaterialEntryLayout.TINT_GRASS, MaterialEntryLayout.FLAG_EMISSIVE,

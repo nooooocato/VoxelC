@@ -7,6 +7,7 @@ import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
@@ -124,15 +125,23 @@ public final class PixelXRayAnalyzer {
         float secOy = (meta.secY() - snap.camSecY()) * 16.0f - snap.camFracY();
         float secOz = (meta.secZ() - snap.camSecZ()) * 16.0f - snap.camFracZ();
 
+        float dropMeters = sectionLod > 0
+                ? ((q.topDrop4() & 0x7) + ((q.topDrop4() & 0x8) != 0 ? 0.125f : 0.0f))
+                : 0.0f;
         float qox = secOx + (q.x() + basis.ox()) * lodScale;
-        float qoy = secOy + (q.y() + basis.oy()) * lodScale;
+        float qoy = secOy + (q.y() + basis.oy()) * lodScale
+                - (q.direction() == QuadDirection.UP ? dropMeters : 0.0f);
         float qoz = secOz + (q.z() + basis.oz()) * lodScale;
+        float sizeYMeters = q.height() * lodScale;
+        if (q.direction() != QuadDirection.UP && q.direction() != QuadDirection.DOWN && dropMeters > 0.0f) {
+            sizeYMeters = Math.max(0.125f, sizeYMeters - dropMeters);
+        }
         float eux = basis.ux() * (q.width() * lodScale);
         float euy = basis.uy() * (q.width() * lodScale);
         float euz = basis.uz() * (q.width() * lodScale);
-        float evx = basis.vx() * (q.height() * lodScale);
-        float evy = basis.vy() * (q.height() * lodScale);
-        float evz = basis.vz() * (q.height() * lodScale);
+        float evx = basis.vx() * sizeYMeters;
+        float evy = basis.vy() * sizeYMeters;
+        float evz = basis.vz() * sizeYMeters;
 
         GpuScreenHomographyMath.InvHomography invH = GpuScreenHomographyMath.computeInvScreenHomography(
                 qox, qoy, qoz, eux, euy, euz, evx, evy, evz,

@@ -174,7 +174,7 @@ final class PixelXRayForwardDecoderTest {
                 packedMeta, 0xFFFFFFFF, 0, 0, 0);
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
                 new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(5, 1, 2, 77, true, false, true),
+                        StaticGeneralLodSidecarLayout.packLodMeta(5, 1, 2, 77, true, true),
                         StaticGeneralLodSidecarLayout.packChainMeta(2, 4, 0, 19));
 
         // 16x16 MacroMaskHeader: pixel (640, 360) center (640.5, 360.5) maps to u > 0.5 (cx=8), v < 0.5 (cy=7)

@@ -161,28 +161,24 @@ public struct ExplicitShadingEnv : IShadingEnvironment
 public interface IGeneralLayerShadingPolicy
 {
     static const bool kIncludeCutoutFallback;
-    static const bool kIncludeTranslucentSolidify;
     static const bool kIncludeChainStretch;
 }
 
 public struct OpaqueAndCutoutLayerPolicy : IGeneralLayerShadingPolicy
 {
     public static const bool kIncludeCutoutFallback = true;
-    public static const bool kIncludeTranslucentSolidify = false;
     public static const bool kIncludeChainStretch = true;
 }
 
 public struct TranslucentOnlyLayerPolicy : IGeneralLayerShadingPolicy
 {
     public static const bool kIncludeCutoutFallback = false;
-    public static const bool kIncludeTranslucentSolidify = true;
     public static const bool kIncludeChainStretch = false;
 }
 
 public struct AllLayersShadingPolicy : IGeneralLayerShadingPolicy
 {
     public static const bool kIncludeCutoutFallback = true;
-    public static const bool kIncludeTranslucentSolidify = true;
     public static const bool kIncludeChainStretch = true;
 }
 
@@ -280,7 +276,7 @@ public float4 shadeGeneralQuadPixelCore<
     var evalUv = uv;
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
-    let hasTileRepeat = !isDynamic && useGeneralSmoothLightGrid(gq) && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
+    let hasTileRepeat = !isDynamic && (gq.packedMeta & 0x800u) == 0u && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
     let hasTileSpan = !isDynamic && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0);
     let is1dChainStretch = TLayerPolicy.kIncludeChainStretch
         && hasTileSpan
@@ -308,23 +304,20 @@ public float4 shadeGeneralQuadPixelCore<
     let cutoutLodFlags = env.cutoutLodFlags();
     let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
         == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
-    var transSolidifyT = 0.0;
-    if (!isDynamic && holeFallbackEnabled && hasGeneralLodSidecar(gq))
+    if (TLayerPolicy.kIncludeCutoutFallback && !isDynamic && holeFallbackEnabled && hasGeneralLodSidecar(gq))
     {
         let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
         let profile = getLodProfile(pid);
         let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
             ? profile.actionAndDist.x
             : 0u;
-        let holeFallbackAllowed = ((profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u)
-            || isSidecarSolidifyPreblendMeta(sidecarLodMeta);
+        let holeFallbackAllowed = (profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u;
         let cutoutThreshold = (getGeneralAlphaCutoffMode(gq) == ALPHA_CUTOFF_0_1) ? 0.1 : 0.5;
-        let lodFocalGain = env.lodFocalGain();
-        if (TLayerPolicy.kIncludeCutoutFallback
-            && getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
+        if (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
             && holeFallbackAllowed
             && texSample.a < cutoutThreshold)
         {
+            let lodFocalGain = env.lodFocalGain();
             let foliageBlurT = invDistSCurve(
                 dot(camRelPos, camRelPos),
                 kLodGlobalTuning.foliageHoleBlurNearDist * lodFocalGain,
@@ -332,42 +325,11 @@ public float4 shadeGeneralQuadPixelCore<
             texSample.rgb = sampleCutoutShellHoleFallbackRgb(
                 gq, evalUv, foliageBlurT, cutoutThreshold, albedoSampler);
         }
-        else if (TLayerPolicy.kIncludeTranslucentSolidify
-            && getGeneralRenderLayer(gq) == RENDER_LAYER_TRANSLUCENT
-            && isSidecarSolidifyPreblendMeta(sidecarLodMeta)
-            && (profileActions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u)
-        {
-            let elevGain = evalCutoutLodVerticalGain(camRelPos, dot(camRelPos, camRelPos)) * lodFocalGain;
-            transSolidifyT = evalTranslucentSolidifyBlendT(
-                gq, sidecarLodMeta, camRelPos, elevGain, cutoutLodFlags);
-            if (transSolidifyT > 0.0)
-            {
-                let fogRgb = env.getFogColorRgb();
-                let brightSkyBase = lerp(
-                    float3(0.90, 0.94, 0.98),
-                    max(fogRgb, float3(0.60, 0.66, 0.75)),
-                    0.40);
-                let isClearCenter = texSample.a < 0.15;
-                let baseTarget = isClearCenter
-                    ? brightSkyBase
-                    : (fogRgb * kLodGlobalTuning.solidifyFogWeight);
-                let fillRgb = isClearCenter ? brightSkyBase : texSample.rgb;
-                let opaqueTargetRgb = lerp(
-                    baseTarget,
-                    fillRgb,
-                    saturate(max(texSample.a, isClearCenter ? 0.5 : 0.0) * kLodGlobalTuning.solidifyAlphaBoost));
-                texSample.rgb = lerp(texSample.rgb, opaqueTargetRgb, transSolidifyT);
-            }
-        }
     }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO
         ? float4(1.0, 1.0, 1.0, texSample.a * vertColor.a)
         : (texSample * vertColor);
-    if (transSolidifyT > 0.0 && debugModeId != DEBUG_MODE_WHITE_AO)
-    {
-        albedo.a = lerp(albedo.a, 1.0, transSolidifyT);
-    }
 
     let isTri = isGeneralTriangle(gq);
     var litShadeRgb = float3(1.0, 1.0, 1.0);

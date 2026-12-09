@@ -94,9 +94,10 @@ final class SubchunkStream1Baker {
             if (fallback == ModelPrototype.CUBE_GLASS) {
                 List<QuadLodBaker.InputQuad> outerInputs = null;
                 List<QuadLodBaker.InputQuad> innerInputs = null;
+                int residentMask = source.residentNeighborMask();
                 for (SubchunkExtractor.StaticModelQuad mq : modelQuads) {
                     int faceDepth = PhysicalCutoutLodClassifier.glassFaceDepth(
-                            mq.cardinalHint(), x, y, z, glassFullCube, solidOpaque);
+                            mq.cardinalHint(), x, y, z, glassFullCube, solidOpaque, residentMask);
                     if (faceDepth == 0) {
                         if (outerInputs == null) {
                             outerInputs = new ArrayList<>();

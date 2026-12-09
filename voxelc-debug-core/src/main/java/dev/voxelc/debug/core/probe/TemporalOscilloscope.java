@@ -88,8 +88,10 @@ public final class TemporalOscilloscope {
             return new Report(false, 0, 0, 0, 0, 0.0, -1, List.of(), "", "empty_burst");
         }
         TreeSet<Integer> flagged = new TreeSet<>();
-        int aba = spec.hasOracle(ProbeSpec.ORACLE_ABA_FLICKER) ? evalAbaFlicker(frames, flagged) : 0;
-        int rot = spec.hasOracle(ProbeSpec.ORACLE_ROTATIONAL_HOLE) ? evalRotationalHole(frames, flagged) : 0;
+        StringBuilder rotDiag = new StringBuilder();
+        StringBuilder abaDiag = new StringBuilder();
+        int aba = spec.hasOracle(ProbeSpec.ORACLE_ABA_FLICKER) ? evalAbaFlicker(frames, flagged, abaDiag) : 0;
+        int rot = spec.hasOracle(ProbeSpec.ORACLE_ROTATIONAL_HOLE) ? evalRotationalHole(frames, flagged, rotDiag) : 0;
         int flash = spec.hasOracle(ProbeSpec.ORACLE_FLASH) ? evalFlash(frames, flagged) : 0;
         double[] steadyRes = spec.hasOracle(ProbeSpec.ORACLE_STEADY_REF)
                 ? evalSteadyRef(frames, steadyRefs, flagged) : new double[]{0.0, 0.0};
@@ -97,14 +99,17 @@ public final class TemporalOscilloscope {
         String hash = computeStatsHash(frames);
         String summary = "passed=" + passed + " aba=" + aba + " rotHole=" + rot
                 + " flash=" + flash + " steadyMae=" + String.format(java.util.Locale.ROOT, "%.4f", steadyRes[0])
-                + " convergeFrame=" + (int) steadyRes[1];
+                + " convergeFrame=" + (int) steadyRes[1]
+                + (abaDiag.isEmpty() ? "" : " " + abaDiag)
+                + (rotDiag.isEmpty() ? "" : " " + rotDiag);
         return new Report(passed, frames.size(), aba, rot, flash, steadyRes[0], (int) steadyRes[1],
                 List.copyOf(flagged), hash, summary);
     }
 
-    private static int evalAbaFlicker(List<FrameSample> frames, TreeSet<Integer> flagged) {
+    private static int evalAbaFlicker(List<FrameSample> frames, TreeSet<Integer> flagged, StringBuilder diag) {
         int n = frames.size();
         int total = 0;
+        int[] bbox = new int[4];
         for (int k = 1; k < n - 1; k++) {
             FrameSample prev = frames.get(k - 1);
             FrameSample cur = frames.get(k);
@@ -113,16 +118,28 @@ public final class TemporalOscilloscope {
             boolean rotating = isRotating(prev.meta(), cur.meta()) || isRotating(cur.meta(), next.meta());
             boolean translating = isTranslating(prev.meta(), cur.meta()) || isTranslating(cur.meta(), next.meta());
             int hits;
+            String mode;
             if (!rotating && !translating) {
                 hits = evalStationaryAba(prev, cur, next, next2);
+                mode = "stat";
             } else if (!translating) {
-                hits = evalRotationalDepthDropout(prev, cur, next);
+                hits = evalRotationalDepthDropout(prev, cur, next, bbox);
+                mode = "rotDrop";
             } else {
                 hits = evalFlightTileDropout(prev, cur, next);
+                mode = "flight";
             }
             if (hits > 0) {
                 total += hits;
                 flagged.add(k);
+                if (diag != null && diag.isEmpty()) {
+                    diag.append(String.format(java.util.Locale.ROOT,
+                            "firstAba[%s,k=%d,px=%d,x=%d..%d,y=%d..%d,yaw=%.2f->%.2f->%.2f,pos=(%.2f,%.2f,%.2f)->(%.2f,%.2f,%.2f)]",
+                            mode, k, hits, bbox[0], bbox[1], bbox[2], bbox[3],
+                            prev.meta().yawDeg(), cur.meta().yawDeg(), next.meta().yawDeg(),
+                            prev.meta().posX(), prev.meta().posY(), prev.meta().posZ(),
+                            next.meta().posX(), next.meta().posY(), next.meta().posZ()));
+                }
             }
         }
         return total;
@@ -152,7 +169,7 @@ public final class TemporalOscilloscope {
         return (dropPx >= ABA_CLUSTER_MIN_PX ? dropPx : 0) + (blinkPx >= ABA_CLUSTER_MIN_PX ? blinkPx : 0);
     }
 
-    private static int evalRotationalDepthDropout(FrameSample prev, FrameSample cur, FrameSample next) {
+    private static int evalRotationalDepthDropout(FrameSample prev, FrameSample cur, FrameSample next, int[] bbox) {
         int w = cur.width(), h = cur.height();
         double focal = (h * 0.5) / Math.tan(Math.toRadians(Math.max(10f, cur.meta().fovDeg())) * 0.5);
         double cx = w * 0.5, cy = h * 0.5;
@@ -160,23 +177,31 @@ public final class TemporalOscilloscope {
         double[] bp = cameraBasis(prev.meta().yawDeg(), prev.meta().pitchDeg());
         double[] bn = cameraBasis(next.meta().yawDeg(), next.meta().pitchDeg());
         int drops = 0;
+        int minX = w, maxX = -1, minY = h, maxY = -1;
         for (int bufY = 0; bufY < h; bufY++) {
             int scrY = cur.bottomUp() ? (h - 1 - bufY) : bufY;
             double yn = -(scrY + 0.5 - cy) / focal;
             int row = bufY * w;
             for (int x = 0; x < w; x++) {
-                if (depthAt(cur, row + x) > Z_EPS) {
+                if (depthAt(cur, row + x) > Z_EPS || !isEmpty3x3(cur, x, bufY)) {
                     continue;
                 }
                 double xn = (x + 0.5 - cx) / focal;
                 double wx = bc[6] + xn * bc[0] + yn * bc[3];
                 double wy = bc[7] + xn * bc[1] + yn * bc[4];
                 double wz = bc[8] + xn * bc[2] + yn * bc[5];
-                if (projectsToSolid3x3(prev, bp, wx, wy, wz, focal, cx, cy, w, h)
-                        && projectsToSolid3x3(next, bn, wx, wy, wz, focal, cx, cy, w, h)) {
+                if (projectsToSolid3x3(prev, bp, wx, wy, wz, cx, cy, w, h)
+                        && projectsToSolid3x3(next, bn, wx, wy, wz, cx, cy, w, h)) {
                     drops++;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (scrY < minY) minY = scrY;
+                    if (scrY > maxY) maxY = scrY;
                 }
             }
+        }
+        if (bbox != null && bbox.length >= 4) {
+            bbox[0] = minX; bbox[1] = maxX; bbox[2] = minY; bbox[3] = maxY;
         }
         return drops >= ABA_CLUSTER_MIN_PX ? drops : 0;
     }
@@ -219,9 +244,10 @@ public final class TemporalOscilloscope {
         return (dx * dx + dy * dy + dz * dz) >= 1e-4;
     }
 
-    private static int evalRotationalHole(List<FrameSample> frames, TreeSet<Integer> flagged) {
+    private static int evalRotationalHole(List<FrameSample> frames, TreeSet<Integer> flagged, StringBuilder diag) {
         int n = frames.size();
         int total = 0;
+        int[] bbox = new int[4];
         for (int k = 0; k < n - 1; k++) {
             FrameSample cur = frames.get(k);
             FrameSample next1 = frames.get(k + 1);
@@ -230,16 +256,25 @@ public final class TemporalOscilloscope {
             if (Math.abs(dYaw) < 0.05f && Math.abs(dPitch) < 0.05f) {
                 continue;
             }
-            int holes = countLeadingEdgeHoles(frames, k, dYaw, dPitch);
+            int holes = countLeadingEdgeHoles(frames, k, dYaw, dPitch, bbox);
             if (holes >= ROT_HOLE_MIN_PX) {
                 total += holes;
                 flagged.add(k);
+                if (diag != null && diag.isEmpty()) {
+                    diag.append(String.format(java.util.Locale.ROOT,
+                            "firstHole[k=%d,px=%d,x=%d..%d,y=%d..%d,yaw=%.2f->%.2f,pitch=%.2f,fov=%.2f,pos=(%.2f,%.2f,%.2f)->(%.2f,%.2f,%.2f),pend=%d->%d]",
+                            k, holes, bbox[0], bbox[1], bbox[2], bbox[3],
+                            cur.meta().yawDeg(), next1.meta().yawDeg(), cur.meta().pitchDeg(), cur.meta().fovDeg(),
+                            cur.meta().posX(), cur.meta().posY(), cur.meta().posZ(),
+                            next1.meta().posX(), next1.meta().posY(), next1.meta().posZ(),
+                            cur.meta().terrainPendingCount(), next1.meta().terrainPendingCount()));
+                }
             }
         }
         return total;
     }
 
-    private static int countLeadingEdgeHoles(List<FrameSample> frames, int k, float dYaw, float dPitch) {
+    private static int countLeadingEdgeHoles(List<FrameSample> frames, int k, float dYaw, float dPitch, int[] bbox) {
         FrameSample cur = frames.get(k);
         int w = cur.width();
         int h = cur.height();
@@ -256,6 +291,7 @@ public final class TemporalOscilloscope {
             bm[m] = cameraBasis(fm.yawDeg(), fm.pitchDeg());
         }
         int holes = 0;
+        int minX = w, maxX = -1, minY = h, maxY = -1;
         for (int bufY = 0; bufY < h; bufY++) {
             int scrY = cur.bottomUp() ? (h - 1 - bufY) : bufY;
             boolean inYBand = (dPitch > 0.05f && scrY >= h - bandH) || (dPitch < -0.05f && scrY < bandH);
@@ -265,26 +301,36 @@ public final class TemporalOscilloscope {
                 if (!inXBand && !inYBand) {
                     continue;
                 }
-                if (depthAt(cur, bufY * w + x) > Z_EPS) {
+                if (depthAt(cur, bufY * w + x) > Z_EPS || !isEmpty3x3(cur, x, bufY)) {
                     continue;
                 }
                 double xn = (x + 0.5 - cx) / focal;
                 double wx = b0[6] + xn * b0[0] + yn * b0[3];
                 double wy = b0[7] + xn * b0[1] + yn * b0[4];
                 double wz = b0[8] + xn * b0[2] + yn * b0[5];
-                if (reprojectsToInteriorSolid(frames, k, bm, wx, wy, wz, focal, cx, cy, w, h)) {
+                if (reprojectsToInteriorSolid(frames, k, bm, wx, wy, wz, cx, cy, w, h)) {
                     holes++;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (scrY < minY) minY = scrY;
+                    if (scrY > maxY) maxY = scrY;
                 }
             }
+        }
+        if (bbox != null && bbox.length >= 4) {
+            bbox[0] = minX;
+            bbox[1] = maxX;
+            bbox[2] = minY;
+            bbox[3] = maxY;
         }
         return holes;
     }
 
     private static boolean reprojectsToInteriorSolid(
             List<FrameSample> frames, int k, double[][] bm,
-            double wx, double wy, double wz, double focal, double cx, double cy, int w, int h) {
+            double wx, double wy, double wz, double cx, double cy, int w, int h) {
         for (int m = 0; m < bm.length; m++) {
-            if (projectsToSolid3x3(frames.get(k + 1 + m), bm[m], wx, wy, wz, focal, cx, cy, w, h)) {
+            if (projectsToSolidNeighborhood(frames.get(k + 1 + m), bm[m], wx, wy, wz, cx, cy, w, h, 2)) {
                 return true;
             }
         }
@@ -293,22 +339,47 @@ public final class TemporalOscilloscope {
 
     private static boolean projectsToSolid3x3(
             FrameSample target, double[] b, double wx, double wy, double wz,
-            double focal, double cx, double cy, int w, int h) {
+            double cx, double cy, int w, int h) {
+        return projectsToSolidNeighborhood(target, b, wx, wy, wz, cx, cy, w, h, 1);
+    }
+
+    private static boolean projectsToSolidNeighborhood(
+            FrameSample target, double[] b, double wx, double wy, double wz,
+            double cx, double cy, int w, int h, int radius) {
         double zProj = wx * b[6] + wy * b[7] + wz * b[8];
         if (zProj <= 1e-5) {
             return false;
         }
-        int ix = (int) Math.floor(cx + focal * ((wx * b[0] + wy * b[1] + wz * b[2]) / zProj));
-        int scrIy = (int) Math.floor(cy - focal * ((wx * b[3] + wy * b[4] + wz * b[5]) / zProj));
+        // Use the target frame's own vertical FOV (handles Minecraft GameRenderer fovModifier lerp during pose lock).
+        double targetFocal = (h * 0.5) / Math.tan(Math.toRadians(Math.max(10f, target.meta().fovDeg())) * 0.5);
+        int ix = (int) Math.floor(cx + targetFocal * ((wx * b[0] + wy * b[1] + wz * b[2]) / zProj));
+        int scrIy = (int) Math.floor(cy - targetFocal * ((wx * b[3] + wy * b[4] + wz * b[5]) / zProj));
         int bufIy = target.bottomUp() ? (h - 1 - scrIy) : scrIy;
-        return ix >= 1 && ix < w - 1 && bufIy >= 1 && bufIy < h - 1 && isSolid3x3(target, ix, bufIy);
+        return ix >= radius && ix < w - radius && bufIy >= radius && bufIy < h - radius
+                && isSolidNeighborhood(target, ix, bufIy, radius);
     }
 
-    private static boolean isSolid3x3(FrameSample f, int cx, int cy) {
-        int w = f.width();
+    private static boolean isEmpty3x3(FrameSample f, int cx, int cy) {
+        int w = f.width(), h = f.height();
+        if (cx < 1 || cx >= w - 1 || cy < 1 || cy >= h - 1) {
+            return false;
+        }
         for (int dy = -1; dy <= 1; dy++) {
             int row = (cy + dy) * w;
             for (int dx = -1; dx <= 1; dx++) {
+                if (depthAt(f, row + cx + dx) > Z_EPS) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean isSolidNeighborhood(FrameSample f, int cx, int cy, int radius) {
+        int w = f.width();
+        for (int dy = -radius; dy <= radius; dy++) {
+            int row = (cy + dy) * w;
+            for (int dx = -radius; dx <= radius; dx++) {
                 if (depthAt(f, row + cx + dx) <= Z_EPS) {
                     return false;
                 }

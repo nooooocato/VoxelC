@@ -77,7 +77,7 @@ void loadSectionDirRanges(
     let e4 = voxelDirEnd45 & 0xFFFFu;
     let e5 = voxelDirEnd45 >> 16u;
 
-    let minEdge = lodScale;
+    let minEdge = (lodScale > 1.0) ? 0.0 : lodScale;
     let maxEdge = max(0.0, extent - lodScale);
     let xStart = (originCamRel.x + minEdge <= bob) ? 0u : e0;
     let xEnd = (originCamRel.x + maxEdge >= -bob) ? e1 : e0;
@@ -190,22 +190,22 @@ void processStream0Quad(
     float4 secClipOrigin,
     float lodScale)
 {
-    QuadData qHeader;
-    qHeader.word0 = uQuads[voxelQuadOffset + localIdx].word0;
-    qHeader.word1 = 0u;
-    let dir = unpackQuadDir(qHeader);
-    let anchor = (float3(unpackQuadPos(qHeader)) + float3(
+    let q = uQuads[voxelQuadOffset + localIdx];
+    let dir = unpackQuadDir(q);
+    let dropMeters = select(lodScale > 1.0, evalQuadTopDropMeters(q, 1u), 0.0);
+    var anchor = (float3(unpackQuadPos(q)) + float3(
         dir == 0u ? 1.0 : 0.0,
         dir == 2u ? 1.0 : 0.0,
         dir == 4u ? 1.0 : 0.0)) * lodScale;
+    anchor.y -= select(dir == 2u, dropMeters, 0.0);
+    var size = float2(unpackQuadSize(q)) * lodScale;
+    size.y = select((dir != 2u) & (dir != 3u), max(0.125, size.y - dropMeters), size.y);
 
     let quadOrigin = secOrigin + anchor;
     if (!isAxialFrontFacing(dir, quadOrigin, uFrame.timingAndClip.z))
     {
         return;
     }
-
-    let size = float2(unpackQuadSize(qHeader)) * lodScale;
     let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_VOXEL, slot, localIdx);
     float4 c0;
     float4 du;

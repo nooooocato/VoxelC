@@ -1002,7 +1002,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private void syncVclodMaterialPalette() {
         var mats = assetContext.blockMaterials();
         vclodDiskCache.setMaterialPaletteAdapter(
-                mats.computeResourcePackHash(),
+                mats.computeResourcePackHash() ^ dev.voxelc.core.lod.VclodCodec.MACRO_GEOMETRY_ABI_SALT,
                 mats::stableKeyForMaterialId,
                 mats::resolveMaterialIdByStableKey);
     }

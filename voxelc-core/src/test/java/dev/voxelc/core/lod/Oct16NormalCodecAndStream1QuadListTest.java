@@ -59,7 +59,7 @@ final class Oct16NormalCodecAndStream1QuadListTest {
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar clutterSidecar =
                 new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
                         StaticGeneralLodSidecarLayout.packLodMeta(
-                                GeneralQuadLayout.CUTOUT_LOD_CLUTTER, 0, 0, 1, false, false, true),
+                                GeneralQuadLayout.CUTOUT_LOD_CLUTTER, 0, 0, 1, false, true),
                         0);
 
         // Lockstep mismatch MUST throw IllegalArgumentException
@@ -87,12 +87,12 @@ final class Oct16NormalCodecAndStream1QuadListTest {
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CROSS)),
                         LodProfileLayout.ACTION_FAR_CULL,
                         0, 0, 0, 96, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_NONE, false, Set.of())));
+                        LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of())));
         int clutterSlot = table.resolveSlot(new CompiledLodTable.MatchInput(
                 "minecraft:short_grass", Set.of(), ModelPrototype.CROSS, "CUTOUT", false, false, 0));
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar slotSidecar =
                 new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(clutterSlot, 0, 0, 1, false, false, true), 0);
+                        StaticGeneralLodSidecarLayout.packLodMeta(clutterSlot, 0, 0, 1, false, true), 0);
         Stream1QuadList unsortedForTable = Stream1QuadList.builder()
                 .add(clutterQuad, slotSidecar)
                 .addWithoutSidecar(protectedQuad)

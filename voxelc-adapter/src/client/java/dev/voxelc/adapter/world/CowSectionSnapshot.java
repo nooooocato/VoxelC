@@ -57,6 +57,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     private final long generation;
     private final boolean centerOnlyAir;
     private final int biomeBlendRadius;
+    private final int residentCardinalMask;
     private final CardinalLighting cardinalLighting;
 
     private final PalettedContainer<BlockState>[] blockStates;
@@ -80,6 +81,27 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
             DataLayer[] skyLight,
             DataLayer[] blockLight
     ) {
+        this(sectionX, sectionY, sectionZ, minY, height, worldEpoch, generation, centerOnlyAir,
+                biomeBlendRadius, 0x3F, cardinalLighting, blockStates, biomes, skyLight, blockLight);
+    }
+
+    CowSectionSnapshot(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            int minY,
+            int height,
+            long worldEpoch,
+            long generation,
+            boolean centerOnlyAir,
+            int biomeBlendRadius,
+            int residentCardinalMask,
+            CardinalLighting cardinalLighting,
+            PalettedContainer<BlockState>[] blockStates,
+            PalettedContainerRO<Holder<Biome>>[] biomes,
+            DataLayer[] skyLight,
+            DataLayer[] blockLight
+    ) {
         this.sectionX = sectionX;
         this.sectionY = sectionY;
         this.sectionZ = sectionZ;
@@ -92,6 +114,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         this.generation = generation;
         this.centerOnlyAir = centerOnlyAir;
         this.biomeBlendRadius = Math.clamp(biomeBlendRadius, 0, 7);
+        this.residentCardinalMask = residentCardinalMask & 0x3F;
         this.cardinalLighting = cardinalLighting != null ? cardinalLighting : CardinalLighting.DEFAULT;
         this.blockStates = Objects.requireNonNull(blockStates, "blockStates");
         this.biomes = Objects.requireNonNull(biomes, "biomes");
@@ -137,6 +160,9 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         int blendRadius = resolveClientBiomeBlendRadius();
 
         boolean centerOnlyAir = true;
+        // Bits 0..5 match QuadDirection.dir() (0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z).
+        // Vertical neighbors share centerChunk (always resident when center is loaded).
+        int residentMask = (1 << 2) | (1 << 3);
         for (int dx = -1; dx <= 1; dx++) {
             int ncx = sx + dx;
             for (int dz = -1; dz <= 1; dz++) {
@@ -144,6 +170,17 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 LevelChunk chunk = (dx == 0 && dz == 0)
                         ? centerChunk
                         : level.getChunkSource().getChunk(ncx, ncz, ChunkStatus.FULL, false);
+                if (chunk != null) {
+                    if (dx == 1 && dz == 0) {
+                        residentMask |= (1 << 0);
+                    } else if (dx == -1 && dz == 0) {
+                        residentMask |= (1 << 1);
+                    } else if (dx == 0 && dz == 1) {
+                        residentMask |= (1 << 4);
+                    } else if (dx == 0 && dz == -1) {
+                        residentMask |= (1 << 5);
+                    }
+                }
                 LevelChunkSection[] chunkSections = chunk != null ? chunk.getSections() : null;
                 for (int dy = -1; dy <= 1; dy++) {
                     int nsy = sy + dy;
@@ -189,8 +226,14 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 level.getMinY(), level.getHeight(),
                 worldEpoch, generation, centerOnlyAir,
                 blendRadius,
+                residentMask,
                 level.cardinalLighting(),
                 states, biomeContainers, skyLayers, blockLayers);
+    }
+
+    /** Returns a 6-bit mask of resident cardinal neighbors indexed by {@code QuadDirection.dir()}. */
+    public int residentCardinalMask() {
+        return residentCardinalMask;
     }
 
     /**

@@ -215,20 +215,6 @@ public record CompiledLodTable(
         return slotSurvivalBuckets[profileId & GeneralQuadLayout.LOD_PROFILE_MAX];
     }
 
-    /** Returns {@code true} if the compiled rule at {@code profileId} requests solidify pre-blend. */
-    public boolean isSolidifyPreblend(int profileId) {
-        int slot = profileId & GeneralQuadLayout.LOD_PROFILE_MAX;
-        if (slot == 0) {
-            return false;
-        }
-        for (CompiledRule rule : activeRules) {
-            if (rule.slot() == slot) {
-                return rule.spec().solidifyPreblend();
-            }
-        }
-        return false;
-    }
-
     /** Returns the rule spec bound to {@code profileId}, or {@code null} for protected/unassigned. */
     public LodRuleSpec specForSlot(int profileId) {
         int slot = profileId & GeneralQuadLayout.LOD_PROFILE_MAX;
@@ -270,7 +256,6 @@ public record CompiledLodTable(
             if (b == null
                     || !Objects.equals(a.match(), b.match())
                     || !Objects.equals(a.excludeBlocks(), b.excludeBlocks())
-                    || a.solidifyPreblend() != b.solidifyPreblend()
                     || ((a.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH)
                             != (b.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH))) {
                 return true;

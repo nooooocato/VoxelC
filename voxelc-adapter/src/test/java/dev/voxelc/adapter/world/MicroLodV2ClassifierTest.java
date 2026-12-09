@@ -141,7 +141,7 @@ final class MicroLodV2ClassifierTest {
                   "disabledBlocks": ["minecraft:tinted_glass"],
                   "rules": [
                     {
-                      "name": "stained_glass_outer",
+                      "name": "glass_inner",
                       "excludeBlocks": ["minecraft:black_stained_glass"]
                     }
                   ]
@@ -149,18 +149,25 @@ final class MicroLodV2ClassifierTest {
                 """
         ), null).table();
 
-        int stainedOuterSlot = table.ruleNameToSlot().get("stained_glass_outer");
-        int waterSlot = table.ruleNameToSlot().get("fluid_water");
+        assertFalse(table.ruleNameToSlot().containsKey("stained_glass_outer"),
+                "stained_glass_outer (translucent_to_opaque) must be physically deleted from default.json");
+        assertFalse(table.ruleNameToSlot().containsKey("fluid_water"),
+                "fluid_water (translucent_to_opaque) must be physically deleted from default.json");
+        int glassInnerSlot = table.ruleNameToSlot().get("glass_inner");
 
-        assertEquals(stainedOuterSlot, table.resolveSlot(new CompiledLodTable.MatchInput(
+        // Outer stained glass (depth 0) stays CUTOUT_LOD_PROTECTED (never promoted to opaque)
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED, table.resolveSlot(new CompiledLodTable.MatchInput(
                 "minecraft:red_stained_glass", Set.of(), ModelPrototype.CUBE_GLASS,
                 "TRANSLUCENT", false, false, 0)));
+        assertEquals(glassInnerSlot, table.resolveSlot(new CompiledLodTable.MatchInput(
+                "minecraft:red_stained_glass", Set.of(), ModelPrototype.CUBE_GLASS,
+                "TRANSLUCENT", false, false, 1)));
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED, table.resolveSlot(new CompiledLodTable.MatchInput(
                 "minecraft:tinted_glass", Set.of(), ModelPrototype.CUBE_GLASS,
-                "TRANSLUCENT", false, false, 0)));
+                "TRANSLUCENT", false, false, 1)));
         assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED, table.resolveSlot(new CompiledLodTable.MatchInput(
                 "minecraft:black_stained_glass", Set.of(), ModelPrototype.CUBE_GLASS,
-                "TRANSLUCENT", false, false, 0)));
+                "TRANSLUCENT", false, false, 1)));
 
         boolean[] glassFullCube = new boolean[VoxelCoords.PADDED_VOLUME];
         boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
@@ -180,6 +187,17 @@ final class MicroLodV2ClassifierTest {
                 QuadDirection.SOUTH, 5, 5, 5, glassFullCube, solidOpaque),
                 "Enclosed glass face abutting another glass block must classify as inner (depth 1)");
 
+        // Border glass_inner residency deferral: unloaded SOUTH neighbor chunk forces depth 0 on z=15 SOUTH face!
+        glassFullCube[VoxelCoords.paddedIndex(5, 5, 15)] = true;
+        glassFullCube[VoxelCoords.paddedIndex(5, 5, 16)] = true;
+        int maskWithoutSouth = 0x3F & ~(1 << QuadDirection.SOUTH.dir());
+        assertEquals(0, PhysicalCutoutLodClassifier.glassFaceDepth(
+                QuadDirection.SOUTH, 5, 5, 15, glassFullCube, solidOpaque, maskWithoutSouth),
+                "Border glass face facing unloaded neighbor chunk must defer glass_inner (stay depth 0)");
+        assertEquals(1, PhysicalCutoutLodClassifier.glassFaceDepth(
+                QuadDirection.SOUTH, 5, 5, 15, glassFullCube, solidOpaque, 0x3F),
+                "Border glass face classifies as inner (depth 1) once neighbor chunk is resident");
+
         List<GeneralQuadLayout.GeneralQuad> waterOut = new ArrayList<>();
         List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> waterSidecars = new ArrayList<>();
         FluidQuadExtractor.extractCell(
@@ -190,8 +208,9 @@ final class MicroLodV2ClassifierTest {
                 2, 3, 4, 0f, 0f, 0.1f, 0.1f, 0f, 0f, 0.1f, 0.1f,
                 table, "minecraft:water", Set.of(), waterOut, waterSidecars, 16);
         assertEquals(1, waterOut.size());
-        assertEquals(waterSlot, StaticGeneralLodSidecarLayout.lodProfileId(waterSidecars.get(0).lodMeta()));
-        assertTrue(StaticGeneralLodSidecarLayout.solidifyPreblend(waterSidecars.get(0).lodMeta()));
+        assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
+                StaticGeneralLodSidecarLayout.lodProfileId(waterSidecars.get(0).lodMeta()),
+                "Water must stay CUTOUT_LOD_PROTECTED (never opaque-promoted via translucent_to_opaque)");
 
         List<GeneralQuadLayout.GeneralQuad> lavaOut = new ArrayList<>();
         List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> lavaSidecars = new ArrayList<>();
@@ -243,7 +262,7 @@ final class MicroLodV2ClassifierTest {
                 uvU0, 0f, 0.0625f, 0f, 0f, 0.0625f,
                 0xFFFFFFFF, 0xF0F0F0F0));
         sidecars.add(new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                StaticGeneralLodSidecarLayout.packLodMeta(slot, 0, QuadDirection.UP.dir(), 0, false, false, false),
+                StaticGeneralLodSidecarLayout.packLodMeta(slot, 0, QuadDirection.UP.dir(), 0, false, false),
                 0));
     }
 }

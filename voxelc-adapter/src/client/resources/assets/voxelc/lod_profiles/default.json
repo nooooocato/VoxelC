@@ -5,8 +5,6 @@
     "elevSlope": 1.60,
     "octaveRatio": 1.38,
     "ditherHalfBand": 4,
-    "solidifyFogWeight": 0.45,
-    "solidifyAlphaBoost": 1.40,
     "foliageHoleBlurNearDist": 40.0,
     "foliageHoleBlurFarDist": 150.0
   },
@@ -24,8 +22,7 @@
       },
       "actions": ["solidify_opaque", "hole_rgb_fallback"],
       "solidifyDist": 84,
-      "subpixelMaxPx": 8,
-      "solidifyPreblend": true
+      "subpixelMaxPx": 8
     },
     {
       "name": "leaves_shell_1",
@@ -39,8 +36,7 @@
       "actions": ["shell_cull", "solidify_opaque", "hole_rgb_fallback"],
       "stage1Dist": 112,
       "solidifyDist": 44,
-      "subpixelMaxPx": 8,
-      "solidifyPreblend": true
+      "subpixelMaxPx": 8
     },
     {
       "name": "leaves_shell_2",
@@ -162,34 +158,6 @@
       },
       "actions": ["shell_cull"],
       "stage1Dist": 48
-    },
-    {
-      "name": "stained_glass_outer",
-      "enabled": true,
-      "match": {
-        "modelPrototypes": ["CUBE_GLASS"],
-        "renderLayers": ["TRANSLUCENT"],
-        "emissive": false,
-        "minShellDepth": 0,
-        "maxShellDepth": 0
-      },
-      "actions": ["translucent_to_opaque"],
-      "solidifyDist": 140,
-      "subpixelMaxPx": 0,
-      "solidifyPreblend": true
-    },
-    {
-      "name": "fluid_water",
-      "enabled": true,
-      "match": {
-        "modelPrototypes": ["FLUID_TRANSLUCENT"],
-        "renderLayers": ["TRANSLUCENT"],
-        "emissive": false
-      },
-      "actions": ["translucent_to_opaque"],
-      "solidifyDist": 160,
-      "subpixelMaxPx": 0,
-      "solidifyPreblend": true
     },
     {
       "name": "emissive_multiplane",

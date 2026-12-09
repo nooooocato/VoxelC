@@ -304,10 +304,13 @@ public final class CowSectionStreamDriver {
             int chebCam = Math.max(Math.abs(sx - camSecX),
                     Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
             boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
+            boolean bypassDiskCache = (flags & (ChunkResidencyTable.DIRTY_HIGH_PRIORITY
+                    | ChunkResidencyTable.DIRTY_LIGHT
+                    | ChunkResidencyTable.DIRTY_BIOME)) != 0;
 
             if (targetLod > 0) {
                 dispatchMacroLodSection(
-                        key, sx, sy, sz, targetLod, highPrio, compileStartNanos,
+                        key, sx, sy, sz, targetLod, highPrio, bypassDiskCache, compileStartNanos,
                         snapshot, coordinator, assetContext);
                 dispatched++;
                 continue;
@@ -346,13 +349,14 @@ public final class CowSectionStreamDriver {
             int sz,
             byte targetLod,
             boolean highPrio,
+            boolean bypassDiskCache,
             long compileStartNanos,
             CowSectionSnapshot snapshot,
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext
     ) {
         VclodRegionDiskCache diskCache = this.vclodDiskCache;
-        if (!highPrio && diskCache != null) {
+        if (!bypassDiskCache && diskCache != null) {
             VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
             if (cached != null) {
                 coordinator.enqueuePackedSection(
@@ -380,16 +384,37 @@ public final class CowSectionStreamDriver {
                 | (snapshot.getBlockTint(centerPos, BiomeColors.FOLIAGE_COLOR_RESOLVER) & 0xFFFFFF);
         int waterTintArgb = 0xFF000000
                 | (snapshot.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
+        MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) ->
+                resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
         MacroVoxelDownsampler.DownsampledSection downsampled =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(
                         snapshot.toCoreSnapshot(), targetLod, assetContext.blockStateDescriptors(),
-                        grassTintArgb, foliageTintArgb, waterTintArgb);
+                        grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
-        if (diskCache != null) {
+        if (diskCache != null && downsampled.generalQuads().isEmpty()) {
             diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
         }
         return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);
+    }
+
+    private static boolean resolveMaterialAtlasUv(BlockMaterialRegistry materials, int materialId, float[] outUv4) {
+        if (materials == null || materialId <= 0) {
+            return false;
+        }
+        var entry = materials.entry(materialId);
+        if (entry == null || entry.variantCount() <= 0) {
+            return false;
+        }
+        var variant = materials.variant(entry.variantOffset());
+        if (variant == null) {
+            return false;
+        }
+        outUv4[0] = variant.uvMinU();
+        outUv4[1] = variant.uvMinV();
+        outUv4[2] = variant.uvMaxU();
+        outUv4[3] = variant.uvMaxV();
+        return true;
     }
 
     private void dirtyTrackedHorizontalNeighbors(int chunkX, int chunkZ, int minY, int maxY, int flags) {

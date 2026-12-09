@@ -36,7 +36,7 @@ final class LodSlangTableGeneratorTest {
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CROP_GRID)),
                         LodProfileLayout.ACTION_PLANE_COLLAPSE | LodProfileLayout.ACTION_FAR_CULL,
                         28, 52, 0, 88, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_CROP_GRID, false, Set.of())
+                        LodProfileLayout.PLANE_COLLAPSE_CROP_GRID, Set.of())
         );
         CompiledLodTable baseTable = LodRuleCompiler.compile(
                 LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), baseRules);
@@ -53,7 +53,7 @@ final class LodSlangTableGeneratorTest {
 
         CompiledLodTable tunedTable = LodRuleCompiler.compile(
                 LodGlobalTuning.DEFAULTS.applyPatch(
-                        new LodGlobalTuning.Patch(0.85f, null, null, null, null, null, null, null, null)),
+                        new LodGlobalTuning.Patch(0.85f, null, null, null, null, null, null)),
                 Set.of(), Map.of(), baseRules);
         VirtualShaderOverlay overlayC = LodSlangTableGenerator.generateOverlay(tunedTable);
         assertNotEquals(overlayA.contentDigest(), overlayC.contentDigest());
@@ -75,7 +75,7 @@ final class LodSlangTableGeneratorTest {
                         LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CUBE_VOLUMETRIC)),
                         LodProfileLayout.ACTION_SOLIDIFY_OPAQUE | LodProfileLayout.ACTION_HOLE_RGB_FALLBACK,
                         0, 0, 0, 0, 120, 16, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_NONE, true, Set.of())
+                        LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of())
         );
         CompiledLodTable compiled = LodRuleCompiler.compile(
                 LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), rules);

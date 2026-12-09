@@ -33,7 +33,7 @@ final class Stream1AxialGreedyMergerTest {
                         true, false, true, 12);
                 int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
                         shell0, 0, QuadDirection.UP.dir(),
-                        (x * 31 + z * 17) & 0xFF, false, true, true);
+                        (x * 31 + z * 17) & 0xFF, false, true);
                 builder.add(new GeneralQuadLayout.GeneralQuad(
                         x, 8f, z, meta,
                         1f, 0f, 0f, 0xFF3FA03F,
@@ -52,7 +52,7 @@ final class Stream1AxialGreedyMergerTest {
                         true, false, true, 12);
                 int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
                         shell1, 0, QuadDirection.WEST.dir(),
-                        (y * 13 + z * 7) & 0xFF, false, true, false);
+                        (y * 13 + z * 7) & 0xFF, false, false);
                 builder.add(new GeneralQuadLayout.GeneralQuad(
                         3f, y, z, meta,
                         0f, 0f, -1f, 0xFF3FA03F,
@@ -124,7 +124,7 @@ final class Stream1AxialGreedyMergerTest {
                 true, false, true, 12);
         int leafLodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
                 table.ruleNameToSlot().get("leaves_shell_0"), 0, QuadDirection.UP.dir(),
-                0, false, true, true);
+                0, false, true);
         for (int x = 0; x < 2; x++) {
             builder.add(new GeneralQuadLayout.GeneralQuad(
                     x, 4f, 0f, leafMeta,
@@ -137,7 +137,7 @@ final class Stream1AxialGreedyMergerTest {
 
         // 2. Far-cull / plane-collapse profile quads -> must not merge
         int plantLodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
-                plantSlot, 0, QuadDirection.NORTH.dir(), 0, false, false, false);
+                plantSlot, 0, QuadDirection.NORTH.dir(), 0, false, false);
         for (int x = 0; x < 2; x++) {
             builder.add(new GeneralQuadLayout.GeneralQuad(
                     x, 1f, 2f, leafMeta,

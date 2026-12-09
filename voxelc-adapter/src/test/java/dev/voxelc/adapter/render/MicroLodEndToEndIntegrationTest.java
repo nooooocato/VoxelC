@@ -53,7 +53,7 @@ final class MicroLodEndToEndIntegrationTest {
                   "globalTuning": {
                     "elevGainMin": 0.82,
                     "elevGainMax": 1.48,
-                    "solidifyFogWeight": 0.65
+                    "foliageHoleBlurNearDist": 48.0
                   },
                   "disabledBlocks": ["minecraft:beacon"],
                   "rules": [
@@ -73,7 +73,7 @@ final class MicroLodEndToEndIntegrationTest {
         CompiledLodTable customTable = reloaded.table();
         assertEquals(0.82f, customTable.globalTuning().elevGainMin(), 1e-4f);
         assertEquals(1.48f, customTable.globalTuning().elevGainMax(), 1e-4f);
-        assertEquals(0.65f, customTable.globalTuning().solidifyFogWeight(), 1e-4f);
+        assertEquals(48.0f, customTable.globalTuning().foliageHoleBlurNearDist(), 1e-4f);
 
         VirtualShaderOverlay customOverlay = LodSlangTableGenerator.generateOverlay(customTable);
         assertNotEquals(baseOverlay.contentDigest(), customOverlay.contentDigest());

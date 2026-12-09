@@ -271,7 +271,6 @@ public final class QuadLodBaker {
         int slot = table.isDisabledBlock(matchInput.blockId(), matchInput.blockTags())
                 ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
                 : table.resolveSlot(matchInput);
-        boolean solidifyPreblend = table.isSolidifyPreblend(slot);
         boolean isOuterShell = matchInput.shellDepth() == 0;
         boolean columnCoherent = verticalFullChain
                 || matchInput.chain1d()
@@ -340,7 +339,7 @@ public final class QuadLodBaker {
             int lodMeta = slot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED
                     ? StaticGeneralLodSidecarLayout.packLodMeta(
                             slot, planeRanks[i], facingGroups[i], coherentHash,
-                            canStretch, solidifyPreblend, isOuterShell)
+                            canStretch, isOuterShell)
                     : 0;
             out.add(GeneralQuadLodEncoder.encodeStaticQuad(
                     q, slot, lodMeta,

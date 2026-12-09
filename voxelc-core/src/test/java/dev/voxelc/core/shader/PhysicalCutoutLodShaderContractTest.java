@@ -56,9 +56,12 @@ final class PhysicalCutoutLodShaderContractTest {
                         && v2Types.contains("public uint getSidecarFacingGroup(StaticGeneralLodSidecar s)")
                         && v2Types.contains("public uint getSidecarCoherentHash(StaticGeneralLodSidecar s)")
                         && v2Types.contains("public bool isSidecarCanStretch(StaticGeneralLodSidecar s)")
-                        && v2Types.contains("public bool isSidecarSolidifyPreblend(StaticGeneralLodSidecar s)")
                         && v2Types.contains("public bool isSidecarOuterShell(StaticGeneralLodSidecar s)"),
                 "v2_types.slang must expose all StaticGeneralLodSidecar CPU pre-bake decoders");
+        assertFalse(v2Types.contains("LOD_ACTION_TRANSLUCENT_TO_OPAQUE")
+                        || v2Types.contains("LOD_META_SOLIDIFY_PREBLEND")
+                        || v2Types.contains("isSidecarSolidifyPreblend"),
+                "v2_types.slang must physically delete translucent_to_opaque and solidifyPreblend");
         assertTrue(v2Types.contains("isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u"),
                 "getGeneralTextureSlot must gate [31:16] on isGeneralCameraRelative so Stream 1 materialId never aliases texture slots");
         String matEval = Files.readString(
@@ -174,10 +177,14 @@ final class PhysicalCutoutLodShaderContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(generalShading.contains("hasGeneralLodSidecar("),
                 "general_shading.slang must gate cutout/translucent LOD fallback on hasGeneralLodSidecar");
-        assertTrue(generalShading.contains("kLodGlobalTuning.solidifyFogWeight")
-                        && generalShading.contains("kLodGlobalTuning.solidifyAlphaBoost")
-                        && generalShading.contains("kLodGlobalTuning.foliageHoleBlurNearDist"),
-                "general_shading.slang must source solidify fog/alpha/blur tuning from kLodGlobalTuning");
+        assertTrue(generalShading.contains("kLodGlobalTuning.foliageHoleBlurNearDist")
+                        && generalShading.contains("kLodGlobalTuning.foliageHoleBlurFarDist"),
+                "general_shading.slang must source foliage hole blur tuning from kLodGlobalTuning");
+        assertFalse(generalShading.contains("brightSkyBase")
+                        || generalShading.contains("solidifyFogWeight")
+                        || generalShading.contains("kIncludeTranslucentSolidify")
+                        || generalShading.contains("evalTranslucentSolidifyBlendT"),
+                "general_shading.slang must physically delete translucent_to_opaque / solidifyPreblend / brightSkyBase");
         assertFalse(generalShading.contains("CUTOUT_LOD_SHELL_0")
                         || generalShading.contains("CUTOUT_LOD_VINE")
                         || generalShading.contains("evalVineLodStretch"),
@@ -244,11 +251,10 @@ final class PhysicalCutoutLodShaderContractTest {
         String cutoutLod = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),
                 StandardCharsets.UTF_8);
-        assertFalse(cutoutLod.contains("for (uint pid = 1u; pid < 16u; ++pid)"),
-                "cutout_lod.slang must not scan profiles 1..15 in evalTranslucentSolidifyBlendT");
-        assertTrue(cutoutLod.contains("LOD_ACTION_TRANSLUCENT_TO_OPAQUE")
-                        && cutoutLod.contains("isSidecarSolidifyPreblendMeta("),
-                "evalTranslucentSolidifyBlendT must gate on isSidecarSolidifyPreblendMeta + LOD_ACTION_TRANSLUCENT_TO_OPAQUE");
+        assertFalse(cutoutLod.contains("evalTranslucentSolidifyBlendT")
+                        || cutoutLod.contains("LOD_ACTION_TRANSLUCENT_TO_OPAQUE")
+                        || cutoutLod.contains("isSidecarSolidifyPreblend"),
+                "cutout_lod.slang must physically delete translucent_to_opaque and solidifyPreblend");
 
         String generalShading = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/general_shading.slang"),

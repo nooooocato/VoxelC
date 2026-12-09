@@ -275,11 +275,10 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                         activeBlockId, activeBlockTags, ModelPrototype.FLUID_TRANSLUCENT,
                         "TRANSLUCENT", false, false, 0))
                 : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
-        boolean solidifyPreblend = activeLodTable.isSolidifyPreblend(fluidLodSlot);
-        boolean hasSidecar = fluidLodSlot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED || solidifyPreblend;
+        boolean hasSidecar = fluidLodSlot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         int lodMeta = hasSidecar
                 ? StaticGeneralLodSidecarLayout.packLodMeta(
-                        fluidLodSlot, 0, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0, false, solidifyPreblend, true)
+                        fluidLodSlot, 0, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0, false, true)
                 : 0;
         if (!nonPlanar && !nonAffineUv) {
             int meta = GeneralQuadLayout.packMeta(

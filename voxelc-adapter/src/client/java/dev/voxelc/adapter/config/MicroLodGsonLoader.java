@@ -246,8 +246,6 @@ public final class MicroLodGsonLoader {
                 optFloat(obj, "elevSlope"),
                 optFloat(obj, "octaveRatio"),
                 optInt(obj, "ditherHalfBand"),
-                optFloat(obj, "solidifyFogWeight"),
-                optFloat(obj, "solidifyAlphaBoost"),
                 optFloat(obj, "foliageHoleBlurNearDist"),
                 optFloat(obj, "foliageHoleBlurFarDist")
         );
@@ -272,7 +270,6 @@ public final class MicroLodGsonLoader {
                 optInt(obj, "chainLod2Dist"),
                 optInt(obj, "chainFarDist"),
                 optPlaneCollapseMode(obj.get("planeCollapseMode")),
-                optBool(obj, "solidifyPreblend"),
                 readStringSet(obj.get("excludeBlocks"))
         );
     }
@@ -318,7 +315,6 @@ public final class MicroLodGsonLoader {
                     case "hole_rgb_fallback" -> LodProfileLayout.ACTION_HOLE_RGB_FALLBACK;
                     case "far_cull" -> LodProfileLayout.ACTION_FAR_CULL;
                     case "subpixel_cull" -> LodProfileLayout.ACTION_SUBPIXEL_CULL;
-                    case "translucent_to_opaque" -> LodProfileLayout.ACTION_TRANSLUCENT_TO_OPAQUE;
                     default -> 0;
                 };
             }

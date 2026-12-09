@@ -29,44 +29,6 @@ void evalCoherentBlockCoord(
     outBlockCenterCamRel = secOrigin + cell + float3(0.5, 0.5, 0.5);
 }
 
-// Smooth inverse-distance opacity transition factor [0..1] for translucent -> opaque promotion,
-// ramping progressively over [0.35 * solidifyDist, solidifyDist] so fluids and glass do not snap.
-public float evalTranslucentSolidifyBlendT(
-    GeneralQuad gq,
-    uint sidecarLodMeta,
-    float3 camRelPos,
-    float sectionElevGain,
-    uint cutoutLodFlags)
-{
-    let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO;
-    if ((cutoutLodFlags & requiredFlags) != requiredFlags
-        || !hasGeneralLodSidecar(gq)
-        || !isSidecarSolidifyPreblendMeta(sidecarLodMeta))
-    {
-        return 0.0;
-    }
-    let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
-    if (pid == CUTOUT_LOD_PROTECTED)
-    {
-        return 0.0;
-    }
-    let profile = getLodProfile(pid);
-    let actions = profile.actionAndDist.x;
-    if ((actions & (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
-        != (LOD_ACTION_ENABLED | LOD_ACTION_TRANSLUCENT_TO_OPAQUE))
-    {
-        return 0.0;
-    }
-    let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
-    if (solidifyDist <= 0.0)
-    {
-        return 0.0;
-    }
-    let effEnd = solidifyDist * sectionElevGain;
-    let effStart = max(1.0, effEnd * 0.35);
-    return invDistSCurve(dot(camRelPos, camRelPos), effStart, effEnd);
-}
-
 // Orthogonal Primitive 2: Pre-baked planeRank + view-aware multi-plane reduction.
 bool evalPlaneCollapse(
     StaticGeneralLodSidecar sidecar,
@@ -236,7 +198,7 @@ public bool evalLodProfilePreClip(
     let solidifyDist = float(profile.actionAndDist.z & 0xFFu);
     let needsCoherentDist =
         ((actions & LOD_ACTION_SHELL_CULL) != 0u && s1 > 0.0)
-        || ((actions & (LOD_ACTION_SOLIDIFY_OPAQUE | LOD_ACTION_TRANSLUCENT_TO_OPAQUE)) != 0u && solidifyDist > 0.0);
+        || ((actions & LOD_ACTION_SOLIDIFY_OPAQUE) != 0u && solidifyDist > 0.0);
     if (needsCoherentDist)
     {
         float3 blockCenter;
@@ -362,8 +324,6 @@ public bool evalLodProfilePostClip(
     let promoAllowed = (lodFlags & CUTOUT_LOD_FLAG_OPAQUE_PROMO) != 0u;
     let canPromoteCutout = promoAllowed && effectiveLayer == RENDER_LAYER_CUTOUT
         && (actions & LOD_ACTION_SOLIDIFY_OPAQUE) != 0u;
-    let canPromoteTranslucent = promoAllowed && effectiveLayer == RENDER_LAYER_TRANSLUCENT
-        && (actions & LOD_ACTION_TRANSLUCENT_TO_OPAQUE) != 0u;
     if (canPromoteCutout)
     {
         let gSpan = getSidecarGreedySpan(sidecar);
@@ -386,22 +346,6 @@ public bool evalLodProfilePostClip(
         else if (holeFill4 > 0u)
         {
             rasterFlags = (rasterFlags & ~(0xFu << 27u)) | (holeFill4 << 27u);
-        }
-    }
-    else if (canPromoteTranslucent)
-    {
-        let gSpan = getSidecarGreedySpan(sidecar);
-        let perCellArea = float(pixelArea) * rcp(float(max(gSpan.x * gSpan.y, 1u)));
-        var promote = subpixelMaxPx > 0u && perCellArea <= float(subpixelMaxPx);
-        if (!promote && solidifyDist > 0.0 && ctx.hasCenterMetrics)
-        {
-            let eff = solidifyDist * sectionElevGain;
-            promote = ctx.distSq > (eff * eff);
-        }
-        if (promote)
-        {
-            effectiveLayer = RENDER_LAYER_OPAQUE;
-            rasterFlags = (RENDER_LAYER_OPAQUE & 0x3u) | (rasterFlags & ~0x3u);
         }
     }
     return true;

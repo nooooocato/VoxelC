@@ -79,8 +79,7 @@ final class HorizontalChainLodBaker {
                         && (spec.actionFlags() & (LodProfileLayout.ACTION_SHELL_CULL
                                 | LodProfileLayout.ACTION_PLANE_COLLAPSE
                                 | LodProfileLayout.ACTION_SOLIDIFY_OPAQUE
-                                | LodProfileLayout.ACTION_HOLE_RGB_FALLBACK
-                                | LodProfileLayout.ACTION_TRANSLUCENT_TO_OPAQUE)) == 0
+                                | LodProfileLayout.ACTION_HOLE_RGB_FALLBACK)) == 0
                         && promotedChainSlot != 0;
                 if (!hasChain && !canPromote) {
                     continue;
@@ -206,7 +205,6 @@ final class HorizontalChainLodBaker {
                             fullCell ? ((strandHash6 * 73) & 0xFF)
                                     : StaticGeneralLodSidecarLayout.coherentHash(sc.lodMeta()),
                             fullCell,
-                            StaticGeneralLodSidecarLayout.solidifyPreblend(sc.lodMeta()),
                             StaticGeneralLodSidecarLayout.isOuterShell(sc.lodMeta()));
                     int updatedChainMeta = fullCell
                             ? StaticGeneralLodSidecarLayout.packChainMeta(r, runLen - 1 - r, axis, strandHash6)

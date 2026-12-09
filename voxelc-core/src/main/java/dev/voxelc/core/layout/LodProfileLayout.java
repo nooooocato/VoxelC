@@ -34,8 +34,6 @@ public final class LodProfileLayout {
     public static final int ACTION_FAR_CULL = 1 << 6;
     /** Action bit 7: post-clip sub-pixel area cull ({@code pixelArea <= subpixelMaxPx}). */
     public static final int ACTION_SUBPIXEL_CULL = 1 << 7;
-    /** Action bit 8: promote {@code TRANSLUCENT} (Bin 1) to {@code OPAQUE} (Bin 0) at extreme range. */
-    public static final int ACTION_TRANSLUCENT_TO_OPAQUE = 1 << 8;
 
     /** Plane collapse mode 0: disabled. */
     public static final int PLANE_COLLAPSE_NONE = 0;
@@ -212,12 +210,7 @@ public final class LodProfileLayout {
                 packUint8x4(48, 0, 0, 0),
                 packUint8x4(0, 0, dither, DEFAULT_VERTICAL_GAIN),
                 0, PLANE_COLLAPSE_NONE, 0, 0, 0);
-        // 10: stained_glass_outer (extreme far / sub-pixel Bin 1 -> Bin 0 solidification)
-        table[GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_OUTER] = new LodProfileGpu(
-                ACTION_ENABLED | ACTION_TRANSLUCENT_TO_OPAQUE,
-                0,
-                packUint8x4(140, 4, dither, DEFAULT_VERTICAL_GAIN),
-                0, PLANE_COLLAPSE_NONE, 0, 0, 0);
+        // 10: reserved/protected (translucent stained glass outer never promotes to opaque)
         // 11: stained_glass_inner (multi-layer stained glass inner shell mid-distance cull)
         table[GeneralQuadLayout.LOD_PROFILE_STAINED_GLASS_INNER] = new LodProfileGpu(
                 ACTION_ENABLED | ACTION_SHELL_CULL,
@@ -231,12 +224,7 @@ public final class LodProfileLayout {
                 packUint8x4(0, 0, dither, DEFAULT_VERTICAL_GAIN),
                 packUint8x4(Math.round(cl * 0.65f), Math.round(cl * 1.25f), Math.min(255, Math.round(cl * 2.2f)), 0),
                 PLANE_COLLAPSE_CROSS, 0, 0, 0);
-        // 13: fluid_water (extreme far / sub-pixel Bin 1 -> Bin 0 solidification)
-        table[GeneralQuadLayout.LOD_PROFILE_FLUID_WATER] = new LodProfileGpu(
-                ACTION_ENABLED | ACTION_TRANSLUCENT_TO_OPAQUE,
-                0,
-                packUint8x4(160, 2, dither, DEFAULT_VERTICAL_GAIN),
-                0, PLANE_COLLAPSE_NONE, 0, 0, 0);
+        // 13: reserved/protected (translucent water never promotes to opaque)
         // 14: emissive_multiplane (fire / soul fire: progressive plane reduction N->2->1, never fully culled)
         table[GeneralQuadLayout.LOD_PROFILE_EMISSIVE_MULTIPLANE] = new LodProfileGpu(
                 ACTION_ENABLED | ACTION_PLANE_COLLAPSE,

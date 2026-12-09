@@ -140,7 +140,7 @@ public final class ProbeCommand {
             safeCommand(http, port, "fill 0 259 0 11 270 11 air");
             try {
                 VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"microLodScale\":1.0}", 15);
+                        "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"microLodScale\":1.0}", 15);
             } catch (Exception _) { }
         }
         boolean passed = b1Ok && b2Ok && b3Ok;
@@ -161,12 +161,13 @@ public final class ProbeCommand {
         lockPoseAndSteady(http, port, 0.5, 95.0, 0.5, 35.0, 20.0, true);
         waitUntilPixelLoaded(http, port, 640, 540, 15_000L);
         waitForPendingZero(http, port, 15_000L);
-        int[] probeYs = {680, 620, 540, 460, 390, 330, 290};
+        int[] probeYs = {620, 560, 520, 480, 450, 420, 380, 340, 310, 290};
         double maxDeltaY = 0.0;
         double maxDeltaE = 0.0;
-        List<float[]> ringRgbs = new ArrayList<>();
-        List<String> ringLogs = new ArrayList<>();
-        int seenLodMask = 0;
+        float[][] firstRgbByLod = new float[4][];
+        float[][] lastRgbByLod = new float[4][];
+        String[] sampleLogByLod = new String[4];
+        int stream0WaterHits = 0;
         for (int py : probeYs) {
             String xr = inspectPixel(http, port, 640, py);
             if (!xr.contains("minecraft:water")) {
@@ -174,28 +175,48 @@ public final class ProbeCommand {
             }
             int lod = extractNestedInt(xr, "clipmapLod", -1);
             int streamType = extractNestedInt(xr, "streamType", -1);
+            int tintType = extractNestedInt(xr, "tintType", -1);
             double gpuY = extractDouble(xr, "worldY", Double.NaN);
             float[] rgb = extractStageColor(xr, "4_after_translucent");
-            if (lod < 0 || rgb == null) {
+            if (lod < 0 || lod >= firstRgbByLod.length || rgb == null) {
                 continue;
             }
-            if ((seenLodMask & (1 << lod)) != 0) {
+            // At LOD >= 2 water is opaque Stream-0 (tintType == 4); ignore rays piercing LOD 1
+            // translucent water into a deeper LOD 2 seabed (tintType != 4) so they don't shadow
+            // the true LOD 2 opaque water surface hit further out.
+            if (lod >= 2 && (streamType != 0 || tintType != 4)) {
                 continue;
             }
-            seenLodMask |= (1 << lod);
-            if (streamType == 0 && Double.isFinite(gpuY)) {
+            if (streamType == 0 && tintType == 4 && Double.isFinite(gpuY)) {
+                stream0WaterHits++;
                 maxDeltaY = Math.max(maxDeltaY, Math.abs(gpuY - 62.875));
             }
-            ringRgbs.add(rgb);
-            ringLogs.add(String.format(Locale.ROOT, "L%d(s%d,y=%.3f)", lod, streamType, gpuY));
+            if (firstRgbByLod[lod] == null) {
+                firstRgbByLod[lod] = rgb;
+            }
+            lastRgbByLod[lod] = rgb;
+            sampleLogByLod[lod] = String.format(Locale.ROOT, "L%d(s%d,t%d,y=%.3f)", lod, streamType, tintType, gpuY);
         }
-        for (int i = 0; i + 1 < ringRgbs.size(); i++) {
-            maxDeltaE = Math.max(maxDeltaE, deltaE76(ringRgbs.get(i), ringRgbs.get(i + 1)));
+        int ringsFound = 0;
+        List<String> ringLogs = new ArrayList<>();
+        int prevLod = -1;
+        for (int l = 0; l < firstRgbByLod.length; l++) {
+            if (firstRgbByLod[l] == null) {
+                continue;
+            }
+            ringsFound++;
+            ringLogs.add(sampleLogByLod[l]);
+            if (prevLod >= 0) {
+                // Compare ring-boundary adjacent pixels (deepest prevLod vs nearest currLod) to avoid
+                // conflating shallow coastal sandbar bathymetry with LOD optical discontinuities.
+                maxDeltaE = Math.max(maxDeltaE, deltaE76(lastRgbByLod[prevLod], firstRgbByLod[l]));
+            }
+            prevLod = l;
         }
-        boolean passed = ringRgbs.size() >= 3 && maxDeltaY <= 0.01 && maxDeltaE <= 12.0;
+        boolean passed = ringsFound >= 3 && stream0WaterHits >= 1 && maxDeltaY <= 0.01 && maxDeltaE <= 12.0;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"B1\",\"passed\":%s,\"ringsFound\":%d,\"maxDeltaY\":%.4f,\"maxDeltaE\":%.2f,\"samples\":%s}",
-                passed, ringRgbs.size(), maxDeltaY, maxDeltaE, VoxelCDebugCli.quote(String.join(",", ringLogs)));
+                passed, ringsFound, maxDeltaY, maxDeltaE, VoxelCDebugCli.quote(String.join(",", ringLogs)));
         return new SemanticOutcome(passed, json);
     }
 
@@ -239,43 +260,56 @@ public final class ProbeCommand {
                 && (Math.abs(u1 - waterU) + Math.abs(v1 - waterV) < 0.008);
         double uvJump = (Double.isFinite(u1) && Double.isFinite(u2)) ? Math.hypot(u2 - u1, v2 - v1) : 1.0;
 
-        // +Y bare grass vs flora-splat grass luma parity at LOD 1 (Sky-Deck Y=260)
+        // +Y bare grass vs flora-splat grass luma parity at macro LOD (Sky-Deck Y=260, x=[112..127] bare, [128..143] flora).
+        // At camY=348 (eyeY=349.62, d=88.62m above Y=261) and fov=70 (fy=514.13px), ±8m deck centers project to ±46px (594 & 686).
+        lockPoseAndSteady(http, port, 128.0, 348.0, 8.0, 0.0, 89.0, false);
         safeCommand(http, port, "forceload add 112 0 143 15");
         safeCommand(http, port, "fill 112 260 0 143 260 15 minecraft:grass_block");
         safeCommand(http, port, "fill 128 261 0 143 261 15 minecraft:short_grass");
-        lockPoseAndSteady(http, port, 128.0, 348.0, 8.0, 0.0, 88.0, true);
+        lockPoseAndSteady(http, port, 128.0, 348.0, 8.0, 0.0, 89.0, true);
+        waitUntilPixelMinY(http, port, 686, 360, 259.0, 10_000L);
+        waitUntilPixelMinY(http, port, 594, 360, 259.0, 10_000L);
         waitForPendingZero(http, port, 10_000L);
-        String bareXr = inspectPixel(http, port, 540, 360);
-        String floraXr = inspectPixel(http, port, 740, 360);
+        String bareXr = inspectPixel(http, port, 686, 360);
+        String floraXr = inspectPixel(http, port, 594, 360);
         float[] bareRgb = extractStageColor(bareXr, "4_after_translucent");
         float[] floraRgb = extractStageColor(floraXr, "4_after_translucent");
+        double bareY = extractDouble(bareXr, "worldY", Double.NaN);
+        double floraY = extractDouble(floraXr, "worldY", Double.NaN);
+        int bareLod = extractNestedInt(bareXr, "clipmapLod", -1);
+        int floraLod = extractNestedInt(floraXr, "clipmapLod", -1);
         double topLumaDelta = (bareRgb != null && floraRgb != null)
                 ? Math.abs(relativeLuma(bareRgb) - relativeLuma(floraRgb)) : 0.0;
 
-        boolean passed = sat >= 0.25 && greenDom && !waterUvHit && uvJump <= 1e-4 && topLumaDelta <= 0.15;
+        boolean passed = sat >= 0.25 && greenDom && !waterUvHit && uvJump <= 1e-4
+                && bareY >= 259.0 && floraY >= 259.0 && bareLod >= 1 && floraLod >= 1 && topLumaDelta <= 0.15;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"B2\",\"passed\":%s,\"canopySat\":%.3f,\"greenDom\":%s,"
-                        + "\"waterUvHit\":%s,\"uvJump\":%.5f,\"topLumaDelta\":%.3f}",
-                passed, sat, greenDom, waterUvHit, uvJump, topLumaDelta);
+                        + "\"waterUvHit\":%s,\"uvJump\":%.5f,\"topLumaDelta\":%.3f,"
+                        + "\"bareY\":%.1f,\"floraY\":%.1f,\"bareLod\":%d,\"floraLod\":%d}",
+                passed, sat, greenDom, waterUvHit, uvJump, topLumaDelta, bareY, floraY, bareLod, floraLod);
         return new SemanticOutcome(passed, json);
     }
 
     private static SemanticOutcome runB3StainedGlassProbe(HttpClient http, int port) throws Exception {
-        // At 720p, fy/1028.3=0.5 and elevGainMin=0.90 -> microLodScale=0.45 sets effEnd = 140*0.90*(0.5/0.45) = 140.0m
+        // Keep clipmapMaxLod=1 so CLIPMAP_DISABLE_VANILLA_FOG suppresses RD=8 vanilla fog past 128m,
+        // clipmapLodScale=0.25 so R_0 >> 150m keeps 25..150m in LOD 0, and microLodScale=0.45 at 720p
+        // keeps effEnd = 140*0.90*(0.5/0.45) = 140.0m across the 130->150m probe boundary.
         VoxelCDebugCli.post(http, port, "/api/config",
-                "{\"clipmapMaxLod\":0,\"qualityErrorPx\":1.5,\"microLodScale\":0.45,\"maxFrustumDistance\":16}", 15);
+                "{\"clipmapMaxLod\":1,\"clipmapLodScale\":0.25,\"qualityErrorPx\":1.5,\"microLodScale\":0.45,\"maxFrustumDistance\":16}", 15);
         safeCommand(http, port, "forceload add 0 0 15 15");
         safeCommand(http, port, "fill 2 260 2 9 268 9 minecraft:black_concrete");
         safeCommand(http, port, "fill 1 260 1 1 268 9 minecraft:red_stained_glass");
         safeCommand(http, port, "fill 1 260 1 9 268 1 minecraft:red_stained_glass");
 
-        // 25m reference vs 130m vs 150m along -45 deg diagonal (both <= 7 chunks X/Z <= RD=8; eyeY=264.5)
-        lockPoseAndSteady(http, port, -17.0, 262.9, -17.0, -45.0, 0.0, true);
+        // 25m reference vs 130m vs 150m along -45 deg diagonal aimed at center of flat glass pane
+        // (3.5, 264.5, 1.0) rather than the (1.0, 264.5, 1.0) 1px opaque border corner seam; all <= 7 chunks <= RD=8.
+        lockPoseAndSteady(http, port, -14.18, 262.9, -16.68, -45.0, 0.0, true);
         waitForPendingZero(http, port, 10_000L);
         String xr25 = inspectPixel(http, port, 640, 360);
-        lockPoseAndSteady(http, port, -90.5, 262.9, -90.5, -45.0, 0.0, true);
+        lockPoseAndSteady(http, port, -88.42, 262.9, -90.92, -45.0, 0.0, true);
         String xr130 = inspectPixel(http, port, 640, 360);
-        lockPoseAndSteady(http, port, -105.0, 262.9, -105.0, -45.0, 0.0, true);
+        lockPoseAndSteady(http, port, -102.57, 262.9, -105.07, -45.0, 0.0, true);
         String xr150 = inspectPixel(http, port, 640, 360);
 
         float[] rgb25 = extractStageColor(xr25, "4_after_translucent");
@@ -304,6 +338,19 @@ public final class ProbeCommand {
                 return;
             }
             Thread.sleep(400L);
+        }
+    }
+
+    private static void waitUntilPixelMinY(
+            HttpClient http, int port, int x, int y, double minWorldY, long timeoutMs) throws Exception {
+        long end = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < end) {
+            String xr = inspectPixel(http, port, x, y);
+            double wy = extractDouble(xr, "worldY", Double.NaN);
+            if (xr != null && xr.contains("\"isSky\":false") && Double.isFinite(wy) && wy >= minWorldY) {
+                return;
+            }
+            Thread.sleep(300L);
         }
     }
 

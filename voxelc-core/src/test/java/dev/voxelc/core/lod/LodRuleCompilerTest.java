@@ -51,8 +51,6 @@ final class LodRuleCompilerTest {
         assertEquals(1, compiled.ruleNameToSlot().get("custom_crop"));
         assertEquals(2, compiled.ruleNameToSlot().get("custom_leaves"));
         assertTrue(compiled.overflowedRuleNames().isEmpty());
-        assertTrue(compiled.isSolidifyPreblend(2));
-        assertFalse(compiled.isSolidifyPreblend(1));
     }
 
     @Test
@@ -240,17 +238,17 @@ final class LodRuleCompilerTest {
     @Test
     void validatesGlobalTuningBoundsAndAppliesSparsePatch() {
         LodGlobalTuning patched = LodGlobalTuning.DEFAULTS.applyPatch(
-                new LodGlobalTuning.Patch(0.85f, 1.40f, null, 1.45f, 6, null, 1.60f, null, null));
+                new LodGlobalTuning.Patch(0.85f, 1.40f, null, 1.45f, 6, null, 180.0f));
         assertEquals(0.85f, patched.elevGainMin(), 1e-5f);
         assertEquals(1.40f, patched.elevGainMax(), 1e-5f);
         assertEquals(LodGlobalTuning.DEFAULTS.elevSlope(), patched.elevSlope(), 1e-5f);
         assertEquals(1.45f, patched.octaveRatio(), 1e-5f);
         assertEquals(6, patched.ditherHalfBand());
-        assertEquals(LodGlobalTuning.DEFAULTS.solidifyFogWeight(), patched.solidifyFogWeight(), 1e-5f);
-        assertEquals(1.60f, patched.solidifyAlphaBoost(), 1e-5f);
+        assertEquals(LodGlobalTuning.DEFAULTS.foliageHoleBlurNearDist(), patched.foliageHoleBlurNearDist(), 1e-5f);
+        assertEquals(180.0f, patched.foliageHoleBlurFarDist(), 1e-5f);
 
         assertThrows(IllegalArgumentException.class, () ->
-                new LodGlobalTuning(1.5f, 1.0f, 1.6f, 1.38f, 4, 0.45f, 1.4f, 40.0f, 150.0f));
+                new LodGlobalTuning(1.5f, 1.0f, 1.6f, 1.38f, 4, 40.0f, 150.0f));
     }
 
     private static LodRuleSpec rule(
@@ -277,7 +275,7 @@ final class LodRuleCompilerTest {
                 stage1Dist, stage2Dist, stage3Dist, farCullDist,
                 solidifyDist, subpixelMaxPx, ditherHalfBand,
                 chainLod1Dist, chainLod2Dist, chainFarDist,
-                planeCollapseMode, solidifyPreblend, excludeBlocks);
+                planeCollapseMode, excludeBlocks);
     }
 
     private static GeneralQuadLayout.GeneralQuad dummyQuad() {
@@ -294,7 +292,7 @@ final class LodRuleCompilerTest {
 
     private static StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar dummySidecar(int profileId) {
         return new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                StaticGeneralLodSidecarLayout.packLodMeta(profileId, 0, 0, 0, false, false, true),
+                StaticGeneralLodSidecarLayout.packLodMeta(profileId, 0, 0, 0, false, true),
                 0);
     }
 }

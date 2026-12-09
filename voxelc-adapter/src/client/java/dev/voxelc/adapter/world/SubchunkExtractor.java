@@ -180,6 +180,15 @@ public final class SubchunkExtractor {
         boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir);
 
         /**
+         * 6-bit mask of resident cardinal neighbor chunks indexed by {@code QuadDirection.dir()}
+         * (default {@code 0x3F} = all loaded). Used to defer {@code glass_inner} shell-cull
+         * transitions on unloaded chunk borders until adjacent chunks stream in.
+         */
+        default int residentNeighborMask() {
+            return 0x3F;
+        }
+
+        /**
          * Optional native fluid quad extraction hook (e.g. delegating directly to Minecraft 26.3's
          * {@code FluidRenderer}). Returns {@code true} if handled natively, or {@code false} to
          * fall back to {@link FluidQuadExtractor}.

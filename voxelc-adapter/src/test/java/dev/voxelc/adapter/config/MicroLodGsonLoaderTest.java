@@ -37,8 +37,8 @@ final class MicroLodGsonLoaderTest {
                   "globalTuning": {
                     "elevGainMin": 0.85,
                     "elevGainMax": 1.45,
-                    "solidifyFogWeight": 0.55,
-                    "solidifyAlphaBoost": 1.65
+                    "foliageHoleBlurNearDist": 45.0,
+                    "foliageHoleBlurFarDist": 165.0
                   },
                   "disabledBlocks": ["minecraft:barrier"],
                   "blockOverrides": {
@@ -70,8 +70,8 @@ final class MicroLodGsonLoaderTest {
         assertTrue(first.requiresRemesh(), "Adding blacklist/custom rule must trigger section remesh");
         assertEquals(0.85f, table.globalTuning().elevGainMin(), 1e-5f);
         assertEquals(1.45f, table.globalTuning().elevGainMax(), 1e-5f);
-        assertEquals(0.55f, table.globalTuning().solidifyFogWeight(), 1e-5f);
-        assertEquals(1.65f, table.globalTuning().solidifyAlphaBoost(), 1e-5f);
+        assertEquals(45.0f, table.globalTuning().foliageHoleBlurNearDist(), 1e-5f);
+        assertEquals(165.0f, table.globalTuning().foliageHoleBlurFarDist(), 1e-5f);
 
         int cropSlot = table.ruleNameToSlot().get("crop_grid");
         assertEquals(38, table.gpuProfiles()[cropSlot].stageDistances() & 0xFF);
@@ -91,8 +91,8 @@ final class MicroLodGsonLoaderTest {
                   "globalTuning": {
                     "elevGainMin": 0.92,
                     "elevGainMax": 1.45,
-                    "solidifyFogWeight": 0.55,
-                    "solidifyAlphaBoost": 1.65
+                    "foliageHoleBlurNearDist": 45.0,
+                    "foliageHoleBlurFarDist": 165.0
                   },
                   "disabledBlocks": ["minecraft:barrier"],
                   "blockOverrides": {

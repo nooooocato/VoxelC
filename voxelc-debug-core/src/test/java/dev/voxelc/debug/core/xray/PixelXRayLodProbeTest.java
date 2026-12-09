@@ -338,7 +338,7 @@ final class PixelXRayLodProbeTest {
                 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f,
                 noSidecarMeta, 0xFFFFFFFF, 0x00FF, 0, 0);
         // Deliberately populate a non-zero stale sidecar with greedySpan=16x16 & profile=9
-        int staleLodMeta = StaticGeneralLodSidecarLayout.packLodMeta(9, 0, 0, 0, false, false, false)
+        int staleLodMeta = StaticGeneralLodSidecarLayout.packLodMeta(9, 0, 0, 0, false, false)
                 | (15 << StaticGeneralLodSidecarLayout.GREEDY_SPAN_U_SHIFT)
                 | (15 << StaticGeneralLodSidecarLayout.GREEDY_SPAN_V_SHIFT);
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar staleSidecar =

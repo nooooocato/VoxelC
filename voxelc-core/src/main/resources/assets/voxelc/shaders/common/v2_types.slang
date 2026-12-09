@@ -47,7 +47,6 @@ public static const uint LOD_ACTION_SOLIDIFY_OPAQUE = 1u << 4u;
 public static const uint LOD_ACTION_HOLE_RGB_FALLBACK = 1u << 5u;
 public static const uint LOD_ACTION_FAR_CULL = 1u << 6u;
 public static const uint LOD_ACTION_SUBPIXEL_CULL = 1u << 7u;
-public static const uint LOD_ACTION_TRANSLUCENT_TO_OPAQUE = 1u << 8u;
 
 public static const uint PLANE_COLLAPSE_NONE = 0u;
 public static const uint PLANE_COLLAPSE_CROSS = 1u;
@@ -165,6 +164,19 @@ public bool isQuadCenterOccluded(QuadData q)
 public bool isQuadFloraSplat(QuadData q)
 {
     return ((q.word1 >> 17u) & 0x1u) != 0u;
+}
+
+public uint unpackQuadTopDrop4(QuadData q)
+{
+    return (q.word1 >> 18u) & 0xFu;
+}
+
+[ForceInline]
+public float evalQuadTopDropMeters(QuadData q, uint sectionLod)
+{
+    let d = unpackQuadTopDrop4(q);
+    let meters = float(d & 7u) + float(d >> 3u) * 0.125;
+    return select(sectionLod != 0u, meters, 0.0);
 }
 
 public uint unpackQuadBiomeIdx(QuadData q)
@@ -363,9 +375,17 @@ public uint getMaterialAlphaCutoffMode(MaterialEntry m)
     return (m.flags >> 2u) & 0x3u;
 }
 
+public static const uint MAT_CLASS_DEFAULT = 0u;
+public static const uint MAT_CLASS_WATER = 1u;
+
 public uint getMaterialLightEmission(MaterialEntry m)
 {
     return (m.flags >> 4u) & 0xFu;
+}
+
+public uint getMaterialPbrClass(MaterialEntry m)
+{
+    return (m.flags >> 8u) & 0xFFu;
 }
 
 // --- 2.6 DynamicAnimFrame (32 Bytes, std430 ArrayStride = 32) ---
@@ -514,18 +534,16 @@ public struct MacroMaskHeader
 
 // --- 2.4 StaticGeneralLodSidecar (8 Bytes, std430 ArrayStride = 8) ---
 public static const uint LOD_META_CAN_STRETCH = 1u << 17u;
-public static const uint LOD_META_SOLIDIFY_PREBLEND = 1u << 18u;
 public static const uint LOD_META_IS_OUTER_SHELL = 1u << 19u;
 
 public struct StaticGeneralLodSidecar
 {
-    public uint lodMeta;   // [3:0] lodProfileId, [5:4] planeRank, [8:6] facingGroup, [16:9] coherentHash, [17] canStretch, [18] solidifyPreblend, [19] isOuterShell
+    public uint lodMeta;   // [3:0] lodProfileId, [5:4] planeRank, [8:6] facingGroup, [16:9] coherentHash, [17] canStretch, [18] reserved(0), [19] isOuterShell
     public uint chainMeta; // [3:0] rankFromStart, [7:4] remainingCount, [9:8] chainAxis, [15:10] strandHash6
 };
 
 public uint getSidecarLodProfileIdFromMeta(uint lodMeta) { return lodMeta & 0xFu; }
 public bool isSidecarCanStretchMeta(uint lodMeta) { return (lodMeta & LOD_META_CAN_STRETCH) != 0u; }
-public bool isSidecarSolidifyPreblendMeta(uint lodMeta) { return (lodMeta & LOD_META_SOLIDIFY_PREBLEND) != 0u; }
 public uint2 getSidecarGreedySpanFromMeta(uint lodMeta)
 {
     return uint2(((lodMeta >> 20u) & 0xFu) + 1u, ((lodMeta >> 24u) & 0xFu) + 1u);
@@ -536,7 +554,6 @@ public uint getSidecarPlaneRank(StaticGeneralLodSidecar s) { return (s.lodMeta >
 public uint getSidecarFacingGroup(StaticGeneralLodSidecar s) { return (s.lodMeta >> 6u) & 0x7u; }
 public uint getSidecarCoherentHash(StaticGeneralLodSidecar s) { return (s.lodMeta >> 9u) & 0xFFu; }
 public bool isSidecarCanStretch(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 17u) & 0x1u) != 0u; }
-public bool isSidecarSolidifyPreblend(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 18u) & 0x1u) != 0u; }
 public bool isSidecarOuterShell(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 19u) & 0x1u) != 0u; }
 public uint getSidecarChainRank(StaticGeneralLodSidecar s) { return s.chainMeta & 0xFu; }
 public uint getSidecarChainRemaining(StaticGeneralLodSidecar s) { return (s.chainMeta >> 4u) & 0xFu; }

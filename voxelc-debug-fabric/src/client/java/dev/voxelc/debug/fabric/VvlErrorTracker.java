@@ -1,12 +1,15 @@
 package dev.voxelc.debug.fabric;
 
+import dev.voxelc.core.vulkan.runtime.VulkanDebugUtils;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkDebugUtilsLabelEXT;
 import org.lwjgl.vulkan.VkDebugUtilsMessengerCallbackDataEXT;
 import org.lwjgl.vulkan.VkDebugUtilsMessengerCallbackEXT;
 import org.lwjgl.vulkan.VkDebugUtilsMessengerCreateInfoEXT;
+import org.lwjgl.vulkan.VkDebugUtilsObjectNameInfoEXT;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkInstance;
 
@@ -33,7 +36,9 @@ public final class VvlErrorTracker implements AutoCloseable {
     private final Object errorLock = new Object();
     private final Object logReadLock = new Object();
     private final List<String> retainedErrors = new ArrayList<>();
+    private final List<String> retainedExternalWarnings = new ArrayList<>();
     private int totalErrorCount;
+    private int externalHostWarningCount;
     private int retainedBaseIndex;
     private long logByteOffset;
     private String partialLine = "";
@@ -42,6 +47,7 @@ public final class VvlErrorTracker implements AutoCloseable {
     private VkDebugUtilsMessengerCallbackEXT messengerCallback;
     private long messengerHandle;
     private boolean messengerProbed;
+    private volatile boolean debugUtilsNamingAvailable;
 
     /**
      * Creates a tracker scanning {@code latestLogPath} (nullable in in-memory unit tests).
@@ -63,6 +69,7 @@ public final class VvlErrorTracker implements AutoCloseable {
             return;
         }
         messengerProbed = true;
+        debugUtilsNamingAvailable = VulkanDebugUtils.isNamingSupported(device);
         VkInstance instance = device.getPhysicalDevice().getInstance();
         if (instance == null || !instance.getCapabilities().VK_EXT_debug_utils) {
             return;
@@ -75,7 +82,12 @@ public final class VvlErrorTracker implements AutoCloseable {
                                 VkDebugUtilsMessengerCallbackDataEXT.create(pCallbackData);
                         String msg = data.pMessageString();
                         if (msg != null && !msg.isBlank()) {
-                            recordValidationMessage(msg);
+                            recordCallbackMessage(
+                                    data.pMessageIdNameString(),
+                                    msg,
+                                    extractObjectNames(data),
+                                    extractLabelNames(data.pCmdBufLabels(), data.cmdBufLabelCount()),
+                                    extractLabelNames(data.pQueueLabels(), data.queueLabelCount()));
                         }
                     }
                     return VK10.VK_FALSE;
@@ -108,6 +120,20 @@ public final class VvlErrorTracker implements AutoCloseable {
      * @param message raw validation or exception line
      */
     public void recordValidationMessage(String message) {
+        recordCallbackMessage(null, message, List.of(), List.of(), List.of());
+    }
+
+    /**
+     * Classifies and records a validation callback message with structured {@code VK_EXT_debug_utils}
+     * object/label metadata. Fails closed into VoxelC hard errors whenever {@code VK_EXT_debug_utils}
+     * naming is unavailable.
+     */
+    public void recordCallbackMessage(
+            String messageIdName,
+            String message,
+            List<String> objectNames,
+            List<String> cmdBufLabels,
+            List<String> queueLabels) {
         if (message == null) {
             return;
         }
@@ -115,21 +141,94 @@ public final class VvlErrorTracker implements AutoCloseable {
         if (trimmed.isEmpty()) {
             return;
         }
+        String formatted = (messageIdName != null && !messageIdName.isBlank() && !trimmed.contains(messageIdName))
+                ? "[" + messageIdName + "] " + trimmed
+                : trimmed;
+        boolean countsAsVoxelC = !debugUtilsNamingAvailable
+                || isFatalEngineLine(formatted)
+                || referencesVoxelC(formatted, objectNames, cmdBufLabels, queueLabels);
         synchronized (errorLock) {
-            if (!retainedErrors.isEmpty()) {
-                String last = retainedErrors.getLast();
-                if (last.equals(trimmed) || last.contains(trimmed) || trimmed.contains(last)) {
-                    return;
+            if (countsAsVoxelC) {
+                if (appendDeduplicated(retainedErrors, formatted)) {
+                    totalErrorCount++;
+                    if (retainedErrors.size() > MAX_RETAINED_ERRORS) {
+                        int drop = retainedErrors.size() - MAX_RETAINED_ERRORS;
+                        retainedErrors.subList(0, drop).clear();
+                        retainedBaseIndex += drop;
+                    }
+                }
+            } else if (appendDeduplicated(retainedExternalWarnings, formatted)) {
+                externalHostWarningCount++;
+                if (retainedExternalWarnings.size() > MAX_RETAINED_ERRORS) {
+                    retainedExternalWarnings.subList(0, retainedExternalWarnings.size() - MAX_RETAINED_ERRORS).clear();
                 }
             }
-            retainedErrors.add(trimmed);
-            totalErrorCount++;
-            if (retainedErrors.size() > MAX_RETAINED_ERRORS) {
-                int drop = retainedErrors.size() - MAX_RETAINED_ERRORS;
-                retainedErrors.subList(0, drop).clear();
-                retainedBaseIndex += drop;
+        }
+    }
+
+    private static boolean appendDeduplicated(List<String> target, String entry) {
+        if (!target.isEmpty()) {
+            String last = target.getLast();
+            if (last.equals(entry) || last.contains(entry) || entry.contains(last)) {
+                return false;
             }
         }
+        target.add(entry);
+        return true;
+    }
+
+    private static boolean isFatalEngineLine(String line) {
+        return line.contains("VK_ERROR_DEVICE_LOST") || line.contains("VoxelC fatal render failure");
+    }
+
+    private static boolean referencesVoxelC(
+            String text, List<String> objectNames, List<String> cmdBufLabels, List<String> queueLabels) {
+        if (text.contains(VulkanDebugUtils.PREFIX)) {
+            return true;
+        }
+        return containsPrefix(objectNames) || containsPrefix(cmdBufLabels) || containsPrefix(queueLabels);
+    }
+
+    private static boolean containsPrefix(List<String> names) {
+        if (names == null) {
+            return false;
+        }
+        for (String name : names) {
+            if (name != null && name.contains(VulkanDebugUtils.PREFIX)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> extractObjectNames(VkDebugUtilsMessengerCallbackDataEXT data) {
+        int count = data.objectCount();
+        VkDebugUtilsObjectNameInfoEXT.Buffer objects = data.pObjects();
+        if (count <= 0 || objects == null) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            String n = objects.get(i).pObjectNameString();
+            if (n != null && !n.isBlank()) {
+                out.add(n);
+            }
+        }
+        return out;
+    }
+
+    private static List<String> extractLabelNames(VkDebugUtilsLabelEXT.Buffer labels, int count) {
+        if (count <= 0 || labels == null) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            String n = labels.get(i).pLabelNameString();
+            if (n != null && !n.isBlank()) {
+                out.add(n);
+            }
+        }
+        return out;
     }
 
     /**
@@ -191,8 +290,41 @@ public final class VvlErrorTracker implements AutoCloseable {
         return !line.isEmpty()
                 && (line.contains("Validation Error:")
                         || line.contains("VUID-")
+                        || line.contains("SYNC-")
                         || line.contains("VK_ERROR_DEVICE_LOST")
                         || line.contains("VoxelC fatal render failure"));
+    }
+
+    /** @return {@code true} when {@code VK_EXT_debug_utils} {@code VoxelC::*} naming is active. */
+    public boolean isDebugUtilsNamingAvailable() {
+        return debugUtilsNamingAvailable;
+    }
+
+    void setDebugUtilsNamingAvailableForTest(boolean available) {
+        this.debugUtilsNamingAvailable = available;
+    }
+
+    /** @return cumulative count of hard VoxelC VVL/SyncVal errors (fail-closed if naming unavailable). */
+    public int voxelCErrorCount() {
+        synchronized (errorLock) {
+            return totalErrorCount;
+        }
+    }
+
+    /** @return cumulative count of non-VoxelC host Renderpearl/GUI validation warnings when naming is active. */
+    public int externalHostWarningCount() {
+        synchronized (errorLock) {
+            return externalHostWarningCount;
+        }
+    }
+
+    /** @return up to the most recent {@value #MAX_RECENT_ERRORS} non-VoxelC external host warnings. */
+    public List<String> recentExternalHostWarnings() {
+        synchronized (errorLock) {
+            int size = retainedExternalWarnings.size();
+            int from = Math.max(0, size - MAX_RECENT_ERRORS);
+            return List.copyOf(retainedExternalWarnings.subList(from, size));
+        }
     }
 
     /** @return cumulative count of unique VVL / fatal render errors captured since startup. */

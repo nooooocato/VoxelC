@@ -505,8 +505,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("terrainPendingCount", terrainPending);
         out.addProperty("vanillaChunksCompiling", vanillaPending);
         out.addProperty("steadyFrames", steadyCoordinator.consecutiveSteadyFrames());
-        out.addProperty("vvlErrorCount", vvlTracker.totalErrorCount());
+        out.addProperty("vvlErrorCount", vvlTracker.voxelCErrorCount());
+        out.addProperty("vvlVoxelCErrorCount", vvlTracker.voxelCErrorCount());
+        out.addProperty("externalHostWarningCount", vvlTracker.externalHostWarningCount());
+        out.addProperty("debugUtilsNamingActive", vvlTracker.isDebugUtilsNamingAvailable());
         out.add("recentVvlErrors", AutomationActionDispatcher.toJsonArray(vvlTracker.recentErrors()));
+        out.add("externalHostWarnings", AutomationActionDispatcher.toJsonArray(vvlTracker.recentExternalHostWarnings()));
         out.addProperty("javaBuildStamp", bootConfig.javaBuildStamp());
         out.addProperty("activeWorldName", cachedActiveWorldName);
         out.addProperty("boundPort", instanceDiscovery.boundPort());

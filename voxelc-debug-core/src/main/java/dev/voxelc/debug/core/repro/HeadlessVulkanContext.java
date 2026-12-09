@@ -33,6 +33,7 @@ import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaAllocationCreateInfo;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.EXTDebugUtils;
+import org.lwjgl.vulkan.EXTValidationFeatures;
 import org.lwjgl.vulkan.KHRPushDescriptor;
 import org.lwjgl.vulkan.KHRSynchronization2;
 import org.lwjgl.vulkan.VK10;
@@ -71,6 +72,7 @@ import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
 import org.lwjgl.vulkan.VkSubmitInfo;
+import org.lwjgl.vulkan.VkValidationFeaturesEXT;
 
 /**
  * Reusable headless Vulkan 1.2 + {@code VK_KHR_synchronization2} + {@code VK_LAYER_KHRONOS_validation}
@@ -179,7 +181,11 @@ public final class HeadlessVulkanContext implements AutoCloseable {
                 }
 
                 boolean hasVvl = hasInstanceLayer(VVL_LAYER);
-                boolean hasDebug = hasInstanceExtension(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                boolean hasDebug = hasInstanceExtension(null, EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)
+                        || (hasVvl && hasInstanceExtension(VVL_LAYER, EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
+                boolean hasValFeats = hasVvl
+                        && (hasInstanceExtension(null, EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)
+                                || hasInstanceExtension(VVL_LAYER, EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME));
                 VkApplicationInfo appInfo = VkApplicationInfo.calloc(stack)
                         .sType(VK10.VK_STRUCTURE_TYPE_APPLICATION_INFO)
                         .pApplicationName(stack.UTF8(appName))
@@ -191,8 +197,21 @@ public final class HeadlessVulkanContext implements AutoCloseable {
                 if (hasVvl) {
                     instInfo.ppEnabledLayerNames(stack.pointers(stack.UTF8(VVL_LAYER)));
                 }
-                if (hasDebug) {
+                if (hasDebug && hasValFeats) {
+                    instInfo.ppEnabledExtensionNames(stack.pointers(
+                            stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME),
+                            stack.UTF8(EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)));
+                } else if (hasDebug) {
                     instInfo.ppEnabledExtensionNames(stack.pointers(stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)));
+                } else if (hasValFeats) {
+                    instInfo.ppEnabledExtensionNames(stack.pointers(stack.UTF8(EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)));
+                }
+                if (hasValFeats) {
+                    VkValidationFeaturesEXT valFeats = VkValidationFeaturesEXT.calloc(stack)
+                            .sType(EXTValidationFeatures.VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT)
+                            .pEnabledValidationFeatures(stack.ints(
+                                    EXTValidationFeatures.VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT));
+                    instInfo.pNext(valFeats.address());
                 }
                 PointerBuffer pInst = stack.mallocPointer(1);
                 if (VK10.vkCreateInstance(instInfo, null, pInst) != VK10.VK_SUCCESS) {
@@ -736,16 +755,16 @@ public final class HeadlessVulkanContext implements AutoCloseable {
         }
     }
 
-    private static boolean hasInstanceExtension(String extName) {
+    private static boolean hasInstanceExtension(String layerName, String extName) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer count = stack.ints(0);
-            VK10.vkEnumerateInstanceExtensionProperties((String) null, count, null);
+            VK10.vkEnumerateInstanceExtensionProperties(layerName, count, null);
             if (count.get(0) <= 0) {
                 return false;
             }
             VkExtensionProperties.Buffer exts = VkExtensionProperties.calloc(count.get(0));
             try {
-                VK10.vkEnumerateInstanceExtensionProperties((String) null, count, exts);
+                VK10.vkEnumerateInstanceExtensionProperties(layerName, count, exts);
                 for (int i = 0; i < count.get(0); i++) {
                     if (extName.equals(exts.get(i).extensionNameString())) {
                         return true;

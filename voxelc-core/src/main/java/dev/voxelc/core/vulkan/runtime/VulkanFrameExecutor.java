@@ -158,9 +158,14 @@ public final class VulkanFrameExecutor {
         long activePassMask = FramePassActivation.worldMask(
                 mode, req.hasStaticGeneralQuads(), req.dynamicQuadCount(),
                 runPhase2, dispatchSkyClouds, hasVanillaSolidSeed);
-        executeWorldWithSink(executor, new RenderGraphExecutor.ExecutionParams(
-                mode, req.activeSectionSlots(), req.dynamicQuadCount(), 0,
-                activePassMask, runtime.viewportImagesInitialized(), target), sink);
+        boolean labeled = VulkanDebugUtils.beginLabel(req.cmd(), "World");
+        try {
+            executeWorldWithSink(executor, new RenderGraphExecutor.ExecutionParams(
+                    mode, req.activeSectionSlots(), req.dynamicQuadCount(), 0,
+                    activePassMask, runtime.viewportImagesInitialized(), target), sink);
+        } finally {
+            VulkanDebugUtils.endLabel(req.cmd(), labeled);
+        }
     }
 
     /** Records an isolated Stream 2 First-Person Hand compute sub-frame via {@link RenderGraphExecutor}. */
@@ -204,9 +209,14 @@ public final class VulkanFrameExecutor {
         RenderGraphExecutor executor = runtime.renderGraphExecutor(
                 vr.sizing().width(), vr.sizing().height(), false);
         long activePassMask = FramePassActivation.handMask(req.mode(), req.dynamicQuadCount());
-        executeHandWithSink(executor, new RenderGraphExecutor.ExecutionParams(
-                req.mode(), 0, req.dynamicQuadCount(), req.dynamicQuadOffset(),
-                activePassMask, true, req.outputTarget(), resolvedRoi), sink);
+        boolean labeled = VulkanDebugUtils.beginLabel(req.cmd(), "Hand");
+        try {
+            executeHandWithSink(executor, new RenderGraphExecutor.ExecutionParams(
+                    req.mode(), 0, req.dynamicQuadCount(), req.dynamicQuadOffset(),
+                    activePassMask, true, req.outputTarget(), resolvedRoi), sink);
+        } finally {
+            VulkanDebugUtils.endLabel(req.cmd(), labeled);
+        }
     }
 
     /** Headless-testable World execution entrypoint driving {@link RenderGraphExecutor}. */

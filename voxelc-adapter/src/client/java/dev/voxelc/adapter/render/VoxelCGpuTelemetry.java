@@ -11,6 +11,7 @@ import dev.voxelc.core.telemetry.CounterReadbackLedger;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.core.vulkan.runtime.VulkanDebugUtils;
 import dev.voxelc.core.vulkan.runtime.VulkanSync2;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -111,6 +112,7 @@ final class VoxelCGpuTelemetry implements AutoCloseable {
                 int bErr = Vma.vmaCreateBuffer(vmaAllocator, bInfo, aInfo, pBuf, pAlloc, allocOut);
                 if (bErr == VK10.VK_SUCCESS && allocOut.pMappedData() != 0L) {
                     readbackBuffers[i] = pBuf.get(0);
+                    VulkanDebugUtils.nameBuffer(device, readbackBuffers[i], "telemetryReadback[" + i + "]");
                     readbackAllocations[i] = pAlloc.get(0);
                     readbackMapped[i] = MemoryUtil.memByteBuffer(
                             allocOut.pMappedData(), GpuDiagnosticCountersLayout.BYTE_SIZE)

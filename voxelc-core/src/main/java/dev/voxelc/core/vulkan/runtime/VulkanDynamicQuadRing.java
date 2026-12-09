@@ -88,6 +88,10 @@ public final class VulkanDynamicQuadRing implements DynamicQuadRingBuffer.Dynami
         try {
             for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
                 slots[i] = allocateSlot(allocator, slotByteSize, directBarMode);
+                VulkanDebugUtils.nameBuffer(runtime.device(), slots[i].deviceBuffer(), "dynamicQuads[" + i + "]");
+                if (slots[i].stagingBuffer() != 0L) {
+                    VulkanDebugUtils.nameBuffer(runtime.device(), slots[i].stagingBuffer(), "dynamicQuadsStaging[" + i + "]");
+                }
             }
         } catch (RuntimeException ex) {
             close();

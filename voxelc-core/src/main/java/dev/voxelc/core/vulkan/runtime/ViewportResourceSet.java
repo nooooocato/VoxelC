@@ -216,14 +216,20 @@ public final class ViewportResourceSet {
                         visRing[0] = primary;
                         visRing[1] = runtime.createDeviceBuffer(
                                 res.computeByteSize(ssboSizing), res.vkBufferUsageFlags());
+                        VulkanDebugUtils.nameBuffer(runtime.device(), visRing[0].buffer(), "vis_buffer[0]");
+                        VulkanDebugUtils.nameBuffer(runtime.device(), visRing[1].buffer(), "vis_buffer[1]");
+                    } else {
+                        VulkanDebugUtils.nameBuffer(runtime.device(), primary.buffer(), res.resourceName());
                     }
                 }
                 case FRAME_RING -> {
                     long byteSize = res.computeByteSize(ssboSizing);
                     int usage = res.vkBufferUsageFlags();
                     wRings[ord] = runtime.createBarPreferredRing(byteSize, usage);
+                    nameRing(runtime, wRings[ord], res.resourceName() + "_world");
                     if (res.hasHandRing()) {
                         hRings[ord] = runtime.createBarPreferredRing(byteSize, usage);
+                        nameRing(runtime, hRings[ord], res.resourceName() + "_hand");
                     }
                 }
                 default -> { }
@@ -242,12 +248,14 @@ public final class ViewportResourceSet {
             VmaVulkanRuntime.GpuImage[] dstImages) {
         for (EngineGraphResource res : EngineGraphResource.values()) {
             if (res.storageClass() == EngineGraphResource.StorageClass.VIEWPORT_IMAGE) {
-                dstImages[res.ordinal()] = runtime.createImageWithViews(
+                VmaVulkanRuntime.GpuImage img = runtime.createImageWithViews(
                         res.defaultFormat(),
                         width,
                         height,
                         res.computeMipCount(viewSizing),
                         res.supportsMinmax() && effectiveMinmax);
+                VulkanDebugUtils.nameImage(runtime.device(), img.image(), res.resourceName());
+                dstImages[res.ordinal()] = img;
             }
         }
     }
@@ -293,6 +301,17 @@ public final class ViewportResourceSet {
         }
         for (VmaVulkanRuntime.GpuBuffer buf : ring) {
             runtime.destroyBuffer(buf);
+        }
+    }
+
+    private static void nameRing(VmaVulkanRuntime runtime, VmaVulkanRuntime.GpuBuffer[] ring, String prefix) {
+        if (ring == null) {
+            return;
+        }
+        for (int i = 0; i < ring.length; i++) {
+            if (ring[i] != null) {
+                VulkanDebugUtils.nameBuffer(runtime.device(), ring[i].buffer(), prefix + "[" + i + "]");
+            }
         }
     }
 }

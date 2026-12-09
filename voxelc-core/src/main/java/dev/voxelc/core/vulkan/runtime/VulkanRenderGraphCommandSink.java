@@ -86,6 +86,19 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                 imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
     }
 
+    private boolean activePassLabelOpen;
+
+    @Override
+    public void onPassBoundary(String passId, boolean begin) {
+        if (begin) {
+            activePassLabelOpen = VulkanDebugUtils.isLabelSupported(ctx.cmd())
+                    && VulkanDebugUtils.beginLabel(ctx.cmd(), "pass/" + passId);
+        } else if (activePassLabelOpen) {
+            VulkanDebugUtils.endLabel(ctx.cmd(), true);
+            activePassLabelOpen = false;
+        }
+    }
+
     @Override
     public void timestamp(GpuPassId pass, boolean isStart) {
         if (ctx.timestampSink() != null) {

@@ -17,6 +17,7 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.compiler.api.VirtualShaderOverlay;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
+import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
@@ -27,6 +28,7 @@ import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;
@@ -39,6 +41,7 @@ import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.EXTDebugUtils;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
+import org.lwjgl.vulkan.EXTValidationFeatures;
 import org.lwjgl.vulkan.KHRPipelineExecutableProperties;
 import org.lwjgl.vulkan.KHRPushDescriptor;
 import org.lwjgl.vulkan.KHRShaderIntegerDotProduct;
@@ -79,6 +82,7 @@ import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 import org.lwjgl.vulkan.VkSubmitInfo;
+import org.lwjgl.vulkan.VkValidationFeaturesEXT;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -146,7 +150,11 @@ final class HeadlessVulkanGpuSmokeTest {
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             boolean hasVvl = hasInstanceLayer(stack, VVL_LAYER);
-            boolean hasDebugExt = hasInstanceExtension(stack, EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            boolean hasDebugExt = hasInstanceExtension(stack, null, EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)
+                    || (hasVvl && hasInstanceExtension(stack, VVL_LAYER, EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
+            boolean hasSyncValExt = hasVvl
+                    && (hasInstanceExtension(stack, null, EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)
+                            || hasInstanceExtension(stack, VVL_LAYER, EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME));
 
             IntBuffer instVer = stack.ints(0);
             int supportedInstApi = VK11.vkEnumerateInstanceVersion(instVer) == VK10.VK_SUCCESS
@@ -170,10 +178,26 @@ final class HeadlessVulkanGpuSmokeTest {
                 layers.put(0, stack.UTF8(VVL_LAYER));
                 instInfo.ppEnabledLayerNames(layers);
             }
-            if (hasDebugExt) {
+            if (hasDebugExt && hasSyncValExt) {
+                PointerBuffer exts = stack.mallocPointer(2);
+                exts.put(0, stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
+                exts.put(1, stack.UTF8(EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME));
+                instInfo.ppEnabledExtensionNames(exts);
+            } else if (hasDebugExt) {
                 PointerBuffer exts = stack.mallocPointer(1);
                 exts.put(0, stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
                 instInfo.ppEnabledExtensionNames(exts);
+            } else if (hasSyncValExt) {
+                PointerBuffer exts = stack.mallocPointer(1);
+                exts.put(0, stack.UTF8(EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME));
+                instInfo.ppEnabledExtensionNames(exts);
+            }
+            if (hasSyncValExt) {
+                VkValidationFeaturesEXT valFeats = VkValidationFeaturesEXT.calloc(stack)
+                        .sType(EXTValidationFeatures.VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT)
+                        .pEnabledValidationFeatures(stack.ints(
+                                EXTValidationFeatures.VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT));
+                instInfo.pNext(valFeats.address());
             }
 
             PointerBuffer pInst = stack.mallocPointer(1);
@@ -424,6 +448,15 @@ final class HeadlessVulkanGpuSmokeTest {
                         device, queue, cmd, fence, queryPool, runtime, vr, activeProfile,
                         pipelineSet, bindless.descriptorSet(), dummyAtlas, dynBuf, stack);
 
+                try (VulkanComputePipelineSet tierAPipelines = new VulkanComputePipelineSet(
+                        device, spirvByPass, bindless.descriptorSetLayout(),
+                        gpu.subgroupSizeControl, gpu.minSubgroupSize, gpu.maxSubgroupSize,
+                        null, null, tierAPlan.specializationConstants())) {
+                    submitStatus += " + " + runUnfencedThreeFrameSyncValBurst(
+                            device, queue, commandPool, fence, runtime, vr, activeProfile,
+                            tierAPipelines, bindless, dummyAtlas, dynBuf, stack);
+                }
+
                 runtime.destroyImage(dummyAtlas);
                 dummyAtlas = null;
                 runtime.destroyBuffer(dynBuf);
@@ -442,7 +475,7 @@ final class HeadlessVulkanGpuSmokeTest {
             assertEquals(0L, vmaStats.total().statistics().allocationBytes(), "Leaked VMA bytes");
 
             writeSmokeReport(gpu, vkInfo, hwSnapshot, archProfile, primaryPlan, tierAPlan,
-                    hasVvl, vvlErrors, submitStatus, decodedIsa, tierADecodedIsa, vmaStats);
+                    hasVvl, hasSyncValExt, vvlErrors, submitStatus, decodedIsa, tierADecodedIsa, vmaStats);
             assertTrue(vvlErrors.isEmpty(), "Vulkan Validation Layer errors:\n  " + String.join("\n  ", vvlErrors));
         } finally {
             DiagnosticsSpi.reset();
@@ -733,6 +766,180 @@ final class HeadlessVulkanGpuSmokeTest {
         return "PASS (4x 16x16 World+Phase2+Hand+VanillaSolidSeed+FallbackTex submits, Sync2 + timestamp readback verified)";
     }
 
+    /**
+     * Submits 3 consecutive frames ({@code cmd[0..2]}) back-to-back without inter-frame host fences
+     * driving the real {@code ProductionRenderGraphBuilder} World + Hand + {@code TierA=1} +
+     * {@code ClipmapVolume3D} + {@code activeSectionSlots=1} + {@code world_pre_transfer} pipeline,
+     * followed by a 3-frame skipped-Hand World-only unfenced burst so Vulkan SyncVal validates all
+     * cross-frame WAR/WAW edges ({@code World->Transfer}, {@code Hand(N)->World(N+1)},
+     * {@code World(N-1)->Hand(N)}, and {@code World(N-1)->World(N+1)}).
+     */
+    private static String runUnfencedThreeFrameSyncValBurst(
+            VkDevice device,
+            VkQueue queue,
+            long commandPool,
+            long fence,
+            VmaVulkanRuntime runtime,
+            ViewportResourceSet vr,
+            BackendProfile activeProfile,
+            VulkanComputePipelineSet tierAPipelines,
+            VulkanBindlessDescriptorSet bindless,
+            VmaVulkanRuntime.GpuImage dummyAtlas,
+            VmaVulkanRuntime.GpuBuffer dynBuf,
+            MemoryStack stack
+    ) {
+        PointerBuffer pCmds = stack.mallocPointer(3);
+        assertEquals(VK10.VK_SUCCESS, VK10.vkAllocateCommandBuffers(
+                device,
+                VkCommandBufferAllocateInfo.calloc(stack)
+                        .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                        .commandPool(commandPool)
+                        .level(VK10.VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                        .commandBufferCount(3),
+                pCmds));
+        VkCommandBuffer[] cmds = {
+                new VkCommandBuffer(pCmds.get(0), device),
+                new VkCommandBuffer(pCmds.get(1), device),
+                new VkCommandBuffer(pCmds.get(2), device)
+        };
+
+        int poolUsage = VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        for (ArenaPoolId pool : ArenaPoolId.values()) {
+            long minBytes = switch (pool) {
+                case LIGHT_GRID -> SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION;
+                case BIOME_PALETTE -> SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION;
+                case SECTION_META -> SectionMetaLayout.BYTE_SIZE * 4L;
+                default -> 1024L;
+            };
+            runtime.allocatePool(pool, minBytes, poolUsage);
+        }
+        ByteBuffer secMetaBytes = ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        int flags = SectionMetaLayout.packLodAndFlags(0, true, false, false, true);
+        SectionMetaLayout.SectionMeta sec0 = new SectionMetaLayout.SectionMeta(
+                0, 0, 0, 0, 1, 0, 0, 0, flags, 0, 0, 0,
+                0, 0, 0, SectionMetaLayout.packUniformLightAndBiomeSlot(15, 15, 0));
+        SectionMetaLayout.writeTo(sec0, secMetaBytes, 0);
+        runtime.writePool(ArenaPoolId.SECTION_META, 0L, secMetaBytes);
+
+        ByteBuffer quadBytes = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        quadBytes.putInt(0, 0x00000101).putInt(4, 0x00000000);
+        ByteBuffer matBytes = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer secOrderBytes = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 0);
+        ByteBuffer clipSlice = ByteBuffer.allocate(8 * 8 * 8 * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 8 * 8 * 8; i++) {
+            clipSlice.putInt(i * 4, 0xFF338844);
+        }
+        runtime.allocateFullClipmapVolume3D();
+
+        ByteBuffer frameBytes = createTestFrameUniforms(vr.sizing());
+        ByteBuffer shadingBytes = createTestShadingUniforms();
+        ByteBuffer skyBytes = createTestSkyUniforms();
+        BackendStrategyBundle strategies = BackendStrategyBundle.assemble(activeProfile);
+        ComputeOutputTarget steadyTarget = vr.toComputeOutputTarget(true, ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
+        HandTileRoi tightHandRoi = new HandTileRoi(1, 1, 1, 1);
+
+        // Burst A: 3 unfenced World + Hand frames (tests World->Transfer, Hand(N)->World(N+1), World(N-1)->Hand(N))
+        submitThreeUnfencedFrames(
+                device, queue, cmds, fence, 10L, true,
+                runtime, tierAPipelines, bindless, dummyAtlas, dynBuf,
+                frameBytes, shadingBytes, skyBytes, strategies, steadyTarget, tightHandRoi,
+                quadBytes, matBytes, secOrderBytes, clipSlice, stack);
+
+        // Burst B: 3 unfenced World-only frames (tests skipped-Hand World(N-1)->World(N+1) visBufferRing reuse)
+        submitThreeUnfencedFrames(
+                device, queue, cmds, fence, 13L, false,
+                runtime, tierAPipelines, bindless, dummyAtlas, dynBuf,
+                frameBytes, shadingBytes, skyBytes, strategies, steadyTarget, tightHandRoi,
+                quadBytes, matBytes, secOrderBytes, clipSlice, stack);
+
+        return "SyncVal 2x3f unfenced (World+Hand & World-only, TierA=1, ClipmapVolume3D, activeSectionSlots=1)";
+    }
+
+    private static void submitThreeUnfencedFrames(
+            VkDevice device,
+            VkQueue queue,
+            VkCommandBuffer[] cmds,
+            long fence,
+            long startFrameIndex,
+            boolean includeHand,
+            VmaVulkanRuntime runtime,
+            VulkanComputePipelineSet pipelines,
+            VulkanBindlessDescriptorSet bindless,
+            VmaVulkanRuntime.GpuImage dummyAtlas,
+            VmaVulkanRuntime.GpuBuffer dynBuf,
+            ByteBuffer frameBytes,
+            ByteBuffer shadingBytes,
+            ByteBuffer skyBytes,
+            BackendStrategyBundle strategies,
+            ComputeOutputTarget steadyTarget,
+            HandTileRoi handRoi,
+            ByteBuffer quadBytes,
+            ByteBuffer matBytes,
+            ByteBuffer secOrderBytes,
+            ByteBuffer clipSlice,
+            MemoryStack stack
+    ) {
+        VK10.vkResetFences(device, fence);
+        for (int i = 0; i < 3; i++) {
+            long fi = startFrameIndex + i;
+            VkCommandBuffer cb = cmds[i];
+            runtime.writePool(ArenaPoolId.QUAD_DATA, 0L, quadBytes.duplicate().rewind());
+            runtime.writePool(ArenaPoolId.MATERIAL_TABLE, 0L, matBytes.duplicate().rewind());
+
+            VK10.vkResetCommandBuffer(cb, 0);
+            assertEquals(VK10.VK_SUCCESS, VK10.vkBeginCommandBuffer(
+                    cb, VkCommandBufferBeginInfo.calloc(stack)
+                            .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                            .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
+            runtime.beginFrameSlots(fi);
+            long set2 = bindless.syncForFrame(fi);
+            FrameDispatchRequest.ExternalTextures ext = new FrameDispatchRequest.ExternalTextures(
+                    dummyAtlas.fullView(), dummyAtlas.sampler(),
+                    dummyAtlas.fullView(), dummyAtlas.sampler(), set2);
+            frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, i == 1 ? 1 : 0);
+            frameBytes.rewind();
+            shadingBytes.rewind();
+            skyBytes.rewind();
+            VulkanFrameExecutor.recordFrame(FrameDispatchRequest.builder()
+                    .cmd(cb).pipelines(pipelines).runtime(runtime).mode(DebugViewMode.SHADED)
+                    .activeSectionSlots(1)
+                    .uniforms(frameBytes, shadingBytes, skyBytes)
+                    .externalTextures(ext)
+                    .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
+                    .outputTarget(steadyTarget)
+                    .strategies(strategies)
+                    .preBarrierTransfers(() -> {
+                        runtime.writeBufferOrUpdate(
+                                cb, runtime.activeSectionOrder(), 0L, secOrderBytes.duplicate().rewind());
+                        runtime.recordClipmapVolume3DUpload(
+                                cb, 0, 0, 0, 0, 8, 8, 8, clipSlice.duplicate().rewind());
+                    })
+                    .build());
+            if (includeHand) {
+                frameBytes.putInt(FrameUniformsLayout.OFFSET_HIZ_PARAMS, 0);
+                frameBytes.rewind();
+                shadingBytes.rewind();
+                VulkanFrameExecutor.recordHandSubFrame(HandSubFrameRequest.builder()
+                        .cmd(cb).pipelines(pipelines).runtime(runtime).mode(DebugViewMode.SHADED)
+                        .uniforms(frameBytes, shadingBytes)
+                        .externalTextures(ext)
+                        .dynamicStream(dynBuf.buffer(), 0, 1)
+                        .outputTarget(steadyTarget)
+                        .strategies(strategies)
+                        .handTileRoi(handRoi)
+                        .build());
+            }
+            assertEquals(VK10.VK_SUCCESS, VK10.vkEndCommandBuffer(cb));
+            VkSubmitInfo submit = VkSubmitInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                    .pCommandBuffers(stack.pointers(cb));
+            long submitFence = (i == 2) ? fence : VK10.VK_NULL_HANDLE;
+            assertEquals(VK10.VK_SUCCESS, VK10.vkQueueSubmit(queue, submit, submitFence),
+                    "Unfenced vkQueueSubmit failed on frame " + fi);
+        }
+        assertEquals(VK10.VK_SUCCESS, VK10.vkWaitForFences(device, fence, true, 10_000_000_000L));
+    }
+
     private static void transitionDummyResourcesForCompute(
             VkCommandBuffer cmd,
             long dummyImage,
@@ -986,6 +1193,7 @@ final class HeadlessVulkanGpuSmokeTest {
             ComputePipelineCompilePlan compilePlan,
             ComputePipelineCompilePlan tierAPlan,
             boolean hasVvl,
+            boolean hasSyncVal,
             List<String> vvlErrors,
             String submitStatus,
             List<IsaRow> rows,
@@ -1012,7 +1220,8 @@ final class HeadlessVulkanGpuSmokeTest {
                 .append(gpu.sync2Ext ? "VK_KHR_synchronization2" : "unavailable")
                 .append("`)\n");
         md.append("- **VVL (`VK_LAYER_KHRONOS_validation`)**: ")
-                .append(hasVvl ? "ACTIVE (errors=" + vvlErrors.size() + ")" : "NOT INSTALLED").append('\n');
+                .append(hasVvl ? "ACTIVE (errors=" + vvlErrors.size() + ", syncVal=" + hasSyncVal + ")" : "NOT INSTALLED")
+                .append('\n');
         md.append("- **CommandBuffer Virtual Frame**: ").append(submitStatus).append('\n');
         md.append("- **SubgroupSizeControl**: ").append(gpu.subgroupSizeControl)
                 .append(" (min=").append(gpu.minSubgroupSize).append(", max=").append(gpu.maxSubgroupSize).append(")\n");
@@ -1309,11 +1518,14 @@ final class HeadlessVulkanGpuSmokeTest {
         return false;
     }
 
-    private static boolean hasInstanceExtension(MemoryStack stack, String extName) {
+    private static boolean hasInstanceExtension(MemoryStack stack, String layerName, String extName) {
         IntBuffer count = stack.ints(0);
-        VK10.vkEnumerateInstanceExtensionProperties((String) null, count, null);
+        VK10.vkEnumerateInstanceExtensionProperties(layerName, count, null);
+        if (count.get(0) <= 0) {
+            return false;
+        }
         try (VkExtensionProperties.Buffer props = VkExtensionProperties.calloc(count.get(0))) {
-            VK10.vkEnumerateInstanceExtensionProperties((String) null, count, props);
+            VK10.vkEnumerateInstanceExtensionProperties(layerName, count, props);
             for (int i = 0; i < props.capacity(); i++) {
                 if (extName.equals(props.get(i).extensionNameString())) {
                     return true;

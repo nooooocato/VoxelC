@@ -352,6 +352,7 @@ public final class VmaVulkanRuntime
             fallbackStorageBuffer = createDeviceBuffer(
                     64L,
                     VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            VulkanDebugUtils.nameBuffer(device, fallbackStorageBuffer.buffer(), "fallbackStorageBuffer");
         }
         return fallbackStorageBuffer;
     }
@@ -362,6 +363,7 @@ public final class VmaVulkanRuntime
         ensureOpen();
         if (fallbackSampledImage == null) {
             fallbackSampledImage = createImageWithViews(VK10.VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, false);
+            VulkanDebugUtils.nameImage(device, fallbackSampledImage.image(), "fallbackSampledImage");
             fallbackSampledImageInitialized = false;
         }
         return fallbackSampledImage;
@@ -458,6 +460,7 @@ public final class VmaVulkanRuntime
         GpuBuffer staging = clipmapStagingRing[activeUniformSlot];
         if (staging == null) {
             staging = createHostStagingBuffer(ringCap);
+            VulkanDebugUtils.nameBuffer(device, staging.buffer(), "clipmapStaging[" + activeUniformSlot + "]");
             clipmapStagingRing[activeUniformSlot] = staging;
         }
         ByteBuffer srcSlice = rgba8Data.slice();
@@ -556,7 +559,9 @@ public final class VmaVulkanRuntime
         if (old != null) {
             Vma.vmaDestroyBuffer(allocator, old.buffer(), old.allocation());
         }
-        arenaPools.put(pool, createDeviceBuffer(byteSize, usageFlags));
+        GpuBuffer allocated = createDeviceBuffer(byteSize, usageFlags);
+        VulkanDebugUtils.nameBuffer(device, allocated.buffer(), "pool/" + pool.shaderBindingName());
+        arenaPools.put(pool, allocated);
     }
 
     @Override
@@ -600,7 +605,7 @@ public final class VmaVulkanRuntime
         if (stagingBelt == null) {
             stagingBelt = new RingStagingBelt(
                     RingStagingBelt.DEFAULT_SLAB_BYTES,
-                    new VmaStagingSlabOps(allocator, () -> activeFlushCmd));
+                    new VmaStagingSlabOps(device, allocator, () -> activeFlushCmd));
         }
         return stagingBelt;
     }
@@ -688,6 +693,8 @@ public final class VmaVulkanRuntime
         int h = vr.sizing().height();
         GpuImage color = createImageWithViews(EngineGraphResource.OUT_COLOR.defaultFormat(), w, h, 1, false);
         GpuImage depth = createImageWithViews(EngineGraphResource.OUT_DEPTH.defaultFormat(), w, h, 1, false);
+        VulkanDebugUtils.nameImage(device, color.image(), "uOutColor");
+        VulkanDebugUtils.nameImage(device, depth.image(), "uOutDepth");
         viewportResources = vr.withOverlayImages(color, depth);
         viewportImagesInitialized = false;
         return viewportResources;
@@ -919,6 +926,7 @@ public final class VmaVulkanRuntime
             }
             long image = pImg.get(0);
             long allocation = pAlloc.get(0);
+            VulkanDebugUtils.nameImage(device, image, "uClipmapVolume3D");
             long view = 0L;
             long linearSampler = 0L;
             long maxSampler = 0L;

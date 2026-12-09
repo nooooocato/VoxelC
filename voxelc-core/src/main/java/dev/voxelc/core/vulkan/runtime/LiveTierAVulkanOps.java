@@ -107,6 +107,8 @@ final class LiveTierAVulkanOps implements VulkanTierAArrayBackend.VulkanOps {
             }
             long image = pImg.get(0);
             long alloc = pAlloc.get(0);
+            VulkanDebugUtils.nameImage(device, image,
+                    "tierA/" + key.kind() + "_" + key.width() + "x" + key.height());
 
             VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)

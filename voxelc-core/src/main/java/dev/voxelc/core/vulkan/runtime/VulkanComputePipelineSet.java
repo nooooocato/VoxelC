@@ -508,6 +508,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                         "vkCreateComputePipelines failed for " + passId + " with VkResult " + err);
             }
             long pipeline = pPipeline.get(0);
+            VulkanDebugUtils.namePipeline(device, pipeline, "pipeline/" + passId.name());
             if (collectedIsaReports != null && spirv != null) {
                 try {
                     List<PipelineExecutableReport> passReports = PipelineExecutableInspector.captureReportsIfEnabled(

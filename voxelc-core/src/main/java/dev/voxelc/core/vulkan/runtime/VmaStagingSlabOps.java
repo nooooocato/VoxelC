@@ -10,6 +10,7 @@ import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDevice;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -26,10 +27,12 @@ final class VmaStagingSlabOps implements RingStagingBelt.SlabOps {
 
     private static final int MAX_COPY_REGIONS_PER_BATCH = 512;
 
+    private final VkDevice device;
     private final long allocator;
     private final Supplier<VkCommandBuffer> activeFlushCmdSupplier;
 
-    VmaStagingSlabOps(long allocator, Supplier<VkCommandBuffer> activeFlushCmdSupplier) {
+    VmaStagingSlabOps(VkDevice device, long allocator, Supplier<VkCommandBuffer> activeFlushCmdSupplier) {
+        this.device = device;
         this.allocator = allocator;
         this.activeFlushCmdSupplier = Objects.requireNonNull(activeFlushCmdSupplier, "activeFlushCmdSupplier");
     }
@@ -90,6 +93,8 @@ final class VmaStagingSlabOps implements RingStagingBelt.SlabOps {
             if (err != VK10.VK_SUCCESS) {
                 throw new IllegalStateException("vmaCreateBuffer (ring staging) failed with VkResult " + err);
             }
+            VulkanDebugUtils.nameBuffer(device, pBuf.get(0),
+                    initialSrc != null ? "stagingOverflow" : "stagingSlab");
             int intSize = Math.toIntExact(byteSize);
             ByteBuffer mapped = MemoryUtil.memByteBuffer(outInfo.pMappedData(), intSize)
                     .order(ByteOrder.LITTLE_ENDIAN);

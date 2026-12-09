@@ -310,26 +310,30 @@ public final class AsyncTransferUploadDispatcher implements AutoCloseable {
                             .sType(VK10.VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
                             .flags(VK10.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
                     VK10.vkBeginCommandBuffer(transferCmd, beginInfo);
+                    boolean labeled = VulkanDebugUtils.beginLabel(transferCmd, "AsyncTransfer");
+                    try {
+                        VkBufferCopy.Buffer region = VkBufferCopy.calloc(1, stack);
+                        region.get(0).srcOffset(0L).dstOffset(dstOffset).size(len);
+                        VK10.vkCmdCopyBuffer(transferCmd, staging.buffer(), dstBuffer, region);
 
-                    VkBufferCopy.Buffer region = VkBufferCopy.calloc(1, stack);
-                    region.get(0).srcOffset(0L).dstOffset(dstOffset).size(len);
-                    VK10.vkCmdCopyBuffer(transferCmd, staging.buffer(), dstBuffer, region);
-
-                    if (emitQfotRelease) {
-                        VkBufferMemoryBarrier2.Buffer barrier = VkBufferMemoryBarrier2.calloc(1, stack);
-                        barrier.get(0)
-                                .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
-                                .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
-                                .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
-                                .dstStageMask(VK13.VK_PIPELINE_STAGE_2_NONE)
-                                .dstAccessMask(VK13.VK_ACCESS_2_NONE)
-                                .srcQueueFamilyIndex(transferFamily)
-                                .dstQueueFamilyIndex(graphicsFamily)
-                                .buffer(dstBuffer).offset(dstOffset).size(len);
-                        VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
-                                .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
-                                .pBufferMemoryBarriers(barrier);
-                        VulkanSync2.cmdPipelineBarrier2(transferCmd, dep);
+                        if (emitQfotRelease) {
+                            VkBufferMemoryBarrier2.Buffer barrier = VkBufferMemoryBarrier2.calloc(1, stack);
+                            barrier.get(0)
+                                    .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                                    .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_NONE)
+                                    .dstAccessMask(VK13.VK_ACCESS_2_NONE)
+                                    .srcQueueFamilyIndex(transferFamily)
+                                    .dstQueueFamilyIndex(graphicsFamily)
+                                    .buffer(dstBuffer).offset(dstOffset).size(len);
+                            VkDependencyInfo dep = VkDependencyInfo.calloc(stack)
+                                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                                    .pBufferMemoryBarriers(barrier);
+                            VulkanSync2.cmdPipelineBarrier2(transferCmd, dep);
+                        }
+                    } finally {
+                        VulkanDebugUtils.endLabel(transferCmd, labeled);
                     }
                     VK10.vkEndCommandBuffer(transferCmd);
 
@@ -359,6 +363,7 @@ public final class AsyncTransferUploadDispatcher implements AutoCloseable {
             if (!(graphicsCmd instanceof VkCommandBuffer cmd)) {
                 return;
             }
+            boolean labeled = VulkanDebugUtils.beginLabel(cmd, "AsyncTransferAcquire");
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 VkBufferMemoryBarrier2.Buffer barrier = VkBufferMemoryBarrier2.calloc(1, stack);
                 barrier.get(0)
@@ -374,6 +379,8 @@ public final class AsyncTransferUploadDispatcher implements AutoCloseable {
                         .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                         .pBufferMemoryBarriers(barrier);
                 VulkanSync2.cmdPipelineBarrier2(cmd, dep);
+            } finally {
+                VulkanDebugUtils.endLabel(cmd, labeled);
             }
         }
 

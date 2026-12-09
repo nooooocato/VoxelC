@@ -88,8 +88,11 @@ public final class ClientCaptureService {
         this.framePipeline.gpuSession().setFrameLifecycleHook(new GpuFrameLifecycleHook() {
             @Override
             public void onGpuInitialized(VmaVulkanRuntime runtime) {
-                if (captureCoordinator == null && runtime != null) {
-                    captureCoordinator = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle());
+                if (runtime != null) {
+                    vvlTracker.attachDebugMessengerIfSupported(runtime.device());
+                    if (captureCoordinator == null) {
+                        captureCoordinator = FrameCaptureCoordinator.forVmaAllocator(runtime.allocatorHandle());
+                    }
                 }
             }
 

@@ -57,6 +57,11 @@ public final class WorldStreamingScheduler {
     private double pollDirY;
     private double pollDirZ;
     private final ChunkResidencyTable.DirtyEntryVisitor pollVisitor = this::visitDirtyForPoll;
+    private final ChunkResidencyTable.ResidentLodPredicate lodReconcilePredicate = this::needsLodTransition;
+    private double lastReconcileCamX = Double.NaN;
+    private double lastReconcileCamY = Double.NaN;
+    private double lastReconcileCamZ = Double.NaN;
+    private float lastReconcileR0 = Float.NaN;
 
     public WorldStreamingScheduler() {
         this(new ChunkResidencyTable(), new VelocityPredictor());
@@ -97,6 +102,41 @@ public final class WorldStreamingScheduler {
         if (clipmapRingRadiiBlocks != null && clipmapRingRadiiBlocks.length >= 6) {
             this.lodRingRadiiBlocks = clipmapRingRadiiBlocks;
         }
+        reconcileResidentLodsIfMoved();
+    }
+
+    /** Re-queues settled sections whose hysteresis-guarded Clipmap target LOD changed after camera motion or ring resize. */
+    public int reconcileResidentLodsIfMoved() {
+        float currentR0 = lodRingRadiiBlocks != null && lodRingRadiiBlocks.length > 0 ? lodRingRadiiBlocks[0] : 0.0f;
+        boolean ringsChanged = Float.isNaN(lastReconcileR0) || Math.abs(currentR0 - lastReconcileR0) > 1.0f;
+        boolean movedEnough = Double.isNaN(lastReconcileCamX);
+        if (!movedEnough) {
+            double dx = camX - lastReconcileCamX;
+            double dy = camY - lastReconcileCamY;
+            double dz = camZ - lastReconcileCamZ;
+            movedEnough = (dx * dx + dy * dy + dz * dz) >= 4.0;
+        }
+        if (!ringsChanged && !movedEnough) {
+            return 0;
+        }
+        lastReconcileCamX = camX;
+        lastReconcileCamY = camY;
+        lastReconcileCamZ = camZ;
+        lastReconcileR0 = currentR0;
+        return residency.reDirtyMismatchedLods(lodReconcilePredicate);
+    }
+
+    private boolean needsLodTransition(long key, byte residentLod, boolean isEmpty) {
+        int sx = ChunkResidencyTable.unpackX(key);
+        int sy = ChunkResidencyTable.unpackY(key);
+        int sz = ChunkResidencyTable.unpackZ(key);
+        double dx = (sx << 4) + 8.0 - camX;
+        double dy = (sy << 4) + 8.0 - camY;
+        double dz = (sz << 4) + 8.0 - camZ;
+        double dist3dBlocks = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        int current = residentLod & 0x7;
+        int target = selectTargetLod(dist3dBlocks, current) & 0x7;
+        return isEmpty ? (target < current) : (target != current);
     }
 
     /** Records that chunk column {@code (chunkX, chunkZ)} loaded with sections {@code [minSecY..maxSecY]}. */
@@ -159,6 +199,10 @@ public final class WorldStreamingScheduler {
     /** Resets residency and flight velocity predictor on world/dimension switch. */
     public long onWorldReset() {
         velocityPredictor.reset();
+        lastReconcileCamX = Double.NaN;
+        lastReconcileCamY = Double.NaN;
+        lastReconcileCamZ = Double.NaN;
+        lastReconcileR0 = Float.NaN;
         return residency.resetWorld();
     }
 

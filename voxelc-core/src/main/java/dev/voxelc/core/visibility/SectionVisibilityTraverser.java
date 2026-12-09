@@ -267,7 +267,7 @@ public final class SectionVisibilityTraverser {
             float minY = (float) ((sy << 4) - camY);
             float minZ = (float) ((sz << 4) - camZ);
             if (lod > 0) {
-                float extent = (float) (16 << Math.min(lod, 7));
+                float extent = lod <= 4 ? 16.0f : (float) (16 << Math.min(lod, 7));
                 if (SectionFrustumCuller.intersectsRelativeBox(frustumPlanes, minX, minY, minZ, extent)) {
                     outCount = emitSlotWithContinuations(arena, bound, slot, stamp, false, outSlots, outCount);
                 }

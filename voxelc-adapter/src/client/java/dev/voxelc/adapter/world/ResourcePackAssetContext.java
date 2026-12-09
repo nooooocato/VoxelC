@@ -38,6 +38,7 @@ public final class ResourcePackAssetContext {
     private final Custom3DModelCache custom3DModels = new Custom3DModelCache();
     private final AtomicLong reloadGeneration = new AtomicLong(0L);
     private volatile BlockStateDescriptorTable blockStateDescriptors = BlockStateDescriptorTable.EMPTY;
+    private volatile boolean blockStateDescriptorsHasMaterials = true;
 
     private ResourcePackAssetContext(
             BlockProfileRegistry blockProfiles,
@@ -123,12 +124,22 @@ public final class ResourcePackAssetContext {
 
     /** Returns the reload-baked flat primitive {@link BlockStateDescriptorTable} (FR-2). */
     public BlockStateDescriptorTable blockStateDescriptors() {
+        if (!blockStateDescriptorsHasMaterials && BlockStateDescriptorBaker.isClientModelSetReady()) {
+            synchronized (this) {
+                if (!blockStateDescriptorsHasMaterials && BlockStateDescriptorBaker.isClientModelSetReady()) {
+                    setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
+                            blockMaterials, null, activeLodTable(), blockStateLookups));
+                    blockStateDescriptorsHasMaterials = true;
+                }
+            }
+        }
         return blockStateDescriptors;
     }
 
     /** Installs a freshly baked {@link BlockStateDescriptorTable} after resource reload. */
     public void setBlockStateDescriptors(BlockStateDescriptorTable descriptors) {
         this.blockStateDescriptors = descriptors != null ? descriptors : BlockStateDescriptorTable.EMPTY;
+        this.blockStateDescriptorsHasMaterials = true;
     }
 
     /** Returns the number of resource-pack reloads executed on this context. */
@@ -140,8 +151,10 @@ public final class ResourcePackAssetContext {
     public void loadInitialFromClient() {
         microLodLoader.reloadFromClient();
         modelPrototypeScanner.reloadFromClient();
+        boolean ready = BlockStateDescriptorBaker.isClientModelSetReady();
         setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
                 blockMaterials, null, activeLodTable(), blockStateLookups));
+        blockStateDescriptorsHasMaterials = ready;
     }
 
     /**
@@ -174,8 +187,10 @@ public final class ResourcePackAssetContext {
         } else {
             lodResult = microLodLoader.reloadFromClient();
         }
+        boolean ready = BlockStateDescriptorBaker.isClientModelSetReady();
         setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
                 blockMaterials, null, activeLodTable(), blockStateLookups));
+        blockStateDescriptorsHasMaterials = ready;
         reloadGeneration.incrementAndGet();
         return lodResult;
     }

@@ -17,6 +17,7 @@ import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.CardinalLighting;
+import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
@@ -84,8 +85,23 @@ public final class RenderpearlCameraExtractor {
             float forwardZ,
             Matrix4f viewRotation,
             float lodFocalGain,
-            boolean netherEntityLight
+            boolean netherEntityLight,
+            boolean cameraSubmergedFog
     ) {
+        public CapturedCameraFrame(
+                Matrix4f camRelViewProj,
+                double camPosX, double camPosY, double camPosZ,
+                int viewportWidth, int viewportHeight,
+                float fogR, float fogG, float fogB, float fogA,
+                float fogEnvStart, float fogEnvEnd, float fogRenderStart, float fogRenderEnd,
+                float skyEnd, float cloudEnd, float depthFar,
+                float forwardX, float forwardY, float forwardZ,
+                Matrix4f viewRotation, float lodFocalGain, boolean netherEntityLight) {
+            this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
+                    fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
+                    skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ,
+                    viewRotation, lodFocalGain, netherEntityLight, fogEnvEnd < 128.0f);
+        }
         public CapturedCameraFrame {
             Objects.requireNonNull(camRelViewProj, "camRelViewProj");
             camRelViewProj = new Matrix4f(camRelViewProj);
@@ -323,6 +339,7 @@ public final class RenderpearlCameraExtractor {
         float projP11 = Math.abs(proj.m11());
         float lodFocalGain = FrameUniformsLayout.computeLodFocalGain(projP11);
         boolean netherEntityLight = resolveNetherEntityLight();
+        boolean cameraSubmergedFog = cameraState.fogType != null && cameraState.fogType != FogType.NONE;
         return new CapturedCameraFrame(
                 combined,
                 px, py, pz,
@@ -334,7 +351,8 @@ public final class RenderpearlCameraExtractor {
                 forward.x(), forward.y(), forward.z(),
                 viewRot,
                 lodFocalGain,
-                netherEntityLight
+                netherEntityLight,
+                cameraSubmergedFog
         );
     }
 
@@ -595,6 +613,9 @@ public final class RenderpearlCameraExtractor {
         );
     }
 
+    /** Large fog distance sentinel effectively disabling Vanilla render-distance fog when Clipmap LOD is active. */
+    public static final float LOD_SUPPRESSED_FOG_DISTANCE = 1.0e6f;
+
     /**
      * Builds an 80-byte {@link ShadingUniformsLayout.ShadingUniforms} from a captured camera frame.
      *
@@ -602,6 +623,16 @@ public final class RenderpearlCameraExtractor {
      * @return immutable {@link ShadingUniformsLayout.ShadingUniforms}
      */
     public static ShadingUniformsLayout.ShadingUniforms buildShadingUniforms(CapturedCameraFrame frame) {
+        return buildShadingUniforms(frame, false);
+    }
+
+    /**
+     * Builds an 80-byte {@link ShadingUniformsLayout.ShadingUniforms} from a captured camera frame,
+     * optionally suppressing Vanilla render-distance fog (and Overworld clear-air distance haze)
+     * when Clipmap terrain LOD is active while preserving gameplay/submerged/Nether environmental fog.
+     */
+    public static ShadingUniformsLayout.ShadingUniforms buildShadingUniforms(
+            CapturedCameraFrame frame, boolean disableVanillaRenderFog) {
         Objects.requireNonNull(frame, "frame");
         ShadingUniformsLayout.ShadingUniforms defaults = ShadingUniformsLayout.vanillaOverworldDefaults();
         float shadePosX = defaults.shadePosX();
@@ -610,6 +641,9 @@ public final class RenderpearlCameraExtractor {
         float shadeNegY = defaults.shadeNegY();
         float shadePosZ = defaults.shadePosZ();
         float shadeNegZ = defaults.shadeNegZ();
+        boolean cameraInClearAir = !frame.netherEntityLight()
+                && !frame.cameraSubmergedFog()
+                && frame.fogEnvEnd() >= 64.0f;
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.level != null) {
@@ -626,9 +660,21 @@ public final class RenderpearlCameraExtractor {
         } catch (Throwable _) {
             // Headless unit test without Minecraft client singleton.
         }
+        float fogEnvStart = frame.fogEnvStart();
+        float fogEnvEnd = frame.fogEnvEnd();
+        float fogRenderStart = frame.fogRenderStart();
+        float fogRenderEnd = frame.fogRenderEnd();
+        if (disableVanillaRenderFog) {
+            fogRenderStart = LOD_SUPPRESSED_FOG_DISTANCE;
+            fogRenderEnd = LOD_SUPPRESSED_FOG_DISTANCE;
+            if (cameraInClearAir) {
+                fogEnvStart = LOD_SUPPRESSED_FOG_DISTANCE;
+                fogEnvEnd = LOD_SUPPRESSED_FOG_DISTANCE;
+            }
+        }
         return new ShadingUniformsLayout.ShadingUniforms(
                 frame.fogR(), frame.fogG(), frame.fogB(), frame.fogA(),
-                frame.fogEnvStart(), frame.fogEnvEnd(), frame.fogRenderStart(), frame.fogRenderEnd(),
+                fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
                 frame.skyEnd(), frame.cloudEnd(), 1.0f, defaults.nearClip(),
                 shadePosX, shadeNegX, shadePosY, shadeNegY,
                 shadePosZ, shadeNegZ, frame.depthFar(), defaults.ambientMin()

@@ -21,6 +21,7 @@ public final class BlockStateDescriptorTable {
     private final byte[] lodProfileId;
     private final byte[] opaqueRatioU8;
     private final int[] lodProxyMaterialId;
+    private final int[] sideProxyMaterialId;
     private final int[] overlayMaterialId;
     private final int[] proxyArgb;
     private final byte[] floraHeightAndRough;
@@ -32,6 +33,7 @@ public final class BlockStateDescriptorTable {
             byte[] lodProfileId,
             byte[] opaqueRatioU8,
             int[] lodProxyMaterialId,
+            int[] sideProxyMaterialId,
             int[] overlayMaterialId,
             int[] proxyArgb,
             byte[] floraHeightAndRough) {
@@ -41,6 +43,7 @@ public final class BlockStateDescriptorTable {
         this.lodProfileId = lodProfileId;
         this.opaqueRatioU8 = opaqueRatioU8;
         this.lodProxyMaterialId = lodProxyMaterialId;
+        this.sideProxyMaterialId = sideProxyMaterialId;
         this.overlayMaterialId = overlayMaterialId;
         this.proxyArgb = proxyArgb;
         this.floraHeightAndRough = floraHeightAndRough;
@@ -81,9 +84,14 @@ public final class BlockStateDescriptorTable {
         return (stateId >= 0 && stateId < size) ? ((opaqueRatioU8[stateId] & 0xFF) * (1.0f / 255.0f)) : 0.0f;
     }
 
-    /** @return Stream 0 {@code MaterialTable} ID used for {@code LOD 1..5} macro-voxel proxies. */
+    /** @return Stream 0 {@code MaterialTable} ID used for {@code LOD 1..5} macro-voxel top/default proxies. */
     public int lodProxyMaterialId(int stateId) {
         return (stateId >= 0 && stateId < size) ? lodProxyMaterialId[stateId] : 0;
+    }
+
+    /** @return Stream 0 {@code MaterialTable} ID used for {@code LOD 1..5} horizontal side faces (e.g. log bark, grass side). */
+    public int sideProxyMaterialId(int stateId) {
+        return (stateId >= 0 && stateId < size) ? sideProxyMaterialId[stateId] : 0;
     }
 
     /** @return dual-layer overlay material ID (e.g. grass-side biome overlay). */
@@ -125,6 +133,7 @@ public final class BlockStateDescriptorTable {
         private byte[] lodProfileId;
         private byte[] opaqueRatioU8;
         private int[] lodProxyMaterialId;
+        private int[] sideProxyMaterialId;
         private int[] overlayMaterialId;
         private int[] proxyArgb;
         private byte[] floraHeightAndRough;
@@ -136,6 +145,7 @@ public final class BlockStateDescriptorTable {
             this.lodProfileId = new byte[cap];
             this.opaqueRatioU8 = new byte[cap];
             this.lodProxyMaterialId = new int[cap];
+            this.sideProxyMaterialId = new int[cap];
             this.overlayMaterialId = new int[cap];
             this.proxyArgb = new int[cap];
             this.floraHeightAndRough = new byte[cap];
@@ -152,6 +162,22 @@ public final class BlockStateDescriptorTable {
                 int argb,
                 float avgHeightBlocks,
                 float roughness) {
+            return set(stateId, flagBits, emission4, profileId4, opaqueRatio,
+                    proxyMatId, proxyMatId, overlayMatId, argb, avgHeightBlocks, roughness);
+        }
+
+        public Builder set(
+                int stateId,
+                int flagBits,
+                int emission4,
+                int profileId4,
+                float opaqueRatio,
+                int proxyMatId,
+                int sideProxyMatId,
+                int overlayMatId,
+                int argb,
+                float avgHeightBlocks,
+                float roughness) {
             if (stateId < 0) {
                 throw new IllegalArgumentException("stateId must be >= 0, got " + stateId);
             }
@@ -164,6 +190,7 @@ public final class BlockStateDescriptorTable {
             lodProfileId[stateId] = (byte) Math.clamp(profileId4, 0, 15);
             opaqueRatioU8[stateId] = (byte) Math.clamp(Math.round(opaqueRatio * 255.0f), 0, 255);
             lodProxyMaterialId[stateId] = proxyMatId & 0xFFFF;
+            this.sideProxyMaterialId[stateId] = sideProxyMatId & 0xFFFF;
             overlayMaterialId[stateId] = overlayMatId & 0xFFFF;
             proxyArgb[stateId] = argb;
             int h4 = Math.clamp(Math.round(avgHeightBlocks * 15.0f), 0, 15);
@@ -182,6 +209,7 @@ public final class BlockStateDescriptorTable {
             lodProfileId = Arrays.copyOf(lodProfileId, next);
             opaqueRatioU8 = Arrays.copyOf(opaqueRatioU8, next);
             lodProxyMaterialId = Arrays.copyOf(lodProxyMaterialId, next);
+            sideProxyMaterialId = Arrays.copyOf(sideProxyMaterialId, next);
             overlayMaterialId = Arrays.copyOf(overlayMaterialId, next);
             proxyArgb = Arrays.copyOf(proxyArgb, next);
             floraHeightAndRough = Arrays.copyOf(floraHeightAndRough, next);
@@ -195,6 +223,7 @@ public final class BlockStateDescriptorTable {
                     Arrays.copyOf(lodProfileId, size),
                     Arrays.copyOf(opaqueRatioU8, size),
                     Arrays.copyOf(lodProxyMaterialId, size),
+                    Arrays.copyOf(sideProxyMaterialId, size),
                     Arrays.copyOf(overlayMaterialId, size),
                     Arrays.copyOf(proxyArgb, size),
                     Arrays.copyOf(floraHeightAndRough, size));

@@ -42,6 +42,8 @@ public enum ConfigKey {
             fBits(1.0f), fBits(0.25f), fBits(4.0f), ReloadImpact.NONE, Layers.PACK_RUNTIME, false),
     CLIPMAP_MAX_LOD("clipmapMaxLod", "clipmapLod.maxLod", Kind.INT, 5, 0, 5,
             ReloadImpact.NONE, Layers.SOLVER_RUNTIME, false),
+    CLIPMAP_DISABLE_VANILLA_FOG("clipmapDisableVanillaFog", "clipmapLod.disableVanillaFog", Kind.BOOL, 1, 0, 1,
+            ReloadImpact.NONE, Layers.RUNTIME, false),
     QUAD_ARENA_CAPACITY_SLOTS("quadArenaCapacitySlots", "arena.quadCapacitySlots", Kind.INT,
             4_194_304, 1, 67_108_864, ReloadImpact.ARENA, Layers.SOLVER_STARTUP, false),
     MAX_RESIDENT_SECTIONS("maxResidentSections", "arena.maxResidentSections", Kind.INT,

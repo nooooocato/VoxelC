@@ -8,6 +8,7 @@ import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.streaming.ChunkResidencyTable;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.nio.ByteBuffer;
@@ -322,6 +323,139 @@ final class ClipmapLodAndDownsamplerTest {
         byte[] evilLz4 = new byte[32];
         Arrays.fill(evilLz4, (byte) 0xFF);
         assertThrows(IllegalArgumentException.class, () -> VclodCodec.lz4Decompress(evilLz4, 16));
+    }
+
+    @Test
+    void worldStreamingSchedulerRefinesResidentAndCoarseEmptySectionsWhenCameraApproaches() {
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 32, ConfigKey.LAYER_SESSION);
+        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 5, ConfigKey.LAYER_SESSION);
+        ClipmapLodManager mgr = new ClipmapLodManager();
+        mgr.updateFrame(cfg, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320, null);
+        float r0 = mgr.ringOuterRadiusBlocks(0);
+
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        scheduler.setLodRingSelector(mgr::selectLodWithHysteresis);
+        float[] radii = {
+                mgr.ringOuterRadiusBlocks(0), mgr.ringOuterRadiusBlocks(1), mgr.ringOuterRadiusBlocks(2),
+                mgr.ringOuterRadiusBlocks(3), mgr.ringOuterRadiusBlocks(4), mgr.ringOuterRadiusBlocks(5)
+        };
+        scheduler.updateCamera(0.0, 64.0, 0.0, 0.016, radii);
+
+        int farSecX = (int) Math.ceil((r0 + 80.0) / 16.0);
+        long solidKey = ChunkResidencyTable.packSectionPos(farSecX, 4, 0);
+        long emptyCoarseKey = ChunkResidencyTable.packSectionPos(farSecX, 5, 0);
+
+        scheduler.onSectionDirty(farSecX, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(farSecX, 5, 0, ChunkResidencyTable.DIRTY_GEO);
+        long[] keys = new long[4];
+        byte[] lods = new byte[4];
+        int[] flags = new int[4];
+        long[] gens = new long[4];
+        assertEquals(2, scheduler.pollNextBatch(4, keys, lods, flags, gens));
+        assertTrue(lods[0] >= 1 && lods[1] >= 1, "Far sections must stream initially at LOD >= 1");
+
+        // Mark both settled: one RESIDENT at LOD 1, one EMPTY at LOD 1.
+        assertTrue(scheduler.onSectionUploadOutcome(farSecX, 4, 0, (byte) 1, true, false));
+        assertTrue(scheduler.onSectionUploadOutcome(farSecX, 5, 0, (byte) 1, false, true));
+        assertEquals(0, scheduler.residency().dirtyCount());
+
+        // Move camera directly to farSecX: BOTH resident LOD 1 and coarse-empty LOD 1 MUST re-dirty and refine to LOD 0!
+        scheduler.updateCamera(farSecX * 16.0 + 8.0, 64.0, 8.0, 0.016, radii);
+        assertEquals(2, scheduler.residency().dirtyCount(),
+                "Approaching LOD 1 sections must re-queue both resident and coarse-empty entries for LOD 0 refinement");
+        assertTrue(scheduler.residency().hasGpuSlot(solidKey),
+                "Existing LOD 1 GPU slot must remain active during refinement to avoid void flashes");
+
+        int refined = scheduler.pollNextBatch(4, keys, lods, flags, gens);
+        assertEquals(2, refined);
+        assertEquals(0, lods[0], "Approached section must refine to LOD 0");
+        assertEquals(0, lods[1], "Approached coarse-empty section must refine to LOD 0");
+    }
+
+    @Test
+    void macroDownsamplerModeVotesMaterialsSeparatesWaterCanopyLogSidesAndSamplesExposedLight() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(16);
+        int grassId = 1;
+        int dirtId = 2;
+        int sandId = 3;
+        int waterId = 4;
+        int leavesId = 5;
+        int logId = 6;
+        int stoneId = 7;
+
+        b.set(grassId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 1.0f, 10, 11, 0, 0xFFE0E0E0, 0f, 0f);
+        b.set(dirtId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 12, 12, 0, 0xFF866043, 0f, 0f);
+        b.set(sandId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 13, 13, 0, 0xFFDBD3A0, 0f, 0f);
+        b.set(waterId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 0.85f, 14, 14, 0, 0xFFE0E0E0, 0f, 0f);
+        b.set(leavesId, BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 1, 0.70f, 15, 15, 0, 0xFFE0E0E0, 0f, 0f);
+        b.set(logId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.VERTICAL_COLUMN.mask(),
+                0, 0, 1.0f, 16, 17, 0, 0xFF6B4F2E, 0f, 0f); // top rings=16, bark side=17
+        b.set(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 18, 18, 0, 0xFF7D7D7D, 0f, 0f);
+        BlockStateDescriptorTable table = b.build();
+
+        // 1. 6 leaves + 2 logs in 2x2x2 crown -> canopy MUST win (with foliage tint, NOT brown logs!)
+        int[] crown = {logId, leavesId, leavesId, leavesId, logId, leavesId, leavesId, leavesId};
+        MacroVoxelDownsampler.MacroCell crownCell = MacroVoxelDownsampler.downsampleCell(
+                crown, null, 2, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF2255DD);
+        assertEquals(15, crownCell.materialId(), "Canopy leaves (6) must beat minority logs (2)");
+        assertEquals(0xFF2D8A2E, crownCell.topArgb(), "Canopy must receive foliageTintArgb");
+
+        // 2. Upright log trunk cell -> top=16 (rings), side=17 (bark)!
+        int[] trunk = {logId, 0, 0, 0, logId, 0, 0, 0};
+        MacroVoxelDownsampler.MacroCell trunkCell = MacroVoxelDownsampler.downsampleCell(
+                trunk, null, 2, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF2255DD);
+        assertEquals(16, trunkCell.materialId(), "Upright log top must use top rings material");
+        assertEquals(17, trunkCell.sideMaterialId(), "Upright log sides must use bark side material");
+
+        // 3. Coastal shallow ocean (4 sand at y=0, 4 water at y=1) -> water MUST win with blue waterTintArgb!
+        int[] oceanCellStates = {sandId, sandId, sandId, sandId, waterId, waterId, waterId, waterId};
+        MacroVoxelDownsampler.MacroCell oceanCell = MacroVoxelDownsampler.downsampleCell(
+                oceanCellStates, null, 2, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF2255DD);
+        assertTrue(oceanCell.isFluid());
+        assertEquals(14, oceanCell.materialId(), "Water on top must beat sand floor in coastal ocean");
+        assertTrue(oceanCell.topBiomeTinted(), "Water must be biome-tinted");
+        assertEquals(0xFF2255DD, oceanCell.topArgb(), "Water must carry waterTintArgb (never gray or yellow)");
+
+        // 4. Sunlit ocean snapshot where (8,8,8) is underwater/dark (light=0) but y=15..16 above water has sky=15:
+        int[] oceanHalo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] oceanLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    if (y <= 13) {
+                        oceanHalo[idx] = waterId;
+                        oceanLight[idx] = 0; // dark underwater interior at (8,8,8)!
+                    } else {
+                        oceanHalo[idx] = 0;
+                        oceanLight[idx] = (byte) 0xF0; // sky=15 above water
+                    }
+                }
+            }
+        }
+        VoxelSectionSnapshot oceanSnap = new VoxelSectionSnapshot(
+                0, 3, 0, 1L, 1L, false, oceanHalo, oceanLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection oceanSec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                oceanSnap, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF2255DD);
+        assertEquals(15, (oceanSec.uniformLight() >>> 4) & 0xF,
+                "Sunlit ocean must inherit sky=15 from exposed air above water, NOT 0 from dark (8,8,8)");
+        assertEquals(SectionVisibilityBuilder.ALL_VISIBLE, oceanSec.visibilityMask());
+
+        // 5. Buried 100%-solid stone underground section surrounded by solid stone halo -> 0 quads & NONE_VISIBLE!
+        int[] buriedHalo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(buriedHalo, stoneId);
+        VoxelSectionSnapshot buriedSnap = new VoxelSectionSnapshot(
+                0, -2, 0, 1L, 1L, false, buriedHalo,
+                new byte[VoxelSectionSnapshot.HALO_VOLUME], new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection buriedSec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                buriedSnap, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF2255DD);
+        assertEquals(0, buriedSec.quadCount(), "Completely buried solid rock section must cull all 6 halo-occluded faces");
+        assertEquals(SectionVisibilityBuilder.NONE_VISIBLE, buriedSec.visibilityMask(),
+                "Completely solid underground rock section must report NONE_VISIBLE");
     }
 
     private static byte[] wrapRawAsValidArchive(byte[] raw) {

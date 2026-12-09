@@ -94,6 +94,37 @@ class RenderpearlCameraExtractorTest {
     }
 
     @Test
+    void clipmapVanillaFogSuppressionDisablesClearOverworldFogWhilePreservingUnderwaterAndNetherFog() {
+        Matrix4f id = new Matrix4f();
+        // 1. Clear Overworld air (envEnd=256, renderEnd=256): both pushed out to LOD_SUPPRESSED_FOG_DISTANCE.
+        var overworld = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                id, 0, 64, 0, 1280, 720,
+                0.7f, 0.8f, 1.0f, 1.0f, 192.0f, 256.0f, 224.0f, 256.0f, 256.0f, 384.0f, 256.0f,
+                0, 0, -1, id, 1.0f, false);
+        var suppressed = RenderpearlCameraExtractor.buildShadingUniforms(overworld, true);
+        assertEquals(RenderpearlCameraExtractor.LOD_SUPPRESSED_FOG_DISTANCE, suppressed.fogRenderEnd());
+        assertEquals(RenderpearlCameraExtractor.LOD_SUPPRESSED_FOG_DISTANCE, suppressed.fogEnvEnd());
+
+        // 2. Underwater / blindness (envEnd=24 < 128): environmental fog preserved, render wall suppressed.
+        var underwater = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                id, 0, 50, 0, 1280, 720,
+                0.1f, 0.2f, 0.5f, 1.0f, 0.0f, 24.0f, 224.0f, 256.0f, 256.0f, 384.0f, 256.0f,
+                0, 0, -1, id, 1.0f, false);
+        var underwaterOut = RenderpearlCameraExtractor.buildShadingUniforms(underwater, true);
+        assertEquals(24.0f, underwaterOut.fogEnvEnd(), "Underwater environmental fog must be preserved");
+        assertEquals(RenderpearlCameraExtractor.LOD_SUPPRESSED_FOG_DISTANCE, underwaterOut.fogRenderEnd());
+
+        // 3. Nether (netherEntityLight=true): atmospheric environmental fog preserved, render wall suppressed.
+        var nether = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                id, 0, 64, 0, 1280, 720,
+                0.2f, 0.05f, 0.05f, 1.0f, 32.0f, 192.0f, 224.0f, 256.0f, 256.0f, 384.0f, 256.0f,
+                0, 0, -1, id, 1.0f, true);
+        var netherOut = RenderpearlCameraExtractor.buildShadingUniforms(nether, true);
+        assertEquals(192.0f, netherOut.fogEnvEnd(), "Nether atmospheric environmental fog must be preserved");
+        assertEquals(RenderpearlCameraExtractor.LOD_SUPPRESSED_FOG_DISTANCE, netherOut.fogRenderEnd());
+    }
+
+    @Test
     @Tag("integration")
     void directWorldAndHandUniformWritersAllocateZeroHeapBytesInSteadyState() {
         Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 256.0f, true);

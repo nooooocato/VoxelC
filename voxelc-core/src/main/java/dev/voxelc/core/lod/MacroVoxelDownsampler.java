@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.util.Arrays;
@@ -11,27 +12,22 @@ import java.util.Objects;
 /**
  * Optical non-bald Clipmap macro-voxel downsampler for {@code LOD 1..5} ({@code FR-5}).
  *
- * <p>Downsamples fine {@code N×N×N} block cells ({@code N = 1 << lod}, {@code lod ∈ [1..5]})
- * using {@link BlockStateDescriptorTable} flat SoA optical descriptors:
+ * <p>Downsamples fine {@code N×N×N} block cells ({@code N = 1 << lod}, {@code lod ∈ [1..4]} per
+ * single {@code 16×16×16} section) using {@link BlockStateDescriptorTable} flat SoA descriptors:
  * <ol>
- *   <li><b>Anisotropic Beer-Lambert canopy survival</b>: foliage accumulates
- *       {@code sigma_i = -ln(1 - min(alpha_i, 0.99))} with vertical/horizontal survival
- *       {@code A_bar >= tau(L)}, weighted-average canopy color, porosity AO {@code rho ∈ [1..3]},
- *       and {@code LOD 4..5} canopy-to-terrain splat when sparse;</li>
- *   <li><b>Vertical continuity ({@code >= N/2})</b>: tree trunks, bamboo, pillars, and waterfalls
- *       survive whenever any vertical column holds {@code >= max(1, N / 2)} column voxels, while
- *       blocks carrying both {@code FULL_OPAQUE_CUBE} and {@code VERTICAL_COLUMN} (e.g. horizontal
- *       logs) ALSO contribute to solid fill so horizontal roofs/floors never disappear;</li>
- *   <li><b>Coverage-weighted {@code +Y} surface-flora &amp; thin-overlay top-splat</b>:
- *       {@code w = 1 - exp(-kappa * sum(h_k * c_k))} blends wheat/flowers/tall-grass/snow/carpets
- *       into the ground top face and sets {@link QuadData#FLAG_FLORA_SPLAT};</li>
- *   <li><b>Night-village radiance &amp; special proxies</b>: preserves {@code lightEmission >= 4}
- *       emitted light, {@code GLASS_SHELL}, {@code PORTAL_EMISSIVE}, and {@code >64m}
- *       {@code STATIC_BE_PROXY};</li>
- *   <li><b>Shader-aligned material &amp; tint contract</b>: preserves base grass-side material ID
- *       for {@code blit_voxel.slang}'s dual-layer dirt+overlay compositing and sets
- *       {@code biomeTint = true} ONLY on biome-tinted or flora-splatted faces (preventing albedo
- *       double-multiplication on untinted stone/wood/dirt).</li>
+ *   <li><b>True per-material mode voting</b>: fixed primitive vote tables pick the true dominant
+ *       solid/fluid/canopy/column material with separate {@code top} and {@code side} material IDs
+ *       (preserving log bark vs top rings and grass top vs dual-layer grass side);</li>
+ *   <li><b>Anisotropic Beer-Lambert canopy survival</b>: leaves accumulate
+ *       {@code sigma_i = -ln(1 - min(alpha_i, 0.99))} and win over minority interior logs while
+ *       respecting biome-tinted vs untinted leaves (e.g. cherry/azalea);</li>
+ *   <li><b>Separate fluid resolution &amp; 3-channel biome tints</b>: grass, foliage, and water
+ *       receive independent biome tint resolvers so oceans render crisp biome blue rather than gray
+ *       or coastal yellow sand bleed;</li>
+ *   <li><b>18×18×18 halo boundary culling &amp; exposed-air light sampling</b>: culls hidden
+ *       inter-section solid/fluid seam faces (0 quads + {@code NONE_VISIBLE} for buried underground
+ *       rock) while keeping Nether caverns, long underground cave rivers, and epic overhangs fully
+ *       visible with accurate exposed sky/block lighting.</li>
  * </ol>
  */
 public final class MacroVoxelDownsampler {
@@ -42,31 +38,18 @@ public final class MacroVoxelDownsampler {
     /** Minimum block light emission preserved into far-field night village glow ({@code FR-5}). */
     public static final int NIGHT_VILLAGE_EMISSION_THRESHOLD = 4;
 
+    /** Default Overworld ocean blue fallback tint when callers omit an explicit water tint. */
+    public static final int DEFAULT_WATER_TINT_ARGB = 0xFF3F76E4;
+
     private static final int[] DIR_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] DIR_DY = {0, 0, 1, -1, 0, 0};
     private static final int[] DIR_DZ = {0, 0, 0, 0, 1, -1};
+    private static final int MAX_VOTE_BUCKETS = 16;
 
     private MacroVoxelDownsampler() {
     }
 
-    /**
-     * Optical summary of one downsampled {@code N×N×N} macro-voxel cell.
-     *
-     * @param solid             whether this macro-voxel emits opaque/proxy geometry
-     * @param materialId        Stream 0 {@code MaterialTable} material ID
-     * @param sideMaterialId    horizontal side-face material ID (retains base grass-side material for dual-layer tint)
-     * @param topArgb           packed {@code ARGB8} top-face color (pure tint when {@code topBiomeTinted && !floraSplatted},
-     *                          blended optical top albedo when {@code floraSplatted}, representative albedo for Volume3D)
-     * @param sideArgb          packed {@code ARGB8} horizontal side-face color (pure tint when {@code sideBiomeTinted})
-     * @param topBiomeTinted    whether the {@code +Y} face requires {@code QuadData.FLAG_BIOME_TINT}
-     * @param sideBiomeTinted   whether horizontal side faces require {@code QuadData.FLAG_BIOME_TINT}
-     * @param floraSplatted     {@code true} when {@link QuadData#FLAG_FLORA_SPLAT} must be set on {@code +Y}
-     * @param porosityAo        {@code 2}-bit Beer-Lambert canopy porosity AO in {@code [0..3]} ({@code 3} = full lit)
-     * @param emittedLight      preserved night-village radiance in {@code [0..15]}
-     * @param opacity           integrated optical opacity in {@code [0..1]} for {@code ClipmapVolume3D}
-     * @param skyVis            integrated sky visibility in {@code [0..1]} for {@code ClipmapVolume3D}
-     * @param volumeAlbedoArgb  true optical RGB albedo for {@code ClipmapVolume3D} texel packing
-     */
+    /** Optical summary of one downsampled {@code N×N×N} macro-voxel cell. */
     public record MacroCell(
             boolean solid,
             int materialId,
@@ -80,10 +63,22 @@ public final class MacroVoxelDownsampler {
             int emittedLight,
             float opacity,
             float skyVis,
-            int volumeAlbedoArgb
+            int volumeAlbedoArgb,
+            boolean isFluid
     ) {
+        /** Backward-compatible constructor defaulting {@code isFluid = false}. */
+        public MacroCell(
+                boolean solid, int materialId, int sideMaterialId,
+                int topArgb, int sideArgb,
+                boolean topBiomeTinted, boolean sideBiomeTinted, boolean floraSplatted,
+                int porosityAo, int emittedLight, float opacity, float skyVis, int volumeAlbedoArgb) {
+            this(solid, materialId, sideMaterialId, topArgb, sideArgb,
+                    topBiomeTinted, sideBiomeTinted, floraSplatted,
+                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, false);
+        }
+
         public static final MacroCell EMPTY = new MacroCell(
-                false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, 0, 0.0f, 1.0f, 0);
+                false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, 0, 0.0f, 1.0f, 0, false);
 
         /** Packs this cell into a single {@code R8G8B8A8_UNORM} {@code ClipmapVolume3D} texel. */
         public int toVolume3DTexelRgba8() {
@@ -112,8 +107,18 @@ public final class MacroVoxelDownsampler {
             int[] biomePalette,
             int biomePaletteCount,
             int maxEmittedLight,
-            int[] volume3DTexels
+            int[] volume3DTexels,
+            byte uniformLight,
+            short visibilityMask
     ) {
+        /** Backward-compatible constructor defaulting daylight uniform light and {@code ALL_VISIBLE}. */
+        public DownsampledSection(
+                int lodLevel, int[] packedVoxelQuads, int quadCount,
+                int[] biomePalette, int biomePaletteCount, int maxEmittedLight, int[] volume3DTexels) {
+            this(lodLevel, packedVoxelQuads, quadCount, biomePalette, biomePaletteCount,
+                    maxEmittedLight, volume3DTexels,
+                    (byte) (0xF0 | (maxEmittedLight & 0xF)), SectionVisibilityBuilder.ALL_VISIBLE);
+        }
     }
 
     /** Beer-Lambert canopy survival threshold {@code tau(L)} for Clipmap ring {@code lod ∈ [1..5]}. */
@@ -122,18 +127,29 @@ public final class MacroVoxelDownsampler {
         return 0.28f + 0.03f * (l - 1);
     }
 
-    /**
-     * Downsamples a complete {@code 18×18×18} {@link VoxelSectionSnapshot} into a single-section
-     * Clipmap {@code LOD 1..4} {@link DownsampledSection} (emitting {@code (16 >> lod)^3}
-     * macro-voxels whose coordinates match {@code quad_setup.slang}'s {@code 1 << lod} scaling
-     * strictly within the {@code 16×16×16} section bounds; {@code LOD 5} requires multi-section
-     * {@code 2×2×2} aggregation so single-section downsampling clamps at {@code LOD 4}).
-     */
+    /** Convenience overload sharing {@code biomeTintArgb} for grass/foliage and default water tint. */
     public static DownsampledSection downsampleSectionSnapshot(
             VoxelSectionSnapshot snapshot,
             int lodLevel,
             BlockStateDescriptorTable descriptors,
             int biomeTintArgb
+    ) {
+        return downsampleSectionSnapshot(
+                snapshot, lodLevel, descriptors, biomeTintArgb, biomeTintArgb, DEFAULT_WATER_TINT_ARGB);
+    }
+
+    /**
+     * Downsamples a complete {@code 18×18×18} {@link VoxelSectionSnapshot} into a single-section
+     * Clipmap {@code LOD 1..4} {@link DownsampledSection} with 3-channel biome tints, halo seam
+     * culling, exposed-air uniform lighting, and conservative cave visibility classification.
+     */
+    public static DownsampledSection downsampleSectionSnapshot(
+            VoxelSectionSnapshot snapshot,
+            int lodLevel,
+            BlockStateDescriptorTable descriptors,
+            int grassTintArgb,
+            int foliageTintArgb,
+            int waterTintArgb
     ) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
@@ -144,6 +160,7 @@ public final class MacroVoxelDownsampler {
         int[] cellStates = new int[slice * cellDim];
         int[] aboveStates = new int[slice];
         MacroCell[] grid = new MacroCell[4096];
+        int fullyOpaqueSolidCells = 0;
 
         for (int my = 0; my < cellsPerAxis; my++) {
             int baseY = my * cellDim;
@@ -152,35 +169,96 @@ public final class MacroVoxelDownsampler {
                 int baseZ = mz * cellDim;
                 for (int mx = 0; mx < cellsPerAxis; mx++) {
                     int baseX = mx * cellDim;
-                    boolean anyNonAir = false;
-                    for (int ly = 0; ly < cellDim; ly++) {
-                        int yOff = ly * slice;
-                        for (int lz = 0; lz < cellDim; lz++) {
-                            int zOff = yOff + lz * cellDim;
-                            for (int lx = 0; lx < cellDim; lx++) {
-                                int sid = snapshot.blockStateId(baseX + lx, baseY + ly, baseZ + lz);
-                                cellStates[zOff + lx] = sid;
-                                if (sid > 0) {
-                                    anyNonAir = true;
-                                }
-                            }
-                        }
-                    }
-                    if (!anyNonAir) {
+                    if (!copyCellStates(snapshot, baseX, baseY, baseZ, cellDim, slice, cellStates)) {
                         continue;
                     }
-                    for (int lz = 0; lz < cellDim; lz++) {
-                        int zOff = lz * cellDim;
-                        for (int lx = 0; lx < cellDim; lx++) {
-                            aboveStates[zOff + lx] = snapshot.blockStateId(baseX + lx, aboveY, baseZ + lz);
-                        }
+                    copyAboveStates(snapshot, baseX, aboveY, baseZ, cellDim, aboveStates);
+                    MacroCell cell = downsampleCell(
+                            cellStates, aboveStates, cellDim, lod, descriptors,
+                            grassTintArgb, foliageTintArgb, waterTintArgb);
+                    grid[(my << 8) | (mz << 4) | mx] = cell;
+                    if (cell.solid() && !cell.isFluid() && cell.opacity() >= 0.99f) {
+                        fullyOpaqueSolidCells++;
                     }
-                    grid[(my << 8) | (mz << 4) | mx] =
-                            downsampleCell(cellStates, aboveStates, cellDim, lod, descriptors, biomeTintArgb);
                 }
             }
         }
-        return emitMacroQuads(lod, grid);
+        int totalCells = cellsPerAxis * cellsPerAxis * cellsPerAxis;
+        short visMask = (fullyOpaqueSolidCells == totalCells)
+                ? SectionVisibilityBuilder.NONE_VISIBLE
+                : SectionVisibilityBuilder.ALL_VISIBLE;
+        return emitMacroQuadsInternal(lod, grid, cellsPerAxis, cellDim, snapshot, descriptors, visMask);
+    }
+
+    private static boolean copyCellStates(
+            VoxelSectionSnapshot snapshot, int baseX, int baseY, int baseZ,
+            int cellDim, int slice, int[] outStates) {
+        boolean anyNonAir = false;
+        for (int ly = 0; ly < cellDim; ly++) {
+            int yOff = ly * slice;
+            for (int lz = 0; lz < cellDim; lz++) {
+                int zOff = yOff + lz * cellDim;
+                for (int lx = 0; lx < cellDim; lx++) {
+                    int sid = snapshot.blockStateId(baseX + lx, baseY + ly, baseZ + lz);
+                    outStates[zOff + lx] = sid;
+                    if (sid > 0) {
+                        anyNonAir = true;
+                    }
+                }
+            }
+        }
+        return anyNonAir;
+    }
+
+    private static void copyAboveStates(
+            VoxelSectionSnapshot snapshot, int baseX, int aboveY, int baseZ, int cellDim, int[] outAbove) {
+        for (int lz = 0; lz < cellDim; lz++) {
+            int zOff = lz * cellDim;
+            for (int lx = 0; lx < cellDim; lx++) {
+                outAbove[zOff + lx] = snapshot.blockStateId(baseX + lx, aboveY, baseZ + lz);
+            }
+        }
+    }
+
+    /** Zero-allocation fixed-size mode voting table for material IDs within one macro-voxel cell. */
+    private static final class MatVoteTable {
+        final int[] topMats = new int[MAX_VOTE_BUCKETS];
+        final int[] sideMats = new int[MAX_VOTE_BUCKETS];
+        final int[] weights = new int[MAX_VOTE_BUCKETS];
+        final boolean[] biomeTinted = new boolean[MAX_VOTE_BUCKETS];
+        final boolean[] grassSide = new boolean[MAX_VOTE_BUCKETS];
+        int count;
+
+        void vote(int topMat, int sideMat, boolean tinted, boolean hasGrassSide, int weight) {
+            for (int i = 0; i < count; i++) {
+                if (topMats[i] == topMat && sideMats[i] == sideMat) {
+                    weights[i] += weight;
+                    biomeTinted[i] |= tinted;
+                    grassSide[i] |= hasGrassSide;
+                    return;
+                }
+            }
+            if (count < MAX_VOTE_BUCKETS) {
+                int idx = count++;
+                topMats[idx] = topMat;
+                sideMats[idx] = sideMat;
+                weights[idx] = weight;
+                biomeTinted[idx] = tinted;
+                grassSide[idx] = hasGrassSide;
+            }
+        }
+
+        int winnerIndex() {
+            int bestIdx = -1;
+            int bestW = -1;
+            for (int i = 0; i < count; i++) {
+                if (weights[i] > bestW || (weights[i] == bestW && grassSide[i] && bestIdx >= 0 && !grassSide[bestIdx])) {
+                    bestW = weights[i];
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
     }
 
     /** Mutable accumulator keeping {@link #downsampleCell} flat and low-NPath. */
@@ -190,8 +268,15 @@ public final class MacroVoxelDownsampler {
         final int vol;
         final int[] colVerticalCounts;
 
+        final MatVoteTable solidVotes = new MatVoteTable();
+        final MatVoteTable fluidVotes = new MatVoteTable();
+        final MatVoteTable canopyVotes = new MatVoteTable();
+        final MatVoteTable colVotes = new MatVoteTable();
+
         int solidCount;
+        int topLayerSolidCount;
         int fluidCount;
+        int topLayerFluidCount;
         int canopyCount;
         int glassCount;
         int portalCount;
@@ -201,17 +286,13 @@ public final class MacroVoxelDownsampler {
 
         double sigmaTotal;
         double canopyR, canopyG, canopyB;
-        int dominantSolidMat;
-        int dominantSolidCount;
-        boolean dominantSolidBiomeTinted;
-        boolean dominantHasGrassSide;
         double solidR, solidG, solidB;
-
-        int dominantCanopyMat;
-        int dominantColMat;
+        double fluidR, fluidG, fluidB;
         double colR, colG, colB;
         int colVoxelCount;
-        int dominantSpecialMat;
+
+        int dominantSpecialTopMat;
+        int dominantSpecialSideMat;
         int dominantSpecialArgb = 0xFF99CCFF;
 
         double floraWeightedSum;
@@ -238,6 +319,20 @@ public final class MacroVoxelDownsampler {
         }
     }
 
+    /** Convenience overload sharing {@code biomeTintArgb} for grass/foliage and default water tint. */
+    public static MacroCell downsampleCell(
+            int[] stateIds,
+            int[] aboveStateIds,
+            int cellDim,
+            int lodLevel,
+            BlockStateDescriptorTable descriptors,
+            int biomeTintArgb
+    ) {
+        return downsampleCell(
+                stateIds, aboveStateIds, cellDim, lodLevel, descriptors,
+                biomeTintArgb, biomeTintArgb, DEFAULT_WATER_TINT_ARGB);
+    }
+
     /**
      * Evaluates optical survival and surface-flora / overlay / canopy splatting for a single
      * {@code cellDim × cellDim × cellDim} block volume ({@code cellDim = 1 << lodLevel}).
@@ -248,7 +343,9 @@ public final class MacroVoxelDownsampler {
             int cellDim,
             int lodLevel,
             BlockStateDescriptorTable descriptors,
-            int biomeTintArgb
+            int grassTintArgb,
+            int foliageTintArgb,
+            int waterTintArgb
     ) {
         Objects.requireNonNull(stateIds, "stateIds");
         Objects.requireNonNull(descriptors, "descriptors");
@@ -258,18 +355,20 @@ public final class MacroVoxelDownsampler {
             throw new IllegalArgumentException("stateIds length " + stateIds.length + " < " + acc.vol);
         }
 
-        accumulateInteriorVoxels(acc, stateIds, lodLevel, descriptors, biomeTintArgb);
-        accumulateAboveLayer(acc, aboveStateIds, lodLevel, descriptors, biomeTintArgb);
-        return resolveMacroCell(acc, lodLevel, biomeTintArgb);
+        accumulateInteriorVoxels(acc, stateIds, lodLevel, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
+        accumulateAboveLayer(acc, aboveStateIds, lodLevel, descriptors, grassTintArgb, foliageTintArgb);
+        return resolveMacroCell(acc, lodLevel, grassTintArgb, foliageTintArgb, waterTintArgb);
     }
 
     private static void accumulateInteriorVoxels(
             CellAccum acc, int[] stateIds, int lodLevel,
-            BlockStateDescriptorTable descriptors, int biomeTintArgb) {
+            BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         int n = acc.n;
         int slice = acc.slice;
         for (int y = 0; y < n; y++) {
             int yBase = y * slice;
+            boolean isTopLayer = (y == n - 1);
             for (int z = 0; z < n; z++) {
                 int zBase = yBase + z * n;
                 for (int x = 0; x < n; x++) {
@@ -281,95 +380,105 @@ public final class MacroVoxelDownsampler {
                     if (BlockStateFlagBit.AIR.isSet(flags)) {
                         continue;
                     }
-                    classifyVoxel(acc, sid, flags, z * n + x, lodLevel, descriptors, biomeTintArgb);
+                    classifyVoxel(acc, sid, flags, z * n + x, isTopLayer, lodLevel,
+                            descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
                 }
             }
         }
     }
 
     private static void classifyVoxel(
-            CellAccum acc, int sid, int flags, int colIdx, int lodLevel,
-            BlockStateDescriptorTable descriptors, int biomeTintArgb) {
+            CellAccum acc, int sid, int flags, int colIdx, boolean isTopLayer, int lodLevel,
+            BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         int emit = descriptors.lightEmission(sid);
         if (emit >= NIGHT_VILLAGE_EMISSION_THRESHOLD && emit > acc.maxEmit) {
             acc.maxEmit = emit;
         }
-        int matId = descriptors.lodProxyMaterialId(sid);
+        int topMatId = descriptors.lodProxyMaterialId(sid);
+        int sideMatId = descriptors.sideProxyMaterialId(sid);
+        if (sideMatId == 0) {
+            sideMatId = topMatId;
+        }
         boolean biomeTinted = BlockStateFlagBit.BIOME_TINTED.isSet(flags);
         int rawArgb = descriptors.proxyArgb(sid);
-        int shadedArgb = biomeTinted ? multiplyArgb(rawArgb, biomeTintArgb) : rawArgb;
 
-        // Track vertical continuity independently so full-cube logs/pillars ALSO count toward solid fill (B3)!
+        // Track vertical continuity independently so full-cube logs/pillars ALSO count toward solid fill!
         if (BlockStateFlagBit.VERTICAL_COLUMN.isSet(flags)) {
             int c = ++acc.colVerticalCounts[colIdx];
             if (c > acc.maxVerticalCol) {
                 acc.maxVerticalCol = c;
             }
-            acc.dominantColMat = matId;
-            acc.colR += (shadedArgb >>> 16) & 0xFF;
-            acc.colG += (shadedArgb >>> 8) & 0xFF;
-            acc.colB += shadedArgb & 0xFF;
+            int colArgb = biomeTinted ? multiplyArgb(rawArgb, grassTintArgb) : rawArgb;
+            acc.colVotes.vote(topMatId, sideMatId, biomeTinted, false, 1);
+            acc.colR += (colArgb >>> 16) & 0xFF;
+            acc.colG += (colArgb >>> 8) & 0xFF;
+            acc.colB += colArgb & 0xFF;
             acc.colVoxelCount++;
         }
 
         if (BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
             acc.portalCount++;
             acc.maxEmit = Math.max(acc.maxEmit, 11);
-            acc.dominantSpecialMat = matId;
-            acc.dominantSpecialArgb = shadedArgb;
+            acc.dominantSpecialTopMat = topMatId;
+            acc.dominantSpecialSideMat = sideMatId;
+            acc.dominantSpecialArgb = rawArgb;
         } else if (BlockStateFlagBit.GLASS_SHELL.isSet(flags)) {
             acc.glassCount++;
-            if (acc.dominantSpecialMat == 0) {
-                acc.dominantSpecialMat = matId;
-                acc.dominantSpecialArgb = shadedArgb;
+            if (acc.dominantSpecialTopMat == 0) {
+                acc.dominantSpecialTopMat = topMatId;
+                acc.dominantSpecialSideMat = sideMatId;
+                acc.dominantSpecialArgb = rawArgb;
             }
         } else if (BlockStateFlagBit.STATIC_BE_PROXY.isSet(flags) && lodLevel >= 2) {
             acc.staticBeCount++;
-            if (acc.dominantSpecialMat == 0) {
-                acc.dominantSpecialMat = matId;
-                acc.dominantSpecialArgb = shadedArgb;
+            if (acc.dominantSpecialTopMat == 0) {
+                acc.dominantSpecialTopMat = topMatId;
+                acc.dominantSpecialSideMat = sideMatId;
+                acc.dominantSpecialArgb = rawArgb;
             }
         } else if (BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)) {
             acc.canopyCount++;
             float alpha = Math.clamp(descriptors.opaqueRatio(sid), 0.15f, 0.99f);
             acc.sigmaTotal += -Math.log(1.0 - alpha);
-            acc.dominantCanopyMat = matId;
-            acc.canopyR += (shadedArgb >>> 16) & 0xFF;
-            acc.canopyG += (shadedArgb >>> 8) & 0xFF;
-            acc.canopyB += shadedArgb & 0xFF;
-        } else if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
-                || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)) {
-            acc.addFlora(shadedArgb, descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
+            int leafArgb = biomeTinted ? multiplyArgb(rawArgb, foliageTintArgb) : rawArgb;
+            acc.canopyVotes.vote(topMatId, sideMatId, biomeTinted, false, 1);
+            acc.canopyR += (leafArgb >>> 16) & 0xFF;
+            acc.canopyG += (leafArgb >>> 8) & 0xFF;
+            acc.canopyB += leafArgb & 0xFF;
         } else if (BlockStateFlagBit.FLUID.isSet(flags)) {
             acc.fluidCount++;
-            if (acc.dominantSolidMat == 0) {
-                acc.dominantSolidMat = matId;
-                acc.dominantSolidBiomeTinted = biomeTinted;
+            if (isTopLayer) {
+                acc.topLayerFluidCount++;
             }
-            acc.solidR += (shadedArgb >>> 16) & 0xFF;
-            acc.solidG += (shadedArgb >>> 8) & 0xFF;
-            acc.solidB += shadedArgb & 0xFF;
+            int fluidArgb = biomeTinted ? multiplyArgb(rawArgb, waterTintArgb) : rawArgb;
+            acc.fluidVotes.vote(topMatId, sideMatId, biomeTinted, false, isTopLayer ? 2 : 1);
+            acc.fluidR += (fluidArgb >>> 16) & 0xFF;
+            acc.fluidG += (fluidArgb >>> 8) & 0xFF;
+            acc.fluidB += fluidArgb & 0xFF;
+        } else if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
+                || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)) {
+            int floraArgb = biomeTinted ? multiplyArgb(rawArgb, grassTintArgb) : rawArgb;
+            acc.addFlora(floraArgb, descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
         } else if (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
                 || descriptors.opaqueRatio(sid) >= 0.45f) {
             acc.solidCount++;
-            if (acc.dominantSolidMat == 0 || BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)
-                    || acc.solidCount > acc.dominantSolidCount) {
-                acc.dominantSolidMat = matId;
-                acc.dominantSolidCount = acc.solidCount;
-                acc.dominantSolidBiomeTinted = biomeTinted;
+            if (isTopLayer) {
+                acc.topLayerSolidCount++;
             }
-            if (BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags)) {
-                acc.dominantHasGrassSide = true;
-            }
-            acc.solidR += (shadedArgb >>> 16) & 0xFF;
-            acc.solidG += (shadedArgb >>> 8) & 0xFF;
-            acc.solidB += shadedArgb & 0xFF;
+            boolean hasGrassSide = BlockStateFlagBit.GRASS_SIDE_OVERLAY.isSet(flags);
+            int voteWeight = (isTopLayer && hasGrassSide) ? 2 : 1;
+            int solidArgb = biomeTinted ? multiplyArgb(rawArgb, grassTintArgb) : rawArgb;
+            acc.solidVotes.vote(topMatId, sideMatId, biomeTinted, hasGrassSide, voteWeight);
+            acc.solidR += (solidArgb >>> 16) & 0xFF;
+            acc.solidG += (solidArgb >>> 8) & 0xFF;
+            acc.solidB += solidArgb & 0xFF;
         }
     }
 
     private static void accumulateAboveLayer(
             CellAccum acc, int[] aboveStateIds, int lodLevel,
-            BlockStateDescriptorTable descriptors, int biomeTintArgb) {
+            BlockStateDescriptorTable descriptors, int grassTintArgb, int foliageTintArgb) {
         if (aboveStateIds == null || aboveStateIds.length < acc.slice) {
             return;
         }
@@ -384,87 +493,136 @@ public final class MacroVoxelDownsampler {
                 acc.maxEmit = emit;
             }
             int argb = descriptors.proxyArgb(sid);
-            if (BlockStateFlagBit.BIOME_TINTED.isSet(flags)) {
-                argb = multiplyArgb(argb, biomeTintArgb);
-            }
+            boolean tinted = BlockStateFlagBit.BIOME_TINTED.isSet(flags);
             if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
                     || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)) {
-                acc.addFlora(argb, descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
+                acc.addFlora(tinted ? multiplyArgb(argb, grassTintArgb) : argb,
+                        descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
             } else if (lodLevel >= 4 && BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)) {
+                int leafArgb = tinted ? multiplyArgb(argb, foliageTintArgb) : argb;
                 float alpha = Math.clamp(descriptors.opaqueRatio(sid), 0.15f, 0.99f);
                 acc.aboveCanopySigma += -Math.log(1.0 - alpha);
-                acc.aboveCanopyR += (argb >>> 16) & 0xFF;
-                acc.aboveCanopyG += (argb >>> 8) & 0xFF;
-                acc.aboveCanopyB += argb & 0xFF;
+                acc.aboveCanopyR += (leafArgb >>> 16) & 0xFF;
+                acc.aboveCanopyG += (leafArgb >>> 8) & 0xFF;
+                acc.aboveCanopyB += leafArgb & 0xFF;
                 acc.aboveCanopyCount++;
             }
         }
     }
 
-    private static MacroCell resolveMacroCell(CellAccum acc, int lodLevel, int biomeTintArgb) {
+    private static MacroCell resolveMacroCell(
+            CellAccum acc, int lodLevel, int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         int solidTotal = acc.solidCount + acc.fluidCount;
         float solidFill = (float) solidTotal / (float) acc.vol;
         float canopySurvival = (float) (1.0 - Math.exp(-acc.sigmaTotal / (double) acc.slice));
         float tau = canopyThresholdForLod(lodLevel);
         int verticalMin = Math.max(1, acc.n / 2);
 
+        // Canopy wins over minority interior tree logs (e.g. 6 leaves + 2 logs in a 2x2x2 crown).
+        if (acc.canopyCount > 0 && canopySurvival >= tau && acc.canopyCount > solidTotal) {
+            return buildCanopyMacroCell(acc, canopySurvival, foliageTintArgb);
+        }
         if (solidFill >= 0.25f) {
-            return buildSolidMacroCell(acc, solidTotal, solidFill, lodLevel, biomeTintArgb);
+            if (acc.fluidCount > 0
+                    && (acc.fluidCount >= acc.solidCount || acc.topLayerFluidCount > acc.topLayerSolidCount)) {
+                return buildFluidMacroCell(acc, solidFill, waterTintArgb);
+            }
+            return buildSolidMacroCell(acc, solidFill, lodLevel, grassTintArgb);
         }
         if (acc.canopyCount > 0 && canopySurvival >= tau) {
-            int avgCanopyArgb = packRgb(
-                    (int) Math.round(acc.canopyR / acc.canopyCount),
-                    (int) Math.round(acc.canopyG / acc.canopyCount),
-                    (int) Math.round(acc.canopyB / acc.canopyCount));
-            int porosityAo = Math.clamp(Math.round((1.0f - canopySurvival * 0.55f) * 3.0f), 1, 3);
-            return new MacroCell(
-                    true, acc.dominantCanopyMat, acc.dominantCanopyMat,
-                    biomeTintArgb, biomeTintArgb, true, true, false,
-                    porosityAo, acc.maxEmit, canopySurvival, 1.0f - canopySurvival * 0.7f, avgCanopyArgb);
+            return buildCanopyMacroCell(acc, canopySurvival, foliageTintArgb);
         }
         if (acc.maxVerticalCol >= verticalMin && acc.colVoxelCount > 0) {
-            int avgColArgb = packRgb(
-                    (int) Math.round(acc.colR / acc.colVoxelCount),
-                    (int) Math.round(acc.colG / acc.colVoxelCount),
-                    (int) Math.round(acc.colB / acc.colVoxelCount));
-            float vOpacity = Math.clamp((float) acc.maxVerticalCol / (float) acc.n, 0.45f, 1.0f);
-            return new MacroCell(
-                    true, acc.dominantColMat, acc.dominantColMat,
-                    0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
-                    2, acc.maxEmit, vOpacity, 1.0f - vOpacity * 0.5f, avgColArgb);
+            return buildColumnMacroCell(acc);
         }
+        return resolveSpecialOrEmptyCell(acc);
+    }
+
+    private static MacroCell buildCanopyMacroCell(CellAccum acc, float canopySurvival, int foliageTintArgb) {
+        int w = acc.canopyVotes.winnerIndex();
+        int topMat = w >= 0 ? acc.canopyVotes.topMats[w] : 0;
+        int sideMat = w >= 0 ? acc.canopyVotes.sideMats[w] : topMat;
+        boolean tinted = w >= 0 && acc.canopyVotes.biomeTinted[w];
+        int avgCanopyArgb = packRgb(
+                (int) Math.round(acc.canopyR / acc.canopyCount),
+                (int) Math.round(acc.canopyG / acc.canopyCount),
+                (int) Math.round(acc.canopyB / acc.canopyCount));
+        int porosityAo = Math.clamp(Math.round((1.0f - canopySurvival * 0.55f) * 3.0f), 1, 3);
+        int faceTint = tinted ? foliageTintArgb : 0xFFFFFFFF;
+        return new MacroCell(
+                true, topMat, sideMat, faceTint, faceTint, tinted, tinted, false,
+                porosityAo, acc.maxEmit, canopySurvival, 1.0f - canopySurvival * 0.7f, avgCanopyArgb, false);
+    }
+
+    private static MacroCell buildFluidMacroCell(CellAccum acc, float solidFill, int waterTintArgb) {
+        int w = acc.fluidVotes.winnerIndex();
+        int topMat = w >= 0 ? acc.fluidVotes.topMats[w] : 0;
+        int sideMat = w >= 0 ? acc.fluidVotes.sideMats[w] : topMat;
+        boolean tinted = w >= 0 && acc.fluidVotes.biomeTinted[w];
+        int avgFluidArgb = packRgb(
+                (int) Math.round(acc.fluidR / acc.fluidCount),
+                (int) Math.round(acc.fluidG / acc.fluidCount),
+                (int) Math.round(acc.fluidB / acc.fluidCount));
+        int faceTint = tinted ? waterTintArgb : 0xFFFFFFFF;
+        float opacity = Math.clamp(solidFill * 1.15f, 0.55f, 0.95f);
+        return new MacroCell(
+                true, topMat, sideMat, faceTint, faceTint, tinted, tinted, false,
+                3, acc.maxEmit, opacity, 1.0f - opacity * 0.5f, avgFluidArgb, true);
+    }
+
+    private static MacroCell buildColumnMacroCell(CellAccum acc) {
+        int w = acc.colVotes.winnerIndex();
+        int topMat = w >= 0 ? acc.colVotes.topMats[w] : 0;
+        int sideMat = w >= 0 ? acc.colVotes.sideMats[w] : topMat;
+        int avgColArgb = packRgb(
+                (int) Math.round(acc.colR / acc.colVoxelCount),
+                (int) Math.round(acc.colG / acc.colVoxelCount),
+                (int) Math.round(acc.colB / acc.colVoxelCount));
+        float vOpacity = Math.clamp((float) acc.maxVerticalCol / (float) acc.n, 0.45f, 1.0f);
+        return new MacroCell(
+                true, topMat, sideMat, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
+                2, acc.maxEmit, vOpacity, 1.0f - vOpacity * 0.5f, avgColArgb, false);
+    }
+
+    private static MacroCell resolveSpecialOrEmptyCell(CellAccum acc) {
         boolean specialSurvives = acc.portalCount > 0
                 || acc.glassCount >= Math.max(1, acc.slice / 2)
                 || acc.staticBeCount >= Math.max(1, acc.vol / 4);
         if (specialSurvives) {
             float sOpacity = acc.portalCount > 0 ? 0.95f : 0.60f;
             return new MacroCell(
-                    true, acc.dominantSpecialMat, acc.dominantSpecialMat,
+                    true, acc.dominantSpecialTopMat, acc.dominantSpecialSideMat,
                     0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
-                    3, acc.maxEmit, sOpacity, 1.0f - sOpacity * 0.4f, acc.dominantSpecialArgb);
+                    3, acc.maxEmit, sOpacity, 1.0f - sOpacity * 0.4f, acc.dominantSpecialArgb, false);
         }
         if (acc.maxEmit >= NIGHT_VILLAGE_EMISSION_THRESHOLD) {
             return new MacroCell(
                     false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false,
-                    3, acc.maxEmit, 0.15f, 1.0f, 0xFFFFD88A);
+                    3, acc.maxEmit, 0.15f, 1.0f, 0xFFFFD88A, false);
         }
         return MacroCell.EMPTY;
     }
 
     private static MacroCell buildSolidMacroCell(
-            CellAccum acc, int solidTotal, float solidFill, int lodLevel, int biomeTintArgb) {
+            CellAccum acc, float solidFill, int lodLevel, int grassTintArgb) {
+        int wIdx = acc.solidVotes.winnerIndex();
+        int topMat = wIdx >= 0 ? acc.solidVotes.topMats[wIdx] : 0;
+        int sideMat = wIdx >= 0 ? acc.solidVotes.sideMats[wIdx] : topMat;
+        boolean domTinted = wIdx >= 0 && acc.solidVotes.biomeTinted[wIdx];
+        boolean domGrassSide = wIdx >= 0 && acc.solidVotes.grassSide[wIdx];
+
         int avgSolidArgb = packRgb(
-                (int) Math.round(acc.solidR / solidTotal),
-                (int) Math.round(acc.solidG / solidTotal),
-                (int) Math.round(acc.solidB / solidTotal));
+                (int) Math.round(acc.solidR / Math.max(1, acc.solidCount)),
+                (int) Math.round(acc.solidG / Math.max(1, acc.solidCount)),
+                (int) Math.round(acc.solidB / Math.max(1, acc.solidCount)));
         int volumeAlbedo = avgSolidArgb;
 
-        // Shader-aligned tint contract (B3): non-tinted faces keep white (biomeTint=false),
-        // biome-tinted / grass-side faces carry pure biomeTintArgb (never double-multiplied albedo!).
-        boolean topTinted = acc.dominantSolidBiomeTinted || acc.dominantHasGrassSide;
-        boolean sideTinted = acc.dominantSolidBiomeTinted || acc.dominantHasGrassSide;
-        int topColor = topTinted ? biomeTintArgb : 0xFFFFFFFF;
-        int sideColor = sideTinted ? biomeTintArgb : 0xFFFFFFFF;
+        // Shader-aligned tint contract: non-tinted faces keep white (biomeTint=false),
+        // biome-tinted / grass-side faces carry pure grassTintArgb (never double-multiplied albedo!).
+        boolean topTinted = domTinted || domGrassSide;
+        boolean sideTinted = domTinted || domGrassSide;
+        int topColor = topTinted ? grassTintArgb : 0xFFFFFFFF;
+        int sideColor = sideTinted ? grassTintArgb : 0xFFFFFFFF;
         boolean splatted = false;
 
         // Coverage-weighted surface-flora & thin-overlay top-splat: w = 1 - exp(-kappa * sum(h_k * c_k) / slice)
@@ -478,7 +636,7 @@ public final class MacroVoxelDownsampler {
             volumeAlbedo = lerpArgb(volumeAlbedo, fArgb, Math.clamp(w, 0.0f, 0.95f));
             if (w >= 0.08f) {
                 topColor = volumeAlbedo;
-                topTinted = true; // blit_voxel.slang reads biomeRgba as flora-splat target color when FLAG_FLORA_SPLAT is set
+                topTinted = true;
                 splatted = true;
             }
         }
@@ -496,20 +654,31 @@ public final class MacroVoxelDownsampler {
             splatted = true;
         }
 
-        // Retain dominantSolidMat on side faces so blit_voxel.slang's TINT_GRASS_SIDE composites dirt + overlay cleanly!
         float opacity = Math.clamp(solidFill * 1.25f, 0.5f, 1.0f);
         return new MacroCell(
-                true, acc.dominantSolidMat, acc.dominantSolidMat,
+                true, topMat, sideMat,
                 topColor, sideColor, topTinted, sideTinted, splatted,
-                3, acc.maxEmit, opacity, 1.0f - opacity * 0.8f, volumeAlbedo);
+                3, acc.maxEmit, opacity, 1.0f - opacity * 0.8f, volumeAlbedo, false);
     }
 
     /**
      * Emits packed 8-byte {@link QuadData} Stream-0 quads (2 ints per quad) for a {@code 16×16×16}
-     * grid of {@link MacroCell}s, honoring {@code topBiomeTinted}/{@code sideBiomeTinted} and
-     * setting {@link QuadData#FLAG_FLORA_SPLAT} strictly on {@code +Y} flora-splatted faces.
+     * grid of {@link MacroCell}s without halo neighbor culling (for direct unit testing).
      */
     public static DownsampledSection emitMacroQuads(int lodLevel, MacroCell[] cells16x16x16) {
+        return emitMacroQuadsInternal(
+                lodLevel, cells16x16x16, 16, 1 << Math.clamp(lodLevel, 1, 4),
+                null, null, SectionVisibilityBuilder.ALL_VISIBLE);
+    }
+
+    private static DownsampledSection emitMacroQuadsInternal(
+            int lodLevel,
+            MacroCell[] cells16x16x16,
+            int activeDim,
+            int cellDim,
+            VoxelSectionSnapshot snapshot,
+            BlockStateDescriptorTable descriptors,
+            short visibilityMask) {
         Objects.requireNonNull(cells16x16x16, "cells16x16x16");
         if (cells16x16x16.length != 4096) {
             throw new IllegalArgumentException("Expected 4096 macro cells, got " + cells16x16x16.length);
@@ -535,6 +704,11 @@ public final class MacroVoxelDownsampler {
             volTexels[idx] = cell.toVolume3DTexelRgba8();
         }
 
+        long skySum = 0L;
+        long skyWeight = 0L;
+        long blkSum = 0L;
+        long blkWeight = 0L;
+
         // Emit faces grouped by canonical QuadDirection (0..5) so Stream0LayoutHints dirEnds works identically to GreedyMesher.
         for (int d = 0; d < 6; d++) {
             QuadDirection dir = dirs[d];
@@ -543,13 +717,30 @@ public final class MacroVoxelDownsampler {
             int dx = DIR_DX[d];
             int dy = DIR_DY[d];
             int dz = DIR_DZ[d];
-            for (int y = 0; y < 16; y++) {
-                for (int z = 0; z < 16; z++) {
-                    for (int x = 0; x < 16; x++) {
+            int faceLightW = isTop ? 2 : 1;
+            for (int y = 0; y < activeDim; y++) {
+                for (int z = 0; z < activeDim; z++) {
+                    for (int x = 0; x < activeDim; x++) {
                         MacroCell cell = cells16x16x16[(y << 8) | (z << 4) | x];
-                        if (cell == null || !cell.solid()
-                                || isNeighborSolid(cells16x16x16, x + dx, y + dy, z + dz)) {
+                        if (cell == null || !cell.solid()) {
                             continue;
+                        }
+                        if (isFaceOccluded(cells16x16x16, cell, x, y, z, dx, dy, dz,
+                                activeDim, cellDim, snapshot, descriptors)) {
+                            continue;
+                        }
+                        if (snapshot != null) {
+                            int packedL = sampleExposedNeighborLight(snapshot, x, y, z, dx, dy, dz, cellDim);
+                            int sL = (packedL >>> 4) & 0xF;
+                            int bL = packedL & 0xF;
+                            if (sL > 0) {
+                                skySum += (long) sL * faceLightW;
+                                skyWeight += faceLightW;
+                            }
+                            if (bL > 0) {
+                                blkSum += (long) bL * faceLightW;
+                                blkWeight += faceLightW;
+                            }
                         }
                         int ao = cell.porosityAo() & 0x3;
                         int matId = isTop ? cell.materialId() : cell.sideMaterialId();
@@ -577,6 +768,8 @@ public final class MacroVoxelDownsampler {
                 }
             }
         }
+
+        byte uniformLight = resolveSectionUniformLight(snapshot, skySum, skyWeight, blkSum, blkWeight, maxEmit);
         return new DownsampledSection(
                 lodLevel,
                 Arrays.copyOf(quads, quadCount * 2),
@@ -584,15 +777,81 @@ public final class MacroVoxelDownsampler {
                 palette,
                 paletteCount,
                 maxEmit,
-                volTexels);
+                volTexels,
+                uniformLight,
+                visibilityMask);
     }
 
-    private static boolean isNeighborSolid(MacroCell[] grid, int nx, int ny, int nz) {
-        if ((nx | ny | nz) < 0 || nx >= 16 || ny >= 16 || nz >= 16) {
+    private static boolean isFaceOccluded(
+            MacroCell[] grid, MacroCell self, int x, int y, int z, int dx, int dy, int dz,
+            int activeDim, int cellDim, VoxelSectionSnapshot snapshot, BlockStateDescriptorTable descriptors) {
+        int nx = x + dx;
+        int ny = y + dy;
+        int nz = z + dz;
+        if (nx >= 0 && nx < activeDim && ny >= 0 && ny < activeDim && nz >= 0 && nz < activeDim) {
+            MacroCell nb = grid[(ny << 8) | (nz << 4) | nx];
+            return nb != null && nb.solid();
+        }
+        if (snapshot == null || descriptors == null) {
             return false;
         }
-        MacroCell nb = grid[(ny << 8) | (nz << 4) | nx];
-        return nb != null && nb.solid();
+        return isHaloBoundaryOccluded(snapshot, descriptors, self.isFluid(), x, y, z, dx, dy, dz, cellDim);
+    }
+
+    private static boolean isHaloBoundaryOccluded(
+            VoxelSectionSnapshot snapshot, BlockStateDescriptorTable descriptors,
+            boolean selfIsFluid, int mx, int my, int mz, int dx, int dy, int dz, int cellDim) {
+        int baseX = mx * cellDim;
+        int baseY = my * cellDim;
+        int baseZ = mz * cellDim;
+        int x0 = dx > 0 ? 16 : (dx < 0 ? -1 : baseX);
+        int x1 = dx != 0 ? x0 : baseX + cellDim - 1;
+        int y0 = dy > 0 ? 16 : (dy < 0 ? -1 : baseY);
+        int y1 = dy != 0 ? y0 : baseY + cellDim - 1;
+        int z0 = dz > 0 ? 16 : (dz < 0 ? -1 : baseZ);
+        int z1 = dz != 0 ? z0 : baseZ + cellDim - 1;
+
+        for (int ly = y0; ly <= y1; ly++) {
+            for (int lz = z0; lz <= z1; lz++) {
+                for (int lx = x0; lx <= x1; lx++) {
+                    int sid = snapshot.blockStateId(lx, ly, lz);
+                    if (sid <= 0) {
+                        return false;
+                    }
+                    int flags = descriptors.flags(sid);
+                    boolean occludes = BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                            || (selfIsFluid && BlockStateFlagBit.FLUID.isSet(flags));
+                    if (!occludes) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static int sampleExposedNeighborLight(
+            VoxelSectionSnapshot snapshot, int mx, int my, int mz, int dx, int dy, int dz, int cellDim) {
+        int half = cellDim >> 1;
+        int sx = dx > 0 ? (mx + 1) * cellDim : (dx < 0 ? mx * cellDim - 1 : mx * cellDim + half);
+        int sy = dy > 0 ? (my + 1) * cellDim : (dy < 0 ? my * cellDim - 1 : my * cellDim + half);
+        int sz = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + half);
+        int cx = Math.clamp(sx, -1, 16);
+        int cy = Math.clamp(sy, -1, 16);
+        int cz = Math.clamp(sz, -1, 16);
+        return snapshot.packedLight(cx, cy, cz);
+    }
+
+    private static byte resolveSectionUniformLight(
+            VoxelSectionSnapshot snapshot,
+            long skySum, long skyWeight, long blkSum, long blkWeight, int maxEmit) {
+        if (snapshot == null) {
+            return (byte) (0xF0 | (maxEmit & 0xF));
+        }
+        int sky = skyWeight > 0L ? Math.clamp((int) Math.round((double) skySum / skyWeight), 1, 15) : 0;
+        int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : 0;
+        blk = Math.max(blk, maxEmit & 0xF);
+        return (byte) ((sky << 4) | (blk & 0xF));
     }
 
     private static int internColor(int[] palette, int count, int argb) {

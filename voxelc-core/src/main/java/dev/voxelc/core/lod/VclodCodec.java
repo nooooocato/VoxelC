@@ -21,8 +21,8 @@ public final class VclodCodec {
     /** 4-byte ASCII magic header {@code "VCLD"}. */
     public static final int MAGIC = 0x56434C44;
 
-    /** Current binary schema version. */
-    public static final int FORMAT_VERSION = 1;
+    /** Current binary schema version (v2 invalidates pre-fix LOD caches). */
+    public static final int FORMAT_VERSION = 2;
 
     /** Header byte size: magic(4) + version(4) + entryCount(4) + rawLen(4) + crc32(4) = 20 bytes. */
     public static final int HEADER_BYTES = 20;

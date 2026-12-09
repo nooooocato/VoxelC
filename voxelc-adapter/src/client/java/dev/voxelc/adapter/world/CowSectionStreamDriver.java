@@ -372,17 +372,19 @@ public final class CowSectionStreamDriver {
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache
     ) {
-        int biomeTintRgb = snapshot.getBlockTint(
-                snapshot.sectionPos().origin().offset(8, 8, 8), BiomeColors.GRASS_COLOR_RESOLVER);
-        int biomeTintArgb = 0xFF000000 | (biomeTintRgb & 0xFFFFFF);
+        var centerPos = snapshot.sectionPos().origin().offset(8, 8, 8);
+        int grassTintArgb = 0xFF000000
+                | (snapshot.getBlockTint(centerPos, BiomeColors.GRASS_COLOR_RESOLVER) & 0xFFFFFF);
+        int foliageTintArgb = 0xFF000000
+                | (snapshot.getBlockTint(centerPos, BiomeColors.FOLIAGE_COLOR_RESOLVER) & 0xFFFFFF);
+        int waterTintArgb = 0xFF000000
+                | (snapshot.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
         MacroVoxelDownsampler.DownsampledSection downsampled =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(
-                        snapshot.toCoreSnapshot(), targetLod, assetContext.blockStateDescriptors(), biomeTintArgb);
-        int centerLight = snapshot.samplePackedLightLocal(8, 8, 8);
-        int sky = (centerLight >>> 4) & 0xF;
-        int blk = Math.max(centerLight & 0xF, downsampled.maxEmittedLight());
-        byte uniformLight = (byte) ((sky << 4) | (blk & 0xF));
-        short visMask = SectionVisibilityBuilder.ALL_VISIBLE;
+                        snapshot.toCoreSnapshot(), targetLod, assetContext.blockStateDescriptors(),
+                        grassTintArgb, foliageTintArgb, waterTintArgb);
+        byte uniformLight = downsampled.uniformLight();
+        short visMask = downsampled.visibilityMask();
         if (diskCache != null) {
             diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
         }

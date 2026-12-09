@@ -35,6 +35,12 @@ public final class ChunkResidencyTable {
         void accept(long sectionKey, int dirtyFlags, long generation, byte residentLod);
     }
 
+    /** Zero-allocation predicate deciding whether a settled section needs a Clipmap LOD transition. */
+    @FunctionalInterface
+    public interface ResidentLodPredicate {
+        boolean needsLodTransition(long sectionKey, byte residentLod, boolean isEmpty);
+    }
+
     private long[] keys;
     private byte[] slotOccupancy;
     private byte[] states;
@@ -343,6 +349,42 @@ public final class ChunkResidencyTable {
                 visitor.accept(keys[i], dirtyFlags[i] & 0xFF, generations[i], residentLods[i]);
             }
         }
+    }
+
+    /**
+     * Transitions settled {@code STATE_RESIDENT} sections (and coarse {@code LOD > 0} {@code STATE_EMPTY}
+     * sections) back to {@code STATE_DIRTY} whenever {@code predicate} reports a Clipmap LOD ring
+     * transition, preserving {@code gpuPresence} and {@code residentLods} until the new LOD uploads
+     * so zero visual void flash occurs during refinement or coarsening.
+     *
+     * @return number of sections re-queued for LOD transition
+     */
+    public synchronized int reDirtyMismatchedLods(ResidentLodPredicate predicate) {
+        if (size == 0 || predicate == null) {
+            return 0;
+        }
+        int requeued = 0;
+        for (int i = 0; i < keys.length; i++) {
+            if (slotOccupancy[i] != SLOT_OCCUPIED) {
+                continue;
+            }
+            byte st = states[i];
+            boolean isEmpty = st == STATE_EMPTY;
+            if (st != STATE_RESIDENT && !(isEmpty && (residentLods[i] & 0xFF) > 0)) {
+                continue;
+            }
+            if (predicate.needsLodTransition(keys[i], residentLods[i], isEmpty)) {
+                if (st == STATE_RESIDENT) {
+                    residentCount--;
+                }
+                states[i] = STATE_DIRTY;
+                dirtyFlags[i] = (byte) ((dirtyFlags[i] & 0xFF) | DIRTY_GEO);
+                generations[i] = ++nextGeneration;
+                dirtyCount++;
+                requeued++;
+            }
+        }
+        return requeued;
     }
 
     /** Clears all residency entries and advances {@code worldEpoch} on dimension change or unload. */

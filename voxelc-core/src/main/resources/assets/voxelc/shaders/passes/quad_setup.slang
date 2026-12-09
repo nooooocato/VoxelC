@@ -53,10 +53,10 @@ void loadSectionDirRanges(
     uint voxelDirEnd45,
     uint voxelQuadCount,
     float3 originCamRel,
-    float lodScale)
+    float lodScale,
+    float extent)
 {
     let bob = uFrame.timingAndClip.z;
-    let extent = 16.0 * lodScale;
     let camInsideSection = all(originCamRel <= float3(bob))
         && all(originCamRel + float3(extent, extent, extent) >= float3(-bob));
     if (kUseSectionBasisProjection == 0u
@@ -78,7 +78,7 @@ void loadSectionDirRanges(
     let e5 = voxelDirEnd45 >> 16u;
 
     let minEdge = lodScale;
-    let maxEdge = 15.0 * lodScale;
+    let maxEdge = max(0.0, extent - lodScale);
     let xStart = (originCamRel.x + minEdge <= bob) ? 0u : e0;
     let xEnd = (originCamRel.x + maxEdge >= -bob) ? e1 : e0;
     let yStart = (originCamRel.y + minEdge <= bob) ? e1 : e2;
@@ -121,8 +121,9 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
     let camFracAndMaxDist = uFrame.camFracAndMaxDist;
     let secDelta = meta.sectionCoord - camSectionAndSlots.xyz;
     let originCamRel = float3(secDelta) * 16.0 - camFracAndMaxDist.xyz;
-    let lodScale = float(1u << getSectionLod(meta));
-    let sectionExtent = 16.0 * lodScale;
+    let sectionLod = getSectionLod(meta);
+    let lodScale = float(1u << sectionLod);
+    let sectionExtent = sectionLod <= 4u ? 16.0 : (16.0 * lodScale);
     g_LodScale = lodScale;
     g_SectionOriginCamRel = originCamRel;
     g_VoxelQuadOffset = meta.voxelQuadOffset;
@@ -165,7 +166,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
                     g_SectionClipOrigin = mul(uFrame.camRelViewProj, float4(secOrg, 1.0));
                     storeFrameStepBasis();
                 }
-                loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg, lodScale);
+                loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg, lodScale, sectionExtent);
             }
             InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u);
             if (hiZMode == 2u)

@@ -6,7 +6,11 @@ import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -23,6 +27,10 @@ import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.StainedGlassBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Reload-time baker producing the immutable flat SoA {@link BlockStateDescriptorTable} indexed by
@@ -31,6 +39,12 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class BlockStateDescriptorBaker {
 
     private BlockStateDescriptorBaker() { }
+
+    private record ProxyMatKey(Block block, Direction.Axis axis, boolean snowy) {
+    }
+
+    private record ResolvedProxyMats(int topMatId, int sideMatId, int overlayMatId, boolean topTinted) {
+    }
 
     /** Bakes descriptors for all currently registered Minecraft {@link BlockState}s (returns empty if unbootstrapped). */
     public static BlockStateDescriptorTable bakeFromRegistry(
@@ -42,15 +56,32 @@ public final class BlockStateDescriptorBaker {
         if (totalStates <= 0) {
             return BlockStateDescriptorTable.EMPTY;
         }
+        // Avoid caching fallback full-atlas UVs in BlockMaterialRegistry before Minecraft finishes loading models.
+        BlockMaterialRegistry activeMaterials = isClientModelSetReady() ? materials : null;
+        // Deduplicate proxy material resolution per (Block, pillarAxis, snowy) so 30k+ BlockStates
+        // register only ~2k MaterialTable entries instead of overflowing MAX_ENTRIES (65,536)!
+        Map<ProxyMatKey, ResolvedProxyMats> proxyMatCache = activeMaterials != null ? new HashMap<>(2048) : null;
         BlockStateDescriptorTable.Builder builder = new BlockStateDescriptorTable.Builder(totalStates);
         for (int stateId = 0; stateId < totalStates; stateId++) {
             BlockState state = Block.BLOCK_STATE_REGISTRY.byId(stateId);
             if (state == null) {
                 continue;
             }
-            bakeSingleState(builder, stateId, state, materials, macroMasks, lodTable, lookups);
+            bakeSingleState(builder, stateId, state, activeMaterials, macroMasks, lodTable, lookups, proxyMatCache);
         }
         return builder.build();
+    }
+
+    static boolean isClientModelSetReady() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null) {
+                return true; // Headless unit test without live Minecraft singleton.
+            }
+            return mc.getModelManager() != null && mc.getModelManager().getBlockStateModelSet() != null;
+        } catch (Throwable _) {
+            return true;
+        }
     }
 
     static void bakeSingleState(
@@ -61,28 +92,110 @@ public final class BlockStateDescriptorBaker {
             MacroMaskRegistry macroMasks,
             CompiledLodTable lodTable,
             BlockStateLookupCache lookups) {
+        bakeSingleState(builder, stateId, state, materials, macroMasks, lodTable, lookups, null);
+    }
+
+    private static void bakeSingleState(
+            BlockStateDescriptorTable.Builder builder,
+            int stateId,
+            BlockState state,
+            BlockMaterialRegistry materials,
+            MacroMaskRegistry macroMasks,
+            CompiledLodTable lodTable,
+            BlockStateLookupCache lookups,
+            Map<ProxyMatKey, ResolvedProxyMats> proxyMatCache) {
         if (state.isAir()) {
             builder.set(stateId,
                     BlockStateFlagBit.AIR.mask() | BlockStateFlagBit.LIGHT_PERMEABLE.mask(),
-                    0, 0, 0.0f, 0, 0, 0, 0.0f, 0.0f);
+                    0, 0, 0.0f, 0, 0, 0, 0, 0.0f, 0.0f);
             return;
         }
         Block block = state.getBlock();
         Identifier blockId = BuiltInRegistries.BLOCK.getKey(block);
-        int flags = classifyBlockFlags(state, block, blockId);
+        int flags = classifyBlockFlags(state, block, blockId, null);
         int emission = state.getLightEmission() & 0xF;
-        int proxyMatId = materials != null ? materials.resolveMaterialId(state, QuadDirection.UP) : 0;
-        int overlayMatId = resolveOverlayMatId(state, flags, materials);
+        int topMatId = 0;
+        int sideMatId = 0;
+        int overlayMatId = 0;
+        if (materials != null && (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) == 0) {
+            ResolvedProxyMats mats = resolveCachedProxyMats(state, block, flags, materials, proxyMatCache);
+            topMatId = mats.topMatId();
+            sideMatId = mats.sideMatId();
+            overlayMatId = mats.overlayMatId();
+            if ((flags & BlockStateFlagBit.FOLIAGE_CANOPY.mask()) != 0 && !mats.topTinted()) {
+                flags &= ~BlockStateFlagBit.BIOME_TINTED.mask();
+            }
+        } else if (materials != null && (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) != 0) {
+            ProxyMatKey key = proxyKeyFor(state, block);
+            ResolvedProxyMats cached = proxyMatCache != null ? proxyMatCache.get(key) : null;
+            if (cached == null) {
+                boolean tinted = materials.isTintedFace(state, QuadDirection.UP);
+                cached = new ResolvedProxyMats(0, 0, 0, tinted);
+                if (proxyMatCache != null) {
+                    proxyMatCache.put(key, cached);
+                }
+            }
+            if (cached.topTinted()) {
+                flags |= BlockStateFlagBit.BIOME_TINTED.mask();
+            }
+        }
         int lodProfile = resolveLodProfile(state, blockId, flags, emission, lodTable, lookups);
-        float opaqueRatio = resolveOpaqueRatio(flags, proxyMatId, materials, macroMasks);
-        int fallbackArgb = resolveFallbackArgb(block, flags);
+        float opaqueRatio = resolveOpaqueRatio(state, flags, topMatId, materials, macroMasks);
+        int fallbackArgb = resolveFallbackArgb(state, block, flags);
         float avgH = resolveAverageHeight(flags);
 
         builder.set(stateId, flags, emission, lodProfile, opaqueRatio,
-                proxyMatId, overlayMatId, fallbackArgb, avgH, 0.7f);
+                topMatId, sideMatId, overlayMatId, fallbackArgb, avgH, 0.7f);
     }
 
-    private static int classifyBlockFlags(BlockState state, Block block, Identifier blockId) {
+    private static ProxyMatKey proxyKeyFor(BlockState state, Block block) {
+        Direction.Axis axis = (block instanceof RotatedPillarBlock && state.hasProperty(RotatedPillarBlock.AXIS))
+                ? state.getValue(RotatedPillarBlock.AXIS)
+                : null;
+        boolean snowy = state.hasProperty(BlockStateProperties.SNOWY)
+                && Boolean.TRUE.equals(state.getValue(BlockStateProperties.SNOWY));
+        return new ProxyMatKey(block, axis, snowy);
+    }
+
+    private static ResolvedProxyMats resolveCachedProxyMats(
+            BlockState state, Block block, int flags,
+            BlockMaterialRegistry materials, Map<ProxyMatKey, ResolvedProxyMats> cache) {
+        ProxyMatKey key = proxyKeyFor(state, block);
+        if (cache != null) {
+            ResolvedProxyMats hit = cache.get(key);
+            if (hit != null) {
+                return hit;
+            }
+        }
+        int topMatId = materials.resolveMaterialId(state, QuadDirection.UP);
+        int sideMatId = resolveSideProxyMatId(state, block, materials, topMatId);
+        int overlayMatId = resolveOverlayMatId(state, flags, materials);
+        boolean topTinted = materials.isTintedFace(state, QuadDirection.UP);
+        ResolvedProxyMats resolved = new ResolvedProxyMats(topMatId, sideMatId, overlayMatId, topTinted);
+        if (cache != null) {
+            cache.put(key, resolved);
+        }
+        return resolved;
+    }
+
+    private static int resolveSideProxyMatId(
+            BlockState state, Block block, BlockMaterialRegistry materials, int fallbackTopMatId) {
+        if (materials == null) {
+            return fallbackTopMatId;
+        }
+        QuadDirection sideDir = QuadDirection.EAST;
+        if (block instanceof RotatedPillarBlock && state.hasProperty(RotatedPillarBlock.AXIS)) {
+            Direction.Axis axis = state.getValue(RotatedPillarBlock.AXIS);
+            if (axis == Direction.Axis.X) {
+                sideDir = QuadDirection.NORTH;
+            }
+        }
+        int sideMatId = materials.resolveMaterialId(state, sideDir);
+        return sideMatId > 0 ? sideMatId : fallbackTopMatId;
+    }
+
+    private static int classifyBlockFlags(
+            BlockState state, Block block, Identifier blockId, BlockMaterialRegistry materials) {
         int flags = 0;
         if (state.canOcclude() && state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
             flags |= BlockStateFlagBit.FULL_OPAQUE_CUBE.mask();
@@ -103,24 +216,49 @@ public final class BlockStateDescriptorBaker {
             flags |= BlockStateFlagBit.EMISSIVE_RENDERING.mask();
         }
         if (!state.getFluidState().isEmpty()) {
-            flags |= BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask();
+            flags |= BlockStateFlagBit.FLUID.mask();
+            if (!state.getFluidState().getType().isSame(Fluids.LAVA)) {
+                flags |= BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BIOME_TINTED.mask();
+            }
         }
-        flags |= classifyFoliageAndOverlayFlags(block);
+        flags |= classifyFoliageAndOverlayFlags(state, block, flags, materials);
         flags |= classifyTransparentAndEntityFlags(block, blockId);
+        // General mod- & MC-26.3-safe rule: any non-occluding walk-through decoration (flowers, short/tall grass,
+        // leaf_litter, wildflowers, crops, ferns, saplings, torches, rails) is SURFACE_FLORA, NEVER a solid cube!
+        int specialMask = BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()
+                | BlockStateFlagBit.BLOCKS_MOTION.mask()
+                | BlockStateFlagBit.FLUID.mask()
+                | BlockStateFlagBit.FOLIAGE_CANOPY.mask()
+                | BlockStateFlagBit.GLASS_SHELL.mask()
+                | BlockStateFlagBit.PORTAL_EMISSIVE.mask()
+                | BlockStateFlagBit.THIN_OVERLAY.mask()
+                | BlockStateFlagBit.BLOCK_ENTITY.mask();
+        if ((flags & specialMask) == 0 && !state.canOcclude()) {
+            flags |= BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask();
+            if (materials != null && materials.isTintedFace(state, QuadDirection.UP)) {
+                flags |= BlockStateFlagBit.BIOME_TINTED.mask();
+            }
+        }
         return flags;
     }
 
-    private static int classifyFoliageAndOverlayFlags(Block block) {
+    private static int classifyFoliageAndOverlayFlags(
+            BlockState state, Block block, int currentFlags, BlockMaterialRegistry materials) {
         int flags = 0;
         if (block instanceof LeavesBlock) {
-            flags |= BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.CUTOUT.mask()
-                    | BlockStateFlagBit.BIOME_TINTED.mask();
+            flags |= BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.CUTOUT.mask();
+            if (materials == null || materials.isTintedFace(state, QuadDirection.UP)) {
+                flags |= BlockStateFlagBit.BIOME_TINTED.mask();
+            }
         }
         if (block instanceof RotatedPillarBlock) {
             flags |= BlockStateFlagBit.VERTICAL_COLUMN.mask();
         }
-        if (block instanceof BushBlock) {
+        if (block instanceof BushBlock && (currentFlags & BlockStateFlagBit.FLUID.mask()) == 0) {
             flags |= BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask();
+            if (materials != null && materials.isTintedFace(state, QuadDirection.UP)) {
+                flags |= BlockStateFlagBit.BIOME_TINTED.mask();
+            }
         }
         if (block instanceof CarpetBlock || block instanceof SnowLayerBlock) {
             flags |= BlockStateFlagBit.THIN_OVERLAY.mask();
@@ -172,22 +310,41 @@ public final class BlockStateDescriptorBaker {
     }
 
     private static float resolveOpaqueRatio(
-            int flags, int proxyMatId, BlockMaterialRegistry materials, MacroMaskRegistry macroMasks) {
-        float opaqueRatio = (flags & BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()) != 0 ? 1.0f : 0.65f;
+            BlockState state, int flags, int proxyMatId,
+            BlockMaterialRegistry materials, MacroMaskRegistry macroMasks) {
+        if ((flags & BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()) != 0) {
+            return 1.0f;
+        }
         if (macroMasks != null && proxyMatId > 0 && materials != null) {
             var matEntry = materials.entry(proxyMatId);
             int macroId = matEntry != null ? ((matEntry.animAndMacroId() >>> 16) & 0xFFFF) : 0;
             if (macroId > 0) {
-                opaqueRatio = macroMasks.opaqueRatio(macroId);
+                return macroMasks.opaqueRatio(macroId);
             }
         }
-        return opaqueRatio;
+        if ((flags & BlockStateFlagBit.FOLIAGE_CANOPY.mask()) != 0) {
+            return 0.70f;
+        }
+        if ((flags & BlockStateFlagBit.BLOCKS_MOTION.mask()) != 0) {
+            VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            if (!shape.isEmpty()) {
+                AABB b = shape.bounds();
+                double vol = (b.maxX - b.minX) * (b.maxY - b.minY) * (b.maxZ - b.minZ);
+                return vol >= 0.45 ? 0.65f : 0.20f;
+            }
+        }
+        return 0.15f;
     }
 
-    private static int resolveFallbackArgb(Block block, int flags) {
-        int mapColorRgb = block.defaultMapColor().col & 0xFFFFFF;
+    private static int resolveFallbackArgb(BlockState state, Block block, int flags) {
         int alpha = (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) != 0 ? 0xCC
                 : (flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0 ? 0x55 : 0xFF;
+        // Biome-tinted blocks multiply proxyArgb by biomeTintArgb inside MacroVoxelDownsampler:
+        // use neutral bright albedo here so mapColor is never double-multiplied into near-black.
+        if ((flags & BlockStateFlagBit.BIOME_TINTED.mask()) != 0) {
+            return (alpha << 24) | 0xE0E0E0;
+        }
+        int mapColorRgb = block.defaultMapColor().col & 0xFFFFFF;
         return (alpha << 24) | mapColorRgb;
     }
 

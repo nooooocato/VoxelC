@@ -430,6 +430,23 @@ public final class BlockMaterialRegistry {
                 return new ResolvedFaceMaterial(
                         fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
             }
+            if (!state.getFluidState().isEmpty() && !state.canOcclude()) {
+                var fluidModelSet = mc.getModelManager().getFluidStateModelSet();
+                if (fluidModelSet != null) {
+                    var fm = fluidModelSet.get(state.getFluidState());
+                    var stillMat = fm != null ? fm.stillMaterial() : null;
+                    TextureAtlasSprite fluidSprite = stillMat != null ? stillMat.sprite() : null;
+                    if (fluidSprite != null) {
+                        List<MaterialTable.WeightedVariantInput> fluidVar = List.of(
+                                MaterialTable.WeightedVariantInput.blockAtlas(
+                                        fluidSprite.getU0(), fluidSprite.getV0(),
+                                        fluidSprite.getU1(), fluidSprite.getV1(), 0, 1));
+                        return new ResolvedFaceMaterial(
+                                MaterialEntryLayout.TINT_NONE, -1, emissive, lightEmission,
+                                fluidVar, null, null, List.of(fluidSprite));
+                    }
+                }
+            }
             BlockStateModelSet modelSet = mc.getModelManager().getBlockStateModelSet();
             if (modelSet == null) {
                 return new ResolvedFaceMaterial(

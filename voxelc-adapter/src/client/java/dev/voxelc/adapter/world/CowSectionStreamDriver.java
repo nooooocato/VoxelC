@@ -35,7 +35,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 public final class CowSectionStreamDriver {
 
     /** Maximum COW snapshots captured on the main client thread per frame. */
-    public static final int DEFAULT_MAX_SNAPSHOTS_PER_FRAME = 12;
+    public static final int DEFAULT_MAX_SNAPSHOTS_PER_FRAME = 32;
 
     private static final int[] FACE_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] FACE_DY = {0, 0, 1, -1, 0, 0};
@@ -252,6 +252,7 @@ public final class CowSectionStreamDriver {
             seedLoadedChunksOnce(level, camX, camZ, Math.clamp(seedRadiusChunks, 4, 32));
             initialWorldSeeded = true;
         }
+        scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
 
         // Gate polling by TerrainCoordinator headroom so sections are never trimmed/dropped on ingress.

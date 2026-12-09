@@ -5,13 +5,13 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * {@code FrameUniforms} uniform buffer layout (272 bytes = 17x {@code vec4}, 16-byte aligned,
- * column-major matrix) matching Spec Sections 2.7 and 5.2.
+ * {@code FrameUniforms} uniform buffer layout (336 bytes = 21x {@code vec4}, 16-byte aligned,
+ * column-major matrices) matching Spec Sections 2.7 and 5.2 plus Phase-1 Hi-Z {@code prevCamRelViewProj}.
  */
 public final class FrameUniformsLayout {
 
     /** Size in bytes of {@code FrameUniforms}. */
-    public static final int BYTE_SIZE = 272;
+    public static final int BYTE_SIZE = 336;
     /** Alignment in bytes of {@code FrameUniforms}. */
     public static final int ALIGNMENT = 16;
 
@@ -48,6 +48,8 @@ public final class FrameUniformsLayout {
     public static final int OFFSET_HIZ_PARAMS = 240;
     /** Offset of {@code uint4 tuningParams} (16B): runtime device-adaptive thresholds. */
     public static final int OFFSET_TUNING_PARAMS = 256;
+    /** Offset of column-major {@code float4x4 prevCamRelViewProj} (64B) for Phase-1 Hi-Z reprojection. */
+    public static final int OFFSET_PREV_CAM_REL_VIEW_PROJ = 272;
 
     /** Upper bound for a micro-quad pixel threshold; the largest GPU profile caps at 64. */
     public static final int MICRO_THRESHOLD_MAX = 0xFF;
@@ -111,8 +113,17 @@ public final class FrameUniformsLayout {
             float camFracX,
             float camFracY,
             float camFracZ,
-            float maxFrustumDistBlocks
+            float maxFrustumDistBlocks,
+            float[] prevCamRelViewProj
     ) {
+        public CameraBlock(
+                float[] camRelViewProj, float[] frustumPlanes,
+                int camSecX, int camSecY, int camSecZ, int activeSectionSlots,
+                float camFracX, float camFracY, float camFracZ, float maxFrustumDistBlocks) {
+            this(camRelViewProj, frustumPlanes, camSecX, camSecY, camSecZ, activeSectionSlots,
+                    camFracX, camFracY, camFracZ, maxFrustumDistBlocks, camRelViewProj);
+        }
+
         public CameraBlock {
             Objects.requireNonNull(camRelViewProj, "camRelViewProj");
             Objects.requireNonNull(frustumPlanes, "frustumPlanes");
@@ -121,6 +132,11 @@ public final class FrameUniformsLayout {
             }
             if (frustumPlanes.length != FRUSTUM_FLOATS) {
                 throw new IllegalArgumentException("frustumPlanes must have 24 floats");
+            }
+            if (prevCamRelViewProj == null) {
+                prevCamRelViewProj = camRelViewProj;
+            } else if (prevCamRelViewProj.length != MATRIX_FLOATS) {
+                throw new IllegalArgumentException("prevCamRelViewProj must have 16 floats");
             }
             LayoutBuffers.requireRange("activeSectionSlots", activeSectionSlots, 0, PrimId.ABI_MAX_OWNER_SLOTS);
             validateFrac("camFracX", camFracX);
@@ -131,6 +147,7 @@ public final class FrameUniformsLayout {
             }
             camRelViewProj = camRelViewProj.clone();
             frustumPlanes = frustumPlanes.clone();
+            prevCamRelViewProj = prevCamRelViewProj.clone();
         }
 
         @Override
@@ -144,10 +161,16 @@ public final class FrameUniformsLayout {
         }
 
         @Override
+        public float[] prevCamRelViewProj() {
+            return prevCamRelViewProj.clone();
+        }
+
+        @Override
         public boolean equals(Object o) {
             return o instanceof CameraBlock other
                     && Arrays.equals(camRelViewProj, other.camRelViewProj)
                     && Arrays.equals(frustumPlanes, other.frustumPlanes)
+                    && Arrays.equals(prevCamRelViewProj, other.prevCamRelViewProj)
                     && camSecX == other.camSecX
                     && camSecY == other.camSecY
                     && camSecZ == other.camSecZ
@@ -162,6 +185,7 @@ public final class FrameUniformsLayout {
         public int hashCode() {
             int result = Arrays.hashCode(camRelViewProj);
             result = 31 * result + Arrays.hashCode(frustumPlanes);
+            result = 31 * result + Arrays.hashCode(prevCamRelViewProj);
             result = 31 * result + Objects.hash(
                     camSecX, camSecY, camSecZ, activeSectionSlots,
                     camFracX, camFracY, camFracZ, maxFrustumDistBlocks);
@@ -304,6 +328,7 @@ public final class FrameUniformsLayout {
         }
 
         public float[] camRelViewProj() { return camera.camRelViewProj(); }
+        public float[] prevCamRelViewProj() { return camera.prevCamRelViewProj(); }
         public float[] frustumPlanes() { return camera.frustumPlanes(); }
         public int camSecX() { return camera.camSecX(); }
         public int camSecY() { return camera.camSecY(); }
@@ -346,6 +371,7 @@ public final class FrameUniformsLayout {
         /** Fluent builder for {@link FrameUniforms}. */
         public static final class Builder {
             private float[] camRelViewProj;
+            private float[] prevCamRelViewProj;
             private float[] frustumPlanes;
             private int camSecX;
             private int camSecY;
@@ -382,6 +408,7 @@ public final class FrameUniformsLayout {
             private int activeSectionSlotCap;
 
             public Builder camRelViewProj(float[] mat) { this.camRelViewProj = mat; return this; }
+            public Builder prevCamRelViewProj(float[] mat) { this.prevCamRelViewProj = mat; return this; }
             public Builder frustumPlanes(float[] planes) { this.frustumPlanes = planes; return this; }
 
             public Builder cameraSection(int sx, int sy, int sz, int activeSlots) {
@@ -467,7 +494,8 @@ public final class FrameUniformsLayout {
                 return new FrameUniforms(
                         new CameraBlock(camRelViewProj, frustumPlanes,
                                 camSecX, camSecY, camSecZ, activeSectionSlots,
-                                camFracX, camFracY, camFracZ, maxFrustumDistBlocks),
+                                camFracX, camFracY, camFracZ, maxFrustumDistBlocks,
+                                prevCamRelViewProj != null ? prevCamRelViewProj : camRelViewProj),
                         new ViewportBlock(viewportWidth, viewportHeight, tilesX, tilesY),
                         new FrameControls(maxTileQuadIndicesPerBin, debugModeId, flags, maxSetupQuads,
                                 elapsedSeconds, nearEpsilon, bobMargin, maxWorkItemsPerBin),
@@ -563,6 +591,7 @@ public final class FrameUniformsLayout {
         CameraBlock cam = u.camera();
         for (int i = 0; i < MATRIX_FLOATS; i++) {
             buf.putFloat(byteOffset + OFFSET_CAM_REL_VIEW_PROJ + i * 4, cam.camRelViewProj[i]);
+            buf.putFloat(byteOffset + OFFSET_PREV_CAM_REL_VIEW_PROJ + i * 4, cam.prevCamRelViewProj[i]);
         }
         for (int i = 0; i < FRUSTUM_FLOATS; i++) {
             buf.putFloat(byteOffset + OFFSET_FRUSTUM_PLANES + i * 4, cam.frustumPlanes[i]);
@@ -702,8 +731,10 @@ public final class FrameUniformsLayout {
     public static FrameUniforms readFrom(ByteBuffer buf, int byteOffset) {
         LayoutBuffers.requireWritable(buf, byteOffset, BYTE_SIZE);
         float[] mat = new float[MATRIX_FLOATS];
+        float[] prevMat = new float[MATRIX_FLOATS];
         for (int i = 0; i < MATRIX_FLOATS; i++) {
             mat[i] = buf.getFloat(byteOffset + OFFSET_CAM_REL_VIEW_PROJ + i * 4);
+            prevMat[i] = buf.getFloat(byteOffset + OFFSET_PREV_CAM_REL_VIEW_PROJ + i * 4);
         }
         float[] planes = new float[FRUSTUM_FLOATS];
         for (int i = 0; i < FRUSTUM_FLOATS; i++) {
@@ -719,7 +750,8 @@ public final class FrameUniformsLayout {
                         buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST),
                         buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 4),
                         buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 8),
-                        buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 12)
+                        buf.getFloat(byteOffset + OFFSET_CAM_FRAC_AND_MAX_DIST + 12),
+                        prevMat
                 ),
                 new ViewportBlock(
                         buf.getInt(byteOffset + OFFSET_VIEWPORT_AND_TILES),

@@ -18,6 +18,10 @@ public final class ChunkResidencyTable {
     public static final byte STATE_IN_FLIGHT = 2;
     public static final byte STATE_RESIDENT = 3;
     public static final byte STATE_EMPTY = 4;
+    /** Explicit tombstone alias for all-air resident sections (zero GPU slot, zero re-stream churn). */
+    public static final byte STATE_RESIDENT_EMPTY = STATE_EMPTY;
+    /** Evicted or rejected under arena pool pressure (held back until pressure drops <= 75% to prevent livelock). */
+    public static final byte STATE_PRESSURE_EVICTED = 5;
 
     public static final int DIRTY_GEO = 1;
     public static final int DIRTY_LIGHT = 1 << 1;
@@ -53,6 +57,7 @@ public final class ChunkResidencyTable {
     private int usedSlots;
     private int dirtyCount;
     private int residentCount;
+    private int pressureEvictedCount;
     private long worldEpoch;
     private long nextGeneration;
 
@@ -103,6 +108,10 @@ public final class ChunkResidencyTable {
         return residentCount;
     }
 
+    public synchronized int pressureEvictedCount() {
+        return pressureEvictedCount;
+    }
+
     public synchronized byte stateOf(long sectionKey) {
         int idx = findSlot(sectionKey);
         return idx >= 0 ? states[idx] : STATE_UNLOADED;
@@ -141,6 +150,8 @@ public final class ChunkResidencyTable {
         byte prevState = states[idx];
         if (prevState == STATE_RESIDENT) {
             residentCount--;
+        } else if (prevState == STATE_PRESSURE_EVICTED) {
+            pressureEvictedCount--;
         }
         if (prevState != STATE_DIRTY) {
             dirtyCount++;
@@ -162,12 +173,14 @@ public final class ChunkResidencyTable {
             return false;
         }
         byte st = states[idx];
-        if (st != STATE_RESIDENT && st != STATE_IN_FLIGHT && gpuPresence[idx] == 0) {
+        if (st != STATE_RESIDENT && st != STATE_IN_FLIGHT && st != STATE_PRESSURE_EVICTED && gpuPresence[idx] == 0) {
             return false;
         }
         int cleanFlags = (flags & 0xFF) == 0 ? DIRTY_GEO : (flags & 0xFF);
         if (st == STATE_RESIDENT) {
             residentCount--;
+        } else if (st == STATE_PRESSURE_EVICTED) {
+            pressureEvictedCount--;
         }
         if (st != STATE_DIRTY) {
             dirtyCount++;
@@ -207,6 +220,8 @@ public final class ChunkResidencyTable {
             dirtyCount--;
         } else if (prev == STATE_RESIDENT) {
             residentCount--;
+        } else if (prev == STATE_PRESSURE_EVICTED) {
+            pressureEvictedCount--;
         }
         slotOccupancy[idx] = SLOT_TOMBSTONE;
         keys[idx] = 0L;
@@ -276,11 +291,13 @@ public final class ChunkResidencyTable {
             }
             return true;
         }
-        // Upload rejected (e.g. arena slab full): return IN_FLIGHT -> DIRTY so it retries cleanly.
+        // Upload rejected (arena slab full or Schmidt-trigger backpressure):
+        // Transition IN_FLIGHT -> STATE_PRESSURE_EVICTED (NEVER immediate STATE_DIRTY) to prevent eviction livelock.
         if (states[idx] == STATE_IN_FLIGHT) {
-            states[idx] = STATE_DIRTY;
-            dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | DIRTY_GEO);
-            dirtyCount++;
+            states[idx] = STATE_PRESSURE_EVICTED;
+            dirtyFlags[idx] = 0;
+            generations[idx] = ++nextGeneration;
+            pressureEvictedCount++;
         }
         return false;
     }
@@ -319,8 +336,8 @@ public final class ChunkResidencyTable {
 
     /**
      * Synchronizes GPU arena eviction (retention or slab pressure) for a section whose chunk is
-     * still loaded: clears {@code gpuPresence} and transitions {@code RESIDENT -> DIRTY} so turning
-     * around 180° immediately re-streams the section with zero permanent void holes.
+     * still loaded: clears {@code gpuPresence} and transitions {@code RESIDENT -> STATE_PRESSURE_EVICTED}
+     * (NEVER immediate {@code STATE_DIRTY}) to eliminate infinite eviction livelocks under high RD/3D packs.
      */
     public synchronized boolean markEvictedFromArena(long sectionKey) {
         int idx = findSlot(sectionKey);
@@ -330,13 +347,37 @@ public final class ChunkResidencyTable {
         gpuPresence[idx] = 0;
         if (states[idx] == STATE_RESIDENT) {
             residentCount--;
-            states[idx] = STATE_DIRTY;
-            dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | DIRTY_GEO);
+            states[idx] = STATE_PRESSURE_EVICTED;
+            dirtyFlags[idx] = 0;
             generations[idx] = ++nextGeneration;
-            dirtyCount++;
+            pressureEvictedCount++;
             return true;
         }
         return false;
+    }
+
+    /**
+     * Readmits up to {@code maxCount} {@code STATE_PRESSURE_EVICTED} sections matching {@code predicate}
+     * back to {@code STATE_DIRTY} once arena pool utilization falls below the 75% Schmidt-trigger threshold.
+     */
+    public synchronized int readmitPressureEvicted(java.util.function.LongPredicate predicate, int maxCount) {
+        if (pressureEvictedCount == 0 || maxCount <= 0) {
+            return 0;
+        }
+        int readmitted = 0;
+        for (int i = 0; i < keys.length && readmitted < maxCount; i++) {
+            if (slotOccupancy[i] == SLOT_OCCUPIED && states[i] == STATE_PRESSURE_EVICTED) {
+                if (predicate == null || predicate.test(keys[i])) {
+                    pressureEvictedCount--;
+                    states[i] = STATE_DIRTY;
+                    dirtyFlags[i] = (byte) ((dirtyFlags[i] & 0xFF) | DIRTY_GEO);
+                    generations[i] = ++nextGeneration;
+                    dirtyCount++;
+                    readmitted++;
+                }
+            }
+        }
+        return readmitted;
     }
 
     /** Visits every {@code STATE_DIRTY} entry with zero boxing allocations. */
@@ -401,6 +442,7 @@ public final class ChunkResidencyTable {
         usedSlots = 0;
         dirtyCount = 0;
         residentCount = 0;
+        pressureEvictedCount = 0;
         return worldEpoch;
     }
 
@@ -410,10 +452,12 @@ public final class ChunkResidencyTable {
             dirtyCount--;
         } else if (prev == STATE_RESIDENT) {
             residentCount--;
+        } else if (prev == STATE_PRESSURE_EVICTED) {
+            pressureEvictedCount--;
         }
         residentLods[idx] = lod;
         if (empty) {
-            states[idx] = STATE_EMPTY;
+            states[idx] = STATE_RESIDENT_EMPTY;
             gpuPresence[idx] = 0;
         } else {
             states[idx] = STATE_RESIDENT;
@@ -435,6 +479,7 @@ public final class ChunkResidencyTable {
         this.usedSlots = 0;
         this.dirtyCount = 0;
         this.residentCount = 0;
+        this.pressureEvictedCount = 0;
     }
 
     private int findSlot(long key) {
@@ -493,6 +538,7 @@ public final class ChunkResidencyTable {
         long[] oldGens = generations;
         int oldDirtyCount = dirtyCount;
         int oldResidentCount = residentCount;
+        int oldPressureEvictedCount = pressureEvictedCount;
 
         allocateTables(newCapacity);
         for (int i = 0; i < oldKeys.length; i++) {
@@ -516,6 +562,7 @@ public final class ChunkResidencyTable {
         }
         dirtyCount = oldDirtyCount;
         residentCount = oldResidentCount;
+        pressureEvictedCount = oldPressureEvictedCount;
     }
 
     private static int mixHash(long k) {

@@ -265,9 +265,12 @@ public bool isSectionOccludedByHiZ(
         maxRevZ = max(maxRevZ, clamp(ndc.z, 0.0, 1.0));
     }
 
-    if (maxPx.x < 0.0 || maxPx.y < 0.0 || minPx.x >= width || minPx.y >= height)
+    // Pre-clamp screen-edge guard: any AABB touching or outside [0, width) x [0, height) in the
+    // queried Hi-Z frame is conservatively visible (prevents CLAMP_TO_EDGE border aliasing and
+    // rotational edge holes when newly revealed sections sweep in during Phase-1 reprojection).
+    if (minPx.x < 0.0 || minPx.y < 0.0 || maxPx.x >= width || maxPx.y >= height)
     {
-        return true;
+        return false;
     }
 
     return isScreenRectOccludedByHiZ(hiZSampler, hiZParams, minPx, maxPx, maxRevZ);

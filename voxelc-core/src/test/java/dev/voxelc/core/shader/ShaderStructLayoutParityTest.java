@@ -256,11 +256,13 @@ final class ShaderStructLayoutParityTest {
                 "binAndDebug", FrameUniformsLayout.OFFSET_BIN_AND_DEBUG,
                 "timingAndClip", FrameUniformsLayout.OFFSET_TIMING_AND_CLIP,
                 "hiZParams", FrameUniformsLayout.OFFSET_HIZ_PARAMS,
-                "tuningParams", FrameUniformsLayout.OFFSET_TUNING_PARAMS
+                "tuningParams", FrameUniformsLayout.OFFSET_TUNING_PARAMS,
+                "prevCamRelViewProj", FrameUniformsLayout.OFFSET_PREV_CAM_REL_VIEW_PROJ
         ));
         // Slang compiles with column-major HLSL/JOML convention (row-vector mul), which lowers in
         // SPIR-V to OpMemberDecorate RowMajor + MatrixStride 16 (4 consecutive float4 columns).
         assertStd140Ubo("FrameUniforms", FrameUniformsLayout.BYTE_SIZE, "camRelViewProj", ShaderReflection.MatrixOrder.ROW_MAJOR);
+        assertStd140Ubo("FrameUniforms", FrameUniformsLayout.BYTE_SIZE, "prevCamRelViewProj", ShaderReflection.MatrixOrder.ROW_MAJOR);
 
         assertLayout("SkyAndCloudUniforms", SkyAndCloudUniformsLayout.BYTE_SIZE, Map.ofEntries(
                 Map.entry("invCamRelViewProj", SkyAndCloudUniformsLayout.OFFSET_INV_CAM_REL_VIEW_PROJ),

@@ -305,10 +305,10 @@ public final class VmaVulkanRuntime
         transferStats.recordUpload(len, 1);
     }
 
+    /** Unconditionally allocates a triple-buffered ring ({@link #BAR_RING_SLOTS} = 3) for frames-in-flight isolation even on non-ReBAR GPUs. */
     GpuBuffer[] createBarPreferredRing(long byteSize, int usageFlags) {
-        int count = hostVisibleDeviceLocalBar ? BAR_RING_SLOTS : 1;
-        GpuBuffer[] ring = new GpuBuffer[count];
-        for (int i = 0; i < count; i++) {
+        GpuBuffer[] ring = new GpuBuffer[BAR_RING_SLOTS];
+        for (int i = 0; i < BAR_RING_SLOTS; i++) {
             ring[i] = createBarPreferredBuffer(byteSize, usageFlags);
         }
         return ring;
@@ -632,14 +632,25 @@ public final class VmaVulkanRuntime
     public ViewportResourceSet allocateViewportResources(
             int width, int height, int maxSetupQuads, int maxIndicesPerBin,
             long frameIndex, boolean useSamplerFilterMinmax) {
+        return allocateViewportResources(
+                width, height, maxSetupQuads, maxIndicesPerBin, frameIndex, useSamplerFilterMinmax,
+                dev.voxelc.core.layout.PrimId.MAX_RESIDENT_SECTIONS);
+    }
+
+    /** Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height}, {@code useSamplerFilterMinmax}, and {@code maxResidentSections}. */
+    public ViewportResourceSet allocateViewportResources(
+            int width, int height, int maxSetupQuads, int maxIndicesPerBin,
+            long frameIndex, boolean useSamplerFilterMinmax, int maxResidentSections) {
         ensureOpen();
         retiredViewportResources.drainExpired(frameIndex);
 
+        int effectiveMaxSections = Math.clamp(maxResidentSections, 1, dev.voxelc.core.layout.PrimId.ABI_MAX_OWNER_SLOTS);
         boolean effectiveMinmax = this.samplerFilterMinmax && useSamplerFilterMinmax;
         ViewportResourceSet current = viewportResources;
         ViewportResizePolicy.Decision decision = resizePolicy.evaluate(
-                width, height, maxSetupQuads, maxIndicesPerBin);
-        ViewportSizing viewSizing = ViewportSizing.compute(width, height, maxSetupQuads, maxIndicesPerBin);
+                width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
+        ViewportSizing viewSizing = ViewportSizing.compute(
+                width, height, maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
 
         if (current != null && decision.action() == ViewportResizePolicy.Action.REUSE_SSBOS) {
             if (current.sizing().width() == width
@@ -667,7 +678,7 @@ public final class VmaVulkanRuntime
         }
 
         ViewportSizing ssboSizing = ViewportSizing.compute(
-                decision.ssboWidth(), decision.ssboHeight(), maxSetupQuads, maxIndicesPerBin);
+                decision.ssboWidth(), decision.ssboHeight(), maxSetupQuads, maxIndicesPerBin, effectiveMaxSections);
         viewportResources = ViewportResourceSet.allocate(
                 this, viewSizing, ssboSizing, width, height, effectiveMinmax);
         activeHiZSamplerMinmax = effectiveMinmax;

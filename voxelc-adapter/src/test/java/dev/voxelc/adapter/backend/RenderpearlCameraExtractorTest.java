@@ -144,7 +144,7 @@ class RenderpearlCameraExtractorTest {
         Matrix4f scratchCombined = new Matrix4f();
 
         AllocationAssertions.assertZeroAllocations(
-                500,
+                2_000,
                 100,
                 () -> {
                     RenderpearlCameraExtractor.writeWorldFrameUniforms(

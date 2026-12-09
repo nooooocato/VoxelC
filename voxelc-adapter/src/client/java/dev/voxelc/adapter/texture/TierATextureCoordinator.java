@@ -682,7 +682,13 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (activeCompiler == null) {
             return null;
         }
-        CompletableFuture<CompiledTextureArtifact> future = activeCompiler.submitProgressive(input);
+        CompletableFuture<CompiledTextureArtifact> future;
+        try {
+            future = activeCompiler.submitProgressive(input);
+        } catch (java.util.concurrent.RejectedExecutionException _) {
+            submittedGenerationByKey.remove(key, gen);
+            return null;
+        }
         pendingFutures.put(key, future);
         future.whenComplete((_, _) -> pendingFutures.remove(key, future));
         return future;

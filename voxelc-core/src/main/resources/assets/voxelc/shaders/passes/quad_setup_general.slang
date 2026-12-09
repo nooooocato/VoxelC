@@ -67,9 +67,10 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
     if (dot(centerXZ, centerXZ) <= maxDist * maxDist
         && intersectsFrustumAabbFromFrame(uFrame, bmin, bmax))
     {
+        let hiZViewProj = (hiZMode == 1u) ? frame.prevCamRelViewProj : frame.camRelViewProj;
         let occluded = (hiZMode == 1u || hiZMode == 2u)
             && isSectionOccludedByHiZ(
-                uHiZSampler, frame.camRelViewProj, frame.hiZParams,
+                uHiZSampler, hiZViewProj, frame.hiZParams,
                 bmin, bmax, frame.timingAndClip.y);
         if (!occluded)
         {

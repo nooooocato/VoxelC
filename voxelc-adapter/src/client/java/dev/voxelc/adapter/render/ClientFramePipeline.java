@@ -129,6 +129,10 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile int lastViewportHeight;
 
     private long frameIndex;
+    private float prevCamFwdX;
+    private float prevCamFwdY;
+    private float prevCamFwdZ;
+    private boolean hasPrevCamFwd;
     private volatile Runnable fallbackReloadHandler;
     private volatile DoubleUnaryOperator elapsedSecondsFilter;
     private boolean capabilityProbed;
@@ -399,10 +403,23 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         if (activeMode.isEnabled()) {
             updateCoordinatorCameraState(camFrame);
+            double dtSec = Double.isFinite(lastFrameIntervalMs) && lastFrameIntervalMs > 0.0
+                    ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
+            float omegaDegPerSec = updateAngularVelocityDegPerSec(camFrame, dtSec);
+            frameContext.setAngularVelocityDegPerSec(omegaDegPerSec);
+            if (gpuSession.isArenaReady()) {
+                gpuSession.drainDeferredArenaFrees(frameIndex);
+                if (!gpuSession.isArenaAdmissionPaused()
+                        && streamDriver.scheduler().residency().pressureEvictedCount() > 0) {
+                    streamDriver.scheduler().readmitPressureEvicted(64);
+                }
+            }
             Minecraft mc = safeMinecraft();
             if (mc != null && mc.level != null && camFrame != null) {
-                double dtSec = Double.isFinite(lastFrameIntervalMs) && lastFrameIntervalMs > 0.0
-                        ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
+                streamDriver.scheduler().updateCameraViewState(
+                        frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                        camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
+                        omegaDegPerSec);
                 float absProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
                         camFrame.lodFocalGain());
                 gpuSession.clipmapLodManager().updateFrame(
@@ -413,12 +430,14 @@ public final class ClientFramePipeline implements AutoCloseable {
                         mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
                         null);
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
-                streamDriver.pumpMainThreadSnapshots(
-                        mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
-                        controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
-                        clipmapRingRadiiScratch, terrainCoordinator,
-                        gpuSession.registrySync().macroMaskRegistry(), assetContext,
-                        CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+                if (!gpuSession.isArenaAdmissionPaused()) {
+                    streamDriver.pumpMainThreadSnapshots(
+                            mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
+                            controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+                            clipmapRingRadiiScratch, terrainCoordinator,
+                            gpuSession.registrySync().macroMaskRegistry(), assetContext,
+                            CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+                }
             }
             if (gpuSession.isArenaReady()) {
                 boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
@@ -825,6 +844,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     public CapabilityEvaluator.CapabilityDecision probeBackendCapabilities() {
         capabilityProbed = true;
         CapabilityEvaluator.CapabilityDecision decision;
+        AdaptiveParameterSolver.SolvedParameters solvedBaseline = null;
         if (backendPort instanceof RenderpearlVulkanBackendPort renderpearlPort) {
             RenderpearlVulkanBackendPort.ProbeResult probe = renderpearlPort.probeIfNeeded(true);
             decision = probe.decision();
@@ -833,6 +853,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             lastMaxSubgroupSize = probe.maxSubgroupSize();
             lastMaxSamplerAnisotropy = probe.maxSamplerAnisotropy();
             lastCompressionCapabilities = probe.compressionCapabilities();
+            solvedBaseline = probe.solvedParameters().orElse(null);
         } else {
             decision = RenderpearlVulkanBackendPort.evaluateFallbackCapabilities(backendPort);
             lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
@@ -845,6 +866,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         controller.setBackendStatus(decision.status(), decision.reason());
         if (decision.isActive()) {
             applyProbedHardwareLimits();
+            if (solvedBaseline != null) {
+                controller.applyAutoBaseline(solvedBaseline);
+            }
             LOGGER.info(
                     "VoxelC Vulkan backend ACTIVE (device=0x{}, sharedInt64Atomics={}, bindless={}, subgroupSizeControl={}).",
                     Long.toHexString(backendPort.deviceHandle()),
@@ -865,10 +889,39 @@ public final class ClientFramePipeline implements AutoCloseable {
     private void applyProbedHardwareLimits() {
         controller.setHardwareLimits(new VulkanCapabilityClamp.HardwareLimits(
                 lastMaxSamplerAnisotropy,
-                FrameUniformsLayout.MAX_RESIDENT_SECTIONS,
+                ConfigKey.MAX_RESIDENT_SECTIONS.maxBits(),
                 FrameUniformsLayout.MAX_RASTER_QUADS,
                 ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(),
                 Runtime.getRuntime().availableProcessors()));
+    }
+
+    private float updateAngularVelocityDegPerSec(
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame, double dtSec) {
+        if (camFrame == null) {
+            return 0.0f;
+        }
+        float fx = camFrame.forwardX();
+        float fy = camFrame.forwardY();
+        float fz = camFrame.forwardZ();
+        float lenSq = fx * fx + fy * fy + fz * fz;
+        if (lenSq <= 1e-8f) {
+            return 0.0f;
+        }
+        float inv = (float) (1.0 / Math.sqrt(lenSq));
+        fx *= inv;
+        fy *= inv;
+        fz *= inv;
+        float omega = 0.0f;
+        if (hasPrevCamFwd && dtSec > 1e-4) {
+            double dot = Math.clamp(fx * prevCamFwdX + fy * prevCamFwdY + fz * prevCamFwdZ, -1.0, 1.0);
+            double angleDeg = Math.toDegrees(Math.acos(dot));
+            omega = (float) (angleDeg / Math.max(dtSec, 1.0 / 240.0));
+        }
+        prevCamFwdX = fx;
+        prevCamFwdY = fy;
+        prevCamFwdZ = fz;
+        hasPrevCamFwd = true;
+        return omega;
     }
 
     /** Pre-warms Slang shader compilation on client tick once Renderpearl's Vulkan device is active. */
@@ -936,6 +989,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         allocatedQuadSlots = 0;
         if (worldUnloaded) {
             frameContext.resetWorld();
+            hasPrevCamFwd = false;
             initialTakeoverReady = false;
             wasVanillaCompileShortCircuited = false;
             sectionCompileHooks.setVanillaCompileShortCircuited(false);
@@ -1013,12 +1067,13 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     private void updateCoordinatorCameraState(RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
         if (camFrame != null) {
+            int maxFrustum = controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
             terrainCoordinator.updateCameraState(
                     Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
                     Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),
                     Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16),
                     camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
-                    controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+                    maxFrustum + 2);
         }
     }
 

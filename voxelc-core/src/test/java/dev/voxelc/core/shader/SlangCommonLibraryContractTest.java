@@ -233,9 +233,9 @@ final class SlangCommonLibraryContractTest {
         // 8 (QuadData), 16 (TileWorkItem), 24 (MaterialVariant),
         // 32 (MaterialEntry, DynamicAnimFrame),
         // 64 (SectionMeta, CutoutAlphaMask, RasterQuad),
-        // 80 (GeneralQuad, ShadingUniforms), 272 (FrameUniforms; 256 + tuningParams).
+        // 80 (GeneralQuad, ShadingUniforms), 336 (FrameUniforms; 272 + 64B prevCamRelViewProj).
         SpirvTestAssertions.assertContainsArrayStrides(
-                spirv, 8, 16, 24, 32, 64, 80, 272);
+                spirv, 8, 16, 24, 32, 64, 80, 336);
 
         SpirvTestAssertions.assertStructArrayStride(spirv, "QuadData", 8);
         SpirvTestAssertions.assertStructArrayStride(spirv, "TileWorkItem", 16);
@@ -247,7 +247,7 @@ final class SlangCommonLibraryContractTest {
         SpirvTestAssertions.assertStructArrayStride(spirv, "GeneralQuad", 80);
         SpirvTestAssertions.assertStructArrayStride(spirv, "ShadingUniforms", 80);
         SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 64);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 272);
+        SpirvTestAssertions.assertStructArrayStride(spirv, "FrameUniforms", 336);
     }
 
     @Test
@@ -259,7 +259,7 @@ final class SlangCommonLibraryContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        SpirvTestAssertions.assertUniformBlockSize(spirv, "FrameUniforms", 272);
+        SpirvTestAssertions.assertUniformBlockSize(spirv, "FrameUniforms", 336);
     }
 
     @Test

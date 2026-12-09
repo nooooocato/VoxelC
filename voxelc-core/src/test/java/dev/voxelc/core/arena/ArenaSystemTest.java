@@ -96,7 +96,7 @@ class ArenaSystemTest {
         assertEquals(0, first.generalQuadOffset());
         assertEquals(0, first.generalQuadCount());
 
-        // Re-upload reuses existing sectionSlot and handles 0-quad section cleanly
+        // COW N+3 re-upload allocates a fresh sectionSlot and defers freeing old slot until frameIndex + 3
         var second = arena.uploadSection(SectionUploadPayload.builder(key, 2L, _ -> true, _ -> 1)
                 .voxelQuads(empty, 0)
                 .generalQuads(empty, null, 0)
@@ -104,16 +104,21 @@ class ArenaSystemTest {
                 .biomePalette(empty)
                 .hasTranslucent(true)
                 .build());
-        assertEquals(first.sectionSlot(), second.sectionSlot());
+        assertTrue(first.sectionSlot() != second.sectionSlot(),
+                "COW N+3 re-upload must allocate a new ownerSlot while old slot remains readable for in-flight GPU frames");
+        assertEquals(1, arena.deferredFreePendingCount());
         assertEquals(0, second.voxelQuadOffset());
         assertEquals(0, second.voxelQuadCount());
 
-        // Eviction zeroes 48B SectionMeta and shrinks activeSectionSlotBound
+        // Eviction removes from CPU residency immediately and retires GPU SectionMeta at frameIndex + 3
         arena.evictSection(key);
         assertEquals(0, arena.residentCount());
+        assertEquals(2, arena.deferredFreePendingCount());
+        assertEquals(2, arena.drainDeferredFrees(5L));
+        assertEquals(0, arena.deferredFreePendingCount());
         assertEquals(0, arena.activeSectionSlotBound());
         ByteBuffer metaBuf = backend.poolBuffer(ArenaPoolId.SECTION_META);
-        for (int i = 0; i < SectionMetaLayout.BYTE_SIZE; i += 4) {
+        for (int i = 0; i < SectionMetaLayout.BYTE_SIZE * 2; i += 4) {
             assertEquals(0, metaBuf.getInt(i));
         }
         arena.close();

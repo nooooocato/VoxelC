@@ -35,14 +35,16 @@ final class VisBuffer64Payload40Test {
         // Simulate 8 GiB desktop GPU (GTX 1070 GP104)
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
         AdaptiveParameterSolver.SolvedParameters solved = AdaptiveParameterSolver.solve(gtx1070, 1920, 1080);
-        assertEquals(16_384, solved.maxResidentSections(),
-                "Stage 1 8 GiB GPU must stay at 16,384 runtime resident sections, never 4,194,304");
+        assertEquals(PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, solved.maxResidentSections(),
+                "Arena V3 8 GiB GPU unlocks 262,144 resident sections while staying far below 4,194,304 ABI cap");
 
+        VmaBufferFactory.ArenaCapacityConfig decoupled = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
         Map<ArenaPoolId, VmaBufferFactory.PoolSpec> pools =
-                VmaBufferFactory.createArenaPoolSpecs(solved.quadArenaCapacitySlots(), solved.maxResidentSections());
+                VmaBufferFactory.createDecoupledArenaPoolSpecs(decoupled);
         long totalArenaBytes = pools.values().stream().mapToLong(VmaBufferFactory.PoolSpec::byteSize).sum();
-        assertTrue(totalArenaBytes < 1L << 30,
-                "8 GiB GPU arena footprint must stay well below 1 GiB (no 29.1 GiB OOM), got " + totalArenaBytes);
+        assertTrue(totalArenaBytes + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES
+                        <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES,
+                "8 GiB GPU decoupled Arena V3 + 24 MiB ClipmapVolume3D must stay <= 1.8 GiB, got " + totalArenaBytes);
 
         ViewportSizing sizing = ViewportSizing.compute(1920, 1080, solved.maxSetupQuads(), 2_097_152);
         assertEquals((1L + 16_384L) * 4L, sizing.occludedSectionListBytes());
@@ -152,7 +154,7 @@ final class VisBuffer64Payload40Test {
         FrameUniformsLayout.writeTo(uniforms, buf, 0);
         FrameUniformsLayout.FrameUniforms decoded = FrameUniformsLayout.readFrom(buf, 0);
 
-        assertEquals(272, FrameUniformsLayout.BYTE_SIZE);
+        assertEquals(336, FrameUniformsLayout.BYTE_SIZE);
         assertEquals(16, decoded.microMaxPixels());
         assertEquals(8, decoded.microCutoutMaxPixels());
         assertEquals(65_536, decoded.activeSectionSlotCap());

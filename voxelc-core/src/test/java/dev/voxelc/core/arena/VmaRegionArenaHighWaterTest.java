@@ -80,12 +80,11 @@ class VmaRegionArenaHighWaterTest {
                 assertTrue(arena.findSection(new SectionKey(i, 0, 0)).isPresent());
             }
 
-            // Closer in-frustum section (dist=1, negative sx) CAN evict the farthest (dist=9)
+            // Even a closer section must NOT evict hot in-frustum sections (< 180f / in-frustum protection)
             SectionKey closer = new SectionKey(-1, 0, 0);
-            ResidentSection admitted = assertDoesNotThrow(() -> upload(arena, closer, 1, 20L));
-            assertNotNull(admitted, "Closer in-frustum section must be able to evict a farther section");
-            assertTrue(arena.findSection(closer).isPresent());
-            assertTrue(arena.findSection(new SectionKey(9, 0, 0)).isEmpty());
+            ResidentSection hotBlocked = assertDoesNotThrow(() -> upload(arena, closer, 1, 20L));
+            assertNull(hotBlocked, "Hot in-frustum sections must never be evicted (prevents livelock)");
+            assertEquals(10, arena.residentCount());
         }
     }
 
@@ -117,13 +116,12 @@ class VmaRegionArenaHighWaterTest {
             assertNotNull(upload(arena, k1, 2, 10L));
             assertNotNull(upload(arena, k2, 2, 10L));
 
-            // Re-upload k2 (farther than k1) requesting 3 voxel quads (only 2 freed, k1 is closer so cannot be evicted).
-            // Must return null cleanly without throwing Double-free IllegalArgumentException.
+            // COW re-upload failure on k2 leaves existing k2 intact on GPU with zero double-free or visual hole
             ResidentSection rejected = assertDoesNotThrow(() -> upload(arena, k2, 3, 20L));
             assertNull(rejected);
-            assertTrue(arena.findSection(k2).isEmpty());
+            assertTrue(arena.findSection(k2).isPresent());
             assertTrue(arena.findSection(k1).isPresent());
-            assertEquals(1, arena.residentCount());
+            assertEquals(2, arena.residentCount());
         }
     }
 }

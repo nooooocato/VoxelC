@@ -54,6 +54,7 @@ public final class FrameContext {
     private int heavyTileChunkQuads = 512;
     private int microMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_MAX_PIXELS;
     private int microCutoutMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_CUTOUT_MAX_PIXELS;
+    private float angularVelocityDegPerSec;
 
     /**
      * Returns whether the real-time Vanilla pixel-diff heatmap is active:
@@ -286,6 +287,12 @@ public final class FrameContext {
         this.handQuadCount = 0;
     }
 
+    /** Updates instantaneous camera angular velocity ({@code deg/s}) for rotational edge guards. */
+    public void setAngularVelocityDegPerSec(float angularVelocityDegPerSec) {
+        this.angularVelocityDegPerSec = Float.isFinite(angularVelocityDegPerSec)
+                ? Math.max(0.0f, angularVelocityDegPerSec) : 0.0f;
+    }
+
     /** Clears all world-scoped camera, sky, projection, and frustum state on world unload. */
     public void resetWorld() {
         endFrame();
@@ -294,6 +301,7 @@ public final class FrameContext {
         this.hasLevelProjection = false;
         this.hasHudProjection = false;
         this.hasFrustumPlanes = false;
+        this.angularVelocityDegPerSec = 0.0f;
         Arrays.fill(this.frustumPlanes, 0.0f);
     }
 
@@ -353,4 +361,7 @@ public final class FrameContext {
 
     /** Returns the solved adaptive cutout micro-quad pixel threshold. */
     public int microCutoutMaxPixels() { return microCutoutMaxPixels; }
+
+    /** Returns instantaneous camera angular velocity ({@code deg/s}) sampled in Stage 1. */
+    public float angularVelocityDegPerSec() { return angularVelocityDegPerSec; }
 }

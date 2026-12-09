@@ -520,9 +520,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     private int terrainPendingCount() {
+        int schedulerDirty = framePipeline != null
+                ? framePipeline.streamDriver().scheduler().inRangeDirtyCount() : 0;
         return terrainCoordinator.queuedCount()
                 + terrainCoordinator.pendingUploadCount()
-                + terrainCoordinator.currentEpochInFlightCount();
+                + terrainCoordinator.currentEpochInFlightCount()
+                + schedulerDirty;
     }
 
     private int vanillaChunksCompiling(Minecraft mc) {

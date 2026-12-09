@@ -190,10 +190,15 @@ final class WorldStreamingAndSnapshotTest {
         assertTrue(scheduler.onSectionDropped(7, 2, -9));
         assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
 
-        // Dispatched again, slab full (uploaded=false, empty=false) -> back to DIRTY!
+        // Dispatched again, slab full / backpressured (uploaded=false, empty=false) -> STATE_PRESSURE_EVICTED (no livelock!)
         assertTrue(table.markInFlight(key) > 0L);
         assertFalse(scheduler.onSectionUploadOutcome(7, 2, -9, (byte) 0, false, false));
+        assertEquals(ChunkResidencyTable.STATE_PRESSURE_EVICTED, table.stateOf(key));
+        assertEquals(1, table.pressureEvictedCount());
+        // Readmitted cleanly once pressure drops <= 75%
+        assertEquals(1, scheduler.readmitPressureEvicted(16));
         assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(0, table.pressureEvictedCount());
 
         // Uploaded cleanly -> RESIDENT with hasGpuSlot=true!
         assertTrue(table.markInFlight(key) > 0L);
@@ -201,9 +206,12 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(ChunkResidencyTable.STATE_RESIDENT, table.stateOf(key));
         assertTrue(table.hasGpuSlot(key));
 
-        // 180-degree retention eviction while chunk stays loaded -> clears gpuPresence & marks DIRTY for re-stream!
+        // Arena pressure eviction -> clears gpuPresence & transitions to STATE_PRESSURE_EVICTED (NEVER immediate STATE_DIRTY!)
         assertTrue(scheduler.onArenaSectionEvicted(7, 2, -9));
         assertFalse(table.hasGpuSlot(key));
+        assertEquals(ChunkResidencyTable.STATE_PRESSURE_EVICTED, table.stateOf(key));
+        assertEquals(1, table.pressureEvictedCount());
+        assertEquals(1, scheduler.readmitPressureEvicted(16));
         assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
     }
 }

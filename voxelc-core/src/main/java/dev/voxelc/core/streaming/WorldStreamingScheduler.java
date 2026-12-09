@@ -1,5 +1,6 @@
 package dev.voxelc.core.streaming;
 
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Objects;
 
 /**
@@ -14,6 +15,9 @@ public final class WorldStreamingScheduler {
 
     /** Speed threshold (blocks/sec) above which Coarse-Before-Fine flight scheduling engages. */
     public static final double FAST_FLIGHT_SPEED_THRESHOLD = 12.0;
+
+    /** Angular velocity threshold (deg/sec) above which frustum-sweep rotational priority engages. */
+    public static final double FAST_ROTATION_DEG_PER_SEC_THRESHOLD = 30.0;
 
     /** Near-camera Chebyshev radius (in sections) unconditionally promoted to immediate tier. */
     public static final int IMMEDIATE_EDIT_RADIUS_SECTIONS = 2;
@@ -38,6 +42,16 @@ public final class WorldStreamingScheduler {
     private int camSecY;
     private int camSecZ;
     private float[] lodRingRadiiBlocks = {192f, 384f, 768f, 1536f};
+    private final float[] frustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
+    private boolean hasFrustumPlanes;
+    private double angularVelocityDegPerSec;
+    private float camFwdX;
+    private float camFwdY;
+    private float camFwdZ;
+    private boolean hasCamForward;
+    private int maxStreamingDistanceSections = Integer.MAX_VALUE;
+    private int countedInRangeDirty;
+    private final ChunkResidencyTable.DirtyEntryVisitor inRangeDirtyCounter = this::countDirtyIfInRange;
 
     // Zero-allocation top-K selection scratch buffers and per-poll state (main thread only).
     private final long[] bestKeys = new long[MAX_POLL_BATCH];
@@ -87,6 +101,67 @@ public final class WorldStreamingScheduler {
 
     public long worldEpoch() {
         return residency.worldEpoch();
+    }
+
+    /** Updates camera frustum planes, forward direction, and angular velocity ({@code deg/s}) for streaming priority. */
+    public void updateCameraViewState(
+            float[] frustumPlanes,
+            float fwdX,
+            float fwdY,
+            float fwdZ,
+            double angularVelocityDegPerSec) {
+        if (frustumPlanes != null && frustumPlanes.length >= SectionFrustumCuller.FRUSTUM_PLANE_FLOATS) {
+            System.arraycopy(frustumPlanes, 0, this.frustumPlanes, 0, SectionFrustumCuller.FRUSTUM_PLANE_FLOATS);
+            this.hasFrustumPlanes = true;
+        } else {
+            this.hasFrustumPlanes = false;
+        }
+        float lenSq = fwdX * fwdX + fwdY * fwdY + fwdZ * fwdZ;
+        if (lenSq > 1e-8f) {
+            float inv = (float) (1.0 / Math.sqrt(lenSq));
+            this.camFwdX = fwdX * inv;
+            this.camFwdY = fwdY * inv;
+            this.camFwdZ = fwdZ * inv;
+            this.hasCamForward = true;
+        } else {
+            this.hasCamForward = false;
+        }
+        this.angularVelocityDegPerSec = Double.isFinite(angularVelocityDegPerSec)
+                ? Math.max(0.0, angularVelocityDegPerSec) : 0.0;
+    }
+
+    /** Sets the maximum XZ Chebyshev distance (in chunks) eligible for streaming dispatch. */
+    public void setMaxStreamingDistanceSections(int maxDistanceSections) {
+        this.maxStreamingDistanceSections = maxDistanceSections > 0 ? maxDistanceSections : Integer.MAX_VALUE;
+    }
+
+    /** Returns the number of {@code STATE_DIRTY} sections currently within {@code maxStreamingDistanceSections}. */
+    public int inRangeDirtyCount() {
+        int totalDirty = residency.dirtyCount();
+        if (totalDirty == 0 || maxStreamingDistanceSections == Integer.MAX_VALUE) {
+            return totalDirty;
+        }
+        countedInRangeDirty = 0;
+        residency.forEachDirty(inRangeDirtyCounter);
+        return countedInRangeDirty;
+    }
+
+    private void countDirtyIfInRange(long key, int flags, long gen, byte residentLod) {
+        int sx = ChunkResidencyTable.unpackX(key);
+        int sz = ChunkResidencyTable.unpackZ(key);
+        if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxStreamingDistanceSections) {
+            countedInRangeDirty++;
+        }
+    }
+
+    /** Returns the latest recorded camera angular velocity in degrees per second. */
+    public double angularVelocityDegPerSec() {
+        return angularVelocityDegPerSec;
+    }
+
+    /** Readmits up to {@code maxCount} pressure-evicted sections once arena pressure falls below 75%. */
+    public int readmitPressureEvicted(int maxCount) {
+        return residency.readmitPressureEvicted(null, maxCount);
     }
 
     /** Updates camera position, frame delta time, and optional Clipmap ring radii (in blocks). */
@@ -199,6 +274,9 @@ public final class WorldStreamingScheduler {
     /** Resets residency and flight velocity predictor on world/dimension switch. */
     public long onWorldReset() {
         velocityPredictor.reset();
+        hasFrustumPlanes = false;
+        hasCamForward = false;
+        angularVelocityDegPerSec = 0.0;
         lastReconcileCamX = Double.NaN;
         lastReconcileCamY = Double.NaN;
         lastReconcileCamZ = Double.NaN;
@@ -306,6 +384,9 @@ public final class WorldStreamingScheduler {
         int sx = ChunkResidencyTable.unpackX(key);
         int sy = ChunkResidencyTable.unpackY(key);
         int sz = ChunkResidencyTable.unpackZ(key);
+        if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) > maxStreamingDistanceSections) {
+            return;
+        }
 
         double centerX = (sx << 4) + 8.0;
         double centerY = (sy << 4) + 8.0;
@@ -369,6 +450,23 @@ public final class WorldStreamingScheduler {
             return distScore;
         }
 
+        boolean inFrustum = !hasFrustumPlanes
+                || SectionFrustumCuller.intersectsSection(frustumPlanes, sx, sy, sz, camX, camY, camZ);
+        boolean fastRotating = angularVelocityDegPerSec > FAST_ROTATION_DEG_PER_SEC_THRESHOLD;
+        if (fastRotating && hasCamForward) {
+            double dxCam = centerX - camX;
+            double dyCam = centerY - camY;
+            double dzCam = centerZ - camZ;
+            double dCam = Math.sqrt(dxCam * dxCam + dyCam * dyCam + dzCam * dzCam);
+            if (dCam > 1.0) {
+                double lookCos = (dxCam * camFwdX + dyCam * camFwdY + dzCam * camFwdZ) / dCam;
+                if (lookCos > 0.25) {
+                    distScore = (long) (distScore * (1.0 - 0.50 * lookCos));
+                }
+            }
+        }
+        long frustumPenalty = inFrustum ? 0L : (fastRotating ? 25_000_000L : 8_000_000L);
+
         if (pollFastFlight && distPredBlocks > 1.0) {
             double cosAngle = (dxPred * pollDirX + dyPred * pollDirY + dzPred * pollDirZ) / distPredBlocks;
             if (cosAngle > 0.25) {
@@ -376,11 +474,11 @@ public final class WorldStreamingScheduler {
             }
             if (targetLod > 0) {
                 long coarseTier = (long) (4 - targetLod) * 2_000_000L;
-                return 10_000_000L + coarseTier + distScore;
+                return 10_000_000L + frustumPenalty + coarseTier + distScore;
             }
-            return 30_000_000L + distScore;
+            return 30_000_000L + frustumPenalty + distScore;
         }
 
-        return 10_000_000L + ((long) targetLod * 2_000_000L) + distScore;
+        return 10_000_000L + frustumPenalty + ((long) targetLod * 2_000_000L) + distScore;
     }
 }

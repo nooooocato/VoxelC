@@ -21,6 +21,9 @@ final class VanillaVisibilityBridge {
 
     static final int MAX_VANILLA_REDRAW_PER_FRAME = 64;
 
+    /** Cosine of 15 degrees: bypass Phase-1 Hi-Z when frame-to-frame camera rotation exceeds 15 deg. */
+    static final float HIZ_ROTATION_BYPASS_COS = (float) Math.cos(Math.toRadians(15.0));
+
     private final SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
     private final float[] lastCleanFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
     private double lastCleanCamX = Double.NaN;
@@ -30,6 +33,7 @@ final class VanillaVisibilityBridge {
     private long lastCleanArenaVersion = -1L;
     private boolean lastCleanBypassCaveCulling;
     private boolean lastCleanMaskFarLodRings;
+    private boolean lastCleanFastRotateBypass;
     private int lastDispatchedCount = -1;
     private boolean lastDispatchWasClean;
     private boolean nativeVisibilityEnabled = true;
@@ -57,6 +61,7 @@ final class VanillaVisibilityBridge {
         lastCleanArenaVersion = -1L;
         lastCleanBypassCaveCulling = false;
         lastCleanMaskFarLodRings = false;
+        lastCleanFastRotateBypass = false;
         lastDispatchedCount = -1;
         lastDispatchWasClean = false;
     }
@@ -64,6 +69,14 @@ final class VanillaVisibilityBridge {
     /** Resolves effective {@code hiZParams.x} mode respecting {@code config.twoPhaseHiZEnabled()}. */
     static int resolveEffectiveHiZMode(boolean twoPhaseHiZEnabled, boolean hiZPyramidPrimed) {
         return (twoPhaseHiZEnabled && hiZPyramidPrimed) ? 1 : 0;
+    }
+
+    /** Resolves effective {@code hiZParams.x} mode, bypassing Phase-1 Hi-Z when {@code dot(currFwd, prevFwd) < cos(15 deg)}. */
+    static int resolveEffectiveHiZMode(boolean twoPhaseHiZEnabled, boolean hiZPyramidPrimed, float fwdDot) {
+        if (!twoPhaseHiZEnabled || !hiZPyramidPrimed || !Float.isFinite(fwdDot) || fwdDot < HIZ_ROTATION_BYPASS_COS) {
+            return 0;
+        }
+        return 1;
     }
 
     /**
@@ -106,15 +119,34 @@ final class VanillaVisibilityBridge {
             boolean bypassCaveCulling,
             boolean maskFarLodRings
     ) {
+        return preparePrimaryCameraDispatch(
+                arena, maxFrustumDistance, frustumPlanes, camX, camY, camZ,
+                outSlots, bypassCaveCulling, maskFarLodRings, 0.0f);
+    }
+
+    int preparePrimaryCameraDispatch(
+            VmaRegionArena arena,
+            int maxFrustumDistance,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ,
+            int[] outSlots,
+            boolean bypassCaveCulling,
+            boolean maskFarLodRings,
+            float angularVelocityDegPerSec
+    ) {
         Objects.requireNonNull(arena, "arena");
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         Objects.requireNonNull(outSlots, "outSlots");
         if (!nativeVisibilityEnabled) {
             return -1;
         }
+        boolean fastRotateBypass = angularVelocityDegPerSec > SectionVisibilityTraverser.FAST_ROTATION_BYPASS_DEG_PER_SEC;
         long arenaVer = arena.mutationVersion();
         if (lastCleanBypassCaveCulling == bypassCaveCulling
                 && lastCleanMaskFarLodRings == maskFarLodRings
+                && lastCleanFastRotateBypass == fastRotateBypass
                 && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
             lastDispatchWasClean = true;
@@ -123,12 +155,13 @@ final class VanillaVisibilityBridge {
         lastDispatchWasClean = false;
         lastCleanBypassCaveCulling = bypassCaveCulling;
         lastCleanMaskFarLodRings = maskFarLodRings;
+        lastCleanFastRotateBypass = fastRotateBypass;
 
         int safeMaxDist = Math.max(1, maxFrustumDistance);
         int bfsMaxDist = Math.min(safeMaxDist, SectionVisibilityTraverser.MAX_BFS_DISTANCE);
         CameraView view = CameraView.of(
                 camX, camY, camZ, frustumPlanes, bfsMaxDist, safeMaxDist,
-                bypassCaveCulling, maskFarLodRings);
+                bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);
         int count = traverser.traverse(arena, view, outSlots);
         markDispatchClean(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer);
         lastDispatchedCount = count;

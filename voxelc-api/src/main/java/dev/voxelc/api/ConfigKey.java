@@ -47,7 +47,7 @@ public enum ConfigKey {
     QUAD_ARENA_CAPACITY_SLOTS("quadArenaCapacitySlots", "arena.quadCapacitySlots", Kind.INT,
             4_194_304, 1, 67_108_864, ReloadImpact.ARENA, Layers.SOLVER_STARTUP, false),
     MAX_RESIDENT_SECTIONS("maxResidentSections", "arena.maxResidentSections", Kind.INT,
-            16_384, 1, 16_384, ReloadImpact.ARENA, Layers.SOLVER_STARTUP, false),
+            16_384, 1, 262_144, ReloadImpact.ARENA, Layers.SOLVER_STARTUP, false),
     MESHER_THREADS("mesherThreads", "threading.mesherThreads", Kind.INT, 3, 1, 64,
             ReloadImpact.ARENA, Layers.STARTUP, false),
     MAX_QUEUED_SECTIONS("maxQueuedSections", "threading.maxQueuedSections", Kind.INT, 1024, 128, 8192,

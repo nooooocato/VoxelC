@@ -22,16 +22,22 @@ public final class ArenaEvictionHelper {
      * @param inFrustum         whether the section is currently in the camera frustum
      * @param lastUsedFrame     last frame index in which the section was visible/touched
      * @param chebyshevDistance Chebyshev section distance from camera
+     * @param lodLevel          Clipmap LOD level ({@code 0..3}; higher LOD evicted first)
      * @param <K>               key type
      */
     public record ResidentCandidate<K>(
             K key,
             boolean inFrustum,
             long lastUsedFrame,
-            int chebyshevDistance
+            int chebyshevDistance,
+            int lodLevel
     ) {
         public ResidentCandidate {
             Objects.requireNonNull(key, "key");
+        }
+
+        public ResidentCandidate(K key, boolean inFrustum, long lastUsedFrame, int chebyshevDistance) {
+            this(key, inFrustum, lastUsedFrame, chebyshevDistance, 0);
         }
     }
 
@@ -57,16 +63,35 @@ public final class ArenaEvictionHelper {
 
     /**
      * Returns the canonical eviction priority comparator:
-     * out-of-frustum first, then oldest {@code lastUsedFrame} ascending, then farthest distance descending.
+     * out-of-frustum first, then highest Clipmap {@code LOD >= 1} first (farthest distance first),
+     * then for {@code LOD 0} oldest {@code lastUsedFrame} ascending and farthest distance descending.
      *
      * @param <K> key type
      * @return eviction order comparator
      */
     public static <K> Comparator<ResidentCandidate<K>> evictionOrder() {
-        return Comparator
-                .<ResidentCandidate<K>, Boolean>comparing(ResidentCandidate::inFrustum)
-                .thenComparingLong(ResidentCandidate::lastUsedFrame)
-                .thenComparing(Comparator.comparingInt(ResidentCandidate<K>::chebyshevDistance).reversed());
+        return (a, b) -> {
+            int frustumCmp = Boolean.compare(a.inFrustum(), b.inFrustum());
+            if (frustumCmp != 0) {
+                return frustumCmp;
+            }
+            int lodCmp = Integer.compare(b.lodLevel(), a.lodLevel());
+            if (lodCmp != 0) {
+                return lodCmp;
+            }
+            if (a.lodLevel() > 0) {
+                int distCmp = Integer.compare(b.chebyshevDistance(), a.chebyshevDistance());
+                if (distCmp != 0) {
+                    return distCmp;
+                }
+                return Long.compare(a.lastUsedFrame(), b.lastUsedFrame());
+            }
+            int ageCmp = Long.compare(a.lastUsedFrame(), b.lastUsedFrame());
+            if (ageCmp != 0) {
+                return ageCmp;
+            }
+            return Integer.compare(b.chebyshevDistance(), a.chebyshevDistance());
+        };
     }
 
     /**

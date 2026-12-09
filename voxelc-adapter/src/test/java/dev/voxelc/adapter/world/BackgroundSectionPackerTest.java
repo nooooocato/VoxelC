@@ -43,7 +43,8 @@ final class BackgroundSectionPackerTest {
         assertEquals(6 * 8, packed.voxelQuads().length);
         assertEquals(0, packed.generalQuadCount());
         assertEquals(VoxelCoords.PADDED_VOLUME, packed.lightGrid().length);
-        assertEquals(4, packed.biomePaletteBytes());
+        assertEquals(0, packed.biomePaletteBytes(),
+                "All-0xFFFFFFFF untinted sections must skip BiomePalette GPU allocation");
         assertEquals(SectionVisibilityBuilder.ALL_VISIBLE, packed.visibilityMask());
 
         SectionMetaLayout.Stream0LayoutHints hints = packed.stream0Hints();

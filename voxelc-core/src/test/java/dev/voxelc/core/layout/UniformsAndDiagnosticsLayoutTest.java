@@ -14,7 +14,7 @@ class UniformsAndDiagnosticsLayoutTest {
 
     @Test
     void frameUniformsLayoutOffsetsValidationAndHiZPatch() {
-        assertEquals(272, FrameUniformsLayout.BYTE_SIZE);
+        assertEquals(336, FrameUniformsLayout.BYTE_SIZE);
         assertEquals(16, FrameUniformsLayout.ALIGNMENT);
         assertEquals(4_194_304, FrameUniformsLayout.MAX_RASTER_QUADS);
         assertEquals(16_384, FrameUniformsLayout.MAX_RESIDENT_SECTIONS);
@@ -26,6 +26,7 @@ class UniformsAndDiagnosticsLayoutTest {
         assertEquals(208, FrameUniformsLayout.OFFSET_BIN_AND_DEBUG);
         assertEquals(224, FrameUniformsLayout.OFFSET_TIMING_AND_CLIP);
         assertEquals(240, FrameUniformsLayout.OFFSET_HIZ_PARAMS);
+        assertEquals(272, FrameUniformsLayout.OFFSET_PREV_CAM_REL_VIEW_PROJ);
 
         assertEquals(60, FrameUniformsLayout.tileCount(1920));
         assertEquals(34, FrameUniformsLayout.tileCount(1080));

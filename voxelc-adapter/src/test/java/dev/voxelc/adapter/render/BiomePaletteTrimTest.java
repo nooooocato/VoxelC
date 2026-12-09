@@ -13,10 +13,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 final class BiomePaletteTrimTest {
 
     @Test
-    void trimsTrailingDefaultEntriesAndRetainsAtLeastOneSlot() {
-        int[] single = new int[256];
-        Arrays.fill(single, 0xFFFFFFFF);
-        assertEquals(1, BackgroundSectionPacker.effectiveBiomePaletteCount(single));
+    void skipsUntintedAllDefaultPaletteAndTrimsTrailingDefaultEntries() {
+        int[] untinted = new int[256];
+        Arrays.fill(untinted, 0xFFFFFFFF);
+        assertEquals(0, BackgroundSectionPacker.effectiveBiomePaletteCount(untinted),
+                "Untinted sections (all 0xFFFFFFFF) must skip BiomePalette allocation completely");
+
+        int[] singleCustom = new int[256];
+        Arrays.fill(singleCustom, 0xFFFFFFFF);
+        singleCustom[0] = 0xFF79C05A;
+        assertEquals(1, BackgroundSectionPacker.effectiveBiomePaletteCount(singleCustom));
 
         int[] threeBiomes = new int[256];
         Arrays.fill(threeBiomes, 0xFFFFFFFF);

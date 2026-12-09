@@ -18,11 +18,11 @@ public final class VulkanCapabilityClamp {
             int maxQuadArenaCapacitySlots,
             int maxAvailableProcessors) {
         public static final HardwareLimits UNCONSTRAINED = new HardwareLimits(
-                16, FrameUniformsLayout.MAX_RESIDENT_SECTIONS, FrameUniformsLayout.MAX_RASTER_QUADS,
+                16, ConfigKey.MAX_RESIDENT_SECTIONS.maxBits(), FrameUniformsLayout.MAX_RASTER_QUADS,
                 ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(), ConfigKey.MESHER_THREADS.maxBits());
 
         public static HardwareLimits forHostCpu(int availableProcessors) {
-            return new HardwareLimits(16, FrameUniformsLayout.MAX_RESIDENT_SECTIONS,
+            return new HardwareLimits(16, ConfigKey.MAX_RESIDENT_SECTIONS.maxBits(),
                     FrameUniformsLayout.MAX_RASTER_QUADS, ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(),
                     Math.max(1, availableProcessors));
         }

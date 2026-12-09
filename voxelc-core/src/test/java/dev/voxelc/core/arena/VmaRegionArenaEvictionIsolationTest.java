@@ -28,10 +28,21 @@ class VmaRegionArenaEvictionIsolationTest {
             int generalQuadCount,
             long frameIndex
     ) {
+        return upload(arena, key, voxelQuadCount, generalQuadCount, frameIndex, true);
+    }
+
+    private static ResidentSection upload(
+            VmaRegionArena arena,
+            SectionKey key,
+            int voxelQuadCount,
+            int generalQuadCount,
+            long frameIndex,
+            boolean inFrustum
+    ) {
         return arena.uploadSection(SectionUploadPayload.builder(
                         key,
                         frameIndex,
-                        _ -> true,
+                        k -> inFrustum && k.sx() < 20,
                         k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                 .voxelQuads(ByteBuffer.allocate(voxelQuadCount * QuadData.BYTE_SIZE), voxelQuadCount)
                 .generalQuads(ByteBuffer.allocate(generalQuadCount * GeneralQuadLayout.BYTE_SIZE), null, generalQuadCount)
@@ -71,10 +82,10 @@ class VmaRegionArenaEvictionIsolationTest {
             assertNotNull(upload(arena, farJungle2, 0, 400, 1L));
             assertEquals(102, arena.residentCount());
 
-            // Upload a closer jungle section needing 500 general quads (available free = 124).
-            // Must evict farJungle2/farJungle1 (which actually hold general quads), NOT any stone sections!
+            // Upload a closer in-frustum jungle section after >= 180 idle frames (available free = 124).
+            // Must evict cold out-of-frustum farJungle2/farJungle1 (which hold general quads), NOT any stone sections!
             SectionKey nearJungle = new SectionKey(2, 0, 0);
-            ResidentSection admitted = upload(arena, nearJungle, 0, 500, 2L);
+            ResidentSection admitted = upload(arena, nearJungle, 0, 500, 200L);
             assertNotNull(admitted);
             assertTrue(arena.findSection(nearJungle).isPresent());
             assertFalse(arena.findSection(farJungle2).isPresent());
@@ -87,7 +98,7 @@ class VmaRegionArenaEvictionIsolationTest {
 
             // Requesting 1100 general quads (> capacity 1024) must fast-reject with zero evictions
             int countBefore = arena.residentCount();
-            assertNull(upload(arena, new SectionKey(1, 0, 0), 0, 1100, 3L));
+            assertNull(upload(arena, new SectionKey(1, 0, 0), 0, 1100, 201L));
             assertEquals(countBefore, arena.residentCount());
         }
     }

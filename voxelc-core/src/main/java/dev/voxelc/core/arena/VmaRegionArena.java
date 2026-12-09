@@ -42,7 +42,12 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     private static final int MAX_EVICTIONS_PER_ALLOC = 128;
-    private static final long HIGH_WATER_PERCENT = 92L;
+    /** Schmidt-trigger high-water threshold (85%): pauses new non-urgent uploads until pressure drops to 75%. */
+    public static final double PRESSURE_HIGH_WATER = 0.85;
+    /** Schmidt-trigger low-water threshold (75%): resumes admission and readmits {@code STATE_PRESSURE_EVICTED} sections. */
+    public static final double PRESSURE_LOW_WATER = 0.75;
+    /** Minimum idle frames before an out-of-frustum section becomes eligible for pressure eviction (3s at 60 FPS). */
+    public static final long HOT_SECTION_PROTECTION_FRAMES = 180L;
     private static final int NO_LIGHT_GRID_SLOT = 0xFFFFFFFF;
 
     private final ArenaPoolBackend backend;
@@ -54,7 +59,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final BitsetSlotAllocator biomePaletteSlotAllocator;
     private final ArenaResidentTracker tracker;
     private final ArenaSectionPoolWriter poolWriter;
+    private final DeferredArenaFreeRing deferredFreeRing = new DeferredArenaFreeRing();
     private java.util.function.Consumer<SectionKey> evictionListener;
+    private long currentFrameIndex;
+    private int pausedPoolsMask;
     private int logicalVoxelQuads;
     private int logicalGeneralQuads;
 
@@ -95,9 +103,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         this.biomePaletteSlotAllocator = new BitsetSlotAllocator(cfg.maxBiomePaletteSlots());
     }
 
-    /** Uploads or re-uploads a compiled section described by {@link SectionUploadPayload}. */
+    /**
+     * Uploads or COW-reuploads a compiled section described by {@link SectionUploadPayload}.
+     *
+     * <p>Updating an existing section allocates a fresh {@code ownerSlot}, geometry slabs,
+     * {@code LightGrid}, and {@code BiomePalette}, atomically swaps CPU residency, and defers
+     * freeing the replaced bundle to {@code frameIndex + 3} via {@link DeferredArenaFreeRing}.
+     */
     public ResidentSection uploadSection(SectionUploadPayload payload) {
         Objects.requireNonNull(payload, "payload");
+        drainDeferredFrees(payload.frameIndex());
+
         SectionKey key = payload.key();
         if (payload.voxelQuadCount() > voxelQuadAllocator.capacity()
                 || payload.generalQuadCount() > generalQuadAllocator.capacity()) {
@@ -114,72 +130,42 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         boolean needsBiomePalette = payload.biomePalette() != null && payload.biomePalette().remaining() > 0;
 
         ResidentSection existing = tracker.get(key);
-        SectionMetaLayout.SectionMeta existingMeta = existing != null ? tracker.metaAtSlot(existing.sectionSlot()) : null;
-        int prevLightGridSlot = existingMeta != null ? existingMeta.lightGridSlot() : NO_LIGHT_GRID_SLOT;
-        int prevBiomeSlot = existingMeta != null
-                ? SectionMetaLayout.unpackBiomePaletteSlot(existingMeta.uniformLightAndReserved())
-                : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
-        int[] existingCont = existing != null ? tracker.continuationSlots(existing.sectionSlot()) : new int[0];
-        int sectionSlot;
-        if (existing != null) {
-            sectionSlot = existing.sectionSlot();
-            voxelQuadAllocator.free(existing.voxelQuadOffset(), existing.voxelQuadCount());
-            generalQuadAllocator.free(existing.generalQuadOffset(), existing.generalQuadCount());
-            logicalVoxelQuads -= existing.voxelQuadCount();
-            logicalGeneralQuads -= existing.generalQuadCount();
-            for (int cs : existingCont) {
-                sectionSlotAllocator.freeOne(cs);
-                poolWriter.zeroSectionMetaSlot(cs);
-            }
-        } else {
-            if (isAboveHighWater() && !incomingInFrustum && (incomingDist > 2 || incomingLod > 0)) {
-                return null;
-            }
-            sectionSlot = allocatePoolWithEviction(
-                    EvictionPoolKind.SECTION_SLOT, 1, key, incomingLod,
-                    incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
-            if (sectionSlot < 0 || sectionSlot >= maxResidentSections) {
-                return null;
-            }
+        if (existing == null && incomingDist > 2
+                && isRequestedPoolAdmissionPaused(
+                        payload.voxelQuadCount() > 0, payload.generalQuadCount() > 0,
+                        needsLightGrid, needsBiomePalette)
+                && (!incomingInFrustum || incomingLod > 0)) {
+            return null;
         }
 
-        int lightGridSlot = prevLightGridSlot;
-        boolean allocatedNewLightSlot = false;
-        boolean releasePrevLightOnSuccess = false;
-        if (needsLightGrid && lightGridSlot == NO_LIGHT_GRID_SLOT) {
-            int ls = allocatePoolWithEviction(
+        int sectionSlot = allocatePoolWithEviction(
+                EvictionPoolKind.SECTION_SLOT, 1, key, incomingLod,
+                incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
+        if (sectionSlot < 0 || sectionSlot >= maxResidentSections) {
+            return null;
+        }
+
+        int lightGridSlot = NO_LIGHT_GRID_SLOT;
+        if (needsLightGrid) {
+            lightGridSlot = allocatePoolWithEviction(
                     EvictionPoolKind.LIGHT_GRID_SLOT, 1, key, incomingLod,
                     incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
-            if (ls < 0) {
-                rollbackSlotOnFailure(existing, key, sectionSlot, prevLightGridSlot, prevBiomeSlot);
+            if (lightGridSlot < 0) {
+                sectionSlotAllocator.freeOne(sectionSlot);
                 return null;
             }
-            lightGridSlot = ls;
-            allocatedNewLightSlot = true;
-        } else if (!needsLightGrid && lightGridSlot != NO_LIGHT_GRID_SLOT) {
-            releasePrevLightOnSuccess = true;
-            lightGridSlot = NO_LIGHT_GRID_SLOT;
         }
 
-        int biomePaletteSlot = prevBiomeSlot;
-        boolean allocatedNewBiomeSlot = false;
-        boolean releasePrevBiomeOnSuccess = false;
-        if (needsBiomePalette && biomePaletteSlot == SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
-            int bs = allocatePoolWithEviction(
+        int biomePaletteSlot = SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
+        if (needsBiomePalette) {
+            biomePaletteSlot = allocatePoolWithEviction(
                     EvictionPoolKind.BIOME_PALETTE_SLOT, 1, key, incomingLod,
                     incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
-            if (bs < 0) {
-                if (allocatedNewLightSlot) {
-                    lightGridSlotAllocator.freeOne(lightGridSlot);
-                }
-                rollbackSlotOnFailure(existing, key, sectionSlot, prevLightGridSlot, prevBiomeSlot);
+            if (biomePaletteSlot < 0) {
+                releaseAllocatedAux(lightGridSlot, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
+                sectionSlotAllocator.freeOne(sectionSlot);
                 return null;
             }
-            biomePaletteSlot = bs;
-            allocatedNewBiomeSlot = true;
-        } else if (!needsBiomePalette && biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
-            releasePrevBiomeOnSuccess = true;
-            biomePaletteSlot = SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
         }
 
         int[] contSlots = totalSlices > 1 ? new int[totalSlices - 1] : null;
@@ -192,8 +178,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     for (int j = 0; j < i; j++) {
                         sectionSlotAllocator.freeOne(contSlots[j]);
                     }
-                    releaseNewlyAllocatedAux(allocatedNewLightSlot, lightGridSlot, allocatedNewBiomeSlot, biomePaletteSlot);
-                    rollbackSlotOnFailure(existing, key, sectionSlot, prevLightGridSlot, prevBiomeSlot);
+                    releaseAllocatedAux(lightGridSlot, biomePaletteSlot);
+                    sectionSlotAllocator.freeOne(sectionSlot);
                     return null;
                 }
                 contSlots[i] = cs;
@@ -205,8 +191,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 incomingInFrustum, incomingDist, payload.inFrustumFn(), payload.chebyshevDistFn());
         if (voxelOffset < 0) {
             freeContSlots(contSlots);
-            releaseNewlyAllocatedAux(allocatedNewLightSlot, lightGridSlot, allocatedNewBiomeSlot, biomePaletteSlot);
-            rollbackSlotOnFailure(existing, key, sectionSlot, prevLightGridSlot, prevBiomeSlot);
+            releaseAllocatedAux(lightGridSlot, biomePaletteSlot);
+            sectionSlotAllocator.freeOne(sectionSlot);
             return null;
         }
 
@@ -216,19 +202,18 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (generalOffset < 0) {
             voxelQuadAllocator.free(voxelOffset, payload.voxelQuadCount());
             freeContSlots(contSlots);
-            releaseNewlyAllocatedAux(allocatedNewLightSlot, lightGridSlot, allocatedNewBiomeSlot, biomePaletteSlot);
-            rollbackSlotOnFailure(existing, key, sectionSlot, prevLightGridSlot, prevBiomeSlot);
+            releaseAllocatedAux(lightGridSlot, biomePaletteSlot);
+            sectionSlotAllocator.freeOne(sectionSlot);
             return null;
         }
 
-        if (releasePrevLightOnSuccess) {
-            lightGridSlotAllocator.freeOne(prevLightGridSlot);
-        }
-        if (releasePrevBiomeOnSuccess) {
-            biomePaletteSlotAllocator.freeOne(prevBiomeSlot);
-        }
-        logicalVoxelQuads += payload.voxelQuadCount();
-        logicalGeneralQuads += payload.generalQuadCount();
+        SectionMetaLayout.SectionMeta existingMeta = existing != null ? tracker.metaAtSlot(existing.sectionSlot()) : null;
+        int prevLightGridSlot = existingMeta != null ? existingMeta.lightGridSlot() : NO_LIGHT_GRID_SLOT;
+        int prevBiomeSlot = existingMeta != null
+                ? SectionMetaLayout.unpackBiomePaletteSlot(existingMeta.uniformLightAndReserved())
+                : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
+        int[] existingCont = existing != null ? tracker.continuationSlots(existing.sectionSlot()) : null;
+
         poolWriter.writeSectionDataPools(
                 lightGridSlot, biomePaletteSlot,
                 voxelOffset, payload.voxelQuadCount(), payload.voxelQuads(),
@@ -293,6 +278,19 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 generalOffset, payload.generalQuadCount(), payload.frameIndex());
         tracker.recordUpload(key, updated, primaryMeta, contSlots, contMetas,
                 payload.frameIndex(), payload.visibilityMask());
+        if (existing != null) {
+            logicalVoxelQuads -= existing.voxelQuadCount();
+            logicalGeneralQuads -= existing.generalQuadCount();
+            deferredFreeRing.enqueue(
+                    existing.sectionSlot(), existingCont,
+                    existing.voxelQuadOffset(), existing.voxelQuadCount(),
+                    existing.generalQuadOffset(), existing.generalQuadCount(),
+                    prevLightGridSlot, prevBiomeSlot,
+                    currentFrameIndex);
+        }
+        logicalVoxelQuads += payload.voxelQuadCount();
+        logicalGeneralQuads += payload.generalQuadCount();
+        updateAdmissionPressureState();
         return updated;
     }
 
@@ -375,31 +373,95 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
     }
 
-    private void releaseNewlyAllocatedAux(
-            boolean allocatedLight, int lightGridSlot, boolean allocatedBiome, int biomePaletteSlot) {
-        if (allocatedLight && lightGridSlot != NO_LIGHT_GRID_SLOT) {
+    private void releaseAllocatedAux(int lightGridSlot, int biomePaletteSlot) {
+        if (lightGridSlot != NO_LIGHT_GRID_SLOT) {
             lightGridSlotAllocator.freeOne(lightGridSlot);
         }
-        if (allocatedBiome && biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
+        if (biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
             biomePaletteSlotAllocator.freeOne(biomePaletteSlot);
         }
     }
 
-    private void rollbackSlotOnFailure(
-            ResidentSection existing, SectionKey key, int sectionSlot,
-            int prevLightGridSlot, int prevBiomeSlot) {
-        if (existing == null) {
-            sectionSlotAllocator.freeOne(sectionSlot);
-        } else {
-            if (prevLightGridSlot != NO_LIGHT_GRID_SLOT) {
-                lightGridSlotAllocator.freeOne(prevLightGridSlot);
+    /** Drains all COW-retired section slots/slabs whose {@code frameIndex + 3} GPU fence has expired. */
+    public int drainDeferredFrees(long frameIndex) {
+        if (frameIndex > currentFrameIndex) {
+            currentFrameIndex = frameIndex;
+        }
+        int drained = deferredFreeRing.drainExpired(currentFrameIndex, this::releaseRetiredBundle);
+        if (drained > 0) {
+            updateAdmissionPressureState();
+        }
+        return drained;
+    }
+
+    /** Returns the number of retired section bundles awaiting {@code N+3} deferred reclamation. */
+    public int deferredFreePendingCount() {
+        return deferredFreeRing.pendingCount();
+    }
+
+    /** Returns the highest utilization ratio in {@code [0.0, 1.0]} across all 5 dynamic Arena pools. */
+    public double maxPoolUtilization() {
+        double maxUtil = 0.0;
+        for (EvictionPoolKind kind : EvictionPoolKind.values()) {
+            maxUtil = Math.max(maxUtil, poolUtilization(kind));
+        }
+        return maxUtil;
+    }
+
+    /** Evaluates and returns Schmidt-trigger admission pause state for shared geometry/section pools ({@code >= 85%} / {@code <= 75%}). */
+    public boolean isAdmissionPaused() {
+        updateAdmissionPressureState();
+        int sharedMask = (1 << EvictionPoolKind.SECTION_SLOT.ordinal())
+                | (1 << EvictionPoolKind.VOXEL_QUADS.ordinal())
+                | (1 << EvictionPoolKind.GENERAL_QUADS.ordinal());
+        return (pausedPoolsMask & sharedMask) != 0;
+    }
+
+    private double poolUtilization(EvictionPoolKind kind) {
+        int cap = poolCapacity(kind);
+        return cap > 0 ? (double) (cap - poolFreeSlots(kind)) / cap : 0.0;
+    }
+
+    private boolean isRequestedPoolAdmissionPaused(
+            boolean needsVoxel, boolean needsGeneral, boolean needsLight, boolean needsBiome) {
+        updateAdmissionPressureState();
+        int reqMask = 1 << EvictionPoolKind.SECTION_SLOT.ordinal();
+        if (needsVoxel) {
+            reqMask |= 1 << EvictionPoolKind.VOXEL_QUADS.ordinal();
+        }
+        if (needsGeneral) {
+            reqMask |= 1 << EvictionPoolKind.GENERAL_QUADS.ordinal();
+        }
+        if (needsLight) {
+            reqMask |= 1 << EvictionPoolKind.LIGHT_GRID_SLOT.ordinal();
+        }
+        if (needsBiome) {
+            reqMask |= 1 << EvictionPoolKind.BIOME_PALETTE_SLOT.ordinal();
+        }
+        return (pausedPoolsMask & reqMask) != 0;
+    }
+
+    private void updateAdmissionPressureState() {
+        for (EvictionPoolKind kind : EvictionPoolKind.values()) {
+            int bit = 1 << kind.ordinal();
+            double util = poolUtilization(kind);
+            if ((pausedPoolsMask & bit) == 0 && util >= PRESSURE_HIGH_WATER) {
+                pausedPoolsMask |= bit;
+            } else if ((pausedPoolsMask & bit) != 0 && util <= PRESSURE_LOW_WATER) {
+                pausedPoolsMask &= ~bit;
             }
-            if (prevBiomeSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
-                biomePaletteSlotAllocator.freeOne(prevBiomeSlot);
-            }
-            tracker.clearSlotMetadata(key, sectionSlot);
-            sectionSlotAllocator.freeOne(sectionSlot);
-            poolWriter.zeroSectionMetaSlot(sectionSlot);
+        }
+    }
+
+    private void releaseRetiredBundle(DeferredArenaFreeRing.RetiredBundle b) {
+        voxelQuadAllocator.free(b.voxelOffset(), b.voxelCount());
+        generalQuadAllocator.free(b.generalOffset(), b.generalCount());
+        releaseAllocatedAux(b.lightGridSlot(), b.biomePaletteSlot());
+        sectionSlotAllocator.freeOne(b.primarySlot());
+        poolWriter.zeroSectionMetaSlot(b.primarySlot());
+        for (int cs : b.continuationSlots()) {
+            sectionSlotAllocator.freeOne(cs);
+            poolWriter.zeroSectionMetaSlot(cs);
         }
     }
 
@@ -420,10 +482,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     /** Returns the number of 0-quad opaque occluder sections tracked on CPU. */
     public int opaqueEmptyCount() {
         return tracker.opaqueEmptyCount();
-    }
-
-    private boolean isAboveHighWater() {
-        return (long) tracker.size() * 100L > (long) maxResidentSections * HIGH_WATER_PERCENT;
     }
 
     /** @return configured maximum resident section capacity. */
@@ -465,6 +523,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         };
         long totalEvictableSlots = tracker.collectEvictionCandidates(
                 contributionFn, protectedKey, incomingLod, incomingInFrustum, incomingDist,
+                currentFrameIndex, HOT_SECTION_PROTECTION_FRAMES,
                 inFrustumFn, chebyshevDistFn, candidates);
 
         int neededSlab = neededSlabForPool(poolKind, requestedCount);
@@ -475,7 +534,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         candidates.sort(ArenaEvictionHelper.evictionOrder());
         int limit = Math.min(candidates.size(), MAX_EVICTIONS_PER_ALLOC);
         for (int i = 0; i < limit; i++) {
-            int mergedSpan = evictSectionAndMeasurePool(candidates.get(i).key(), poolKind);
+            int mergedSpan = evictSectionInternal(candidates.get(i).key(), poolKind, true);
             if (mergedSpan >= neededSlab) {
                 offset = tryAllocateFromPool(poolKind, requestedCount);
                 if (offset >= 0) {
@@ -524,12 +583,15 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         };
     }
 
-    /** Evicts a resident section, freeing its quad and section slots and zeroing its 64B {@code SectionMeta}. */
+    /**
+     * Evicts a resident section from CPU dispatch immediately and retires its GPU {@code ownerSlot},
+     * geometry slabs, {@code LightGrid}, and {@code BiomePalette} at {@code frameIndex + 3}.
+     */
     public boolean evictSection(SectionKey key) {
-        return evictSectionAndMeasurePool(key, null) >= 0;
+        return evictSectionInternal(key, null, false) >= 0;
     }
 
-    private int evictSectionAndMeasurePool(SectionKey key, EvictionPoolKind measuredPool) {
+    private int evictSectionInternal(SectionKey key, EvictionPoolKind measuredPool, boolean immediateColdReclaim) {
         ResidentSection existing = tracker.get(key);
         if (existing == null) {
             return -1;
@@ -544,37 +606,47 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (removed == null) {
             return -1;
         }
-        int voxelMerged = voxelQuadAllocator.freeAndMergedLength(
-                removed.voxelQuadOffset(), removed.voxelQuadCount());
-        int generalMerged = generalQuadAllocator.freeAndMergedLength(
-                removed.generalQuadOffset(), removed.generalQuadCount());
         logicalVoxelQuads -= removed.voxelQuadCount();
         logicalGeneralQuads -= removed.generalQuadCount();
-        int lightMerged = lightGridSlot != NO_LIGHT_GRID_SLOT
-                ? lightGridSlotAllocator.freeOne(lightGridSlot) : 0;
-        int biomeMerged = biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE
-                ? biomePaletteSlotAllocator.freeOne(biomePaletteSlot) : 0;
-        int slotMerged = sectionSlotAllocator.freeOne(removed.sectionSlot());
-        poolWriter.zeroSectionMetaSlot(removed.sectionSlot());
-        for (int cs : contSlots) {
-            slotMerged = Math.max(slotMerged, sectionSlotAllocator.freeOne(cs));
-            poolWriter.zeroSectionMetaSlot(cs);
+
+        int measured = 0;
+        if (immediateColdReclaim) {
+            int voxelMerged = voxelQuadAllocator.freeAndMergedLength(
+                    removed.voxelQuadOffset(), removed.voxelQuadCount());
+            int generalMerged = generalQuadAllocator.freeAndMergedLength(
+                    removed.generalQuadOffset(), removed.generalQuadCount());
+            int lightMerged = lightGridSlot != NO_LIGHT_GRID_SLOT ? lightGridSlotAllocator.freeOne(lightGridSlot) : 0;
+            int biomeMerged = biomePaletteSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE
+                    ? biomePaletteSlotAllocator.freeOne(biomePaletteSlot) : 0;
+            int slotMerged = sectionSlotAllocator.freeOne(removed.sectionSlot());
+            poolWriter.zeroSectionMetaSlot(removed.sectionSlot());
+            for (int cs : contSlots) {
+                slotMerged = Math.max(slotMerged, sectionSlotAllocator.freeOne(cs));
+                poolWriter.zeroSectionMetaSlot(cs);
+            }
+            updateAdmissionPressureState();
+            if (measuredPool != null) {
+                measured = switch (measuredPool) {
+                    case SECTION_SLOT -> slotMerged;
+                    case VOXEL_QUADS -> voxelMerged;
+                    case GENERAL_QUADS -> generalMerged;
+                    case LIGHT_GRID_SLOT -> lightMerged;
+                    case BIOME_PALETTE_SLOT -> biomeMerged;
+                };
+            }
+        } else {
+            deferredFreeRing.enqueue(
+                    removed.sectionSlot(), contSlots,
+                    removed.voxelQuadOffset(), removed.voxelQuadCount(),
+                    removed.generalQuadOffset(), removed.generalQuadCount(),
+                    lightGridSlot, biomePaletteSlot,
+                    currentFrameIndex);
         }
         java.util.function.Consumer<SectionKey> listener = evictionListener;
         if (listener != null) {
             listener.accept(key);
         }
-
-        if (measuredPool == null) {
-            return 0;
-        }
-        return switch (measuredPool) {
-            case SECTION_SLOT -> slotMerged;
-            case VOXEL_QUADS -> voxelMerged;
-            case GENERAL_QUADS -> generalMerged;
-            case LIGHT_GRID_SLOT -> lightMerged;
-            case BIOME_PALETTE_SLOT -> biomeMerged;
-        };
+        return measured;
     }
 
     /** Registers an optional callback invoked whenever a resident section is evicted from this arena. */
@@ -628,85 +700,22 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return sectionSlotAllocator.activeBound();
     }
 
-    /** Returns whether section {@code (sx, sy, sz)} is currently resident (zero allocation). */
-    public boolean containsSection(int sx, int sy, int sz) {
-        return tracker.containsSection(sx, sy, sz);
-    }
-
-    /** Returns the resident {@code sectionSlot} for {@code (sx, sy, sz)}, or {@code -1}. */
-    public int findSectionSlot(int sx, int sy, int sz) {
-        return tracker.findSectionSlot(sx, sy, sz);
-    }
-
-    /** Returns the resident section descriptor at {@code ownerSlot}, or {@code null}. */
-    public ResidentSection residentAtSlot(int ownerSlot) {
-        return tracker.residentAtSlot(ownerSlot);
-    }
-
-    /** Returns the total number of currently allocated Stream 0 voxel quad slots in the arena. */
-    public int allocatedVoxelQuadSlots() {
-        return logicalVoxelQuads;
-    }
-
-    /** Returns the total number of currently allocated Stream 1 static general quad slots in the arena. */
-    public int allocatedGeneralQuadSlots() {
-        return logicalGeneralQuads;
-    }
-
-    /** Returns {@code true} when at least one Stream 1 static general quad is currently resident. */
-    public boolean hasActiveStaticGeneralQuads() {
-        return logicalGeneralQuads > 0;
-    }
-
-    /** Returns the CPU-side 15-bit 6-face visibility mask for {@code slot}. */
-    public short visibilityMask(int slot) {
-        return tracker.visibilityMask(slot);
-    }
-
-    /** @return minimum section Y coordinate among currently resident sections. */
-    public int minResidentY() {
-        return tracker.minResidentY(sectionSlotAllocator.activeBound());
-    }
-
-    /** @return maximum section Y coordinate among currently resident sections. */
-    public int maxResidentY() {
-        return tracker.maxResidentY(sectionSlotAllocator.activeBound());
-    }
-
-    /** @return count of currently resident sections. */
-    public int residentCount() {
-        return tracker.size();
-    }
-
-    /** Looks up a resident section by key. */
-    public Optional<ResidentSection> findSection(SectionKey key) {
-        return tracker.findSection(key);
-    }
-
-    @Override
-    public boolean isActive(int slot) {
-        return tracker.isActive(slot);
-    }
-
-    @Override
-    public int sectionX(int slot) {
-        return tracker.sectionX(slot);
-    }
-
-    @Override
-    public int sectionY(int slot) {
-        return tracker.sectionY(slot);
-    }
-
-    @Override
-    public int sectionZ(int slot) {
-        return tracker.sectionZ(slot);
-    }
-
-    /** Returns the Clipmap LOD level {@code [0..7]} of the resident section at {@code slot}. */
-    public int sectionLod(int slot) {
-        return tracker.sectionLod(slot);
-    }
+    public boolean containsSection(int sx, int sy, int sz) { return tracker.containsSection(sx, sy, sz); }
+    public int findSectionSlot(int sx, int sy, int sz) { return tracker.findSectionSlot(sx, sy, sz); }
+    public ResidentSection residentAtSlot(int ownerSlot) { return tracker.residentAtSlot(ownerSlot); }
+    public int allocatedVoxelQuadSlots() { return logicalVoxelQuads; }
+    public int allocatedGeneralQuadSlots() { return logicalGeneralQuads; }
+    public boolean hasActiveStaticGeneralQuads() { return logicalGeneralQuads > 0; }
+    public short visibilityMask(int slot) { return tracker.visibilityMask(slot); }
+    public int minResidentY() { return tracker.minResidentY(sectionSlotAllocator.activeBound()); }
+    public int maxResidentY() { return tracker.maxResidentY(sectionSlotAllocator.activeBound()); }
+    public int residentCount() { return tracker.size(); }
+    public Optional<ResidentSection> findSection(SectionKey key) { return tracker.findSection(key); }
+    @Override public boolean isActive(int slot) { return tracker.isActive(slot); }
+    @Override public int sectionX(int slot) { return tracker.sectionX(slot); }
+    @Override public int sectionY(int slot) { return tracker.sectionY(slot); }
+    @Override public int sectionZ(int slot) { return tracker.sectionZ(slot); }
+    public int sectionLod(int slot) { return tracker.sectionLod(slot); }
 
     /** Evicts all resident sections belonging to chunk column {@code (chunkX, chunkZ)}. */
     public int evictChunkColumn(int chunkX, int chunkZ) {
@@ -720,8 +729,9 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return toEvict.size();
     }
 
-    /** Clears all resident state, zeroes active GPU SectionMeta entries, and resets allocators. */
+    /** Clears all resident state, drains deferred frees, zeroes active GPU SectionMeta entries, and resets allocators. */
     public void reset() {
+        deferredFreeRing.drainAll(this::releaseRetiredBundle);
         for (ResidentSection sec : tracker.values()) {
             poolWriter.zeroSectionMetaSlot(sec.sectionSlot());
             for (int cs : tracker.continuationSlots(sec.sectionSlot())) {
@@ -736,6 +746,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         biomePaletteSlotAllocator.reset();
         logicalVoxelQuads = 0;
         logicalGeneralQuads = 0;
+        pausedPoolsMask = 0;
     }
 
     @Override

@@ -187,7 +187,7 @@ public final class BackgroundSectionPacker {
         int[] rawPalette = snap.biomePalette();
         int paletteCount = effectiveBiomePaletteCount(rawPalette);
         int paletteByteLen = paletteCount * Integer.BYTES;
-        byte[] paletteBytes = new byte[paletteByteLen];
+        byte[] paletteBytes = paletteByteLen > 0 ? new byte[paletteByteLen] : EMPTY_BYTES;
         if (paletteCount > 0) {
             ByteBuffer palView = ByteBuffer.wrap(paletteBytes).order(ByteOrder.LITTLE_ENDIAN);
             for (int i = 0; i < paletteCount; i++) {
@@ -288,7 +288,8 @@ public final class BackgroundSectionPacker {
             }
         }
 
-        int effectivePalCount = Math.min(Math.max(0, paletteLen), rawPalette != null ? rawPalette.length : 0);
+        int boundedLen = Math.min(Math.max(0, paletteLen), rawPalette != null ? rawPalette.length : 0);
+        int effectivePalCount = effectiveBiomePaletteCount(rawPalette, boundedLen);
         int paletteByteLen = effectivePalCount * Integer.BYTES;
         byte[] paletteBytes = paletteByteLen > 0 ? new byte[paletteByteLen] : EMPTY_BYTES;
         if (effectivePalCount > 0) {
@@ -313,18 +314,25 @@ public final class BackgroundSectionPacker {
                 Math.clamp(lodLevel, 1, SectionMetaLayout.LOD_MASK));
     }
 
-    /** Returns the trimmed biome palette entry count (trailing {@code 0xFFFFFFFF} omitted). */
+    /**
+     * Returns the trimmed biome palette entry count, skipping allocation ({@code 0}) for untinted
+     * sections where every entry is default white {@code 0xFFFFFFFF} (including {@code effectiveCount <= 1}
+     * with only slot 0 default white).
+     */
     public static int effectiveBiomePaletteCount(int[] palette) {
-        if (palette == null || palette.length == 0) {
+        return palette == null ? 0 : effectiveBiomePaletteCount(palette, palette.length);
+    }
+
+    private static int effectiveBiomePaletteCount(int[] palette, int length) {
+        if (palette == null || length <= 0) {
             return 0;
         }
-        int lastUsed = 0;
-        for (int i = palette.length - 1; i >= 1; i--) {
+        int limit = Math.min(length, palette.length);
+        for (int i = limit - 1; i >= 0; i--) {
             if (palette[i] != 0xFFFFFFFF) {
-                lastUsed = i;
-                break;
+                return i + 1;
             }
         }
-        return lastUsed + 1;
+        return 0;
     }
 }

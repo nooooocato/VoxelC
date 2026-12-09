@@ -77,13 +77,12 @@ final class ArenaResidentTracker {
             SectionMetaLayout.SectionMeta[] continuationMetas,
             long frameIndex,
             short visibilityMask) {
-        int sectionSlot = updated.sectionSlot();
-        for (int oldCs : continuationSlots(sectionSlot)) {
-            slotToResident[oldCs] = null;
-            slotToMeta[oldCs] = null;
-            slotLastUsedFrame[oldCs] = 0L;
-            slotVisibilityMasks[oldCs] = SectionVisibilityBuilder.ALL_VISIBLE;
+        VmaRegionArena.ResidentSection previous = residents.get(key);
+        if (previous != null) {
+            clearCpuSlotEntries(previous.sectionSlot());
         }
+        int sectionSlot = updated.sectionSlot();
+        clearCpuContinuationEntries(sectionSlot);
         residents.put(key, updated);
         slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
         opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
@@ -113,6 +112,28 @@ final class ArenaResidentTracker {
             }
         }
         mutationVersion++;
+    }
+
+    private void clearCpuSlotEntries(int oldPrimarySlot) {
+        clearCpuContinuationEntries(oldPrimarySlot);
+        if (oldPrimarySlot >= 0 && oldPrimarySlot < slotToResident.length) {
+            slotToResident[oldPrimarySlot] = null;
+            slotToMeta[oldPrimarySlot] = null;
+            primaryToContinuations[oldPrimarySlot] = null;
+            slotLastUsedFrame[oldPrimarySlot] = 0L;
+            slotVisibilityMasks[oldPrimarySlot] = SectionVisibilityBuilder.ALL_VISIBLE;
+        }
+    }
+
+    private void clearCpuContinuationEntries(int primarySlot) {
+        for (int oldCs : continuationSlots(primarySlot)) {
+            if (oldCs >= 0 && oldCs < slotToResident.length) {
+                slotToResident[oldCs] = null;
+                slotToMeta[oldCs] = null;
+                slotLastUsedFrame[oldCs] = 0L;
+                slotVisibilityMasks[oldCs] = SectionVisibilityBuilder.ALL_VISIBLE;
+            }
+        }
     }
 
     int[] continuationSlots(int primarySlot) {
@@ -285,12 +306,23 @@ final class ArenaResidentTracker {
             int incomingLodLevel,
             boolean incomingInFrustum,
             int incomingDist,
+            long currentFrame,
+            long minIdleProtectionFrames,
             Predicate<VmaRegionArena.SectionKey> inFrustumFn,
             ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
             List<ArenaEvictionHelper.ResidentCandidate<VmaRegionArena.SectionKey>> outCandidates) {
         long totalEvictableSlots = 0L;
         for (VmaRegionArena.ResidentSection sec : residents.values()) {
             if (sec.key().equals(protectedKey)) {
+                continue;
+            }
+            // Never evict hot in-frustum sections or sections touched within < minIdleProtectionFrames (180 frames).
+            boolean secInFrustum = inFrustumFn.test(sec.key());
+            if (secInFrustum) {
+                continue;
+            }
+            long lastUsed = slotLastUsedFrame[sec.sectionSlot()];
+            if (currentFrame - lastUsed < minIdleProtectionFrames) {
                 continue;
             }
             // LOD-weighted protection: never evict a near LOD 0 section to make room for a far LOD >= 1 section.
@@ -303,14 +335,10 @@ final class ArenaResidentTracker {
             if (contribution <= 0) {
                 continue;
             }
-            boolean secInFrustum = inFrustumFn.test(sec.key());
             int secDist = chebyshevDistFn.applyAsInt(sec.key());
-            if (secInFrustum && secLod <= incomingLodLevel && (!incomingInFrustum || secDist <= incomingDist)) {
-                continue;
-            }
             totalEvictableSlots += contribution;
             outCandidates.add(new ArenaEvictionHelper.ResidentCandidate<>(
-                    sec.key(), secInFrustum, slotLastUsedFrame[sec.sectionSlot()], secDist));
+                    sec.key(), false, lastUsed, secDist, secLod));
         }
         return totalEvictableSlots;
     }

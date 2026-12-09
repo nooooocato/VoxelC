@@ -81,6 +81,15 @@ public final class GpuRenderSession implements AutoCloseable {
             ByteBuffer.allocateDirect(ShadingUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final Matrix4f handScratchProj = new Matrix4f();
     private final Matrix4f handScratchCombined = new Matrix4f();
+    private final Matrix4f prevHiZCamRelViewProj = new Matrix4f();
+    private final Matrix4f prevHiZReprojScratch = new Matrix4f();
+    private double prevHiZCamX;
+    private double prevHiZCamY;
+    private double prevHiZCamZ;
+    private float prevHiZFwdX;
+    private float prevHiZFwdY;
+    private float prevHiZFwdZ;
+    private boolean hasPrevHiZCamera;
 
     private final SectionResidencyCoordinator sectionResidency;
     private final GpuBindlessMaterialState bindlessMaterials;
@@ -206,6 +215,7 @@ public final class GpuRenderSession implements AutoCloseable {
         if (twoPhaseHiZInitialized
                 && VanillaVisibilityBridge.shouldResetHiZPrimeOnToggle(twoPhaseHiZEnabled, nextTwoPhase)) {
             hiZPyramidPrimed = false;
+            hasPrevHiZCamera = false;
         }
         twoPhaseHiZEnabled = nextTwoPhase;
         twoPhaseHiZInitialized = true;
@@ -265,11 +275,19 @@ public final class GpuRenderSession implements AutoCloseable {
                     bindlessTexturesEnabled, subgroupSizeControlEnabled);
             VmaBufferFactory.ArenaCapacityConfig solvedCap =
                     AdaptiveParameterSolver.solveArenaCapacityConfig(probedInfo);
-            int quadCap = Math.min(config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS), solvedCap.voxelQuadCapacity());
-            int maxSections = Math.min(config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS), solvedCap.maxSectionSlots());
+            int quadCap = config.sourceLayer(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS) == ConfigKey.LAYER_BUILTIN
+                    ? solvedCap.voxelQuadCapacity()
+                    : config.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS);
+            int maxSections = config.sourceLayer(ConfigKey.MAX_RESIDENT_SECTIONS) == ConfigKey.LAYER_BUILTIN
+                    ? solvedCap.maxSectionSlots()
+                    : config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
+            int generalCap = Math.max(VmaBufferFactory.MIN_STATIC_GENERAL_QUADS,
+                    quadCap >= solvedCap.voxelQuadCapacity()
+                            ? solvedCap.generalQuadCapacity()
+                            : Math.min(Math.max(1, quadCap / 4), solvedCap.generalQuadCapacity()));
             VmaBufferFactory.ArenaCapacityConfig effectiveCap = new VmaBufferFactory.ArenaCapacityConfig(
                     quadCap,
-                    Math.min(Math.max(1, quadCap / 4), solvedCap.generalQuadCapacity()),
+                    generalCap,
                     maxSections,
                     Math.min(maxSections, solvedCap.maxLightGridSlots()),
                     Math.min(maxSections, solvedCap.maxBiomePaletteSlots()));
@@ -368,6 +386,20 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.isReady() && runtime != null && !closed;
     }
 
+    boolean isArenaAdmissionPaused() {
+        return sectionResidency.isArenaAdmissionPaused();
+    }
+
+    public int maxResidentSections() {
+        return sectionResidency.maxResidentSections();
+    }
+
+    void drainDeferredArenaFrees(long frameIndex) {
+        if (!closed) {
+            sectionResidency.drainDeferredFrees(frameIndex);
+        }
+    }
+
     /**
      * Drains up to {@code maxUploads} completed section extractions from {@code coordinator} using
      * current-frame frustum planes from {@code ctx} and uploads them into {@link VmaRegionArena}.
@@ -436,17 +468,43 @@ public final class GpuRenderSession implements AutoCloseable {
         int maxWorkItems = vr.sizing().maxWorkItemsPerBin();
         int effectiveShaderModeId = diffCompare ? DebugViewMode.SHADED.shaderModeId() : mode.shaderModeId();
         int frameFlags = FrameUniformsLayout.packFrameFlags(ctx.heavyTileChunkQuads());
-        int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(twoPhaseHiZEnabled, hiZPyramidPrimed);
 
+        float currFwdX = camFrame.forwardX();
+        float currFwdY = camFrame.forwardY();
+        float currFwdZ = camFrame.forwardZ();
+        float fwdLenSq = currFwdX * currFwdX + currFwdY * currFwdY + currFwdZ * currFwdZ;
+        if (fwdLenSq > 1e-8f) {
+            float inv = (float) (1.0 / Math.sqrt(fwdLenSq));
+            currFwdX *= inv;
+            currFwdY *= inv;
+            currFwdZ *= inv;
+        }
+        double dCamX = camX - prevHiZCamX;
+        double dCamY = camY - prevHiZCamY;
+        double dCamZ = camZ - prevHiZCamZ;
+        boolean teleported = hasPrevHiZCamera && (dCamX * dCamX + dCamY * dCamY + dCamZ * dCamZ) > (16.0 * 16.0);
+        float fwdDot = (hasPrevHiZCamera && !teleported)
+                ? (currFwdX * prevHiZFwdX + currFwdY * prevHiZFwdY + currFwdZ * prevHiZFwdZ)
+                : -1.0f;
+        int effectiveHiZMode = VanillaVisibilityBridge.resolveEffectiveHiZMode(
+                twoPhaseHiZEnabled, hiZPyramidPrimed && hasPrevHiZCamera, fwdDot);
+        if (hasPrevHiZCamera && !teleported) {
+            prevHiZCamRelViewProj.translate((float) dCamX, (float) dCamY, (float) dCamZ, prevHiZReprojScratch);
+        } else {
+            prevHiZReprojScratch.set(camFrame.camRelViewProj());
+        }
+
+        sectionResidency.drainDeferredFrees(frameIndex);
         sectionResidency.evictRetentionSectionsIfDue(frameIndex, config, frustumPlanes, camX, camY, camZ);
         float absProjM11 = LodParameterSolver.absProjM11FromFocalGain(camFrame.lodFocalGain());
         int minY = (mc != null && mc.level != null) ? mc.level.getMinY() : -64;
         int maxY = (mc != null && mc.level != null) ? (mc.level.getMinY() + mc.level.getHeight()) : 320;
         clipmapLodManager.updateFrame(config, h, absProjM11, camX, camY, camZ, minY, maxY, clipmapVolume3D);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
-                mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare);
+                mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare,
+                ctx.angularVelocityDegPerSec());
         writeFrameAndShadingUniformBuffers(
-                camFrame, config, dispatchedSections, effectiveShaderModeId, frameFlags,
+                camFrame, prevHiZReprojScratch, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 ctx.elapsedSeconds(), maxWorkItems, effectiveHiZMode,
                 ctx.microMaxPixels(), ctx.microCutoutMaxPixels(), diffCompare);
 
@@ -466,6 +524,9 @@ public final class GpuRenderSession implements AutoCloseable {
             vr = runtime.ensureInternalOverlayTargets();
         }
         runtime.beginFrameSlots(frameIndex);
+        if (sectionResidency.willUploadSectionOrder(camX, camY, camZ, dispatchedSections)) {
+            runtime.advanceSectionOrderSlot();
+        }
         var outputTarget = resolveBridge.acquireComputeOutputTarget(
                 false, vr, runtime.viewportImagesInitialized());
         FrameDispatchRequest.VanillaSolidSeedInput vanillaSeed = executeVanillaSolidPrepassIfNeeded(
@@ -527,6 +588,14 @@ public final class GpuRenderSession implements AutoCloseable {
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, false);
         gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
         hiZPyramidPrimed = true;
+        prevHiZCamRelViewProj.set(camFrame.camRelViewProj());
+        prevHiZCamX = camX;
+        prevHiZCamY = camY;
+        prevHiZCamZ = camZ;
+        prevHiZFwdX = currFwdX;
+        prevHiZFwdY = currFwdY;
+        prevHiZFwdZ = currFwdZ;
+        hasPrevHiZCamera = true;
 
         if (!loggedFirstDispatch) {
             loggedFirstDispatch = true;
@@ -541,10 +610,12 @@ public final class GpuRenderSession implements AutoCloseable {
         ViewportResourceSet prevVr = runtime.viewportResources();
         ViewportResourceSet vr = runtime.allocateViewportResources(
                 w, h, config.getInt(ConfigKey.MAX_SETUP_QUADS), MAX_INDICES_PER_BIN, frameIndex,
-                activeStrategies.hiZStrategy().usesSamplerFilterMinmax());
+                activeStrategies.hiZStrategy().usesSamplerFilterMinmax(),
+                sectionResidency.maxResidentSections());
         if (vr != prevVr) {
             sectionResidency.markSortDirty();
             hiZPyramidPrimed = false;
+            hasPrevHiZCamera = false;
         }
         resolveBridge.ensureTargets(w, h, diffCompare, frameIndex);
         return vr;
@@ -552,6 +623,7 @@ public final class GpuRenderSession implements AutoCloseable {
 
     private void writeFrameAndShadingUniformBuffers(
             RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            Matrix4f prevCamRelViewProj,
             ConfigTable config,
             int dispatchedSections,
             int effectiveShaderModeId,
@@ -569,7 +641,7 @@ public final class GpuRenderSession implements AutoCloseable {
                 RenderpearlCameraExtractor.buildShadingUniforms(camFrame, disableVanillaRenderFog);
         frameUniformsBuf.clear();
         RenderpearlCameraExtractor.writeWorldFrameUniforms(
-                camFrame, config, dispatchedSections, effectiveShaderModeId, frameFlags,
+                camFrame, prevCamRelViewProj, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 elapsedSeconds, maxWorkItems, effectiveHiZMode, microMaxPixels, microCutoutMaxPixels,
                 frameUniformsBuf, 0);
         frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
@@ -812,6 +884,7 @@ public final class GpuRenderSession implements AutoCloseable {
         sectionResidency.resetWorld();
         bindlessMaterials.invalidateUploadedMaterialVersion();
         hiZPyramidPrimed = false;
+        hasPrevHiZCamera = false;
     }
 
     boolean isHiZPyramidPrimedForTest() {

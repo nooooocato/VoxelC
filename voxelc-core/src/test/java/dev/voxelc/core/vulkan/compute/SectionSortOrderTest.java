@@ -126,10 +126,10 @@ class SectionSortOrderTest {
     }
 
     @Test
-    void rejectsActiveSlotBoundAbove14BitPrimIdCeiling() {
+    void rejectsActiveSlotBoundAboveClipmapSectionCeiling() {
         SectionSortOrder sortOrder = new SectionSortOrder();
         assertThrows(IllegalArgumentException.class, () ->
-                sortOrder.needsResort(0.0, 0.0, 0.0, PrimId.MAX_RESIDENT_SECTIONS + 1, false)
+                sortOrder.needsResort(0.0, 0.0, 0.0, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS + 1, false)
         );
     }
 

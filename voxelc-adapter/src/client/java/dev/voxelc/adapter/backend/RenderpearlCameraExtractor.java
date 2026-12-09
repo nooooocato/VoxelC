@@ -112,57 +112,22 @@ public final class RenderpearlCameraExtractor {
         }
 
         public CapturedCameraFrame(
-                Matrix4f camRelViewProj,
-                double camPosX,
-                double camPosY,
-                double camPosZ,
-                int viewportWidth,
-                int viewportHeight,
-                float fogR,
-                float fogG,
-                float fogB,
-                float fogA,
-                float fogEnvStart,
-                float fogEnvEnd,
-                float fogRenderStart,
-                float fogRenderEnd,
-                float skyEnd,
-                float cloudEnd,
-                float depthFar,
-                float forwardX,
-                float forwardY,
-                float forwardZ,
-                Matrix4f viewRotation,
-                float lodFocalGain
-        ) {
+                Matrix4f camRelViewProj, double camPosX, double camPosY, double camPosZ,
+                int viewportWidth, int viewportHeight, float fogR, float fogG, float fogB, float fogA,
+                float fogEnvStart, float fogEnvEnd, float fogRenderStart, float fogRenderEnd,
+                float skyEnd, float cloudEnd, float depthFar,
+                float forwardX, float forwardY, float forwardZ, Matrix4f viewRotation, float lodFocalGain) {
             this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
                     fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
                     skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, viewRotation, lodFocalGain, false);
         }
 
         public CapturedCameraFrame(
-                Matrix4f camRelViewProj,
-                double camPosX,
-                double camPosY,
-                double camPosZ,
-                int viewportWidth,
-                int viewportHeight,
-                float fogR,
-                float fogG,
-                float fogB,
-                float fogA,
-                float fogEnvStart,
-                float fogEnvEnd,
-                float fogRenderStart,
-                float fogRenderEnd,
-                float skyEnd,
-                float cloudEnd,
-                float depthFar,
-                float forwardX,
-                float forwardY,
-                float forwardZ,
-                Matrix4f viewRotation
-        ) {
+                Matrix4f camRelViewProj, double camPosX, double camPosY, double camPosZ,
+                int viewportWidth, int viewportHeight, float fogR, float fogG, float fogB, float fogA,
+                float fogEnvStart, float fogEnvEnd, float fogRenderStart, float fogRenderEnd,
+                float skyEnd, float cloudEnd, float depthFar,
+                float forwardX, float forwardY, float forwardZ, Matrix4f viewRotation) {
             this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
                     fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
                     skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, viewRotation,
@@ -170,27 +135,10 @@ public final class RenderpearlCameraExtractor {
         }
 
         public CapturedCameraFrame(
-                Matrix4f camRelViewProj,
-                double camPosX,
-                double camPosY,
-                double camPosZ,
-                int viewportWidth,
-                int viewportHeight,
-                float fogR,
-                float fogG,
-                float fogB,
-                float fogA,
-                float fogEnvStart,
-                float fogEnvEnd,
-                float fogRenderStart,
-                float fogRenderEnd,
-                float skyEnd,
-                float cloudEnd,
-                float depthFar,
-                float forwardX,
-                float forwardY,
-                float forwardZ
-        ) {
+                Matrix4f camRelViewProj, double camPosX, double camPosY, double camPosZ,
+                int viewportWidth, int viewportHeight, float fogR, float fogG, float fogB, float fogA,
+                float fogEnvStart, float fogEnvEnd, float fogRenderStart, float fogRenderEnd,
+                float skyEnd, float cloudEnd, float depthFar, float forwardX, float forwardY, float forwardZ) {
             this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
                     fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
                     skyEnd, cloudEnd, depthFar, forwardX, forwardY, forwardZ, new Matrix4f(),
@@ -198,24 +146,10 @@ public final class RenderpearlCameraExtractor {
         }
 
         public CapturedCameraFrame(
-                Matrix4f camRelViewProj,
-                double camPosX,
-                double camPosY,
-                double camPosZ,
-                int viewportWidth,
-                int viewportHeight,
-                float fogR,
-                float fogG,
-                float fogB,
-                float fogA,
-                float fogEnvStart,
-                float fogEnvEnd,
-                float fogRenderStart,
-                float fogRenderEnd,
-                float skyEnd,
-                float cloudEnd,
-                float depthFar
-        ) {
+                Matrix4f camRelViewProj, double camPosX, double camPosY, double camPosZ,
+                int viewportWidth, int viewportHeight, float fogR, float fogG, float fogB, float fogA,
+                float fogEnvStart, float fogEnvEnd, float fogRenderStart, float fogRenderEnd,
+                float skyEnd, float cloudEnd, float depthFar) {
             this(camRelViewProj, camPosX, camPosY, camPosZ, viewportWidth, viewportHeight,
                     fogR, fogG, fogB, fogA, fogEnvStart, fogEnvEnd, fogRenderStart, fogRenderEnd,
                     skyEnd, cloudEnd, depthFar, 0.0f, 0.0f, 0.0f, new Matrix4f(),
@@ -374,11 +308,36 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
-     * Zero-allocation World {@code FrameUniforms} serializer writing 272 bytes directly into
-     * {@code dst} at {@code byteOffset}.
+     * Zero-allocation World {@code FrameUniforms} serializer writing 336 bytes directly into
+     * {@code dst} at {@code byteOffset}, defaulting {@code prevCamRelViewProj} to the current matrix.
      */
     public static void writeWorldFrameUniforms(
             CapturedCameraFrame frame,
+            ConfigTable config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int hiZMode,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            ByteBuffer dst,
+            int byteOffset
+    ) {
+        writeWorldFrameUniforms(
+                frame, frame.camRelViewProj(), config, activeSectionSlots, debugModeId, flags,
+                elapsedSeconds, maxWorkItemsPerBin, hiZMode, microMaxPixels, microCutoutMaxPixels,
+                dst, byteOffset);
+    }
+
+    /**
+     * Zero-allocation World {@code FrameUniforms} serializer writing 336 bytes directly into
+     * {@code dst} at {@code byteOffset} including Phase-1 Hi-Z {@code prevCamRelViewProj}.
+     */
+    public static void writeWorldFrameUniforms(
+            CapturedCameraFrame frame,
+            Matrix4f prevCamRelViewProj,
             ConfigTable config,
             int activeSectionSlots,
             int debugModeId,
@@ -418,6 +377,7 @@ public final class RenderpearlCameraExtractor {
         writeFrameUniformsDirect(
                 dst, byteOffset,
                 frame.camRelViewProj(),
+                prevCamRelViewProj != null ? prevCamRelViewProj : frame.camRelViewProj(),
                 camSecX, camSecY, camSecZ,
                 Math.min(Math.max(0, activeSectionSlots), maxResidentSections),
                 camFracX, camFracY, camFracZ, maxDistBlocks,
@@ -477,6 +437,7 @@ public final class RenderpearlCameraExtractor {
         writeFrameUniformsDirect(
                 dst, byteOffset,
                 scratchCombined,
+                scratchCombined,
                 0, 0, 0, 0,
                 0.0f, 0.0f, 0.0f, Math.max(64.0f, frame.depthFar()),
                 w, h, tilesX, tilesY,
@@ -494,6 +455,7 @@ public final class RenderpearlCameraExtractor {
             ByteBuffer dst,
             int byteOffset,
             Matrix4f combined,
+            Matrix4f prevCombined,
             int camSecX, int camSecY, int camSecZ, int activeSectionSlots,
             float camFracX, float camFracY, float camFracZ, float maxDistBlocks,
             int w, int h, int tilesX, int tilesY,
@@ -506,23 +468,7 @@ public final class RenderpearlCameraExtractor {
         FrameUniformsLayout.requireWritable(dst, byteOffset);
         // Write 16 column-major floats directly via putFloat instead of JOML Matrix4f.get(..., ByteBuffer),
         // whose MemUtilUnsafe path crashes on JDK 25 when accessing Buffer.address via Unsafe.
-        int matOff = byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ;
-        dst.putFloat(matOff, combined.m00());
-        dst.putFloat(matOff + 4, combined.m01());
-        dst.putFloat(matOff + 8, combined.m02());
-        dst.putFloat(matOff + 12, combined.m03());
-        dst.putFloat(matOff + 16, combined.m10());
-        dst.putFloat(matOff + 20, combined.m11());
-        dst.putFloat(matOff + 24, combined.m12());
-        dst.putFloat(matOff + 28, combined.m13());
-        dst.putFloat(matOff + 32, combined.m20());
-        dst.putFloat(matOff + 36, combined.m21());
-        dst.putFloat(matOff + 40, combined.m22());
-        dst.putFloat(matOff + 44, combined.m23());
-        dst.putFloat(matOff + 48, combined.m30());
-        dst.putFloat(matOff + 52, combined.m31());
-        dst.putFloat(matOff + 56, combined.m32());
-        dst.putFloat(matOff + 60, combined.m33());
+        writeMatrix4f(dst, byteOffset + FrameUniformsLayout.OFFSET_CAM_REL_VIEW_PROJ, combined);
         writeReversedZFrustumPlanes(combined, dst, byteOffset + FrameUniformsLayout.OFFSET_FRUSTUM_PLANES);
         FrameUniformsLayout.writeScalarBlocks(
                 dst, byteOffset,
@@ -534,6 +480,27 @@ public final class RenderpearlCameraExtractor {
                 hiZMode, hiZMipCount, w, h,
                 microMaxPixels, microCutoutMaxPixels, packedFocalGain, packedCutoutParams,
                 activeSectionSlotCap);
+        writeMatrix4f(dst, byteOffset + FrameUniformsLayout.OFFSET_PREV_CAM_REL_VIEW_PROJ,
+                prevCombined != null ? prevCombined : combined);
+    }
+
+    private static void writeMatrix4f(ByteBuffer dst, int matOff, Matrix4f m) {
+        dst.putFloat(matOff, m.m00());
+        dst.putFloat(matOff + 4, m.m01());
+        dst.putFloat(matOff + 8, m.m02());
+        dst.putFloat(matOff + 12, m.m03());
+        dst.putFloat(matOff + 16, m.m10());
+        dst.putFloat(matOff + 20, m.m11());
+        dst.putFloat(matOff + 24, m.m12());
+        dst.putFloat(matOff + 28, m.m13());
+        dst.putFloat(matOff + 32, m.m20());
+        dst.putFloat(matOff + 36, m.m21());
+        dst.putFloat(matOff + 40, m.m22());
+        dst.putFloat(matOff + 44, m.m23());
+        dst.putFloat(matOff + 48, m.m30());
+        dst.putFloat(matOff + 52, m.m31());
+        dst.putFloat(matOff + 56, m.m32());
+        dst.putFloat(matOff + 60, m.m33());
     }
 
     /** Cold-path immutable {@link FrameUniformsLayout.FrameUniforms} builder (tests &amp; repro). */

@@ -129,6 +129,20 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         this.sectionSortDirty = true;
     }
 
+    int maxResidentSections() {
+        return arena != null ? arena.maxResidentSections() : PrimId.MAX_RESIDENT_SECTIONS;
+    }
+
+    boolean isArenaAdmissionPaused() {
+        return arena != null && !closed && arena.isAdmissionPaused();
+    }
+
+    void drainDeferredFrees(long frameIndex) {
+        if (arena != null && !closed) {
+            arena.drainDeferredFrees(frameIndex);
+        }
+    }
+
     boolean drainAndUploadSections(
             VmaVulkanRuntime runtime,
             TerrainCoordinator coordinator,
@@ -137,6 +151,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         if (arena == null || runtime == null || closed) {
             return false;
         }
+        arena.drainDeferredFrees(ctx != null ? ctx.frameIndex() : 0L);
         boolean uploaded = sectionUploadController.drainAndUploadSections(
                 arena, runtime, coordinator, maxUploads, ctx);
         if (uploaded) {
@@ -156,14 +171,18 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         if (arena == null || closed || (frameIndex % 30L) != 0L) {
             return;
         }
+        // Only evict sections strictly beyond maxFrustumDist + 2 (360-degree full horizon + RD+1 hysteresis).
+        // Never evict out-of-frustum sections beyond 16 chunks after 1s — eliminates rotational turnaround holes
+        // and prevents Vanilla's RD+1 border ring from bouncing between eviction and re-streaming.
+        int retentionDist = config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) + 2;
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         int evicted = arena.evictOutOfRetentionWithGrace(
-                config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
-                config.getInt(ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE),
-                0,
+                retentionDist,
+                retentionDist,
+                retentionDist,
                 frameIndex,
-                60L,
+                VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
                 key -> SectionFrustumCuller.intersectsSection(
                         frustumPlanes, key.sx(), key.sy(), key.sz(), camX, camY, camZ),
                 key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ));
@@ -181,7 +200,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camY,
             double camZ,
             long frameIndex,
-            boolean maskFarLodRings) {
+            boolean maskFarLodRings,
+            float angularVelocityDegPerSec) {
         if (arena == null || closed) {
             lastDispatchedSectionSlots = 0;
             pendingUploadHybridSlots = false;
@@ -191,7 +211,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         boolean cameraInsideSolid = isCameraInsideSolidBlock(mc, camX, camY, camZ);
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
-                compactDispatchSlots, cameraInsideSolid, maskFarLodRings);
+                compactDispatchSlots, cameraInsideSolid, maskFarLodRings, angularVelocityDegPerSec);
         boolean useHybridSlots = dispatchedSections >= 0;
         pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());
         pendingUploadFallbackSort = !useHybridSlots;
@@ -204,6 +224,18 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         sectionSortDirty = false;
         lastDispatchedSectionSlots = dispatchedSections;
         return dispatchedSections;
+    }
+
+    /** Returns {@code true} if {@link #flushSectionOrderTransfers} will write a fresh {@code SECTION_ORDER} buffer this frame. */
+    boolean willUploadSectionOrder(double camX, double camY, double camZ, int dispatchedSections) {
+        if (arena == null || closed || dispatchedSections <= 0) {
+            return false;
+        }
+        if (pendingUploadHybridSlots) {
+            return true;
+        }
+        return pendingUploadFallbackSort
+                && sectionSortOrder.needsResort(camX, camY, camZ, dispatchedSections, pendingPrevSortDirty);
     }
 
     void flushSectionOrderTransfers(
@@ -263,12 +295,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     private static SectionSortOrder.ChunkUploadSink pciRecordingSink(
             VkCommandBuffer cmd, VmaVulkanRuntime runtime) {
-        return (dstBuf, dstOff, data) -> {
-            VmaVulkanRuntime.GpuBuffer target = dstOff == 0L
-                    ? runtime.advanceSectionOrderSlot()
-                    : runtime.activeSectionOrder();
-            runtime.writeBufferOrUpdate(cmd, target, dstOff, data);
-        };
+        return (dstBuf, dstOff, data) -> runtime.writeBufferOrUpdate(cmd, runtime.activeSectionOrder(), dstOff, data);
     }
 
     private static boolean isCameraInsideSolidBlock(Minecraft mc, double camX, double camY, double camZ) {

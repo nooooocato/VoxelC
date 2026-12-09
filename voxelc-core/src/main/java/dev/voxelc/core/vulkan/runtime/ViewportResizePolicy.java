@@ -32,6 +32,7 @@ public final class ViewportResizePolicy {
     private int capHeight;
     private int capMaxSetupQuads;
     private int capMaxIndicesPerBin;
+    private int capMaxResidentSections;
     private int pendingShrinkWidth;
     private int pendingShrinkHeight;
     private int stableShrinkFrames;
@@ -71,6 +72,15 @@ public final class ViewportResizePolicy {
      * viewport size and quad budgets.
      */
     public Decision evaluate(int width, int height, int maxSetupQuads, int maxIndicesPerBin) {
+        return evaluate(width, height, maxSetupQuads, maxIndicesPerBin, capMaxResidentSections);
+    }
+
+    /**
+     * Evaluates whether the viewport SSBOs should be reused or reallocated for the requested
+     * viewport size, quad budgets, and resident-section capacity.
+     */
+    public Decision evaluate(
+            int width, int height, int maxSetupQuads, int maxIndicesPerBin, int maxResidentSections) {
         int alignedW = align64(width);
         int alignedH = align64(height);
 
@@ -78,11 +88,13 @@ public final class ViewportResizePolicy {
                 || alignedW > capWidth
                 || alignedH > capHeight
                 || maxSetupQuads > capMaxSetupQuads
-                || maxIndicesPerBin > capMaxIndicesPerBin) {
+                || maxIndicesPerBin > capMaxIndicesPerBin
+                || maxResidentSections > capMaxResidentSections) {
             capWidth = Math.max(capWidth, alignedW);
             capHeight = Math.max(capHeight, alignedH);
             capMaxSetupQuads = Math.max(capMaxSetupQuads, maxSetupQuads);
             capMaxIndicesPerBin = Math.max(capMaxIndicesPerBin, maxIndicesPerBin);
+            capMaxResidentSections = Math.max(capMaxResidentSections, maxResidentSections);
             resetShrinkDebounce();
             return new Decision(Action.REALLOCATE_SSBOS, capWidth, capHeight);
         }
@@ -95,6 +107,7 @@ public final class ViewportResizePolicy {
                     capHeight = alignedH;
                     capMaxSetupQuads = maxSetupQuads;
                     capMaxIndicesPerBin = maxIndicesPerBin;
+                    capMaxResidentSections = Math.max(capMaxResidentSections, maxResidentSections);
                     resetShrinkDebounce();
                     return new Decision(Action.REALLOCATE_SSBOS, capWidth, capHeight);
                 }
@@ -116,6 +129,7 @@ public final class ViewportResizePolicy {
         capHeight = 0;
         capMaxSetupQuads = 0;
         capMaxIndicesPerBin = 0;
+        capMaxResidentSections = 0;
         resetShrinkDebounce();
     }
 

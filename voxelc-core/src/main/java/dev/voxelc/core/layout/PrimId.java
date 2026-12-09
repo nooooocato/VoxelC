@@ -40,6 +40,8 @@ public final class PrimId {
     public static final int DEFAULT_RUNTIME_MAX_RESIDENT_SECTIONS = 16_384;
     /** Stage-1 runtime ceiling for resident sections ({@code 16,384}). */
     public static final int MAX_RESIDENT_SECTIONS = DEFAULT_RUNTIME_MAX_RESIDENT_SECTIONS;
+    /** Arena V3 Clipmap runtime ceiling for resident sections ({@code 262,144}, well within 22-bit ABI). */
+    public static final int MAX_CLIPMAP_RESIDENT_SECTIONS = 262_144;
     /** Maximum valid 14-bit runtime {@code ownerSlot} value for legacy 32-bit {@code PrimId} helpers ({@code 16,383}). */
     public static final int MAX_OWNER_SLOT = MAX_RESIDENT_SECTIONS - 1;
     /** Maximum valid 16-bit {@code localIndex} value ({@code 65,535}). */

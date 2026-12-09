@@ -647,11 +647,10 @@ public float2 unpackRasterChainTileSpan(RasterQuad rq)
     return unpackRasterChainTileSpan(rq.rasterFlags);
 }
 
-// --- 2.7 FrameUniforms (272 Bytes = 17 x vec4, std430 ArrayStride = 272) ---
-// NOTE: tuningParams was appended under an explicit, user-approved one-off deviation from the
-// frozen-layout rule so device-adaptive parameters can be adjusted at runtime without a recompile.
-// Canonical declaration is StructuredBuffer<FrameUniforms> (std430); only this struct's own
-// ArrayStride changes. Every other struct in this file keeps its size and stride.
+// --- 2.7 FrameUniforms (336 Bytes = 21 x vec4, std140/std430 ArrayStride = 336) ---
+// Bound as ConstantBuffer<FrameUniforms> uFrame (UBO at Set 0 binding 0, LDC constant-cache path).
+// prevCamRelViewProj (offset 272, 64B) carries the previous frame's view-projection matrix
+// reprojected from current camera-relative space for Phase-1 Hi-Z occlusion (0 extra SSBO).
 public struct FrameUniforms
 {
     public float4x4 camRelViewProj;
@@ -662,7 +661,8 @@ public struct FrameUniforms
     public uint4 binAndDebug;
     public float4 timingAndClip;
     public uint4 hiZParams;
-    public uint4 tuningParams;   // x = microMaxPixels, y = microCutoutMaxPixels, z = reserved, w = cutoutLodFlags[31:24]
+    public uint4 tuningParams;   // x = microMaxPixels | (activeSectionSlotCap << 8), y = microCutoutMaxPixels, z = lodFocalGain, w = cutoutLodFlags[31:24]
+    public float4x4 prevCamRelViewProj;
 };
 
 // --- 2.8 LodProfileGpu (32 Bytes = 2 x uint4, std430 ArrayStride = 32) ---

@@ -179,13 +179,18 @@ public final class AsyncTextureCompiler implements AutoCloseable {
 
         CompletableFuture<CompiledTextureArtifact> sharedFuture = inFlight.computeIfAbsent(cacheKey, _ -> {
             pendingCount.incrementAndGet();
-            return CompletableFuture.supplyAsync(() -> compileOrLoad(input, rule, cacheKey, null), executor)
-                    .whenComplete((_, _) -> {
-                        inFlight.remove(cacheKey);
-                        if (pendingCount.decrementAndGet() == 0 && manifestDirty.compareAndSet(true, false)) {
-                            diskCache.flushManifest();
-                        }
-                    });
+            try {
+                return CompletableFuture.supplyAsync(() -> compileOrLoad(input, rule, cacheKey, null), executor)
+                        .whenComplete((_, _) -> {
+                            inFlight.remove(cacheKey);
+                            if (pendingCount.decrementAndGet() == 0 && manifestDirty.compareAndSet(true, false)) {
+                                diskCache.flushManifest();
+                            }
+                        });
+            } catch (RuntimeException ex) {
+                pendingCount.decrementAndGet();
+                throw ex;
+            }
         });
 
         CompletableFuture<CompiledTextureArtifact> perSpriteFuture = sharedFuture.thenApply(artifact ->

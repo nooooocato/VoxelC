@@ -112,8 +112,8 @@ final class MicroThresholdRuntimeContractTest {
         String v2Types = readResource("assets/voxelc/shaders/common/v2_types.slang");
         assertTrue(v2Types.contains("tuningParams"),
                 "FrameUniforms must declare the tuningParams vec4");
-        assertTrue(v2Types.contains("272 Bytes"),
-                "the FrameUniforms size comment must match the 272-byte layout");
+        assertTrue(v2Types.contains("336 Bytes"),
+                "the FrameUniforms size comment must match the 336-byte layout (272B + prevCamRelViewProj)");
     }
 
     private static CompiledArtifact compileWithoutThresholdMacros(String module, String entryPoint) {

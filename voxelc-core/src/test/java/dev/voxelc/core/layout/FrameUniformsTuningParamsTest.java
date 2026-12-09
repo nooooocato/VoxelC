@@ -19,11 +19,12 @@ class FrameUniformsTuningParamsTest {
 
     @Test
     void containerGrewByExactlyOneVec4ForTuningParams() {
-        assertEquals(272, FrameUniformsLayout.BYTE_SIZE);
+        assertEquals(336, FrameUniformsLayout.BYTE_SIZE);
         assertEquals(256, FrameUniformsLayout.OFFSET_TUNING_PARAMS);
-        assertEquals(16, FrameUniformsLayout.BYTE_SIZE - FrameUniformsLayout.OFFSET_TUNING_PARAMS);
+        assertEquals(272, FrameUniformsLayout.OFFSET_PREV_CAM_REL_VIEW_PROJ);
+        assertEquals(64, FrameUniformsLayout.BYTE_SIZE - FrameUniformsLayout.OFFSET_PREV_CAM_REL_VIEW_PROJ);
         assertEquals(0, FrameUniformsLayout.BYTE_SIZE % FrameUniformsLayout.ALIGNMENT,
-                "std430 uniform blocks must stay 16-byte aligned");
+                "std140/std430 uniform blocks must stay 16-byte aligned");
     }
 
     @Test

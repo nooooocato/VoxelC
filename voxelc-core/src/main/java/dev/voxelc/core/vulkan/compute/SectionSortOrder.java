@@ -26,8 +26,8 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  */
 public final class SectionSortOrder {
 
-    /** Hard ceiling enforced by 14-bit {@link PrimId#ownerSlot}. */
-    public static final int MAX_RESIDENT_SECTIONS = PrimId.MAX_RESIDENT_SECTIONS;
+    /** Hard ceiling enforced by Arena V3 Clipmap resident-section cap ({@code 262,144}). */
+    public static final int MAX_RESIDENT_SECTIONS = PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS;
     /** Camera movement hysteresis in blocks before triggering a re-sort. */
     public static final double HYSTERESIS_BLOCKS = 16.0;
     private static final double HYSTERESIS_BLOCKS_SQ = HYSTERESIS_BLOCKS * HYSTERESIS_BLOCKS;

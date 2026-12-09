@@ -28,7 +28,7 @@ class AdaptiveParameterSolverTest {
         assertEquals(8, solved.translucentBatchSize());
         assertTrue(solved.shaderSharedInt64Atomics());
         assertTrue(solved.maxSetupQuads() <= FrameUniformsLayout.MAX_RASTER_QUADS);
-        assertTrue(solved.maxResidentSections() <= FrameUniformsLayout.MAX_RESIDENT_SECTIONS);
+        assertTrue(solved.maxResidentSections() <= dev.voxelc.core.layout.PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
 
         HardwareSnapshot snapshot = solved.toHardwareSnapshot(vk);
         assertEquals(vk.deviceName(), snapshot.gpuName());

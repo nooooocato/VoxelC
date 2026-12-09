@@ -3,6 +3,7 @@ package dev.voxelc.core.hardware;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.PrimId;
 
 import java.util.Objects;
 
@@ -272,33 +273,27 @@ public final class AdaptiveParameterSolver {
         boolean shaderSharedInt64Atomics = vkDevice.shaderSharedInt64Atomics();
 
         long vram = vkDevice.dedicatedVramBytes();
-        int quadArenaCapacity;
+        VmaBufferFactory.ArenaCapacityConfig arenaCap = solveArenaCapacityConfig(vkDevice);
+        int quadArenaCapacity = arenaCap.voxelQuadCapacity();
+        int maxResidentSections = Math.min(arenaCap.maxSectionSlots(), PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
         int maxSetupQuads;
-        int maxResidentSections;
         int maxFrustumDist;
         int retentionDist;
         if (tier == GpuArchitectureTier.TBDR || (vram > 0L && vram < VRAM_4_GIB)) {
-            quadArenaCapacity = 1_048_576;
             maxSetupQuads = 524_288;
-            maxResidentSections = 4_096;
             maxFrustumDist = 16;
-            retentionDist = 8;
-        } else if (vram >= VRAM_7_GIB) {
-            quadArenaCapacity = 4_194_304;
-            maxSetupQuads = 2_097_152;
-            maxResidentSections = FrameUniformsLayout.MAX_RESIDENT_SECTIONS;
-            maxFrustumDist = 32;
             retentionDist = 16;
+        } else if (vram >= VRAM_7_GIB) {
+            maxSetupQuads = 2_097_152;
+            maxFrustumDist = 32;
+            retentionDist = 32;
         } else {
-            quadArenaCapacity = 2_097_152;
             maxSetupQuads = 1_048_576;
-            maxResidentSections = 8_192;
             maxFrustumDist = 24;
-            retentionDist = 12;
+            retentionDist = 24;
         }
 
         maxSetupQuads = Math.min(maxSetupQuads, FrameUniformsLayout.MAX_RASTER_QUADS);
-        maxResidentSections = Math.min(maxResidentSections, FrameUniformsLayout.MAX_RESIDENT_SECTIONS);
 
         return new SolvedParameters(
                 tier,
@@ -332,17 +327,17 @@ public final class AdaptiveParameterSolver {
         VmaBufferFactory.ArenaCapacityConfig cfg;
         if (tier == GpuArchitectureTier.TBDR || (vram > 0L && vram < VRAM_4_GIB)) {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    2_097_152, 524_288, 8_192, 4_096, 4_096);
+                    2_097_152, 524_288, 16_384, 4_096, 8_192);
         } else if (vram >= 12L * 1024L * 1024L * 1024L) {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    33_554_432, 8_388_608, 65_536, 16_384, 16_384);
+                    33_554_432, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
         } else if (vram >= VRAM_7_GIB) {
-            // 8 GB class (e.g. GTX 1070): ~625 MiB Arena + 24 MiB ClipmapVolume3D << 1.8 GiB cap
+            // 8 GB class (e.g. GTX 1070): ~741 MiB Arena V3 + 24 MiB ClipmapVolume3D = ~765 MiB << 1.8 GiB cap
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    16_777_216, 4_194_304, 32_768, 16_384, 16_384);
+                    16_777_216, 4_194_304, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 16_384, 131_072);
         } else {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    4_194_304, 1_048_576, 16_384, 8_192, 8_192);
+                    4_194_304, 1_048_576, 65_536, 8_192, 32_768);
         }
         if (vram > 0L && vram <= 9L * 1024L * 1024L * 1024L) {
             long total = VmaBufferFactory.totalPoolBytes(VmaBufferFactory.createDecoupledArenaPoolSpecs(cfg))

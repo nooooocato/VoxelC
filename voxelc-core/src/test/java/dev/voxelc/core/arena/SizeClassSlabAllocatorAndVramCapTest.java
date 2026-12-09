@@ -135,21 +135,22 @@ final class SizeClassSlabAllocatorAndVramCapTest {
             assertEquals(0xFFFFFFFF, meta.lightGridSlot(), "LOD >= 1 without LightGrid must use 0xFFFFFFFF sentinel");
         }
 
-        // Fill slot 10/10 with another LOD 2 section, then verify an incoming out-of-frustum far LOD 3
-        // section cannot evict an in-frustum LOD 0 section
-        var tenth = arena.uploadSection(SectionUploadPayload.builder(
+        // At 9/10 slots (90% >= 85% Schmidt-trigger high-water), further far LOD >= 1 sections pause admission
+        // to preserve headroom for COW N+3 & near LOD 0 edits, and near LOD 0 sections stay 100% protected.
+        assertTrue(arena.isAdmissionPaused(), "90% section-slot occupancy must engage 85% Schmidt-trigger backpressure");
+        var pausedFarLod2 = arena.uploadSection(SectionUploadPayload.builder(
                         new VmaRegionArena.SectionKey(30, 0, 0), 20L, _ -> true, _ -> 30)
                 .voxelQuads(voxelBuf.duplicate(), 64)
                 .lodLevel(2)
                 .build());
-        assertNotNull(tenth);
+        assertNull(pausedFarLod2, "85% Schmidt-trigger must pause far LOD 2 admission until pressure drops <= 75%");
 
         var rejectedFar = arena.uploadSection(SectionUploadPayload.builder(
                         new VmaRegionArena.SectionKey(99, 0, 0), 21L, _ -> false, _ -> 99)
                 .voxelQuads(voxelBuf.duplicate(), 64)
                 .lodLevel(3)
                 .build());
-        assertNull(rejectedFar, "High-water guard must reject out-of-frustum far LOD 3 when arena is above 92%");
+        assertNull(rejectedFar, "Schmidt-trigger must reject out-of-frustum far LOD 3 when arena is above 85%");
         for (int i = 0; i < 4; i++) {
             assertTrue(arena.containsSection(i, 0, 0), "Near LOD 0 section must remain protected");
         }

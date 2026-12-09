@@ -147,7 +147,11 @@ public final class ClientPixelXRayService {
                     "GPU capture coordinator unavailable; CPU raycast only.", null));
         }
 
-        // Pass A: capture VIS_BUFFER + stages + OCCLUDED_LIST + exact GPU U_FRAME (272B) + SECTION_ORDER.
+        // Pass A: capture VIS_BUFFER + stages + OCCLUDED_LIST + exact GPU U_FRAME (336B) + SECTION_ORDER.
+        int activeMaxSlots = Math.clamp(
+                framePipeline.gpuSession().maxResidentSections(),
+                PrimId.MAX_RESIDENT_SECTIONS,
+                PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
         CaptureRequest passAReq = CaptureRequest.stageStripWithSlices(
                 "xray_p1_" + x + "_" + y, false,
                 List.of(
@@ -155,7 +159,7 @@ public final class ClientPixelXRayService {
                                 SLICE_U_FRAME, EngineGraphResource.U_FRAME, 0L, FrameUniformsLayout.BYTE_SIZE),
                         new CaptureRequest.BufferSliceSpec(
                                 SLICE_SECTION_ORDER, EngineGraphResource.SECTION_ORDER, 0L,
-                                PrimId.MAX_RESIDENT_SECTIONS * 4)));
+                                activeMaxSlots * 4)));
 
         return coordinator.armCapture(passAReq).thenComposeAsync(snapA -> {
             int snapGpuY = snapA.height() - 1 - y;
@@ -357,10 +361,10 @@ public final class ClientPixelXRayService {
         if (cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
             byte[] secOrderBytes = snapA.extraSlice(SLICE_SECTION_ORDER);
             Set<Integer> submittedSlots = secOrderBytes != null
-                    ? decodeSlotSet(secOrderBytes, activeSectionSlots > 0 ? activeSectionSlots : PrimId.MAX_RESIDENT_SECTIONS)
+                    ? decodeSlotSet(secOrderBytes, activeSectionSlots > 0 ? activeSectionSlots : PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS)
                     : (assignedSlot >= 0 ? Set.of(assignedSlot) : Set.of());
             Set<Integer> occludedSlots = decodeSlotSet(
-                    snapA.phase1Buffers().get(EngineGraphResource.OCCLUDED_LIST), PrimId.MAX_RESIDENT_SECTIONS);
+                    snapA.phase1Buffers().get(EngineGraphResource.OCCLUDED_LIST), PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
             int expectedLayer = parseRenderLayer(cpuHit.renderLayer());
             boolean centerSky = VisBuffer64.isSkyVis(centerVis);
             float expectedRevZ = projectExpectedRevZ(
@@ -572,11 +576,11 @@ public final class ClientPixelXRayService {
             return Set.of();
         }
         ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        int count = Math.min(bytes.length / 4, Math.min(maxEntries, PrimId.MAX_RESIDENT_SECTIONS));
+        int count = Math.min(bytes.length / 4, Math.min(maxEntries, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS));
         Set<Integer> out = new HashSet<>();
         for (int i = 0; i < count; i++) {
             int slot = bb.getInt(i * 4);
-            if (slot >= 0 && slot < PrimId.MAX_RESIDENT_SECTIONS) {
+            if (slot >= 0 && slot < PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS) {
                 out.add(slot);
             }
         }

@@ -25,8 +25,17 @@ public record CameraView(
         int bfsMaxDistance,
         int maxFrustumDistance,
         boolean bypassCaveCulling,
-        boolean maskFarLodRings
+        boolean maskFarLodRings,
+        float angularVelocityDegPerSec
 ) {
+    public CameraView(
+            double camX, double camY, double camZ, float[] frustumPlanes,
+            int bfsMaxDistance, int maxFrustumDistance,
+            boolean bypassCaveCulling, boolean maskFarLodRings) {
+        this(camX, camY, camZ, frustumPlanes, bfsMaxDistance, maxFrustumDistance,
+                bypassCaveCulling, maskFarLodRings, 0.0f);
+    }
+
     public CameraView {
         Objects.requireNonNull(frustumPlanes, "frustumPlanes");
         if (frustumPlanes.length < SectionFrustumCuller.FRUSTUM_PLANE_FLOATS) {
@@ -34,6 +43,7 @@ public record CameraView(
                     "frustumPlanes must have at least " + SectionFrustumCuller.FRUSTUM_PLANE_FLOATS
                             + " floats, got " + frustumPlanes.length);
         }
+        angularVelocityDegPerSec = Float.isFinite(angularVelocityDegPerSec) ? Math.max(0.0f, angularVelocityDegPerSec) : 0.0f;
     }
 
     /** Convenience factory for normal camera traversal ({@code bypassCaveCulling=false, maskFarLodRings=false}). */
@@ -45,7 +55,7 @@ public record CameraView(
             int bfsMaxDistance,
             int maxFrustumDistance
     ) {
-        return new CameraView(camX, camY, camZ, frustumPlanes, bfsMaxDistance, maxFrustumDistance, false, false);
+        return new CameraView(camX, camY, camZ, frustumPlanes, bfsMaxDistance, maxFrustumDistance, false, false, 0.0f);
     }
 
     /** Convenience factory with explicit cave-cull bypass and far-LOD masking flags. */
@@ -61,6 +71,23 @@ public record CameraView(
     ) {
         return new CameraView(
                 camX, camY, camZ, frustumPlanes,
-                bfsMaxDistance, maxFrustumDistance, bypassCaveCulling, maskFarLodRings);
+                bfsMaxDistance, maxFrustumDistance, bypassCaveCulling, maskFarLodRings, 0.0f);
+    }
+
+    /** Convenience factory including instantaneous camera angular velocity ({@code deg/s}) for rotational edge guards. */
+    public static CameraView of(
+            double camX,
+            double camY,
+            double camZ,
+            float[] frustumPlanes,
+            int bfsMaxDistance,
+            int maxFrustumDistance,
+            boolean bypassCaveCulling,
+            boolean maskFarLodRings,
+            float angularVelocityDegPerSec
+    ) {
+        return new CameraView(
+                camX, camY, camZ, frustumPlanes,
+                bfsMaxDistance, maxFrustumDistance, bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);
     }
 }

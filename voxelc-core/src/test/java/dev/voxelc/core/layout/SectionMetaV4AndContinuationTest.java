@@ -224,22 +224,25 @@ final class SectionMetaV4AndContinuationTest {
                 .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
                 .build());
         assertNotNull(shrunk);
-        assertEquals(primarySlot, shrunk.sectionSlot());
-        assertEquals(0, arena.continuationSlots(primarySlot).length);
-        assertFalse(arena.isActive(contSlots[0]), "Freed continuation slot 0 must be inactive after shrink re-upload");
-        assertFalse(arena.isActive(contSlots[1]), "Freed continuation slot 1 must be inactive after shrink re-upload");
+        int shrunkSlot = shrunk.sectionSlot();
+        assertTrue(shrunkSlot != primarySlot, "COW N+3 shrink re-upload allocates fresh ownerSlot");
+        assertEquals(0, arena.continuationSlots(shrunkSlot).length);
+        assertFalse(arena.isActive(primarySlot), "Replaced primary slot must immediately drop from CPU dispatch");
+        assertFalse(arena.isActive(contSlots[0]), "Replaced continuation slot 0 must be inactive after shrink re-upload");
+        assertFalse(arena.isActive(contSlots[1]), "Replaced continuation slot 1 must be inactive after shrink re-upload");
         SectionMetaLayout.SectionMeta shrunkMeta =
-                SectionMetaLayout.readFrom(metaPool, primarySlot * SectionMetaLayout.BYTE_SIZE);
+                SectionMetaLayout.readFrom(metaPool, shrunkSlot * SectionMetaLayout.BYTE_SIZE);
         assertEquals(0, SectionMetaLayout.unpackGeoModifyFrame16(shrunkMeta.packedModifyStamps()),
                 "worldFrame16 wraparound to 0 must be preserved without falling back to frameIndex");
         int emittedAfterShrink = traverser.traverse(
                 arena, CameraView.of(32.0, 64.0, -48.0, openFrustum, 8, 16, true, false), outSlots);
         assertEquals(1, emittedAfterShrink, "emitFrustumBatch must emit only Slice 0 after shrink re-upload");
-        assertEquals(primarySlot, outSlots[0]);
+        assertEquals(shrunkSlot, outSlots[0]);
 
-        // Eviction frees & zeroes remaining ownerSlot
+        // Eviction retires remaining ownerSlot; draining at frameIndex + 3 frees & zeroes all retired slots
         assertTrue(arena.evictSection(key));
-        for (int slot : new int[]{primarySlot, contSlots[0], contSlots[1]}) {
+        assertEquals(2, arena.drainDeferredFrees(65_538L));
+        for (int slot : new int[]{primarySlot, contSlots[0], contSlots[1], shrunkSlot}) {
             SectionMetaLayout.SectionMeta cleared = SectionMetaLayout.readFrom(metaPool, slot * SectionMetaLayout.BYTE_SIZE);
             assertFalse(SectionMetaLayout.isActive(cleared.lodAndFlags()));
         }

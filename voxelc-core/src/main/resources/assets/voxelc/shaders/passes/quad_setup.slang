@@ -137,9 +137,10 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
     if (dot(centerXZ, centerXZ) <= maxDist * maxDist
         && intersectsFrustumAabbFromFrame(uFrame, bmin, bmax))
     {
+        let hiZViewProj = (hiZMode == 1u) ? uFrame.prevCamRelViewProj : uFrame.camRelViewProj;
         let secOccluded = (hiZMode == 1u || hiZMode == 2u)
             && isSectionOccludedByHiZ(
-                uHiZSampler, uFrame.camRelViewProj, uFrame.hiZParams,
+                uHiZSampler, hiZViewProj, uFrame.hiZParams,
                 bmin, bmax, uFrame.timingAndClip.y);
         if (secOccluded)
         {

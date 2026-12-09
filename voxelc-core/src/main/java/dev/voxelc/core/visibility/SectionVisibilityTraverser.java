@@ -22,6 +22,10 @@ public final class SectionVisibilityTraverser {
 
     /** Maximum radius (in sections) for 16^3 cave-graph BFS before far/LOD bypass takes over. */
     public static final int MAX_BFS_DISTANCE = 32;
+    /** Frustum plane outward inflation (in meters) guarding against single-frame rotational edge holes. */
+    public static final float BFS_FRUSTUM_INFLATION_METERS = 16.0f;
+    /** Camera angular velocity threshold ({@code deg/s}) above which near {@code LOD 0} BFS pruning is bypassed. */
+    public static final float FAST_ROTATION_BYPASS_DEG_PER_SEC = 45.0f;
 
     private static final int MAX_QUEUE_CAPACITY = 131_072;
     private static final int FAR_CULL_BATCH_SIZE = 64;
@@ -51,6 +55,8 @@ public final class SectionVisibilityTraverser {
     private final float[] farBatchMinY = new float[FAR_CULL_BATCH_SIZE];
     private final float[] farBatchMinZ = new float[FAR_CULL_BATCH_SIZE];
     private final int[] farBatchSlots = new int[FAR_CULL_BATCH_SIZE];
+    /** Reusable +16m inflated frustum planes preventing fast-turn edge culling holes. */
+    private final float[] inflatedFrustumPlanes = new float[SectionFrustumCuller.FRUSTUM_PLANE_FLOATS];
 
     private int currentStamp;
 
@@ -78,7 +84,9 @@ public final class SectionVisibilityTraverser {
         double camY = view.camY();
         double camZ = view.camZ();
         float[] frustumPlanes = view.frustumPlanes();
+        inflateFrustumPlanes(frustumPlanes, inflatedFrustumPlanes, BFS_FRUSTUM_INFLATION_METERS);
         boolean maskFarLod = view.maskFarLodRings();
+        boolean fastRotateBypass = view.angularVelocityDegPerSec() > FAST_ROTATION_BYPASS_DEG_PER_SEC;
 
         int stamp = nextStamp();
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
@@ -97,7 +105,7 @@ public final class SectionVisibilityTraverser {
             outCount = emitImmediateNeighbors(
                     arena, bound, camSecX, camSecY, camSecZ, stamp, maskFarLod, outSlots, outCount);
             return emitFrustumBatch(
-                    arena, bound, frustumPlanes, camX, camY, camZ,
+                    arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
                     camSecX, camSecZ, -1, effectiveMaxFrustumDist, stamp, maskFarLod, outSlots, outCount);
         }
 
@@ -168,7 +176,7 @@ public final class SectionVisibilityTraverser {
 
                 int cheb3d = Math.max(chebXz, Math.abs(ny - camSecY));
                 if (cheb3d > 1 && !SectionFrustumCuller.intersectsSection(
-                        frustumPlanes, nx, ny, nz, camX, camY, camZ)) {
+                        inflatedFrustumPlanes, nx, ny, nz, camX, camY, camZ)) {
                     continue;
                 }
 
@@ -219,13 +227,32 @@ public final class SectionVisibilityTraverser {
         }
 
         // 3. Far-field & Clipmap LOD >= 1 merge: frustum-cull far LOD 0 sections and any un-emitted LOD >= 1 rings.
-        if (outCount < outSlots.length && (effectiveMaxFrustumDist > effectiveBfsDist || !maskFarLod)) {
+        // Under rapid rotation (|omega| > 45 deg/s), bypass the near LOD 0 chebXz <= bfsMaxDistance prune so
+        // screen-edge sections revealed by snap turns are never dropped.
+        int minExclusiveChebXz = fastRotateBypass ? -1 : effectiveBfsDist;
+        if (outCount < outSlots.length && (fastRotateBypass || effectiveMaxFrustumDist > effectiveBfsDist || !maskFarLod)) {
             outCount = emitFrustumBatch(
-                    arena, bound, frustumPlanes, camX, camY, camZ,
-                    camSecX, camSecZ, effectiveBfsDist, effectiveMaxFrustumDist, stamp, maskFarLod, outSlots, outCount);
+                    arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
+                    camSecX, camSecZ, minExclusiveChebXz, effectiveMaxFrustumDist, stamp, maskFarLod, outSlots, outCount);
         }
 
         return outCount;
+    }
+
+    private static void inflateFrustumPlanes(float[] src, float[] dst, float inflationMeters) {
+        for (int i = 0; i < 6; i++) {
+            int base = i << 2;
+            float nx = src[base];
+            float ny = src[base + 1];
+            float nz = src[base + 2];
+            float d = src[base + 3];
+            float lenSq = nx * nx + ny * ny + nz * nz;
+            float bias = lenSq > 1e-12f ? inflationMeters * (float) Math.sqrt(lenSq) : 0.0f;
+            dst[base] = nx;
+            dst[base + 1] = ny;
+            dst[base + 2] = nz;
+            dst[base + 3] = d + bias;
+        }
     }
 
     private int emitFrustumBatch(

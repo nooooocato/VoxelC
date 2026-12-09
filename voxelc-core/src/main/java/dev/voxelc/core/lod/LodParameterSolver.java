@@ -73,7 +73,7 @@ public final class LodParameterSolver {
         float rMax = Math.max(32.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
         int maxLod = Math.clamp(config.getInt(ConfigKey.CLIPMAP_MAX_LOD), 0, CLIPMAP_CASCADE_COUNT - 1);
 
-        outRadii6[0] = maxLod == 0 ? rMax : Math.clamp((fy * 0.25f) / (epsPx * kMacro), 64.0f, rMax);
+        outRadii6[0] = maxLod == 0 ? rMax : Math.clamp((fy * 0.5f) / (epsPx * kMacro), 64.0f, rMax);
         for (int l = 1; l < CLIPMAP_CASCADE_COUNT; l++) {
             if (l > maxLod) {
                 outRadii6[l] = outRadii6[l - 1];

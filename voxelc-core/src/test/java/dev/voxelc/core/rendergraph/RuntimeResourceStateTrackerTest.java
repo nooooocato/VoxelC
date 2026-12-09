@@ -110,11 +110,21 @@ class RuntimeResourceStateTrackerTest {
         sink.onPassBoundary("subframe_transfer_buf", false);
         assertEquals(1, sink.barrierCountBefore("subframe_transfer_buf"));
 
-        // beginFrame(true) preserves persistent HIZ_PYRAMID only.
+        // beginFrame(true) preserves persistent HIZ_PYRAMID and shared buffers (excluding VIS_BUFFER)
+        // so Frame N's world_pre_transfer & world_clear emit inter-frame Sync2 WAR/WAW barriers.
         tracker.beginFrame(true);
         assertTrue(tracker.isKnown(EngineGraphResource.HIZ_PYRAMID));
-        sink.onPassBoundary("after_frame_reset", true);
+        assertFalse(tracker.isKnown(EngineGraphResource.VIS_BUFFER));
+        sink.onPassBoundary("after_frame_reset_preserve", true);
+        assertTrue(tracker.prepareBuffersForTransferWrite(sink, handles, new int[]{extraBufSlot}, 1));
+        sink.onPassBoundary("after_frame_reset_preserve", false);
+        assertEquals(1, sink.barrierCountBefore("after_frame_reset_preserve"));
+
+        // beginFrame(false) (cold Frame 0 / viewport reinit) clears all tracked state.
+        tracker.beginFrame(false);
+        assertFalse(tracker.isKnown(EngineGraphResource.HIZ_PYRAMID));
+        sink.onPassBoundary("after_cold_reset", true);
         assertFalse(tracker.prepareBuffersForTransferWrite(sink, handles, new int[]{extraBufSlot}, 1));
-        sink.onPassBoundary("after_frame_reset", false);
+        sink.onPassBoundary("after_cold_reset", false);
     }
 }

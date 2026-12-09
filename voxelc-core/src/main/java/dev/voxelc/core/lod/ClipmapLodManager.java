@@ -143,24 +143,29 @@ public final class ClipmapLodManager {
     /**
      * Pure distance-to-LOD selector enforcing a {@code >= 2}-chunk ({@code 32}-block) hysteresis
      * band around {@code currentLod} ({@code < 0} for stateless initial selection).
+     *
+     * <p>Never jumps over collapsed rings whose outer radius already saturated {@code rMax}
+     * (e.g. at 16-chunk render distance where {@code R_1 == R_2 == ... == R_5 == 256m}, sections
+     * at {@code 260m} stay at {@code LOD 1} rather than jumping straight to {@code LOD 5}).
      */
     public int selectLodWithHysteresis(double dist3dBlocks, int currentLod) {
-        if (maxLod <= 0) {
+        int activeMaxLod = effectiveActiveMaxLod();
+        if (activeMaxLod <= 0) {
             return 0;
         }
-        int clampedCurrent = currentLod >= 0 ? Math.clamp(currentLod, 0, maxLod) : -1;
+        int clampedCurrent = currentLod >= 0 ? Math.clamp(currentLod, 0, activeMaxLod) : -1;
         if (clampedCurrent < 0) {
-            for (int lod = 0; lod < maxLod; lod++) {
+            for (int lod = 0; lod < activeMaxLod; lod++) {
                 if (dist3dBlocks <= ringRadiiBlocks[lod]) {
                     return lod;
                 }
             }
-            return maxLod;
+            return activeMaxLod;
         }
 
         // Coarsen only after exceeding R_{current} + HYSTERESIS_BLOCKS
         int target = clampedCurrent;
-        while (target < maxLod && dist3dBlocks > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
+        while (target < activeMaxLod && dist3dBlocks > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
             target++;
         }
         // Refine only after dropping below R_{target-1} - HYSTERESIS_BLOCKS
@@ -168,6 +173,17 @@ public final class ClipmapLodManager {
             target--;
         }
         return target;
+    }
+
+    /** Returns the highest distinct Clipmap ring before {@code ringRadiiBlocks} saturates at {@code rMax}. */
+    public int effectiveActiveMaxLod() {
+        int limit = Math.clamp(maxLod, 0, CASCADE_COUNT - 1);
+        for (int lod = 0; lod < limit; lod++) {
+            if (ringRadiiBlocks[lod] >= maxHorizontalRadiusBlocks - 1e-3f) {
+                return lod;
+            }
+        }
+        return limit;
     }
 
     /**

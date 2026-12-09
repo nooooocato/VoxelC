@@ -279,9 +279,7 @@ public final class RenderGraphExecutor {
 
         switch (spec.executionKind()) {
             case PRE_TRANSFER -> {
-                if (isHand) {
-                    tracker.prepareBuffersForTransferWrite(sink, handles, pass.resOrdinals, pass.usageCount);
-                }
+                tracker.prepareBuffersForTransferWrite(sink, handles, pass.resOrdinals, pass.usageCount);
                 sink.performPreFrameTransfers(isHand);
                 for (int i = 0; i < pass.usageCount; i++) {
                     tracker.recordTransferBufferWrite(pass.resOrdinals[i]);

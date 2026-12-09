@@ -403,11 +403,14 @@ public final class ClientFramePipeline implements AutoCloseable {
                         ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
                 float absProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
                         camFrame.lodFocalGain());
-                dev.voxelc.core.lod.LodParameterSolver.solveClipmapRingRadiiBlocks(
+                gpuSession.clipmapLodManager().updateFrame(
                         controller.config(),
                         Math.max(1, viewportHeight),
                         absProjM11,
-                        clipmapRingRadiiScratch);
+                        camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
+                        mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
+                        null);
+                gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
                 streamDriver.pumpMainThreadSnapshots(
                         mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
                         controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),

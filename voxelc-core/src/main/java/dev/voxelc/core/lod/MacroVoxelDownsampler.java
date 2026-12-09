@@ -123,9 +123,11 @@ public final class MacroVoxelDownsampler {
     }
 
     /**
-     * Downsamples a complete {@code 18×18×18} {@link VoxelSectionSnapshot} into a Clipmap
-     * {@code LOD 1..5} {@link DownsampledSection} (emitting {@code (16 >> lod)^3} macro-voxels
-     * whose coordinates match {@code quad_setup.slang}'s {@code 1 << lod} scaling).
+     * Downsamples a complete {@code 18×18×18} {@link VoxelSectionSnapshot} into a single-section
+     * Clipmap {@code LOD 1..4} {@link DownsampledSection} (emitting {@code (16 >> lod)^3}
+     * macro-voxels whose coordinates match {@code quad_setup.slang}'s {@code 1 << lod} scaling
+     * strictly within the {@code 16×16×16} section bounds; {@code LOD 5} requires multi-section
+     * {@code 2×2×2} aggregation so single-section downsampling clamps at {@code LOD 4}).
      */
     public static DownsampledSection downsampleSectionSnapshot(
             VoxelSectionSnapshot snapshot,
@@ -135,9 +137,9 @@ public final class MacroVoxelDownsampler {
     ) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
-        int lod = Math.clamp(lodLevel, 1, 5);
-        int cellDim = Math.min(16, 1 << lod);
-        int cellsPerAxis = Math.max(1, 16 / cellDim);
+        int lod = Math.clamp(lodLevel, 1, 4);
+        int cellDim = 1 << lod;
+        int cellsPerAxis = 16 / cellDim;
         int slice = cellDim * cellDim;
         int[] cellStates = new int[slice * cellDim];
         int[] aboveStates = new int[slice];

@@ -150,11 +150,22 @@ public final class RuntimeResourceStateTracker {
         slotFlags[slot] = f;
     }
 
-    /** Resets transient per-frame resource states while optionally preserving persistent {@code hiz_pyramid}. */
-    public void beginFrame(boolean preservePersistentHiZ) {
+    /**
+     * Resets transient per-frame image states while preserving persistent {@code hiz_pyramid} and
+     * shared GPU buffer states when {@code preservePersistentState} is {@code true} (Frame {@code N >= 1}),
+     * so Frame {@code N}'s {@code world_pre_transfer} ({@code vkCmdUpdateBuffer}/{@code vkCmdCopyBuffer})
+     * and {@code world_clear} emit exact inter-frame Sync2 WAR/WAW barriers against Frame {@code N - 1}'s
+     * in-flight compute passes across all single-buffered Arena, uniform, section-order, and tile buffers.
+     */
+    public void beginFrame(boolean preservePersistentState) {
         for (int i = 0; i < slotCount; i++) {
-            if (preservePersistentHiZ && (slotFlags[i] & FLAG_PERSISTENT_HIZ) != 0 && known[i]) {
-                continue;
+            if (preservePersistentState && known[i]) {
+                byte flags = slotFlags[i];
+                boolean keepPersistentHiZ = (flags & FLAG_PERSISTENT_HIZ) != 0;
+                boolean keepSharedBuffer = (flags & (FLAG_BUFFER | FLAG_RESET_ON_SUBFRAME)) == FLAG_BUFFER;
+                if (keepPersistentHiZ || keepSharedBuffer) {
+                    continue;
+                }
             }
             stageMask[i] = 0L;
             accessMask[i] = 0L;

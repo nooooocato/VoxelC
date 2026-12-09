@@ -58,6 +58,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     private IntegratedServer lastStabilizedAutoTestServer;
     private boolean syncValRenderDistanceApplied;
+    private volatile int savedRenderDistance = -1;
     private volatile boolean closed;
     private volatile boolean cachedWorldLoaded;
     private volatile boolean cachedPlayerReady;
@@ -316,6 +317,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         }
         if (bootConfig.syncValRenderDistance() > 0 && !syncValRenderDistanceApplied && mc.options != null) {
             syncValRenderDistanceApplied = true;
+            savedRenderDistance = mc.options.renderDistance().get();
             mc.options.renderDistance().set(bootConfig.syncValRenderDistance());
         }
         refreshClientSnapshot(mc);
@@ -499,7 +501,13 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         Minecraft mc = safeMinecraft();
         instanceDiscovery.markShuttingDown();
         if (mc != null) {
-            mc.execute(mc::stop);
+            int restoreRd = savedRenderDistance;
+            mc.execute(() -> {
+                if (restoreRd > 0 && mc.options != null) {
+                    mc.options.renderDistance().set(restoreRd);
+                }
+                mc.stop();
+            });
         }
     }
 

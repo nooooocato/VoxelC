@@ -131,6 +131,10 @@ def applyAutomationRunConfig = { runCfg ->
     if (automationEnabled) {
         runCfg.property('voxelc.automation', 'true')
         runCfg.property('voxelc.automationSize', "${autoWidth}x${autoHeight}")
+        String autoRdProp = (System.getProperty('voxelc.automation.renderDistance') ?: '').trim()
+        if (!autoRdProp.isEmpty()) {
+            runCfg.property('voxelc.automation.renderDistance', autoRdProp)
+        }
         runCfg.programArgs '--width', autoWidth, '--height', autoHeight
     }
     if (!explicitWorldName.isEmpty()) {

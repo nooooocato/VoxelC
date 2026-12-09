@@ -54,6 +54,10 @@ public record AutomationBootConfig(
     public static final String PROP_E2A_PARENT_PID = "voxelc.e2a.parentPid";
     /** JVM system property clamping render distance under {@code runClientSyncVal}. */
     public static final String PROP_SYNCVAL_RENDER_DISTANCE = "voxelc.syncVal.renderDistance";
+    /** JVM system property clamping in-memory render distance under automation mode (default {@code 10}). */
+    public static final String PROP_AUTOMATION_RENDER_DISTANCE = "voxelc.automation.renderDistance";
+    /** Default deterministic in-memory render distance for 3D terrain automation runs. */
+    public static final int DEFAULT_AUTOMATION_RENDER_DISTANCE = 10;
 
     /** Pure-ASCII folder name of the persisted fixed-seed 3D terrain test world (default). */
     public static final String AUTOTEST_TERRAIN_WORLD_NAME = "voxelc_autotest_terrain";
@@ -147,9 +151,12 @@ public record AutomationBootConfig(
         int idleSec = (int) parseLongProp(props, PROP_E2A_IDLE_SECONDS, E2aWatchdog.DEFAULT_IDLE_SECONDS);
         long parentPid = parseLongProp(props, PROP_E2A_PARENT_PID, 0L);
         int syncValRd = (int) parseLongProp(props, PROP_SYNCVAL_RENDER_DISTANCE, 0L);
+        int autoRd = syncValRd > 0 ? syncValRd
+                : (int) parseLongProp(props, PROP_AUTOMATION_RENDER_DISTANCE,
+                        automation ? DEFAULT_AUTOMATION_RENDER_DISTANCE : 0L);
         return new AutomationBootConfig(
                 automation, autoWorld, explicitWorld, width, height, buildStamp,
-                preset, nonce, ttlSec, idleSec, parentPid, syncValRd);
+                preset, nonce, ttlSec, idleSec, parentPid, autoRd);
     }
 
     private static long parseLongProp(Properties props, String key, long def) {

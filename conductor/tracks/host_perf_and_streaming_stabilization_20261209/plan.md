@@ -35,7 +35,7 @@
 
 ---
 
-## Phase 2 (`S2`): Unified `<= 3`-Core Thread Governor, Light-Only Fast Path, `BlockStateFlagBit` & `LOD 1->2` L1d Fold
+## Phase 2 (`S2`): Unified `<= 3`-Core Thread Governor, Light-Only Fast Path, `BlockStateFlagBit` & `LOD 1->2` L1d Fold `[checkpoint: f90319c]`
 
 *Goal: End `6C/12T` CPU saturation (`~34` threads), `9×` geo + `7×` light remesh storms, `11,664` `CHM.get` model scans, and `~656 KB/section` macro heap churn — bringing steady ZGC allocation `<= 50 MB/s` and unifying `LOD 0..3` optical/material truth.*
 
@@ -45,7 +45,7 @@
 - [x] Task: Bake `CUSTOM_3D_MODEL` & `VOLUMETRIC_HIGH_FILL_CUTOUT` into reload-time `BlockStateFlagBit` and replace `MacroCellAggregator` / `LOD 1+2` double-downsampling with `<= 128 KB` thread-local SoA (`~8 KB` L1d `LOD 1->2` fold) + `.vclod` `LOD 1` / `R_1` optical continuity `ac461ac`
   - [x] Write failing L0/L2 tests verifying: (a) `BlockStateFlagBit` parity against `Custom3DModelCache` & `CutoutSpriteMaskCache` with `0` `CHM` lookups in `MinecraftSubchunkSource.classify()`, (b) `LOD 1 (8³) -> LOD 2 (4³)` `2×2×2` fold preserves `min(topDrop4)` (`0.000m` sea level) & `max(exposedWaterTopSky)` at `0 B` steady-state heap alloc (`ThreadMXBean`), and (c) `.vclod` `LOD 1` pure Stream-0 query + fixed-distance `R_1` water/glass optical transition
   - [x] Bake the two immutable flags into `BlockStateDescriptorBaker`, replace per-section `CellAccum`/`VoteChannel` allocations with thread-local flat SoA + `LOD 1->2` fold in `MacroCellAggregator`/`CowSectionStreamDriver`, and enable `.vclod` `LOD 1` lookup + `R_1` fade decoupling
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` + `T0/B1–B3` verifying `ZGC alloc <= 50 MB/s`, thread census, light fast-path, and optical continuity, and attach E2A git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` + `T0/B1–B3` verifying `ZGC alloc <= 50 MB/s`, thread census, light fast-path, and optical continuity, and attach E2A git note)
 
 ---
 
@@ -53,8 +53,8 @@
 
 *Goal: Eliminate worker disk-read stalls, `300–1000×` write amplification, wasted Render-Thread unload captures, and unbounded exit freezes — achieving `<= 3×` write-amp and `<= 250 ms` exit latency without inventing a v4 database.*
 
-- [ ] Task: Make worker `findSection` strictly RAM-only, upgrade `VclodAsyncIoWorker` to preemptive 2-deque priority (`LoadDeque > QuiescentFlushDeque`), delete `8 MiB/min` throttle, and move LZ4 compression to `voxelc-adapter` via MC-bundled `at.yawk.lz4:lz4-java:1.10.1`
-  - [ ] Write failing L0 tests in `VclodRegionDiskCacheTest` proving: (a) `findSection` never triggers disk I/O or waits on `reg.ioMonitor`, (b) queued loads strictly preempt pending flushes, (c) quiescent regions outside `RD + 2` flush once with encode -> intrinsic `CRC32` -> unchanged-skip -> `LZ4Factory.fastestInstance()` using a single reusable buffer, and (d) `VclodCodec` in `voxelc-core` emits raw v3 payloads with zero pure-Java LZ4 byte loops and intact resource-pack hash + scope-safe `purgeStaleOnDiskRegionIfClean`
+- [~] Task: Make worker `findSection` strictly RAM-only, upgrade `VclodAsyncIoWorker` to preemptive 2-deque priority (`LoadDeque > QuiescentFlushDeque`), delete `8 MiB/min` throttle, and move LZ4 compression to `voxelc-adapter` via MC-bundled `at.yawk.lz4:lz4-java:1.10.1`
+  - [~] Write failing L0 tests in `VclodRegionDiskCacheTest` proving: (a) `findSection` never triggers disk I/O or waits on `reg.ioMonitor`, (b) queued loads strictly preempt pending flushes, (c) quiescent regions outside `RD + 2` flush once with encode -> intrinsic `CRC32` -> unchanged-skip -> `LZ4Factory.fastestInstance()` using a single reusable buffer, and (d) `VclodCodec` in `voxelc-core` emits raw v3 payloads with zero pure-Java LZ4 byte loops and intact resource-pack hash + scope-safe `purgeStaleOnDiskRegionIfClean`
   - [ ] Implement RAM-only `findSection`, 2-deque preemptive `VclodAsyncIoWorker`, quiescent-region `RD + 2` flush trigger, adapter-edge `lz4-java` compression (removing `8 MiB/min` throttle and deleting pure-Java LZ4), and verify tests green
 - [ ] Task: Add `[RD-2, RD]` travel-ahead prefetch, hard dirty-region cap (`128`), budgeted unload fallback (`<= 0.3 ms/f`), and `<= 250 ms` bounded `close()` exit
   - [ ] Write failing L0 tests proving: (a) prefetched regions hit `findSectionInRam` and skip `captureForLod`, (b) fallback `captureForLod` obeys `<= 0.3 ms/f` budget, (c) dirty cache exceeding `128` regions evicts oldest regenerable region instead of growing unboundedly, and (d) `ClientFramePipeline.close()` completes in `<= 250 ms` under a full `128`-region dirty backlog

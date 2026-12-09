@@ -881,10 +881,16 @@ public final class VoxelCDebugCli {
         try {
             String raw = post(http, targetPort, "/api/automation/shutdown", "{}", 15).body();
             String body = raw == null ? "" : raw;
-            if (targetPid <= 0L) targetPid = extractLong(body, "pid", -1L);
-            if (targetStartedAt <= 0L) targetStartedAt = extractLong(body, "startedAtEpochMs", 0L);
+            if (targetPid <= 0L) {
+                targetPid = extractLong(body, "pid", -1L);
+            }
+            if (targetStartedAt <= 0L) {
+                targetStartedAt = extractLong(body, "startedAtEpochMs", 0L);
+            }
         } catch (IOException ex) {
-            if (targetPid <= 0L) throw ex;
+            if (targetPid <= 0L) {
+                throw ex;
+            }
         }
         long selfPid = ProcessHandle.current().pid();
         if (targetPid == selfPid) {
@@ -923,14 +929,18 @@ public final class VoxelCDebugCli {
 
     private static boolean awaitPidExit(long pid, long expectedStartEpochMs, long timeoutMs) throws InterruptedException {
         for (long deadline = System.currentTimeMillis() + timeoutMs; System.currentTimeMillis() < deadline; ) {
-            if (isTargetExited(pid, expectedStartEpochMs)) return true;
+            if (isTargetExited(pid, expectedStartEpochMs)) {
+                return true;
+            }
             Thread.sleep(200L);
         }
         return isTargetExited(pid, expectedStartEpochMs);
     }
 
     private static boolean forceTerminateMatchedProcess(long pid, long expectedStartEpochMs) {
-        if (isTargetExited(pid, expectedStartEpochMs)) return false;
+        if (isTargetExited(pid, expectedStartEpochMs)) {
+            return false;
+        }
         ProcessHandle ph = ProcessHandle.of(pid).orElseThrow();
         ph.descendants().forEach(ProcessHandle::destroyForcibly);
         ph.destroyForcibly();
@@ -938,7 +948,9 @@ public final class VoxelCDebugCli {
     }
 
     private static boolean isLockFree(Path lockFile) {
-        if (lockFile == null || !Files.exists(lockFile)) return true;
+        if (lockFile == null || !Files.exists(lockFile)) {
+            return true;
+        }
         try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE); FileLock lock = ch.tryLock()) {
             return lock != null;
         } catch (IOException _) {
@@ -947,7 +959,9 @@ public final class VoxelCDebugCli {
     }
 
     private static boolean isPortFree(int port) {
-        if (port <= 0) return true;
+        if (port <= 0) {
+            return true;
+        }
         try (Socket s = new Socket()) {
             s.connect(new InetSocketAddress("127.0.0.1", port), 300);
             return false;

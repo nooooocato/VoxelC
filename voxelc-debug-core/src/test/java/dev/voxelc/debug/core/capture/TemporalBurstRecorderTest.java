@@ -110,6 +110,17 @@ class TemporalBurstRecorderTest {
             for (Path png : res2.exportedPngs()) {
                 assertTrue(Files.exists(png) && Files.size(png) > 0L);
             }
+
+            // Burst 3: Mid-burst viewport resize aborts cleanly without out-of-bounds copy
+            CompletableFuture<TemporalBurstRecorder.BurstResult> f3 = recorder.startBurst(
+                    ProbeSpec.defaults(4), sizing, target, tmp.resolve("resize_abort"));
+            ViewportSizing resized = ViewportSizing.compute(W + 16, H, 1024, 1024);
+            sink.onPassBoundary("present_transition", true);
+            primeTailImages(tracker);
+            recorder.recordFrameTail(300L, 70L, false, 0, 0f, 0f, 70f, 0, 80, 0,
+                    resized, target, copyRec, tracker, sink);
+            assertTrue(f3.isCompletedExceptionally(), "Mid-burst viewport resize must abort burst future cleanly");
+            assertFalse(recorder.isBusy(), "Aborted burst must release busy state cleanly");
         }
         assertEquals(1, ops.destroyCount, "Slab must be destroyed cleanly on close()");
     }

@@ -68,21 +68,38 @@ final class HotPathZeroAllocIntegrationTest {
                 500,
                 1_000,
                 () -> {
+                    sink.setVisHandle(0xB000L);
                     tracker.beginFrame(true);
+                    tracker.selectVisBufferHandle(0xB000L);
+                    tracker.primeImage(EngineGraphResource.OUT_COLOR, 0L, 0L, VK10.VK_IMAGE_LAYOUT_UNDEFINED, true);
+                    tracker.prepareAndEmit(sink, table, ordinals, writeModes, ordinals.length);
+                    tracker.prepareAndEmit(sink, table, ordinals, readModes, ordinals.length);
+
+                    // Skipped-Hand frame switching to B1 then back to B0 exercises parkActiveVisSlot & 2-slot reload
+                    sink.setVisHandle(0xB100L);
+                    tracker.beginFrame(true);
+                    tracker.selectVisBufferHandle(0xB100L);
                     tracker.primeImage(EngineGraphResource.OUT_COLOR, 0L, 0L, VK10.VK_IMAGE_LAYOUT_UNDEFINED, true);
                     tracker.prepareAndEmit(sink, table, ordinals, writeModes, ordinals.length);
                     tracker.prepareAndEmit(sink, table, ordinals, readModes, ordinals.length);
                 },
-                "RuntimeResourceStateTracker.frameCycle");
+                "RuntimeResourceStateTracker.frameCycleWithVisRingPingPong");
     }
 
     private static final class NoOpCommandSink implements RenderGraphCommandSink {
+
+        private static final int VIS_ORD = EngineGraphResource.VIS_BUFFER.ordinal();
+        private long visHandle = 10_000L + VIS_ORD;
+
+        void setVisHandle(long handle) {
+            this.visHandle = handle;
+        }
 
         private final RuntimeResourceStateTracker.ResourceHandleTable handles =
                 new RuntimeResourceStateTracker.ResourceHandleTable() {
                     @Override
                     public long handle(int resourceOrdinal) {
-                        return 10_000L + resourceOrdinal;
+                        return resourceOrdinal == VIS_ORD ? visHandle : 10_000L + resourceOrdinal;
                     }
 
                     @Override

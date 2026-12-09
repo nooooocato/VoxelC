@@ -79,9 +79,7 @@ public final class TemporalBurstRecorder implements AutoCloseable {
             TemporalOscilloscope.FrameMeta m = telemetrySupplier != null
                     ? telemetrySupplier.snapshot(recordedCount, liveFrameIndex)
                     : new TemporalOscilloscope.FrameMeta(liveFrameIndex, 0L, false, 0, 0f, 0f, 70f, 0, 0, 0, 0f, 0f);
-            recordFrameTail(liveFrameIndex, m.gameTick(), m.uploadedThisFrame(), m.terrainPendingCount(),
-                    m.yawDeg(), m.pitchDeg(), m.fovDeg(), m.posX(), m.posY(), m.posZ(),
-                    liveSizing, liveTarget, liveCopyRecorder, tracker, sink);
+            recordFrameTail(m, liveSizing, liveTarget, liveCopyRecorder, tracker, sink);
         }
     };
 
@@ -176,7 +174,33 @@ public final class TemporalBurstRecorder implements AutoCloseable {
             ViewportSizing sizing, ComputeOutputTarget target,
             FrameCaptureCommandSink.CopyRecorder copyRecorder,
             RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
+        recordFrameTail(new TemporalOscilloscope.FrameMeta(
+                        frameIndex, gameTick, uploaded, terrainPending,
+                        yawDeg, pitchDeg, fovDeg, posX, posY, posZ, 0f, 0f),
+                sizing, target, copyRecorder, tracker, sink);
+    }
+
+    /**
+     * Records 3 single-region frame-tail copies using a caller-supplied {@link TemporalOscilloscope.FrameMeta}
+     * (preserving Stage-2 telemetry scalars with zero duplicate record allocation and guarding against mid-burst
+     * viewport/precision changes).
+     */
+    public synchronized void recordFrameTail(
+            TemporalOscilloscope.FrameMeta meta,
+            ViewportSizing sizing, ComputeOutputTarget target,
+            FrameCaptureCommandSink.CopyRecorder copyRecorder,
+            RuntimeResourceStateTracker tracker, RenderGraphCommandSink sink) {
         if (activeFuture == null || recordedCount >= activeSpec.frames() || slab == null) {
+            return;
+        }
+        int liveBpp = target.colorPrecision() == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F ? 8 : 4;
+        if (sizing.width() != width || sizing.height() != height || liveBpp != colorBpp) {
+            CompletableFuture<BurstResult> aborted = activeFuture;
+            activeFuture = null;
+            aborted.completeExceptionally(new IllegalStateException(
+                    "Viewport or color precision changed mid-burst (" + width + "x" + height
+                            + " bpp=" + colorBpp + " -> " + sizing.width() + "x" + sizing.height()
+                            + " bpp=" + liveBpp + ")"));
             return;
         }
         int slot = recordedCount;
@@ -185,12 +209,11 @@ public final class TemporalBurstRecorder implements AutoCloseable {
         copyTailImage(EngineGraphResource.OUT_DEPTH, 0, width, height, baseOff + colorBytes, copyRecorder, tracker, sink);
         copyTailImage(EngineGraphResource.HIZ_PYRAMID, hizMip, hizW, hizH,
                 baseOff + colorBytes + depthBytes, copyRecorder, tracker, sink);
-        metas[slot] = new TemporalOscilloscope.FrameMeta(
-                frameIndex, gameTick, uploaded, terrainPending, yawDeg, pitchDeg, fovDeg, posX, posY, posZ, 0f, 0f);
+        metas[slot] = meta;
         if (firstFrameIndex < 0L) {
-            firstFrameIndex = frameIndex;
+            firstFrameIndex = meta.frameIndex();
         }
-        lastFrameIndex = frameIndex;
+        lastFrameIndex = meta.frameIndex();
         recordedCount++;
     }
 

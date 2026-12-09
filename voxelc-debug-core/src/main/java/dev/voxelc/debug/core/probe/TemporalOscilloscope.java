@@ -165,7 +165,9 @@ public final class TemporalOscilloscope {
             double yn = -(scrY + 0.5 - cy) / focal;
             int row = bufY * w;
             for (int x = 0; x < w; x++) {
-                if (depthAt(cur, row + x) > Z_EPS) continue;
+                if (depthAt(cur, row + x) > Z_EPS) {
+                    continue;
+                }
                 double xn = (x + 0.5 - cx) / focal;
                 double wx = bc[6] + xn * bc[0] + yn * bc[3];
                 double wy = bc[7] + xn * bc[1] + yn * bc[4];
@@ -179,6 +181,10 @@ public final class TemporalOscilloscope {
         return drops >= ABA_CLUSTER_MIN_PX ? drops : 0;
     }
 
+    /**
+     * Open-sky flight tile-interior dropout oracle (calibrated for high-altitude / unobstructed flight;
+     * close-range parallax through narrow foreground sky gaps requires 3D reprojection in Stage 2).
+     */
     private static int evalFlightTileDropout(FrameSample prev, FrameSample cur, FrameSample next) {
         int w = cur.width(), h = cur.height();
         int dropPx = 0;
@@ -195,7 +201,9 @@ public final class TemporalOscilloscope {
                         }
                     }
                 }
-                if (tileDrop) dropPx += 64;
+                if (tileDrop) {
+                    dropPx += 64;
+                }
             }
         }
         return dropPx >= ABA_CLUSTER_MIN_PX ? dropPx : 0;
@@ -446,7 +454,9 @@ public final class TemporalOscilloscope {
 
     private static int halfToByte(short h) {
         float v = Float.float16ToFloat(h);
-        if (!Float.isFinite(v) || v <= 0f) return 0;
+        if (!Float.isFinite(v) || v <= 0f) {
+            return 0;
+        }
         return Math.min(255, (int) (Math.min(1f, v) * 255f + 0.5f));
     }
 

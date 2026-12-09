@@ -52,7 +52,9 @@ public final class ProbeCommand {
     public static String classifyChangedPaths(List<String> rawPaths) {
         boolean tA = false, tB = false, tC = false;
         for (String p : rawPaths) {
-            if (p == null || p.isBlank()) continue;
+            if (p == null || p.isBlank()) {
+                continue;
+            }
             String n = p.replace('\\', '/').trim();
             if (n.contains("/src/test/") || n.endsWith(".md") || n.startsWith("conductor/") || n.startsWith(".agents/")) {
                 continue;
@@ -203,9 +205,11 @@ public final class ProbeCommand {
             runPassed = probeOk && fixedFlightOk && randomFlightOk && determinismOk && compareOk && maxLocalMemBytes == 0L;
         } finally {
             VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
-            if (tearInst == null) tearInst = inst;
+            if (tearInst == null) {
+                tearInst = inst;
+            }
             if (keepRunning) {
-                teardownVerified = true;
+                teardownVerified = false;
             } else {
                 ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
                 int sdCode = VoxelCDebugCli.handleShutdown(http, port, tearInst, instanceFile,
@@ -272,7 +276,9 @@ public final class ProbeCommand {
                 + ",\"dirtyDiffSha\":" + VoxelCDebugCli.quote(dirtyDiffSha)
                 + ",\"teardownVerified\":" + teardownVerified
                 + "}";
-        if (verdictPath.getParent() != null) Files.createDirectories(verdictPath.getParent());
+        if (verdictPath.getParent() != null) {
+            Files.createDirectories(verdictPath.getParent());
+        }
         Files.writeString(verdictPath, verdict + "\n", StandardCharsets.UTF_8);
         out.println(verdict);
         if (!validateVerdictJson(nonce, verdict)) {
@@ -323,7 +329,9 @@ public final class ProbeCommand {
         StringBuilder oArr = new StringBuilder("[");
         String[] op = oracles.split(",");
         for (int i = 0; i < op.length; i++) {
-            if (i > 0) oArr.append(',');
+            if (i > 0) {
+                oArr.append(',');
+            }
             oArr.append(VoxelCDebugCli.quote(op[i].trim()));
         }
         oArr.append(']');
@@ -356,7 +364,9 @@ public final class ProbeCommand {
 
     private static void waitForInstanceFile(Path file, long timeoutMs) throws InterruptedException {
         for (long end = System.currentTimeMillis() + timeoutMs; System.currentTimeMillis() < end; ) {
-            if (VoxelCDebugCli.readInstanceInfo(file) != null) return;
+            if (VoxelCDebugCli.readInstanceInfo(file) != null) {
+                return;
+            }
             Thread.sleep(500L);
         }
     }
@@ -365,7 +375,9 @@ public final class ProbeCommand {
         String out = runGit(repoRoot, "diff", "--name-only", base);
         List<String> list = new ArrayList<>();
         for (String line : out.split("\\R")) {
-            if (!line.isBlank()) list.add(line.trim());
+            if (!line.isBlank()) {
+                list.add(line.trim());
+            }
         }
         return list;
     }
@@ -386,24 +398,34 @@ public final class ProbeCommand {
     }
 
     private static String extractStr(String json, String key, String def) {
-        if (json == null) return def;
+        if (json == null) {
+            return def;
+        }
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
         return m.find() ? m.group(1) : def;
     }
 
     private static int maxIntField(String json, String key) {
-        if (json == null) return 0;
+        if (json == null) {
+            return 0;
+        }
         int max = 0;
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
-        while (m.find()) max = Math.max(max, Integer.parseInt(m.group(1)));
+        while (m.find()) {
+            max = Math.max(max, Integer.parseInt(m.group(1)));
+        }
         return max;
     }
 
     private static long maxLocalMem(String json) {
-        if (json == null) return 0L;
+        if (json == null) {
+            return 0L;
+        }
         long max = 0L;
         Matcher m = Pattern.compile("\"(?:explicitSpillBytes|localMemoryBytes)\"\\s*:\\s*(\\d+)").matcher(json);
-        while (m.find()) max = Math.max(max, Long.parseLong(m.group(1)) & 0xFFFFFFFFL);
+        while (m.find()) {
+            max = Math.max(max, Long.parseLong(m.group(1)) & 0xFFFFFFFFL);
+        }
         return max;
     }
 
@@ -412,7 +434,9 @@ public final class ProbeCommand {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder(digest.length * 2);
-            for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
+            for (byte b : digest) {
+                sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
+            }
             return sb.toString();
         } catch (Exception e) {
             return "";

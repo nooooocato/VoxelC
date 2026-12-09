@@ -154,6 +154,16 @@ final class ProbeCommandAndE2aPlanTest {
                 assertTrue(verdictContent.contains("\"randomFlightPassed\":true"), verdictContent);
                 assertTrue(verdictContent.contains("\"randomFlightYawDeg\":"), verdictContent);
 
+                // --keep-running must NOT falsely mark teardownVerified: true
+                Path keepVerdictPath = tempDir.resolve("e2a_verdict_keep.json");
+                RunOut keepRun = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
+                        "e2a-run", "--reuse-running", "--keep-running", "--nonce", testNonce,
+                        "--no-flight", "--out", keepVerdictPath.toString()});
+                assertNotEquals(0, keepRun.exitCode(), "--keep-running must not pass formal teardownVerified check");
+                String keepVerdict = Files.readString(keepVerdictPath, StandardCharsets.UTF_8);
+                assertTrue(keepVerdict.contains("\"teardownVerified\":false"), keepVerdict);
+
                 // Verify exact Minecraft heading -> horizontal flight vector math
                 Method flightVec = probeClass.getDeclaredMethod("computeFlightVector", double.class, double.class);
                 double[] south = (double[]) flightVec.invoke(null, 0.0, 0.75);

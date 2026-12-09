@@ -116,10 +116,18 @@ public record ProbeSpec(
         }
         String body = m.group(1).toLowerCase(Locale.ROOT);
         int mask = 0;
-        if (body.contains("abaflicker")) mask |= ORACLE_ABA_FLICKER;
-        if (body.contains("rotationalhole")) mask |= ORACLE_ROTATIONAL_HOLE;
-        if (body.contains("flash")) mask |= ORACLE_FLASH;
-        if (body.contains("steadyref")) mask |= ORACLE_STEADY_REF;
+        if (body.contains("abaflicker")) {
+            mask |= ORACLE_ABA_FLICKER;
+        }
+        if (body.contains("rotationalhole")) {
+            mask |= ORACLE_ROTATIONAL_HOLE;
+        }
+        if (body.contains("flash")) {
+            mask |= ORACLE_FLASH;
+        }
+        if (body.contains("steadyref")) {
+            mask |= ORACLE_STEADY_REF;
+        }
         return mask;
     }
 }

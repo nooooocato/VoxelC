@@ -7,7 +7,17 @@ description: AI-native closed-loop Vulkan rendering debugging and live E2A verif
 
 Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas offsets, biome tint, cutout alpha, water/translucent sorting, lighting/AO, fog/sky, Hi-Z false culling, or VVL errors) or profiling/verifying live-GPU changes in VoxelC.
 
-> **Architecture Note**: All debug harness code lives exclusively in dev-only modules `voxelc-debug-core` (pure Java/Vulkan) and `voxelc-debug-fabric` (Fabric companion mod loaded only in `runClientWithAgent` / `runClientVvl` via `-Dfabric.addMods`; **0 bytes** in release `voxelc.jar`). All stateful HTTP/CLI actions execute through a strict FIFO `StatefulActionMutex` so overlapping commands never interleave.
+> **Architecture Note**: All debug harness code lives exclusively in dev-only modules `voxelc-debug-core` (pure Java/Vulkan) and `voxelc-debug-fabric` (Fabric companion mod loaded only in `runClientWithAgent` / `runClientVvl` / `runClientSyncVal` via `-Dfabric.addMods`; **0 bytes** in release `voxelc.jar`). All stateful HTTP/CLI actions execute through a strict FIFO `StatefulActionMutex` so overlapping commands never interleave.
+
+## Hard Guardrails vs. Guided Workflow Defaults
+
+- **Hard Guardrails (Non-Negotiable):**
+  1. **Execution-Capable Subagent for Live GPU Checks:** Never run live `runClientVvl` / `runClientSyncVal` or `gpuSmoke` verification inside a read-only `research` subagent (no shell/GPU access); use `self`.
+  2. **Isolate SyncVal from 60Hz Motion & Perf Runs:** Never combine Vulkan Synchronization Validation (`validate_sync`) with `profile-passes` or 60Hz temporal sweeps—SyncVal slows the CPU 5–20× on `i7-8700`. Use `gpuSmoke` (Lane 1) and dedicated `runClientSyncVal` with capture OFF (`P3.1+`, Lane 3) for hazard audits, `runClientVvl` (Lane 2) for 60Hz visual/temporal checks, and `runClientWithAgent` for pure FPS profiling.
+  3. **Zero Orphan JVMs on Windows 11:** Always launch background clients in a dedicated `IsDaemon: true` task and unconditionally execute `VoxelCDebugCli shutdown` (plus `manage_task kill` on the daemon wrapper if needed) on pass, failure, or timeout. Never blindly kill unrelated PIDs without matching process identity/start time.
+- **Guided Defaults (Keep Interactive Debugging Fast & Proportionate):**
+  1. **Interactive Debugging vs. Formal Phase E2A:** For ad-hoc bug hunting, invoke `VoxelCDebugCli` commands (`diagnose`, `compare`, `xray`, `probe`, `reload`) directly without nonce boilerplate. Reserve `e2a-plan` / `e2a-run` + client-emitted `-Dvoxelc.e2a.nonce` `e2a_verdict.json` (`P3.1+`) for formal `workflow.md` Phase Checkpoints.
+  2. **Reuse Warm Clients & Pick Static vs. Temporal Probes by Risk:** Reuse a single booted client across checks and `.slang`-only `reload` iterations. Use static `diagnose`/`compare`/`xray` (on the 5-station testbench: `Y=-60` on flat, `Y=260` Sky-Deck on normal terrain `[P3.1+]`) for static texture/lighting/model fixes; add temporal `probe` (no-steady `720p` single-slab burst flicker + continuous yaw sweep on persisted 3D `voxelc_autotest_terrain`, `[P3.1+]`) whenever world streaming, Clipmap LOD, Hi-Z culling, temporal reprojection, or async upload/reload changes.
 
 ## Environment Setup (Windows PowerShell 7)
 
@@ -80,12 +90,20 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
    - **After `.slang` edits**: `java tools/VoxelCDebugCli.java reload` (recompiles disk `.slang`, awaits PSO swap + ISA refresh, asserts 0 new VVL errors).
    - **After runtime `.java` edits** (`src/main` or `src/client`; `src/test` is ignored): CLI warns `[STALE_JAVA_RUNTIME]`; run `shutdown` and relaunch the daemon client.
 
-9. **Export `< 2s` headless `.voxelc-repro` regression bundle & Clean Up**:
+9. **Export `< 2s` headless `.voxelc-repro` regression bundle & Guaranteed Anti-Zombie Teardown**:
    ```powershell
    java tools/VoxelCDebugCli.java export-repro --label bug_case --mode SCRUBBED_CI
    java tools/VoxelCDebugCli.java rollback
    java tools/VoxelCDebugCli.java shutdown
    ```
+   - **Windows 11 3-Layer Teardown Defense:** (1) Always run `VoxelCDebugCli shutdown` in an unconditional final cleanup path (from `P3.1+`, `shutdown` verifies `ProcessHandle` PID + `startInstant` exit and free `automation.lock` / ports `26300–26301`, escalating to descendant `destroyForcibly` only on the verified client PID); (2) terminate the `IsDaemon: true` launcher task if still open; (3) during formal `e2a-run` (`-Dvoxelc.e2a.nonce`), the in-client TTL/idle watchdog (`P3.1+`) self-terminates if an orchestrator crashes mid-run.
+
+### Temporal Oscilloscope & 3-Lane SyncVal Quick Guide (`P3.1+` — `e2a_temporal_oscilloscope_and_syncval_20261209`)
+
+Once `P3.1` lands (`tools/ProbeCommand.java` + `:voxelc-adapter:runClientSyncVal`), use the 3-lane split to catch transient flicker, rotation edge holes, and cross-frame GPU races without disturbing 60Hz timing:
+- **Lane 1 (`./gradlew gpuSmoke`, `< 20 s`)**: Always-on SyncVal over an unfenced 3-frame back-to-back World+Hand submission.
+- **Lane 2 (`runClientVvl`, SyncVal OFF, `720p` on warm `voxelc_autotest_terrain`)**: Run `java tools/VoxelCDebugCli.java probe --frames 32 --yaw-rate 6 --oracles abaFlicker,rotationalHole,flash` (single pre-allocated `HOST_CACHED` slab, `0` mid-burst `ImageIO`, PNG triplets exported post-burst only on flagged frames) or one-shot `e2a-run` (nonce-signed `e2a_verdict.json`).
+- **Lane 3 (`:voxelc-adapter:runClientSyncVal`, Capture OFF, `VoxelC::*`-scoped)**: Run automatically when `e2a-plan --base <sha>` flags `VulkanSync2` / `RenderGraph*` / `*ResourceState*` / `ViewportResourceSet` / `transferQueue` / ring changes.
 
 ## CLI Quick Reference
 
@@ -106,4 +124,7 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 | `world place\|break\|equip\|spawn` | `POST /api/automation/world-action` | Semantic world/entity/hand mutations (rollback-tracked) |
 | `bookmark list\|save\|goto\|delete` | `POST /api/automation/bookmarks` | Persistent scene camera bookmarks |
 | `goto` / `scenario` / `cmd` / `testbench` | `/api/automation/*` | Pose lock, 8 presets, server commands, 5-station testbench |
-| `trace` / `export-repro` / `rollback` / `shutdown` | `/api/automation/*`, `/api/capture/repro` | Tick traces, `.voxelc-repro` archive, undo rollback, graceful stop |
+| `probe [--spec \| --frames ...]` *(P3.1+)* | `POST /api/capture/probe` | Zero-stall `720p` single-slab temporal burst & yaw sweep (`abaFlicker`, `rotationalHole`, `flash`, `steadyRef`) |
+| `e2a-plan --base <sha>` *(P3.1+)* | Local git glob classifier | Recommends required E2A lanes (`T-A` / `T-B` / `T-C`) from changed files |
+| `e2a-run` *(P3.1+)* | Orchestrated live E2A + teardown | Runs nonce-signed live verification, writes `e2a_verdict.json`, enforces verified PID teardown |
+| `export-repro` / `rollback` / `shutdown` | `/api/capture/repro`, `/api/automation/*` | `.voxelc-repro` archive, undo rollback, verified anti-zombie graceful stop (`trace` legacy 20Hz; retires in `P3.1`) |

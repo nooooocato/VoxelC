@@ -175,17 +175,61 @@ that also concludes a phase in `plan.md`.
     -   Delegate phase verification to an **independent, clean-context subagent**
         (passing only `spec.md`, `plan.md`, the phase `git diff`, and relevant
         project skills—without implementation commentary, to avoid confirmation
-        bias) matched to the phase's change surface:
-        -   **Pure Java / API / Compiler / Tooling Change:** Audit phase
-            acceptance criteria, boundary invariants, and test reports against
-            `spec.md` and `plan.md`.
-        -   **Headless GPU / Core Vulkan / Shader Change:** Run `.\gradlew gpuSmoke`
-            and verify `voxelc-core/build/reports/gpu-smoke-report.md` (`0` VVL
-            errors, `0` VMA residual allocations, `0/0` shader spills).
-        -   **Live Rendering / Client Lifecycle / Resource Reload Change:** Run
-            closed-loop live verification via `.agents/skills/voxelc-render-debug/SKILL.md`
-            and `.\gradlew liveGpuCheck` (multimodal inspection of captured frames
-            alongside JSON/ISA telemetry, followed by clean client `shutdown`).
+        bias). Balance **hard invariants** with **proportionate guidance**:
+    -   **Hard Invariants (Non-Negotiable):**
+        -   **Subagent Capability Match:** Never delegate **Headless GPU (`gpuSmoke`)**
+            or **Live Client (`runClientVvl` / `runClientSyncVal`)** tiers to a
+            read-only `research` subagent (which cannot execute shell commands or
+            launch Vulkan clients); those tiers **must** use an execution-capable
+            `self` subagent. Read-only `research` remains permitted **only** for
+            pure-Java/API/doc static audits where no Gradle/GPU run is needed.
+        -   **No Silent Downgrade or Prose-Only Sign-Off:** Never silently downgrade
+            a runtime rendering, shader, streaming, LOD, lifecycle, or sync-barrier
+            phase to unit-test/static-only checks (only an explicit user waiver or
+            a verified host-environment block with concrete error output may waive
+            a live lane). Every E2A pass must cite concrete artifacts generated in
+            the current run (`gpu-smoke-report.md`, `agent_summary.json` /
+            `diff_report.json` / `live-gpu-check.md`, and—once `P3.1`
+            `tools/ProbeCommand.java` lands—machine-written `e2a_verdict.json`
+            echoing the orchestrator's `-Dvoxelc.e2a.nonce`).
+        -   **SyncVal Physical Isolation:** Never turn Vulkan Synchronization
+            Validation (`validate_sync`) on inside 60Hz motion-sweep or performance
+            runs (`runClientVvl` / `runClientWithAgent`), because its 5–20× CPU
+            slowdown invalidates frame pacing and sweep physics; run SyncVal
+            strictly in `gpuSmoke` (Lane 1) and dedicated `runClientSyncVal`
+            (Lane 3, capture OFF).
+        -   **Guaranteed Anti-Zombie Teardown (Windows 11):** Any live client
+            launched during E2A (`IsDaemon: true`) **must** be torn down in an
+            unconditional cleanup path on pass, failure, or timeout
+            (`VoxelCDebugCli shutdown` + daemon task termination; never blindly
+            kill unverified PIDs).
+    -   **Guided Verification Lanes (Default Baseline — Proportionate to Change Surface):**
+        -   When `java tools/VoxelCDebugCli.java e2a-plan --base <sha>` is available
+            (`P3.1+`), consult it first as the default lane classifier. If a diff
+            touches a sensitive file strictly for comments/Javadoc/tests with zero
+            runtime semantic impact, state that scope rationale explicitly rather
+            than running a redundant client boot.
+        -   **Pure Java / API / Compiler / Docs Audit:** Verify acceptance criteria,
+            boundary invariants, and `fastTest` / `contractTest` reports against
+            `spec.md` and `plan.md` (`research` or `self`).
+        -   **Headless GPU / Core Vulkan / Shader Change (`Lane 1`):** Run
+            `.\gradlew gpuSmoke` (with always-on SyncVal once `P3.1` Phase 1 lands)
+            via `self` and verify `voxelc-core/build/reports/gpu-smoke-report.md`
+            (`0` VVL/SyncVal errors, `0` VMA residual allocations, `0/0` shader spills).
+        -   **Live Rendering / Streaming / LOD / Lifecycle Change (`Lane 2`):** Run
+            closed-loop live verification via `self` following
+            `.agents/skills/voxelc-render-debug/SKILL.md` (`runClientVvl`, SyncVal
+            OFF, targeting `<= 90–120 s` at `720p` on warm `i7-8700 + GTX 1070`
+            and reusing one live client across checks/`reload` retries): use static
+            `diagnose` / `compare --baseline vanilla` / `xray` for static material,
+            lighting, or model edits, and add temporal `probe` (burst flicker +
+            yaw sweep on 3D `voxelc_autotest_terrain`, `P3.1+`) / `e2a-run` whenever
+            streaming, Clipmap LOD, Hi-Z, temporal history, or async upload/reload
+            changes.
+        -   **Sync / Barrier / RenderGraph / Transfer / Ring Change (`Lane 3`, `P3.1+`):**
+            Run dedicated `.\gradlew :voxelc-adapter:runClientSyncVal` (capture OFF,
+            `VoxelC::*`-scoped) to verify `0` inter-frame/intra-queue `SYNC-*`
+            hazards without perturbing Lane-2 60Hz motion timing.
     -   If E2A verification finds defects, fix and re-verify (maximum **2**
         attempts); if it still fails or live verification is blocked by the host
         environment, **stop** and report the evidence to the user.
@@ -241,8 +285,9 @@ that also concludes a phase in `plan.md`.
 
     -   **Step 7.1: Draft Note Content:** Create a detailed verification report
         including the automated test command, the independent E2A verification
-        summary, and (on the final phase) the Track E2E checklist and user's
-        confirmation.
+        summary (citing fresh artifact paths—and `e2a_verdict.json` SHA/nonce once
+        `P3.1` lands—plus any explicit scope rationale if a lane was not needed),
+        and (on the final phase) the Track E2E checklist and user's confirmation.
     -   **Step 7.2: Attach Note:** Use the `git notes` command to attach the full report to the target commit identified in step 6.
 
 8.  **Get and Record Phase Checkpoint SHA:**
@@ -314,9 +359,12 @@ Before marking any task complete, verify:
 # L3: Headless real-GPU Vulkan smoke (VVL + live driver ISA + VMA zero-leak)
 .\gradlew gpuSmoke
 
-# L3 (Live): Launch Minecraft 26.3 Vulkan client with agent + VVL, then pull Web Inspector check
+# L3 (Live — Core VVL, SyncVal OFF for 60Hz visual/temporal sweeps): Launch MC 26.3 Vulkan client, then pull check
 .\gradlew :voxelc-adapter:runClientVvl
 .\gradlew liveGpuCheck
+
+# L3 (Live SyncVal — P3.1+, Capture OFF, for RenderGraph/VulkanSync2/transferQueue/ring barrier changes):
+# .\gradlew :voxelc-adapter:runClientSyncVal
 
 # L4: Refresh incremental Dynamic Repo Atlas (new tracks, major refactors, conductor-review)
 .\gradlew repoAtlas

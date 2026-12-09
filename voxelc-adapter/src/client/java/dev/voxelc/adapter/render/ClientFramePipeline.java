@@ -191,6 +191,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.blockAtlasSupplier = Objects.requireNonNull(blockAtlasSupplier, "blockAtlasSupplier");
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.vclodDiskCache = new VclodRegionDiskCache(resolveVclodCacheDir());
+        syncVclodMaterialPalette();
         this.streamDriver.scheduler().setLodRingSelector(
                 this.gpuSession.clipmapLodManager()::selectLodWithHysteresis);
         this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
@@ -939,8 +940,17 @@ public final class ClientFramePipeline implements AutoCloseable {
             wasVanillaCompileShortCircuited = false;
             sectionCompileHooks.setVanillaCompileShortCircuited(false);
         } else {
+            syncVclodMaterialPalette();
             controller.rebuildSections();
         }
+    }
+
+    private void syncVclodMaterialPalette() {
+        var mats = assetContext.blockMaterials();
+        vclodDiskCache.setMaterialPaletteAdapter(
+                mats.computeResourcePackHash(),
+                mats::stableKeyForMaterialId,
+                mats::resolveMaterialIdByStableKey);
     }
 
     private void onResourceReloadFallback(long atlasViewHandle, long atlasSamplerHandle) {
@@ -948,8 +958,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         dynamicCaptureSession.endFrameOrAbort();
         dynamicCaptureSession.invalidateCache();
         gpuSession.registrySync().resetDynamicQuadRing();
-        MicroLodGsonLoader.ReloadResult lodResult = assetContext.reload(null, null, null);
         gpuSession.registrySync().clearOnResourceReload(frameIndex, atlasViewHandle, atlasSamplerHandle);
+        MicroLodGsonLoader.ReloadResult lodResult = assetContext.reload(null, null, null);
         if (lodResult.requiresRemesh()) {
             shaderManager.queueShaderReload();
         }

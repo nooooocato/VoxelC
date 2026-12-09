@@ -460,13 +460,13 @@ final class ClipmapLodAndDownsamplerTest {
 
     private static byte[] wrapRawAsValidArchive(byte[] raw) {
         byte[] comp = VclodCodec.lz4Compress(raw);
-        ByteBuffer out = ByteBuffer.allocate(20 + comp.length).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer out = ByteBuffer.allocate(VclodCodec.HEADER_BYTES + comp.length).order(ByteOrder.LITTLE_ENDIAN);
         out.putInt(VclodCodec.MAGIC);
-        out.putShort((short) VclodCodec.FORMAT_VERSION);
-        out.putShort((short) 0);
+        out.putInt(VclodCodec.FORMAT_VERSION);
+        out.putLong(0L);
+        out.putInt(1);
         out.putInt(raw.length);
-        out.putInt(comp.length);
-        out.putInt(VclodCodec.contentCrc32(comp));
+        out.putInt(VclodCodec.contentCrc32(raw));
         out.put(comp);
         return out.array();
     }

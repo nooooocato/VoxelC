@@ -101,8 +101,12 @@ final class WaterloggedLeafAndReloadDagT0Test {
         assertFalse(table.hasFlag(dryOakId, BlockStateFlagBit.FLUID));
         assertTrue(table.hasFlag(dryOakId, BlockStateFlagBit.BIOME_TINTED));
 
-        // Verify BlockMaterialRegistry does not treat waterlogged leaves as a pure fluid model
-        assertFalse(BlockMaterialRegistry.class.getName().isEmpty());
+        // Verify BlockMaterialRegistry strictly gates fluidModelSet on LiquidBlock (never waterlogged leaves)
+        assertTrue(BlockMaterialRegistry.isPureFluidBlock(pureWater), "Pure water must route to fluidModelSet");
+        assertFalse(BlockMaterialRegistry.isPureFluidBlock(waterloggedOak),
+                "waterlogged=true oak_leaves must NEVER route to fluidModelSet");
+        assertFalse(BlockMaterialRegistry.isPureFluidBlock(waterloggedJungle),
+                "waterlogged=true jungle_leaves must NEVER route to fluidModelSet");
     }
 
     @Test

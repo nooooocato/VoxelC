@@ -9,6 +9,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.material.MaterialTable;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
@@ -30,10 +31,15 @@ import net.minecraft.client.renderer.block.dispatch.WeightedVariants;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.random.Weighted;
 import net.minecraft.util.random.WeightedList;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
 import org.joml.Vector3fc;
 
 /**
@@ -71,6 +77,8 @@ public final class BlockMaterialRegistry {
     private final MaterialTable table = new MaterialTable();
     private final ConcurrentHashMap<Key, Integer> idByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Key, Integer> tintIndexByKey = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, VclodCodec.MaterialKey> stableKeyById = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<VclodCodec.MaterialKey, Integer> idByStableKey = new ConcurrentHashMap<>();
     private final AtomicInteger version = new AtomicInteger(0);
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
     private volatile SpriteIngestionListener spriteIngestionListener;
@@ -225,9 +233,76 @@ public final class BlockMaterialRegistry {
                 overlayMatId, resolved.variants());
         idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
+        VclodCodec.MaterialKey stableKey = buildStableMaterialKey(key, resolved, overlayMatId != 0);
+        stableKeyById.put(id, stableKey);
+        idByStableKey.putIfAbsent(stableKey, id);
         notifyVariantSpritesIngestion(
                 id, MaterialTable.expandedVariantCounts(resolved.variants()), resolved.variantSprites());
         return id;
+    }
+
+    /** Returns {@code true} strictly for pure fluid blocks ({@link LiquidBlock}), never waterlogged blocks. */
+    public static boolean isPureFluidBlock(BlockState state) {
+        return state != null && state.getBlock() instanceof LiquidBlock && !state.getFluidState().isEmpty();
+    }
+
+    /** Returns the stable {@code .vclod} v3 {@code (spriteKey, faceRole)} for runtime {@code materialId}. */
+    public VclodCodec.MaterialKey stableKeyForMaterialId(int materialId) {
+        if (materialId <= 0) {
+            return VclodCodec.MaterialKey.SENTINEL;
+        }
+        return stableKeyById.getOrDefault(materialId, VclodCodec.MaterialKey.SENTINEL);
+    }
+
+    /** Resolves a stable {@code .vclod} v3 {@code (spriteKey, faceRole)} to the current runtime {@code materialId} ({@code -1} if absent). */
+    public int resolveMaterialIdByStableKey(VclodCodec.MaterialKey key) {
+        if (key == null || key.spriteKey().isEmpty()) {
+            return 0;
+        }
+        return idByStableKey.getOrDefault(key, -1);
+    }
+
+    /** Computes a deterministic 64-bit FNV-1a signature over all currently registered stable material keys. */
+    public long computeResourcePackHash() {
+        long h = 0xcbf29ce484222325L;
+        List<VclodCodec.MaterialKey> keys = new ArrayList<>(idByStableKey.keySet());
+        keys.sort(java.util.Comparator.comparing(VclodCodec.MaterialKey::spriteKey)
+                .thenComparingInt(VclodCodec.MaterialKey::faceRole));
+        for (VclodCodec.MaterialKey mk : keys) {
+            String s = mk.spriteKey();
+            for (int i = 0; i < s.length(); i++) {
+                h = (h ^ s.charAt(i)) * 0x100000001b3L;
+            }
+            h = (h ^ (mk.faceRole() & 0xFF)) * 0x100000001b3L;
+        }
+        return h == 0L ? 1L : h;
+    }
+
+    private static VclodCodec.MaterialKey buildStableMaterialKey(
+            Key key, ResolvedFaceMaterial resolved, boolean hasOverlay) {
+        String spriteKey = null;
+        if (resolved.variantSprites() != null) {
+            for (TextureAtlasSprite s : resolved.variantSprites()) {
+                if (s != null && s.contents() != null) {
+                    spriteKey = s.contents().name().toString();
+                    break;
+                }
+            }
+        }
+        if (spriteKey == null || spriteKey.isEmpty()) {
+            spriteKey = BuiltInRegistries.BLOCK.getKey(key.state().getBlock()).toString();
+        }
+        byte role;
+        if (isPureFluidBlock(key.state())) {
+            role = VclodCodec.MaterialKey.ROLE_FLUID;
+        } else if (hasOverlay) {
+            role = VclodCodec.MaterialKey.ROLE_OVERLAY;
+        } else if (key.dir() == QuadDirection.UP.dir() || key.dir() == QuadDirection.DOWN.dir()) {
+            role = VclodCodec.MaterialKey.ROLE_TOP;
+        } else {
+            role = VclodCodec.MaterialKey.ROLE_SIDE;
+        }
+        return new VclodCodec.MaterialKey(spriteKey, role);
     }
 
     void notifyVariantSpritesIngestion(
@@ -368,6 +443,8 @@ public final class BlockMaterialRegistry {
         registerDefaultSentinelEntry();
         idByKey.clear();
         tintIndexByKey.clear();
+        stableKeyById.clear();
+        idByStableKey.clear();
         version.incrementAndGet();
     }
 
@@ -427,10 +504,18 @@ public final class BlockMaterialRegistry {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.getModelManager() == null) {
+                if (fallbackTintType == MaterialEntryLayout.TINT_NONE
+                        && state.getBlock() instanceof LeavesBlock
+                        && !state.is(Blocks.CHERRY_LEAVES)
+                        && !state.is(Blocks.AZALEA_LEAVES)
+                        && !state.is(Blocks.FLOWERING_AZALEA_LEAVES)) {
+                    fallbackTintType = MaterialEntryLayout.TINT_FOLIAGE;
+                    fallbackTintIndex = 0;
+                }
                 return new ResolvedFaceMaterial(
                         fallbackTintType, fallbackTintIndex, emissive, lightEmission, fallback, null);
             }
-            if (!state.getFluidState().isEmpty() && !state.canOcclude()) {
+            if (isPureFluidBlock(state)) {
                 var fluidModelSet = mc.getModelManager().getFluidStateModelSet();
                 if (fluidModelSet != null) {
                     var fm = fluidModelSet.get(state.getFluidState());
@@ -441,8 +526,11 @@ public final class BlockMaterialRegistry {
                                 MaterialTable.WeightedVariantInput.blockAtlas(
                                         fluidSprite.getU0(), fluidSprite.getV0(),
                                         fluidSprite.getU1(), fluidSprite.getV1(), 0, 1));
+                        boolean isLava = state.getFluidState().getType().isSame(Fluids.LAVA);
+                        int fluidTintType = isLava ? MaterialEntryLayout.TINT_NONE : MaterialEntryLayout.TINT_WATER;
+                        int fluidTintIndex = isLava ? -1 : 0;
                         return new ResolvedFaceMaterial(
-                                MaterialEntryLayout.TINT_NONE, -1, emissive, lightEmission,
+                                fluidTintType, fluidTintIndex, emissive, lightEmission,
                                 fluidVar, null, null, List.of(fluidSprite));
                     }
                 }

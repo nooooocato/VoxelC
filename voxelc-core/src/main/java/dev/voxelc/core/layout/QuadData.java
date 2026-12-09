@@ -22,6 +22,8 @@ import java.util.Objects;
  * @param centerOccluded contact shadow flag ({@code word1[16]})
  * @param biomeColorIdx  unsigned 8-bit index into section {@code BiomePalette} ({@code 0..255})
  * @param floraSplat     whether {@code +Y} far/top-down surface flora-splat blending is enabled ({@code word1[17]})
+ * @param topDrop4       4-bit sub-cell top-face drop for {@code LOD >= 1} ({@code word1[21:18]}:
+ *                       {@code [20:18] topDrop3 ∈ [0..7]}, {@code [21] fluidInset -0.125m})
  */
 public record QuadData(
         int x,
@@ -38,7 +40,8 @@ public record QuadData(
         int materialId,
         boolean centerOccluded,
         int biomeColorIdx,
-        boolean floraSplat
+        boolean floraSplat,
+        int topDrop4
 ) {
 
     /** Size in bytes of one {@code QuadData} struct ({@code uvec2}). */
@@ -56,8 +59,14 @@ public record QuadData(
     public static final int FLAG_CENTER_OCCLUDED = 1 << 16;
     /** {@code word1} bit 17: enables far-field / top-down {@code +Y} flora-splat blending. */
     public static final int FLAG_FLORA_SPLAT = 1 << 17;
+    /** {@code word1[21:18]} shift for 4-bit {@code topDrop4} ({@code topDrop3 | (fluidInset << 3)}). */
+    public static final int TOP_DROP4_SHIFT = 18;
+    /** 4-bit mask for {@code topDrop4}. */
+    public static final int TOP_DROP4_MASK = 0xF;
+    /** {@code word1} bit 21: fluid surface inset flag ({@code -0.125m} aligning sea level to {@code 62.875m}). */
+    public static final int FLAG_FLUID_INSET = 1 << 21;
 
-    /** Convenience constructor defaulting {@code floraSplat} to {@code false}. */
+    /** Convenience constructor defaulting {@code floraSplat = false} and {@code topDrop4 = 0}. */
     public QuadData(
             int x,
             int y,
@@ -75,7 +84,35 @@ public record QuadData(
             int biomeColorIdx
     ) {
         this(x, y, z, width, height, direction, ao0, ao1, ao2, ao3,
-                biomeTint, materialId, centerOccluded, biomeColorIdx, false);
+                biomeTint, materialId, centerOccluded, biomeColorIdx, false, 0);
+    }
+
+    /** Convenience constructor defaulting {@code topDrop4 = 0}. */
+    public QuadData(
+            int x,
+            int y,
+            int z,
+            int width,
+            int height,
+            QuadDirection direction,
+            int ao0,
+            int ao1,
+            int ao2,
+            int ao3,
+            boolean biomeTint,
+            int materialId,
+            boolean centerOccluded,
+            int biomeColorIdx,
+            boolean floraSplat
+    ) {
+        this(x, y, z, width, height, direction, ao0, ao1, ao2, ao3,
+                biomeTint, materialId, centerOccluded, biomeColorIdx, floraSplat, 0);
+    }
+
+    /** Packs {@code topDrop3 ∈ [0..7]} and {@code fluidInset} ({@code -0.125m}) into 4-bit {@code topDrop4}. */
+    public static int packTopDrop4(int topDrop3, boolean fluidInset) {
+        LayoutBuffers.requireRange("topDrop3", topDrop3, 0, 7);
+        return (topDrop3 & 0x7) | (fluidInset ? 0x8 : 0);
     }
 
     /**
@@ -94,6 +131,7 @@ public record QuadData(
         LayoutBuffers.requireRange("ao3", ao3, 0, 3);
         LayoutBuffers.requireRange("materialId", materialId, 0, 0xFFFF);
         LayoutBuffers.requireRange("biomeColorIdx", biomeColorIdx, 0, 0xFF);
+        LayoutBuffers.requireRange("topDrop4", topDrop4, 0, TOP_DROP4_MASK);
     }
 
     /**
@@ -151,6 +189,7 @@ public record QuadData(
         return materialId
                 | (centerOccluded ? FLAG_CENTER_OCCLUDED : 0)
                 | (floraSplat ? FLAG_FLORA_SPLAT : 0)
+                | ((topDrop4 & TOP_DROP4_MASK) << TOP_DROP4_SHIFT)
                 | (biomeColorIdx << 24);
     }
 
@@ -177,7 +216,8 @@ public record QuadData(
                 word1 & 0xFFFF,
                 (word1 & FLAG_CENTER_OCCLUDED) != 0,
                 (word1 >>> 24) & 0xFF,
-                (word1 & FLAG_FLORA_SPLAT) != 0
+                (word1 & FLAG_FLORA_SPLAT) != 0,
+                (word1 >>> TOP_DROP4_SHIFT) & TOP_DROP4_MASK
         );
     }
 

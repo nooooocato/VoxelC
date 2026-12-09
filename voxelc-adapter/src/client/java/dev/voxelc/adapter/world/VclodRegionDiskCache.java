@@ -82,6 +82,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     private Path activeCacheDir;
     private String activeWorldScope = "";
+    private long resourcePackHash;
+    private VclodCodec.MaterialKeyLookup materialKeyLookup = VclodCodec.IDENTITY_KEY_LOOKUP;
+    private VclodCodec.MaterialIdResolver materialIdResolver = VclodCodec.IDENTITY_ID_RESOLVER;
     private final Map<Long, DirtyRegion> dirtyRegions = new HashMap<>();
     private final Map<Long, Integer> lastFlushedCrcByRegion = new HashMap<>();
     private final Map<Long, Map<SectionLodKey, VclodCodec.RegionEntry>> readCacheByRegion =
@@ -129,6 +132,28 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         readCacheByRegion.clear();
         activeWorldScope = sanitized;
         activeCacheDir = sanitized.isEmpty() ? baseCacheDir : baseCacheDir.resolve(sanitized);
+    }
+
+    /**
+     * Installs the active resource-pack hash and stable {@code (spriteKey, faceRole)} palette
+     * adapter for {@code .vclod} v3 encoding/decoding. Flushes pending dirty regions and clears
+     * stale in-memory read caches whenever the resource-pack hash changes.
+     */
+    public synchronized void setMaterialPaletteAdapter(
+            long resourcePackHash,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            VclodCodec.MaterialIdResolver idResolver
+    ) {
+        VclodCodec.MaterialKeyLookup nextLookup = keyLookup != null ? keyLookup : VclodCodec.IDENTITY_KEY_LOOKUP;
+        VclodCodec.MaterialIdResolver nextResolver = idResolver != null ? idResolver : VclodCodec.IDENTITY_ID_RESOLVER;
+        if (this.resourcePackHash != resourcePackHash) {
+            flushAllSync();
+            lastFlushedCrcByRegion.clear();
+            readCacheByRegion.clear();
+            this.resourcePackHash = resourcePackHash;
+        }
+        this.materialKeyLookup = nextLookup;
+        this.materialIdResolver = nextResolver;
     }
 
     /** Returns the currently active world/dimension cache directory. */
@@ -302,7 +327,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         try {
             byte[] bytes = Files.readAllBytes(path);
-            List<VclodCodec.RegionEntry> entries = VclodCodec.decodeRegion(bytes);
+            List<VclodCodec.RegionEntry> entries = VclodCodec.decodeRegion(
+                    bytes, resourcePackHash, materialIdResolver);
             lastFlushedCrcByRegion.put(packRegionKey(regionX, regionZ), VclodCodec.contentCrc32(bytes));
             return entries;
         } catch (IOException | IllegalArgumentException ex) {
@@ -339,7 +365,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Returns bytes written ({@code 0} when skipped via Layer-4 CRC match, {@code -1} on I/O failure). */
     private long writeRegionFile(long regionKey, DirtyRegion region) {
         List<VclodCodec.RegionEntry> merged = mergeWithExistingOnDisk(region);
-        byte[] archive = VclodCodec.encodeRegion(merged);
+        byte[] archive = VclodCodec.encodeRegion(merged, resourcePackHash, materialKeyLookup);
         int crc = VclodCodec.contentCrc32(archive);
 
         // Layer 4a: skip physical SSD write when encoded content matches last flushed CRC32.
@@ -376,7 +402,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         Map<SectionLodKey, VclodCodec.RegionEntry> combined = new HashMap<>();
         if (Files.isRegularFile(target)) {
             try {
-                for (VclodCodec.RegionEntry existing : VclodCodec.decodeRegion(Files.readAllBytes(target))) {
+                for (VclodCodec.RegionEntry existing : VclodCodec.decodeRegion(
+                        Files.readAllBytes(target), resourcePackHash, materialIdResolver)) {
                     combined.put(new SectionLodKey(existing.sectionKey(), existing.lodLevel()), existing);
                 }
             } catch (IOException | IllegalArgumentException _) {

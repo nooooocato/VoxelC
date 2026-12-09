@@ -21,6 +21,7 @@ import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.HalfTransparentBlock;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
@@ -40,7 +41,7 @@ public final class BlockStateDescriptorBaker {
 
     private BlockStateDescriptorBaker() { }
 
-    private record ProxyMatKey(Block block, Direction.Axis axis, boolean snowy) {
+    private record ProxyMatKey(Block block, Direction.Axis axis, boolean snowy, boolean waterlogged) {
     }
 
     private record ResolvedProxyMats(int topMatId, int sideMatId, int overlayMatId, boolean topTinted) {
@@ -129,7 +130,8 @@ public final class BlockStateDescriptorBaker {
             ProxyMatKey key = proxyKeyFor(state, block);
             ResolvedProxyMats cached = proxyMatCache != null ? proxyMatCache.get(key) : null;
             if (cached == null) {
-                boolean tinted = materials.isTintedFace(state, QuadDirection.UP);
+                BlockState queryState = normalizeNonFluidQueryState(state, block);
+                boolean tinted = materials.isTintedFace(queryState, QuadDirection.UP);
                 cached = new ResolvedProxyMats(0, 0, 0, tinted);
                 if (proxyMatCache != null) {
                     proxyMatCache.put(key, cached);
@@ -154,7 +156,18 @@ public final class BlockStateDescriptorBaker {
                 : null;
         boolean snowy = state.hasProperty(BlockStateProperties.SNOWY)
                 && Boolean.TRUE.equals(state.getValue(BlockStateProperties.SNOWY));
-        return new ProxyMatKey(block, axis, snowy);
+        boolean waterlogged = state.hasProperty(BlockStateProperties.WATERLOGGED)
+                && Boolean.TRUE.equals(state.getValue(BlockStateProperties.WATERLOGGED));
+        return new ProxyMatKey(block, axis, snowy, waterlogged);
+    }
+
+    private static BlockState normalizeNonFluidQueryState(BlockState state, Block block) {
+        if (!(block instanceof LiquidBlock)
+                && state.hasProperty(BlockStateProperties.WATERLOGGED)
+                && Boolean.TRUE.equals(state.getValue(BlockStateProperties.WATERLOGGED))) {
+            return state.setValue(BlockStateProperties.WATERLOGGED, Boolean.FALSE);
+        }
+        return state;
     }
 
     private static ResolvedProxyMats resolveCachedProxyMats(
@@ -167,10 +180,11 @@ public final class BlockStateDescriptorBaker {
                 return hit;
             }
         }
-        int topMatId = materials.resolveMaterialId(state, QuadDirection.UP);
-        int sideMatId = resolveSideProxyMatId(state, block, materials, topMatId);
-        int overlayMatId = resolveOverlayMatId(state, flags, materials);
-        boolean topTinted = materials.isTintedFace(state, QuadDirection.UP);
+        BlockState queryState = normalizeNonFluidQueryState(state, block);
+        int topMatId = materials.resolveMaterialId(queryState, QuadDirection.UP);
+        int sideMatId = resolveSideProxyMatId(queryState, block, materials, topMatId);
+        int overlayMatId = resolveOverlayMatId(queryState, flags, materials);
+        boolean topTinted = materials.isTintedFace(queryState, QuadDirection.UP);
         ResolvedProxyMats resolved = new ResolvedProxyMats(topMatId, sideMatId, overlayMatId, topTinted);
         if (cache != null) {
             cache.put(key, resolved);
@@ -215,7 +229,7 @@ public final class BlockStateDescriptorBaker {
         if (state.emissiveRendering()) {
             flags |= BlockStateFlagBit.EMISSIVE_RENDERING.mask();
         }
-        if (!state.getFluidState().isEmpty()) {
+        if (block instanceof LiquidBlock && !state.getFluidState().isEmpty()) {
             flags |= BlockStateFlagBit.FLUID.mask();
             if (!state.getFluidState().getType().isSame(Fluids.LAVA)) {
                 flags |= BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BIOME_TINTED.mask();

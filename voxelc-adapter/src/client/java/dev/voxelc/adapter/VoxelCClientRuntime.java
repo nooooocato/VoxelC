@@ -312,19 +312,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                 gpuSession.registrySync().resetDynamicQuadRing();
                             }
                         },
-                        // Participant #3: Reload ResourcePackAssetContext ONLY on onResourceReload (NEVER onWorldUnload!).
-                        new ClientLifecycleParticipant() {
-                            @Override
-                            public void onResourceReload(ReloadContext ctx) {
-                                controller.applyPackLodLayer(GsonConfigStore.loadPackLodLayer(ctx.resourceManager()));
-                                MicroLodGsonLoader.ReloadResult lodResult =
-                                        resourcePackAssets.reload(ctx.resourceManager(), null, userLodConfig);
-                                if (lodResult.requiresRemesh()) {
-                                    ctx.markMicroLodRequiresRemesh();
-                                }
-                            }
-                        },
-                        // Participant #4: Clear GPU cutout-mask, animation, Tier A pool, and bindless registries (3-frame deferred reclaim).
+                        // Participant #3: Clear GPU cutout-mask, animation, Tier A pool, and bindless registries FIRST (3-frame deferred reclaim)
+                        // so subsequent descriptor baking ingests fresh sprite bindings without getting wiped.
                         // Strict split: resource reload prepares Tier A off-main-thread then atomically swaps; world unload preserves pack caches.
                         new ClientLifecycleParticipant() {
                             @Override
@@ -354,6 +343,19 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                 long atlasSampler = atlas != null ? atlas.samplerHandle() : 0L;
                                 gpuSession.registrySync().clearOnWorldUnload(
                                         framePipeline.frameIndex(), atlasView, atlasSampler);
+                            }
+                        },
+                        // Participant #4: Reload ResourcePackAssetContext & bake BlockStateDescriptorTable AFTER Tier-A clear
+                        // ONLY on onResourceReload (NEVER onWorldUnload!).
+                        new ClientLifecycleParticipant() {
+                            @Override
+                            public void onResourceReload(ReloadContext ctx) {
+                                controller.applyPackLodLayer(GsonConfigStore.loadPackLodLayer(ctx.resourceManager()));
+                                MicroLodGsonLoader.ReloadResult lodResult =
+                                        resourcePackAssets.reload(ctx.resourceManager(), null, userLodConfig);
+                                if (lodResult.requiresRemesh()) {
+                                    ctx.markMicroLodRequiresRemesh();
+                                }
                             }
                         },
                         // Participant #5: Queue async Slang recompile if Micro-LOD GPU table changed.

@@ -14,8 +14,10 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.FluidModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
@@ -23,6 +25,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
@@ -40,6 +43,7 @@ import net.minecraft.world.level.block.StainedGlassBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -145,14 +149,14 @@ public final class BlockStateDescriptorBaker {
         int topMatId = 0;
         int sideMatId = 0;
         int overlayMatId = 0;
-        int bakedSpriteRgb = -1;
+        int bakedSpriteArgb = 0;
         if (materials != null && (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) == 0) {
             ResolvedProxyMats mats = resolveCachedProxyMats(
                     state, block, flags, materials, proxyMatCache, spriteMeanCache);
             topMatId = mats.topMatId();
             sideMatId = mats.sideMatId();
             overlayMatId = mats.overlayMatId();
-            bakedSpriteRgb = mats.spriteRgb();
+            bakedSpriteArgb = mats.spriteRgb();
             if ((flags & BlockStateFlagBit.FOLIAGE_CANOPY.mask()) != 0 && !mats.topTinted()) {
                 flags &= ~BlockStateFlagBit.BIOME_TINTED.mask();
             }
@@ -161,23 +165,23 @@ public final class BlockStateDescriptorBaker {
             ResolvedProxyMats cached = proxyMatCache != null ? proxyMatCache.get(key) : null;
             if (cached == null) {
                 BlockState queryState = BlockStateFlagBit.FLUID.isSet(flags) && !(block instanceof LiquidBlock)
-                ? state.getFluidState().createLegacyBlock()
-                : normalizeNonFluidQueryState(state, block);
+                        ? state.getFluidState().createLegacyBlock()
+                        : normalizeNonFluidQueryState(state, block);
                 boolean tinted = materials.isTintedFace(queryState, QuadDirection.UP);
-                int spriteRgb = sampleStateTopSpriteRgb(queryState, block, flags, spriteMeanCache);
-                cached = new ResolvedProxyMats(0, 0, 0, tinted, spriteRgb);
+                int spriteArgb = sampleStateTopSpriteArgb(queryState, queryState.getBlock(), flags, spriteMeanCache);
+                cached = new ResolvedProxyMats(0, 0, 0, tinted, spriteArgb);
                 if (proxyMatCache != null) {
                     proxyMatCache.put(key, cached);
                 }
             }
-            bakedSpriteRgb = cached.spriteRgb();
+            bakedSpriteArgb = cached.spriteRgb();
             if (cached.topTinted()) {
                 flags |= BlockStateFlagBit.BIOME_TINTED.mask();
             }
         }
         int lodProfile = resolveLodProfile(state, blockId, flags, emission, lodTable, lookups);
         float opaqueRatio = resolveOpaqueRatio(state, flags, topMatId, materials, macroMasks);
-        int fallbackArgb = resolveFallbackArgb(block, flags, bakedSpriteRgb);
+        int fallbackArgb = resolveFallbackArgb(block, flags, bakedSpriteArgb);
         float avgH = resolveAverageHeight(flags);
 
         builder.set(stateId, flags, emission, lodProfile, opaqueRatio,
@@ -222,8 +226,8 @@ public final class BlockStateDescriptorBaker {
         int sideMatId = resolveSideProxyMatId(queryState, block, materials, topMatId);
         int overlayMatId = resolveOverlayMatId(queryState, flags, materials);
         boolean topTinted = materials.isTintedFace(queryState, QuadDirection.UP);
-        int spriteRgb = sampleStateTopSpriteRgb(queryState, block, flags, spriteMeanCache);
-        ResolvedProxyMats resolved = new ResolvedProxyMats(topMatId, sideMatId, overlayMatId, topTinted, spriteRgb);
+        int spriteArgb = sampleStateTopSpriteArgb(queryState, queryState.getBlock(), flags, spriteMeanCache);
+        ResolvedProxyMats resolved = new ResolvedProxyMats(topMatId, sideMatId, overlayMatId, topTinted, spriteArgb);
         if (cache != null) {
             cache.put(key, resolved);
         }
@@ -273,10 +277,7 @@ public final class BlockStateDescriptorBaker {
                 && !state.canOcclude()
                 && state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
         if ((block instanceof LiquidBlock || isAlwaysSubmergedAquatic) && !state.getFluidState().isEmpty()) {
-            flags |= BlockStateFlagBit.FLUID.mask();
-            if (!state.getFluidState().getType().isSame(Fluids.LAVA)) {
-                flags |= BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BIOME_TINTED.mask();
-            }
+            flags |= classifyFluidFlags(state.getFluidState());
         }
         flags |= classifyFoliageAndOverlayFlags(state, block, flags, materials);
         flags |= classifyTransparentAndEntityFlags(block, blockId);
@@ -393,11 +394,59 @@ public final class BlockStateDescriptorBaker {
         return 0.15f;
     }
 
-    private static int resolveFallbackArgb(Block block, int flags, int bakedSpriteRgb) {
+    private static int classifyFluidFlags(FluidState fluidState) {
+        int flags = BlockStateFlagBit.FLUID.mask();
+        FluidModel fm = resolveLiveFluidModel(fluidState);
+        if (fm != null) {
+            if (fm.layer() == ChunkSectionLayer.TRANSLUCENT) {
+                flags |= BlockStateFlagBit.TRANSLUCENT.mask();
+            }
+            if (fm.tintSource() != null) {
+                BlockState legacy = fluidState.createLegacyBlock();
+                if ((fm.tintSource().color(legacy) & 0xFFFFFF) == 0xFFFFFF || safeIsWaterTagged(fluidState)) {
+                    flags |= BlockStateFlagBit.BIOME_TINTED.mask();
+                }
+            }
+            return flags;
+        }
+        // Headless / pre-reload fallback (before FluidStateModelSet or datapack tags bind):
+        if (safeIsWaterTagged(fluidState) || fluidState.getType().isSame(Fluids.WATER)) {
+            flags |= BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BIOME_TINTED.mask();
+        }
+        return flags;
+    }
+
+    static boolean safeIsWaterTagged(FluidState fluidState) {
+        try {
+            return fluidState != null && fluidState.is(FluidTags.WATER);
+        } catch (IllegalStateException _) {
+            return false;
+        }
+    }
+
+    private static FluidModel resolveLiveFluidModel(FluidState fluidState) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getModelManager() == null) {
+                return null;
+            }
+            var fms = mc.getModelManager().getFluidStateModelSet();
+            return fms != null ? fms.get(fluidState) : null;
+        } catch (Throwable _) {
+            return null;
+        }
+    }
+
+    private static int resolveFallbackArgb(Block block, int flags, int bakedSpriteArgb) {
+        if (bakedSpriteArgb != 0
+                && BlockStateFlagBit.FLUID.isSet(flags)
+                && BlockStateFlagBit.TRANSLUCENT.isSet(flags)) {
+            return bakedSpriteArgb;
+        }
         int alpha = (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) != 0 ? 0xCC
                 : (flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0 ? 0x55 : 0xFF;
-        if (bakedSpriteRgb >= 0) {
-            return (alpha << 24) | (bakedSpriteRgb & 0xFFFFFF);
+        if (bakedSpriteArgb != 0) {
+            return (alpha << 24) | (bakedSpriteArgb & 0xFFFFFF);
         }
         if ((flags & BlockStateFlagBit.BIOME_TINTED.mask()) != 0) {
             return (alpha << 24) | HEADLESS_BIOME_TINT_LUMA_RGB;
@@ -406,18 +455,18 @@ public final class BlockStateDescriptorBaker {
         return (alpha << 24) | mapColorRgb;
     }
 
-    private static int sampleStateTopSpriteRgb(
+    private static int sampleStateTopSpriteArgb(
             BlockState state, Block block, int flags, Map<SpriteContents, Integer> spriteMeanCache) {
         boolean wantsSpriteSample = (flags & (BlockStateFlagBit.BIOME_TINTED.mask()
                 | BlockStateFlagBit.SURFACE_FLORA.mask()
                 | BlockStateFlagBit.FOLIAGE_CANOPY.mask()
                 | BlockStateFlagBit.FLUID.mask())) != 0;
         if (!wantsSpriteSample || ORIGINAL_IMAGE_FIELD == null) {
-            return -1;
+            return 0;
         }
         TextureAtlasSprite sprite = resolvePrimaryTopSprite(state, block);
         if (sprite == null || sprite.contents() == null) {
-            return -1;
+            return 0;
         }
         SpriteContents contents = sprite.contents();
         if (spriteMeanCache != null) {
@@ -428,11 +477,11 @@ public final class BlockStateDescriptorBaker {
         }
         boolean biomeTinted = (flags & BlockStateFlagBit.BIOME_TINTED.mask()) != 0;
         int minAlpha = (flags & (BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.GLASS_SHELL.mask())) != 0 ? 16 : 128;
-        int rgb = computeSpriteMeanRgb(contents, biomeTinted, minAlpha);
+        int argb = computeSpriteMeanArgb(contents, biomeTinted, minAlpha);
         if (spriteMeanCache != null) {
-            spriteMeanCache.put(contents, rgb);
+            spriteMeanCache.put(contents, argb);
         }
-        return rgb;
+        return argb;
     }
 
     private static TextureAtlasSprite resolvePrimaryTopSprite(BlockState state, Block block) {
@@ -472,21 +521,22 @@ public final class BlockStateDescriptorBaker {
         }
     }
 
-    static int computeSpriteMeanRgb(SpriteContents contents, boolean grayscaleMeanLuma, int minAlpha) {
+    static int computeSpriteMeanArgb(SpriteContents contents, boolean grayscaleMeanLuma, int minAlpha) {
         try {
             if (!(ORIGINAL_IMAGE_FIELD.get(contents) instanceof NativeImage img)) {
-                return -1;
+                return 0;
             }
             int w = Math.min(contents.width(), img.getWidth());
             int h = Math.min(contents.height(), img.getHeight());
             if (w <= 0 || h <= 0) {
-                return -1;
+                return 0;
             }
-            long rSum = 0L, gSum = 0L, bSum = 0L, wSum = 0L;
+            long rSum = 0L, gSum = 0L, bSum = 0L, wSum = 0L, aTotal = 0L;
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
                     int argb = img.getPixel(x, y);
                     int a = (argb >>> 24) & 0xFF;
+                    aTotal += a;
                     if (a < minAlpha) {
                         continue;
                     }
@@ -497,18 +547,19 @@ public final class BlockStateDescriptorBaker {
                 }
             }
             if (wSum <= 0L) {
-                return -1;
+                return 0;
             }
+            int meanAlpha = Math.clamp((int) Math.round((double) aTotal / ((long) w * h)), 1, 255);
             int r = Math.clamp((int) Math.round((double) rSum / wSum), 0, 255);
             int g = Math.clamp((int) Math.round((double) gSum / wSum), 0, 255);
             int b = Math.clamp((int) Math.round((double) bSum / wSum), 0, 255);
             if (grayscaleMeanLuma) {
                 int luma = Math.clamp((int) Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b), 32, 240);
-                return (luma << 16) | (luma << 8) | luma;
+                return (meanAlpha << 24) | (luma << 16) | (luma << 8) | luma;
             }
-            return (r << 16) | (g << 8) | b;
+            return (meanAlpha << 24) | (r << 16) | (g << 8) | b;
         } catch (Throwable _) {
-            return -1;
+            return 0;
         }
     }
 

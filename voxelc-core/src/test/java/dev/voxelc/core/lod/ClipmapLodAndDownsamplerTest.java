@@ -538,6 +538,113 @@ final class ClipmapLodAndDownsamplerTest {
         assertEquals(QuadData.packTopDrop4(1, false), floraCell.topDrop4(), "1-block grass + short_grass drops 1.0m");
     }
 
+    @Test
+    void netherLavaAndModdedFluidsRouteByRealTranslucencyAndArbitrarySeaLevel() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        int netherrackId = 1, lavaId = 2, customOpaqueFluidId = 3, clearWaterId = 4, untintedHoneyId = 5;
+        b.set(netherrackId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0, 0xFF6B3030, 1.0f, 0.7f);
+        // Nether lava: FLUID, NOT TRANSLUCENT, NOT BIOME_TINTED, emit=15
+        b.set(lavaId, BlockStateFlagBit.FLUID.mask(), 15, 0, 1.0f, 20, 20, 0, 0xFFD86018, 1.0f, 0.5f);
+        // Modded opaque non-emissive fluid (e.g. Create chocolate / oil): FLUID, NOT TRANSLUCENT, NOT BIOME_TINTED
+        b.set(customOpaqueFluidId, BlockStateFlagBit.FLUID.mask(), 0, 0, 1.0f, 30, 30, 0, 0xFF5A341C, 1.0f, 0.5f);
+        // Custom clear-water resource pack: baked real alpha=0x66 (~0.40) and meanLuma=0xD8 (~0.85) in proxyArgb
+        b.set(clearWaterId,
+                BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.4f, 40, 40, 0, 0x66D8D8D8, 1.0f, 0.2f);
+        // Modded untinted translucent fluid (e.g. translucent honey / wine): FLUID | TRANSLUCENT, NOT BIOME_TINTED
+        b.set(untintedHoneyId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask(),
+                0, 0, 0.6f, 50, 50, 0, 0xA0E8A020, 1.0f, 0.4f);
+        BlockStateDescriptorTable table = b.build();
+
+        // 1. Nether lava sea at Y=31 (section Y=1, world y=16..31): netherrack y=0..7, lava y=8..15 (top 31.875m), air y=16
+        int[] lavaHalo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] netherLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    if (y <= 7) {
+                        lavaHalo[idx] = netherrackId;
+                        netherLight[idx] = 0x00; // Nether has sky=0
+                    } else if (y <= 15) {
+                        lavaHalo[idx] = lavaId;
+                        netherLight[idx] = 0x0F; // block light 15, sky 0
+                    } else {
+                        lavaHalo[idx] = 0;
+                        netherLight[idx] = 0x0E;
+                    }
+                }
+            }
+        }
+        VoxelSectionSnapshot lavaSnap = new VoxelSectionSnapshot(
+                0, 1, 0, 1L, 1L, false, lavaHalo, netherLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        for (int lod : new int[]{1, 2, 3}) {
+            MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                    lavaSnap, lod, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
+            assertEquals(0, sec.generalQuads().size(),
+                    "Opaque Nether lava at LOD " + lod + " MUST stay in Stream 0, never Stream-1 translucent");
+            assertEquals(1, sec.quadCount(),
+                    "Opaque lava must occlude netherrack beneath and greedy-merge its exposed top to 1 Stream-0 quad");
+            QuadData q = QuadData.unpack(sec.packedVoxelQuads()[0], sec.packedVoxelQuads()[1]);
+            assertEquals(QuadDirection.UP, q.direction());
+            assertFalse(q.biomeTint(), "Lava must NEVER be biome-water-tinted");
+            assertEquals(QuadData.packTopDrop4(0, true), q.topDrop4(), "Lava top at local y=15 drops 0.125m -> 31.875m");
+            double worldY = 16.0 + (q.y() + 1) * (1 << lod)
+                    - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? 0.125 : 0.0));
+            assertEquals(31.875, worldY, 1e-6, "Nether lava sea must align to exact 31.875m at LOD " + lod);
+            assertEquals(15, sec.maxEmittedLight(), "Lava sea must preserve full 15 emission");
+            assertEquals(15, sec.uniformLight() & 0xF, "Nether lava uniform block light must be 15");
+            assertEquals(0, (sec.uniformLight() >>> 4) & 0xF, "Nether sky light must remain 0");
+        }
+
+        // 2. Arbitrary high sea level (e.g. TFC Y=144, section Y=9, world y=144..159) with clear-water alpha=0.40:
+        // solid floor y=-1, single layer water y=0 -> world top 144.875m!
+        int[] tfcHalo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] tfcLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    tfcHalo[idx] = (y == -1) ? netherrackId : (y == 0 ? clearWaterId : 0);
+                    tfcLight[idx] = (byte) 0xF0;
+                }
+            }
+        }
+        VoxelSectionSnapshot tfcSnap = new VoxelSectionSnapshot(
+                0, 9, 0, 1L, 1L, false, tfcHalo, tfcLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection tfcLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                tfcSnap, 2, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
+        assertEquals(1, tfcLod2.quadCount());
+        QuadData tfcQ = QuadData.unpack(tfcLod2.packedVoxelQuads()[0], tfcLod2.packedVoxelQuads()[1]);
+        double tfcWorldY = 144.0 + (tfcQ.y() + 1) * 4.0
+                - ((tfcQ.topDrop4() & 7) + ((tfcQ.topDrop4() & 8) != 0 ? 0.125 : 0.0));
+        assertEquals(144.875, tfcWorldY, 1e-6, "TFC-style arbitrary sea level Y=144 must align to exact 144.875m");
+        // Verify baked fluid alpha=0.40 lets significantly more reddish floor bleed through than default alpha=0.74
+        int clearTint = MacroCellAggregator.beerLambertWaterTint(0xFF3F76E4, 0xFFDC6030, 1, 0.40f, 0.85f);
+        int defaultTint = MacroCellAggregator.beerLambertWaterTint(0xFF3F76E4, 0xFFDC6030, 1, 0.74f, 0.72f);
+        assertTrue(((clearTint >>> 16) & 0xFF) > ((defaultTint >>> 16) & 0xFF) + 15,
+                "Lower baked sprite alpha (0.40) must transmit more seabed color than default 0.74");
+
+        // 3. Modded opaque fluid stays in Stream 0 at LOD 1; modded untinted translucent fluid stays untinted (white)
+        int[] opaqueModCell = new int[8];
+        int[] honeyCell = new int[8];
+        Arrays.fill(opaqueModCell, customOpaqueFluidId);
+        Arrays.fill(honeyCell, untintedHoneyId);
+        MacroVoxelDownsampler.MacroCell opaqueFluid = MacroVoxelDownsampler.downsampleCell(
+                opaqueModCell, null, 2, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
+        assertTrue(opaqueFluid.isFluid());
+        assertFalse(opaqueFluid.isTranslucentFluid(), "Opaque modded fluid must not be marked translucent");
+        assertFalse(opaqueFluid.topBiomeTinted());
+        assertEquals(0xFFFFFFFF, opaqueFluid.topArgb(), "Opaque modded fluid must never receive blue water tint");
+
+        MacroVoxelDownsampler.MacroCell honeyFluid = MacroVoxelDownsampler.downsampleCell(
+                honeyCell, null, 2, 2, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
+        assertTrue(honeyFluid.isFluid());
+        assertTrue(honeyFluid.isTranslucentFluid());
+        assertFalse(honeyFluid.topBiomeTinted(), "Untinted translucent modded fluid must not receive blue water tint");
+        assertEquals(0xFFFFFFFF, honeyFluid.topArgb());
+    }
+
     private static byte[] wrapRawAsValidArchive(byte[] raw) {
         byte[] comp = VclodCodec.lz4Compress(raw);
         ByteBuffer out = ByteBuffer.allocate(VclodCodec.HEADER_BYTES + comp.length).order(ByteOrder.LITTLE_ENDIAN);

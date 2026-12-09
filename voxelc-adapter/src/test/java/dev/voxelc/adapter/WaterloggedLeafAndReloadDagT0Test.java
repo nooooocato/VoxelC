@@ -79,6 +79,19 @@ final class WaterloggedLeafAndReloadDagT0Test {
         // Pure water must remain FLUID | TRANSLUCENT | BIOME_TINTED
         assertTrue(table.hasFlag(waterId, BlockStateFlagBit.FLUID), "Pure water must be FLUID");
         assertTrue(table.hasFlag(waterId, BlockStateFlagBit.TRANSLUCENT), "Pure water must be TRANSLUCENT");
+        assertTrue(table.hasFlag(waterId, BlockStateFlagBit.BIOME_TINTED), "Pure water must be BIOME_TINTED");
+
+        // Pure lava must remain opaque untinted emissive FLUID (never TRANSLUCENT or BIOME_TINTED)
+        int lavaId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.LAVA.defaultBlockState());
+        assertTrue(table.hasFlag(lavaId, BlockStateFlagBit.FLUID), "Pure lava must be FLUID");
+        assertFalse(table.hasFlag(lavaId, BlockStateFlagBit.TRANSLUCENT), "Pure lava must NOT be TRANSLUCENT");
+        assertFalse(table.hasFlag(lavaId, BlockStateFlagBit.BIOME_TINTED), "Pure lava must NOT be BIOME_TINTED");
+        assertTrue(table.lightEmission(lavaId) == 15, "Pure lava must keep emission=15");
+
+        // Submerged aquatic plants (seagrass) inherit water fluid flags while waterlogged leaves NEVER do
+        int seagrassId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SEAGRASS.defaultBlockState());
+        assertTrue(table.hasFlag(seagrassId, BlockStateFlagBit.FLUID), "Seagrass must classify as FLUID");
+        assertTrue(table.hasFlag(seagrassId, BlockStateFlagBit.TRANSLUCENT), "Seagrass must classify as TRANSLUCENT");
 
         // Waterlogged leaves MUST NOT be marked FLUID or TRANSLUCENT and MUST keep FOLIAGE_CANOPY + BIOME_TINTED
         assertFalse(table.hasFlag(wlOakId, BlockStateFlagBit.FLUID),

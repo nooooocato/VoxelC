@@ -39,7 +39,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.Fluids;
 import org.joml.Vector3fc;
 
 /**
@@ -529,9 +528,12 @@ public final class BlockMaterialRegistry {
                                 MaterialTable.WeightedVariantInput.blockAtlas(
                                         fluidSprite.getU0(), fluidSprite.getV0(),
                                         fluidSprite.getU1(), fluidSprite.getV1(), 0, 1));
-                        boolean isLava = state.getFluidState().getType().isSame(Fluids.LAVA);
-                        int fluidTintType = isLava ? MaterialEntryLayout.TINT_NONE : MaterialEntryLayout.TINT_WATER;
-                        int fluidTintIndex = isLava ? -1 : 0;
+                        boolean hasTint = fm.tintSource() != null;
+                        boolean biomeWaterTint = hasTint
+                                && ((fm.tintSource().color(state) & 0xFFFFFF) == 0xFFFFFF
+                                        || BlockStateDescriptorBaker.safeIsWaterTagged(state.getFluidState()));
+                        int fluidTintType = biomeWaterTint ? MaterialEntryLayout.TINT_WATER : MaterialEntryLayout.TINT_NONE;
+                        int fluidTintIndex = hasTint ? 0 : -1;
                         return new ResolvedFaceMaterial(
                                 fluidTintType, fluidTintIndex, emissive, lightEmission,
                                 fluidVar, null, null, List.of(fluidSprite));

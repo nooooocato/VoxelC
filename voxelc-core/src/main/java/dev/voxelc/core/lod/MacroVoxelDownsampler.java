@@ -47,6 +47,7 @@ public final class MacroVoxelDownsampler {
             float skyVis,
             int volumeAlbedoArgb,
             boolean isFluid,
+            boolean isTranslucentFluid,
             int topDrop4,
             boolean isGlass
     ) {
@@ -58,10 +59,10 @@ public final class MacroVoxelDownsampler {
                 int porosityAo, int emittedLight, float opacity, float skyVis, int volumeAlbedoArgb) {
             this(solid, materialId, sideMaterialId, topArgb, sideArgb,
                     topBiomeTinted, sideBiomeTinted, floraSplatted,
-                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, false, 0, false);
+                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, false, false, 0, false);
         }
 
-        /** Backward-compatible constructor defaulting {@code topDrop4 = 0, isGlass = false}. */
+        /** Backward-compatible constructor defaulting {@code isTranslucentFluid = isFluid, topDrop4 = 0, isGlass = false}. */
         public MacroCell(
                 boolean solid, int materialId, int sideMaterialId,
                 int topArgb, int sideArgb,
@@ -70,11 +71,23 @@ public final class MacroVoxelDownsampler {
                 boolean isFluid) {
             this(solid, materialId, sideMaterialId, topArgb, sideArgb,
                     topBiomeTinted, sideBiomeTinted, floraSplatted,
-                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, isFluid, 0, false);
+                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, isFluid, isFluid, 0, false);
+        }
+
+        /** Backward-compatible constructor defaulting {@code isTranslucentFluid = isFluid}. */
+        public MacroCell(
+                boolean solid, int materialId, int sideMaterialId,
+                int topArgb, int sideArgb,
+                boolean topBiomeTinted, boolean sideBiomeTinted, boolean floraSplatted,
+                int porosityAo, int emittedLight, float opacity, float skyVis, int volumeAlbedoArgb,
+                boolean isFluid, int topDrop4, boolean isGlass) {
+            this(solid, materialId, sideMaterialId, topArgb, sideArgb,
+                    topBiomeTinted, sideBiomeTinted, floraSplatted,
+                    porosityAo, emittedLight, opacity, skyVis, volumeAlbedoArgb, isFluid, isFluid, topDrop4, isGlass);
         }
 
         public static final MacroCell EMPTY = new MacroCell(
-                false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, 0, 0.0f, 1.0f, 0, false, 0, false);
+                false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, 0, 0.0f, 1.0f, 0, false, false, 0, false);
 
         /** Packs this cell into a single {@code R8G8B8A8_UNORM} {@code ClipmapVolume3D} texel. */
         public int toVolume3DTexelRgba8() {

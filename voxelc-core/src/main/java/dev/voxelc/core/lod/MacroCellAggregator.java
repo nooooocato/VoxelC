@@ -17,8 +17,8 @@ import java.util.Objects;
 public final class MacroCellAggregator {
 
     private static final int MAX_VOTE_BUCKETS = 16;
-    private static final float WATER_STILL_ALPHA = 0.74f;
-    private static final float WATER_STILL_MEAN_LUMA = 0.72f;
+    private static final float DEFAULT_FLUID_ALPHA = 0.74f;
+    private static final float DEFAULT_FLUID_MEAN_LUMA = 0.72f;
     private static final double WATER_ABSORPTION_BETA = 0.22;
     private static final int DEEP_SEABED_FALLBACK_ARGB = 0xFF4A5044;
 
@@ -52,7 +52,7 @@ public final class MacroCellAggregator {
                     copyAboveStates(snapshot, baseX, aboveY, baseZ, cellDim, aboveStates);
                     int waterDepth = 4;
                     int seabedRgb = DEEP_SEABED_FALLBACK_ARGB;
-                    if (lod >= 2 && containsFluid(cellStates, descriptors)) {
+                    if (lod >= 2 && containsTranslucentFluid(cellStates, descriptors)) {
                         long depthAndBed = probeWaterColumn(snapshot, descriptors, baseX, baseY, baseZ, cellDim);
                         waterDepth = (int) (depthAndBed >>> 32);
                         seabedRgb = (int) depthAndBed;
@@ -99,15 +99,24 @@ public final class MacroCellAggregator {
                 aboveHasFluid, waterDepthBlocks, seabedRgb);
     }
 
-    /** Computes Beer-Lambert column-attenuated Stream-0 water tint matching translucent LOD 0/1 ocean color. */
+    /** Computes Beer-Lambert column-attenuated Stream-0 water tint using default vanilla water alpha/luma. */
     static int beerLambertWaterTint(int waterTintArgb, int seabedRgb, int waterDepthBlocks) {
+        return beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks,
+                DEFAULT_FLUID_ALPHA, DEFAULT_FLUID_MEAN_LUMA);
+    }
+
+    /** Computes Beer-Lambert column-attenuated Stream-0 fluid tint from real baked sprite alpha and mean luma. */
+    static int beerLambertWaterTint(
+            int waterTintArgb, int seabedRgb, int waterDepthBlocks, float fluidAlpha, float fluidMeanLuma) {
+        float a = (fluidAlpha > 0.05f && fluidAlpha < 0.98f) ? fluidAlpha : DEFAULT_FLUID_ALPHA;
+        float luma = Math.clamp(fluidMeanLuma > 0.05f ? fluidMeanLuma : DEFAULT_FLUID_MEAN_LUMA, 0.20f, 1.0f);
         float seabedAtten = (float) Math.exp(-WATER_ABSORPTION_BETA * Math.max(1, waterDepthBlocks));
-        float sbScale = ((1.0f - WATER_STILL_ALPHA) * seabedAtten) / WATER_STILL_MEAN_LUMA;
+        float sbScale = ((1.0f - a) * seabedAtten) / luma;
         int tr = (waterTintArgb >>> 16) & 0xFF, tg = (waterTintArgb >>> 8) & 0xFF, tb = waterTintArgb & 0xFF;
         int sr = (seabedRgb >>> 16) & 0xFF, sg = (seabedRgb >>> 8) & 0xFF, sb = seabedRgb & 0xFF;
-        return packRgb(Math.round(WATER_STILL_ALPHA * tr + sbScale * sr),
-                Math.round(WATER_STILL_ALPHA * tg + sbScale * sg),
-                Math.round(WATER_STILL_ALPHA * tb + sbScale * sb));
+        return packRgb(Math.round(a * tr + sbScale * sr),
+                Math.round(a * tg + sbScale * sg),
+                Math.round(a * tb + sbScale * sb));
     }
 
     private static boolean copyCellStates(
@@ -135,10 +144,13 @@ public final class MacroCellAggregator {
         }
     }
 
-    private static boolean containsFluid(int[] stateIds, BlockStateDescriptorTable descriptors) {
+    private static boolean containsTranslucentFluid(int[] stateIds, BlockStateDescriptorTable descriptors) {
         for (int sid : stateIds) {
-            if (sid > 0 && BlockStateFlagBit.FLUID.isSet(descriptors.flags(sid))) {
-                return true;
+            if (sid > 0) {
+                int f = descriptors.flags(sid);
+                if (BlockStateFlagBit.FLUID.isSet(f) && BlockStateFlagBit.TRANSLUCENT.isSet(f)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -172,10 +184,16 @@ public final class MacroCellAggregator {
         final int[] topMats = new int[MAX_VOTE_BUCKETS], sideMats = new int[MAX_VOTE_BUCKETS];
         final int[] weights = new int[MAX_VOTE_BUCKETS];
         final boolean[] tinted = new boolean[MAX_VOTE_BUCKETS], grassSide = new boolean[MAX_VOTE_BUCKETS];
+        final boolean[] translucent = new boolean[MAX_VOTE_BUCKETS];
         int bucketCount, samples, topLayerCount, maxY = -1;
-        double rSum, gSum, bSum;
+        double rSum, gSum, bSum, aSum, rawLumaSum;
 
         void record(int topMat, int sideMat, boolean isTinted, boolean hasGrassSide, int weight, int argb, int y, boolean topLayer) {
+            record(topMat, sideMat, isTinted, hasGrassSide, false, weight, argb, argb, y, topLayer);
+        }
+
+        void record(int topMat, int sideMat, boolean isTinted, boolean hasGrassSide, boolean isTranslucent,
+                    int weight, int argb, int rawArgb, int y, boolean topLayer) {
             samples++;
             if (y > maxY) {
                 maxY = y;
@@ -186,11 +204,16 @@ public final class MacroCellAggregator {
             rSum += (argb >>> 16) & 0xFF;
             gSum += (argb >>> 8) & 0xFF;
             bSum += argb & 0xFF;
+            aSum += (rawArgb >>> 24) & 0xFF;
+            rawLumaSum += 0.2126 * ((rawArgb >>> 16) & 0xFF)
+                    + 0.7152 * ((rawArgb >>> 8) & 0xFF)
+                    + 0.0722 * (rawArgb & 0xFF);
             for (int i = 0; i < bucketCount; i++) {
                 if (topMats[i] == topMat && sideMats[i] == sideMat) {
                     weights[i] += weight;
                     tinted[i] |= isTinted;
                     grassSide[i] |= hasGrassSide;
+                    translucent[i] |= isTranslucent;
                     return;
                 }
             }
@@ -201,7 +224,16 @@ public final class MacroCellAggregator {
                 weights[i] = weight;
                 tinted[i] = isTinted;
                 grassSide[i] = hasGrassSide;
+                translucent[i] = isTranslucent;
             }
+        }
+
+        float avgAlphaNorm() {
+            return (float) ((aSum / Math.max(1, samples)) / 255.0);
+        }
+
+        float avgRawLumaNorm() {
+            return (float) ((rawLumaSum / Math.max(1, samples)) / 255.0);
         }
 
         int winner() {
@@ -297,8 +329,10 @@ public final class MacroCellAggregator {
             acc.canopy.record(topMat, sideMat, tinted, false, 1,
                     tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, foliageTintArgb) : rawArgb, y, topLayer);
         } else if (BlockStateFlagBit.FLUID.isSet(flags)) {
-            acc.fluid.record(topMat, sideMat, tinted, false, topLayer ? 2 : 1,
-                    tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, waterTintArgb) : rawArgb, y, topLayer);
+            boolean translucent = BlockStateFlagBit.TRANSLUCENT.isSet(flags);
+            acc.fluid.record(topMat, sideMat, tinted, false, translucent, topLayer ? 2 : 1,
+                    tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, waterTintArgb) : rawArgb,
+                    rawArgb, y, topLayer);
         } else if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags) || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)) {
             acc.addFlora(tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, grassTintArgb) : rawArgb,
                     descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
@@ -410,14 +444,17 @@ public final class MacroCellAggregator {
             boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb) {
         int w = acc.fluid.winner();
         boolean tinted = w >= 0 && acc.fluid.tinted[w];
+        boolean translucent = w >= 0 && acc.fluid.translucent[w];
         boolean exposedTop = (acc.fluid.maxY < acc.n - 1) || !aboveHasFluid;
-        int faceTint = tinted
-                ? (lodLevel >= 2 ? beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks) : waterTintArgb)
-                : 0xFFFFFFFF;
-        float op = Math.clamp(solidFill * 1.15f, 0.55f, 0.95f);
+        int faceTint = (tinted && translucent && lodLevel >= 2)
+                ? beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks,
+                        acc.fluid.avgAlphaNorm(), acc.fluid.avgRawLumaNorm())
+                : (tinted ? waterTintArgb : 0xFFFFFFFF);
+        float op = translucent ? Math.clamp(solidFill * 1.15f, 0.55f, 0.95f) : 1.0f;
         return new MacroVoxelDownsampler.MacroCell(true, w >= 0 ? acc.fluid.topMats[w] : 0,
                 w >= 0 ? acc.fluid.sideMats[w] : 0, faceTint, faceTint, tinted, tinted, false, 3, acc.maxEmit,
-                op, 1.0f - op * 0.5f, acc.fluid.avgArgb(), true, packCellDrop4(acc.n, acc.fluid.maxY, exposedTop), false);
+                op, translucent ? (1.0f - op * 0.5f) : 0.0f, acc.fluid.avgArgb(), true, translucent,
+                packCellDrop4(acc.n, acc.fluid.maxY, exposedTop), false);
     }
 
     private static MacroVoxelDownsampler.MacroCell buildSolidCell(CellAccum acc, float solidFill, int grassTintArgb) {

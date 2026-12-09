@@ -95,7 +95,7 @@ public final class MacroSectionMesher {
                         continue;
                     }
                     int sampledLight = st.accumulateLight(cell, x, y, z, dx, dy, dz, isTop);
-                    boolean routeStream1 = st.lodLevel == 1 && (cell.isFluid() || cell.isGlass());
+                    boolean routeStream1 = st.lodLevel == 1 && (cell.isTranslucentFluid() || cell.isGlass());
                     int matId = isTop ? cell.materialId() : cell.sideMaterialId();
                     int faceArgb = isTop ? cell.topArgb() : cell.sideArgb();
                     if (routeStream1 && s1Mask != null) {
@@ -231,22 +231,24 @@ public final class MacroSectionMesher {
             return false;
         }
         int nx = x + dx, ny = y + dy, nz = z + dz;
-        boolean selfTrans = st.lodLevel == 1 && (self.isFluid() || self.isGlass());
+        boolean selfTrans = st.lodLevel == 1 && (self.isTranslucentFluid() || self.isGlass());
         if (nx >= 0 && nx < st.activeDim && ny >= 0 && ny < st.activeDim && nz >= 0 && nz < st.activeDim) {
             MacroVoxelDownsampler.MacroCell nb = grid[(ny << 8) | (nz << 4) | nx];
             if (nb == null || !nb.solid()) {
                 return false;
             }
             int nbDrop = nb.topDrop4() & 7;
-            // Watertight topDrop3 occlusion: a shorter neighbor cannot occlude a taller cell's side or bottom face.
-            if (dy == 0 && nbDrop > selfDrop) {
+            // Watertight topDrop4 occlusion: a shorter or fluid-inset neighbor cannot occlude a taller cell's side/bottom.
+            if (dy == 0 && (nbDrop > selfDrop || (!self.isFluid() && (nb.topDrop4() & 8) != 0))) {
                 return false;
             }
             if (dy < 0 && nbDrop > 0) {
                 return false;
             }
-            boolean nbTrans = st.lodLevel == 1 && (nb.isFluid() || nb.isGlass());
-            return selfTrans ? (!nbTrans || (self.isFluid() == nb.isFluid() && self.isGlass() == nb.isGlass())) : !nbTrans;
+            boolean nbTrans = st.lodLevel == 1 && (nb.isTranslucentFluid() || nb.isGlass());
+            return selfTrans
+                    ? (!nbTrans || (self.isTranslucentFluid() == nb.isTranslucentFluid() && self.isGlass() == nb.isGlass()))
+                    : !nbTrans;
         }
         return st.snapshot != null && st.descriptors != null
                 && isHaloOccluded(st.snapshot, st.descriptors, self.isFluid(), self.isGlass(),
@@ -337,8 +339,8 @@ public final class MacroSectionMesher {
                 hasExposedWaterTop = true;
                 maxWaterTopSky = Math.max(maxWaterTopSky, sL);
             }
-            // Do not let LOD 1 Stream-1 water/glass top skylight pollute Stream-0 underwater seabed uniformLight.
-            if (!(lodLevel == 1 && (cell.isFluid() || cell.isGlass()))) {
+            // Do not let LOD 1 Stream-1 translucent water/glass top skylight pollute Stream-0 seabed uniformLight.
+            if (!(lodLevel == 1 && (cell.isTranslucentFluid() || cell.isGlass()))) {
                 int w = isTop ? 2 : 1;
                 if (sL > 0) {
                     skySum += (long) sL * w;

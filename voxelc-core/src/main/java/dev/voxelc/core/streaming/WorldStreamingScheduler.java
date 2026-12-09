@@ -153,6 +153,36 @@ public final class WorldStreamingScheduler {
     private int cachedDirtyCamZ = Integer.MIN_VALUE;
     private int cachedDirtyMaxDist = Integer.MIN_VALUE;
     private int cachedInRangeDirty;
+    private long cachedHasInRangeVersion = Long.MIN_VALUE;
+    private int cachedHasInRangeCamX = Integer.MIN_VALUE;
+    private int cachedHasInRangeCamZ = Integer.MIN_VALUE;
+    private int cachedHasInRangeMaxDist = Integer.MIN_VALUE;
+    private boolean cachedHasInRangeDirty;
+
+    /** Short-circuiting check for whether any {@code STATE_DIRTY} section lies within streaming range. */
+    public boolean hasInRangeDirty() {
+        int totalDirty = residency.dirtyCount();
+        if (totalDirty == 0) {
+            return false;
+        }
+        if (maxStreamingDistanceSections == Integer.MAX_VALUE) {
+            return true;
+        }
+        long ver = residency.dirtyVersion();
+        if (ver == cachedHasInRangeVersion
+                && camSecX == cachedHasInRangeCamX
+                && camSecZ == cachedHasInRangeCamZ
+                && maxStreamingDistanceSections == cachedHasInRangeMaxDist) {
+            return cachedHasInRangeDirty;
+        }
+        boolean found = residency.hasDirtyWithinChebyshevXz(camSecX, camSecZ, maxStreamingDistanceSections);
+        cachedHasInRangeVersion = ver;
+        cachedHasInRangeCamX = camSecX;
+        cachedHasInRangeCamZ = camSecZ;
+        cachedHasInRangeMaxDist = maxStreamingDistanceSections;
+        cachedHasInRangeDirty = found;
+        return found;
+    }
 
     /** Returns the number of {@code STATE_DIRTY} sections currently within {@code maxStreamingDistanceSections}. */
     public int inRangeDirtyCount() {

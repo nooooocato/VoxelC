@@ -191,13 +191,18 @@ loom {
     splitEnvironmentSourceSets()
 
     runs {
+        def baseClientVmArgs = [
+                '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
+                '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
+        ]
         client {
-            vmArgs '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
-                    '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
+            List<String> clientVmArgs = new ArrayList<>(baseClientVmArgs)
             if (withAgent) {
                 property('voxelc.shaderDir', liveShaderDir)
-                vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
+                clientVmArgs.add("-Xbootclasspath/a:${bootApiJar}")
+                clientVmArgs.add("-javaagent:${agentJarPath}")
             }
+            vmArgs clientVmArgs
             def clientAddMods = buildAddModsArg(withAgent || automationEnabled || withDebugHarness)
             if (!clientAddMods.isEmpty()) {
                 property('fabric.addMods', clientAddMods)
@@ -210,9 +215,13 @@ loom {
             if (!agentAddMods.isEmpty()) {
                 runCfg.property('fabric.addMods', agentAddMods)
             }
-            if (!withAgent) {
-                runCfg.vmArgs "-Xbootclasspath/a:${bootApiJar}", "-javaagent:${agentJarPath}"
-            }
+            // Fabric Loom's runCfg.vmArgs(...) replaces inherited vmArgs rather than appending;
+            // pass the full baseClientVmArgs list plus boot/agent flags so -Xmx8G,
+            // -XX:+AllowEnhancedClassRedefinition, and --add-modules=jdk.incubator.vector always stay active.
+            List<String> fullVmArgs = new ArrayList<>(baseClientVmArgs)
+            fullVmArgs.add("-Xbootclasspath/a:${bootApiJar}")
+            fullVmArgs.add("-javaagent:${agentJarPath}")
+            runCfg.vmArgs fullVmArgs
         }
         clientWithAgent {
             inherit client

@@ -39,9 +39,9 @@ public final class CowSectionStreamDriver {
     /** Maximum COW snapshots captured on the main client thread per frame. */
     public static final int DEFAULT_MAX_SNAPSHOTS_PER_FRAME = 32;
     /** Minimum COW snapshots guaranteed per frame before enforcing the main-thread capture time budget. */
-    private static final int MIN_SNAPSHOTS_PER_FRAME = 4;
-    /** Soft main-thread COW snapshot capture time budget ({@code 1.25 ms}) preventing 10+ ms spikes. */
-    private static final long MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS = 1_250_000L;
+    private static final int MIN_SNAPSHOTS_PER_FRAME = 2;
+    /** Soft main-thread COW snapshot capture time budget ({@code 0.45 ms}) keeping RT p99 well under 1.5 ms. */
+    private static final long MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS = 450_000L;
 
     private static final int[] FACE_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] FACE_DY = {0, 0, 1, -1, 0, 0};

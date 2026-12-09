@@ -513,6 +513,26 @@ public final class ChunkResidencyTable {
     }
 
     /** Visits every {@code STATE_DIRTY} entry sequentially in {@code O(dirtyCount)} with zero allocations. */
+    /** Returns {@code true} if at least one {@code STATE_DIRTY} section lies within {@code maxChebDist} XZ chunks. */
+    public boolean hasDirtyWithinChebyshevXz(int camSecX, int camSecZ, int maxChebDist) {
+        drainPendingWorkerEvents();
+        int count = dirtyCount;
+        if (count == 0) {
+            return false;
+        }
+        int[] list = dirtySlotList;
+        long[] keyArr = keys;
+        for (int i = 0; i < count; i++) {
+            long key = keyArr[list[i]];
+            int sx = unpackX(key);
+            int sz = unpackZ(key);
+            if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void forEachDirty(DirtyEntryVisitor visitor) {
         drainPendingWorkerEvents();
         int count = dirtyCount;

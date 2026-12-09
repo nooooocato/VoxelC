@@ -255,19 +255,22 @@ public final class SectionVisibilityTraverser {
             boolean allVis = (visMask == SectionVisibilityBuilder.ALL_VISIBLE)
                     || (enteredFaces == ALL_FACES_MASK);
 
-            for (int outDir = 0; outDir < 6; outDir++) {
-                if (isBacktrackingTowardCamera(outDir, sx, sy, sz, camSecX, camSecY, camSecZ)) {
-                    continue;
-                }
+            int outMask = ((sx >= camSecX && lx < maxLx) ? 1 : 0)
+                    | ((sx <= camSecX && lx > minLx) ? 2 : 0)
+                    | ((sy >= camSecY && ly < maxLy) ? 4 : 0)
+                    | ((sy <= camSecY && ly > minLy) ? 8 : 0)
+                    | ((sz >= camSecZ && lz < maxLz) ? 16 : 0)
+                    | ((sz <= camSecZ && lz > minLz) ? 32 : 0);
+
+            while (outMask != 0) {
+                int outDir = Integer.numberOfTrailingZeros(outMask);
+                outMask &= outMask - 1;
                 if (!allVis && !canSeeThroughAnyFace(visMask, enteredFaces, outDir)) {
                     continue;
                 }
                 int nlx = lx + DX[outDir];
                 int nly = ly + DY[outDir];
                 int nlz = lz + DZ[outDir];
-                if (nlx < minLx || nlx > maxLx || nlz < minLz || nlz > maxLz || nly < minLy || nly > maxLy) {
-                    continue;
-                }
                 int nIdx = idx + D_IDX[outDir];
                 int nSlot = slotWindow[nIdx];
                 if (nSlot == CELL_OPAQUE_EMPTY) {
@@ -663,19 +666,6 @@ public final class SectionVisibilityTraverser {
             dst[base + 2] = nz;
             dst[base + 3] = d + bias;
         }
-    }
-
-    private static boolean isBacktrackingTowardCamera(
-            int outDir, int sx, int sy, int sz, int camSecX, int camSecY, int camSecZ) {
-        return switch (outDir) {
-            case 0 -> sx < camSecX;
-            case 1 -> sx > camSecX;
-            case 2 -> sy < camSecY;
-            case 3 -> sy > camSecY;
-            case 4 -> sz < camSecZ;
-            case 5 -> sz > camSecZ;
-            default -> false;
-        };
     }
 
     private void ensureSlotCapacity(int bound) {

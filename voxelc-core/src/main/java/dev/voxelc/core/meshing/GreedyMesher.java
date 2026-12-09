@@ -36,6 +36,26 @@ public final class GreedyMesher {
     private static final class MeshScratch {
         final boolean[] exposed = new boolean[VoxelCoords.CORE_VOLUME];
         final long[] sliceKeys = new long[SIZE * SIZE];
+        int[] packedWords = new int[4096 * 2];
+
+        void ensureWordCapacity(int neededInts) {
+            if (packedWords.length < neededInts) {
+                packedWords = new int[Math.max(neededInts, packedWords.length * 2)];
+            }
+        }
+    }
+
+    private static final byte[] EMPTY_BYTES = new byte[0];
+
+    /**
+     * Zero-object-overhead Stream 0 greedy-mesh result writing packed 8-byte {@code QuadData}
+     * words straight into a single little-endian {@code byte[]}.
+     */
+    public record PackedBytesResult(
+            byte[] voxelQuadBytes,
+            int quadCount,
+            int[] dirEnds
+    ) {
     }
 
     private static final ThreadLocal<MeshScratch> SCRATCH = ThreadLocal.withInitial(MeshScratch::new);
@@ -128,50 +148,169 @@ public final class GreedyMesher {
         int[] dirEnds = new int[6];
 
         for (QuadDirection dir : QuadDirection.values()) {
-            int nx = dir.normalX();
-            int ny = dir.normalY();
-            int nz = dir.normalZ();
-            int tux = dir.tangentUX();
-            int tuy = dir.tangentUY();
-            int tuz = dir.tangentUZ();
-            int tvx = dir.tangentVX();
-            int tvy = dir.tangentVY();
-            int tvz = dir.tangentVZ();
-
             for (int slice = 0; slice < SIZE; slice++) {
-                boolean anyInSlice = false;
-                for (int v = 0; v < SIZE; v++) {
-                    for (int u = 0; u < SIZE; u++) {
-                        int x = coordAlongAxis(nx, slice) + u * tux + v * tvx;
-                        int y = coordAlongAxis(ny, slice) + u * tuy + v * tvy;
-                        int z = coordAlongAxis(nz, slice) + u * tuz + v * tvz;
-                        int cell = v * SIZE + u;
-                        int coreIdx = VoxelCoords.coreIndex(x, y, z);
-                        if (!exposed[coreIdx] || solid[VoxelCoords.paddedIndex(x + nx, y + ny, z + nz)]) {
-                            sliceKeys[cell] = 0L;
-                            continue;
-                        }
-                        SectionSnapshot.FaceMaterial mat = snapshot.materialResolver().resolve(x, y, z, dir);
-                        materialQueries++;
-                        int ao0 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 0);
-                        int ao1 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 1);
-                        int ao2 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 2);
-                        int ao3 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 3);
-                        int packedAo = QuadData.packCornerAo(ao0, ao1, ao2, ao3);
-                        boolean centerOcc = aoSolid[VoxelCoords.paddedIndex(x + nx, y + ny, z + nz)];
-                        sliceKeys[cell] = buildMergeKey(mat, packedAo, centerOcc);
-                        anyInSlice = true;
-                    }
+                int queries = fillSliceKeys(snapshot, solid, aoSolid, lightBlocking, exposed, dir, slice, sliceKeys);
+                if (queries > 0) {
+                    materialQueries += queries;
+                    greedyMergeSlice(sliceKeys, dir, slice, quads);
                 }
-                if (!anyInSlice) {
-                    continue;
-                }
-                greedyMergeSlice(sliceKeys, dir, slice, quads);
             }
             dirEnds[dir.dir()] = quads.size();
         }
 
         return new MeshResult(Collections.unmodifiableList(quads), occupancy, buriedSkipped, materialQueries, dirEnds);
+    }
+
+    /**
+     * Greedily meshes all exposed Stream 0 faces in {@code snapshot} directly into packed
+     * little-endian {@code byte[]} without allocating per-quad {@link QuadData} records.
+     */
+    public static PackedBytesResult meshToPackedBytes(SectionSnapshot snapshot) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        int[] dirEnds = new int[6];
+        if (snapshot.solidVoxelCount() <= 0) {
+            return new PackedBytesResult(EMPTY_BYTES, 0, dirEnds);
+        }
+
+        boolean[] solid = snapshot.solidOpaque();
+        boolean[] aoSolid = snapshot.aoSolid();
+        boolean[] lightBlocking = snapshot.lightBlocking();
+        MeshScratch scratch = SCRATCH.get();
+        boolean[] exposed = scratch.exposed;
+        Arrays.fill(exposed, false);
+
+        for (int y = 0; y < SIZE; y++) {
+            for (int z = 0; z < SIZE; z++) {
+                for (int x = 0; x < SIZE; x++) {
+                    if (solid[VoxelCoords.paddedIndex(x, y, z)] && !isBuried(solid, x, y, z)) {
+                        exposed[VoxelCoords.coreIndex(x, y, z)] = true;
+                    }
+                }
+            }
+        }
+
+        long[] sliceKeys = scratch.sliceKeys;
+        int quadCount = 0;
+        for (QuadDirection dir : QuadDirection.values()) {
+            for (int slice = 0; slice < SIZE; slice++) {
+                if (fillSliceKeys(snapshot, solid, aoSolid, lightBlocking, exposed, dir, slice, sliceKeys) > 0) {
+                    quadCount = greedyMergeSlicePacked(sliceKeys, dir, slice, scratch, quadCount);
+                }
+            }
+            dirEnds[dir.dir()] = quadCount;
+        }
+
+        if (quadCount == 0) {
+            return new PackedBytesResult(EMPTY_BYTES, 0, dirEnds);
+        }
+        int byteLen = quadCount * QuadData.BYTE_SIZE;
+        byte[] bytes = new byte[byteLen];
+        int[] words = scratch.packedWords;
+        for (int i = 0; i < quadCount; i++) {
+            int w0 = words[i * 2];
+            int w1 = words[i * 2 + 1];
+            int off = i * 8;
+            bytes[off] = (byte) w0;
+            bytes[off + 1] = (byte) (w0 >>> 8);
+            bytes[off + 2] = (byte) (w0 >>> 16);
+            bytes[off + 3] = (byte) (w0 >>> 24);
+            bytes[off + 4] = (byte) w1;
+            bytes[off + 5] = (byte) (w1 >>> 8);
+            bytes[off + 6] = (byte) (w1 >>> 16);
+            bytes[off + 7] = (byte) (w1 >>> 24);
+        }
+        return new PackedBytesResult(bytes, quadCount, dirEnds);
+    }
+
+    private static int fillSliceKeys(
+            SectionSnapshot snapshot, boolean[] solid, boolean[] aoSolid, boolean[] lightBlocking,
+            boolean[] exposed, QuadDirection dir, int slice, long[] sliceKeys) {
+        int nx = dir.normalX(), ny = dir.normalY(), nz = dir.normalZ();
+        int tux = dir.tangentUX(), tuy = dir.tangentUY(), tuz = dir.tangentUZ();
+        int tvx = dir.tangentVX(), tvy = dir.tangentVY(), tvz = dir.tangentVZ();
+        int queries = 0;
+        for (int v = 0; v < SIZE; v++) {
+            for (int u = 0; u < SIZE; u++) {
+                int x = coordAlongAxis(nx, slice) + u * tux + v * tvx;
+                int y = coordAlongAxis(ny, slice) + u * tuy + v * tvy;
+                int z = coordAlongAxis(nz, slice) + u * tuz + v * tvz;
+                int cell = v * SIZE + u;
+                if (!exposed[VoxelCoords.coreIndex(x, y, z)]
+                        || solid[VoxelCoords.paddedIndex(x + nx, y + ny, z + nz)]) {
+                    sliceKeys[cell] = 0L;
+                    continue;
+                }
+                SectionSnapshot.FaceMaterial mat = snapshot.materialResolver().resolve(x, y, z, dir);
+                queries++;
+                int ao0 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 0);
+                int ao1 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 1);
+                int ao2 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 2);
+                int ao3 = cornerAo(aoSolid, lightBlocking, x + nx, y + ny, z + nz, dir, 3);
+                int packedAo = ao0 | (ao1 << 2) | (ao2 << 4) | (ao3 << 6);
+                boolean centerOcc = aoSolid[VoxelCoords.paddedIndex(x + nx, y + ny, z + nz)];
+                sliceKeys[cell] = buildMergeKey(mat, packedAo, centerOcc);
+            }
+        }
+        return queries;
+    }
+
+    private static int findMergeWidth(long[] sliceKeys, int v, int u, long key) {
+        int width = 1;
+        int row = v * SIZE;
+        while (u + width < SIZE && sliceKeys[row + u + width] == key) {
+            width++;
+        }
+        return width;
+    }
+
+    private static int findMergeHeightAndClear(long[] sliceKeys, int v, int u, int width, long key) {
+        int height = 1;
+        outer:
+        while (v + height < SIZE) {
+            int row = (v + height) * SIZE + u;
+            for (int du = 0; du < width; du++) {
+                if (sliceKeys[row + du] != key) {
+                    break outer;
+                }
+            }
+            height++;
+        }
+        for (int dv = 0; dv < height; dv++) {
+            int row = (v + dv) * SIZE + u;
+            for (int du = 0; du < width; du++) {
+                sliceKeys[row + du] = 0L;
+            }
+        }
+        return height;
+    }
+
+    private static int greedyMergeSlicePacked(
+            long[] sliceKeys, QuadDirection dir, int slice, MeshScratch scratch, int quadCount) {
+        int dirId = dir.dir();
+        for (int v = 0; v < SIZE; v++) {
+            for (int u = 0; u < SIZE; u++) {
+                long key = sliceKeys[v * SIZE + u];
+                if (key == 0L) {
+                    continue;
+                }
+                int width = findMergeWidth(sliceKeys, v, u, key);
+                int height = findMergeHeightAndClear(sliceKeys, v, u, width, key);
+                int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
+                int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
+                int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
+                int packedAo = (int) ((key >>> 26) & 0xFF);
+                int w0 = QuadData.packWord0Raw(x, y, z, width, height, dirId, packedAo, (key & KEY_BIOME_TINT) != 0L);
+                int w1 = QuadData.packWord1Raw(
+                        (int) (key & 0xFFFFL), (key & KEY_CENTER_OCCLUDED) != 0L, false, 0,
+                        (int) ((key >>> 18) & 0xFF));
+                int writeIdx = quadCount * 2;
+                scratch.ensureWordCapacity(writeIdx + 2);
+                scratch.packedWords[writeIdx] = w0;
+                scratch.packedWords[writeIdx + 1] = w1;
+                quadCount++;
+            }
+        }
+        return quadCount;
     }
 
     private static boolean isBuried(boolean[] solid, int x, int y, int z) {
@@ -225,26 +364,8 @@ public final class GreedyMesher {
                 if (key == 0L) {
                     continue;
                 }
-                int width = 1;
-                while (u + width < SIZE && sliceKeys[v * SIZE + (u + width)] == key) {
-                    width++;
-                }
-                int height = 1;
-                outer:
-                while (v + height < SIZE) {
-                    for (int du = 0; du < width; du++) {
-                        if (sliceKeys[(v + height) * SIZE + (u + du)] != key) {
-                            break outer;
-                        }
-                    }
-                    height++;
-                }
-                for (int dv = 0; dv < height; dv++) {
-                    for (int du = 0; du < width; du++) {
-                        sliceKeys[(v + dv) * SIZE + (u + du)] = 0L;
-                    }
-                }
-
+                int width = findMergeWidth(sliceKeys, v, u, key);
+                int height = findMergeHeightAndClear(sliceKeys, v, u, width, key);
                 int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
                 int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
                 int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();

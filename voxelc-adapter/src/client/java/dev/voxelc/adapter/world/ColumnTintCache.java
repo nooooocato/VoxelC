@@ -25,6 +25,35 @@ final class ColumnTintCache {
         Arrays.fill(waterRgb, UNSET_WATER);
     }
 
+    int lookupWater(int lx, int lz) {
+        return ((lx | lz) >= 0 && lx < 16 && lz < 16) ? waterRgb[(lz << 4) | lx] : UNSET_WATER;
+    }
+
+    void putWater(int lx, int lz, int rgb) {
+        if ((lx | lz) >= 0 && lx < 16 && lz < 16) {
+            waterRgb[(lz << 4) | lx] = rgb & 0xFFFFFF;
+        }
+    }
+
+    int lookupBlockTint(int lx, int lz, Object stateIdentity, int tintIndex, boolean foliageTint) {
+        if ((lx | lz) < 0 || lx >= 16 || lz >= 16) {
+            return Integer.MIN_VALUE;
+        }
+        int col = (lz << 4) | lx;
+        int tag = ((tintIndex + 1) << 1) | (foliageTint ? 1 : 0) | 0x10000;
+        return (blockStateKey[col] == stateIdentity && blockTag[col] == tag)
+                ? blockRgb[col] : Integer.MIN_VALUE;
+    }
+
+    void putBlockTint(int lx, int lz, Object stateIdentity, int tintIndex, boolean foliageTint, int rgb) {
+        if ((lx | lz) >= 0 && lx < 16 && lz < 16) {
+            int col = (lz << 4) | lx;
+            blockStateKey[col] = stateIdentity;
+            blockTag[col] = ((tintIndex + 1) << 1) | (foliageTint ? 1 : 0) | 0x10000;
+            blockRgb[col] = rgb;
+        }
+    }
+
     int getOrComputeWater(int lx, int lz, IntSupplier supplier) {
         if ((lx | lz) < 0 || lx >= 16 || lz >= 16) {
             return supplier.getAsInt();

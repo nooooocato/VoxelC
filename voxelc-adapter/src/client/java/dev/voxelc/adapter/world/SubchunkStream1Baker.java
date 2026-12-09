@@ -28,7 +28,7 @@ final class SubchunkStream1Baker {
     private SubchunkStream1Baker() {
     }
 
-    static void bakeStaticCell(
+    static void bakeStaticCellFromBuffer(
             SubchunkExtractor.SubchunkSource source,
             CompiledLodTable lodTable,
             SubchunkExtractor.BlockClassification bc,
@@ -38,7 +38,8 @@ final class SubchunkStream1Baker {
             int pIdx,
             String blockId,
             Set<String> blockTags,
-            List<SubchunkExtractor.StaticModelQuad> modelQuads,
+            QuadLodBaker.InputQuadBuffer cellBuf,
+            int[] idxScratch,
             boolean[] volumetricCutout,
             boolean[] glassFullCube,
             byte[] shellDepth,
@@ -47,40 +48,38 @@ final class SubchunkStream1Baker {
             byte[] vineBelowCount,
             Stream1QuadList.Builder stream1Builder
     ) {
+        int count = cellBuf.size();
+        if (count == 0) {
+            return;
+        }
         if (lodTable.isDisabledBlock(blockId, blockTags)) {
-            List<QuadLodBaker.InputQuad> disabledInputs = toBakerInputs(modelQuads);
-            emitCapped(stream1Builder, QuadLodBaker.bakeCellQuadsWithSidecars(
+            QuadLodBaker.bakeCellQuadsInto(
                     lodTable,
                     new CompiledLodTable.MatchInput(blockId, blockTags, ModelPrototype.UNKNOWN, "CUTOUT", false, false, 0),
-                    x, y, z, 0, false, disabledInputs));
+                    x, y, z, 0, 0, 0, false, cellBuf, null, count, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
             return;
         }
 
         ModelPrototype proto = source.modelPrototype(x, y, z);
         if (bc.volumetricCutout() || proto == ModelPrototype.CUBE_VOLUMETRIC) {
             for (int depth = 0; depth < PhysicalCutoutLodClassifier.STATIC_CULL_MIN_DEPTH; depth++) {
-                List<QuadLodBaker.InputQuad> depthInputs = null;
-                for (SubchunkExtractor.StaticModelQuad mq : modelQuads) {
+                int selCount = 0;
+                for (int i = 0; i < count; i++) {
                     int faceDepth = PhysicalCutoutLodClassifier.volumetricFaceDepth(
-                            mq.cardinalHint(), x, y, z, pIdx, volumetricCutout, shellDepth, solidOpaque);
-                    if (faceDepth != depth) {
-                        continue;
+                            cellBuf.cardinalHint(i), x, y, z, pIdx, volumetricCutout, shellDepth, solidOpaque);
+                    if (faceDepth == depth) {
+                        idxScratch[selCount++] = i;
                     }
-                    if (depthInputs == null) {
-                        depthInputs = new ArrayList<>();
-                    }
-                    depthInputs.add(mq.toBakerInput());
                 }
-                if (depthInputs != null) {
-                    emitLayerGroups(
+                if (selCount > 0) {
+                    emitLayerGroupsBuf(
                             lodTable, blockId, blockTags, ModelPrototype.CUBE_VOLUMETRIC,
-                            depth, 0, 0, 0, false, x, y, z, depthInputs, stream1Builder);
+                            depth, 0, 0, 0, false, x, y, z, cellBuf, idxScratch, selCount, stream1Builder);
                 }
             }
             return;
         }
 
-        List<QuadLodBaker.InputQuad> inputs = toBakerInputs(modelQuads);
         if (bc.blocksMotion()
                 && !bc.blockEntity()
                 && proto != ModelPrototype.CROSS
@@ -89,36 +88,37 @@ final class SubchunkStream1Baker {
                 && proto != ModelPrototype.FIRE_MULTIPLANE) {
             ModelPrototype fallback = proto == ModelPrototype.UNKNOWN
                     ? QuadLodBaker.inferBakedFallbackPrototype(
-                            inputs, x, y, z, true, false, bc.lightEmission() > 0)
+                            cellBuf, x, y, z, true, false, bc.lightEmission() > 0)
                     : proto;
             if (fallback == ModelPrototype.CUBE_GLASS) {
-                List<QuadLodBaker.InputQuad> outerInputs = null;
-                List<QuadLodBaker.InputQuad> innerInputs = null;
                 int residentMask = source.residentNeighborMask();
-                for (SubchunkExtractor.StaticModelQuad mq : modelQuads) {
+                int outerCount = 0;
+                for (int i = 0; i < count; i++) {
                     int faceDepth = PhysicalCutoutLodClassifier.glassFaceDepth(
-                            mq.cardinalHint(), x, y, z, glassFullCube, solidOpaque, residentMask);
+                            cellBuf.cardinalHint(i), x, y, z, glassFullCube, solidOpaque, residentMask);
                     if (faceDepth == 0) {
-                        if (outerInputs == null) {
-                            outerInputs = new ArrayList<>();
-                        }
-                        outerInputs.add(mq.toBakerInput());
-                    } else {
-                        if (innerInputs == null) {
-                            innerInputs = new ArrayList<>();
-                        }
-                        innerInputs.add(mq.toBakerInput());
+                        idxScratch[outerCount++] = i;
                     }
                 }
-                if (outerInputs != null) {
-                    emitLayerGroups(
+                if (outerCount > 0) {
+                    emitLayerGroupsBuf(
                             lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
-                            0, 0, 0, 0, false, x, y, z, outerInputs, stream1Builder);
+                            0, 0, 0, 0, false, x, y, z, cellBuf, idxScratch, outerCount, stream1Builder);
                 }
-                if (innerInputs != null) {
-                    emitLayerGroups(
-                            lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
-                            1, 0, 0, 0, false, x, y, z, innerInputs, stream1Builder);
+                if (outerCount < count) {
+                    int innerCount = 0;
+                    for (int i = 0; i < count; i++) {
+                        int faceDepth = PhysicalCutoutLodClassifier.glassFaceDepth(
+                                cellBuf.cardinalHint(i), x, y, z, glassFullCube, solidOpaque, residentMask);
+                        if (faceDepth != 0) {
+                            idxScratch[innerCount++] = i;
+                        }
+                    }
+                    if (innerCount > 0) {
+                        emitLayerGroupsBuf(
+                                lodTable, blockId, blockTags, ModelPrototype.CUBE_GLASS,
+                                1, 0, 0, 0, false, x, y, z, cellBuf, idxScratch, innerCount, stream1Builder);
+                    }
                 }
                 return;
             }
@@ -127,7 +127,7 @@ final class SubchunkStream1Baker {
 
         if (proto == ModelPrototype.UNKNOWN && !bc.blocksMotion() && !bc.blockEntity()) {
             proto = QuadLodBaker.inferBakedFallbackPrototype(
-                    inputs, x, y, z, false, false, bc.lightEmission() > 0);
+                    cellBuf, x, y, z, false, false, bc.lightEmission() > 0);
         }
         int coreIdx = VoxelCoords.coreIndex(x, y, z);
         int vineRank = vineRankFromTop[coreIdx] & 0xFF;
@@ -139,14 +139,19 @@ final class SubchunkStream1Baker {
                 && !bc.blocksMotion()
                 && !bc.blockEntity()
                 && !inVerticalColumn
-                && PhysicalCutoutLodClassifier.isSolidBackedOverlay(modelQuads.getFirst(), x, y, z, solidOpaque)) {
+                && PhysicalCutoutLodClassifier.isSolidBackedOverlay(
+                        cellBuf.cardinalHint(0),
+                        cellBuf.p0x(0), cellBuf.p0y(0), cellBuf.p0z(0),
+                        cellBuf.p1x(0), cellBuf.p1y(0), cellBuf.p1z(0),
+                        cellBuf.p3x(0), cellBuf.p3y(0), cellBuf.p3z(0),
+                        x, y, z, solidOpaque)) {
             proto = ModelPrototype.PARTIAL_OVERLAY;
         }
         int topY = Math.min(15, y + vineRank);
         int strandHash = ((((x & 0xF) << 4) | (z & 0xF)) ^ (topY * 31)) & 0x3F;
-        emitLayerGroups(
+        emitLayerGroupsBuf(
                 lodTable, blockId, blockTags, proto,
-                0, vineRank, vineBelow, strandHash, isChain1d, x, y, z, inputs, stream1Builder);
+                0, vineRank, vineBelow, strandHash, isChain1d, x, y, z, cellBuf, null, count, stream1Builder);
     }
 
     private static boolean isTaperedVerticalCone(String blockId) {
@@ -164,15 +169,7 @@ final class SubchunkStream1Baker {
                 0, 0, 0, 0, false, List.of(mq.toBakerInput())).getFirst();
     }
 
-    private static List<QuadLodBaker.InputQuad> toBakerInputs(List<SubchunkExtractor.StaticModelQuad> modelQuads) {
-        List<QuadLodBaker.InputQuad> inputs = new ArrayList<>(modelQuads.size());
-        for (SubchunkExtractor.StaticModelQuad mq : modelQuads) {
-            inputs.add(mq.toBakerInput());
-        }
-        return inputs;
-    }
-
-    private static void emitLayerGroups(
+    private static void emitLayerGroupsBuf(
             CompiledLodTable lodTable,
             String blockId,
             Set<String> blockTags,
@@ -185,18 +182,21 @@ final class SubchunkStream1Baker {
             int x,
             int y,
             int z,
-            List<QuadLodBaker.InputQuad> inputs,
+            QuadLodBaker.InputQuadBuffer cellBuf,
+            int[] selectedIndices,
+            int count,
             Stream1QuadList.Builder stream1Builder
     ) {
-        if (inputs.isEmpty()) {
+        if (count <= 0) {
             return;
         }
-        int firstLayer = inputs.getFirst().renderLayer();
-        boolean firstEmissive = inputs.getFirst().emissive();
+        int i0 = selectedIndices != null ? selectedIndices[0] : 0;
+        int firstLayer = cellBuf.renderLayer(i0);
+        boolean firstEmissive = cellBuf.emissive(i0);
         boolean homogeneous = true;
-        for (int i = 1; i < inputs.size(); i++) {
-            QuadLodBaker.InputQuad q = inputs.get(i);
-            if (q.renderLayer() != firstLayer || q.emissive() != firstEmissive) {
+        for (int i = 1; i < count; i++) {
+            int qi = selectedIndices != null ? selectedIndices[i] : i;
+            if (cellBuf.renderLayer(qi) != firstLayer || cellBuf.emissive(qi) != firstEmissive) {
                 homogeneous = false;
                 break;
             }
@@ -204,43 +204,32 @@ final class SubchunkStream1Baker {
         if (homogeneous) {
             CompiledLodTable.MatchInput match = new CompiledLodTable.MatchInput(
                     blockId, blockTags, prototype, renderLayerName(firstLayer), firstEmissive, isChain1d, shellDepth);
-            emitCapped(stream1Builder, QuadLodBaker.bakeCellQuadsWithSidecars(
+            QuadLodBaker.bakeCellQuadsInto(
                     lodTable, match, x, y, z,
-                    verticalRank, verticalRemaining, verticalStrandHash, isChain1d, inputs));
+                    verticalRank, verticalRemaining, verticalStrandHash, isChain1d,
+                    cellBuf, selectedIndices, count, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
             return;
         }
+        int[] subIdx = new int[count];
         for (int layer = 0; layer <= GeneralQuadLayout.LAYER_TRANSLUCENT; layer++) {
             for (int em = 0; em < 2; em++) {
                 boolean emissive = em == 1;
-                List<QuadLodBaker.InputQuad> group = null;
-                for (QuadLodBaker.InputQuad q : inputs) {
-                    if (q.renderLayer() == layer && q.emissive() == emissive) {
-                        if (group == null) {
-                            group = new ArrayList<>();
-                        }
-                        group.add(q);
+                int subCount = 0;
+                for (int i = 0; i < count; i++) {
+                    int qi = selectedIndices != null ? selectedIndices[i] : i;
+                    if (cellBuf.renderLayer(qi) == layer && cellBuf.emissive(qi) == emissive) {
+                        subIdx[subCount++] = qi;
                     }
                 }
-                if (group != null) {
+                if (subCount > 0) {
                     CompiledLodTable.MatchInput match = new CompiledLodTable.MatchInput(
                             blockId, blockTags, prototype, renderLayerName(layer), emissive, isChain1d, shellDepth);
-                    emitCapped(stream1Builder, QuadLodBaker.bakeCellQuadsWithSidecars(
+                    QuadLodBaker.bakeCellQuadsInto(
                             lodTable, match, x, y, z,
-                            verticalRank, verticalRemaining, verticalStrandHash, isChain1d, group));
+                            verticalRank, verticalRemaining, verticalStrandHash, isChain1d,
+                            cellBuf, subIdx, subCount, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
                 }
             }
-        }
-    }
-
-    private static void emitCapped(
-            Stream1QuadList.Builder stream1Builder,
-            List<QuadLodBaker.BakedQuadEntry> baked
-    ) {
-        for (QuadLodBaker.BakedQuadEntry entry : baked) {
-            if (stream1Builder.size() >= SubchunkExtractor.MAX_STREAM1_QUADS) {
-                break;
-            }
-            stream1Builder.addEntry(entry);
         }
     }
 

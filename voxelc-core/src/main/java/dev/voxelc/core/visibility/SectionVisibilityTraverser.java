@@ -44,7 +44,7 @@ public final class SectionVisibilityTraverser {
     private static final int CELL_OPAQUE_EMPTY = -2;
     private static final int BIT_QUEUED = 0x40;
     private static final int ALL_FACES_MASK = 0x3F;
-    private static final int FAR_CULL_BATCH_SIZE = 64;
+    private static final int FAR_CULL_BATCH_SIZE = 512;
 
     // Canonical QuadDirection order: 0=EAST(+X), 1=WEST(-X), 2=UP(+Y), 3=DOWN(-Y), 4=SOUTH(+Z), 5=NORTH(-Z)
     private static final int[] DX = {1, -1, 0, 0, 0, 0};
@@ -413,30 +413,70 @@ public final class SectionVisibilityTraverser {
     private void shiftAndRefreshBoundary(
             VmaRegionArena arena, int winMinX, int winMinY, int winMinZ, int dx, int dy, int dz) {
         boolean hasOpaqueEmpty = arena.opaqueEmptyCount() > 0;
+        int resMinY = arena.minResidentY();
+        int resMaxY = arena.maxResidentY();
         int yStart = dy >= 0 ? 0 : WINDOW_DIM_Y - 1, yEnd = dy >= 0 ? WINDOW_DIM_Y : -1, yStep = dy >= 0 ? 1 : -1;
         int zStart = dz >= 0 ? 0 : WINDOW_DIM_XZ - 1, zEnd = dz >= 0 ? WINDOW_DIM_XZ : -1, zStep = dz >= 0 ? 1 : -1;
-        int xStart = dx >= 0 ? 0 : WINDOW_DIM_XZ - 1, xEnd = dx >= 0 ? WINDOW_DIM_XZ : -1, xStep = dx >= 0 ? 1 : -1;
+        int copyXStart = dx >= 0 ? 0 : -dx;
+        int copyXLen = WINDOW_DIM_XZ - Math.abs(dx);
+        int srcXStart = copyXStart + dx;
         for (int ly = yStart; ly != yEnd; ly += yStep) {
             int oldLy = ly + dy, dstYOff = ly * WINDOW_SLICE_XZ, srcYOff = oldLy * WINDOW_SLICE_XZ;
             boolean yIn = oldLy >= 0 && oldLy < WINDOW_DIM_Y;
-            for (int lz = zStart; lz != zEnd; lz += zStep) {
-                int oldLz = lz + dz, dstZOff = dstYOff + lz * WINDOW_DIM_XZ, srcZOff = srcYOff + oldLz * WINDOW_DIM_XZ;
-                boolean zIn = yIn && oldLz >= 0 && oldLz < WINDOW_DIM_XZ;
-                for (int lx = xStart; lx != xEnd; lx += xStep) {
-                    int oldLx = lx + dx;
-                    if (zIn && oldLx >= 0 && oldLx < WINDOW_DIM_XZ) {
-                        slotWindow[dstZOff + lx] = slotWindow[srcZOff + oldLx];
+            int sy = winMinY + ly;
+            boolean yHasContent = hasOpaqueEmpty || (sy >= resMinY && sy <= resMaxY);
+            if (dx == 0 && yIn) {
+                int copyZStart = dz >= 0 ? 0 : -dz;
+                int copyZLen = WINDOW_DIM_XZ - Math.abs(dz);
+                if (copyZLen > 0) {
+                    System.arraycopy(slotWindow, srcYOff + (copyZStart + dz) * WINDOW_DIM_XZ,
+                            slotWindow, dstYOff + copyZStart * WINDOW_DIM_XZ, copyZLen * WINDOW_DIM_XZ);
+                }
+                int freshZ0 = dz >= 0 ? copyZLen : 0;
+                int freshZ1 = dz >= 0 ? WINDOW_DIM_XZ : -dz;
+                for (int lz = freshZ0; lz < freshZ1; lz++) {
+                    int dstZOff = dstYOff + lz * WINDOW_DIM_XZ;
+                    if (!yHasContent) {
+                        Arrays.fill(slotWindow, dstZOff, dstZOff + WINDOW_DIM_XZ, CELL_AIR);
                     } else {
-                        int sx = winMinX + lx, sy = winMinY + ly, sz = winMinZ + lz;
-                        int slot = arena.findSectionSlot(sx, sy, sz);
-                        if (slot < 0 && hasOpaqueEmpty
-                                && arena.emptySectionVisibilityMask(sx, sy, sz) == SectionVisibilityBuilder.NONE_VISIBLE) {
-                            slot = CELL_OPAQUE_EMPTY;
-                        }
-                        slotWindow[dstZOff + lx] = slot;
+                        fillFreshRow(arena, hasOpaqueEmpty, winMinX, sy, winMinZ + lz, dstZOff, 0, WINDOW_DIM_XZ);
                     }
                 }
+                continue;
             }
+            for (int lz = zStart; lz != zEnd; lz += zStep) {
+                int oldLz = lz + dz, dstZOff = dstYOff + lz * WINDOW_DIM_XZ, srcZOff = srcYOff + oldLz * WINDOW_DIM_XZ;
+                if (yIn && oldLz >= 0 && oldLz < WINDOW_DIM_XZ) {
+                    if (copyXLen > 0) {
+                        System.arraycopy(slotWindow, srcZOff + srcXStart, slotWindow, dstZOff + copyXStart, copyXLen);
+                    }
+                    int freshX0 = dx >= 0 ? copyXLen : 0;
+                    int freshX1 = dx >= 0 ? WINDOW_DIM_XZ : -dx;
+                    if (!yHasContent) {
+                        Arrays.fill(slotWindow, dstZOff + freshX0, dstZOff + freshX1, CELL_AIR);
+                    } else {
+                        fillFreshRow(arena, hasOpaqueEmpty, winMinX, sy, winMinZ + lz, dstZOff, freshX0, freshX1);
+                    }
+                } else if (!yHasContent) {
+                    Arrays.fill(slotWindow, dstZOff, dstZOff + WINDOW_DIM_XZ, CELL_AIR);
+                } else {
+                    fillFreshRow(arena, hasOpaqueEmpty, winMinX, sy, winMinZ + lz, dstZOff, 0, WINDOW_DIM_XZ);
+                }
+            }
+        }
+    }
+
+    private void fillFreshRow(
+            VmaRegionArena arena, boolean hasOpaqueEmpty, int winMinX, int sy, int sz,
+            int dstZOff, int lxStart, int lxEnd) {
+        for (int lx = lxStart; lx < lxEnd; lx++) {
+            int sx = winMinX + lx;
+            int slot = arena.findSectionSlot(sx, sy, sz);
+            if (slot < 0 && hasOpaqueEmpty
+                    && arena.emptySectionVisibilityMask(sx, sy, sz) == SectionVisibilityBuilder.NONE_VISIBLE) {
+                slot = CELL_OPAQUE_EMPTY;
+            }
+            slotWindow[dstZOff + lx] = slot;
         }
     }
 

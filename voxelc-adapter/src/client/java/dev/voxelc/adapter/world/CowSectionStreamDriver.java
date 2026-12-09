@@ -341,6 +341,13 @@ public final class CowSectionStreamDriver {
                 scheduler.residency().removeSection(key);
                 continue;
             }
+            if (snapshot.centerOnlyAir() && (flags & ChunkResidencyTable.DIRTY_SYNC_EDIT) == 0) {
+                BackgroundSectionPacker.PackedSectionPayload emptyPayload =
+                        BackgroundSectionPacker.emptyAirPayload(targetLod);
+                coordinator.enqueuePackedSection(sx, sy, sz, highPrio, compileStartNanos, () -> emptyPayload);
+                dispatched++;
+                continue;
+            }
 
             if (targetLod > 0) {
                 dispatchMacroLodSection(

@@ -1,6 +1,7 @@
 package dev.voxelc.core.vulkan.runtime;
 
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.KHRPushDescriptor;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -117,49 +118,66 @@ public final class PushDescriptorWriter {
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (total > 0) {
-                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(total, stack);
-                VkDescriptorBufferInfo.Buffer bufInfos = ssboCount > 0
-                        ? VkDescriptorBufferInfo.calloc(ssboCount, stack) : null;
+                long writesAddr = stack.ncalloc(VkWriteDescriptorSet.ALIGNOF, total, VkWriteDescriptorSet.SIZEOF);
+                long bufInfosAddr = ssboCount > 0
+                        ? stack.ncalloc(VkDescriptorBufferInfo.ALIGNOF, ssboCount, VkDescriptorBufferInfo.SIZEOF) : 0L;
                 int totalImgInfos = samplerCount + storageImgCount;
-                VkDescriptorImageInfo.Buffer imgInfos = totalImgInfos > 0
-                        ? VkDescriptorImageInfo.calloc(totalImgInfos, stack) : null;
+                long imgInfosAddr = totalImgInfos > 0
+                        ? stack.ncalloc(VkDescriptorImageInfo.ALIGNOF, totalImgInfos, VkDescriptorImageInfo.SIZEOF) : 0L;
 
                 int idx = 0;
                 for (int i = 0; i < ssboCount; i++) {
-                    bufInfos.get(i).set(desc.ssbos[i], 0L, VK10.VK_WHOLE_SIZE);
-                    writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                            .dstBinding(idx).descriptorCount(1)
-                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                            .pBufferInfo(bufInfos.slice(i, 1));
+                    long bAddr = bufInfosAddr + (long) i * VkDescriptorBufferInfo.SIZEOF;
+                    VkDescriptorBufferInfo.nbuffer(bAddr, desc.ssbos[i]);
+                    VkDescriptorBufferInfo.noffset(bAddr, 0L);
+                    VkDescriptorBufferInfo.nrange(bAddr, VK10.VK_WHOLE_SIZE);
+                    long wAddr = writesAddr + (long) idx * VkWriteDescriptorSet.SIZEOF;
+                    VkWriteDescriptorSet.nsType(wAddr, VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+                    VkWriteDescriptorSet.ndstBinding(wAddr, idx);
+                    VkWriteDescriptorSet.ndescriptorCount(wAddr, 1);
+                    VkWriteDescriptorSet.ndescriptorType(wAddr, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+                    MemoryUtil.memPutAddress(wAddr + VkWriteDescriptorSet.PBUFFERINFO, bAddr);
                     idx++;
                 }
                 int imgCursor = 0;
                 for (int i = 0; i < samplerCount; i++) {
-                    imgInfos.get(imgCursor).set(desc.samplers[i], desc.samplerViews[i], desc.samplerLayouts[i]);
-                    writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                            .dstBinding(idx).descriptorCount(1)
-                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                            .pImageInfo(imgInfos.slice(imgCursor, 1));
+                    long iAddr = imgInfosAddr + (long) imgCursor * VkDescriptorImageInfo.SIZEOF;
+                    VkDescriptorImageInfo.nsampler(iAddr, desc.samplers[i]);
+                    VkDescriptorImageInfo.nimageView(iAddr, desc.samplerViews[i]);
+                    VkDescriptorImageInfo.nimageLayout(iAddr, desc.samplerLayouts[i]);
+                    long wAddr = writesAddr + (long) idx * VkWriteDescriptorSet.SIZEOF;
+                    VkWriteDescriptorSet.nsType(wAddr, VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+                    VkWriteDescriptorSet.ndstBinding(wAddr, idx);
+                    VkWriteDescriptorSet.ndescriptorCount(wAddr, 1);
+                    VkWriteDescriptorSet.ndescriptorType(wAddr, VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+                    MemoryUtil.memPutAddress(wAddr + VkWriteDescriptorSet.PIMAGEINFO, iAddr);
                     imgCursor++;
                     idx++;
                 }
                 for (int i = 0; i < storageImgCount; i++) {
-                    imgInfos.get(imgCursor).set(VK10.VK_NULL_HANDLE, desc.storageImages[i], VK10.VK_IMAGE_LAYOUT_GENERAL);
-                    writes.get(idx).sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                            .dstBinding(idx).descriptorCount(1)
-                            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-                            .pImageInfo(imgInfos.slice(imgCursor, 1));
+                    long iAddr = imgInfosAddr + (long) imgCursor * VkDescriptorImageInfo.SIZEOF;
+                    VkDescriptorImageInfo.nsampler(iAddr, VK10.VK_NULL_HANDLE);
+                    VkDescriptorImageInfo.nimageView(iAddr, desc.storageImages[i]);
+                    VkDescriptorImageInfo.nimageLayout(iAddr, VK10.VK_IMAGE_LAYOUT_GENERAL);
+                    long wAddr = writesAddr + (long) idx * VkWriteDescriptorSet.SIZEOF;
+                    VkWriteDescriptorSet.nsType(wAddr, VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+                    VkWriteDescriptorSet.ndstBinding(wAddr, idx);
+                    VkWriteDescriptorSet.ndescriptorCount(wAddr, 1);
+                    VkWriteDescriptorSet.ndescriptorType(wAddr, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+                    MemoryUtil.memPutAddress(wAddr + VkWriteDescriptorSet.PIMAGEINFO, iAddr);
                     imgCursor++;
                     idx++;
                 }
-                KHRPushDescriptor.vkCmdPushDescriptorSetKHR(
+                KHRPushDescriptor.nvkCmdPushDescriptorSetKHR(
                         cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
-                        PUSH_DESCRIPTOR_SET_INDEX, writes);
+                        PUSH_DESCRIPTOR_SET_INDEX, total, writesAddr);
             }
             if (bindlessSet != 0L) {
-                VK10.vkCmdBindDescriptorSets(
+                long setPtr = stack.nmalloc(Long.BYTES, Long.BYTES);
+                MemoryUtil.memPutLong(setPtr, bindlessSet);
+                VK10.nvkCmdBindDescriptorSets(
                         cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, p.pipelineLayout(),
-                        BINDLESS_DESCRIPTOR_SET_INDEX, stack.longs(bindlessSet), null);
+                        BINDLESS_DESCRIPTOR_SET_INDEX, 1, setPtr, 0, 0L);
             }
         }
     }

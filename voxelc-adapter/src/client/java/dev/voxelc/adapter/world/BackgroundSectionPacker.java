@@ -71,7 +71,6 @@ public final class BackgroundSectionPacker {
     }
 
     private static final class ThreadScratch {
-        ByteBuffer voxelBuf = allocLe(4096 * QuadData.BYTE_SIZE);
         ByteBuffer generalBuf = allocLe(1024 * GeneralQuadLayout.BYTE_SIZE);
         ByteBuffer sidecarBuf = allocLe(1024 * StaticGeneralLodSidecarLayout.BYTE_SIZE);
 
@@ -83,13 +82,32 @@ public final class BackgroundSectionPacker {
             return (buf.capacity() < bytes ? allocLe(Math.max(bytes, buf.capacity() * 2)) : buf).clear();
         }
 
-        ByteBuffer ensureVoxelCapacity(int bytes) { return voxelBuf = ensure(voxelBuf, bytes); }
         ByteBuffer ensureGeneralCapacity(int bytes) { return generalBuf = ensure(generalBuf, bytes); }
         ByteBuffer ensureSidecarCapacity(int bytes) { return sidecarBuf = ensure(sidecarBuf, bytes); }
     }
 
     private static final ThreadLocal<ThreadScratch> SCRATCH = ThreadLocal.withInitial(ThreadScratch::new);
     private static final byte[] EMPTY_BYTES = new byte[0];
+    private static final PackedSectionPayload[] EMPTY_AIR_BY_LOD = buildEmptyAirPayloads();
+
+    private static PackedSectionPayload[] buildEmptyAirPayloads() {
+        PackedSectionPayload[] arr = new PackedSectionPayload[SectionMetaLayout.LOD_MASK + 1];
+        for (int lod = 0; lod < arr.length; lod++) {
+            arr[lod] = new PackedSectionPayload(
+                    EMPTY_BYTES, 0, EMPTY_BYTES, EMPTY_BYTES, 0,
+                    EMPTY_BYTES, EMPTY_BYTES, 0, false,
+                    SectionVisibilityBuilder.ALL_VISIBLE,
+                    SectionMetaLayout.Stream1Bounds.EMPTY,
+                    SectionMetaLayout.Stream0LayoutHints.EMPTY,
+                    lod, false);
+        }
+        return arr;
+    }
+
+    /** Returns a shared zero-allocation empty payload for {@code centerOnlyAir} sections. */
+    public static PackedSectionPayload emptyAirPayload(int lodLevel) {
+        return EMPTY_AIR_BY_LOD[Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK)];
+    }
 
     private BackgroundSectionPacker() {
     }
@@ -104,25 +122,13 @@ public final class BackgroundSectionPacker {
     public static PackedSectionPayload pack(SubchunkExtractor.ExtractedSection extracted) {
         Objects.requireNonNull(extracted, "extracted");
         SectionSnapshot snap = extracted.snapshot();
-        GreedyMesher.MeshResult mesh = GreedyMesher.mesh(snap);
-        List<QuadData> voxelQuads = mesh.quads();
+        GreedyMesher.PackedBytesResult mesh = GreedyMesher.meshToPackedBytes(snap);
+        byte[] voxelBytes = mesh.voxelQuadBytes();
+        int voxelCount = mesh.quadCount();
         Stream1QuadList stream1 = extracted.stream1();
         List<GeneralQuadLayout.GeneralQuad> generalQuads = stream1.quads();
         List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars = stream1.sidecars();
         ThreadScratch scratch = SCRATCH.get();
-
-        byte[] voxelBytes = EMPTY_BYTES;
-        int voxelCount = voxelQuads.size();
-        if (voxelCount > 0) {
-            int len = voxelCount * QuadData.BYTE_SIZE;
-            ByteBuffer buf = scratch.ensureVoxelCapacity(len);
-            for (int i = 0; i < voxelCount; i++) {
-                voxelQuads.get(i).writeTo(buf, i * QuadData.BYTE_SIZE);
-            }
-            voxelBytes = new byte[len];
-            buf.position(0).limit(len);
-            buf.get(voxelBytes);
-        }
 
         byte[] generalBytes = EMPTY_BYTES;
         byte[] sidecarBytes = EMPTY_BYTES;
@@ -271,7 +277,7 @@ public final class BackgroundSectionPacker {
                 int w1 = packedVoxelQuads[i * 2 + 1];
                 view.putInt(i * QuadData.BYTE_SIZE, w0);
                 view.putInt(i * QuadData.BYTE_SIZE + Integer.BYTES, w1);
-                int dir = QuadData.unpack(w0, w1).direction().dir();
+                int dir = QuadData.unpackDirectionDir(w0);
                 if (dir < prevDir) {
                     sortedByDir = false;
                 }

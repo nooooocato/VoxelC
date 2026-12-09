@@ -89,6 +89,12 @@ public final class SmoothBlockLighter {
      * @return packed {@link BakedQuadLight}
      */
     public BakedQuadLight lightQuadAo(BakedQuad quad, int quadEmission, boolean fullBright) {
+        long packed = lightQuadAoPacked(quad, quadEmission, fullBright);
+        return new BakedQuadLight((int) (packed >>> 32), (int) packed);
+    }
+
+    /** Zero-allocation packed variant returning {@code ((long) shadeWord << 32) | (lightWord & 0xFFFFFFFFL)}. */
+    public long lightQuadAoPacked(BakedQuad quad, int quadEmission, boolean fullBright) {
         Direction face = quad.direction();
         if (face == null) {
             face = Direction.UP;
@@ -131,7 +137,7 @@ public final class SmoothBlockLighter {
             shadeWord |= (shadeByte & 0xFF) << (c * 8);
             lightWord |= (lightByte & 0xFF) << (c * 8);
         }
-        return new BakedQuadLight(shadeWord, lightWord);
+        return (((long) shadeWord) << 32) | (lightWord & 0xFFFFFFFFL);
     }
 
     private FacePlaneData getOrComputePlane(Direction face, boolean outer) {

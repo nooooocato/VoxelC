@@ -211,20 +211,34 @@ public final class PhysicalCutoutLodClassifier {
             int z,
             boolean[] solidOpaque
     ) {
+        return isSolidBackedOverlay(
+                mq.cardinalHint(), mq.p0x(), mq.p0y(), mq.p0z(),
+                mq.p1x(), mq.p1y(), mq.p1z(), mq.p3x(), mq.p3y(), mq.p3z(),
+                x, y, z, solidOpaque);
+    }
+
+    /** Zero-allocation primitive overload of {@link #isSolidBackedOverlay}. */
+    public static boolean isSolidBackedOverlay(
+            QuadDirection cardinalHint,
+            float p0x, float p0y, float p0z,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            int x, int y, int z, boolean[] solidOpaque
+    ) {
         float nx;
         float ny;
         float nz;
-        if (mq.cardinalHint() != null) {
-            nx = mq.cardinalHint().normalX();
-            ny = mq.cardinalHint().normalY();
-            nz = mq.cardinalHint().normalZ();
+        if (cardinalHint != null) {
+            nx = cardinalHint.normalX();
+            ny = cardinalHint.normalY();
+            nz = cardinalHint.normalZ();
         } else {
-            float euX = mq.p1x() - mq.p0x();
-            float euY = mq.p1y() - mq.p0y();
-            float euZ = mq.p1z() - mq.p0z();
-            float evX = mq.p3x() - mq.p0x();
-            float evY = mq.p3y() - mq.p0y();
-            float evZ = mq.p3z() - mq.p0z();
+            float euX = p1x - p0x;
+            float euY = p1y - p0y;
+            float euZ = p1z - p0z;
+            float evX = p3x - p0x;
+            float evY = p3y - p0y;
+            float evZ = p3z - p0z;
             float rx = euY * evZ - euZ * evY;
             float ry = euZ * evX - euX * evZ;
             float rz = euX * evY - euY * evX;
@@ -238,9 +252,9 @@ public final class PhysicalCutoutLodClassifier {
             nz = rz * invLen;
         }
 
-        float cx = 0.5f * (mq.p1x() + mq.p3x()) - x;
-        float cy = 0.5f * (mq.p1y() + mq.p3y()) - y;
-        float cz = 0.5f * (mq.p1z() + mq.p3z()) - z;
+        float cx = 0.5f * (p1x + p3x) - x;
+        float cy = 0.5f * (p1y + p3y) - y;
+        float cz = 0.5f * (p1z + p3z) - z;
 
         for (QuadDirection dir : DIRECTIONS) {
             int dx = dir.normalX();

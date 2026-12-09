@@ -177,6 +177,19 @@ public final class SubchunkExtractor {
 
         List<StaticModelQuad> extractStaticModelQuads(int x, int y, int z);
 
+        /** Zero-allocation static model quad extraction directly into a reusable {@link QuadLodBaker.InputQuadBuffer}. */
+        default void extractStaticModelQuadsInto(int x, int y, int z, QuadLodBaker.InputQuadBuffer out) {
+            out.clear();
+            List<StaticModelQuad> list = extractStaticModelQuads(x, y, z);
+            for (int i = 0; i < list.size(); i++) {
+                StaticModelQuad mq = list.get(i);
+                out.add(mq.p0x(), mq.p0y(), mq.p0z(), mq.p1x(), mq.p1y(), mq.p1z(), mq.p3x(), mq.p3y(), mq.p3z(),
+                        mq.renderLayer(), mq.emissive(), mq.cardinalHint(), mq.packedColor(), mq.cutoutMaskId(),
+                        mq.uvOriginU(), mq.uvOriginV(), mq.uvAxisUU(), mq.uvAxisUV(), mq.uvAxisVU(), mq.uvAxisVV(),
+                        mq.bakedShadeWord(), mq.bakedLightWord(), 0);
+            }
+        }
+
         boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir);
 
         /**
@@ -347,14 +360,36 @@ public final class SubchunkExtractor {
         final boolean[] vineCore = new boolean[VoxelCoords.CORE_VOLUME];
         final byte[] vineRankFromTop = new byte[VoxelCoords.CORE_VOLUME];
         final byte[] vineBelowCount = new byte[VoxelCoords.CORE_VOLUME];
+        final QuadLodBaker.InputQuadBuffer cellQuadBuf = new QuadLodBaker.InputQuadBuffer(32);
+        final Stream1QuadList.Builder stream1Builder = Stream1QuadList.builder(512);
+        int[] stream1StateHashes = new int[4096];
+        int[] cellIdxScratch = new int[32];
 
         void reset() {
             Arrays.fill(generalCandidate, false);
             Arrays.fill(vineCore, false);
+            stream1Builder.clear();
+            cellQuadBuf.clear();
+        }
+
+        int[] ensureCellIdxScratch(int needed) {
+            if (cellIdxScratch.length < needed) {
+                cellIdxScratch = new int[Math.max(needed, cellIdxScratch.length * 2)];
+            }
+            return cellIdxScratch;
+        }
+
+        void setStateHash(int index, int value) {
+            if (index >= stream1StateHashes.length) {
+                stream1StateHashes = Arrays.copyOf(stream1StateHashes, Math.max(stream1StateHashes.length * 2, index + 1));
+            }
+            stream1StateHashes[index] = value;
         }
 
         void clearReferences() {
             Arrays.fill(cached, null);
+            stream1Builder.clear();
+            cellQuadBuf.clear();
         }
     }
 
@@ -399,8 +434,9 @@ public final class SubchunkExtractor {
 
         // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
         int buriedSkipped = 0;
-        Stream1QuadList.Builder stream1Builder = Stream1QuadList.builder();
-        int[] stream1StateHashes = new int[256];
+        boolean hasAnyFluid = false;
+        Stream1QuadList.Builder stream1Builder = scratch.stream1Builder;
+        QuadLodBaker.InputQuadBuffer cellQuadBuf = scratch.cellQuadBuf;
         FluidQuadExtractor.FluidFieldSource fluidSource = (fx, fy, fz) -> {
             if (fx < -1 || fx > 16 || fy < -1 || fy > 16 || fz < -1 || fz > 16) {
                 return FluidQuadExtractor.FluidCell.EMPTY;
@@ -433,17 +469,18 @@ public final class SubchunkExtractor {
                     String blockId = source.blockId(x, y, z);
                     Set<String> blockTags = source.blockTags(x, y, z);
                     if (bc.hasStaticModel()) {
-                        List<StaticModelQuad> modelQuads = source.extractStaticModelQuads(x, y, z);
-                        if (!modelQuads.isEmpty()) {
+                        source.extractStaticModelQuadsInto(x, y, z, cellQuadBuf);
+                        if (!cellQuadBuf.isEmpty()) {
                             int before = stream1Builder.size();
-                            SubchunkStream1Baker.bakeStaticCell(
+                            SubchunkStream1Baker.bakeStaticCellFromBuffer(
                                     source, lodTable, bc, x, y, z, pIdx,
-                                    blockId, blockTags, modelQuads,
+                                    blockId, blockTags, cellQuadBuf,
+                                    scratch.ensureCellIdxScratch(cellQuadBuf.size()),
                                     volumetricCutout, glassFullCube, shellDepth, solidOpaque,
                                     vineRankFromTop, vineBelowCount, stream1Builder);
                             int cellStateHash = source.blockStateHash(x, y, z);
                             for (int qi = before; qi < stream1Builder.size(); qi++) {
-                                stream1StateHashes = setStateHash(stream1StateHashes, qi, cellStateHash);
+                                scratch.setStateHash(qi, cellStateHash);
                             }
                         }
                     }
@@ -463,19 +500,34 @@ public final class SubchunkExtractor {
                                     lodTable, blockId, blockTags,
                                     stream1Builder, MAX_STREAM1_QUADS);
                         }
-                        for (int fi = beforeFluid; fi < stream1Builder.size(); fi++) {
-                            stream1StateHashes = setStateHash(stream1StateHashes, fi, 0);
+                        if (stream1Builder.size() > beforeFluid) {
+                            hasAnyFluid = true;
+                            for (int fi = beforeFluid; fi < stream1Builder.size(); fi++) {
+                                scratch.setStateHash(fi, 0);
+                            }
                         }
                     }
                 }
             }
         }
 
-        Stream1QuadList stream1 = stream1Builder.build();
-        stream1 = QuadLodBaker.bakeHorizontalChains(stream1, stream1StateHashes, lodTable);
-        stream1 = FluidQuadGreedyMerger.merge(stream1);
-        stream1 = Stream1AxialGreedyMerger.merge(stream1, lodTable);
-        stream1 = QuadLodBaker.sortStream1BySurvivalOrder(stream1, lodTable);
+        Stream1QuadList stream1;
+        if (stream1Builder.isEmpty()) {
+            stream1 = Stream1QuadList.EMPTY;
+        } else {
+            List<GeneralQuadLayout.GeneralQuad> mutQuads = stream1Builder.mutableQuads();
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutSidecars = stream1Builder.mutableSidecars();
+            QuadLodBaker.bakeHorizontalChains(mutQuads, mutSidecars, scratch.stream1StateHashes, lodTable);
+            if (hasAnyFluid && mutQuads.size() >= 2) {
+                Stream1QuadList merged = FluidQuadGreedyMerger.merge(stream1Builder.build());
+                merged = Stream1AxialGreedyMerger.merge(merged, lodTable);
+                stream1 = QuadLodBaker.sortStream1BySurvivalOrder(merged, lodTable);
+            } else {
+                Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
+                QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
+                stream1 = stream1Builder.build();
+            }
+        }
 
         SectionSnapshot snapshot = new SectionSnapshot(
                 solidOpaque,
@@ -499,14 +551,6 @@ public final class SubchunkExtractor {
      */
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq) {
         return SubchunkStream1Baker.encodeStaticModelQuad(mq);
-    }
-
-    private static int[] setStateHash(int[] arr, int index, int value) {
-        if (index >= arr.length) {
-            arr = java.util.Arrays.copyOf(arr, Math.max(arr.length * 2, index + 1));
-        }
-        arr[index] = value;
-        return arr;
     }
 
     private static int runPass1Classify(

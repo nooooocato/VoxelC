@@ -64,6 +64,7 @@ public final class ChunkResidencyTable {
     private int size;
     private int usedSlots;
     private int dirtyCount;
+    private long dirtyVersion;
     private int dirtyScanCursor;
     private boolean anyHighPriorityDirty;
     private int residentCount;
@@ -114,6 +115,12 @@ public final class ChunkResidencyTable {
 
     public long worldEpoch() {
         return worldEpoch;
+    }
+
+    /** Monotonic version incremented whenever the dirty set changes (for O(1) dirty-count caching). */
+    public long dirtyVersion() {
+        drainPendingWorkerEvents();
+        return dirtyVersion;
     }
 
     public int size() {
@@ -583,6 +590,7 @@ public final class ChunkResidencyTable {
         residentCount = 0;
         pressureEvictedCount = 0;
         columnTopTable.clear();
+        dirtyVersion++;
         return nextEpoch;
     }
 
@@ -593,6 +601,7 @@ public final class ChunkResidencyTable {
         int pos = dirtyCount++;
         dirtySlotList[pos] = idx;
         slotToDirtyIdx[idx] = pos;
+        dirtyVersion++;
     }
 
     private void removeDirtySlot(int idx) {
@@ -607,6 +616,7 @@ public final class ChunkResidencyTable {
             slotToDirtyIdx[movedSlot] = pos;
         }
         slotToDirtyIdx[idx] = -1;
+        dirtyVersion++;
     }
 
     private void applyCompletionAt(int idx, byte lod, boolean empty) {

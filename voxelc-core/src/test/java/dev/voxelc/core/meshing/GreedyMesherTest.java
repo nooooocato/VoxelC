@@ -112,5 +112,15 @@ class GreedyMesherTest {
         assertEquals(1, downQuads.size());
         assertEquals(4, downQuads.getFirst().width());
         assertEquals(1, downQuads.getFirst().height());
+
+        GreedyMesher.PackedBytesResult packed = GreedyMesher.meshToPackedBytes(snapshot);
+        assertEquals(result.quads().size(), packed.quadCount());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(result.dirEnds(), packed.dirEnds());
+        java.nio.ByteBuffer expected = java.nio.ByteBuffer.allocate(result.quads().size() * QuadData.BYTE_SIZE)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < result.quads().size(); i++) {
+            result.quads().get(i).writeTo(expected, i * QuadData.BYTE_SIZE);
+        }
+        org.junit.jupiter.api.Assertions.assertArrayEquals(expected.array(), packed.voxelQuadBytes());
     }
 }

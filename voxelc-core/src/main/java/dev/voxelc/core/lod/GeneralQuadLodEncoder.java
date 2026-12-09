@@ -18,33 +18,23 @@ final class GeneralQuadLodEncoder {
     private GeneralQuadLodEncoder() {
     }
 
-    static QuadLodBaker.BakedQuadEntry encodeStaticQuad(
-            QuadLodBaker.InputQuad mq,
-            int lodProfileId,
-            int lodMeta,
-            int verticalRank,
-            int verticalRemaining,
-            int verticalStrandHash,
-            boolean encodeVerticalChain
+    static void encodeStaticQuadDirect(
+            float ox, float oy, float oz,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            int renderLayer, int alphaCutoffMode, boolean emissive, QuadDirection cardinalHint,
+            int packedColor, int cutoutMaskId,
+            float uvOx, float uvOy, float uvUx, float uvUy, float uvVx, float uvVy,
+            int bakedShadeWord, int bakedLightWord, int materialId,
+            int lodProfileId, int lodMeta,
+            int verticalRank, int verticalRemaining, int verticalStrandHash,
+            boolean encodeVerticalChain,
+            Stream1QuadList.Builder out
     ) {
-        float ox = mq.p0x();
-        float oy = mq.p0y();
-        float oz = mq.p0z();
-        float euX = mq.p1x() - ox;
-        float euY = mq.p1y() - oy;
-        float euZ = mq.p1z() - oz;
-        float evX = mq.p3x() - ox;
-        float evY = mq.p3y() - oy;
-        float evZ = mq.p3z() - oz;
-        float uvOx = mq.uvOriginU();
-        float uvOy = mq.uvOriginV();
-        float uvUx = mq.uvAxisUU();
-        float uvUy = mq.uvAxisUV();
-        float uvVx = mq.uvAxisVU();
-        float uvVy = mq.uvAxisVV();
-
-        int dirHint = mq.cardinalHint() != null
-                ? mq.cardinalHint().dir()
+        float euX = p1x - ox, euY = p1y - oy, euZ = p1z - oz;
+        float evX = p3x - ox, evY = p3y - oy, evZ = p3z - oz;
+        int dirHint = cardinalHint != null
+                ? cardinalHint.dir()
                 : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
         if (encodeVerticalChain && dirHint == GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
             QuadDirection verticalDir = resolveDominantVerticalDir(euX, euY, euZ, evX, evY, evZ, null);
@@ -52,68 +42,38 @@ final class GeneralQuadLodEncoder {
                 dirHint = verticalDir.dir();
             }
         }
-
-        int bakedShadeWord = mq.bakedShadeWord();
-        int bakedLightWord = mq.bakedLightWord();
-        if (mq.cardinalHint() != null) {
+        if (cardinalHint != null) {
             float nx = euY * evZ - euZ * evY;
             float ny = euZ * evX - euX * evZ;
             float nz = euX * evY - euY * evX;
-            float dot = nx * mq.cardinalHint().normalX()
-                    + ny * mq.cardinalHint().normalY()
-                    + nz * mq.cardinalHint().normalZ();
+            float dot = nx * cardinalHint.normalX()
+                    + ny * cardinalHint.normalY()
+                    + nz * cardinalHint.normalZ();
             if (dot < 0f) {
-                float tx = euX;
-                float ty = euY;
-                float tz = euZ;
-                euX = evX;
-                euY = evY;
-                euZ = evZ;
-                evX = tx;
-                evY = ty;
-                evZ = tz;
-
-                float tu = uvUx;
-                float tv = uvUy;
-                uvUx = uvVx;
-                uvUy = uvVy;
-                uvVx = tu;
-                uvVy = tv;
-
+                float tx = euX, ty = euY, tz = euZ;
+                euX = evX; euY = evY; euZ = evZ;
+                evX = tx; evY = ty; evZ = tz;
+                float tu = uvUx, tv = uvUy;
+                uvUx = uvVx; uvUy = uvVy;
+                uvVx = tu; uvVy = tv;
                 bakedShadeWord = QuadLodBaker.swapCorners1And3(bakedShadeWord);
                 bakedLightWord = QuadLodBaker.swapCorners1And3(bakedLightWord);
             }
         }
-
-        int packedLight;
-        if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
-            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(mq.cutoutMaskId(), 128, 128);
-        } else {
-            packedLight = packOct16FromEdges(mq.cutoutMaskId(), euX, euY, euZ, evX, evY, evZ);
-        }
-
+        int packedLight = (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16)
+                ? GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, 128, 128)
+                : packOct16FromEdges(cutoutMaskId, euX, euY, euZ, evX, evY, evZ);
         boolean hasBakedVertexLight = bakedShadeWord != 0;
         boolean hasLodSidecar = lodProfileId != GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
         int packedMeta = GeneralQuadLayout.packMeta(
-                mq.renderLayer(),
-                mq.alphaCutoffMode(),
-                false,
-                false,
-                false,
-                mq.emissive(),
-                dirHint,
-                hasBakedVertexLight,
-                false,
-                hasLodSidecar,
-                mq.materialId());
-
+                renderLayer, alphaCutoffMode, false, false, false, emissive,
+                dirHint, hasBakedVertexLight, false, hasLodSidecar, materialId);
         GeneralQuadLayout.GeneralQuad quad = new GeneralQuadLayout.GeneralQuad(
                 ox, oy, oz, packedMeta,
-                euX, euY, euZ, mq.packedColor(),
+                euX, euY, euZ, packedColor,
                 evX, evY, evZ, packedLight,
                 uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
                 bakedShadeWord, bakedLightWord);
-
         int chainMeta = (hasLodSidecar && encodeVerticalChain)
                 ? StaticGeneralLodSidecarLayout.packChainMeta(
                         verticalRank, verticalRemaining, GeneralQuadLayout.CHAIN_AXIS_Y, verticalStrandHash)
@@ -121,7 +81,7 @@ final class GeneralQuadLodEncoder {
         StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = hasLodSidecar
                 ? new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, chainMeta)
                 : StaticGeneralLodSidecarLayout.EMPTY;
-        return new QuadLodBaker.BakedQuadEntry(quad, sidecar);
+        out.add(quad, sidecar);
     }
 
     static QuadDirection resolveDominantVerticalDir(

@@ -208,6 +208,23 @@ public final class Stream1QuadList {
             return this;
         }
 
+        /** Clears all accumulated quads and sidecars so a thread-local builder can be reused. */
+        public Builder clear() {
+            quads.clear();
+            sidecars.clear();
+            return this;
+        }
+
+        /** Returns the underlying mutable quad list for lockstep in-place post-processing. */
+        public List<GeneralQuadLayout.GeneralQuad> mutableQuads() {
+            return quads;
+        }
+
+        /** Returns the underlying mutable sidecar list for lockstep in-place post-processing. */
+        public List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutableSidecars() {
+            return sidecars;
+        }
+
         /** @return current quad/sidecar count. */
         public int size() {
             return quads.size();

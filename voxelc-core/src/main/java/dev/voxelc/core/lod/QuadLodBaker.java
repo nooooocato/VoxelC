@@ -85,6 +85,205 @@ public final class QuadLodBaker {
         }
     }
 
+    /**
+     * Reusable primitive SoA buffer for per-cell Stream 1 input quads, eliminating intermediate
+     * {@code StaticModelQuad}, {@link InputQuad}, and {@link BakedQuadEntry} heap allocations
+     * during background section extraction.
+     */
+    public static final class InputQuadBuffer {
+        float[] p0x, p0y, p0z, p1x, p1y, p1z, p3x, p3y, p3z;
+        int[] renderLayer, alphaCutoffMode, packedColor, cutoutMaskId, bakedShadeWord, bakedLightWord, materialId;
+        boolean[] emissive;
+        QuadDirection[] cardinalHint;
+        float[] uvOriginU, uvOriginV, uvAxisUU, uvAxisUV, uvAxisVU, uvAxisVV;
+        int size;
+
+        public InputQuadBuffer(int initialCapacity) {
+            allocate(Math.max(16, initialCapacity));
+        }
+
+        private void allocate(int cap) {
+            p0x = new float[cap]; p0y = new float[cap]; p0z = new float[cap];
+            p1x = new float[cap]; p1y = new float[cap]; p1z = new float[cap];
+            p3x = new float[cap]; p3y = new float[cap]; p3z = new float[cap];
+            renderLayer = new int[cap]; alphaCutoffMode = new int[cap];
+            packedColor = new int[cap]; cutoutMaskId = new int[cap];
+            bakedShadeWord = new int[cap]; bakedLightWord = new int[cap]; materialId = new int[cap];
+            emissive = new boolean[cap]; cardinalHint = new QuadDirection[cap];
+            uvOriginU = new float[cap]; uvOriginV = new float[cap];
+            uvAxisUU = new float[cap]; uvAxisUV = new float[cap];
+            uvAxisVU = new float[cap]; uvAxisVV = new float[cap];
+        }
+
+        public void clear() {
+            size = 0;
+        }
+
+        public int size() {
+            return size;
+        }
+
+        public boolean isEmpty() {
+            return size == 0;
+        }
+
+        public QuadDirection cardinalHint(int i) { return cardinalHint[i]; }
+        public int renderLayer(int i) { return renderLayer[i]; }
+        public boolean emissive(int i) { return emissive[i]; }
+        public int packedColor(int i) { return packedColor[i]; }
+        public int cutoutMaskId(int i) { return cutoutMaskId[i]; }
+        public int bakedShadeWord(int i) { return bakedShadeWord[i]; }
+        public int bakedLightWord(int i) { return bakedLightWord[i]; }
+        public float uvOriginU(int i) { return uvOriginU[i]; }
+        public float uvOriginV(int i) { return uvOriginV[i]; }
+        public float uvAxisUU(int i) { return uvAxisUU[i]; }
+        public float uvAxisUV(int i) { return uvAxisUV[i]; }
+        public float uvAxisVU(int i) { return uvAxisVU[i]; }
+        public float uvAxisVV(int i) { return uvAxisVV[i]; }
+        public float p0x(int i) { return p0x[i]; }
+        public float p0y(int i) { return p0y[i]; }
+        public float p0z(int i) { return p0z[i]; }
+        public float p1x(int i) { return p1x[i]; }
+        public float p1y(int i) { return p1y[i]; }
+        public float p1z(int i) { return p1z[i]; }
+        public float p3x(int i) { return p3x[i]; }
+        public float p3y(int i) { return p3y[i]; }
+        public float p3z(int i) { return p3z[i]; }
+
+        void loadFromList(List<InputQuad> list) {
+            clear();
+            for (InputQuad q : list) {
+                addWithCutoff(
+                        q.p0x(), q.p0y(), q.p0z(), q.p1x(), q.p1y(), q.p1z(), q.p3x(), q.p3y(), q.p3z(),
+                        q.renderLayer(), q.alphaCutoffMode(), q.emissive(), q.cardinalHint(),
+                        q.packedColor(), q.cutoutMaskId(),
+                        q.uvOriginU(), q.uvOriginV(), q.uvAxisUU(), q.uvAxisUV(), q.uvAxisVU(), q.uvAxisVV(),
+                        q.bakedShadeWord(), q.bakedLightWord(), q.materialId());
+            }
+        }
+
+        public void add(
+                float p0x, float p0y, float p0z,
+                float p1x, float p1y, float p1z,
+                float p3x, float p3y, float p3z,
+                int renderLayer, boolean emissive, QuadDirection cardinalHint,
+                int packedColor, int cutoutMaskId,
+                float uvOriginU, float uvOriginV,
+                float uvAxisUU, float uvAxisUV, float uvAxisVU, float uvAxisVV,
+                int bakedShadeWord, int bakedLightWord, int materialId
+        ) {
+            int cutoff = renderLayer == GeneralQuadLayout.LAYER_CUTOUT
+                    ? (emissive ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5)
+                    : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
+            addWithCutoff(p0x, p0y, p0z, p1x, p1y, p1z, p3x, p3y, p3z,
+                    renderLayer, cutoff, emissive, cardinalHint, packedColor, cutoutMaskId,
+                    uvOriginU, uvOriginV, uvAxisUU, uvAxisUV, uvAxisVU, uvAxisVV,
+                    bakedShadeWord, bakedLightWord, materialId);
+        }
+
+        private void addWithCutoff(
+                float p0x, float p0y, float p0z,
+                float p1x, float p1y, float p1z,
+                float p3x, float p3y, float p3z,
+                int renderLayer, int cutoffMode, boolean emissive, QuadDirection cardinalHint,
+                int packedColor, int cutoutMaskId,
+                float uvOriginU, float uvOriginV,
+                float uvAxisUU, float uvAxisUV, float uvAxisVU, float uvAxisVV,
+                int bakedShadeWord, int bakedLightWord, int materialId
+        ) {
+            if (size >= this.p0x.length) {
+                grow(this.p0x.length * 2);
+            }
+            int i = size++;
+            this.p0x[i] = p0x; this.p0y[i] = p0y; this.p0z[i] = p0z;
+            this.p1x[i] = p1x; this.p1y[i] = p1y; this.p1z[i] = p1z;
+            this.p3x[i] = p3x; this.p3y[i] = p3y; this.p3z[i] = p3z;
+            this.renderLayer[i] = renderLayer;
+            this.alphaCutoffMode[i] = cutoffMode;
+            this.emissive[i] = emissive;
+            this.cardinalHint[i] = cardinalHint;
+            this.packedColor[i] = packedColor;
+            this.cutoutMaskId[i] = cutoutMaskId;
+            this.uvOriginU[i] = uvOriginU; this.uvOriginV[i] = uvOriginV;
+            this.uvAxisUU[i] = uvAxisUU; this.uvAxisUV[i] = uvAxisUV;
+            this.uvAxisVU[i] = uvAxisVU; this.uvAxisVV[i] = uvAxisVV;
+            this.bakedShadeWord[i] = bakedShadeWord;
+            this.bakedLightWord[i] = bakedLightWord;
+            this.materialId[i] = materialId;
+        }
+
+        private void grow(int newCap) {
+            p0x = java.util.Arrays.copyOf(p0x, newCap);
+            p0y = java.util.Arrays.copyOf(p0y, newCap);
+            p0z = java.util.Arrays.copyOf(p0z, newCap);
+            p1x = java.util.Arrays.copyOf(p1x, newCap);
+            p1y = java.util.Arrays.copyOf(p1y, newCap);
+            p1z = java.util.Arrays.copyOf(p1z, newCap);
+            p3x = java.util.Arrays.copyOf(p3x, newCap);
+            p3y = java.util.Arrays.copyOf(p3y, newCap);
+            p3z = java.util.Arrays.copyOf(p3z, newCap);
+            renderLayer = java.util.Arrays.copyOf(renderLayer, newCap);
+            alphaCutoffMode = java.util.Arrays.copyOf(alphaCutoffMode, newCap);
+            packedColor = java.util.Arrays.copyOf(packedColor, newCap);
+            cutoutMaskId = java.util.Arrays.copyOf(cutoutMaskId, newCap);
+            bakedShadeWord = java.util.Arrays.copyOf(bakedShadeWord, newCap);
+            bakedLightWord = java.util.Arrays.copyOf(bakedLightWord, newCap);
+            materialId = java.util.Arrays.copyOf(materialId, newCap);
+            emissive = java.util.Arrays.copyOf(emissive, newCap);
+            cardinalHint = java.util.Arrays.copyOf(cardinalHint, newCap);
+            uvOriginU = java.util.Arrays.copyOf(uvOriginU, newCap);
+            uvOriginV = java.util.Arrays.copyOf(uvOriginV, newCap);
+            uvAxisUU = java.util.Arrays.copyOf(uvAxisUU, newCap);
+            uvAxisUV = java.util.Arrays.copyOf(uvAxisUV, newCap);
+            uvAxisVU = java.util.Arrays.copyOf(uvAxisVU, newCap);
+            uvAxisVV = java.util.Arrays.copyOf(uvAxisVV, newCap);
+        }
+    }
+
+    private static final class CellScratch {
+        final InputQuadBuffer compatInputBuf = new InputQuadBuffer(32);
+        final Stream1QuadList.Builder compatOutBuf = Stream1QuadList.builder(32);
+        float[] nx = new float[32], ny = new float[32], nz = new float[32];
+        float[] cx = new float[32], cy = new float[32], cz = new float[32];
+        int[] facingGroups = new int[32], ranks = new int[32], groupOf = new int[32], groupRank = new int[32];
+        boolean[] assigned = new boolean[32];
+
+        void ensure(int n) {
+            if (nx.length < n) {
+                int cap = Math.max(n, nx.length * 2);
+                nx = new float[cap]; ny = new float[cap]; nz = new float[cap];
+                cx = new float[cap]; cy = new float[cap]; cz = new float[cap];
+                facingGroups = new int[cap]; ranks = new int[cap];
+                groupOf = new int[cap]; groupRank = new int[cap];
+                assigned = new boolean[cap];
+            }
+        }
+    }
+
+    private static final class SortScratch {
+        @SuppressWarnings("unchecked")
+        final List<GeneralQuadLayout.GeneralQuad>[] quadBuckets = new List[5];
+        @SuppressWarnings("unchecked")
+        final List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar>[] sidecarBuckets = new List[5];
+
+        SortScratch() {
+            for (int i = 0; i < 5; i++) {
+                quadBuckets[i] = new ArrayList<>(64);
+                sidecarBuckets[i] = new ArrayList<>(64);
+            }
+        }
+
+        void clear() {
+            for (int i = 0; i < 5; i++) {
+                quadBuckets[i].clear();
+                sidecarBuckets[i].clear();
+            }
+        }
+    }
+
+    private static final ThreadLocal<CellScratch> CELL_SCRATCH = ThreadLocal.withInitial(CellScratch::new);
+    private static final ThreadLocal<SortScratch> SORT_SCRATCH = ThreadLocal.withInitial(SortScratch::new);
+
     private QuadLodBaker() {
     }
 
@@ -122,46 +321,53 @@ public final class QuadLodBaker {
         if (volumetricCutout) {
             return ModelPrototype.CUBE_VOLUMETRIC;
         }
-        if (blocksMotion) {
-            return hasOpposingInnerFaces(quads) ? ModelPrototype.UNKNOWN : ModelPrototype.CUBE_GLASS;
-        }
         if (quads == null || quads.isEmpty()) {
+            return blocksMotion ? ModelPrototype.CUBE_GLASS : ModelPrototype.UNKNOWN;
+        }
+        InputQuadBuffer buf = CELL_SCRATCH.get().compatInputBuf;
+        buf.loadFromList(quads);
+        return inferBakedFallbackPrototype(buf, cellX, cellY, cellZ, blocksMotion, false, emissive);
+    }
+
+    /** Zero-allocation {@link InputQuadBuffer} overload of {@link #inferBakedFallbackPrototype}. */
+    public static ModelPrototype inferBakedFallbackPrototype(
+            InputQuadBuffer buf, int cellX, int cellY, int cellZ,
+            boolean blocksMotion, boolean volumetricCutout, boolean emissive
+    ) {
+        if (volumetricCutout) {
+            return ModelPrototype.CUBE_VOLUMETRIC;
+        }
+        int count = buf != null ? buf.size : 0;
+        if (blocksMotion) {
+            return hasOpposingInnerFaces(buf, count) ? ModelPrototype.UNKNOWN : ModelPrototype.CUBE_GLASS;
+        }
+        if (count == 0) {
             return ModelPrototype.UNKNOWN;
         }
-        int wideEmissive = 0;
-        int cropX = 0;
-        int cropZ = 0;
-        boolean hasCross = false;
-        boolean hasSheet = false;
-        for (InputQuad q : quads) {
-            float euX = q.p1x() - q.p0x();
-            float euY = q.p1y() - q.p0y();
-            float euZ = q.p1z() - q.p0z();
-            float evX = q.p3x() - q.p0x();
-            float evY = q.p3y() - q.p0y();
-            float evZ = q.p3z() - q.p0z();
-            if ((emissive || q.emissive()) && (euX * euX + euY * euY + euZ * euZ) >= 0.25f
+        int wideEmissive = 0, cropX = 0, cropZ = 0;
+        boolean hasCross = false, hasSheet = false;
+        for (int i = 0; i < count; i++) {
+            float euX = buf.p1x[i] - buf.p0x[i], euY = buf.p1y[i] - buf.p0y[i], euZ = buf.p1z[i] - buf.p0z[i];
+            float evX = buf.p3x[i] - buf.p0x[i], evY = buf.p3y[i] - buf.p0y[i], evZ = buf.p3z[i] - buf.p0z[i];
+            if ((emissive || buf.emissive[i]) && (euX * euX + euY * euY + euZ * euZ) >= 0.25f
                     && (evX * evX + evY * evY + evZ * evZ) >= 0.25f) {
                 wideEmissive++;
             }
             QuadDirection verticalDir = GeneralQuadLodEncoder.resolveDominantVerticalDir(
-                    euX, euY, euZ, evX, evY, evZ, q.cardinalHint());
+                    euX, euY, euZ, evX, evY, evZ, buf.cardinalHint[i]);
             if (verticalDir != null) {
-                float cx = 0.5f * (q.p1x() + q.p3x()) - cellX;
-                float cz = 0.5f * (q.p1z() + q.p3z()) - cellZ;
-                if ((verticalDir == QuadDirection.EAST || verticalDir == QuadDirection.WEST)
-                        && cx > 0.15f && cx < 0.85f) {
+                float cx = 0.5f * (buf.p1x[i] + buf.p3x[i]) - cellX;
+                float cz = 0.5f * (buf.p1z[i] + buf.p3z[i]) - cellZ;
+                if ((verticalDir == QuadDirection.EAST || verticalDir == QuadDirection.WEST) && cx > 0.15f && cx < 0.85f) {
                     cropX++;
-                } else if ((verticalDir == QuadDirection.NORTH || verticalDir == QuadDirection.SOUTH)
-                        && cz > 0.15f && cz < 0.85f) {
+                } else if ((verticalDir == QuadDirection.NORTH || verticalDir == QuadDirection.SOUTH) && cz > 0.15f && cz < 0.85f) {
                     cropZ++;
                 } else {
                     hasSheet = true;
                 }
-            } else if (q.cardinalHint() == null) {
+            } else if (buf.cardinalHint[i] == null) {
                 boolean uHoriz = Math.abs(euY) < Math.abs(evY);
-                float hx = uHoriz ? euX : evX;
-                float hz = uHoriz ? euZ : evZ;
+                float hx = uHoriz ? euX : evX, hz = uHoriz ? euZ : evZ;
                 float vSpan = uHoriz ? Math.abs(evY) : Math.abs(euY);
                 if (vSpan > 0.25f && Math.abs(hx) > 0.25f && Math.abs(hz) > 0.25f) {
                     hasCross = true;
@@ -172,16 +378,194 @@ public final class QuadLodBaker {
                 hasSheet = true;
             }
         }
-        if (wideEmissive >= 2) {
-            return ModelPrototype.FIRE_MULTIPLANE;
-        }
-        if (cropX >= 2 && cropZ >= 2) {
-            return ModelPrototype.CROP_GRID;
-        }
-        if (hasCross) {
-            return ModelPrototype.CROSS;
-        }
+        if (wideEmissive >= 2) return ModelPrototype.FIRE_MULTIPLANE;
+        if (cropX >= 2 && cropZ >= 2) return ModelPrototype.CROP_GRID;
+        if (hasCross) return ModelPrototype.CROSS;
         return hasSheet ? ModelPrototype.FLAT_SHEET : ModelPrototype.UNKNOWN;
+    }
+
+    /**
+     * Bakes selected quads from {@link InputQuadBuffer} directly into {@code out} using reusable
+     * thread-local scratch arrays (zero per-cell array or {@link BakedQuadEntry} allocations).
+     */
+    public static void bakeCellQuadsInto(
+            CompiledLodTable table,
+            CompiledLodTable.MatchInput matchInput,
+            int cellX, int cellY, int cellZ,
+            int verticalRankFromStart, int verticalRemaining, int verticalStrandHash,
+            boolean verticalFullChain,
+            InputQuadBuffer buf, int[] selectedIndices, int n,
+            Stream1QuadList.Builder out, int maxQuads
+    ) {
+        if (n <= 0 || out.size() >= maxQuads) {
+            return;
+        }
+        int slot = table.isDisabledBlock(matchInput.blockId(), matchInput.blockTags())
+                ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                : table.resolveSlot(matchInput);
+        boolean isOuterShell = matchInput.shellDepth() == 0;
+        boolean columnCoherent = verticalFullChain
+                || matchInput.chain1d()
+                || (verticalStrandHash != 0 && (verticalRankFromStart > 0 || verticalRemaining > 0));
+        int coherentHash = columnCoherent
+                ? computeCoherentHash(slot, cellX, 0, cellZ)
+                : computeCoherentHash(slot, cellX, cellY, cellZ);
+        LodRuleSpec spec = table.specForSlot(slot);
+        boolean profileAllowsStretch = spec != null
+                && (spec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;
+
+        CellScratch sc = CELL_SCRATCH.get();
+        sc.ensure(n);
+        float[] nx = sc.nx, ny = sc.ny, nz = sc.nz;
+        float[] cx = sc.cx, cy = sc.cy, cz = sc.cz;
+        int[] facingGroups = sc.facingGroups;
+        for (int i = 0; i < n; i++) {
+            int qi = selectedIndices != null ? selectedIndices[i] : i;
+            float euX = buf.p1x[qi] - buf.p0x[qi], euY = buf.p1y[qi] - buf.p0y[qi], euZ = buf.p1z[qi] - buf.p0z[qi];
+            float evX = buf.p3x[qi] - buf.p0x[qi], evY = buf.p3y[qi] - buf.p0y[qi], evZ = buf.p3z[qi] - buf.p0z[qi];
+            float rx = euY * evZ - euZ * evY;
+            float ry = euZ * evX - euX * evZ;
+            float rz = euX * evY - euY * evX;
+            float len = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+            if (len > 1e-6f) {
+                nx[i] = rx / len; ny[i] = ry / len; nz[i] = rz / len;
+            } else {
+                nx[i] = 0f; ny[i] = 0f; nz[i] = 0f;
+            }
+            cx[i] = 0.5f * (buf.p1x[qi] + buf.p3x[qi]);
+            cy[i] = 0.5f * (buf.p1y[qi] + buf.p3y[qi]);
+            cz[i] = 0.5f * (buf.p1z[qi] + buf.p3z[qi]);
+            facingGroups[i] = resolveFacingGroup(buf.cardinalHint[qi], nx[i], ny[i], nz[i], euX, euZ, evX, evZ);
+        }
+
+        int groupCount = assignPairedPlaneRanksInto(
+                n, matchInput.prototype(), matchInput.shellDepth(), cellX, cellZ, sc);
+        if (matchInput.prototype() == ModelPrototype.FIRE_MULTIPLANE
+                && n >= 2
+                && groupCount <= 1
+                && spec != null
+                && (spec.actionFlags() & ~LodProfileLayout.ACTION_ENABLED) == LodProfileLayout.ACTION_PLANE_COLLAPSE) {
+            slot = GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
+        }
+
+        int[] planeRanks = sc.ranks;
+        for (int i = 0; i < n && out.size() < maxQuads; i++) {
+            int qi = selectedIndices != null ? selectedIndices[i] : i;
+            float euY = buf.p1y[qi] - buf.p0y[qi];
+            float evY = buf.p3y[qi] - buf.p0y[qi];
+            boolean fullVerticalSpan = Math.max(Math.abs(euY), Math.abs(evY)) >= FULL_CELL_CHAIN_MIN_SPAN;
+            boolean canStretch = verticalFullChain && profileAllowsStretch && fullVerticalSpan;
+            int lodMeta = slot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                    ? StaticGeneralLodSidecarLayout.packLodMeta(
+                            slot, planeRanks[i], facingGroups[i], coherentHash,
+                            canStretch, isOuterShell)
+                    : 0;
+            GeneralQuadLodEncoder.encodeStaticQuadDirect(
+                    buf.p0x[qi], buf.p0y[qi], buf.p0z[qi],
+                    buf.p1x[qi], buf.p1y[qi], buf.p1z[qi],
+                    buf.p3x[qi], buf.p3y[qi], buf.p3z[qi],
+                    buf.renderLayer[qi], buf.alphaCutoffMode[qi], buf.emissive[qi], buf.cardinalHint[qi],
+                    buf.packedColor[qi], buf.cutoutMaskId[qi],
+                    buf.uvOriginU[qi], buf.uvOriginV[qi],
+                    buf.uvAxisUU[qi], buf.uvAxisUV[qi], buf.uvAxisVU[qi], buf.uvAxisVV[qi],
+                    buf.bakedShadeWord[qi], buf.bakedLightWord[qi], buf.materialId[qi],
+                    slot, lodMeta, verticalRankFromStart, verticalRemaining, verticalStrandHash,
+                    canStretch, out);
+        }
+    }
+
+    private static boolean hasOpposingInnerFaces(InputQuadBuffer buf, int count) {
+        if (buf == null || count <= 6) {
+            return false;
+        }
+        CellScratch sc = CELL_SCRATCH.get();
+        sc.ensure(count);
+        float[] nx = sc.nx, ny = sc.ny, nz = sc.nz;
+        float[] cx = sc.cx, cy = sc.cy, cz = sc.cz;
+        for (int i = 0; i < count; i++) {
+            float euX = buf.p1x[i] - buf.p0x[i], euY = buf.p1y[i] - buf.p0y[i], euZ = buf.p1z[i] - buf.p0z[i];
+            float evX = buf.p3x[i] - buf.p0x[i], evY = buf.p3y[i] - buf.p0y[i], evZ = buf.p3z[i] - buf.p0z[i];
+            float rx = euY * evZ - euZ * evY;
+            float ry = euZ * evX - euX * evZ;
+            float rz = euX * evY - euY * evX;
+            float len = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+            if (len > 1e-6f) {
+                nx[i] = rx / len; ny[i] = ry / len; nz[i] = rz / len;
+            } else {
+                nx[i] = 0f; ny[i] = 0f; nz[i] = 0f;
+            }
+            cx[i] = 0.5f * (buf.p1x[i] + buf.p3x[i]);
+            cy[i] = 0.5f * (buf.p1y[i] + buf.p3y[i]);
+            cz[i] = 0.5f * (buf.p1z[i] + buf.p3z[i]);
+            for (int j = 0; j < i; j++) {
+                if (arePairedThinSheetFaces(nx[i], ny[i], nz[i], cx[i], cy[i], cz[i],
+                        nx[j], ny[j], nz[j], cx[j], cy[j], cz[j])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static int assignPairedPlaneRanksInto(
+            int n, ModelPrototype prototype, int shellDepth, int cellX, int cellZ, CellScratch sc) {
+        int[] ranks = sc.ranks;
+        if (prototype == ModelPrototype.CUBE_VOLUMETRIC || prototype == ModelPrototype.CUBE_GLASS) {
+            int clamped = Math.clamp(shellDepth, 0, GeneralQuadLayout.LOD_PLANE_RANK_MAX);
+            java.util.Arrays.fill(ranks, 0, n, clamped);
+            return n;
+        }
+        float[] nx = sc.nx, ny = sc.ny, nz = sc.nz;
+        float[] cx = sc.cx, cy = sc.cy, cz = sc.cz;
+        int[] facingGroups = sc.facingGroups;
+        int[] groupOf = sc.groupOf;
+        int groupCount = 0;
+        java.util.Arrays.fill(groupOf, 0, n, -1);
+        for (int i = 0; i < n; i++) {
+            if (groupOf[i] >= 0) continue;
+            int gid = groupCount++;
+            groupOf[i] = gid;
+            for (int j = i + 1; j < n; j++) {
+                if (groupOf[j] >= 0) continue;
+                if (arePairedThinSheetFaces(nx[i], ny[i], nz[i], cx[i], cy[i], cz[i],
+                        nx[j], ny[j], nz[j], cx[j], cy[j], cz[j])) {
+                    groupOf[j] = gid;
+                }
+            }
+        }
+        int[] groupRank = sc.groupRank;
+        java.util.Arrays.fill(groupRank, 0, groupCount, 0);
+        if (prototype == ModelPrototype.CROSS) {
+            for (int i = 0; i < n; i++) {
+                groupRank[groupOf[i]] = facingGroups[i] == GeneralQuadLayout.LOD_FACING_DIAGONAL_B ? 1 : 0;
+            }
+        } else if (prototype == ModelPrototype.CROP_GRID) {
+            int firstXRank = -1, firstZRank = -1;
+            boolean[] assigned = sc.assigned;
+            java.util.Arrays.fill(assigned, 0, groupCount, false);
+            for (int i = 0; i < n; i++) {
+                int gid = groupOf[i];
+                if (assigned[gid]) continue;
+                assigned[gid] = true;
+                if (Math.abs(nx[i]) >= Math.abs(nz[i])) {
+                    int posBit = (cx[i] - cellX) >= 0.5f ? 2 : 0;
+                    if (firstXRank < 0) { firstXRank = posBit; groupRank[gid] = posBit; }
+                    else { groupRank[gid] = (posBit == firstXRank) ? (firstXRank ^ 2) : posBit; }
+                } else {
+                    int posBit = (cz[i] - cellZ) >= 0.5f ? 2 : 0;
+                    if (firstZRank < 0) { firstZRank = posBit; groupRank[gid] = 1 | posBit; }
+                    else { groupRank[gid] = 1 | ((posBit == firstZRank) ? (firstZRank ^ 2) : posBit); }
+                }
+            }
+        } else {
+            for (int gid = 0; gid < groupCount; gid++) {
+                groupRank[gid] = gid & 0x3;
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            ranks[i] = groupRank[groupOf[i]] & 0x3;
+        }
+        return groupCount;
     }
 
     /**
@@ -268,84 +652,21 @@ public final class QuadLodBaker {
         if (inputs == null || inputs.isEmpty()) {
             return List.of();
         }
-        int slot = table.isDisabledBlock(matchInput.blockId(), matchInput.blockTags())
-                ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
-                : table.resolveSlot(matchInput);
-        boolean isOuterShell = matchInput.shellDepth() == 0;
-        boolean columnCoherent = verticalFullChain
-                || matchInput.chain1d()
-                || (verticalStrandHash != 0 && (verticalRankFromStart > 0 || verticalRemaining > 0));
-        int coherentHash = columnCoherent
-                ? computeCoherentHash(slot, cellX, 0, cellZ)
-                : computeCoherentHash(slot, cellX, cellY, cellZ);
-        LodRuleSpec spec = table.specForSlot(slot);
-        boolean profileAllowsStretch = spec != null
-                && (spec.actionFlags() & LodProfileLayout.ACTION_CHAIN_STRETCH) != 0;
-
-        int n = inputs.size();
-        float[] nx = new float[n];
-        float[] ny = new float[n];
-        float[] nz = new float[n];
-        float[] cx = new float[n];
-        float[] cy = new float[n];
-        float[] cz = new float[n];
-        int[] facingGroups = new int[n];
-        for (int i = 0; i < n; i++) {
-            InputQuad q = inputs.get(i);
-            float euX = q.p1x() - q.p0x();
-            float euY = q.p1y() - q.p0y();
-            float euZ = q.p1z() - q.p0z();
-            float evX = q.p3x() - q.p0x();
-            float evY = q.p3y() - q.p0y();
-            float evZ = q.p3z() - q.p0z();
-            float rx = euY * evZ - euZ * evY;
-            float ry = euZ * evX - euX * evZ;
-            float rz = euX * evY - euY * evX;
-            float len = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
-            if (len > 1e-6f) {
-                nx[i] = rx / len;
-                ny[i] = ry / len;
-                nz[i] = rz / len;
-            }
-            cx[i] = 0.5f * (q.p1x() + q.p3x());
-            cy[i] = 0.5f * (q.p1y() + q.p3y());
-            cz[i] = 0.5f * (q.p1z() + q.p3z());
-            facingGroups[i] = resolveFacingGroup(q.cardinalHint(), nx[i], ny[i], nz[i], euX, euZ, evX, evZ);
+        CellScratch sc = CELL_SCRATCH.get();
+        sc.compatInputBuf.loadFromList(inputs);
+        sc.compatOutBuf.clear();
+        bakeCellQuadsInto(
+                table, matchInput, cellX, cellY, cellZ,
+                verticalRankFromStart, verticalRemaining, verticalStrandHash, verticalFullChain,
+                sc.compatInputBuf, null, inputs.size(), sc.compatOutBuf, Integer.MAX_VALUE);
+        int count = sc.compatOutBuf.size();
+        List<BakedQuadEntry> out = new ArrayList<>(count);
+        List<GeneralQuadLayout.GeneralQuad> qs = sc.compatOutBuf.mutableQuads();
+        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> ss = sc.compatOutBuf.mutableSidecars();
+        for (int i = 0; i < count; i++) {
+            out.add(new BakedQuadEntry(qs.get(i), ss.get(i)));
         }
-
-        PlaneRankResult rankResult = assignPairedPlaneRanks(
-                inputs, matchInput.prototype(), matchInput.shellDepth(),
-                cellX, cellZ, nx, ny, nz, cx, cy, cz, facingGroups);
-        int[] planeRanks = rankResult.ranks();
-        if (matchInput.prototype() == ModelPrototype.FIRE_MULTIPLANE
-                && n >= 2
-                && rankResult.groupCount() <= 1
-                && spec != null
-                && (spec.actionFlags() & ~LodProfileLayout.ACTION_ENABLED) == LodProfileLayout.ACTION_PLANE_COLLAPSE) {
-            slot = GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
-        }
-
-        List<BakedQuadEntry> out = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            InputQuad q = inputs.get(i);
-            float euX = q.p1x() - q.p0x();
-            float euY = q.p1y() - q.p0y();
-            float euZ = q.p1z() - q.p0z();
-            float evX = q.p3x() - q.p0x();
-            float evY = q.p3y() - q.p0y();
-            float evZ = q.p3z() - q.p0z();
-            boolean fullVerticalSpan = Math.max(Math.abs(euY), Math.abs(evY)) >= FULL_CELL_CHAIN_MIN_SPAN;
-            boolean canStretch = verticalFullChain && profileAllowsStretch && fullVerticalSpan;
-            int lodMeta = slot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED
-                    ? StaticGeneralLodSidecarLayout.packLodMeta(
-                            slot, planeRanks[i], facingGroups[i], coherentHash,
-                            canStretch, isOuterShell)
-                    : 0;
-            out.add(GeneralQuadLodEncoder.encodeStaticQuad(
-                    q, slot, lodMeta,
-                    verticalRankFromStart, verticalRemaining, verticalStrandHash,
-                    canStretch));
-        }
+        sc.compatOutBuf.clear();
         return out;
     }
 
@@ -405,180 +726,57 @@ public final class QuadLodBaker {
             CompiledLodTable table
     ) {
         Objects.requireNonNull(table, "table");
-        if (quads == null || quads.size() < 2) {
+        int n = quads != null ? quads.size() : 0;
+        if (n < 2) {
             return;
         }
-        boolean hasSidecars = sidecars != null && sidecars.size() == quads.size();
-        List<GeneralQuadLayout.GeneralQuad>[] quadBuckets = new List[5];
-        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar>[] sidecarBuckets =
-                hasSidecars ? new List[5] : null;
-        for (int i = 0; i < quads.size(); i++) {
+        boolean hasSidecars = sidecars != null && sidecars.size() == n;
+        int prevBucket = -1;
+        boolean alreadySorted = true;
+        for (int i = 0; i < n; i++) {
             GeneralQuadLayout.GeneralQuad q = quads.get(i);
             int profileId = (GeneralQuadLayout.hasLodSidecar(q.packedMeta()) && hasSidecars)
                     ? StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(i).lodMeta())
                     : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
             int bucket = table.survivalBucket(profileId);
-            if (quadBuckets[bucket] == null) {
-                quadBuckets[bucket] = new ArrayList<>();
-                if (hasSidecars) {
-                    sidecarBuckets[bucket] = new ArrayList<>();
-                }
+            if (bucket < prevBucket) {
+                alreadySorted = false;
+                break;
             }
-            quadBuckets[bucket].add(q);
-            if (hasSidecars) {
-                sidecarBuckets[bucket].add(sidecars.get(i));
-            }
+            prevBucket = bucket;
         }
-        int nonEmpty = 0;
-        for (List<GeneralQuadLayout.GeneralQuad> b : quadBuckets) {
-            if (b != null) {
-                nonEmpty++;
-            }
-        }
-        if (nonEmpty <= 1) {
+        if (alreadySorted) {
             return;
         }
-        quads.clear();
-        if (hasSidecars) {
-            sidecars.clear();
-        }
-        for (int b = 0; b < 5; b++) {
-            if (quadBuckets[b] != null) {
-                quads.addAll(quadBuckets[b]);
+        SortScratch scratch = SORT_SCRATCH.get();
+        scratch.clear();
+        try {
+            for (int i = 0; i < n; i++) {
+                GeneralQuadLayout.GeneralQuad q = quads.get(i);
+                int profileId = (GeneralQuadLayout.hasLodSidecar(q.packedMeta()) && hasSidecars)
+                        ? StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(i).lodMeta())
+                        : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
+                int bucket = table.survivalBucket(profileId);
+                scratch.quadBuckets[bucket].add(q);
                 if (hasSidecars) {
-                    sidecars.addAll(sidecarBuckets[b]);
+                    scratch.sidecarBuckets[bucket].add(sidecars.get(i));
                 }
             }
-        }
-    }
-
-    private record PlaneRankResult(int[] ranks, int groupCount) {
-    }
-
-    private static boolean hasOpposingInnerFaces(List<InputQuad> quads) {
-        if (quads == null || quads.size() <= 6) {
-            return false;
-        }
-        int count = quads.size();
-        float[] nx = new float[count];
-        float[] ny = new float[count];
-        float[] nz = new float[count];
-        float[] cx = new float[count];
-        float[] cy = new float[count];
-        float[] cz = new float[count];
-        for (int i = 0; i < count; i++) {
-            InputQuad q = quads.get(i);
-            float euX = q.p1x() - q.p0x();
-            float euY = q.p1y() - q.p0y();
-            float euZ = q.p1z() - q.p0z();
-            float evX = q.p3x() - q.p0x();
-            float evY = q.p3y() - q.p0y();
-            float evZ = q.p3z() - q.p0z();
-            float rx = euY * evZ - euZ * evY;
-            float ry = euZ * evX - euX * evZ;
-            float rz = euX * evY - euY * evX;
-            float len = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
-            if (len > 1e-6f) {
-                nx[i] = rx / len;
-                ny[i] = ry / len;
-                nz[i] = rz / len;
+            quads.clear();
+            if (hasSidecars) {
+                sidecars.clear();
             }
-            cx[i] = 0.5f * (q.p1x() + q.p3x());
-            cy[i] = 0.5f * (q.p1y() + q.p3y());
-            cz[i] = 0.5f * (q.p1z() + q.p3z());
-            for (int j = 0; j < i; j++) {
-                if (arePairedThinSheetFaces(
-                        nx[i], ny[i], nz[i], cx[i], cy[i], cz[i],
-                        nx[j], ny[j], nz[j], cx[j], cy[j], cz[j])) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static PlaneRankResult assignPairedPlaneRanks(
-            List<InputQuad> inputs,
-            ModelPrototype prototype,
-            int shellDepth,
-            int cellX,
-            int cellZ,
-            float[] nx, float[] ny, float[] nz,
-            float[] cx, float[] cy, float[] cz,
-            int[] facingGroups
-    ) {
-        int n = inputs.size();
-        int[] ranks = new int[n];
-        if (prototype == ModelPrototype.CUBE_VOLUMETRIC || prototype == ModelPrototype.CUBE_GLASS) {
-            int clamped = Math.clamp(shellDepth, 0, GeneralQuadLayout.LOD_PLANE_RANK_MAX);
-            java.util.Arrays.fill(ranks, clamped);
-            return new PlaneRankResult(ranks, n);
-        }
-
-        int[] groupOf = new int[n];
-        int groupCount = 0;
-        java.util.Arrays.fill(groupOf, -1);
-        for (int i = 0; i < n; i++) {
-            if (groupOf[i] >= 0) {
-                continue;
-            }
-            int gid = groupCount++;
-            groupOf[i] = gid;
-            for (int j = i + 1; j < n; j++) {
-                if (groupOf[j] >= 0) {
-                    continue;
-                }
-                if (arePairedThinSheetFaces(nx[i], ny[i], nz[i], cx[i], cy[i], cz[i],
-                        nx[j], ny[j], nz[j], cx[j], cy[j], cz[j])) {
-                    groupOf[j] = gid;
-                }
-            }
-        }
-
-        int[] groupRank = new int[groupCount];
-        if (prototype == ModelPrototype.CROSS) {
-            for (int i = 0; i < n; i++) {
-                groupRank[groupOf[i]] = facingGroups[i] == GeneralQuadLayout.LOD_FACING_DIAGONAL_B ? 1 : 0;
-            }
-        } else if (prototype == ModelPrototype.CROP_GRID) {
-            int firstXRank = -1;
-            int firstZRank = -1;
-            boolean[] assigned = new boolean[groupCount];
-            for (int i = 0; i < n; i++) {
-                int gid = groupOf[i];
-                if (assigned[gid]) {
-                    continue;
-                }
-                assigned[gid] = true;
-                boolean xDom = Math.abs(nx[i]) >= Math.abs(nz[i]);
-                if (xDom) {
-                    int posBit = (cx[i] - cellX) >= 0.5f ? 2 : 0;
-                    if (firstXRank < 0) {
-                        firstXRank = posBit;
-                        groupRank[gid] = posBit;
-                    } else {
-                        groupRank[gid] = (posBit == firstXRank) ? (firstXRank ^ 2) : posBit;
-                    }
-                } else {
-                    int posBit = (cz[i] - cellZ) >= 0.5f ? 2 : 0;
-                    if (firstZRank < 0) {
-                        firstZRank = posBit;
-                        groupRank[gid] = 1 | posBit;
-                    } else {
-                        groupRank[gid] = 1 | ((posBit == firstZRank) ? (firstZRank ^ 2) : posBit);
+            for (int b = 0; b < 5; b++) {
+                if (!scratch.quadBuckets[b].isEmpty()) {
+                    quads.addAll(scratch.quadBuckets[b]);
+                    if (hasSidecars) {
+                        sidecars.addAll(scratch.sidecarBuckets[b]);
                     }
                 }
             }
-        } else {
-            for (int gid = 0; gid < groupCount; gid++) {
-                groupRank[gid] = gid & 0x3;
-            }
+        } finally {
+            scratch.clear();
         }
-
-        for (int i = 0; i < n; i++) {
-            ranks[i] = groupRank[groupOf[i]] & 0x3;
-        }
-        return new PlaneRankResult(ranks, groupCount);
     }
 
     private static boolean arePairedThinSheetFaces(

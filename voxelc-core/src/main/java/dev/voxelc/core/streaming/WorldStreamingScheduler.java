@@ -148,14 +148,32 @@ public final class WorldStreamingScheduler {
         this.maxStreamingDistanceSections = maxDistanceSections > 0 ? maxDistanceSections : Integer.MAX_VALUE;
     }
 
+    private long cachedDirtyCountVersion = Long.MIN_VALUE;
+    private int cachedDirtyCamX = Integer.MIN_VALUE;
+    private int cachedDirtyCamZ = Integer.MIN_VALUE;
+    private int cachedDirtyMaxDist = Integer.MIN_VALUE;
+    private int cachedInRangeDirty;
+
     /** Returns the number of {@code STATE_DIRTY} sections currently within {@code maxStreamingDistanceSections}. */
     public int inRangeDirtyCount() {
         int totalDirty = residency.dirtyCount();
         if (totalDirty == 0 || maxStreamingDistanceSections == Integer.MAX_VALUE) {
             return totalDirty;
         }
+        long ver = residency.dirtyVersion();
+        if (ver == cachedDirtyCountVersion
+                && camSecX == cachedDirtyCamX
+                && camSecZ == cachedDirtyCamZ
+                && maxStreamingDistanceSections == cachedDirtyMaxDist) {
+            return cachedInRangeDirty;
+        }
         countedInRangeDirty = 0;
         residency.forEachDirty(inRangeDirtyCounter);
+        cachedDirtyCountVersion = ver;
+        cachedDirtyCamX = camSecX;
+        cachedDirtyCamZ = camSecZ;
+        cachedDirtyMaxDist = maxStreamingDistanceSections;
+        cachedInRangeDirty = countedInRangeDirty;
         return countedInRangeDirty;
     }
 

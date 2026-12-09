@@ -54,25 +54,36 @@ final class MinecraftSubchunkQuadCollector {
     }
 
     int getOrComputeWaterTint(int lx, int lz, BlockPos pos) {
-        return columnTintCache.getOrComputeWater(
-                lx, lz, () -> region.getBlockTint(pos, BiomeColors.WATER_COLOR_RESOLVER));
+        int cached = columnTintCache.lookupWater(lx, lz);
+        if (cached != -1) {
+            return cached;
+        }
+        int rgb = region.getBlockTint(pos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF;
+        columnTintCache.putWater(lx, lz, rgb);
+        return rgb;
     }
 
     int resolveBlockQuadTintRgb(
             BlockPos pos, BlockState state, int tintIndex, boolean foliageTint) {
         int lx = pos.getX() - sectionPos.minBlockX();
         int lz = pos.getZ() - sectionPos.minBlockZ();
-        return columnTintCache.getOrComputeBlockTint(lx, lz, state, tintIndex, foliageTint, () -> {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.getBlockColors() != null) {
-                BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIndex);
-                // Match vanilla BlockColors: unregistered tintIndex (e.g. stonecutter saw) returns white.
-                return src != null ? src.colorInWorld(state, region, pos) : 0xFFFFFF;
-            }
-            return region.getBlockTint(
+        int cached = columnTintCache.lookupBlockTint(lx, lz, state, tintIndex, foliageTint);
+        if (cached != Integer.MIN_VALUE) {
+            return cached;
+        }
+        int rgb;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.getBlockColors() != null) {
+            BlockTintSource src = mc.getBlockColors().getTintSource(state, tintIndex);
+            // Match vanilla BlockColors: unregistered tintIndex (e.g. stonecutter saw) returns white.
+            rgb = src != null ? src.colorInWorld(state, region, pos) : 0xFFFFFF;
+        } else {
+            rgb = region.getBlockTint(
                     pos,
                     foliageTint ? BiomeColors.FOLIAGE_COLOR_RESOLVER : BiomeColors.GRASS_COLOR_RESOLVER);
-        });
+        }
+        columnTintCache.putBlockTint(lx, lz, state, tintIndex, foliageTint, rgb);
+        return rgb;
     }
 
     static boolean isBakedEmissiveQuad(
@@ -114,17 +125,40 @@ final class MinecraftSubchunkQuadCollector {
         if (quads.isEmpty()) {
             return;
         }
-        for (BakedQuad q : quads) {
+        QuadLodBaker.InputQuadBuffer tmp = new QuadLodBaker.InputQuadBuffer(quads.size());
+        collectLitStaticQuadsInto(quads, pos, state, baseX, baseY, baseZ, dirHint,
+                foliageTint, layer, emissive, useAo, tmp);
+        for (int i = 0; i < tmp.size(); i++) {
+            out.add(toStaticModelQuad(tmp, i));
+        }
+    }
+
+    void collectLitStaticQuadsInto(
+            List<BakedQuad> quads,
+            BlockPos pos,
+            BlockState state,
+            float baseX, float baseY, float baseZ,
+            QuadDirection dirHint,
+            boolean foliageTint,
+            int layer,
+            boolean emissive,
+            boolean useAo,
+            QuadLodBaker.InputQuadBuffer out) {
+        if (quads.isEmpty()) {
+            return;
+        }
+        int stateEmission = state.getLightEmission();
+        for (int qi = 0; qi < quads.size(); qi++) {
+            BakedQuad q = quads.get(qi);
             int quadEmission = q.materialInfo().lightEmission();
             boolean fullBright = emissive || quadEmission >= 15;
-            boolean useBakedEmissive = isBakedEmissiveQuad(emissive, state.getLightEmission(), quadEmission);
+            boolean useBakedEmissive = isBakedEmissiveQuad(emissive, stateEmission, quadEmission);
             int shadeWord;
             int lightWord;
             if (useAo) {
-                SmoothBlockLighter.BakedQuadLight baked =
-                        smoothLighter.lightQuadAo(q, quadEmission, fullBright);
-                shadeWord = baked.shadeWord();
-                lightWord = baked.lightWord();
+                long packed = smoothLighter.lightQuadAoPacked(q, quadEmission, fullBright);
+                shadeWord = (int) (packed >>> 32);
+                lightWord = (int) packed;
             } else {
                 quadInstance.setColor(0xFFFFFFFF);
                 quadInstance.setLightCoords(0);
@@ -161,21 +195,11 @@ final class MinecraftSubchunkQuadCollector {
             float dvU = UVPair.unpackV(uv1) - v0;
             float duV = UVPair.unpackU(uv3) - u0;
             float dvV = UVPair.unpackV(uv3) - v0;
-            float p0x = p0.x();
-            float p0y = p0.y();
-            float p0z = p0.z();
-            float p1x = p1.x();
-            float p1y = p1.y();
-            float p1z = p1.z();
-            float p3x = p3.x();
-            float p3y = p3.y();
-            float p3z = p3.z();
-            float euX = p1x - p0x;
-            float euY = p1y - p0y;
-            float euZ = p1z - p0z;
-            float evX = p3x - p0x;
-            float evY = p3y - p0y;
-            float evZ = p3z - p0z;
+            float p0x = p0.x(), p0y = p0.y(), p0z = p0.z();
+            float p1x = p1.x(), p1y = p1.y(), p1z = p1.z();
+            float p3x = p3.x(), p3y = p3.y(), p3z = p3.z();
+            float euX = p1x - p0x, euY = p1y - p0y, euZ = p1z - p0z;
+            float evX = p3x - p0x, evY = p3y - p0y, evZ = p3z - p0z;
             QuadDirection quadNormalDir = q.direction() != null ? fromMcDirection(q.direction()) : null;
             // When cullface == null, orient axis-aligned BakedQuads outward using q.direction() so
             // solid-backed overlay detection and backface culling agree with Minecraft's face normal.
@@ -188,27 +212,14 @@ final class MinecraftSubchunkQuadCollector {
                         + nz * quadNormalDir.normalZ();
                 float lenSq = nx * nx + ny * ny + nz * nz;
                 if (lenSq > 1e-10f && (dot * dot) > 0.81f * lenSq && dot < 0.0f) {
-                    float tx = p1x;
-                    float ty = p1y;
-                    float tz = p1z;
-                    p1x = p3x;
-                    p1y = p3y;
-                    p1z = p3z;
-                    p3x = tx;
-                    p3y = ty;
-                    p3z = tz;
-                    euX = p1x - p0x;
-                    euY = p1y - p0y;
-                    euZ = p1z - p0z;
-                    evX = p3x - p0x;
-                    evY = p3y - p0y;
-                    evZ = p3z - p0z;
-                    float tu = duU;
-                    float tv = dvU;
-                    duU = duV;
-                    dvU = dvV;
-                    duV = tu;
-                    dvV = tv;
+                    float tx = p1x, ty = p1y, tz = p1z;
+                    p1x = p3x; p1y = p3y; p1z = p3z;
+                    p3x = tx; p3y = ty; p3z = tz;
+                    euX = p1x - p0x; euY = p1y - p0y; euZ = p1z - p0z;
+                    evX = p3x - p0x; evY = p3y - p0y; evZ = p3z - p0z;
+                    float tu = duU, tv = dvU;
+                    duU = duV; dvU = dvV;
+                    duV = tu; dvV = tv;
                     shadeWord = QuadLodBaker.swapCorners1And3(shadeWord);
                     lightWord = QuadLodBaker.swapCorners1And3(lightWord);
                 }
@@ -219,22 +230,27 @@ final class MinecraftSubchunkQuadCollector {
             int packedColor = 0xFFFFFFFF;
             if (q.materialInfo().isTinted()) {
                 int rgb = resolveBlockQuadTintRgb(pos, state, q.materialInfo().tintIndex(), foliageTint);
-                int r = (rgb >>> 16) & 0xFF;
-                int g = (rgb >>> 8) & 0xFF;
-                int b = rgb & 0xFF;
-                packedColor = 0xFF000000 | (b << 16) | (g << 8) | r;
+                packedColor = 0xFF000000 | ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >>> 16) & 0xFF);
             }
             int quadLayer = resolveQuadRenderLayer(q, layer);
             int cutoutMaskId = cutoutSpriteMasks.resolveCutoutMaskId(
                     q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV, cutoutAlphaMaskRegistry);
-            out.add(new SubchunkExtractor.StaticModelQuad(
+            out.add(
                     baseX + p0x, baseY + p0y, baseZ + p0z,
                     baseX + p1x, baseY + p1y, baseZ + p1z,
                     baseX + p3x, baseY + p3y, baseZ + p3z,
                     quadLayer, useBakedEmissive, effectiveDirHint, packedColor, cutoutMaskId,
                     u0, v0, duU, dvU, duV, dvV,
-                    shadeWord, lightWord));
+                    shadeWord, lightWord, 0);
         }
+    }
+
+    private static SubchunkExtractor.StaticModelQuad toStaticModelQuad(QuadLodBaker.InputQuadBuffer b, int i) {
+        return new SubchunkExtractor.StaticModelQuad(
+                b.p0x(i), b.p0y(i), b.p0z(i), b.p1x(i), b.p1y(i), b.p1z(i), b.p3x(i), b.p3y(i), b.p3z(i),
+                b.renderLayer(i), b.emissive(i), b.cardinalHint(i), b.packedColor(i), b.cutoutMaskId(i),
+                b.uvOriginU(i), b.uvOriginV(i), b.uvAxisUU(i), b.uvAxisUV(i), b.uvAxisVU(i), b.uvAxisVV(i),
+                b.bakedShadeWord(i), b.bakedLightWord(i));
     }
 
     static QuadDirection fromMcDirection(Direction dir) {

@@ -163,6 +163,34 @@ public record QuadData(
         return (word0 >>> (23 + cornerIndex * 2)) & 0x3;
     }
 
+    /** Extracts the 3-bit canonical {@link QuadDirection#dir()} directly from {@code word0} without allocating. */
+    public static int unpackDirectionDir(int word0) {
+        return (word0 >>> 20) & 0x7;
+    }
+
+    /** Packs {@code word0} directly from primitive fields without allocating a {@link QuadData} instance. */
+    public static int packWord0Raw(
+            int x, int y, int z, int width, int height, int dir, int packedCornerAo, boolean biomeTint) {
+        return (x & 0xF)
+                | ((y & 0xF) << 4)
+                | ((z & 0xF) << 8)
+                | (((width - 1) & 0xF) << 12)
+                | (((height - 1) & 0xF) << 16)
+                | ((dir & 0x7) << 20)
+                | ((packedCornerAo & 0xFF) << 23)
+                | (biomeTint ? FLAG_BIOME_TINT : 0);
+    }
+
+    /** Packs {@code word1} directly from primitive fields without allocating a {@link QuadData} instance. */
+    public static int packWord1Raw(
+            int materialId, boolean centerOccluded, boolean floraSplat, int topDrop4, int biomeColorIdx) {
+        return (materialId & 0xFFFF)
+                | (centerOccluded ? FLAG_CENTER_OCCLUDED : 0)
+                | (floraSplat ? FLAG_FLORA_SPLAT : 0)
+                | ((topDrop4 & TOP_DROP4_MASK) << TOP_DROP4_SHIFT)
+                | ((biomeColorIdx & 0xFF) << 24);
+    }
+
     /**
      * Packs {@code word0} at offset {@code +0}.
      *

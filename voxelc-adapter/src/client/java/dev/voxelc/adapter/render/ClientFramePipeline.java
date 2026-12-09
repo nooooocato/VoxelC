@@ -204,9 +204,15 @@ public final class ClientFramePipeline implements AutoCloseable {
                 this.gpuSession.clipmapLodManager()::selectLodWithHysteresis);
         this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
-        this.terrainCoordinator.setSectionDropListener(this.streamDriver::onSectionDropped);
+        this.terrainCoordinator.setSectionDropListener((sx, sy, sz) -> {
+            this.streamDriver.onSectionDropped(sx, sy, sz);
+            this.horizonStreamer.onSectionDropped(sx, sy, sz);
+        });
         this.gpuSession.setStreamingOutcomeListeners(
-                this.streamDriver::onSectionUploadOutcome,
+                (sx, sy, sz, lod, uploaded, empty) -> {
+                    this.streamDriver.onSectionUploadOutcome(sx, sy, sz, lod, uploaded, empty);
+                    this.horizonStreamer.onSectionUploadOutcome(sx, sy, sz, lod, uploaded, empty);
+                },
                 (sx, sy, sz) -> {
                     this.streamDriver.onArenaSectionEvicted(sx, sy, sz);
                     this.horizonStreamer.onArenaSectionEvicted(sx, sz);

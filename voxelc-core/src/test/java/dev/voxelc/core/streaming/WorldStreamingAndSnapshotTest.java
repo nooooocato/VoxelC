@@ -1,5 +1,9 @@
 package dev.voxelc.core.streaming;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -238,5 +242,101 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(1, table.pressureEvictedCount());
         assertEquals(1, scheduler.readmitPressureEvicted(16));
         assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+    }
+
+    @Test
+    void cliffBorderDoesNotDeadlockOnThreeByThreeNeighborSurfaceCaps() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        float[] ringRadii = {96f, 192f, 384f, 768f};
+        scheduler.updateCamera(0.0, 68.0, 0.0, 0.05, ringRadii);
+        scheduler.setColumnTopSectionY(0, 0, 4);
+
+        // Mountain column (10, 0) has its OWN surface cap (sy=10, 9) already resident on GPU.
+        scheduler.setColumnTopSectionY(10, 0, 10);
+        scheduler.onSectionDirty(10, 10, 0, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(10, 9, 0, ChunkResidencyTable.DIRTY_GEO);
+        long[] keys = new long[8];
+        byte[] lods = new byte[8];
+        int[] flags = new int[8];
+        long[] gens = new long[8];
+        assertEquals(2, scheduler.pollNextBatch(8, keys, lods, flags, gens));
+        assertTrue(scheduler.onSectionUploadOutcome(10, 10, 0, (byte) 0, true, false));
+        assertTrue(scheduler.onSectionUploadOutcome(10, 9, 0, (byte) 0, true, false));
+
+        // Adjacent valley column (11, 0) still has its surface cap (sy=4) pending!
+        scheduler.setColumnTopSectionY(11, 0, 4);
+        scheduler.onSectionDirty(11, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+
+        // Mountain cliff wall (10, 4, 0) must NOT stall on neighbor (11, 0)'s surface cap.
+        long cliffWall = ChunkResidencyTable.packSectionPos(10, 4, 0);
+        scheduler.onSectionDirty(10, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        assertFalse(scheduler.residency().isColumnSurfaceCapPending(10, 0, 10),
+                "Column surface-cap gate must inspect only the column's own (topSy, topSy - 1) cap, never 3x3 neighbors");
+
+        int polled = scheduler.pollNextBatch(8, keys, lods, flags, gens);
+        boolean foundCliff = false;
+        for (int i = 0; i < polled; i++) {
+            if (keys[i] == cliffWall) {
+                foundCliff = true;
+            }
+        }
+        assertTrue(foundCliff, "Cliff wall section must dispatch immediately without waiting on valley neighbor cap");
+    }
+
+    @Test
+    void workerDropAndColumnTopReadNeverBlockWhileRenderThreadIteratesDirtyList() throws Exception {
+        ChunkResidencyTable table = new ChunkResidencyTable(64);
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler(table, new VelocityPredictor());
+        scheduler.updateCamera(0.0, 68.0, 0.0, 0.05, new float[]{96f, 192f, 384f, 768f});
+
+        // Populate 50 dirty sections + 1 in-flight section + column top metadata.
+        for (int i = 0; i < 50; i++) {
+            table.markSectionDirty(i, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        }
+        long inFlightKey = ChunkResidencyTable.packSectionPos(7, 3, -9);
+        table.setColumnTopSectionY(7, -9, 8);
+        table.markSectionDirty(inFlightKey, ChunkResidencyTable.DIRTY_GEO);
+        assertTrue(table.markInFlight(inFlightKey) > 0L);
+
+        CountDownLatch insideVisitor = new CountDownLatch(1);
+        CountDownLatch releaseVisitor = new CountDownLatch(1);
+        AtomicInteger visitedCount = new AtomicInteger();
+
+        Thread renderThread = new Thread(() -> table.forEachDirty((k, f, g, lod) -> {
+            if (visitedCount.incrementAndGet() == 1) {
+                insideVisitor.countDown();
+                try {
+                    releaseVisitor.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }), "test-render-thread");
+        renderThread.start();
+        assertTrue(insideVisitor.await(2, TimeUnit.SECONDS), "Render thread must enter forEachDirty");
+
+        AtomicBoolean workerCompleted = new AtomicBoolean(false);
+        AtomicInteger workerReadTop = new AtomicInteger(ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y);
+        Thread workerThread = new Thread(() -> {
+            workerReadTop.set(table.columnTopSectionY(7, -9));
+            scheduler.onSectionDropped(7, 3, -9);
+            workerCompleted.set(true);
+        }, "test-worker-thread");
+        workerThread.start();
+
+        try {
+            workerThread.join(1000L);
+            assertTrue(workerCompleted.get(),
+                    "Worker drop and columnTopSectionY read must complete lock-free while Render Thread is inside forEachDirty");
+            assertEquals(8, workerReadTop.get());
+        } finally {
+            releaseVisitor.countDown();
+            renderThread.join(2000L);
+        }
+
+        assertEquals(50, visitedCount.get(), "forEachDirty must visit exact dense dirty count");
+        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(inFlightKey),
+                "Lock-free MPSC worker drop must drain into STATE_DIRTY on Render Thread");
+        assertEquals(51, table.dirtyCount());
     }
 }

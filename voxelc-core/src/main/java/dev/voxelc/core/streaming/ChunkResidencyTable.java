@@ -7,9 +7,10 @@ import java.util.Arrays;
  * dirty flags, monotonic table-wide generations, GPU slot presence, and Clipmap LOD levels
  * keyed strictly by 64-bit packed section coordinates (matching Minecraft's {@code SectionPos.asLong}).
  *
- * <p>Uses a dedicated {@code slotOccupancy} array so all 64-bit {@code long} keys are collision-free
- * (no magic key sentinels) and a table-wide monotonic {@code nextGeneration} counter to eliminate
- * unload/reload ABA races ({@code FR-4}).
+ * <p>Owned single-threaded by the Render Thread (zero full-table {@code synchronized} monitor):
+ * dirty entries are maintained in a contiguous dense {@code int[] dirtySlotList} ({@code O(dirtyCount)}
+ * traversal), cross-thread worker drops arrive through {@link MpscSectionDropRing}, and column
+ * surface heights use {@link SeqlockedColumnTopTable} for lock-free worker reads.
  */
 public final class ChunkResidencyTable {
 
@@ -55,22 +56,21 @@ public final class ChunkResidencyTable {
     private byte[] residentLods;
     private byte[] gpuPresence;
     private long[] generations;
+    private int[] dirtySlotList;
+    private int[] slotToDirtyIdx;
     private int mask;
     private int size;
     private int usedSlots;
     private int dirtyCount;
     private int residentCount;
     private int pressureEvictedCount;
-    private long worldEpoch;
+    private volatile long worldEpoch;
     private long nextGeneration;
+    private boolean iteratingDirty;
 
-    // Zero-allocation primitive open-addressed column table: packed (cx, cz) -> topNonAirSecY.
-    private long[] colKeys;
-    private byte[] colOccupancy;
-    private short[] colTopSy;
-    private int colMask;
-    private int colSize;
-    private int colUsedSlots;
+    private final MpscSectionDropRing dropRing = new MpscSectionDropRing();
+    private final MpscSectionDropRing.DropConsumer dropConsumer = this::applyInFlightBackToDirty;
+    private final SeqlockedColumnTopTable columnTopTable = new SeqlockedColumnTopTable(INITIAL_COLUMN_CAPACITY);
 
     public ChunkResidencyTable() {
         this(INITIAL_CAPACITY);
@@ -79,7 +79,6 @@ public final class ChunkResidencyTable {
     public ChunkResidencyTable(int initialCapacity) {
         int cap = Integer.highestOneBit(Math.max(16, initialCapacity) - 1) << 1;
         allocateTables(cap);
-        allocateColumnTable(INITIAL_COLUMN_CAPACITY);
     }
 
     /** Packs 2D chunk coordinates {@code (chunkX, chunkZ)} into a collision-free 64-bit key. */
@@ -109,59 +108,69 @@ public final class ChunkResidencyTable {
         return (int) ((packed << 22) >> 42);
     }
 
-    public synchronized long worldEpoch() {
+    public long worldEpoch() {
         return worldEpoch;
     }
 
-    public synchronized int size() {
+    public int size() {
+        drainPendingWorkerEvents();
         return size;
     }
 
-    public synchronized int dirtyCount() {
+    public int dirtyCount() {
+        drainPendingWorkerEvents();
         return dirtyCount;
     }
 
-    public synchronized int residentCount() {
+    public int residentCount() {
+        drainPendingWorkerEvents();
         return residentCount;
     }
 
-    public synchronized int pressureEvictedCount() {
+    public int pressureEvictedCount() {
+        drainPendingWorkerEvents();
         return pressureEvictedCount;
     }
 
-    public synchronized byte stateOf(long sectionKey) {
+    public byte stateOf(long sectionKey) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         return idx >= 0 ? states[idx] : STATE_UNLOADED;
     }
 
-    public synchronized int dirtyFlagsOf(long sectionKey) {
+    public int dirtyFlagsOf(long sectionKey) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         return idx >= 0 ? (dirtyFlags[idx] & 0xFF) : 0;
     }
 
-    public synchronized long generationOf(long sectionKey) {
+    public long generationOf(long sectionKey) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         return idx >= 0 ? generations[idx] : 0L;
     }
 
-    public synchronized byte residentLodOf(long sectionKey) {
+    public byte residentLodOf(long sectionKey) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         return idx >= 0 ? residentLods[idx] : 0;
     }
 
     /** Returns {@code true} if this section currently owns (or last uploaded) a GPU slot. */
-    public synchronized boolean hasGpuSlot(long sectionKey) {
+    public boolean hasGpuSlot(long sectionKey) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         return idx >= 0 && gpuPresence[idx] != 0;
     }
 
     /** Marks a section dirty with {@code flags}, advancing its table-wide monotonic generation. */
-    public synchronized long markSectionDirty(int sx, int sy, int sz, int flags) {
+    public long markSectionDirty(int sx, int sy, int sz, int flags) {
         return markSectionDirty(packSectionPos(sx, sy, sz), flags);
     }
 
     /** Marks a packed section coordinate dirty with {@code flags}, advancing its table-wide monotonic generation. */
-    public synchronized long markSectionDirty(long sectionKey, int flags) {
+    public long markSectionDirty(long sectionKey, int flags) {
+        drainPendingWorkerEvents();
         int cleanFlags = (flags & 0xFF) == 0 ? DIRTY_GEO : (flags & 0xFF);
         int idx = findOrInsertSlot(sectionKey);
         byte prevState = states[idx];
@@ -170,10 +179,8 @@ public final class ChunkResidencyTable {
         } else if (prevState == STATE_PRESSURE_EVICTED) {
             pressureEvictedCount--;
         }
-        if (prevState != STATE_DIRTY) {
-            dirtyCount++;
-        }
         states[idx] = STATE_DIRTY;
+        addDirtySlot(idx);
         dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | cleanFlags);
         long nextGen = ++nextGeneration;
         generations[idx] = nextGen;
@@ -184,7 +191,8 @@ public final class ChunkResidencyTable {
      * Marks an already-tracked ({@code STATE_RESIDENT} or {@code STATE_IN_FLIGHT}) section dirty
      * without inserting unloaded sections (used for neighbor chunk-border & light-halo updates).
      */
-    public synchronized boolean markDirtyIfTracked(int sx, int sy, int sz, int flags) {
+    public boolean markDirtyIfTracked(int sx, int sy, int sz, int flags) {
+        drainPendingWorkerEvents();
         int idx = findSlot(packSectionPos(sx, sy, sz));
         if (idx < 0) {
             return false;
@@ -199,28 +207,28 @@ public final class ChunkResidencyTable {
         } else if (st == STATE_PRESSURE_EVICTED) {
             pressureEvictedCount--;
         }
-        if (st != STATE_DIRTY) {
-            dirtyCount++;
-        }
         states[idx] = STATE_DIRTY;
+        addDirtySlot(idx);
         dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | cleanFlags);
         generations[idx] = ++nextGeneration;
         return true;
     }
 
     /** Marks an entire loaded chunk column {@code [minSecY..maxSecY]} dirty for geometry streaming. */
-    public synchronized void markChunkColumnLoaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
+    public void markChunkColumnLoaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
+        drainPendingWorkerEvents();
         for (int sy = minSecY; sy <= maxSecY; sy++) {
             markSectionDirty(packSectionPos(chunkX, sy, chunkZ), DIRTY_GEO);
         }
     }
 
     /** Removes all sections belonging to unloaded chunk column {@code (chunkX, chunkZ)}. */
-    public synchronized int markChunkColumnUnloaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
+    public int markChunkColumnUnloaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
+        drainPendingWorkerEvents();
         clearColumnTopSectionY(chunkX, chunkZ);
         int removed = 0;
         for (int sy = minSecY; sy <= maxSecY; sy++) {
-            if (removeSection(packSectionPos(chunkX, sy, chunkZ))) {
+            if (removeSectionInternal(packSectionPos(chunkX, sy, chunkZ))) {
                 removed++;
             }
         }
@@ -228,57 +236,32 @@ public final class ChunkResidencyTable {
     }
 
     /** Records the highest non-air section Y for column {@code (chunkX, chunkZ)} to gate subsurface caves. */
-    public synchronized void setColumnTopSectionY(int chunkX, int chunkZ, int topSecY) {
+    public void setColumnTopSectionY(int chunkX, int chunkZ, int topSecY) {
         if (topSecY == UNKNOWN_TOP_SECTION_Y) {
             clearColumnTopSectionY(chunkX, chunkZ);
             return;
         }
-        int idx = findOrInsertColumnSlot(packColumnPos(chunkX, chunkZ));
-        colTopSy[idx] = (short) Math.clamp(topSecY, Short.MIN_VALUE, Short.MAX_VALUE);
+        columnTopTable.put(packColumnPos(chunkX, chunkZ), topSecY);
     }
 
-    /** Returns the highest non-air section Y for {@code (chunkX, chunkZ)}, or {@link #UNKNOWN_TOP_SECTION_Y}. */
-    public synchronized int columnTopSectionY(int chunkX, int chunkZ) {
-        int idx = findColumnSlot(packColumnPos(chunkX, chunkZ));
-        return idx >= 0 ? colTopSy[idx] : UNKNOWN_TOP_SECTION_Y;
+    /** Lock-free thread-safe read of the highest non-air section Y for {@code (chunkX, chunkZ)}. */
+    public int columnTopSectionY(int chunkX, int chunkZ) {
+        return columnTopTable.get(packColumnPos(chunkX, chunkZ));
     }
 
     /** Removes any recorded top section Y for {@code (chunkX, chunkZ)}. */
-    public synchronized void clearColumnTopSectionY(int chunkX, int chunkZ) {
-        int idx = findColumnSlot(packColumnPos(chunkX, chunkZ));
-        if (idx >= 0) {
-            colOccupancy[idx] = SLOT_TOMBSTONE;
-            colKeys[idx] = 0L;
-            colTopSy[idx] = 0;
-            colSize--;
-        }
+    public void clearColumnTopSectionY(int chunkX, int chunkZ) {
+        columnTopTable.remove(packColumnPos(chunkX, chunkZ));
     }
 
     /**
-     * Returns {@code true} if the surface/canopy cap ({@code topSy} or {@code topSy - 1}) of column
-     * {@code (chunkX, chunkZ)} is still {@code STATE_DIRTY} or {@code STATE_IN_FLIGHT} without an
-     * existing GPU slot, indicating subsurface caves below it should wait for the surface cap first.
+     * Returns {@code true} if this column's own surface/canopy cap ({@code topSy} or {@code topSy - 1})
+     * is still {@code STATE_DIRTY} or {@code STATE_IN_FLIGHT} without an existing GPU slot.
+     * Inspects strictly this column (never {@code 3×3} neighbors) so cliff/valley borders never stall.
      */
-    public synchronized boolean isColumnSurfaceCapPending(int chunkX, int chunkZ, int topSy) {
-        if (isCapSectionPending(packSectionPos(chunkX, topSy, chunkZ))
-                || isCapSectionPending(packSectionPos(chunkX, topSy - 1, chunkZ))) {
-            return true;
-        }
-        for (int dz = -1; dz <= 1; dz++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                if (dx == 0 && dz == 0) {
-                    continue;
-                }
-                int colIdx = findColumnSlot(packColumnPos(chunkX + dx, chunkZ + dz));
-                if (colIdx >= 0) {
-                    int nTop = colTopSy[colIdx];
-                    if (isCapSectionPending(packSectionPos(chunkX + dx, nTop, chunkZ + dz))) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+    public boolean isColumnSurfaceCapPending(int chunkX, int chunkZ, int topSy) {
+        return isCapSectionPending(packSectionPos(chunkX, topSy, chunkZ))
+                || isCapSectionPending(packSectionPos(chunkX, topSy - 1, chunkZ));
     }
 
     private boolean isCapSectionPending(long key) {
@@ -291,14 +274,19 @@ public final class ChunkResidencyTable {
     }
 
     /** Removes a single section from the residency table. */
-    public synchronized boolean removeSection(long sectionKey) {
+    public boolean removeSection(long sectionKey) {
+        drainPendingWorkerEvents();
+        return removeSectionInternal(sectionKey);
+    }
+
+    private boolean removeSectionInternal(long sectionKey) {
         int idx = findSlot(sectionKey);
         if (idx < 0) {
             return false;
         }
         byte prev = states[idx];
         if (prev == STATE_DIRTY) {
-            dirtyCount--;
+            removeDirtySlot(idx);
         } else if (prev == STATE_RESIDENT) {
             residentCount--;
         } else if (prev == STATE_PRESSURE_EVICTED) {
@@ -319,12 +307,13 @@ public final class ChunkResidencyTable {
      * Transitions a {@code DIRTY} entry to {@code IN_FLIGHT}, clearing its queued dirty mask and
      * returning the captured generation (or {@code -1L} if no longer dirty).
      */
-    public synchronized long markInFlight(long sectionKey) {
+    public long markInFlight(long sectionKey) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         if (idx < 0 || states[idx] != STATE_DIRTY) {
             return -1L;
         }
-        dirtyCount--;
+        removeDirtySlot(idx);
         states[idx] = STATE_IN_FLIGHT;
         dirtyFlags[idx] = 0;
         return generations[idx];
@@ -335,8 +324,9 @@ public final class ChunkResidencyTable {
      * edit dirtied the section while it was in flight ({@code generation != currentGeneration}),
      * the section stays {@code DIRTY} so no live edit is ever dropped.
      */
-    public synchronized boolean markCompleted(
+    public boolean markCompleted(
             long sectionKey, long epoch, long generation, byte lod, boolean empty) {
+        drainPendingWorkerEvents();
         if (epoch != worldEpoch) {
             return false;
         }
@@ -353,7 +343,8 @@ public final class ChunkResidencyTable {
      * If a newer edit already re-dirtied the entry ({@code STATE_DIRTY}), updates {@code gpuPresence}
      * without clearing {@code STATE_DIRTY} so the newer edit still streams.
      */
-    public synchronized boolean markUploadOutcome(long sectionKey, byte lod, boolean uploaded, boolean empty) {
+    public boolean markUploadOutcome(long sectionKey, byte lod, boolean uploaded, boolean empty) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         if (idx < 0) {
             return false;
@@ -372,8 +363,6 @@ public final class ChunkResidencyTable {
             }
             return true;
         }
-        // Upload rejected (arena slab full or Schmidt-trigger backpressure):
-        // Transition IN_FLIGHT -> STATE_PRESSURE_EVICTED (NEVER immediate STATE_DIRTY) to prevent eviction livelock.
         if (states[idx] == STATE_IN_FLIGHT) {
             states[idx] = STATE_PRESSURE_EVICTED;
             dirtyFlags[idx] = 0;
@@ -384,24 +373,36 @@ public final class ChunkResidencyTable {
     }
 
     /**
-     * Re-marks an {@code IN_FLIGHT} section back to {@code DIRTY} when dropped/pruned/backpressured
-     * in {@code TerrainCoordinator} so zero loaded sections are ever stranded in {@code IN_FLIGHT}.
+     * Lock-free MPSC producer entry point: enqueues a worker drop/prune event so an {@code IN_FLIGHT}
+     * section returns to {@code DIRTY} on the Render Thread without ever blocking on a monitor.
      */
-    public synchronized boolean markInFlightBackToDirty(long sectionKey, int restoredFlags) {
-        int idx = findSlot(sectionKey);
-        if (idx < 0 || states[idx] != STATE_IN_FLIGHT) {
-            return false;
-        }
-        states[idx] = STATE_DIRTY;
-        dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | ((restoredFlags & 0xFF) == 0 ? DIRTY_GEO : restoredFlags));
-        dirtyCount++;
+    public boolean markInFlightBackToDirty(long sectionKey, int restoredFlags) {
+        int cleanFlags = (restoredFlags & 0xFF) == 0 ? DIRTY_GEO : (restoredFlags & 0xFF);
+        dropRing.offer(sectionKey, worldEpoch, cleanFlags);
         return true;
     }
 
-    /**
-     * Re-marks an in-flight section as {@code DIRTY} when cancelled/backpressured (generation-checked).
-     */
-    public synchronized boolean markCancelled(long sectionKey, long epoch, long generation, int restoredFlags) {
+    /** Drains all lock-free MPSC worker drop events onto the Render Thread's residency table. */
+    public int drainPendingWorkerEvents() {
+        return iteratingDirty ? 0 : dropRing.drain(dropConsumer);
+    }
+
+    private void applyInFlightBackToDirty(long sectionKey, long eventEpoch, int restoredFlags) {
+        if (eventEpoch != worldEpoch) {
+            return;
+        }
+        int idx = findSlot(sectionKey);
+        if (idx < 0 || states[idx] != STATE_IN_FLIGHT) {
+            return;
+        }
+        states[idx] = STATE_DIRTY;
+        dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | restoredFlags);
+        addDirtySlot(idx);
+    }
+
+    /** Re-marks an in-flight section as {@code DIRTY} when cancelled/backpressured (generation-checked). */
+    public boolean markCancelled(long sectionKey, long epoch, long generation, int restoredFlags) {
+        drainPendingWorkerEvents();
         if (epoch != worldEpoch) {
             return false;
         }
@@ -411,16 +412,16 @@ public final class ChunkResidencyTable {
         }
         states[idx] = STATE_DIRTY;
         dirtyFlags[idx] = (byte) ((dirtyFlags[idx] & 0xFF) | ((restoredFlags & 0xFF) == 0 ? DIRTY_GEO : restoredFlags));
-        dirtyCount++;
+        addDirtySlot(idx);
         return true;
     }
 
     /**
      * Synchronizes GPU arena eviction (retention or slab pressure) for a section whose chunk is
-     * still loaded: clears {@code gpuPresence} and transitions {@code RESIDENT -> STATE_PRESSURE_EVICTED}
-     * (NEVER immediate {@code STATE_DIRTY}) to eliminate infinite eviction livelocks under high RD/3D packs.
+     * still loaded: clears {@code gpuPresence} and transitions {@code RESIDENT -> STATE_PRESSURE_EVICTED}.
      */
-    public synchronized boolean markEvictedFromArena(long sectionKey) {
+    public boolean markEvictedFromArena(long sectionKey) {
+        drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         if (idx < 0) {
             return false;
@@ -441,7 +442,8 @@ public final class ChunkResidencyTable {
      * Readmits up to {@code maxCount} {@code STATE_PRESSURE_EVICTED} sections matching {@code predicate}
      * back to {@code STATE_DIRTY} once arena pool utilization falls below the 75% Schmidt-trigger threshold.
      */
-    public synchronized int readmitPressureEvicted(java.util.function.LongPredicate predicate, int maxCount) {
+    public int readmitPressureEvicted(java.util.function.LongPredicate predicate, int maxCount) {
+        drainPendingWorkerEvents();
         if (pressureEvictedCount == 0 || maxCount <= 0) {
             return 0;
         }
@@ -453,7 +455,7 @@ public final class ChunkResidencyTable {
                     states[i] = STATE_DIRTY;
                     dirtyFlags[i] = (byte) ((dirtyFlags[i] & 0xFF) | DIRTY_GEO);
                     generations[i] = ++nextGeneration;
-                    dirtyCount++;
+                    addDirtySlot(i);
                     readmitted++;
                 }
             }
@@ -461,27 +463,38 @@ public final class ChunkResidencyTable {
         return readmitted;
     }
 
-    /** Visits every {@code STATE_DIRTY} entry with zero boxing allocations. */
-    public synchronized void forEachDirty(DirtyEntryVisitor visitor) {
-        if (dirtyCount == 0) {
+    /** Visits every {@code STATE_DIRTY} entry sequentially in {@code O(dirtyCount)} with zero allocations. */
+    public void forEachDirty(DirtyEntryVisitor visitor) {
+        drainPendingWorkerEvents();
+        int count = dirtyCount;
+        if (count == 0) {
             return;
         }
-        for (int i = 0; i < keys.length; i++) {
-            if (slotOccupancy[i] == SLOT_OCCUPIED && states[i] == STATE_DIRTY) {
-                visitor.accept(keys[i], dirtyFlags[i] & 0xFF, generations[i], residentLods[i]);
+        iteratingDirty = true;
+        try {
+            int[] list = dirtySlotList;
+            long[] keyArr = keys;
+            byte[] flagArr = dirtyFlags;
+            long[] genArr = generations;
+            byte[] lodArr = residentLods;
+            for (int i = 0; i < count; i++) {
+                int idx = list[i];
+                visitor.accept(keyArr[idx], flagArr[idx] & 0xFF, genArr[idx], lodArr[idx]);
             }
+        } finally {
+            iteratingDirty = false;
         }
     }
 
     /**
      * Transitions settled {@code STATE_RESIDENT} sections (and coarse {@code LOD > 0} {@code STATE_EMPTY}
      * sections) back to {@code STATE_DIRTY} whenever {@code predicate} reports a Clipmap LOD ring
-     * transition, preserving {@code gpuPresence} and {@code residentLods} until the new LOD uploads
-     * so zero visual void flash occurs during refinement or coarsening.
+     * transition, preserving {@code gpuPresence} and {@code residentLods} until the new LOD uploads.
      *
      * @return number of sections re-queued for LOD transition
      */
-    public synchronized int reDirtyMismatchedLods(ResidentLodPredicate predicate) {
+    public int reDirtyMismatchedLods(ResidentLodPredicate predicate) {
+        drainPendingWorkerEvents();
         if (size == 0 || predicate == null) {
             return 0;
         }
@@ -502,7 +515,7 @@ public final class ChunkResidencyTable {
                 states[i] = STATE_DIRTY;
                 dirtyFlags[i] = (byte) ((dirtyFlags[i] & 0xFF) | DIRTY_GEO);
                 generations[i] = ++nextGeneration;
-                dirtyCount++;
+                addDirtySlot(i);
                 requeued++;
             }
         }
@@ -510,8 +523,10 @@ public final class ChunkResidencyTable {
     }
 
     /** Clears all residency entries and advances {@code worldEpoch} on dimension change or unload. */
-    public synchronized long resetWorld() {
-        worldEpoch++;
+    public long resetWorld() {
+        long nextEpoch = worldEpoch + 1L;
+        worldEpoch = nextEpoch;
+        drainPendingWorkerEvents();
         Arrays.fill(slotOccupancy, SLOT_EMPTY);
         Arrays.fill(keys, 0L);
         Arrays.fill(states, STATE_UNLOADED);
@@ -519,23 +534,43 @@ public final class ChunkResidencyTable {
         Arrays.fill(residentLods, (byte) 0);
         Arrays.fill(gpuPresence, (byte) 0);
         Arrays.fill(generations, 0L);
+        Arrays.fill(slotToDirtyIdx, -1);
         size = 0;
         usedSlots = 0;
         dirtyCount = 0;
         residentCount = 0;
         pressureEvictedCount = 0;
-        Arrays.fill(colOccupancy, SLOT_EMPTY);
-        Arrays.fill(colKeys, 0L);
-        Arrays.fill(colTopSy, (short) 0);
-        colSize = 0;
-        colUsedSlots = 0;
-        return worldEpoch;
+        columnTopTable.clear();
+        return nextEpoch;
+    }
+
+    private void addDirtySlot(int idx) {
+        if (slotToDirtyIdx[idx] >= 0) {
+            return;
+        }
+        int pos = dirtyCount++;
+        dirtySlotList[pos] = idx;
+        slotToDirtyIdx[idx] = pos;
+    }
+
+    private void removeDirtySlot(int idx) {
+        int pos = slotToDirtyIdx[idx];
+        if (pos < 0) {
+            return;
+        }
+        int lastPos = --dirtyCount;
+        if (pos != lastPos) {
+            int movedSlot = dirtySlotList[lastPos];
+            dirtySlotList[pos] = movedSlot;
+            slotToDirtyIdx[movedSlot] = pos;
+        }
+        slotToDirtyIdx[idx] = -1;
     }
 
     private void applyCompletionAt(int idx, byte lod, boolean empty) {
         byte prev = states[idx];
         if (prev == STATE_DIRTY) {
-            dirtyCount--;
+            removeDirtySlot(idx);
         } else if (prev == STATE_RESIDENT) {
             residentCount--;
         } else if (prev == STATE_PRESSURE_EVICTED) {
@@ -560,6 +595,9 @@ public final class ChunkResidencyTable {
         this.residentLods = new byte[capacity];
         this.gpuPresence = new byte[capacity];
         this.generations = new long[capacity];
+        this.dirtySlotList = new int[capacity];
+        this.slotToDirtyIdx = new int[capacity];
+        Arrays.fill(this.slotToDirtyIdx, -1);
         this.mask = capacity - 1;
         this.size = 0;
         this.usedSlots = 0;
@@ -607,6 +645,7 @@ public final class ChunkResidencyTable {
                 residentLods[target] = 0;
                 gpuPresence[target] = 0;
                 generations[target] = 0L;
+                slotToDirtyIdx[target] = -1;
                 size++;
                 return target;
             }
@@ -622,7 +661,6 @@ public final class ChunkResidencyTable {
         byte[] oldLods = residentLods;
         byte[] oldGpu = gpuPresence;
         long[] oldGens = generations;
-        int oldDirtyCount = dirtyCount;
         int oldResidentCount = residentCount;
         int oldPressureEvictedCount = pressureEvictedCount;
 
@@ -638,93 +676,24 @@ public final class ChunkResidencyTable {
             }
             slotOccupancy[slot] = SLOT_OCCUPIED;
             keys[slot] = k;
-            states[slot] = oldStates[i];
+            byte st = oldStates[i];
+            states[slot] = st;
             dirtyFlags[slot] = oldDirty[i];
             residentLods[slot] = oldLods[i];
             gpuPresence[slot] = oldGpu[i];
             generations[slot] = oldGens[i];
+            if (st == STATE_DIRTY) {
+                addDirtySlot(slot);
+            }
             size++;
             usedSlots++;
         }
-        dirtyCount = oldDirtyCount;
         residentCount = oldResidentCount;
         pressureEvictedCount = oldPressureEvictedCount;
     }
 
-    private static int mixHash(long k) {
+    static int mixHash(long k) {
         long h = k * 0x9E3779B97F4A7C15L;
         return (int) (h ^ (h >>> 32));
-    }
-
-    private void allocateColumnTable(int capacity) {
-        this.colKeys = new long[capacity];
-        this.colOccupancy = new byte[capacity];
-        this.colTopSy = new short[capacity];
-        this.colMask = capacity - 1;
-        this.colSize = 0;
-        this.colUsedSlots = 0;
-    }
-
-    private int findColumnSlot(long colKey) {
-        int slot = mixHash(colKey) & colMask;
-        while (true) {
-            byte occ = colOccupancy[slot];
-            if (occ == SLOT_EMPTY) {
-                return -1;
-            }
-            if (occ == SLOT_OCCUPIED && colKeys[slot] == colKey) {
-                return slot;
-            }
-            slot = (slot + 1) & colMask;
-        }
-    }
-
-    private int findOrInsertColumnSlot(long colKey) {
-        if ((colUsedSlots + 1) * 10 >= colKeys.length * 7) {
-            rehashColumns(colSize * 2 >= colKeys.length ? colKeys.length * 2 : colKeys.length);
-        }
-        int slot = mixHash(colKey) & colMask;
-        int firstTombstone = -1;
-        while (true) {
-            byte occ = colOccupancy[slot];
-            if (occ == SLOT_OCCUPIED && colKeys[slot] == colKey) {
-                return slot;
-            }
-            if (occ == SLOT_TOMBSTONE && firstTombstone < 0) {
-                firstTombstone = slot;
-            } else if (occ == SLOT_EMPTY) {
-                int target = firstTombstone >= 0 ? firstTombstone : slot;
-                if (firstTombstone < 0) {
-                    colUsedSlots++;
-                }
-                colOccupancy[target] = SLOT_OCCUPIED;
-                colKeys[target] = colKey;
-                colTopSy[target] = 0;
-                colSize++;
-                return target;
-            }
-            slot = (slot + 1) & colMask;
-        }
-    }
-
-    private void rehashColumns(int newCap) {
-        long[] oldKeys = colKeys;
-        byte[] oldOcc = colOccupancy;
-        short[] oldTop = colTopSy;
-        allocateColumnTable(newCap);
-        for (int i = 0; i < oldKeys.length; i++) {
-            if (oldOcc[i] != SLOT_OCCUPIED) {
-                continue;
-            }
-            int slot = mixHash(oldKeys[i]) & colMask;
-            while (colOccupancy[slot] != SLOT_EMPTY) {
-                slot = (slot + 1) & colMask;
-            }
-            colOccupancy[slot] = SLOT_OCCUPIED;
-            colKeys[slot] = oldKeys[i];
-            colTopSy[slot] = oldTop[i];
-            colSize++;
-            colUsedSlots++;
-        }
     }
 }

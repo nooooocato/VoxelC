@@ -209,9 +209,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         SectionLodKey subKey = new SectionLodKey(entry.sectionKey(), entry.lodLevel());
 
         VclodRegionScopeState scope = this.activeScope;
+        boolean brandNewRegion = !scope.knownRegionKeys.contains(rKey);
         RegionRamState reg = scope.getOrCreateRegion(rx, rz, rKey);
         totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
         synchronized (reg.stateLock) {
+            if (brandNewRegion) {
+                reg.loadedFromDisk = true;
+            }
             reg.writeVersion++;
             VclodCodec.RegionEntry prev = reg.byKey.put(subKey, entry);
             reg.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>()).put(subKey, entry);

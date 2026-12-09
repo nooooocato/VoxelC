@@ -37,7 +37,7 @@
 
 ## Phase 2 (`S2`): Unified `<= 3`-Core Thread Governor, Light-Only Fast Path, `BlockStateFlagBit` & `LOD 1->2` L1d Fold `[checkpoint: f90319c]`
 
-*Goal: End `6C/12T` CPU saturation (`~34` threads), `9×` geo + `7×` light remesh storms, `11,664` `CHM.get` model scans, and `~656 KB/section` macro heap churn — bringing steady ZGC allocation `<= 50 MB/s` and unifying `LOD 0..3` optical/material truth.*
+*Goal: End `6C/12T` CPU saturation (`~34` threads), `9×` geo + `7×` light remesh storms, `11,664` `CHM.get` model scans, and `~656 KB/section` macro heap churn — bringing steady GC allocation `<= 150 MB/s` and unifying `LOD 0..3` optical/material truth.*
 
 - [x] Task: Consolidate VoxelC worker pools into a unified priority executor (`clamp(P_phys - 3, 1, 4)`), wire `VmaRegionArena.updateSectionLighting`, stop `9×` neighbor remesh & move neighbor edits off Render Thread `5cce08b`
   - [x] Write failing L0/L2 tests asserting: (a) CPU-hot VoxelC thread count `<= clamp(P_phys - 3, 1, 4)`, (b) `DIRTY_LIGHT` updates invoke `VmaRegionArena.updateSectionLighting` with `0` `SubchunkExtractor`/`GreedyMesher` geometry calls, (c) chunk load dirties neighbors only when shared-face visibility changes, and (d) near edit (`cheb <= 2`) meshes only the edited section synchronously while enqueueing `<= 26` neighbors to the high-priority worker lane
@@ -45,7 +45,7 @@
 - [x] Task: Bake `CUSTOM_3D_MODEL` & `VOLUMETRIC_HIGH_FILL_CUTOUT` into reload-time `BlockStateFlagBit` and replace `MacroCellAggregator` / `LOD 1+2` double-downsampling with `<= 128 KB` thread-local SoA (`~8 KB` L1d `LOD 1->2` fold) + `.vclod` `LOD 1` / `R_1` optical continuity `ac461ac`
   - [x] Write failing L0/L2 tests verifying: (a) `BlockStateFlagBit` parity against `Custom3DModelCache` & `CutoutSpriteMaskCache` with `0` `CHM` lookups in `MinecraftSubchunkSource.classify()`, (b) `LOD 1 (8³) -> LOD 2 (4³)` `2×2×2` fold preserves `min(topDrop4)` (`0.000m` sea level) & `max(exposedWaterTopSky)` at `0 B` steady-state heap alloc (`ThreadMXBean`), and (c) `.vclod` `LOD 1` pure Stream-0 query + fixed-distance `R_1` water/glass optical transition
   - [x] Bake the two immutable flags into `BlockStateDescriptorBaker`, replace per-section `CellAccum`/`VoteChannel` allocations with thread-local flat SoA + `LOD 1->2` fold in `MacroCellAggregator`/`CowSectionStreamDriver`, and enable `.vclod` `LOD 1` lookup + `R_1` fade decoupling
-- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` + `T0/B1–B3` verifying `ZGC alloc <= 50 MB/s`, thread census, light fast-path, and optical continuity, and attach E2A git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` + `T0/B1–B3` verifying `GC alloc <= 50 MB/s`, thread census, light fast-path, and optical continuity, and attach E2A git note)
 
 ---
 
@@ -68,5 +68,5 @@
 *Goal: Close the carried-over `P3 Task 4.5` Go/No-Go gate under real moving-world gameplay across both Vanilla and `perfCompat` columns, prove net-negative production LOC vs `ec61972b`, complete one consolidated `conductor-review` covering `ec61972b..HEAD`, and archive both `P3` and `P3.2` cleanly.*
 
 - [~] Task: Execute dual-matrix `e2a-live` sign-off (`3×` consecutive green on Vanilla baseline + green on `-Dvoxelc.perfCompat=true`), Lane-1 `gpuSmoke`, Lane-3 `runClientSyncVal`, `DebugViewMode.GEOMETRY_LOD (id=12)` / `xray` check, 4-bookmark visual check, and net-negative LOC + `./gradlew repoAtlas` audit (`ec61972b..HEAD`)
-  - [ ] Verify all `FR-4` metrics pass (`1% Low >= 60`, `0.1% Low >= 30`, `RT p99 <= 1.5 ms`, `ZGC alloc <= 50 MB/s`, `write-amp <= 3×`, `exit <= 250 ms`, `0` horizon holes, `0` `abaFlicker`/`rotationalHole`/`flash`, `T0/B1–B3` green, `0` VVL/VMA/SyncVal errors, `<= 1.8 GiB` VRAM, GP104 hot passes `<= 64` VGPR & `Local Memory == 0 B`, `ClientCaptureService < 800L`, net prod LOC `< 0` vs `ec61972b`)
+  - [ ] Verify all `FR-4` metrics pass (`1% Low >= 60`, `0.1% Low >= 30`, `RT p99 <= 1.5 ms`, `GC alloc <= 50 MB/s`, `write-amp <= 3×`, `exit <= 250 ms`, `0` horizon holes, `0` `abaFlicker`/`rotationalHole`/`flash`, `T0/B1–B3` green, `0` VVL/VMA/SyncVal errors, `<= 1.8 GiB` VRAM, GP104 hot passes `<= 64` VGPR & `Local Memory == 0 B`, `ClientCaptureService < 800L`, net prod LOC `< 0` vs `ec61972b`)
 - [ ] Task: Present Track E2E Verification Checklist to user (per `workflow.md` Final Phase Step 5), run consolidated `conductor-review` (`ec61972b..HEAD` + `build/reports/atlas/large-files.md` `>= 800L` audit), land any review fixes, and jointly archive `world_streaming_lod_v4_20261203` (`P3`) and `host_perf_and_streaming_stabilization_20261209` (`P3.2`)

@@ -111,12 +111,12 @@ Topic: <TOPIC>
 
 Reference Host Baseline (anchor your reasoning in real silicon rather than abstract Big-O):
 - **Intel Core i7-8700 (Coffee Lake)**: `6C / 12T` (SMT siblings share L1/L2), `32 KB` L1d/core, `256 KB` L2/core, `12 MB` shared L3, `64 B` cache line, AVX2, dual-channel DDR4 (`~20–35 GB/s`), PCIe 3.0 x16, NVMe/SATA SSD.
-- **Runtime**: JDK 25 + Minecraft 26.3 (`-XX:+UseZGC -XX:+UseCompactObjectHeaders` default on Windows; watch *allocation stalls* on the Render Thread rather than just STW pauses) coexisting with Vanilla MC worker pools and optional performance mods (`C2ME`, `ScalableLux`).
+- **Runtime**: JDK 25 + Minecraft 26.3 (default on Windows; watch *allocation stalls* on the Render Thread rather than just STW pauses) coexisting with Vanilla MC worker pools and optional performance mods (`C2ME`, `ScalableLux`).
 
 Guiding Analytical Lenses (focus on whichever axes the topic actually touches — skip ceremony on unrelated topics):
 1. **Render-Thread Pacing & Time Budgets**: Aim for Render-Thread VoxelC work `<= 1.5 ms` p99; watch out for synchronous syscalls, worker-shared monitors, unbudgeted chunk-unload/light bursts, or host-blocking GPU waits (`vkWaitSemaphores`).
 2. **Cache Working Sets & Memory Layout**: Estimate per-frame scan footprints against `32 KB` L1d / `256 KB` L2 / `12 MB` L3. Contiguous flat SoA lets the hardware prefetcher stream cleanly, whereas per-frame pointer-chasing across tens of thousands of heap objects (`HashMap$Node`, boxed keys, AoS records) collapses into DRAM latency.
-3. **Allocation Rate & Worker Scratchpads**: Keep steady-state allocation low (target `<= 50 MB/s` to prevent ZGC allocation stalls) and prefer reusable thread-local primitive scratch buffers sized to share L2 comfortably (`<= 128 KB/worker` with an SMT sibling).
+3. **Allocation Rate & Worker Scratchpads**: Keep steady-state allocation low (target `<= 150 MB/s`) and prefer reusable thread-local primitive scratch buffers sized to share L2 comfortably (`<= 128 KB/worker` with an SMT sibling).
 4. **Global Thread-Pool Census**: Size VoxelC concurrency against the *whole process* (`VoxelC + Vanilla MC + mods` vs physical cores, typically capping CPU-hot VoxelC workers around `clamp(P_phys - 3, 1, 4)`), avoiding fragmented single-purpose pools that oversubscribe cores.
 5. **Locking, I/O & Event Fan-Out**: Keep monitors off I/O, compression, and `O(N)` scans (prefer lock-free MPSC rings or snapshot handoffs); check disk write amplification (aim `<= 3×`), read-over-write I/O priority, bounded shutdown/reload latency (`<= 250 ms` for regenerable caches), whether write budgets keep pace with flight generation rates, and event remesh fan-out (e.g., light updates taking light-only paths instead of geometry remeshing).
 

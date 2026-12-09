@@ -1,112 +1,294 @@
 package dev.voxelc.debug.core.probe;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Red-phase unit tests for {@link E2aLiveEvaluator}: percentile computation, threshold gating,
- * stale {@code gitHead}/{@code dirtyDiffSha} mechanical failure, and default-OFF {@code perfCompat}.
+ * L0 unit &amp; contract tests directly compiling and exercising the single-source-of-truth
+ * {@code tools/E2aLiveEvaluator.java} together with {@code tools/E2aLiveCommand.java},
+ * {@code tools/ProbeCommand.java}, and {@code tools/VoxelCDebugCli.java}.
  */
 final class E2aLiveEvaluatorTest {
 
-    @Test
-    void computesOnePercentLowPointOnePercentLowP99AndSpikeCounts() {
-        double[] frameMs = new double[1000];
-        double[] rtMs = new double[1000];
-        for (int i = 0; i < 1000; i++) {
-            frameMs[i] = 8.0; // 125 FPS steady
-            rtMs[i] = 0.8;
-        }
-        // Inject 10 slow frames (top 1% = 15.0 ms -> ~66.7 FPS) and 1 worst frame (28.0 ms -> ~35.7 FPS)
-        for (int i = 990; i < 999; i++) {
-            frameMs[i] = 15.0;
-            rtMs[i] = 1.4;
-        }
-        frameMs[999] = 28.0;
-        rtMs[999] = 1.45;
+    @TempDir
+    static Path compiledDir;
 
-        assertEquals(1000.0 / 15.0, E2aLiveEvaluator.computePercentileLowFps(frameMs, 0.99), 0.5);
-        assertEquals(1000.0 / 28.0, E2aLiveEvaluator.computePercentileLowFps(frameMs, 0.999), 0.5);
-        assertEquals(1.4, E2aLiveEvaluator.computePercentileMs(rtMs, 0.99), 0.05);
-        assertEquals(0, E2aLiveEvaluator.countSpikesOverMs(frameMs, 50.0));
+    private static Path repoRoot;
+    private static URLClassLoader toolLoader;
+    private static Class<?> evalClass;
+    private static Class<?> cmdClass;
+    private static Class<?> thresholdsClass;
+    private static Class<?> metricsClass;
+    private static Object defaultThresholds;
 
-        frameMs[500] = 62.5;
-        assertEquals(1, E2aLiveEvaluator.countSpikesOverMs(frameMs, 50.0));
-    }
-
-    @Test
-    void passesWhenAllThresholdsFreshnessAndTeardownAreGreen() {
-        E2aLiveEvaluator.LiveMetrics metrics = new E2aLiveEvaluator.LiveMetrics(
-                "nonce-123", 4242L, "abc1234", "deadbeef", false,
-                2560, 1440, 12, 128,
-                72.5, 41.2, 0, 1.18, 34.0, 2.1, 140.0,
-                0, 0, 0, 0, 0, 64, 0L, true, true);
-        E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
-                metrics, E2aLiveEvaluator.Thresholds.DEFAULT, "nonce-123", "abc1234", "deadbeef");
-
-        assertTrue(verdict.passed(), "Expected green verdict, failedGates=" + verdict.failedGates());
-        assertTrue(verdict.failedGates().isEmpty());
-        String json = verdict.toJson();
-        assertTrue(json.contains("\"passed\":true"));
-        assertTrue(json.contains("\"gitHead\":\"abc1234\""));
-        assertTrue(json.contains("\"teardownVerified\":true"));
-        assertTrue(E2aLiveEvaluator.validateVerdictJson("nonce-123", "abc1234", "deadbeef", json));
-    }
-
-    @Test
-    void failsMechanicallyOnStaleGitHeadOrDirtyDiffOrThresholdBreach() {
-        E2aLiveEvaluator.LiveMetrics greenMetrics = new E2aLiveEvaluator.LiveMetrics(
-                "nonce-1", 100L, "oldhead0", "diff1111", false,
-                2560, 1440, 12, 128,
-                80.0, 45.0, 0, 0.9, 25.0, 1.5, 110.0,
-                0, 0, 0, 0, 0, 64, 0L, true, true);
-        E2aLiveEvaluator.Verdict staleVerdict = E2aLiveEvaluator.evaluate(
-                greenMetrics, E2aLiveEvaluator.Thresholds.DEFAULT, "nonce-1", "newhead9", "diff1111");
-        assertFalse(staleVerdict.passed(), "Stale gitHead != HEAD must mechanically fail");
-        assertTrue(staleVerdict.failedGates().contains("gitHead"));
-        assertFalse(E2aLiveEvaluator.validateVerdictJson("nonce-1", "newhead9", "diff1111", staleVerdict.toJson()));
-
-        E2aLiveEvaluator.LiveMetrics dirtyMismatch = new E2aLiveEvaluator.LiveMetrics(
-                "nonce-1", 100L, "newhead9", "olddiff", false,
-                2560, 1440, 12, 128,
-                80.0, 45.0, 0, 0.9, 25.0, 1.5, 110.0,
-                0, 0, 0, 0, 0, 64, 0L, true, true);
-        E2aLiveEvaluator.Verdict dirtyVerdict = E2aLiveEvaluator.evaluate(
-                dirtyMismatch, E2aLiveEvaluator.Thresholds.DEFAULT, "nonce-1", "newhead9", "newdiff");
-        assertFalse(dirtyVerdict.passed(), "Mismatched dirtyDiffSha must mechanically fail");
-        assertTrue(dirtyVerdict.failedGates().contains("dirtyDiffSha"));
-
-        E2aLiveEvaluator.LiveMetrics badThresholds = new E2aLiveEvaluator.LiveMetrics(
-                "nonce-1", 100L, "newhead9", "newdiff", false,
-                2560, 1440, 12, 128,
-                42.0, 18.0, 3, 2.8, 220.0, 8.5, 950.0,
-                2, 1, 0, 0, 0, 64, 0L, true, true);
-        E2aLiveEvaluator.Verdict breach = E2aLiveEvaluator.evaluate(
-                badThresholds, E2aLiveEvaluator.Thresholds.DEFAULT, "nonce-1", "newhead9", "newdiff");
-        assertFalse(breach.passed());
-        assertTrue(breach.failedGates().containsAll(List.of(
-                "onePercentLowFps", "pointOnePercentLowFps", "frameSpikesOver50Ms",
-                "rtVoxelCP99Ms", "gcAllocMBps", "vclodWriteAmp", "exitFlushMs",
-                "horizonHoleCount", "vvlVoxelCErrorCount")));
-    }
-
-    @Test
-    void perfCompatModsDefaultsToOffInAdapterGradle() throws Exception {
-        Path repoRoot = Path.of("").toAbsolutePath();
+    @BeforeAll
+    static void compileToolsSingleSourceOfTruth() throws Exception {
+        repoRoot = Path.of("").toAbsolutePath();
         while (repoRoot != null && !Files.exists(repoRoot.resolve("settings.gradle"))) {
             repoRoot = repoRoot.getParent();
         }
         assertTrue(repoRoot != null, "Could not locate repository root");
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertTrue(compiler != null, "JDK javac compiler must be available");
+        int rc = compiler.run(null, null, null,
+                "-d", compiledDir.toString(),
+                repoRoot.resolve("tools/VoxelCDebugCli.java").toString(),
+                repoRoot.resolve("tools/ProbeCommand.java").toString(),
+                repoRoot.resolve("tools/E2aLiveCommand.java").toString(),
+                repoRoot.resolve("tools/E2aLiveEvaluator.java").toString());
+        assertEquals(0, rc, "tools/*.java (including single-source E2aLiveEvaluator) must compile cleanly");
+
+        toolLoader = new URLClassLoader(
+                new URL[]{compiledDir.toUri().toURL()}, E2aLiveEvaluatorTest.class.getClassLoader());
+        evalClass = Class.forName("E2aLiveEvaluator", true, toolLoader);
+        cmdClass = Class.forName("E2aLiveCommand", true, toolLoader);
+        thresholdsClass = Class.forName("E2aLiveEvaluator$Thresholds", true, toolLoader);
+        metricsClass = Class.forName("E2aLiveEvaluator$LiveMetrics", true, toolLoader);
+        defaultThresholds = thresholdsClass.getField("DEFAULT").get(null);
+    }
+
+    @AfterAll
+    static void closeToolLoader() throws Exception {
+        if (toolLoader != null) {
+            toolLoader.close();
+        }
+    }
+
+    private static Object newMetrics(
+            String nonce, long pid, String gitHead, String dirtyDiffSha, boolean perfCompat,
+            String flightMode, int flightSeconds, boolean keepRunning,
+            boolean vvlEnabled, boolean debugAlloc, boolean perturbedByVvl, boolean enableVsync,
+            int maxFps, String gcName, int sampleCount,
+            double onePctLow, double pointOnePctLow, int spikesOver50, int attributedSpikes,
+            double rtP99, double rtMax, double gcAlloc, double jvmTotalAlloc,
+            double writeAmp, double exitFlushMs, double vramMiB,
+            int horizonHoles, int vvlErrors, int maxHotVgpr, long localMemBytes,
+            boolean semanticRun, boolean semanticPassed, boolean teardownVerified) throws Exception {
+        Constructor<?> ctor = metricsClass.getDeclaredConstructors()[0];
+        return ctor.newInstance(
+                nonce, pid, gitHead, dirtyDiffSha, perfCompat, flightMode, flightSeconds,
+                keepRunning, vvlEnabled, debugAlloc, perturbedByVvl, enableVsync, maxFps, gcName,
+                2560, 1440, 12, 128, sampleCount, 0, 18,
+                onePctLow, pointOnePctLow, spikesOver50, attributedSpikes,
+                rtP99, rtMax, gcAlloc, jvmTotalAlloc, 14L, 120L,
+                1024L, 2048L, writeAmp, exitFlushMs, vramMiB,
+                horizonHoles, vvlErrors, maxHotVgpr, localMemBytes,
+                semanticRun, semanticPassed, teardownVerified);
+    }
+
+    private static Object baseGreenMetrics(String nonce, String gitHead, String dirtyDiffSha, String mode)
+            throws Exception {
+        return newMetrics(
+                nonce, 4242L, gitHead, dirtyDiffSha, false, mode, 30, false,
+                false, false, false, false, 260, "G1 Young Generation+G1 Old Generation", 1200,
+                72.5, 31.2, 1, 0,
+                1.18, 2.45, 84.0, 240.0,
+                1.4, 14.0, 780.5,
+                0, 0, 64, 0L,
+                false, true, true);
+    }
+
+    @Test
+    void computesPercentilesMaxAndVoxelCAttributedSpikes() throws Exception {
+        double[] frameMs = new double[1000];
+        double[] rtMs = new double[1000];
+        for (int i = 0; i < 1000; i++) {
+            frameMs[i] = 8.0;
+            rtMs[i] = 0.8;
+        }
+        for (int i = 990; i < 999; i++) {
+            frameMs[i] = 15.0;
+            rtMs[i] = 1.4;
+        }
+        frameMs[999] = 38.0;
+        rtMs[999] = 1.45;
+
+        Method lowFps = evalClass.getMethod("computePercentileLowFps", double[].class, double.class);
+        Method pctMs = evalClass.getMethod("computePercentileMs", double[].class, double.class);
+        Method maxMs = evalClass.getMethod("computeMaxMs", double[].class);
+        Method countSpikes = evalClass.getMethod("countSpikesOverMs", double[].class, double.class);
+        Method countAttr = evalClass.getMethod(
+                "countVoxelCAttributedSpikes", double[].class, double[].class, double.class, double.class);
+
+        assertEquals(1000.0 / 15.0, (double) lowFps.invoke(null, frameMs, 0.99), 0.5);
+        assertEquals(1000.0 / 38.0, (double) lowFps.invoke(null, frameMs, 0.999), 0.5);
+        assertEquals(1.4, (double) pctMs.invoke(null, rtMs, 0.99), 0.05);
+        assertEquals(1.45, (double) maxMs.invoke(null, rtMs), 1e-6);
+        assertEquals(0, (int) countSpikes.invoke(null, frameMs, 50.0));
+
+        // External G1GC/host >50ms frame spike where VoxelC RT stayed <= 5ms is NOT attributed to VoxelC.
+        frameMs[500] = 62.5;
+        rtMs[500] = 1.2;
+        assertEquals(1, (int) countSpikes.invoke(null, frameMs, 50.0));
+        assertEquals(0, (int) countAttr.invoke(null, frameMs, rtMs, 50.0, 5.0));
+
+        // Genuine VoxelC RT spike >5ms during >50ms frame IS attributed to VoxelC.
+        frameMs[501] = 65.0;
+        rtMs[501] = 18.5;
+        assertEquals(1, (int) countAttr.invoke(null, frameMs, rtMs, 50.0, 5.0));
+    }
+
+    @Test
+    void extractsHotPassMaxVgprExcludingColdDebugBlit() throws Exception {
+        String isaJson = """
+                {"passes":[
+                  {"passName":"BLIT_VOXEL","analysis":{"vgprs":53}},
+                  {"passName":"RASTER_TRANSLUCENT","analysis":{"vgprs":64}},
+                  {"passName":"DEBUG_BLIT","analysis":{"vgprs":74}},
+                  {"passName":"HAND_DEBUG_BLIT","analysis":{"vgprs":72}}
+                ]}
+                """;
+        Method extractVgpr = evalClass.getMethod("extractMaxHotVgpr", String.class);
+        Method isCold = evalClass.getMethod("isColdDebugPass", String.class);
+        assertEquals(64, (int) extractVgpr.invoke(null, isaJson));
+        assertTrue((boolean) isCold.invoke(null, "DEBUG_BLIT"));
+        assertTrue((boolean) isCold.invoke(null, "HAND_DEBUG_BLIT"));
+        assertFalse((boolean) isCold.invoke(null, "BLIT_VOXEL"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void passesGreenLane4AndKeepsSingleFrameOsGcTailNoiseDiagnostic() throws Exception {
+        Method evaluate = evalClass.getMethod(
+                "evaluate", metricsClass, thresholdsClass, String.class, String.class, String.class);
+        Method validateJson = evalClass.getMethod(
+                "validateVerdictJson", String.class, String.class, String.class, String.class);
+
+        Object green = baseGreenMetrics("nonce-123", "abc1234", "deadbeef", "warm");
+        Object verdict = evaluate.invoke(null, green, defaultThresholds, "nonce-123", "abc1234", "deadbeef");
+        assertTrue((boolean) verdict.getClass().getMethod("passed").invoke(verdict));
+        assertTrue(((List<String>) verdict.getClass().getMethod("failedGates").invoke(verdict)).isEmpty());
+        String json = (String) verdict.getClass().getMethod("toJson").invoke(verdict);
+        assertTrue(json.contains("\"passed\":true") && json.contains("\"perturbedByVvl\":false"));
+        assertTrue((boolean) validateJson.invoke(null, "nonce-123", "abc1234", "deadbeef", json));
+
+        // Single-frame Windows preemption / G1GC Pause Remark hitting 0.1% low and RT max stays diagnostic.
+        Object noisyTail = newMetrics(
+                "nonce-tail", 4242L, "abc1234", "deadbeef", false, "warm", 30, false,
+                false, false, false, false, 260, "G1 Young Generation", 900,
+                64.0, 18.5, 2, 0,
+                1.2, 6.5, 95.0, 280.0,
+                1.1, 12.0, 820.0,
+                0, 0, 64, 0L,
+                false, true, true);
+        Object tailVerdict = evaluate.invoke(null, noisyTail, defaultThresholds, "nonce-tail", "abc1234", "deadbeef");
+        assertTrue((boolean) tailVerdict.getClass().getMethod("passed").invoke(tailVerdict));
+
+        // --keep-running skips exitFlushMs & teardownVerified checks cleanly.
+        Object keepRunning = newMetrics(
+                "nonce-kr", 4242L, "abc1234", "deadbeef", false, "warm", 30, true,
+                false, false, false, false, 260, "G1", 900,
+                70.0, 28.0, 0, 0,
+                1.1, 2.0, 80.0, 200.0,
+                1.0, -1.0, 700.0,
+                0, 0, 64, 0L,
+                false, true, false);
+        Object krVerdict = evaluate.invoke(null, keepRunning, defaultThresholds, "nonce-kr", "abc1234", "deadbeef");
+        assertTrue((boolean) krVerdict.getClass().getMethod("passed").invoke(krVerdict));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void failsMechanicallyOnVvlPerturbationVsyncLowSamplesStaleGitOrThresholdBreach() throws Exception {
+        Method evaluate = evalClass.getMethod(
+                "evaluate", metricsClass, thresholdsClass, String.class, String.class, String.class);
+        Method validateJson = evalClass.getMethod(
+                "validateVerdictJson", String.class, String.class, String.class, String.class);
+
+        Object stale = baseGreenMetrics("nonce-1", "oldhead0", "diff1111", "warm");
+        Object staleVerdict = evaluate.invoke(null, stale, defaultThresholds, "nonce-1", "newhead9", "diff1111");
+        assertFalse((boolean) staleVerdict.getClass().getMethod("passed").invoke(staleVerdict));
+        String staleJson = (String) staleVerdict.getClass().getMethod("toJson").invoke(staleVerdict);
+        assertFalse((boolean) validateJson.invoke(null, "nonce-1", "newhead9", "diff1111", staleJson));
+
+        Object bad = newMetrics(
+                "nonce-1", 100L, "newhead9", "olddiff", false, "warm", 30, false,
+                true, true, true, true, 60, "G1", 40,
+                42.0, 18.0, 3, 2,
+                2.8, 9.5, 220.0, 390.0,
+                8.5, 950.0, 2100.0,
+                2, 1, 68, 16L,
+                true, false, false);
+        Object breach = evaluate.invoke(null, bad, defaultThresholds, "nonce-1", "newhead9", "newdiff");
+        assertFalse((boolean) breach.getClass().getMethod("passed").invoke(breach));
+        List<String> failed = (List<String>) breach.getClass().getMethod("failedGates").invoke(breach);
+        assertTrue(failed.containsAll(List.of(
+                "dirtyDiffSha", "teardownVerified", "perturbedByVvl", "enableVsync", "maxFpsCapped", "sampleCount",
+                "onePercentLowFps", "rtVoxelCP99Ms", "voxelcAttributedSpikesOver50Ms",
+                "gcAllocMBps", "vclodWriteAmp", "exitFlushMs",
+                "vramUsedMiB", "horizonHoleCount", "vvlVoxelCErrorCount", "maxHotVgpr",
+                "localMemBytes", "semanticOraclesPassed")));
+
+        // Verify Lane-2 e2a_verdict.json validation uses actual "localMemBytes" key from ProbeCommand
+        Method verifyJson = evalClass.getMethod(
+                "verifyVerdictJson", String.class, String.class, String.class, String.class);
+        String lane2Json = """
+                {"ok":true,"passed":true,"nonce":"n2","pid":42,"vvlVoxelCErrorCount":0,
+                 "teardownVerified":true,"localMemBytes":0,"gitHead":"h2","dirtyDiffSha":"d2"}""";
+        assertTrue(((List<String>) verifyJson.invoke(null, "n2", "h2", "d2", lane2Json)).isEmpty());
+        assertFalse(((List<String>) verifyJson.invoke(null, "n2", "h2", "stale", lane2Json)).isEmpty());
+        List<String> lane2LocalMemFail = (List<String>) verifyJson.invoke(
+                null, "n2", "h2", "d2", lane2Json.replace("\"localMemBytes\":0", "\"localMemBytes\":16"));
+        assertTrue(lane2LocalMemFail.contains("localMemBytes"), "Lane-2 non-zero localMemBytes must fail");
+
+        // Verify handleVerifyVerdict emits valid quoted JSON string array on failure
+        Path badVerdictFile = compiledDir.resolve("bad_verdict.json");
+        Files.writeString(badVerdictFile, "{\"passed\":false,\"teardownVerified\":false}", StandardCharsets.UTF_8);
+        Method handleVerify = cmdClass.getDeclaredMethod(
+                "handleVerifyVerdict", Path.class, List.class, PrintStream.class, PrintStream.class);
+        handleVerify.setAccessible(true);
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        int rc = (int) handleVerify.invoke(null, repoRoot, List.of(badVerdictFile.toString()),
+                new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+        assertEquals(1, rc);
+        String stdout = outBuf.toString(StandardCharsets.UTF_8);
+        assertTrue(stdout.contains("\"failures\":[\"passed\","), "Failure array must emit valid quoted JSON: " + stdout);
+    }
+
+    @Test
+    void readsPidMatchedCloseMetricsSidecarAndVerifiesToolRouting(@TempDir Path fakeRepo) throws Exception {
+        Path sidecar = fakeRepo.resolve("voxelc-adapter/run/cache/voxelc/lod/last_close_metrics.json");
+        Files.createDirectories(sidecar.getParent());
+        Files.writeString(sidecar, "{\"pid\":7777,\"exitFlushMs\":12.345,\"writtenBytes\":100}\n");
+
+        Method readExit = cmdClass.getDeclaredMethod("readExitFlushMs", Path.class, long.class);
+        readExit.setAccessible(true);
+        assertEquals(12.345, (double) readExit.invoke(null, fakeRepo, 7777L), 1e-6);
+        assertEquals(-1.0, (double) readExit.invoke(null, fakeRepo, 9999L), 1e-6);
+
         String gradle = Files.readString(repoRoot.resolve("voxelc-adapter/build.gradle"));
-        assertTrue(gradle.contains("'voxelc.perfCompat'") && gradle.contains("'false'"),
-                "voxelc-adapter/build.gradle must default perfCompatMods to OFF with opt-in -Dvoxelc.perfCompat=true");
-        assertFalse(gradle.contains("(!automationEnabled).toString()"),
-                "perfCompatMods must not default ON for interactive runs");
+        assertTrue(gradle.contains("'voxelc.perfCompat'") && gradle.contains("'false'"));
+        assertFalse(gradle.contains("(!automationEnabled).toString()"));
+
+        String cli = Files.readString(repoRoot.resolve("tools/E2aLiveCommand.java"));
+        assertTrue(cli.contains("E2aLiveEvaluator.Thresholds.DEFAULT"),
+                "E2aLiveCommand must consume E2aLiveEvaluator directly with zero duplicated thresholds");
+        assertTrue(cli.contains("args.contains(\"--with-vvl\")") && cli.contains("args.contains(\"--with-semantic\")"));
+        assertFalse(cli.contains("extractStr(statusEnd, \"e2aNonce\", nonce)"),
+                "E2aLiveCommand must never silently fall back to expected nonce when client fails to echo e2aNonce");
+
+        String probeCmd = Files.readString(repoRoot.resolve("tools/ProbeCommand.java"));
+        assertFalse(probeCmd.contains("AsyncTransfer"));
+        assertTrue(probeCmd.contains("RingStagingBelt") && probeCmd.contains("\\\"T-P\\\""));
     }
 }

@@ -48,9 +48,9 @@ public final class ProbeCommand {
         return 0;
     }
 
-    /** Deterministically classifies changed file paths into mandatory E2A verification lanes (non-downgradable). */
+    /** Deterministically classifies changed file paths into mandatory 4-lane E2A verification tiers (non-downgradable). */
     public static String classifyChangedPaths(List<String> rawPaths) {
-        boolean tA = false, tB = false, tC = false;
+        boolean tA = false, tB = false, tC = false, tP = false;
         for (String p : rawPaths) {
             if (p == null || p.isBlank()) {
                 continue;
@@ -61,7 +61,7 @@ public final class ProbeCommand {
             }
             if (n.contains("VulkanSync2") || n.contains("RenderGraph") || n.contains("ResourceState")
                     || n.contains("ViewportResourceSet") || n.contains("VulkanFrameExecutor")
-                    || n.contains("AsyncTransfer") || n.contains("DynamicQuadRing")
+                    || n.contains("RingStagingBelt") || n.contains("DynamicQuadRing")
                     || n.contains("StagingSlab") || n.contains("CaptureCommandSink") || n.contains("visBuffer")) {
                 tC = true;
                 tB = true;
@@ -74,10 +74,17 @@ public final class ProbeCommand {
             } else if (n.startsWith("voxelc-shader-compiler/src/main/")) {
                 tA = true;
             }
+            if (n.contains("Streaming") || n.contains("Visibility") || n.contains("Residency")
+                    || n.contains("Vclod") || n.contains("Arena") || n.contains("MacroCell")
+                    || n.contains("MacroSection") || n.contains("Snapshot") || n.contains("TerrainCoordinator")
+                    || n.contains("SubchunkSource") || n.contains("LodParameter")
+                    || n.contains("RingStagingBelt") || n.contains("E2aLive")) {
+                tP = true;
+            }
         }
         List<String> lanes = new ArrayList<>();
         List<String> cmds = new ArrayList<>();
-        if (!tA && !tB && !tC) {
+        if (!tA && !tB && !tC && !tP) {
             lanes.add("\"L0\"");
             cmds.add("\".\\\\gradlew fastTest\"");
         } else {
@@ -91,11 +98,15 @@ public final class ProbeCommand {
             }
             if (tC) {
                 lanes.add("\"T-C\"");
-                cmds.add("\".\\\\gradlew :voxelc-adapter:runClientSyncVal -Dvoxelc.automation=true\"");
+                cmds.add("\".\\\\gradlew :voxelc-adapter:runClientSyncVal \\\"-Dvoxelc.automation=true\\\"\"");
+            }
+            if (tP) {
+                lanes.add("\"T-P\"");
+                cmds.add("\"java tools/VoxelCDebugCli.java e2a-live --mode warm\"");
             }
         }
         return "{\"changedCount\":" + rawPaths.size()
-                + ",\"T-A\":" + tA + ",\"T-B\":" + tB + ",\"T-C\":" + tC
+                + ",\"T-A\":" + tA + ",\"T-B\":" + tB + ",\"T-C\":" + tC + ",\"T-P\":" + tP
                 + ",\"lanes\":[" + String.join(",", lanes) + "]"
                 + ",\"recommendedCommands\":[" + String.join(",", cmds) + "]}";
     }
@@ -118,6 +129,11 @@ public final class ProbeCommand {
         String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
+        int prevMaxFrustum = 128;
+        try {
+            String cfgBody = VoxelCDebugCli.get(http, port, "/api/config", 10).body();
+            prevMaxFrustum = Math.max(2, VoxelCDebugCli.extractInt(cfgBody, "maxFrustumDistance", 128));
+        } catch (Exception _) { }
         try {
             if (runB1 || runB2) {
                 VoxelCDebugCli.post(http, port, "/api/config",
@@ -143,7 +159,8 @@ public final class ProbeCommand {
             safeCommand(http, port, "fill 0 259 0 11 270 11 air");
             try {
                 VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"microLodScale\":1.0}", 15);
+                        "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"microLodScale\":1.0,"
+                                + "\"maxFrustumDistance\":" + prevMaxFrustum + "}", 15);
             } catch (Exception _) { }
         }
         boolean passed = b1Ok && b2Ok && b3Ok;
@@ -524,7 +541,7 @@ public final class ProbeCommand {
             }
             statusBody = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
             String isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
-            maxHotVgpr = maxIntField(isaBody, "vgprs");
+            maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
             maxLocalMemBytes = maxLocalMem(isaBody);
 
             // Authoritatively lock pose + freeze ticks before stationary/yaw ABA probe so 20Hz client gravity
@@ -591,7 +608,7 @@ public final class ProbeCommand {
                         VoxelCDebugCli.extractInt(randomFlightBody, "vvlVoxelCErrorCount", 0)));
         int extWarn = VoxelCDebugCli.extractInt(statusBody, "externalHostWarningCount", 0);
         String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
-        String dirtyDiffSha = sha256Hex(runGit(repoRoot, "diff", "HEAD"));
+        String dirtyDiffSha = E2aLiveCommand.computeDirtyWorktreeSha(repoRoot);
         String artifactSha = sha256Hex(probeBody + "|" + fixedFlightBody + "|" + randomFlightBody + "|" + compareBody);
         boolean finalPassed = runPassed && teardownVerified && vvlCount == 0 && nonce.equals(clientNonce) && pid > 0L;
 

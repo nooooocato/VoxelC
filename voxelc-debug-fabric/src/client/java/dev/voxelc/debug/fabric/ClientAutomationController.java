@@ -11,9 +11,12 @@ import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
+import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
+import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
@@ -21,6 +24,9 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.util.vma.Vma;
+import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.VkDevice;
 
 import java.io.IOException;
@@ -61,7 +67,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     private IntegratedServer lastStabilizedAutoTestServer;
     private boolean syncValRenderDistanceApplied;
+    private boolean perfDisplayOptionsApplied;
     private volatile int savedRenderDistance = -1;
+    private volatile Boolean savedEnableVsync;
+    private volatile Integer savedFramerateLimit;
+    private volatile InactivityFpsLimit savedInactivityFpsLimit;
     private volatile boolean closed;
     private volatile boolean cachedWorldLoaded;
     private volatile boolean cachedPlayerReady;
@@ -70,6 +80,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private volatile int cachedVanillaChunksCompiling;
     private volatile String cachedActiveWorldName = "";
     private volatile int cachedHorizonHoleCount;
+    private volatile long cachedVmaAllocatedBytes;
+    private volatile boolean cachedEnableVsync;
+    private volatile int cachedMaxFps;
     private long lastHorizonHoleScanFrame = -1L;
 
     /**
@@ -325,6 +338,15 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             savedRenderDistance = mc.options.renderDistance().get();
             mc.options.renderDistance().set(bootConfig.syncValRenderDistance());
         }
+        if (bootConfig.automationEnabled() && !perfDisplayOptionsApplied && mc.options != null) {
+            perfDisplayOptionsApplied = true;
+            savedEnableVsync = mc.options.enableVsync().get();
+            savedFramerateLimit = mc.options.framerateLimit().get();
+            savedInactivityFpsLimit = mc.options.inactivityFpsLimit().get();
+            mc.options.enableVsync().set(false);
+            mc.options.framerateLimit().set(Options.UNLIMITED_FRAMERATE_CUTOFF);
+            mc.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+        }
         refreshClientSnapshot(mc);
         String worldName = cachedActiveWorldName;
         instanceDiscovery.updateWorldName(worldName);
@@ -389,6 +411,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         cachedBlockingScreenClass = screen;
         cachedVanillaChunksCompiling = vanillaChunksCompiling(mc);
         cachedActiveWorldName = resolveActiveWorldName(mc);
+        if (mc.options != null) {
+            cachedEnableVsync = Boolean.TRUE.equals(mc.options.enableVsync().get());
+            Integer fpsVal = mc.options.framerateLimit().get();
+            cachedMaxFps = fpsVal != null ? fpsVal : 0;
+        }
         long fi = framePipeline.frameIndex();
         if (loaded && (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L)) {
             lastHorizonHoleScanFrame = fi;
@@ -396,6 +423,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                     (sx, sy, sz) -> framePipeline.gpuSession().findResidentSectionSlot(sx, sy, sz) >= 0,
                     mc.level.getMinSectionY(),
                     mc.level.getMaxSectionY());
+            VmaVulkanRuntime rt = framePipeline.gpuSession().runtime();
+            if (rt != null && rt.allocatorHandle() != 0L) {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    VmaTotalStatistics stats = VmaTotalStatistics.calloc(stack);
+                    Vma.vmaCalculateStatistics(rt.allocatorHandle(), stats);
+                    cachedVmaAllocatedBytes = stats.total().statistics().blockBytes();
+                } catch (Throwable _) {
+                    // Ignore transient teardown race
+                }
+            }
         } else if (!loaded) {
             cachedHorizonHoleCount = 0;
         }
@@ -459,7 +496,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("startedAtEpochMs", instanceDiscovery.startedAtEpochMs());
         out.addProperty("autotestPreset", bootConfig.autotestPreset());
         out.addProperty("worldSeed", bootConfig.isFlatPreset() ? 0L : AutoTestWorldCreator.TERRAIN_WORLD_SEED);
+        out.addProperty("vvlEnabled", isVvlLayerEnabled());
+        out.addProperty("debugAllocatorEnabled", Boolean.getBoolean("org.lwjgl.util.DebugAllocator"));
         out.addProperty("syncValEnabled", Boolean.getBoolean("voxelc.syncVal"));
+        out.addProperty("enableVsync", cachedEnableVsync);
+        out.addProperty("maxFps", cachedMaxFps);
         if (!bootConfig.e2aNonce().isEmpty()) {
             out.addProperty("e2aNonce", bootConfig.e2aNonce());
         }
@@ -496,14 +537,22 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         host.addProperty("voxelcClientAllocatedBytes", voxelcClientAllocBytes);
         long gcCount = 0L;
         long gcTimeMs = 0L;
+        StringBuilder gcNames = new StringBuilder();
         for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
             long c = gc.getCollectionCount();
             long t = gc.getCollectionTime();
             if (c > 0L) gcCount += c;
             if (t > 0L) gcTimeMs += t;
+            String n = gc.getName();
+            if (n != null && !n.isBlank()) {
+                if (!gcNames.isEmpty()) gcNames.append('+');
+                gcNames.append(n);
+            }
         }
+        host.addProperty("gcName", gcNames.toString());
         host.addProperty("gcCollectionCount", gcCount);
         host.addProperty("gcCollectionTimeMs", gcTimeMs);
+        host.addProperty("vramUsedBytes", cachedVmaAllocatedBytes);
         var disk = framePipeline.vclodDiskCache();
         host.addProperty("vclodBytesWritten", disk.totalBytesWritten());
         host.addProperty("vclodBytesGenerated", disk.totalBytesGenerated());
@@ -564,14 +613,42 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         Minecraft mc = safeMinecraft();
         instanceDiscovery.markShuttingDown();
         if (mc != null) {
-            int restoreRd = savedRenderDistance;
             mc.execute(() -> {
-                if (restoreRd > 0 && mc.options != null) {
-                    mc.options.renderDistance().set(restoreRd);
-                }
+                restoreSavedDisplayOptions(mc);
                 mc.stop();
             });
         }
+    }
+
+    private void restoreSavedDisplayOptions(Minecraft mc) {
+        if (mc == null || mc.options == null) {
+            return;
+        }
+        int restoreRd = savedRenderDistance;
+        Boolean restoreVsync = savedEnableVsync;
+        Integer restoreMaxFps = savedFramerateLimit;
+        InactivityFpsLimit restoreInactivity = savedInactivityFpsLimit;
+        savedRenderDistance = -1;
+        savedEnableVsync = null;
+        savedFramerateLimit = null;
+        savedInactivityFpsLimit = null;
+        if (restoreRd > 0) {
+            mc.options.renderDistance().set(restoreRd);
+        }
+        if (restoreVsync != null) {
+            mc.options.enableVsync().set(restoreVsync);
+        }
+        if (restoreMaxFps != null) {
+            mc.options.framerateLimit().set(restoreMaxFps);
+        }
+        if (restoreInactivity != null) {
+            mc.options.inactivityFpsLimit().set(restoreInactivity);
+        }
+    }
+
+    private static boolean isVvlLayerEnabled() {
+        String layers = System.getenv("VK_INSTANCE_LAYERS");
+        return layers != null && layers.contains("VK_LAYER_KHRONOS_validation");
     }
 
     private static String currentHeldItemId(Minecraft mc) {
@@ -678,6 +755,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public void close() {
         if (!closed) {
             closed = true;
+            Minecraft mc = safeMinecraft();
+            if (mc != null && mc.isSameThread()) {
+                restoreSavedDisplayOptions(mc);
+            }
             e2aWatchdog.close();
             puppetController.unlockPose();
             steadyCoordinator.close();

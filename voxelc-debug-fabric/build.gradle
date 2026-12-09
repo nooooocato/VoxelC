@@ -58,3 +58,7 @@ tasks.withType(Test).configureEach {
 tasks.named('contractTest').configure {
     dependsOn tasks.named('jar')
 }
+
+tasks.named('coverageTest').configure {
+    dependsOn tasks.named('jar')
+}

@@ -48,9 +48,10 @@ final class ProbeCommandAndE2aPlanTest {
         Files.createDirectories(classesDir);
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         assertEquals(0, compiler.run(null, null, null,
+                "-sourcepath", repoRoot.resolve("tools").toAbsolutePath().toString(),
                 "-d", classesDir.toString(),
                 cliSrc.toAbsolutePath().toString(),
-                probeSrc.toAbsolutePath().toString()), "VoxelCDebugCli + ProbeCommand must compile together");
+                probeSrc.toAbsolutePath().toString()), "VoxelCDebugCli + tools siblings must compile together");
 
         try (URLClassLoader loader = new URLClassLoader(
                 new URL[]{classesDir.toUri().toURL()}, ProbeCommandAndE2aPlanTest.class.getClassLoader())) {
@@ -73,8 +74,12 @@ final class ProbeCommandAndE2aPlanTest {
             assertTrue(syncPlan.contains("\"T-A\":true") && syncPlan.contains("\"T-B\":true") && syncPlan.contains("\"T-C\":true"), syncPlan);
 
             String ringPlan = (String) classify.invoke(null, List.of(
-                    "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/AsyncTransferUploadDispatcher.java"));
-            assertTrue(ringPlan.contains("\"T-C\":true"), ringPlan);
+                    "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/RingStagingBelt.java"));
+            assertTrue(ringPlan.contains("\"T-C\":true") && ringPlan.contains("\"T-P\":true"), ringPlan);
+
+            String streamingPlan = (String) classify.invoke(null, List.of(
+                    "voxelc-adapter/src/client/java/dev/voxelc/adapter/world/VclodRegionDiskCache.java"));
+            assertTrue(streamingPlan.contains("\"T-P\":true"), streamingPlan);
 
             // 2. Nonce-signed e2a_verdict.json anti-forgery validation
             String validVerdict = """

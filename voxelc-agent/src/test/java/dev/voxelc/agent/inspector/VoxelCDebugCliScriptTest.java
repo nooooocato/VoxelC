@@ -49,9 +49,10 @@ final class VoxelCDebugCliScriptTest {
         Files.createDirectories(classesDir);
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         assertEquals(0, compiler.run(null, null, null,
+                "-sourcepath", repoRoot.resolve("tools").toAbsolutePath().toString(),
                 "-d", classesDir.toString(),
                 script.toAbsolutePath().toString(),
-                probeScript.toAbsolutePath().toString()), "VoxelCDebugCli + ProbeCommand must compile cleanly");
+                probeScript.toAbsolutePath().toString()), "VoxelCDebugCli + tools siblings must compile cleanly");
 
         Map<String, String> recordedActions = new ConcurrentHashMap<>();
         boolean[] injectVvlError = {false};

@@ -42,7 +42,7 @@ public final class RepoAtlasIndex {
 
         StringBuilder md = new StringBuilder();
         md.append("# VoxelC Dynamic Repo Atlas\n\nGenerated: `").append(LocalDateTime.now()).append("`\n\n## Quick Links\n\n");
-        for (String sub : List.of("rendergraph.md", "gpu-contracts.md", "slang-imports.md", "arch-cycles.md", "large-files.md")) {
+        for (String sub : List.of("rendergraph.md", "gpu-contracts.md", "slang-imports.md", "arch-cycles.md", "large-files.md", "coverage.md")) {
             String status = Files.exists(atlasDir.resolve(sub)) ? "ready" : "missing";
             md.append("- [").append(sub).append("](./").append(sub).append(") (`").append(status).append("`)\n");
         }
@@ -180,6 +180,12 @@ public final class RepoAtlasIndex {
         appendFirstMatch(sb, atlasDir.resolve("slang-imports.md"), "Total `.slang`", "Slang modules");
         Path smokeReport = root.resolve("voxelc-core/build/reports/gpu-smoke-report.md");
         appendFirstMatch(sb, smokeReport, "VVL", "Last GPU Smoke", formatUpdatedSuffix(smokeReport));
+        Path coverageReport = atlasDir.resolve("coverage.md");
+        if (Files.isRegularFile(coverageReport)) {
+            appendFirstMatch(sb, coverageReport, "Tier-1 Core Logic Coverage", "Coverage Radar", formatUpdatedSuffix(coverageReport));
+        } else {
+            sb.append("- **Coverage Radar**: Run `./gradlew coverageReport` (on-demand JaCoCo, isolated from `fastTest`/`integrationTest`) to populate `coverage.md`.\n");
+        }
         return sb.toString();
     }
 

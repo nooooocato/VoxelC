@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -17,27 +16,18 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * JDK 25 JEP 458 sibling CLI handler for moving-world {@code e2a-live} verification
- * ({@code [DEC-20261209-01]}): {@code 1440p}, {@code tickFreeze=false}, {@code 128c} horizon,
- * scripted {@code 30 m/s} elytra flight + {@code 360°} yaw sweep + {@code Y=400} dive + world exit,
- * collecting real frame-time percentiles, Render-Thread p99, GC allocation rate, {@code .vclod}
- * write amplification, exit flush latency, permanent horizon-hole counts, and optional JFR recording.
+ * JDK 25 JEP 458 sibling CLI handler for Lane-4 moving-world {@code e2a-live} performance verification
+ * ({@code [DEC-20261209-01]}): launches VVL-free {@code runClientWithAgent} (in-memory VSync/FPS-cap OFF),
+ * drives scripted {@code 30 m/s} flight + {@code 360°} yaw sweep + settled {@code Y=400} dive + exit,
+ * and delegates ALL thresholds, math, hot-pass ISA filtering, JSON serialization, and verdict validation
+ * directly to the single source of truth {@link E2aLiveEvaluator}.
  */
 public final class E2aLiveCommand {
 
-    private static final double MIN_ONE_PERCENT_LOW_FPS = 60.0;
-    private static final double MIN_POINT_ONE_PERCENT_LOW_FPS = 30.0;
-    private static final int MAX_SPIKES_OVER_50MS = 0;
-    private static final double MAX_RT_P99_MS = 1.5;
-    private static final double MAX_GC_ALLOC_MBPS = 150.0;
-    private static final double MAX_VCLOD_WRITE_AMP = 3.0;
-    private static final double MAX_EXIT_FLUSH_MS = 250.0;
-    private static final int MAX_HOT_VGPR = 64;
-
     private static final Pattern SAMPLE_PATTERN = Pattern.compile(
             "\"frameIndex\":(\\d+).*?\"frameIntervalMs\":(null|[0-9.]+).*?\"cpuTotalMs\":([0-9.]+)");
-    private static final Pattern VCLOD_CLOSE_MS_PATTERN = Pattern.compile(
-            "VoxelC \\.vclod cache closed in ([0-9.]+) ms");
+    private static final Pattern VCLOD_CLOSE_PID_PATTERN = Pattern.compile(
+            "VoxelC \\.vclod cache closed in ([0-9.]+) ms \\(pid=(\\d+),");
 
     private E2aLiveCommand() {
     }
@@ -54,13 +44,20 @@ public final class E2aLiveCommand {
         boolean reuseRunning = args.contains("--reuse-running");
         boolean keepRunning = args.contains("--keep-running");
         boolean perfCompat = args.contains("--perf-compat");
-        boolean noVvl = args.contains("--no-vvl");
+        // Lane 4 defaults to VVL-free runClientWithAgent; --with-vvl is diagnostic only (perturbedByVvl=true).
+        boolean withVvl = args.contains("--with-vvl") && !args.contains("--no-vvl");
         boolean baselineOnly = args.contains("--baseline-only");
-        boolean skipSemantic = args.contains("--skip-semantic");
+        // B1-B3 visual/semantic oracles belong to Lane 2 (e2a-run); opt-in on Lane 4 via --with-semantic.
+        boolean runSemantic = args.contains("--with-semantic") && !args.contains("--skip-semantic");
+        String flightMode = "cold".equalsIgnoreCase(VoxelCDebugCli.parseStrOpt(args, "--mode", "warm"))
+                ? "cold" : "warm";
         String size = VoxelCDebugCli.parseStrOpt(args, "--size", "2560x1440");
         int rd = VoxelCDebugCli.parseIntOpt(args, "--rd", 12);
         int horizonChunks = VoxelCDebugCli.parseIntOpt(args, "--horizon", 128);
         int flightSeconds = Math.max(8, VoxelCDebugCli.parseIntOpt(args, "--flight-sec", 30));
+        double defaultZOffset = "cold".equals(flightMode) ? 2000.0 : 0.0;
+        double zOffset = Double.parseDouble(
+                VoxelCDebugCli.parseStrOpt(args, "--z-offset", Double.toString(defaultZOffset)));
         String jfrOutArg = VoxelCDebugCli.parseStrOpt(args, "--jfr-out", "");
         String outFileArg = VoxelCDebugCli.parseStrOpt(args, "--out", "");
         String nonce = VoxelCDebugCli.parseStrOpt(args, "--nonce",
@@ -81,14 +78,16 @@ public final class E2aLiveCommand {
         int vvlErrors = 0;
         boolean semanticOk = true;
         boolean teardownVerified = false;
-        double exitFlushMs = 0.0;
+        double exitFlushMs = -1.0;
         long clientPid = -1L;
         int livePort = port;
-        Map<Long, double[]> frameSamples = new LinkedHashMap<>();
+        Map<Long, double[]> seg1Samples = new LinkedHashMap<>();
+        Map<Long, double[]> seg2Samples = new LinkedHashMap<>();
 
         try {
             if (!reuseRunning) {
-                launched = spawnLiveClient(repoRoot, nonce, size, rd, perfCompat, !noVvl, Math.max(300, flightSeconds + 240));
+                launched = spawnLiveClient(
+                        repoRoot, nonce, size, rd, perfCompat, withVvl, Math.max(300, flightSeconds + 240));
                 waitForInstanceFile(instanceFile, 150_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
@@ -102,14 +101,20 @@ public final class E2aLiveCommand {
                 return readyCode;
             }
 
-            // Configure 128-chunk Clipmap horizon & unlock live world ticks (tickFreeze=false).
+            // Configure Clipmap horizon & unlock live world ticks (tickFreeze=false).
+            double x = 0.5;
+            double y = 132.0;
+            double z = 0.5 + zOffset;
             VoxelCDebugCli.post(http, livePort, "/api/config",
                     "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":"
                             + horizonChunks + "}", 15);
             VoxelCDebugCli.post(http, livePort, "/api/automation/pose",
-                    "{\"x\":0.5,\"y\":132.0,\"z\":0.5,\"yaw\":0.0,\"pitch\":12.0,\"fov\":70,\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":false}",
+                    String.format(Locale.ROOT,
+                            "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":12.0,\"fov\":70,\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":false}",
+                            x, y, z),
                     30);
-            Thread.sleep(1000L);
+            Thread.sleep(1500L);
+            long seg1SkipUpTo = queryLatestFrameIndex(http, livePort);
 
             statusStart = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
             clientPid = VoxelCDebugCli.extractLong(statusStart, "pid", -1L);
@@ -118,9 +123,6 @@ public final class E2aLiveCommand {
             }
 
             // Leg A: 30 m/s elytra-speed horizontal flight (tickFreeze=false) with continuous /api/metrics polling.
-            double x = 0.5;
-            double y = 132.0;
-            double z = 0.5;
             double stepMeters = 3.0; // 10 Hz pose advance -> 30 m/s horizontal flight
             int flightSteps = flightSeconds * 10;
             for (int i = 0; i < flightSteps; i++) {
@@ -132,7 +134,7 @@ public final class E2aLiveCommand {
                         x, y, z, yaw);
                 VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
                 if ((i % 2) == 0) {
-                    pollMetricsInto(http, livePort, frameSamples);
+                    pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
                 }
                 sleepRemainder(stepStart, 100L);
             }
@@ -145,12 +147,20 @@ public final class E2aLiveCommand {
                         "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":10.0,\"tickFreeze\":false}",
                         x, y, z, yaw);
                 VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                pollMetricsInto(http, livePort, frameSamples);
+                pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
                 sleepRemainder(stepStart, 80L);
             }
 
-            // Leg C: Y=400 high-altitude open-sky -> rapid dive down to Y=110.
-            for (int i = 0; i <= 29; i++) {
+            // Leg C: Teleport to Y=400 high-altitude open-sky, settle briefly (excluded from steady metrics),
+            // then run dive down to Y=110.
+            VoxelCDebugCli.post(http, livePort, "/api/automation/pose",
+                    String.format(Locale.ROOT,
+                            "{\"x\":%.2f,\"y\":400.00,\"z\":%.2f,\"yaw\":35.0,\"pitch\":55.0,\"tickFreeze\":false}",
+                            x, z),
+                    15);
+            Thread.sleep(1500L);
+            long seg2SkipUpTo = queryLatestFrameIndex(http, livePort);
+            for (int i = 1; i <= 29; i++) {
                 long stepStart = System.nanoTime();
                 double diveY = 400.0 - i * 10.0;
                 double pitch = i < 5 ? 55.0 : 35.0;
@@ -158,16 +168,16 @@ public final class E2aLiveCommand {
                         "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":35.0,\"pitch\":%.2f,\"tickFreeze\":false}",
                         x, diveY, z, pitch);
                 VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                pollMetricsInto(http, livePort, frameSamples);
+                pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
                 sleepRemainder(stepStart, 100L);
             }
 
-            // Brief settle for horizon hole & ISA inspection.
+            // Brief settle for horizon hole, VRAM & ISA inspection.
             Thread.sleep(1500L);
-            pollMetricsInto(http, livePort, frameSamples);
+            pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
             statusEnd = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
             isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
-            maxHotVgpr = maxIntField(isaBody, "vgprs");
+            maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
             maxLocalMemBytes = maxLocalMem(isaBody);
             vvlErrors = VoxelCDebugCli.extractInt(statusEnd, "vvlVoxelCErrorCount", 0);
 
@@ -179,7 +189,7 @@ public final class E2aLiveCommand {
                 stopJfr(clientPid, jfrPath, err);
             }
 
-            if (!skipSemantic) {
+            if (runSemantic) {
                 ByteArrayOutputStream semOut = new ByteArrayOutputStream();
                 int semRc = ProbeCommand.handleSemanticProbe(
                         http, livePort, List.of("--oracles", "B1,B2,B3"),
@@ -192,33 +202,49 @@ public final class E2aLiveCommand {
                 tearInst = inst;
             }
             if (!keepRunning) {
-                long shutdownStartNs = System.nanoTime();
-                ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
-                int sdCode = VoxelCDebugCli.handleShutdown(http, livePort, tearInst, instanceFile,
-                        new PrintStream(sdOut, true, StandardCharsets.UTF_8), err);
-                double wallShutdownMs = (System.nanoTime() - shutdownStartNs) / 1_000_000.0;
-                teardownVerified = sdCode == 0 && sdOut.toString(StandardCharsets.UTF_8).contains("\"teardownVerified\":true");
-                if (launched != null && launched.isAlive()) {
-                    launched.descendants().forEach(ProcessHandle::destroyForcibly);
-                    launched.destroyForcibly();
+                try {
+                    ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
+                    int sdCode = VoxelCDebugCli.handleShutdown(http, livePort, tearInst, instanceFile,
+                            new PrintStream(sdOut, true, StandardCharsets.UTF_8), err);
+                    teardownVerified = sdCode == 0
+                            && sdOut.toString(StandardCharsets.UTF_8).contains("\"teardownVerified\":true");
+                } catch (Exception shutdownEx) {
+                    teardownVerified = false;
+                    err.println("[E2A_LIVE_TEARDOWN_WARN] Graceful shutdown failed: " + shutdownEx.getMessage());
+                } finally {
+                    if (launched != null && launched.isAlive()) {
+                        launched.descendants().forEach(ProcessHandle::destroyForcibly);
+                        launched.destroyForcibly();
+                    }
                 }
-                double loggedFlushMs = parseLastVclodCloseMs(repoRoot.resolve("voxelc-adapter/run/logs/latest.log"));
-                exitFlushMs = loggedFlushMs >= 0.0 ? loggedFlushMs : wallShutdownMs;
+                exitFlushMs = readExitFlushMs(repoRoot, clientPid);
             }
         }
 
-        double[] frameMs = new double[frameSamples.size()];
-        double[] rtMs = new double[frameSamples.size()];
+        int totalSamples = seg1Samples.size() + seg2Samples.size();
+        int droppedFrames = computeDroppedFrames(seg1Samples) + computeDroppedFrames(seg2Samples);
+        double[] frameMs = new double[totalSamples];
+        double[] rtMs = new double[totalSamples];
         int idx = 0;
-        for (double[] pair : frameSamples.values()) {
+        for (double[] pair : seg1Samples.values()) {
             frameMs[idx] = pair[0];
             rtMs[idx] = pair[1];
             idx++;
         }
-        double onePctLowFps = computePercentileLowFps(frameMs, 0.99);
-        double pointOnePctLowFps = computePercentileLowFps(frameMs, 0.999);
-        int spikesOver50 = countSpikesOverMs(frameMs, 50.0);
-        double rtP99Ms = computePercentileMs(rtMs, 0.99);
+        for (double[] pair : seg2Samples.values()) {
+            frameMs[idx] = pair[0];
+            rtMs[idx] = pair[1];
+            idx++;
+        }
+
+        E2aLiveEvaluator.Thresholds thresholds = E2aLiveEvaluator.Thresholds.DEFAULT;
+        double onePctLowFps = E2aLiveEvaluator.computePercentileLowFps(frameMs, 0.99);
+        double pointOnePctLowFps = E2aLiveEvaluator.computePercentileLowFps(frameMs, 0.999);
+        int spikesOver50 = E2aLiveEvaluator.countSpikesOverMs(frameMs, 50.0);
+        int voxelcAttributedSpikesOver50 = E2aLiveEvaluator.countVoxelCAttributedSpikes(
+                frameMs, rtMs, 50.0, thresholds.voxelcSpikeAttributionRtMs());
+        double rtP99Ms = E2aLiveEvaluator.computePercentileMs(rtMs, 0.99);
+        double rtMaxMs = E2aLiveEvaluator.computeMaxMs(rtMs);
 
         long t0 = extractLong(statusStart, "timestampNanos", 0L);
         long t1 = extractLong(statusEnd, "timestampNanos", 0L);
@@ -232,93 +258,164 @@ public final class E2aLiveCommand {
                 ? Math.max(0.0, (vcAlloc1 - vcAlloc0) / (1024.0 * 1024.0) / elapsedSec)
                 : jvmTotalAllocMBps;
 
-        long written0 = extractLong(statusStart, "vclodBytesWritten", 0L);
-        long written1 = extractLong(statusEnd, "vclodBytesWritten", 0L);
-        long gen0 = extractLong(statusStart, "vclodBytesGenerated", 0L);
-        long gen1 = extractLong(statusEnd, "vclodBytesGenerated", 0L);
-        long deltaWritten = Math.max(0L, written1 - written0);
-        long deltaGen = Math.max(0L, gen1 - gen0);
+        long deltaGcCount = Math.max(0L,
+                extractLong(statusEnd, "gcCollectionCount", 0L) - extractLong(statusStart, "gcCollectionCount", 0L));
+        long deltaGcTimeMs = Math.max(0L,
+                extractLong(statusEnd, "gcCollectionTimeMs", 0L) - extractLong(statusStart, "gcCollectionTimeMs", 0L));
+        String gcName = extractStr(statusEnd, "gcName", "");
+
+        long deltaWritten = Math.max(0L,
+                extractLong(statusEnd, "vclodBytesWritten", 0L) - extractLong(statusStart, "vclodBytesWritten", 0L));
+        long deltaGen = Math.max(0L,
+                extractLong(statusEnd, "vclodBytesGenerated", 0L) - extractLong(statusStart, "vclodBytesGenerated", 0L));
         double vclodWriteAmp = deltaGen > 0L ? ((double) deltaWritten / (double) deltaGen) : 0.0;
 
+        long vramUsedBytes = Math.max(0L, extractLong(statusEnd, "vramUsedBytes", 0L));
+        double vramUsedMiB = vramUsedBytes / (1024.0 * 1024.0);
         int horizonHoleCount = VoxelCDebugCli.extractInt(statusEnd, "horizonHoleCount", 0);
         int liveThreads = VoxelCDebugCli.extractInt(statusEnd, "liveThreadCount", 0);
         int vpW = VoxelCDebugCli.extractInt(statusEnd, "viewportWidth", 2560);
         int vpH = VoxelCDebugCli.extractInt(statusEnd, "viewportHeight", 1440);
-        String clientNonce = extractStr(statusEnd, "e2aNonce", nonce);
+        boolean vvlEnabled = extractBool(statusEnd, "vvlEnabled", withVvl);
+        boolean debugAllocatorEnabled = extractBool(statusEnd, "debugAllocatorEnabled", withVvl);
+        boolean perturbedByVvl = withVvl || vvlEnabled || debugAllocatorEnabled;
+        boolean enableVsync = extractBool(statusEnd, "enableVsync", false);
+        int maxFps = VoxelCDebugCli.extractInt(statusEnd, "maxFps", 0);
+        String clientNonce = extractStr(statusEnd, "e2aNonce", extractStr(statusStart, "e2aNonce", ""));
         String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
-        String dirtyDiffSha = sha256Hex(runGit(repoRoot, "diff", "HEAD"));
+        String dirtyDiffSha = computeDirtyWorktreeSha(repoRoot);
 
-        List<String> failedGates = new ArrayList<>();
-        if (!nonce.equals(clientNonce)) failedGates.add("nonce");
-        if (clientPid <= 0L) failedGates.add("pid");
-        if (!teardownVerified) failedGates.add("teardownVerified");
-        if (onePctLowFps < MIN_ONE_PERCENT_LOW_FPS) failedGates.add("onePercentLowFps");
-        if (pointOnePctLowFps < MIN_POINT_ONE_PERCENT_LOW_FPS) failedGates.add("pointOnePercentLowFps");
-        if (spikesOver50 > MAX_SPIKES_OVER_50MS) failedGates.add("frameSpikesOver50Ms");
-        if (rtP99Ms > MAX_RT_P99_MS) failedGates.add("rtVoxelCP99Ms");
-        if (gcAllocMBps > MAX_GC_ALLOC_MBPS) failedGates.add("gcAllocMBps");
-        if (vclodWriteAmp > MAX_VCLOD_WRITE_AMP) failedGates.add("vclodWriteAmp");
-        if (exitFlushMs > MAX_EXIT_FLUSH_MS) failedGates.add("exitFlushMs");
-        if (horizonHoleCount > 0) failedGates.add("horizonHoleCount");
-        if (vvlErrors > 0) failedGates.add("vvlVoxelCErrorCount");
-        if (maxHotVgpr > MAX_HOT_VGPR) failedGates.add("maxHotVgpr");
-        if (maxLocalMemBytes > 0L) failedGates.add("localMemBytes");
-        if (!semanticOk) failedGates.add("semanticOraclesPassed");
-        boolean passed = failedGates.isEmpty();
+        E2aLiveEvaluator.LiveMetrics metrics = new E2aLiveEvaluator.LiveMetrics(
+                clientNonce, clientPid, gitHead, dirtyDiffSha, perfCompat, flightMode, flightSeconds,
+                keepRunning, vvlEnabled, debugAllocatorEnabled, perturbedByVvl, enableVsync, maxFps, gcName,
+                vpW, vpH, rd, horizonChunks, totalSamples, droppedFrames, liveThreads,
+                onePctLowFps, pointOnePctLowFps, spikesOver50, voxelcAttributedSpikesOver50,
+                rtP99Ms, rtMaxMs, gcAllocMBps, jvmTotalAllocMBps, deltaGcCount, deltaGcTimeMs,
+                deltaWritten, deltaGen, vclodWriteAmp, exitFlushMs, vramUsedMiB,
+                horizonHoleCount, vvlErrors, maxHotVgpr, maxLocalMemBytes,
+                runSemantic, semanticOk, teardownVerified);
+        E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
+                metrics, thresholds, nonce, gitHead, dirtyDiffSha);
+        String verdictJson = verdict.toJson();
 
-        StringBuilder gatesJson = new StringBuilder("[");
-        for (int i = 0; i < failedGates.size(); i++) {
-            if (i > 0) gatesJson.append(',');
-            gatesJson.append(VoxelCDebugCli.quote(failedGates.get(i)));
-        }
-        gatesJson.append(']');
-
-        String verdict = "{"
-                + "\"ok\":" + passed
-                + ",\"passed\":" + passed
-                + ",\"mode\":\"e2a-live\""
-                + ",\"nonce\":" + VoxelCDebugCli.quote(clientNonce)
-                + ",\"pid\":" + clientPid
-                + ",\"gitHead\":" + VoxelCDebugCli.quote(gitHead)
-                + ",\"dirtyDiffSha\":" + VoxelCDebugCli.quote(dirtyDiffSha)
-                + ",\"perfCompatEnabled\":" + perfCompat
-                + ",\"viewportWidth\":" + vpW
-                + ",\"viewportHeight\":" + vpH
-                + ",\"renderDistance\":" + rd
-                + ",\"horizonChunks\":" + horizonChunks
-                + ",\"sampleCount\":" + frameSamples.size()
-                + ",\"liveThreadCount\":" + liveThreads
-                + ",\"onePercentLowFps\":" + fmt(onePctLowFps)
-                + ",\"pointOnePercentLowFps\":" + fmt(pointOnePctLowFps)
-                + ",\"frameSpikesOver50Ms\":" + spikesOver50
-                + ",\"rtVoxelCP99Ms\":" + fmt(rtP99Ms)
-                + ",\"gcAllocMBps\":" + fmt(gcAllocMBps)
-                + ",\"jvmTotalAllocMBps\":" + fmt(jvmTotalAllocMBps)
-                + ",\"vclodBytesWritten\":" + deltaWritten
-                + ",\"vclodBytesGenerated\":" + deltaGen
-                + ",\"vclodWriteAmp\":" + fmt(vclodWriteAmp)
-                + ",\"exitFlushMs\":" + fmt(exitFlushMs)
-                + ",\"horizonHoleCount\":" + horizonHoleCount
-                + ",\"vvlVoxelCErrorCount\":" + vvlErrors
-                + ",\"maxHotVgpr\":" + maxHotVgpr
-                + ",\"localMemBytes\":" + maxLocalMemBytes
-                + ",\"semanticOraclesPassed\":" + semanticOk
-                + ",\"teardownVerified\":" + teardownVerified
-                + ",\"failedGates\":" + gatesJson
-                + "}";
         if (verdictPath.getParent() != null) {
             Files.createDirectories(verdictPath.getParent());
         }
-        Files.writeString(verdictPath, verdict + "\n", StandardCharsets.UTF_8);
-        out.println(verdict);
-        if (!passed && !baselineOnly) {
-            err.println("[E2A_LIVE_FAILED] Failed gates: " + failedGates + " (" + verdictPath + ")");
+        Files.writeString(verdictPath, verdictJson + "\n", StandardCharsets.UTF_8);
+        out.println(verdictJson);
+        if (!verdict.passed() && !baselineOnly) {
+            err.println("[E2A_LIVE_FAILED] Failed gates: " + verdict.failedGates() + " (" + verdictPath + ")");
             return 1;
         }
         return 0;
     }
 
-    private static void pollMetricsInto(HttpClient http, int port, Map<Long, double[]> out) {
+    /** Mechanically validates a persisted Lane-4 ({@code e2a_live_verdict.json}) or Lane-2 ({@code e2a_verdict.json}) verdict. */
+    static int handleVerifyVerdict(Path repoRoot, List<String> args, PrintStream out, PrintStream err) throws Exception {
+        String rawPath = "build/reports/e2a/e2a_live_verdict.json";
+        String expectedNonce = "";
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if ("--nonce".equals(a) && i + 1 < args.size()) {
+                expectedNonce = args.get(++i);
+            } else if (!a.startsWith("--")) {
+                rawPath = a;
+            }
+        }
+        Path verdictPath = Path.of(rawPath);
+        if (!verdictPath.isAbsolute()) {
+            verdictPath = repoRoot.resolve(verdictPath).normalize();
+        }
+        if (!Files.isRegularFile(verdictPath)) {
+            err.println("[VERIFY_VERDICT_FAILED] File not found: " + verdictPath);
+            return 1;
+        }
+        String json = Files.readString(verdictPath, StandardCharsets.UTF_8);
+        String liveHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
+        String liveDirtySha = computeDirtyWorktreeSha(repoRoot);
+        List<String> failures = E2aLiveEvaluator.verifyVerdictJson(expectedNonce, liveHead, liveDirtySha, json);
+        int samples = VoxelCDebugCli.extractInt(json, "sampleCount", 0);
+        boolean ok = failures.isEmpty();
+        StringBuilder failuresJson = new StringBuilder("[");
+        for (int i = 0; i < failures.size(); i++) {
+            if (i > 0) {
+                failuresJson.append(',');
+            }
+            failuresJson.append(VoxelCDebugCli.quote(failures.get(i)));
+        }
+        failuresJson.append(']');
+        out.println("{\"ok\":" + ok + ",\"verdictPath\":" + VoxelCDebugCli.quote(verdictPath.toString())
+                + ",\"gitHead\":" + VoxelCDebugCli.quote(liveHead)
+                + ",\"sampleCount\":" + samples
+                + ",\"failures\":" + failuresJson + "}");
+        if (!ok) {
+            err.println("[VERIFY_VERDICT_FAILED] Invalid/stale verdict: " + failures);
+            return 1;
+        }
+        return 0;
+    }
+
+    /** Reads exact PID-matched {@code exitFlushMs} from {@code last_close_metrics.json} (with PID-tagged log fallback). */
+    static double readExitFlushMs(Path repoRoot, long expectedPid) {
+        Path sidecar = repoRoot.resolve("voxelc-adapter/run/cache/voxelc/lod/last_close_metrics.json");
+        try {
+            if (Files.isRegularFile(sidecar)) {
+                String json = Files.readString(sidecar, StandardCharsets.UTF_8);
+                long filePid = extractLong(json, "pid", -1L);
+                if (expectedPid <= 0L || filePid == expectedPid) {
+                    Matcher m = Pattern.compile("\"exitFlushMs\"\\s*:\\s*([0-9.]+)").matcher(json);
+                    if (m.find()) {
+                        return Double.parseDouble(m.group(1));
+                    }
+                }
+            }
+        } catch (Exception _) {
+            // Fall through to PID-tagged log check
+        }
+        Path logPath = repoRoot.resolve("voxelc-adapter/run/logs/latest.log");
+        try {
+            if (!Files.isRegularFile(logPath)) {
+                return -1.0;
+            }
+            String content = Files.readString(logPath, StandardCharsets.UTF_8);
+            Matcher pm = VCLOD_CLOSE_PID_PATTERN.matcher(content);
+            double matched = -1.0;
+            while (pm.find()) {
+                if (expectedPid <= 0L || Long.parseLong(pm.group(2)) == expectedPid) {
+                    matched = Double.parseDouble(pm.group(1));
+                }
+            }
+            return matched;
+        } catch (Exception _) {
+            return -1.0;
+        }
+    }
+
+    /** Hashes both tracked diff (`git diff HEAD`) and untracked files (`git status --porcelain`). */
+    static String computeDirtyWorktreeSha(Path repoRoot) throws IOException, InterruptedException {
+        String trackedDiff = runGit(repoRoot, "diff", "HEAD");
+        String status = runGit(repoRoot, "status", "--porcelain", "--untracked-files=all");
+        return sha256Hex(trackedDiff + "\n--STATUS--\n" + status);
+    }
+
+    private static long queryLatestFrameIndex(HttpClient http, int port) {
+        try {
+            HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/metrics", 10);
+            if (res.statusCode() != 200 || res.body() == null) {
+                return -1L;
+            }
+            long maxFi = -1L;
+            Matcher m = SAMPLE_PATTERN.matcher(res.body());
+            while (m.find()) {
+                maxFi = Math.max(maxFi, Long.parseLong(m.group(1)));
+            }
+            return maxFi;
+        } catch (Exception _) {
+            return -1L;
+        }
+    }
+
+    private static void pollMetricsInto(HttpClient http, int port, Map<Long, double[]> out, long skipUpToFrame) {
         try {
             HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/metrics", 10);
             if (res.statusCode() != 200 || res.body() == null) {
@@ -327,6 +424,9 @@ public final class E2aLiveCommand {
             Matcher m = SAMPLE_PATTERN.matcher(res.body());
             while (m.find()) {
                 long fi = Long.parseLong(m.group(1));
+                if (fi <= skipUpToFrame) {
+                    continue;
+                }
                 String rawInterval = m.group(2);
                 double intervalMs = "null".equals(rawInterval) ? 0.0 : Double.parseDouble(rawInterval);
                 double cpuMs = Double.parseDouble(m.group(3));
@@ -335,6 +435,20 @@ public final class E2aLiveCommand {
         } catch (Exception _) {
             // Transient poll hiccup ignored; moving-world flight continues.
         }
+    }
+
+    private static int computeDroppedFrames(Map<Long, double[]> segmentSamples) {
+        if (segmentSamples.size() <= 1) {
+            return 0;
+        }
+        long minFi = Long.MAX_VALUE;
+        long maxFi = Long.MIN_VALUE;
+        for (Long fi : segmentSamples.keySet()) {
+            if (fi < minFi) minFi = fi;
+            if (fi > maxFi) maxFi = fi;
+        }
+        long span = (maxFi - minFi) + 1L;
+        return (int) Math.max(0L, span - segmentSamples.size());
     }
 
     private static Process spawnLiveClient(
@@ -378,23 +492,6 @@ public final class E2aLiveCommand {
         }
     }
 
-    private static double parseLastVclodCloseMs(Path logPath) {
-        try {
-            if (!Files.isRegularFile(logPath)) {
-                return -1.0;
-            }
-            String content = Files.readString(logPath, StandardCharsets.UTF_8);
-            Matcher m = VCLOD_CLOSE_MS_PATTERN.matcher(content);
-            double last = -1.0;
-            while (m.find()) {
-                last = Double.parseDouble(m.group(1));
-            }
-            return last;
-        } catch (Exception _) {
-            return -1.0;
-        }
-    }
-
     private static void sleepRemainder(long startNs, long targetMs) throws InterruptedException {
         long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
         if (elapsedMs < targetMs) {
@@ -419,33 +516,6 @@ public final class E2aLiveCommand {
         }
     }
 
-    private static double computePercentileMs(double[] samples, double quantile) {
-        double[] valid = new double[samples.length];
-        int n = 0;
-        for (double v : samples) {
-            if (Double.isFinite(v) && v > 0.0) {
-                valid[n++] = v;
-            }
-        }
-        if (n == 0) return 0.0;
-        Arrays.sort(valid, 0, n);
-        int idx = Math.clamp((int) Math.floor(quantile * n), 0, n - 1);
-        return valid[idx];
-    }
-
-    private static double computePercentileLowFps(double[] frameMs, double tailQuantile) {
-        double tailMs = computePercentileMs(frameMs, tailQuantile);
-        return tailMs > 1e-6 ? 1000.0 / tailMs : 0.0;
-    }
-
-    private static int countSpikesOverMs(double[] frameMs, double thresholdMs) {
-        int c = 0;
-        for (double v : frameMs) {
-            if (Double.isFinite(v) && v > thresholdMs) c++;
-        }
-        return c;
-    }
-
     private static String runGit(Path repoRoot, String... args) throws IOException, InterruptedException {
         List<String> cmd = new ArrayList<>();
         cmd.add("git");
@@ -462,20 +532,16 @@ public final class E2aLiveCommand {
         return m.find() ? m.group(1) : def;
     }
 
+    private static boolean extractBool(String json, String key, boolean def) {
+        if (json == null) return def;
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(true|false)").matcher(json);
+        return m.find() ? Boolean.parseBoolean(m.group(1)) : def;
+    }
+
     private static long extractLong(String json, String key, long def) {
         if (json == null) return def;
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
         return m.find() ? Long.parseLong(m.group(1)) : def;
-    }
-
-    private static int maxIntField(String json, String key) {
-        if (json == null) return 0;
-        int max = 0;
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
-        while (m.find()) {
-            max = Math.max(max, Integer.parseInt(m.group(1)));
-        }
-        return max;
     }
 
     private static long maxLocalMem(String json) {
@@ -500,9 +566,5 @@ public final class E2aLiveCommand {
         } catch (Exception _) {
             return "";
         }
-    }
-
-    private static String fmt(double v) {
-        return Double.isFinite(v) ? String.format(Locale.ROOT, "%.3f", v) : "0";
     }
 }

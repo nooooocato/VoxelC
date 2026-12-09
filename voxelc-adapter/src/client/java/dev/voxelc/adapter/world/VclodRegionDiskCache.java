@@ -488,9 +488,31 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         long closeRemNs = Math.max(10_000_000L, deadlineNs - System.nanoTime());
         ioWorker.closeWithin(closeRemNs);
         double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
-        LOGGER.info("VoxelC .vclod cache closed in {} ms (written={} B, generated={} B, writes={}, droppedTail={}).",
+        long pid = ProcessHandle.current().pid();
+        writeCloseMetricsSidecar(pid, elapsedMs, droppedTail);
+        LOGGER.info("VoxelC .vclod cache closed in {} ms (pid={}, written={} B, generated={} B, writes={}, droppedTail={}).",
                 String.format(java.util.Locale.ROOT, "%.2f", elapsedMs),
+                pid,
                 totalBytesWritten.get(), totalBytesGenerated.get(), totalDiskWrites.get(), droppedTail);
+    }
+
+    private void writeCloseMetricsSidecar(long pid, double elapsedMs, int droppedTail) {
+        try {
+            Files.createDirectories(baseCacheDir);
+            String json = String.format(java.util.Locale.ROOT,
+                    "{\"pid\":%d,\"exitFlushMs\":%.3f,\"writtenBytes\":%d,\"generatedBytes\":%d,\"diskWrites\":%d,\"droppedTail\":%d}\n",
+                    pid, elapsedMs, totalBytesWritten.get(), totalBytesGenerated.get(), totalDiskWrites.get(), droppedTail);
+            Path target = baseCacheDir.resolve("last_close_metrics.json");
+            Path tmp = baseCacheDir.resolve("last_close_metrics.json.tmp");
+            Files.writeString(tmp, json, java.nio.charset.StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException _) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception _) {
+            // Best-effort diagnostics sidecar; never interrupt shutdown.
+        }
     }
 
     private VclodRegionScopeState getOrCreateScope(String sanitizedScopeId) {

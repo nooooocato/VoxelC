@@ -126,6 +126,14 @@ public final class VoxelCDebugCli {
                 return 1;
             }
         }
+        if ("verify-verdict".equals(sub)) {
+            try {
+                return E2aLiveCommand.handleVerifyVerdict(repoRoot, subArgs, out, err);
+            } catch (Exception ex) {
+                err.println("verify-verdict failed: " + ex.getMessage());
+                return 1;
+            }
+        }
         Path instanceFile = explicitInstanceFile != null
                 ? explicitInstanceFile.toAbsolutePath().normalize()
                 : repoRoot.resolve("voxelc-adapter/run/voxelc-automation/instance.json");
@@ -1132,8 +1140,12 @@ public final class VoxelCDebugCli {
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
                   xray center | <x> <y> [--patch]        Zero-intrusion pixel X-ray + CPU raycast (+ optional Shaded|VisPrim patch)
                   probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
-                  e2a-plan [--base <sha>]                Deterministic changed-file E2A lane classifier (T-A/T-B/T-C)
-                  e2a-run [--reuse-running] [--nonce U]  Orchestrated nonce-signed E2A verdict + verified teardown
+                  e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
+                  e2a-run [--reuse-running] [--nonce U]  Orchestrated Lane-2 VVL E2A verdict + verified teardown
+                  semantic-probe [--oracles B1,B2,B3]    Live Lane-2 semantic visual/material oracles (ocean, canopy, stained glass)
+                  e2a-live [--mode warm|cold] [--perf-compat] [--with-semantic] [--with-vvl]
+                                                         Orchestrated Lane-4 VVL-free moving-world perf gate (tools/E2aLiveEvaluator.java)
+                  verify-verdict [path] [--nonce U]      Mechanically verify e2a_live_verdict.json / e2a_verdict.json freshness & integrity
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle
                   rollback                               Losslessly rollback all world/player/scenario mutations

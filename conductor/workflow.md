@@ -7,16 +7,28 @@
     documented in `tech-stack.md` *before* implementation
 3.  **Test-Driven Development:** Write unit tests before implementing
     functionality
-4.  **High Code Coverage:** Aim for >80% code coverage for all modules
+4.  **Layered Core-Logic Coverage (>80% Radar):** Aim for >80% line/branch
+    coverage on Tier-1 pure-logic modules via on-demand `./gradlew coverageReport`
+    (`build/reports/atlas/coverage.md`, focusing on missed branches in changed
+    files). Treat Tier-2 Vulkan FFI / Mixin glue and dev-only debug modules as
+    observational (verified by L3 4-lane GPU runs rather than brittle mock padding).
 5.  **User Experience First:** Every decision should prioritize user experience
 6.  **Non-Interactive & CI-Aware:** Prefer non-interactive commands. Use
     `CI=true` for watch-mode tools (tests, linters) to ensure single execution.
 7.  **Dynamic Global Context & Invariants Over Line Caps:** Before starting a
     new track, major refactor, or `conductor-review`, refresh `./gradlew repoAtlas`
     (incremental; `UP-TO-DATE` when unchanged) and consult `build/reports/atlas/index.md`.
-    Do not split cohesive classes or shaders solely to shrink file length; files
-    `>= 800` lines are surfaced in `build/reports/atlas/large-files.md` as a soft
-    warning for `conductor-review`.
+    Do not split cohesive classes/shaders or compress readable code solely to
+    chase a line count; files `>= 800` lines are a soft warning for
+    `conductor-review` (anti-bloat is enforced via data-plane reachability CI,
+    `pmdBlocking`, and `jscpd < 3%`).
+8.  **Single Source of Truth & Evidence-First Escalation:** Never duplicate
+    volatile numeric thresholds across workflows, skills, and multiple track
+    docs—define a track's numeric gates once in its `spec.md` and executable
+    evaluator, and reference them elsewhere. If real profiler/JFR evidence shows
+    a spec threshold is physically invalidated or dominated by external noise
+    (GC STW, vanilla server, OS jitter), **stop and report the evidence to the
+    user** instead of blindly grinding or gaming the metric.
 
 ## Task Workflow
 
@@ -62,9 +74,10 @@ All tasks follow a strict lifecycle:
 6.  **Verify Tiered Gates & Duplication:** Run change-scoped verification during
     daily iteration (`./gradlew :<affected-module>:fastTest` for pure Java edits)
     and full tiered gates before committing: `./gradlew build` (runs L0 `fastTest`,
-    L1 `contractTest`, and L2 `integrationTest` without double-running `test` or
-    observational PMD) + 8-module `npx jscpd` (`< 3%`). Target: >80% coverage for
-    new domain/core logic.
+    L1 `contractTest`, and L2 `integrationTest` without double-running `test`,
+    observational PMD, or JaCoCo) + 8-module `npx jscpd` (`< 3%`). At phase or
+    review checkpoints, run on-demand `./gradlew coverageReport` (target: >80%
+    line/branch radar on Tier-1 pure logic + inspecting missed branches in changed files).
 
 7.  **Document Deviations:** If implementation differs from tech stack:
 
@@ -76,8 +89,8 @@ All tasks follow a strict lifecycle:
 8.  **Commit Code Changes:**
 
     -   Stage all code changes related to the task.
-    -   Propose a clear, concise commit message e.g, `feat(ui): Create basic
-        HTML structure for calculator`.
+    -   Propose a clear, concise commit message e.g., `feat(core): add
+        camera-local visibility window`.
     -   Perform the commit.
 
 9.  **Attach Task Summary with Git Notes:**
@@ -88,9 +101,10 @@ All tasks follow a strict lifecycle:
         completed task. This should include the task name, a summary of changes,
         a list of all created/modified files, and the core "why" for the change.
     -   **Step 9.3: Attach Note:** Use the `git notes` command to attach the
-        summary to the commit. `bash # The note content from the previous step
-        is passed via the -m flag. git notes add -m "<note content>"
-        <commit_hash>`
+        summary to the commit:
+        ```bash
+        git notes add -m "<note content>" <commit_hash>
+        ```
 
 10. **Get and Record Task Commit SHA:**
 
@@ -103,7 +117,7 @@ All tasks follow a strict lifecycle:
 
     -   **Action:** Stage the modified `plan.md` file.
     -   **Action:** Commit this change with a descriptive message (e.g.,
-        `conductor(plan): Mark task 'Create user model' as complete`).
+        `conductor(plan): Mark task 'Implement camera-local visibility window' as complete`).
 
 ### Task Correction & Plan Amendment Workflows
 
@@ -178,9 +192,9 @@ that also concludes a phase in `plan.md`.
         bias). Balance **hard invariants** with **proportionate guidance**:
     -   **Hard Invariants (Non-Negotiable):**
         -   **Subagent Capability Match:** Never delegate **Headless GPU (`gpuSmoke`)**
-            or **Live Client (`runClientVvl` / `runClientSyncVal`)** tiers to a
-            read-only `research` subagent (which cannot execute shell commands or
-            launch Vulkan clients); those tiers **must** use an execution-capable
+            or **Live Client (`runClientVvl` / `runClientSyncVal` / `runClientWithAgent`)** tiers to a
+            read-only `research` subagent (which runs in a read-only sandbox without write tools or
+            live GPU/Gradle client execution); those tiers **must** use an execution-capable
             `self` subagent. Read-only `research` remains permitted **only** for
             pure-Java/API/doc static audits where no Gradle/GPU run is needed.
         -   **No Silent Downgrade or Prose-Only Sign-Off:** Never silently downgrade
@@ -190,22 +204,31 @@ that also concludes a phase in `plan.md`.
             a live lane). Every E2A pass must cite concrete artifacts generated in
             the current run (`gpu-smoke-report.md`, `agent_summary.json` /
             `diff_report.json` / `live-gpu-check.md`, and machine-written
-            `e2a_verdict.json` from `tools/ProbeCommand.java` echoing the
-            orchestrator's `-Dvoxelc.e2a.nonce` with `teardownVerified: true`).
-        -   **SyncVal Physical Isolation:** Never turn Vulkan Synchronization
-            Validation (`validate_sync`) on inside 60Hz motion-sweep or performance
-            runs (`runClientVvl` / `runClientWithAgent`), because its 5–20× CPU
-            slowdown invalidates frame pacing and sweep physics; run SyncVal
-            strictly in `gpuSmoke` (Lane 1) and dedicated `runClientSyncVal`
-            (Lane 3, capture OFF).
-        -   **Guaranteed Anti-Zombie Teardown (Windows 11):** Any live client
+            `e2a_verdict.json` / `e2a_live_verdict.json` from `tools/ProbeCommand.java` /
+            `tools/E2aLiveCommand.java` echoing the orchestrator's `-Dvoxelc.e2a.nonce`
+            with `teardownVerified: true`).
+        -   **4-Lane Physical Isolation (Validation Layers vs. Performance):**
+            Never combine Vulkan Synchronization Validation (`validate_sync`)
+            with 60Hz sweeps or performance runs (5–20× CPU slowdown); run
+            SyncVal strictly in `gpuSmoke` (Lane 1) and dedicated
+            `runClientSyncVal` (Lane 3, capture OFF). Likewise, **never measure
+            FPS or host-RT performance gates under `runClientVvl`** (core VVL +
+            `DebugAllocator` skew host timings); run performance verification on
+            **Lane 4 (`runClientWithAgent`, validation layers OFF, in-memory
+            VSync/FPS-cap OFF)** and validate `0` VVL/VMA errors on Lanes 1–3.
+        -   **Evidence-First Escalation (Anti-Grinding Circuit-Breaker):** If
+            live telemetry/JFR proves a gate failure stems from a broken test
+            premise or external host/GC/OS floor rather than a VoxelC defect,
+            stop immediately and present the evidence to the user rather than
+            retrying blindly or weakening code quality to game the number.
+        -   **Guaranteed Anti-Zombie Teardown:** Any live client
             launched during E2A (`IsDaemon: true`) **must** be torn down in an
             unconditional cleanup path on pass, failure, or timeout
             (`VoxelCDebugCli shutdown` + daemon task termination; never blindly
             kill unverified PIDs).
     -   **Guided Verification Lanes (Default Baseline — Proportionate to Change Surface):**
         -   Consult `java tools/VoxelCDebugCli.java e2a-plan --base <sha>` first
-            as the deterministic lane classifier (`T-A` / `T-B` / `T-C`). If a diff
+            as the deterministic lane classifier (`T-A` / `T-B` / `T-C` / `T-P`). If a diff
             touches a sensitive file strictly for comments/Javadoc/tests with zero
             runtime semantic impact, state that scope rationale explicitly rather
             than running a redundant client boot.
@@ -219,8 +242,7 @@ that also concludes a phase in `plan.md`.
         -   **Live Rendering / Streaming / LOD / Lifecycle Change (`Lane 2`, `T-B`):** Run
             closed-loop live verification via `self` following
             `.agents/skills/voxelc-render-debug/SKILL.md` (`runClientVvl`, SyncVal
-            OFF, targeting `<= 90–120 s` at `720p` on warm `i7-8700 + GTX 1070`
-            and reusing one live client across checks/`reload` retries): use static
+            OFF, reusing one live client across checks/`reload` retries): use static
             `diagnose` / `compare --baseline vanilla` / `xray` for static material,
             lighting, or model edits, and run temporal `probe` (burst flicker +
             yaw sweep on persisted 3D `voxelc_autotest_terrain`) / `e2a-run`
@@ -231,6 +253,11 @@ that also concludes a phase in `plan.md`.
             8 chunks, submit-time SyncVal, capture OFF, `VoxelC::*`-scoped) to verify
             `0` inter-frame/intra-queue `SYNC-*` hazards without perturbing Lane-2
             60Hz motion timing.
+        -   **Host Streaming / Visibility / Scheduler / Arena / `.vclod` Perf Change (`Lane 4`, `T-P`):**
+            Run VVL-free `java tools/VoxelCDebugCli.java e2a-live` (launches
+            `:voxelc-adapter:runClientWithAgent` with VVL/`DebugAllocator`/VSync/FPS-cap
+            OFF) against the active track's target workload, and verify verdict
+            integrity with `java tools/VoxelCDebugCli.java verify-verdict <path>`.
     -   If E2A verification finds defects, fix and re-verify (maximum **2**
         attempts); if it still fails or live verification is blocked by the host
         environment, **stop** and report the evidence to the user.
@@ -286,18 +313,19 @@ that also concludes a phase in `plan.md`.
 
     -   **Step 7.1: Draft Note Content:** Create a detailed verification report
         including the automated test command, the independent E2A verification
-        summary (citing fresh artifact paths—and `e2a_verdict.json` SHA/nonce once
-        `P3.1` lands—plus any explicit scope rationale if a lane was not needed),
-        and (on the final phase) the Track E2E checklist and user's confirmation.
+        summary (citing fresh artifact paths and verdict SHA/nonce, plus any
+        explicit scope rationale if a lane was not needed), and (on the final
+        phase) the Track E2E checklist and user's confirmation.
     -   **Step 7.2: Attach Note:** Use the `git notes` command to attach the full report to the target commit identified in step 6.
 
-8.  **Get and Record Phase Checkpoint SHA:**
+8.  **Record Phase Checkpoint SHA:**
 
-    -   **Step 8.1: Get Commit Hash:** Obtain the hash of the *just-created
-        checkpoint commit* (`git log -1 --format="%H"`).
+    -   **Step 8.1: Use Target Commit Hash:** Use the hash of the target
+        functional commit identified in Step 6 (which now carries the
+        verification report in `git notes` from Step 7).
     -   **Step 8.2: Update Plan:** Read `plan.md`, find the heading for the
-        completed phase, and append the first 7 characters of the commit hash in
-        the format `[checkpoint: <sha>]`.
+        completed phase, and append the first 7 characters of that target
+        commit hash in the format `[checkpoint: <sha>]`.
     -   **Step 8.3: Write Plan:** Write the updated content back to `plan.md`.
 
 9.  **Commit Plan Update:**
@@ -315,12 +343,11 @@ that also concludes a phase in `plan.md`.
 Before marking any task complete, verify:
 
 -   [ ] All tests pass
--   [ ] Code coverage meets requirements (>80%)
+-   [ ] Tier-1 pure-logic coverage & changed-file branches reviewed (`.\gradlew coverageReport` -> `build/reports/atlas/coverage.md`; target `>80%` on Tier-1 core logic, observational on Vulkan/Mixin glue)
 -   [ ] Code follows project's code style guidelines (as defined in
     `code_styleguides/`)
--   [ ] All public functions/methods are documented (e.g., docstrings, JSDoc,
-    GoDoc)
--   [ ] Type safety is enforced (e.g., type hints, TypeScript types, Go types)
+-   [ ] All public APIs/shaders are documented (Javadoc for Java, contract comments for Slang, JSDoc for Web Inspector JS)
+-   [ ] Type safety and GPU ABI contracts are enforced (Java 25 value objects/records, explicit Slang `std430`/`std140` layouts)
 -   [ ] No linting or static analysis errors (`ArchitectureBoundaryGuardTest`,
         `ShaderStaticMetricsReportTest`, 8-module `jscpd < 3%`)
 -   [ ] Dynamic Repo Atlas (`.\gradlew repoAtlas`) reviewed for `>= 800`-line
@@ -360,15 +387,23 @@ Before marking any task complete, verify:
 # L3: Headless real-GPU Vulkan smoke (VVL + live driver ISA + VMA zero-leak)
 .\gradlew gpuSmoke
 
-# L3 (Live — Core VVL, SyncVal OFF for 60Hz visual/temporal sweeps): Launch MC 26.3 Vulkan client, then pull check
+# L3 (Lane 2 — Core VVL, SyncVal OFF for 60Hz visual/temporal checks & 0 VVL): Launch MC 26.3 Vulkan client, then pull check
 .\gradlew :voxelc-adapter:runClientVvl
 .\gradlew liveGpuCheck
 
-# L3 (Live SyncVal — P3.1+, Capture OFF, for RenderGraph/VulkanSync2/transferQueue/ring barrier changes):
-# .\gradlew :voxelc-adapter:runClientSyncVal
+# L3 (Lane 3 — Live SyncVal, Capture OFF, for RenderGraph/VulkanSync2/RingStagingBelt/ring barrier changes):
+.\gradlew :voxelc-adapter:runClientSyncVal
+
+# L3 (Lane 4 — Performance Sign-Off, VVL OFF + DebugAllocator OFF, in-memory VSync/FPS-cap OFF):
+java tools/VoxelCDebugCli.java e2a-live --mode warm
+java tools/VoxelCDebugCli.java verify-verdict build/reports/e2a/e2a_live_verdict.json
 
 # L4: Refresh incremental Dynamic Repo Atlas (new tracks, major refactors, conductor-review)
 .\gradlew repoAtlas
+
+# On-demand layered JaCoCo coverage & changed-file branch radar (JaCoCo OFF in daily fastTest/integrationTest; feeds repoAtlas)
+.\gradlew coverageReport
+.\gradlew coverageReport -PcoverageBase=<git-sha>
 ```
 
 ### Before Committing
@@ -447,7 +482,7 @@ Before requesting review:
 
     -   Unit tests comprehensive (`fastTest`)
     -   Contract & integration tests pass (`contractTest`, `integrationTest`)
-    -   Coverage adequate (>80%)
+    -   Tier-1 coverage radar & changed-file missed branches checked (`.\gradlew coverageReport`, target `>80%` on Tier-1 core logic)
 
 4.  **Security & Boundary Integrity**
 
@@ -507,66 +542,35 @@ A task is complete when:
 8.  Changes committed with proper message
 9.  Git note with task summary attached to the commit
 
-## Emergency Procedures
+## Hotfix & Release Workflow
 
-### Critical Bug in Production
+### Critical Bug / Regression Hotfix
 
-1.  Create hotfix branch from main
-2.  Write failing test for bug
-3.  Implement minimal fix
-4.  Verify with `fastTest` / `contractTest` / `gpuSmoke` as appropriate
-5.  Deploy immediately
-6.  Document in plan.md
+1.  Create a hotfix branch from `main`
+2.  Write a failing unit/contract test (or `.voxelc-repro` regression case) reproducing the bug
+3.  Implement the minimal fix without violating module or Vulkan sync boundaries
+4.  Verify with change-scoped `fastTest` / `contractTest` / `gpuSmoke` (and live Lane 2/3/4 checks as appropriate)
+5.  Record the fix in `plan.md` (or active track) and merge back cleanly
 
-### Data Loss
+### Pre-Release Checklist
 
-1.  Stop all write operations
-2.  Restore from latest backup
-3.  Verify data integrity
-4.  Document incident
-5.  Update backup procedures
-
-### Security Breach
-
-1.  Rotate all secrets immediately
-2.  Review access logs
-3.  Patch vulnerability
-4.  Notify affected users (if any)
-5.  Document and update security procedures
-
-## Deployment Workflow
-
-### Pre-Deployment Checklist
-
--   [ ] All tests passing
--   [ ] Coverage >80%
--   [ ] No linting errors
--   [ ] Native & VMA zero-leak checks (`DebugAllocator` / `gpuSmoke`) pass
--   [ ] Environment / toolchain properties verified
+-   [ ] `./gradlew build` passes (L0 `fastTest`, L1 `contractTest`, L2 `integrationTest`, blocking PMD)
+-   [ ] Tier-1 core-logic coverage (`.\gradlew coverageReport` -> `build/reports/atlas/coverage.md`) reviewed (`>80%` target radar; critical changed-file branches tested)
+-   [ ] 8-module `npx jscpd < 3%` and `./gradlew repoAtlas` reviewed
+-   [ ] Native off-heap & VMA zero-leak checks (`DebugAllocator` / `gpuSmoke`) pass
 -   [ ] Binary GPU struct ABI parity (`ShaderStructLayoutParityTest`) green
--   [ ] Backup created
+-   [ ] Release `voxelc.jar` verified to contain `0 B` of dev-only `voxelc-debug-*` classes and zero machine-local paths or proprietary assets
+-   [ ] Live GPU verification (`runClientVvl` / `runClientSyncVal` / `runClientWithAgent`) green on target Minecraft + Fabric version
 
-### Deployment Steps
+### Release Steps
 
-1.  Merge feature branch to main
-2.  Tag release with version
-3.  Push to deployment service
-4.  Verify `.\gradlew build` and `.\gradlew repoAtlas` (plus `gpuSmoke` / `liveGpuCheck`) pass
-5.  Verify deployment
-6.  Test critical paths
-7.  Monitor for errors
-
-### Post-Deployment
-
-1.  Monitor analytics
-2.  Check error logs
-3.  Gather user feedback
-4.  Plan next iteration
+1.  Merge verified branch to `main`
+2.  Tag the release version (e.g., `vX.Y.Z`)
+3.  Build clean release JAR (`./gradlew build`) and verify artifact contents (`0 B` debug leakage)
+4.  Publish release notes citing supported MC/Fabric versions, GPU requirements, and known limitations
 
 ## Continuous Improvement
 
--   Review workflow weekly
--   Update based on pain points
--   Document lessons learned
--   Optimize for user happiness
--   Keep things simple and maintainable
+-   Review workflow pain points at track retrospectives
+-   Update rules only when concrete evidence justifies a durable principle
+-   Keep workflows concise, verifiable, and free of stale or contradictory clauses

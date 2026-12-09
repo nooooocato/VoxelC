@@ -2,6 +2,7 @@ import org.gradle.api.Action
 import org.gradle.api.plugins.quality.Pmd
 import org.gradle.api.tasks.TaskCollection
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
+import org.gradle.testing.jacoco.tasks.JacocoReport
 
 allprojects {
     group = project.property('maven_group')
@@ -22,6 +23,11 @@ subprojects {
     }
 
     apply plugin: 'pmd'
+    apply plugin: 'jacoco'
+
+    jacoco {
+        toolVersion = '0.8.14'
+    }
 
     plugins.withType(JavaPlugin).configureEach {
 
@@ -143,6 +149,20 @@ subprojects {
             t.maxHeapSize = '1g'
         }
 
+        def coverageTest = registerTierTest('coverageTest', 'On-demand JaCoCo-instrumented test run (excludes gpu/atlas and ZeroAlloc audits; isolated from daily fastTest/integrationTest).') { opts ->
+            opts.excludeTags 'gpu', 'atlas'
+        } { t ->
+            t.maxParallelForks = Math.min(2, halfCpus)
+            t.maxHeapSize = '1g'
+            t.filter {
+                // Zero-allocation ThreadMXBean audits are enforced un-instrumented by integrationTest;
+                // JaCoCo bytecode probes inherently perturb exact 0-byte allocation measurements.
+                excludeTestsMatching '*ZeroAlloc*'
+                excludeTestsMatching '*AllocateZeroHeapBytes*'
+                failOnNoMatchingTests = false
+            }
+        }
+
         tasks.withType(Test).configureEach {
             useJUnitPlatform()
             forkEvery = 0
@@ -154,10 +174,31 @@ subprojects {
             if (name == 'test') {
                 jvmArgs '-Dorg.lwjgl.util.DebugAllocator=true'
             }
+            // Keep JaCoCo agent strictly OFF on daily fastTest/contractTest/integrationTest/gpuSmoke
+            // so zero-alloc ThreadMXBean audits and 2-5s edit loops are never perturbed.
+            jacoco {
+                enabled = (name == 'coverageTest')
+            }
             afterSuite { desc, result ->
                 if (desc.className != null && (result.endTime - result.startTime) >= 1500L) {
                     println "  [slow-test] ${desc.className}: ${result.endTime - result.startTime} ms (${result.resultType})"
                 }
+            }
+        }
+
+        def jacocoCoverageReport = tasks.register('jacocoCoverageReport', JacocoReport) {
+            group = 'verification'
+            description = 'Generates module JaCoCo XML/HTML coverage report from on-demand coverageTest.'
+            dependsOn coverageTest
+            executionData.from(layout.buildDirectory.file('jacoco/coverageTest.exec'))
+            sourceDirectories.from(sourceSets.main.allJava.srcDirs)
+            classDirectories.from(sourceSets.main.output.classesDirs)
+            reports {
+                xml.required = true
+                xml.outputLocation = layout.buildDirectory.file('reports/jacoco/coverage/jacoco.xml')
+                html.required = true
+                html.outputLocation = layout.buildDirectory.dir('reports/jacoco/coverage/html')
+                csv.required = false
             }
         }
 
@@ -202,6 +243,10 @@ subprojects {
                 tasks.named('check').configure {
                     dependsOn(pmdBlockingClient)
                 }
+                jacocoCoverageReport.configure {
+                    sourceDirectories.from(clientSourceSet.allJava.srcDirs)
+                    classDirectories.from(clientSourceSet.output.classesDirs)
+                }
             }
         }
 
@@ -242,6 +287,11 @@ def repoAtlasTask = tasks.register('repoAtlas', Exec) {
             )
     ).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(
+            rootProject.layout.buildDirectory.dir('reports/atlas').map { dir ->
+                dir.asFileTree.matching { include 'coverage.md' }
+            }
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
             subprojects.collect {
                 it.layout.buildDirectory.dir('reports/pmd').map { dir ->
                     dir.asFileTree.matching { include 'main.xml', 'client.xml' }
@@ -261,6 +311,21 @@ def repoAtlasTask = tasks.register('repoAtlas', Exec) {
     inputs.property('gitHead', gitHeadProvider)
     outputs.file(rootProject.layout.buildDirectory.file('reports/atlas/index.md'))
     args repoAtlasScript, repoRootPath, atlasOutPath
+}
+
+def coverageScript = rootProject.file('tools/CoverageAtlasReport.java').absolutePath
+def coverageBaseRef = providers.gradleProperty('coverageBase').getOrElse('')
+
+def coverageReportTask = tasks.register('coverageReport', Exec) {
+    group = 'verification'
+    description = 'On-demand layered JaCoCo coverage & changed-file branch radar (writes build/reports/atlas/coverage.md; pass -PcoverageBase=<sha> for diff coverage).'
+    dependsOn(subprojects.collect { "${it.path}:jacocoCoverageReport" })
+    outputs.upToDateWhen { false }
+    def cliArgs = [coverageScript, repoRootPath, atlasOutPath]
+    if (!coverageBaseRef.trim().isEmpty()) {
+        cliArgs.addAll(['--base', coverageBaseRef.trim()])
+    }
+    args cliArgs
 }
 
 def liveGpuScript = rootProject.file('tools/LiveGpuCheck.java').absolutePath
@@ -319,6 +384,9 @@ project(':voxelc-api').plugins.withType(JavaPlugin).configureEach {
             .launcherFor { languageVersion = JavaLanguageVersion.of(25) }
             .map { it.executablePath.asFile.absolutePath }
     repoAtlasTask.configure {
+        doFirst { executable = javaExe.get() }
+    }
+    coverageReportTask.configure {
         doFirst { executable = javaExe.get() }
     }
     liveGpuTask.configure {

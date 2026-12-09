@@ -71,7 +71,7 @@
 
 - **NFR-1（模块边界与零 `RenderSectionRegion`）：** Fabric API (`net.fabricmc.fabric.api.client.renderer.v1.*`) 严格限定在 `voxelc-adapter`（基于 `SnapshotBlockView` 包装 `P3` `VoxelSectionSnapshot`），`voxelc-core` / `voxelc-texture` / `voxelc-api` 零 Minecraft/Fabric 依赖；`VulkanSync2` 唯一屏障所有权不变。
 - **NFR-2（Shader 寄存器与局部内存红线）：** 全计算 Pass 实机 `/api/shader-isa` 维持 **`LocalMem == 0 B`**、**`Spill == 0`**、**`Viol == False`**、热着色 Pass **`VGPR <= 64`**；拆出 `RASTER_MICRO_CUTOUT` 后 `QUAD_SETUP_GENERAL` 离线 `ptxas <= 64`（从 `90` 压回 `<= 76` 硬门禁内）；离线 `ShaderStaticMetricsReportTest` 零回归。
-- **NFR-3（百倍多 Mod 吞吐与零GC红线）：** `Stream1SectionScratch` 稳态区块构建 `ThreadMXBean` **`0 B` 堆分配/section**，4,096 面合成微雕单块拓扑分类严格 $O(n)$（无 $O(n^2)$ 退化）；在 `Create + BOP + FramedBlocks + Chisels & Bits + Continuity + EMF/ETF` 128 区块 10 分钟鞘翅飞行与 `Y=400` 俯视下达成 **`0` 丢面、`0` 楼梯/管道/百叶窗破洞、`VisualDiffOracle` FLIP 达标、显存立省 `32 MiB` Sidecar**，继续通过 1440p `1% Low >= 60 FPS` 门禁。
+- **NFR-3（百倍多 Mod 吞吐与零GC红线）：** `Stream1SectionScratch` 稳态区块构建 `ThreadMXBean` **`0 B` 堆分配/section**，4,096 面合成微雕单块拓扑分类严格 $O(n)$（无 $O(n^2)$ 退化）；在 `Create + BOP + FramedBlocks + Chisels & Bits + Continuity + EMF/ETF` 场景下，达成 **`0` 丢面、`0` 楼梯/管道/百叶窗破洞、`VisualDiffOracle` FLIP 达标、显存立省 `32 MiB` Sidecar**，并持续通过当前 Lane-4 无 VVL `e2a-live` 性能基线（阈值单一真源见 `E2aLiveEvaluator`）。
 - **NFR-4（代码质量与内存卫生）：** 稳态热路径零 GC 堆分配；全量 `./gradlew repoAtlas build gpuSmoke` 通过，阻塞 PMD（`methodReportLevel=80`）0 违规，8 模块 `npx jscpd < 3%`，VVL `0` 错误，退出 `0` VoxelC 泄漏。
 
 ---

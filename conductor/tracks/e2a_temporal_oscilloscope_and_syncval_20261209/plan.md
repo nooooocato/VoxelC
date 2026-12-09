@@ -6,7 +6,7 @@
 
 ---
 
-## Phase 1: 3-Lane Vulkan `SyncVal`, `VoxelC::*` Debug Scoping, Red-then-Green `visBufferRing` Fix, Persisted 3D Terrain World & Windows 11 Anti-Zombie Teardown (`FR-1`, `FR-2`, `FR-4` Teardown)
+## Phase 1: 3-Lane Vulkan `SyncVal`, `VoxelC::*` Debug Scoping, Red-then-Green `visBufferRing` Fix, Persisted 3D Terrain World & Windows 11 Anti-Zombie Teardown (`FR-1`, `FR-2`, `FR-4` Teardown) [checkpoint: 34e1445f]
 *Goal: Prove unfenced SyncVal catches real historical cross-frame hazards (`0bef0d7f` & `67578f01`) Red, fix the 3-edge 2-slot `visBufferRing` race Green, switch automation to persisted 3D `voxelc_autotest_terrain` (`20260326L` + `Y=260` Sky-Deck), and guarantee 0 orphan Minecraft JVMs on Windows 11.*
 
 - [x] Task: `VoxelC::*` `VK_EXT_debug_utils` Object/Command Naming, Pre-Frame-0 `VvlErrorTracker` & Unfenced 3-Frame `gpuSmoke` SyncVal (Red Canary First!) `6fdf1c67`
@@ -18,15 +18,15 @@
 - [x] Task: Persisted Fixed-Seed 3D World (`voxelc_autotest_terrain`), `Y=260` Sky-Deck & 3-Layer Windows 11 Anti-Zombie Teardown `01623e45`
   - [x] Write failing unit tests for `AutoTestWorldCreator` (`WorldPresets.NORMAL` seed `20260326L` default vs `-Dvoxelc.autotest.preset=flat` fallback, 4 deterministic `BookmarkStore` presets `terrain_overlook`/`terrain_canopy`/`terrain_cave`/`terrain_aerial_y320`, `Y=260` non-flat `testbench build` default) and `VoxelCDebugCli` PID+`startInstant` shutdown verification + in-client `-Dvoxelc.e2a.nonce` TTL/idle watchdog
   - [x] Implement `voxelc_autotest_terrain` + 4 auto-seeded bookmarks + `Y=260` Sky-Deck in `voxelc-debug-fabric`, fix `ClientAutomationController.requestGracefulShutdown()` (`instance.json` kept until JVM shutdown hook), add the in-client E2A TTL watchdog (`Runtime.halt(2)` fallback), and harden `VoxelCDebugCli shutdown` with `ProcessHandle` + `automation.lock` verification
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`)
-  - [ ] Run `./gradlew build gpuSmoke` and verify live `runClientSyncVal` (`30f` + `256`-block teleport + `F9` reload + Hand -> `0` `VoxelC::*` hazards, verified clean PID & port teardown)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) `34e1445f`
+  - [x] Run `./gradlew build gpuSmoke` and verify live `runClientSyncVal` (`30f` + `256`-block teleport + `F9` reload + Hand -> `0` `VoxelC::*` hazards, verified clean PID & port teardown)
 
 ---
 
 ## Phase 2: Zero-Stall `720p` Single-Slab Readback, Pure-Java `TemporalOscilloscope`, JEP 458 `ProbeCommand`, `TickTrace*` Retirement & Mechanical `self`-Subagent SOP (`FR-3`, `FR-4` SOP)
 *Goal: Deliver the `< 1 ms/frame` `720p` single-slab burst capture, 0%-FP `abaFlicker` / `rotationalHole` / `flash` / `steadyRef` temporal oracles, retire ~435 LOC of 20Hz `TickTrace*` (`<= +450` net main LOC), and enforce non-forgeable `-Dvoxelc.e2a.nonce` `e2a_verdict.json` verification in `workflow.md` & `voxelc-render-debug`.*
 
-- [ ] Task: Pure-Java `ProbeSpec` & `TemporalOscilloscope` Oracles (`abaFlicker`, `rotationalHole`, `flash`, `steadyRef`)
+- [~] Task: Pure-Java `ProbeSpec` & `TemporalOscilloscope` Oracles (`abaFlicker`, `rotationalHole`, `flash`, `steadyRef`)
   - [ ] Write failing pure-Java L0 unit tests in `voxelc-debug-core` (`TemporalOscilloscopeTest`) verifying: (1) `abaFlicker` flags 1–3 frame depth drop-outs and intra-tick (`gameTick(t) == gameTick(t-k)`) `A -> B -> A` color blinks while producing **0% false positives** across 20Hz `.mcmeta` animation ticks; (2) `rotationalHole` zero-parallax 2D homography ($K R_{k+m} R_k^T K^{-1}$) flags leading-edge disocclusion holes while producing **0% false positives** on synthetic jagged mountain skylines; (3) `flash` flags 1-frame black/NaN spikes; and (4) `steadyRef` measures same-view pose convergence & ignores unknown JSON keys
   - [ ] Implement `ProbeSpec` and `TemporalOscilloscope` in `voxelc-debug-core` (`0` MC/Fabric dependencies)
 - [ ] Task: Pre-Allocated `720p` Single-Slab Burst Readback, Per-Frame `PoseLockState` Motion & `TickTrace*` Retirement (`<= +450` Net LOC)

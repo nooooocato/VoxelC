@@ -42,8 +42,8 @@ public final class LiveGpuCheck {
 
     /**
      * Executes the live GPU check against {@code voxelc-agent} Web Inspector and returns a process
-     * exit code ({@code 0} = pass or unreachable server, {@code 2} = ISA/SGPR violation,
-     * {@code 3} = live server reported 0 pipelines).
+     * exit code ({@code 0} = pass, {@code 2} = ISA/SGPR violation,
+     * {@code 3} = live server reported 0 pipelines, {@code 4} = Web Inspector unreachable).
      */
     public static int run(String[] args) throws Exception {
         int port = 26_300;
@@ -75,11 +75,11 @@ public final class LiveGpuCheck {
             metricsJson = getRequired(client, "http://127.0.0.1:" + port + "/api/metrics");
             isaJson = getRequired(client, "http://127.0.0.1:" + port + "/api/shader-isa");
         } catch (ConnectException ex) {
-            String msg = "# Live GPU Check\n\nNo running VoxelC Web Inspector found at `http://127.0.0.1:"
+            String msg = "# Live GPU Check\n\nERROR: No running VoxelC Web Inspector found at `http://127.0.0.1:"
                     + port + "`.\nStart `./gradlew :voxelc-adapter:runClientWithAgent` or `runClientVvl` first.\n";
             Files.writeString(outFile, msg, StandardCharsets.UTF_8);
-            System.out.println(msg);
-            return 0;
+            System.err.println(msg);
+            return 4;
         }
         String profileJson = getOptional(client, "http://127.0.0.1:" + port + "/api/gpu-profile");
 

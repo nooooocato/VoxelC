@@ -172,6 +172,18 @@ final class ProbeCommandAndE2aPlanTest {
                 double[] west = (double[]) flightVec.invoke(null, 90.0, 0.75);
                 assertEquals(-0.75, west[0], 1e-6);
                 assertEquals(0.0, west[1], 1e-6);
+
+                // Verify B1-B3 semantic color/saturation/luma helpers inside ProbeCommand
+                Method deltaE = probeClass.getDeclaredMethod("deltaE76", float[].class, float[].class);
+                Method sat = probeClass.getDeclaredMethod("hsvSaturation", float[].class);
+                Method luma = probeClass.getDeclaredMethod("relativeLuma", float[].class);
+                assertEquals(0.0, (Double) deltaE.invoke(null,
+                        new float[]{0.2f, 0.6f, 0.7f}, new float[]{0.2f, 0.6f, 0.7f}), 1e-6);
+                assertTrue((Double) deltaE.invoke(null,
+                        new float[]{0.35f, 0.08f, 0.08f}, new float[]{0.68f, 0.32f, 0.35f}) > 15.0);
+                assertEquals(0.0, (Double) sat.invoke(null, (Object) new float[]{0.525f, 0.525f, 0.525f}), 1e-6);
+                assertTrue((Double) sat.invoke(null, (Object) new float[]{0.18f, 0.52f, 0.11f}) > 0.70);
+                assertTrue((Double) luma.invoke(null, (Object) new float[]{1.0f, 1.0f, 1.0f}) > 0.99);
             } finally {
                 DiagnosticsSpi.registerAutomationHost(prev);
             }

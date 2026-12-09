@@ -312,6 +312,17 @@ class LiveGpuCheckScriptTest {
             } finally {
                 rawServer.stop(0);
             }
+
+            // Case G: Unreachable server (ConnectException) MUST fail non-zero (exit 4), never false-green 0
+            int closedPort;
+            try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
+                closedPort = ss.getLocalPort();
+            }
+            Path unreachableOut = tempDir.resolve("unreachable.md");
+            int unreachableCode = runInProcess(runMethod, closedPort, unreachableOut);
+            assertEquals(4, unreachableCode,
+                    "LiveGpuCheck must exit non-zero (4) when Web Inspector is unreachable (ConnectException)");
+            assertTrue(Files.readString(unreachableOut).contains("ERROR: No running VoxelC Web Inspector found"));
         }
     }
 

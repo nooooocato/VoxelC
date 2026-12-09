@@ -12,16 +12,12 @@ import java.util.Objects;
 import java.util.zip.CRC32;
 
 /**
- * Pure-Java binary codec and standard LZ4 block compressor/decompressor for {@code .vclod} v3
- * Clipmap LOD region files ({@code FR-5}).
+ * Pure-Java binary v3 codec for {@code .vclod} Clipmap LOD region payloads ({@code FR-5}).
  *
- * <p>Version 3 abandons raw runtime {@code materialId} serialization in favor of a region-level
- * stable {@code (spriteKey, faceRole)} palette + 64-bit {@code resourcePackHash} check, preserving
- * {@code QuadData.word1[21:18]} ({@code topDrop4}) and all high-word flags verbatim.
- *
- * <p>Strictly pure-memory (zero {@code java.nio.file.Files} disk I/O in {@code voxelc-core},
- * honoring {@code [DEC-20261208-01]}). Physical file persistence and 4-layer SSD wear protection
- * live at the {@code voxelc-adapter} I/O edge in {@code VclodRegionDiskCache}.
+ * <p>Emits and parses raw uncompressed v3 palette + section payloads and 28-byte CRC32-checked
+ * headers with zero pure-Java LZ4 loops and zero {@code java.nio.file.Files} I/O in
+ * {@code voxelc-core}. Block compression ({@code lz4-java}) and physical persistence live strictly
+ * at the {@code voxelc-adapter} I/O edge in {@code VclodRegionDiskCache}.
  */
 public final class VclodCodec {
 
@@ -33,25 +29,46 @@ public final class VclodCodec {
 
     /**
      * Geometry/optical ABI salt folded into the runtime cache hash so pre-4.4 {@code .vclod} v3
-     * archives (lacking {@code topDrop4}, Beer-Lambert ocean tint, and exposed-top skylight clamp)
-     * automatically invalidate on upgrade without breaking the v3 binary wire format.
+     * archives automatically invalidate on upgrade without breaking the v3 binary wire format.
      */
     public static final long MACRO_GEOMETRY_ABI_SALT = 0x56434C44_3434_0007L;
 
     /** Header byte size: magic(4) + version(4) + packHash(8) + entryCount(4) + rawLen(4) + crc32(4) = 28 bytes. */
     public static final int HEADER_BYTES = 28;
 
-    /** Per-entry fixed header bytes inside uncompressed stream: key(8)+lod(1)+light(1)+vis(2)+qLen(4)+pLen(4). */
     private static final int ENTRY_HEADER_BYTES = 20;
-
     private static final int MAX_DECODED_BYTES = 64 * 1024 * 1024;
     private static final int MAX_PALETTE_ENTRIES = 65_535;
-    private static final int LZ4_MIN_MATCH = 4;
-    private static final int LZ4_HASH_LOG = 14;
-    private static final int LZ4_HASH_SIZE = 1 << LZ4_HASH_LOG;
-    private static final int LZ4_MAX_DISTANCE = 65_535;
 
     private VclodCodec() {
+    }
+
+    /** Grow-only reusable byte buffer for single-I/O-thread zero-churn v3 encoding. */
+    public static final class ReusableByteBuffer {
+        private byte[] data;
+
+        public ReusableByteBuffer(int initialCapacity) {
+            this.data = new byte[Math.max(256, initialCapacity)];
+        }
+
+        public byte[] ensureCapacity(int required) {
+            if (data.length < required) {
+                int next = data.length;
+                while (next < required) {
+                    next = Math.max(required, next << 1);
+                }
+                data = new byte[next];
+            }
+            return data;
+        }
+
+        public byte[] array() {
+            return data;
+        }
+    }
+
+    /** Parsed and validated 28-byte {@code .vclod} v3 archive header. */
+    public record ArchiveHeader(long resourcePackHash, int entryCount, int rawLen, int crc32) {
     }
 
     /** Stable cross-session material identity replacing ephemeral runtime {@code materialId}s. */
@@ -117,37 +134,16 @@ public final class VclodCodec {
         }
     }
 
-    /** Computes standard LZ4 worst-case compressed output size {@code srcLen + srcLen / 255 + 16}. */
-    public static int maxCompressedLength(int srcLen) {
-        if (srcLen < 0) {
-            throw new IllegalArgumentException("Negative srcLen: " + srcLen);
-        }
-        long bound = (long) srcLen + ((long) srcLen / 255L) + 16L;
-        if (bound > Integer.MAX_VALUE - 8) {
-            throw new IllegalArgumentException("Input too large for LZ4 block: " + srcLen);
-        }
-        return (int) bound;
-    }
-
-    /** Convenience v3 encoder using {@code resourcePackHash = 0L} and synthetic identity material keys. */
-    public static byte[] encodeRegion(List<RegionEntry> entries) {
-        return encodeRegion(entries, 0L, IDENTITY_KEY_LOOKUP);
-    }
-
-    /**
-     * Encodes a region's entries into a v3 CRC32-checked LZ4-compressed {@code .vclod} archive
-     * storing a stable {@code (spriteKey, faceRole)} material palette and {@code resourcePackHash}.
-     * Preserves {@code QuadData.word1[31:16]} (including {@code word1[21:18]} {@code topDrop4}) verbatim.
-     */
-    public static byte[] encodeRegion(
+    /** Encodes raw uncompressed v3 palette + entries directly into {@code outBuf}, returning {@code rawLen}. */
+    public static int encodeRawPayload(
             List<RegionEntry> entries,
-            long resourcePackHash,
-            MaterialKeyLookup keyLookup
+            MaterialKeyLookup keyLookup,
+            ReusableByteBuffer outBuf
     ) {
         Objects.requireNonNull(entries, "entries");
+        Objects.requireNonNull(outBuf, "outBuf");
         MaterialKeyLookup lookup = keyLookup != null ? keyLookup : IDENTITY_KEY_LOOKUP;
 
-        // Build deduplicated stable palette (slot 0 always reserved for SENTINEL / materialId 0)
         List<MaterialKey> palette = new ArrayList<>(64);
         Map<MaterialKey, Integer> palIndexByKey = new LinkedHashMap<>(64);
         palette.add(MaterialKey.SENTINEL);
@@ -180,7 +176,6 @@ public final class VclodCodec {
                         palIndexByKey.put(mk, palIdx);
                     }
                 }
-                // Preserve word1[31:16] verbatim (centerOccluded, floraSplat, topDrop4[21:18], biomeColorIdx)
                 remapped[i + 1] = (w1 & 0xFFFF0000) | (palIdx & 0xFFFF);
             }
             if ((srcQuads.length & 1) != 0) {
@@ -193,7 +188,7 @@ public final class VclodCodec {
         }
 
         byte[][] encodedKeys = new byte[palette.size()][];
-        long paletteBytes = 4L; // paletteCount
+        long paletteBytes = 4L;
         for (int p = 0; p < palette.size(); p++) {
             byte[] utf8 = palette.get(p).spriteKey().getBytes(StandardCharsets.UTF_8);
             if (utf8.length > 0xFFFF) {
@@ -207,7 +202,9 @@ public final class VclodCodec {
         if (rawSizeLong > MAX_DECODED_BYTES) {
             throw new IllegalArgumentException(".vclod region exceeds 64 MiB limit: " + rawSizeLong);
         }
-        ByteBuffer raw = ByteBuffer.allocate((int) rawSizeLong).order(ByteOrder.LITTLE_ENDIAN);
+        int rawLen = (int) rawSizeLong;
+        byte[] dst = outBuf.ensureCapacity(rawLen);
+        ByteBuffer raw = ByteBuffer.wrap(dst, 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         raw.putInt(palette.size());
         for (int p = 0; p < palette.size(); p++) {
             byte[] utf8 = encodedKeys[p];
@@ -231,42 +228,27 @@ public final class VclodCodec {
                 raw.putInt(c);
             }
         }
-        byte[] rawBytes = raw.array();
-        byte[] compressed = lz4Compress(rawBytes);
-
-        int crcValue = contentCrc32(rawBytes);
-        ByteBuffer out = ByteBuffer.allocate(HEADER_BYTES + compressed.length).order(ByteOrder.LITTLE_ENDIAN);
-        out.putInt(MAGIC);
-        out.putInt(FORMAT_VERSION);
-        out.putLong(resourcePackHash);
-        out.putInt(entries.size());
-        out.putInt(rawBytes.length);
-        out.putInt(crcValue);
-        out.put(compressed);
-        return out.array();
+        return rawLen;
     }
 
-    /** Convenience v3 decoder skipping pack-hash enforcement and using synthetic identity keys. */
-    public static List<RegionEntry> decodeRegion(byte[] archiveBytes) {
-        return decodeRegion(archiveBytes, 0L, IDENTITY_ID_RESOLVER);
+    /** Writes the 28-byte {@code .vclod} v3 header into {@code dst} at {@code offset}. */
+    public static void writeHeader(
+            byte[] dst, int offset, long resourcePackHash, int entryCount, int rawLen, int crc32) {
+        ByteBuffer hdr = ByteBuffer.wrap(dst, offset, HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        hdr.putInt(MAGIC);
+        hdr.putInt(FORMAT_VERSION);
+        hdr.putLong(resourcePackHash);
+        hdr.putInt(entryCount);
+        hdr.putInt(rawLen);
+        hdr.putInt(crc32);
     }
 
-    /**
-     * Decodes a {@code .vclod} v3 archive, verifying magic, version, {@code resourcePackHash}
-     * (when {@code expectedResourcePackHash != 0}), LZ4 length, palette resolution, entry framing,
-     * and CRC32. Always throws {@link IllegalArgumentException} on corruption, truncation, pack
-     * hash mismatch, or unresolvable material keys.
-     */
-    public static List<RegionEntry> decodeRegion(
-            byte[] archiveBytes,
-            long expectedResourcePackHash,
-            MaterialIdResolver idResolver
-    ) {
+    /** Parses and validates the 28-byte {@code .vclod} v3 archive header. */
+    public static ArchiveHeader parseAndValidateHeader(byte[] archiveBytes, long expectedResourcePackHash) {
         if (archiveBytes == null || archiveBytes.length < HEADER_BYTES) {
             throw new IllegalArgumentException("Truncated .vclod archive");
         }
-        MaterialIdResolver resolver = idResolver != null ? idResolver : IDENTITY_ID_RESOLVER;
-        ByteBuffer in = ByteBuffer.wrap(archiveBytes).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer in = ByteBuffer.wrap(archiveBytes, 0, HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         int magic = in.getInt();
         int version = in.getInt();
         long storedPackHash = in.getLong();
@@ -287,14 +269,14 @@ public final class VclodCodec {
                 || (long) entryCount * ENTRY_HEADER_BYTES > rawLen) {
             throw new IllegalArgumentException("Invalid .vclod header counts");
         }
-        byte[] compressed = Arrays.copyOfRange(archiveBytes, HEADER_BYTES, archiveBytes.length);
-        byte[] rawBytes = lz4Decompress(compressed, rawLen);
+        return new ArchiveHeader(storedPackHash, entryCount, rawLen, expectedCrc);
+    }
 
-        if (contentCrc32(rawBytes) != expectedCrc) {
-            throw new IllegalArgumentException(".vclod CRC32 mismatch");
-        }
-
-        ByteBuffer buf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN);
+    /** Decodes raw uncompressed v3 palette + entries from {@code rawBytes[rawOffset..rawOffset+rawLen)}. */
+    public static List<RegionEntry> decodeRawPayload(
+            byte[] rawBytes, int rawOffset, int rawLen, int entryCount, MaterialIdResolver idResolver) {
+        MaterialIdResolver resolver = idResolver != null ? idResolver : IDENTITY_ID_RESOLVER;
+        ByteBuffer buf = ByteBuffer.wrap(rawBytes, rawOffset, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         int paletteCount = buf.getInt();
         if (paletteCount <= 0 || paletteCount > MAX_PALETTE_ENTRIES) {
             throw new IllegalArgumentException("Invalid .vclod v3 palette count: " + paletteCount);
@@ -359,176 +341,50 @@ public final class VclodCodec {
         return result;
     }
 
-    /** Computes a deterministic 32-bit CRC content hash for Layer-4 skip-unchanged SSD protection. */
-    public static int contentCrc32(byte[] data) {
+    /** Convenience pure-memory v3 raw encoder using {@code resourcePackHash = 0L} and synthetic identity keys. */
+    public static byte[] encodeRegion(List<RegionEntry> entries) {
+        return encodeRegion(entries, 0L, IDENTITY_KEY_LOOKUP);
+    }
+
+    /** Encodes a raw (uncompressed) CRC32-checked v3 {@code .vclod} payload for pure-core tests. */
+    public static byte[] encodeRegion(
+            List<RegionEntry> entries, long resourcePackHash, MaterialKeyLookup keyLookup) {
+        ReusableByteBuffer rawBuf = new ReusableByteBuffer(4096);
+        int rawLen = encodeRawPayload(entries, keyLookup, rawBuf);
+        int crcValue = contentCrc32(rawBuf.array(), 0, rawLen);
+        byte[] out = new byte[HEADER_BYTES + rawLen];
+        writeHeader(out, 0, resourcePackHash, entries.size(), rawLen, crcValue);
+        System.arraycopy(rawBuf.array(), 0, out, HEADER_BYTES, rawLen);
+        return out;
+    }
+
+    /** Convenience raw v3 decoder skipping pack-hash enforcement and using synthetic identity keys. */
+    public static List<RegionEntry> decodeRegion(byte[] archiveBytes) {
+        return decodeRegion(archiveBytes, 0L, IDENTITY_ID_RESOLVER);
+    }
+
+    /** Decodes a raw (uncompressed) v3 archive, verifying header, packHash, length, and intrinsic CRC32. */
+    public static List<RegionEntry> decodeRegion(
+            byte[] archiveBytes, long expectedResourcePackHash, MaterialIdResolver idResolver) {
+        ArchiveHeader hdr = parseAndValidateHeader(archiveBytes, expectedResourcePackHash);
+        if (archiveBytes.length - HEADER_BYTES != hdr.rawLen()) {
+            throw new IllegalArgumentException("Truncated raw .vclod payload");
+        }
+        if (contentCrc32(archiveBytes, HEADER_BYTES, hdr.rawLen()) != hdr.crc32()) {
+            throw new IllegalArgumentException(".vclod CRC32 mismatch");
+        }
+        return decodeRawPayload(archiveBytes, HEADER_BYTES, hdr.rawLen(), hdr.entryCount(), idResolver);
+    }
+
+    /** Computes an intrinsic hardware-accelerated CRC32 over {@code data[offset..offset+length)}. */
+    public static int contentCrc32(byte[] data, int offset, int length) {
         CRC32 crc = new CRC32();
-        crc.update(data);
+        crc.update(data, offset, length);
         return (int) crc.getValue();
     }
 
-    /** Pure-Java standard LZ4 block compressor using the exact {@code srcLen + srcLen / 255 + 16} bound. */
-    public static byte[] lz4Compress(byte[] src) {
-        Objects.requireNonNull(src, "src");
-        int srcLen = src.length;
-        if (srcLen == 0) {
-            return new byte[0];
-        }
-        byte[] dst = new byte[maxCompressedLength(srcLen)];
-        int[] hashTable = new int[LZ4_HASH_SIZE];
-        Arrays.fill(hashTable, -1);
-
-        int anchor = 0;
-        int ip = 0;
-        int op = 0;
-        int mflimit = srcLen - 12;
-        int matchLimit = srcLen - 5;
-
-        while (ip <= mflimit) {
-            int seq = readIntLE(src, ip);
-            int h = hash4(seq);
-            int ref = hashTable[h];
-            hashTable[h] = ip;
-
-            if (ref < 0 || (ip - ref) > LZ4_MAX_DISTANCE || readIntLE(src, ref) != seq) {
-                ip++;
-                continue;
-            }
-
-            int litLen = ip - anchor;
-            int tokenPos = op++;
-            dst[tokenPos] = (byte) (Math.min(litLen, 15) << 4);
-            if (litLen >= 15) {
-                op = writeExtendedLength(dst, op, litLen - 15);
-            }
-            System.arraycopy(src, anchor, dst, op, litLen);
-            op += litLen;
-
-            int offset = ip - ref;
-            dst[op++] = (byte) offset;
-            dst[op++] = (byte) (offset >>> 8);
-
-            int matchLen = LZ4_MIN_MATCH;
-            while (ip + matchLen < matchLimit && src[ref + matchLen] == src[ip + matchLen]) {
-                matchLen++;
-            }
-            int extraMatch = matchLen - LZ4_MIN_MATCH;
-            dst[tokenPos] = (byte) ((dst[tokenPos] & 0xF0) | Math.min(extraMatch, 15));
-            if (extraMatch >= 15) {
-                op = writeExtendedLength(dst, op, extraMatch - 15);
-            }
-            ip += matchLen;
-            anchor = ip;
-        }
-
-        // Emit final literals
-        int lastLit = srcLen - anchor;
-        int tokenPos = op++;
-        dst[tokenPos] = (byte) (Math.min(lastLit, 15) << 4);
-        if (lastLit >= 15) {
-            op = writeExtendedLength(dst, op, lastLit - 15);
-        }
-        System.arraycopy(src, anchor, dst, op, lastLit);
-        op += lastLit;
-        return Arrays.copyOf(dst, op);
-    }
-
-    /** Pure-Java standard LZ4 block decompressor with overflow-safe bounds checks. */
-    public static byte[] lz4Decompress(byte[] src, int expectedUncompressedLen) {
-        Objects.requireNonNull(src, "src");
-        if (expectedUncompressedLen < 0 || expectedUncompressedLen > MAX_DECODED_BYTES) {
-            throw new IllegalArgumentException("Invalid uncompressed length: " + expectedUncompressedLen);
-        }
-        if (expectedUncompressedLen == 0) {
-            if (src.length != 0) {
-                throw new IllegalArgumentException("Non-empty LZ4 stream for 0-byte output");
-            }
-            return new byte[0];
-        }
-        byte[] dst = new byte[expectedUncompressedLen];
-        int ip = 0;
-        int op = 0;
-        int srcLen = src.length;
-
-        while (ip < srcLen) {
-            int token = src[ip++] & 0xFF;
-            int litLen = token >>> 4;
-            if (litLen == 15) {
-                int b;
-                do {
-                    if (ip >= srcLen) {
-                        throw new IllegalArgumentException("Truncated LZ4 literal length");
-                    }
-                    b = src[ip++] & 0xFF;
-                    if (litLen > expectedUncompressedLen - op - b) {
-                        throw new IllegalArgumentException("LZ4 literal length overflow");
-                    }
-                    litLen += b;
-                } while (b == 255);
-            }
-            if (litLen > srcLen - ip || litLen > expectedUncompressedLen - op) {
-                throw new IllegalArgumentException("LZ4 literal overflow");
-            }
-            System.arraycopy(src, ip, dst, op, litLen);
-            ip += litLen;
-            op += litLen;
-
-            if (ip >= srcLen) {
-                break;
-            }
-            if (srcLen - ip < 2) {
-                throw new IllegalArgumentException("Truncated LZ4 match offset");
-            }
-            int offset = (src[ip++] & 0xFF) | ((src[ip++] & 0xFF) << 8);
-            if (offset <= 0 || offset > op) {
-                throw new IllegalArgumentException("Invalid LZ4 match offset: " + offset);
-            }
-            int matchLen = (token & 0xF) + LZ4_MIN_MATCH;
-            if ((token & 0xF) == 15) {
-                int b;
-                do {
-                    if (ip >= srcLen) {
-                        throw new IllegalArgumentException("Truncated LZ4 match length");
-                    }
-                    b = src[ip++] & 0xFF;
-                    if (matchLen > expectedUncompressedLen - op - b) {
-                        throw new IllegalArgumentException("LZ4 match length overflow");
-                    }
-                    matchLen += b;
-                } while (b == 255);
-            }
-            if (matchLen > expectedUncompressedLen - op) {
-                throw new IllegalArgumentException("LZ4 match overflow");
-            }
-            int matchPos = op - offset;
-            for (int i = 0; i < matchLen; i++) {
-                dst[op++] = dst[matchPos + i];
-            }
-        }
-        if (op != expectedUncompressedLen) {
-            throw new IllegalArgumentException(
-                    "LZ4 uncompressed size mismatch: expected " + expectedUncompressedLen + ", got " + op);
-        }
-        return dst;
-    }
-
-    private static int readIntLE(byte[] b, int off) {
-        return (b[off] & 0xFF)
-                | ((b[off + 1] & 0xFF) << 8)
-                | ((b[off + 2] & 0xFF) << 16)
-                | ((b[off + 3] & 0xFF) << 24);
-    }
-
-    private static int hash4(int seq) {
-        return (seq * 0x9E3779B1) >>> (32 - LZ4_HASH_LOG);
-    }
-
-    private static int writeExtendedLength(byte[] dst, int op, int remaining) {
-        int rem = remaining;
-        while (rem >= 255) {
-            dst[op++] = (byte) 255;
-            rem -= 255;
-        }
-        dst[op++] = (byte) rem;
-        return op;
+    /** Computes an intrinsic hardware-accelerated CRC32 over {@code data}. */
+    public static int contentCrc32(byte[] data) {
+        return contentCrc32(data, 0, data.length);
     }
 }

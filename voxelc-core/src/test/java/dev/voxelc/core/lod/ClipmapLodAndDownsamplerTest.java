@@ -264,9 +264,7 @@ final class ClipmapLodAndDownsamplerTest {
                 new VclodCodec.RegionEntry(keyB, (byte) 3, (short) 0x00FF, (byte) 0xF4, repeatedQuads, palette));
 
         byte[] archive = VclodCodec.encodeRegion(input);
-        int rawEstimate = input.get(0).rawByteEstimate() + input.get(1).rawByteEstimate();
-        assertTrue(archive.length < rawEstimate / 2,
-                "LZ4 compression must shrink repetitive voxel quad streams by >50% (" + archive.length + " vs " + rawEstimate + ")");
+        assertTrue(archive.length > VclodCodec.HEADER_BYTES);
 
         List<VclodCodec.RegionEntry> decoded = VclodCodec.decodeRegion(archive);
         assertEquals(2, decoded.size());
@@ -315,11 +313,6 @@ final class ClipmapLodAndDownsamplerTest {
         ov.putInt(20, 0);
         byte[] overflowArchive = wrapRawAsValidArchive(overflowRaw);
         assertThrows(IllegalArgumentException.class, () -> VclodCodec.decodeRegion(overflowArchive));
-
-        // Direct LZ4 decompress with malicious repeated 0xFF length bytes must throw IAE (never OOM/AIOOBE)
-        byte[] evilLz4 = new byte[32];
-        Arrays.fill(evilLz4, (byte) 0xFF);
-        assertThrows(IllegalArgumentException.class, () -> VclodCodec.lz4Decompress(evilLz4, 16));
     }
 
     @Test
@@ -643,15 +636,9 @@ final class ClipmapLodAndDownsamplerTest {
     }
 
     private static byte[] wrapRawAsValidArchive(byte[] raw) {
-        byte[] comp = VclodCodec.lz4Compress(raw);
-        ByteBuffer out = ByteBuffer.allocate(VclodCodec.HEADER_BYTES + comp.length).order(ByteOrder.LITTLE_ENDIAN);
-        out.putInt(VclodCodec.MAGIC);
-        out.putInt(VclodCodec.FORMAT_VERSION);
-        out.putLong(0L);
-        out.putInt(1);
-        out.putInt(raw.length);
-        out.putInt(VclodCodec.contentCrc32(raw));
-        out.put(comp);
-        return out.array();
+        byte[] out = new byte[VclodCodec.HEADER_BYTES + raw.length];
+        VclodCodec.writeHeader(out, 0, 0L, 1, raw.length, VclodCodec.contentCrc32(raw));
+        System.arraycopy(raw, 0, out, VclodCodec.HEADER_BYTES, raw.length);
+        return out;
     }
 }

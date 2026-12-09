@@ -459,6 +459,11 @@ public final class ClientFramePipeline implements AutoCloseable {
                         camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
                         mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight());
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
+                int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
+                vclodDiskCache.updateCameraBounds(
+                        Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
+                        Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16),
+                        liveRdChunks);
                 if (!gpuSession.isArenaAdmissionPaused()) {
                     int maxFrustumDist = controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
                     streamDriver.pumpMainThreadSnapshots(

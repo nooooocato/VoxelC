@@ -1,79 +1,115 @@
 package dev.voxelc.adapter.world;
 
 import java.util.Objects;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Dedicated single-thread daemon I/O executor for {@link VclodRegionDiskCache} background region
- * loads and write-behind SSD flushes.
+ * Dedicated single-thread daemon I/O executor with preemptive 2-deque priority
+ * ({@code LoadDeque > QuiescentFlushDeque}) for {@link VclodRegionDiskCache}.
  *
- * <p>Keeps 100% of {@code java.nio.file.Files} syscalls, NTFS atomic temp-file renames, and LZ4
- * archive compression/decompression off the Minecraft Render Thread while supporting deterministic
- * FIFO barrier draining ({@link #drainPendingSync()}) for {@code flushAllSync()} and shutdown.
+ * <p>Region loads always execute strictly ahead of pending quiescent region flushes so background
+ * SSD writes never delay cold horizon streaming. Supports bounded exit draining.
  */
 final class VclodAsyncIoWorker implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
     private static final AtomicInteger WORKER_COUNTER = new AtomicInteger();
 
-    private final ExecutorService executor;
+    private final ConcurrentLinkedDeque<Runnable> loadDeque = new ConcurrentLinkedDeque<>();
+    private final ConcurrentLinkedDeque<Runnable> flushDeque = new ConcurrentLinkedDeque<>();
+    private final ReentrantLock signalLock = new ReentrantLock();
+    private final Condition hasWork = signalLock.newCondition();
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private volatile Thread workerThread;
+    private final Thread workerThread;
 
     VclodAsyncIoWorker() {
         int id = WORKER_COUNTER.incrementAndGet();
-        this.executor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "voxelc-vclod-io-" + id);
-            t.setDaemon(true);
-            t.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
-            this.workerThread = t;
-            return t;
-        });
+        this.workerThread = new Thread(this::runLoop, "voxelc-vclod-io-" + id);
+        this.workerThread.setDaemon(true);
+        this.workerThread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
+        this.workerThread.start();
     }
 
-    /** Submits a background region load or flush task without blocking the caller. */
+    /** Submits a high-priority cold-region disk load that strictly preempts pending flushes. */
+    boolean submitLoad(Runnable task) {
+        return enqueue(loadDeque, task);
+    }
+
+    /** Submits a lower-priority quiescent region flush. */
+    boolean submitFlush(Runnable task) {
+        return enqueue(flushDeque, task);
+    }
+
+    /** Backward-compatible alias routing generic background tasks to the flush deque. */
     boolean submit(Runnable task) {
+        return submitFlush(task);
+    }
+
+    private boolean enqueue(ConcurrentLinkedDeque<Runnable> deque, Runnable task) {
         Objects.requireNonNull(task, "task");
         if (closed.get()) {
             return false;
         }
+        deque.addLast(task);
+        signalWorker();
+        return true;
+    }
+
+    private void signalWorker() {
+        signalLock.lock();
         try {
-            executor.execute(() -> {
-                try {
-                    task.run();
-                } catch (Throwable t) {
-                    LOGGER.warn("VoxelC async .vclod I/O task failed: {}", t.toString());
-                }
-            });
+            hasWork.signal();
+        } finally {
+            signalLock.unlock();
+        }
+    }
+
+    /** Waits until all tasks currently queued in both deques finish, up to {@code timeoutNanos}. */
+    boolean drainPendingSync(long timeoutNanos) {
+        if (Thread.currentThread() == workerThread) {
             return true;
-        } catch (RuntimeException _) {
+        }
+        CountDownLatch barrier = new CountDownLatch(1);
+        flushDeque.addLast(barrier::countDown);
+        signalWorker();
+        try {
+            return barrier.await(Math.max(1L, timeoutNanos), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
             return false;
         }
     }
 
-    /**
-     * Blocks until all tasks submitted prior to this call have finished executing on the background
-     * I/O thread (no-op if invoked re-entrantly from the I/O thread itself).
-     */
+    /** Blocks up to 5 seconds until all prior tasks finish (used by deterministic tests). */
     void drainPendingSync() {
-        if (Thread.currentThread() == workerThread) {
+        drainPendingSync(TimeUnit.SECONDS.toNanos(5));
+    }
+
+    /** Drops remaining queued flush tasks and stops the I/O worker within {@code timeoutNanos}. */
+    void closeWithin(long timeoutNanos) {
+        if (!closed.compareAndSet(false, true)) {
             return;
         }
+        long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
+        signalWorker();
         try {
-            Future<?> barrier = executor.submit(() -> { });
-            barrier.get();
+            long remMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+            workerThread.join(remMs);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | RuntimeException _) {
-            // Executor already shut down or task already logged its warning.
+        }
+        if (workerThread.isAlive()) {
+            flushDeque.clear();
+            loadDeque.clear();
+            workerThread.interrupt();
         }
     }
 
@@ -82,12 +118,48 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        drainPendingSync();
-        executor.shutdown();
+        signalWorker();
         try {
-            executor.awaitTermination(5, TimeUnit.SECONDS);
+            workerThread.join(5_000L);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
+        }
+        if (workerThread.isAlive()) {
+            flushDeque.clear();
+            loadDeque.clear();
+            workerThread.interrupt();
+        }
+    }
+
+    private void runLoop() {
+        while (true) {
+            Runnable next = loadDeque.pollFirst();
+            if (next == null) {
+                next = flushDeque.pollFirst();
+            }
+            if (next != null) {
+                try {
+                    next.run();
+                } catch (Throwable t) {
+                    LOGGER.warn("VoxelC async .vclod I/O task failed: {}", t.toString());
+                }
+                continue;
+            }
+            if (closed.get() && loadDeque.isEmpty() && flushDeque.isEmpty()) {
+                return;
+            }
+            signalLock.lock();
+            try {
+                if (loadDeque.isEmpty() && flushDeque.isEmpty() && !closed.get()) {
+                    hasWork.await(50L, TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException _) {
+                if (closed.get()) {
+                    return;
+                }
+            } finally {
+                signalLock.unlock();
+            }
         }
     }
 }

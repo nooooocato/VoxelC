@@ -15,6 +15,9 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -89,6 +92,13 @@ final class VclodRegionDiskCacheTest {
             assertEquals(1, r1.size());
             assertEquals(key1, r1.get(0).sectionKey());
             assertEquals(3, r1.get(0).lodLevel());
+            // findSection is strictly RAM-only until warmed via async load:
+            assertNull(reopened.findSection(key0, (byte) 2));
+            reopened.requestAsyncRegionLoad(0, 0);
+            long dl = System.nanoTime() + 3_000_000_000L;
+            while (!reopened.isRegionLoadedInRam(0, 0) && System.nanoTime() < dl) {
+                Thread.onSpinWait();
+            }
             assertNotNull(reopened.findSection(key0, (byte) 2));
             assertNull(reopened.findSection(key0, (byte) 3));
         }
@@ -103,20 +113,16 @@ final class VclodRegionDiskCacheTest {
         }
         int[] pal = {0xFFFFFFFF};
 
-        // Layer 3 (m4): tiny 1 KiB/min rate cap allows at most 1 background region flush per minute window!
-        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, 0L, 1, 1024L)) {
+        // Deleted 8 MiB/min rate throttle: all 4 due regions flush immediately without lagging behind flight!
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, 0L, 1, 0L)) {
             cache.switchWorldScope("sp_worldA__minecraft:overworld");
             for (int r = 0; r < 4; r++) {
                 long k = ChunkResidencyTable.packSectionPos(r * 8 + 1, 4, 1);
                 cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
             }
             int firstTickFlushed = cache.flushDueRegions(t0 + 1L);
-            assertEquals(1, firstTickFlushed, "Layer-3 per-minute write cap must stop after crossing 1 KiB budget");
-            assertEquals(3, cache.pendingDirtyRegionCount());
-
-            // Within same 60s window, subsequent background ticks write 0 more regions!
-            assertEquals(0, cache.flushDueRegions(t0 + 10_000_000_000L));
-            assertEquals(3, cache.pendingDirtyRegionCount());
+            assertEquals(4, firstTickFlushed, "Unthrottled due flush must keep pace with all 4 dirty regions");
+            assertEquals(0, cache.pendingDirtyRegionCount());
 
             // Switching world/dimension scope (M1) flushes Overworld deterministically & isolates Nether!
             cache.switchWorldScope("sp_worldA__minecraft:the_nether");
@@ -231,13 +237,12 @@ final class VclodRegionDiskCacheTest {
             assertTrue(reopened.hasRegionData(20 >> VclodRegionDiskCache.REGION_SHIFT, -18 >> VclodRegionDiskCache.REGION_SHIFT));
             assertFalse(reopened.hasRegionData(99, -99));
 
-            // Nearest LOD fallback when exact LOD 2 is missing on colTop (stored at LOD 3)
+            // Warm region from disk first, then verify RAM-only nearest-LOD lookup + top-down collection.
+            java.util.List<VclodCodec.RegionEntry> topDown = new java.util.ArrayList<>();
+            assertEquals(3, reopened.collectColumnBestLodEntries(20, -18, (byte) 3, topDown));
             VclodCodec.RegionEntry nearestTop = reopened.findNearestLodSection(colTop, (byte) 2);
             assertNotNull(nearestTop);
             assertEquals(3, nearestTop.lodLevel());
-
-            java.util.List<VclodCodec.RegionEntry> topDown = new java.util.ArrayList<>();
-            assertEquals(3, reopened.collectColumnBestLodEntries(20, -18, (byte) 3, topDown));
             assertEquals(7, ChunkResidencyTable.unpackY(topDown.get(0).sectionKey()), "Highest sy=7 must come first");
             assertEquals(4, ChunkResidencyTable.unpackY(topDown.get(1).sectionKey()), "Middle sy=4 must come second");
             assertEquals(3, topDown.get(1).lodLevel(), "sy=4 must pick preferred LOD 3 over LOD 2");
@@ -315,5 +320,79 @@ final class VclodRegionDiskCacheTest {
         MacroVoxelDownsampler.DownsampledSection netherOut =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(netherCavern, 2, table, 0xFF45B040);
         assertTrue(netherOut.quadCount() > 0, "Nether caverns (authoritativeSkyLight=false) must remain intact");
+    }
+
+    @Test
+    void ramOnlyFindSectionTwoDequePreemptionQuiescentRdPlus2FlushAndAdapterEdgeLz4(@TempDir Path tempDir)
+            throws Exception {
+        // (d) VclodCodec in voxelc-core must contain ZERO pure-Java LZ4 byte-loop methods!
+        for (var m : VclodCodec.class.getDeclaredMethods()) {
+            assertFalse("lz4Compress".equals(m.getName()) || "lz4Decompress".equals(m.getName()),
+                    "Pure-Java LZ4 byte loops must be removed from voxelc-core VclodCodec: " + m.getName());
+        }
+
+        // (b) 2-deque VclodAsyncIoWorker: LoadDeque must strictly preempt QuiescentFlushDeque!
+        try (VclodAsyncIoWorker worker = new VclodAsyncIoWorker()) {
+            CountDownLatch gateEntered = new CountDownLatch(1);
+            CountDownLatch releaseGate = new CountDownLatch(1);
+            List<String> order = new CopyOnWriteArrayList<>();
+            CountDownLatch allDone = new CountDownLatch(4);
+
+            worker.submitLoad(() -> {
+                gateEntered.countDown();
+                try {
+                    releaseGate.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(gateEntered.await(2, TimeUnit.SECONDS));
+
+            worker.submitFlush(() -> { order.add("flush-1"); allDone.countDown(); });
+            worker.submitFlush(() -> { order.add("flush-2"); allDone.countDown(); });
+            worker.submitLoad(() -> { order.add("load-1"); allDone.countDown(); });
+            worker.submitLoad(() -> { order.add("load-2"); allDone.countDown(); });
+
+            releaseGate.countDown();
+            assertTrue(allDone.await(3, TimeUnit.SECONDS));
+            assertEquals(List.of("load-1", "load-2", "flush-1", "flush-2"), order,
+                    "LoadDeque must strictly preempt pending QuiescentFlushDeque tasks");
+        }
+
+        // (c) Quiescent RD+2 flush + MC lz4-java compression (>50% shrink on repetitive quads) + no 8 MiB/min throttle!
+        int[] repeatedQuads = new int[4096];
+        for (int i = 0; i < repeatedQuads.length; i += 2) {
+            repeatedQuads[i] = 0x12345678;
+            repeatedQuads[i + 1] = 0x00010005;
+        }
+        int[] pal = {0xFFFFFFFF};
+        long nearKey = ChunkResidencyTable.packSectionPos(2, 4, 2);   // region (0, 0) -> inside RD=12
+        long farKey = ChunkResidencyTable.packSectionPos(120, 4, 2);  // region (15, 0) -> outside RD+2=14!
+
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.updateCameraBounds(0, 0, 12);
+            writer.putEntry(new VclodCodec.RegionEntry(nearKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, repeatedQuads, pal), 100L);
+            writer.putEntry(new VclodCodec.RegionEntry(farKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, repeatedQuads, pal), 100L);
+
+            // Immediate due flush with camera at (0,0), RD=12: ONLY quiescent region (15,0) outside RD+2 flushes!
+            assertEquals(1, writer.flushDueRegions(101L));
+            assertTrue(Files.isRegularFile(writer.regionPath(15, 0)),
+                    "Quiescent region outside RD+2 must flush without waiting 30s");
+            assertFalse(Files.isRegularFile(writer.regionPath(0, 0)),
+                    "Active region inside RD+2 must remain coalesced in RAM");
+            long compressedFileBytes = Files.size(writer.regionPath(15, 0));
+            assertTrue(compressedFileBytes < repeatedQuads.length * 4 / 2,
+                    "Adapter-edge lz4-java must compress repetitive quads by >50%, got " + compressedFileBytes);
+        }
+
+        // (a) Worker findSection must be strictly RAM-only (NEVER loads cold region from disk or waits on ioMonitor)!
+        try (VclodRegionDiskCache reader = new VclodRegionDiskCache(tempDir)) {
+            assertTrue(reader.hasRegionData(15, 0));
+            assertFalse(reader.isRegionLoadedInRam(15, 0));
+            assertNull(reader.findSection(farKey, (byte) 2),
+                    "Worker findSection must be strictly RAM-only and never perform sync disk I/O");
+            assertFalse(reader.isRegionLoadedInRam(15, 0),
+                    "Calling findSection on a cold region must NOT trigger synchronous disk loading");
+        }
     }
 }

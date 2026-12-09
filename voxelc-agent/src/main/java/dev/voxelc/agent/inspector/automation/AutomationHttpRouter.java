@@ -153,9 +153,9 @@ public final class AutomationHttpRouter {
         try {
             String response = future.get(timeoutMs, TimeUnit.MILLISECONDS);
             sendJson(ex, 200, response != null ? response : "{\"ok\":false,\"error\":\"EMPTY_RESPONSE\"}");
-        } catch (TimeoutException te) {
+        } catch (TimeoutException _) {
             future.cancel(true);
-            throw te;
+            sendJson(ex, 504, "{\"ok\":false,\"error\":\"TIMEOUT\",\"message\":\"Automation action timed out\"}");
         } catch (InterruptedException ie) {
             future.cancel(true);
             Thread.currentThread().interrupt();

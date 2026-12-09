@@ -330,8 +330,24 @@ public final class VoxelCDebugCli {
                         && body.contains("\"ready\":true")
                         && !body.contains("LevelLoadingScreen")
                         && !body.contains("ReceivingLevelScreen")) {
-                    return postAndCheck(http, probePort, "/api/automation/await-steady",
-                            "{\"minSteadyFrames\":3}", 50, out, err);
+                    HttpResponse<String> steadyRes = post(http, probePort, "/api/automation/await-steady",
+                            "{\"minSteadyFrames\":3}", 35);
+                    String steadyBody = steadyRes.body() == null ? "" : steadyRes.body();
+                    if (steadyRes.statusCode() == 200) {
+                        out.println(steadyBody);
+                        if (hasNewVvlErrors(steadyBody)) {
+                            err.println("[VVL_ERROR] New Vulkan validation errors detected during wait-ready");
+                            return 3;
+                        }
+                        if (!steadyBody.contains("\"ok\":false")) {
+                            return 0;
+                        }
+                    } else if (steadyRes.statusCode() != 504 && steadyRes.statusCode() != 500) {
+                        out.println(steadyBody);
+                        err.println("HTTP " + steadyRes.statusCode() + " from /api/automation/await-steady");
+                        return 1;
+                    }
+                    // Transient 504/500 await-steady timeout while late chunks drain: retry cleanly until deadline
                 }
             } catch (IOException _) {
                 // Keep waiting until client HTTP server comes up

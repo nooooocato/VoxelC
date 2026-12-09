@@ -49,7 +49,7 @@
 
 ---
 
-## Phase 3 (`S3`): Quiescent-Region `.vclod` v3, Adapter-Edge MC `lz4-java`, Travel Prefetch & `<= 250 ms` Bounded Exit
+## Phase 3 (`S3`): Quiescent-Region `.vclod` v3, Adapter-Edge MC `lz4-java`, Travel Prefetch & `<= 250 ms` Bounded Exit `[checkpoint: 070fadc]`
 
 *Goal: Eliminate worker disk-read stalls, `300–1000×` write amplification, wasted Render-Thread unload captures, and unbounded exit freezes — achieving `<= 3×` write-amp and `<= 250 ms` exit latency without inventing a v4 database.*
 
@@ -59,7 +59,7 @@
 - [x] Task: Add `[RD-2, RD]` travel-ahead prefetch, hard dirty-region cap (`128`), budgeted unload fallback (`<= 0.3 ms/f`), and `<= 250 ms` bounded `close()` exit `78003a0`
   - [x] Write failing L0 tests proving: (a) prefetched regions hit `findSectionInRam` and skip `captureForLod`, (b) fallback `captureForLod` obeys `<= 0.3 ms/f` budget, (c) dirty cache exceeding `128` regions evicts oldest regenerable region instead of growing unboundedly, and (d) `ClientFramePipeline.close()` completes in `<= 250 ms` under a full `128`-region dirty backlog
   - [x] Implement travel-ahead prefetch in `VclodHorizonStreamer`, bounded dirty cap + `<= 250 ms` `close()` timeout in `VclodRegionDiskCache`, and verify tests green
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` verifying `.vclod` write-amp `<= 3×`, `exit <= 250 ms`, zero worker disk stalls, and attach E2A git note; record escalation check for `.vclod` v4 only if write-amp `> 3×`)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, live `e2a-live` verifying `.vclod` write-amp `<= 3×`, `exit <= 250 ms`, zero worker disk stalls, and attach E2A git note; record escalation check for `.vclod` v4 only if write-amp `> 3×`)
 
 ---
 
@@ -67,6 +67,6 @@
 
 *Goal: Close the carried-over `P3 Task 4.5` Go/No-Go gate under real moving-world gameplay across both Vanilla and `perfCompat` columns, prove net-negative production LOC vs `ec61972b`, complete one consolidated `conductor-review` covering `ec61972b..HEAD`, and archive both `P3` and `P3.2` cleanly.*
 
-- [ ] Task: Execute dual-matrix `e2a-live` sign-off (`3×` consecutive green on Vanilla baseline + green on `-Dvoxelc.perfCompat=true`), Lane-1 `gpuSmoke`, Lane-3 `runClientSyncVal`, `DebugViewMode.GEOMETRY_LOD (id=12)` / `xray` check, 4-bookmark visual check, and net-negative LOC + `./gradlew repoAtlas` audit (`ec61972b..HEAD`)
+- [~] Task: Execute dual-matrix `e2a-live` sign-off (`3×` consecutive green on Vanilla baseline + green on `-Dvoxelc.perfCompat=true`), Lane-1 `gpuSmoke`, Lane-3 `runClientSyncVal`, `DebugViewMode.GEOMETRY_LOD (id=12)` / `xray` check, 4-bookmark visual check, and net-negative LOC + `./gradlew repoAtlas` audit (`ec61972b..HEAD`)
   - [ ] Verify all `FR-4` metrics pass (`1% Low >= 60`, `0.1% Low >= 30`, `RT p99 <= 1.5 ms`, `ZGC alloc <= 50 MB/s`, `write-amp <= 3×`, `exit <= 250 ms`, `0` horizon holes, `0` `abaFlicker`/`rotationalHole`/`flash`, `T0/B1–B3` green, `0` VVL/VMA/SyncVal errors, `<= 1.8 GiB` VRAM, GP104 hot passes `<= 64` VGPR & `Local Memory == 0 B`, `ClientCaptureService < 800L`, net prod LOC `< 0` vs `ec61972b`)
 - [ ] Task: Present Track E2E Verification Checklist to user (per `workflow.md` Final Phase Step 5), run consolidated `conductor-review` (`ec61972b..HEAD` + `build/reports/atlas/large-files.md` `>= 800L` audit), land any review fixes, and jointly archive `world_streaming_lod_v4_20261203` (`P3`) and `host_perf_and_streaming_stabilization_20261209` (`P3.2`)

@@ -1,0 +1,176 @@
+package dev.voxelc.agent.inspector;
+
+import dev.voxelc.api.ControlHostBridge;
+import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.automation.AutomationHostBridge;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Tests JEP 458 sibling {@code tools/ProbeCommand.java} ({@code probe}, {@code e2a-plan},
+ * {@code e2a-run} nonce-signed {@code e2a_verdict.json} validation, and production SLOC cap).
+ */
+final class ProbeCommandAndE2aPlanTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void e2aPlanClassifiesLanesProbeDispatchesAndVerdictValidationBlocksForgery() throws Exception {
+        Path repoRoot = findRepoRoot();
+        Path cliSrc = repoRoot.resolve("tools/VoxelCDebugCli.java");
+        Path probeSrc = repoRoot.resolve("tools/ProbeCommand.java");
+        assertTrue(Files.isRegularFile(probeSrc), "tools/ProbeCommand.java must exist");
+
+        Path classesDir = tempDir.resolve("cli-classes");
+        Files.createDirectories(classesDir);
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertEquals(0, compiler.run(null, null, null,
+                "-d", classesDir.toString(),
+                cliSrc.toAbsolutePath().toString(),
+                probeSrc.toAbsolutePath().toString()), "VoxelCDebugCli + ProbeCommand must compile together");
+
+        try (URLClassLoader loader = new URLClassLoader(
+                new URL[]{classesDir.toUri().toURL()}, ProbeCommandAndE2aPlanTest.class.getClassLoader())) {
+            Class<?> probeClass = Class.forName("ProbeCommand", true, loader);
+            Class<?> cliClass = Class.forName("VoxelCDebugCli", true, loader);
+            Method classify = probeClass.getDeclaredMethod("classifyChangedPaths", List.class);
+            Method validate = probeClass.getDeclaredMethod("validateVerdictJson", String.class, String.class);
+            Method runMethod = cliClass.getMethod("run", String[].class, PrintStream.class, PrintStream.class);
+
+            // 1. e2a-plan path-glob classification (no self-downgrade)
+            String docPlan = (String) classify.invoke(null, List.of("conductor/tracks.md", "voxelc-core/src/test/java/A.java"));
+            assertTrue(docPlan.contains("\"T-A\":false") && docPlan.contains("\"T-B\":false") && docPlan.contains("\"T-C\":false"), docPlan);
+
+            String shaderPlan = (String) classify.invoke(null, List.of("voxelc-core/src/main/resources/shaders/pass/blit_voxel.slang"));
+            assertTrue(shaderPlan.contains("\"T-A\":true") && shaderPlan.contains("\"T-B\":true") && shaderPlan.contains("\"T-C\":false"), shaderPlan);
+
+            String syncPlan = (String) classify.invoke(null, List.of(
+                    "voxelc-core/src/main/java/dev/voxelc/core/rendergraph/RuntimeResourceStateTracker.java",
+                    "conductor/tracks.md"));
+            assertTrue(syncPlan.contains("\"T-A\":true") && syncPlan.contains("\"T-B\":true") && syncPlan.contains("\"T-C\":true"), syncPlan);
+
+            String ringPlan = (String) classify.invoke(null, List.of(
+                    "voxelc-core/src/main/java/dev/voxelc/core/vulkan/runtime/AsyncTransferUploadDispatcher.java"));
+            assertTrue(ringPlan.contains("\"T-C\":true"), ringPlan);
+
+            // 2. Nonce-signed e2a_verdict.json anti-forgery validation
+            String validVerdict = """
+                    {"ok":true,"passed":true,"nonce":"uuid-abc-123","pid":4242,"startedAtEpochMs":1700000000000,
+                     "vvlVoxelCErrorCount":0,"teardownVerified":true,"gitHead":"deadbeef","dirtyDiffSha":"0123"}""";
+            assertTrue((Boolean) validate.invoke(null, "uuid-abc-123", validVerdict));
+            assertFalse((Boolean) validate.invoke(null, "uuid-abc-123", validVerdict.replace("uuid-abc-123", "forged")));
+            assertFalse((Boolean) validate.invoke(null, "uuid-abc-123", validVerdict.replace("\"nonce\":\"uuid-abc-123\",", "")));
+            assertFalse((Boolean) validate.invoke(null, "uuid-abc-123", validVerdict.replace("\"teardownVerified\":true", "\"teardownVerified\":false")));
+            assertFalse((Boolean) validate.invoke(null, "uuid-abc-123", validVerdict.replace("\"vvlVoxelCErrorCount\":0", "\"vvlVoxelCErrorCount\":1")));
+
+            // 3. Live mock HTTP probe + e2a-run verdict generation
+            Map<String, String> seen = new ConcurrentHashMap<>();
+            boolean[] probePass = {true};
+            String testNonce = "e2a-nonce-unit-99";
+            AutomationHostBridge prev = DiagnosticsSpi.automationHostBridge();
+            DiagnosticsSpi.registerAutomationHost(new AutomationHostBridge() {
+                @Override public boolean isAvailable() { return true; }
+                @Override public String statusJson() {
+                    return "{\"available\":true,\"ready\":true,\"worldLoaded\":true,\"playerReady\":true,"
+                            + "\"viewportWidth\":1280,\"viewportHeight\":720,\"vvlErrorCount\":0,"
+                            + "\"vvlVoxelCErrorCount\":0,\"externalHostWarningCount\":0,\"debugUtilsNamingActive\":true,"
+                            + "\"activeWorldName\":\"voxelc_autotest_terrain\",\"worldSeed\":20260326,"
+                            + "\"autotestPreset\":\"terrain\",\"syncValEnabled\":false,"
+                            + "\"pid\":" + ProcessHandle.current().pid() + ",\"startedAtEpochMs\":1700000000000,"
+                            + "\"e2aNonce\":\"" + testNonce + "\"}";
+                }
+                @Override public CompletableFuture<String> executeAsync(String action, String body, long timeoutMs) {
+                    seen.put(action, body);
+                    if (ACTION_CAPTURE_PROBE.equals(action)) {
+                        return CompletableFuture.completedFuture("{\"ok\":" + probePass[0] + ",\"passed\":" + probePass[0]
+                                + ",\"nonce\":\"" + testNonce + "\",\"pid\":" + ProcessHandle.current().pid()
+                                + ",\"startedAtEpochMs\":1700000000000,\"worldSeed\":20260326,\"preset\":\"terrain\""
+                                + ",\"syncValEnabled\":false,\"vvlVoxelCErrorCount\":0,\"externalHostWarningCount\":0"
+                                + ",\"firstFrameIndex\":10,\"lastFrameIndex\":41,\"frameCount\":32"
+                                + ",\"abaFlickerCount\":0,\"rotationalHoleCount\":0,\"flashCount\":0"
+                                + ",\"statsHash\":\"0123456789abcdef\",\"outputDir\":\"out\"}");
+                    }
+                    return CompletableFuture.completedFuture("{\"ok\":true,\"newVvlErrors\":[]}");
+                }
+            });
+            try (WebInspectorServer server = new WebInspectorServer(
+                    0, ControlHostBridge.NO_OP,
+                    () -> new WebInspectorServer.MetricsSnapshot(null, List.of(), HardwareSnapshot.UNKNOWN),
+                    Runnable::run, Duration.ofSeconds(5))) {
+                server.start();
+                Path instFile = tempDir.resolve("instance.json");
+                Files.writeString(instFile, "{\"port\":" + server.boundPort() + ",\"pid\":"
+                        + ProcessHandle.current().pid() + ",\"startedAtEpochMs\":1700000000000}");
+
+                // probe pass -> exit 0
+                RunOut pOk = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "probe",
+                        "--frames", "16", "--yaw-rate", "6", "--oracles", "abaFlicker,rotationalHole,flash", "--label", "sw"});
+                assertEquals(0, pOk.exitCode(), pOk.stderr());
+                assertTrue(seen.get(AutomationHostBridge.ACTION_CAPTURE_PROBE).contains("\"yawDegPerFrame\":6.0"));
+
+                // probe fail -> exit != 0
+                probePass[0] = false;
+                RunOut pFail = invoke(runMethod, new String[]{"--instance-file", instFile.toString(), "probe", "--frames", "8"});
+                assertNotEquals(0, pFail.exitCode(), "Failed temporal probe must return non-zero exit");
+
+                // e2a-run against warm mock client -> writes signed e2a_verdict.json
+                probePass[0] = true;
+                Path verdictPath = tempDir.resolve("e2a_verdict.json");
+                RunOut e2a = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
+                        "e2a-run", "--reuse-running", "--nonce", testNonce, "--out", verdictPath.toString()});
+                assertEquals(0, e2a.exitCode(), "e2a-run stderr=" + e2a.stderr() + " stdout=" + e2a.stdout());
+                assertTrue(Files.isRegularFile(verdictPath));
+                String verdictContent = Files.readString(verdictPath, StandardCharsets.UTF_8);
+                assertTrue((Boolean) validate.invoke(null, testNonce, verdictContent), verdictContent);
+                assertTrue(verdictContent.contains("\"gitHead\":") && verdictContent.contains("\"dirtyDiffSha\":"));
+            } finally {
+                DiagnosticsSpi.registerAutomationHost(prev);
+            }
+        }
+    }
+
+    private record RunOut(int exitCode, String stdout, String stderr) {
+    }
+
+    private static RunOut invoke(Method runMethod, String[] args) throws Exception {
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        int code = (Integer) runMethod.invoke(null, args,
+                new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+        return new RunOut(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
+    }
+
+    private static Path findRepoRoot() {
+        Path dir = Path.of("").toAbsolutePath().normalize();
+        for (int i = 0; i < 8 && dir != null; i++, dir = dir.getParent()) {
+            if (Files.isRegularFile(dir.resolve("settings.gradle"))) return dir;
+        }
+        throw new IllegalStateException("Repo root not found");
+    }
+}

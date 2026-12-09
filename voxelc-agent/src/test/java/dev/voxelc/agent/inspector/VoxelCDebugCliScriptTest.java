@@ -41,14 +41,17 @@ final class VoxelCDebugCliScriptTest {
     void debugCliAutoDiscoversInstanceDetectsStaleJavaFailsOnVvlAndCoversAllSubcommands() throws Exception {
         Path repoRoot = findRepoRoot();
         Path script = repoRoot.resolve("tools/VoxelCDebugCli.java");
+        Path probeScript = repoRoot.resolve("tools/ProbeCommand.java");
         assertTrue(Files.isRegularFile(script), "tools/VoxelCDebugCli.java must exist");
+        assertTrue(Files.isRegularFile(probeScript), "tools/ProbeCommand.java must exist");
 
         Path classesDir = tempDir.resolve("cli-classes");
         Files.createDirectories(classesDir);
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         assertEquals(0, compiler.run(null, null, null,
                 "-d", classesDir.toString(),
-                script.toAbsolutePath().toString()), "VoxelCDebugCli.java must compile cleanly");
+                script.toAbsolutePath().toString(),
+                probeScript.toAbsolutePath().toString()), "VoxelCDebugCli + ProbeCommand must compile cleanly");
 
         Map<String, String> recordedActions = new ConcurrentHashMap<>();
         boolean[] injectVvlError = {false};

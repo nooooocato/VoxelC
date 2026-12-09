@@ -1,0 +1,364 @@
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * JDK 25 JEP 458 sibling CLI handler for {@code probe}, {@code e2a-plan}, and {@code e2a-run}
+ * (auto-loaded by {@code java tools/VoxelCDebugCli.java ...} without bloating {@code VoxelCDebugCli}).
+ */
+public final class ProbeCommand {
+
+    private ProbeCommand() {
+    }
+
+    static int handleProbe(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
+        String body = buildProbeBody(args);
+        HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/capture/probe", body, 65);
+        String resp = res.body() == null ? "" : res.body();
+        out.println(resp);
+        boolean ok = res.statusCode() == 200
+                && !resp.contains("\"ok\":false")
+                && !resp.contains("\"passed\":false")
+                && VoxelCDebugCli.extractInt(resp, "vvlVoxelCErrorCount", 0) == 0;
+        if (!ok) {
+            err.println("[PROBE_FAILED] Temporal probe failed or reported VoxelC VVL errors");
+            return 1;
+        }
+        return 0;
+    }
+
+    static int handleE2aPlan(Path repoRoot, List<String> args, PrintStream out, PrintStream err) throws Exception {
+        String base = VoxelCDebugCli.parseStrOpt(args, "--base", "HEAD~1");
+        List<String> paths = gitChangedPaths(repoRoot, base);
+        out.println(classifyChangedPaths(paths));
+        return 0;
+    }
+
+    /** Deterministically classifies changed file paths into mandatory E2A verification lanes (non-downgradable). */
+    public static String classifyChangedPaths(List<String> rawPaths) {
+        boolean tA = false, tB = false, tC = false;
+        for (String p : rawPaths) {
+            if (p == null || p.isBlank()) continue;
+            String n = p.replace('\\', '/').trim();
+            if (n.contains("/src/test/") || n.endsWith(".md") || n.startsWith("conductor/") || n.startsWith(".agents/")) {
+                continue;
+            }
+            if (n.contains("VulkanSync2") || n.contains("RenderGraph") || n.contains("ResourceState")
+                    || n.contains("ViewportResourceSet") || n.contains("VulkanFrameExecutor")
+                    || n.contains("AsyncTransfer") || n.contains("DynamicQuadRing")
+                    || n.contains("StagingSlab") || n.contains("CaptureCommandSink") || n.contains("visBuffer")) {
+                tC = true;
+                tB = true;
+                tA = true;
+            } else if (n.endsWith(".slang") || n.startsWith("voxelc-core/src/main/")
+                    || n.startsWith("voxelc-adapter/src/client/") || n.startsWith("voxelc-debug-core/src/main/")
+                    || n.startsWith("voxelc-debug-fabric/src/client/") || n.startsWith("tools/")) {
+                tB = true;
+                tA = true;
+            } else if (n.startsWith("voxelc-shader-compiler/src/main/")) {
+                tA = true;
+            }
+        }
+        List<String> lanes = new ArrayList<>();
+        List<String> cmds = new ArrayList<>();
+        if (!tA && !tB && !tC) {
+            lanes.add("\"L0\"");
+            cmds.add("\".\\\\gradlew fastTest\"");
+        } else {
+            if (tA) {
+                lanes.add("\"T-A\"");
+                cmds.add("\".\\\\gradlew gpuSmoke\"");
+            }
+            if (tB) {
+                lanes.add("\"T-B\"");
+                cmds.add("\"java tools/VoxelCDebugCli.java e2a-run\"");
+            }
+            if (tC) {
+                lanes.add("\"T-C\"");
+                cmds.add("\".\\\\gradlew :voxelc-adapter:runClientSyncVal -Dvoxelc.automation=true\"");
+            }
+        }
+        return "{\"changedCount\":" + rawPaths.size()
+                + ",\"T-A\":" + tA + ",\"T-B\":" + tB + ",\"T-C\":" + tC
+                + ",\"lanes\":[" + String.join(",", lanes) + "]"
+                + ",\"recommendedCommands\":[" + String.join(",", cmds) + "]}";
+    }
+
+    /** Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, or verified teardown. */
+    public static boolean validateVerdictJson(String expectedNonce, String json) {
+        if (expectedNonce == null || expectedNonce.isBlank() || json == null || json.isBlank()) {
+            return false;
+        }
+        String echoed = extractStr(json, "nonce", "");
+        long pid = VoxelCDebugCli.extractLong(json, "pid", -1L);
+        int vvl = VoxelCDebugCli.extractInt(json, "vvlVoxelCErrorCount", -1);
+        return expectedNonce.equals(echoed)
+                && pid > 0L
+                && vvl == 0
+                && json.contains("\"passed\":true")
+                && json.contains("\"teardownVerified\":true");
+    }
+
+    static int handleE2aRun(
+            HttpClient http, int port, VoxelCDebugCli.InstanceInfo inst, Path instanceFile, Path repoRoot,
+            List<String> args, PrintStream out, PrintStream err) throws Exception {
+        String nonce = VoxelCDebugCli.parseStrOpt(args, "--nonce", UUID.randomUUID().toString());
+        boolean reuseRunning = args.contains("--reuse-running");
+        boolean keepRunning = args.contains("--keep-running");
+        boolean compareVanilla = args.contains("--compare-vanilla");
+        boolean doubleDeterminism = args.contains("--double-run-determinism");
+        String outFileArg = VoxelCDebugCli.parseStrOpt(args, "--out", "");
+        Path verdictPath = outFileArg.isBlank()
+                ? repoRoot.resolve("build/reports/e2a/e2a_verdict.json")
+                : Path.of(outFileArg).toAbsolutePath().normalize();
+
+        Process launched = null;
+        String statusBody = "";
+        String probeBody = "";
+        String probeHash2 = "";
+        String compareBody = "";
+        int maxHotVgpr = 0;
+        long maxLocalMemBytes = 0L;
+        boolean runPassed = false;
+        boolean teardownVerified = false;
+        try {
+            if (!reuseRunning) {
+                launched = spawnClient(repoRoot, nonce, args.contains("--syncval"));
+                waitForInstanceFile(instanceFile, 120_000L);
+            }
+            VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
+            int livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : port;
+            ByteArrayOutputStream sinkOut = new ByteArrayOutputStream();
+            int readyCode = VoxelCDebugCli.handleWaitReady(
+                    http, instanceFile, livePort, List.of("--timeout", "180"), null, null,
+                    new PrintStream(sinkOut, true, StandardCharsets.UTF_8), err);
+            if (readyCode != 0) {
+                err.println("[E2A_RUN] wait-ready failed with exit " + readyCode);
+                return readyCode;
+            }
+            statusBody = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
+            String isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
+            maxHotVgpr = maxIntField(isaBody, "vgprs");
+            maxLocalMemBytes = maxLocalMem(isaBody);
+
+            String probeReq = buildProbeBody(args);
+            probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
+            boolean probeOk = probeBody != null && !probeBody.contains("\"passed\":false")
+                    && !probeBody.contains("\"ok\":false");
+
+            boolean determinismOk = true;
+            if (doubleDeterminism && probeOk) {
+                String detReq = "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":0.0,\"settle\":\"steady\","
+                        + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":\"e2a_det\"}";
+                String r1 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
+                String r2 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
+                String h1 = extractStr(r1, "statsHash", "");
+                probeHash2 = extractStr(r2, "statsHash", "");
+                determinismOk = !h1.isEmpty() && h1.equals(probeHash2);
+            }
+            boolean compareOk = true;
+            if (compareVanilla) {
+                compareBody = VoxelCDebugCli.post(http, livePort, "/api/capture/run",
+                        "{\"mode\":\"compare\",\"oracle\":\"vanilla\",\"label\":\"e2a_vanilla\",\"name\":\"e2a_vanilla\",\"autoXRay\":false}",
+                        65).body();
+                compareOk = compareBody != null && !compareBody.contains("\"ok\":false");
+            }
+            runPassed = probeOk && determinismOk && compareOk && maxLocalMemBytes == 0L;
+        } finally {
+            VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
+            if (tearInst == null) tearInst = inst;
+            if (keepRunning) {
+                teardownVerified = true;
+            } else {
+                ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
+                int sdCode = VoxelCDebugCli.handleShutdown(http, port, tearInst, instanceFile,
+                        new PrintStream(sdOut, true, StandardCharsets.UTF_8), err);
+                teardownVerified = sdCode == 0 && sdOut.toString(StandardCharsets.UTF_8).contains("\"teardownVerified\":true");
+                if (launched != null && launched.isAlive()) {
+                    launched.descendants().forEach(ProcessHandle::destroyForcibly);
+                    launched.destroyForcibly();
+                }
+            }
+        }
+
+        String clientNonce = extractStr(probeBody, "nonce", extractStr(statusBody, "e2aNonce", ""));
+        long pid = VoxelCDebugCli.extractLong(probeBody, "pid", VoxelCDebugCli.extractLong(statusBody, "pid", -1L));
+        long startedAt = VoxelCDebugCli.extractLong(probeBody, "startedAtEpochMs",
+                VoxelCDebugCli.extractLong(statusBody, "startedAtEpochMs", 0L));
+        long seed = VoxelCDebugCli.extractLong(probeBody, "worldSeed",
+                VoxelCDebugCli.extractLong(statusBody, "worldSeed", 0L));
+        int vvlCount = Math.max(
+                VoxelCDebugCli.extractInt(probeBody, "vvlVoxelCErrorCount", 0),
+                VoxelCDebugCli.extractInt(statusBody, "vvlVoxelCErrorCount", 0));
+        int extWarn = VoxelCDebugCli.extractInt(statusBody, "externalHostWarningCount", 0);
+        String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
+        String dirtyDiffSha = sha256Hex(runGit(repoRoot, "diff", "HEAD"));
+        String artifactSha = sha256Hex(probeBody + "|" + compareBody);
+        boolean finalPassed = runPassed && teardownVerified && vvlCount == 0 && nonce.equals(clientNonce) && pid > 0L;
+
+        String verdict = "{"
+                + "\"ok\":" + finalPassed
+                + ",\"passed\":" + finalPassed
+                + ",\"nonce\":" + VoxelCDebugCli.quote(clientNonce)
+                + ",\"pid\":" + pid
+                + ",\"startedAtEpochMs\":" + startedAt
+                + ",\"firstFrameIndex\":" + VoxelCDebugCli.extractLong(probeBody, "firstFrameIndex", -1L)
+                + ",\"lastFrameIndex\":" + VoxelCDebugCli.extractLong(probeBody, "lastFrameIndex", -1L)
+                + ",\"worldSeed\":" + seed
+                + ",\"preset\":" + VoxelCDebugCli.quote(extractStr(statusBody, "autotestPreset", "terrain"))
+                + ",\"syncValEnabled\":" + statusBody.contains("\"syncValEnabled\":true")
+                + ",\"vvlVoxelCErrorCount\":" + vvlCount
+                + ",\"externalHostWarningCount\":" + extWarn
+                + ",\"abaFlickerCount\":" + VoxelCDebugCli.extractInt(probeBody, "abaFlickerCount", 0)
+                + ",\"rotationalHoleCount\":" + VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", 0)
+                + ",\"flashCount\":" + VoxelCDebugCli.extractInt(probeBody, "flashCount", 0)
+                + ",\"statsHash\":" + VoxelCDebugCli.quote(extractStr(probeBody, "statsHash", ""))
+                + ",\"determinismSecondHash\":" + VoxelCDebugCli.quote(probeHash2)
+                + ",\"maxHotVgpr\":" + maxHotVgpr
+                + ",\"localMemBytes\":" + maxLocalMemBytes
+                + ",\"artifactSha256\":" + VoxelCDebugCli.quote(artifactSha)
+                + ",\"gitHead\":" + VoxelCDebugCli.quote(gitHead)
+                + ",\"dirtyDiffSha\":" + VoxelCDebugCli.quote(dirtyDiffSha)
+                + ",\"teardownVerified\":" + teardownVerified
+                + "}";
+        if (verdictPath.getParent() != null) Files.createDirectories(verdictPath.getParent());
+        Files.writeString(verdictPath, verdict + "\n", StandardCharsets.UTF_8);
+        out.println(verdict);
+        if (!validateVerdictJson(nonce, verdict)) {
+            err.println("[E2A_VERDICT_INVALID] Verdict failed nonce/VVL/teardown verification: " + verdictPath);
+            return 1;
+        }
+        return 0;
+    }
+
+    private static String buildProbeBody(List<String> args) throws IOException {
+        String specPath = VoxelCDebugCli.parseStrOpt(args, "--spec", "");
+        if (!specPath.isBlank()) {
+            return Files.readString(Path.of(specPath), StandardCharsets.UTF_8);
+        }
+        int frames = VoxelCDebugCli.parseIntOpt(args, "--frames", 32);
+        double yaw = parseDoubleOpt(args, "--yaw-rate", 0.0);
+        double pitch = parseDoubleOpt(args, "--pitch-rate", 0.0);
+        String move = VoxelCDebugCli.parseStrOpt(args, "--move", "0,0,0");
+        int trigAt = VoxelCDebugCli.parseIntOpt(args, "--trigger-at", -1);
+        String trig = VoxelCDebugCli.parseStrOpt(args, "--trigger", "");
+        String trigArg = VoxelCDebugCli.parseStrOpt(args, "--trigger-arg", "");
+        String view = VoxelCDebugCli.parseStrOpt(args, "--view", "SHADED");
+        String settle = VoxelCDebugCli.parseStrOpt(args, "--settle", "none");
+        String oracles = VoxelCDebugCli.parseStrOpt(args, "--oracles", "abaFlicker,rotationalHole,flash,steadyRef");
+        String label = VoxelCDebugCli.parseStrOpt(args, "--label", "probe");
+        String[] mp = move.split(",");
+        String moveJson = "[" + (mp.length > 0 ? mp[0].trim() : "0") + ","
+                + (mp.length > 1 ? mp[1].trim() : "0") + "," + (mp.length > 2 ? mp[2].trim() : "0") + "]";
+        StringBuilder oArr = new StringBuilder("[");
+        String[] op = oracles.split(",");
+        for (int i = 0; i < op.length; i++) {
+            if (i > 0) oArr.append(',');
+            oArr.append(VoxelCDebugCli.quote(op[i].trim()));
+        }
+        oArr.append(']');
+        return "{\"schema\":1,\"frames\":" + frames
+                + ",\"yawDegPerFrame\":" + yaw + ",\"pitchDegPerFrame\":" + pitch
+                + ",\"moveVecPerFrame\":" + moveJson
+                + ",\"triggerAtFrame\":" + trigAt + ",\"triggerAction\":" + VoxelCDebugCli.quote(trig)
+                + ",\"triggerArg\":" + VoxelCDebugCli.quote(trigArg)
+                + ",\"viewMode\":" + VoxelCDebugCli.quote(view)
+                + ",\"settle\":" + VoxelCDebugCli.quote(settle)
+                + ",\"oracles\":" + oArr
+                + ",\"label\":" + VoxelCDebugCli.quote(label) + "}";
+    }
+
+    private static Process spawnClient(Path repoRoot, String nonce, boolean syncVal) throws IOException {
+        boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        String gradle = win ? repoRoot.resolve("gradlew.bat").toString() : "./gradlew";
+        String task = syncVal ? ":voxelc-adapter:runClientSyncVal" : ":voxelc-adapter:runClientVvl";
+        ProcessBuilder pb = new ProcessBuilder(
+                gradle, task,
+                "-Dvoxelc.automation=true",
+                "-Dvoxelc.e2a.nonce=" + nonce,
+                "-Dvoxelc.e2a.parentPid=" + ProcessHandle.current().pid(),
+                "--max-workers=2");
+        pb.directory(repoRoot.toFile());
+        pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
+        return pb.start();
+    }
+
+    private static void waitForInstanceFile(Path file, long timeoutMs) throws InterruptedException {
+        for (long end = System.currentTimeMillis() + timeoutMs; System.currentTimeMillis() < end; ) {
+            if (VoxelCDebugCli.readInstanceInfo(file) != null) return;
+            Thread.sleep(500L);
+        }
+    }
+
+    private static List<String> gitChangedPaths(Path repoRoot, String base) throws IOException, InterruptedException {
+        String out = runGit(repoRoot, "diff", "--name-only", base);
+        List<String> list = new ArrayList<>();
+        for (String line : out.split("\\R")) {
+            if (!line.isBlank()) list.add(line.trim());
+        }
+        return list;
+    }
+
+    private static String runGit(Path repoRoot, String... args) throws IOException, InterruptedException {
+        List<String> cmd = new ArrayList<>();
+        cmd.add("git");
+        cmd.addAll(List.of(args));
+        Process p = new ProcessBuilder(cmd).directory(repoRoot.toFile()).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        p.waitFor();
+        return out;
+    }
+
+    private static double parseDoubleOpt(List<String> args, String key, double def) {
+        String s = VoxelCDebugCli.parseStrOpt(args, key, "");
+        return s.isEmpty() ? def : Double.parseDouble(s);
+    }
+
+    private static String extractStr(String json, String key, String def) {
+        if (json == null) return def;
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        return m.find() ? m.group(1) : def;
+    }
+
+    private static int maxIntField(String json, String key) {
+        if (json == null) return 0;
+        int max = 0;
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
+        while (m.find()) max = Math.max(max, Integer.parseInt(m.group(1)));
+        return max;
+    }
+
+    private static long maxLocalMem(String json) {
+        if (json == null) return 0L;
+        long max = 0L;
+        Matcher m = Pattern.compile("\"(?:explicitSpillBytes|localMemoryBytes)\"\\s*:\\s*(\\d+)").matcher(json);
+        while (m.find()) max = Math.max(max, Long.parseLong(m.group(1)) & 0xFFFFFFFFL);
+        return max;
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+}

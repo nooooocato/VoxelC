@@ -189,9 +189,9 @@ that also concludes a phase in `plan.md`.
             a verified host-environment block with concrete error output may waive
             a live lane). Every E2A pass must cite concrete artifacts generated in
             the current run (`gpu-smoke-report.md`, `agent_summary.json` /
-            `diff_report.json` / `live-gpu-check.md`, and—once `P3.1`
-            `tools/ProbeCommand.java` lands—machine-written `e2a_verdict.json`
-            echoing the orchestrator's `-Dvoxelc.e2a.nonce`).
+            `diff_report.json` / `live-gpu-check.md`, and machine-written
+            `e2a_verdict.json` from `tools/ProbeCommand.java` echoing the
+            orchestrator's `-Dvoxelc.e2a.nonce` with `teardownVerified: true`).
         -   **SyncVal Physical Isolation:** Never turn Vulkan Synchronization
             Validation (`validate_sync`) on inside 60Hz motion-sweep or performance
             runs (`runClientVvl` / `runClientWithAgent`), because its 5–20× CPU
@@ -204,32 +204,33 @@ that also concludes a phase in `plan.md`.
             (`VoxelCDebugCli shutdown` + daemon task termination; never blindly
             kill unverified PIDs).
     -   **Guided Verification Lanes (Default Baseline — Proportionate to Change Surface):**
-        -   When `java tools/VoxelCDebugCli.java e2a-plan --base <sha>` is available
-            (`P3.1+`), consult it first as the default lane classifier. If a diff
+        -   Consult `java tools/VoxelCDebugCli.java e2a-plan --base <sha>` first
+            as the deterministic lane classifier (`T-A` / `T-B` / `T-C`). If a diff
             touches a sensitive file strictly for comments/Javadoc/tests with zero
             runtime semantic impact, state that scope rationale explicitly rather
             than running a redundant client boot.
         -   **Pure Java / API / Compiler / Docs Audit:** Verify acceptance criteria,
             boundary invariants, and `fastTest` / `contractTest` reports against
             `spec.md` and `plan.md` (`research` or `self`).
-        -   **Headless GPU / Core Vulkan / Shader Change (`Lane 1`):** Run
-            `.\gradlew gpuSmoke` (with always-on SyncVal once `P3.1` Phase 1 lands)
-            via `self` and verify `voxelc-core/build/reports/gpu-smoke-report.md`
+        -   **Headless GPU / Core Vulkan / Shader Change (`Lane 1`, `T-A`):** Run
+            `.\gradlew gpuSmoke` (always-on SyncVal + unfenced 3-frame World+Hand
+            burst) via `self` and verify `voxelc-core/build/reports/gpu-smoke-report.md`
             (`0` VVL/SyncVal errors, `0` VMA residual allocations, `0/0` shader spills).
-        -   **Live Rendering / Streaming / LOD / Lifecycle Change (`Lane 2`):** Run
+        -   **Live Rendering / Streaming / LOD / Lifecycle Change (`Lane 2`, `T-B`):** Run
             closed-loop live verification via `self` following
             `.agents/skills/voxelc-render-debug/SKILL.md` (`runClientVvl`, SyncVal
             OFF, targeting `<= 90–120 s` at `720p` on warm `i7-8700 + GTX 1070`
             and reusing one live client across checks/`reload` retries): use static
             `diagnose` / `compare --baseline vanilla` / `xray` for static material,
-            lighting, or model edits, and add temporal `probe` (burst flicker +
-            yaw sweep on 3D `voxelc_autotest_terrain`, `P3.1+`) / `e2a-run` whenever
-            streaming, Clipmap LOD, Hi-Z, temporal history, or async upload/reload
-            changes.
-        -   **Sync / Barrier / RenderGraph / Transfer / Ring Change (`Lane 3`, `P3.1+`):**
-            Run dedicated `.\gradlew :voxelc-adapter:runClientSyncVal` (capture OFF,
-            `VoxelC::*`-scoped) to verify `0` inter-frame/intra-queue `SYNC-*`
-            hazards without perturbing Lane-2 60Hz motion timing.
+            lighting, or model edits, and run temporal `probe` (burst flicker +
+            yaw sweep on persisted 3D `voxelc_autotest_terrain`) / `e2a-run`
+            (emitting nonce-signed `e2a_verdict.json`) whenever streaming, Clipmap
+            LOD, Hi-Z, temporal history, or async upload/reload changes.
+        -   **Sync / Barrier / RenderGraph / Transfer / Ring Change (`Lane 3`, `T-C`):**
+            Run dedicated `.\gradlew :voxelc-adapter:runClientSyncVal` (`640x360`,
+            8 chunks, submit-time SyncVal, capture OFF, `VoxelC::*`-scoped) to verify
+            `0` inter-frame/intra-queue `SYNC-*` hazards without perturbing Lane-2
+            60Hz motion timing.
     -   If E2A verification finds defects, fix and re-verify (maximum **2**
         attempts); if it still fails or live verification is blocked by the host
         environment, **stop** and report the evidence to the user.

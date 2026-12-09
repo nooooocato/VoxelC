@@ -118,6 +118,14 @@ public final class VoxelCDebugCli {
         }
 
         Path repoRoot = explicitRepoRoot != null ? explicitRepoRoot.toAbsolutePath().normalize() : findRepoRoot();
+        if ("e2a-plan".equals(sub)) {
+            try {
+                return ProbeCommand.handleE2aPlan(repoRoot, subArgs, out, err);
+            } catch (Exception ex) {
+                err.println("e2a-plan failed: " + ex.getMessage());
+                return 1;
+            }
+        }
         Path instanceFile = explicitInstanceFile != null
                 ? explicitInstanceFile.toAbsolutePath().normalize()
                 : repoRoot.resolve("voxelc-adapter/run/voxelc-automation/instance.json");
@@ -148,6 +156,8 @@ public final class VoxelCDebugCli {
                 case "profile-passes" -> handleProfilePasses(http, port, subArgs, out, err);
                 case "diagnose" -> handleDiagnose(http, port, subArgs, out, err);
                 case "xray" -> handleXRay(http, port, subArgs, out, err);
+                case "probe" -> ProbeCommand.handleProbe(http, port, subArgs, out, err);
+                case "e2a-run" -> ProbeCommand.handleE2aRun(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
                 case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
                 default -> {
@@ -242,7 +252,7 @@ public final class VoxelCDebugCli {
         return -1;
     }
 
-    private static int handleWaitReady(
+    static int handleWaitReady(
             HttpClient http, Path instanceFile, int explicitPort, List<String> args,
             Process watchedProc, Path launchLogFile, PrintStream out, PrintStream err)
             throws Exception {
@@ -803,7 +813,7 @@ public final class VoxelCDebugCli {
         return m.find() && !m.group(1).trim().isEmpty();
     }
 
-    private static HttpResponse<String> get(HttpClient http, int port, String path, int timeoutSec) throws Exception {
+    static HttpResponse<String> get(HttpClient http, int port, String path, int timeoutSec) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(timeoutSec))
                 .GET()
@@ -811,7 +821,7 @@ public final class VoxelCDebugCli {
         return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
-    private static HttpResponse<String> post(
+    static HttpResponse<String> post(
             HttpClient http, int port, String path, String body, int timeoutSec) throws Exception {
         HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(timeoutSec))
@@ -821,10 +831,10 @@ public final class VoxelCDebugCli {
         return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
-    private record InstanceInfo(int port, long pid, long startedAtEpochMs, long javaBuildStamp) {
+    record InstanceInfo(int port, long pid, long startedAtEpochMs, long javaBuildStamp) {
     }
 
-    private static InstanceInfo readInstanceInfo(Path file) {
+    static InstanceInfo readInstanceInfo(Path file) {
         if (file == null || !Files.isRegularFile(file)) {
             return null;
         }
@@ -977,7 +987,7 @@ public final class VoxelCDebugCli {
         }
     }
 
-    private static String parseStrOpt(List<String> args, String key, String def) {
+    static String parseStrOpt(List<String> args, String key, String def) {
         for (int i = 0; i < args.size() - 1; i++) {
             if (key.equals(args.get(i))) {
                 return args.get(i + 1);
@@ -986,7 +996,7 @@ public final class VoxelCDebugCli {
         return def;
     }
 
-    private static int parseIntOpt(List<String> args, String key, int def) {
+    static int parseIntOpt(List<String> args, String key, int def) {
         String s = parseStrOpt(args, key, "");
         return s.isEmpty() ? def : Integer.parseInt(s);
     }
@@ -1015,17 +1025,17 @@ public final class VoxelCDebugCli {
         };
     }
 
-    private static int extractInt(String json, String key, int def) {
+    static int extractInt(String json, String key, int def) {
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
         return m.find() ? Integer.parseInt(m.group(1)) : def;
     }
 
-    private static long extractLong(String json, String key, long def) {
+    static long extractLong(String json, String key, long def) {
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
         return m.find() ? Long.parseLong(m.group(1)) : def;
     }
 
-    private static String quote(String raw) {
+    static String quote(String raw) {
         if (raw == null) {
             return "null";
         }
@@ -1089,6 +1099,9 @@ public final class VoxelCDebugCli {
                   crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
                   xray center | <x> <y> [--patch]        Zero-intrusion pixel X-ray + CPU raycast (+ optional Shaded|VisPrim patch)
+                  probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
+                  e2a-plan [--base <sha>]                Deterministic changed-file E2A lane classifier (T-A/T-B/T-C)
+                  e2a-run [--reuse-running] [--nonce U]  Orchestrated nonce-signed E2A verdict + verified teardown
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle
                   rollback                               Losslessly rollback all world/player/scenario mutations

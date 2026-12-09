@@ -37,3 +37,8 @@
   - [x] Implement sibling `tools/ProbeCommand.java` (`probe`, `e2a-plan`, `e2a-run` with `try/finally` anti-zombie teardown, zero growth in `VoxelCDebugCli.java`), and update `conductor/workflow.md` + `.agents/skills/voxelc-render-debug/SKILL.md` (banning `research` subagents for E2A, mandating `self` + `e2a-plan` + `e2a_verdict.json`, removing `trace` docs)
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md`) `848df5a9`
   - [x] Run `./gradlew repoAtlas build gpuSmoke`, 8-module `npx jscpd < 3%`, net LOC diff check (`+237` production release SLOC `<= +450`), and live GTX 1070 `e2a-run` across `voxelc_autotest_terrain` (`terrain_overlook` + `terrain_cave` stream-in/reload burst + `360°/s` yaw sweep + fixed & seeded-random dual flight probes + `Y=260` 5-station Sky-Deck `build`/`rollback` + determinism double-run hash parity + verified PID/port teardown; caught 3 real `P3` engine bugs handed off to `P3` Phase 4)
+
+---
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions af3b03f

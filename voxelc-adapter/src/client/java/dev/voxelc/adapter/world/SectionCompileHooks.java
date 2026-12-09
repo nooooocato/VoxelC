@@ -9,7 +9,7 @@ import java.util.concurrent.locks.StampedLock;
 import java.util.function.LongConsumer;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
-import net.minecraft.client.renderer.chunk.VisGraph;
+import net.minecraft.client.renderer.chunk.VisibilitySet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -201,17 +201,24 @@ public final class SectionCompileHooks {
         return count == out.length ? out : java.util.Arrays.copyOf(out, count);
     }
 
+    private static final VisibilitySet ALL_VISIBLE_SET = createAllVisibleSet();
+
+    private static VisibilitySet createAllVisibleSet() {
+        VisibilitySet set = new VisibilitySet();
+        set.setAll(true);
+        return set;
+    }
+
     /**
      * Produces a lightweight {@link SectionCompiler.Results} when vanilla block/fluid meshing is
-     * short-circuited during VoxelC takeover, retaining only {@link BlockEntity} references and
-     * {@link VisGraph} without retaining {@code region} anywhere.
+     * short-circuited during VoxelC takeover, retaining only {@link BlockEntity} references with a
+     * shared {@code ALL_VISIBLE} {@link VisibilitySet} (zero {@code VisGraph} flood-fill churn).
      */
     public SectionCompiler.Results compileLightweightResults(
             SectionPos sectionPos,
             RenderSectionRegion region
     ) {
         SectionCompiler.Results results = new SectionCompiler.Results();
-        VisGraph visGraph = new VisGraph();
         if (sectionPos != null && region != null) {
             shortCircuitedSections.add(sectionPos.asLong());
             boolean hasNonAir = false;
@@ -223,9 +230,6 @@ public final class SectionCompileHooks {
                     continue;
                 }
                 hasNonAir = true;
-                if (state.isSolidRender()) {
-                    visGraph.setOpaque(pos);
-                }
                 if (state.hasBlockEntity()) {
                     BlockEntity be = region.getBlockEntity(pos);
                     if (be != null) {
@@ -235,7 +239,7 @@ public final class SectionCompileHooks {
             }
             markSectionNonEmpty(sectionPos.asLong(), hasNonAir);
         }
-        results.visibilitySet = visGraph.resolve();
+        results.visibilitySet = ALL_VISIBLE_SET;
         return results;
     }
 }

@@ -430,6 +430,30 @@ public final class WorldStreamingScheduler {
         if (chebXz > maxStreamingDistanceSections) {
             return;
         }
+        double centerX = (sx << 4) + 8.0;
+        double centerY = (sy << 4) + 8.0;
+        double centerZ = (sz << 4) + 8.0;
+
+        // Exact branch-and-bound lower-bound prune: when top-K is full, reject far non-priority
+        // sections before touching columnTopSectionY, hasGpuSlot, sqrt, or SectionFrustumCuller!
+        if (pollSelected == pollLimit
+                && (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) == 0
+                && chebXz > IMMEDIATE_EDIT_RADIUS_SECTIONS) {
+            double dxF = centerX - pollPredX;
+            double dzF = centerZ - pollPredZ;
+            // Lowest possible score assumes inFrustum=true (0 penalty), min directionalWeight=0.55, topDownBias=0.
+            long maxAllowedRadial = pollWorstScore - 10_000_000L;
+            if (maxAllowedRadial <= 0L) {
+                return;
+            }
+            if (maxAllowedRadial < 4_000_000L) {
+                double maxAllowedDist = (maxAllowedRadial / (64.0 * 0.55)) + 1.0;
+                if (dxF * dxF + dzF * dzF >= maxAllowedDist * maxAllowedDist) {
+                    return;
+                }
+            }
+        }
+
         // Surface-Before-Cave Gate: query columnTopSectionY ONCE and reuse for both gating and target LOD.
         int colTopSy = cameraSubterranean ? ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
                 : residency.columnTopSectionY(sx, sz);
@@ -442,9 +466,6 @@ public final class WorldStreamingScheduler {
             return;
         }
 
-        double centerX = (sx << 4) + 8.0;
-        double centerY = (sy << 4) + 8.0;
-        double centerZ = (sz << 4) + 8.0;
         int currentLodForHysteresis = residency.hasGpuSlot(key) ? (residentLod & 0x7) : -1;
         byte targetLod = currentTargetLodWithColumnTop(sx, sy, sz, currentLodForHysteresis, colTopSy);
 

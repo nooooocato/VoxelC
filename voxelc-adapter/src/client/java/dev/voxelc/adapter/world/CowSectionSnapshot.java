@@ -568,14 +568,23 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 stateIds, packedLight, biomeIds);
     }
 
+    private static final class MacroSnapScratch {
+        final int[] stateIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        final byte[] packedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+    }
+
+    private static final ThreadLocal<MacroSnapScratch> MACRO_SNAP_SCRATCH =
+            ThreadLocal.withInitial(MacroSnapScratch::new);
+
     /**
-     * Fast worker-side conversion for {@code LOD >= 1} macro downsampling: unpacks only the center
-     * {@code [0..15]^3} volume plus the 6 cardinal face slabs (skipping 5,832 unused biome lookups
-     * and 12 edge + 8 corner halos).
+     * Fast zero-array-allocation worker-side conversion for {@code LOD >= 1} macro downsampling:
+     * reuses a thread-local scratchpad (safe because {@code MacroVoxelDownsampler} consumes the
+     * snapshot synchronously without retaining it).
      */
     public VoxelSectionSnapshot toCoreSnapshotForMacro() {
-        int[] stateIds = new int[VoxelSectionSnapshot.HALO_VOLUME];
-        byte[] packedLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        MacroSnapScratch scratch = MACRO_SNAP_SCRATCH.get();
+        int[] stateIds = scratch.stateIds;
+        byte[] packedLight = scratch.packedLight;
         for (int ly = -1; ly <= 16; ly++) {
             int dy = Math.floorDiv(ly, 16);
             int syLocal = ly & 15;
@@ -597,6 +606,8 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                     if (container != null) {
                         BlockState st = container.get(sxLocal, syLocal, szLocal);
                         stateIds[dstIdx] = st != null ? Block.BLOCK_STATE_REGISTRY.getId(st) : 0;
+                    } else {
+                        stateIds[dstIdx] = 0;
                     }
                     DataLayer sLayer = skyLight[nIdx];
                     DataLayer bLayer = blockLight[nIdx];

@@ -34,6 +34,9 @@ public final class VclodHorizonStreamer {
     /** Maximum cached {@code .vclod} sections queued for background packing per frame. */
     private static final int MAX_HORIZON_SECTIONS_PER_FRAME = 24;
 
+    /** Maximum Render-Thread fallback {@code captureForLod} budget per frame on unload cache misses ({@code 0.3 ms/f}). */
+    public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 300_000L;
+
     private static final BackgroundSectionPacker.PackedSectionPayload EMPTY_HORIZON_PAYLOAD =
             new BackgroundSectionPacker.PackedSectionPayload(
                     new byte[0], 0,
@@ -74,6 +77,85 @@ public final class VclodHorizonStreamer {
     private int scanMaxRadius;
     private int scanRing = 1;
     private int scanPerimeterIdx;
+    private long lastBudgetFrameIndex = Long.MIN_VALUE;
+    private long unloadCaptureUsedNanos;
+    private int lastPrefetchCx = Integer.MIN_VALUE;
+    private int lastPrefetchCz = Integer.MIN_VALUE;
+
+    /** Resets the per-frame {@code <= 0.3 ms/f} fallback {@code captureForLod} unload budget. */
+    public void beginFrame(long frameIndex) {
+        if (frameIndex != lastBudgetFrameIndex) {
+            lastBudgetFrameIndex = frameIndex;
+            unloadCaptureUsedNanos = 0L;
+        }
+    }
+
+    /** Returns {@code true} if this frame still has unload fallback capture budget remaining. */
+    public boolean hasUnloadCaptureBudgetRemaining() {
+        return unloadCaptureUsedNanos < UNLOAD_CAPTURE_BUDGET_NANOS;
+    }
+
+    /** Charges {@code elapsedNanos} against this frame's {@code <= 0.3 ms/f} unload fallback capture budget. */
+    public void recordUnloadCaptureNanos(long elapsedNanos) {
+        if (elapsedNanos > 0L) {
+            unloadCaptureUsedNanos += elapsedNanos;
+        }
+    }
+
+    /**
+     * Prefetches on-disk {@code .vclod} regions in the {@code [RD-2, RD]} travel-ahead / unload-edge
+     * band onto {@code LoadDeque} so unloading chunks hit {@code findSectionInRam} and skip
+     * {@code captureForLod}.
+     */
+    public int prefetchTravelAheadRegions(
+            int camCx, int camCz, int liveRdChunks, double dirX, double dirZ, VclodRegionDiskCache diskCache) {
+        if (diskCache == null || liveRdChunks < 2 || !diskCache.hasAnyKnownRegions()) {
+            return 0;
+        }
+        if (lastPrefetchCx != Integer.MIN_VALUE
+                && Math.abs(camCx - lastPrefetchCx) < 2
+                && Math.abs(camCz - lastPrefetchCz) < 2) {
+            return 0;
+        }
+        lastPrefetchCx = camCx;
+        lastPrefetchCz = camCz;
+        int minBand = Math.max(1, liveRdChunks - 2);
+        int maxBand = liveRdChunks + 1;
+        double dirLen = Math.sqrt(dirX * dirX + dirZ * dirZ);
+        double ux = dirLen > 1e-4 ? (dirX / dirLen) : 0.0;
+        double uz = dirLen > 1e-4 ? (dirZ / dirLen) : 0.0;
+
+        int requested = 0;
+        int step = Math.max(2, VclodRegionDiskCache.REGION_SIZE_CHUNKS / 2);
+        for (int r = minBand; r <= maxBand && requested < 8; r += 2) {
+            for (int off = -r; off <= r && requested < 8; off += step) {
+                requested += tryPrefetchRegion(camCx + r, camCz + off, ux, uz, dirLen > 1e-4, camCx, camCz, diskCache);
+                requested += tryPrefetchRegion(camCx - r, camCz + off, ux, uz, dirLen > 1e-4, camCx, camCz, diskCache);
+                requested += tryPrefetchRegion(camCx + off, camCz + r, ux, uz, dirLen > 1e-4, camCx, camCz, diskCache);
+                requested += tryPrefetchRegion(camCx + off, camCz - r, ux, uz, dirLen > 1e-4, camCx, camCz, diskCache);
+            }
+        }
+        return requested;
+    }
+
+    private static int tryPrefetchRegion(
+            int cx, int cz, double ux, double uz, boolean directional,
+            int camCx, int camCz, VclodRegionDiskCache diskCache) {
+        if (directional) {
+            double dot = (cx - camCx) * ux + (cz - camCz) * uz;
+            // Prefetch both travel-ahead arc and trailing unload edge (skip pure lateral wings only if moving fast).
+            if (Math.abs(dot) < 1.0) {
+                return 0;
+            }
+        }
+        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+            diskCache.requestAsyncRegionLoad(rx, rz);
+            return 1;
+        }
+        return 0;
+    }
 
     /** Clears all tracked out-of-RD horizon columns and restarts progressive ring scanning. */
     public void onWorldReset() {
@@ -86,6 +168,10 @@ public final class VclodHorizonStreamer {
         scanMaxRadius = 0;
         scanRing = 1;
         scanPerimeterIdx = 0;
+        lastBudgetFrameIndex = Long.MIN_VALUE;
+        unloadCaptureUsedNanos = 0L;
+        lastPrefetchCx = Integer.MIN_VALUE;
+        lastPrefetchCz = Integer.MIN_VALUE;
     }
 
     /** Returns {@code true} while near-horizon {@code .vclod} rings ({@code <= 24} chunks) are still sweeping. */
@@ -280,8 +366,13 @@ public final class VclodHorizonStreamer {
                 continue;
             }
 
+            if (!hasUnloadCaptureBudgetRemaining()) {
+                continue;
+            }
+            long capStart = System.nanoTime();
             CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
                     level, chunk, cx, sy, cz, targetLod, epoch, 0L);
+            recordUnloadCaptureNanos(System.nanoTime() - capStart);
             if (snapshot != null && !snapshot.centerOnlyAir()) {
                 terrainCoordinator.enqueuePackedSection(
                         cx, sy, cz, false, 0L,

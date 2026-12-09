@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -98,5 +99,46 @@ final class VclodHorizonStreamerCallbackTest {
                     (sx, sy, sz) -> false, diskCache);
             assertTrue(retriedAfterEvict >= 1, "Evicted horizon column must be retried on next pump");
         }
+    }
+
+    @Test
+    void travelAheadPrefetchWarmsRdEdgeRegionsAndUnloadFallbackObeys300UsBudget() throws Exception {
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        // Region ahead of +X travel at RD=12: chunk (11, 0) lies inside [RD-2, RD] -> region (1, 0).
+        long aheadKey = ChunkResidencyTable.packSectionPos(11, 4, 0);
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.putEntry(new VclodCodec.RegionEntry(aheadKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            writer.flushAllSync();
+        }
+
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        try (VclodRegionDiskCache reader = new VclodRegionDiskCache(tempDir)) {
+            assertTrue(reader.hasRegionData(1, 0));
+            assertFalse(reader.isRegionLoadedInRam(1, 0));
+
+            int prefetched = streamer.prefetchTravelAheadRegions(0, 0, 12, 1.0, 0.0, reader);
+            assertTrue(prefetched >= 1, "Travel-ahead [RD-2, RD] prefetch must request async load for ahead region");
+
+            long deadline = System.nanoTime() + 3_000_000_000L;
+            while (!reader.isRegionLoadedInRam(1, 0) && System.nanoTime() < deadline) {
+                Thread.sleep(2L);
+            }
+            assertTrue(reader.isRegionLoadedInRam(1, 0));
+            assertTrue(reader.findSectionInRam(aheadKey, (byte) 2) != null,
+                    "Prefetched region must hit findSectionInRam so unload skips captureForLod");
+        }
+
+        // Verify <= 0.3 ms/f (300_000 ns) unload fallback capture budget resets per frame.
+        streamer.beginFrame(1L);
+        assertTrue(streamer.hasUnloadCaptureBudgetRemaining());
+        streamer.recordUnloadCaptureNanos(200_000L);
+        assertTrue(streamer.hasUnloadCaptureBudgetRemaining());
+        streamer.recordUnloadCaptureNanos(150_000L);
+        assertFalse(streamer.hasUnloadCaptureBudgetRemaining(),
+                "Unload fallback captureForLod must stop once 0.3 ms/f budget is exhausted");
+        streamer.beginFrame(2L);
+        assertTrue(streamer.hasUnloadCaptureBudgetRemaining(),
+                "beginFrame must reset the 0.3 ms/f unload fallback capture budget");
     }
 }

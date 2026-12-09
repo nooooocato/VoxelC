@@ -52,6 +52,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Default dirty byte threshold ({@code 256 KiB}) when camera bounds are unset. */
     public static final int DEFAULT_FLUSH_THRESHOLD_BYTES = 256 * 1024;
 
+    /** Hard cap on dirty {@code 8×8} regions retained in RAM before evicting the oldest regenerable region. */
+    public static final int MAX_DIRTY_RAM_REGIONS = 128;
+
+    /** Bounded exit flush budget ({@code 200 ms}, leaving margin inside the {@code 250 ms} FR-3 gate). */
+    public static final long MAX_CLOSE_FLUSH_NANOS = 200_000_000L;
+
     private static final int MAX_CLEAN_RAM_REGIONS = 256;
     private static final int MAX_ASYNC_DUE_FLUSH_PER_SWEEP = 8;
 
@@ -84,6 +90,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final AtomicLong totalBytesWritten = new AtomicLong();
     private final AtomicLong totalBytesGenerated = new AtomicLong();
     private final AtomicLong skippedUnchangedWrites = new AtomicLong();
+    private final AtomicLong evictedDirtyRegions = new AtomicLong();
     private final java.util.concurrent.atomic.AtomicInteger pendingAsyncLoads =
             new java.util.concurrent.atomic.AtomicInteger();
 
@@ -232,6 +239,41 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             scope.dirtyRegionKeys.add(rKey);
         }
         scope.knownRegionKeys.add(rKey);
+        enforceDirtyRegionCap(scope, rKey);
+    }
+
+    private void enforceDirtyRegionCap(VclodRegionScopeState scope, long keepRegionKey) {
+        while (scope.dirtyRegionKeys.size() > MAX_DIRTY_RAM_REGIONS) {
+            long oldestKey = Long.MIN_VALUE;
+            long oldestNanos = Long.MAX_VALUE;
+            RegionRamState oldestReg = null;
+            for (Long candidateKey : scope.dirtyRegionKeys) {
+                if (candidateKey == keepRegionKey) {
+                    continue;
+                }
+                RegionRamState reg = scope.regions.get(candidateKey);
+                if (reg == null) {
+                    scope.dirtyRegionKeys.remove(candidateKey);
+                    continue;
+                }
+                long firstDirty = reg.firstDirtyNanos;
+                if (oldestReg == null || firstDirty < oldestNanos) {
+                    oldestNanos = firstDirty;
+                    oldestKey = candidateKey;
+                    oldestReg = reg;
+                }
+            }
+            if (oldestReg == null) {
+                break;
+            }
+            synchronized (oldestReg.stateLock) {
+                oldestReg.dirty = false;
+                oldestReg.estimatedDirtyBytes = 0;
+            }
+            scope.dirtyRegionKeys.remove(oldestKey);
+            scope.regions.remove(oldestKey, oldestReg);
+            evictedDirtyRegions.incrementAndGet();
+        }
     }
 
     public boolean hasAnyKnownRegions() {
@@ -421,16 +463,34 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public long totalBytesWritten() { return totalBytesWritten.get(); }
     public long totalBytesGenerated() { return totalBytesGenerated.get(); }
     public long skippedUnchangedWrites() { return skippedUnchangedWrites.get(); }
+    public long evictedDirtyRegions() { return evictedDirtyRegions.get(); }
 
     @Override
     public void close() {
         long startNs = System.nanoTime();
-        flushAllSync();
-        ioWorker.close();
+        long deadlineNs = startNs + MAX_CLOSE_FLUSH_NANOS;
+        ioWorker.drainPendingSync(Math.min(50_000_000L, Math.max(1_000_000L, deadlineNs - System.nanoTime())));
+        int droppedTail = 0;
+        for (VclodRegionScopeState scope : scopesById.values()) {
+            for (Long rKey : scope.dirtyRegionKeys) {
+                if (System.nanoTime() >= deadlineNs) {
+                    droppedTail++;
+                    continue;
+                }
+                RegionRamState reg = scope.regions.get(rKey);
+                if (reg == null || !reg.dirty) {
+                    scope.dirtyRegionKeys.remove(rKey);
+                    continue;
+                }
+                flushOneRegion(scope, reg);
+            }
+        }
+        long closeRemNs = Math.max(10_000_000L, deadlineNs - System.nanoTime());
+        ioWorker.closeWithin(closeRemNs);
         double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
-        LOGGER.info("VoxelC .vclod cache closed in {} ms (written={} B, generated={} B, writes={}).",
+        LOGGER.info("VoxelC .vclod cache closed in {} ms (written={} B, generated={} B, writes={}, droppedTail={}).",
                 String.format(java.util.Locale.ROOT, "%.2f", elapsedMs),
-                totalBytesWritten.get(), totalBytesGenerated.get(), totalDiskWrites.get());
+                totalBytesWritten.get(), totalBytesGenerated.get(), totalDiskWrites.get(), droppedTail);
     }
 
     private VclodRegionScopeState getOrCreateScope(String sanitizedScopeId) {

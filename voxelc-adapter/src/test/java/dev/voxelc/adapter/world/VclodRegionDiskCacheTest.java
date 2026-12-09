@@ -395,4 +395,36 @@ final class VclodRegionDiskCacheTest {
                     "Calling findSection on a cold region must NOT trigger synchronous disk loading");
         }
     }
+
+    @Test
+    void enforcesHard128DirtyRegionCapAndBoundsCloseExitUnder250Ms(@TempDir Path tempDir) {
+        int[] quads = new int[2048];
+        for (int i = 0; i < quads.length; i++) {
+            quads[i] = i * 0x9E3779B9;
+        }
+        int[] pal = {0xFFFFFFFF};
+
+        VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+        // Stage 160 distinct dirty regions -> hard cap (128) must evict >= 32 oldest regenerable regions!
+        for (int r = 0; r < 160; r++) {
+            long k = ChunkResidencyTable.packSectionPos(r * 8 + 1, 4, 1);
+            cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal),
+                    1_000L + r * 1_000L);
+        }
+        assertTrue(cache.pendingDirtyRegionCount() <= VclodRegionDiskCache.MAX_DIRTY_RAM_REGIONS,
+                "Dirty RAM region count must never exceed hard cap 128, got " + cache.pendingDirtyRegionCount());
+        assertEquals(32L, cache.evictedDirtyRegions(),
+                "Exceeding 128 dirty regions must evict the 32 oldest regenerable regions");
+        // Oldest region (0, 0) was evicted; newest region (159, 0) remains resident in RAM!
+        assertNull(cache.findSectionInRam(ChunkResidencyTable.packSectionPos(1, 4, 1), (byte) 2));
+        assertNotNull(cache.findSectionInRam(ChunkResidencyTable.packSectionPos(159 * 8 + 1, 4, 1), (byte) 2));
+
+        // Close with full 128-region dirty backlog MUST complete in <= 250 ms!
+        long startNs = System.nanoTime();
+        cache.close();
+        double closeMs = (System.nanoTime() - startNs) / 1_000_000.0;
+        assertTrue(closeMs <= 250.0,
+                "Bounded VclodRegionDiskCache.close() under full 128-region dirty backlog must complete <= 250 ms, took "
+                        + closeMs + " ms");
+    }
 }

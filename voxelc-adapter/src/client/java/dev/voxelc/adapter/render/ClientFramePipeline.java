@@ -460,10 +460,10 @@ public final class ClientFramePipeline implements AutoCloseable {
                         mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight());
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
                 int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
-                vclodDiskCache.updateCameraBounds(
-                        Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
-                        Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16),
-                        liveRdChunks);
+                int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
+                int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
+                vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
+                horizonStreamer.beginFrame(frameIndex);
                 if (!gpuSession.isArenaAdmissionPaused()) {
                     int maxFrustumDist = controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
                     streamDriver.pumpMainThreadSnapshots(
@@ -473,6 +473,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
                     if (!diffCompare) {
+                        var vel = streamDriver.scheduler().velocityPredictor();
+                        horizonStreamer.prefetchTravelAheadRegions(
+                                camCx, camCz, liveRdChunks, vel.dirX(), vel.dirZ(), vclodDiskCache);
                         horizonStreamer.pumpOutOfRdHorizon(
                                 mc.level, camFrame.camPosX(), camFrame.camPosZ(), maxFrustumDist,
                                 controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),

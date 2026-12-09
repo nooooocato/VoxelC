@@ -1,0 +1,8 @@
+{
+  "track_id": "e2a_temporal_oscilloscope_and_syncval_20261209",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-09T11:50:00+08:00",
+  "updated_at": "2026-12-09T11:50:00+08:00",
+  "description": "P3.1 ([DEC-20261209-01], <= +450 net LOC): 3-lane Vulkan SyncVal isolation + VoxelC::* debug-utils scoping + 2-slot visBufferRing cross-frame barrier fix (Red-then-Green canary proof on 0bef0d7f & 67578f01), persisted 3D seed world voxelc_autotest_terrain (20260326L + Y=260 Sky-Deck), zero-stall 720p single-slab temporal probe & pure-Java TemporalOscilloscope (abaFlicker, rotationalHole, flash, steadyRef; retiring 20Hz TickTrace*), and non-forgeable nonce-signed e2a_verdict.json + Windows 11 anti-zombie teardown."
+}

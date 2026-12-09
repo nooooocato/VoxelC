@@ -6,7 +6,8 @@ Development track registry for VoxelC.
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
-| `world_streaming_lod_v4_20261203` | **P3:** World Streaming, Unified Config/Optical LOD Spine, Slab Arena V3, Non-Bald Clipmap LOD `0..5` (`GEOMETRY_LOD`) & Async DMA | [~] In Progress (Ph2 Done; Ready for Ph3–4) | [index](./tracks/world_streaming_lod_v4_20261203/index.md) |
+| `e2a_temporal_oscilloscope_and_syncval_20261209` | **P3.1:** Temporal E2A Oscilloscope, 3-Lane SyncVal, `visBufferRing` Fix & Nonce SOP | [ ] New (Next — Before P3 Gate) | [index](./tracks/e2a_temporal_oscilloscope_and_syncval_20261209/index.md) |
+| `world_streaming_lod_v4_20261203` | **P3:** World Streaming, Unified Config/Optical LOD Spine, Slab Arena V3, Non-Bald Clipmap LOD `0..5` (`GEOMETRY_LOD`) & Async DMA | [~] In Progress (Awaiting Final E2A & 128-Chunk Gate After P3.1) | [index](./tracks/world_streaming_lod_v4_20261203/index.md) |
 | `frapi_ctm_hybrid_and_stream1_tier_a_20261208` | **P3.5:** COW-Snapshot FRAPI / CTM Hybrid, Stream 1 Tier A & 100x Topological Micro-LOD (V3 Retirement) | [ ] New (After P3) | [index](./tracks/frapi_ctm_hybrid_and_stream1_tier_a_20261208/index.md) |
 | `stage2_temporal_substrate_and_light_cache_20261206` | **P4 (Stage 2):** Temporal Reprojection Substrate, `uLightHistory` Cache & Hi-Z Gating | [ ] New (After P3.5) | [index](./tracks/stage2_temporal_substrate_and_light_cache_20261206/index.md) |
 | `stage3_shader_operator_fusion_20261207` | **P5 (Stage 3):** Unified `CanvasSurface`, Slang LayerStack, LabPBR & Cone Tracing SDK | [ ] New (After P4) | [index](./tracks/stage3_shader_operator_fusion_20261207/index.md) |

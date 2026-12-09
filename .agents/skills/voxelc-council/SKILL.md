@@ -2,8 +2,9 @@
 name: voxelc-council
 description: >-
   User-triggered multi-model architecture and product decision council for VoxelC.
-  Orchestrates a Front-Desk Coordinator plus 5 permanent domain/fact-checking seats
-  and an ADR Scribe over Antigravity native swarm (Carbon, Neon, Hydrogen tiers)
+  Orchestrates a Front-Desk Coordinator plus 6 permanent domain/fact-checking seats
+  (including dedicated GPU silicon and Host CPU/Cache/JVM/I/O performance seats)
+  and an ADR Scribe over Antigravity native swarm (Carbon, Neon, Claude, Hydrogen tiers)
   with bounded X-round cross-debate, topic-scoped clean-context Q&A firewall
   (including blind math/hardware verification), and 3-tier decision metabolism
   in conductor/decisions/ACTIVE.md. Activate ONLY when the user explicitly asks
@@ -20,26 +21,29 @@ description: >-
    - **Hard Boundary (Repository)**: During a council session, **neither the Coordinator nor any worker may modify production/test/build files** (`*.java`, `*.slang`, `*.js`, `*.gradle*`) or dirty `git status`. Permitted repository writes are strictly limited to `conductor/decisions/**` (via `scribe` after the user rules) and — only with explicit user confirmation — syncing notes/specs into `conductor/tracks/**`.
    - **Guiding Practice (Isolated Scratchpad)**: To avoid relying on mental arithmetic or eyeballing, seats are encouraged to run quick, disposable verification scripts or compile isolated shader copies inside the conversation's scratch directory (or OS temp) — e.g., checking precision bounds, bit-packing edge cases, slot/memory scaling, exact symbol/caller counts, or real shader-compiler VGPR/`LocalMem` output.
    - **Verification Hygiene**: Keep checks lightweight and non-intrusive (avoid full project builds, launching the game client, or heavy background runs during debate); clearly distinguish empirically verified facts (math/counts/compiler output) from analytical hardware timing estimates rather than treating rough script timings as real JVM/GPU latency; and reference the scratch file and key output when citing computed numbers so peers can verify them.
-3. **Explicit Native `swarm` Authorization**:
+3. **Explicit Native `swarm` Authorization & Board Hygiene**:
    - This skill explicitly authorizes and instructs you (the Coordinator) to call the `swarm` tool (`models`, `title`, `add`, `model`, `status`, `kill`) to run the multi-model expert board.
    - Before adding your first workers, read the built-in `swarm_pane` skill so the Swarm Overview UI stays informative for the user.
-4. **Single Point of Human Contact**:
+   - **Anti-Deadlock Pagination Rule (Strict)**: Long multi-seat posts can trigger `read_board` byte truncation (`read on with since=...`). Both Coordinator and workers must keep paging (using `read_board(seqs=[...])` or advancing `since`) until every message up to `head` has actually been read, and pass only the highest `seq` *actually read* to `swarm_wait(since=...)` — never skip past an unread `@mention`.
+4. **Single Point of Human Contact & Gate Honesty**:
    - You are the **Front-Desk Chief of Staff (`前台主理人`)**. The user only talks to you. You translate vague concerns into structured briefs, enforce round caps, filter out repetitive chatter, preserve sharp dissenting warnings, and manage clean-context follow-up rooms behind the scenes.
+   - **Honest Gate Continuity**: Avoid recommending a brand-new downstream feature track while a prior track's sign-off gate remains unchecked; if splitting work into a fresh stabilization track is cleaner, carry the unresolved exit gate forward explicitly rather than treating it as passed.
 
 ---
 
-## 2. Standing Roster (7 VoxelC Dimensions -> 5 Permanent Voices + 1 Scribe)
+## 2. Standing Roster (8 VoxelC Dimensions -> 6 Permanent Voices + 1 Scribe)
 
-Read [references/seat-charters.md](references/seat-charters.md) for full seat briefs, VoxelC architectural laws, and model-matching fallback chains:
+Read [references/seat-charters.md](references/seat-charters.md) for full seat briefs, hardware baselines, PCIe DMZ boundaries, and model-matching fallback chains:
 
 | Roster Name | Covered Dimensions | Default Model Profile | Core Mandate |
 | :--- | :--- | :--- | :--- |
-| **`fact-checker`** | Grounding & Metabolism Audit | `Carbon Medium` (low hallucination) | Audits real VoxelC code, `conductor/architecture-paradigms.md`, `conductor/decisions/ACTIVE.md`, and (when relevant) `build.gradle` deps / `build/reports/atlas/`. Zero subjective taking of sides. |
-| **`arch-agent`** | **(2) Architecture & Paradigms + (7) Agent Velocity/DX** | `Carbon High` | Decides when to split vs. merge, guards live module boundaries & repo-wide paradigms (`conductor/architecture-paradigms.md`), and resists boilerplate bloat & shotgun-edit friction. |
-| **`gpu-math`** | **(3) Silicon Microarchitecture/SASS + (4) Math/Physics Rigor** | `Neon Medium-XHigh` (or `Neon High` / `Carbon High`) | Audits real hardware circuits vs compiler spin-loops/emulation (SASS/`ATOMS.CAS.64` vs 32-bit ALU, 32-bit LDS bank conflicts, `96KB` SM vs `48KB` WG limits, `DP4A`, TMU/DMA silicon, `<= 64` live VGPRs, `0/0` spills) plus numerical/physical rigor. |
-| **`product-player`** | **(1) Future Product Needs + (5) Player UX** | `Claude Opus (High)` *(fallback `Carbon High/Med`)* | Cross-family outside-in advocate championing perceived visual value, `1% low` frame pacing, load latency, VRAM, and roadmap pragmatism. |
-| **`shaderpack-dx`** | **(6) Shader Pack Developer UX** *(Independent Seat)* | `Neon Medium-High` | Protects Shader Pack author ergonomics, composability, mental-model simplicity, and creative freedom against over-hardcoded engine internals. |
-| **`scribe`** | Post-Decision Metabolism & Ledger | `Hydrogen Medium-High` | Spawned ONLY after user ruling + Q&A wrap-up to update `conductor/decisions/ACTIVE.md` and archive superseded entries. |
+| **`fact-checker`** | Grounding & Metabolism Audit | `Carbon Medium` (low hallucination) | Audits real VoxelC code, `conductor/architecture-paradigms.md`, `conductor/decisions/ACTIVE.md`, data-plane wiring/freshness of cited verdicts, and (when relevant) `build.gradle` deps / `build/reports/atlas/`. Neutral facts only. |
+| **`arch-agent`** | **(2) Architecture & Paradigms + (7) Agent Velocity/DX** | `Carbon High` | Weighs split vs. merge timing, guards live module boundaries & repo-wide paradigms (`conductor/architecture-paradigms.md`), checks end-to-end data-plane closure, and resists boilerplate bloat & shotgun-edit friction. |
+| **`gpu-math`** | **(3) GPU Silicon Microarchitecture/SASS + (4) Rendering Math** | `Neon XHigh` / `Neon High` *(fallback `Carbon High`)* | Owns `vkCmd*` recording & downstream device silicon (SASS/`ATOMS.CAS.64`, 32-bit LDS banks, `96KB`/`48KB` SRAM limits, `DP4A`, TMU/DMA, `<= 64` live VGPRs, `0/0` spills) plus numerical/optical rigor. |
+| **`host-perf`** | **(8) Host CPU Microarchitecture, Cache Hierarchy, JVM & Storage/PCIe I/O** | `Claude Opus (High)` *(save quota: `Opus Med` -> fallback `Neon High` -> `Neon Med`)* | Owns upstream of `vkQueueSubmit`: x86/ARM pipeline/SIMD, L1/L2/L3 cache working sets vs pointer-chasing, JVM/ZGC allocation & lock hygiene, global thread census (`VoxelC + MC + mods`), Render-Thread `1% Low` pacing, and disk/compression I/O. Co-signs the **PCIe DMZ** with `gpu-math`. |
+| **`product-player`** | **(1) Future Product Needs + (5) Player UX** | `Claude Opus (High)` *(fallback `Carbon High/Med`)* | Cross-family outside-in advocate championing perceived visual value, real moving-world `1% low` frame pacing, load/exit latency, VRAM, harness realism, and roadmap pragmatism. |
+| **`shaderpack-dx`** | **(6) Shader Pack Developer UX** *(Independent Seat)* | `Neon High` / `Neon Medium` | Protects Shader Pack author ergonomics, composability, mental-model simplicity, reload speed, and creative freedom against over-hardcoded engine internals. |
+| **`scribe`** | Post-Decision Metabolism & Ledger | `Hydrogen High` / `Hydrogen Medium` | Spawned ONLY after user ruling + Q&A wrap-up to update `conductor/decisions/ACTIVE.md` and archive superseded entries. |
 
 ---
 
@@ -48,7 +52,7 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 ### Phase 0 — Model Catalog Discovery & Pre-Meeting Alignment (`ask_question`)
 
 1. Call `swarm(action="models", all=True)` to inspect the exact models currently available to the user.
-2. Map each seat (`fact-checker`, `arch-agent`, `gpu-math`, `product-player`, `shaderpack-dx`, `scribe`) to the closest matching live model name per [references/seat-charters.md](references/seat-charters.md).
+2. Map each seat (`fact-checker`, `arch-agent`, `gpu-math`, `host-perf`, `product-player`, `shaderpack-dx`, `scribe`) to the closest matching live model name per [references/seat-charters.md](references/seat-charters.md).
 3. Call `ask_question` **before spawning any workers** (and **STOP immediately** to wait for the user's answer):
    - **If the user did NOT specify a debate round cap $X$**: Ask the user to select this session's max cross-debate rounds $X$ (e.g., `(Recommended) 最多 2 轮交叉辩论（首轮独立亮牌 + 最多 2 轮互怼，提前收敛即停）`, `最多 1 轮快速交锋`, `最多 3 轮深度博弈`).
    - **Model Roster Confirmation**: Present the auto-matched model mapping for the seats so the user can approve in one click or request adjustments (via `Other`).
@@ -60,9 +64,10 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 2. Spawn `fact-checker` (`workspace="inherit"`) with the user's question. *(Tip: if this conversation started in a short-lived worktree that has since been merged/removed, state the live main repository root explicitly in worker briefs.)*
 3. Wait for `fact-checker` to post its **Grounding & 3-State Metabolism Brief** (`<= 25` lines):
    - Current VoxelC classes, module boundaries, shaders, or benchmarks actually involved.
-   - **Contextual Global-Horizon Check *(apply when the topic adds subsystems, libraries/parsers, data schemas, or cross-module refactors; skip on pure shader-math or narrow UX questions)***:
-     - Check relevant `build.gradle` / `gradle/libs.versions.toml` & ClassLoader boundaries (e.g., Bootstrap `voxelc-api` / `-javaagent` `voxelc-agent` vs `Gson`-equipped modules) so the council does not reinvent libraries already on the classpath.
+   - **Contextual Global-Horizon & Data-Plane Check *(apply when the topic touches subsystems, streaming/I/O, parsers/dependencies, data schemas, or cross-module refactors; skip on pure shader-math or narrow UX questions)***:
+     - Check relevant `build.gradle` / `gradle/libs.versions.toml` & ClassLoader boundaries (e.g., Bootstrap `voxelc-api` / `-javaagent` `voxelc-agent` vs `Gson`/`lz4-java`/`fastutil`-equipped adapter modules) so the council does not reinvent libraries already on the classpath.
      - Check `conductor/architecture-paradigms.md` (and `conductor/decisions/archive/` titles when analogous) to surface existing repo-wide paradigms that can be generalized rather than designing in a local silo.
+     - Glance at data-plane wiring & host footprint: note any subsystem mounted only for lifecycle (`new`/`close`) whose real mutators/consumers have `0` production callers, summarize relevant host thread pools or per-frame working sets vs L2/L3 cache, and check whether cited `e2a_verdict.json` matches current `HEAD` (flagging stale verdicts as `[KILL_SWITCH_HIT]`).
    - **Mandatory Per-Meeting 3-State Audit of ALL entries in `conductor/decisions/ACTIVE.md`** (runs on **every** meeting regardless of whether `ACTIVE.md` has 4 or 15 entries — NEVER wait until hitting the 15-entry cap!):
      - `[KILL_SWITCH_HIT]`: An assumption broke or metric threshold fired -> council is free to overturn/redesign it.
      - `[GRADUATED_TO_CI]`: Already 100% implemented on `main`, documented in `conductor/architecture-paradigms.md`, and mechanically guarded by `javac` / `ArchitectureBoundaryGuardTest` / L1 `contractTest` -> flag for Phase-5 archival to `conductor/decisions/archive/` so daily coding agents stop re-reading completed battle reports.
@@ -71,8 +76,8 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 ### Phase 2 — Full-Coverage Round 1 (Parallel) & Bounded Debate (Rounds $2 \dots X$)
 
 1. **Unanchored Parallel Round 1**:
-   - Spawn `arch-agent`, `gpu-math`, `product-player`, and `shaderpack-dx` **in parallel in the same turn** (`workspace="inherit"`), passing the topic + `fact-checker`'s Grounding Brief.
-   - **Mandatory Full-Coverage Rule**: All 4 domain seats + `fact-checker` MUST go on record. If a seat's dimension is genuinely unaffected, it MUST post `[本维度无冲突] + 1句核验理由` (no filler essays, zero silent omissions).
+   - Spawn `arch-agent`, `gpu-math`, `host-perf`, `product-player`, and `shaderpack-dx` **in parallel in the same turn** (`workspace="inherit"`), passing the topic + `fact-checker`'s Grounding Brief.
+   - **Full-Coverage Rule (Zero Silent Omissions, Low Noise)**: All 5 domain seats + `fact-checker` go on record. When a seat's dimension is genuinely unaffected (e.g., `host-perf` or `shaderpack-dx` on an orthogonal topic), simply post `[本维度无冲突]` + a 1-sentence verification reason rather than stretching for commentary.
 2. **Cross-Examination Rounds ($2 \dots X$)**:
    - Inspect Round 1 positions. If all seats already agree with zero hidden trade-offs, stop early and move to Phase 3.
    - Otherwise, post a targeted Round $r$ moderator prompt on the board naming the specific clashing `@seat`s (and `@fact-checker` if any factual claim needs code verification) to attack concrete blind spots and propose actionable compromises.
@@ -86,8 +91,8 @@ Read [references/seat-charters.md](references/seat-charters.md) for full seat br
 Report to the user in a crisp, scannable format:
 
 1. **代码事实与旧决策三态体检 (`Grounding & 3-State Metabolism`)**: 2–4 bullets on real repo constraints + explicit Round-0 status of `ACTIVE.md` (`[KILL_SWITCH_HIT]` to re-debate, `[GRADUATED_TO_CI]` ready to archive, `[PARTIALLY_STALE]` ready to merge in place).
-2. **全维度覆盖确认 (`7-Dimension Check`)**: 1-line status per seat (including any `[本维度无冲突]` confirmations so the user sees zero blind spots).
-3. **核心分歧与方案权衡表 (`Option A / B / C`)**: Explicit comparison of what each option **wins** and what it **sacrifices** (ALU/VGPR/VRAM, module boundary cleanliness, Agent edit locality, Player FPS/visuals, ShaderPack DX).
+2. **全维度覆盖确认 (`8-Dimension Check`)**: 1-line status per seat (including any `[本维度无冲突]` confirmations so the user sees zero blind spots).
+3. **核心分歧与方案权衡表 (`Option A / B / C`)**: Explicit comparison of what each option **wins** and what it **sacrifices** (GPU ALU/VGPR/VRAM, Host CPU/L2-L3/JVM/I/O, module boundary cleanliness, Agent edit locality, Player `1% low` FPS/visuals, ShaderPack DX).
 4. **专家尖锐原声摘录 (`Sharp Dissent Quotes` — Mandatory)**: Quote 1–2 verbatim sharpest warnings/objections from dissenting seats (attributed by seat & model) so genuine risks are NEVER smoothed over.
 5. Ask the user for their directional decision (or whether they want to explore questions first). *On high-stakes, multi-track architectural or visual-system decisions—especially if consensus felt suspiciously smooth—proactively offer an optional 1-shot blind stress-test (`q-blind`) before locking the ruling.*
 
@@ -118,6 +123,6 @@ When the user confirms the direction and Q&A are complete:
    - **Constitutional Invariant (`[GRADUATED_TO_CI]`)** -> Confirm/promote 1-line rule in `conductor/architecture-paradigms.md` (+ CI guard) and move its full `ACTIVE.md` entry into `conductor/decisions/archive/`.
    - **Stage / Architectural Decision** -> Record in `conductor/decisions/ACTIVE.md` (**hard cap: `<= 15` lean active entries, `<= 6` lines each, zero `"落地状态"` battle reports**; MUST include explicit `成立前提` and `失效/重审触发器`). **Update/merge `[PARTIALLY_STALE]` entries in place** (archiving superseded snapshots to `conductor/decisions/archive/`) instead of stacking overlapping entries.
    - **Purely Track-Tactical** -> Prepare snippet for the target Conductor Track `spec.md` (auto-retires with the track).
-2. Cleanly `kill` all remaining swarm workers (`fact-checker`, `arch-agent`, `gpu-math`, `product-player`, `shaderpack-dx`, `scribe`, and any `q-*` worker) so zero background workers linger.
+2. Cleanly `kill` all remaining swarm workers (`fact-checker`, `arch-agent`, `gpu-math`, `host-perf`, `product-player`, `shaderpack-dx`, `scribe`, and any `q-*` worker) so zero background workers linger.
 3. Ask the user **one closing question**: whether to sync the finalized decision into a Conductor Track document (`conductor/tracks/...`) or stop here.
-   - *Contextual Handoff Guidance (when syncing an implementation/refactor decision to `spec.md` / `plan.md`)*: Anchor prose requirements with the agreed **core data representation & existing libraries to reuse**, explicitly list **deferred future-stage hooks** not to pre-build, and—for refactors with bloat risk—include an approximate scope expectation as a circuit-breaker hint (pause & check with the user if execution grows far beyond expectation) rather than letting downstream coding agents improvise heavy boilerplate.
+   - *Contextual Handoff Guidance (when syncing an implementation/refactor decision to `spec.md` / `plan.md`)*: Anchor prose requirements with the agreed **core data representation & existing libraries to reuse**, explicitly list **deferred future-stage hooks** not to pre-build, note **key host/GPU budgets and explicit deletions** when relevant, and—for refactors with bloat risk—include an approximate scope expectation as a circuit-breaker hint (pause & check with the user if execution grows far beyond expectation) rather than letting downstream coding agents improvise heavy boilerplate.

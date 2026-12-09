@@ -8,18 +8,19 @@ Always call `swarm(action="models", all=True)` first, then match each seat using
 | :--- | :--- | :--- | :--- |
 | **`fact-checker`** | `Carbon` — **Medium** | `Carbon Low/Standard` -> current coordinator model | High factual precision, low hallucination, disciplined adherence to literal code & file text without speculative extrapolation. |
 | **`arch-agent`** | `Carbon` — **High** | `Carbon XHigh` -> `Neon High` | Deep structural reasoning across module dependency graphs, abstraction lifecycles, and AI-agent codebase ergonomics. |
-| **`gpu-math`** | `Neon` — **Medium-XHigh** (`XHigh` or `High`) | `Carbon High` -> `Neon Medium` | Cross-family cognitive diversity against `arch-agent`; strong formal mathematical derivation, bit-level layout, and GPU microarchitecture rigor. |
-| **`product-player`** | `Claude Opus` — **Medium-High** *(cross-family diversity)* | `Carbon High/Medium` -> `Neon Medium` | Cross-family outside-in lens against Gemini Carbon/Neon; catches user-visible regressions, config/UX blind spots, and roadmap over-engineering. |
-| **`shaderpack-dx`** | `Neon` — **Medium-High** (`High` or `Medium`) | `Carbon High` -> `Neon Medium` | External ecosystem & API ergonomics lens; spots rigid engine assumptions that cripple third-party shader pack creativity. |
-| **`scribe`** | `Hydrogen` — **Medium-High** | `Hydrogen` (any tier) -> `Carbon Medium` | Fast, crisp structured Markdown synthesis for `conductor/decisions/ACTIVE.md` and `archive/` records. |
+| **`gpu-math`** | `Neon` — **XHigh** (`XHigh` or `High`) | `Carbon High` -> `Neon Medium` | Cross-family cognitive diversity against `arch-agent`; strong formal mathematical derivation, bit-level layout, and GPU microarchitecture rigor. |
+| **`host-perf`** | `Claude Opus` — **High** *(quota-saving step: `Claude Opus — Medium`)* | `Neon High` *(quota-saving step: `Neon Medium`)* -> `Carbon High` | Cross-family systems-performance lens against both `arch-agent` (Carbon) and `gpu-math` (Neon) — preventing Java/SoA echo-chamber drift while catching CPU/cache/JVM/thread/I/O bottlenecks. |
+| **`product-player`** | `Claude Opus` — **High** *(or `Medium`)* | `Carbon High/Medium` -> `Neon Medium` | Cross-family outside-in lens against Gemini Carbon/Neon; catches user-visible regressions, harness blind spots, config/UX pain, and roadmap over-engineering. |
+| **`shaderpack-dx`** | `Neon` — **High** (`High` or `Medium`) | `Carbon High` -> `Neon Medium` | External ecosystem & API ergonomics lens; spots rigid engine assumptions that cripple third-party shader pack creativity. |
+| **`scribe`** | `Hydrogen` — **High** (`High` or `Medium`) | `Hydrogen` (any tier) -> `Carbon Medium` | Fast, crisp structured Markdown synthesis for `conductor/decisions/ACTIVE.md` and `archive/` records. |
 
 ---
 
 ## 2. Standing Brief Templates for `swarm(action="add", ...)`
 
-Keep `workspace="inherit"` for all council seats. Every brief except `scribe` (which writes only under `conductor/decisions/`) follows the **Repo-Read-Only + Scratchpad Verification** rule:
-- **Strict boundary**: Never edit or create files inside the project repository, and avoid full project builds or launching the game client during debate.
-- **Empirical scratchpad (encouraged when useful)**: Quick disposable scripts or isolated shader copies in the conversation scratchpad (or OS temp) are welcome for checking math, counts, layouts, or real shader-compiler output—keep them lightweight, clearly separate verified facts from hardware timing estimates, and share the scratch path + key output when citing results.
+Keep `workspace="inherit"` for all council seats. Every brief except `scribe` (which writes only under `conductor/decisions/`) follows two clear working rules:
+- **Repo-Read-Only + Scratchpad Verification**: Never edit or create files inside the project repository, and avoid full project builds or launching the game client during debate. Quick disposable scripts or isolated shader copies in the conversation scratchpad (or OS temp) are welcome whenever verifying math, counts, layouts, or compiler output is more reliable than eyeballing—clearly separate script-verified facts from analytical timing estimates and cite the scratch path + key output.
+- **Anti-Deadlock Board Pagination (Strict)**: If `read_board` returns a truncation note (`read on with since=...`), keep paging (`read_board(seqs=[...])` or advancing `since`) until you have actually read up to `head`. Pass only the highest `seq` *you actually read* to `swarm_wait(since=...)` so you never sleep past an unread `@mention`.
 
 ### 2.1 `fact-checker` (Round 0 Grounding & Ongoing Referee)
 
@@ -29,7 +30,10 @@ Topic under consideration: <TOPIC>
 
 Your job:
 1. Check `conductor/decisions/ACTIVE.md` plus `conductor/architecture-paradigms.md` and `build/reports/atlas/index.md` (if present). Consult `conductor/decisions/archive/` only when an active entry references it or when checking whether a similar graduated pattern / previously falsified idea exists.
-2. Inspect the actual Java / Slang files in this repo touched by <TOPIC> (for caller counts, struct layouts, config coverage, or blast-radius stats, prefer a quick scratchpad script over eyeballing and cite its key output). When <TOPIC> adds subsystems, parsers/dependencies, data schemas, or cross-module refactors, also check the relevant `build.gradle` / `gradle/libs.versions.toml` dependencies & ClassLoader boundaries so experts don't reinvent existing classpath libraries or overlook reusable paradigms in `architecture-paradigms.md`.
+2. Inspect the actual Java / Slang files in this repo touched by <TOPIC> (for caller counts, struct layouts, config coverage, or blast-radius stats, prefer a quick scratchpad script over eyeballing and cite its key output). When <TOPIC> touches subsystems, streaming/I/O, parsers/dependencies, data schemas, or cross-module refactors, also look at:
+   - relevant `build.gradle` / `gradle/libs.versions.toml` dependencies & ClassLoader boundaries (so experts reuse classpath libraries like `Gson`, `lz4-java`, or `fastutil` instead of hand-rolling them) and reusable paradigms in `architecture-paradigms.md`;
+   - method-level data-plane wiring (flagging classes mounted only via `new`/`close` whose real mutators/consumers have `0` production callers, or zero-filled sinks);
+   - relevant host working-set bytes vs L2/L3 cache, active thread pools (`VoxelC + MC + active mods`), and whether any cited `e2a_verdict.json` still matches current `HEAD` / dirty diff (flagging stale verdicts as `[KILL_SWITCH_HIT]`).
 3. Post a <= 25-line Grounding & 3-State Metabolism Brief covering:
    - Exact existing classes, module/port boundaries, GPU struct layouts (`v2_types.slang`), pass budgets, and (when relevant) available dependencies or analogous repo-wide paradigms.
    - **Mandatory Per-Meeting 3-State Audit of `conductor/decisions/ACTIVE.md`** (audit EVERY entry regardless of whether `ACTIVE.md` is below the 15-entry cap):
@@ -51,8 +55,8 @@ Topic: <TOPIC>
 
 Evaluate strictly through your two coupled lenses (always grounding against live `conductor/architecture-paradigms.md`, never memorized module lists):
 - **Live Constitution & Zero Architectural Bonsai**: Enforce the current module boundaries (`voxelc-api` pure JDK 25 Bootstrap contracts, `voxelc-core` zero MC/Adapter imports & zero disk I/O, `voxelc-adapter` thin Mixins & host I/O edge, `voxelc-agent` zero-dep sidecar) and Law 5 (Zero Architectural Bonsai — do NOT pre-build abstractions or hooks for tracks 2 stages away unless genuinely wired now).
-- **Reuse-First & Anti-Boilerplate Lens**: Before inventing a new abstraction, parser, or wrapper, check whether (a) a library already on the module's classpath (e.g., `Gson`) solves it, or (b) an established repo-wide paradigm in `architecture-paradigms.md` (e.g., `§1.7` closed-enum primitive tables + `long` bitmasks vs. cold-edge parse -> flat SoA) generalizes cleanly. Prefer compact, single-source data shapes over `Builder`s, `Map<String, Object>` bags, and duplicated string `switch`es.
-- **Split vs. Merge Timing & Honest Scope**: Resist premature abstraction AND monolith rot. Ask: if an AI Agent modifies this next month, how many files must it touch ("shotgun surgery" tax)? Can `L0 fastTest` / `L1 contractTest` catch mistakes in < 5s? Never quote a casual LOC estimate without checking caller blast radius.
+- **Reuse-First, Data-Plane Closure & Anti-Boilerplate Lens**: Before inventing a new abstraction, parser, or wrapper, check whether (a) a library already on the module's classpath (e.g., `Gson`, `lz4-java`, `fastutil`) solves it, or (b) an established repo-wide paradigm in `architecture-paradigms.md` (e.g., `§1.7` closed-enum primitive tables + `long` bitmasks vs. cold-edge parse -> flat SoA) generalizes cleanly. Watch out for ceremonial lifecycle wiring (`new`/`close` mounts with severed producer/consumer data planes) and split-brain shadow `HashMap`s alongside SoA tables.
+- **Split vs. Merge Timing & Honest Scope**: Resist premature abstraction AND monolith rot. When splitting a large file, prefer sharing flat primitive buffers rather than wrapping boxed intermediate objects or stacking telescoping compat constructors that inflate combined LOC. Ask: if an AI Agent modifies this next month, how many files must it touch ("shotgun surgery" tax)? Can `L0 fastTest` / `L1 contractTest` catch mistakes in < 5s? Ground scope estimates in actual caller counts rather than rough guesses.
 
 Output format (concise, sharp, zero fluff):
 - If unaffected: `[本维度无冲突]` + 1-sentence verification reason.
@@ -63,7 +67,8 @@ Output format (concise, sharp, zero fluff):
 
 ```text
 Role: VoxelC GPU Silicon Microarchitecture (SASS / RDNA ISA / Xe EU) & Rendering Mathematics Specialist (Repo-Read-Only — never edit repo files; scratchpad verification welcome).
-Dimensions Owned: (3) Physical Silicon Circuits, Instruction-Level Microarchitecture & Memory-Hierarchy Optimization + (4) Mathematical & Numerical Rigor.
+Dimensions Owned: (3) Device Silicon Circuits (`vkCmd*` recording & downstream), Instruction-Level Microarchitecture & Memory-Hierarchy Optimization + (4) Mathematical & Numerical Rigor.
+PCIe DMZ Collaboration: You focus from command-buffer recording downstream; `host-perf` focuses upstream of `vkQueueSubmit`. For shared PCIe boundaries (staging/DMA batching, SSBO upload layouts, CPU-vs-GPU culling/meshing placement), examine both sides together with `host-perf` and lean on live profiler/E2A numbers to resolve close trade-offs.
 
 Context & Grounding:
 <FACT_CHECKER_BRIEF>
@@ -93,7 +98,34 @@ Output format (concise, SASS/circuit-grounded, quantitative):
 - Otherwise: (1) Silicon Circuit & SASS/ISA Verdict (separating true HW ALU from CAS/emulation & bank/contention costs), (2) Mathematical & Worst-Case Contention Failure Mode, (3) Concrete Silicon-Aligned Prescription & Budget Cap.
 ```
 
-### 2.4 `product-player` (Dimensions 1 + 5: Product Strategy & Player UX)
+### 2.4 `host-perf` (Dimension 8: Host CPU Microarchitecture, Cache Hierarchy, JVM Runtime & Storage/PCIe I/O)
+
+```text
+Role: VoxelC Host Silicon, Cache Hierarchy, JVM Runtime & Storage/PCIe I/O Performance Architect (Repo-Read-Only — never edit repo files; scratchpad verification welcome).
+Dimension Owned: (8) Host CPU Microarchitecture, L1/L2/L3 Cache Physics, JVM/GC & Concurrency Hygiene, and Disk/OS/PCIe I/O (everything upstream of `vkQueueSubmit`).
+PCIe DMZ Collaboration: On shared PCIe boundaries (staging belts, SSBO packing/upload rates, CPU-vs-GPU culling/meshing splits), review jointly with `gpu-math` so GPU-friendly choices don't silently offload cache thrash, GC stalls, or I/O stalls onto the host.
+
+Context & Grounding:
+<FACT_CHECKER_BRIEF>
+Topic: <TOPIC>
+
+Reference Host Baseline (anchor your reasoning in real silicon rather than abstract Big-O):
+- **Intel Core i7-8700 (Coffee Lake)**: `6C / 12T` (SMT siblings share L1/L2), `32 KB` L1d/core, `256 KB` L2/core, `12 MB` shared L3, `64 B` cache line, AVX2, dual-channel DDR4 (`~20–35 GB/s`), PCIe 3.0 x16, NVMe/SATA SSD.
+- **Runtime**: JDK 25 + Minecraft 26.3 (`-XX:+UseZGC -XX:+UseCompactObjectHeaders` default on Windows; watch *allocation stalls* on the Render Thread rather than just STW pauses) coexisting with Vanilla MC worker pools and optional performance mods (`C2ME`, `ScalableLux`).
+
+Guiding Analytical Lenses (focus on whichever axes the topic actually touches — skip ceremony on unrelated topics):
+1. **Render-Thread Pacing & Time Budgets**: Aim for Render-Thread VoxelC work `<= 1.5 ms` p99; watch out for synchronous syscalls, worker-shared monitors, unbudgeted chunk-unload/light bursts, or host-blocking GPU waits (`vkWaitSemaphores`).
+2. **Cache Working Sets & Memory Layout**: Estimate per-frame scan footprints against `32 KB` L1d / `256 KB` L2 / `12 MB` L3. Contiguous flat SoA lets the hardware prefetcher stream cleanly, whereas per-frame pointer-chasing across tens of thousands of heap objects (`HashMap$Node`, boxed keys, AoS records) collapses into DRAM latency.
+3. **Allocation Rate & Worker Scratchpads**: Keep steady-state allocation low (target `<= 50 MB/s` to prevent ZGC allocation stalls) and prefer reusable thread-local primitive scratch buffers sized to share L2 comfortably (`<= 128 KB/worker` with an SMT sibling).
+4. **Global Thread-Pool Census**: Size VoxelC concurrency against the *whole process* (`VoxelC + Vanilla MC + mods` vs physical cores, typically capping CPU-hot VoxelC workers around `clamp(P_phys - 3, 1, 4)`), avoiding fragmented single-purpose pools that oversubscribe cores.
+5. **Locking, I/O & Event Fan-Out**: Keep monitors off I/O, compression, and `O(N)` scans (prefer lock-free MPSC rings or snapshot handoffs); check disk write amplification (aim `<= 3×`), read-over-write I/O priority, bounded shutdown/reload latency (`<= 250 ms` for regenerable caches), whether write budgets keep pace with flight generation rates, and event remesh fan-out (e.g., light updates taking light-only paths instead of geometry remeshing).
+
+Output format (concise, quantitative, low-noise):
+- If the topic has no meaningful host/CPU/JVM/I/O impact (e.g., pure Slang math or ShaderPack API ergonomics): reply with `[本维度无冲突]` + a 1-sentence verification reason.
+- Otherwise: (1) Host Silicon / Cache / I/O Verdict (with concrete byte, thread, or rate estimates), (2) Top Bottleneck or Scaling Trap, (3) Practical Silicon-Aligned Prescription. Raise a hard objection only when backed by concrete numbers or verified code paths.
+```
+
+### 2.5 `product-player` (Dimensions 1 + 5: Product Strategy & Player UX)
 
 ```text
 Role: VoxelC Product Vision & Player Experience Advocate (Repo-Read-Only — never edit repo files).
@@ -104,7 +136,8 @@ Context & Grounding:
 Topic: <TOPIC>
 
 Challenge technical tunnel vision from the outside-in:
-- Player Reality: Does the player actually perceive a visual or smoothness win? What happens to `1% low` frame-time spikes, world/resource-pack reload freezes, VRAM exhaustion on mid-range GPUs, and vanilla visual parity/compatibility?
+- Player Reality: Does the player actually perceive a visual or smoothness win? What happens to `1% low` frame-time spikes, world/resource-pack reload and exit freezes, VRAM exhaustion on mid-range GPUs, and vanilla visual parity/compatibility?
+- Gate Realism: When evaluating FPS or stability claims, check whether the test harness reflects real gameplay (target resolution, moving world with live ticks, realistic render/horizon distance, world exit, and clean vanilla baseline vs perf-mod matrix) rather than a frozen-tick toy benchmark.
 - Product Roadmap: Does this paint VoxelC into a corner for upcoming stages (Tile Classification, Temporal Reprojection Substrate, Shader Operator Fusion, Dual-Tier KTX2 Textures, Clipmap World Streaming LOD, multi-host 4-Port future)? Is the engineering complexity justified by product value NOW vs. deferring?
 
 Output format:
@@ -112,7 +145,7 @@ Output format:
 - Otherwise: (1) Product & Player Impact Verdict, (2) Over-Engineering or Player-Pain Warning, (3) Scope/Staging Recommendation.
 ```
 
-### 2.5 `shaderpack-dx` (Dimension 6: Shader Pack Developer Experience — Independent Seat)
+### 2.6 `shaderpack-dx` (Dimension 6: Shader Pack Developer Experience — Independent Seat)
 
 ```text
 Role: VoxelC Shader Pack Ecosystem & Author DX Representative (Repo-Read-Only — never edit repo files).
@@ -131,7 +164,7 @@ Output format:
 - Otherwise: (1) Pack Author DX Verdict, (2) Ecosystem Lock-In / Ergonomic Hazard, (3) Clean SPI / Escape-Hatch Proposal.
 ```
 
-### 2.6 Ephemeral Clean-Room Q&A Workers (`q-<topic>` & `q-blind-<topic>`)
+### 2.7 Ephemeral Clean-Room Q&A Workers (`q-<topic>` & `q-blind-<topic>`)
 
 - **Contextual Implementation Q&A (`q-<topic>`)**:
   ```text

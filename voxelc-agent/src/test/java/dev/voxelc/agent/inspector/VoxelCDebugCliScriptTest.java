@@ -178,12 +178,13 @@ final class VoxelCDebugCliScriptTest {
                     "--instance-file", instanceFile.toString(), "goto", "NaN", "64", "0"});
             assertEquals(2, nanGoto.exitCode());
 
-            // compare --oracle alias must map to oracle field, and quote() must escape control chars
+            // compare --oracle alias & --settle none must map cleanly, and quote() must escape control chars
             RunOut oracleAlias = invoke(runMethod, new String[]{
-                    "--instance-file", instanceFile.toString(), "compare", "--oracle", "golden", "--label", "a\tb\nc"});
+                    "--instance-file", instanceFile.toString(), "compare", "--oracle", "golden", "--settle", "none", "--label", "a\tb\nc"});
             assertEquals(0, oracleAlias.exitCode(), oracleAlias.stderr());
             String compareBody = recordedActions.get(AutomationHostBridge.ACTION_CAPTURE_RUN);
             assertTrue(compareBody.contains("\"oracle\":\"golden\""), "Expected --oracle alias in " + compareBody);
+            assertTrue(compareBody.contains("\"settle\":\"none\""), "Expected --settle none in " + compareBody);
             assertTrue(compareBody.contains("a\\tb\\nc"), "Expected RFC 8259 control escapes in " + compareBody);
 
             // Exercise all subcommands against auto-discovered port
@@ -198,14 +199,13 @@ final class VoxelCDebugCliScriptTest {
                     {"--instance-file", instanceFile.toString(), "bookmark", "list"},
                     {"--instance-file", instanceFile.toString(), "cmd", "time set noon"},
                     {"--instance-file", instanceFile.toString(), "testbench", "build"},
-                    {"--instance-file", instanceFile.toString(), "compare", "--baseline", "vanilla", "--label", "t1"},
+                    {"--instance-file", instanceFile.toString(), "compare", "--baseline", "vanilla", "--label", "t1", "--settle", "none"},
                     {"--instance-file", instanceFile.toString(), "capture", "--tier", "stage_strip", "--label", "c1", "--roi", "0,0,16,16", "--ruler"},
                     {"--instance-file", instanceFile.toString(), "capture", "--view", "wireframe", "--label", "v1", "--ruler"},
                     {"--instance-file", instanceFile.toString(), "profile-passes", "--samples", "5"},
                     {"--instance-file", instanceFile.toString(), "diagnose", "--label", "d1", "--samples", "3"},
                     {"--instance-file", instanceFile.toString(), "xray", "center", "--patch"},
                     {"--instance-file", instanceFile.toString(), "xray", "427", "240", "--viewport", "1280x720"},
-                    {"--instance-file", instanceFile.toString(), "trace", "list"},
                     {"--instance-file", instanceFile.toString(), "export-repro", "--label", "r1", "--mode", "SCRUBBED_CI"},
                     {"--instance-file", instanceFile.toString(), "rollback"},
                     {"--instance-file", instanceFile.toString(), "shutdown"}
@@ -225,7 +225,6 @@ final class VoxelCDebugCliScriptTest {
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_TESTBENCH));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_CAPTURE_RUN));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_INSPECT_PIXEL));
-            assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_TRACES));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_CAPTURE_REPRO));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_ROLLBACK));
             assertTrue(recordedActions.containsKey(AutomationHostBridge.ACTION_SHUTDOWN));

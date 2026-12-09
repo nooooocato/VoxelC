@@ -97,7 +97,7 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_COMMAND -> handleCommand(req);
             case AutomationHostBridge.ACTION_WORLD_ACTION -> handleWorldAction(req);
             case AutomationHostBridge.ACTION_BOOKMARKS -> handleBookmarks(req);
-            case AutomationHostBridge.ACTION_TRACES -> handleTraces(req);
+            case AutomationHostBridge.ACTION_CAPTURE_PROBE -> host.captureService().handleProbe(req, host);
             case AutomationHostBridge.ACTION_TESTBENCH -> handleTestbench(req);
             case AutomationHostBridge.ACTION_ROLLBACK -> handleRollback();
             case AutomationHostBridge.ACTION_CAPTURE_RUN -> host.captureService().handleCaptureRun(req);
@@ -374,57 +374,6 @@ final class AutomationActionDispatcher {
             default -> {
                 out.addProperty("ok", false);
                 out.addProperty("error", "Unknown bookmark action: " + op);
-            }
-        }
-        return CompletableFuture.completedFuture(out.toString());
-    }
-
-    private CompletableFuture<String> handleTraces(JsonObject req) {
-        String op = optionalString(req, "action", "list");
-        if ("start".equals(op)) {
-            String name = optionalString(req, "name", "trace");
-            return host.startTraceRecordingAsync(name).thenApply(msg -> {
-                JsonObject out = new JsonObject();
-                out.addProperty("ok", msg.startsWith("Started"));
-                out.addProperty("message", msg);
-                return out.toString();
-            });
-        }
-        JsonObject out = new JsonObject();
-        switch (op) {
-            case "list" -> {
-                out.addProperty("ok", true);
-                out.add("traces", toJsonArray(host.listSavedTraces()));
-                out.addProperty("mode", host.tracePlayer().mode().name());
-            }
-            case "stop" -> {
-                String msg = host.stopTraceRecording();
-                out.addProperty("ok", msg.startsWith("Saved"));
-                out.addProperty("message", msg);
-            }
-            case "play" -> {
-                String name = optionalString(req, "name", "");
-                boolean stepped = optionalBoolean(req, "stepped", false);
-                String msg = host.playTrace(name, stepped);
-                out.addProperty("ok", !msg.startsWith("Failed") && !msg.startsWith("Traces"));
-                out.addProperty("message", msg);
-            }
-            case "step" -> {
-                int count = Math.max(1, optionalInt(req, "count", 1));
-                out.addProperty("ok", true);
-                out.addProperty("message", host.stepTrace(count));
-            }
-            case "pause" -> {
-                host.tracePlayer().pause();
-                out.addProperty("ok", true);
-            }
-            case "resume" -> {
-                host.tracePlayer().resumeFullSpeed();
-                out.addProperty("ok", true);
-            }
-            default -> {
-                out.addProperty("ok", false);
-                out.addProperty("error", "Unknown trace action: " + op);
             }
         }
         return CompletableFuture.completedFuture(out.toString());

@@ -298,6 +298,11 @@ public final class RecordingRenderGraphCommandSink implements RenderGraphCommand
         throw new AssertionError("No DISPATCH command recorded for pass " + passId);
     }
 
+    /** Returns all recorded image barriers emitted under {@code passId}. */
+    public List<RecordedImageBarrier> imageBarriersBefore(String passId) {
+        return List.copyOf(imageBarriersByPass.getOrDefault(passId, List.of()));
+    }
+
     /**
      * Returns the first recorded image barrier for {@code resource} emitted before {@code passId}.
      */

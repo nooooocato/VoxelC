@@ -78,6 +78,10 @@ public final class PoseLockState {
     private volatile boolean locked;
     private volatile PoseSpec activePose;
     private volatile float frozenElapsedSeconds;
+    private volatile PoseSpec motionBasePose;
+    private volatile float motionYawStep, motionPitchStep, motionDx, motionDy, motionDz;
+    private volatile int motionTotalFrames, motionCursor;
+    private volatile boolean motionActive;
 
     /**
      * Engages deterministic pose lock with {@code pose}.
@@ -94,10 +98,71 @@ public final class PoseLockState {
         this.locked = true;
     }
 
-    /** Releases the active pose lock. */
+    /** Releases the active pose lock and stops any active per-frame motion sweep. */
     public void unlock() {
+        this.motionActive = false;
+        this.motionBasePose = null;
         this.locked = false;
         this.activePose = null;
+    }
+
+    /** Starts a deterministic per-render-frame motion program anchored at {@code basePose}. */
+    public synchronized void startMotion(
+            PoseSpec basePose, float yawDegPerFrame, float pitchDegPerFrame,
+            float dx, float dy, float dz, int totalFrames) {
+        Objects.requireNonNull(basePose, "basePose");
+        this.motionBasePose = basePose;
+        this.motionYawStep = yawDegPerFrame;
+        this.motionPitchStep = pitchDegPerFrame;
+        this.motionDx = dx;
+        this.motionDy = dy;
+        this.motionDz = dz;
+        this.motionTotalFrames = Math.max(1, totalFrames);
+        this.motionCursor = 0;
+        this.motionActive = true;
+        this.activePose = basePose;
+        this.frozenElapsedSeconds = 0.0f;
+        this.locked = true;
+    }
+
+    /** @return {@code true} while per-render-frame probe motion stepping is active. */
+    public boolean isMotionActive() {
+        return motionActive;
+    }
+
+    /** @return current 0-based frame cursor of the active motion program. */
+    public int motionFrameCursor() {
+        return motionCursor;
+    }
+
+    /** Advances the active motion program by one render frame and updates deterministic elapsed time. */
+    public synchronized PoseSpec stepRenderFrame() {
+        if (!motionActive || motionBasePose == null) {
+            return activePose;
+        }
+        int k = Math.min(motionCursor, motionTotalFrames - 1);
+        motionCursor++;
+        PoseSpec b = motionBasePose;
+        float pitch = Math.max(-90.0f, Math.min(90.0f, b.pitch() + k * motionPitchStep));
+        PoseSpec stepped = new PoseSpec(
+                b.x() + k * motionDx, b.y() + k * motionDy, b.z() + k * motionDz,
+                b.yaw() + k * motionYawStep, pitch,
+                b.fov(), b.cameraType(), b.timeOfDay(), b.weather(), b.tickFreeze(), k / 60.0f,
+                b.dimension(), b.biome(), b.immersion(), b.statusEffects());
+        this.activePose = stepped;
+        this.frozenElapsedSeconds = k / 60.0f;
+        return stepped;
+    }
+
+    /** Ends per-render-frame motion stepping and restores {@code activePose} to {@code motionBasePose}. */
+    public synchronized void stopMotion() {
+        this.motionActive = false;
+        if (this.motionBasePose != null) {
+            this.activePose = this.motionBasePose;
+            this.frozenElapsedSeconds = this.motionBasePose.frozenElapsedSeconds() != null
+                    ? this.motionBasePose.frozenElapsedSeconds() : 0.0f;
+            this.motionBasePose = null;
+        }
     }
 
     /** @return {@code true} when deterministic Pose Lock is currently engaged. */

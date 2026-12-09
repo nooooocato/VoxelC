@@ -50,8 +50,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final WorldPuppetController puppetController;
     private final RenderTestbenchBuilder testbenchBuilder;
     private final BookmarkStore bookmarkStore;
-    private final TickTraceRecorder traceRecorder;
-    private final TickTracePlayer tracePlayer;
     private final ClientCaptureService captureService;
     private final ClientPixelXRayService pixelXRayService;
     private final ClientReproExportService reproExportService;
@@ -127,24 +125,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (!bootConfig.isFlatPreset()) {
             this.bookmarkStore.seedMissing(AutoTestWorldCreator.defaultTerrainBookmarks());
         }
-        this.traceRecorder = gameDir != null ? new TickTraceRecorder(gameDir) : null;
-        this.tracePlayer = new TickTracePlayer(new TickTracePlayer.PlaybackSink() {
-            @Override
-            public void rollbackBeforeReplay() {
-                puppetController.rollbackAll();
-                steadyCoordinator.markWorldMutated();
-            }
-
-            @Override
-            public void applyTickFrame(TickTraceRecorder.TickFrame frame) {
-                puppetController.applyPoseLock(PoseLockState.PoseSpec.simple(
-                        frame.x(), frame.y(), frame.z(), frame.yaw(), frame.pitch()));
-                if (!frame.heldItem().isBlank() && !"minecraft:air".equals(frame.heldItem())) {
-                    puppetController.equipItem(frame.heldItem());
-                }
-                steadyCoordinator.markWorldMutated();
-            }
-        });
         this.captureService = new ClientCaptureService(
                 gameDir, this.controlController, this.framePipeline, this.steadyCoordinator, this.vvlTracker);
         this.pixelXRayService = new ClientPixelXRayService(
@@ -212,15 +192,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return mc.submit(() -> saveCurrentBookmark(mc, name));
     }
 
-    /** Starts recording a named tick trace on the Minecraft render thread. */
-    public CompletableFuture<String> startTraceRecordingAsync(String name) {
-        Minecraft mc = safeMinecraft();
-        if (mc == null || mc.isSameThread()) {
-            return CompletableFuture.completedFuture(startTraceRecording(mc, name));
-        }
-        return mc.submit(() -> startTraceRecording(mc, name));
-    }
-
     /** Serializes a mutating in-game {@code /voxelc} client command through {@link StatefulActionMutex}. */
     CompletableFuture<String> runCommandMutationAsync(
             String actionName, java.util.function.Supplier<CompletableFuture<String>> task) {
@@ -279,68 +250,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 : "Failed scenario '" + preset.id() + "': " + res.message();
     }
 
-    /** Starts recording a named tick trace. */
-    public String startTraceRecording(Minecraft mc, String name) {
-        if (traceRecorder == null || mc == null || mc.player == null) {
-            return "Cannot start trace recording: world/gameDir unavailable";
-        }
-        PoseLockState.PoseSpec startPose = PoseLockState.PoseSpec.simple(
-                mc.player.getX(), mc.player.getY(), mc.player.getZ(),
-                mc.player.getYRot(), mc.player.getXRot());
-        traceRecorder.startRecording(name, startPose, resolveActiveWorldName(mc));
-        return "Started recording trace '" + traceRecorder.activeTraceName() + "'";
-    }
-
-    /** Stops and saves the active tick trace recording. */
-    public String stopTraceRecording() {
-        if (traceRecorder == null || !traceRecorder.isRecording()) {
-            return "No active trace recording";
-        }
-        try {
-            Path file = traceRecorder.stopRecording();
-            return "Saved trace to " + file.getFileName();
-        } catch (IOException e) {
-            return "Failed saving trace: " + e.getMessage();
-        }
-    }
-
-    /** Toggles tick trace recording on {@code Shift+F6}. */
-    public void toggleTraceRecording(Minecraft mc) {
-        if (traceRecorder == null) {
-            return;
-        }
-        if (traceRecorder.isRecording()) {
-            stopTraceRecording();
-        } else {
-            startTraceRecording(mc, "trace_" + (System.currentTimeMillis() / 1_000L));
-        }
-    }
-
-    /** Plays or loads a saved tick trace by {@code name}. */
-    public String playTrace(String name, boolean stepped) {
-        if (gameDir == null) {
-            return "Traces unavailable (no gameDir)";
-        }
-        try {
-            TickTraceRecorder.TraceRecording rec =
-                    TickTraceRecorder.loadTrace(TickTraceRecorder.traceFilePath(gameDir, name));
-            if (stepped) {
-                tracePlayer.startStepped(rec);
-                return "Loaded stepped trace '" + name + "' (" + rec.frames().size() + " ticks)";
-            }
-            tracePlayer.startPlaying(rec);
-            return "Playing trace '" + name + "' (" + rec.frames().size() + " ticks)";
-        } catch (IOException e) {
-            return "Failed loading trace '" + name + "': " + e.getMessage();
-        }
-    }
-
-    /** Advances active stepped trace by {@code count} ticks. */
-    public String stepTrace(int count) {
-        tracePlayer.stepFrames(count);
-        return "Stepping " + count + " ticks (mode=" + tracePlayer.mode() + ")";
-    }
-
     /** Builds the 5-station testbench at default origin and registers preset bookmarks. */
     public String buildDefaultTestbenchSummary() {
         RenderTestbenchBuilder.BuildResult res = testbenchBuilder.buildAt(0, defaultTestbenchOriginY(), 0);
@@ -363,11 +272,17 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 : "Rollback failed: " + res.error();
     }
 
-    /** Re-asserts zero residual {@code partialTick} motion at world-render entry while Pose Lock is engaged. */
+    /** Advances per-render-frame probe motion &amp; re-asserts Pose Lock before world rendering. */
     public void onBeginWorldRender() {
-        if (!closed) {
-            puppetController.maintainPoseLockTick();
+        if (closed) {
+            return;
         }
+        PoseLockState poseState = puppetController.poseLockState();
+        if (poseState.isMotionActive()) {
+            poseState.stepRenderFrame();
+            captureService.onProbeRenderFrame(safeMinecraft(), this);
+        }
+        puppetController.maintainPoseLockTick();
     }
 
     @Override
@@ -421,13 +336,6 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 cachedWorldLoaded,
                 cachedBlockingScreenClass,
                 hostClientPort.isWindowIconified());
-        if (traceRecorder != null && traceRecorder.isRecording() && mc.player != null) {
-            traceRecorder.recordTick(
-                    mc.player.getX(), mc.player.getY(), mc.player.getZ(),
-                    mc.player.getYRot(), mc.player.getXRot(),
-                    currentHeldItemId(mc), List.of());
-        }
-        tracePlayer.onClientTick();
         puppetController.maintainPoseLockTick();
     }
 
@@ -447,6 +355,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             vvlTracker.attachDebugMessengerIfSupported(vkDevice);
         }
         refreshClientSnapshot(mc);
+        captureService.recordFrameUploadFlag(uploadedThisFrame);
         FrameContext ctx = framePipeline.frameContext();
         int effectiveTerrainPending = controlController.viewMode().isEnabled() ? terrainPendingCount() : 0;
         steadyCoordinator.onWorldFrameCompleted(new SteadyFrameCoordinator.FrameConvergenceSample(
@@ -565,16 +474,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return shaderManager;
     }
 
-    TickTracePlayer tracePlayer() {
-        return tracePlayer;
+    int currentTerrainPendingCount() {
+        return terrainPendingCount();
     }
 
     boolean isTerrainReadyForTakeover() {
         return framePipeline.isTerrainReadyForTakeover();
-    }
-
-    List<String> listSavedTraces() {
-        return gameDir != null ? TickTraceRecorder.listTraceNames(gameDir) : List.of();
     }
 
     ShaderReloadPrecheck buildReloadPrecheck() {

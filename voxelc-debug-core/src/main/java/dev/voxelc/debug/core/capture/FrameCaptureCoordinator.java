@@ -26,6 +26,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     public static final int DEFAULT_COMPLETION_DELAY_FRAMES = 3;
 
     private final CaptureStagingPool stagingPool;
+    private final TemporalBurstRecorder temporalBurstRecorder;
     private final FrameCaptureCommandSink captureSink;
     private final FrameCaptureCommandSink.VulkanCopyRecorder vulkanCopyRecorder =
             new FrameCaptureCommandSink.VulkanCopyRecorder();
@@ -54,6 +55,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             throw new IllegalArgumentException("completionDelayFrames must be >= 0: " + completionDelayFrames);
         }
         this.stagingPool = new CaptureStagingPool(stagingOps, Math.max(1, completionDelayFrames));
+        this.temporalBurstRecorder = new TemporalBurstRecorder(stagingOps, Math.max(1, completionDelayFrames));
         this.captureSink = new FrameCaptureCommandSink(stagingPool);
         this.completionDelayFrames = completionDelayFrames;
     }
@@ -75,6 +77,11 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
         return hasArmed;
     }
 
+    /** @return shared single-slab {@link TemporalBurstRecorder} reusing the same VMA allocator. */
+    public TemporalBurstRecorder temporalBurstRecorder() {
+        return temporalBurstRecorder;
+    }
+
     /** @return {@code true} if any capture session is awaiting N+3 GPU completion. */
     public boolean hasInFlightCapture() {
         return hasInFlight;
@@ -85,6 +92,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
      * and drains expired staging buffers from {@link CaptureStagingPool}. Zero allocations when idle.
      */
     public void pollCompleted(long currentFrameIndex) {
+        temporalBurstRecorder.pollCompleted(currentFrameIndex);
         if (!hasInFlight && !hasRetiredStaging) {
             return;
         }
@@ -142,6 +150,24 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             ViewportSizing sizing,
             ComputeOutputTarget target
     ) {
+        beginWorldFrame(frameIndex, cmd, runtime, sizing, target, null);
+    }
+
+    /** Production World-frame entry point supporting both cold-path captures and zero-stall temporal bursts. */
+    public void beginWorldFrame(
+            long frameIndex,
+            VkCommandBuffer cmd,
+            VmaVulkanRuntime runtime,
+            ViewportSizing sizing,
+            ComputeOutputTarget target,
+            TemporalBurstRecorder.FrameTelemetrySupplier burstTelemetry
+    ) {
+        if (temporalBurstRecorder.isRecording()) {
+            vulkanCopyRecorder.bind(cmd, null);
+            temporalBurstRecorder.bindLiveFrame(frameIndex, sizing, target, vulkanCopyRecorder, burstTelemetry);
+            runtime.setPassBoundaryCaptureHook(temporalBurstRecorder.captureHook());
+            return;
+        }
         if (!hasArmed) {
             return;
         }
@@ -162,6 +188,10 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
     /** Production World-frame completion point detaching the capture hook and moving the session in-flight. */
     public void endWorldFrame(long frameIndex, VmaVulkanRuntime runtime) {
         if (activeFrameSession == null || !activeFrameSession.isBoundToFrame(frameIndex)) {
+            if (temporalBurstRecorder.isBusy()) {
+                runtime.setPassBoundaryCaptureHook(null);
+                vulkanCopyRecorder.unbind();
+            }
             return;
         }
         runtime.setPassBoundaryCaptureHook(null);
@@ -308,6 +338,7 @@ public final class FrameCaptureCoordinator implements AutoCloseable {
             }
             inFlightSessions.clear();
             activeFrameSession = null;
+            temporalBurstRecorder.close();
             hasArmed = false;
             hasInFlight = false;
             hasRetiredStaging = false;

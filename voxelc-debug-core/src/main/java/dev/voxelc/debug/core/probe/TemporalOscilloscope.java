@@ -39,17 +39,23 @@ public final class TemporalOscilloscope {
     ) {
     }
 
-    /** Zero-copy view into one burst frame's RGBA8 color and R32F reversed-Z depth planes. */
+    /** Zero-copy view into one burst frame's color ({@code colorBpp} 4=RGBA8 or 8=RGBA16F) and R32F depth planes. */
     public record FrameSample(
             int burstIndex,
             int width,
             int height,
             ByteBuffer colorBuf,
             int colorOffset,
+            int colorBpp,
             ByteBuffer depthBuf,
             int depthOffset,
             FrameMeta meta
     ) {
+        /** Convenience constructor for 4-byte {@code RGBA8} color buffers. */
+        public FrameSample(int burstIndex, int width, int height, ByteBuffer colorBuf, int colorOffset,
+                           ByteBuffer depthBuf, int depthOffset, FrameMeta meta) {
+            this(burstIndex, width, height, colorBuf, colorOffset, 4, depthBuf, depthOffset, meta);
+        }
     }
 
     /** Aggregated temporal probe verdict and deterministic frame-statistics digest. */
@@ -267,11 +273,11 @@ public final class TemporalOscilloscope {
             double rgbErr = 0.0;
             int dMis = 0;
             for (int p = 0; p < pxCount; p++) {
-                int o1 = f.colorOffset() + (p << 2);
-                int o2 = ref.colorOffset() + (p << 2);
-                rgbErr += Math.abs((f.colorBuf().get(o1) & 0xFF) - (ref.colorBuf().get(o2) & 0xFF))
-                        + Math.abs((f.colorBuf().get(o1 + 1) & 0xFF) - (ref.colorBuf().get(o2 + 1) & 0xFF))
-                        + Math.abs((f.colorBuf().get(o1 + 2) & 0xFF) - (ref.colorBuf().get(o2 + 2) & 0xFF));
+                int rgb1 = rgb8At(f, p);
+                int rgb2 = rgb8At(ref, p);
+                rgbErr += Math.abs(((rgb1 >>> 16) & 0xFF) - ((rgb2 >>> 16) & 0xFF))
+                        + Math.abs(((rgb1 >>> 8) & 0xFF) - ((rgb2 >>> 8) & 0xFF))
+                        + Math.abs((rgb1 & 0xFF) - (rgb2 & 0xFF));
                 float z1 = depthAt(f, p);
                 float z2 = depthAt(ref, p);
                 if ((z1 > Z_EPS) != (z2 > Z_EPS) || Math.abs(z1 - z2) > 1e-3f) {
@@ -332,13 +338,35 @@ public final class TemporalOscilloscope {
         return Float.intBitsToFloat(bits);
     }
 
-    private static int lumaAt(FrameSample f, int pixelIndex) {
-        int off = f.colorOffset() + (pixelIndex << 2);
+    /** Decodes pixel {@code pixelIndex} to packed {@code 0xFFRRGGBB} (supports RGBA8 and HDR RGBA16F). */
+    public static int rgb8At(FrameSample f, int pixelIndex) {
         ByteBuffer cb = f.colorBuf();
-        int r = cb.get(off) & 0xFF;
-        int g = cb.get(off + 1) & 0xFF;
-        int b = cb.get(off + 2) & 0xFF;
-        return (77 * r + 150 * g + 29 * b) >>> 8;
+        if (f.colorBpp() == 8) {
+            int off = f.colorOffset() + (pixelIndex << 3);
+            int r = halfToByte(readShortLe(cb, off));
+            int g = halfToByte(readShortLe(cb, off + 2));
+            int b = halfToByte(readShortLe(cb, off + 4));
+            return 0xFF000000 | (r << 16) | (g << 8) | b;
+        }
+        int off = f.colorOffset() + (pixelIndex << 2);
+        return 0xFF000000 | ((cb.get(off) & 0xFF) << 16) | ((cb.get(off + 1) & 0xFF) << 8) | (cb.get(off + 2) & 0xFF);
+    }
+
+    private static short readShortLe(ByteBuffer bb, int off) {
+        return bb.order() == ByteOrder.LITTLE_ENDIAN
+                ? bb.getShort(off)
+                : (short) ((bb.get(off) & 0xFF) | ((bb.get(off + 1) & 0xFF) << 8));
+    }
+
+    private static int halfToByte(short h) {
+        float v = Float.float16ToFloat(h);
+        if (!Float.isFinite(v) || v <= 0f) return 0;
+        return Math.min(255, (int) (Math.min(1f, v) * 255f + 0.5f));
+    }
+
+    private static int lumaAt(FrameSample f, int pixelIndex) {
+        int rgb = rgb8At(f, pixelIndex);
+        return (77 * ((rgb >>> 16) & 0xFF) + 150 * ((rgb >>> 8) & 0xFF) + 29 * (rgb & 0xFF)) >>> 8;
     }
 
     private static String computeStatsHash(List<FrameSample> frames) {

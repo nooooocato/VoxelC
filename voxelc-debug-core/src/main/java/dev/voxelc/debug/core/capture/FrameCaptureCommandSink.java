@@ -54,6 +54,12 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                 int aspectMask
         );
 
+        /** Copies a single image mip level into {@code dstBuffer} at {@code dstOffset} (zero-alloc burst readback). */
+        default void copyImageSingleMipToBuffer(
+                long srcImage, int srcLayout, long dstBuffer, long dstOffset,
+                int mipLevel, int mipW, int mipH, int aspectMask) {
+        }
+
         /** Optional cold-path hook for per-pass World + Hand hardware GPU timestamps. */
         default void onPassTimestamp(String passId, boolean begin, boolean isHand) {
         }
@@ -129,6 +135,24 @@ public final class FrameCaptureCommandSink implements PassBoundaryCaptureHook {
                     offset += (long) mipW * mipH * bytesPerTexel;
                 }
                 VK10.vkCmdCopyImageToBuffer(cmd, srcImage, srcLayout, dstBuffer, regions);
+            }
+        }
+
+        @Override
+        public void copyImageSingleMipToBuffer(
+                long srcImage, int srcLayout, long dstBuffer, long dstOffset,
+                int mipLevel, int mipW, int mipH, int aspectMask) {
+            if (cmd == null || srcImage == 0L || dstBuffer == 0L || mipW <= 0 || mipH <= 0) {
+                return;
+            }
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+                VkBufferImageCopy r = region.get(0);
+                r.bufferOffset(dstOffset).bufferRowLength(0).bufferImageHeight(0);
+                r.imageSubresource().aspectMask(aspectMask).mipLevel(mipLevel).baseArrayLayer(0).layerCount(1);
+                r.imageOffset().set(0, 0, 0);
+                r.imageExtent().set(mipW, mipH, 1);
+                VK10.vkCmdCopyImageToBuffer(cmd, srcImage, srcLayout, dstBuffer, region);
             }
         }
     }

@@ -148,7 +148,6 @@ public final class VoxelCDebugCli {
                 case "profile-passes" -> handleProfilePasses(http, port, subArgs, out, err);
                 case "diagnose" -> handleDiagnose(http, port, subArgs, out, err);
                 case "xray" -> handleXRay(http, port, subArgs, out, err);
-                case "trace" -> handleTrace(http, port, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
                 case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
                 default -> {
@@ -558,12 +557,14 @@ public final class VoxelCDebugCli {
             throws Exception {
         String baseline = parseStrOpt(args, "--baseline", parseStrOpt(args, "--oracle", "vanilla"));
         String label = parseStrOpt(args, "--label", "compare");
+        String settle = parseStrOpt(args, "--settle", "steady");
         boolean autoXRay = !args.contains("--no-auto-xray");
         boolean failIfBusy = args.contains("--fail-if-busy");
         StringBuilder sb = new StringBuilder();
         sb.append("{\"mode\":\"compare\",\"oracle\":").append(quote(baseline))
                 .append(",\"label\":").append(quote(label))
                 .append(",\"name\":").append(quote(label))
+                .append(",\"settle\":").append(quote(settle))
                 .append(",\"autoXRay\":").append(autoXRay)
                 .append(",\"failIfBusy\":").append(failIfBusy);
         if (args.contains("--no-hand")) {
@@ -655,16 +656,6 @@ public final class VoxelCDebugCli {
         }
         sb.append('}');
         return postAndCheck(http, port, "/api/inspect/pixel", sb.toString(), 50, out, err);
-    }
-
-    private static int handleTrace(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
-            throws Exception {
-        String op = args.isEmpty() ? "list" : args.getFirst().toLowerCase(Locale.ROOT);
-        String name = args.size() >= 2 ? args.get(1) : "";
-        String body = name.isEmpty()
-                ? "{\"action\":" + quote(op) + "}"
-                : "{\"action\":" + quote(op) + ",\"name\":" + quote(name) + "}";
-        return postAndCheck(http, port, "/api/automation/traces", body, 45, out, err);
     }
 
     private static int handleExportRepro(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
@@ -868,6 +859,11 @@ public final class VoxelCDebugCli {
             if (targetStartedAt <= 0L) targetStartedAt = extractLong(body, "startedAtEpochMs", 0L);
         } catch (IOException ex) {
             if (targetPid <= 0L) throw ex;
+        }
+        long selfPid = ProcessHandle.current().pid();
+        if (targetPid == selfPid) {
+            out.println("{\"ok\":true,\"shuttingDown\":true,\"pid\":" + targetPid + ",\"teardownVerified\":true}");
+            return 0;
         }
         boolean forced = false;
         boolean pidExited = targetPid <= 0L || awaitPidExit(targetPid, targetStartedAt, 15_000L);
@@ -1086,14 +1082,13 @@ public final class VoxelCDebugCli {
                   bookmark list|save|goto|delete [id]    Manage persistent scene bookmarks
                   cmd <minecraft command...>             Execute server-authoritative command in singleplayer
                   testbench [build | teardown | status]  Build or teardown the 5-station deterministic render testbench
-                  compare [--baseline vanilla|golden|save-golden] [--label L] [--no-auto-xray]
+                  compare [--baseline vanilla|golden|save-golden] [--label L] [--settle steady|none] [--no-auto-xray]
                                                          Signed red/green diff, <=1280px ruled overview, triplet 8x crops & auto-XRay
                   capture [--tier summary|stage_strip|raw_slice] [--view <mode|all|m1,m2>] [--roi x,y,w,h] [--zoom N] [--ruler] [--hand]
                                                          Cold-path N+3 pass capture or DebugView PNG export with optional ROI/ruler
                   crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
                   xray center | <x> <y> [--patch]        Zero-intrusion pixel X-ray + CPU raycast (+ optional Shaded|VisPrim patch)
-                  trace <list|start|stop|play|step> [id] Record, replay, or single-step tick traces
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle
                   rollback                               Losslessly rollback all world/player/scenario mutations

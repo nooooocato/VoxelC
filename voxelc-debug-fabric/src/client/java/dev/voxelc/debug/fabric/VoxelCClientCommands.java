@@ -1,6 +1,5 @@
 package dev.voxelc.debug.fabric;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -12,7 +11,7 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * Registers Fabric client commands ({@code /voxelc bookmark|trace|testbench|scenario|rollback})
+ * Registers Fabric client commands ({@code /voxelc bookmark|testbench|scenario|rollback})
  * delegating mutating actions through {@link ClientAutomationController}'s
  * {@link StatefulActionMutex} so chat commands never interleave with HTTP/CLI automation.
  */
@@ -62,34 +61,6 @@ public final class VoxelCClientCommands {
                                                             ctrl -> ctrl.bookmarkStore().delete(name)
                                                                     ? "Deleted bookmark: " + name
                                                                     : "Bookmark not found: " + name);
-                                                }))))
-                        .then(ClientCommands.literal("trace")
-                                .then(ClientCommands.literal("start")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
-                                                .executes(ctx -> {
-                                                    String name = StringArgumentType.getString(ctx, "name");
-                                                    return runSerializedAsync(
-                                                            ctx.getSource(), controllerSupplier.get(), "trace.start",
-                                                            ctrl -> ctrl.startTraceRecordingAsync(name));
-                                                })))
-                                .then(ClientCommands.literal("stop").executes(ctx -> runSerialized(
-                                        ctx.getSource(), controllerSupplier.get(), "trace.stop",
-                                        ClientAutomationController::stopTraceRecording)))
-                                .then(ClientCommands.literal("play")
-                                        .then(ClientCommands.argument("name", StringArgumentType.word())
-                                                .executes(ctx -> {
-                                                    String name = StringArgumentType.getString(ctx, "name");
-                                                    return runSerialized(
-                                                            ctx.getSource(), controllerSupplier.get(), "trace.play",
-                                                            ctrl -> ctrl.playTrace(name, false));
-                                                })))
-                                .then(ClientCommands.literal("step")
-                                        .then(ClientCommands.argument("count", IntegerArgumentType.integer(1, 1000))
-                                                .executes(ctx -> {
-                                                    int count = IntegerArgumentType.getInteger(ctx, "count");
-                                                    return runSerialized(
-                                                            ctx.getSource(), controllerSupplier.get(), "trace.step",
-                                                            ctrl -> ctrl.stepTrace(count));
                                                 }))))
                         .then(ClientCommands.literal("testbench")
                                 .then(ClientCommands.literal("build").executes(ctx -> runSerialized(

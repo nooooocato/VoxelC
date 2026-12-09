@@ -95,7 +95,7 @@ final class AutomationHttpEndpointsTest {
                     new String[]{"/api/automation/command", AutomationHostBridge.ACTION_COMMAND},
                     new String[]{"/api/automation/world-action", AutomationHostBridge.ACTION_WORLD_ACTION},
                     new String[]{"/api/automation/bookmarks", AutomationHostBridge.ACTION_BOOKMARKS},
-                    new String[]{"/api/automation/traces", AutomationHostBridge.ACTION_TRACES},
+                    new String[]{"/api/capture/probe", AutomationHostBridge.ACTION_CAPTURE_PROBE},
                     new String[]{"/api/automation/testbench", AutomationHostBridge.ACTION_TESTBENCH},
                     new String[]{"/api/automation/rollback", AutomationHostBridge.ACTION_ROLLBACK},
                     new String[]{"/api/capture/run", AutomationHostBridge.ACTION_CAPTURE_RUN},

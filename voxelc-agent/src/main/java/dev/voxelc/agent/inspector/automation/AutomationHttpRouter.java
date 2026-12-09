@@ -77,8 +77,8 @@ public final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_BOOKMARKS, defaultTimeout);
                 yield true;
             }
-            case "/api/automation/traces" -> {
-                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_TRACES, defaultTimeout);
+            case "/api/capture/probe" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_CAPTURE_PROBE, captureTimeout);
                 yield true;
             }
             case "/api/automation/testbench" -> {

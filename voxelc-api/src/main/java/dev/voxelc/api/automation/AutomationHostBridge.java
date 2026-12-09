@@ -32,8 +32,8 @@ public interface AutomationHostBridge {
     String ACTION_WORLD_ACTION = "worldAction";
     /** Action name for scene bookmark management. */
     String ACTION_BOOKMARKS = "bookmarks";
-    /** Action name for deterministic tick-trace recording and stepped replay. */
-    String ACTION_TRACES = "traces";
+    /** Action name for zero-stall single-slab temporal probe bursts. */
+    String ACTION_CAPTURE_PROBE = "captureProbe";
     /** Action name for deterministic 5-station render testbench construction. */
     String ACTION_TESTBENCH = "testbench";
     /** Action name for full-state undo snapshot rollback. */

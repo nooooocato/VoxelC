@@ -20,8 +20,12 @@ import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.capture.ImageRoiAndGridComposer;
 import dev.voxelc.debug.core.capture.PassArtifactDecoder;
 import dev.voxelc.debug.core.capture.VisualDiffOracle;
+import dev.voxelc.debug.core.capture.TemporalBurstRecorder;
+import dev.voxelc.debug.core.probe.ProbeSpec;
+import dev.voxelc.debug.core.probe.TemporalOscilloscope;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import dev.voxelc.debug.fabric.xray.PixelXRayJsonFormatter;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -66,6 +70,12 @@ public final class ClientCaptureService {
     private final Path capturesRoot;
     private final boolean syncValCaptureDisabled = Boolean.getBoolean("voxelc.syncVal.captureDisabled");
     private volatile FrameCaptureCoordinator captureCoordinator;
+    private volatile ViewportSizing lastSizing;
+    private volatile ComputeOutputTarget lastTarget;
+    private volatile boolean lastUploadedThisFrame;
+    private volatile ProbeSpec pendingTriggerSpec;
+    private volatile boolean triggerFired;
+    private volatile ClientAutomationController activeProbeHost;
 
     public ClientCaptureService(
             Path gameDir,
@@ -100,10 +110,12 @@ public final class ClientCaptureService {
             @Override
             public void onBeforeWorldFrame(long frameIndex, VkCommandBuffer cmd, VmaVulkanRuntime runtime,
                     ViewportSizing sizing, ComputeOutputTarget target) {
+                lastSizing = sizing;
+                lastTarget = target;
                 FrameCaptureCoordinator c = captureCoordinator;
                 if (c != null) {
                     c.pollCompleted(frameIndex);
-                    c.beginWorldFrame(frameIndex, cmd, runtime, sizing, target);
+                    c.beginWorldFrame(frameIndex, cmd, runtime, sizing, target, ClientCaptureService.this::snapshotBurstTelemetry);
                 }
             }
 
@@ -252,10 +264,16 @@ public final class ClientCaptureService {
                 ? Math.max(1, req.get("minSteadyFrames").getAsInt())
                 : SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES;
 
+        boolean settleSteady = !"none".equalsIgnoreCase(
+                req.has("settle") && !req.get("settle").isJsonNull() ? req.get("settle").getAsString().trim() : "steady");
         vvlTracker.pollLogFile();
         int vvlCheckpoint = vvlTracker.totalErrorCount();
 
-        return steadyCoordinator.awaitSteadyFrame(minFrames, false)
+        CompletableFuture<SteadyFrameCoordinator.SteadyFrameOutcome> readyFuture = settleSteady
+                ? steadyCoordinator.awaitSteadyFrame(minFrames, false)
+                : CompletableFuture.completedFuture(new SteadyFrameCoordinator.SteadyFrameOutcome(
+                        true, framePipeline.frameIndex(), 0, ""));
+        return readyFuture
                 .thenCompose(outcome -> {
                     if (!outcome.ok()) {
                         return CompletableFuture.failedFuture(
@@ -497,6 +515,185 @@ public final class ClientCaptureService {
         } catch (IOException ex) {
             return errorJson("COMPARE_FAILED", ex.getMessage());
         }
+    }
+
+    void recordFrameUploadFlag(boolean uploadedThisFrame) {
+        this.lastUploadedThisFrame = uploadedThisFrame;
+    }
+
+    /** Executes optional frame-indexed {@code triggerAction} during an active temporal probe. */
+    void onProbeRenderFrame(Minecraft mc, ClientAutomationController host) {
+        ProbeSpec spec = pendingTriggerSpec;
+        if (spec == null || triggerFired || spec.triggerAtFrame() < 0) {
+            return;
+        }
+        int cursor = host.puppetController().poseLockState().motionFrameCursor();
+        if (cursor < spec.triggerAtFrame()) {
+            return;
+        }
+        triggerFired = true;
+        String act = spec.triggerAction().toLowerCase(Locale.ROOT);
+        String arg = spec.triggerArg();
+        switch (act) {
+            case "reload" -> host.shaderManager().reloadShadersAndAwait(host.buildReloadPrecheck());
+            case "setview" -> {
+                try {
+                    controlController.setViewMode(DebugViewMode.valueOf(arg.toUpperCase(Locale.ROOT)));
+                } catch (IllegalArgumentException _) { }
+            }
+            case "teleport" -> {
+                if (!arg.isBlank()) host.gotoBookmark(arg);
+            }
+            case "place", "break" -> {
+                String[] parts = arg.split("\\s+");
+                if (parts.length >= 3) {
+                    try {
+                        int x = Integer.parseInt(parts[0]), y = Integer.parseInt(parts[1]), z = Integer.parseInt(parts[2]);
+                        String block = "break".equals(act) ? "minecraft:air" : (parts.length >= 4 ? parts[3] : "minecraft:stone");
+                        host.puppetController().placeBlock(x, y, z, block, false);
+                    } catch (NumberFormatException _) { }
+                }
+            }
+            default -> { }
+        }
+    }
+
+    /** Executes a zero-stall {@code <= 720p} single-slab temporal burst probe ({@code POST /api/capture/probe}). */
+    public CompletableFuture<String> handleProbe(JsonObject req, ClientAutomationController host) {
+        FrameCaptureCoordinator coordinator = captureCoordinator;
+        ViewportSizing sizing = lastSizing;
+        ComputeOutputTarget target = lastTarget;
+        if (coordinator == null || sizing == null || target == null) {
+            return CompletableFuture.completedFuture(
+                    errorJson("CAPTURE_UNAVAILABLE", "VoxelC GPU pipeline is not yet active"));
+        }
+        ProbeSpec spec;
+        try {
+            spec = ProbeSpec.fromJson(req.toString());
+            spec.validateDimensions(sizing.width(), sizing.height());
+        } catch (IllegalArgumentException ex) {
+            return CompletableFuture.completedFuture(errorJson("INVALID_PROBE_SPEC", ex.getMessage()));
+        }
+        CompletableFuture<Void> settleGate = "steady".equalsIgnoreCase(spec.settle())
+                ? steadyCoordinator.awaitSteadyFrame(SteadyFrameCoordinator.DEFAULT_MIN_STEADY_FRAMES, false)
+                        .thenAccept(_ -> { })
+                : CompletableFuture.completedFuture(null);
+        return settleGate.thenCompose(_ -> startProbeBurstAsync(spec, host, coordinator, sizing, target))
+                .exceptionally(ex -> errorJson("PROBE_FAILED", unwrapMessage(ex)));
+    }
+
+    private CompletableFuture<String> startProbeBurstAsync(
+            ProbeSpec spec, ClientAutomationController host, FrameCaptureCoordinator coordinator,
+            ViewportSizing sizing, ComputeOutputTarget target) {
+        Minecraft mc = Minecraft.getInstance();
+        DebugViewMode prevView = controlController.viewMode();
+        boolean[] wasLocked = new boolean[1];
+        PoseLockState poseState = host.puppetController().poseLockState();
+        CompletableFuture<TemporalBurstRecorder.BurstResult> armedFuture = new CompletableFuture<>();
+        Path outDir;
+        try {
+            outDir = captureDirectoryManager.allocateCaptureDirectory("probe_" + spec.label());
+        } catch (IOException ex) {
+            return CompletableFuture.failedFuture(ex);
+        }
+        mc.execute(() -> {
+            try {
+                try {
+                    DebugViewMode reqMode = DebugViewMode.valueOf(spec.viewMode());
+                    if (reqMode != prevView) controlController.setViewMode(reqMode);
+                } catch (IllegalArgumentException _) { }
+                wasLocked[0] = poseState.isLocked();
+                PoseLockState.PoseSpec base = poseState.activePose();
+                if (base == null && mc.player != null) {
+                    base = PoseLockState.PoseSpec.simple(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                            mc.player.getYRot(), mc.player.getXRot());
+                }
+                if (base != null) {
+                    poseState.startMotion(base, spec.yawDegPerFrame(), spec.pitchDegPerFrame(),
+                            spec.moveX(), spec.moveY(), spec.moveZ(), spec.frames());
+                }
+                this.activeProbeHost = host;
+                this.pendingTriggerSpec = spec;
+                this.triggerFired = false;
+                coordinator.temporalBurstRecorder().startBurst(spec, sizing, target, outDir)
+                        .whenComplete((res, err) -> {
+                            if (err != null) armedFuture.completeExceptionally(err);
+                            else armedFuture.complete(res);
+                        });
+            } catch (Throwable t) {
+                armedFuture.completeExceptionally(t);
+            }
+        });
+        return armedFuture.whenComplete((_, _) -> {
+            this.pendingTriggerSpec = null;
+            this.activeProbeHost = null;
+            poseState.stopMotion();
+            if (!wasLocked[0]) poseState.unlock();
+            mc.execute(() -> {
+                if (controlController.viewMode() != prevView) controlController.setViewMode(prevView);
+            });
+        }).thenApply(res -> formatProbeResponseJson(spec, host, outDir, res));
+    }
+
+    private TemporalOscilloscope.FrameMeta snapshotBurstTelemetry(int burstIndex, long frameIndex) {
+        Minecraft mc = Minecraft.getInstance();
+        long tick = mc != null && mc.level != null ? mc.level.getGameTime() : 0L;
+        float yaw = 0f, pitch = 0f, fov = 70f;
+        double px = 0, py = 0, pz = 0;
+        if (mc != null && mc.player != null) {
+            yaw = mc.player.getYRot();
+            pitch = mc.player.getXRot();
+            px = mc.player.getX();
+            py = mc.player.getY();
+            pz = mc.player.getZ();
+        }
+        if (mc != null && mc.options != null) {
+            fov = mc.options.fov().get();
+        }
+        ClientAutomationController host = activeProbeHost;
+        int pending = host != null ? host.currentTerrainPendingCount() : 0;
+        return new TemporalOscilloscope.FrameMeta(
+                frameIndex, tick, lastUploadedThisFrame, pending, yaw, pitch, fov, px, py, pz, 0f, 0f);
+    }
+
+    private String formatProbeResponseJson(
+            ProbeSpec spec, ClientAutomationController host, Path outDir, TemporalBurstRecorder.BurstResult res) {
+        vvlTracker.pollLogFile();
+        TemporalOscilloscope.Report rep = res.report();
+        boolean vvlClean = vvlTracker.voxelCErrorCount() == 0;
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", rep.passed() && vvlClean);
+        out.addProperty("passed", rep.passed() && vvlClean);
+        out.addProperty("label", spec.label());
+        out.addProperty("nonce", host.bootConfig().e2aNonce());
+        out.addProperty("pid", ProcessHandle.current().pid());
+        out.addProperty("startedAtEpochMs", host.instanceDiscovery().startedAtEpochMs());
+        out.addProperty("worldSeed", host.bootConfig().isFlatPreset() ? 0L : AutoTestWorldCreator.TERRAIN_WORLD_SEED);
+        out.addProperty("preset", host.bootConfig().autotestPreset());
+        out.addProperty("syncValEnabled", Boolean.getBoolean("voxelc.syncVal"));
+        out.addProperty("debugUtilsNamingActive", vvlTracker.isDebugUtilsNamingAvailable());
+        out.addProperty("vvlVoxelCErrorCount", vvlTracker.voxelCErrorCount());
+        out.addProperty("externalHostWarningCount", vvlTracker.externalHostWarningCount());
+        out.addProperty("frameCount", rep.frameCount());
+        out.addProperty("firstFrameIndex", res.firstFrameIndex());
+        out.addProperty("lastFrameIndex", res.lastFrameIndex());
+        out.addProperty("width", res.width());
+        out.addProperty("height", res.height());
+        out.addProperty("abaFlickerCount", rep.abaFlickerCount());
+        out.addProperty("rotationalHoleCount", rep.rotationalHoleCount());
+        out.addProperty("flashCount", rep.flashCount());
+        out.addProperty("steadyRefMae", rep.steadyRefMae());
+        out.addProperty("framesToConverge", rep.framesToConverge());
+        out.addProperty("statsHash", rep.statsHash());
+        out.addProperty("summary", rep.summary());
+        out.addProperty("outputDir", outDir.toString());
+        JsonArray flaggedArr = new JsonArray();
+        for (int idx : rep.flaggedFrames()) flaggedArr.add(idx);
+        out.add("flaggedFrames", flaggedArr);
+        JsonArray pngsArr = new JsonArray();
+        for (Path p : res.exportedPngs()) pngsArr.add(p.toString());
+        out.add("exportedPngs", pngsArr);
+        return out.toString();
     }
 
     private static CaptureRequest parseCaptureRequest(JsonObject req) {

@@ -59,10 +59,7 @@ public final class VoxelCDebugFabricExtension implements VoxelCDebugExtension {
             return;
         }
         if (debugKeybinds != null && client != null) {
-            debugKeybinds.poll(
-                    shiftHeld,
-                    () -> ctrl.quickSaveBookmark(client),
-                    () -> ctrl.toggleTraceRecording(client));
+            debugKeybinds.poll(() -> ctrl.quickSaveBookmark(client));
         }
         ctrl.onClientTick(client);
     }

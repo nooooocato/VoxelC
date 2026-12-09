@@ -449,20 +449,49 @@ public final class RuntimeResourceStateTracker {
             long prevAccess,
             boolean prevWasWrite
     ) {
+        restoreImageAfterReadback(sink, handles, res, prevLayout, prevStage, prevAccess, prevWasWrite, false);
+    }
+
+    /**
+     * Restores an image from {@code VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}; when {@code tailFragmentOnly}
+     * is {@code true} (frame-tail burst readback), narrows {@code SHADER_READ_ONLY_OPTIMAL} restores to
+     * {@code FRAGMENT_SHADER_BIT} and {@code GENERAL} restores to {@code COMPUTE_SHADER_BIT} to avoid
+     * {@code ALL_COMMANDS_BIT} stalls.
+     */
+    public void restoreImageAfterReadback(
+            RenderGraphCommandSink sink,
+            ResourceHandleTable handles,
+            EngineGraphResource res,
+            int prevLayout,
+            long prevStage,
+            long prevAccess,
+            boolean prevWasWrite,
+            boolean tailFragmentOnly
+    ) {
         int ord = res.ordinal();
         long handle = handles.handle(ord);
         if (handle == 0L || prevLayout == VK10.VK_IMAGE_LAYOUT_UNDEFINED) {
             return;
         }
-        // Cold-path layout restore is a write-like transition; make the restored layout visible to
-        // all subsequent commands so RAR-eliding readers at different stages/access masks stay safe.
         boolean invalidDstStage = prevStage == 0L
                 || prevStage == VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT
                 || prevStage == VK13.VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
-        long safeDstStage = invalidDstStage
-                ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
-                : (prevStage | VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-        long safeDstAccess = VK13.VK_ACCESS_2_MEMORY_READ_BIT | VK13.VK_ACCESS_2_MEMORY_WRITE_BIT;
+        long safeDstStage;
+        long safeDstAccess;
+        if (tailFragmentOnly && prevLayout == VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            safeDstStage = VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            safeDstAccess = VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        } else if (tailFragmentOnly) {
+            safeDstStage = VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            safeDstAccess = VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                    | VK13.VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                    | VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        } else {
+            safeDstStage = invalidDstStage
+                    ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                    : (prevStage | VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+            safeDstAccess = VK13.VK_ACCESS_2_MEMORY_READ_BIT | VK13.VK_ACCESS_2_MEMORY_WRITE_BIT;
+        }
         imgHandles[0] = handle;
         imgSrcStage[0] = VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         imgSrcAccess[0] = 0L;
@@ -477,8 +506,9 @@ public final class RuntimeResourceStateTracker {
                 1, imgHandles, imgSrcStage, imgSrcAccess, imgDstStage, imgDstAccess,
                 imgOldLayout, imgNewLayout, imgMipLevels, imgAspectMasks);
         imageLayout[ord] = prevLayout;
-        stageMask[ord] = invalidDstStage ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : prevStage;
-        accessMask[ord] = prevAccess;
+        stageMask[ord] = tailFragmentOnly ? safeDstStage
+                : (invalidDstStage ? VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : prevStage);
+        accessMask[ord] = tailFragmentOnly ? safeDstAccess : prevAccess;
         wasWrite[ord] = prevWasWrite;
         known[ord] = true;
         concurrentMode[ord] = null;

@@ -6,13 +6,13 @@ import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 /**
- * All-6-direction 2D greedy merger for unit axial Stream 1 quads (leaves shells, glass, etc.).
- * Preserves UV orientation via 4-bit {@code greedySpanU/V} in {@code StaticGeneralLodSidecar}.
+ * Zero-scratch-allocation 6-direction 2D greedy merger for unit axial Stream 1 quads
+ * (leaves shells, glass, etc.). Preserves UV orientation via 4-bit {@code greedySpanU/V}
+ * in {@code StaticGeneralLodSidecar}.
  */
 final class Stream1AxialGreedyMerger {
 
@@ -24,43 +24,88 @@ final class Stream1AxialGreedyMerger {
             | LodProfileLayout.ACTION_PLANE_COLLAPSE
             | LodProfileLayout.ACTION_CHAIN_STRETCH;
 
-    private record PlaneBucketKey(
-            int nAxis,
-            int uAxis,
-            boolean uPos,
-            int vAxis,
-            boolean vPos,
-            int sliceKey
-    ) {
+    private static final class MergeScratch {
+        final Stream1QuadList.Builder out = Stream1QuadList.builder(512);
+        int[] passthrough = new int[256];
+        int[] planeKeys = new int[64];
+        int[][] planeGrids = new int[64][];
+        int[] planeCounts = new int[64];
+        int[] htKeys = new int[128];
+        int[] htVals = new int[128];
+        int htMask = 127;
+        int planeCount;
+
+        MergeScratch() {
+            Arrays.fill(htVals, -1);
+        }
+
+        void reset() {
+            out.clear();
+            if (planeCount > 0) {
+                Arrays.fill(htVals, -1);
+                planeCount = 0;
+            }
+        }
+
+        int getOrCreatePlane(int packedKey) {
+            if ((planeCount + 1) * 10 >= htKeys.length * 7) {
+                rehash(htKeys.length * 2);
+            }
+            int idx = mix(packedKey) & htMask;
+            while (htVals[idx] >= 0) {
+                if (htKeys[idx] == packedKey) {
+                    return htVals[idx];
+                }
+                idx = (idx + 1) & htMask;
+            }
+            int pIdx = planeCount++;
+            if (pIdx >= planeKeys.length) {
+                int newLen = planeKeys.length * 2;
+                planeKeys = Arrays.copyOf(planeKeys, newLen);
+                planeGrids = Arrays.copyOf(planeGrids, newLen);
+                planeCounts = Arrays.copyOf(planeCounts, newLen);
+            }
+            planeKeys[pIdx] = packedKey;
+            planeCounts[pIdx] = 0;
+            int[] grid = planeGrids[pIdx];
+            if (grid == null) {
+                grid = new int[256];
+                planeGrids[pIdx] = grid;
+            }
+            Arrays.fill(grid, -1);
+            htKeys[idx] = packedKey;
+            htVals[idx] = pIdx;
+            return pIdx;
+        }
+
+        private void rehash(int newCap) {
+            htKeys = new int[newCap];
+            htVals = new int[newCap];
+            Arrays.fill(htVals, -1);
+            htMask = newCap - 1;
+            for (int i = 0; i < planeCount; i++) {
+                int k = planeKeys[i];
+                int idx = mix(k) & htMask;
+                while (htVals[idx] >= 0) {
+                    idx = (idx + 1) & htMask;
+                }
+                htKeys[idx] = k;
+                htVals[idx] = i;
+            }
+        }
+
+        private static int mix(int k) {
+            int h = k * 0x9E3779B9;
+            return h ^ (h >>> 16);
+        }
     }
 
-    private record MergeKey(
-            int packedMeta,
-            int packedColor,
-            int packedLight,
-            int bakedShadeOrAux,
-            int auxFlags,
-            int uvOrigU,
-            int uvOrigV,
-            int uvAxisUU,
-            int uvAxisUV,
-            int uvAxisVU,
-            int uvAxisVV,
-            int maskedLodMeta
-    ) {
-    }
-
-    private record CellEntry(
-            GeneralQuadLayout.GeneralQuad quad,
-            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar,
-            MergeKey key
-    ) {
-    }
+    private static final ThreadLocal<MergeScratch> SCRATCH = ThreadLocal.withInitial(MergeScratch::new);
 
     private Stream1AxialGreedyMerger() {
     }
 
-    /** In-place lockstep merge for mutable lists (avoids intermediate {@link Stream1QuadList} copies). */
+    /** In-place lockstep merge for mutable lists (zero intermediate map/key/grid heap allocations). */
     static void mergeInPlace(
             List<GeneralQuadLayout.GeneralQuad> quads,
             List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
@@ -69,72 +114,79 @@ final class Stream1AxialGreedyMerger {
             return;
         }
         int originalSize = quads.size();
-        Map<PlaneBucketKey, CellEntry[][]> planes = null;
-        List<CellEntry> passthrough = null;
-        for (int i = 0; i < originalSize; i++) {
-            GeneralQuadLayout.GeneralQuad q = quads.get(i);
-            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = sidecars.get(i);
-            PlaneBucketKey planeKey = null;
-            int gu = -1, gv = -1;
-            if (isEligible(q, sidecar, lodTable)) {
-                int uCode = unitAxisCode(q.edgeUX(), q.edgeUY(), q.edgeUZ());
-                int vCode = unitAxisCode(q.edgeVX(), q.edgeVY(), q.edgeVZ());
-                if (uCode >= 0 && vCode >= 0) {
-                    int uAxis = uCode >>> 1, vAxis = vCode >>> 1;
-                    if (uAxis != vAxis) {
-                        int nAxis = 3 - uAxis - vAxis;
-                        boolean uPos = (uCode & 1) != 0, vPos = (vCode & 1) != 0;
-                        float origU = axisComp(q.originX(), q.originY(), q.originZ(), uAxis);
-                        float origV = axisComp(q.originX(), q.originY(), q.originZ(), vAxis);
-                        float origN = axisComp(q.originX(), q.originY(), q.originZ(), nAxis);
-                        int ou = Math.round(origU), ov = Math.round(origV), sliceKey = Math.round(origN * 16.0f);
-                        if (Math.abs(origU - ou) <= EPS && Math.abs(origV - ov) <= EPS
-                                && Math.abs(origN * 16.0f - sliceKey) <= SLICE_EPS) {
-                            int cellU = uPos ? ou : (ou - 1), cellV = vPos ? ov : (ov - 1);
-                            if (cellU >= 0 && cellU < 16 && cellV >= 0 && cellV < 16) {
-                                gu = cellU; gv = cellV;
-                                planeKey = new PlaneBucketKey(nAxis, uAxis, uPos, vAxis, vPos, sliceKey);
+        MergeScratch sc = SCRATCH.get();
+        sc.reset();
+        int passCount = 0;
+        boolean anyMultiPlane = false;
+        try {
+            for (int i = 0; i < originalSize; i++) {
+                GeneralQuadLayout.GeneralQuad q = quads.get(i);
+                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = sidecars.get(i);
+                int packedKey = -1;
+                int gu = -1, gv = -1;
+                if (isEligible(q, sidecar, lodTable)) {
+                    int uCode = unitAxisCode(q.edgeUX(), q.edgeUY(), q.edgeUZ());
+                    int vCode = unitAxisCode(q.edgeVX(), q.edgeVY(), q.edgeVZ());
+                    if (uCode >= 0 && vCode >= 0) {
+                        int uAxis = uCode >>> 1, vAxis = vCode >>> 1;
+                        if (uAxis != vAxis) {
+                            int nAxis = 3 - uAxis - vAxis;
+                            boolean uPos = (uCode & 1) != 0, vPos = (vCode & 1) != 0;
+                            float origU = axisComp(q.originX(), q.originY(), q.originZ(), uAxis);
+                            float origV = axisComp(q.originX(), q.originY(), q.originZ(), vAxis);
+                            float origN = axisComp(q.originX(), q.originY(), q.originZ(), nAxis);
+                            int ou = Math.round(origU), ov = Math.round(origV), sliceKey = Math.round(origN * 16.0f);
+                            if (Math.abs(origU - ou) <= EPS && Math.abs(origV - ov) <= EPS
+                                    && Math.abs(origN * 16.0f - sliceKey) <= SLICE_EPS) {
+                                int cellU = uPos ? ou : (ou - 1), cellV = vPos ? ov : (ov - 1);
+                                if (cellU >= 0 && cellU < 16 && cellV >= 0 && cellV < 16) {
+                                    gu = cellU; gv = cellV;
+                                    packedKey = packPlaneKey(nAxis, uAxis, uPos, vAxis, vPos, sliceKey);
+                                }
                             }
                         }
                     }
                 }
+                if (packedKey == -1) {
+                    if (passCount >= sc.passthrough.length) {
+                        sc.passthrough = Arrays.copyOf(sc.passthrough, sc.passthrough.length * 2);
+                    }
+                    sc.passthrough[passCount++] = i;
+                    continue;
+                }
+                int pIdx = sc.getOrCreatePlane(packedKey);
+                int[] grid = sc.planeGrids[pIdx];
+                int cellIdx = (gv << 4) | gu;
+                if (grid[cellIdx] >= 0) {
+                    if (passCount >= sc.passthrough.length) {
+                        sc.passthrough = Arrays.copyOf(sc.passthrough, sc.passthrough.length * 2);
+                    }
+                    sc.passthrough[passCount++] = i;
+                    continue;
+                }
+                grid[cellIdx] = i;
+                if (++sc.planeCounts[pIdx] >= 2) {
+                    anyMultiPlane = true;
+                }
             }
-            if (planeKey == null) {
-                if (passthrough == null) passthrough = new ArrayList<>();
-                passthrough.add(new CellEntry(q, sidecar, null));
-                continue;
+            if (sc.planeCount == 0 || !anyMultiPlane) {
+                return;
             }
-            if (planes == null) planes = new HashMap<>();
-            CellEntry[][] grid = planes.computeIfAbsent(planeKey, _ -> new CellEntry[16][16]);
-            if (grid[gv][gu] != null) {
-                if (passthrough == null) passthrough = new ArrayList<>();
-                passthrough.add(new CellEntry(q, sidecar, null));
-                continue;
+            Stream1QuadList.Builder out = sc.out;
+            for (int i = 0; i < passCount; i++) {
+                int idx = sc.passthrough[i];
+                out.add(quads.get(idx), sidecars.get(idx));
             }
-            MergeKey mergeKey = new MergeKey(
-                    q.packedMeta(), q.packedColor(), q.packedLight(), q.bakedShadeOrAux(), q.auxFlags(),
-                    normFloatBits(q.uvOriginU()), normFloatBits(q.uvOriginV()),
-                    normFloatBits(q.uvAxisUU()), normFloatBits(q.uvAxisUV()),
-                    normFloatBits(q.uvAxisVU()), normFloatBits(q.uvAxisVV()),
-                    sidecar.lodMeta() & COHERENT_HASH_CLEAR_MASK);
-            grid[gv][gu] = new CellEntry(q, sidecar, mergeKey);
-        }
-        if (planes == null) {
-            return;
-        }
-        Stream1QuadList.Builder out = Stream1QuadList.builder(originalSize);
-        if (passthrough != null) {
-            for (CellEntry entry : passthrough) {
-                out.add(entry.quad(), entry.sidecar());
+            for (int p = 0; p < sc.planeCount; p++) {
+                emitMergedPlane(sc.planeKeys[p], sc.planeGrids[p], quads, sidecars, out);
             }
+            quads.clear();
+            quads.addAll(out.mutableQuads());
+            sidecars.clear();
+            sidecars.addAll(out.mutableSidecars());
+        } finally {
+            sc.reset();
         }
-        for (Map.Entry<PlaneBucketKey, CellEntry[][]> entry : planes.entrySet()) {
-            emitMergedPlane(entry.getKey(), entry.getValue(), out);
-        }
-        quads.clear();
-        quads.addAll(out.mutableQuads());
-        sidecars.clear();
-        sidecars.addAll(out.mutableSidecars());
     }
 
     /** Merges coplanar axial Stream 1 faces in 2D within the section's 16x16 grid per plane. */
@@ -146,6 +198,32 @@ final class Stream1AxialGreedyMerger {
         List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars = new ArrayList<>(stream1.sidecars());
         mergeInPlace(quads, sidecars, lodTable);
         return Stream1QuadList.of(quads, sidecars);
+    }
+
+    private static int packPlaneKey(int nAxis, int uAxis, boolean uPos, int vAxis, boolean vPos, int sliceKey) {
+        return ((sliceKey + 1024) & 0x7FF)
+                | (nAxis << 11)
+                | (uAxis << 13)
+                | (vAxis << 15)
+                | (uPos ? (1 << 17) : 0)
+                | (vPos ? (1 << 18) : 0);
+    }
+
+    private static boolean sameMergeKey(
+            GeneralQuadLayout.GeneralQuad a, StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sa,
+            GeneralQuadLayout.GeneralQuad b, StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sb) {
+        return a.packedMeta() == b.packedMeta()
+                && a.packedColor() == b.packedColor()
+                && a.packedLight() == b.packedLight()
+                && a.bakedShadeOrAux() == b.bakedShadeOrAux()
+                && a.auxFlags() == b.auxFlags()
+                && (sa.lodMeta() & COHERENT_HASH_CLEAR_MASK) == (sb.lodMeta() & COHERENT_HASH_CLEAR_MASK)
+                && normFloatBits(a.uvOriginU()) == normFloatBits(b.uvOriginU())
+                && normFloatBits(a.uvOriginV()) == normFloatBits(b.uvOriginV())
+                && normFloatBits(a.uvAxisUU()) == normFloatBits(b.uvAxisUU())
+                && normFloatBits(a.uvAxisUV()) == normFloatBits(b.uvAxisUV())
+                && normFloatBits(a.uvAxisVU()) == normFloatBits(b.uvAxisVU())
+                && normFloatBits(a.uvAxisVV()) == normFloatBits(b.uvAxisVV());
     }
 
     private static boolean isEligible(
@@ -219,27 +297,40 @@ final class Stream1AxialGreedyMerger {
     }
 
     private static void emitMergedPlane(
-            PlaneBucketKey plane,
-            CellEntry[][] grid,
+            int planeKey,
+            int[] grid,
+            List<GeneralQuadLayout.GeneralQuad> quads,
+            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
             Stream1QuadList.Builder out
     ) {
+        int uAxis = (planeKey >>> 13) & 0x3;
+        int vAxis = (planeKey >>> 15) & 0x3;
+        boolean uPos = (planeKey & (1 << 17)) != 0;
+        boolean vPos = (planeKey & (1 << 18)) != 0;
         for (int gv = 0; gv < 16; gv++) {
+            int rowBase = gv << 4;
             for (int gu = 0; gu < 16; gu++) {
-                CellEntry seed = grid[gv][gu];
-                if (seed == null) {
+                int seedIdx = grid[rowBase | gu];
+                if (seedIdx < 0) {
                     continue;
                 }
-                MergeKey key = seed.key();
+                GeneralQuadLayout.GeneralQuad q = quads.get(seedIdx);
+                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sc = sidecars.get(seedIdx);
                 int w = 1;
-                while (gu + w < 16 && grid[gv][gu + w] != null && key.equals(grid[gv][gu + w].key())) {
+                while (gu + w < 16) {
+                    int candIdx = grid[rowBase | (gu + w)];
+                    if (candIdx < 0 || !sameMergeKey(q, sc, quads.get(candIdx), sidecars.get(candIdx))) {
+                        break;
+                    }
                     w++;
                 }
                 int h = 1;
                 outer:
                 while (gv + h < 16) {
+                    int hRow = (gv + h) << 4;
                     for (int du = 0; du < w; du++) {
-                        CellEntry candidate = grid[gv + h][gu + du];
-                        if (candidate == null || !key.equals(candidate.key())) {
+                        int candIdx = grid[hRow | (gu + du)];
+                        if (candIdx < 0 || !sameMergeKey(q, sc, quads.get(candIdx), sidecars.get(candIdx))) {
                             break outer;
                         }
                     }
@@ -247,25 +338,25 @@ final class Stream1AxialGreedyMerger {
                 }
 
                 for (int dv = 0; dv < h; dv++) {
+                    int cRow = (gv + dv) << 4;
                     for (int du = 0; du < w; du++) {
-                        grid[gv + dv][gu + du] = null;
+                        grid[cRow | (gu + du)] = -1;
                     }
                 }
 
                 if (w == 1 && h == 1) {
-                    out.add(seed.quad(), seed.sidecar());
+                    out.add(q, sc);
                     continue;
                 }
 
-                GeneralQuadLayout.GeneralQuad q = seed.quad();
-                float origU = plane.uPos() ? gu : (gu + w);
-                float origV = plane.vPos() ? gv : (gv + h);
-                float ox = plane.uAxis() == 0 ? origU : (plane.vAxis() == 0 ? origV : q.originX());
-                float oy = plane.uAxis() == 1 ? origU : (plane.vAxis() == 1 ? origV : q.originY());
-                float oz = plane.uAxis() == 2 ? origU : (plane.vAxis() == 2 ? origV : q.originZ());
+                float origU = uPos ? gu : (gu + w);
+                float origV = vPos ? gv : (gv + h);
+                float ox = uAxis == 0 ? origU : (vAxis == 0 ? origV : q.originX());
+                float oy = uAxis == 1 ? origU : (vAxis == 1 ? origV : q.originY());
+                float oz = uAxis == 2 ? origU : (vAxis == 2 ? origV : q.originZ());
 
                 int mergedMeta = GeneralQuadLayout.withHasLodSidecar(q.packedMeta(), true);
-                int mergedLodMeta = StaticGeneralLodSidecarLayout.withGreedySpan(seed.sidecar().lodMeta(), w, h);
+                int mergedLodMeta = StaticGeneralLodSidecarLayout.withGreedySpan(sc.lodMeta(), w, h);
                 out.add(new GeneralQuadLayout.GeneralQuad(
                         ox, oy, oz, mergedMeta,
                         q.edgeUX() * w, q.edgeUY() * w, q.edgeUZ() * w, q.packedColor(),

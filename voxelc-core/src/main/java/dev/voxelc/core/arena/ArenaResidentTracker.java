@@ -31,6 +31,7 @@ final class ArenaResidentTracker {
 
     private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
     private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
+    private final ArenaRegionBuckets regionBuckets;
 
     // Dense primary arrays compacted to [0 .. residentCount - 1] via O(1) swap-remove.
     private final int[] activeSlots;
@@ -65,6 +66,7 @@ final class ArenaResidentTracker {
     private boolean yBoundsDirty;
 
     ArenaResidentTracker(int maxSections) {
+        this.regionBuckets = new ArenaRegionBuckets(maxSections);
         this.activeSlots = new int[maxSections];
         this.activePackedPosLod = new long[maxSections];
         this.activeLastUsedFrame = new int[maxSections];
@@ -100,6 +102,9 @@ final class ArenaResidentTracker {
     int[] activeSlotsArray() { return activeSlots; }
     long[] activePackedPosLodArray() { return activePackedPosLod; }
     int[] activeLastUsedFrameArray() { return activeLastUsedFrame; }
+    short[] visibilityMasksArray() { return slotVisibilityMasks; }
+    int regionBucketCount() { return regionBuckets.activeBucketCount(); }
+    ArenaRegionBuckets.RegionBucket[] regionBucketsArray() { return regionBuckets.activeBucketsArray(); }
     boolean containsKey(VmaRegionArena.SectionKey key) { return slotIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0; }
     boolean containsSection(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz) >= 0; }
     int findSectionSlot(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz); }
@@ -137,6 +142,7 @@ final class ArenaResidentTracker {
         activePackedPosLod[denseIdx] = packed;
         activeLastUsedFrame[denseIdx] = frame32;
         slotToDenseIdx[sectionSlot] = denseIdx;
+        regionBuckets.addPrimarySlot(sectionSlot, packed, key.sx(), key.sy(), key.sz());
 
         slotPackedPosLod[sectionSlot] = packed;
         slotKind[sectionSlot] = KIND_PRIMARY;
@@ -195,6 +201,7 @@ final class ArenaResidentTracker {
         }
 
         int denseIdx = slotToDenseIdx[primarySlot];
+        regionBuckets.removePrimarySlot(primarySlot);
         if (denseIdx >= 0) {
             int lastIdx = --residentCount;
             if (denseIdx != lastIdx) {
@@ -618,6 +625,7 @@ final class ArenaResidentTracker {
             clearPrimaryMetadata(slot);
         }
         residentCount = continuationOwnerCount = evictionClockHand = 0;
+        regionBuckets.clear();
         slotIndex.clear();
         opaqueEmptyIndex.clear();
         minResidentY = Integer.MAX_VALUE;

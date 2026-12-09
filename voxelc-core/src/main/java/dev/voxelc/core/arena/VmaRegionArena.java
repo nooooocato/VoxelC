@@ -722,6 +722,9 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public int allocatedGeneralQuadSlots() { return logicalGeneralQuads; }
     public boolean hasActiveStaticGeneralQuads() { return logicalGeneralQuads > 0; }
     public short visibilityMask(int slot) { return tracker.visibilityMask(slot); }
+    public short[] visibilityMasksArray() { return tracker.visibilityMasksArray(); }
+    public int regionBucketCount() { return tracker.regionBucketCount(); }
+    public ArenaRegionBuckets.RegionBucket[] regionBucketsArray() { return tracker.regionBucketsArray(); }
     public int minResidentY() { return tracker.minResidentY(); }
     public int maxResidentY() { return tracker.maxResidentY(); }
     public int residentCount() { return tracker.size(); }

@@ -1,0 +1,229 @@
+package dev.voxelc.core.arena;
+
+import java.util.Arrays;
+
+/**
+ * Primitive {@code 8×8}-chunk spatial region buckets maintained in {@code O(1)} alongside
+ * {@link ArenaResidentTracker} for hierarchical coarse frustum culling in
+ * {@code SectionVisibilityTraverser}.
+ *
+ * <p>Eliminates per-frame scanning of {@code 75–80%} of the {@code 128}-chunk Clipmap horizon
+ * whose {@code 128m × height × 128m} region boxes lie completely outside the camera frustum.
+ */
+public final class ArenaRegionBuckets {
+
+    /** Shift converting section XZ coordinates to {@code 8×8} chunk region coordinates. */
+    public static final int REGION_SHIFT = 3;
+    /** Width of one region in sections ({@code 8} sections = {@code 128} blocks). */
+    public static final int REGION_SECTIONS = 1 << REGION_SHIFT;
+
+    /** Contiguous primitive bucket storing all resident primary slots in one {@code 8×8} chunk region. */
+    public static final class RegionBucket {
+        public final int rx;
+        public final int rz;
+        public int[] slots;
+        public long[] packedPosLod;
+        public int count;
+        public int minSy;
+        public int maxSy;
+        int activeIndex;
+
+        RegionBucket(int rx, int rz, int activeIndex) {
+            this.rx = rx;
+            this.rz = rz;
+            this.slots = new int[32];
+            this.packedPosLod = new long[32];
+            this.minSy = Integer.MAX_VALUE;
+            this.maxSy = Integer.MIN_VALUE;
+            this.activeIndex = activeIndex;
+        }
+
+        int add(int slot, long packed, int sy) {
+            int pos = count;
+            if (pos >= slots.length) {
+                int newCap = slots.length * 2;
+                slots = Arrays.copyOf(slots, newCap);
+                packedPosLod = Arrays.copyOf(packedPosLod, newCap);
+            }
+            slots[pos] = slot;
+            packedPosLod[pos] = packed;
+            count = pos + 1;
+            if (sy < minSy) minSy = sy;
+            if (sy > maxSy) maxSy = sy;
+            return pos;
+        }
+    }
+
+    private static final byte EMPTY = 0;
+    private static final byte OCCUPIED = 1;
+    private static final byte TOMBSTONE = 2;
+
+    private RegionBucket[] activeBuckets = new RegionBucket[256];
+    private int activeCount;
+
+    private long[] tableKeys;
+    private RegionBucket[] tableBuckets;
+    private byte[] tableStates;
+    private int tableMask;
+    private int tableUsed;
+
+    private final RegionBucket[] slotToBucket;
+    private final int[] slotInBucketPos;
+
+    ArenaRegionBuckets(int maxSections) {
+        this.slotToBucket = new RegionBucket[maxSections];
+        this.slotInBucketPos = new int[maxSections];
+        Arrays.fill(this.slotInBucketPos, -1);
+        allocateTable(512);
+    }
+
+    private void allocateTable(int capacity) {
+        tableKeys = new long[capacity];
+        tableBuckets = new RegionBucket[capacity];
+        tableStates = new byte[capacity];
+        tableMask = capacity - 1;
+        tableUsed = 0;
+    }
+
+    private static long packRegionKey(int rx, int rz) {
+        return (((long) rx) << 32) | (rz & 0xFFFFFFFFL);
+    }
+
+    private static int mixKey(long k) {
+        long h = k * 0x9E3779B97F4A7C15L;
+        return (int) (h ^ (h >>> 32));
+    }
+
+    /** Number of non-empty {@code 8×8} region buckets currently resident. */
+    public int activeBucketCount() {
+        return activeCount;
+    }
+
+    /** Backing array of active {@link RegionBucket}s (valid indices {@code [0 .. activeBucketCount() - 1]}). */
+    public RegionBucket[] activeBucketsArray() {
+        return activeBuckets;
+    }
+
+    void addPrimarySlot(int slot, long packed, int sx, int sy, int sz) {
+        int rx = sx >> REGION_SHIFT;
+        int rz = sz >> REGION_SHIFT;
+        RegionBucket bucket = getOrCreateBucket(rx, rz);
+        int pos = bucket.add(slot, packed, sy);
+        slotToBucket[slot] = bucket;
+        slotInBucketPos[slot] = pos;
+    }
+
+    void removePrimarySlot(int slot) {
+        RegionBucket bucket = slotToBucket[slot];
+        if (bucket == null) {
+            return;
+        }
+        int pos = slotInBucketPos[slot];
+        slotToBucket[slot] = null;
+        slotInBucketPos[slot] = -1;
+        int lastPos = --bucket.count;
+        if (pos >= 0 && pos < lastPos) {
+            int movedSlot = bucket.slots[lastPos];
+            bucket.slots[pos] = movedSlot;
+            bucket.packedPosLod[pos] = bucket.packedPosLod[lastPos];
+            slotInBucketPos[movedSlot] = pos;
+        }
+        if (bucket.count == 0) {
+            removeBucket(bucket);
+        }
+    }
+
+    void clear() {
+        for (int i = 0; i < activeCount; i++) {
+            RegionBucket b = activeBuckets[i];
+            for (int j = 0; j < b.count; j++) {
+                int s = b.slots[j];
+                slotToBucket[s] = null;
+                slotInBucketPos[s] = -1;
+            }
+            activeBuckets[i] = null;
+        }
+        activeCount = 0;
+        Arrays.fill(tableStates, EMPTY);
+        Arrays.fill(tableBuckets, null);
+        tableUsed = 0;
+    }
+
+    private RegionBucket getOrCreateBucket(int rx, int rz) {
+        if ((tableUsed + 1) * 10 >= tableKeys.length * 7) {
+            rehash(tableKeys.length * 2);
+        }
+        long key = packRegionKey(rx, rz);
+        int idx = mixKey(key) & tableMask;
+        int firstTomb = -1;
+        while (true) {
+            byte st = tableStates[idx];
+            if (st == EMPTY) {
+                int target = firstTomb >= 0 ? firstTomb : idx;
+                if (firstTomb < 0) tableUsed++;
+                if (activeCount >= activeBuckets.length) {
+                    activeBuckets = Arrays.copyOf(activeBuckets, activeBuckets.length * 2);
+                }
+                RegionBucket created = new RegionBucket(rx, rz, activeCount);
+                activeBuckets[activeCount++] = created;
+                tableKeys[target] = key;
+                tableBuckets[target] = created;
+                tableStates[target] = OCCUPIED;
+                return created;
+            }
+            if (st == OCCUPIED && tableKeys[idx] == key) {
+                return tableBuckets[idx];
+            }
+            if (st == TOMBSTONE && firstTomb < 0) {
+                firstTomb = idx;
+            }
+            idx = (idx + 1) & tableMask;
+        }
+    }
+
+    private void removeBucket(RegionBucket bucket) {
+        int aIdx = bucket.activeIndex;
+        int lastAIdx = --activeCount;
+        if (aIdx != lastAIdx) {
+            RegionBucket moved = activeBuckets[lastAIdx];
+            activeBuckets[aIdx] = moved;
+            moved.activeIndex = aIdx;
+        }
+        activeBuckets[lastAIdx] = null;
+
+        long key = packRegionKey(bucket.rx, bucket.rz);
+        int idx = mixKey(key) & tableMask;
+        while (true) {
+            byte st = tableStates[idx];
+            if (st == EMPTY) {
+                return;
+            }
+            if (st == OCCUPIED && tableKeys[idx] == key) {
+                tableStates[idx] = TOMBSTONE;
+                tableBuckets[idx] = null;
+                return;
+            }
+            idx = (idx + 1) & tableMask;
+        }
+    }
+
+    private void rehash(int newCapacity) {
+        long[] oldKeys = tableKeys;
+        RegionBucket[] oldBuckets = tableBuckets;
+        byte[] oldStates = tableStates;
+        allocateTable(newCapacity);
+        for (int i = 0; i < oldKeys.length; i++) {
+            if (oldStates[i] == OCCUPIED) {
+                long k = oldKeys[i];
+                int idx = mixKey(k) & tableMask;
+                while (tableStates[idx] == OCCUPIED) {
+                    idx = (idx + 1) & tableMask;
+                }
+                tableKeys[idx] = k;
+                tableBuckets[idx] = oldBuckets[i];
+                tableStates[idx] = OCCUPIED;
+                tableUsed++;
+            }
+        }
+    }
+}

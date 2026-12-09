@@ -35,6 +35,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.random.Weighted;
 import net.minecraft.util.random.WeightedList;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -81,6 +82,37 @@ public final class BlockMaterialRegistry {
     private final AtomicInteger version = new AtomicInteger(0);
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
     private volatile SpriteIngestionListener spriteIngestionListener;
+    private volatile int[] fastMatIdByStateDir = newFilledArray(4096 * 6, -1);
+    private volatile int[] fastTintByStateDir = newFilledArray(4096 * 6, Integer.MIN_VALUE);
+
+    private static int[] newFilledArray(int len, int fill) {
+        int[] arr = new int[len];
+        java.util.Arrays.fill(arr, fill);
+        return arr;
+    }
+
+    private void cacheFastStateDir(BlockState state, int dir, int matId, int tintIdx) {
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        if (stateId < 0) {
+            return;
+        }
+        int slot = stateId * 6 + dir;
+        int[] matArr = fastMatIdByStateDir;
+        int[] tintArr = fastTintByStateDir;
+        if (slot >= matArr.length) {
+            int newLen = Math.max(slot + 6, matArr.length * 2);
+            int[] nextMat = java.util.Arrays.copyOf(matArr, newLen);
+            java.util.Arrays.fill(nextMat, matArr.length, newLen, -1);
+            int[] nextTint = java.util.Arrays.copyOf(tintArr, newLen);
+            java.util.Arrays.fill(nextTint, tintArr.length, newLen, Integer.MIN_VALUE);
+            matArr = nextMat;
+            tintArr = nextTint;
+            fastMatIdByStateDir = matArr;
+            fastTintByStateDir = tintArr;
+        }
+        tintArr[slot] = tintIdx;
+        matArr[slot] = matId;
+    }
 
     public BlockMaterialRegistry() {
         this(new BlockProfileRegistry());
@@ -114,7 +146,19 @@ public final class BlockMaterialRegistry {
         if (state == null || state.isAir() || dir == null) {
             return 0;
         }
-        Key key = new Key(state, dir.dir());
+        int dirId = dir.dir();
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        if (stateId >= 0) {
+            int slot = stateId * 6 + dirId;
+            int[] matArr = fastMatIdByStateDir;
+            if (slot < matArr.length) {
+                int cached = matArr[slot];
+                if (cached >= 0) {
+                    return cached;
+                }
+            }
+        }
+        Key key = new Key(state, dirId);
         for (;;) {
             Integer existing = idByKey.get(key);
             if (existing != null) {
@@ -138,7 +182,19 @@ public final class BlockMaterialRegistry {
         if (state == null || state.isAir() || dir == null) {
             return -1;
         }
-        Key key = new Key(state, dir.dir());
+        int dirId = dir.dir();
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        if (stateId >= 0) {
+            int slot = stateId * 6 + dirId;
+            int[] tintArr = fastTintByStateDir;
+            if (slot < tintArr.length) {
+                int cached = tintArr[slot];
+                if (cached != Integer.MIN_VALUE) {
+                    return cached;
+                }
+            }
+        }
+        Key key = new Key(state, dirId);
         Integer existing = tintIndexByKey.get(key);
         if (existing != null) {
             return existing;
@@ -235,6 +291,7 @@ public final class BlockMaterialRegistry {
                 overlayMatId, resolved.variants());
         idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
+        cacheFastStateDir(key.state(), key.dir(), id, resolved.tintIndex());
         VclodCodec.MaterialKey stableKey = buildStableMaterialKey(key, resolved, overlayMatId != 0);
         stableKeyById.put(id, stableKey);
         idByStableKey.putIfAbsent(stableKey, id);
@@ -445,6 +502,8 @@ public final class BlockMaterialRegistry {
         registerDefaultSentinelEntry();
         idByKey.clear();
         tintIndexByKey.clear();
+        fastMatIdByStateDir = newFilledArray(fastMatIdByStateDir.length, -1);
+        fastTintByStateDir = newFilledArray(fastTintByStateDir.length, Integer.MIN_VALUE);
         stableKeyById.clear();
         idByStableKey.clear();
         version.incrementAndGet();

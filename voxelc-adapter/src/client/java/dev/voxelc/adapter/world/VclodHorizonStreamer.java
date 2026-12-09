@@ -76,6 +76,14 @@ public final class VclodHorizonStreamer {
         scanPerimeterIdx = 0;
     }
 
+    /** Returns {@code true} while near-horizon {@code .vclod} rings ({@code <= 24} chunks) are still sweeping. */
+    public boolean isNearRingScanPending(VclodRegionDiskCache diskCache) {
+        return diskCache != null
+                && diskCache.hasAnyKnownRegions()
+                && scanMaxRadius > 0
+                && scanRing <= Math.min(scanMaxRadius, 24);
+    }
+
     /** Hands ownership of {@code (chunkX, chunkZ)} back to {@link CowSectionStreamDriver} when Vanilla loads it. */
     public void onLiveChunkLoaded(int chunkX, int chunkZ) {
         horizonColumns.remove(ChunkResidencyTable.packColumnPos(chunkX, chunkZ));

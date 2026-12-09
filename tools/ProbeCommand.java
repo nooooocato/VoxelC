@@ -517,6 +517,11 @@ public final class ProbeCommand {
             maxHotVgpr = maxIntField(isaBody, "vgprs");
             maxLocalMemBytes = maxLocalMem(isaBody);
 
+            // Authoritatively lock pose + freeze ticks before stationary/yaw ABA probe so 20Hz client gravity
+            // from a previous mid-air logout never shifts Camera.setup() vertically mid-burst.
+            lockPoseAndSteady(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
+            waitForPendingZero(http, livePort, 15_000L);
+
             String probeReq = buildProbeBody(args);
             probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
             boolean probeOk = isProbeOk(probeBody);

@@ -287,7 +287,10 @@ public final class ClientFramePipeline implements AutoCloseable {
     public boolean hasPendingSections() {
         return terrainCoordinator.queuedCount() > 0
                 || terrainCoordinator.pendingUploadCount() > 0
-                || terrainCoordinator.currentEpochInFlightCount() > 0;
+                || terrainCoordinator.currentEpochInFlightCount() > 0
+                || vclodDiskCache.hasPendingAsyncLoads()
+                || (!FrameContext.isDiffCompareActive(controller.viewMode(), controller.config())
+                        && horizonStreamer.isNearRingScanPending(vclodDiskCache));
     }
 
     /**

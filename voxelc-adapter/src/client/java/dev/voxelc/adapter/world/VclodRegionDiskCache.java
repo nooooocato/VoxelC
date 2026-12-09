@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,6 +70,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final Object scopeAdminLock = new Object();
     private final Object rateLock = new Object();
     private final AtomicBoolean dueSweepQueued = new AtomicBoolean(false);
+    private final AtomicInteger pendingAsyncLoads = new AtomicInteger();
 
     private volatile VclodRegionScopeState activeScope;
     private volatile long resourcePackHash;
@@ -222,6 +224,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         scope.knownRegionKeys.add(rKey);
     }
 
+    /** Returns {@code true} in O(1) if the active world scope has any in-memory or on-disk regions. */
+    public boolean hasAnyKnownRegions() {
+        return !activeScope.knownRegionKeys.isEmpty();
+    }
+
     /** Returns {@code true} in O(1) (0 locks, 0 disk syscalls) if region {@code (regionX, regionZ)} exists. */
     public boolean hasRegionData(int regionX, int regionZ) {
         return activeScope.knownRegionKeys.contains(packRegionKey(regionX, regionZ));
@@ -247,10 +254,23 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         RegionRamState reg = scope.getOrCreateRegion(regionX, regionZ, rKey);
         if (!reg.loadedFromDisk && reg.loadQueued.compareAndSet(false, true)) {
-            if (!ioWorker.submit(() -> loadRegionIntoRam(scope, reg))) {
+            pendingAsyncLoads.incrementAndGet();
+            if (!ioWorker.submit(() -> {
+                try {
+                    loadRegionIntoRam(scope, reg);
+                } finally {
+                    pendingAsyncLoads.decrementAndGet();
+                }
+            })) {
+                pendingAsyncLoads.decrementAndGet();
                 reg.loadQueued.set(false);
             }
         }
+    }
+
+    /** Returns {@code true} while background region disk loads are in flight on {@link VclodAsyncIoWorker}. */
+    public boolean hasPendingAsyncLoads() {
+        return pendingAsyncLoads.get() > 0;
     }
 
     /** Wait-free, zero-disk-I/O RAM lookup safe for the Minecraft Render Thread. */
@@ -548,8 +568,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                         }
                     }
                 }
-            } catch (IOException | IllegalArgumentException ex) {
-                LOGGER.warn("VoxelC ignoring corrupted .vclod region ({}, {}): {}",
+            } catch (IllegalArgumentException ex) {
+                LOGGER.debug("VoxelC purging stale/incompatible .vclod region ({}, {}): {}",
+                        reg.regionX, reg.regionZ, ex.getMessage());
+                purgeStaleOnDiskRegionIfClean(scope, reg);
+            } catch (IOException ex) {
+                LOGGER.warn("VoxelC ignoring unreadable .vclod region ({}, {}): {}",
                         reg.regionX, reg.regionZ, ex.getMessage());
             } finally {
                 reg.loadedFromDisk = true;
@@ -607,6 +631,23 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                         reg.regionX, reg.regionZ, ex.getMessage());
                 return -1L;
             }
+        }
+    }
+
+    private static void purgeStaleOnDiskRegionIfClean(VclodRegionScopeState scope, RegionRamState reg) {
+        boolean removeKnown = false;
+        synchronized (reg.stateLock) {
+            if (!reg.dirty) {
+                try {
+                    Files.deleteIfExists(scope.regionPath(reg.regionX, reg.regionZ));
+                } catch (IOException _) {
+                    // Best-effort stale cache cleanup.
+                }
+                removeKnown = reg.byKey.isEmpty();
+            }
+        }
+        if (removeKnown) {
+            scope.knownRegionKeys.remove(reg.regionKey);
         }
     }
 

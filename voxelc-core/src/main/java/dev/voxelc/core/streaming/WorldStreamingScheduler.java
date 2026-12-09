@@ -221,12 +221,22 @@ public final class WorldStreamingScheduler {
     /** Thread-safe live target LOD evaluation for section {@code (sx, sy, sz)} relative to current camera. */
     public byte currentTargetLodForSection(int sx, int sy, int sz, int currentLod) {
         double dx = (sx << 4) + 8.0 - camX;
-        double dy = (sy << 4) + 8.0 - camY;
         double dz = (sz << 4) + 8.0 - camZ;
-        double effectiveDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (cameraSubterranean && effectiveDist <= UNDERGROUND_MIN_LOD0_RADIUS_BLOCKS) {
-            return 0;
+        if (cameraSubterranean) {
+            double dySub = (sy << 4) + 8.0 - camY;
+            double subDist = Math.sqrt(dx * dx + dySub * dySub + dz * dz);
+            if (subDist <= UNDERGROUND_MIN_LOD0_RADIUS_BLOCKS) {
+                return 0;
+            }
+            return selectTargetLod(subDist, currentLod);
         }
+        // Surface/sky camera: anchor column vertical distance to the column's top surface section so
+        // water surface (sy=3) and its seabed below (sy=2) always transition Clipmap LOD rings together
+        // (eliminating translucent-water / suppressed-LOD2-seabed gaps and partial headless .vclod columns).
+        int colTopSy = residency.columnTopSectionY(sx, sz);
+        int refSy = (colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y && sy <= colTopSy) ? colTopSy : sy;
+        double dy = (refSy << 4) + 8.0 - camY;
+        double effectiveDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
         return selectTargetLod(effectiveDist, currentLod);
     }
 

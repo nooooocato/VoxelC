@@ -319,18 +319,29 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
         SectionMetaLayout.SectionMeta primaryMeta = tracker.metaAtSlot(primarySlot);
         int lightGridSlot = primaryMeta != null ? primaryMeta.lightGridSlot() : NO_LIGHT_GRID_SLOT;
-        if (lightGridSlot != NO_LIGHT_GRID_SLOT) {
+        boolean isUniform = uniformity != null && uniformity.uniform();
+        if (!isUniform && lightGridSlot == NO_LIGHT_GRID_SLOT) {
+            lightGridSlot = lightGridSlotAllocator.allocateOne();
+            if (lightGridSlot < 0) {
+                return false;
+            }
+        }
+        if (lightGridSlot != NO_LIGHT_GRID_SLOT && lightGrid != null) {
             poolWriter.writeLightGrid(lightGridSlot, lightGrid);
         }
         int lightFrame16 = resolveWorldFrame16(frameIndex);
-        boolean isUniform = uniformity != null && uniformity.uniform();
         int lightByte = isUniform ? (uniformity.packedLightByte() & 0xFF) : 0;
 
-        stampLightingOnSlot(primarySlot, lightFrame16, isUniform, lightByte, frameIndex);
+        stampLightingOnSlot(primarySlot, lightGridSlot, lightFrame16, isUniform, lightByte, frameIndex);
         for (int cs : tracker.continuationSlots(primarySlot)) {
-            stampLightingOnSlot(cs, lightFrame16, isUniform, lightByte, frameIndex);
+            stampLightingOnSlot(cs, lightGridSlot, lightFrame16, isUniform, lightByte, frameIndex);
         }
         return true;
+    }
+
+    /** Returns the cached {@link SectionMetaLayout.SectionMeta} at {@code slot}, or {@code null}. */
+    public SectionMetaLayout.SectionMeta sectionMetaAtSlot(int slot) {
+        return tracker.metaAtSlot(slot);
     }
 
     /** Returns any continuation {@code ownerSlot}s attached to {@code primarySlot} (empty for 1:1 sections). */
@@ -339,7 +350,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     private void stampLightingOnSlot(
-            int slot, int lightFrame16, boolean isUniform, int lightByte, long frameIndex) {
+            int slot, int lightGridSlot, int lightFrame16, boolean isUniform, int lightByte, long frameIndex) {
         SectionMetaLayout.SectionMeta prev = tracker.metaAtSlot(slot);
         if (prev == null) {
             return;
@@ -354,7 +365,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 prev.sectionX(), prev.sectionY(), prev.sectionZ(),
                 prev.voxelQuadOffset(), prev.voxelQuadCount(),
                 prev.generalQuadOffset(), prev.generalQuadCount(),
-                nextStamps, nextFlags, prev.lightGridSlot(),
+                nextStamps, nextFlags, lightGridSlot,
                 prev.stream1BoundsLow(), prev.stream1BoundsHigh(),
                 prev.voxelDirEnd01(), prev.voxelDirEnd23(), prev.voxelDirEnd45(),
                 nextUniformAndBiome);

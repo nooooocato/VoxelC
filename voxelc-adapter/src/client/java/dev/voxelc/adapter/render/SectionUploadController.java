@@ -7,6 +7,7 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
@@ -244,6 +245,13 @@ final class SectionUploadController {
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long sectionNode = SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long compileStartNanos = sec.compileStartNanos();
+        if (packed.lightOnly()) {
+            SectionMetaLayout.LightUniformity uniformity =
+                    SectionMetaLayout.detectUniformLight(packed.lightGrid());
+            boolean updated = arena.updateSectionLighting(sectionKey, lightBuf, uniformity, frameIndex);
+            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), updated, false);
+            return updated;
+        }
         boolean hasRenderableQuads = voxelQuadCount > 0 || generalQuadCount > 0;
         if (sectionCompileHooks != null) {
             sectionCompileHooks.markSectionNonEmpty(sectionNode, hasRenderableQuads);

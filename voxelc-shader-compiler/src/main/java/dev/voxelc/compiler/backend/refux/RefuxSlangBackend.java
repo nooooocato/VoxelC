@@ -34,7 +34,9 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -111,11 +113,14 @@ public final class RefuxSlangBackend implements ShaderCompilerBackend {
                 overlay -> new ClasspathSlangFileSystem(this.classLoader, this.resourceRoot, overlay));
         this.artifactCache = artifactCache;
         this.gpuIdentity = gpuIdentity == null || gpuIdentity.isBlank() ? "none" : gpuIdentity;
-        this.compileExecutor = Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
-            thread.setDaemon(true);
-            return thread;
-        });
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                1, 1, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        exec.allowCoreThreadTimeOut(true);
+        this.compileExecutor = exec;
     }
 
     @Override

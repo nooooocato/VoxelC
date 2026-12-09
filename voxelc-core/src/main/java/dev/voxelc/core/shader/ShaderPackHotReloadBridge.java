@@ -4,7 +4,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -63,11 +65,14 @@ public final class ShaderPackHotReloadBridge<T> implements AutoCloseable {
         }
         this.framesInFlight = framesInFlight;
         this.reloadState = new ShaderReloadState<>(initialPack);
-        this.compilerExecutor = Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
-            thread.setDaemon(true);
-            return thread;
-        });
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                1, 1, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable, COMPILER_THREAD_NAME);
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        exec.allowCoreThreadTimeOut(true);
+        this.compilerExecutor = exec;
     }
 
     /**

@@ -283,6 +283,80 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                 states, biomeContainers, skyLayers, blockLayers);
     }
 
+    /**
+     * Captures ONLY the {@code 3×3×3} sky/block {@link DataLayer}s for {@code DIRTY_LIGHT} fast-path
+     * updates (zero {@code PalettedContainer<BlockState>} or biome copies).
+     */
+    @SuppressWarnings("unchecked")
+    public static CowSectionSnapshot captureLightOnly(
+            ClientLevel level,
+            int sx,
+            int sy,
+            int sz,
+            long worldEpoch,
+            long generation
+    ) {
+        if (level == null) {
+            return null;
+        }
+        LevelLightEngine lightEngine = level.getLightEngine();
+        LayerLightEventListener skyListener = lightEngine.getLayerListener(LightLayer.SKY);
+        LayerLightEventListener blockListener = lightEngine.getLayerListener(LightLayer.BLOCK);
+        boolean hasSkyLight = level.dimensionType().hasSkyLight();
+        int maxSectionY = level.getMaxSectionY();
+
+        DataLayer[] skyLayers = new DataLayer[NEIGHBOR_COUNT];
+        DataLayer[] blockLayers = new DataLayer[NEIGHBOR_COUNT];
+        for (int dx = -1; dx <= 1; dx++) {
+            int ncx = sx + dx;
+            for (int dz = -1; dz <= 1; dz++) {
+                int ncz = sz + dz;
+                LevelChunk chunk = level.getChunkSource().getChunk(ncx, ncz, ChunkStatus.FULL, false);
+                if (chunk == null) {
+                    continue;
+                }
+                for (int dy = -1; dy <= 1; dy++) {
+                    int nsy = sy + dy;
+                    int idx = neighborIndex(dx, dy, dz);
+                    if (skyListener != null) {
+                        skyLayers[idx] = resolveSkyLayer(
+                                hasSkyLight,
+                                queryY -> skyListener.getDataLayerData(SectionPos.of(ncx, queryY, ncz)),
+                                nsy,
+                                maxSectionY);
+                    }
+                    if (blockListener != null) {
+                        DataLayer dl = blockListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz));
+                        if (dl != null) {
+                            blockLayers[idx] = dl.copy();
+                        }
+                    }
+                }
+            }
+        }
+        return new CowSectionSnapshot(
+                sx, sy, sz,
+                level.getMinY(), level.getHeight(),
+                worldEpoch, generation, false,
+                0, 0x3F, hasSkyLight, level.cardinalLighting(),
+                new PalettedContainer[NEIGHBOR_COUNT],
+                new PalettedContainerRO[NEIGHBOR_COUNT],
+                skyLayers, blockLayers);
+    }
+
+    /** Packs the {@code 18×18×18} halo sky/block light grid ({@code (sky << 4) | block}) off-thread. */
+    public byte[] packLightGrid() {
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int ly = -1; ly <= 16; ly++) {
+            for (int lz = -1; lz <= 16; lz++) {
+                for (int lx = -1; lx <= 16; lx++) {
+                    light[VoxelSectionSnapshot.index(lx, ly, lz)] = (byte) samplePackedLightLocal(lx, ly, lz);
+                }
+            }
+        }
+        return light;
+    }
+
     /** Returns a 6-bit mask of resident cardinal neighbors indexed by {@code QuadDirection.dir()}. */
     public int residentCardinalMask() {
         return residentCardinalMask;

@@ -22,8 +22,17 @@ import java.util.function.Supplier;
 public final class TerrainCoordinator implements AutoCloseable {
 
     /**
-     * Computes conservative default background mesher thread count (default {@code 2} background +
-     * {@code 1} priority = {@code 3} total threads) so background meshing never starves the host OS.
+     * Computes the unified CPU-hot VoxelC worker budget {@code clamp(P_phys - 3, 1, 4)}
+     * (e.g. {@code 3} total threads on a {@code 6C/12T} i7-8700, reserving headroom for MC Render Thread,
+     * integrated server, GC, and OS).
+     */
+    public static int computeUnifiedWorkerThreadCount(int availableProcessors) {
+        int physicalCores = availableProcessors >= 4 ? (availableProcessors / 2) : Math.max(1, availableProcessors);
+        return Math.clamp(physicalCores - 3, 1, 4);
+    }
+
+    /**
+     * Computes conservative default background mesher concurrency slots for backward-compatible callers.
      */
     public static int computeMesherThreadCount(int availableProcessors) {
         int maxTotal = Math.max(1, availableProcessors);
@@ -180,43 +189,45 @@ public final class TerrainCoordinator implements AutoCloseable {
     private volatile boolean closed;
 
     /**
-     * Creates a coordinator backed by a conservative default {@code voxelc-mesher-*} pool and a
-     * dedicated {@code voxelc-priority-mesher-*} pool for live edits and near-camera sections.
+     * Creates a coordinator backed by a unified priority {@code voxelc-mesher-*} pool capped at
+     * {@link #computeUnifiedWorkerThreadCount(int)}.
      */
     public TerrainCoordinator() {
-        this(MESHER_THREAD_COUNT, DEFAULT_PRIORITY_THREAD_COUNT,
-                MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS, ConfigKey.MAX_QUEUED_SECTIONS.defaultInt());
+        this(computeUnifiedWorkerThreadCount(Runtime.getRuntime().availableProcessors()),
+                MAX_PENDING_UPLOAD_BYTES, MAX_PENDING_UPLOADS, ConfigKey.MAX_QUEUED_SECTIONS.defaultInt(),
+                MAX_IN_FLIGHT);
     }
 
     /**
-     * Creates a coordinator configured from the resolved {@link ConfigTable}.
+     * Creates a coordinator configured from the resolved {@link ConfigTable}, capped at the unified
+     * host physical-core ceiling.
      *
      * @param config resolved configuration table
      */
     public TerrainCoordinator(ConfigTable config) {
         this(
-                Math.max(1, Objects.requireNonNull(config, "config").getInt(ConfigKey.MESHER_THREADS) - 1),
-                DEFAULT_PRIORITY_THREAD_COUNT,
+                Math.clamp(Objects.requireNonNull(config, "config").getInt(ConfigKey.MESHER_THREADS),
+                        1, computeUnifiedWorkerThreadCount(Runtime.getRuntime().availableProcessors())),
                 MAX_PENDING_UPLOAD_BYTES,
                 MAX_PENDING_UPLOADS,
-                config.getInt(ConfigKey.MAX_QUEUED_SECTIONS));
+                config.getInt(ConfigKey.MAX_QUEUED_SECTIONS),
+                Math.max(2, Math.clamp(config.getInt(ConfigKey.MESHER_THREADS), 1, 4) * 2));
     }
 
     /**
-     * Creates a coordinator with explicit thread count and backpressure limits (primarily for testing).
+     * Creates a coordinator with explicit unified worker thread count and backpressure limits (primarily for testing).
      *
-     * @param mesherThreads         background mesher worker thread count
+     * @param workerThreads         unified worker thread count
      * @param maxPendingUploadBytes byte watermark for pending background uploads
      * @param maxPendingUploads     count safety cap for pending background uploads
      */
-    public TerrainCoordinator(int mesherThreads, long maxPendingUploadBytes, int maxPendingUploads) {
-        this(mesherThreads, DEFAULT_PRIORITY_THREAD_COUNT,
-                maxPendingUploadBytes, maxPendingUploads, ConfigKey.MAX_QUEUED_SECTIONS.defaultInt());
+    public TerrainCoordinator(int workerThreads, long maxPendingUploadBytes, int maxPendingUploads) {
+        this(workerThreads, maxPendingUploadBytes, maxPendingUploads,
+                ConfigKey.MAX_QUEUED_SECTIONS.defaultInt(), Math.max(1, workerThreads) * 2);
     }
 
     /**
-     * Creates a coordinator with explicit background/priority thread counts, backpressure limits,
-     * and priority queue retention cap.
+     * Creates a coordinator with explicit worker budget, backpressure limits, and priority queue cap.
      */
     public TerrainCoordinator(
             int mesherThreads,
@@ -224,15 +235,30 @@ public final class TerrainCoordinator implements AutoCloseable {
             long maxPendingUploadBytes,
             int maxPendingUploads,
             int maxQueuedSections) {
-        int bgThreads = Math.max(1, mesherThreads);
-        int prioThreads = Math.max(1, priorityThreads);
-        this.backgroundThreadCount = bgThreads;
-        this.priorityThreadCount = prioThreads;
+        this(Math.clamp(Math.max(1, mesherThreads) + Math.max(0, priorityThreads), 1, 4),
+                maxPendingUploadBytes, maxPendingUploads, maxQueuedSections,
+                Math.max(1, mesherThreads) * 2);
+    }
+
+    private TerrainCoordinator(
+            int totalWorkers,
+            long maxPendingUploadBytes,
+            int maxPendingUploads,
+            int maxQueuedSections,
+            int maxBackgroundInFlight) {
+        int clampedWorkers = Math.max(1, totalWorkers);
+        this.backgroundThreadCount = clampedWorkers;
+        this.priorityThreadCount = 1;
         this.maxPendingUploadBytes = Math.max(1L, maxPendingUploadBytes);
         this.maxPendingUploads = Math.max(1, maxPendingUploads);
         this.maxQueuedSections = Math.max(1, maxQueuedSections);
         this.priorityQueue = new CameraSectionPriorityQueue(this.maxQueuedSections);
-        this.workers = new SectionExtractionWorkers(bgThreads, prioThreads);
+        this.workers = new SectionExtractionWorkers(clampedWorkers, maxBackgroundInFlight);
+    }
+
+    /** Returns the total number of CPU-hot worker threads in the unified priority pool. */
+    public int totalWorkerThreadCount() {
+        return workers.totalWorkerThreads();
     }
 
     /** Registers a callback invoked when a section is dropped/pruned before reaching GPU upload. */

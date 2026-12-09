@@ -17,8 +17,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -74,7 +76,10 @@ public final class AsyncTextureCompiler implements AutoCloseable {
                 .priority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1))
                 .name("voxelc-texture-compiler-", 1)
                 .factory();
-        this.executor = Executors.newFixedThreadPool(workerThreads, factory);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                workerThreads, workerThreads, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), factory);
+        pool.allowCoreThreadTimeOut(true);
+        this.executor = pool;
     }
 
     /** Returns the number of cache hits served since this compiler was created. */

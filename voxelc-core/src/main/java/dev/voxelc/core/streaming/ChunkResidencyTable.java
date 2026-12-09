@@ -28,6 +28,8 @@ public final class ChunkResidencyTable {
     public static final int DIRTY_LIGHT = 1 << 1;
     public static final int DIRTY_BIOME = 1 << 2;
     public static final int DIRTY_HIGH_PRIORITY = 1 << 3;
+    /** Marks the single directly-edited section eligible for synchronous Render-Thread compile (never neighbors). */
+    public static final int DIRTY_SYNC_EDIT = 1 << 4;
 
     private static final byte SLOT_EMPTY = 0;
     private static final byte SLOT_OCCUPIED = 1;

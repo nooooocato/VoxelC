@@ -43,13 +43,35 @@ public final class BackgroundSectionPacker {
             short visibilityMask,
             SectionMetaLayout.Stream1Bounds stream1Bounds,
             SectionMetaLayout.Stream0LayoutHints stream0Hints,
-            int lodLevel
+            int lodLevel,
+            boolean lightOnly
     ) {
         public PackedSectionPayload {
             lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
         }
 
-        /** Backward-compatible constructor defaulting {@code lodLevel = 0}. */
+        /** Constructor defaulting {@code lightOnly = false}. */
+        public PackedSectionPayload(
+                byte[] voxelQuads,
+                int voxelQuadCount,
+                byte[] generalQuads,
+                byte[] generalLodSidecars,
+                int generalQuadCount,
+                byte[] lightGrid,
+                byte[] biomePalette,
+                int biomePaletteBytes,
+                boolean hasTranslucent,
+                short visibilityMask,
+                SectionMetaLayout.Stream1Bounds stream1Bounds,
+                SectionMetaLayout.Stream0LayoutHints stream0Hints,
+                int lodLevel
+        ) {
+            this(voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
+                    lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
+                    stream1Bounds, stream0Hints, lodLevel, false);
+        }
+
+        /** Backward-compatible constructor defaulting {@code lodLevel = 0, lightOnly = false}. */
         public PackedSectionPayload(
                 byte[] voxelQuads,
                 int voxelQuadCount,
@@ -66,7 +88,7 @@ public final class BackgroundSectionPacker {
         ) {
             this(voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
                     lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
-                    stream1Bounds, stream0Hints, 0);
+                    stream1Bounds, stream0Hints, 0, false);
         }
 
         /** Returns total packed byte size across all GPU upload buffers for this section. */
@@ -215,6 +237,27 @@ public final class BackgroundSectionPacker {
                 stream1Bounds,
                 stream0Hints,
                 0);
+    }
+
+    /**
+     * Packs a light-only {@code DIRTY_LIGHT} payload routed directly to
+     * {@code VmaRegionArena.updateSectionLighting} with zero geometry extraction or remesh.
+     */
+    public static PackedSectionPayload packLightOnly(byte[] lightGrid, int lodLevel) {
+        byte[] lightBytes = lightGrid != null && lightGrid.length >= VoxelCoords.PADDED_VOLUME
+                ? Arrays.copyOf(lightGrid, VoxelCoords.PADDED_VOLUME)
+                : new byte[VoxelCoords.PADDED_VOLUME];
+        return new PackedSectionPayload(
+                EMPTY_BYTES, 0,
+                EMPTY_BYTES, EMPTY_BYTES, 0,
+                lightBytes,
+                EMPTY_BYTES, 0,
+                false,
+                SectionVisibilityBuilder.ALL_VISIBLE,
+                SectionMetaLayout.Stream1Bounds.EMPTY,
+                SectionMetaLayout.Stream0LayoutHints.EMPTY,
+                lodLevel,
+                true);
     }
 
     /**

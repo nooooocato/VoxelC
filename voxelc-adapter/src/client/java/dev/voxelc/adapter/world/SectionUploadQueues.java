@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.streaming.ChunkResidencyTable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -16,7 +17,7 @@ final class SectionUploadQueues {
         final AtomicInteger inFlightCount = new AtomicInteger(0);
         final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, AtomicInteger> trackedCounts =
                 new ConcurrentHashMap<>();
-        final ConcurrentHashMap<TerrainCoordinator.SectionCoordKey, Long> latestSeqBySection =
+        final ConcurrentHashMap<Long, ConcurrentHashMap<Integer, Long>> latestSeqByColumn =
                 new ConcurrentHashMap<>();
 
         EpochTracker(long epoch) {
@@ -81,8 +82,11 @@ final class SectionUploadQueues {
         if (tracker.epoch != epoch) {
             return -1L;
         }
+        long colKey = ChunkResidencyTable.packColumnPos(key.x(), key.z());
         long[] assigned = new long[1];
-        tracker.latestSeqBySection.compute(key, (_, _) -> (assigned[0] = enqueueSeq.incrementAndGet()));
+        tracker.latestSeqByColumn
+                .computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>())
+                .compute(key.y(), (_, _) -> (assigned[0] = enqueueSeq.incrementAndGet()));
         return assigned[0];
     }
 
@@ -94,12 +98,18 @@ final class SectionUploadQueues {
         if (seq <= 0L) {
             return true;
         }
-        Long latest = tracker.latestSeqBySection.get(key);
+        ConcurrentHashMap<Integer, Long> colMap =
+                tracker.latestSeqByColumn.get(ChunkResidencyTable.packColumnPos(key.x(), key.z()));
+        Long latest = colMap != null ? colMap.get(key.y()) : null;
         return latest != null && latest.longValue() == seq;
     }
 
     int trackedSequenceMapSize() {
-        return currentTracker.latestSeqBySection.size();
+        int total = 0;
+        for (ConcurrentHashMap<Integer, Long> col : currentTracker.latestSeqByColumn.values()) {
+            total += col.size();
+        }
+        return total;
     }
 
     void incrementEpochInFlight(long epoch) {
@@ -220,7 +230,7 @@ final class SectionUploadQueues {
 
     void purgeChunkColumn(int chunkX, int chunkZ, CameraSectionPriorityQueue priorityQueue) {
         EpochTracker tracker = currentTracker;
-        tracker.latestSeqBySection.keySet().removeIf(k -> k.x() == chunkX && k.z() == chunkZ);
+        tracker.latestSeqByColumn.remove(ChunkResidencyTable.packColumnPos(chunkX, chunkZ));
         priorityQueue.removeChunkColumn(
                 chunkX, chunkZ, q -> decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
         purgeColumnFromQueue(syncPendingUploads, syncPendingUploadCount, null, chunkX, chunkZ);

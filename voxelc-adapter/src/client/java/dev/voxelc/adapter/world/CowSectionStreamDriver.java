@@ -14,8 +14,10 @@ import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Util;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 /**
@@ -128,7 +130,7 @@ public final class CowSectionStreamDriver {
             }
         }
         scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
-        dirtyTrackedHorizontalNeighbors(chunkX, chunkZ, levelMinSecY, levelMaxSecY, ChunkResidencyTable.DIRTY_GEO);
+        dirtyNeighborsWithSharedBoundaryDelta(level, chunkX, chunkZ, sections, levelMinSecY);
     }
 
     /** Marks the {@code 3×3} chunk neighborhood biome-dirty upon {@code ClientChunkCache.replaceBiomes}. */
@@ -171,17 +173,23 @@ public final class CowSectionStreamDriver {
         int dyMax = ly == 15 ? 1 : 0;
         int dzMin = lz == 0 ? -1 : 0;
         int dzMax = lz == 15 ? 1 : 0;
-        int flags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
-        scheduler.onSectionRangeDirty(
-                sx + dxMin, sy + dyMin, sz + dzMin,
-                sx + dxMax, sy + dyMax, sz + dzMax,
-                flags);
+        int neighborFlags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
+        int syncFlags = neighborFlags | ChunkResidencyTable.DIRTY_SYNC_EDIT;
+        for (int nsy = sy + dyMin; nsy <= sy + dyMax; nsy++) {
+            for (int nsz = sz + dzMin; nsz <= sz + dzMax; nsz++) {
+                for (int nsx = sx + dxMin; nsx <= sx + dxMax; nsx++) {
+                    boolean isCenter = (nsx == sx && nsy == sy && nsz == sz);
+                    scheduler.onSectionDirty(nsx, nsy, nsz, isCenter ? syncFlags : neighborFlags);
+                }
+            }
+        }
     }
 
-    /** Marks a section and its 26 neighbors dirty with high priority. */
+    /** Marks the edited section for immediate sync and its 26 neighbors for high-priority worker meshing. */
     public void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
-        int flags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
-        scheduler.onSectionRangeDirty(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1, flags);
+        int neighborFlags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
+        scheduler.onSectionRangeDirty(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1, neighborFlags);
+        scheduler.onSectionDirty(sx, sy, sz, neighborFlags | ChunkResidencyTable.DIRTY_SYNC_EDIT);
     }
 
     /** Marks an inclusive 3D section range dirty. */
@@ -325,6 +333,25 @@ public final class CowSectionStreamDriver {
                 continue;
             }
 
+            // Fast-path DIRTY_LIGHT: update LightGrid & SectionMeta in place with 0 geometry/GreedyMesher work!
+            boolean lightOnlyDirty = targetLod == 0
+                    && (flags & ChunkResidencyTable.DIRTY_LIGHT) != 0
+                    && (flags & (ChunkResidencyTable.DIRTY_GEO
+                            | ChunkResidencyTable.DIRTY_BIOME
+                            | ChunkResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
+                    && scheduler.residency().hasGpuSlot(key)
+                    && scheduler.residency().residentLodOf(key) == 0;
+            if (lightOnlyDirty) {
+                CowSectionSnapshot lightSnap = CowSectionSnapshot.captureLightOnly(level, sx, sy, sz, epoch, gen);
+                if (lightSnap != null) {
+                    coordinator.enqueuePackedSection(
+                            sx, sy, sz, false, compileStartNanos,
+                            () -> BackgroundSectionPacker.packLightOnly(lightSnap.packLightGrid(), 0));
+                    dispatched++;
+                    continue;
+                }
+            }
+
             boolean bypassDiskCache = (flags & (ChunkResidencyTable.DIRTY_HIGH_PRIORITY
                     | ChunkResidencyTable.DIRTY_LIGHT
                     | ChunkResidencyTable.DIRTY_BIOME)) != 0;
@@ -365,7 +392,8 @@ public final class CowSectionStreamDriver {
             if (highPrio) {
                 java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor =
                         () -> extractFullLod0Section(sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
-                if (chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
+                boolean syncEdit = (flags & ChunkResidencyTable.DIRTY_SYNC_EDIT) != 0;
+                if (syncEdit && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
                     coordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
                 } else {
                     coordinator.enqueueSection(sx, sy, sz, true, compileStartNanos, extractor);
@@ -504,6 +532,94 @@ public final class CowSectionStreamDriver {
         outUv4[2] = variant.uvMaxU();
         outUv4[3] = variant.uvMaxV();
         return true;
+    }
+
+    private void dirtyNeighborsWithSharedBoundaryDelta(
+            ClientLevel level, int chunkX, int chunkZ, LevelChunkSection[] loadedSections, int levelMinSecY) {
+        ChunkResidencyTable residency = scheduler.residency();
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                int ncx = chunkX + dx;
+                int ncz = chunkZ + dz;
+                LevelChunk neighborChunk = level.getChunkSource().getChunk(ncx, ncz, ChunkStatus.FULL, false);
+                if (neighborChunk == null) {
+                    continue;
+                }
+                LevelChunkSection[] neighborSections = neighborChunk.getSections();
+                int count = Math.min(loadedSections.length, neighborSections.length);
+                for (int i = 0; i < count; i++) {
+                    LevelChunkSection loaded = loadedSections[i];
+                    LevelChunkSection neighbor = neighborSections[i];
+                    if (loaded == null || loaded.hasOnlyAir() || neighbor == null || neighbor.hasOnlyAir()) {
+                        continue;
+                    }
+                    int sy = levelMinSecY + i;
+                    long nKey = ChunkResidencyTable.packSectionPos(ncx, sy, ncz);
+                    byte nState = residency.stateOf(nKey);
+                    if (nState != ChunkResidencyTable.STATE_RESIDENT
+                            && nState != ChunkResidencyTable.STATE_IN_FLIGHT
+                            && !residency.hasGpuSlot(nKey)) {
+                        continue;
+                    }
+                    if (hasSharedBoundaryFaceChange(loaded.getStates(), neighbor.getStates(), dx, dz)) {
+                        scheduler.onTrackedSectionDirty(ncx, sy, ncz, ChunkResidencyTable.DIRTY_GEO);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns {@code true} iff the touching boundary face (or vertical corner edge for diagonal
+     * neighbors {@code dx != 0 && dz != 0}) between {@code loadedStates} and {@code neighborStates}
+     * at offset {@code (dx, dz)} has at least one touching pair of non-air blocks.
+     */
+    public static boolean hasSharedBoundaryFaceChange(
+            PalettedContainer<BlockState> loadedStates,
+            PalettedContainer<BlockState> neighborStates,
+            int dx,
+            int dz
+    ) {
+        if (loadedStates == null || neighborStates == null || (dx == 0 && dz == 0)) {
+            return false;
+        }
+        if (dx != 0 && dz != 0) {
+            int lx = dx > 0 ? 15 : 0;
+            int lz = dz > 0 ? 15 : 0;
+            int nx = dx > 0 ? 0 : 15;
+            int nz = dz > 0 ? 0 : 15;
+            for (int y = 0; y < 16; y++) {
+                if (!loadedStates.get(lx, y, lz).isAir() && !neighborStates.get(nx, y, nz).isAir()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (dx != 0) {
+            int lx = dx > 0 ? 15 : 0;
+            int nx = dx > 0 ? 0 : 15;
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    if (!loadedStates.get(lx, y, z).isAir() && !neighborStates.get(nx, y, z).isAir()) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        int lz = dz > 0 ? 15 : 0;
+        int nz = dz > 0 ? 0 : 15;
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                if (!loadedStates.get(x, y, lz).isAir() && !neighborStates.get(x, y, nz).isAir()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void dirtyTrackedHorizontalNeighbors(int chunkX, int chunkZ, int minY, int maxY, int flags) {

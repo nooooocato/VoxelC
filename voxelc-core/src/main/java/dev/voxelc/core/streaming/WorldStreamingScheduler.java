@@ -218,8 +218,7 @@ public final class WorldStreamingScheduler {
         return isEmpty ? (target < current) : (target != current);
     }
 
-    /** Thread-safe live target LOD evaluation for section {@code (sx, sy, sz)} relative to current camera. */
-    public byte currentTargetLodForSection(int sx, int sy, int sz, int currentLod) {
+    private byte currentTargetLodWithColumnTop(int sx, int sy, int sz, int currentLod, int colTopSy) {
         double dx = (sx << 4) + 8.0 - camX;
         double dz = (sz << 4) + 8.0 - camZ;
         if (cameraSubterranean) {
@@ -230,14 +229,16 @@ public final class WorldStreamingScheduler {
             }
             return selectTargetLod(subDist, currentLod);
         }
-        // Surface/sky camera: anchor column vertical distance to the column's top surface section so
-        // water surface (sy=3) and its seabed below (sy=2) always transition Clipmap LOD rings together
-        // (eliminating translucent-water / suppressed-LOD2-seabed gaps and partial headless .vclod columns).
-        int colTopSy = residency.columnTopSectionY(sx, sz);
         int refSy = (colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y && sy <= colTopSy) ? colTopSy : sy;
         double dy = (refSy << 4) + 8.0 - camY;
-        double effectiveDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        return selectTargetLod(effectiveDist, currentLod);
+        return selectTargetLod(Math.sqrt(dx * dx + dy * dy + dz * dz), currentLod);
+    }
+
+    /** Thread-safe live target LOD evaluation for section {@code (sx, sy, sz)} relative to current camera. */
+    public byte currentTargetLodForSection(int sx, int sy, int sz, int currentLod) {
+        int colTopSy = cameraSubterranean ? ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+                : residency.columnTopSectionY(sx, sz);
+        return currentTargetLodWithColumnTop(sx, sy, sz, currentLod, colTopSy);
     }
 
     /** Records that chunk column {@code (chunkX, chunkZ)} loaded with sections {@code [minSecY..maxSecY]}. */
@@ -429,25 +430,23 @@ public final class WorldStreamingScheduler {
         if (chebXz > maxStreamingDistanceSections) {
             return;
         }
-        // Surface-Before-Cave Gate: when the camera is on/above terrain surface, hold back deep
-        // subsurface cave sections (sy < topSy - 1) in non-immediate columns until the column's
-        // top surface/canopy cap (topSy and topSy - 1) has finished meshing & uploading to GPU.
+        // Surface-Before-Cave Gate: query columnTopSectionY ONCE and reuse for both gating and target LOD.
+        int colTopSy = cameraSubterranean ? ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+                : residency.columnTopSectionY(sx, sz);
         if (pollCameraOnOrAboveSurface
                 && chebXz > IMMEDIATE_EDIT_RADIUS_SECTIONS
-                && (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) == 0) {
-            int colTopSy = residency.columnTopSectionY(sx, sz);
-            if (colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
-                    && sy < colTopSy - 1
-                    && residency.isColumnSurfaceCapPending(sx, sz, colTopSy)) {
-                return;
-            }
+                && (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) == 0
+                && colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+                && sy < colTopSy - 1
+                && residency.isColumnSurfaceCapPending(sx, sz, colTopSy)) {
+            return;
         }
 
         double centerX = (sx << 4) + 8.0;
         double centerY = (sy << 4) + 8.0;
         double centerZ = (sz << 4) + 8.0;
         int currentLodForHysteresis = residency.hasGpuSlot(key) ? (residentLod & 0x7) : -1;
-        byte targetLod = currentTargetLodForSection(sx, sy, sz, currentLodForHysteresis);
+        byte targetLod = currentTargetLodWithColumnTop(sx, sy, sz, currentLodForHysteresis, colTopSy);
 
         long score = computePriorityScore(
                 sx, sy, sz, centerX, centerY, centerZ, flags, targetLod);
@@ -501,10 +500,10 @@ public final class WorldStreamingScheduler {
         }
 
         // Monotonic center-outward 2D XZ radial expansion with top-down vertical tie-breaker
-        // (eliminates distant-before-near pop-in, underground-before-mountain inversion, and flight LOD 0 starvation).
+        // (uses hardware sqrt instead of software StrictMath.hypot to save ~12% Render-Thread CPU).
         double dxFocus = centerX - pollPredX;
         double dzFocus = centerZ - pollPredZ;
-        double horizDist = Math.hypot(dxFocus, dzFocus);
+        double horizDist = Math.sqrt(dxFocus * dxFocus + dzFocus * dzFocus);
         long topDownBias = (long) Math.clamp(32 - sy, 0, 64) * 8L;
         double directionalWeight = 1.0;
 
@@ -518,15 +517,16 @@ public final class WorldStreamingScheduler {
             }
         }
         if (pollFastFlight && horizDist > 1.0) {
-            double horizDirLen = Math.hypot(pollDirX, pollDirZ);
+            double horizDirLen = Math.sqrt(pollDirX * pollDirX + pollDirZ * pollDirZ);
             if (horizDirLen > 1e-4) {
                 double cosHoriz = (dxFocus * (pollDirX / horizDirLen) + dzFocus * (pollDirZ / horizDirLen)) / horizDist;
                 directionalWeight = Math.min(directionalWeight, 1.0 - 0.30 * cosHoriz);
             }
         } else if (hasCamForward && horizDist > 1.0) {
-            double horizFwdLen = Math.hypot(camFwdX, camFwdZ);
+            double horizFwdLen = Math.sqrt(camFwdX * camFwdX + camFwdZ * camFwdZ);
             if (horizFwdLen > 1e-4) {
-                double cosLook = (dxCam * (camFwdX / horizFwdLen) + dzCam * (camFwdZ / horizFwdLen)) / Math.max(1.0, Math.hypot(dxCam, dzCam));
+                double horizCamDist = Math.max(1.0, Math.sqrt(dxCam * dxCam + dzCam * dzCam));
+                double cosLook = (dxCam * (camFwdX / horizFwdLen) + dzCam * (camFwdZ / horizFwdLen)) / horizCamDist;
                 directionalWeight = 1.0 - 0.20 * cosLook;
             }
         }

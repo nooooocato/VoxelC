@@ -1,8 +1,8 @@
 {
   "track_id": "world_streaming_lod_v4_20261203",
   "type": "feature",
-  "status": "new",
+  "status": "completed",
   "created_at": "2026-12-03T19:31:30+08:00",
-  "updated_at": "2026-12-08T16:36:00+08:00",
+  "updated_at": "2026-12-10T04:00:00+08:00",
   "description": "Priority 3 Photoshop-1.0 Canvas Closure ([DEC-20261207-01..05], [DEC-20261208-02]): executes right after p2_stabilization_and_mip_lod_20261208. Extracts SectionResidencyCoordinator from GpuRenderSession (~908L -> ~600L) and adds declarative Set-0/Set-2 binding table source-of-truth in Phase 0; delivers BlockStateDescriptorTable (incl. requiresFrapiEmit reload bit), SizeClassSlabAllocator V3 (<= 1.8 GiB 8GB VRAM cap), authoritative event-driven COW VoxelSectionSnapshot streaming (carrying 18^3 ±1-block diagonal-inclusive halo + biome + light for P3.5 FRAPI CTM, keeping SectionCompilerMixin cir suppression, seeding worldFrame16 SectionMeta.+28 stamps), Clipmap Voxel LOD 0..5 (128-256 chunks, F10 masked to LOD 0, zero-hot-VGPR DebugViewMode.GEOMETRY_LOD id=12 + xray LodProbe.clipmapLod), Set 0 [18..19] dual-sampler toroidal 128^3 x 6 ClipmapVolume3D (24 MiB LINEAR + 0B MAX view, dynamic sun relight), worldEpoch-fenced Renderpearl VulkanDevice.transferQueue() async DMA, and .vclod LZ4 disk cache."
 }

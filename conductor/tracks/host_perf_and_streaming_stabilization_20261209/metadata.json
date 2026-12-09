@@ -1,0 +1,8 @@
+{
+  "track_id": "host_perf_and_streaming_stabilization_20261209",
+  "type": "refactor",
+  "status": "new",
+  "created_at": "2026-12-09T22:50:00+08:00",
+  "updated_at": "2026-12-09T22:50:00+08:00",
+  "description": "Priority 3.2 Host CPU/Cache/JVM/I/O Stabilization & Moving-World Streaming Sign-Off ([DEC-20261208-03], [DEC-20261209-01]): builds directly on ec61972b with a hard net-negative production LOC target (< 0 vs ec61972b), carries P3 Task 4.5 verbatim as its blocking exit gate, freezes P3.5/Stage 2/Stage 3/P6 until dual-matrix moving-world e2a-live and consolidated conductor-review (ec61972b..HEAD) pass, after which P3 and P3.2 archive together."
+}

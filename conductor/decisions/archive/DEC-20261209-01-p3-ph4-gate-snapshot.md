@@ -1,0 +1,7 @@
+RETIREMENT_REASON: SUPERSEDED_BY DEC-20261209-01 (S7 refreshed — P3 Task 4.5 carried over as P3.2 e2a-live exit gate)
+
+### [DEC-20261209-01] `P3 Ph4` 顺序准入锁、防伪语义预言机门禁与 `P3 -> P3.5 -> Stage 2 -> Stage 3` 路线
+- **定案结论 (Decision)**: 保持 `P6` 科研裁判台冻结至 `P3` 通过 `128` 区块生死门。锁定 **`P3 Ph4 (4.0..4.5)` 严格顺序准入门禁**：`4.0` 必须在 `4.1` 地形修改前先行落地——完成静态 `LOD 0` 非流式对照 `0/0/0` 校准、`LiveGpuCheck` 在 `ConnectException` 时非零退出，以及 `voxelc-debug-core` + `ProbeCommand` 内新增的 `T0` 与 `B1–B3` 语义材质/视觉预言机（同时冻结 `ClientCaptureService` 于 `799L` `< 800L`），且全套在 `P3.1` 归档基线 `d3ad46da` 上证红；后续每笔 `4.1..4.4` 提交必须指名其清零的具体红灯指标且不得回退任何已绿指标。延续路线 **`P3` 128 区块终审 `-> P3.5`（`18^3` COW Continuity FRAPI、仅烘焙晋升精灵 `materialId>0`、解耦 `raster_larrabee` `bakedLight`/`MacroMask`）`-> Stage 2 -> Stage 3`**（LabPBR 严禁提前进入，锁定至 `Stage 3` 懒加载 `uMaterialVariantPbr[] [8B]` + `Set 2 [3..4]` + `Pack-0 0/0/0`）。
+- **核心取舍 (Why & Rejected Alternatives)**: 先立可证伪的红灯对照与语义预言机再动手改地形，彻底杜绝无基线盲修与指标此消彼长；冻结 `ClientCaptureService` 膨胀并隔离 `SyncVal` / 扫屏时序污染，同时严守 `P3.5` 零额外纹理采样开销与 `Stage 3` Pack-0 零成本退化边界。
+- **成立前提 (Assumptions)**: `P3.1` 归档基线 `d3ad46da` 已提供 720p 32 帧锁页示波器、独立 `SyncVal` 轨道与 `VoxelC::*` 调试标签；新增 `T0`/`B1–B3` 预言机严格落于 `voxelc-debug-core` 与 `ProbeCommand`，零字节污染发布 JAR 与 `ClientCaptureService`。
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: `4.0` 静态 `LOD 0` 对照未能跑通 `0/0/0`、任一 `4.1..4.4` 修复打红其他已绿预言机或将日常 E2A 推至 `> 3 min`、`ClientCaptureService` 突破 `800L`、或 `P3` 通过 `128` 区块 10 分钟飞行门禁（届时自动解除 `P6` 冻结）时触发重审。

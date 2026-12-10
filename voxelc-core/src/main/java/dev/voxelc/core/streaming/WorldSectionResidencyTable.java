@@ -683,7 +683,7 @@ public final class WorldSectionResidencyTable {
 
     /** Drains pending worker events from the internal MPSC ring against {@link #worldEpoch()}. */
     public int drainPendingWorkerEvents() {
-        if (iteratingDirty) {
+        if (iteratingDirty || !workerRing.hasPending()) {
             return 0;
         }
         activeDrainEpoch = worldEpoch;
@@ -692,7 +692,7 @@ public final class WorldSectionResidencyTable {
 
     /** Drains an external {@link MpscSectionDropRing} (e.g. worker {@code octantFullOpaque8} publications). */
     public int drainEvents(MpscSectionDropRing ring, long expectedEpoch) {
-        if (iteratingDirty || ring == null) {
+        if (iteratingDirty || ring == null || !ring.hasPending()) {
             return 0;
         }
         activeDrainEpoch = expectedEpoch;
@@ -961,7 +961,6 @@ public final class WorldSectionResidencyTable {
     }
 
     public boolean isHorizonColumnReadyOrInFlight(int cx, int cz) {
-        drainPendingWorkerEvents();
         int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
         if (slot < 0) {
             return false;

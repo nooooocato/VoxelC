@@ -91,6 +91,13 @@ public final class MpscSectionDropRing {
         }
     }
 
+    /** Lock-free single-consumer O(1) empty check so callers skip drain setup when no events exist. */
+    public boolean hasPending() {
+        long h = head;
+        int pos = (int) (h & MASK);
+        return hasOverflow || seq.getAcquire(pos) == h + 1L;
+    }
+
     /** Drains pending events to a drop-only consumer (ignoring non-drop events). */
     public int drain(DropConsumer consumer) {
         return drainEvents((kind, nodeKey, epoch, generation, payload) -> {

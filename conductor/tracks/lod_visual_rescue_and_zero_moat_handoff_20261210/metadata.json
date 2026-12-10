@@ -1,0 +1,8 @@
+{
+  "track_id": "lod_visual_rescue_and_zero_moat_handoff_20261210",
+  "type": "bugfix_refactor",
+  "status": "new",
+  "created_at": "2026-12-10T10:52:00+08:00",
+  "updated_at": "2026-12-10T10:52:00+08:00",
+  "description": "P3.3 ([DEC-20261208-03], [DEC-20261209-01]): executes immediately after archived P3/P3.2 (1b7d7ce4) and ahead of P3.4/P3.5. Keeps 100% of P3.2 host/GPU performance chassis intact while fixing six localized LOD visual/continuity policy defects: strictly cylindrical R0_xz >= Vanilla RD floor (Y=200..400 safe), atomic GPU-commit .vclod -> live LOD 0 handoff (zero empty moat), exposed-surface-only voting + blendW fix + single monotonic LOD 1..3 rollup (bamboo/tree fidelity), 100%-opaque watertight cross-LOD borders + 1-cell skirts + cave preservation, zero-ABI per-face macro lighting via QuadData.word0[30:23] + word1[23:22] with VclodCodec v4 auto-invalidation, and player-scenario visual/monotonicity oracles."
+}

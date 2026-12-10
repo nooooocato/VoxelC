@@ -27,17 +27,17 @@
 - **成立前提 (Assumptions)**: Slang SSA/DCE 可在 `<= 2` 套拓扑内裁剪未用字段；3D TMU 锥追在 12–16 步内满足远山软阴影与水面反射需求。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: 单光影包冷编译 `> 3.0 s`、有效 `VkPipeline` 变体 `> 16`、或 `DIRECT_FUSED` 越过架构 `64/96` VGPR 悬崖未自动回退 `SPLIT_GBUFFER` 时触发重审。
 
-### [DEC-20261208-03] `P3.2` 反膨胀卫生边界与 `P3.5` 百倍拓扑前瞻契约
-- **定案结论 (Decision)**: **(1) `P3.2` 终审卫生边界**：反膨胀靠零死代码/零无调用盆景 CI + `jscpd < 3%` + `conductor-review` 把关，严禁用硬 `LOC < 0` 门禁逼出压行缺陷；`P3.2 S0..S3` 实现细节见对应 Track `spec.md`/`plan.md`。**(2) `P3.5`（`Option A + A2`）**：唯一 `.ktx2` 升级与 `18^3` COW 上落地 SWAR/`<=2/16m` 剥离/FRAPI LRU/`Shell 1`/`RASTER_MICRO_CUTOUT` 3 文件拆分，并将 `QUAD_SETUP_GENERAL` 从 `P3.2` 临时豁免（`ptxas=90`）机械锁回 `STRICT_BUDGETS <= 76`。
-- **核心取舍 (Why & Rejected Alternatives)**: 既防架构债与死代码反弹，又拒绝硬行数一刀切诱发古德哈特效应；保留 `P3.5` `Option A + A2` 与 `80B GeneralQuad` ABI 冻结边界。
-- **成立前提 (Assumptions)**: `QUAD_SETUP_GENERAL` 临时豁免在 `P3.2` 维持 `0/0` Spill 且不扩散至 `P3.5`；适配层边缘 `lz4-java` 由 `voxelc-adapter` 注入且不污染 `voxelc-core`。
-- **失效与重审触发器 (Kill-Switch / Revisit When)**: 出现未审计的结构性膨胀、`jscpd >= 3%`/无调用盆景、`QUAD_SETUP_GENERAL` 在 `P3.2` `> 96` VGPR 或 Spill 或未在 `P3.5` 锁回 `<= 76`、`BLIT_GENERAL > 64` VGPR 时立即重审。
+### [DEC-20261208-03] `P3.3` 零 ABI 视觉救治契约、`P3.5` 百倍拓扑与 `P3.6` 跨段合并前瞻锁
+- **定案结论 (Decision)**: **(1) `P3.3` 零 ABI 视觉救治**：保留 `P3.2` 性能底座（`ArenaRegionBuckets` 已吸收并退役原 `S1` 粗视锥重做）及 `8 B QuadData` / `64 B SectionMeta` 零膨胀，强制 `R0_xz >= Vanilla RD` 2D 圆柱门控、GPU-Commit 原子交接、删除 `foldLod1ToLod2IntoScratch` 的单调暴露表层投票、`100%` 实心边界剔除+悬崖/岸线裙边，以及 `LOD >= 1` 复用 `QuadData.word0[30:23]`（逐面 `(sky4<<4)|blk4`）+ `word1[23:22]`（`porosityAo2`）配合 `VclodCodec` v4 自动失效旧盘缓存（反膨胀守零死代码 + `jscpd < 3%`）。**(2) `P3.5`（`Option A + A2`）与 `P3.6`（数据门控）**：`P3.5` 保持 100% 纯净不混入远景合并，完成唯一 `.ktx2` 升级、`18^3` COW SWAR/FRAPI/`RASTER_MICRO_CUTOUT` 拆分，并将 `QUAD_SETUP_GENERAL` 从 `P3` 临时豁免（`ptxas=90`）机械锁回 `STRICT_BUDGETS <= 76`；仅当实测 `RD=128` 槽位 `>= 60%` 或冲击 `RD=256` 时于 `P3.5` 后解冻 `P3.6`（`SectionMeta.lodAndFlags[17]` `FLAG_MACRO_64M` `64m³` 宏段）。
+- **核心取舍 (Why & Rejected Alternatives)**: 否决推翻重做、主光栅 64-tree、垂直树看板与 `8³` 拆段（`4×–6×` 爆槽），用 `~650` 行精准策略重写与零成本空闲位复用一次性根治中景/衔接/镂空/光照。
+- **成立前提 (Assumptions)**: `QUAD_SETUP_GENERAL` 临时豁免在 `P3.3–P3.4` 维持 `0/0` Spill 且不扩散至 `P3.5`；`RD=12..32` 全 `LOD 0` 仅占 `<= 10.3%` 的 `262,144` 槽位。
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: 出现未审计膨胀、`jscpd >= 3%`/无调用盆景、`P3.3` 突破 `8 B QuadData` 或 `LocalMem > 0 B`、`QUAD_SETUP_GENERAL` `> 96` VGPR 或未在 `P3.5` 锁回 `<= 76`、`BLIT_GENERAL > 64` VGPR 时立即重审。
 
-### [DEC-20261209-01] `P3.2` 四轨隔离 `e2a-live` 出闸门禁与 `P3.5 -> Stage 2 -> Stage 3 -> P6` 冻结锁
-- **定案结论 (Decision)**: 暂不归档 `P3`（`ec61972b`），将 `Task 4.5` 承接为 **`P3.2`（`host_perf_and_streaming_stabilization_20261209`）出闸门禁**（待合并 `conductor-review` 后一并归档 `P3`/`P3.2`）；**硬冻结 `P3.5 -> Stage 2 -> Stage 3 -> P6`**，直至 `P3.2` 通过 **Lane-4 无 VVL `e2a-live`**（Vanilla 与 `-Dvoxelc.perfCompat=true` 双矩阵；阈值唯一真源见 `P3.2 spec.md FR-4` 与 `tools/E2aLiveEvaluator.java`）+ **Lane-1/2/3 正确性门禁**（`gpuSmoke` + `e2a-run`/`T0`/`B1–B3` + `runClientSyncVal` `0` VVL/VMA/SyncVal）并通过合并 `conductor-review`；仅当 `e2a-live` 实测击穿 `vis > 0.5 ms`、`write-amp > 3×` 或 `staging > 0.3 ms` 时方升级 GPU `SECTION_CULL` / `.vclod` v4 / Worker 打包环。
-- **核心取舍 (Why & Rejected Alternatives)**: 将验证层（Lanes 1–3）与性能测量（Lane 4）物理隔离，把 VoxelC 自身稳态指标与原版服务端/GC/OS 极尾噪声拆清，避免把长稳泡测或不可复现极端配置混入日常门禁；同时禁止跨文件复制易变阈值。
-- **成立前提 (Assumptions)**: `e2a-live` 经 `verify-verdict` 机械校对新鲜度与无 VVL/VSync 污染并覆盖 Vanilla/`perfCompat` 双列；调试模块保持零发布膨胀，新探针不堆入 `ClientCaptureService`。
-- **失效与重审触发器 (Kill-Switch / Revisit When)**: `e2a-live` 击穿 `vis > 0.5 ms`、`write-amp > 3×` 或 `staging > 0.3 ms`（触发升级 GPU `SECTION_CULL` / `.vclod` v4 / Worker 打包环），实测证据证明某项门禁口径与硬件现实冲突，或 `P3.2` 完整通过双列门禁与 `conductor-review`（自动解冻 `P3.5`）时触发重审。
+### [DEC-20261209-01] `P3.3 -> P3.4 -> P3.5 -> P3.6 -> Stage 2 -> Stage 3 -> P6` 冻结路线与四轨防回归门禁
+- **定案结论 (Decision)**: `P3`/`P3.2` 已于 `1b7d7ce4` 归档；**硬冻结 `P3.5+` 路线**，优先顺次执行 **`P3.3`（LOD 视觉与零护城河救治）`-> P3.4`（单人本地 `.mca` 离线预编码，严格隔离于 `voxelc-adapter`，借 `chunkScanner` 限流 + `LANE_CODEC` 让步，不触发世界生成）`-> P3.5` `-> P3.6`（数据门控 `FLAG_MACRO_64M`）`-> Stage 2` `-> Stage 3`（LabPBR 懒加载 `Pack-0 0/0/0`）`-> P6`（区块对齐固定深度 1-bit `4×4×4` Brickmap + 命中后 1 次 `uClipmapVolume3D` TMU 解析，经 `voxelc_api.slang` 暴露 `voxelcTraceVoxel{AnyHit,Ray}` 且严禁进入 `DIRECT_FUSED`）**。`P3.3` 必须全绿通过 4 轨验证（Lane-1 `gpuSmoke`、Lane-2 `runClientVvl` 含玩家场景多分辨率/高空 `0` 护城河/`0` 镂空/单调性/`ΔE`/光照方差预言机、Lane-3 `runClientSyncVal`、Lane-4 无 VVL `e2a-live` 且不逊于 `P3.2` 基线）。
+- **核心取舍 (Why & Rejected Alternatives)**: 将验证层（Lanes 1–3）与性能测量（Lane 4）物理隔离，先用 `P3.3` 救活视觉与无缝交接再做 `P3.4` 预烘焙（避免把坏视觉烤满硬盘）与 `P3.5` Micro-LOD；严禁将二次光线树暴露原始节点布局或塞进 `DIRECT_FUSED` 撞 `64` VGPR 悬崖。
+- **成立前提 (Assumptions)**: `e2a-live` 经 `verify-verdict` 校对新鲜度与无 VVL/VSync 污染；调试探针隔离在 `voxelc-debug-core` 与 `ProbeCommand`（冻结 `ClientCaptureService < 800L`，发布 JAR `0 B` 泄漏）。
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: `P3.3` 任一视觉预言机失败、Lane-4 `1% low`/主机 RT/GC/write-amp 显著退化于 `P3.2`、`ClientCaptureService >= 800L`、或 `P3.3` + `P3.4` 完整签收归档（届时自动解冻 `P3.5`）时触发重审。
 
 <!-- Entry Schema (managed by voxelc-council scribe — <= 6 lines, forward-looking constraints only):
 ### [DEC-YYYYMMDD-XX] <简明决策标题>

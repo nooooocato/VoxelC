@@ -497,15 +497,25 @@ public final class CowSectionStreamDriver {
     private static void populateNeighborOctants(
             CowSectionSnapshot snapshot, WorldSectionResidencyTable residency, int sx, int sy, int sz) {
         for (int d = 0; d < 6; d++) {
-            int nx = sx + FACE_DX[d];
-            int ny = sy + FACE_DY[d];
-            int nz = sz + FACE_DZ[d];
-            int mask = residency.readNeighborOctantFullOpaque8(NodeKey.packLod0(nx, ny, nz)) & 0xFF;
-            if (mask == 0) {
-                mask = residency.readNeighborOctantFullOpaque8(NodeKey.pack(1, nx, ny, nz)) & 0xFF;
-            }
-            snapshot.setNeighborOctantMask(d, mask);
+            snapshot.setNeighborOctantMask(
+                    d, readNeighborOctantMask(residency, sx + FACE_DX[d], sy + FACE_DY[d], sz + FACE_DZ[d]));
         }
+    }
+
+    static int readNeighborOctantMask(WorldSectionResidencyTable residency, int nx, int ny, int nz) {
+        if (nx < NodeKey.MIN_NXZ || nx > NodeKey.MAX_NXZ || nz < NodeKey.MIN_NXZ || nz > NodeKey.MAX_NXZ) {
+            return 0;
+        }
+        int mask = (ny >= NodeKey.MIN_NY && ny <= NodeKey.MAX_NY)
+                ? (residency.readNeighborOctantFullOpaque8(NodeKey.packLod0(nx, ny, nz)) & 0xFF)
+                : 0;
+        if (mask == 0) {
+            int pny = ny >> 1;
+            if (pny >= NodeKey.MIN_NY && pny <= NodeKey.MAX_NY) {
+                mask = residency.readNeighborOctantFullOpaque8(NodeKey.fromSection(1, nx, ny, nz)) & 0xFF;
+            }
+        }
+        return mask;
     }
 
     private static BackgroundSectionPacker.PackedSectionPayload extractAndPackFullLod0Section(

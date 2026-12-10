@@ -271,4 +271,20 @@ final class CowSnapshotAndStreamingBridgeTest {
                     "Live LOD 0 GPU commit must atomically retire the .vclod proxy");
         }
     }
+
+    @Test
+    void readNeighborOctantMaskHandlesFarZOver128WithoutSwappingNyNz() {
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable();
+        long farLod0Key = NodeKey.packLod0(156, 8, 158);
+        table.markSectionDirty(farLod0Key, WorldSectionResidencyTable.DIRTY_GEO);
+        long gen = table.markInFlight(farLod0Key);
+        table.markCompleted(farLod0Key, table.worldEpoch(), gen, (byte) 0xA5, false);
+        table.publishOctantFullOpaque8(farLod0Key, table.worldEpoch(), gen, (byte) 0xA5);
+        table.drainPendingWorkerEvents();
+
+        assertEquals(0xA5, CowSectionStreamDriver.readNeighborOctantMask(table, 156, 8, 158),
+                "Far section (x/z > 128 chunks) must look up packed (nx, nz, ny) without triggering ny 8-bit overflow");
+        assertEquals(0, CowSectionStreamDriver.readNeighborOctantMask(table, 156, 8, 159),
+                "Unloaded neighbor fallback to nodeShift=1 must use shifted NodeKey.fromSection without throwing");
+    }
 }

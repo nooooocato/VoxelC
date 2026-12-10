@@ -141,6 +141,25 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null && !closed && arena.isAdmissionPaused();
     }
 
+    double maxArenaPoolUtilization() {
+        return arena != null && !closed ? arena.maxPoolUtilization() : 0.0;
+    }
+
+    int evictPressureIfPaused(
+            long frameIndex, float[] frustumPlanes, double camX, double camY, double camZ) {
+        if (arena == null || closed || !arena.isAdmissionPaused()) {
+            return 0;
+        }
+        int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
+        int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        return arena.evictPressureVictims(
+                frameIndex,
+                64,
+                key -> frustumPlanes != null && SectionFrustumCuller.intersectsSection(
+                        frustumPlanes, key.sx(), key.sy(), key.sz(), camX, camY, camZ),
+                key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ));
+    }
+
     void drainDeferredFrees(long frameIndex) {
         if (arena != null && !closed) {
             arena.drainDeferredFrees(frameIndex);

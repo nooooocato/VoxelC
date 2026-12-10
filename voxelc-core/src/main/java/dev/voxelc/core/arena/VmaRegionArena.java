@@ -535,20 +535,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             return offset;
         }
 
-        IntUnaryOperator contributionFn = switch (poolKind) {
-            case SECTION_SLOT -> slot -> 1 + tracker.continuationSlots(slot).length;
-            case VOXEL_QUADS -> slot -> voxelQuadAllocator.slabSizeFor(tracker.voxelCountAt(slot));
-            case GENERAL_QUADS -> slot -> generalQuadAllocator.slabSizeFor(tracker.generalCountAt(slot));
-            case LIGHT_GRID_SLOT -> slot -> {
-                SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
-                return (m != null && m.lightGridSlot() != NO_LIGHT_GRID_SLOT) ? 1 : 0;
-            };
-            case BIOME_PALETTE_SLOT -> slot -> {
-                SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
-                return (m != null && SectionMetaLayout.unpackBiomePaletteSlot(m.uniformLightAndReserved())
-                        != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) ? 1 : 0;
-            };
-        };
+        IntUnaryOperator contributionFn = contributionFnForPool(poolKind);
         int neededSlab = neededSlabForPool(poolKind, requestedCount);
         int deficit = Math.max(1, neededSlab - poolFreeSlots(poolKind));
         int picked = tracker.selectClockEvictionSlots(
@@ -568,6 +555,75 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
         }
         return tryAllocateFromPool(poolKind, requestedCount);
+    }
+
+    /** Evicts farthest/coarsest victims via N+3 deferred free when admission is paused at {@code >= 85%}. */
+    public int evictPressureVictims(
+            long frameIndex,
+            int maxVictimSections,
+            Predicate<SectionKey> inFrustumFn,
+            ToIntFunction<SectionKey> chebyshevDistFn) {
+        if (frameIndex > currentFrameIndex) {
+            currentFrameIndex = frameIndex;
+        }
+        if (maxVictimSections <= 0 || deferredFreePendingCount() > 0 || !isAdmissionPaused()) {
+            return 0;
+        }
+        EvictionPoolKind targetPool = mostPressuredSharedPool();
+        int cap = poolCapacity(targetPool);
+        int deficit = Math.max(1, (int) Math.ceil((poolUtilization(targetPool) - PRESSURE_LOW_WATER) * cap));
+        IntUnaryOperator contrib = contributionFnForPool(targetPool);
+        Predicate<SectionKey> safeFrustum = inFrustumFn != null ? inFrustumFn : _ -> false;
+        ToIntFunction<SectionKey> safeDist = chebyshevDistFn != null ? chebyshevDistFn : _ -> 0;
+        int picked = tracker.selectClockEvictionSlots(
+                contrib, null, 1, currentFrameIndex, HOT_SECTION_PROTECTION_FRAMES,
+                deficit, safeFrustum, safeDist, clockVictimScratch);
+        if (picked <= 0) {
+            picked = tracker.selectClockEvictionSlots(
+                    contrib, null, 1, currentFrameIndex, 0L, deficit, _ -> false, safeDist, clockVictimScratch);
+        }
+        if (picked <= 0) {
+            picked = tracker.selectClockEvictionSlots(
+                    contrib, null, 0, currentFrameIndex, 0L, deficit, _ -> false, safeDist, clockVictimScratch);
+        }
+        int evicted = 0;
+        for (int i = 0; i < picked && evicted < maxVictimSections; i++) {
+            if (evictSlotInternal(clockVictimScratch[i], null, false) >= 0) {
+                evicted++;
+            }
+        }
+        return evicted;
+    }
+
+    private EvictionPoolKind mostPressuredSharedPool() {
+        EvictionPoolKind best = EvictionPoolKind.SECTION_SLOT;
+        double bestUtil = poolUtilization(best);
+        for (EvictionPoolKind k : new EvictionPoolKind[] {
+                EvictionPoolKind.VOXEL_QUADS, EvictionPoolKind.GENERAL_QUADS }) {
+            double u = poolUtilization(k);
+            if (u > bestUtil) {
+                bestUtil = u;
+                best = k;
+            }
+        }
+        return best;
+    }
+
+    private IntUnaryOperator contributionFnForPool(EvictionPoolKind poolKind) {
+        return switch (poolKind) {
+            case SECTION_SLOT -> slot -> 1 + tracker.continuationSlots(slot).length;
+            case VOXEL_QUADS -> slot -> voxelQuadAllocator.slabSizeFor(tracker.voxelCountAt(slot));
+            case GENERAL_QUADS -> slot -> generalQuadAllocator.slabSizeFor(tracker.generalCountAt(slot));
+            case LIGHT_GRID_SLOT -> slot -> {
+                SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
+                return (m != null && m.lightGridSlot() != NO_LIGHT_GRID_SLOT) ? 1 : 0;
+            };
+            case BIOME_PALETTE_SLOT -> slot -> {
+                SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
+                return (m != null && SectionMetaLayout.unpackBiomePaletteSlot(m.uniformLightAndReserved())
+                        != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) ? 1 : 0;
+            };
+        };
     }
 
     private int tryAllocateFromPool(EvictionPoolKind k, int req) {

@@ -153,6 +153,14 @@ final class Task43StreamingAndRotationalGuardTest {
                     .voxelQuads(q.duplicate(), 4).lodLevel(0).build()));
             assertFalse(arena.containsSection(24, 0, 0), "Farthest cold out-of-frustum LOD 2 section must be evicted first");
             assertTrue(arena.containsSection(10, 0, 0), "Closer LOD 0 section must survive");
+
+            // Pressure relief recovers cleanly when >= 85% paused with all sections inside retention radius!
+            assertTrue(arena.isAdmissionPaused(), "Arena above 85% must enter admission-paused state");
+            int evicted = arena.evictPressureVictims(210L, 16, k -> false, k -> Math.abs(k.sx()));
+            assertTrue(evicted > 0, "Pressure relief must evict coarse/far sections to release 85% admission pause");
+            arena.drainDeferredFrees(214L);
+            assertFalse(arena.isAdmissionPaused(),
+                    "Arena must drop to <= 75% low-water after N+3 deferred reclamation instead of deadlocking");
         }
     }
 

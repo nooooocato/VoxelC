@@ -441,7 +441,12 @@ public final class ClientFramePipeline implements AutoCloseable {
             frameContext.setAngularVelocityDegPerSec(omegaDegPerSec);
             if (gpuSession.isArenaReady()) {
                 gpuSession.drainDeferredArenaFrees(frameIndex);
-                if (!gpuSession.isArenaAdmissionPaused()
+                if (gpuSession.isArenaAdmissionPaused() && camFrame != null) {
+                    gpuSession.evictPressureIfPaused(
+                            frameIndex,
+                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                            camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+                } else if (!gpuSession.isArenaAdmissionPaused()
                         && streamDriver.scheduler().residency().pressureEvictedCount() > 0) {
                     streamDriver.scheduler().readmitPressureEvicted(64);
                 }
@@ -475,7 +480,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                             clipmapRingRadiiScratch, terrainCoordinator,
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
-                    if (!diffCompare) {
+                    if (!diffCompare && gpuSession.maxArenaPoolUtilization() < 0.72) {
                         var vel = streamDriver.scheduler().velocityPredictor();
                         horizonStreamer.prefetchTravelAheadRegions(
                                 camCx, camCz, liveRdChunks, vel.dirX(), vel.dirZ(), vclodDiskCache);

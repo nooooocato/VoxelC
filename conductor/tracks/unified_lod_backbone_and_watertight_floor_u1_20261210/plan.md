@@ -16,10 +16,10 @@
 - [x] Task: Add 5-scene automated Watertight & Seam Oracles in `voxelc-debug-core` and `tools/ProbeCommand.java` (keeping `ClientCaptureService < 800L` and `0 B` release leakage) (`f1e12e8`)
   - [x] Write failing L0 unit tests in `voxelc-debug-core` covering void/sky-leak detection (seafloor, cliff rims, high-altitude yaw/pitch turn, `LOD 0↔1` shallow-sand/deep-ocean water seam, unloaded frontier) and cross-seam `ΔE` evaluator
   - [x] Implement the 5-scene oracle evaluator and wire `semanticOraclesRun = true` in `ProbeCommand`, verifying `./gradlew :voxelc-debug-core:fastTest` and `ArchitectureBoundaryGuardTest` pass
-- [~] Task: Recalibrate Lane-4 `onePercentLowFps` with GC-pause attribution and standardized JVM flags (`-Xms8G`, `-XX:+UseCompactObjectHeaders`)
-  - [ ] Write failing L0 tests for `E2aLiveEvaluator` verifying simultaneous reporting of raw `1% low`, GC-pause-excluded VoxelC-attributed `1% low`, `rtVoxelCP99Ms`, and `voxelcAttributedSpikesOver50Ms`
-  - [ ] Update `tools/E2aLiveEvaluator.java` and Lane-4 `runClientWithAgent` `vmArgs` in `voxelc-adapter/build.gradle`, verifying `./gradlew fastTest` passes
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew fastTest contractTest`, record pre-refactor baseline oracle run, and attach verification git note)
+- [x] Task: Recalibrate Lane-4 `onePercentLowFps` with GC-pause attribution and standardized JVM flags (`-Xms8G`, `-XX:+UseCompactObjectHeaders`) (`ebb0cd7`)
+  - [x] Write failing L0 tests for `E2aLiveEvaluator` verifying simultaneous reporting of raw `1% low`, GC-pause-excluded VoxelC-attributed `1% low`, `rtVoxelCP99Ms`, and `voxelcAttributedSpikesOver50Ms`
+  - [x] Update `tools/E2aLiveEvaluator.java` and Lane-4 `runClientWithAgent` `vmArgs` in `voxelc-adapter/build.gradle`, verifying `./gradlew fastTest` passes
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew fastTest contractTest`, record pre-refactor baseline oracle run, and attach verification git note)
 
 ---
 

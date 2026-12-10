@@ -8,9 +8,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -216,6 +218,39 @@ public final class ProbeCommand {
 
     private record SemanticOutcome(boolean passed, String json) { }
 
+    /** Canonical scene IDs for {@code runWatertightFiveSceneSuite} and {@code --scene} filtering. */
+    private static final List<String> ALL_WATERTIGHT_SCENES = List.of(
+            "submergedSeafloor", "cliffRims", "highAltitudeTurn", "lodWaterSeam", "unloadedFrontier");
+
+    /**
+     * Parses a comma-separated {@code --scene} filter into canonical scene names (empty set = all 5 scenes).
+     * Accepts short letters ({@code a..e}), aliases ({@code seafloor,cliff,turn,water,frontier}), or exact names.
+     */
+    public static Set<String> parseSceneFilter(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        Set<String> selected = new LinkedHashSet<>();
+        for (String part : raw.split(",")) {
+            String tok = part.trim().toLowerCase(Locale.ROOT);
+            if (tok.isEmpty() || "all".equals(tok)) {
+                return Set.of();
+            }
+            String canonical = switch (tok) {
+                case "a", "seafloor", "submerged", "submergedseafloor" -> "submergedSeafloor";
+                case "b", "cliff", "cliffs", "rims", "cliffrims" -> "cliffRims";
+                case "c", "turn", "highalt", "rotation", "highaltitudeturn" -> "highAltitudeTurn";
+                case "d", "water", "seam", "waterseam", "lodwaterseam" -> "lodWaterSeam";
+                case "e", "frontier", "unloaded", "horizon", "unloadedfrontier" -> "unloadedFrontier";
+                default -> throw new IllegalArgumentException(
+                        "Unknown --scene value '" + part.trim()
+                                + "' (expected seafloor|cliff|turn|water|frontier or a..e)");
+            };
+            selected.add(canonical);
+        }
+        return Set.copyOf(selected);
+    }
+
     /**
      * Runs the 5 mandatory {@code U1-0} Watertight &amp; Seam Oracles:
      * (a) submerged seafloor, (b) cliff rims &amp; black rim walls, (c) high-altitude fast yaw/pitch turn,
@@ -227,7 +262,10 @@ public final class ProbeCommand {
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
         int rdChunks = Math.max(2, VoxelCDebugCli.extractInt(initStatus, "renderDistance", 12));
-        SemanticOutcome outcome = runWatertightFiveSceneSuite(http, port, liveW, liveH, rdChunks);
+        Set<String> sceneFilter = parseSceneFilter(VoxelCDebugCli.parseStrOpt(args, "--scene", ""));
+        boolean failFast = args.contains("--fail-fast");
+        SemanticOutcome outcome = runWatertightFiveSceneSuite(
+                http, port, liveW, liveH, rdChunks, sceneFilter, failFast);
         out.println(outcome.json());
         if (!outcome.passed()) {
             err.println("[WATERTIGHT_PROBE_FAILED] One or more U1 5-scene watertight/seam oracles failed");
@@ -237,55 +275,117 @@ public final class ProbeCommand {
     }
 
     private static SemanticOutcome runWatertightFiveSceneSuite(
-            HttpClient http, int port, int liveW, int liveH, int rdChunks) throws Exception {
+            HttpClient http, int port, int liveW, int liveH, int rdChunks,
+            Set<String> sceneFilter, boolean failFast) throws Exception {
         double r0Xz = rdChunks * 16.0 + 16.0;
+        boolean runAll = sceneFilter == null || sceneFilter.isEmpty();
+        boolean allOk = true;
+        boolean abortedEarly = false;
+        List<String> executedScenes = new ArrayList<>();
+        List<String> skippedScenes = new ArrayList<>();
+        List<String> sceneEntries = new ArrayList<>();
+        String waterSeamJson = "{\"skipped\":true}";
+        String biomeSeamJson = "{\"skipped\":true}";
+
         // (a) Submerged seafloor (deep ocean floor inspection along yaw=145)
-        lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, true);
-        waitForPendingZero(http, port, 12_000L);
-        String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
-        boolean seafloorOk = isWatertightAuditClean(seafloorAudit, 5_000, false);
+        if (runAll || sceneFilter.contains("submergedSeafloor")) {
+            lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, true);
+            waitForPendingZero(http, port, 12_000L);
+            String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
+            boolean ok = isWatertightAuditClean(seafloorAudit, 5_000, false);
+            executedScenes.add("submergedSeafloor");
+            sceneEntries.add("\"submergedSeafloor\":" + ok);
+            allOk &= ok;
+            if (failFast && !allOk) abortedEarly = true;
+        } else {
+            skippedScenes.add("submergedSeafloor");
+        }
 
         // (b) Cliff rims & black rim walls
-        SemanticOutcome cliffOut = runP33WatertightTerrain(http, port, liveW, liveH, r0Xz);
-        boolean cliffOk = cliffOut.passed();
+        if (!abortedEarly && (runAll || sceneFilter.contains("cliffRims"))) {
+            SemanticOutcome cliffOut = runP33WatertightTerrain(http, port, liveW, liveH, r0Xz);
+            boolean ok = cliffOut.passed();
+            executedScenes.add("cliffRims");
+            sceneEntries.add("\"cliffRims\":" + ok);
+            allOk &= ok;
+            if (failFast && !allOk) abortedEarly = true;
+        } else {
+            skippedScenes.add("cliffRims");
+        }
 
         // (c) High-altitude fast yaw/pitch rotation
-        lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
-        waitForPendingZero(http, port, 12_000L);
-        String turnProbeReq = "{\"schema\":1,\"frames\":16,\"yawDegPerFrame\":8.0,\"pitchDegPerFrame\":-1.0,"
-                + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"steady\","
-                + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":\"u1_high_alt_turn\"}";
-        String turnProbeBody = VoxelCDebugCli.post(http, port, "/api/capture/probe", turnProbeReq, 65).body();
-        String turnAudit = runFrameAudit(http, port, "u1_high_alt_turn");
-        boolean turnOk = isProbeOk(turnProbeBody)
-                && VoxelCDebugCli.extractInt(turnProbeBody, "rotationalHoleCount", 0) == 0
-                && isWatertightAuditClean(turnAudit, 5_000, false);
+        if (!abortedEarly && (runAll || sceneFilter.contains("highAltitudeTurn"))) {
+            lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
+            waitForPendingZero(http, port, 12_000L);
+            String turnProbeReq = "{\"schema\":1,\"frames\":16,\"yawDegPerFrame\":8.0,\"pitchDegPerFrame\":-1.0,"
+                    + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"steady\","
+                    + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":\"u1_high_alt_turn\"}";
+            String turnProbeBody = VoxelCDebugCli.post(http, port, "/api/capture/probe", turnProbeReq, 65).body();
+            String turnAudit = runFrameAudit(http, port, "u1_high_alt_turn");
+            boolean ok = isProbeOk(turnProbeBody)
+                    && VoxelCDebugCli.extractInt(turnProbeBody, "rotationalHoleCount", 0) == 0
+                    && isWatertightAuditClean(turnAudit, 5_000, false);
+            executedScenes.add("highAltitudeTurn");
+            sceneEntries.add("\"highAltitudeTurn\":" + ok);
+            allOk &= ok;
+            if (failFast && !allOk) abortedEarly = true;
+        } else {
+            skippedScenes.add("highAltitudeTurn");
+        }
 
         // (d) LOD 0 <-> LOD 1 shallow-sand & deep-ocean water seams
-        warmHorizonCorridor(http, port, rdChunks);
-        SemanticOutcome waterSeamOut = runB1OceanProbe(http, port, liveW, liveH);
-        SemanticOutcome biomeSeamOut = runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
-        String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
-        boolean waterSeamOk = waterSeamOut.passed() && biomeSeamOut.passed()
-                && isWatertightAuditClean(seamAudit, 10_000, true);
+        if (!abortedEarly && (runAll || sceneFilter.contains("lodWaterSeam"))) {
+            warmHorizonCorridor(http, port, rdChunks);
+            SemanticOutcome waterSeamOut = runB1OceanProbe(http, port, liveW, liveH);
+            SemanticOutcome biomeSeamOut = runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
+            String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
+            boolean ok = waterSeamOut.passed() && biomeSeamOut.passed()
+                    && isWatertightAuditClean(seamAudit, 10_000, true);
+            waterSeamJson = waterSeamOut.json();
+            biomeSeamJson = biomeSeamOut.json();
+            executedScenes.add("lodWaterSeam");
+            sceneEntries.add("\"lodWaterSeam\":" + ok);
+            allOk &= ok;
+            if (failFast && !allOk) abortedEarly = true;
+        } else {
+            skippedScenes.add("lodWaterSeam");
+        }
 
         // (e) Unloaded horizon frontier
-        lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, true);
-        waitForPendingZero(http, port, 15_000L);
-        String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
-        boolean frontierOk = isWatertightAuditClean(frontierAudit, 5_000, false);
+        if (!abortedEarly && (runAll || sceneFilter.contains("unloadedFrontier"))) {
+            lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, true);
+            waitForPendingZero(http, port, 15_000L);
+            String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
+            boolean ok = isWatertightAuditClean(frontierAudit, 5_000, false);
+            executedScenes.add("unloadedFrontier");
+            sceneEntries.add("\"unloadedFrontier\":" + ok);
+            allOk &= ok;
+        } else {
+            skippedScenes.add("unloadedFrontier");
+        }
 
-        boolean passed = seafloorOk && cliffOk && turnOk && waterSeamOk && frontierOk;
+        boolean passed = !executedScenes.isEmpty() && allOk;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"U1_WATERTIGHT_FIVE_SCENE\",\"passed\":%s,\"semanticOraclesRun\":true,"
-                        + "\"semanticOraclesPassed\":%s,\"rdChunks\":%d,"
-                        + "\"scenes\":{\"submergedSeafloor\":%s,\"cliffRims\":%s,\"highAltitudeTurn\":%s,"
-                        + "\"lodWaterSeam\":%s,\"unloadedFrontier\":%s},"
+                        + "\"semanticOraclesPassed\":%s,\"rdChunks\":%d,\"abortedEarly\":%s,"
+                        + "\"executedScenes\":%s,\"skippedScenes\":%s,"
+                        + "\"scenes\":{%s},"
                         + "\"waterSeam\":%s,\"terrainSeam\":%s}",
-                passed, passed, rdChunks,
-                seafloorOk, cliffOk, turnOk, waterSeamOk, frontierOk,
-                waterSeamOut.json(), biomeSeamOut.json());
+                passed, passed, rdChunks, abortedEarly,
+                quoteStringList(executedScenes), quoteStringList(skippedScenes),
+                String.join(",", sceneEntries),
+                waterSeamJson, biomeSeamJson);
         return new SemanticOutcome(passed, json);
+    }
+
+    private static String quoteStringList(List<String> items) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(VoxelCDebugCli.quote(items.get(i)));
+        }
+        sb.append(']');
+        return sb.toString();
     }
 
     private static boolean isWatertightAuditClean(String audit, int minTerrainPx, boolean checkBlackSections) {
@@ -1000,6 +1100,11 @@ public final class ProbeCommand {
         boolean doubleDeterminism = args.contains("--double-run-determinism");
         boolean skipFlight = args.contains("--no-flight");
         boolean runSemantic = !args.contains("--skip-semantic");
+        boolean failFast = args.contains("--fail-fast");
+        int rdOverride = VoxelCDebugCli.parseIntOpt(args, "--rd", 0);
+        String sceneArg = VoxelCDebugCli.parseStrOpt(args, "--scene", "");
+        Set<String> sceneFilter = parseSceneFilter(sceneArg);
+        boolean isSceneFiltered = !sceneFilter.isEmpty() && sceneFilter.size() < ALL_WATERTIGHT_SCENES.size();
         String seedRaw = VoxelCDebugCli.parseStrOpt(args, "--flight-seed", "");
         long flightSeed = seedRaw.isBlank()
                 ? (System.currentTimeMillis() ^ ((long) nonce.hashCode() << 32))
@@ -1026,11 +1131,13 @@ public final class ProbeCommand {
         boolean compareOk = !compareVanilla;
         boolean semanticOk = !runSemantic;
         String watertightJson = "{\"skipped\":true}";
+        int liveRdChunks = rdOverride > 0 ? rdOverride : 12;
+        boolean abortedEarly = false;
         boolean runPassed = false;
         boolean teardownVerified = false;
         try {
             if (!reuseRunning) {
-                launched = spawnClient(repoRoot, nonce, args.contains("--syncval"));
+                launched = spawnClient(repoRoot, nonce, args.contains("--syncval"), rdOverride);
                 waitForInstanceFile(instanceFile, 120_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
@@ -1062,15 +1169,25 @@ public final class ProbeCommand {
             String probeReq = buildProbeBody(probeArgs);
             probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
             boolean probeOk = isProbeOk(probeBody);
-
-            if (!skipFlight) {
-                fixedFlightBody = runFlightLeg(http, livePort, 0.0, 0.0, 0.75, "e2a_fixed_flight");
-                fixedFlightOk = isProbeOk(fixedFlightBody);
-                randomFlightBody = runFlightLeg(http, livePort, randomYawDeg, randomMove[0], randomMove[1], "e2a_random_flight");
-                randomFlightOk = isProbeOk(randomFlightBody);
+            if (failFast && !probeOk) {
+                abortedEarly = true;
             }
 
-            if (doubleDeterminism) {
+            if (!skipFlight && !abortedEarly) {
+                fixedFlightBody = runFlightLeg(http, livePort, 0.0, 0.0, 0.75, "e2a_fixed_flight");
+                fixedFlightOk = isProbeOk(fixedFlightBody);
+                if (failFast && !fixedFlightOk) {
+                    abortedEarly = true;
+                } else {
+                    randomFlightBody = runFlightLeg(http, livePort, randomYawDeg, randomMove[0], randomMove[1], "e2a_random_flight");
+                    randomFlightOk = isProbeOk(randomFlightBody);
+                    if (failFast && !randomFlightOk) {
+                        abortedEarly = true;
+                    }
+                }
+            }
+
+            if (doubleDeterminism && !abortedEarly) {
                 String detReq = "{\"schema\":1,\"frames\":8,\"yawDegPerFrame\":0.0,\"settle\":\"steady\","
                         + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":\"e2a_det\"}";
                 String r1 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
@@ -1078,23 +1195,33 @@ public final class ProbeCommand {
                 String h1 = extractStr(r1, "statsHash", "");
                 probeHash2 = extractStr(r2, "statsHash", "");
                 determinismOk = !h1.isEmpty() && h1.equals(probeHash2);
+                if (failFast && !determinismOk) {
+                    abortedEarly = true;
+                }
             }
-            if (compareVanilla) {
+            if (compareVanilla && !abortedEarly) {
                 compareBody = VoxelCDebugCli.post(http, livePort, "/api/capture/run",
                         "{\"mode\":\"compare\",\"oracle\":\"vanilla\",\"label\":\"e2a_vanilla\",\"name\":\"e2a_vanilla\",\"autoXRay\":false}",
                         65).body();
                 compareOk = compareBody != null && !compareBody.contains("\"ok\":false");
+                if (failFast && !compareOk) {
+                    abortedEarly = true;
+                }
             }
-            if (runSemantic) {
+            liveRdChunks = Math.max(2, VoxelCDebugCli.extractInt(statusBody, "renderDistance", liveRdChunks));
+            if (runSemantic && !abortedEarly) {
                 int liveW = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportWidth", 1280));
                 int liveH = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportHeight", 720));
-                int rdChunks = Math.max(2, VoxelCDebugCli.extractInt(statusBody, "renderDistance", 12));
-                SemanticOutcome wt = runWatertightFiveSceneSuite(http, livePort, liveW, liveH, rdChunks);
+                SemanticOutcome wt = runWatertightFiveSceneSuite(
+                        http, livePort, liveW, liveH, liveRdChunks, sceneFilter, failFast);
                 semanticOk = wt.passed();
                 watertightJson = wt.json();
+                if (watertightJson.contains("\"abortedEarly\":true")) {
+                    abortedEarly = true;
+                }
             }
             runPassed = probeOk && fixedFlightOk && randomFlightOk && determinismOk && compareOk
-                    && semanticOk && maxLocalMemBytes == 0L;
+                    && semanticOk && maxLocalMemBytes == 0L && !abortedEarly;
         } finally {
             VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
             if (tearInst == null) {
@@ -1129,6 +1256,7 @@ public final class ProbeCommand {
         String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
         String dirtyDiffSha = E2aLiveCommand.computeDirtyWorktreeSha(repoRoot);
         String artifactSha = sha256Hex(probeBody + "|" + fixedFlightBody + "|" + randomFlightBody + "|" + compareBody);
+        boolean fullMatrix = !skipFlight && runSemantic && !isSceneFiltered && !abortedEarly;
         boolean finalPassed = runPassed && teardownVerified && vvlCount == 0 && nonce.equals(clientNonce) && pid > 0L;
 
         String verdict = "{"
@@ -1166,6 +1294,11 @@ public final class ProbeCommand {
                 + ",\"localMemBytes\":" + maxLocalMemBytes
                 + ",\"semanticOraclesRun\":" + runSemantic
                 + ",\"semanticOraclesPassed\":" + semanticOk
+                + ",\"fullMatrix\":" + fullMatrix
+                + ",\"rdChunks\":" + liveRdChunks
+                + ",\"sceneFilter\":" + VoxelCDebugCli.quote(sceneArg)
+                + ",\"failFast\":" + failFast
+                + ",\"abortedEarly\":" + abortedEarly
                 + ",\"watertightOracles\":" + watertightJson
                 + ",\"artifactSha256\":" + VoxelCDebugCli.quote(artifactSha)
                 + ",\"gitHead\":" + VoxelCDebugCli.quote(gitHead)
@@ -1242,16 +1375,20 @@ public final class ProbeCommand {
                 + ",\"label\":" + VoxelCDebugCli.quote(label) + "}";
     }
 
-    private static Process spawnClient(Path repoRoot, String nonce, boolean syncVal) throws IOException {
+    private static Process spawnClient(Path repoRoot, String nonce, boolean syncVal, int rdOverride) throws IOException {
         boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         String gradle = win ? repoRoot.resolve("gradlew.bat").toString() : "./gradlew";
         String task = syncVal ? ":voxelc-adapter:runClientSyncVal" : ":voxelc-adapter:runClientVvl";
-        ProcessBuilder pb = new ProcessBuilder(
+        List<String> cmd = new ArrayList<>(List.of(
                 gradle, task,
                 "-Dvoxelc.automation=true",
                 "-Dvoxelc.e2a.nonce=" + nonce,
                 "-Dvoxelc.e2a.parentPid=" + ProcessHandle.current().pid(),
-                "--max-workers=2");
+                "--max-workers=2"));
+        if (rdOverride > 0) {
+            cmd.add("-Dvoxelc.automation.renderDistance=" + rdOverride);
+        }
+        ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(repoRoot.toFile());
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);

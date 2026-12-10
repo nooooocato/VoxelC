@@ -1144,9 +1144,11 @@ public final class VoxelCDebugCli {
                   xray center | <x> <y> [--patch]        Zero-intrusion pixel X-ray + CPU raycast (+ optional Shaded|VisPrim patch)
                   probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
                   e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
-                  e2a-run [--reuse-running] [--nonce U]  Orchestrated Lane-2 VVL E2A verdict + verified teardown
+                  e2a-run [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--fail-fast]
+                                                         Orchestrated Lane-2 VVL E2A verdict + verified teardown (partial filters set fullMatrix=false)
                   semantic-probe [--oracles B1,B2,B3]    Live Lane-2 semantic visual/material oracles (ocean, canopy, stained glass)
-                  watertight-probe                       Live Lane-2 5-scene U1 watertightness & seam ΔE oracles
+                  watertight-probe [--scene s1,s2] [--fail-fast]
+                                                         Live Lane-2 5-scene U1 watertightness & seam ΔE oracles
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)
                   e2a-live [--mode warm|cold] [--perf-compat] [--with-semantic] [--with-vvl]
                                                          Orchestrated Lane-4 VVL-free moving-world perf gate (tools/E2aLiveEvaluator.java)

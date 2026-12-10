@@ -190,6 +190,25 @@ final class ProbeCommandAndE2aPlanTest {
                 assertTrue(verdictContent.contains("\"randomFlightYawDeg\":"), verdictContent);
                 assertTrue(verdictContent.contains("\"semanticOraclesRun\":true"), verdictContent);
                 assertTrue(verdictContent.contains("\"semanticOraclesPassed\":true"), verdictContent);
+                assertTrue(verdictContent.contains("\"fullMatrix\":true"), verdictContent);
+
+                // Targeted --scene + --fail-fast debug run executes only selected scene and marks fullMatrix:false
+                Path filteredVerdictPath = tempDir.resolve("e2a_verdict_filtered.json");
+                RunOut filteredRun = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
+                        "e2a-run", "--reuse-running", "--nonce", testNonce,
+                        "--scene", "frontier", "--fail-fast", "--out", filteredVerdictPath.toString()});
+                assertEquals(0, filteredRun.exitCode(), "filtered e2a-run stderr=" + filteredRun.stderr());
+                String filteredVerdict = Files.readString(filteredVerdictPath, StandardCharsets.UTF_8);
+                assertTrue(filteredVerdict.contains("\"fullMatrix\":false"), filteredVerdict);
+                assertTrue(filteredVerdict.contains("\"executedScenes\":[\"unloadedFrontier\"]"), filteredVerdict);
+                assertTrue(filteredVerdict.contains("\"failFast\":true"), filteredVerdict);
+
+                // parseSceneFilter normalizes aliases and rejects unknown scene tokens
+                Method parseScene = probeClass.getDeclaredMethod("parseSceneFilter", String.class);
+                assertEquals(java.util.Set.of("submergedSeafloor", "unloadedFrontier"),
+                        parseScene.invoke(null, "a,frontier"));
+                assertTrue(((java.util.Set<?>) parseScene.invoke(null, "")).isEmpty());
 
                 // --keep-running must NOT falsely mark teardownVerified: true
                 Path keepVerdictPath = tempDir.resolve("e2a_verdict_keep.json");
@@ -200,6 +219,7 @@ final class ProbeCommandAndE2aPlanTest {
                 assertNotEquals(0, keepRun.exitCode(), "--keep-running must not pass formal teardownVerified check");
                 String keepVerdict = Files.readString(keepVerdictPath, StandardCharsets.UTF_8);
                 assertTrue(keepVerdict.contains("\"teardownVerified\":false"), keepVerdict);
+                assertTrue(keepVerdict.contains("\"fullMatrix\":false"), keepVerdict);
 
                 // Verify exact Minecraft heading -> horizontal flight vector math
                 Method flightVec = probeClass.getDeclaredMethod("computeFlightVector", double.class, double.class);

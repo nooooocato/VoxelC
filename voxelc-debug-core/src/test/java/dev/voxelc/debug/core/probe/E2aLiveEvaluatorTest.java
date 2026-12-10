@@ -250,6 +250,50 @@ final class E2aLiveEvaluatorTest {
         Object tailVerdict = evaluate.invoke(null, noisyTail, defaultThresholds, "nonce-tail", "abc1234", "deadbeef");
         assertTrue((boolean) tailVerdict.getClass().getMethod("passed").invoke(tailVerdict));
 
+        // Host-dominated 1% low (e.g. 55.3 fps @ 1440p on 6C/12T with healthy VoxelC RT P99=1.106 ms and 0 attributed spikes)
+        // stays diagnostic instead of deadlocking Lane-4 on external Vanilla/OS scheduling jitter.
+        Object hostDominated = newMetrics(
+                "nonce-host", 4242L, "abc1234", "deadbeef", false, "warm", 30, false,
+                false, false, false, false, 260, "G1 Young Generation", 900,
+                55.335, 55.335, 22.0, 1, 0,
+                1.106, 2.8, 95.0, 280.0,
+                1.1, 12.0, 820.0,
+                0, 0, 64, 0L,
+                false, true, true);
+        Object hostVerdict = evaluate.invoke(null, hostDominated, defaultThresholds, "nonce-host", "abc1234", "deadbeef");
+        assertTrue((boolean) hostVerdict.getClass().getMethod("passed").invoke(hostVerdict));
+        List<String> hostWarnings = (List<String>) hostVerdict.getClass().getMethod("diagnosticWarnings").invoke(hostVerdict);
+        assertTrue(hostWarnings.contains("onePercentLowFpsHostDominated"), "Expected host-noise warning: " + hostWarnings);
+        String hostJson = (String) hostVerdict.getClass().getMethod("toJson").invoke(hostVerdict);
+        assertTrue(hostJson.contains("\"diagnosticWarnings\":[\"onePercentLowFpsHostDominated\"]"), hostJson);
+
+        // If VoxelC RT P99 breaches OR FPS collapses below the 45 fps catastrophic floor, onePercentLowFps STILL hard-fails.
+        Object rtRegressed = newMetrics(
+                "nonce-rt-bad", 4242L, "abc1234", "deadbeef", false, "warm", 30, false,
+                false, false, false, false, 260, "G1 Young Generation", 900,
+                55.3, 55.3, 22.0, 1, 0,
+                2.1, 4.0, 95.0, 280.0,
+                1.1, 12.0, 820.0,
+                0, 0, 64, 0L,
+                false, true, true);
+        Object rtBadVerdict = evaluate.invoke(null, rtRegressed, defaultThresholds, "nonce-rt-bad", "abc1234", "deadbeef");
+        assertFalse((boolean) rtBadVerdict.getClass().getMethod("passed").invoke(rtBadVerdict));
+        List<String> rtBadFailed = (List<String>) rtBadVerdict.getClass().getMethod("failedGates").invoke(rtBadVerdict);
+        assertTrue(rtBadFailed.containsAll(List.of("onePercentLowFps", "rtVoxelCP99Ms")), "Failed=" + rtBadFailed);
+
+        Object catastrophicCollapse = newMetrics(
+                "nonce-cat", 4242L, "abc1234", "deadbeef", false, "warm", 30, false,
+                false, false, false, false, 260, "G1 Young Generation", 900,
+                42.0, 42.0, 18.0, 0, 0,
+                1.0, 2.0, 95.0, 280.0,
+                1.1, 12.0, 820.0,
+                0, 0, 64, 0L,
+                false, true, true);
+        Object catVerdict = evaluate.invoke(null, catastrophicCollapse, defaultThresholds, "nonce-cat", "abc1234", "deadbeef");
+        assertFalse((boolean) catVerdict.getClass().getMethod("passed").invoke(catVerdict));
+        List<String> catFailed = (List<String>) catVerdict.getClass().getMethod("failedGates").invoke(catVerdict);
+        assertTrue(catFailed.contains("onePercentLowFps"), "Catastrophic <45 fps must hard-fail: " + catFailed);
+
         // --keep-running skips exitFlushMs & teardownVerified checks cleanly.
         Object keepRunning = newMetrics(
                 "nonce-kr", 4242L, "abc1234", "deadbeef", false, "warm", 30, true,
@@ -306,6 +350,14 @@ final class E2aLiveEvaluatorTest {
         List<String> lane2LocalMemFail = (List<String>) verifyJson.invoke(
                 null, "n2", "h2", "d2", lane2Json.replace("\"localMemBytes\":0", "\"localMemBytes\":16"));
         assertTrue(lane2LocalMemFail.contains("localMemBytes"), "Lane-2 non-zero localMemBytes must fail");
+
+        String lane2PartialJson = """
+                {"ok":true,"passed":true,"nonce":"n2","pid":42,"vvlVoxelCErrorCount":0,"fullMatrix":false,
+                 "teardownVerified":true,"localMemBytes":0,"gitHead":"h2","dirtyDiffSha":"d2"}""";
+        List<String> partialFail = (List<String>) verifyJson.invoke(null, "n2", "h2", "d2", lane2PartialJson);
+        assertTrue(partialFail.contains("partialMatrix"), "Filtered Lane-2 e2a-run must fail formal verify-verdict");
+        assertTrue(((List<String>) verifyJson.invoke(
+                null, "n2", "h2", "d2", lane2PartialJson.replace("\"fullMatrix\":false", "\"fullMatrix\":true"))).isEmpty());
 
         // Verify handleVerifyVerdict emits valid quoted JSON string array on failure
         Path badVerdictFile = compiledDir.resolve("bad_verdict.json");

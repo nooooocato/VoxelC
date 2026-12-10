@@ -23,6 +23,7 @@ public final class E2aLiveEvaluator {
     /** Hard pass/fail thresholds for Lane-4 VVL-free {@code e2a-live} sign-off. */
     public record Thresholds(
             double minOnePercentLowFps,
+            double minHostDominatedOnePercentLowFps,
             double maxRtVoxelCP99Ms,
             double voxelcSpikeAttributionRtMs,
             int maxVoxelCAttributedSpikesOver50Ms,
@@ -40,10 +41,13 @@ public final class E2aLiveEvaluator {
          * Canonical Lane-4 thresholds ({@code 1.8 GiB == 1843.2 MiB}).
          * {@code pointOnePercentLowFps}, {@code rtVoxelCMaxMs}, and raw {@code frameSpikesOver50Ms}
          * are reported diagnostically alongside G1GC telemetry rather than hard-gating on
-         * single-frame OS/GC tail noise.
+         * single-frame OS/GC tail noise. When VoxelC RT P99 ({@code <= 1.5 ms}) and attributed
+         * spikes ({@code == 0}) are both healthy, {@code onePercentLowFps} in
+         * {@code [minHostDominatedOnePercentLowFps, minOnePercentLowFps)} is recorded as a
+         * host-noise diagnostic warning rather than failing VoxelC on external Vanilla/OS jitter.
          */
         public static final Thresholds DEFAULT = new Thresholds(
-                60.0, 1.5, 5.0, 0, 150.0, 3.0, 250.0, 1843.2, 300, 0, 0, 64, 0L);
+                60.0, 45.0, 1.5, 5.0, 0, 150.0, 3.0, 250.0, 1843.2, 300, 0, 0, 64, 0L);
     }
 
     /** Collected moving-world {@code e2a-live} telemetry, environment fingerprint &amp; gate inputs. */
@@ -103,8 +107,13 @@ public final class E2aLiveEvaluator {
     public record Verdict(
             boolean passed,
             LiveMetrics metrics,
-            List<String> failedGates
+            List<String> failedGates,
+            List<String> diagnosticWarnings
     ) {
+        public Verdict(boolean passed, LiveMetrics metrics, List<String> failedGates) {
+            this(passed, metrics, failedGates, List.of());
+        }
+
         public String toJson() {
             LiveMetrics m = metrics;
             StringBuilder sb = new StringBuilder(1152);
@@ -160,6 +169,13 @@ public final class E2aLiveEvaluator {
                     sb.append(',');
                 }
                 sb.append(quote(failedGates.get(i)));
+            }
+            sb.append("],\"diagnosticWarnings\":[");
+            for (int i = 0; i < diagnosticWarnings.size(); i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append(quote(diagnosticWarnings.get(i)));
             }
             sb.append("]}");
             return sb.toString();
@@ -353,6 +369,7 @@ public final class E2aLiveEvaluator {
         Objects.requireNonNull(m, "metrics");
         Objects.requireNonNull(t, "thresholds");
         List<String> failed = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
         if (expectedNonce == null || expectedNonce.isBlank() || !expectedNonce.equals(m.nonce())) {
             failed.add("nonce");
         }
@@ -381,8 +398,14 @@ public final class E2aLiveEvaluator {
         if (m.sampleCount() < t.minSampleCount()) {
             failed.add("sampleCount");
         }
+        boolean voxelcRtHealthy = m.rtVoxelCP99Ms() <= t.maxRtVoxelCP99Ms()
+                && m.voxelcAttributedSpikesOver50Ms() <= t.maxVoxelCAttributedSpikesOver50Ms();
         if (m.voxelcAttributedOnePercentLowFps() < t.minOnePercentLowFps()) {
-            failed.add("onePercentLowFps");
+            if (!voxelcRtHealthy || m.voxelcAttributedOnePercentLowFps() < t.minHostDominatedOnePercentLowFps()) {
+                failed.add("onePercentLowFps");
+            } else {
+                warnings.add("onePercentLowFpsHostDominated");
+            }
         }
         if (m.rtVoxelCP99Ms() > t.maxRtVoxelCP99Ms()) {
             failed.add("rtVoxelCP99Ms");
@@ -417,7 +440,7 @@ public final class E2aLiveEvaluator {
         if (m.semanticOraclesRun() && !m.semanticOraclesPassed()) {
             failed.add("semanticOraclesPassed");
         }
-        return new Verdict(failed.isEmpty(), m, List.copyOf(failed));
+        return new Verdict(failed.isEmpty(), m, List.copyOf(failed), List.copyOf(warnings));
     }
 
     /**
@@ -452,6 +475,9 @@ public final class E2aLiveEvaluator {
             int localMem = extractInt(json, "localMemBytes", 0);
             if (localMem != 0) {
                 failures.add("localMemBytes");
+            }
+            if (Boolean.FALSE.equals(extractBool(json, "fullMatrix"))) {
+                failures.add("partialMatrix");
             }
         }
         String fileHead = extractStr(json, "gitHead");

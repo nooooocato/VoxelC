@@ -74,6 +74,35 @@ final class LodParameterSolverTest {
     }
 
     @Test
+    void clipmapRingRadiiEnforceVanillaRdFloorAndOneMeterFeatureOpticalRings() {
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
+        float p11_70 = FrameUniformsLayout.REFERENCE_FOCAL_P11; // 70 deg
+        float p11_90 = 1.0f; // 90 deg (tan(45 deg) = 1)
+        int[] rds = {12, 16, 32};
+        int[][] viewports = {{1080, 1}, {1440, 0}}; // 1080p/90deg, 1440p/70deg
+        for (int[] vp : viewports) {
+            int h = vp[0];
+            float p11 = vp[1] == 1 ? p11_90 : p11_70;
+            for (int rd : rds) {
+                float vanillaRdBlocks = rd * 16.0f;
+                float[] radii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
+                LodParameterSolver.solveClipmapRingRadiiBlocks(cfg, h, p11, vanillaRdBlocks, radii);
+                assertTrue(radii[0] >= vanillaRdBlocks,
+                        "R0_xz must be >= vanillaRdBlocks=" + vanillaRdBlocks + " for h=" + h + ", rd=" + rd
+                                + ", got " + radii[0]);
+                assertTrue(radii[1] >= radii[0] + 32.0f - 1e-3f,
+                        "R1 must keep >= 32m hysteresis above R0_xz");
+                assertTrue(radii[2] >= radii[1] + 64.0f - 1e-3f,
+                        "R2 must keep >= 64m hysteresis above R1");
+                assertTrue(radii[2] < 2048.0f,
+                        "R2 at 128-chunk horizon must leave room for LOD 3, got " + radii[2]);
+                assertEquals(2048.0f, radii[3], 1e-3f, "R3 must reach R_max");
+            }
+        }
+    }
+
+    @Test
     @Tag("integration")
     void solveCallsAllocateZeroHeapBytesInSteadyState() {
         ConfigTable cfg = ConfigTable.defaults();

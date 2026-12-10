@@ -53,6 +53,25 @@ public final class ClipmapLodManager {
             int observedTerrainMinY,
             int observedTerrainMaxY
     ) {
+        updateFrame(config, viewportHeight, absProjM11, camX, camY, camZ,
+                observedTerrainMinY, observedTerrainMaxY, 12);
+    }
+
+    /**
+     * Re-solves optical Clipmap ring radii {@code R_0..R_3} with an explicit Vanilla render
+     * distance floor in chunks.
+     */
+    public void updateFrame(
+            ConfigTable config,
+            int viewportHeight,
+            float absProjM11,
+            double camX,
+            double camY,
+            double camZ,
+            int observedTerrainMinY,
+            int observedTerrainMaxY,
+            int vanillaRenderDistanceChunks
+    ) {
         Objects.requireNonNull(config, "config");
         this.camX = camX;
         this.camY = camY;
@@ -63,7 +82,9 @@ public final class ClipmapLodManager {
             this.terrainMinY = observedTerrainMinY;
             this.terrainMaxY = observedTerrainMaxY;
         }
-        LodParameterSolver.solveClipmapRingRadiiBlocks(config, viewportHeight, absProjM11, ringRadiiBlocks);
+        float vanillaRdBlocks = Math.max(0, vanillaRenderDistanceChunks) * 16.0f;
+        LodParameterSolver.solveClipmapRingRadiiBlocks(
+                config, viewportHeight, absProjM11, vanillaRdBlocks, ringRadiiBlocks);
     }
 
     /** Returns the solved outer radius (in blocks) for Clipmap ring {@code lod ∈ [0..5]}. */
@@ -134,26 +155,33 @@ public final class ClipmapLodManager {
         double dx = centerX - camX;
         double dy = centerY - camY;
         double dz = centerZ - camZ;
+        double horizDist = Math.hypot(dx, dz);
         double dist3d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        return selectLodWithHysteresis(dist3d, currentLod);
+        return selectLodWithHysteresis(horizDist, dist3d, currentLod);
     }
 
     /**
-     * Pure distance-to-LOD selector enforcing a {@code >= 2}-chunk ({@code 32}-block) hysteresis
-     * band around {@code currentLod} ({@code < 0} for stateless initial selection).
-     *
-     * <p>Never jumps over collapsed rings whose outer radius already saturated {@code rMax}
-     * (e.g. at 16-chunk render distance where {@code R_1 == R_2 == ... == R_5 == 256m}, sections
-     * at {@code 260m} stay at {@code LOD 1} rather than jumping straight to {@code LOD 5}).
+     * Cylindrical-floor + 3D-horizon LOD selector:
+     * <ul>
+     *   <li>Inside {@code horizDistBlocks <= R0_xz}, strictly enforces {@code LOD 0} regardless of altitude.</li>
+     *   <li>Outward {@code LOD 0 -> 1} transition occurs only after {@code horizDistBlocks > R0_xz + 32m},
+     *       giving a full 2-chunk hysteresis band without ever placing {@code LOD >= 1} inside Vanilla RD.</li>
+     *   <li>Outside Vanilla RD, {@code LOD 1 <-> LOD 2 <-> LOD 3} select by 3D Euclidean distance
+     *       with {@code >= 32m} hysteresis.</li>
+     * </ul>
      */
-    public int selectLodWithHysteresis(double dist3dBlocks, int currentLod) {
+    public int selectLodWithHysteresis(double horizDistBlocks, double dist3dBlocks, int currentLod) {
         int activeMaxLod = effectiveActiveMaxLod();
         if (activeMaxLod <= 0) {
             return 0;
         }
+        double r0 = ringRadiiBlocks[0];
         int clampedCurrent = currentLod >= 0 ? Math.clamp(currentLod, 0, activeMaxLod) : -1;
         if (clampedCurrent < 0) {
-            for (int lod = 0; lod < activeMaxLod; lod++) {
+            if (horizDistBlocks <= r0) {
+                return 0;
+            }
+            for (int lod = 1; lod < activeMaxLod; lod++) {
                 if (dist3dBlocks <= ringRadiiBlocks[lod]) {
                     return lod;
                 }
@@ -161,16 +189,33 @@ public final class ClipmapLodManager {
             return activeMaxLod;
         }
 
-        // Coarsen only after exceeding R_{current} + HYSTERESIS_BLOCKS
+        if (horizDistBlocks <= r0) {
+            return 0;
+        }
+
         int target = clampedCurrent;
+        if (target == 0) {
+            if (horizDistBlocks <= r0 + HYSTERESIS_BLOCKS) {
+                return 0;
+            }
+            target = 1;
+            while (target < activeMaxLod && dist3dBlocks > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
+                target++;
+            }
+            return target;
+        }
+
         while (target < activeMaxLod && dist3dBlocks > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
             target++;
         }
-        // Refine only after dropping below R_{target-1} - HYSTERESIS_BLOCKS
-        while (target > 0 && dist3dBlocks < Math.max(0.0f, ringRadiiBlocks[target - 1] - HYSTERESIS_BLOCKS)) {
+        while (target > 1 && dist3dBlocks < Math.max(0.0f, ringRadiiBlocks[target - 1] - HYSTERESIS_BLOCKS)) {
             target--;
         }
         return target;
+    }
+
+    public int selectLodWithHysteresis(double dist3dBlocks, int currentLod) {
+        return selectLodWithHysteresis(dist3dBlocks, dist3dBlocks, currentLod);
     }
 
     /** Returns the highest distinct Clipmap ring before {@code ringRadiiBlocks} saturates at {@code rMax}. */

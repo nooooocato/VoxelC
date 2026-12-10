@@ -31,7 +31,7 @@ public final class WorldStreamingScheduler {
     /** Hysteresis-aware Clipmap LOD selector callback (decouples {@code core.streaming} from {@code core.lod}). */
     @FunctionalInterface
     public interface LodRingSelector {
-        int selectLodWithHysteresis(double dist3dBlocks, int currentLod);
+        int selectLodWithHysteresis(double horizDistBlocks, double dist3dBlocks, int currentLod);
     }
 
     private final ChunkResidencyTable residency;
@@ -277,17 +277,18 @@ public final class WorldStreamingScheduler {
     private byte currentTargetLodWithColumnTop(int sx, int sy, int sz, int currentLod, int colTopSy) {
         double dx = (sx << 4) + 8.0 - camX;
         double dz = (sz << 4) + 8.0 - camZ;
+        double horizDist = Math.hypot(dx, dz);
         if (cameraSubterranean) {
             double dySub = (sy << 4) + 8.0 - camY;
             double subDist = Math.sqrt(dx * dx + dySub * dySub + dz * dz);
             if (subDist <= UNDERGROUND_MIN_LOD0_RADIUS_BLOCKS) {
                 return 0;
             }
-            return selectTargetLod(subDist, currentLod);
+            return selectTargetLod(horizDist, subDist, currentLod);
         }
         int refSy = (colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y && sy <= colTopSy) ? colTopSy : sy;
         double dy = (refSy << 4) + 8.0 - camY;
-        return selectTargetLod(Math.sqrt(dx * dx + dy * dy + dz * dz), currentLod);
+        return selectTargetLod(horizDist, Math.sqrt(dx * dx + dy * dy + dz * dz), currentLod);
     }
 
     /** Thread-safe live target LOD evaluation for section {@code (sx, sy, sz)} relative to current camera. */
@@ -443,14 +444,23 @@ public final class WorldStreamingScheduler {
 
     /**
      * Selects target Clipmap LOD {@code [0..3]} using the bound {@link LodRingSelector}
-     * when present (enforcing {@code >= 2}-chunk hysteresis around {@code currentLod}).
+     * when present (enforcing cylindrical {@code R0_xz} and {@code >= 2}-chunk hysteresis).
      */
     public byte selectTargetLod(double dist3dBlocks, int currentLod) {
+        return selectTargetLod(dist3dBlocks, dist3dBlocks, currentLod);
+    }
+
+    /** Selects target Clipmap LOD {@code [0..3]} from horizontal XZ distance and 3D distance in blocks. */
+    public byte selectTargetLod(double horizDistBlocks, double dist3dBlocks, int currentLod) {
         LodRingSelector selector = lodRingSelector;
         if (selector != null) {
-            return (byte) Math.clamp(selector.selectLodWithHysteresis(dist3dBlocks, currentLod), 0, 3);
+            return (byte) Math.clamp(
+                    selector.selectLodWithHysteresis(horizDistBlocks, dist3dBlocks, currentLod), 0, 3);
         }
-        for (int lod = 0; lod < 3; lod++) {
+        if (horizDistBlocks <= lodRingRadiiBlocks[0]) {
+            return 0;
+        }
+        for (int lod = 1; lod < 3; lod++) {
             if (dist3dBlocks <= lodRingRadiiBlocks[lod]) {
                 return (byte) lod;
             }

@@ -44,37 +44,87 @@ final class ClipmapLodAndDownsamplerTest {
         // 1. Ground directly below (sx=0, sy=4 [Y=64..80], sz=0) MUST stay covered (2D XZ cylindrical)!
         assertTrue(mgr.isWithinCylindricalCoverage(0, 4, 0, -4, 19),
                 "2D XZ cylindrical coverage must never evict ground below Y=500 high-altitude flight");
-        // 2. 3D Euclidean distance from Y=500 to Y=72 is ~428m -> ground shifts cleanly to LOD >= 1!
+        // 2. Under FR-1 cylindrical R0_xz floor, ground directly below inside Vanilla RD MUST remain LOD 0!
         int groundLod = mgr.selectSectionLod(0, 4, 0, -1);
-        assertTrue(groundLod >= 1 && groundLod <= 3,
-                "High-altitude ground must smoothly select LOD >= 1 via 3D distance, got " + groundLod);
+        assertEquals(0, groundLod,
+                "High-altitude ground directly below inside Vanilla RD must stay LOD 0, got " + groundLod);
 
         // 4. >= 2-chunk (32-block) hysteresis band prevents ring-boundary thrashing!
         float r0 = mgr.ringOuterRadiusBlocks(0);
-        assertEquals(0, mgr.selectLodWithHysteresis(r0 + 16.0, 0),
+        float r1 = mgr.ringOuterRadiusBlocks(1);
+        assertEquals(0, mgr.selectLodWithHysteresis(r0 + 16.0, r0 + 16.0, 0),
                 "Crossing R_0 by +16 blocks (< 32-block hysteresis) must stay at LOD 0");
-        assertEquals(1, mgr.selectLodWithHysteresis(r0 + 33.0, 0),
+        assertEquals(1, mgr.selectLodWithHysteresis(r0 + 33.0, r0 + 33.0, 0),
                 "Crossing R_0 + 32 blocks must coarsen to LOD 1");
-        assertEquals(1, mgr.selectLodWithHysteresis(r0 - 16.0, 1),
-                "Retreating inside R_0 by -16 blocks (< 32-block hysteresis) must stay at LOD 1");
-        assertEquals(0, mgr.selectLodWithHysteresis(r0 - 33.0, 1),
-                "Retreating below R_0 - 32 blocks must refine back to LOD 0");
+        assertEquals(0, mgr.selectLodWithHysteresis(r0 - 1.0, r0 - 1.0, 1),
+                "Entering inside Vanilla RD floor R_0 must refine back to LOD 0");
+        assertEquals(1, mgr.selectLodWithHysteresis(r1 + 16.0, r1 + 16.0, 1),
+                "Crossing R_1 by +16 blocks (< 32-block hysteresis) must stay at LOD 1");
+        assertEquals(2, mgr.selectLodWithHysteresis(r1 + 33.0, r1 + 33.0, 1),
+                "Crossing R_1 + 32 blocks must coarsen to LOD 2");
+        assertEquals(2, mgr.selectLodWithHysteresis(r1 - 16.0, r1 - 16.0, 2),
+                "Retreating inside R_1 by -16 blocks (< 32-block hysteresis) must stay at LOD 2");
+        assertEquals(1, mgr.selectLodWithHysteresis(r1 - 33.0, r1 - 33.0, 2),
+                "Retreating below R_1 - 32 blocks must refine back to LOD 1");
 
         int fadePacked = ClipmapLodManager.packTransitionFade(0.125f, 0.25f, true);
         assertTrue(SectionMetaLayout.isFadeIn(fadePacked));
         assertTrue(SectionMetaLayout.unpackFadePhase8(fadePacked) >= 120);
 
-        // 5. Saturated render distance (e.g. 16 chunks = 256m at 720p: R_0=85.7m, R_1=171.4m, R_2=256m)
-        // must stop at saturated ring 2 and NEVER jump past collapsed cascades!
+        // 5. Saturated render distance (e.g. 16 chunks = 256m at 720p with 4-chunk Vanilla RD):
+        // must stop at saturated ring 1/2 and NEVER jump past collapsed cascades!
         ConfigTable cfg16 = ConfigTable.defaults();
         cfg16.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 16, ConfigKey.LAYER_SESSION);
         cfg16.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
         ClipmapLodManager mgr16 = new ClipmapLodManager();
-        mgr16.updateFrame(cfg16, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320);
-        assertEquals(2, mgr16.effectiveActiveMaxLod(),
-                "At 16-chunk render distance (720p), effectiveMaxLod must stop at saturated ring 2, never jumping to LOD 3");
-        assertEquals(2, mgr16.selectLodWithHysteresis(264.0, -1),
-                "Section at 264m with 16-chunk render distance must select LOD 2, not LOD 3");
+        mgr16.updateFrame(cfg16, 720, 1.428148f, 0.0, 64.0, 0.0, -64, 320, 4);
+        int activeMax = mgr16.effectiveActiveMaxLod();
+        assertTrue(activeMax >= 1 && activeMax <= 2,
+                "At 16-chunk max frustum (720p), effectiveMaxLod must cap before unsaturated LOD 3");
+        assertEquals(activeMax, mgr16.selectLodWithHysteresis(264.0, 264.0, -1),
+                "Section at 264m with 16-chunk render distance must select activeMax, not LOD 3");
+    }
+
+    @Test
+    void cylindricalVanillaRdBoundaryPreventsLod1InsideRdAcrossResolutionsAndHighAltitude() {
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
+        cfg.setInt(ConfigKey.CLIPMAP_MAX_LOD, 3, ConfigKey.LAYER_SESSION);
+
+        int[] rds = {12, 16, 32};
+        double[] camYs = {64.0, 200.0, 400.0};
+        double[][] resFov = {{1080.0, 1.0}, {1440.0, 1.428148}};
+
+        for (double[] rf : resFov) {
+            int height = (int) rf[0];
+            float p11 = (float) rf[1];
+            for (int rd : rds) {
+                for (double camY : camYs) {
+                    ClipmapLodManager mgr = new ClipmapLodManager();
+                    mgr.updateFrame(cfg, height, p11, 8.0, camY, 8.0, -64, 320, rd);
+                    assertTrue(mgr.ringOuterRadiusBlocks(0) >= rd * 16.0f,
+                            "R0_xz must never collapse below Vanilla RD");
+                    // Every chunk within cylindrical Vanilla RD (cx^2 + cz^2 <= rd^2) must be LOD 0!
+                    for (int cz = -rd; cz <= rd; cz += 4) {
+                        for (int cx = -rd; cx <= rd; cx += 4) {
+                            if (cx * cx + cz * cz <= rd * rd) {
+                                assertEquals(0, mgr.selectSectionLod(cx, 4, cz, -1),
+                                        "Zero LOD>=1 inside Vanilla RD at h=" + height + " rd=" + rd
+                                                + " Y=" + camY + " chunk=(" + cx + "," + cz + ")");
+                            }
+                        }
+                    }
+                    // Directly outside R0_xz + 2 chunks must be LOD >= 1 and coarsen monotonically to LOD 3!
+                    int beyondRd = rd + 3;
+                    int nearBeyond = mgr.selectSectionLod(beyondRd, 4, 0, -1);
+                    int farLod = mgr.selectSectionLod(120, 4, 0, -1);
+                    assertTrue(nearBeyond >= 1,
+                            "Outside Vanilla RD must select LOD >= 1, got " + nearBeyond);
+                    assertTrue(farLod >= nearBeyond && farLod == 3,
+                            "Distant horizon at 120 chunks must reach LOD 3 monotonically, got " + farLod);
+                }
+            }
+        }
     }
 
     @Test
@@ -244,10 +294,15 @@ final class ClipmapLodAndDownsamplerTest {
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
         scheduler.setLodRingSelector(mgr::selectLodWithHysteresis);
         float r0 = mgr.ringOuterRadiusBlocks(0);
+        float r1 = mgr.ringOuterRadiusBlocks(1);
         assertEquals(0, scheduler.selectTargetLod(r0 + 10.0, 0), "Within hysteresis band must keep LOD 0");
         assertEquals(1, scheduler.selectTargetLod(r0 + 35.0, 0), "Past hysteresis band must coarsen to LOD 1");
-        assertEquals(1, scheduler.selectTargetLod(r0 - 10.0, 1), "Retreating within hysteresis band must keep LOD 1");
-        assertEquals(0, scheduler.selectTargetLod(r0 - 35.0, 1), "Retreating past hysteresis band must refine to LOD 0");
+        assertEquals(1, scheduler.selectTargetLod(r0 + 10.0, 1), "Retreating within [R0, R0+32] must keep LOD 1");
+        assertEquals(0, scheduler.selectTargetLod(r0 - 1.0, 1), "Entering Vanilla RD floor R0 must refine to LOD 0");
+        assertEquals(1, scheduler.selectTargetLod(r1 + 10.0, 1), "Within R1 hysteresis band must keep LOD 1");
+        assertEquals(2, scheduler.selectTargetLod(r1 + 35.0, 1), "Past R1 hysteresis band must coarsen to LOD 2");
+        assertEquals(2, scheduler.selectTargetLod(r1 - 10.0, 2), "Retreating within R1 hysteresis band must keep LOD 2");
+        assertEquals(1, scheduler.selectTargetLod(r1 - 35.0, 2), "Retreating past R1 hysteresis band must refine to LOD 1");
     }
 
     @Test

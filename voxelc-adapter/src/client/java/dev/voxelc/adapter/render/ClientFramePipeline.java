@@ -452,14 +452,15 @@ public final class ClientFramePipeline implements AutoCloseable {
                         omegaDegPerSec);
                 float absProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
                         camFrame.lodFocalGain());
+                int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
                 gpuSession.clipmapLodManager().updateFrame(
                         controller.config(),
                         Math.max(1, viewportHeight),
                         absProjM11,
                         camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
-                        mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight());
+                        mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
+                        liveRdChunks);
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
-                int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
                 int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
                 int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
                 vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);

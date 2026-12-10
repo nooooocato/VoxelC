@@ -354,4 +354,21 @@ final class WorldStreamingAndSnapshotTest {
             }
         }
     }
+
+    @Test
+    void highAltitudeFlightKeepsCylindricalVanillaRdAtLod0WhileFarHorizonCoarsens() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        float[] ringRadii = {208f, 360f, 720f, 2048f}; // RD=12 cylindrical floor, 1080p/90deg outer rings
+        scheduler.updateCamera(8.0, 400.0, 8.0, 0.016, ringRadii);
+        scheduler.setColumnTopSectionY(0, 0, 4);
+        scheduler.setColumnTopSectionY(11, 0, 4);
+        scheduler.setColumnTopSectionY(25, 0, 4);
+
+        assertEquals(0, scheduler.currentTargetLodForSection(0, 4, 0, -1),
+                "Ground directly below Y=400 must remain LOD 0 inside cylindrical R0_xz");
+        assertEquals(0, scheduler.currentTargetLodForSection(11, 4, 0, -1),
+                "Edge of RD=12 at Y=400 must remain LOD 0 inside cylindrical R0_xz");
+        assertTrue(scheduler.currentTargetLodForSection(25, 4, 0, -1) >= 1,
+                "Sections outside R0_xz must stream at LOD >= 1");
+    }
 }

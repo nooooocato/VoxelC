@@ -259,7 +259,9 @@ public final class VclodHorizonStreamer {
             long sectionKey = ChunkResidencyTable.packSectionPos(cx, sy, cz);
             double dx = (cx << 4) + 8.0 - camX, dy = (sy << 4) + 8.0 - camY, dz = (cz << 4) + 8.0 - camZ;
             byte targetLod = (byte) Math.clamp(
-                    clipmapLodManager.selectLodWithHysteresis(Math.sqrt(dx * dx + dy * dy + dz * dz), -1), 1, clipmapMaxLod);
+                    clipmapLodManager.selectLodWithHysteresis(
+                            Math.hypot(dx, dz), Math.sqrt(dx * dx + dy * dy + dz * dz), -1),
+                    1, clipmapMaxLod);
             int prevLod = residency.hasGpuSlot(sectionKey) ? (residency.residentLodOf(sectionKey) & 0xFF) : -1;
             if (hasExistingSlot && prevLod >= 1 && diskCache.findSectionInRam(sectionKey, (byte) prevLod) != null) {
                 hasResidentMacroSlot = true; continue;

@@ -69,6 +69,23 @@ public final class LodParameterSolver {
      */
     public static void solveClipmapRingRadiiBlocks(
             ConfigTable config, int viewportHeight, float absProjM11, float[] outRadii6) {
+        solveClipmapRingRadiiBlocks(config, viewportHeight, absProjM11, 0.0f, outRadii6);
+    }
+
+    /**
+     * Populates caller-owned {@code outRadii6} ({@code length >= 4}) with Clipmap ring outer radii
+     * in blocks:
+     * <ul>
+     *   <li>{@code R_0} ({@code R0_xz}) enforces the 2D cylindrical Vanilla Render Distance floor
+     *       ({@code vanillaRdBlocks + 16m} chunk-alignment margin when {@code vanillaRdBlocks > 0},
+     *       falling back to {@code 0.5m} Nyquist optical radius when {@code <= 0}).</li>
+     *   <li>{@code R_L} ({@code L >= 1}) scales by {@code (f_y * 2^(L-1)) / (eps_px * k_macro)}
+     *       calibrated against real {@code 1m}-feature error ({@code 1m} at {@code L=1}, {@code 2m}
+     *       at {@code L=2}) with {@code >= 32 * 2^(L-1)} block hysteresis up to {@code R_max}.</li>
+     * </ul>
+     */
+    public static void solveClipmapRingRadiiBlocks(
+            ConfigTable config, int viewportHeight, float absProjM11, float vanillaRdBlocks, float[] outRadii6) {
         if (outRadii6 == null || outRadii6.length < CLIPMAP_CASCADE_COUNT) {
             throw new IllegalArgumentException("outRadii6 must have length >= " + CLIPMAP_CASCADE_COUNT);
         }
@@ -78,13 +95,22 @@ public final class LodParameterSolver {
         float rMax = Math.max(32.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
         int maxLod = Math.clamp(config.getInt(ConfigKey.CLIPMAP_MAX_LOD), 0, CLIPMAP_CASCADE_COUNT - 1);
 
-        outRadii6[0] = maxLod == 0 ? rMax : Math.clamp((fy * 0.25f) / (epsPx * kMacro), 64.0f, rMax);
+        if (maxLod == 0) {
+            outRadii6[0] = rMax;
+        } else if (vanillaRdBlocks > 0.0f) {
+            // +16m margin keeps every chunk center in [camCx - RD, camCx + RD] inside R0_xz regardless of sub-chunk offset.
+            outRadii6[0] = Math.clamp(vanillaRdBlocks + 16.0f, Math.min(48.0f, rMax), rMax);
+        } else {
+            outRadii6[0] = Math.clamp((fy * 0.5f) / (epsPx * kMacro), Math.min(64.0f, rMax), rMax);
+        }
         for (int l = 1; l < CLIPMAP_CASCADE_COUNT; l++) {
             if (l > maxLod) {
                 outRadii6[l] = outRadii6[l - 1];
+            } else if (l == maxLod) {
+                outRadii6[l] = rMax;
             } else {
                 float stepHysteresisScale = (float) (1 << (l - 1));
-                float opticalScale = 0.25f * (float) (1 << l);
+                float opticalScale = 0.5f * (float) (1 << l);
                 float minR = Math.min(rMax, outRadii6[l - 1] + 32.0f * stepHysteresisScale);
                 float target = (fy * opticalScale) / (epsPx * kMacro);
                 outRadii6[l] = Math.clamp(target, minR, rMax);

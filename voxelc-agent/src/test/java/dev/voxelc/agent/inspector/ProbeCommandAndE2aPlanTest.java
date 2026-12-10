@@ -94,13 +94,15 @@ final class ProbeCommandAndE2aPlanTest {
             // 3. Live mock HTTP probe + e2a-run verdict generation
             Map<String, String> seen = new ConcurrentHashMap<>();
             boolean[] probePass = {true};
+            double[] lastYaw = {0.0};
             String testNonce = "e2a-nonce-unit-99";
             AutomationHostBridge prev = DiagnosticsSpi.automationHostBridge();
             DiagnosticsSpi.registerAutomationHost(new AutomationHostBridge() {
                 @Override public boolean isAvailable() { return true; }
                 @Override public String statusJson() {
                     return "{\"available\":true,\"ready\":true,\"worldLoaded\":true,\"playerReady\":true,"
-                            + "\"viewportWidth\":1280,\"viewportHeight\":720,\"vvlErrorCount\":0,"
+                            + "\"viewportWidth\":1280,\"viewportHeight\":720,\"renderDistance\":12,"
+                            + "\"terrainPendingCount\":0,\"vanillaChunksCompiling\":0,\"vvlErrorCount\":0,"
                             + "\"vvlVoxelCErrorCount\":0,\"externalHostWarningCount\":0,\"debugUtilsNamingActive\":true,"
                             + "\"activeWorldName\":\"voxelc_autotest_terrain\",\"worldSeed\":20260326,"
                             + "\"autotestPreset\":\"terrain\",\"syncValEnabled\":false,"
@@ -109,6 +111,12 @@ final class ProbeCommandAndE2aPlanTest {
                 }
                 @Override public CompletableFuture<String> executeAsync(String action, String body, long timeoutMs) {
                     seen.put(action, body);
+                    if (ACTION_POSE.equals(action)) {
+                        var m = java.util.regex.Pattern.compile("\"yaw\"\\s*:\\s*(-?[0-9.]+)").matcher(body);
+                        if (m.find()) {
+                            lastYaw[0] = Double.parseDouble(m.group(1));
+                        }
+                    }
                     if (ACTION_CAPTURE_PROBE.equals(action)) {
                         return CompletableFuture.completedFuture("{\"ok\":" + probePass[0] + ",\"passed\":" + probePass[0]
                                 + ",\"nonce\":\"" + testNonce + "\",\"pid\":" + ProcessHandle.current().pid()
@@ -117,6 +125,28 @@ final class ProbeCommandAndE2aPlanTest {
                                 + ",\"firstFrameIndex\":10,\"lastFrameIndex\":41,\"frameCount\":32"
                                 + ",\"abaFlickerCount\":0,\"rotationalHoleCount\":0,\"flashCount\":0"
                                 + ",\"statsHash\":\"0123456789abcdef\",\"outputDir\":\"out\"}");
+                    }
+                    if (ACTION_INSPECT_FRAME_AUDIT.equals(action)) {
+                        return CompletableFuture.completedFuture("{\"ok\":true,\"passed\":true,"
+                                + "\"terrainPixelCount\":120000,\"interiorSkyHolePixelCount\":0,"
+                                + "\"seamMoatSkyPixelCount\":0,\"insideRdMacroPixelCount\":0,"
+                                + "\"blackSectionCount\":0,\"zeroLightSurfaceSections\":0,\"missingColumns\":0}");
+                    }
+                    if (ACTION_INSPECT_PIXEL.equals(action)) {
+                        int py = 400;
+                        var m = java.util.regex.Pattern.compile("\"y\"\\s*:\\s*(\\d+)").matcher(body);
+                        if (m.find()) {
+                            py = Integer.parseInt(m.group(1));
+                        }
+                        int lod = py > 420 ? 0 : 1;
+                        boolean oceanPose = Math.abs(lastYaw[0] - 145.0) < 1.0;
+                        String rgb = oceanPose ? "[0.18,0.57,0.64]" : "[0.22,0.58,0.18]";
+                        String blockId = oceanPose ? "minecraft:water" : "minecraft:grass_block";
+                        return CompletableFuture.completedFuture("{\"ok\":true,\"isSky\":false,"
+                                + "\"blockId\":\"" + blockId + "\","
+                                + "\"clipmapLod\":" + lod + ",\"streamType\":0,\"tintType\":4,"
+                                + "\"worldY\":62.875,\"skyLight\":15,\"biomeTintArgbHex\":\"0xFF4F8F32\","
+                                + "\"4_after_translucent\":" + rgb + "}");
                     }
                     return CompletableFuture.completedFuture("{\"ok\":true,\"newVvlErrors\":[]}");
                 }
@@ -158,13 +188,15 @@ final class ProbeCommandAndE2aPlanTest {
                 assertTrue(verdictContent.contains("\"fixedFlightPassed\":true"), verdictContent);
                 assertTrue(verdictContent.contains("\"randomFlightPassed\":true"), verdictContent);
                 assertTrue(verdictContent.contains("\"randomFlightYawDeg\":"), verdictContent);
+                assertTrue(verdictContent.contains("\"semanticOraclesRun\":true"), verdictContent);
+                assertTrue(verdictContent.contains("\"semanticOraclesPassed\":true"), verdictContent);
 
                 // --keep-running must NOT falsely mark teardownVerified: true
                 Path keepVerdictPath = tempDir.resolve("e2a_verdict_keep.json");
                 RunOut keepRun = invoke(runMethod, new String[]{
                         "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
                         "e2a-run", "--reuse-running", "--keep-running", "--nonce", testNonce,
-                        "--no-flight", "--out", keepVerdictPath.toString()});
+                        "--no-flight", "--skip-semantic", "--out", keepVerdictPath.toString()});
                 assertNotEquals(0, keepRun.exitCode(), "--keep-running must not pass formal teardownVerified check");
                 String keepVerdict = Files.readString(keepVerdictPath, StandardCharsets.UTF_8);
                 assertTrue(keepVerdict.contains("\"teardownVerified\":false"), keepVerdict);

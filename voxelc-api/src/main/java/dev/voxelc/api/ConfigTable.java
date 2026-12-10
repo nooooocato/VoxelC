@@ -100,6 +100,7 @@ public final class ConfigTable {
         if ((changed & ConfigKey.ARENA_MASK) != 0L) { return ReloadImpact.ARENA; }
         if ((changed & ConfigKey.REMESH_MASK) != 0L) { return ReloadImpact.REMESH; }
         if ((changed & ConfigKey.SAMPLER_MASK) != 0L) { return ReloadImpact.SAMPLER; }
+        if ((changed & ConfigKey.POLICY_MASK) != 0L) { return ReloadImpact.POLICY; }
         return ReloadImpact.NONE;
     }
 
@@ -121,7 +122,7 @@ public final class ConfigTable {
     private void resetAllToDefaults() {
         for (int i = 0; i < ConfigKey.COUNT; i++) { rawBits[i] = ConfigKey.byOrdinal(i).defaultBits(); }
         Arrays.fill(sourceLayer, (byte) ConfigKey.LAYER_BUILTIN);
-        presentMask = (1L << ConfigKey.COUNT) - 1L;
+        presentMask = ConfigKey.ALL_KEYS_MASK;
         clampedMask = 0L;
     }
 }

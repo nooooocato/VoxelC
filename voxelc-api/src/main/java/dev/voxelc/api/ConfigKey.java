@@ -55,7 +55,13 @@ public enum ConfigKey {
     TEXTURE_ENCODE_THREADS("textureEncodeThreads", "threading.textureEncodeThreads", Kind.INT, 3, 1, 64,
             ReloadImpact.ARENA, Layers.STARTUP, false),
     ENABLE_STREAMING_TEXTURE_COMPILE("enableStreamingTextureCompile", "texture.enableStreamingCompile",
-            Kind.BOOL, 1, 0, 1, ReloadImpact.ARENA, Layers.STARTUP, false);
+            Kind.BOOL, 1, 0, 1, ReloadImpact.ARENA, Layers.STARTUP, false),
+    HORIZON_MAX_DISTANCE("horizonMaxDistance", "render.horizonMaxDistance", Kind.INT, 256, 2, 2048,
+            ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
+    LOD_PRESET("lodPreset", "lod.preset", Kind.INT, 1, 0, 3,
+            ReloadImpact.POLICY, Layers.RUNTIME, false),
+    HORIZON_BACKEND_MODE("horizonBackendMode", "lod.horizonBackendMode", Kind.INT, 1, 0, 2,
+            ReloadImpact.POLICY, Layers.RUNTIME, false);
 
     public enum Kind { INT, FLOAT, BOOL, ENUM }
 
@@ -73,12 +79,14 @@ public enum ConfigKey {
 
     private static final ConfigKey[] VALUES = values();
     public static final int COUNT = VALUES.length;
+    public static final long ALL_KEYS_MASK = allKeysMask(COUNT);
     public static final long ARENA_MASK = maskForImpact(ReloadImpact.ARENA);
     public static final long REMESH_MASK = maskForImpact(ReloadImpact.REMESH);
     public static final long SAMPLER_MASK = maskForImpact(ReloadImpact.SAMPLER);
+    public static final long POLICY_MASK = maskForImpact(ReloadImpact.POLICY);
     public static final long PACK_WRITABLE_MASK = maskForLayer(LAYER_PACK);
     public static final long SESSION_WRITABLE_MASK = maskForLayer(LAYER_SESSION);
-    public static final long STARTUP_ONLY_MASK = ((1L << COUNT) - 1L) & ~SESSION_WRITABLE_MASK;
+    public static final long STARTUP_ONLY_MASK = ALL_KEYS_MASK & ~SESSION_WRITABLE_MASK;
 
     private static final Map<String, ConfigKey> BY_API_KEY = buildIndex(true);
     private static final Map<String, ConfigKey> BY_JSON_PATH = buildIndex(false);
@@ -145,6 +153,11 @@ public enum ConfigKey {
     public static ConfigKey byApiKey(String apiKey) { return apiKey == null ? null : BY_API_KEY.get(apiKey); }
     public static ConfigKey byJsonPath(String jsonPath) { return jsonPath == null ? null : BY_JSON_PATH.get(jsonPath); }
     private static int fBits(float v) { return v == 0.0f ? 0 : Float.floatToRawIntBits(v); }
+
+    /** Computes an unsigned bitmask of the lowest {@code count} keys without shift-wrap at 64. */
+    static long allKeysMask(int count) {
+        return count <= 0 ? 0L : (count >= Long.SIZE ? -1L : (1L << count) - 1L);
+    }
 
     private static long maskForImpact(ReloadImpact impact) {
         long m = 0L;

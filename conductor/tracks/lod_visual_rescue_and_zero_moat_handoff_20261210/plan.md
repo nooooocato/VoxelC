@@ -47,10 +47,10 @@
 
 *Goal: 将 6 大视觉与连续性不变量固化为 dev-only 自动化防回归预言机（保持 `ClientCaptureService < 800L` 与 `0 B` 发布泄漏），完成全套 4 轨实机验证（含 Lane-4 `e2a-live` 证明 `P3.2` 性能零回退），并交付用户 Track E2E 清单迎接 `conductor-review`。*
 
-- [~] Task: 在 `voxelc-debug-core` 与 `tools/ProbeCommand.java` 中落地 `P3.3` 玩家场景视觉/连续性预言机（保持 `ClientCaptureService` 冻结 `< 800L`）
-  - [ ] 编写失败的 L0 单测（`voxelc-debug-core`）：覆盖视距内 `LOD >= 1` 检出、重访/TP 护城河检出、跨 LOD 单调性违规检出、斜坡/山洞/海岸镂空检出、草地/森林/海滩色差 `ΔE` 检出与 `LOD 1..3` 逐面光照方差检出
-  - [ ] 实现评估器与 `ProbeCommand` 编排入口，验证 L0/L2 单测全绿且发布 JAR `0 B` debug 泄漏
-- [ ] Task: 执行 4 轨全量实机签收与代码健康审计
+- [x] Task: 在 `voxelc-debug-core` 与 `tools/ProbeCommand.java` 中落地 `P3.3` 玩家场景视觉/连续性预言机（保持 `ClientCaptureService` 冻结 `< 800L`） 91cdf8c
+  - [x] 编写失败的 L0 单测（`voxelc-debug-core`）：覆盖视距内 `LOD >= 1` 检出、重访/TP 护城河检出、跨 LOD 单调性违规检出、斜坡/山洞/海岸镂空检出、草地/森林/海滩色差 `ΔE` 检出与 `LOD 1..3` 逐面光照方差检出
+  - [x] 实现评估器与 `ProbeCommand` 编排入口，验证 L0/L2 单测全绿且发布 JAR `0 B` debug 泄漏
+- [~] Task: 执行 4 轨全量实机签收与代码健康审计
   - [ ] 跑通 Lane-1 `./gradlew gpuSmoke`、Lane-2 `runClientVvl`（`e2a-run` + `T0/B1–B3` + `P3.3` 玩家预言机覆盖 `1080p/90°` & `1440p/70°` × `RD=12/16/32` × ground/`Y=200`/`Y=400`）、Lane-3 `runClientSyncVal`（`0` `SYNC-*`）以及 Lane-4 VVL-free `java tools/VoxelCDebugCli.java e2a-live --mode warm` + `verify-verdict`（核实主机 RT / `1% low` / GC / write-amp / exit 不逊于 `P3.2` 基线）
   - [ ] 刷新 `./gradlew repoAtlas` 与 `./gradlew coverageReport` 并运行 8 模块 `npx jscpd < 3%`，审阅变更文件分支覆盖率（Tier-1 目标 `> 80%`）及 `large-files.md`
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` Final Phase Step 5 — present Track E2E Verification Checklist to user, await explicit confirmation, attach E2A verification git note, and prepare for `conductor-review` & archival before `P3.4` / `P3.5`)

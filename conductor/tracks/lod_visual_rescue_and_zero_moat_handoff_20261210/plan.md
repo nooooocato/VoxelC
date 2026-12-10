@@ -4,7 +4,7 @@
 
 ---
 
-## Phase 1: 严格 2D 圆柱视距边界（`FR-1`）与 GPU-Commit 零护城河原子交接（`FR-2`）
+## Phase 1: 严格 2D 圆柱视距边界（`FR-1`）与 GPU-Commit 零护城河原子交接（`FR-2`） [checkpoint: 41e8ee5]
 
 *Goal: 立刻救活整个中景并消除“原版↔地平线空白护城河”——把 `LOD >= 1` 严格推到游戏设置视距（Vanilla RD）之外（高空 `Y=200..400` 脚下稳住 `LOD 0`），并让 `.vclod` 代理仅在实况 `LOD 0` 真正提交到 GPU 槽位后才原子退场。*
 
@@ -14,7 +14,7 @@
 - [x] Task: 改造 `VclodHorizonStreamer` 与 `CowSectionStreamDriver` 实现 GPU-Commit 原子交接、删除 `:342` `skyLight == 0` 整列跳过，并消除 `0.3 ms/f` 卸载预算饱和导致的静默空洞 41e8ee5
   - [x] 编写失败的 L0/L2 单测（`VclodHorizonStreamerCallbackTest`、`CowSnapshotAndStreamingBridgeTest`）：断言 (a) `onLiveChunkLoaded` 绝不早于 `LOD 0` GPU 槽位提交撤下 `.vclod`（重访与 `/tp` 均 `0` 帧护城河）；(b) 顶部含洞穴/零天光条目的列不被整列跳过；(c) 卸载预算耗尽时保活既有宏槽位或有界重试而不遗留永久空洞；(d) 热路径保持 `0 B` 稳态分配
   - [x] 落地 GPU-Commit 原子切换状态机、移除 `:342` 整列过滤并加固卸载交接，验证 L0/L2 全绿
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, Lane-2 `runClientVvl` verifying `0` `LOD >= 1` inside Vanilla RD across ground/`Y=200`/`Y=400` and `0` revisit/TP moat frames, and attach E2A verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, Lane-2 `runClientVvl` verifying `0` `LOD >= 1` inside Vanilla RD across ground/`Y=200`/`Y=400` and `0` revisit/TP moat frames, and attach E2A verification git note)
 
 ---
 
@@ -22,7 +22,7 @@
 
 *Goal: 物理删除双烘焙器 `foldLod1ToLod2IntoScratch`，改为暴露表层投票 + 单调 `LOD 1..3` 聚合 + `100%` 实心边界剔除 + 1 格悬崖/岸线裙边，彻底消灭草地变土、竹子“有->无->有”跳变、秃冠歪树与山坡/山洞/海岸镂空。*
 
-- [ ] Task: 删除 `foldLod1ToLod2IntoScratch`、落地暴露表层投票与 `blit_voxel.slang:347` `blendW` 修复，并修补 `BambooStalkBlock` 分类与单调树冠/树干保活规则
+- [~] Task: 删除 `foldLod1ToLod2IntoScratch`、落地暴露表层投票与 `blit_voxel.slang:347` `blendW` 修复，并修补 `BambooStalkBlock` 分类与单调树冠/树干保活规则
   - [ ] 编写失败的 L0/L1 单测（`ClipmapLodAndDownsamplerTest`、`MacroLodZeroAllocFoldTest`、descriptor baker & shader contract tests）：断言 (a) 地下 48 块泥土/石头对草地顶面投票权重为 `0`（`LOD 1..3` 草地保持绿色）；(b) `blit_voxel.slang` 对 `BIOME_TINTED` 植被按真实覆盖度 `w` 渐进混合而非 `blendW = 1.0` 抹平贴图；(c) 竹子、树冠、树干满足严格单调性（`LOD k` 存活则 `LOD k-1` 必存活，`0` `ON -> OFF -> ON` 翻转）且孤立细干不膨胀为 `4m/8m` 粗柱；(d) 线程局部 SoA 保持 `0 B` 稳态分配且 `MacroCellAggregator` 删除冗余折叠后显著瘦身（`< 700L`）
   - [ ] 物理删除 `foldLod1ToLod2IntoScratch`，在 `MacroCellAggregator` 落地暴露表层投票与单调聚合、在 `BlockStateDescriptorBaker` 修复 `BambooStalkBlock` 分类、在 `blit_voxel.slang:347` 修复 `blendW`，并验证 L0/L1/L2 全绿
 - [ ] Task: 改造 `MacroSectionMesher` 水密跨 LOD 边界——删除 `50%` `isHaloOccluded`、删除 `maxSkyLight == 0` 杀山洞与 `isCoveredAboveForUnloadedBorder`，落地 `100%` 实心边界剔除、悬崖/岸线 `1`-cell 向下裙边与水陆岸线统一

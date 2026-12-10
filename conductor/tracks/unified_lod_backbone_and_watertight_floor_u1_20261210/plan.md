@@ -37,17 +37,17 @@
 
 ---
 
-## Phase 2 (`U1b`): `26.8 KB` L2 Brick-Major IR, Refcounted Halo Pool & Shared `PlanarGreedyMergeKernel` (`FR-2`)
+## Phase 2 (`U1b`): `26.8 KB` L2 Brick-Major IR, Refcounted Halo Pool & Shared `PlanarGreedyMergeKernel` (`FR-2`) `[checkpoint: 12c78b0]`
 
 *Goal: Eliminate double extraction, `BlockClassification[5832]` pointer-chasing, Render-Thread halo allocation churn, and 4 duplicate 2D greedy meshers.*
 
 - [x] Task: Implement `SectionExtractScratch` (`~26.8 KB` L2 IR with `18³` SWAR bitplanes + `long[64]` `4×4×4` 64-tree) and refcounted release-on-drop halo pool (`CowSectionSnapshot`)
   - [x] Write failing L0/L2 tests (`SectionExtractScratchTest`, `CowSnapshotPoolTest`) verifying: (a) `6 × int[324]` SWAR exposed-face masks match reference 3D voxel checks; (b) `long[64]` brick-major packing derives exact `octantFullOpaque8` in 8 constant masks and skips empty/full bricks; (c) `CowSectionSnapshot` refcounted halo pool releases buffers cleanly on both worker completion and cancelled/pruned `Supplier` lambdas with zero overwrite-in-flight races; (d) `ThreadMXBean` `0 B` steady-state scratch allocation
   - [x] Implement `SectionExtractScratch` in `voxelc-core` and bounded refcounted halo pooling + 6-cardinal macro capture in `CowSectionSnapshot`, retiring `BlockClassification[5832]` and `toCoreSnapshotForMacro()`, verifying `./gradlew fastTest integrationTest` pass
-- [ ] Task: Unify all 4 2D greedy meshers onto `PlanarGreedyMergeKernel` and retire `MacroSectionMesher.buildStream1Quad`
-  - [ ] Write failing L0/L2 tests (`PlanarGreedyMergeKernelTest`, `FluidQuadGreedyParityTest`) proving bit-exact greedy output across Stream-0 `LOD 0`, Macro `LOD 1`, Stream-1 Axial, and Flat Fluid, strict `h = 1` no-vertical-merge on `drop4 > 0` side faces, `0` Stream-1 quads emitted at `LOD >= 1`, and `0 B` worker heap allocation (`ThreadMXBean`)
-  - [ ] Implement `PlanarGreedyMergeKernel` + SoA `int[20·n]` Stream-1 builder in `voxelc-core`, refactor `GreedyMesher` / `MacroSectionMesher` / `Stream1AxialGreedyMerger` / `FluidQuadGreedyMerger` to share it, and delete `FluidQuadGreedyMerger`'s `HashMap` / `GridCell[][]` and `MacroSectionMesher.buildStream1Quad`, verifying `./gradlew fastTest integrationTest` pass
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build` and `npx jscpd`, verify `0 B` worker alloc audits, and attach verification git note)
+- [x] Task: Unify all 4 2D greedy meshers onto `PlanarGreedyMergeKernel` and retire `MacroSectionMesher.buildStream1Quad`
+  - [x] Write failing L0/L2 tests (`PlanarGreedyMergeKernelTest`, `FluidQuadGreedyParityTest`) proving bit-exact greedy output across Stream-0 `LOD 0`, Macro `LOD 1`, Stream-1 Axial, and Flat Fluid, strict `h = 1` no-vertical-merge on `drop4 > 0` side faces, `0` Stream-1 quads emitted at `LOD >= 1`, and `0 B` worker heap allocation (`ThreadMXBean`)
+  - [x] Implement `PlanarGreedyMergeKernel` + SoA `int[20·n]` Stream-1 builder in `voxelc-core`, refactor `GreedyMesher` / `MacroSectionMesher` / `Stream1AxialGreedyMerger` / `FluidQuadGreedyMerger` to share it, and delete `FluidQuadGreedyMerger`'s `HashMap` / `GridCell[][]` and `MacroSectionMesher.buildStream1Quad`, verifying `./gradlew fastTest integrationTest` pass
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build` and `npx jscpd`, verify `0 B` worker alloc audits, and attach verification git note)
 
 ---
 

@@ -162,10 +162,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         return arena.evictPressureVictims(
                 frameIndex,
-                64,
-                key -> frustumPlanes != null && SectionFrustumCuller.intersectsSection(
-                        frustumPlanes, key.sx(), key.sy(), key.sz(), camX, camY, camZ),
-                key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ));
+                128,
+                (sx, sy, sz) -> frustumPlanes != null && SectionFrustumCuller.intersectsSection(
+                        frustumPlanes, sx, sy, sz, camX, camY, camZ),
+                (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
     }
 
     void drainDeferredFrees(long frameIndex) {
@@ -199,13 +199,24 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camX,
             double camY,
             double camZ) {
+        evictRetentionSectionsIfDue(frameIndex, config, 0, frustumPlanes, camX, camY, camZ);
+    }
+
+    void evictRetentionSectionsIfDue(
+            long frameIndex,
+            ConfigTable config,
+            int liveRdChunks,
+            float[] frustumPlanes,
+            double camX,
+            double camY,
+            double camZ) {
         if (arena == null || closed || (frameIndex % 30L) != 0L) {
             return;
         }
-        // Only evict sections strictly beyond maxFrustumDist + 2 (360-degree full horizon + RD+1 hysteresis).
+        // Only evict sections strictly beyond max(liveRd, maxFrustumDist) + 2 (360-degree full horizon + RD+1 hysteresis).
         // Never evict out-of-frustum sections beyond 16 chunks after 1s — eliminates rotational turnaround holes
         // and prevents Vanilla's RD+1 border ring from bouncing between eviction and re-streaming.
-        int retentionDist = config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) + 2;
+        int retentionDist = Math.max(liveRdChunks, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE)) + 2;
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         int evicted = arena.evictOutOfRetentionWithGrace(
@@ -242,8 +253,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         boolean bypassCaveCulling = shouldBypassCaveCulling(mc, camX, camY, camZ);
         int liveRd = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         int bfsCap = Math.clamp(liveRd, 6, 8);
+        int effectiveMaxFrustumDist = Math.max(liveRd, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
-                arena, bfsCap, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE), frustumPlanes, camX, camY, camZ,
+                arena, bfsCap, effectiveMaxFrustumDist, frustumPlanes, camX, camY, camZ,
                 compactDispatchSlots, bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);
         boolean useHybridSlots = dispatchedSections >= 0;
         pendingUploadHybridSlots = useHybridSlots && (sectionSortDirty || !vanillaVisibilityBridge.wasLastDispatchClean());

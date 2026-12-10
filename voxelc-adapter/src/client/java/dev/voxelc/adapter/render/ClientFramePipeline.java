@@ -446,11 +446,29 @@ public final class ClientFramePipeline implements AutoCloseable {
                             frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
                             camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
                 } else if (!gpuSession.isArenaAdmissionPaused()
-                        && gpuSession.maxArenaPoolUtilization() <= (VmaRegionArena.PRESSURE_LOW_WATER - 0.03)
                         && streamDriver.scheduler().residency().pressureEvictedCount() > 0
-                        && streamDriver.scheduler().residency().dirtyCount() <= 512
-                        && terrainCoordinator.queuedCount() == 0) {
-                    streamDriver.scheduler().readmitPressureEvicted(16);
+                        && streamDriver.scheduler().residency().dirtyCount() <= 512) {
+                    int readmitted = 0;
+                    if (frameContext.hasFrustumPlanes() && camFrame != null
+                            && gpuSession.maxArenaPoolUtilization() <= VmaRegionArena.PRESSURE_LOW_WATER) {
+                        float[] planes = frameContext.frustumPlanes();
+                        double cx = camFrame.camPosX();
+                        double cy = camFrame.camPosY();
+                        double cz = camFrame.camPosZ();
+                        readmitted = streamDriver.scheduler().readmitPressureEvicted(
+                                key -> dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                                        planes,
+                                        dev.voxelc.core.streaming.NodeKey.originSectionX(key),
+                                        dev.voxelc.core.streaming.NodeKey.originSectionY(key),
+                                        dev.voxelc.core.streaming.NodeKey.originSectionZ(key),
+                                        cx, cy, cz),
+                                32);
+                    }
+                    if (readmitted == 0
+                            && gpuSession.maxArenaPoolUtilization() <= (VmaRegionArena.PRESSURE_LOW_WATER - 0.03)
+                            && terrainCoordinator.queuedCount() == 0) {
+                        streamDriver.scheduler().readmitPressureEvicted(16);
+                    }
                 }
             }
             Minecraft mc = safeMinecraft();
@@ -474,27 +492,29 @@ public final class ClientFramePipeline implements AutoCloseable {
                 int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
                 vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
                 horizonStreamer.beginFrame(frameIndex);
-                if (!gpuSession.isArenaAdmissionPaused()) {
-                    int maxFrustumDist = controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
+                int maxFrustumDist = Math.max(liveRdChunks, controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+                boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
+                if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
                     streamDriver.pumpMainThreadSnapshots(
                             mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
                             maxFrustumDist,
                             clipmapRingRadiiScratch, terrainCoordinator,
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
-                    if (!diffCompare
-                            && gpuSession.maxArenaPoolUtilization() < 0.72
-                            && streamDriver.scheduler().residency().dirtyCount() <= 512) {
-                        var vel = streamDriver.scheduler().velocityPredictor();
-                        horizonStreamer.prefetchTravelAheadRegions(
-                                camCx, camCz, liveRdChunks, vel.dirX(), vel.dirZ(), vclodDiskCache);
-                        horizonStreamer.pumpOutOfRdHorizon(
-                                mc.level, camFrame.camPosX(), camFrame.camPosZ(), maxFrustumDist,
-                                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
-                                gpuSession.clipmapLodManager(), terrainCoordinator,
-                                horizonResidentPredicate,
-                                vclodDiskCache);
-                    }
+                }
+                if (!admissionPaused
+                        && !diffCompare
+                        && gpuSession.maxArenaPoolUtilization() < 0.72
+                        && streamDriver.scheduler().residency().dirtyCount() <= 512) {
+                    var vel = streamDriver.scheduler().velocityPredictor();
+                    horizonStreamer.prefetchTravelAheadRegions(
+                            camCx, camCz, liveRdChunks, vel.dirX(), vel.dirZ(), vclodDiskCache);
+                    horizonStreamer.pumpOutOfRdHorizon(
+                            mc.level, camFrame.camPosX(), camFrame.camPosZ(), maxFrustumDist,
+                            controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
+                            gpuSession.clipmapLodManager(), terrainCoordinator,
+                            horizonResidentPredicate,
+                            vclodDiskCache);
                 }
             }
             if (gpuSession.isArenaReady()) {

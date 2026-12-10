@@ -69,6 +69,18 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public record SectionKey(int sx, int sy, int sz) {
     }
 
+    /** Zero-allocation primitive predicate over section coordinates {@code (sx, sy, sz)}. */
+    @FunctionalInterface
+    public interface SectionCoordPredicate {
+        boolean test(int sx, int sy, int sz);
+    }
+
+    /** Zero-allocation primitive distance function over section coordinates {@code (sx, sy, sz)}. */
+    @FunctionalInterface
+    public interface SectionCoordToInt {
+        int applyAsInt(int sx, int sy, int sz);
+    }
+
     /** Metadata describing a resident section in the arena. */
     public record ResidentSection(
             SectionKey key,
@@ -251,8 +263,15 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return new SwapResult(SwapStatus.COMMITTED, installed.length, retiredCount, totalStagingBytes, installed);
     }
 
+    private static boolean hasUniformLight(SectionUploadPayload payload) {
+        return sliceCountFor(payload.voxelQuadCount()) <= 1
+                && payload.stream0Hints() != null
+                && payload.stream0Hints().uniformLight();
+    }
+
     private static boolean needsLightGrid(SectionUploadPayload payload) {
         return payload.lodLevel() == 0
+                && !hasUniformLight(payload)
                 && payload.lightGrid() != null && payload.lightGrid().remaining() > 0;
     }
 
@@ -769,6 +788,24 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int maxVictimSections,
             Predicate<SectionKey> inFrustumFn,
             ToIntFunction<SectionKey> chebyshevDistFn) {
+        SectionCoordPredicate safeFrustum = inFrustumFn != null
+                ? (sx, sy, sz) -> inFrustumFn.test(new SectionKey(sx, sy, sz))
+                : (_, _, _) -> false;
+        SectionCoordToInt safeDist = chebyshevDistFn != null
+                ? (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new SectionKey(sx, sy, sz))
+                : (_, _, _) -> 0;
+        return evictPressureVictims(frameIndex, maxVictimSections, safeFrustum, safeDist);
+    }
+
+    /**
+     * Zero-allocation overload of {@link #evictPressureVictims} that progressively drains pressured
+     * pools across N+3 cycles while strictly protecting visible in-frustum {@code LOD 0} sections.
+     */
+    public int evictPressureVictims(
+            long frameIndex,
+            int maxVictimSections,
+            SectionCoordPredicate inFrustumFn,
+            SectionCoordToInt chebyshevDistFn) {
         if (frameIndex > currentFrameIndex) {
             currentFrameIndex = frameIndex;
         }
@@ -779,23 +816,45 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int cap = poolCapacity(targetPool);
         int deficit = Math.max(1, (int) Math.ceil((poolUtilization(targetPool) - PRESSURE_LOW_WATER) * cap));
         IntUnaryOperator contrib = contributionFnForPool(targetPool);
-        Predicate<SectionKey> safeFrustum = inFrustumFn != null ? inFrustumFn : _ -> false;
-        ToIntFunction<SectionKey> safeDist = chebyshevDistFn != null ? chebyshevDistFn : _ -> 0;
-        int picked = tracker.selectClockEvictionSlots(
-                contrib, null, 1, currentFrameIndex, HOT_SECTION_PROTECTION_FRAMES,
-                deficit, safeFrustum, safeDist, clockVictimScratch);
-        if (picked <= 0) {
-            picked = tracker.selectClockEvictionSlots(
-                    contrib, null, 1, currentFrameIndex, 0L, deficit, _ -> false, safeDist, clockVictimScratch);
-        }
-        if (picked <= 0) {
-            picked = tracker.selectClockEvictionSlots(
-                    contrib, null, 0, currentFrameIndex, 0L, deficit, _ -> false, safeDist, clockVictimScratch);
-        }
+        SectionCoordPredicate safeFrustum = inFrustumFn != null ? inFrustumFn : (_, _, _) -> false;
+        SectionCoordToInt safeDist = chebyshevDistFn != null ? chebyshevDistFn : (_, _, _) -> 0;
+        SectionCoordPredicate allowInFrustum = (_, _, _) -> false;
+
+        // Progressive multi-tier fill (requireFullDeficit=false so deficit > 128 or partial availability
+        // drains steadily across N+3 cycles, advancing through tiers within one batch until deficit or
+        // maxVictimSections is reached, while NEVER evicting visible in-frustum LOD 0 sections):
+        //   Tier 1: out-of-frustum, LOD >= 1, cold (>= HOT_SECTION_PROTECTION_FRAMES)
+        //   Tier 2: out-of-frustum, LOD >= 1, any age
+        //   Tier 3: out-of-frustum, any LOD (incl. LOD 0 for LightGrid pressure), cold
+        //   Tier 4: out-of-frustum, any LOD (incl. LOD 0), any age
+        //   Tier 5: in-frustum fallback strictly limited to coarse LOD >= 1 (NEVER evicts in-frustum LOD 0!)
         int evicted = 0;
-        for (int i = 0; i < picked && evicted < maxVictimSections; i++) {
-            if (evictSlotInternal(clockVictimScratch[i], null, false) >= 0) {
-                evicted++;
+        long reclaimedUnits = 0L;
+        for (int tier = 0; tier < 5 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
+            int tierLod = (tier == 2 || tier == 3) ? 0 : 1;
+            long tierMinIdle = (tier == 0 || tier == 2) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
+            SectionCoordPredicate tierFrustum = (tier == 4) ? allowInFrustum : safeFrustum;
+            while (evicted < maxVictimSections && reclaimedUnits < deficit) {
+                int remainingDeficit = (int) Math.min(Integer.MAX_VALUE, deficit - reclaimedUnits);
+                int picked = tracker.selectClockEvictionSlots(
+                        contrib, null, null, 0, tierLod, currentFrameIndex, tierMinIdle,
+                        remainingDeficit, false, tierFrustum, safeDist, clockVictimScratch);
+                if (picked <= 0) {
+                    break;
+                }
+                int evictedThisPass = 0;
+                for (int i = 0; i < picked && evicted < maxVictimSections && reclaimedUnits < deficit; i++) {
+                    int slot = clockVictimScratch[i];
+                    int slotContrib = contrib.applyAsInt(slot);
+                    if (evictSlotInternal(slot, null, false) >= 0) {
+                        evicted++;
+                        evictedThisPass++;
+                        reclaimedUnits += Math.max(0, slotContrib);
+                    }
+                }
+                if (evictedThisPass == 0 || picked < clockVictimScratch.length) {
+                    break;
+                }
             }
         }
         return evicted;

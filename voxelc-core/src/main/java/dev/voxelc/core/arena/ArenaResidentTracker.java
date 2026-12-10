@@ -59,6 +59,7 @@ final class ArenaResidentTracker {
 
     // Reusable scratch for zero-allocation clock-hand / retention eviction.
     private final long[] clockScores;
+    private final int[] clockContributions;
     private int[] evictionSlotScratch = new int[256];
 
     private final long[] deltaPackedPos = new long[MUTATION_DELTA_CAP];
@@ -91,6 +92,7 @@ final class ArenaResidentTracker {
         this.primaryToContinuations = new int[maxSections][];
         this.slotToMeta = new SectionMetaLayout.SectionMeta[maxSections];
         this.clockScores = new long[128];
+        this.clockContributions = new int[128];
     }
 
     static long packPosLod(int sx, int sy, int sz, int lod) {
@@ -472,6 +474,27 @@ final class ArenaResidentTracker {
             Predicate<VmaRegionArena.SectionKey> inFrustumFn,
             ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
             int[] outSlots) {
+        return selectClockEvictionSlots(
+                slotContributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLodLevel,
+                currentFrame, minIdleProtectionFrames, neededPoolUnits, true,
+                (sx, sy, sz) -> inFrustumFn.test(new VmaRegionArena.SectionKey(sx, sy, sz)),
+                (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(sx, sy, sz)),
+                outSlots);
+    }
+
+    int selectClockEvictionSlots(
+            IntUnaryOperator slotContributionFn,
+            VmaRegionArena.SectionKey protectedKey,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            int incomingLodLevel,
+            long currentFrame,
+            long minIdleProtectionFrames,
+            int neededPoolUnits,
+            boolean requireFullDeficit,
+            VmaRegionArena.SectionCoordPredicate inFrustumFn,
+            VmaRegionArena.SectionCoordToInt chebyshevDistFn,
+            int[] outSlots) {
         int n = residentCount;
         if (n <= 0 || outSlots.length == 0) {
             return 0;
@@ -484,7 +507,7 @@ final class ArenaResidentTracker {
         int protZ = protectedKey != null ? protectedKey.sz() : Integer.MIN_VALUE;
 
         int picked = 0;
-        long pickedContribution = 0L;
+        long retainedContribution = 0L;
         long worstPickedScore = Long.MAX_VALUE;
         int worstPickedIdx = 0;
 
@@ -523,27 +546,29 @@ final class ArenaResidentTracker {
                 if (protectedKey != null && sx == protX && sy == protY && sz == protZ) {
                     continue;
                 }
-                VmaRegionArena.SectionKey key = new VmaRegionArena.SectionKey(sx, sy, sz);
-                if (inFrustumFn.test(key)) {
+                if (inFrustumFn.test(sx, sy, sz)) {
                     continue;
                 }
-                int dist = chebyshevDistFn.applyAsInt(key);
+                int dist = chebyshevDistFn.applyAsInt(sx, sy, sz);
                 // Higher score = better eviction victim (higher LOD, older idle frame, farther distance).
                 long score = ((long) secLod << 56)
                         | ((long) Math.min(0xFFFFFF, Math.max(0, idle)) << 24)
                         | (dist & 0xFFFFFFL);
-                pickedContribution += contribution;
                 if (picked < maxPicked) {
                     outSlots[picked] = slot;
                     clockScores[picked] = score;
+                    clockContributions[picked] = contribution;
+                    retainedContribution += contribution;
                     if (score < worstPickedScore) {
                         worstPickedScore = score;
                         worstPickedIdx = picked;
                     }
                     picked++;
                 } else if (score > worstPickedScore) {
+                    retainedContribution += (long) contribution - clockContributions[worstPickedIdx];
                     outSlots[worstPickedIdx] = slot;
                     clockScores[worstPickedIdx] = score;
+                    clockContributions[worstPickedIdx] = contribution;
                     long nextMin = Long.MAX_VALUE;
                     int nextIdx = 0;
                     for (int i = 0; i < maxPicked; i++) {
@@ -556,12 +581,14 @@ final class ArenaResidentTracker {
                     worstPickedIdx = nextIdx;
                 }
             }
-            if (pickedContribution >= neededPoolUnits || firstPassLimit == n) {
+            if (retainedContribution >= neededPoolUnits
+                    || (!requireFullDeficit && picked >= maxPicked)
+                    || firstPassLimit == n) {
                 break;
             }
         }
         evictionClockHand = cursor;
-        if (picked == 0 || pickedContribution < neededPoolUnits) {
+        if (picked == 0 || (requireFullDeficit && retainedContribution < neededPoolUnits)) {
             return 0;
         }
         // Sort only the tiny picked K <= 128 victim list descending by score (insertion sort, 0 alloc).

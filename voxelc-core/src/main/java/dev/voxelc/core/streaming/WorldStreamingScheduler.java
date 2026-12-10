@@ -293,6 +293,11 @@ public final class WorldStreamingScheduler {
         return residency.readmitPressureEvicted(null, maxCount);
     }
 
+    /** Readmits up to {@code maxCount} pressure-evicted sections matching {@code predicate} (e.g., in-frustum first). */
+    public int readmitPressureEvicted(java.util.function.LongPredicate predicate, int maxCount) {
+        return residency.readmitPressureEvicted(predicate, maxCount);
+    }
+
     /** Updates camera position, frame delta time, and optional Clipmap ring radii (in blocks). */
     public void updateCamera(
             double camX, double camY, double camZ, double dtSeconds, float[] clipmapRingRadiiBlocks) {

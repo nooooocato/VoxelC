@@ -242,4 +242,28 @@ final class CowSnapshotAndStreamingBridgeTest {
                 "Light update in air section above ground must re-dirty adjacent resident ground section");
         assertTrue((residency.dirtyFlagsOf(k0) & ChunkResidencyTable.DIRTY_LIGHT) != 0);
     }
+
+    @Test
+    void runtimeChunkLoadedPreservesVclodProxyUntilLod0GpuCommitAndRetiresAtomically() {
+        try (VoxelCClientRuntime rt = VoxelCClientRuntime.createForTesting(
+                ConfigTable.defaults(),
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            var streamer = rt.framePipeline().horizonStreamer();
+            // Simulate a confirmed .vclod resident horizon column at (6, 0) section y=4, LOD 2
+            streamer.markHorizonSectionResidentForTest(6, 4, 0);
+            assertEquals(1, streamer.trackedHorizonColumnCount());
+
+            // Vanilla loads chunk (6, 0) into ClientChunkCache -> .vclod MUST stay resident until LOD 0 GPU commit!
+            rt.onChunkLoaded(null, 6, 0);
+            assertEquals(1, streamer.trackedHorizonColumnCount(),
+                    "VoxelCClientRuntime.onChunkLoaded must keep .vclod proxy resident until LOD 0 GPU upload confirms");
+
+            // Once live LOD 0 uploads to GPU, .vclod retires cleanly!
+            streamer.onSectionUploadOutcome(6, 4, 0, (byte) 0, true, false);
+            assertEquals(0, streamer.trackedHorizonColumnCount(),
+                    "Live LOD 0 GPU commit must atomically retire the .vclod proxy");
+        }
+    }
 }

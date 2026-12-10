@@ -4,7 +4,9 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.testutil.AllocationAssertions;
 import java.nio.file.Path;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -41,15 +43,20 @@ final class VclodHorizonStreamerCallbackTest {
             diskCache.putEntry(new VclodCodec.RegionEntry(
                     headlessKey, (byte) 2, (short) 0x7FFF, (byte) 0x00, quads, pal), 2L);
 
-            // First pump: dispatches (6, 4, 0) into in-flight; headless (7, 0) and empty columns are NOT tracked.
+            // First pump: dispatches BOTH (6, 4, 0) AND dark/cave-top (7, 0, 0) (never skip uniformLight==0!).
             int dispatched1 = streamer.pumpOutOfRdHorizon(
                     true, (cx, cz) -> false, 0.0, 0.0, 12, 3, clipmap, coordinator,
                     (sx, sy, sz) -> false, diskCache);
-            assertEquals(1, dispatched1, "Valid sky-lit horizon section must be dispatched");
+            assertEquals(2, dispatched1,
+                    "Both sky-lit (6,4,0) and zero-skylight/cave (7,0,0) horizon sections must be dispatched");
             assertEquals(0, streamer.trackedHorizonColumnCount(),
                     "Horizon column must NOT be marked resident before GPU upload confirmation");
             assertEquals(0, streamer.countEmptyTrackedHorizonColumns((sx, sy, sz) -> false, -4, 15),
-                    "Unconfirmed or headless columns must never leak into empty tracked horizon holes");
+                    "Unconfirmed columns must never leak into empty tracked horizon holes");
+
+            // Confirm (7, 0, 0) upload so only (6, 4, 0) exercises drop/reject/evict retries below.
+            streamer.onSectionUploadOutcome(7, 0, 0, (byte) 2, true, false);
+            assertEquals(1, streamer.trackedHorizonColumnCount());
 
             // While in-flight, another pump must NOT double-dispatch (6, 4, 0).
             int dispatchedWhileInFlight = streamer.pumpOutOfRdHorizon(
@@ -66,11 +73,11 @@ final class VclodHorizonStreamerCallbackTest {
                     true, (cx, cz) -> false, 0.0, 0.0, 12, 3, clipmap, coordinator,
                     (sx, sy, sz) -> false, diskCache);
             assertEquals(1, retriedAfterDrop, "Dropped horizon column must be retried instead of stranded");
-            assertEquals(0, streamer.trackedHorizonColumnCount());
+            assertEquals(1, streamer.trackedHorizonColumnCount());
 
             // Case 2: Arena rejects upload at 85% pressure (uploaded=false, empty=false) -> must RETRY!
             streamer.onSectionUploadOutcome(6, 4, 0, (byte) 2, false, false);
-            assertEquals(0, streamer.trackedHorizonColumnCount());
+            assertEquals(1, streamer.trackedHorizonColumnCount());
 
             int retriedAfterReject = streamer.pumpOutOfRdHorizon(
                     true, (cx, cz) -> false, 0.0, 0.0, 12, 3, clipmap, coordinator,
@@ -79,25 +86,103 @@ final class VclodHorizonStreamerCallbackTest {
 
             // Case 3: Confirmed GPU upload -> promotes to resident horizon column with 0 empty holes!
             streamer.onSectionUploadOutcome(6, 4, 0, (byte) 2, true, false);
-            assertEquals(1, streamer.trackedHorizonColumnCount(),
+            assertEquals(2, streamer.trackedHorizonColumnCount(),
                     "Confirmed GPU upload must promote horizon column to resident");
             assertEquals(0, streamer.countEmptyTrackedHorizonColumns(
-                    (sx, sy, sz) -> sx == 6 && sy == 4 && sz == 0, -4, 15));
+                    (sx, sy, sz) -> (sx == 6 && sy == 4 && sz == 0) || (sx == 7 && sy == 0 && sz == 0), -4, 15));
 
             // Already resident -> must NOT re-dispatch.
             int dispatchedAfterUpload = streamer.pumpOutOfRdHorizon(
                     true, (cx, cz) -> false, 0.0, 0.0, 12, 3, clipmap, coordinator,
-                    (sx, sy, sz) -> sx == 6 && sy == 4 && sz == 0, diskCache);
+                    (sx, sy, sz) -> (sx == 6 && sy == 4 && sz == 0) || (sx == 7 && sy == 0 && sz == 0), diskCache);
             assertEquals(0, dispatchedAfterUpload);
 
-            // Case 4: Arena evicts section -> clears resident tracking, rewinds scanRing, and RETRIES!
-            streamer.onArenaSectionEvicted(6, 0);
+            // Live chunk arrives in ClientChunkCache -> MUST NOT retire .vclod before live LOD 0 commits to GPU!
+            streamer.onLiveChunkLoaded(6, 0);
+            assertEquals(2, streamer.trackedHorizonColumnCount(),
+                    "onLiveChunkLoaded must NOT drop .vclod proxy before live LOD 0 commits to GPU");
+
+            // Live LOD 0 GPU commit confirms -> atomically retires (6, 0) from horizon tracking!
+            streamer.onSectionUploadOutcome(6, 4, 0, (byte) 0, true, false);
+            assertEquals(1, streamer.trackedHorizonColumnCount(),
+                    "Confirmed live LOD 0 GPU commit must retire replaced .vclod column");
+
+            // Case 4: Arena evicts (7, 0) -> clears resident tracking, rewinds scanRing, and RETRIES!
+            streamer.onArenaSectionEvicted(7, 0);
             assertEquals(0, streamer.trackedHorizonColumnCount());
 
             int retriedAfterEvict = streamer.pumpOutOfRdHorizon(
                     true, (cx, cz) -> false, 0.0, 0.0, 12, 3, clipmap, coordinator,
                     (sx, sy, sz) -> false, diskCache);
             assertTrue(retriedAfterEvict >= 1, "Evicted horizon column must be retried on next pump");
+        }
+    }
+
+    @Test
+    void teleportOrRevisitWithLiveChunkLoadedServesVclodUntilLod0GpuCommit() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            long key = ChunkResidencyTable.packSectionPos(8, 4, 0);
+            int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+            int[] pal = new int[]{0xFFFFFFFF};
+            diskCache.putEntry(new VclodCodec.RegionEntry(key, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            // Chunk (8, 0) is ALREADY loaded in ClientChunkCache (e.g. /tp or fast revisit),
+            // yet live LOD 0 has NOT uploaded to GPU (residentPredicate == false)!
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> cx == 8 && cz == 0, 0.0, 0.0, 16, 3, clipmap, coordinator,
+                    (sx, sy, sz) -> false, diskCache);
+            assertEquals(1, dispatched,
+                    "Live chunk loaded without GPU-resident LOD 0 must still stream .vclod to avoid empty loading moat");
+
+            streamer.onSectionUploadOutcome(8, 4, 0, (byte) 1, true, false);
+            assertEquals(1, streamer.trackedHorizonColumnCount());
+
+            // Once live LOD 0 uploads to GPU, .vclod retires and is NOT re-dispatched for (8, 0).
+            streamer.onSectionUploadOutcome(8, 4, 0, (byte) 0, true, false);
+            assertEquals(0, streamer.trackedHorizonColumnCount());
+            int afterLod0 = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> cx == 8 && cz == 0, 0.0, 0.0, 16, 3, clipmap, coordinator,
+                    (sx, sy, sz) -> sx == 8 && sy == 4 && sz == 0, diskCache);
+            assertEquals(0, afterLod0);
+        }
+    }
+
+    @Test
+    @Tag("integration")
+    void horizonSteadyStatePumpAndCallbacksAllocateZeroHeapBytes() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            long key = ChunkResidencyTable.packSectionPos(6, 4, 0);
+            int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+            int[] pal = new int[]{0xFFFFFFFF};
+            diskCache.putEntry(new VclodCodec.RegionEntry(key, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator,
+                    (sx, sy, sz) -> false, diskCache);
+            streamer.onSectionUploadOutcome(6, 4, 0, (byte) 2, true, false);
+            VclodHorizonStreamer.LiveChunkLoadedPredicate noLive = (cx, cz) -> false;
+            VclodHorizonStreamer.ResidentSectionPredicate resident6 = (sx, sy, sz) -> sx == 6 && sy == 4 && sz == 0;
+
+            AllocationAssertions.assertZeroAllocations(
+                    500,
+                    100,
+                    () -> {
+                        streamer.pumpOutOfRdHorizon(
+                                true, noLive, 0.0, 0.0, 16, 3, clipmap, coordinator, resident6, diskCache);
+                        streamer.onLiveChunkLoaded(6, 0);
+                        streamer.countEmptyTrackedHorizonColumns(resident6, -4, 15);
+                    },
+                    "VclodHorizonStreamer steady-state hot path");
         }
     }
 
@@ -140,5 +225,46 @@ final class VclodHorizonStreamerCallbackTest {
         streamer.beginFrame(2L);
         assertTrue(streamer.hasUnloadCaptureBudgetRemaining(),
                 "beginFrame must reset the 0.3 ms/f unload fallback capture budget");
+    }
+
+    @Test
+    void unloadBudgetExhaustionPreservesExistingGpuSlotsWithoutPermanentHoles() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+        CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
+        SectionCompileHooks compileHooks = new SectionCompileHooks();
+        ResourcePackAssetContext assetContext = ResourcePackAssetContext.createDefault();
+
+        // Mark (14, 4, 0) as already GPU-resident at LOD 0 inside ChunkResidencyTable & arena.
+        long secKey = ChunkResidencyTable.packSectionPos(14, 4, 0);
+        streamDriver.scheduler().onSectionDirty(14, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        long[] k = new long[1]; byte[] l = new byte[1]; int[] f = new int[1]; long[] g = new long[1];
+        assertEquals(1, streamDriver.scheduler().pollNextBatch(1, k, l, f, g));
+        assertTrue(streamDriver.scheduler().onSectionUploadOutcome(14, 4, 0, (byte) 0, true, false));
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            // Exhaust the 0.3 ms/f unload capture budget BEFORE unloading chunk (14, 0).
+            streamer.beginFrame(10L);
+            streamer.recordUnloadCaptureNanos(VclodHorizonStreamer.UNLOAD_CAPTURE_BUDGET_NANOS + 10_000L);
+            assertFalse(streamer.hasUnloadCaptureBudgetRemaining());
+
+            boolean[] hardEvicted = {false};
+            streamer.onLiveChunkUnloading(
+                    14, 0, 4, 1,
+                    idx -> false,
+                    (sy, targetLod) -> null,
+                    true, 0.0, 68.0, 0.0, 64, 3,
+                    clipmap, streamDriver, coordinator, compileHooks,
+                    (sx, sy, sz) -> sx == 14 && sy == 4 && sz == 0,
+                    assetContext, diskCache, (cx, cz) -> hardEvicted[0] = true);
+
+            assertFalse(hardEvicted[0], "Unloading within horizon must NOT hard-evict the column");
+            assertEquals(1, streamer.trackedHorizonColumnCount(),
+                    "Existing GPU-resident slot must be preserved in horizon tracking even when 0.3ms unload budget is exhausted");
+            assertEquals(0, streamer.countEmptyTrackedHorizonColumns(
+                    (sx, sy, sz) -> sx == 14 && sy == 4 && sz == 0, 4, 4));
+        }
     }
 }

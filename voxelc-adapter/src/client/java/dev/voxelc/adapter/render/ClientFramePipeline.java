@@ -203,6 +203,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.streamDriver.scheduler().setLodRingSelector(
                 this.gpuSession.clipmapLodManager()::selectLodWithHysteresis);
         this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
+        this.streamDriver.setResidentSectionPredicate((sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0);
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
         this.terrainCoordinator.setSectionDropListener((sx, sy, sz) -> {
             this.streamDriver.onSectionDropped(sx, sy, sz);
@@ -1011,7 +1012,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Evicts GPU arena and compile-hook tracking for an unloaded chunk column. */
     public void onChunkColumnEvicted(int chunkX, int chunkZ) {
-        horizonStreamer.onLiveChunkLoaded(chunkX, chunkZ);
+        horizonStreamer.onHorizonColumnHardEvicted(chunkX, chunkZ);
         streamDriver.onChunkUnload(chunkX, chunkZ);
         gpuSession.evictChunkColumn(chunkX, chunkZ);
         sectionCompileHooks.onChunkColumnUnload(chunkX, chunkZ);

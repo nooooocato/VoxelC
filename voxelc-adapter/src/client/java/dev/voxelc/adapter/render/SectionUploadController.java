@@ -245,6 +245,13 @@ final class SectionUploadController {
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long sectionNode = SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long compileStartNanos = sec.compileStartNanos();
+        // Never allow a stale async .vclod horizon job (compileStartNanos == 0, lod > 0) to overwrite live LOD 0!
+        if (packed.lodLevel() > 0 && compileStartNanos == 0L) {
+            int existingSlot = arena.findSectionSlot(sec.sectionX(), sec.sectionY(), sec.sectionZ());
+            if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0) {
+                return false;
+            }
+        }
         if (packed.lightOnly()) {
             SectionMetaLayout.LightUniformity uniformity =
                     SectionMetaLayout.detectUniformLight(packed.lightGrid());

@@ -8,13 +8,13 @@ import java.util.concurrent.atomic.AtomicLongArray;
  * Wait-free/lock-free Vyukov bounded MPSC primitive ring with unbounded overflow fallback for
  * cross-thread worker section-drop notifications into {@link ChunkResidencyTable}.
  */
-final class MpscSectionDropRing {
+public final class MpscSectionDropRing {
 
     private static final int CAPACITY = 8192;
     private static final int MASK = CAPACITY - 1;
 
     @FunctionalInterface
-    interface DropConsumer {
+    public interface DropConsumer {
         void accept(long sectionKey, long epoch, int restoredFlags);
     }
 
@@ -29,13 +29,13 @@ final class MpscSectionDropRing {
     private volatile boolean hasOverflow;
     private long head;
 
-    MpscSectionDropRing() {
+    public MpscSectionDropRing() {
         for (int i = 0; i < CAPACITY; i++) {
             seq.setPlain(i, i);
         }
     }
 
-    void offer(long sectionKey, long epoch, int restoredFlags) {
+    public void offer(long sectionKey, long epoch, int restoredFlags) {
         for (;;) {
             long s = tail.get();
             int pos = (int) (s & MASK);
@@ -56,7 +56,7 @@ final class MpscSectionDropRing {
         }
     }
 
-    int drain(DropConsumer consumer) {
+    public int drain(DropConsumer consumer) {
         int drained = 0;
         for (;;) {
             long h = head;

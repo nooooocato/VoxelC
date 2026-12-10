@@ -72,6 +72,7 @@ public final class CowSectionStreamDriver {
     private int maxSecY = 20;
     private boolean initialWorldSeeded;
     private volatile VclodRegionDiskCache vclodDiskCache;
+    private volatile VclodHorizonStreamer.ResidentSectionPredicate residentSectionPredicate;
 
     public CowSectionStreamDriver() {
         this(new WorldStreamingScheduler());
@@ -84,6 +85,11 @@ public final class CowSectionStreamDriver {
     /** Attaches the {@code .vclod} LZ4 region disk cache for warm {@code LOD >= 1} hits and write-behind persistence. */
     public void setVclodDiskCache(VclodRegionDiskCache cache) {
         this.vclodDiskCache = cache;
+    }
+
+    /** Attaches a GPU-residency predicate so air sections can evict prior {@code .vclod} proxy slots. */
+    public void setResidentSectionPredicate(VclodHorizonStreamer.ResidentSectionPredicate predicate) {
+        this.residentSectionPredicate = predicate;
     }
 
     public WorldStreamingScheduler scheduler() {
@@ -121,10 +127,12 @@ public final class CowSectionStreamDriver {
                 }
                 scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
             } else {
-                // If a chunk packet replaced a previously resident section with all-air, re-dirty to evict ghost GPU geometry.
+                // If a chunk packet (or prior .vclod proxy) left a GPU slot for an now-air section, re-dirty to evict ghost geometry.
                 long key = ChunkResidencyTable.packSectionPos(chunkX, sy, chunkZ);
+                var gpuPred = this.residentSectionPredicate;
                 if (scheduler.residency().hasGpuSlot(key)
-                        || scheduler.residency().stateOf(key) == ChunkResidencyTable.STATE_IN_FLIGHT) {
+                        || scheduler.residency().stateOf(key) == ChunkResidencyTable.STATE_IN_FLIGHT
+                        || (gpuPred != null && gpuPred.isResident(chunkX, sy, chunkZ))) {
                     scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
                 }
             }
@@ -288,7 +296,10 @@ public final class CowSectionStreamDriver {
             int secIdx = level.getSectionIndexFromSectionY(sy);
             LevelChunkSection centerSec = (secIdx >= 0 && secIdx < chunkSections.length) ? chunkSections[secIdx] : null;
             if (centerSec == null || centerSec.hasOnlyAir()) {
-                if (!scheduler.residency().hasGpuSlot(key)) {
+                var gpuPred = this.residentSectionPredicate;
+                boolean hasGpuSlot = scheduler.residency().hasGpuSlot(key)
+                        || (gpuPred != null && gpuPred.isResident(sx, sy, sz));
+                if (!hasGpuSlot) {
                     scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
                     continue;
                 }

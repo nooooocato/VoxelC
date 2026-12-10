@@ -719,6 +719,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public boolean containsSection(int sx, int sy, int sz) { return tracker.containsSection(sx, sy, sz); }
     public int findSectionSlot(int sx, int sy, int sz) { return tracker.findSectionSlot(sx, sy, sz); }
     public ResidentSection residentAtSlot(int ownerSlot) { return tracker.residentAtSlot(ownerSlot); }
+    public int sectionLodAtSlot(int ownerSlot) { return tracker.sectionLod(ownerSlot); }
     public int allocatedVoxelQuadSlots() { return logicalVoxelQuads; }
     public int allocatedGeneralQuadSlots() { return logicalGeneralQuads; }
     public boolean hasActiveStaticGeneralQuads() { return logicalGeneralQuads > 0; }

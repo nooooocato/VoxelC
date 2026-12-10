@@ -24,8 +24,8 @@ public final class VclodCodec {
     /** 4-byte ASCII magic header {@code "VCLD"}. */
     public static final int MAGIC = 0x56434C44;
 
-    /** Current binary schema version (v3: stable {@code (spriteKey, faceRole)} palette + resource pack hash). */
-    public static final int FORMAT_VERSION = 3;
+    /** Current binary schema version (v4: stable palette, pack hash, and zero-ABI per-face macro lighting). */
+    public static final int FORMAT_VERSION = 4;
 
     /**
      * Geometry/optical ABI salt folded into the runtime cache hash so pre-4.4 {@code .vclod} v3

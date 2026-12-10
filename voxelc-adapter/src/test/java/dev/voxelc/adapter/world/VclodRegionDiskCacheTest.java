@@ -440,4 +440,34 @@ final class VclodRegionDiskCacheTest {
                 "Bounded VclodRegionDiskCache.close() under full 128-region dirty backlog must complete <= 250 ms, took "
                         + closeMs + " ms");
     }
+
+    @Test
+    void staleVersion3DiskArchiveIsRejectedAndPurgedOnLoad(@TempDir Path tempDir) throws Exception {
+        long key = ChunkResidencyTable.packSectionPos(1, 4, 2);
+        int[] quads = {0x11223344, 0x55667788};
+        int[] pal = {0xFFFFFFFF};
+
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.putEntry(new VclodCodec.RegionEntry(key, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 10L);
+            assertEquals(1, writer.flushAllSync());
+            Path regionFile = writer.regionPath(0, 0);
+            assertTrue(Files.isRegularFile(regionFile));
+            byte[] rawFile = Files.readAllBytes(regionFile);
+            ByteBuffer.wrap(rawFile).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 3); // Downgrade header version -> v3
+            Files.write(regionFile, rawFile);
+        }
+
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            Path regionFile = reopened.regionPath(0, 0);
+            assertTrue(reopened.hasRegionData(0, 0));
+            List<VclodCodec.RegionEntry> loaded = reopened.loadRegion(0, 0);
+            assertTrue(loaded.isEmpty(), "Stale v3 .vclod disk archive must load 0 entries");
+            java.util.List<VclodCodec.RegionEntry> colEntries = new java.util.ArrayList<>();
+            assertEquals(0, reopened.collectColumnBestLodEntries(1, 2, (byte) 2, colEntries),
+                    "Stale v3 .vclod region must return 0 column entries on RAM load");
+            assertFalse(reopened.hasRegionData(0, 0),
+                    "Stale v3 .vclod region key must be evicted from knownRegionKeys on purge");
+            assertFalse(Files.exists(regionFile), "Stale v3 .vclod disk archive must be auto-purged on RAM load");
+        }
+    }
 }

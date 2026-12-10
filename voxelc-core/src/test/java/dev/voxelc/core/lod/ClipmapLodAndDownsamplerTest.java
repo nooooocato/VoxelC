@@ -841,7 +841,9 @@ final class ClipmapLodAndDownsamplerTest {
             assertEquals(QuadData.packTopDrop4(1, true), q.topDrop4(), "LOD " + lod + " water topDrop4 must drop 1.125m");
             double worldY = 48.0 + (q.y() + 1) * (1 << lod) - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? 0.125 : 0.0));
             assertEquals(62.875, worldY, 1e-6, "LOD " + lod + " water surface must equal exact 62.875m");
-            assertEquals(3, q.ao0());
+            assertEquals(3, QuadData.unpackMacroPorosityAo2(sec.packedVoxelQuads()[1]));
+            assertEquals(15, QuadData.unpackMacroSky4(sec.packedVoxelQuads()[0]));
+            assertEquals(0, QuadData.unpackMacroBlk4(sec.packedVoxelQuads()[0]));
             assertEquals(15, (sec.uniformLight() >>> 4) & 0xF, "LOD " + lod + " ocean must clamp uniform sky=15");
             // Beer-Lambert tint must attenuate raw waterTintArgb for deep water (never washed out at 100%)
             int palTint = sec.biomePalette()[q.biomeColorIdx()];
@@ -963,6 +965,102 @@ final class ClipmapLodAndDownsamplerTest {
         assertTrue(honeyFluid.isTranslucentFluid());
         assertFalse(honeyFluid.topBiomeTinted(), "Untinted translucent modded fluid must not receive blue water tint");
         assertEquals(0xFFFFFFFF, honeyFluid.topArgb());
+    }
+
+    @Test
+    void perFaceMacroLightingEncodesCanopyTorchAndUniformPlainInLod1To3WhileGreedyMergingUniformSky() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        int stoneId = 1;
+        int leavesId = 2;
+        int torchId = 3;
+        int grassId = 4;
+        b.set(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0, 0xFF7A7A7A, 0f, 0f);
+        b.set(leavesId, BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 1, 0.7f, 11, 11, 0, 0xFF55AA44, 0f, 0f);
+        b.set(torchId, BlockStateFlagBit.EMISSIVE_RENDERING.mask(), 14, 0, 0.3f, 12, 12, 0, 0xFFFFCC66, 0f, 0f);
+        b.set(grassId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 1.0f, 13, 13, 0, 0xFF66BB44, 0f, 0f);
+        BlockStateDescriptorTable table = b.build();
+
+        // Scene A: Forest canopy overhang (sky=15 on canopy top y=12..13, stone floor at y=0..3 shaded sky=4, plus torch blk=14 on floor)
+        int[] halo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = -1; z <= 16; z++) {
+            for (int x = -1; x <= 16; x++) {
+                for (int y = -1; y <= 16; y++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    if (y <= 3) {
+                        halo[idx] = stoneId;
+                        light[idx] = (byte) 0x40;
+                    } else if (y >= 10 && y <= 13 && x >= 2 && x <= 13 && z >= 2 && z <= 13) {
+                        halo[idx] = leavesId;
+                        light[idx] = (byte) ((y == 13) ? 0xF0 : 0x60);
+                    } else {
+                        boolean underCanopy = x >= 2 && x <= 13 && z >= 2 && z <= 13 && y < 10;
+                        light[idx] = (byte) (underCanopy ? 0x40 : 0xF0);
+                    }
+                }
+            }
+        }
+        // Place torch block + bright block-light pool at floor center (8, 4, 8)
+        halo[VoxelSectionSnapshot.index(8, 4, 8)] = torchId;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int iFloor = VoxelSectionSnapshot.index(8 + dx, 4, 8 + dz);
+                int iSide = VoxelSectionSnapshot.index(8 + dx, 3, 8 + dz);
+                light[iFloor] = (byte) 0x4E;
+                if (dx == 0 && dz == 0) {
+                    light[iSide] = (byte) 0x4E;
+                }
+            }
+        }
+
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, halo, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        for (int lod : new int[]{1, 2, 3}) {
+            MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                    snap, lod, table, 0xFF66BB44, 0xFF55AA44, 0xFF3F76E4);
+            int[] packed = sec.packedVoxelQuads();
+            assertTrue(sec.quadCount() > 0);
+            int minSky = 15, maxSky = 0, maxBlk = 0, maxPorosity = 0;
+            for (int q = 0; q < sec.quadCount(); q++) {
+                int w0 = packed[q * 2];
+                int w1 = packed[q * 2 + 1];
+                int sky = QuadData.unpackMacroSky4(w0);
+                int blk = QuadData.unpackMacroBlk4(w0);
+                int por = QuadData.unpackMacroPorosityAo2(w1);
+                minSky = Math.min(minSky, sky);
+                maxSky = Math.max(maxSky, sky);
+                maxBlk = Math.max(maxBlk, blk);
+                maxPorosity = Math.max(maxPorosity, por);
+            }
+            assertTrue(maxSky > minSky,
+                    "LOD " + lod + " canopy overhang must preserve distinct sky4 values between sunlit crown and shaded floor");
+            assertTrue(maxBlk >= 8,
+                    "LOD " + lod + " must preserve high per-face torch block light blk4=" + maxBlk);
+            assertTrue(maxPorosity >= 1,
+                    "LOD " + lod + " canopy must preserve non-zero word1[23:22] porosityAo2");
+        }
+
+        // Scene B: Uniform sunlit grass plain (uniform 0xF0) still greedy-merges into 1 UP quad
+        int[] flatHalo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] flatLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    flatHalo[idx] = (y <= 7) ? grassId : 0;
+                    flatLight[idx] = (byte) 0xF0;
+                }
+            }
+        }
+        VoxelSectionSnapshot flatSnap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, flatHalo, flatLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection flatLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                flatSnap, 2, table, 0xFF66BB44);
+        assertEquals(1, flatLod2.quadCount(), "Uniform 0xF0 grass plain at LOD 2 must still greedy-merge to 1 quad");
+        assertEquals(15, QuadData.unpackMacroSky4(flatLod2.packedVoxelQuads()[0]));
+        assertEquals(0, QuadData.unpackMacroBlk4(flatLod2.packedVoxelQuads()[0]));
     }
 
     private static byte[] wrapRawAsValidArchive(byte[] raw) {

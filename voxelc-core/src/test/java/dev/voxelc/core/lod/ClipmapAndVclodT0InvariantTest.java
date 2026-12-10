@@ -38,11 +38,10 @@ final class ClipmapAndVclodT0InvariantTest {
     }
 
     @Test
-    void t0VclodFormatIsVersion3WithStablePaletteProtection() {
-        assertTrue(VclodCodec.FORMAT_VERSION >= 3,
-                "VclodCodec.FORMAT_VERSION must be >= 3 using stable (spriteKey, faceRole) palette "
-                        + "and resource-pack hash instead of raw runtime materialIds (currently "
-                        + VclodCodec.FORMAT_VERSION + ")");
+    void t0VclodFormatIsVersion4WithStablePaletteAndRejectsStaleV3Archives() {
+        assertEquals(4, VclodCodec.FORMAT_VERSION,
+                "VclodCodec.FORMAT_VERSION must be bumped to 4 for per-face macro lighting + FR-1..FR-5 ABI "
+                        + "(currently " + VclodCodec.FORMAT_VERSION + ")");
 
         // Encode with Session A runtime IDs (oak_leaves=42, water=99) AND non-zero topDrop4 (word1[21:18]=0xB)
         dev.voxelc.core.layout.QuadData qLeaf = new dev.voxelc.core.layout.QuadData(
@@ -82,5 +81,11 @@ final class ClipmapAndVclodT0InvariantTest {
         // Swapping to a different resource pack hash MUST reject stale cache instead of silently mismatching
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> VclodCodec.decodeRegion(archive, 0xDEADBEEFCAFEBABEL, key -> 1));
+
+        // Legacy v3 archive header (version = 3) MUST fail strict version validation with IllegalArgumentException
+        byte[] v3HeaderArchive = archive.clone();
+        java.nio.ByteBuffer.wrap(v3HeaderArchive).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(4, 3);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> VclodCodec.decodeRegion(v3HeaderArchive, packHashA, key -> 1));
     }
 }

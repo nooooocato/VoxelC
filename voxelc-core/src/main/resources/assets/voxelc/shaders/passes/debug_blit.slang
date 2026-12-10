@@ -251,8 +251,8 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                     solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
                     float2(0.0, 0.0), size);
                 let localHit = (localOrigin + basis.tU * uvPlane.x + basis.tV * uvPlane.y) * lodScale;
-                let edgeDist = min(min(localHit.x, 16.0 - localHit.x),
-                    min(min(localHit.y, 16.0 - localHit.y), min(localHit.z, 16.0 - localHit.z)));
+                let edge3 = min(localHit, float3(16.0, 16.0, 16.0) - localHit);
+                let edgeDist = min(edge3.x, min(edge3.y, edge3.z));
                 onBoundary = edgeDist < 0.08;
                 shade = dirHintShade(dir);
             }
@@ -330,14 +330,10 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 let tiledUv = clamp(uvPlane, float2(0.0, 0.0), size);
                 let quadUv = tiledUv / size;
                 let st = frac(tiledUv);
-                let ao = evalBilinearCornerAo(unpackQuadCornerAoBits(q), quadUv);
-                let texelGrid = (frac(st.x * 16.0) < 0.08) || (frac(st.y * 16.0) < 0.08);
-                var uvAoCol = float3(st.x, st.y, ao);
-                if (texelGrid)
-                {
-                    uvAoCol *= 0.82;
-                }
-                outRgb = uvAoCol;
+                let aoBits = select(sectionLod > 0u, unpackQuadMacroPorosityAo2(q) * 0x55u, unpackQuadCornerAoBits(q));
+                let ao = evalBilinearCornerAo(aoBits, quadUv);
+                let texelGrid = any(frac(st * 16.0) < float2(0.08, 0.08));
+                outRgb = float3(st.x, st.y, ao) * select(texelGrid, 0.82, 1.0);
             }
             else if (mode == DEBUG_MODE_TEXTURE_MIP_LOD)
             {

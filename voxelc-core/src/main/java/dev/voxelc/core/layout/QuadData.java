@@ -65,6 +65,10 @@ public record QuadData(
     public static final int TOP_DROP4_MASK = 0xF;
     /** {@code word1} bit 21: fluid surface inset flag ({@code -0.125m} aligning sea level to {@code 62.875m}). */
     public static final int FLAG_FLUID_INSET = 1 << 21;
+    /** {@code word1[23:22]} shift for 2-bit macro canopy porosity AO ({@code LOD >= 1}). */
+    public static final int POROSITY_AO2_SHIFT = 22;
+    /** 2-bit mask for macro canopy {@code porosityAo2}. */
+    public static final int POROSITY_AO2_MASK = 0x3;
 
     /** Convenience constructor defaulting {@code floraSplat = false} and {@code topDrop4 = 0}. */
     public QuadData(
@@ -184,11 +188,42 @@ public record QuadData(
     /** Packs {@code word1} directly from primitive fields without allocating a {@link QuadData} instance. */
     public static int packWord1Raw(
             int materialId, boolean centerOccluded, boolean floraSplat, int topDrop4, int biomeColorIdx) {
+        return packWord1Raw(materialId, centerOccluded, floraSplat, topDrop4, 0, biomeColorIdx);
+    }
+
+    /**
+     * Packs {@code word1} directly from primitive fields including macro canopy {@code porosityAo2}
+     * in {@code word1[23:22]} for {@code LOD >= 1}.
+     */
+    public static int packWord1Raw(
+            int materialId, boolean centerOccluded, boolean floraSplat, int topDrop4,
+            int porosityAo2, int biomeColorIdx) {
         return (materialId & 0xFFFF)
                 | (centerOccluded ? FLAG_CENTER_OCCLUDED : 0)
                 | (floraSplat ? FLAG_FLORA_SPLAT : 0)
                 | ((topDrop4 & TOP_DROP4_MASK) << TOP_DROP4_SHIFT)
+                | ((porosityAo2 & POROSITY_AO2_MASK) << POROSITY_AO2_SHIFT)
                 | ((biomeColorIdx & 0xFF) << 24);
+    }
+
+    /** Packs macro per-face {@code (sky4, blk4)} light byte into {@code word0[30:23]}. */
+    public static int packMacroFaceLight(int sky4, int blk4) {
+        return ((sky4 & 0xF) << 4) | (blk4 & 0xF);
+    }
+
+    /** Unpacks macro per-face {@code sky4} from {@code word0[30:27]} ({@code LOD >= 1}). */
+    public static int unpackMacroSky4(int word0) {
+        return (word0 >>> 27) & 0xF;
+    }
+
+    /** Unpacks macro per-face {@code blk4} from {@code word0[26:23]} ({@code LOD >= 1}). */
+    public static int unpackMacroBlk4(int word0) {
+        return (word0 >>> 23) & 0xF;
+    }
+
+    /** Unpacks macro canopy {@code porosityAo2} from {@code word1[23:22]} ({@code LOD >= 1}). */
+    public static int unpackMacroPorosityAo2(int word1) {
+        return (word1 >>> POROSITY_AO2_SHIFT) & POROSITY_AO2_MASK;
     }
 
     /**

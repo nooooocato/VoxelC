@@ -373,9 +373,11 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         : (lightAndFadeWord & 0x3FFFFFu);
     let isUniformLight = isUniformLightState(lightGridSlot);
     var smoothLightCoord = float2(0.0, 0.0);
-    if (isUniformLight)
+    if (isUniformLight || sectionLod > 0u)
     {
-        smoothLightCoord = max(unpackUniformLightCoords(lightGridSlot), float2(selfEmit, 0.0));
+        let uCoord = max(unpackUniformLightCoords(lightGridSlot), float2(selfEmit, 0.0));
+        let mCoord = max(unpackQuadMacroLightCoords(q), float2(selfEmit, 0.0));
+        smoothLightCoord = select(sectionLod > 0u, mCoord, uCoord);
     }
     else if (!isMatEmissive)
     {
@@ -448,10 +450,12 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         if (!isLightEmitter)
         {
             let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
-            let aoS00 = clamp(aoFloor + 0.20 * aoCorners.x, aoFloor, 1.0);
-            let aoS10 = clamp(aoFloor + 0.20 * aoCorners.y, aoFloor, 1.0);
-            let aoS11 = clamp(aoFloor + 0.20 * aoCorners.z, aoFloor, 1.0);
-            let aoS01 = clamp(aoFloor + 0.20 * aoCorners.w, aoFloor, 1.0);
+            let porAo = float(unpackQuadMacroPorosityAo2(q));
+            let cornerW = select(sectionLod > 0u, float4(porAo, porAo, porAo, porAo), aoCorners);
+            let aoS00 = clamp(aoFloor + 0.20 * cornerW.x, aoFloor, 1.0);
+            let aoS10 = clamp(aoFloor + 0.20 * cornerW.y, aoFloor, 1.0);
+            let aoS11 = clamp(aoFloor + 0.20 * cornerW.z, aoFloor, 1.0);
+            let aoS01 = clamp(aoFloor + 0.20 * cornerW.w, aoFloor, 1.0);
             smoothAo = evalSmoothAo4(aoS00, aoS10, aoS11, aoS01, localFrac);
         }
         litAoColor = smoothLight * smoothAo;

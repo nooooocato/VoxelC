@@ -184,6 +184,18 @@ public uint unpackQuadBiomeIdx(QuadData q)
     return (q.word1 >> 24u) & 0xFFu;
 }
 
+[ForceInline]
+public float2 unpackQuadMacroLightCoords(QuadData q)
+{
+    return float2(float((q.word0 >> 23u) & 0xFu), float((q.word0 >> 27u) & 0xFu));
+}
+
+[ForceInline]
+public uint unpackQuadMacroPorosityAo2(QuadData q)
+{
+    return (q.word1 >> 22u) & 0x3u;
+}
+
 // --- 2.5 TileWorkItem (16 Bytes, std430 ArrayStride = 16) ---
 public struct TileWorkItem
 {

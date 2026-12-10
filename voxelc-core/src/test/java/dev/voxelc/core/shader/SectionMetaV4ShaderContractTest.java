@@ -39,7 +39,9 @@ final class SectionMetaV4ShaderContractTest {
                              + getSectionFadePhase8(m)
                              + (isSectionFadeIn(m) ? 1u : 0u)
                              + (isSectionContinuationSlice(m) ? 2u : 0u)
-                             + (isQuadFloraSplat(q) ? 4u : 0u);
+                             + (isQuadFloraSplat(q) ? 4u : 0u)
+                             + unpackQuadMacroPorosityAo2(q)
+                             + uint(unpackQuadMacroLightCoords(q).x * 15.0 + unpackQuadMacroLightCoords(q).y * 15.0);
                     uOut[0] = acc;
                 }
                 """;
@@ -57,5 +59,13 @@ final class SectionMetaV4ShaderContractTest {
         org.junit.jupiter.api.Assertions.assertFalse(
                 blitSrc.contains("select(matTintType != TINT_NONE, 1.0,"),
                 "blit_voxel.slang must NOT force blendW = 1.0 for BIOME_TINTED grass/foliage");
+        assertTrue(
+                blitSrc.contains("unpackQuadMacroLightCoords(") && blitSrc.contains("unpackQuadMacroPorosityAo2("),
+                "blit_voxel.slang must evaluate per-face macro light and porosityAo2 for LOD >= 1");
+        String debugBlitSrc = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"));
+        assertTrue(
+                debugBlitSrc.contains("unpackQuadMacroPorosityAo2("),
+                "debug_blit.slang DEBUG_MODE_UV_AO must handle macro porosityAo2 cleanly for LOD >= 1");
     }
 }

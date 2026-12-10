@@ -128,7 +128,7 @@ public final class MacroSectionMesher {
                         boolean biomeTint = isTop ? grid.isTopTinted(idx) : (!isBottom && grid.isSideTinted(idx));
                         int biomeIdx = biomeTint ? internColor(palette, paletteCount, faceArgb) : 0;
                         s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, grid.porosityAo(idx),
-                                biomeTint, isTop && grid.isFloraSplatted(idx), drop4);
+                                biomeTint, isTop && grid.isFloraSplatted(idx), drop4, sampledLight);
                         anyS0 = true;
                     }
                 }
@@ -155,14 +155,14 @@ public final class MacroSectionMesher {
                 }
                 int wh = scanAndClearRect(mask, dim, u, v, key);
                 int w = wh >>> 8, h = wh & 0xFF;
-                int ao = (int) ((key >>> 24) & 3L);
-                int packedAo = ao * 0x55;
+                int porosityAo2 = (int) ((key >>> 24) & 3L);
+                int sampledLight = (int) ((key >>> 32) & 0xFFL);
                 int word0 = QuadData.packWord0Raw(
                         coordX(d, slice, u, v), coordY(d, slice, u, v), coordZ(d, slice, u, v),
-                        w, h, dir.dir(), packedAo, ((key >>> 26) & 1L) != 0L);
+                        w, h, dir.dir(), sampledLight, ((key >>> 26) & 1L) != 0L);
                 int word1 = QuadData.packWord1Raw(
                         (int) (key & 0xFFFFL), false, ((key >>> 27) & 1L) != 0L,
-                        (int) ((key >>> 28) & 0xFL), (int) ((key >>> 16) & 0xFFL));
+                        (int) ((key >>> 28) & 0xFL), porosityAo2, (int) ((key >>> 16) & 0xFFL));
                 st.emitS0(word0, word1);
             }
         }
@@ -329,8 +329,8 @@ public final class MacroSectionMesher {
                         && isHaloOccluded(st.snapshot, st.descriptors, false, false, 0, x, v - 1, z, dx, dy, dz, st.cellDim)) {
                     continue;
                 }
-                // Clear topDrop4 (bits [31:28]) and floraSplat (bit 27) so skirt spans full [v-1..v] cell height.
-                s0Mask[(v - 1) * dim + u] = key & 0x0000_0000_07FF_FFFFL;
+                // Clear topDrop4 (bits [31:28]) and floraSplat (bit 27) while keeping sampledLight [39:32] and sentinel bit 40.
+                s0Mask[(v - 1) * dim + u] = key & ~0x0000_0000_F800_0000L;
             }
         }
     }
@@ -414,6 +414,16 @@ public final class MacroSectionMesher {
             int sz = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + half);
             int packedL = snapshot.packedLight(Math.clamp(sx, -1, 16), Math.clamp(sy, -1, 16), Math.clamp(sz, -1, 16));
             int sL = (packedL >>> 4) & 0xF, bL = packedL & 0xF;
+            if (dy == 0 && sL == 0 && bL == 0) {
+                int syTop = my * cellDim + Math.max(0, cellDim - 1 - (grid.topDrop4(idx) & 7));
+                if (syTop != sy) {
+                    int topPackedL = snapshot.packedLight(
+                            Math.clamp(sx, -1, 16), Math.clamp(syTop, -1, 16), Math.clamp(sz, -1, 16));
+                    sL = (topPackedL >>> 4) & 0xF;
+                    bL = topPackedL & 0xF;
+                }
+            }
+            bL = Math.max(bL, grid.emittedLight(idx));
             if (isTop && grid.isFluid(idx)) {
                 int aboveSky = (snapshot.packedLight(
                         Math.clamp(sx, -1, 16), Math.clamp(sy + 1, -1, 16), Math.clamp(sz, -1, 16)) >>> 4) & 0xF;
@@ -452,9 +462,11 @@ public final class MacroSectionMesher {
     private static int coordY(int d, int s, int u, int v) { return (d == 2 || d == 3) ? s : v; }
     private static int coordZ(int d, int s, int u, int v) { return d < 2 ? u : ((d == 2 || d == 3) ? v : s); }
 
-    private static long packS0Key(int matId, int biomeIdx, int ao, boolean tint, boolean flora, int drop4) {
-        return (1L << 32) | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
-                | (tint ? (1L << 26) : 0L) | (flora ? (1L << 27) : 0L) | ((drop4 & 0xFL) << 28);
+    private static long packS0Key(
+            int matId, int biomeIdx, int ao, boolean tint, boolean flora, int drop4, int sampledLight) {
+        return (1L << 40) | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
+                | (tint ? (1L << 26) : 0L) | (flora ? (1L << 27) : 0L) | ((drop4 & 0xFL) << 28)
+                | ((sampledLight & 0xFFL) << 32);
     }
 
     private static long packS1Key(int matId, int drop4, boolean fluid, int argb, int lightByte) {

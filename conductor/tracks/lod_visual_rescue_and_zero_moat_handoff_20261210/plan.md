@@ -32,14 +32,14 @@
 
 ---
 
-## Phase 3: 零 ABI 逐面中远景光照（`FR-5`）与旧 `.vclod` 缓存自动失效
+## Phase 3: 零 ABI 逐面中远景光照（`FR-5`）与旧 `.vclod` 缓存自动失效 [checkpoint: 1a0689c]
 
 *Goal: 严守 `8 B QuadData` 零膨胀，`LOD >= 1` 复用原本重复塞 4 遍 2-bit `ao` 的 `word0[30:23]` 存逐面 `(sky4 << 4) | blk4`、空闲位 `word1[23:22]` 存 `porosityAo2`，同步升级 `VclodCodec` 格式版本自动失效旧盘缓存，彻底找回中远景树荫、洞口、悬崖与夜晚火把明暗层次。*
 
 - [x] Task: 落地 `QuadData` / `MacroSectionMesher` / `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 零 ABI 逐面光照编解码，并升级 `VclodCodec.FORMAT_VERSION = 4` 自动作废旧盘 v3 缓存 1a0689c
   - [x] 编写失败的 L0/L1 契约单测（`QuadDataTest`、`ClipmapLodAndDownsamplerTest`、`ClipmapAndVclodT0InvariantTest`、`ShaderStructLayoutParityTest`、`ShaderStaticMetricsReportTest`）：断言 (a) 全部 `4,096` 组合下 `(sky4, blk4, porosityAo2, topDrop4)` 在 `word0[30:23]` + `word1[23:18]` 无损编解码；(b) `LOD == 0` 4-corner AO 与 `uLightGridWords` 零改动；(c) `packS0Key` 纳入逐面光照后均匀海面/平原仍最大贪心合并，树荫/洞口/火把保留光照边界；(d) `VclodCodec` 拒绝并清理旧 v3 盘文件；(e) `QuadData == 8 B`、`0/0` spill、`Local Memory == 0 B`、热 Pass `<= 64` VGPR
   - [x] 实现 `QuadData` / `MacroSectionMesher` / `VclodCodec` 及 `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 逐面光照编解码，验证 L0/L1/L2 与 `./gradlew gpuSmoke` 全绿
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-2 `runClientVvl` + Lane-3 `runClientSyncVal` verifying non-flat canopy/cliff/cave/night-village light contrast & `0` VVL/SyncVal/spill errors, and attach E2A verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-2 `runClientVvl` + Lane-3 `runClientSyncVal` verifying non-flat canopy/cliff/cave/night-village light contrast & `0` VVL/SyncVal/spill errors, and attach E2A verification git note)
 
 ---
 
@@ -47,7 +47,7 @@
 
 *Goal: 将 6 大视觉与连续性不变量固化为 dev-only 自动化防回归预言机（保持 `ClientCaptureService < 800L` 与 `0 B` 发布泄漏），完成全套 4 轨实机验证（含 Lane-4 `e2a-live` 证明 `P3.2` 性能零回退），并交付用户 Track E2E 清单迎接 `conductor-review`。*
 
-- [ ] Task: 在 `voxelc-debug-core` 与 `tools/ProbeCommand.java` 中落地 `P3.3` 玩家场景视觉/连续性预言机（保持 `ClientCaptureService` 冻结 `< 800L`）
+- [~] Task: 在 `voxelc-debug-core` 与 `tools/ProbeCommand.java` 中落地 `P3.3` 玩家场景视觉/连续性预言机（保持 `ClientCaptureService` 冻结 `< 800L`）
   - [ ] 编写失败的 L0 单测（`voxelc-debug-core`）：覆盖视距内 `LOD >= 1` 检出、重访/TP 护城河检出、跨 LOD 单调性违规检出、斜坡/山洞/海岸镂空检出、草地/森林/海滩色差 `ΔE` 检出与 `LOD 1..3` 逐面光照方差检出
   - [ ] 实现评估器与 `ProbeCommand` 编排入口，验证 L0/L2 单测全绿且发布 JAR `0 B` debug 泄漏
 - [ ] Task: 执行 4 轨全量实机签收与代码健康审计

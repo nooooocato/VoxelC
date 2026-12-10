@@ -49,4 +49,13 @@ final class SectionMetaV4ShaderContractTest {
                 ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         assertTrue(artifact.bytecode().length > 0, "Expected valid SPIR-V bytecode for SectionMeta V4 probe");
     }
+
+    @Test
+    void blitVoxelFloraSplatPreservesBiomeTintedTextureDetailWithoutUnconditionalBlendW1() throws Exception {
+        String blitSrc = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"));
+        org.junit.jupiter.api.Assertions.assertFalse(
+                blitSrc.contains("select(matTintType != TINT_NONE, 1.0,"),
+                "blit_voxel.slang must NOT force blendW = 1.0 for BIOME_TINTED grass/foliage");
+    }
 }

@@ -30,6 +30,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.BambooSaplingBlock;
+import net.minecraft.world.level.block.BambooStalkBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
@@ -44,6 +46,7 @@ import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.StainedGlassBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BambooLeaves;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -362,6 +365,16 @@ public final class BlockStateDescriptorBaker {
         }
         if (block instanceof RotatedPillarBlock) {
             flags |= BlockStateFlagBit.VERTICAL_COLUMN.mask();
+        }
+        if (block instanceof BambooStalkBlock) {
+            flags |= BlockStateFlagBit.VERTICAL_COLUMN.mask() | BlockStateFlagBit.CUTOUT.mask();
+            if (state.hasProperty(BambooStalkBlock.LEAVES)
+                    && state.getValue(BambooStalkBlock.LEAVES) != BambooLeaves.NONE) {
+                flags |= BlockStateFlagBit.FOLIAGE_CANOPY.mask();
+            }
+        }
+        if (block instanceof BambooSaplingBlock) {
+            flags |= BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask();
         }
         if (block instanceof BushBlock && (currentFlags & BlockStateFlagBit.FLUID.mask()) == 0) {
             flags |= BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask();

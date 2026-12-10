@@ -172,15 +172,38 @@ final class ClipmapLodAndDownsamplerTest {
         assertEquals(20, canopyCell.materialId());
         assertTrue(canopyCell.porosityAo() >= 1 && canopyCell.porosityAo() <= 3);
 
-        // 2. Vertical continuity (>= N/2): 1x1 tree trunk column survives in 4x4x4 cell!
+        // 2. Vertical continuity: 1x1 tree trunk survives at LOD 1 (2m), while isolated 1x1 stalk does
+        // NOT inflate to 4m solid pillar at LOD 2; clustered/2x2 trunk or dense grove survives at LOD 2!
+        int n1 = 2;
+        int[] states1 = new int[n1 * n1 * n1];
+        states1[(0 * n1 + 0) * n1 + 0] = trunkId;
+        states1[(1 * n1 + 0) * n1 + 0] = trunkId;
+        MacroVoxelDownsampler.MacroCell trunkLod1 =
+                MacroVoxelDownsampler.downsampleCell(states1, null, n1, 1, table, 0xFF3FA035);
+        assertTrue(trunkLod1.solid(), "Vertical 1x1 trunk column must survive at LOD 1 (2m)");
+        assertEquals(21, trunkLod1.materialId());
+
         Arrays.fill(states, 0);
         states[(0 * n + 1) * n + 1] = trunkId;
         states[(1 * n + 1) * n + 1] = trunkId;
-        states[(2 * n + 1) * n + 1] = trunkId; // 3/4 >= 2 -> survives!
-        MacroVoxelDownsampler.MacroCell trunkCell =
+        states[(2 * n + 1) * n + 1] = trunkId;
+        MacroVoxelDownsampler.MacroCell isolatedTrunkLod2 =
                 MacroVoxelDownsampler.downsampleCell(states, null, n, 2, table, 0xFF3FA035);
-        assertTrue(trunkCell.solid(), "Vertical trunk column (>= N/2) must survive downsampling");
-        assertEquals(21, trunkCell.materialId());
+        assertFalse(isolatedTrunkLod2.solid(),
+                "Isolated 1x1 trunk/bamboo without canopy or cluster density must NOT inflate to 4m pillar at LOD 2");
+
+        // Clustered 2x2 trunk (8+ blocks, >= 2 tall) survives at LOD 2!
+        for (int y = 0; y < 3; y++) {
+            for (int dz = 1; dz <= 2; dz++) {
+                for (int dx = 1; dx <= 2; dx++) {
+                    states[(y * n + dz) * n + dx] = trunkId;
+                }
+            }
+        }
+        MacroVoxelDownsampler.MacroCell thickTrunkLod2 =
+                MacroVoxelDownsampler.downsampleCell(states, null, n, 2, table, 0xFF3FA035);
+        assertTrue(thickTrunkLod2.solid(), "Clustered 2x2 trunk must survive at LOD 2");
+        assertEquals(21, thickTrunkLod2.materialId());
 
         // 3. Wheat field +Y surface-flora top-splat + dual-layer grass-side biome composite + night torch radiance!
         Arrays.fill(states, 0);
@@ -282,6 +305,123 @@ final class ClipmapLodAndDownsamplerTest {
                 MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 2, table, 0xFF45B040);
         assertEquals(2, liveSec.lodLevel());
         assertTrue(liveSec.quadCount() > 0, "downsampleSectionSnapshot must emit non-empty LOD 2 quads");
+    }
+
+    @Test
+    void exposedSurfaceOnlyVotingIgnoresBuriedDirtAndPreservesStrictMonotonicityAcrossLod1To3() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        int dirtId = 1;
+        int grassId = 2;
+        int leavesId = 3;
+        int bambooId = 4;
+        b.set(dirtId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0xFF6A482B, 0f, 0f);
+        b.set(grassId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 1.0f, 11, 12, 0xFF909090, 0f, 0f);
+        b.set(leavesId, BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 1, 0.70f, 20, 20, 0xFFFFFFFF, 0f, 0f);
+        b.set(bambooId, BlockStateFlagBit.VERTICAL_COLUMN.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.25f, 21, 21, 0xFF55A832, 0f, 0f);
+        BlockStateDescriptorTable table = b.build();
+
+        // 1. Grass surface y=15 atop 15 layers of buried dirt (y=0..14) across the whole 18x18x18 halo:
+        // In every 4x4x4 cell at y=12..15, there are 48 buried dirt voxels and 16 exposed grass voxels.
+        // Buried dirt must contribute 0 voting weight so topMat == 11 (grass) across LOD 1..3!
+        int[] grassStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int lz = -1; lz <= 16; lz++) {
+            for (int lx = -1; lx <= 16; lx++) {
+                for (int ly = -1; ly <= 14; ly++) {
+                    grassStates[VoxelSectionSnapshot.index(lx, ly, lz)] = dirtId;
+                }
+                grassStates[VoxelSectionSnapshot.index(lx, 15, lz)] = grassId;
+            }
+        }
+        VoxelSectionSnapshot grassSnap = new VoxelSectionSnapshot(
+                0, 3, 0, 1L, 1L, false, grassStates,
+                new byte[VoxelSectionSnapshot.HALO_VOLUME], new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        for (int lod = 1; lod <= 3; lod++) {
+            var grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                    grassSnap, lod, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+            int topIdx = grid.index(0, grid.cellsPerAxis - 1, 0);
+            assertTrue(grid.isSolid(topIdx));
+            assertEquals(11, grid.topMat[topIdx],
+                    "Buried dirt must contribute 0 weight to topMat at LOD " + lod);
+            assertTrue(grid.isTopTinted(topIdx),
+                    "Surface grass must retain topBiomeTinted at LOD " + lod);
+        }
+
+        // 2. Monotonicity invariant (0 ON -> OFF -> ON flips) for sparse split-layer canopy & bamboo:
+        // Construct adversarial split-layer canopy: 1 leaf in every (2x2x2) child at alternating y=1,2!
+        int[] vegStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = 0; y < 8; y++) {
+            for (int z = 0; z < 8; z++) {
+                for (int x = 0; x < 8; x++) {
+                    if ((x & 1) == 0 && (z & 1) == 0 && (y == 1 || y == 2 || y == 5 || y == 6)) {
+                        vegStates[VoxelSectionSnapshot.index(x, y, z)] = leavesId;
+                    }
+                }
+            }
+        }
+        // Plus an isolated bamboo stalk at x=12, z=12, y=0..15 and a dense bamboo grove at x=10..11, z=10..11
+        for (int y = 0; y < 16; y++) {
+            vegStates[VoxelSectionSnapshot.index(12, y, 12)] = bambooId;
+            vegStates[VoxelSectionSnapshot.index(10, y, 10)] = bambooId;
+            vegStates[VoxelSectionSnapshot.index(11, y, 10)] = bambooId;
+            vegStates[VoxelSectionSnapshot.index(10, y, 11)] = bambooId;
+            vegStates[VoxelSectionSnapshot.index(11, y, 11)] = bambooId;
+        }
+        VoxelSectionSnapshot vegSnap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, vegStates,
+                new byte[VoxelSectionSnapshot.HALO_VOLUME], new int[VoxelSectionSnapshot.HALO_VOLUME]);
+
+        boolean[] lod1Solid = snapshotSolidity(vegSnap, 1, table);
+        boolean[] lod2Solid = snapshotSolidity(vegSnap, 2, table);
+        boolean[] lod3Solid = snapshotSolidity(vegSnap, 3, table);
+
+        // Verify strict monotonicity: every solid cell at LOD k MUST have >= 1 solid child at LOD k - 1!
+        assertMonotonicParentChildren(lod3Solid, 2, lod2Solid, 4, "LOD 3 -> LOD 2");
+        assertMonotonicParentChildren(lod2Solid, 4, lod1Solid, 8, "LOD 2 -> LOD 1");
+
+        // Isolated bamboo at (12, y, 12) -> LOD 1 cell (6, y, 6) survives, LOD 2 cell (3, y, 3) does NOT inflate!
+        assertTrue(lod1Solid[(0 * 8 + 6) * 8 + 6], "Isolated bamboo must survive at LOD 1 (2m)");
+        assertFalse(lod2Solid[(0 * 4 + 3) * 4 + 3],
+                "Isolated 1x1 bamboo stalk must NOT inflate into 4m pillar at LOD 2");
+    }
+
+    private static boolean[] snapshotSolidity(
+            VoxelSectionSnapshot snap, int lod, BlockStateDescriptorTable table) {
+        var grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, lod, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        int n = grid.cellsPerAxis;
+        boolean[] solid = new boolean[n * n * n];
+        for (int i = 0; i < solid.length; i++) {
+            solid[i] = grid.isSolid(i);
+        }
+        return solid;
+    }
+
+    private static void assertMonotonicParentChildren(
+            boolean[] parent, int pn, boolean[] child, int cn, String label) {
+        for (int py = 0; py < pn; py++) {
+            for (int pz = 0; pz < pn; pz++) {
+                for (int px = 0; px < pn; px++) {
+                    if (!parent[(py * pn + pz) * pn + px]) {
+                        continue;
+                    }
+                    boolean anyChild = false;
+                    for (int dy = 0; dy < 2; dy++) {
+                        for (int dz = 0; dz < 2; dz++) {
+                            for (int dx = 0; dx < 2; dx++) {
+                                if (child[((py * 2 + dy) * cn + (pz * 2 + dz)) * cn + (px * 2 + dx)]) {
+                                    anyChild = true;
+                                }
+                            }
+                        }
+                    }
+                    assertTrue(anyChild, label + " monotonicity violated (ON->OFF->ON) at parent ("
+                            + px + "," + py + "," + pz + ")");
+                }
+            }
+        }
     }
 
     @Test

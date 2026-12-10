@@ -83,14 +83,23 @@ final class MacroLodZeroAllocFoldTest {
         assertTrue(lod2.generalQuads().isEmpty(), "Folded LOD 2 ocean must be pure Stream-0 for .vclod archive");
         assertTrue(lod2.quadCount() > 0);
         assertEquals(15, (lod2.uniformLight() >>> 4) & 0xF,
-                "Folded LOD 2 ocean must preserve max(exposedWaterTopSky) == 15");
+                "Unified LOD 2 ocean must preserve max(exposedWaterTopSky) == 15");
 
-        // Verify cell-level SoA fold directly: sea-level cell (0,3,0) has topDrop=0 & fluidInset=true;
+        // Single monotonic builder parity: foldLod1ToLod2IntoScratch must be physically deleted,
+        // and downsampleLod1WithLod2Fold().lod2() must match downsampleSectionSnapshot(..., 2) bit-for-bit!
+        assertTrue(Arrays.stream(MacroCellAggregator.class.getDeclaredMethods())
+                        .noneMatch(m -> "foldLod1ToLod2IntoScratch".equals(m.getName())),
+                "Dual-builder foldLod1ToLod2IntoScratch must be physically deleted");
+        MacroVoxelDownsampler.DownsampledSection directLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                snap, 2, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB, null);
+        assertEquals(directLod2.quadCount(), lod2.quadCount(),
+                "LOD 2 from downsampleLod1WithLod2Fold must match direct LOD 2 builder bit-for-bit");
+        assertTrue(Arrays.equals(directLod2.packedVoxelQuads(), lod2.packedVoxelQuads()));
+
+        // Verify cell-level SoA build directly: sea-level cell (0,3,0) has topDrop=0 & fluidInset=true;
         // east slope cell (2,3,0) has topDrop=1 & fluidInset=false.
-        MacroCellAggregator.MacroCellGridSoa lod1Grid = MacroCellAggregator.buildGridSoaIntoScratch(
-                snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
-        MacroCellAggregator.MacroCellGridSoa lod2Grid = MacroCellAggregator.foldLod1ToLod2IntoScratch(
-                lod1Grid, snap, desc, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroCellAggregator.MacroCellGridSoa lod2Grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 2, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
 
         int oceanTopIdx = lod2Grid.index(0, 3, 0);
         assertTrue(lod2Grid.isSolid(oceanTopIdx));
@@ -103,7 +112,7 @@ final class MacroLodZeroAllocFoldTest {
         int slopeTopIdx = lod2Grid.index(2, 3, 0);
         assertTrue(lod2Grid.isSolid(slopeTopIdx));
         assertEquals(QuadData.packTopDrop4(1, false), lod2Grid.topDrop4(slopeTopIdx),
-                "Folded solid slope must preserve exact min(topDrop4) == 1");
+                "Solid slope must preserve exact min(topDrop4) == 1");
     }
 
     @Test
@@ -116,10 +125,10 @@ final class MacroLodZeroAllocFoldTest {
 
         // Warmup thread-local SoA scratchpads and JIT.
         for (int i = 0; i < 200; i++) {
-            MacroCellAggregator.MacroCellGridSoa lod1 = MacroCellAggregator.buildGridSoaIntoScratch(
+            MacroCellAggregator.buildGridSoaIntoScratch(
                     snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
-            MacroCellAggregator.foldLod1ToLod2IntoScratch(
-                    lod1, snap, desc, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+            MacroCellAggregator.buildGridSoaIntoScratch(
+                    snap, 2, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
         }
 
         long before = mx.getThreadAllocatedBytes(tid);
@@ -127,13 +136,13 @@ final class MacroLodZeroAllocFoldTest {
         for (int i = 0; i < 100; i++) {
             MacroCellAggregator.MacroCellGridSoa lod1 = MacroCellAggregator.buildGridSoaIntoScratch(
                     snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
-            MacroCellAggregator.MacroCellGridSoa lod2 = MacroCellAggregator.foldLod1ToLod2IntoScratch(
-                    lod1, snap, desc, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
-            sink += lod2.topDrop4(lod2.index(0, 3, 0));
+            MacroCellAggregator.MacroCellGridSoa lod2 = MacroCellAggregator.buildGridSoaIntoScratch(
+                    snap, 2, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+            sink += lod1.topDrop4(0) + lod2.topDrop4(lod2.index(0, 3, 0));
         }
         long after = mx.getThreadAllocatedBytes(tid);
         assertTrue(sink >= 0);
         assertEquals(0L, after - before,
-                "Steady-state thread-local SoA LOD 1 build + LOD 1->2 L1d fold must allocate 0 bytes");
+                "Steady-state thread-local SoA LOD 1 + LOD 2 build must allocate 0 bytes");
     }
 }

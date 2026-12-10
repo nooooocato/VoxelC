@@ -344,8 +344,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist);
             let texLuma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
             let microContrast = clamp(0.70 + 0.55 * texLuma, 0.75, 1.25);
-            let blendW = select(matTintType != TINT_NONE, 1.0, max(wDist, wTop) * biomeRgba.a);
-            albedo = lerp(albedo, biomeRgba.rgb * microContrast, blendW);
+            let baseTinted = select(matTintType != TINT_NONE, albedo * biomeRgba.rgb, albedo);
+            let blendW = max(wDist, wTop) * biomeRgba.a;
+            albedo = lerp(baseTinted, biomeRgba.rgb * microContrast, blendW);
         }
         else if ((matTintType == TINT_GRASS_SIDE) & (matOverlayMatId != 0u))
         {

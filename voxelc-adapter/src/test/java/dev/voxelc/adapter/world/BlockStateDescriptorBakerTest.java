@@ -77,5 +77,21 @@ final class BlockStateDescriptorBakerTest {
         int portalId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.NETHER_PORTAL.defaultBlockState());
         assertTrue(table.hasFlag(portalId, BlockStateFlagBit.PORTAL_EMISSIVE));
         assertEquals(11, table.lightEmission(portalId));
+
+        int bambooId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.BAMBOO.defaultBlockState());
+        assertTrue(table.hasFlag(bambooId, BlockStateFlagBit.VERTICAL_COLUMN),
+                "BambooStalkBlock must be classified as VERTICAL_COLUMN (never fall through BLOCKS_MOTION gap)");
+        assertTrue(table.hasFlag(bambooId, BlockStateFlagBit.CUTOUT));
+
+        int leafyBambooId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.BAMBOO.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.BambooStalkBlock.LEAVES,
+                        net.minecraft.world.level.block.state.properties.BambooLeaves.LARGE));
+        assertTrue(table.hasFlag(leafyBambooId, BlockStateFlagBit.VERTICAL_COLUMN));
+        assertTrue(table.hasFlag(leafyBambooId, BlockStateFlagBit.FOLIAGE_CANOPY),
+                "Leafy BambooStalkBlock must also carry FOLIAGE_CANOPY");
+
+        int bambooSaplingId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.BAMBOO_SAPLING.defaultBlockState());
+        assertTrue(table.hasFlag(bambooSaplingId, BlockStateFlagBit.SURFACE_FLORA));
     }
 }

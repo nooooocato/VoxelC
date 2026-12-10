@@ -6,6 +6,8 @@ import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.ChunkResidencyTable;
 import dev.voxelc.testutil.AllocationAssertions;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -430,6 +432,125 @@ final class VclodHorizonStreamerCallbackTest {
                     true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator, staleLod0, diskCache);
             assertEquals(1, dispatched,
                     "Column preserved due to unload budget exhaustion must NOT block pumpOutOfRdHorizon from replacing stale LOD 0");
+        }
+    }
+
+    @Test
+    void pumpOutOfRdHorizonSkipsLiveLoadedSectionAlreadyTrackedInCoordinator() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            long secKey = ChunkResidencyTable.packSectionPos(3, 3, 0);
+            int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+            int[] pal = new int[]{0xFFFFFFFF};
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            // Simulate CowSectionStreamDriver already queuing/meshing live LOD 0 for (3, 3, 0).
+            java.util.concurrent.CountDownLatch releaseLive = new java.util.concurrent.CountDownLatch(1);
+            try {
+                coordinator.enqueuePackedSection(3, 3, 0, false, 12345L, () -> {
+                    try {
+                        releaseLive.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException _) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return BackgroundSectionPacker.emptyAirPayload(0);
+                });
+                assertTrue(coordinator.isSectionTracked(3, 3, 0));
+
+                int dispatched = streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> cx == 3 && cz == 0, 0.0, 0.0, 16, 3, clipmap, coordinator,
+                        (sx, sy, sz) -> false, diskCache);
+                assertEquals(0, dispatched,
+                        "Horizon streamer must NOT enqueue competing .vclod LOD 2 over an already-tracked live LOD 0 job");
+            } finally {
+                releaseLive.countDown();
+            }
+        }
+    }
+
+    @Test
+    void partialColumnLod2UploadNeverClearsReconcileWhileSiblingSectionStaysStaleLod0() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+        CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
+        SectionCompileHooks compileHooks = new SectionCompileHooks();
+        ResourcePackAssetContext assetContext = ResourcePackAssetContext.createDefault();
+
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        long sy2Key = ChunkResidencyTable.packSectionPos(5, 2, 0);
+        long sy3Key = ChunkResidencyTable.packSectionPos(5, 3, 0);
+
+        int[] liveLods = {0, 0}; // [0]=sy2, [1]=sy3 -> both start at stale LOD 0
+        VclodHorizonStreamer.ResidentSectionPredicate pred = new VclodHorizonStreamer.ResidentSectionPredicate() {
+            @Override
+            public boolean isResident(int sx, int sy, int sz) {
+                return sx == 5 && sz == 0 && (sy == 2 || sy == 3);
+            }
+
+            @Override
+            public int residentLod(int sx, int sy, int sz) {
+                if (sx != 5 || sz != 0) return -1;
+                if (sy == 2) return liveLods[0];
+                if (sy == 3) return liveLods[1];
+                return -1;
+            }
+        };
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(sy2Key, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(sy3Key, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            // Deterministically saturate coordinator queue so onLiveChunkUnloading hits the
+            // saturation guard and preserves both sy=2 & sy=3 with FLAG_NEEDS_MACRO_RECONCILE.
+            streamer.beginFrame(15L);
+            streamer.recordUnloadCaptureNanos(VclodHorizonStreamer.UNLOAD_CAPTURE_BUDGET_NANOS + 10_000L);
+            CountDownLatch holdWorkers = new CountDownLatch(1);
+            try {
+                int fillCap = coordinator.maxQueuedSections();
+                for (int i = 0; i < fillCap + 16; i++) {
+                    coordinator.enqueuePackedSection(90 + i, 3, 90, false, 0L, () -> {
+                        try {
+                            holdWorkers.await(5L, TimeUnit.SECONDS);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return null;
+                    });
+                }
+                streamer.onLiveChunkUnloading(
+                        5, 0, 2, 2,
+                        idx -> false, (sy, targetLod) -> null,
+                        true, 0.0, 68.0, 0.0, 64, 3,
+                        clipmap, streamDriver, coordinator, compileHooks,
+                        pred, assetContext, diskCache, (cx, cz) -> {});
+            } finally {
+                holdWorkers.countDown();
+            }
+
+            // Simulate sy=2 alone finishing LOD 2 upload while sy=3 stays stale LOD 0!
+            liveLods[0] = 2;
+            streamer.onSectionUploadOutcome(5, 2, 0, (byte) 2, true, false);
+
+            // Drain dummy jobs so pumpOutOfRdHorizon can run cleanly.
+            try (TerrainCoordinator freshCoord = new TerrainCoordinator()) {
+                int dispatched = streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, freshCoord, pred, diskCache);
+                assertEquals(1, dispatched,
+                        "Uploading sy=2 LOD 2 must NEVER clear reconcile while sibling sy=3 stays stale LOD 0");
+
+                // Once sy=3 commits LOD 2, a subsequent pump reconciles & clears the flag (dispatches 0).
+                liveLods[1] = 2;
+                streamer.onSectionUploadOutcome(5, 3, 0, (byte) 2, true, false);
+                assertEquals(0, streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, freshCoord, pred, diskCache));
+            }
         }
     }
 }

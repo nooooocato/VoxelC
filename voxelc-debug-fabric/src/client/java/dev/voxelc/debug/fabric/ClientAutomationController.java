@@ -13,6 +13,7 @@ import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;
+import dev.voxelc.debug.fabric.xray.ClientFrameVramAuditService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
@@ -61,6 +62,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final BookmarkStore bookmarkStore;
     private final ClientCaptureService captureService;
     private final ClientPixelXRayService pixelXRayService;
+    private final ClientFrameVramAuditService frameVramAuditService;
     private final ClientReproExportService reproExportService;
     private final AutomationActionDispatcher actionDispatcher;
     private final E2aWatchdog e2aWatchdog;
@@ -149,6 +151,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.pixelXRayService = new ClientPixelXRayService(
                 this.framePipeline, this.captureService::captureCoordinator,
                 crosshairInspector, resourcePackAssets, this.captureService.directoryManager());
+        this.frameVramAuditService = new ClientFrameVramAuditService(
+                this.framePipeline, this.captureService::captureCoordinator);
         this.captureService.setDiagnosticCollaborators(this::statusJson, () -> this.pixelXRayService);
         this.reproExportService = new ClientReproExportService(
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
@@ -190,6 +194,11 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     /** @return zero-intrusion arbitrary-pixel X-ray inspection service. */
     public ClientPixelXRayService pixelXRayService() {
         return pixelXRayService;
+    }
+
+    /** @return single-frame VRAM + full-screen {@code VIS_BUFFER} + transition-band audit service. */
+    public ClientFrameVramAuditService frameVramAuditService() {
+        return frameVramAuditService;
     }
 
     /** @return compact headless {@code .voxelc-repro} bundle export service. */

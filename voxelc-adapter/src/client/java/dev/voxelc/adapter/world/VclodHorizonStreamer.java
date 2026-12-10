@@ -280,10 +280,13 @@ public final class VclodHorizonStreamer {
         LevelChunkSection[] sections = chunk.getSections();
         int levelMinSecY = level.getMinSectionY();
         long epoch = terrainCoordinator.worldEpoch();
+        boolean lightReady = CowSectionStreamDriver.isColumnLightReady(level, cx, cz);
         onLiveChunkUnloading(
                 cx, cz, levelMinSecY, sections.length,
                 idx -> sections[idx] == null || sections[idx].hasOnlyAir(),
-                (sy, targetLod) -> CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, targetLod, epoch, 0L),
+                (sy, targetLod) -> lightReady
+                        ? CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, targetLod, epoch, 0L)
+                        : null,
                 horizonEnabled, camX, camY, camZ, maxFrustumDistance, clipmapMaxLod,
                 clipmapLodManager, streamDriver, terrainCoordinator, sectionCompileHooks,
                 residentPredicate, assetContext, diskCache, hardEvictor);
@@ -341,17 +344,29 @@ public final class VclodHorizonStreamer {
                 continue;
             }
             VclodCodec.RegionEntry ramCached = diskCache.findSectionInRam(sectionKey, targetLod);
-            if (ramCached == null && !hasUnloadCaptureBudgetRemaining()) {
+            if (ramCached == null) {
                 ramCached = diskCache.findNearestLodSection(sectionKey, targetLod);
             }
             if (ramCached != null) {
+                if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() - 8) {
+                    if (hasExistingSlot) {
+                        preservedResidentMask |= sectionBit(sy);
+                    }
+                    needScanRewind = true;
+                    needsMacroReconcile = true;
+                    continue;
+                }
                 VclodCodec.RegionEntry entryToPack = ramCached;
                 terrainCoordinator.enqueuePackedSection(
                         cx, sy, cz, false, -1L, () -> BackgroundSectionPacker.packVclodEntry(entryToPack));
                 enqueuedNonEmpty++;
+                if (hasExistingSlot && prevLod == 0) {
+                    needsMacroReconcile = true;
+                }
                 continue;
             }
-            if (!hasUnloadCaptureBudgetRemaining()) {
+            if (!hasUnloadCaptureBudgetRemaining()
+                    || terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() - 8) {
                 if (hasExistingSlot) {
                     preservedResidentMask |= sectionBit(sy);
                 }
@@ -370,6 +385,9 @@ public final class VclodHorizonStreamer {
                                     sectionKey, targetLod, snapshot, assetContext, diskCache);
                 });
                 enqueuedNonEmpty++;
+                if (hasExistingSlot && prevLod == 0) {
+                    needsMacroReconcile = true;
+                }
             } else if (hasExistingSlot) {
                 if (snapshot == null) {
                     preservedResidentMask |= sectionBit(sy);
@@ -453,18 +471,21 @@ public final class VclodHorizonStreamer {
             }
             long colKey = ChunkResidencyTable.packColumnPos(cx, cz);
             int slot = columns.findSlot(colKey);
-            if (slot >= 0
-                    && (columns.flags[slot] & HorizonColumnTable.FLAG_NEEDS_MACRO_RECONCILE) == 0
-                    && ((columns.flags[slot] & (HorizonColumnTable.FLAG_RESIDENT
-                    | HorizonColumnTable.FLAG_LIVE_COMMITTED)) != 0 || columns.inFlight[slot] > 0)) {
-                continue;
+            if (slot >= 0) {
+                boolean needsReconcile = (columns.flags[slot] & HorizonColumnTable.FLAG_NEEDS_MACRO_RECONCILE) != 0;
+                if (columns.inFlight[slot] > 0) {
+                    continue;
+                }
+                if (!needsReconcile && (columns.flags[slot] & (HorizonColumnTable.FLAG_RESIDENT
+                        | HorizonColumnTable.FLAG_LIVE_COMMITTED)) != 0) {
+                    continue;
+                }
             }
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
                 diskCache.requestAsyncRegionLoad(rx, rz);
                 pendingAsyncRetryRing = Math.min(pendingAsyncRetryRing, scanRing);
                 continue;
             }
-            columns.clearNeedsMacroReconcileAtSlot(slot);
             byte preferredLod = (byte) Math.clamp(clipmapLodManager.selectSectionLod(cx, 4, cz, -1), 1, clipmapMaxLod);
             int entryCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
             if (entryCount <= 0) {
@@ -474,6 +495,7 @@ public final class VclodHorizonStreamer {
             long compileStamp = liveLoaded ? 0L : -1L;
             int enqueued = 0;
             boolean alreadyResident = false;
+            boolean replacedStaleLod0 = false;
             long residentMask = 0L;
             for (int i = 0; i < entryCount; i++) {
                 VclodCodec.RegionEntry entry = columnScratch.get(i);
@@ -484,6 +506,12 @@ public final class VclodHorizonStreamer {
                     residentMask |= sectionBit(sy);
                     continue;
                 }
+                if (liveLoaded && terrainCoordinator.isSectionTracked(cx, sy, cz)) {
+                    continue;
+                }
+                if (!liveLoaded && resLod == 0) {
+                    replacedStaleLod0 = true;
+                }
                 terrainCoordinator.enqueuePackedSection(
                         cx, sy, cz, false, compileStamp, () -> BackgroundSectionPacker.packVclodEntry(entry));
                 enqueued++;
@@ -491,10 +519,16 @@ public final class VclodHorizonStreamer {
             }
             if (enqueued > 0) {
                 columns.setInFlight(colKey, enqueued);
-                if (alreadyResident && !liveLoaded) {
-                    columns.setHorizonResidentMask(colKey, residentMask);
+                if (!liveLoaded) {
+                    if (replacedStaleLod0) {
+                        columns.markNeedsMacroReconcile(colKey);
+                    }
+                    if (alreadyResident) {
+                        columns.setHorizonResidentMask(colKey, residentMask);
+                    }
                 }
             } else if (alreadyResident) {
+                columns.clearNeedsMacroReconcileAtSlot(columns.findSlot(colKey));
                 if (liveLoaded) {
                     columns.markLiveCommitted(colKey);
                 } else {

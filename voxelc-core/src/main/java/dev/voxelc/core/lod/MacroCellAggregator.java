@@ -660,7 +660,7 @@ public final class MacroCellAggregator {
         boolean exposedTop = (acc.fluid.maxY < acc.n - 1) || !aboveHasFluid;
         float alphaNorm = acc.fluid.avgAlphaNorm();
         float lumaNorm = acc.fluid.avgRawLumaNorm();
-        int faceTint = (tinted && translucent && lodLevel >= 2)
+        int faceTint = (tinted && translucent && lodLevel >= 1)
                 ? beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks, alphaNorm, lumaNorm)
                 : (tinted ? waterTintArgb : 0xFFFFFFFF);
         float op = translucent ? Math.clamp(solidFill * 1.15f, 0.55f, 0.95f) : 1.0f;

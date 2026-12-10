@@ -56,6 +56,7 @@ public final class ChunkResidencyTable {
     private byte[] states;
     private byte[] dirtyFlags;
     private byte[] residentLods;
+    private byte[] inFlightLods;
     private byte[] gpuPresence;
     private long[] generations;
     private int[] dirtySlotList;
@@ -165,6 +166,13 @@ public final class ChunkResidencyTable {
         drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         return idx >= 0 ? residentLods[idx] : 0;
+    }
+
+    /** Returns the target Clipmap LOD currently in flight for {@code sectionKey}. */
+    public byte inFlightLodOf(long sectionKey) {
+        drainPendingWorkerEvents();
+        int idx = findSlot(sectionKey);
+        return idx >= 0 ? inFlightLods[idx] : 0;
     }
 
     /** Returns {@code true} if this section currently owns (or last uploaded) a GPU slot. */
@@ -314,6 +322,7 @@ public final class ChunkResidencyTable {
         states[idx] = STATE_UNLOADED;
         dirtyFlags[idx] = 0;
         residentLods[idx] = 0;
+        inFlightLods[idx] = 0;
         gpuPresence[idx] = 0;
         generations[idx] = 0L;
         size--;
@@ -321,10 +330,18 @@ public final class ChunkResidencyTable {
     }
 
     /**
-     * Transitions a {@code DIRTY} entry to {@code IN_FLIGHT}, clearing its queued dirty mask and
-     * returning the captured generation (or {@code -1L} if no longer dirty).
+     * Transitions a {@code DIRTY} entry to {@code IN_FLIGHT} for {@code LOD 0}, clearing its queued
+     * dirty mask and returning the captured generation (or {@code -1L} if no longer dirty).
      */
     public long markInFlight(long sectionKey) {
+        return markInFlight(sectionKey, (byte) 0);
+    }
+
+    /**
+     * Transitions a {@code DIRTY} entry to {@code IN_FLIGHT} recording {@code targetLod}, clearing
+     * its queued dirty mask and returning the captured generation (or {@code -1L} if no longer dirty).
+     */
+    public long markInFlight(long sectionKey, byte targetLod) {
         drainPendingWorkerEvents();
         int idx = findSlot(sectionKey);
         if (idx < 0 || states[idx] != STATE_DIRTY) {
@@ -332,6 +349,7 @@ public final class ChunkResidencyTable {
         }
         removeDirtySlot(idx);
         states[idx] = STATE_IN_FLIGHT;
+        inFlightLods[idx] = targetLod;
         dirtyFlags[idx] = 0;
         return generations[idx];
     }
@@ -357,8 +375,9 @@ public final class ChunkResidencyTable {
 
     /**
      * Commits an actual GPU upload or empty-section eviction outcome for an {@code IN_FLIGHT} entry.
-     * If a newer edit already re-dirtied the entry ({@code STATE_DIRTY}), updates {@code gpuPresence}
-     * without clearing {@code STATE_DIRTY} so the newer edit still streams.
+     * Guards against dual-writer LOD races (e.g. a {@code .vclod} macro proxy uploading while live
+     * {@code LOD 0} is in flight): mismatched-LOD uploads record temporary {@code gpuPresence} and
+     * {@code residentLods} without completing {@code STATE_IN_FLIGHT} or clearing {@code STATE_DIRTY}.
      */
     public boolean markUploadOutcome(long sectionKey, byte lod, boolean uploaded, boolean empty) {
         drainPendingWorkerEvents();
@@ -366,21 +385,27 @@ public final class ChunkResidencyTable {
         if (idx < 0) {
             return false;
         }
+        boolean inFlight = states[idx] == STATE_IN_FLIGHT;
+        boolean lodMatchesInFlight = !inFlight || inFlightLods[idx] == lod;
         if (empty) {
+            if (inFlight && !lodMatchesInFlight) {
+                return false;
+            }
             gpuPresence[idx] = 0;
-            if (states[idx] == STATE_IN_FLIGHT) {
+            if (inFlight) {
                 applyCompletionAt(idx, lod, true);
             }
             return true;
         }
         if (uploaded) {
             gpuPresence[idx] = 1;
-            if (states[idx] == STATE_IN_FLIGHT) {
+            residentLods[idx] = lod;
+            if (inFlight && lodMatchesInFlight) {
                 applyCompletionAt(idx, lod, false);
             }
             return true;
         }
-        if (states[idx] == STATE_IN_FLIGHT) {
+        if (inFlight && lodMatchesInFlight) {
             states[idx] = STATE_PRESSURE_EVICTED;
             dirtyFlags[idx] = 0;
             generations[idx] = ++nextGeneration;
@@ -601,6 +626,7 @@ public final class ChunkResidencyTable {
         Arrays.fill(states, STATE_UNLOADED);
         Arrays.fill(dirtyFlags, (byte) 0);
         Arrays.fill(residentLods, (byte) 0);
+        Arrays.fill(inFlightLods, (byte) 0);
         Arrays.fill(gpuPresence, (byte) 0);
         Arrays.fill(generations, 0L);
         Arrays.fill(slotToDirtyIdx, -1);
@@ -662,7 +688,8 @@ public final class ChunkResidencyTable {
     private void allocateTables(int capacity) {
         this.keys = new long[capacity]; this.slotOccupancy = new byte[capacity];
         this.states = new byte[capacity]; this.dirtyFlags = new byte[capacity];
-        this.residentLods = new byte[capacity]; this.gpuPresence = new byte[capacity];
+        this.residentLods = new byte[capacity]; this.inFlightLods = new byte[capacity];
+        this.gpuPresence = new byte[capacity];
         this.generations = new long[capacity]; this.dirtySlotList = new int[capacity];
         this.slotToDirtyIdx = new int[capacity];
         Arrays.fill(this.slotToDirtyIdx, -1);
@@ -694,7 +721,7 @@ public final class ChunkResidencyTable {
                 int target = firstTombstone >= 0 ? firstTombstone : slot;
                 if (firstTombstone < 0) usedSlots++;
                 slotOccupancy[target] = SLOT_OCCUPIED; keys[target] = key; states[target] = STATE_UNLOADED;
-                dirtyFlags[target] = residentLods[target] = gpuPresence[target] = 0;
+                dirtyFlags[target] = residentLods[target] = inFlightLods[target] = gpuPresence[target] = 0;
                 generations[target] = 0L; slotToDirtyIdx[target] = -1;
                 size++;
                 return target;
@@ -705,7 +732,8 @@ public final class ChunkResidencyTable {
 
     private void rehash(int newCapacity) {
         long[] oldKeys = keys, oldGens = generations;
-        byte[] oldOcc = slotOccupancy, oldStates = states, oldDirty = dirtyFlags, oldLods = residentLods, oldGpu = gpuPresence;
+        byte[] oldOcc = slotOccupancy, oldStates = states, oldDirty = dirtyFlags,
+                oldLods = residentLods, oldInFlightLods = inFlightLods, oldGpu = gpuPresence;
         int oldRes = residentCount, oldEvict = pressureEvictedCount;
         allocateTables(newCapacity);
         for (int i = 0; i < oldKeys.length; i++) {
@@ -715,6 +743,7 @@ public final class ChunkResidencyTable {
             while (slotOccupancy[slot] != SLOT_EMPTY) slot = (slot + 1) & mask;
             slotOccupancy[slot] = SLOT_OCCUPIED; keys[slot] = k; states[slot] = oldStates[i];
             dirtyFlags[slot] = oldDirty[i]; residentLods[slot] = oldLods[i];
+            inFlightLods[slot] = oldInFlightLods[i];
             gpuPresence[slot] = oldGpu[i]; generations[slot] = oldGens[i];
             if (oldStates[i] == STATE_DIRTY) {
                 addDirtySlot(slot);

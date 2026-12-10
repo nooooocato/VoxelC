@@ -24,6 +24,43 @@ public final class ProbeCommand {
     private ProbeCommand() {
     }
 
+    /** Executes single-frame VRAM + full-screen {@code VIS_BUFFER} + {@code R0_xz} transition-band audit. */
+    static int handleFrameAudit(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
+            throws Exception {
+        String label = VoxelCDebugCli.parseStrOpt(args, "--label", "frame_audit");
+        boolean strict = args.contains("--strict");
+        boolean xrayFirst = args.contains("--xray-first");
+        String body = "{\"label\":\"" + label.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+        HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65);
+        String resp = res.body() == null ? "" : res.body();
+        out.println(resp);
+        boolean ok = res.statusCode() == 200 && !resp.contains("\"ok\":false");
+        boolean passed = ok && !resp.contains("\"passed\":false");
+        if (xrayFirst && ok && !passed) {
+            int sx = extractNestedInt(resp, "sampleX", -1);
+            int sy = extractNestedInt(resp, "sampleY", -1);
+            if (sx < 0 || sy < 0) {
+                sx = extractNestedInt(resp, "centerX", -1);
+                sy = extractNestedInt(resp, "centerY", -1);
+            }
+            if (sx >= 0 && sy >= 0) {
+                int w = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportWidth", 1280));
+                int h = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportHeight", 720));
+                out.println("{\"autoXray\":" + inspectPixel(http, port, sx, sy, w, h) + "}");
+            }
+        }
+        if (!ok || (strict && !passed)) {
+            err.println("[FRAME_AUDIT_FAILED] Full-screen VRAM / transition-band audit detected defects");
+            return 1;
+        }
+        return 0;
+    }
+
+    private static String runFrameAudit(HttpClient http, int port, String label) throws Exception {
+        String body = "{\"label\":\"" + label.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+        return VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65).body();
+    }
+
     static int handleProbe(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
         String body = buildProbeBody(args);
@@ -240,40 +277,43 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33VanillaRdBoundary(
             HttpClient http, int port, int liveW, int liveH, double vanillaRdBlocks) throws Exception {
-        double[] ys = {95.0, 200.0, 400.0};
-        double[] pitches = {28.0, 50.0, 72.0};
-        int[][] px = {{640, 420}, {500, 380}, {780, 380}};
-        int checked = 0;
-        int violations = 0;
-        int maxLodInside = 0;
-        for (int i = 0; i < ys.length; i++) {
-            lockPoseAndSteady(http, port, 0.5, ys[i], 0.5, 35.0, pitches[i], true);
+        double[][] poses = {
+                {95.0, 35.0, 28.0},
+                {200.0, 35.0, 50.0},
+                {400.0, 35.0, 72.0},
+                {175.0, 145.0, 22.0}
+        };
+        int viewsChecked = 0;
+        int macroPixels = 0;
+        int macroVramCols = 0;
+        int terrainPixels = 0;
+        StringBuilder samples = new StringBuilder();
+        for (int i = 0; i < poses.length; i++) {
+            lockPoseAndSteady(http, port, 0.5, poses[i][0], 0.5, poses[i][1], poses[i][2], true);
             waitUntilPixelLoaded(http, port, 640, 420, liveW, liveH, 12_000L);
             waitForPendingZero(http, port, 12_000L);
-            for (int[] p : px) {
-                String xr = inspectPixel(http, port, p[0], p[1], liveW, liveH);
-                if (!xr.contains("\"isSky\":false")) {
-                    continue;
-                }
-                double wx = extractDouble(xr, "worldX", Double.NaN);
-                double wz = extractDouble(xr, "worldZ", Double.NaN);
-                int lod = extractNestedInt(xr, "clipmapLod", -1);
-                if (Double.isFinite(wx) && Double.isFinite(wz) && lod >= 0) {
-                    double hDist = Math.hypot(wx - 0.5, wz - 0.5);
-                    if (hDist <= vanillaRdBlocks - 4.0) {
-                        checked++;
-                        if (lod >= 1) {
-                            violations++;
-                            maxLodInside = Math.max(maxLodInside, lod);
-                        }
-                    }
-                }
+            String audit = runFrameAudit(http, port, "p33_rd_" + i);
+            if (!audit.contains("\"ok\":true")) {
+                continue;
+            }
+            viewsChecked++;
+            terrainPixels += VoxelCDebugCli.extractInt(audit, "terrainPixelCount", 0);
+            int mp = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 0);
+            int vc = extractNestedInt(audit, "insideRdVramMacroColumns", 0);
+            macroPixels += mp;
+            macroVramCols += vc;
+            if ((mp > 0 || vc > 0) && samples.length() < 300) {
+                if (!samples.isEmpty()) samples.append(';');
+                samples.append(String.format(Locale.ROOT, "y%.0f_yaw%.0f:px=%d,vram=%d",
+                        poses[i][0], poses[i][1], mp, vc));
             }
         }
-        boolean passed = checked >= 3 && violations == 0;
+        boolean passed = viewsChecked == poses.length && terrainPixels > 10_000
+                && macroPixels == 0 && macroVramCols == 0;
         String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_VANILLA_RD_BOUNDARY\",\"passed\":%s,\"checkedInsideRd\":%d,\"violations\":%d,\"maxLodInside\":%d}",
-                passed, checked, violations, maxLodInside);
+                "{\"id\":\"P33_VANILLA_RD_BOUNDARY\",\"passed\":%s,\"viewsChecked\":%d,\"terrainPixels\":%d,"
+                        + "\"insideRdMacroPixels\":%d,\"insideRdVramMacroCols\":%d,\"samples\":\"%s\"}",
+                passed, viewsChecked, terrainPixels, macroPixels, macroVramCols, samples.toString());
         return new SemanticOutcome(passed, json);
     }
 
@@ -300,33 +340,38 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33ZeroMoatHandoff(
             HttpClient http, int port, int liveW, int liveH) throws Exception {
-        lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 8.0, false);
+        lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
         Thread.sleep(1500L);
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, false);
+        lockPoseAndSteady(http, port, 0.5, 145.0, 0.5, 15.0, 16.0, false);
         Thread.sleep(1500L);
         waitForPendingZero(http, port, 20_000L);
         String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int holeCount = VoxelCDebugCli.extractInt(st, "horizonHoleCount", -1);
         int horizonCols = VoxelCDebugCli.extractInt(st, "horizonColumnCount", 0);
-        int[] ys = {680, 560, 460, 420, 390, 360};
-        int skyCount = 0;
-        boolean sawFarHorizon = false;
-        boolean sawNearTerrain = false;
-        for (int py : ys) {
-            String xr = inspectPixel(http, port, 640, py, liveW, liveH);
-            if (xr.contains("\"isSky\":true")) {
-                skyCount++;
-            } else {
-                int lod = extractNestedInt(xr, "clipmapLod", 0);
-                if (lod == 0) sawNearTerrain = true;
-                if (lod >= 1) sawFarHorizon = true;
-            }
+        String audit = runFrameAudit(http, port, "p33_moat");
+        int seamMoatPx = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", -1);
+        int interiorHolePx = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", -1);
+        int bandMissing = extractNestedInt(audit, "missingColumns", -1);
+        int bandLod0 = extractNestedInt(audit, "vramLod0Columns", 0);
+        int bandMacro = extractNestedInt(audit, "vramMacroColumns", 0);
+        int insideRdMacroPx = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 0);
+        String holeSample = "";
+        if (interiorHolePx > 0 || seamMoatPx > 0) {
+            int cx = extractNestedInt(audit, "centerX", -1);
+            int cy = extractNestedInt(audit, "centerY", -1);
+            holeSample = String.format(Locale.ROOT, "(%d,%d)", cx, cy);
         }
-        double moatRatio = skyCount / (double) ys.length;
-        boolean passed = holeCount == 0 && horizonCols > 0 && moatRatio <= 0.01 && sawNearTerrain && sawFarHorizon;
+        boolean passed = audit.contains("\"ok\":true")
+                && holeCount == 0 && horizonCols > 0
+                && seamMoatPx == 0 && interiorHolePx == 0
+                && bandMissing == 0 && insideRdMacroPx == 0
+                && bandLod0 > 0 && bandMacro > 0;
         String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_ZERO_MOAT_HANDOFF\",\"passed\":%s,\"horizonHoleCount\":%d,\"horizonCols\":%d,\"moatRatio\":%.2f}",
-                passed, holeCount, horizonCols, moatRatio);
+                "{\"id\":\"P33_ZERO_MOAT_HANDOFF\",\"passed\":%s,\"horizonHoleCount\":%d,\"horizonCols\":%d,"
+                        + "\"seamMoatPx\":%d,\"interiorHolePx\":%d,\"holeCenter\":\"%s\","
+                        + "\"bandMissing\":%d,\"bandLod0\":%d,\"bandMacro\":%d,\"insideRdMacroPx\":%d}",
+                passed, holeCount, horizonCols, seamMoatPx, interiorHolePx, holeSample,
+                bandMissing, bandLod0, bandMacro, insideRdMacroPx);
         return new SemanticOutcome(passed, json);
     }
 
@@ -359,79 +404,52 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33WatertightTerrain(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        int[] gridX = {200, 420, 640, 860, 1080};
-        int[] gridY = {390, 450, 510, 570, 630, 675};
-        double[] yaws = {15.0, 145.0};
-        int checked = 0;
-        int pinholes = 0;
-        int blackWalls = 0;
-        int interiorHoles = 0;
-        List<String> blackSamples = new ArrayList<>();
-        Pattern skyNbPat = Pattern.compile("\"isSky\":true");
+        double[] yaws = {15.0, 35.0, 145.0};
+        int viewsChecked = 0;
+        int totalTerrainPx = 0;
+        int blackSections = 0;
+        int interiorHolePx = 0;
+        int seamMoatPx = 0;
+        int insideRdMacroPx = 0;
+        int zeroLightSurface = 0;
+        int missingCols = 0;
+        List<String> defectSummaries = new ArrayList<>();
         for (double yaw : yaws) {
-            lockPoseAndSteady(http, port, 0.5, 145.0, 0.5, yaw, 18.0, true);
+            lockPoseAndSteady(http, port, 0.5, 175.0, 0.5, yaw, 22.0, true);
             waitForPendingZero(http, port, 12_000L);
-            boolean[][] isTerrain = new boolean[gridY.length][gridX.length];
-            for (int r = 0; r < gridY.length; r++) {
-                for (int c = 0; c < gridX.length; c++) {
-                    String xr = inspectPixel(http, port, gridX[c], gridY[r], liveW, liveH);
-                    boolean hit = xr.contains("\"isSky\":false");
-                    isTerrain[r][c] = hit;
-                    if (!hit) {
-                        continue;
-                    }
-                    checked++;
-                    float[] rgb = extractStageColor(xr, "4_after_translucent");
-                    double luma = rgb != null ? relativeLuma(rgb) : 1.0;
-                    if (luma < 0.005) {
-                        blackWalls++;
-                        if (blackSamples.size() < 6) {
-                            blackSamples.add(String.format(Locale.ROOT,
-                                    "y%.0f(%d,%d)L%d/s%d/w(%.1f,%.1f,%.1f)/l%d,%d/lum%.4f",
-                                    yaw, gridX[c], gridY[r],
-                                    extractNestedInt(xr, "clipmapLod", -1),
-                                    extractNestedInt(xr, "streamType", -1),
-                                    extractDouble(xr, "worldX", Double.NaN),
-                                    extractDouble(xr, "worldY", 0.0),
-                                    extractDouble(xr, "worldZ", Double.NaN),
-                                    extractNestedInt(xr, "skyLight", 15),
-                                    extractNestedInt(xr, "blockLight", 0),
-                                    luma));
-                        }
-                    }
-                    int nbIdx = xr.indexOf("\"neighborhood3x3\"");
-                    if (nbIdx >= 0) {
-                        String nbSlice = xr.substring(nbIdx);
-                        Matcher m = skyNbPat.matcher(nbSlice);
-                        int nbSky = 0;
-                        while (m.find()) nbSky++;
-                        if (nbSky > 0 && nbSky <= 2) {
-                            pinholes += nbSky;
-                        }
-                    }
-                }
+            String audit = runFrameAudit(http, port, String.format(Locale.ROOT, "p33_wt_y%.0f", yaw));
+            if (!audit.contains("\"ok\":true")) {
+                continue;
             }
-            for (int r = 0; r < gridY.length; r++) {
-                for (int c = 0; c < gridX.length; c++) {
-                    if (isTerrain[r][c]) {
-                        continue;
-                    }
-                    boolean hasAbove = false, hasBelow = false, hasLeft = false, hasRight = false;
-                    for (int rr = 0; rr < r; rr++) if (isTerrain[rr][c]) hasAbove = true;
-                    for (int rr = r + 1; rr < gridY.length; rr++) if (isTerrain[rr][c]) hasBelow = true;
-                    for (int cc = 0; cc < c; cc++) if (isTerrain[r][cc]) hasLeft = true;
-                    for (int cc = c + 1; cc < gridX.length; cc++) if (isTerrain[r][cc]) hasRight = true;
-                    if ((hasAbove && hasBelow) || (hasLeft && hasRight)) {
-                        interiorHoles++;
-                    }
-                }
+            viewsChecked++;
+            totalTerrainPx += VoxelCDebugCli.extractInt(audit, "terrainPixelCount", 0);
+            int bs = VoxelCDebugCli.extractInt(audit, "blackSectionCount", 0);
+            int ih = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 0);
+            int sm = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 0);
+            int im = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 0);
+            int zl = extractNestedInt(audit, "zeroLightSurfaceSections", 0);
+            int mc = extractNestedInt(audit, "missingColumns", 0);
+            blackSections += bs;
+            interiorHolePx += ih;
+            seamMoatPx += sm;
+            insideRdMacroPx += im;
+            zeroLightSurface += zl;
+            missingCols += mc;
+            if (bs > 0 || ih > 0 || sm > 0 || im > 0 || zl > 0 || mc > 0) {
+                defectSummaries.add(String.format(Locale.ROOT,
+                        "yaw%.0f[blk=%d,holePx=%d,moatPx=%d,rdMacroPx=%d,zLight=%d,miss=%d]",
+                        yaw, bs, ih, sm, im, zl, mc));
             }
         }
-        boolean passed = checked >= 20 && pinholes == 0 && blackWalls == 0 && interiorHoles == 0;
-        String sampleStr = String.join(";", blackSamples);
+        boolean passed = viewsChecked == yaws.length && totalTerrainPx > 50_000
+                && blackSections == 0 && interiorHolePx == 0 && seamMoatPx == 0
+                && insideRdMacroPx == 0 && zeroLightSurface == 0 && missingCols == 0;
         String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_WATERTIGHT_TERRAIN\",\"passed\":%s,\"checked\":%d,\"pinholes\":%d,\"blackWalls\":%d,\"interiorHoles\":%d,\"blackSamples\":\"%s\"}",
-                passed, checked, pinholes, blackWalls, interiorHoles, sampleStr);
+                "{\"id\":\"P33_WATERTIGHT_TERRAIN\",\"passed\":%s,\"viewsChecked\":%d,\"terrainPixels\":%d,"
+                        + "\"blackSections\":%d,\"interiorHolePx\":%d,\"seamMoatPx\":%d,\"insideRdMacroPx\":%d,"
+                        + "\"zeroLightSurface\":%d,\"missingCols\":%d,\"defects\":\"%s\"}",
+                passed, viewsChecked, totalTerrainPx, blackSections, interiorHolePx, seamMoatPx,
+                insideRdMacroPx, zeroLightSurface, missingCols, String.join(";", defectSummaries));
         return new SemanticOutcome(passed, json);
     }
 

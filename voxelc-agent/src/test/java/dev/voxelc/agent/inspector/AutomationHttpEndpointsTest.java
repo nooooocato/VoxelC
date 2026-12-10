@@ -100,7 +100,8 @@ final class AutomationHttpEndpointsTest {
                     new String[]{"/api/automation/rollback", AutomationHostBridge.ACTION_ROLLBACK},
                     new String[]{"/api/capture/run", AutomationHostBridge.ACTION_CAPTURE_RUN},
                     new String[]{"/api/capture/repro", AutomationHostBridge.ACTION_CAPTURE_REPRO},
-                    new String[]{"/api/inspect/pixel", AutomationHostBridge.ACTION_INSPECT_PIXEL}
+                    new String[]{"/api/inspect/pixel", AutomationHostBridge.ACTION_INSPECT_PIXEL},
+                    new String[]{"/api/inspect/frame-audit", AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT}
             );
             for (String[] pair : routes) {
                 HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create(base + pair[0]))

@@ -43,7 +43,8 @@ public final class SectionVisibilityTraverser {
 
     private static final int CELL_AIR = -1;
     private static final int CELL_OPAQUE_EMPTY = -2;
-    private static final int BIT_QUEUED = 0x40;
+    private static final int BIT_IN_QUEUE = 0x40;
+    private static final int BIT_SEEN = 0x80;
     private static final int ALL_FACES_MASK = 0x3F;
 
     // Canonical QuadDirection order: 0=EAST(+X), 1=WEST(-X), 2=UP(+Y), 3=DOWN(-Y), 4=SOUTH(+Z), 5=NORTH(-Z)
@@ -134,7 +135,7 @@ public final class SectionVisibilityTraverser {
                     arena, bound, camSecX, camSecY, camSecZ, stamp, maskFarLod, outSlots, outCount);
             return emitFrustumBatch(
                     arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
-                    camSecX, camSecY, camSecZ, -1, effectiveMaxFrustumDist, false,
+                    camSecX, camSecY, camSecZ, -1, effectiveMaxFrustumDist, -1,
                     stamp, maskFarLod, outSlots, outCount);
         }
 
@@ -167,7 +168,7 @@ public final class SectionVisibilityTraverser {
         if (cameraAboveTerrain || cameraBelowTerrain) {
             // Seed only the single facing terrain boundary plane (skips empty sky layers above resMaxY!).
             int seedLy = cameraAboveTerrain ? topContentLy : botContentLy;
-            byte entryBit = (byte) (BIT_QUEUED | ALL_FACES_MASK);
+            byte entryBit = (byte) (BIT_SEEN | BIT_IN_QUEUE | ALL_FACES_MASK);
             float colMinY = (float) ((Math.max(winMinY, resMinY) << 4) - camY);
             float colMaxY = (float) (((Math.min(winMaxY, resMaxY) + 1) << 4) - camY);
             for (int r = 0; r <= effectiveBfsDist; r++) {
@@ -213,7 +214,7 @@ public final class SectionVisibilityTraverser {
                 outCount = emitSlotWithContinuations(arena, bound, camSlot, stamp, maskFarLod, outSlots, outCount);
             }
             outCount = emitImmediateNeighborsWindow(arena, bound, camLy, stamp, maskFarLod, outSlots, outCount);
-            visitedFaceMask[camIdx] = (byte) (BIT_QUEUED | ALL_FACES_MASK);
+            visitedFaceMask[camIdx] = (byte) (BIT_SEEN | BIT_IN_QUEUE | ALL_FACES_MASK);
             bfsQueue[tail++] = (camLy << 12) | (WINDOW_RADIUS_XZ << 6) | WINDOW_RADIUS_XZ;
         }
 
@@ -244,7 +245,9 @@ public final class SectionVisibilityTraverser {
             int sy = winMinY + ly;
             int sz = winMinZ + lz;
             int slot = slotWindow[idx];
-            int enteredFaces = visitedFaceMask[idx] & ALL_FACES_MASK;
+            int rawMask = visitedFaceMask[idx] & 0xFF;
+            visitedFaceMask[idx] = (byte) (rawMask & ~BIT_IN_QUEUE);
+            int enteredFaces = rawMask & ALL_FACES_MASK;
             short visMask = (slot >= 0 && slot < bound)
                     ? visMasks[slot]
                     : SectionVisibilityBuilder.ALL_VISIBLE;
@@ -277,9 +280,22 @@ public final class SectionVisibilityTraverser {
                 }
                 int nEntryBit = 1 << (outDir ^ 1);
                 int prevMask = visitedFaceMask[nIdx] & 0xFF;
-                if ((prevMask & BIT_QUEUED) != 0) {
+                if ((prevMask & BIT_SEEN) != 0) {
                     if ((prevMask & nEntryBit) == 0) {
-                        visitedFaceMask[nIdx] = (byte) (prevMask | nEntryBit);
+                        int updated = prevMask | nEntryBit;
+                        // Re-enqueue popped split-pocket sections so newly reached entry faces expand cleanly.
+                        if ((prevMask & BIT_IN_QUEUE) == 0
+                                && tail < bfsQueue.length
+                                && nSlot >= 0 && nSlot < bound) {
+                            short nVis = visMasks[nSlot];
+                            if (nVis != SectionVisibilityBuilder.ALL_VISIBLE
+                                    && nVis != SectionVisibilityBuilder.NONE_VISIBLE) {
+                                visitedFaceMask[nIdx] = (byte) (updated | BIT_IN_QUEUE);
+                                bfsQueue[tail++] = (nly << 12) | (nlz << 6) | nlx;
+                                continue;
+                            }
+                        }
+                        visitedFaceMask[nIdx] = (byte) updated;
                     }
                     continue;
                 }
@@ -307,30 +323,35 @@ public final class SectionVisibilityTraverser {
                     }
                     short nVis = visMasks[nSlot];
                     if (nVis == SectionVisibilityBuilder.NONE_VISIBLE) {
-                        visitedFaceMask[nIdx] = (byte) (BIT_QUEUED | ALL_FACES_MASK);
+                        visitedFaceMask[nIdx] = (byte) (BIT_SEEN | ALL_FACES_MASK);
                         continue;
                     }
-                    visitedFaceMask[nIdx] = (byte) (BIT_QUEUED | (nVis == SectionVisibilityBuilder.ALL_VISIBLE
+                    visitedFaceMask[nIdx] = (byte) (BIT_SEEN | BIT_IN_QUEUE | (nVis == SectionVisibilityBuilder.ALL_VISIBLE
                             ? ALL_FACES_MASK : nEntryBit));
                 } else {
-                    visitedFaceMask[nIdx] = (byte) (BIT_QUEUED | ALL_FACES_MASK);
+                    visitedFaceMask[nIdx] = (byte) (BIT_SEEN | BIT_IN_QUEUE | ALL_FACES_MASK);
                 }
-                bfsQueue[tail++] = (nly << 12) | (nlz << 6) | nlx;
+                if (tail < bfsQueue.length) {
+                    bfsQueue[tail++] = (nly << 12) | (nlz << 6) | nlx;
+                }
             }
         }
 
         // Far-field & Clipmap LOD >= 1 merge over dense activePrimarySlots[0..residentCount].
         // Underground solid-roof cameras keep cave occlusion strictly active during rapid 90-deg turns;
-        // open-surface/sky cameras relax near surface pruning during rapid turns (zero edge holes).
+        // open-surface cameras relax near surface pruning (strictly inside chebXz <= effectiveBfsDist,
+        // NEVER culling chebXz > effectiveBfsDist ground/ocean when flying at high altitude!).
         boolean fastRotateSurfaceBypass = !cameraUnderSolidRoof
+                && !cameraAboveTerrain
                 && view.angularVelocityDegPerSec() > FAST_ROTATION_BYPASS_DEG_PER_SEC;
         int minExclusiveChebXz = fastRotateSurfaceBypass ? -1 : effectiveBfsDist;
+        int fastRotateNearCaveCutoffCheb = fastRotateSurfaceBypass ? effectiveBfsDist : -1;
         if (outCount < outSlots.length
                 && (fastRotateSurfaceBypass || effectiveMaxFrustumDist > effectiveBfsDist || !maskFarLod)) {
             outCount = emitFrustumBatch(
                     arena, bound, inflatedFrustumPlanes, camX, camY, camZ,
                     camSecX, camSecY, camSecZ, minExclusiveChebXz, effectiveMaxFrustumDist,
-                    fastRotateSurfaceBypass, stamp, maskFarLod, outSlots, outCount);
+                    fastRotateNearCaveCutoffCheb, stamp, maskFarLod, outSlots, outCount);
         }
         return outCount;
     }
@@ -536,7 +557,7 @@ public final class SectionVisibilityTraverser {
             VmaRegionArena arena, int bound, float[] frustumPlanes,
             double camX, double camY, double camZ,
             int camSecX, int camSecY, int camSecZ,
-            int minExclusiveChebXz, int maxInclusiveChebXz, boolean fastRotateSurfaceOnly,
+            int minExclusiveChebXz, int maxInclusiveChebXz, int fastRotateNearCaveCutoffCheb,
             int stamp, boolean maskFarLod, int[] outSlots, int outCount) {
         boolean hasContinuations = arena.hasAnyContinuations();
         int regionCount = arena.regionBucketCount();
@@ -593,7 +614,7 @@ public final class SectionVisibilityTraverser {
             int farthestDz = Math.max(Math.abs(regMinSz - camSecZ), Math.abs(regMaxSz - camSecZ));
             boolean regFullyInRange = Math.max(farthestDx, farthestDz) <= maxInclusiveChebXz;
             if (fullyInside && regOutsideBfs && regFullyInRange && !maskFarLod && !hasContinuations
-                    && !fastRotateSurfaceOnly) {
+                    && fastRotateNearCaveCutoffCheb < 0) {
                 int copyLen = Math.min(count, outLimit - outCount);
                 System.arraycopy(bSlots, 0, outSlots, outCount, copyLen);
                 outCount += copyLen;
@@ -611,7 +632,10 @@ public final class SectionVisibilityTraverser {
                 int slot = bSlots[i];
                 if (!regOutsideBfs && chebXz <= WINDOW_RADIUS_XZ && slotEmittedStamp[slot] == stamp) continue;
                 int sy = VmaRegionArena.unpackPackedY(packed);
-                if (lod == 0 && fastRotateSurfaceOnly && sy < camSecY - 2) continue;
+                if (lod == 0 && fastRotateNearCaveCutoffCheb >= 0
+                        && chebXz <= fastRotateNearCaveCutoffCheb && sy < camSecY - 2) {
+                    continue;
+                }
                 if (!fullyInside) {
                     float fx = (float) dx, fy = (float) (sy - camSecY), fz = (float) dz;
                     if (Math.fma(nx0, fx, Math.fma(ny0, fy, Math.fma(nz0, fz, c0))) < 0.0f) continue;

@@ -415,6 +415,59 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void splitPocketSectionReachedFromSecondFaceReEnqueuesAndEmitsBehindBranch() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            // Split-pocket visibility mask at (0, 0, -2):
+            // pocket A connects SOUTH(4) <-> WEST(1) only; pocket B connects UP(2) <-> NORTH(5) only.
+            // Surround (0, 0, -3) on side/top/bottom so the ONLY monotone path into (0, 0, -3) goes
+            // through (0, 0, -2) entered from UP(2) via (0, 1, -2), AFTER (0, 0, -2) was first popped via SOUTH(4)!
+            short splitMask = (short) ((1 << pairIndex(4, 1)) | (1 << pairIndex(2, 5)));
+            uploadSection(arena, 0, 0, -2, splitMask, 0);
+            uploadSection(arena, 1, 0, -3, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+            uploadSection(arena, -1, 0, -3, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+            uploadSection(arena, 0, 1, -3, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+            uploadSection(arena, 0, -1, -3, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+            int targetBehind = uploadSection(arena, 0, 0, -3, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] out = new int[64];
+            // Camera at (0, 1, 0) [camSecY=1, camSecZ=0]:
+            // BFS reaches (0,0,-2) via (0,0,-1)->SOUTH(4) at distance 3 (popped first without seeing NORTH),
+            // AND via (0,1,-2)->UP(2) -> must re-enqueue (0,0,-2) and emit (0,0,-3) via NORTH(5)!
+            int count = traverser.traverse(
+                    arena, CameraView.of(8.0, 24.0, 8.0, allPassFrustumPlanes(), 8, 8), out);
+            assertTrue(indexOf(out, count, targetBehind) >= 0,
+                    "Split-pocket section reached via a new face after popping must re-enqueue and emit (0,0,-3)");
+        }
+    }
+
+    @Test
+    void highAltitudeFastRotationNeverCullsOuterRdLod0GroundBeyondBfsCap() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
+            int outerGround = uploadSection(arena, 10, 3, 0, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int highMountainPeak = uploadSection(arena, 1, 12, 0, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] out = new int[64];
+            // Camera at Y=175 (camSecY=10, below highMountainPeak so !cameraAboveTerrain), bfsCap=8,
+            // turning rapidly at 120 deg/s: outerGround at cheb=10 (> bfsCap=8), sy=3 (< camSecY-2=8) MUST stay visible!
+            int count = traverser.traverse(
+                    arena, CameraView.of(8.0, 175.0, 8.0, allPassFrustumPlanes(), 8, 16, false, false, 120.0f), out);
+            assertTrue(indexOf(out, count, highMountainPeak) >= 0);
+            assertTrue(indexOf(out, count, outerGround) >= 0,
+                    "Fast rotation (>45 deg/s) at high altitude must NEVER cull LOD 0 ground beyond bfsCap");
+        }
+    }
+
+    private static int pairIndex(int f1, int f2) {
+        int lo = Math.min(f1, f2);
+        int hi = Math.max(f1, f2);
+        return (lo * (11 - lo)) / 2 + (hi - lo - 1);
+    }
+
     private static int indexOf(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

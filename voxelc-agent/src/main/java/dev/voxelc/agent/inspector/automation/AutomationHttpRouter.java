@@ -101,6 +101,10 @@ public final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_PIXEL, defaultTimeout);
                 yield true;
             }
+            case "/api/inspect/frame-audit" -> {
+                handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT, captureTimeout);
+                yield true;
+            }
             default -> false;
         };
     }

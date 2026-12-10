@@ -103,6 +103,7 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_CAPTURE_RUN -> host.captureService().handleCaptureRun(req);
             case AutomationHostBridge.ACTION_CAPTURE_REPRO -> host.reproExportService().handleExportRepro(req);
             case AutomationHostBridge.ACTION_INSPECT_PIXEL -> host.pixelXRayService().handleInspectPixel(req);
+            case AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT -> host.frameVramAuditService().handleFrameAudit(req);
             default -> CompletableFuture.completedFuture(
                     errorResponse("UNSUPPORTED_ACTION", "Unknown automation action: " + action));
         };

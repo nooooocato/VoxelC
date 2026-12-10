@@ -97,6 +97,19 @@ public final class CowSectionStreamDriver {
     }
 
     /**
+     * Authoritative MC 26.3 light-readiness check: {@code ClientPacketListener.handleLevelChunkWithLight}
+     * installs {@code LevelChunk} into {@code ClientChunkCache} before {@code ClientLevel.pollLightUpdates()}
+     * executes {@code applyLightData} + {@code setLightEnabled(pos, true)} + {@code enableChunkLight}.
+     */
+    static boolean isColumnLightReady(ClientLevel level, int chunkX, int chunkZ) {
+        if (level == null) {
+            return true;
+        }
+        var lightEngine = level.getLightEngine();
+        return lightEngine == null || lightEngine.lightOnInColumn(SectionPos.getZeroNode(chunkX, chunkZ));
+    }
+
+    /**
      * Marks all non-air sections (and any air sections replacing a previously resident GPU slot)
      * of a newly loaded chunk column dirty, and re-dirties already-tracked sections in the 8
      * adjacent horizontal chunk columns so chunk-border faces, AO, fluids, and 18^3 CTM halos heal.
@@ -114,8 +127,8 @@ public final class CowSectionStreamDriver {
         }
         LevelChunkSection[] sections = chunk.getSections();
         int levelMinSecY = level.getMinSectionY();
-        int levelMaxSecY = levelMinSecY + sections.length - 1;
         int topNonAirSy = ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
+        boolean lightReady = isColumnLightReady(level, chunkX, chunkZ);
         // Top-down iteration ensures surface & canopy sections enter residency first and records topNonAirSy.
         for (int i = sections.length - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
@@ -125,8 +138,10 @@ public final class CowSectionStreamDriver {
                 if (topNonAirSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                     topNonAirSy = sy;
                 }
-                scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
-            } else {
+                if (lightReady) {
+                    scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
+                }
+            } else if (lightReady) {
                 // If a chunk packet (or prior .vclod proxy) left a GPU slot for an now-air section, re-dirty to evict ghost geometry.
                 long key = ChunkResidencyTable.packSectionPos(chunkX, sy, chunkZ);
                 var gpuPred = this.residentSectionPredicate;
@@ -138,7 +153,9 @@ public final class CowSectionStreamDriver {
             }
         }
         scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
-        dirtyNeighborsWithSharedBoundaryDelta(level, chunkX, chunkZ, sections, levelMinSecY);
+        if (lightReady) {
+            dirtyNeighborsWithSharedBoundaryDelta(level, chunkX, chunkZ, sections, levelMinSecY);
+        }
     }
 
     /** Marks the {@code 3×3} chunk neighborhood biome-dirty upon {@code ClientChunkCache.replaceBiomes}. */
@@ -292,6 +309,16 @@ public final class CowSectionStreamDriver {
                 scheduler.residency().removeSection(key);
                 continue;
             }
+            if (!isColumnLightReady(level, sx, sz)) {
+                // Never bounce unlit sections back to STATE_DIRTY (prevents infinite terrainPendingCount > 0!).
+                // Existing GPU slots remain settled until enableChunkLight re-dirties; new sections await enableChunkLight.
+                if (scheduler.residency().hasGpuSlot(key)) {
+                    scheduler.onSectionCompleted(key, epoch, gen, scheduler.residency().residentLodOf(key), false);
+                } else {
+                    scheduler.residency().removeSection(key);
+                }
+                continue;
+            }
             LevelChunkSection[] chunkSections = centerChunk.getSections();
             int secIdx = level.getSectionIndexFromSectionY(sy);
             LevelChunkSection centerSec = (secIdx >= 0 && secIdx < chunkSections.length) ? chunkSections[secIdx] : null;
@@ -309,13 +336,17 @@ public final class CowSectionStreamDriver {
             }
 
             // Fast-path DIRTY_LIGHT: update LightGrid & SectionMeta in place with 0 geometry/GreedyMesher work!
+            // Fall through if an in-RAM .vclod LOD 2 entry has poisoned 0x00 light so macro horizon refreshes too.
+            VclodCodec.RegionEntry existingLod2ForLight = (diskCache != null && targetLod == 0)
+                    ? diskCache.findSectionInRam(key, (byte) 2) : null;
             boolean lightOnlyDirty = targetLod == 0
                     && (flags & ChunkResidencyTable.DIRTY_LIGHT) != 0
                     && (flags & (ChunkResidencyTable.DIRTY_GEO
                             | ChunkResidencyTable.DIRTY_BIOME
                             | ChunkResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
                     && scheduler.residency().hasGpuSlot(key)
-                    && scheduler.residency().residentLodOf(key) == 0;
+                    && scheduler.residency().residentLodOf(key) == 0
+                    && (existingLod2ForLight == null || existingLod2ForLight.uniformLight() != 0);
             if (lightOnlyDirty) {
                 CowSectionSnapshot lightSnap = CowSectionSnapshot.captureLightOnly(level, sx, sy, sz, epoch, gen);
                 if (lightSnap != null) {
@@ -410,7 +441,9 @@ public final class CowSectionStreamDriver {
                                 && diskCache.hasRegionData(rx, rz)
                                 && !diskCache.isRegionLoadedInRam(rx, rz)) {
                             diskCache.requestAsyncRegionLoad(rx, rz);
-                        } else if (diskCache.findSectionInRam(key, (byte) 2) == null) {
+                        }
+                        VclodCodec.RegionEntry existingLod2 = diskCache.findSectionInRam(key, (byte) 2);
+                        if (existingLod2 == null || bypassDiskCache || existingLod2.uniformLight() == 0) {
                             buildAndCacheMacroPayload(key, 2, snapshot, assetContext, diskCache);
                         }
                     }
@@ -610,6 +643,7 @@ public final class CowSectionStreamDriver {
                     continue;
                 }
                 LevelChunkSection[] sections = chunk.getSections();
+                boolean lightReady = isColumnLightReady(level, cx, cz);
                 int topNonAirSy = ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
                 for (int i = sections.length - 1; i >= 0; i--) {
                     LevelChunkSection sec = sections[i];
@@ -618,7 +652,9 @@ public final class CowSectionStreamDriver {
                         if (topNonAirSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                             topNonAirSy = sy;
                         }
-                        scheduler.onSectionDirty(cx, sy, cz, ChunkResidencyTable.DIRTY_GEO);
+                        if (lightReady) {
+                            scheduler.onSectionDirty(cx, sy, cz, ChunkResidencyTable.DIRTY_GEO);
+                        }
                     }
                 }
                 scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);

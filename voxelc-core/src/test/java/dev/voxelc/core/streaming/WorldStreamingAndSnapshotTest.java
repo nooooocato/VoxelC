@@ -371,4 +371,41 @@ final class WorldStreamingAndSnapshotTest {
         assertTrue(scheduler.currentTargetLodForSection(25, 4, 0, -1) >= 1,
                 "Sections outside R0_xz must stream at LOD >= 1");
     }
+
+    @Test
+    void mismatchedVclodUploadOutcomeNeverPrematurelyCompletesInFlightLod0() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        ChunkResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 130.0, 8.0, 0.016, new float[]{144f, 384f, 768f, 1536f});
+
+        long key = ChunkResidencyTable.packSectionPos(3, 3, 0);
+        table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
+        long[] keys = new long[1];
+        byte[] lods = new byte[1];
+        int[] flags = new int[1];
+        long[] gens = new long[1];
+        assertEquals(1, scheduler.pollNextBatch(1, keys, lods, flags, gens));
+        assertEquals(0, lods[0]);
+        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+        assertEquals(0, table.inFlightLodOf(key));
+
+        // Competing .vclod LOD 2 proxy uploads while live LOD 0 is still in flight:
+        // must record temporary GPU presence without completing STATE_IN_FLIGHT!
+        assertTrue(table.markUploadOutcome(key, (byte) 2, true, false));
+        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key),
+                "Mismatched LOD 2 upload must NOT prematurely settle in-flight LOD 0 to STATE_RESIDENT");
+        assertTrue(table.hasGpuSlot(key));
+        assertEquals(2, table.residentLodOf(key));
+
+        // Mismatched LOD 2 empty or rejected outcome must NOT evict or empty-mark in-flight LOD 0.
+        assertFalse(table.markUploadOutcome(key, (byte) 2, false, true));
+        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+        assertFalse(table.markUploadOutcome(key, (byte) 2, false, false));
+        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+
+        // Live LOD 0 upload completes cleanly -> STATE_RESIDENT at LOD 0.
+        assertTrue(table.markUploadOutcome(key, (byte) 0, true, false));
+        assertEquals(ChunkResidencyTable.STATE_RESIDENT, table.stateOf(key));
+        assertEquals(0, table.residentLodOf(key));
+    }
 }

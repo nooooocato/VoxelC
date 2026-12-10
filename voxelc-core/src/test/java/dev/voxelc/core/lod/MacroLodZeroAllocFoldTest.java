@@ -79,9 +79,11 @@ final class MacroLodZeroAllocFoldTest {
         MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
         assertEquals(1, lod1.lodLevel());
         assertEquals(2, lod2.lodLevel());
-        assertTrue(lod1.generalQuads().size() > 0, "LOD 1 ocean must emit Stream-1 translucent water");
+        assertTrue(lod1.generalQuads().isEmpty(), "Unified LOD 1 ocean must emit pure Stream-0 water matching LOD 2");
         assertTrue(lod2.generalQuads().isEmpty(), "Folded LOD 2 ocean must be pure Stream-0 for .vclod archive");
-        assertTrue(lod2.quadCount() > 0);
+        assertTrue(lod1.quadCount() > 0 && lod2.quadCount() > 0);
+        assertEquals(15, (lod1.uniformLight() >>> 4) & 0xF,
+                "Unified LOD 1 ocean must preserve max(exposedWaterTopSky) == 15");
         assertEquals(15, (lod2.uniformLight() >>> 4) & 0xF,
                 "Unified LOD 2 ocean must preserve max(exposedWaterTopSky) == 15");
 

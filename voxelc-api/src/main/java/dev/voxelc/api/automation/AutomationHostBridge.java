@@ -44,6 +44,8 @@ public interface AutomationHostBridge {
     String ACTION_CAPTURE_REPRO = "captureRepro";
     /** Action name for arbitrary-pixel full-chain X-ray inspection. */
     String ACTION_INSPECT_PIXEL = "inspectPixel";
+    /** Action name for single-frame VRAM + full-screen VIS_BUFFER + transition-band audit. */
+    String ACTION_INSPECT_FRAME_AUDIT = "inspectFrameAudit";
 
     /** Constant JSON status returned when no automation host is registered. */
     String NO_OP_STATUS_JSON = "{\"available\":false,\"ready\":false}";

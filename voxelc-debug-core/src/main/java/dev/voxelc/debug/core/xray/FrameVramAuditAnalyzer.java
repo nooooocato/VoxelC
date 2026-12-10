@@ -1,0 +1,824 @@
+package dev.voxelc.debug.core.xray;
+
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.VisBuffer64;
+import dev.voxelc.core.rendergraph.ComputeOutputTarget;
+import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.debug.core.capture.CaptureSnapshot;
+import dev.voxelc.debug.core.capture.CaptureStage;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Zero-blind-spot single-frame VRAM + full-screen {@code VIS_BUFFER} + {@code R0_xz} transition-band
+ * auditor. Scans every pixel of {@code VIS_BUFFER} and {@code AFTER_TRANSLUCENT} together with
+ * {@code uSectionMetas}, {@code uSectionOrder}, and {@code uOccludedList} from one cold-path
+ * {@code STAGE_STRIP} capture to surface:
+ * <ul>
+ *   <li>Inside-RD macro {@code LOD >= 1} contamination (both full-screen pixels and VRAM slots);</li>
+ *   <li>Pitch-black sunlit sections ({@code avgLuma < 0.018} and/or {@code FLAG_UNIFORM_LIGHT 0x00});</li>
+ *   <li>Enclosed interior sky holes (4-connected top-sky flood-fill) and {@code LOD 0 <-> LOD >= 1} moats;</li>
+ *   <li>{@code R0_xz} transition-band ({@code cheb in [RD-2, RD+2]}) VRAM residency &amp; submission parity.</li>
+ * </ul>
+ */
+public final class FrameVramAuditAnalyzer {
+
+    public static final String SLICE_U_FRAME = "uFrame";
+    public static final String SLICE_SECTION_ORDER = "sectionOrder";
+    public static final String SLICE_SECTION_METAS = "sectionMetas";
+
+    private static final double DARK_PIXEL_LUMA_THRESHOLD = 0.018;
+    private static final double SUNLIT_SCENE_MEDIAN_LUMA_MIN = 0.08;
+    private static final int MIN_RENDERED_PIXELS_FOR_BLACK_SECTION = 16;
+    private static final int MIN_INTERIOR_HOLE_CLUSTER_PIXELS = 36;
+    private static final int MIN_SEAM_MOAT_CLUSTER_PIXELS = 16;
+    private static final int MAX_REPORTED_SAMPLES = 16;
+
+    private FrameVramAuditAnalyzer() {
+    }
+
+    /** Authoritative CPU-side column state sampled for live-loaded or known-horizon columns. */
+    public record ColumnAuditInfo(
+            int chunkX,
+            int chunkZ,
+            int topNonAirSy,
+            boolean liveLoaded,
+            boolean lightReady,
+            boolean hasVclodData
+    ) {
+    }
+
+    /** Input bundle for a single-frame VRAM + full-screen visibility audit. */
+    public record AuditInput(
+            CaptureSnapshot snapshot,
+            double camX,
+            double camY,
+            double camZ,
+            int vanillaRdChunks,
+            double r0XzBlocks,
+            int activeMaxSlots,
+            List<ColumnAuditInfo> columns
+    ) {
+        public AuditInput {
+            Objects.requireNonNull(snapshot, "snapshot");
+            columns = columns != null ? List.copyOf(columns) : List.of();
+        }
+    }
+
+    /** Per-section anomaly reported from full-screen {@code VIS_BUFFER} + VRAM {@code SectionMeta} scan. */
+    public record SectionAnomaly(
+            int ownerSlot,
+            int sx,
+            int sy,
+            int sz,
+            int lod,
+            int chebDist,
+            int renderedPixels,
+            double avgLuma,
+            boolean uniformLightFlag,
+            int uniformLightByte,
+            boolean submitted,
+            boolean occluded,
+            int sampleX,
+            int sampleY
+    ) {
+    }
+
+    /** Clustered contiguous interior sky hole or LOD-seam moat region with top-left screen coordinates. */
+    public record HoleCluster(
+            int minX,
+            int minY,
+            int maxX,
+            int maxY,
+            int centerX,
+            int centerY,
+            int pixelCount,
+            boolean seamMoat
+    ) {
+    }
+
+    /** Missing or zero-light column summary within Vanilla RD or the {@code [RD-2, RD+2]} transition band. */
+    public record ColumnDefect(
+            int chunkX,
+            int chunkZ,
+            int topNonAirSy,
+            int chebDist,
+            boolean liveLoaded,
+            boolean lightReady,
+            int vramLod,
+            boolean submitted,
+            boolean occluded,
+            int renderedPixels,
+            String reason
+    ) {
+    }
+
+    /** Aggregated audit metrics across the {@code cheb in [RD-2, RD+2]} transition ring. */
+    public record TransitionBandSummary(
+            int minCheb,
+            int maxCheb,
+            int expectedColumns,
+            int vramLod0Columns,
+            int vramMacroColumns,
+            int missingColumns,
+            int zeroLightSurfaceSections,
+            int unlitLiveColumns,
+            int insideRdVramMacroColumns,
+            List<ColumnDefect> defects
+    ) {
+    }
+
+    /** Translucent pass verification summary comparing {@code AFTER_BLIT_OPAQUE} vs {@code AFTER_TRANSLUCENT}. */
+    public record TranslucentSummary(
+            int vramTranslucentSections,
+            int submittedTranslucentSections,
+            int pixelsModifiedByTranslucent
+    ) {
+    }
+
+    /** Full single-frame VRAM + screen audit report. */
+    public record AuditReport(
+            boolean passed,
+            int width,
+            int height,
+            double camX,
+            double camY,
+            double camZ,
+            int vanillaRdChunks,
+            double r0XzBlocks,
+            int activeSlotsInVram,
+            int submittedSlotCount,
+            int occludedSlotCount,
+            int renderedSectionCount,
+            int terrainPixelCount,
+            int skyPixelCount,
+            double medianTerrainLuma,
+            int insideRdMacroPixelCount,
+            List<SectionAnomaly> insideRdMacroSections,
+            int blackSectionCount,
+            List<SectionAnomaly> blackSections,
+            int interiorSkyHolePixelCount,
+            int seamMoatSkyPixelCount,
+            int pinholeSkyPixelCount,
+            List<HoleCluster> holeClusters,
+            TransitionBandSummary transitionBand,
+            TranslucentSummary translucent
+    ) {
+    }
+
+    /** Runs the full VRAM + full-screen {@code VIS_BUFFER} + transition-band audit on {@code input}. */
+    public static AuditReport analyze(AuditInput input) {
+        Objects.requireNonNull(input, "input");
+        CaptureSnapshot snap = input.snapshot();
+        int w = Math.max(1, snap.width());
+        int h = Math.max(1, snap.height());
+        int totalPixels = w * h;
+        int camCx = Math.floorDiv((int) Math.floor(input.camX()), 16);
+        int camCz = Math.floorDiv((int) Math.floor(input.camZ()), 16);
+        int insideRdMaxCheb = Math.max(1, input.vanillaRdChunks() - 1);
+        double insideRdMaxBlocks = insideRdMaxCheb * 16.0;
+
+        byte[] metasBytes = snap.extraSlice(SLICE_SECTION_METAS);
+        int parsedSlots = metasBytes != null ? (metasBytes.length / SectionMetaLayout.BYTE_SIZE) : 0;
+        int slotCap = Math.max(1, Math.min(Math.max(input.activeMaxSlots(), parsedSlots), PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS));
+        int metaSlotCount = Math.min(slotCap, parsedSlots);
+
+        boolean[] slotActive = new boolean[slotCap];
+        int[] slotSx = new int[slotCap];
+        int[] slotSy = new int[slotCap];
+        int[] slotSz = new int[slotCap];
+        byte[] slotLod = new byte[slotCap];
+        boolean[] slotUniformLight = new boolean[slotCap];
+        int[] slotUniformLightByte = new int[slotCap];
+        boolean[] slotHasTranslucent = new boolean[slotCap];
+
+        int activeSlotsInVram = 0;
+        int vramTranslucentSections = 0;
+        Map<Long, Integer> sectionToSlot = new HashMap<>(Math.max(64, metaSlotCount / 2));
+        Map<Long, Integer> colMaxSy = new HashMap<>(512);
+        Map<Long, Integer> colMinLod = new HashMap<>(512);
+
+        if (metasBytes != null && metaSlotCount > 0) {
+            ByteBuffer mb = ByteBuffer.wrap(metasBytes).order(ByteOrder.LITTLE_ENDIAN);
+            for (int s = 0; s < metaSlotCount; s++) {
+                SectionMetaLayout.SectionMeta sm = SectionMetaLayout.readFrom(mb, s * SectionMetaLayout.BYTE_SIZE);
+                int flags = sm.lodAndFlags();
+                if ((flags & SectionMetaLayout.FLAG_ACTIVE) == 0) {
+                    continue;
+                }
+                if (sm.voxelQuadCount() == 0 && sm.generalQuadCount() == 0) {
+                    continue;
+                }
+                activeSlotsInVram++;
+                slotActive[s] = true;
+                slotSx[s] = sm.sectionX();
+                slotSy[s] = sm.sectionY();
+                slotSz[s] = sm.sectionZ();
+                int lod = SectionMetaLayout.unpackLod(flags);
+                slotLod[s] = (byte) lod;
+                slotUniformLight[s] = (flags & SectionMetaLayout.FLAG_UNIFORM_LIGHT) != 0;
+                slotUniformLightByte[s] = sm.uniformLightAndReserved() & 0xFF;
+                slotHasTranslucent[s] = (flags & SectionMetaLayout.FLAG_HAS_TRANSLUCENT) != 0;
+                if (slotHasTranslucent[s]) {
+                    vramTranslucentSections++;
+                }
+                long secKey = ChunkResidencyTable.packSectionPos(sm.sectionX(), sm.sectionY(), sm.sectionZ());
+                Integer prevSlot = sectionToSlot.get(secKey);
+                if (prevSlot == null || lod < (slotLod[prevSlot] & 0xFF)) {
+                    sectionToSlot.put(secKey, s);
+                }
+                long colKey = ChunkResidencyTable.packColumnPos(sm.sectionX(), sm.sectionZ());
+                colMaxSy.merge(colKey, sm.sectionY(), Math::max);
+                colMinLod.merge(colKey, lod, Math::min);
+            }
+        }
+
+        int activeSectionSlotsFromFrame = decodeActiveSectionSlots(snap.extraSlice(SLICE_U_FRAME), slotCap);
+        boolean[] submittedSlot = new boolean[slotCap];
+        int submittedSlotCount = decodeSectionOrder(
+                snap.extraSlice(SLICE_SECTION_ORDER), activeSectionSlotsFromFrame, submittedSlot);
+        boolean[] occludedSlot = new boolean[slotCap];
+        int occludedSlotCount = decodeOccludedList(
+                snap.phase1Buffers().get(EngineGraphResource.OCCLUDED_LIST), occludedSlot);
+
+        int submittedTranslucentSections = 0;
+        for (int s = 0; s < slotCap; s++) {
+            if (submittedSlot[s] && slotActive[s] && slotHasTranslucent[s]) {
+                submittedTranslucentSections++;
+            }
+        }
+
+        // Full-screen VIS_BUFFER + AFTER_TRANSLUCENT + AFTER_BLIT_OPAQUE + AFTER_SKY_CLOUDS scan
+        byte[] visBytes = snap.visBufferBytes();
+        byte[] transColor = snap.stageColor(CaptureStage.AFTER_TRANSLUCENT);
+        byte[] opaqueColor = snap.stageColor(CaptureStage.AFTER_BLIT_OPAQUE);
+        byte[] skyCloudsColor = snap.stageColor(CaptureStage.AFTER_SKY_CLOUDS);
+        ComputeOutputTarget.ColorPrecision prec = snap.colorPrecision();
+
+        int[] renderedPixels = new int[slotCap];
+        int[] darkPixels = new int[slotCap];
+        double[] sumLuma = new double[slotCap];
+        int[] firstHitX = new int[slotCap];
+        int[] firstHitY = new int[slotCap];
+        int[] firstDarkX = new int[slotCap];
+        int[] firstDarkY = new int[slotCap];
+        int[] insideRdMacroSlotPixels = new int[slotCap];
+        Arrays.fill(firstHitX, -1);
+        Arrays.fill(firstHitY, -1);
+        Arrays.fill(firstDarkX, -1);
+        Arrays.fill(firstDarkY, -1);
+
+        // pixelClass: 0 = sky, 1 = LOD 0 terrain, 2 = LOD >= 1 macro terrain, 3 = dynamic / other
+        byte[] pixelClass = new byte[totalPixels];
+        int[] lumaHist = new int[64];
+        int terrainPixelCount = 0;
+        int skyPixelCount = 0;
+        int insideRdMacroPixelCount = 0;
+        int translucentModifiedPixels = 0;
+
+        ByteBuffer visBuf = visBytes != null && visBytes.length >= VisBuffer64.BYTE_SIZE
+                ? ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN) : null;
+        int maxVisEntries = visBytes != null ? (visBytes.length / VisBuffer64.BYTE_SIZE) : 0;
+        long tilesX = (w + 31L) >>> 5;
+        long tilesY = (h + 31L) >>> 5;
+        boolean visSwizzled = visBytes != null && visBytes.length >= tilesX * tilesY * 1024L * VisBuffer64.BYTE_SIZE;
+        ByteBuffer transBuf = transColor != null ? ByteBuffer.wrap(transColor).order(ByteOrder.LITTLE_ENDIAN) : null;
+        ByteBuffer opaqueBuf = opaqueColor != null ? ByteBuffer.wrap(opaqueColor).order(ByteOrder.LITTLE_ENDIAN) : null;
+        ByteBuffer skyCloudsBuf = skyCloudsColor != null ? ByteBuffer.wrap(skyCloudsColor).order(ByteOrder.LITTLE_ENDIAN) : null;
+        float[] tmpRgb = new float[3];
+        float[] tmpOpq = new float[3];
+        float[] tmpSky = new float[3];
+
+        for (int screenY = 0; screenY < h; screenY++) {
+            int gpuY = h - 1 - screenY;
+            int rowOff = screenY * w;
+            for (int x = 0; x < w; x++) {
+                long vis = 0L;
+                if (visBuf != null) {
+                    int visIdx = visSwizzled ? VisBuffer64.tileSubblockIndex(x, gpuY, w) : (gpuY * w + x);
+                    if (visIdx >= 0 && visIdx < maxVisEntries) {
+                        vis = visBuf.getLong(visIdx * VisBuffer64.BYTE_SIZE);
+                    }
+                }
+                boolean hasColor = readRgb(transBuf, transColor, w, x, gpuY, prec, tmpRgb);
+                double luma = hasColor ? relativeLuma(tmpRgb[0], tmpRgb[1], tmpRgb[2]) : 0.0;
+                if (hasColor && readRgb(opaqueBuf, opaqueColor, w, x, gpuY, prec, tmpOpq)) {
+                    float diff = Math.abs(tmpRgb[0] - tmpOpq[0])
+                            + Math.abs(tmpRgb[1] - tmpOpq[1])
+                            + Math.abs(tmpRgb[2] - tmpOpq[2]);
+                    if (diff > 0.015f) {
+                        translucentModifiedPixels++;
+                    }
+                }
+
+                if (VisBuffer64.isSkyVis(vis)) {
+                    boolean paintedByTranslucent = hasColor
+                            && readRgb(skyCloudsBuf, skyCloudsColor, w, x, gpuY, prec, tmpSky)
+                            && (Math.abs(tmpRgb[0] - tmpSky[0])
+                                    + Math.abs(tmpRgb[1] - tmpSky[1])
+                                    + Math.abs(tmpRgb[2] - tmpSky[2])) > 0.03f;
+                    if (paintedByTranslucent) {
+                        terrainPixelCount++;
+                        pixelClass[rowOff + x] = 1;
+                    } else {
+                        skyPixelCount++;
+                        pixelClass[rowOff + x] = 0;
+                    }
+                    continue;
+                }
+
+                terrainPixelCount++;
+                int bucket = Math.clamp((int) (luma * 63.0), 0, 63);
+                lumaHist[bucket]++;
+
+                long payload40 = VisBuffer64.unpackPayload40(vis);
+                int streamType = PrimId.streamType40(payload40);
+                if (streamType == PrimId.STREAM_STATIC_VOXEL_8B || streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
+                    int slot = PrimId.ownerSlot40(payload40);
+                    if (slot >= 0 && slot < slotCap) {
+                        renderedPixels[slot]++;
+                        sumLuma[slot] += luma;
+                        if (firstHitX[slot] < 0) {
+                            firstHitX[slot] = x;
+                            firstHitY[slot] = screenY;
+                        }
+                        if (hasColor && luma < DARK_PIXEL_LUMA_THRESHOLD) {
+                            darkPixels[slot]++;
+                            if (firstDarkX[slot] < 0) {
+                                firstDarkX[slot] = x;
+                                firstDarkY[slot] = screenY;
+                            }
+                        }
+                        if (slotActive[slot]) {
+                            int lod = slotLod[slot] & 0xFF;
+                            pixelClass[rowOff + x] = (byte) (lod == 0 ? 1 : 2);
+                            if (lod >= 1) {
+                                int sx = slotSx[slot];
+                                int sz = slotSz[slot];
+                                int cheb = Math.max(Math.abs(sx - camCx), Math.abs(sz - camCz));
+                                if (cheb <= insideRdMaxCheb) {
+                                    double ndx = Math.max(0.0, Math.max(sx * 16.0 - input.camX(), input.camX() - (sx * 16.0 + 16.0)));
+                                    double ndz = Math.max(0.0, Math.max(sz * 16.0 - input.camZ(), input.camZ() - (sz * 16.0 + 16.0)));
+                                    if (Math.hypot(ndx, ndz) <= insideRdMaxBlocks) {
+                                        insideRdMacroPixelCount++;
+                                        insideRdMacroSlotPixels[slot]++;
+                                    }
+                                }
+                            }
+                        } else {
+                            pixelClass[rowOff + x] = 3;
+                        }
+                    } else {
+                        pixelClass[rowOff + x] = 3;
+                    }
+                } else {
+                    pixelClass[rowOff + x] = 3;
+                }
+            }
+        }
+
+        double medianTerrainLuma = computeMedianLuma(lumaHist, terrainPixelCount);
+        int renderedSectionCount = 0;
+        List<SectionAnomaly> insideRdMacroSections = new ArrayList<>();
+        List<SectionAnomaly> blackSections = new ArrayList<>();
+        boolean sunlitScene = medianTerrainLuma >= SUNLIT_SCENE_MEDIAN_LUMA_MIN;
+
+        for (int s = 0; s < slotCap; s++) {
+            int pxCount = renderedPixels[s];
+            if (pxCount <= 0) {
+                continue;
+            }
+            renderedSectionCount++;
+            if (!slotActive[s]) {
+                continue;
+            }
+            int sx = slotSx[s], sy = slotSy[s], sz = slotSz[s];
+            int lod = slotLod[s] & 0xFF;
+            int cheb = Math.max(Math.abs(sx - camCx), Math.abs(sz - camCz));
+            double avgLuma = sumLuma[s] / pxCount;
+
+            if (insideRdMacroSlotPixels[s] > 0) {
+                insideRdMacroSections.add(new SectionAnomaly(
+                        s, sx, sy, sz, lod, cheb, insideRdMacroSlotPixels[s], avgLuma,
+                        slotUniformLight[s], slotUniformLightByte[s],
+                        submittedSlot[s], occludedSlot[s], firstHitX[s], firstHitY[s]));
+            }
+
+            if (sunlitScene && pxCount >= MIN_RENDERED_PIXELS_FOR_BLACK_SECTION) {
+                long colKey = ChunkResidencyTable.packColumnPos(sx, sz);
+                int maxSy = colMaxSy.getOrDefault(colKey, sy);
+                boolean surfaceBand = sy >= maxSy - 1;
+                double darkRatio = (double) darkPixels[s] / pxCount;
+                if (surfaceBand && (avgLuma < DARK_PIXEL_LUMA_THRESHOLD || (darkRatio >= 0.75 && avgLuma < 0.03))) {
+                    int fx = firstDarkX[s] >= 0 ? firstDarkX[s] : firstHitX[s];
+                    int fy = firstDarkY[s] >= 0 ? firstDarkY[s] : firstHitY[s];
+                    blackSections.add(new SectionAnomaly(
+                            s, sx, sy, sz, lod, cheb, pxCount, avgLuma,
+                            slotUniformLight[s], slotUniformLightByte[s],
+                            submittedSlot[s], occludedSlot[s], fx, fy));
+                }
+            }
+        }
+
+        insideRdMacroSections.sort(Comparator.comparingInt(SectionAnomaly::renderedPixels).reversed());
+        blackSections.sort(Comparator.comparingInt(SectionAnomaly::renderedPixels).reversed());
+
+        // Full-screen interior sky-hole & LOD-seam moat detection
+        HoleScanResult holeScan = scanInteriorSkyHolesAndMoats(pixelClass, w, h);
+
+        // R0_xz transition band [RD-2, RD+2] & live column VRAM audit
+        TransitionBandSummary band = auditTransitionBand(
+                input.columns(), input.camX(), input.camZ(), camCx, camCz,
+                input.vanillaRdChunks(), input.r0XzBlocks(),
+                sectionToSlot, colMinLod, slotLod, slotUniformLight, slotUniformLightByte,
+                submittedSlot, occludedSlot, renderedPixels);
+
+        boolean passed = insideRdMacroPixelCount == 0
+                && blackSections.isEmpty()
+                && holeScan.interiorHolePixels() == 0
+                && holeScan.seamMoatPixels() == 0
+                && band.insideRdVramMacroColumns() == 0
+                && band.missingColumns() == 0;
+
+        return new AuditReport(
+                passed, w, h, input.camX(), input.camY(), input.camZ(),
+                input.vanillaRdChunks(), input.r0XzBlocks(),
+                activeSlotsInVram, submittedSlotCount, occludedSlotCount, renderedSectionCount,
+                terrainPixelCount, skyPixelCount, medianTerrainLuma,
+                insideRdMacroPixelCount, truncate(insideRdMacroSections),
+                blackSections.size(), truncate(blackSections),
+                holeScan.interiorHolePixels(), holeScan.seamMoatPixels(), holeScan.pinholePixels(),
+                truncate(holeScan.clusters()),
+                band,
+                new TranslucentSummary(vramTranslucentSections, submittedTranslucentSections, translucentModifiedPixels));
+    }
+
+    private record HoleScanResult(
+            int interiorHolePixels,
+            int seamMoatPixels,
+            int pinholePixels,
+            List<HoleCluster> clusters
+    ) {
+    }
+
+    private static HoleScanResult scanInteriorSkyHolesAndMoats(byte[] pixelClass, int w, int h) {
+        int total = w * h;
+        // 1. Flood-fill exterior sky reachable from top border (y = 0) and upper left/right margins.
+        boolean[] exteriorSky = new boolean[total];
+        int[] queue = new int[total];
+        int qHead = 0, qTail = 0;
+
+        for (int x = 0; x < w; x++) {
+            if (pixelClass[x] == 0 && !exteriorSky[x]) {
+                exteriorSky[x] = true;
+                queue[qTail++] = x;
+            }
+        }
+        // Also seed left/right edges for upper half of viewport (open horizon sky beyond unvisited side corridors)
+        // and from y=0 downward until first terrain pixel on each edge.
+        int upperSkyHalf = h / 2;
+        for (int y = 1; y < h; y++) {
+            int left = y * w;
+            if (pixelClass[left] == 0 && y <= upperSkyHalf && !exteriorSky[left]) {
+                exteriorSky[left] = true;
+                queue[qTail++] = left;
+            }
+            int right = y * w + (w - 1);
+            if (pixelClass[right] == 0 && y <= upperSkyHalf && !exteriorSky[right]) {
+                exteriorSky[right] = true;
+                queue[qTail++] = right;
+            }
+        }
+
+        while (qHead < qTail) {
+            int idx = queue[qHead++];
+            int x = idx % w;
+            int y = idx / w;
+            if (x > 0 && pixelClass[idx - 1] == 0 && !exteriorSky[idx - 1]) {
+                exteriorSky[idx - 1] = true;
+                queue[qTail++] = idx - 1;
+            }
+            if (x + 1 < w && pixelClass[idx + 1] == 0 && !exteriorSky[idx + 1]) {
+                exteriorSky[idx + 1] = true;
+                queue[qTail++] = idx + 1;
+            }
+            if (y > 0 && pixelClass[idx - w] == 0 && !exteriorSky[idx - w]) {
+                exteriorSky[idx - w] = true;
+                queue[qTail++] = idx - w;
+            }
+            if (y + 1 < h && pixelClass[idx + w] == 0 && !exteriorSky[idx + w]) {
+                exteriorSky[idx + w] = true;
+                queue[qTail++] = idx + w;
+            }
+        }
+
+        // 2. Classify sky defects:
+        //    - class 2 (seamMoat): sky strictly between far macro terrain above (bottomMacroY) and near LOD 0 below (topLod0Y)
+        //    - class 1 (interiorHole): any other sky pixel unreachable from exterior top sky border
+        byte[] defectMask = new byte[total];
+        for (int x = 0; x < w; x++) {
+            int bottomMacroAboveLod0Y = -1;
+            int topLod0Y = -1;
+            for (int y = 0; y < h; y++) {
+                byte c = pixelClass[y * w + x];
+                if (c == 1 && topLod0Y < 0) {
+                    topLod0Y = y;
+                } else if (c == 2 && topLod0Y < 0) {
+                    bottomMacroAboveLod0Y = y;
+                }
+            }
+            for (int y = 0; y < h; y++) {
+                int idx = y * w + x;
+                if (pixelClass[idx] != 0) {
+                    continue;
+                }
+                if (bottomMacroAboveLod0Y >= 0 && topLod0Y > bottomMacroAboveLod0Y
+                        && y > bottomMacroAboveLod0Y && y < topLod0Y) {
+                    defectMask[idx] = 2;
+                } else if (!exteriorSky[idx]) {
+                    defectMask[idx] = 1;
+                }
+            }
+        }
+
+        // 3. Cluster defect pixels (4-connected) so small 1-3px leaf gaps are separated from true holes/moats.
+        boolean[] visited = new boolean[total];
+        int interiorHolePixels = 0;
+        int seamMoatPixels = 0;
+        int pinholePixels = 0;
+        List<HoleCluster> clusters = new ArrayList<>();
+
+        for (int i = 0; i < total; i++) {
+            if (defectMask[i] == 0 || visited[i]) {
+                continue;
+            }
+            qHead = 0;
+            qTail = 0;
+            visited[i] = true;
+            queue[qTail++] = i;
+            int minX = w, minY = h, maxX = 0, maxY = 0;
+            long sumX = 0, sumY = 0;
+            int count = 0;
+            int moatCount = 0;
+            while (qHead < qTail) {
+                int cur = queue[qHead++];
+                int cx = cur % w;
+                int cy = cur / w;
+                if (cx < minX) minX = cx;
+                if (cx > maxX) maxX = cx;
+                if (cy < minY) minY = cy;
+                if (cy > maxY) maxY = cy;
+                sumX += cx;
+                sumY += cy;
+                count++;
+                if (defectMask[cur] == 2) {
+                    moatCount++;
+                }
+                if (cx > 0 && defectMask[cur - 1] != 0 && !visited[cur - 1]) {
+                    visited[cur - 1] = true;
+                    queue[qTail++] = cur - 1;
+                }
+                if (cx + 1 < w && defectMask[cur + 1] != 0 && !visited[cur + 1]) {
+                    visited[cur + 1] = true;
+                    queue[qTail++] = cur + 1;
+                }
+                if (cy > 0 && defectMask[cur - w] != 0 && !visited[cur - w]) {
+                    visited[cur - w] = true;
+                    queue[qTail++] = cur - w;
+                }
+                if (cy + 1 < h && defectMask[cur + w] != 0 && !visited[cur + w]) {
+                    visited[cur + w] = true;
+                    queue[qTail++] = cur + w;
+                }
+            }
+            boolean isMoat = moatCount * 2 >= count;
+            int minPixels = isMoat ? MIN_SEAM_MOAT_CLUSTER_PIXELS : MIN_INTERIOR_HOLE_CLUSTER_PIXELS;
+            if (count < minPixels) {
+                pinholePixels += count;
+            } else {
+                if (isMoat) {
+                    seamMoatPixels += count;
+                } else {
+                    interiorHolePixels += count;
+                }
+                clusters.add(new HoleCluster(
+                        minX, minY, maxX, maxY,
+                        (int) (sumX / count), (int) (sumY / count),
+                        count, isMoat));
+            }
+        }
+        clusters.sort(Comparator.comparingInt(HoleCluster::pixelCount).reversed());
+        return new HoleScanResult(interiorHolePixels, seamMoatPixels, pinholePixels, clusters);
+    }
+
+    private static TransitionBandSummary auditTransitionBand(
+            List<ColumnAuditInfo> columns,
+            double camX,
+            double camZ,
+            int camCx,
+            int camCz,
+            int vanillaRdChunks,
+            double r0XzBlocks,
+            Map<Long, Integer> sectionToSlot,
+            Map<Long, Integer> colMinLod,
+            byte[] slotLod,
+            boolean[] slotUniformLight,
+            int[] slotUniformLightByte,
+            boolean[] submittedSlot,
+            boolean[] occludedSlot,
+            int[] renderedPixels
+    ) {
+        int minBand = Math.max(1, vanillaRdChunks - 2);
+        int maxBand = vanillaRdChunks + 2;
+        int insideRdMaxCheb = Math.max(1, vanillaRdChunks - 1);
+        double insideRdMaxEuclidean = Math.max(16.0, Math.min(vanillaRdChunks * 16.0 - 8.0, r0XzBlocks - 16.0));
+        int expectedBandCols = 0;
+        int vramLod0Cols = 0;
+        int vramMacroCols = 0;
+        int missingCols = 0;
+        int zeroLightSurface = 0;
+        int unlitLiveCols = 0;
+        int insideRdVramMacroCols = 0;
+        List<ColumnDefect> defects = new ArrayList<>();
+
+        for (ColumnAuditInfo col : columns) {
+            int cheb = Math.max(Math.abs(col.chunkX() - camCx), Math.abs(col.chunkZ() - camCz));
+            double colCenterHDist = Math.hypot((col.chunkX() * 16.0 + 8.0) - camX, (col.chunkZ() * 16.0 + 8.0) - camZ);
+            boolean strictlyInsideCylindricalRd = cheb <= insideRdMaxCheb && colCenterHDist <= insideRdMaxEuclidean;
+            if (col.liveLoaded() && !col.lightReady()) {
+                unlitLiveCols++;
+            }
+            boolean inBand = cheb >= minBand && cheb <= maxBand;
+            boolean hasSurface = col.topNonAirSy() != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
+            if (!hasSurface && !col.hasVclodData()) {
+                continue;
+            }
+
+            long colKey = ChunkResidencyTable.packColumnPos(col.chunkX(), col.chunkZ());
+            Integer topSlot = hasSurface
+                    ? sectionToSlot.get(ChunkResidencyTable.packSectionPos(col.chunkX(), col.topNonAirSy(), col.chunkZ()))
+                    : null;
+            Integer bestSlot = topSlot;
+            if (bestSlot == null && hasSurface) {
+                bestSlot = sectionToSlot.get(ChunkResidencyTable.packSectionPos(
+                        col.chunkX(), col.topNonAirSy() - 1, col.chunkZ()));
+            }
+            Integer anyColLod = colMinLod.get(colKey);
+            int vramLod = bestSlot != null ? (slotLod[bestSlot] & 0xFF) : (anyColLod != null ? anyColLod : -1);
+
+            if (inBand) {
+                expectedBandCols++;
+                if (vramLod == 0) {
+                    vramLod0Cols++;
+                } else if (vramLod >= 1) {
+                    vramMacroCols++;
+                }
+            }
+
+            boolean submitted = bestSlot != null && submittedSlot[bestSlot];
+            boolean occluded = bestSlot != null && occludedSlot[bestSlot];
+            int px = bestSlot != null ? renderedPixels[bestSlot] : 0;
+
+            if (bestSlot != null && slotUniformLight[bestSlot] && slotUniformLightByte[bestSlot] == 0) {
+                zeroLightSurface++;
+                defects.add(new ColumnDefect(
+                        col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
+                        col.liveLoaded(), col.lightReady(), vramLod, submitted, occluded, px,
+                        "ZERO_UNIFORM_LIGHT_SURFACE"));
+            }
+
+            if (col.liveLoaded() && col.lightReady() && strictlyInsideCylindricalRd && hasSurface) {
+                if (topSlot == null) {
+                    missingCols++;
+                    defects.add(new ColumnDefect(
+                            col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
+                            true, true, vramLod, submitted, occluded, px,
+                            vramLod < 0 ? "MISSING_LIVE_SURFACE_IN_VRAM" : "MISSING_TOP_SURFACE_SECTION_IN_VRAM"));
+                } else if ((slotLod[topSlot] & 0xFF) >= 1) {
+                    insideRdVramMacroCols++;
+                    defects.add(new ColumnDefect(
+                            col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
+                            true, true, slotLod[topSlot] & 0xFF,
+                            submittedSlot[topSlot], occludedSlot[topSlot], renderedPixels[topSlot],
+                            "INSIDE_RD_VRAM_MACRO_LOD"));
+                }
+            } else if (inBand && !col.liveLoaded() && col.hasVclodData() && vramLod < 0) {
+                missingCols++;
+                defects.add(new ColumnDefect(
+                        col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
+                        false, false, -1, false, false, 0, "MISSING_HORIZON_BAND_IN_VRAM"));
+            }
+        }
+        defects.sort(Comparator.comparingInt(ColumnDefect::chebDist));
+        return new TransitionBandSummary(
+                minBand, maxBand, expectedBandCols, vramLod0Cols, vramMacroCols,
+                missingCols, zeroLightSurface, unlitLiveCols, insideRdVramMacroCols,
+                truncate(defects));
+    }
+
+    private static int decodeActiveSectionSlots(byte[] uFrameBytes, int fallbackCap) {
+        if (uFrameBytes == null || uFrameBytes.length < FrameUniformsLayout.BYTE_SIZE) {
+            return fallbackCap;
+        }
+        ByteBuffer fb = ByteBuffer.wrap(uFrameBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int active = fb.getInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12);
+        return active > 0 ? Math.min(active, fallbackCap) : fallbackCap;
+    }
+
+    private static int decodeSectionOrder(byte[] bytes, int maxEntries, boolean[] outFlags) {
+        if (bytes == null || bytes.length < 4 || maxEntries <= 0) {
+            return 0;
+        }
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        int count = Math.min(bytes.length / 4, Math.min(maxEntries, outFlags.length));
+        int unique = 0;
+        for (int i = 0; i < count; i++) {
+            int slot = bb.getInt(i * 4);
+            if (slot >= 0 && slot < outFlags.length && !outFlags[slot]) {
+                outFlags[slot] = true;
+                unique++;
+            }
+        }
+        return unique;
+    }
+
+    private static int decodeOccludedList(byte[] bytes, boolean[] outFlags) {
+        if (bytes == null || bytes.length < 4) {
+            return 0;
+        }
+        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        int maxEntries = bytes.length / 4;
+        int occCount = Math.clamp(bb.getInt(0), 0, maxEntries - 1);
+        int unique = 0;
+        for (int i = 1; i <= occCount; i++) {
+            int slot = bb.getInt(i * 4);
+            if (slot >= 0 && slot < outFlags.length && !outFlags[slot]) {
+                outFlags[slot] = true;
+                unique++;
+            }
+        }
+        return unique;
+    }
+
+    private static boolean readRgb(
+            ByteBuffer buf, byte[] raw, int w, int x, int gpuY,
+            ComputeOutputTarget.ColorPrecision precision, float[] outRgb) {
+        if (raw == null) {
+            return false;
+        }
+        int idx = gpuY * w + x;
+        if (precision == ComputeOutputTarget.ColorPrecision.HDR_RGBA16F) {
+            int off = idx * 8;
+            if (buf == null || off + 8 > raw.length) {
+                return false;
+            }
+            outRgb[0] = Float.float16ToFloat(buf.getShort(off));
+            outRgb[1] = Float.float16ToFloat(buf.getShort(off + 2));
+            outRgb[2] = Float.float16ToFloat(buf.getShort(off + 4));
+            return true;
+        }
+        int off = idx * 4;
+        if (off + 4 > raw.length) {
+            return false;
+        }
+        outRgb[0] = (raw[off] & 0xFF) / 255.0f;
+        outRgb[1] = (raw[off + 1] & 0xFF) / 255.0f;
+        outRgb[2] = (raw[off + 2] & 0xFF) / 255.0f;
+        return true;
+    }
+
+    private static double relativeLuma(float r, float g, float b) {
+        return 0.2126 * Math.max(0.0, r) + 0.7152 * Math.max(0.0, g) + 0.0722 * Math.max(0.0, b);
+    }
+
+    private static double computeMedianLuma(int[] hist, int total) {
+        if (total <= 0) {
+            return 0.0;
+        }
+        int half = total / 2;
+        int acc = 0;
+        for (int i = 0; i < hist.length; i++) {
+            acc += hist[i];
+            if (acc >= half) {
+                return (i + 0.5) / hist.length;
+            }
+        }
+        return 1.0;
+    }
+
+    private static <T> List<T> truncate(List<T> items) {
+        return items.size() <= MAX_REPORTED_SAMPLES
+                ? List.copyOf(items)
+                : List.copyOf(items.subList(0, MAX_REPORTED_SAMPLES));
+    }
+}

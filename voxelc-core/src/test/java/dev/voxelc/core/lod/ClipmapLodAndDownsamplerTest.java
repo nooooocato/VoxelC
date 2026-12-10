@@ -738,7 +738,10 @@ final class ClipmapLodAndDownsamplerTest {
         assertTrue(oceanCell.isFluid());
         assertEquals(14, oceanCell.materialId(), "Water on top must beat sand floor in coastal ocean");
         assertTrue(oceanCell.topBiomeTinted(), "Water must be biome-tinted");
-        assertEquals(0xFF2255DD, oceanCell.topArgb(), "Water must carry waterTintArgb (never gray or yellow)");
+        int oceanRgb = oceanCell.topArgb();
+        int ob = oceanRgb & 0xFF, og = (oceanRgb >>> 8) & 0xFF, or = (oceanRgb >>> 16) & 0xFF;
+        assertTrue(ob > og && ob > or, "Unified Beer-Lambert LOD 1 water must remain blue-dominant (never gray/yellow): "
+                + Integer.toHexString(oceanRgb));
 
         // 4. Sunlit ocean snapshot where (8,8,8) is underwater/dark (light=0) but y=15..16 above water has sky=15:
         int[] oceanHalo = new int[VoxelSectionSnapshot.HALO_VOLUME];
@@ -814,22 +817,9 @@ final class ClipmapLodAndDownsamplerTest {
         VoxelSectionSnapshot snap = new VoxelSectionSnapshot(
                 0, 3, 0, 1L, 1L, false, halo, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
 
-        // 1. LOD 1: greedy Stream-1 translucent ocean sheet at exact 14.875m (62.875m) + unoccluded seabed in Stream 0!
-        MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleSectionSnapshot(
-                snap, 1, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
-        assertEquals(1, lod1.generalQuads().size(), "16x16 LOD 1 ocean top must greedy-merge into 1 Stream-1 sheet");
-        var waterSheet = lod1.generalQuads().quad(0);
-        assertEquals(dev.voxelc.core.layout.GeneralQuadLayout.LAYER_TRANSLUCENT,
-                dev.voxelc.core.layout.GeneralQuadLayout.renderLayer(waterSheet.packedMeta()));
-        assertEquals(14.875f, waterSheet.originY(), 1e-4f, "LOD 1 water sheet must align to 62.875m (local 14.875m)");
-        assertEquals(1, lod1.quadCount(), "Seabed beneath LOD 1 translucent water must stay unoccluded and greedy-merged to 1 quad");
-        assertEquals(15, (waterSheet.packedLight() >>> 8) & 0xFF,
-                "LOD 1 Stream-1 water sheet must carry its own exposed sky=15 light");
-        assertEquals(4, (lod1.uniformLight() >>> 4) & 0xF,
-                "LOD 1 seabed uniform skylight must retain underwater light without being over-exposed to sky=15");
-
-        // 2. LOD 2 & LOD 3: greedy Stream-0 Beer-Lambert ocean with exact topDrop4 (1.125m drop -> 62.875m)!
-        for (int lod : new int[]{2, 3}) {
+        // 1 & 2. Unified LOD 1, 2 & 3: greedy Stream-0 Beer-Lambert ocean with exact topDrop4 (1.125m drop -> 62.875m),
+        // eliminating translucent-LOD1 vs opaque-LOD2 patchwork across [R0_xz..R1] and enabling .vclod caching for LOD 1!
+        for (int lod : new int[]{1, 2, 3}) {
             MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.downsampleSectionSnapshot(
                     snap, lod, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
             assertEquals(0, sec.generalQuads().size(), "LOD " + lod + " water uses Stream 0, not Stream 1");

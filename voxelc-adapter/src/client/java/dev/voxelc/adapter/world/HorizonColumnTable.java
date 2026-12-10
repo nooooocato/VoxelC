@@ -194,7 +194,6 @@ final class HorizonColumnTable {
             flags[slot] |= FLAG_RESIDENT;
             residentCount++;
         }
-        flags[slot] &= ~FLAG_NEEDS_MACRO_RECONCILE;
         residentSectionMask[slot] |= secBit;
     }
 

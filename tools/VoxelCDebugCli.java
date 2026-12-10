@@ -164,6 +164,7 @@ public final class VoxelCDebugCli {
                 case "profile-passes" -> handleProfilePasses(http, port, subArgs, out, err);
                 case "diagnose" -> handleDiagnose(http, port, subArgs, out, err);
                 case "xray" -> handleXRay(http, port, subArgs, out, err);
+                case "frame-audit" -> ProbeCommand.handleFrameAudit(http, port, subArgs, out, err);
                 case "probe" -> ProbeCommand.handleProbe(http, port, subArgs, out, err);
                 case "semantic-probe" -> ProbeCommand.handleSemanticProbe(http, port, subArgs, out, err);
                 case "p33-probe" -> ProbeCommand.handleP33Probe(http, port, subArgs, out, err);

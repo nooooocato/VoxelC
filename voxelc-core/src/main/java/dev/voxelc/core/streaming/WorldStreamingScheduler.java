@@ -425,7 +425,7 @@ public final class WorldStreamingScheduler {
 
         int emitted = 0;
         for (int i = 0; i < count; i++) {
-            long gen = residency.markInFlight(bestKeys[i]);
+            long gen = residency.markInFlight(bestKeys[i], bestLods[i]);
             if (gen >= 0L) {
                 outKeys[emitted] = bestKeys[i];
                 outTargetLods[emitted] = bestLods[i];

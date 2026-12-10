@@ -116,8 +116,7 @@ public final class MacroSectionMesher {
                         continue;
                     }
                     int sampledLight = st.accumulateLight(grid, idx, d, x, y, z, dx, dy, dz, isTop);
-                    boolean routeStream1 = st.lodLevel == 1
-                            && (grid.isTranslucentFluid(idx) || grid.isGlass(idx));
+                    boolean routeStream1 = st.lodLevel == 1 && grid.isGlass(idx);
                     int matId = isTop ? grid.topMat[idx] : grid.sideMat[idx];
                     int faceArgb = isTop ? grid.topArgb[idx] : grid.sideArgb[idx];
                     int drop4 = grid.topDrop4(idx);
@@ -262,7 +261,8 @@ public final class MacroSectionMesher {
         boolean selfFluid = grid.isFluid(selfIdx);
         boolean selfTransFluid = grid.isTranslucentFluid(selfIdx);
         boolean selfGlass = grid.isGlass(selfIdx);
-        boolean selfTrans = (st.lodLevel == 1 || st.topHaloHasFluid) && (selfTransFluid || selfGlass);
+        boolean selfTrans = (st.lodLevel == 1 && selfGlass)
+                || (st.topHaloHasFluid && (selfTransFluid || selfGlass));
         if (nx >= 0 && nx < st.activeDim && ny >= 0 && ny < st.activeDim && nz >= 0 && nz < st.activeDim) {
             int nbIdx = grid.index(nx, ny, nz);
             if (!grid.isSolid(nbIdx)) {
@@ -278,7 +278,8 @@ public final class MacroSectionMesher {
             }
             boolean nbTransFluid = grid.isTranslucentFluid(nbIdx);
             boolean nbGlass = grid.isGlass(nbIdx);
-            boolean nbTrans = (st.lodLevel == 1 || st.topHaloHasFluid) && (nbTransFluid || nbGlass);
+            boolean nbTrans = (st.lodLevel == 1 && nbGlass)
+                    || (st.topHaloHasFluid && (nbTransFluid || nbGlass));
             return selfTrans
                     ? (!nbTrans || (selfTransFluid == nbTransFluid && selfGlass == nbGlass))
                     : !nbTrans;
@@ -390,7 +391,7 @@ public final class MacroSectionMesher {
             this.scratch = scratch;
             this.residentCardinalMask = snapshot != null ? snapshot.residentCardinalMask() : 0x3F;
             this.hasAuthoritativeSkyLight = snapshot != null && snapshot.hasAuthoritativeSkyLight();
-            this.topHaloHasFluid = lodLevel >= 2 && hasTopHaloFluid(snapshot, descriptors);
+            this.topHaloHasFluid = lodLevel >= 1 && hasTopHaloFluid(snapshot, descriptors);
         }
 
         private static boolean hasTopHaloFluid(VoxelSectionSnapshot snap, BlockStateDescriptorTable desc) {
@@ -495,7 +496,7 @@ public final class MacroSectionMesher {
                 hasExposedWaterTop = true;
                 maxWaterTopSky = Math.max(maxWaterTopSky, sL);
             }
-            if (!(lodLevel == 1 && (grid.isTranslucentFluid(idx) || grid.isGlass(idx)))) {
+            if (!(lodLevel == 1 && grid.isGlass(idx))) {
                 int w = isTop ? 2 : 1;
                 if (sL > 0) {
                     skySum += (long) sL * w;
@@ -514,7 +515,7 @@ public final class MacroSectionMesher {
                 return (byte) (0xF0 | (maxEmit & 0xF));
             }
             int sky = skyWeight > 0L ? Math.clamp((int) Math.round((double) skySum / skyWeight), 1, 15) : 0;
-            if ((lodLevel >= 2 || skyWeight == 0L) && hasExposedWaterTop) {
+            if ((lodLevel >= 1 || skyWeight == 0L) && hasExposedWaterTop) {
                 sky = Math.max(sky, maxWaterTopSky);
             }
             int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : 0;

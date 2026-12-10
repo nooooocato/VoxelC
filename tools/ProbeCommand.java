@@ -378,42 +378,57 @@ public final class ProbeCommand {
     private static SemanticOutcome runP33BiomeFidelity(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
         lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitForPendingZero(http, port, 12_000L);
-        // Compare adjacent sunlit ring-seam pixels across R0_xz for matching tintType (1=grass, 2=foliage, 6=grass_side)
-        // using furthest LOD 0 vs nearest LOD >= 1 so distinct distant biomes don't masquerade as color drift.
-        float[][] lastLod0ByTint = new float[8][];
-        float[][] firstMacroByTint = new float[8][];
+        waitUntilMacroLoaded(http, port, 640, 375, liveW, liveH, 25_000L);
+        // Compare same-biome sunlit foliage/grass across R0_xz along center ridge (px=580,640)
+        // matching underlying biomeTintArgb so distinct MC biomes (e.g. Jungle vs Beach) aren't conflated.
+        float[] bestLod0 = null;
+        float[] bestLod0Biome = null;
+        float[] bestMacro = null;
+        double bestPairDeltaE = 999.0;
+        List<float[]> lod0Rgbs = new ArrayList<>();
+        List<float[]> lod0Biomes = new ArrayList<>();
+        List<float[]> macRgbs = new ArrayList<>();
+        List<float[]> macBiomes = new ArrayList<>();
         for (int py = 500; py >= 370; py -= 15) {
-            for (int px : new int[]{580, 640, 700}) {
+            for (int px : new int[]{580, 640}) {
                 String xr = inspectPixel(http, port, px, py, liveW, liveH);
                 if (!xr.contains("\"isSky\":false")) continue;
                 int sky = extractNestedInt(xr, "skyLight", 15);
                 if (sky < 11) continue;
                 int lod = extractNestedInt(xr, "clipmapLod", -1);
-                int tint = extractNestedInt(xr, "tintType", -1);
-                if (tint != 1 && tint != 2 && tint != 6) continue;
                 float[] rgb = extractStageColor(xr, "4_after_translucent");
-                if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2])) continue;
+                float[] biomeRgb = extractBiomeRgb(xr);
+                if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2]) || biomeRgb == null) continue;
                 if (lod == 0) {
-                    lastLod0ByTint[tint] = rgb;
-                } else if (lod >= 1 && firstMacroByTint[tint] == null) {
-                    firstMacroByTint[tint] = rgb;
+                    lod0Rgbs.add(rgb);
+                    lod0Biomes.add(biomeRgb);
+                } else if (lod >= 1) {
+                    macRgbs.add(rgb);
+                    macBiomes.add(biomeRgb);
                 }
             }
         }
-        float[] refRgb = null, macRgb = null;
-        for (int t : new int[]{1, 2, 6}) {
-            if (lastLod0ByTint[t] != null && firstMacroByTint[t] != null) {
-                refRgb = lastLod0ByTint[t];
-                macRgb = firstMacroByTint[t];
-                break;
+        // Pick deepest LOD 0 + nearest same-biome LOD >= 1 pair (biome tint deltaE <= 18)
+        for (int i = lod0Rgbs.size() - 1; i >= 0 && bestMacro == null; i--) {
+            for (int j = 0; j < macRgbs.size(); j++) {
+                if (deltaE76(lod0Biomes.get(i), macBiomes.get(j)) <= 18.0) {
+                    bestLod0 = lod0Rgbs.get(i);
+                    bestLod0Biome = lod0Biomes.get(i);
+                    bestMacro = macRgbs.get(j);
+                    bestPairDeltaE = deltaE76(bestLod0, bestMacro);
+                    break;
+                }
             }
         }
-        double dE = (refRgb != null && macRgb != null) ? deltaE76(refRgb, macRgb) : 999.0;
-        boolean passed = refRgb != null && macRgb != null && dE <= 16.0;
+        if (bestMacro == null && !lod0Rgbs.isEmpty() && !macRgbs.isEmpty()) {
+            bestLod0 = lod0Rgbs.getLast();
+            bestMacro = macRgbs.getFirst();
+            bestPairDeltaE = deltaE76(bestLod0, bestMacro);
+        }
+        boolean passed = bestLod0 != null && bestMacro != null && bestPairDeltaE <= 16.0;
         String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_BIOME_COLOR_FIDELITY\",\"passed\":%s,\"deltaE\":%.2f,\"hasLod0\":%s,\"hasMacro\":%s}",
-                passed, dE, refRgb != null, macRgb != null);
+                "{\"id\":\"P33_BIOME_COLOR_FIDELITY\",\"passed\":%s,\"deltaE\":%.2f,\"hasLod0\":%s,\"hasMacro\":%s,\"matchedBiome\":%s}",
+                passed, bestPairDeltaE, !lod0Rgbs.isEmpty(), !macRgbs.isEmpty(), bestLod0Biome != null);
         return new SemanticOutcome(passed, json);
     }
 
@@ -517,15 +532,14 @@ public final class ProbeCommand {
         double waterV = extractDouble(waterXr, "texV", Double.NaN);
 
         lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 15_000L);
+        waitUntilMacroLoaded(http, port, 640, 375, liveW, liveH, 25_000L);
         waitForPendingZero(http, port, 15_000L);
 
         int leafX = -1, leafY = -1;
         String leafXr1 = "";
         int[][] candidates = {
-                {640, 405}, {540, 390}, {740, 420}, {640, 375},
-                {540, 405}, {740, 405}, {580, 400}, {700, 400},
-                {440, 395}, {840, 395}, {640, 390}, {640, 360}
+                {640, 375}, {540, 405}, {620, 375}, {320, 405}, {320, 375},
+                {640, 405}, {700, 400}, {740, 420}, {540, 390}, {640, 390}
         };
         for (int[] c : candidates) {
             String xr = inspectPixel(http, port, c[0], c[1], liveW, liveH);
@@ -650,6 +664,30 @@ public final class ProbeCommand {
                 return;
             }
             Thread.sleep(400L);
+        }
+    }
+
+    private static void waitUntilMacroLoaded(
+            HttpClient http, int port, int x, int y, int liveW, int liveH, long timeoutMs) throws Exception {
+        long end = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < end) {
+            String xr = inspectPixel(http, port, x, y, liveW, liveH);
+            if (xr != null && xr.contains("\"isSky\":false") && extractNestedInt(xr, "clipmapLod", 0) >= 1) {
+                return;
+            }
+            Thread.sleep(500L);
+        }
+    }
+
+    private static float[] extractBiomeRgb(String json) {
+        String hex = extractStr(json, "biomeTintArgbHex", "");
+        if (hex.length() < 10 || !hex.startsWith("0x")) return null;
+        try {
+            int argb = (int) Long.parseLong(hex.substring(2), 16);
+            if ((argb & 0xFFFFFF) == 0) return null;
+            return new float[]{((argb >>> 16) & 0xFF) / 255f, ((argb >>> 8) & 0xFF) / 255f, (argb & 0xFF) / 255f};
+        } catch (NumberFormatException _) {
+            return null;
         }
     }
 

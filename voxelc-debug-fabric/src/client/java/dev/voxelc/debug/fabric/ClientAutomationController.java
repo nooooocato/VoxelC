@@ -501,6 +501,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("syncValEnabled", Boolean.getBoolean("voxelc.syncVal"));
         out.addProperty("enableVsync", cachedEnableVsync);
         out.addProperty("maxFps", cachedMaxFps);
+        out.addProperty("renderDistance", mc != null && mc.options != null ? mc.options.renderDistance().get() : 12);
         if (!bootConfig.e2aNonce().isEmpty()) {
             out.addProperty("e2aNonce", bootConfig.e2aNonce());
         }

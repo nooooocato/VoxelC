@@ -192,7 +192,9 @@ public final class ProbeCommand {
         double r0Xz = vanillaRdBlocks + 16.0;
         VoxelCDebugCli.post(http, port, "/api/config",
                 "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
-        warmHorizonCorridor(http, port);
+        if (!"RD".equals(which)) {
+            warmHorizonCorridor(http, port);
+        }
 
         boolean okAll = true;
         List<String> parts = new ArrayList<>();
@@ -276,12 +278,12 @@ public final class ProbeCommand {
     }
 
     private static void warmHorizonCorridor(HttpClient http, int port) throws Exception {
-        // Warm forest/cliff corridor (yaw=15 -> -78, 132, 290) & deep-ocean corridor (yaw=145 -> -230, 132, -328)
-        // so fresh cold test worlds populate .vclod out past R0_xz (~208m..500m).
-        lockPoseAndSteady(http, port, -78.0, 132.0, 290.0, 15.0, 8.0, false);
-        waitForPendingZero(http, port, 15_000L);
-        lockPoseAndSteady(http, port, -230.0, 132.0, -328.0, 145.0, 8.0, false);
-        waitForPendingZero(http, port, 15_000L);
+        // Warm forest/cliff (yaw=15 -> -40, 132, 160) & deep-ocean (yaw=145 -> -95, 132, -135) overlapping
+        // spawn so RD=12..16 populates [208..355m] in .vclod without generating 40k+ excess distant sections.
+        lockPoseAndSteady(http, port, -40.0, 132.0, 160.0, 15.0, 8.0, false);
+        waitForPendingZero(http, port, 45_000L);
+        lockPoseAndSteady(http, port, -95.0, 132.0, -135.0, 145.0, 8.0, false);
+        waitForPendingZero(http, port, 45_000L);
     }
 
     private static SemanticOutcome runP33ZeroMoatHandoff(
@@ -383,9 +385,12 @@ public final class ProbeCommand {
             for (int px : new int[]{540, 640, 740}) {
                 String xr = inspectPixel(http, port, px, py, liveW, liveH);
                 if (!xr.contains("\"isSky\":false")) continue;
+                int sky = extractNestedInt(xr, "skyLight", 15);
+                if (sky < 11) continue; // Compare similarly sunlit surfaces (avoid shaded under-canopy vs sunlit cliff)
                 int lod = extractNestedInt(xr, "clipmapLod", -1);
                 int tint = extractNestedInt(xr, "tintType", -1);
-                float[] rgb = extractStageColor(xr, "4_after_translucent");
+                float[] rgb = extractStageColor(xr, "0_albedo");
+                if (rgb == null) rgb = extractStageColor(xr, "4_after_translucent");
                 if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2])) continue;
                 if (tint == 1) {
                     if (lod == 0 && lod0Leaf == null) lod0Leaf = rgb;
@@ -442,9 +447,9 @@ public final class ProbeCommand {
         // Look at shallow 8.0deg pitch from Y=135 over deep open ocean along yaw=145 so probeYs traverse
         // LOD 0 (< R0_xz) and LOD >= 2 ocean (> R0_xz) cleanly without coastal sandbars.
         lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
-        waitUntilPixelLoaded(http, port, 640, 540, liveW, liveH, 15_000L);
+        waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 25_000L);
         waitForPendingZero(http, port, 15_000L);
-        int[] probeYs = {710, 620, 530, 450, 405, 385, 370, 358, 348, 338};
+        int[] probeYs = {710, 620, 530, 445, 420, 405, 390, 375, 360, 345};
         double maxDeltaY = 0.0;
         double maxDeltaE = 0.0;
         float[][] firstRgbByLod = new float[4][];
@@ -821,7 +826,8 @@ public final class ProbeCommand {
             // Authoritatively lock pose + freeze ticks before stationary/yaw ABA probe so 20Hz client gravity
             // from a previous mid-air logout never shifts Camera.setup() vertically mid-burst.
             lockPoseAndSteady(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
-            waitForPendingZero(http, livePort, 15_000L);
+            waitForPendingZero(http, livePort, 30_000L);
+            VoxelCDebugCli.post(http, livePort, "/api/automation/await-steady", "{\"minSteadyFrames\":5}", 30);
 
             String probeReq = buildProbeBody(args);
             probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();

@@ -169,6 +169,11 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.residentSectionAtSlot(ownerSlot);
     }
 
+    /** Returns the uploaded {@code SectionMeta} at {@code ownerSlot}, or {@code null}. */
+    public dev.voxelc.core.layout.SectionMetaLayout.SectionMeta sectionMetaAtSlot(int ownerSlot) {
+        return sectionResidency.sectionMetaAtSlot(ownerSlot);
+    }
+
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
     void setDirectDepthStorageSupported(boolean supported) {
         resolveBridge.setDirectDepthStorageSupported(supported);

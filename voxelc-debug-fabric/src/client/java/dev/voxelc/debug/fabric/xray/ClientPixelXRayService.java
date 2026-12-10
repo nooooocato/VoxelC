@@ -265,17 +265,26 @@ public final class ClientPixelXRayService {
             int ownerSlot = PrimId.ownerSlot40(payload40);
             int localIdx = PrimId.localIndex40(payload40);
             VmaRegionArena.ResidentSection sec = framePipeline.gpuSession().residentSectionAtSlot(ownerSlot);
+            SectionMetaLayout.SectionMeta meta = framePipeline.gpuSession().sectionMetaAtSlot(ownerSlot);
             slices.add(new CaptureRequest.BufferSliceSpec(
                     SLICE_SECTION_META, EngineGraphResource.SECTION_METAS,
                     (long) ownerSlot * SectionMetaLayout.BYTE_SIZE, SectionMetaLayout.BYTE_SIZE));
-            slices.add(new CaptureRequest.BufferSliceSpec(
-                    SLICE_LIGHT_GRID, EngineGraphResource.LIGHT_GRID_WORDS,
-                    (long) ownerSlot * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
-                    SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION));
-            slices.add(new CaptureRequest.BufferSliceSpec(
-                    SLICE_BIOME_PALETTE, EngineGraphResource.BIOME_PALETTES,
-                    (long) ownerSlot * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION,
-                    SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION));
+            int lightGridSlot = meta != null ? meta.lightGridSlot() : -1;
+            if (lightGridSlot >= 0) {
+                slices.add(new CaptureRequest.BufferSliceSpec(
+                        SLICE_LIGHT_GRID, EngineGraphResource.LIGHT_GRID_WORDS,
+                        (long) lightGridSlot * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
+                        SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION));
+            }
+            int biomePaletteSlot = meta != null
+                    ? SectionMetaLayout.unpackBiomePaletteSlot(meta.uniformLightAndReserved())
+                    : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
+            if (biomePaletteSlot >= 0 && biomePaletteSlot < SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
+                slices.add(new CaptureRequest.BufferSliceSpec(
+                        SLICE_BIOME_PALETTE, EngineGraphResource.BIOME_PALETTES,
+                        (long) biomePaletteSlot * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION,
+                        SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION));
+            }
             if (sec != null) {
                 if (streamType == PrimId.STREAM_STATIC_VOXEL_8B && localIdx < sec.voxelQuadCount()) {
                     long globalIdx = sec.voxelQuadOffset() + (long) localIdx;

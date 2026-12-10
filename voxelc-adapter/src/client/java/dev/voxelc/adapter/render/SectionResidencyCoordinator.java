@@ -109,6 +109,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null ? arena.residentAtSlot(ownerSlot) : null;
     }
 
+    dev.voxelc.core.layout.SectionMetaLayout.SectionMeta sectionMetaAtSlot(int ownerSlot) {
+        return arena != null ? arena.sectionMetaAtSlot(ownerSlot) : null;
+    }
+
     boolean hasActiveStaticGeneralQuads() {
         return arena != null && arena.hasActiveStaticGeneralQuads();
     }

@@ -399,9 +399,16 @@ public final class CowSectionStreamDriver {
                     int colTopSy = scheduler.residency().columnTopSectionY(sx, sz);
                     if (diskCache != null
                             && colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
-                            && sy >= colTopSy - 1
-                            && diskCache.findSectionInRam(key, (byte) 2) == null) {
-                        buildAndCacheMacroPayload(key, 2, snapshot, assetContext, diskCache);
+                            && sy >= colTopSy - 1) {
+                        int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+                        int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+                        if (!bypassDiskCache
+                                && diskCache.hasRegionData(rx, rz)
+                                && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                            diskCache.requestAsyncRegionLoad(rx, rz);
+                        } else if (diskCache.findSectionInRam(key, (byte) 2) == null) {
+                            buildAndCacheMacroPayload(key, 2, snapshot, assetContext, diskCache);
+                        }
                     }
                     return lod0Packed;
                 });

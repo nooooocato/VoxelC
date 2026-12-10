@@ -28,6 +28,7 @@ final class VclodRegionScopeState {
                 new ConcurrentHashMap<>();
         final AtomicBoolean loadQueued = new AtomicBoolean(false);
         volatile boolean loadedFromDisk;
+        volatile boolean hasPreExistingDiskData;
         volatile boolean dirty;
         long firstDirtyNanos;
         int estimatedDirtyBytes;

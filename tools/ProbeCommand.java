@@ -379,33 +379,35 @@ public final class ProbeCommand {
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
         lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 12_000L);
-        float[] lod0Leaf = null, macroLeaf = null;
-        float[] lod0Grass = null, macroGrass = null;
-        for (int py = 650; py >= 355; py -= 25) {
-            for (int px : new int[]{540, 640, 740}) {
+        // Compare adjacent sunlit ring-seam pixels across R0_xz for matching tintType (1=grass, 2=foliage, 6=grass_side)
+        // using furthest LOD 0 vs nearest LOD >= 1 so distinct distant biomes don't masquerade as color drift.
+        float[][] lastLod0ByTint = new float[8][];
+        float[][] firstMacroByTint = new float[8][];
+        for (int py = 500; py >= 370; py -= 15) {
+            for (int px : new int[]{580, 640, 700}) {
                 String xr = inspectPixel(http, port, px, py, liveW, liveH);
                 if (!xr.contains("\"isSky\":false")) continue;
                 int sky = extractNestedInt(xr, "skyLight", 15);
-                if (sky < 11) continue; // Compare similarly sunlit surfaces (avoid shaded under-canopy vs sunlit cliff)
+                if (sky < 11) continue;
                 int lod = extractNestedInt(xr, "clipmapLod", -1);
                 int tint = extractNestedInt(xr, "tintType", -1);
-                float[] rgb = extractStageColor(xr, "0_albedo");
-                if (rgb == null) rgb = extractStageColor(xr, "4_after_translucent");
+                if (tint != 1 && tint != 2 && tint != 6) continue;
+                float[] rgb = extractStageColor(xr, "4_after_translucent");
                 if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2])) continue;
-                if (tint == 1) {
-                    if (lod == 0 && lod0Leaf == null) lod0Leaf = rgb;
-                    if (lod >= 1 && macroLeaf == null) macroLeaf = rgb;
-                } else if (tint == 6) {
-                    if (lod == 0 && lod0Grass == null) lod0Grass = rgb;
-                    if (lod >= 1 && macroGrass == null) macroGrass = rgb;
+                if (lod == 0) {
+                    lastLod0ByTint[tint] = rgb;
+                } else if (lod >= 1 && firstMacroByTint[tint] == null) {
+                    firstMacroByTint[tint] = rgb;
                 }
             }
         }
-        float[] refRgb = (lod0Grass != null && macroGrass != null) ? lod0Grass : lod0Leaf;
-        float[] macRgb = (lod0Grass != null && macroGrass != null) ? macroGrass : macroLeaf;
-        if (refRgb == null || macRgb == null) {
-            refRgb = lod0Leaf != null ? lod0Leaf : lod0Grass;
-            macRgb = macroLeaf != null ? macroLeaf : macroGrass;
+        float[] refRgb = null, macRgb = null;
+        for (int t : new int[]{1, 2, 6}) {
+            if (lastLod0ByTint[t] != null && firstMacroByTint[t] != null) {
+                refRgb = lastLod0ByTint[t];
+                macRgb = firstMacroByTint[t];
+                break;
+            }
         }
         double dE = (refRgb != null && macRgb != null) ? deltaE76(refRgb, macRgb) : 999.0;
         boolean passed = refRgb != null && macRgb != null && dE <= 16.0;
@@ -520,12 +522,18 @@ public final class ProbeCommand {
 
         int leafX = -1, leafY = -1;
         String leafXr1 = "";
-        int[][] candidates = {{640, 405}, {540, 390}, {740, 420}, {640, 375}, {520, 405}, {760, 405}};
+        int[][] candidates = {
+                {640, 405}, {540, 390}, {740, 420}, {640, 375},
+                {540, 405}, {740, 405}, {580, 400}, {700, 400},
+                {440, 395}, {840, 395}, {640, 390}, {640, 360}
+        };
         for (int[] c : candidates) {
             String xr = inspectPixel(http, port, c[0], c[1], liveW, liveH);
             int lod = extractNestedInt(xr, "clipmapLod", 0);
             int tintType = extractNestedInt(xr, "tintType", -1);
-            if (lod >= 1 && (xr.contains("_leaves") || tintType == 1)) {
+            float[] rgb = extractStageColor(xr, "4_after_translucent");
+            boolean green = rgb != null && rgb[1] > rgb[0] && rgb[1] > rgb[2];
+            if (lod >= 1 && (xr.contains("_leaves") || tintType == 2 || (tintType == 1 && green))) {
                 leafX = c[0];
                 leafY = c[1];
                 leafXr1 = xr;

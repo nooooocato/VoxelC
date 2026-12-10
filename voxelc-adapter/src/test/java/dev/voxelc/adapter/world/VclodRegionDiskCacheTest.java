@@ -470,4 +470,28 @@ final class VclodRegionDiskCacheTest {
             assertFalse(Files.exists(regionFile), "Stale v3 .vclod disk archive must be auto-purged on RAM load");
         }
     }
+
+    @Test
+    void preExistingWarmRegionCoalescesSmallDeltasOutsideRdUntilAgeDue(@TempDir Path tempDir) {
+        long key0 = ChunkResidencyTable.packSectionPos(1, 4, 2); // region (0, 0)
+        long key1 = ChunkResidencyTable.packSectionPos(2, 4, 2); // region (0, 0)
+        int[] quads = new int[256];
+        int[] pal = {0xFFFFFFFF};
+        long t0 = 1_000_000_000L;
+
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.putEntry(new VclodCodec.RegionEntry(key0, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
+            assertEquals(1, writer.flushAllSync());
+        }
+
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            reopened.updateCameraBounds(200, 200, 12); // Region (0,0) is far outside RD + 2
+            reopened.putEntry(new VclodCodec.RegionEntry(key1, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0 + 10L);
+            // Small < 128 KiB edit on pre-existing region does NOT immediately rewrite on quiescent RD+2:
+            assertEquals(0, reopened.flushDueRegions(t0 + 1_000_000_000L),
+                    "Small warm delta on pre-existing disk region must coalesce until ageDue");
+            // Once 30s flush age expires, it flushes once cleanly:
+            assertEquals(1, reopened.flushDueRegions(t0 + VclodRegionDiskCache.DEFAULT_FLUSH_AGE_NANOS + 100L));
+        }
+    }
 }

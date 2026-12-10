@@ -60,6 +60,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     private static final int MAX_CLEAN_RAM_REGIONS = 256;
     private static final int MAX_ASYNC_DUE_FLUSH_PER_SWEEP = 8;
+    private static final int WARM_QUIESCENT_MIN_DIRTY_BYTES = 128 * 1024;
 
     private static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
             Comparator.comparingLong(VclodCodec.RegionEntry::sectionKey)
@@ -226,6 +227,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         synchronized (reg.stateLock) {
             if (brandNewRegion) {
                 reg.loadedFromDisk = true;
+            } else {
+                reg.hasPreExistingDiskData = true;
             }
             reg.writeVersion++;
             VclodCodec.RegionEntry prev = reg.byKey.put(subKey, entry);
@@ -560,7 +563,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 scope.dirtyRegionKeys.remove(rKey);
                 continue;
             }
-            boolean quiescentOutsideRd = isRegionQuiescentOutsideRdPlus2(reg.regionX, reg.regionZ);
+            boolean quiescentOutsideRd = isRegionQuiescentOutsideRdPlus2(reg.regionX, reg.regionZ)
+                    && (!reg.hasPreExistingDiskData || reg.estimatedDirtyBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES);
             boolean ageDue;
             boolean sizeDue;
             synchronized (reg.stateLock) {
@@ -704,6 +708,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                         Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
                     }
                     reg.lastFlushedCrc = rawCrc;
+                    reg.hasPreExistingDiskData = true;
                     scope.knownRegionKeys.add(reg.regionKey);
                     totalDiskWrites.incrementAndGet();
                     totalBytesWritten.addAndGet(totalLen);

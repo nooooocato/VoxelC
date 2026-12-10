@@ -1,69 +1,45 @@
 # VoxelC Agent & Contributor Rules
 
-## Toolchain
-- Requires **JDK 25** (`JAVA_HOME` configured locally on `PATH`; Gradle foojay toolchains auto-provision JDK 25 for `./gradlew`). Keep machine-local paths strictly out of version control.
+## Environment & Toolchain
+- **OS / Shell**: Windows 11 with **PowerShell 7** (use PowerShell syntax for env vars and `.\gradlew`, never Linux prefixes like `CI=true ./gradlew` or Linux `timeout`).
+- **Toolchain**: **JDK 25** (`JAVA_HOME` on local `PATH`; Gradle foojay auto-provisions JDK 25). Never commit machine-local paths, secrets, or proprietary Minecraft assets.
 
-## Project Context
-Read [conductor/index.md](conductor/index.md) and [conductor/architecture-paradigms.md](conductor/architecture-paradigms.md) before making architectural or workflow decisions.
+## Project Context & Reference Map (Load On Demand)
+- **Architecture & Decisions**: Read [conductor/index.md](conductor/index.md), [conductor/architecture-paradigms.md](conductor/architecture-paradigms.md), and [conductor/decisions/ACTIVE.md](conductor/decisions/ACTIVE.md) before architectural or multi-module work.
+- **Execution & Verification**: [conductor/workflow.md](conductor/workflow.md) is the single source of truth for outcome-milestone lifecycle, `L0`–`L4` commands, and 4-Lane E2A guardrails.
+- **Domain Guides & Skills** *(load only when relevant)*:
+  - Java (JDK 25): [conductor/code_styleguides/java.md](conductor/code_styleguides/java.md)
+  - Web Inspector JS: [conductor/code_styleguides/javascript.md](conductor/code_styleguides/javascript.md)
+  - Slang / GPU Tuning: generic `slang-shader-engineer` skill + [conductor/shader-optimization.md](conductor/shader-optimization.md)
+  - Hotfixes & Releases: [conductor/release-checklist.md](conductor/release-checklist.md)
+  - Live Render Debug & `hot-eval`: `.agents/skills/voxelc-render-debug/SKILL.md` and `java tools/VoxelCDebugCli.java --help`
+  - Autonomous Performance Hillclimbing: `.agents/skills/voxelc-hillclimb/SKILL.md`
+  - Multi-Model Decision Council *(user-triggered only)*: `.agents/skills/voxelc-council/SKILL.md`
 
-## Module Boundary Guardrails
-1. **`voxelc-api`**: JDK 25 stdlib only. Pure platform-independent shared contract foundation (`dev.voxelc.api` external SPIs, `dev.voxelc.api.host` live host interfaces `HostGraphicsPort`/`HostClientPort`, `dev.voxelc.api.contract` immutable value objects). Never depend on Minecraft, Fabric, LWJGL, JOML, SLF4J, `voxelc-core`, `voxelc-shader-compiler`, `voxelc-texture`, or `voxelc-agent`.
-2. **`voxelc-texture`**: Stateless offline texture processing pipeline depending only on `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, and SLF4J. Zero dependency on Vulkan, VMA, JOML, Minecraft, Fabric, `voxelc-core`, `voxelc-shader-compiler`, `voxelc-adapter`, or `voxelc-agent`.
-3. **`voxelc-shader-compiler`**: Pure shader compiler module. Zero dependency on Vulkan, LWJGL, JOML, Minecraft, Fabric, `voxelc-api`, `voxelc-core`, `voxelc-texture`, `voxelc-adapter`, or `voxelc-agent`. `io.github.refux.slang` is strictly confined to `dev.voxelc.compiler.backend.refux`.
-4. **`voxelc-core`**: Depends on `voxelc-api` and `voxelc-shader-compiler`. Never import `net.minecraft.*`, `com.mojang.*`, Fabric API, `org.lwjgl.opencl.*`, `dev.voxelc.adapter.*`, `dev.voxelc.texture.*`, `voxelc-agent`, or `io.github.refux.slang.*`. All Minecraft data must cross the boundary via `HostGraphicsPort`/`VulkanHostGraphicsPort`, `HostClientPort`, and pure push DTOs. Prohibit direct `vkCmdPipelineBarrier2` / `vkCmdPipelineBarrier2KHR` / legacy `VK10.vkCmdPipelineBarrier` calls anywhere outside `VulkanSync2` (and `Sync2BarrierEmitter` delegating to `VulkanSync2`).
-5. **`voxelc-adapter`**: Consolidate Mixins behind `ClientFrameLifecycleBridge` and the live host ports (`HostGraphicsPort` / `VulkanHostGraphicsPort`, `HostClientPort`). Confine `com.mojang.renderpearl.backend.vulkan.*` strictly to `dev.voxelc.adapter.backend.vulkan` (the `HostGraphicsPort` Vulkan implementation package) and `@Mixin`/`@Accessor` declarations in `dev.voxelc.adapter.mixin` (mandated by SpongePowered Mixin). Never depend on `org.lwjgl.opencl.*`, `voxelc-agent`, or `io.github.refux.slang.*`.
-6. **`voxelc-agent`**: Standalone `-javaagent` JAR depending on `voxelc-api` and JDK 25 APIs only (Class-File API, `ScopedValue`, FFM, `jdk.httpserver`; no JFR, LWJGL, JOML, SLF4J, `voxelc-core`, or `voxelc-adapter`).
-7. **Dev-Only Debug Harness (`voxelc-debug-core` + `voxelc-debug-fabric`)**: Isolated development-only modules (0 bytes in release `voxelc.jar`). `voxelc-debug-core` is pure Java/Vulkan (zero MC/Fabric deps); `voxelc-debug-fabric` consumes `voxelc-adapter`/`voxelc-api` infrastructure with zero direct `com.mojang.renderpearl.backend.vulkan.*` imports. For closed-loop rendering debugging and autonomous Phase E2A subagent verification, follow `.agents/skills/voxelc-render-debug/SKILL.md` and `java tools/VoxelCDebugCli.java --help`.
+## Collaboration & Engineering Mindset (Guiding Principles)
+- **Align Before Big Moves**: Before non-trivial, ambiguous, or structurally risky changes—or if you spot a flawed premise or a cleaner cross-layer design—pause briefly to share your understanding and trade-offs. Keep small, clear fixes fast and lightweight.
+- **Autonomous Depth, Honest Escalation**: Once aligned, investigate and iterate independently using real evidence (logs, captures, live ISA, headless traces, disposable scripts). Only stop and escalate when viable hypotheses are exhausted, or when measured data proves a spec/threshold is physically invalid or dominated by external noise (GC STW, vanilla server, OS jitter). Never game a metric.
+- **Outside Judges Over Assumptions**: Treat "compiles" or "mocks pass" as necessary, not sufficient. Prefer fast, repeatable outside judges (`L1.5` headless `.vctrace` replay, `VoxelCDebugCli hot-eval`, `ShaderStaticMetricsReportTest`, real `L3` GPU captures) and inspect actual outputs.
+- **Keep Rules Clean & Layered (SSOT)**: Volatile numeric gate thresholds and CLI presets live strictly in the active track's `spec.md` and executable evaluator—reference them rather than copying numbers across global docs.
 
-## Core Engineering & Truthfulness Guardrails
-- **Evidence-First Pushback (Never Blindly Grind on Broken Metrics)**: If live profiler/JFR data or hardware physics shows that a documented threshold contradicts reality (e.g., dominated by external host/GC/OS noise rather than VoxelC, or forcing unreadable line-golfing / fragile workarounds), **STOP immediately**. Do not silently game the metric or grind until exhausted—present the measured evidence to the user and request a spec/gate recalibration.
-- **Keep General Rules General (True SSOT Layering)**: Keep repo-wide rules, workflows, and skills focused on durable principles and lane boundaries rather than copying track-specific numeric thresholds, CLI flags, or single-machine workarounds across multiple files. Volatile numeric gates belong strictly in the active track `spec.md` and its executable evaluator.
+## Hard Architectural & Contract Guardrails
+Mechanically enforced by `ArchitectureBoundaryGuardTest`, `ShaderStructLayoutParityTest`, and `pmdBlocking`:
 
-## Binary Contract & Shared Layer Rules
-- Do not modify frozen `std430` GPU struct layouts (`shaders/common/v2_types.slang` and Java counterparts) or `shaders/common/` utilities without updating matching SPIR-V `ArrayStride` and Java serialization tests.
-- Avoid duplicating shader helpers, Vulkan compute dispatch boilerplate, or test doubles; place shared shader logic in `shaders/common/` and shared test doubles in `voxelc-core` `testFixtures` (`dev.voxelc.testutil.*`).
-- Do **not** enforce hard file line-count caps or hard net-LOC gates, and do **not** split cohesive classes/shaders or compress readable code into fragile single-liners to chase a line count. Files `>= 800` lines (`600–799` watchlist) are surfaced in `build/reports/atlas/large-files.md` as a **soft review warning**; anti-bloat is enforced mechanically by `ArchitectureBoundaryGuardTest`, blocking method-level PMD, and `jscpd < 3%`.
+| Module | Allowed Dependencies & Strict Boundaries |
+| :--- | :--- |
+| **`voxelc-api`** | JDK 25 stdlib only (`dev.voxelc.api`, `HostGraphicsPort`/`HostClientPort`, immutable contracts). Zero MC, Fabric, LWJGL, JOML, SLF4J, or internal module deps. |
+| **`voxelc-texture`** | `voxelc-api`, `lwjgl-ktx`/`lwjgl-core`, SLF4J only. Zero Vulkan/VMA/JOML/MC/Fabric/core/compiler/adapter/agent deps. |
+| **`voxelc-shader-compiler`** | Standalone compiler module. Zero Vulkan/LWJGL/JOML/MC/Fabric/other VoxelC module deps. Confine `io.github.refux.slang` to `dev.voxelc.compiler.backend.refux`. |
+| **`voxelc-core`** | `voxelc-api` + `voxelc-shader-compiler` only. Zero MC/Mojang/Fabric/OpenCL/adapter/texture/agent/Refux imports; all host data crosses ports/DTOs. No direct `vkCmdPipelineBarrier*` outside `VulkanSync2` (and `Sync2BarrierEmitter`). |
+| **`voxelc-adapter`** | Thin Mixin & host I/O edge behind `ClientFrameLifecycleBridge` and host ports. Confine `com.mojang.renderpearl.backend.vulkan.*` to `dev.voxelc.adapter.backend.vulkan` and `@Mixin`/`@Accessor` in `dev.voxelc.adapter.mixin`. No OpenCL/agent/Refux deps. |
+| **`voxelc-agent`** | Standalone `-javaagent`: `voxelc-api` + JDK 25 APIs only (no JFR, LWJGL, JOML, SLF4J, core, or adapter). |
+| **`voxelc-debug-core` / `voxelc-debug-fabric`** | Dev-only harness (**`0 B` in release `voxelc.jar`**). `debug-core` has zero MC/Fabric deps; `debug-fabric` has zero direct `com.mojang.renderpearl.backend.vulkan.*` imports. |
 
-## Shader & Language Conventions
-- Java code follows [conductor/code_styleguides/java.md](conductor/code_styleguides/java.md) (JDK 25).
-- Slang shaders (`.slang`) follow the `slang-shader-engineer` skill conventions.
-- Web Inspector assets follow [conductor/code_styleguides/javascript.md](conductor/code_styleguides/javascript.md).
+- **Frozen GPU Binary Contracts**: Never alter `std430`/`std140` layouts (`shaders/common/v2_types.slang` and Java counterparts) or shared `shaders/common/` helpers without updating matching SPIR-V `ArrayStride` and serialization parity tests. Reuse `shaders/common/` helpers and `voxelc-core` `testFixtures` (`dev.voxelc.testutil.*`).
+- **Invariants Over Line Counts**: Do not impose hard file line caps or split cohesive code purely to chase LOC metrics. Files `>= 800` lines (`600–799` watchlist) are surfaced as a soft review warning in `build/reports/atlas/large-files.md`; anti-bloat is enforced mechanically by `ArchitectureBoundaryGuardTest`, blocking method-level PMD, and `jscpd < 3%`.
 
-## Dynamic Global Context & 5-Tier Verification
-- **Dynamic Repo Atlas (`L4`) & On-Demand Coverage Radar**: `./gradlew repoAtlas` is incremental (`UP-TO-DATE` when unchanged; runs `:voxelc-core:exportAtlas`, `:voxelc-adapter:exportAtlas`, and PMD) — inspect `build/reports/atlas/index.md` **before starting a new track / major refactor and during `conductor-review`** (not required on every minor fix). For coverage & missed-branch audits at phase/review checkpoints, run on-demand `./gradlew coverageReport` (writes `build/reports/atlas/coverage.md`, fed into `repoAtlas`; JaCoCo stays strictly OFF during `fastTest`/`integrationTest` so `0 B` allocation audits stay unperturbed; targets `>80%` on Tier-1 pure logic while keeping Tier-2 Vulkan/Mixin/debug observational).
-- **Change-Scoped Verification & 5-Tier Cadence** (details in [conductor/workflow.md](conductor/workflow.md)):
-  - **Daily pure-Java edits**: `./gradlew :<affected-module>:fastTest` (2–5s loop).
-  - `L0`: `./gradlew fastTest` — fast pure-Java unit loop across all modules (excludes Slang compile & GPU). Use `StubShaderCompilerBackend` for pure-Java state-machine/telemetry tests.
-  - `L1`: `./gradlew contractTest` — SPIR-V 1.5, Binding + field-level `OpMemberDecorate Offset` parity (`ShaderStructLayoutParityTest`), `ShaderStaticMetricsReportTest`, and `ArchitectureBoundaryGuardTest` (run whenever `.slang`, GPU ABI layouts, or module boundaries change). Uses shared two-level test cache under `.gradle/voxelc-test-shader-cache` (pass `-Dvoxelc.test.shaderCache=false` to force cold Slang + `ptxas` compilation).
-  - `L2`: `./gradlew integrationTest` — multi-component integration, `ThreadMXBean` zero-alloc audits, and `-Dorg.lwjgl.util.DebugAllocator=true`.
-  - `L3`: 4-lane real-GPU verification — **Lane 1** `./gradlew gpuSmoke` (headless Vulkan + SyncVal + VVL + ISA + VMA zero-leak), **Lane 2** `./gradlew :voxelc-adapter:runClientVvl` + `e2a-run` / `./gradlew liveGpuCheck` (visual/temporal/semantic & `0` VVL/VMA), **Lane 3** `./gradlew :voxelc-adapter:runClientSyncVal` (capture-OFF barrier/ring hazard audit), and **Lane 4** `./gradlew :voxelc-adapter:runClientWithAgent` + `e2a-live` (VVL OFF + `DebugAllocator` OFF for FPS / frame-pacing / host-RT performance). Never measure performance gates under `runClientVvl`.
-  - Full GPU-free pre-commit gate: `./gradlew build` (aggregates `fastTest` + `contractTest` + `integrationTest` + blocking method-level PMD `pmdBlockingMain`/`pmdBlockingClient` via `config/pmd/ci-blocking-ruleset.xml` [`methodReportLevel=80`, `classReportLevel=999999`] with zero double-run; `test` is reserved for ad-hoc `--tests` single runs; observational PMD runs via `repoAtlas`) + 8-module `jscpd` `< 3%`:
-    ```bash
-    npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
-    ```
-- Never commit machine-local paths (such as local `JAVA_HOME`), secrets, or Minecraft proprietary assets.
-- Use `DebugViewMode` / real-GPU `./gradlew :voxelc-adapter:runClientWithAgent` (or `runClientVvl`, and Nsight Graphics where available) for local rendering validation.
-
-## Shader Static Analysis, Regression Prevention, and Optimization Principles
-- **Three-Tier Analysis & Regression Prevention Workflow (Capture-Free First)**:
-  1. **Offline Static Baseline (SPIR-V + PTX/`ptxas` + Optional `rga`)**: After every `.slang` modification, run the static metrics test to output and compare SPIR-V instruction/branch/SFU counts, LDS bytes, `ptxas` VGPR usage & `0/0` spills, optional AMD `rga` VGPR/SGPR/Scratch (`-Dvoxelc.rga.asic=gfx1100`), and multi-arch Occupancy/Limiter (`sm_61` / `sm_86` / `RDNA3`) in `voxelc-core/build/reports/shader-static-metrics.md`:
-     ```powershell
-     ./gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks --info
-     ```
-  2. **Mandatory Live Check Data Pull (`/api/shader-isa` + `/api/gpu-profile` + `/api/metrics`)**: Every runtime verification (`:voxelc-adapter:runClientWithAgent`) or phase checkpoint MUST pull live data (or run `./gradlew liveGpuCheck`):
-     - `GET http://127.0.0.1:26300/api/shader-isa` (`VK_KHR_pipeline_executable_properties` / `PipelineExecutableInspector`) to verify driver VGPR/SGPR usage (AMD RDNA target `<= 96` soft / `106` cap), explicit spills, NVIDIA `Local Memory Size` low-32-bit baseline (`val & 0xFFFFFFFFL`), LDS, and occupancy cliffs (`64` / `96`).
-     - `GET http://127.0.0.1:26300/api/gpu-profile` (and Web Inspector GPU Microarchitecture & PMU Triage card) for live occupancy what-if, A/B baseline diffs, and dynamic PMU triage risks.
-  3. **Targeted Frame Capture for Dynamic Bottlenecks**: First pinpoint the most expensive passes using GPU Pass Timestamps, `uDiagCounters`, and `/api/gpu-profile`. Only capture frames in Nsight Graphics / AMD RGP using the recommended pass-specific PMU counters (Warp Stall Reasons, Branch Divergence, LDS Bank Conflicts, L1/L2 Cache Hit Rate, Coalescing) when static metrics and `/api/shader-isa` look healthy yet execution time is anomalous.
-- **Fast/Slow Path Separation (Avoid Uber-Kernels)**: GPUs allocate VGPRs based on the heaviest code path in a kernel. Avoid tightly coupling lightweight pure-ALU paths (e.g., Stream 0 axis-aligned voxels) with heavy bindless texture sampling / LOD paths (e.g., Stream 1 Cutout) inside the same hot PSO.
-- **Prevent Double-Inlining of Heavy Functions from Resource-Parameter Branching**: For `uBlockAtlas` and `g_Textures[NonUniformResourceIndex(...)]`, branch only inside the smallest possible sampling helper. Never invoke large shading functions (e.g., `shadeGeneralQuadPixel`) multiple times at the call site with different texture parameters, to avoid doubling SPIR-V instruction footprint and I-Cache pressure.
-- **Watch VGPR Occupancy Cliffs and LDS Balance**: Target `<= 64` VGPRs in live Vulkan driver ISA (`/api/shader-isa`) where practical, enforce offline `ptxas` budgets in `ShaderStaticMetricsReportTest.STRICT_BUDGETS` (primary hot target `<= 76`, with explicit per-pass ceilings for heavier general/cutout/translucent passes), and maintain `0/0` register spills across all compute passes. Reduce VGPR pressure by shortening the live ranges of hot arrays and local variables (e.g., streaming accumulation instead of full-block caching). If considering splitting a pass to reduce LDS usage or improve occupancy, first evaluate the VRAM bandwidth cost of writing intermediate data out to memory.
-- **Metric Decision Priority (Authoritative Hierarchy)**: `Live Fixed-View GPU Pass ms > Nsight/RGP Hardware PMU > Live Vulkan Driver ISA (/api/shader-isa & gpuSmoke) > Offline ptxas/rga Trends > Static SPIR-V Counts`. Live-GPU verification (autonomous Phase E2A via `voxelc-render-debug` using Lane 2 `runClientVvl` for visual/VVL correctness and Lane 4 `runClientWithAgent` for FPS/RT performance + Track-end human E2E checklist sign-off) remains the sign-off for visual correctness and real-scene performance; never treat offline CUDA `ptxas` occupancy/limiters as ground truth over live Vulkan driver ISA.
-- **Leverage Slang Compile-Time Specialization and Specialization Constants**: Prefer Slang `interface` / generics and `[[vk::constant_id]]` (e.g., diagnostic counter toggles, Hi-Z Phase, Debug Mode) over runtime branches in hot loops or `#if` macro sprawl. This allows the driver to perform constant folding and DCE directly during SPIR-V→ISA compilation, freeing persistent VGPRs in hot loops.
-
-## Optimization Dialectics Protocol
-
-- Will this impact future portability, extensibility, compatibility, or shader pack development freedom?
-- What are the trade-offs of this optimization? Could it cause performance regressions in certain scenarios?
-- Does this optimization raise the floor (worst-case), push the ceiling (best-case), or improve the average?
-- Does it strike a proper balance across ALU compute, memory bandwidth, VRAM footprint, cache efficiency, and VGPR pressure?
-- Is the optimization general-purpose, or overly hardware- or platform-specific? Will mobile devices and newer GPU architectures benefit from it as well?
+## Verification Cadence (Summary — Full Commands in `conductor/workflow.md`)
+- **Fast inner loops (`2–5s`)**: `.\gradlew :<module>:fastTest` (`L0`), `.\gradlew replayTrace` (`L1.5` headless streaming/arena trace), and `java tools/VoxelCDebugCli.java hot-eval` (warm-client `.slang` loop).
+- **Pre-commit GPU-free gate**: `.\gradlew build` (`L0 fastTest` + `L1 contractTest` + `L2 integrationTest` + `pmdBlocking`) + 8-module `npx jscpd < 3%`.
+- **Real-GPU (`L3`, 4 physically isolated lanes)**: `gpuSmoke` (Lane 1), `runClientVvl` + `e2a-run` / `liveGpuCheck` (Lane 2), `runClientSyncVal` (Lane 3), and VVL-free `runClientWithAgent` + `e2a-live` (Lane 4, **sole valid lane for FPS / host-RT performance**).
+- **Atlas & Coverage (`L4`, on-demand)**: `.\gradlew repoAtlas` before new tracks, major refactors, or reviews; `.\gradlew coverageReport` at phase/review checkpoints (`>80%` radar on Tier-1 pure logic; JaCoCo stays OFF during daily `fastTest`/`integrationTest`).

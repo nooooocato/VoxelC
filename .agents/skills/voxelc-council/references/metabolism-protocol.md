@@ -34,7 +34,7 @@ Loaded in **Phase 5** after user ruling so historical decisions neither evaporat
 
 ### Step A — Round-0 Scan (`fact-checker`)
 1. **Every Session (Topic-Scoped)**: Scan `ACTIVE.md` for entries touching `<TOPIC>` whose assumption or threshold broke (`[KILL_SWITCH_HIT]`, unlocked for council redesign) or that overlap `<TOPIC>` / list completed milestones (`[PARTIALLY_STALE]`, candidate for in-place refresh/merge).
-2. **Heavy Gear Sessions OR `ACTIVE.md >= 10` Entries (Full Sweep)**: Scan all entries in `ACTIVE.md` to also flag `[GRADUATED_TO_CI]` (100% merged on `main`, documented in `architecture-paradigms.md`, and mechanically enforced by CI).
+2. **Whole-Brain / Deep-5 Sessions OR `ACTIVE.md >= 10` Entries (Full Sweep)**: Scan all entries in `ACTIVE.md` to also flag `[GRADUATED_TO_CI]` (100% merged on `main`, documented in `architecture-paradigms.md`, and mechanically enforced by CI).
 
 ### Step B — Phase-5 User-Approved Execution (`scribe`)
 `scribe` executes **ONLY actions explicitly confirmed by the user** in Phase 3/5:

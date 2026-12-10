@@ -1,0 +1,44 @@
+---
+name: voxelc-hillclimb
+description: >-
+  Single-variable scientific optimization loop (autonomous hillclimbing) for VoxelC
+  shaders, allocators, eviction policies, and host hot paths backed by a fast outside
+  judge (VoxelCDebugCli hot-eval, ShaderStaticMetricsReportTest, or L1.5 .vctrace
+  headless replay). Use when optimizing GPU pass time, VGPR/spill counts, arena
+  fragmentation/eviction behavior, or CPU Render-Thread latency.
+---
+
+# VoxelC Single-Variable Hillclimb Loop (`voxelc-hillclimb`)
+
+Use this workflow when pushing a concrete, measurable performance or resource target (GPU pass ms, live VGPR count, arena pressure/eviction behavior, or CPU hot-path throughput) rather than guessing in prose.
+
+## 1. Choose & Freeze One Fast Outside Judge First
+
+Pick the fastest honest judge that directly measures the bottleneck (target `<= 5s` per iteration):
+
+| Optimization Target | Outside Judge Command | Key Metrics & Non-Regression Guards |
+| :--- | :--- | :--- |
+| **Live `.slang` pass ms + driver VGPRs** *(warm client running)* | `java tools/VoxelCDebugCli.java hot-eval --pass <pass> --samples 3 --append-tsv "<log>" --label <exp>` | `passMedianMs`, `passP90Ms`, `vgprs`, `spillInstructionCount == 0`, `spillOrLmemFail == false`, `newVvlErrors == 0` *(use VVL-free `runClientWithAgent` when optimizing frame/pass ms; add `--isa-pass <name>` if RenderGraph and ISA pass names differ)* |
+| **Offline `.slang` VGPR / branch / spill tuning** | `.\gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks` | `ptxas` VGPRs, `0/0` spills, SPIR-V instructions/branches (`shader-static-metrics.md`) |
+| **Streaming / Arena allocator / Eviction policy (`voxelc-core`)** | `.\gradlew replayTrace -PtraceArgs="--scenario <name> --append-tsv '<log>' --label <exp>"` | `inFrustumLod0Evictions == 0`, `admissionPauseTicks`, `maxConsecutivePauseTicks`, `peakMaxPoolUtil`, `failedUploads`, `tickMedianMs`, `tickP99Ms`, `steadyAllocBytesPerTick` |
+
+## 2. Out-of-Repo Experiment Ledger
+
+Keep the experiment log **outside the git working tree** (e.g., `$env:TEMP\voxelc-hillclimb-<topic>.tsv` or conversation scratch; quote the path inside `-PtraceArgs` if it may contain spaces) so `git status` stays clean. Record `baseline` first (2 back-to-back runs so you know the measurement noise floor!).
+
+## 3. Single-Variable Iteration Discipline
+
+Repeat for a bounded budget (e.g., 5–12 focused hypotheses):
+
+1. **One Hypothesis at a Time**: State *what* you are changing and *why* it should move the target metric. Avoid bundling unrelated tweaks in one experiment so you know what actually worked.
+2. **Measure Against the Frozen Judge**: Run the exact same judge command with `--label <short_hypothesis_id>`.
+3. **Strict Keep / Revert Rule**:
+   - **Keep**: Clear improvement above the noise floor **and** zero guardrail regressions (`0` VVL errors, `0` spills, `0` in-frustum LOD 0 evictions, passing scoped `fastTest`/`contractTest`).
+   - **Revert Immediately**: Neutral, noisy, or regressive edits get reverted right away (`git checkout -- <touched-files>`), leaving the experiment row in the TSV so you never re-test a dead end. Never stack complexity that didn't measurably pay for itself.
+
+## 4. Circuit-Breaker (Know When to Stop & Zoom Out)
+
+Stop the loop and step back to higher-level design (or escalate to the user with the TSV table) when:
+- 3+ consecutive distinct hypotheses fail to beat the noise floor (you are likely hitting a memory/driver/external ceiling rather than a local tuning issue),
+- A hardware invariant or architectural assumption turns out to be the real limiter, or
+- You hit the target cleanly — then run the broader verification gate (`.\gradlew build` + relevant `L3` GPU lane) before committing.

@@ -23,7 +23,7 @@
 
 ---
 
-## Phase 1 (`U1a`): `55-bit NodeKey`, Single-Thread `WorldSectionResidencyTable` & Seqlock `octantFullOpaque8` (`FR-1`)
+## Phase 1 (`U1a`): `55-bit NodeKey`, Single-Thread `WorldSectionResidencyTable` & Seqlock `octantFullOpaque8` (`FR-1`) [checkpoint: 223c218]
 
 *Goal: Retire the 5 split-brain residency state machines into one Render-Thread-owned authoritative table with lock-free worker neighbor certificates and clean configuration keys.*
 
@@ -33,7 +33,7 @@
 - [x] Task: Consolidate `WorldSectionResidencyTable`, MPSC + Seqlock `octantFullOpaque8`, and single-producer `WorldStreamingScheduler` (`9b6d47b`)
   - [x] Write failing L0/L2 concurrency & commutativity property tests proving: (a) arbitrary interleavings of `chunkLoad / lightReady / vclodHit / chunkUnload / gpuCommit / arenaEvict` never strand moats or overwrite `LIVE LOD 0`; (b) Render-Thread-only table mutation with MPSC worker handoff and Seqlocked side-table neighbor reads has `0` data races; (c) `octantFullOpaque8` `1 -> 0` transition dirties all 6 face neighbors; (d) `compileStartNanos` stays wired to `removeTransientBlocksInSection` alongside explicit `SectionSourceKind` (zero `0L/-1L` magic overloading)
   - [x] Evolve `ChunkResidencyTable` into `WorldSectionResidencyTable`, add MPSC + Seqlock `octantFullOpaque8` publication, migrate `VclodHorizonStreamer` to enqueue strictly through `WorldStreamingScheduler`, and physically delete `HorizonColumnTable` and `SectionCompileHooks.knownNonEmptySections`, verifying `./gradlew fastTest integrationTest` pass
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build` and `npx jscpd`, verify `ArchitectureBoundaryGuardTest`, and attach verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build` and `npx jscpd`, verify `ArchitectureBoundaryGuardTest`, and attach verification git note) (`223c218`)
 
 ---
 

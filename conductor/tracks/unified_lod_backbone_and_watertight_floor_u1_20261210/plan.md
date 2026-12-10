@@ -9,7 +9,7 @@
 
 ---
 
-## Phase 0 (`U1-0`): Watertight Visual Oracles & GC-Attributed Lane-4 Gate Calibration (`FR-0`)
+## Phase 0 (`U1-0`): Watertight Visual Oracles & GC-Attributed Lane-4 Gate Calibration (`FR-0`) [checkpoint: ebb0cd7]
 
 *Goal: Establish objective machine oracles (`0`-void / seam `ΔE` across the 5 failure scenes) and GC-attributed Lane-4 performance framing before refactoring the terrain backbone.*
 
@@ -19,7 +19,7 @@
 - [x] Task: Recalibrate Lane-4 `onePercentLowFps` with GC-pause attribution and standardized JVM flags (`-Xms8G`, `-XX:+UseCompactObjectHeaders`) (`ebb0cd7`)
   - [x] Write failing L0 tests for `E2aLiveEvaluator` verifying simultaneous reporting of raw `1% low`, GC-pause-excluded VoxelC-attributed `1% low`, `rtVoxelCP99Ms`, and `voxelcAttributedSpikesOver50Ms`
   - [x] Update `tools/E2aLiveEvaluator.java` and Lane-4 `runClientWithAgent` `vmArgs` in `voxelc-adapter/build.gradle`, verifying `./gradlew fastTest` passes
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew fastTest contractTest`, record pre-refactor baseline oracle run, and attach verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew fastTest contractTest`, record pre-refactor baseline oracle run, and attach verification git note) (`ebb0cd7`)
 
 ---
 
@@ -27,7 +27,7 @@
 
 *Goal: Retire the 5 split-brain residency state machines into one Render-Thread-owned authoritative table with lock-free worker neighbor certificates and clean configuration keys.*
 
-- [ ] Task: Introduce `55-bit NodeKey` and clean `ConfigKey` horizon/policy keys (`voxelc-api` & `voxelc-core`)
+- [~] Task: Introduce `55-bit NodeKey` and clean `ConfigKey` horizon/policy keys (`voxelc-api` & `voxelc-core`)
   - [ ] Write failing L0 unit tests (`NodeKeyTest`, `ConfigTableTest`) verifying `±30,000,000 m` coordinate round-trips across `nodeShift ∈ [0..4]`, explicit `SectionPos <-> NodeKey` conversion at adapter edges, `HORIZON_MAX_DISTANCE` (`2..2048`), `LOD_PRESET`, `HORIZON_BACKEND_MODE`, `ReloadImpact.POLICY`, and fixed `STARTUP_ONLY_MASK` at `COUNT = 64`
   - [ ] Implement `NodeKey` in `voxelc-core` and update `ConfigKey` / `ConfigTable` in `voxelc-api`, verifying `./gradlew :voxelc-api:fastTest :voxelc-core:fastTest` pass
 - [ ] Task: Consolidate `WorldSectionResidencyTable`, MPSC + Seqlock `octantFullOpaque8`, and single-producer `WorldStreamingScheduler`

@@ -70,3 +70,6 @@
 - [x] Task: Execute dual-matrix Lane-4 `e2a-live` sign-off (`runClientWithAgent` VVL OFF, `--mode warm`, `3×` consecutive green on Vanilla baseline + green on `-Dvoxelc.perfCompat=true`, verified via `verify-verdict`), Lane-1 `gpuSmoke`, Lane-2 `runClientVvl` `e2a-run` + `T0/B1–B3`, Lane-3 `runClientSyncVal`, `DebugViewMode.GEOMETRY_LOD (id=12)` / `xray` check, 4-bookmark visual check, and anti-bloat + `./gradlew repoAtlas` audit (`ec61972b..HEAD`) `66a3f8c`
   - [x] Verify all `spec.md` `FR-4` acceptance criteria pass across Lane 4 (validity + hard perf/silicon gates in `tools/E2aLiveEvaluator.java`), Lanes 1–3 (`0` visual/temporal/VVL/VMA/SyncVal errors), and codebase hygiene (`0` dead bonsai, `jscpd < 3%`, `repoAtlas` review)
 - [x] Task: Present Track E2E Verification Checklist to user (per `workflow.md` Final Phase Step 5) — user confirmed expectations and elected to perform manual review before archival (both `world_streaming_lod_v4_20261203` and `host_perf_and_streaming_stabilization_20261209` marked completed and retained unarchived) `66a3f8c`
+
+## Phase: Review Fixes
+- [x] Task: Apply review suggestions (`P3` + `P3.2` consolidated review) `76d91ce`

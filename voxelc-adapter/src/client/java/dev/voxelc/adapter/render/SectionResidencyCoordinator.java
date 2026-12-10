@@ -145,6 +145,14 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null && !closed ? arena.maxPoolUtilization() : 0.0;
     }
 
+    String arenaPoolSummary() {
+        return arena != null && !closed ? arena.poolUtilizationSummary() : "uninitialized";
+    }
+
+    long failedUploadCount() {
+        return sectionUploadController.failedUploadCount();
+    }
+
     int evictPressureIfPaused(
             long frameIndex, float[] frustumPlanes, double camX, double camY, double camZ) {
         if (arena == null || closed || !arena.isAdmissionPaused()) {

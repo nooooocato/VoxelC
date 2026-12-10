@@ -499,6 +499,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());
             out.addProperty("arenaPaused", framePipeline.gpuSession().isArenaAdmissionPaused());
             out.addProperty("arenaMaxPoolUtil", framePipeline.gpuSession().maxArenaPoolUtilization());
+            out.addProperty("arenaPools", framePipeline.gpuSession().arenaPoolSummary());
+            out.addProperty("uploadFailedCount", framePipeline.gpuSession().failedUploadCount());
+            out.addProperty("frameIndex", framePipeline.frameIndex());
         }
         out.addProperty("vanillaChunksCompiling", vanillaPending);
         out.addProperty("steadyFrames", steadyCoordinator.consecutiveSteadyFrames());

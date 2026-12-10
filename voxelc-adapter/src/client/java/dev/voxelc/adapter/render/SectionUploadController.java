@@ -48,6 +48,7 @@ final class SectionUploadController {
     private final TransientBlockRemovalNotifier transientBlockRemovalNotifier;
     private volatile SectionUploadOutcomeListener uploadOutcomeListener;
     private boolean loggedFirstSectionUpload;
+    private long failedUploadCount;
 
     SectionUploadController() {
         this(new SectionCompileHooks(), SectionUploadController::removeLiveTransientBlocks);
@@ -291,10 +292,17 @@ final class SectionUploadController {
                 .lodLevel(packed.lodLevel())
                 .build()) != null;
         notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), uploaded, false);
+        if (!uploaded) {
+            failedUploadCount++;
+        }
         if (uploaded && compileStartNanos > 0L) {
             transientBlockRemovalNotifier.removeTransientBlocksInSection(sectionNode, compileStartNanos);
         }
         return uploaded;
+    }
+
+    long failedUploadCount() {
+        return failedUploadCount;
     }
 
     private void notifyUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {

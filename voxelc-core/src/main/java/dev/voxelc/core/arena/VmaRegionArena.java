@@ -439,6 +439,20 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return pausedPoolsMask != 0;
     }
 
+    /** Returns compact per-pool utilization percentages and deferred-free queue depth for live diagnostics. */
+    public String poolUtilizationSummary() {
+        return String.format(java.util.Locale.ROOT,
+                "sec=%.3f(%d/%d) vox=%.3f gen=%.3f lgt=%.3f(%d/%d) bio=%.3f def=%d",
+                poolUtilization(EvictionPoolKind.SECTION_SLOT),
+                sectionSlotAllocator.capacity() - sectionSlotAllocator.freeSlots(), sectionSlotAllocator.capacity(),
+                poolUtilization(EvictionPoolKind.VOXEL_QUADS),
+                poolUtilization(EvictionPoolKind.GENERAL_QUADS),
+                poolUtilization(EvictionPoolKind.LIGHT_GRID_SLOT),
+                lightGridSlotAllocator.capacity() - lightGridSlotAllocator.freeSlots(), lightGridSlotAllocator.capacity(),
+                poolUtilization(EvictionPoolKind.BIOME_PALETTE_SLOT),
+                deferredFreePendingCount());
+    }
+
     private double poolUtilization(EvictionPoolKind kind) {
         int cap = poolCapacity(kind);
         return cap > 0 ? (double) (cap - poolFreeSlots(kind)) / cap : 0.0;

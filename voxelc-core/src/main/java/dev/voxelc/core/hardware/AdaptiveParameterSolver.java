@@ -330,11 +330,11 @@ public final class AdaptiveParameterSolver {
                     2_097_152, 524_288, 16_384, 4_096, 8_192);
         } else if (vram >= 12L * 1024L * 1024L * 1024L) {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    33_554_432, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
+                    33_554_432, 16_777_216, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
         } else if (vram >= VRAM_7_GIB) {
-            // 8 GB class (e.g. GTX 1070): ~832 MiB Arena V3 + 24 MiB ClipmapVolume3D = ~856 MiB << 1.8 GiB cap
+            // 8 GB class (e.g. GTX 1070): ~1.18 GiB Arena V3 + 24 MiB ClipmapVolume3D = ~1.21 GiB << 1.8 GiB cap
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    16_777_216, 4_194_304, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
+                    16_777_216, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
         } else {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
                     4_194_304, 1_048_576, 65_536, 8_192, 32_768);

@@ -44,15 +44,15 @@ final class Task43StreamingAndRotationalGuardTest {
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
         VmaBufferFactory.ArenaCapacityConfig cap = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
         assertEquals(16_777_216, cap.voxelQuadCapacity());
-        assertEquals(4_194_304, cap.generalQuadCapacity());
+        assertEquals(8_388_608, cap.generalQuadCapacity());
         assertEquals(262_144, cap.maxSectionSlots());
         assertEquals(32_768, cap.maxLightGridSlots());
         assertEquals(131_072, cap.maxBiomePaletteSlots());
 
         long totalBytes = VmaBufferFactory.totalPoolBytes(VmaBufferFactory.createDecoupledArenaPoolSpecs(cap))
                 + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES;
-        assertTrue(totalBytes <= 900L * 1024L * 1024L,
-                "8 GB Arena V3 + 24 MiB ClipmapVolume3D must stay ~856 MiB << 1.8 GiB, got " + totalBytes);
+        assertTrue(totalBytes <= VmaBufferFactory.VRAM_8GB_ARENA_AND_VOLUME_CAP_BYTES,
+                "8 GB Arena V3 + 24 MiB ClipmapVolume3D must stay <= 1.8 GiB, got " + totalBytes);
 
         ConfigTable[] layers = new ConfigTable[ConfigKey.LAYER_COUNT];
         layers[ConfigKey.LAYER_SOLVER] = ConfigTable.emptyLayer();

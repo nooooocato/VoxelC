@@ -28,6 +28,7 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.BackendProfile;
@@ -447,8 +448,11 @@ public final class ClientFramePipeline implements AutoCloseable {
                             frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
                             camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
                 } else if (!gpuSession.isArenaAdmissionPaused()
-                        && streamDriver.scheduler().residency().pressureEvictedCount() > 0) {
-                    streamDriver.scheduler().readmitPressureEvicted(64);
+                        && gpuSession.maxArenaPoolUtilization() <= (VmaRegionArena.PRESSURE_LOW_WATER - 0.03)
+                        && streamDriver.scheduler().residency().pressureEvictedCount() > 0
+                        && streamDriver.scheduler().residency().dirtyCount() <= 512
+                        && terrainCoordinator.queuedCount() == 0) {
+                    streamDriver.scheduler().readmitPressureEvicted(16);
                 }
             }
             Minecraft mc = safeMinecraft();

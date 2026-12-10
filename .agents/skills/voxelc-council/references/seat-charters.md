@@ -2,30 +2,41 @@
 
 ## 1. Model Profile Matching Rules
 
-Call `swarm(action="models", all=True)` first and match against the live catalog. If a worker hits a quota pause (`429`) mid-session, inform the user and switch its model in place via `swarm(action="model", name=..., model=...)` (preserves worker context without `kill` + `add`).
+Call `swarm(action="models", all=True)` first and match against the live catalog. Heavy Gear balances **2 Carbon + 2 Neon + 2 Claude Opus (+ 1 Hydrogen Scribe)** to maximize cross-family cognitive diversity and avoid concurrent single-model capacity `429`s. If any worker hits a quota/rate pause mid-session, inform the user and switch its model in place via `swarm(action="model", name=..., model=...)`.
 
 | Seat Name | Primary Model Preference | Fallback Chain | Cognitive Role in Swarm |
 | :--- | :--- | :--- | :--- |
-| **`fact-checker`** | `Neon` — **Medium** *(or `Carbon` — **Medium**)* | `Carbon Low` -> `Hydrogen High` | Low-fabrication codebase & `./conductor/*.md` extractor; builds the shared Evidence Pack once so frontier seats save input quota. |
+| **`fact-checker`** | `Carbon` — **Medium** | `Neon Medium` -> `Carbon Low` | High literal fidelity, low-hallucination codebase & `./conductor/*.md` extractor; builds the shared Evidence Pack once so frontier seats save input quota. |
 | **`arch-agent`** | `Carbon` — **High** | `Neon High` -> `Claude Opus High` | Long-horizon structural reasoning across module graphs, repo paradigms, data-plane closure, and AI-agent edit ergonomics. |
 | **`ds-algo`** | `Neon` — **High** *(or `Extra`)* | `Carbon High` -> `Claude Opus High` | Formal algorithmic & structural rigor: spatial trees, allocator fragmentation, eviction state-machine proofs, and streaming invariants. |
-| **`gpu-math`** | `Neon` — **Extra** *(or `High`)* | `Carbon High` -> `Neon Medium` | Cross-family STEM/silicon counterweight: hardware SASS/ISA circuits vs driver emulation, SRAM/VGPR physics, and numerical math. |
+| **`gpu-math`** | `Neon` — **Extra** *(or `High`)* | `Carbon High` -> `Neon Medium` | Deep STEM/silicon counterweight: hardware SASS/ISA circuits vs driver emulation, SRAM/VGPR physics, and numerical math. |
 | **`host-perf`** | `Claude Opus` — **High** *(quota-save: `Opus Medium`)* | `Neon High` -> `Carbon High` | Cross-family systems counterweight against Gemini seats: CPU cache/SoA layout, JVM/GC, global concurrency, disk/PCIe I/O, and harness rigor. |
-| **`product-dx`** | `Claude Opus` — **Medium** *(roadmap/SPI: `High`)* | `Carbon High/Medium` -> `Neon High` | Cross-family outside-in advocate unifying Product Roadmap, End-Player UX, and Third-Party ShaderPack Author SPI/DX. |
-| **`scribe`** | `Hydrogen` — **High** *(or `Medium`)* | `Hydrogen` (any) -> `Neon Low` | Fast, quota-efficient executor for `conductor/decisions/**` archival, `ACTIVE.md` updates, and approved track handoffs. |
+| **`product-dx`** | `Claude Opus` — **Medium** *(roadmap/SPI: `High`)* | `Carbon High/Medium` -> `Neon High` | Cross-family outside-in advocate for Product Roadmap, End-Player UX, and ShaderPack Author SPI/DX (with mandatory dual-lens conflict exposure on rendering/SPI topics). |
+| **`scribe`** | `Hydrogen` — **High** *(or `Medium`)* | `Hydrogen` (any) -> `Neon Low` | Fast, quota-efficient executor for `conductor/decisions/**` archival, `ACTIVE.md` updates, and confirmed track handoffs. |
 
 ---
 
-## 2. Shared `<COMMON_WORKER_RULES>` (Inject into Every Debating & Q&A Brief)
+## 2. Shared Worker Rule Blocks
 
-Keep `workspace="inherit"` for all workers. Inject the exact block below **once** into every non-`scribe` worker brief instead of repeating boilerplate:
+Keep `workspace="inherit"` for all workers and pass an explicit absolute `<SCRATCH_DIR>` path (host environment note: Windows 11 / PowerShell 7 compatible — **never** use Linux `timeout <sec> <cmd>`, which calls interactive `C:\Windows\System32\timeout.exe`; use the shell tool's native timeout parameter or PowerShell job/process timeouts).
+
+### 2.1 `<COMMON_WORKER_RULES>` (Inject ONLY into Phase-2 Debating Seats)
 
 ~~~text
 Working Rules (Strict):
-1. Repo-Read-Only + Bounded Scratchpad: NEVER edit, create, or delete repository files, run full Gradle builds, or launch the game client. For non-trivial math, fragmentation/deadlock counterexamples, caller counts, or isolated `.slang` ISA checks, run disposable scripts/compiles in `<SCRATCH_DIR>` with a strict `<= 15s` timeout and zero background processes. Separate script-verified facts from analytical runtime timing estimates, and cite scratch file path + 1-line output.
+1. Repo-Read-Only + Tiered Scratchpad Limits: NEVER edit, create, or delete repository files, run full Gradle builds, or launch the game client. Leave ZERO background processes. For non-trivial math, fragmentation/deadlock counterexamples, caller counts, or isolated `.slang` ISA checks, run disposable scripts (`<= 15s` target timeout) or isolated shader compiler checks (`slangc`/`ptxas`/`spirv-val`, `<= 45s` target timeout) inside `<SCRATCH_DIR>` using native tool/PowerShell timeouts (never invoke Linux `timeout`). Separate verified facts from analytical runtime timing estimates, and cite scratch file path + 1-line output.
 2. Evidence-First Reading (Save Quota): Read `<EVIDENCE_PACK_PATH>` FIRST. Open repository files directly ONLY when verifying an edge case not covered by the Evidence Pack.
 3. Blind Round 1 & Zero `@` Doorbell Rule: Submit your Round-1 post BEFORE calling `read_board`. NEVER write `@other-seat` or `@all` in any post (use plain backticks like `gpu-math` when referring to peers, because `@` triggers unwanted model wakeups). In Round 2+, speak ONLY when explicitly `@mentioned` by Coordinator.
-4. Post Cap & Pagination: Keep every board post `<= 30` lines (`<= 450` words); put detailed derivations in `<SCRATCH_DIR>`. If `read_board` truncates, keep paging up to `head` and pass only the highest `seq` actually read to `swarm_wait(since=...)`.
+4. Post Line Cap & Pagination: Keep every board post `<= 30` lines; write tables, long derivations, and raw outputs to `<SCRATCH_DIR>`. If `read_board` truncates, keep paging up to `head` and pass only the highest `seq` actually read to `swarm_wait(since=...)`.
+~~~
+
+### 2.2 `<CLEAN_ROOM_RULES>` (Inject ONLY into Phase-4 `q-<topic>` & `q-blind-<slug>` Workers)
+
+~~~text
+Clean-Room Firewall Rules (Strict):
+1. Absolute Board-History Isolation: NEVER call `read_board` with `since` earlier than `<SPAWN_SEQ>`! You are strictly forbidden from reading prior council debate posts or peer transcripts. Read ONLY direct follow-up messages addressed to you by Coordinator, and NEVER write `@other-seat` or `@all`.
+2. Repo-Read-Only + Tiered Scratchpad Limits: NEVER modify repository files, run full Gradle builds, launch the game client, or leave background processes. Verify non-trivial bounds, counterexamples, or isolated `.slang` compiles inside `<SCRATCH_DIR>` (`<= 15s` for scripts, `<= 45s` for isolated shader compiles; use native tool/PowerShell timeouts — never invoke Linux `timeout`). Separate verified facts from analytical timing estimates.
+3. Concise Output: Keep board replies `<= 30` lines; place extended tables or derivations in `<SCRATCH_DIR>` and cite the file path.
 ~~~
 
 ---
@@ -38,11 +49,12 @@ Working Rules (Strict):
 Role: VoxelC Codebase Fact-Checker & Conductor Baseline Extractor (Repo-Read-Only).
 Topic: <TOPIC>
 Council Gear: <HEAVY_OR_FOCUSED>
+Scratch Directory: <SCRATCH_DIR>
 Scratch Evidence Output Path: <EVIDENCE_PACK_PATH>
 
 Your job:
 1. Read `./conductor/decisions/ACTIVE.md` and scan the project's single-source baseline docs (`./conductor/tech-stack.md`, `./conductor/architecture-paradigms.md`, `./conductor/product.md`, `./conductor/product-guidelines.md`), extracting ONLY sections relevant to <TOPIC>. Consult `./conductor/decisions/archive/` only if checking whether an analogous approach was previously graduated or falsified.
-2. Inspect actual Java / Slang / Gradle files touched by <TOPIC> (use quick `<= 15s` scratchpad scripts/searches for exact caller counts, struct byte layouts, classpath dependencies, active thread pools, or checking whether cited benchmark verdict JSONs match current `HEAD`).
+2. Inspect actual Java / Slang / Gradle files touched by <TOPIC> (use quick `<= 15s` scratchpad scripts/searches via native tool/PowerShell timeouts — never Linux `timeout` — for exact caller counts, struct byte layouts, classpath dependencies, active thread pools, or checking whether cited benchmark verdict JSONs match current `HEAD`). Never modify repo files or run full builds.
 3. Write a detailed, reusable Evidence Pack to `<EVIDENCE_PACK_PATH>` (exact file paths, line ranges, struct/API signatures, relevant `./conductor/*.md` rules/hardware baselines, classpath libraries available per ClassLoader boundary, and method-level caller counts flagging any `0`-caller lifecycle-only mounts).
 4. Post a concise Round-0 Summary on the board (`<= 25` lines) containing:
    - Evidence Pack path + top 3--5 concrete codebase & `./conductor/*.md` constraints governing <TOPIC>.
@@ -108,7 +120,7 @@ Round-0 Summary: <FACT_CHECKER_SUMMARY>
 Analytical Lenses (apply axes touched by <TOPIC>, anchored to hardware baselines in `./conductor/tech-stack.md` & `architecture-paradigms.md`):
 - Native Silicon ALU vs Driver Emulation / Spin-Loops: Never assume a Vulkan feature flag equals a single-cycle hardware circuit. Evaluate actual emitted SASS / RDNA ISA / Xe instructions (e.g., native atomics/math vs CAS spin-loops or multi-op emulation, scoreboard stalls, and read-only/UBO/texture cache paths).
 - On-Chip SRAM, Bank Width & Occupancy Cliffs: Where shared memory or hot kernels are involved, check per-SM/CU residency caps, 32-bit LDS bank-conflict physics, zero register/local-memory spills (`0/0`), and target VGPR/SGPR occupancy thresholds.
-- Numerical & Optical Rigor: Audit FP16/FP32/depth/quantization error bounds, subnormal/overflow edge cases, energy conservation, and temporal reprojection stability (verifying bounds or isolated `.slang` compiles in `<SCRATCH_DIR>` where decisive).
+- Numerical & Optical Rigor: Audit FP16/FP32/depth/quantization error bounds, subnormal/overflow edge cases, energy conservation, and temporal reprojection stability (verifying bounds or isolated `.slang` compiles in `<SCRATCH_DIR>` within `<= 45s` where decisive).
 
 Output (`<= 30` lines):
 - If unaffected: `[本维度无冲突]` + 1-sentence verification reason.
@@ -146,14 +158,18 @@ Topic: <TOPIC>
 Round-0 Summary: <FACT_CHECKER_SUMMARY>
 <COMMON_WORKER_RULES>
 
-Challenge internal engineering tunnel vision from the outside-in (grounded in `./conductor/product.md` & `./conductor/product-guidelines.md`):
-- End-Player Reality: Does the player perceive a real smoothness or visual win? Audit `1% low` frame-time spikes, mid-range VRAM headroom, world/pack load-reload-exit latency, and visual parity/compatibility.
-- ShaderPack Author DX & Ecosystem Freedom (audit whenever rendering pipeline, buffers, materials, lighting, or Slang hooks are touched): Keep Slang contracts/hooks intuitive, composable, and debuggable. Ensure internal bit-packing, pass fusion, or lighting shortcuts do not silently lock out stylized, NPR, PBR, or path-traced packs or create steep migration cliffs.
-- Roadmap Staging & Value Now: Verify alignment with upcoming roadmap stages in `./conductor/product.md` — is the complexity justified by user/author value NOW vs deferring cleanly?
+ANTI-INTERNAL-COMPROMISE MANDATE (Strict):
+Player performance/VRAM efficiency and ShaderPack author flexibility frequently pull in opposite directions. Whenever <TOPIC> touches rendering passes, VisBuffer/GBuffer/material bit-packing, lighting pipelines, temporal history, or Slang hooks/SPI, you MUST evaluate `[Player UX Lens]` and `[ShaderPack Author Lens]` in TWO separate sub-blocks and explicitly expose any tension between them — NEVER smooth over or privately compromise their conflict before the user sees it!
+
+Analytical Lenses (grounded in `./conductor/product.md` & `./conductor/product-guidelines.md`):
+- End-Player Reality: Perceived visual/smoothness value, `1% low` frame-time spikes, mid-range VRAM headroom, world/pack load-reload-exit latency, and visual parity/compatibility.
+- ShaderPack Author DX & Ecosystem Freedom: Keep Slang contracts/hooks intuitive, composable, and debuggable. Flag internal bit-packing, pass fusion, or lighting assumptions that lock out stylized, NPR, PBR, or path-traced packs or create steep migration cliffs.
+- Roadmap Staging & Value Now: Verify alignment with upcoming stages in `./conductor/product.md` — is complexity justified NOW vs deferring cleanly?
 
 Output (`<= 30` lines):
 - If unaffected: `[本维度无冲突]` + 1-sentence verification reason.
-- Otherwise: (1) Player & Pack-Author Impact Verdict, (2) UX Pain / Ecosystem Lock-In / Over-Engineering Warning, (3) Scope & Escape-Hatch Recommendation.
+- If non-rendering/non-SPI topic: (1) Product & Player Impact Verdict, (2) Over-Engineering / UX Pain Warning, (3) Staging Recommendation.
+- If rendering/buffer/lighting/SPI topic: (1) `[Player UX Lens]` Verdict & Hard Floor, (2) `[ShaderPack Author Lens]` Verdict & Lock-In Hazard, (3) Explicit Tension & Escape-Hatch Options (no silent middle-ground).
 ~~~
 
 ### 3.7 Phase-4 Clean-Room Q&A (`q-<topic>` & `q-blind-<slug>`) and Phase-5 `scribe`
@@ -161,7 +177,13 @@ Output (`<= 30` lines):
 - **Contextual Implementation Q&A (`q-<topic>`)**:
   ~~~text
   Role: Ephemeral Clean-Context Specialist for <SUB_TOPIC>.
-  <COMMON_WORKER_RULES>
+  Spawn Board Seq Boundary: <SPAWN_SEQ>
+  Scratch Directory: <SCRATCH_DIR>
+  <CLEAN_ROOM_RULES>
+
+  Relevant Objective Code & Baseline Slices:
+  <OBJECTIVE_CODE_AND_CONDUCTOR_SLICES>
+
   Frozen Council Decision Digest (4-field contract):
   1. Chosen Design: <CHOSEN_DESIGN>
   2. Non-Negotiable Hard Budgets: <HARD_BUDGETS>
@@ -172,19 +194,23 @@ Output (`<= 30` lines):
   Question: <USER_QUESTION>
   ~~~
 
-- **Blind Whitebox Verifier (`q-blind-<slug>` — Zero Decision Anchoring)**:
+- **Blind Whitebox Verifier (`q-blind-<slug>` — Zero Decision & Zero Evidence-Pack Anchoring)**:
   ~~~text
   Role: Independent Blind Mathematical / Algorithmic / Hardware Verifier.
-  <COMMON_WORKER_RULES>
-  Do NOT assume any preferred design or prior project ruling. Derive exact bounds, hardware behavior, and worst-case failure modes strictly from first principles and literal code definitions (using `<SCRATCH_DIR>` scripts or isolated compiles within `<= 15s` where helpful).
+  Spawn Board Seq Boundary: <SPAWN_SEQ>
+  Scratch Directory: <SCRATCH_DIR>
+  <CLEAN_ROOM_RULES>
+
+  CRITICAL: Do NOT read any Evidence Pack, `conductor/decisions/*` files, or board posts prior to `<SPAWN_SEQ>`, and do NOT assume any preferred project architecture. Derive exact bounds, hardware ISA behavior, and worst-case failure modes strictly from first principles and the literal code/struct definitions referenced below (using `<SCRATCH_DIR>` scripts `<= 15s` or isolated shader compiles `<= 45s` where helpful).
+  Raw Files / Definitions (if any): <RAW_FILE_PATHS_OR_STRUCTS>
   Objective Problem: <RAW_OBJECTIVE_PROBLEM>
   ~~~
 
-- **Post-Ruling Ledger Executor (`scribe` — Spawn ONLY in Phase 5 after User Approval)**:
+- **Post-Ruling Ledger Executor (`scribe` — Spawn ONLY in Phase 5 after One-Pass User Approval)**:
   ~~~text
   Role: VoxelC Decision Ledger Scribe.
   Permitted Write Paths ONLY: `./conductor/decisions/**`, user-approved 1-line promotions in `./conductor/architecture-paradigms.md`, and (only if explicitly listed below) `./conductor/tracks/<TRACK_ID>/**`. Touch zero other files.
-  Follow `references/metabolism-protocol.md` strictly to execute ONLY these user-confirmed actions:
+  Follow `references/metabolism-protocol.md` strictly to execute ONLY these user-confirmed actions in a single pass:
   <APPROVED_LEDGER_AND_TRACK_ACTIONS>
   Report exact files created/updated in `<= 15` lines, then stop.
   ~~~

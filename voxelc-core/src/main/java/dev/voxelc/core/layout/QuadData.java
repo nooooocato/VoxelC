@@ -59,6 +59,8 @@ public record QuadData(
     public static final int FLAG_CENTER_OCCLUDED = 1 << 16;
     /** {@code word1} bit 17: enables far-field / top-down {@code +Y} flora-splat blending. */
     public static final int FLAG_FLORA_SPLAT = 1 << 17;
+    /** {@code word1} bit 17 dual-use on horizontal macro side faces ({@code LOD >= 1}): extends {@code v = 0} section floor downward skirt by 1 macro cell. */
+    public static final int FLAG_FLOOR_SKIRT_DOWN = FLAG_FLORA_SPLAT;
     /** {@code word1[21:18]} shift for 4-bit {@code topDrop4} ({@code topDrop3 | (fluidInset << 3)}). */
     public static final int TOP_DROP4_SHIFT = 18;
     /** 4-bit mask for {@code topDrop4}. */

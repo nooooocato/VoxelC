@@ -1,0 +1,235 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Property & contract tests for Phase 3 ({@code U1c}) {@link CompiledLodPolicyTable},
+ * CE-1/CE-2/CE-4 watertight {@code LOD 0 <-> LOD 1} culling & skirts, and {@code LOD 1}
+ * {@code C(6,2)} SWAR {@code visibilityMask} ({@code FR-3}).
+ */
+class WatertightSeamPropertyTest {
+
+    private static final int STONE = 1;
+    private static final int GRASS = 2;
+    private static final int WATER = 3;
+    private static final int LEAVES = 4;
+
+    private static BlockStateDescriptorTable descriptorTable() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        b.set(STONE, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0, 0xFF888888, 0f, 0f);
+        b.set(GRASS, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask()
+                | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask(), 0, 0, 1.0f, 12, 13, 0, 0xFF909090, 0f, 0f);
+        b.set(WATER, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 0.74f, 11, 11, 0, 0xFFB8B8B8, 0f, 0f);
+        b.set(LEAVES, BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.65f, 14, 14, 0, 0xFF77AA55, 0f, 0f);
+        return b.build();
+    }
+
+    @Test
+    void compiledLodPolicyTableExposesEightRowsWithOnlyLod0AndLod1ActiveInU1() {
+        CompiledLodPolicyTable policy = CompiledLodPolicyTable.u1Default();
+        assertEquals(8, policy.tierCount());
+        assertEquals(1, policy.maxActiveLod());
+
+        CompiledLodPolicyTable.TierPolicy r0 = policy.tier(0);
+        assertEquals(CompiledLodPolicyTable.LodTier.LOD0, r0.tier());
+        assertTrue(r0.activeInRuntime());
+        assertEquals(CompiledLodPolicyTable.Representation.LIVE_HYBRID, r0.representation());
+        assertEquals(0, r0.nodeShift());
+        assertEquals(1, r0.cellDimMeters());
+
+        CompiledLodPolicyTable.TierPolicy r1 = policy.tier(1);
+        assertEquals(CompiledLodPolicyTable.LodTier.LOD1, r1.tier());
+        assertTrue(r1.activeInRuntime());
+        assertEquals(CompiledLodPolicyTable.Representation.BAKED_VOXEL, r1.representation());
+        assertEquals(0, r1.nodeShift());
+        assertEquals(2, r1.cellDimMeters());
+
+        for (int lod = 2; lod < 8; lod++) {
+            assertFalse(policy.tier(lod).activeInRuntime(), "LOD " + lod + " must remain inactive in U1");
+        }
+    }
+
+    @Test
+    void boundaryThinSolidOverhangSurvivesBelowQuarterFillAndSuppressesFluidInsetOnSixFaces() {
+        BlockStateDescriptorTable table = descriptorTable();
+        Random rng = new Random(0x5EED_C0DE_1L);
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+
+        for (int face = 0; face < 6; face++) {
+            int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+            int bx = (face == 0) ? 15 : (face == 1 ? 0 : 8);
+            int by = (face == 2) ? 15 : (face == 3 ? 0 : 8);
+            int bz = (face == 4) ? 15 : (face == 5 ? 0 : 8);
+            // Single 1x1x1 solid voxel touching the outer boundary slice -> solidFill = 1/8 = 0.125 < 0.25!
+            states[VoxelSectionSnapshot.index(bx, by, bz)] = STONE;
+            // Fill the opposite interior voxel of the same macro cell with leaves to test winner-channel clamping.
+            int ox = bx ^ 1;
+            int oy = by ^ 1;
+            int oz = bz ^ 1;
+            if ((face == 2 && by == 15) || (face != 2 && face != 3)) {
+                states[VoxelSectionSnapshot.index(ox, oy, oz)] = LEAVES;
+            }
+            VoxelSectionSnapshot snap = VoxelSectionSnapshot.withNeighborOctants(
+                    0, 4, 0, 1L, 1L, false, 0x3F, true, states, skyLit,
+                    new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+            MacroVoxelDownsampler.DownsampledSection sec =
+                    MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 1, table, 0xFF45B040);
+            assertTrue(hasQuadInDirection(sec, QuadDirection.values()[face]),
+                    "CE-1 boundary thin solid touching face " + face + " must survive with < 0.25 solidFill");
+        }
+
+        // Mixed boundary cell with water at y=0 and solid anchor at y=1 -> effectiveMaxY=1 and fluidInset suppressed!
+        int[] halo = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int trial = 0; trial < 10; trial++) {
+            Arrays.fill(halo, 0);
+            int mz = rng.nextInt(8);
+            halo[VoxelSectionSnapshot.index(15, 14, mz * 2)] = WATER;
+            halo[VoxelSectionSnapshot.index(15, 15, mz * 2)] = STONE;
+            VoxelSectionSnapshot mixedSnap = VoxelSectionSnapshot.withNeighborOctants(
+                    0, 4, 0, 1L, 1L, false, 0x3F, true, halo, skyLit,
+                    new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+            MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                    mixedSnap, 1, table, 0xFF45B040, 0xFF2D8A2E, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+            int idx = grid.index(7, 7, mz);
+            assertTrue(grid.isSolid(idx));
+            assertEquals(0, grid.topDrop4(idx),
+                    "Boundary cell with maxBoundarySolidY >= effectiveMaxY must clamp topDrop=0 and disable fluidInset");
+        }
+    }
+
+    @Test
+    void sectionFloorAndUnloadedBordersEmitDownwardSkirtsAndRejectOneBlockHaloFalseCulling() {
+        BlockStateDescriptorTable table = descriptorTable();
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+
+        // CE-2: Unloaded +X neighbor (residentCardinalMask = 0) with exposed cliff at my = 0 (v = 0, Y=16*sy)
+        int[] cliff = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 12; x < 16; x++) {
+                for (int y = 0; y < 2; y++) {
+                    cliff[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot floorCliffSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0, true, cliff, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+        MacroVoxelDownsampler.DownsampledSection floorSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(floorCliffSnap, 1, table, 0xFF45B040);
+        boolean sawFloorSkirtFlag = false;
+        for (int i = 0; i < floorSec.quadCount(); i++) {
+            int w0 = floorSec.packedVoxelQuads()[i * 2];
+            int w1 = floorSec.packedVoxelQuads()[i * 2 + 1];
+            QuadData q = QuadData.unpack(w0, w1);
+            if (q.direction() == QuadDirection.EAST && q.y() == 0 && (w1 & QuadData.FLAG_FLOOR_SKIRT_DOWN) != 0) {
+                sawFloorSkirtFlag = true;
+            }
+        }
+        assertTrue(sawFloorSkirtFlag,
+                "CE-2: v=0 exposed outer rim on unloaded/resident border must emit downward floor skirt flag");
+
+        // CE-4: 1-block thick stone wall in neighbor halo (x=16) with neighbor octantFullOpaque8 == 0 MUST NOT cull LOD 1!
+        int[] haloWall = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 14; x < 17; x++) {
+                    haloWall[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot partialNbSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, haloWall, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[]{0, 0, 0, 0, 0, 0});
+        MacroVoxelDownsampler.DownsampledSection partialNbSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(partialNbSnap, 1, table, 0xFF45B040);
+        assertTrue(hasQuadInDirection(partialNbSec, QuadDirection.EAST),
+                "CE-4: neighbor octantFullOpaque8 == 0 must prevent 1-block halo culling of outer LOD 1 face");
+
+        // When neighbor EAST has all 8 octants 100% opaque (0xFF), outer EAST solid faces ARE culled!
+        VoxelSectionSnapshot fullNbSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, haloWall, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[]{0xFF, 0, 0, 0, 0, 0});
+        MacroVoxelDownsampler.DownsampledSection fullNbSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(fullNbSnap, 1, table, 0xFF45B040);
+        assertFalse(hasQuadInDirection(fullNbSec, QuadDirection.EAST),
+                "Neighbor with octantFullOpaque8 == 0xFF must cull outer EAST solid face");
+    }
+
+    @Test
+    void lod1ComputesRealC62VisMaskAndDoesNotCullSeabedBelowWater() {
+        BlockStateDescriptorTable table = descriptorTable();
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+
+        // Sealed opaque stone wall at x = 6..9 bisecting EAST and WEST open caves in LOD 1 (with open floor/sky sealed)
+        int[] caveStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int y = 0; y < 16; y++) {
+                for (int x = 6; x < 10; x++) {
+                    caveStates[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot wallSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, caveStates, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+        MacroVoxelDownsampler.DownsampledSection wallSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(wallSnap, 1, table, 0xFF45B040);
+        assertFalse(SectionVisibilityBuilder.canSeeThrough(wallSec.visibilityMask(), 0, 1),
+                "LOD 1 solid central slab must compute C(6,2) SWAR visibilityMask blocking EAST<->WEST");
+
+        // Water layer y=12..13 above stone seabed y=0..11 with air at y=14..16 (topHaloHasFluid = false!)
+        int[] pondStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 12; y++) {
+                    pondStates[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+                for (int y = 12; y < 14; y++) {
+                    pondStates[VoxelSectionSnapshot.index(x, y, z)] = WATER;
+                }
+            }
+        }
+        VoxelSectionSnapshot pondSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, pondStates, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+        MacroVoxelDownsampler.DownsampledSection pondSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(pondSnap, 1, table, 0xFF45B040);
+        int upQuads = 0;
+        for (int i = 0; i < pondSec.quadCount(); i++) {
+            QuadData q = QuadData.unpack(pondSec.packedVoxelQuads()[i * 2], pondSec.packedVoxelQuads()[i * 2 + 1]);
+            if (q.direction() == QuadDirection.UP) {
+                upQuads++;
+            }
+        }
+        assertTrue(upQuads >= 2,
+                "Seabed UP face underneath LOD 1 water must NOT be culled when topHaloHasFluid=false (got " + upQuads + ")");
+    }
+
+    private static boolean hasQuadInDirection(MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir) {
+        for (int i = 0; i < sec.quadCount(); i++) {
+            QuadData q = QuadData.unpack(sec.packedVoxelQuads()[i * 2], sec.packedVoxelQuads()[i * 2 + 1]);
+            if (q.direction() == dir) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

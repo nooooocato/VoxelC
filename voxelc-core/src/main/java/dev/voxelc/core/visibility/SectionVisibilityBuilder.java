@@ -180,6 +180,62 @@ public final class SectionVisibilityBuilder {
             }
         }
 
+        return floodOpenBitset(open, scratch.comp);
+    }
+
+    /**
+     * Computes the unified {@code C(6,2)} 15-bit visibility mask for a coarse macro cell grid
+     * ({@code cellsPerAxis ∈ {2, 4, 8, 16}}, e.g. {@code 8^3} for {@code LOD 1}) using the shared
+     * 512-byte SWAR flood-fill kernel.
+     */
+    public static short buildFromCellOpaque(int cellsPerAxis, boolean[] cellOpaque) {
+        Objects.requireNonNull(cellOpaque, "cellOpaque");
+        if (cellsPerAxis <= 0 || (16 % cellsPerAxis) != 0) {
+            throw new IllegalArgumentException("Unsupported cellsPerAxis=" + cellsPerAxis);
+        }
+        int cellDim = 16 / cellsPerAxis;
+        int totalCells = cellsPerAxis * cellsPerAxis * cellsPerAxis;
+        int opaqueCount = 0;
+        for (int i = 0; i < totalCells; i++) {
+            if (cellOpaque[i]) {
+                opaqueCount++;
+            }
+        }
+        if (opaqueCount == 0) {
+            return ALL_VISIBLE;
+        }
+        if (opaqueCount >= totalCells) {
+            return NONE_VISIBLE;
+        }
+
+        FloodScratch scratch = SCRATCH.get();
+        long[] open = scratch.open;
+        Arrays.fill(open, 0L);
+        int cellXMask = (1 << cellDim) - 1;
+        for (int my = 0; my < cellsPerAxis; my++) {
+            int y0 = my * cellDim;
+            for (int mz = 0; mz < cellsPerAxis; mz++) {
+                int z0 = mz * cellDim;
+                int rowBase = (my * cellsPerAxis + mz) * cellsPerAxis;
+                for (int mx = 0; mx < cellsPerAxis; mx++) {
+                    if (cellOpaque[rowBase + mx]) {
+                        continue;
+                    }
+                    int xBits = cellXMask << (mx * cellDim);
+                    for (int dy = 0; dy < cellDim; dy++) {
+                        int yBase = (y0 + dy) << 2;
+                        for (int dz = 0; dz < cellDim; dz++) {
+                            int z = z0 + dz;
+                            open[yBase + (z >>> 2)] |= ((long) xBits) << ((z & 3) << 4);
+                        }
+                    }
+                }
+            }
+        }
+        return floodOpenBitset(open, scratch.comp);
+    }
+
+    private static short floodOpenBitset(long[] open, long[] comp) {
         int resultMask = 0;
         boolean useVectorApi = VectorApiSupport.isAvailable();
         for (int w = 0; w < WORDS; w++) {

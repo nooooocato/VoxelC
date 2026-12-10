@@ -213,6 +213,19 @@ public final class SubchunkExtractor {
         }
 
         /**
+         * Cached Band-2 {@code octantFullOpaque8} mask {@code [0..255]} along {@code dir}, or
+         * {@code -1} when unavailable. Used on {@code LOD 0} perimeter sections to cull buried faces
+         * without erasing exposed unloaded cliffs.
+         */
+        default int neighborOctantFullOpaque8(QuadDirection dir) {
+            return -1;
+        }
+
+        /** Publishes the computed {@code 8-bit octantFullOpaque8} certificate from Pass 1 back to residency SSOT. */
+        default void onOctantFullOpaque8Computed(byte octantMask8) {
+        }
+
+        /**
          * Optional native fluid quad extraction hook (e.g. delegating directly to Minecraft 26.3's
          * {@code FluidRenderer}). Returns {@code true} if handled natively, or {@code false} to
          * fall back to {@link FluidQuadExtractor}.
@@ -778,62 +791,66 @@ public final class SubchunkExtractor {
             }
         }
 
-        sealUnloadedHorizontalBorders(source.residentNeighborMask(), solidOpaque, aoSolid, lightBlocking);
+        applyUnloadedOctantHaloOcclusion(source, scratch.coreScratch, solidOpaque, aoSolid, lightBlocking);
         scratch.coreScratch.computeSwarAndBricks();
+        source.onOctantFullOpaque8Computed(scratch.coreScratch.octantFullOpaque8);
         PhysicalCutoutLodClassifier.computeShellDepthField(volumetricCutout, scratch.shellDepth);
         PhysicalCutoutLodClassifier.computeVineChainMetrics(
                 vineCore, scratch.vineRankFromTop, scratch.vineBelowCount);
         return solidVoxelCount;
     }
 
-    private static void sealUnloadedHorizontalBorders(
-            int residentNeighborMask,
+    private static void applyUnloadedOctantHaloOcclusion(
+            SubchunkSource source,
+            SectionExtractScratch coreScratch,
             boolean[] solidOpaque,
             boolean[] aoSolid,
             boolean[] lightBlocking
     ) {
-        int horizMask = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5);
-        if ((residentNeighborMask & horizMask) == horizMask) {
+        int residentMask = source.residentNeighborMask();
+        if ((residentMask & 0x3F) == 0x3F) {
             return;
         }
-        if ((residentNeighborMask & (1 << 0)) == 0) {
-            sealHorizontalBorderPlane(true, 15, 16, solidOpaque, aoSolid, lightBlocking);
-        }
-        if ((residentNeighborMask & (1 << 1)) == 0) {
-            sealHorizontalBorderPlane(true, 0, -1, solidOpaque, aoSolid, lightBlocking);
-        }
-        if ((residentNeighborMask & (1 << 4)) == 0) {
-            sealHorizontalBorderPlane(false, 15, 16, solidOpaque, aoSolid, lightBlocking);
-        }
-        if ((residentNeighborMask & (1 << 5)) == 0) {
-            sealHorizontalBorderPlane(false, 0, -1, solidOpaque, aoSolid, lightBlocking);
+        QuadDirection[] dirs = QuadDirection.values();
+        for (int d = 0; d < 6; d++) {
+            if ((residentMask & (1 << d)) != 0) {
+                continue;
+            }
+            int octMask = source.neighborOctantFullOpaque8(dirs[d]);
+            if (octMask > 0) {
+                applyOctantHaloFace(d, octMask, coreScratch, solidOpaque, aoSolid, lightBlocking);
+            }
         }
     }
 
-    private static void sealHorizontalBorderPlane(
-            boolean alongX,
-            int innerCoord,
-            int haloCoord,
+    private static void applyOctantHaloFace(
+            int d,
+            int octMask,
+            SectionExtractScratch coreScratch,
             boolean[] solidOpaque,
             boolean[] aoSolid,
             boolean[] lightBlocking
     ) {
-        for (int y = -1; y <= 15; y++) {
-            for (int u = 0; u < 16; u++) {
-                int innerNow = alongX
-                        ? VoxelCoords.paddedIndex(innerCoord, y, u)
-                        : VoxelCoords.paddedIndex(u, y, innerCoord);
-                int innerUp = alongX
-                        ? VoxelCoords.paddedIndex(innerCoord, y + 1, u)
-                        : VoxelCoords.paddedIndex(u, y + 1, innerCoord);
-                if (solidOpaque[innerNow] && solidOpaque[innerUp]) {
-                    int halo = alongX
-                            ? VoxelCoords.paddedIndex(haloCoord, y, u)
-                            : VoxelCoords.paddedIndex(u, y, haloCoord);
-                    solidOpaque[halo] = true;
-                    aoSolid[halo] = true;
-                    lightBlocking[halo] = true;
+        for (int a = 0; a < 16; a++) {
+            for (int b = 0; b < 16; b++) {
+                int hx, hy, hz, ox, oy, oz;
+                switch (d) {
+                    case 0 -> { hx = 16; hy = a; hz = b; ox = 0; oy = a >>> 3; oz = b >>> 3; }
+                    case 1 -> { hx = -1; hy = a; hz = b; ox = 1; oy = a >>> 3; oz = b >>> 3; }
+                    case 2 -> { hx = b; hy = 16; hz = a; ox = b >>> 3; oy = 0; oz = a >>> 3; }
+                    case 3 -> { hx = b; hy = -1; hz = a; ox = b >>> 3; oy = 1; oz = a >>> 3; }
+                    case 4 -> { hx = b; hy = a; hz = 16; ox = b >>> 3; oy = a >>> 3; oz = 0; }
+                    default -> { hx = b; hy = a; hz = -1; ox = b >>> 3; oy = a >>> 3; oz = 1; }
                 }
+                int oct = (oy << 2) | (oz << 1) | ox;
+                if (((octMask >>> oct) & 1) == 0) {
+                    continue;
+                }
+                int idx = VoxelCoords.paddedIndex(hx, hy, hz);
+                solidOpaque[idx] = true;
+                aoSolid[idx] = true;
+                lightBlocking[idx] = true;
+                coreScratch.markSolidInRow(hx, hy, hz);
             }
         }
     }

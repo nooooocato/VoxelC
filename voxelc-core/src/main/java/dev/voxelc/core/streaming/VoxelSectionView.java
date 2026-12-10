@@ -20,4 +20,12 @@ public interface VoxelSectionView {
 
     /** Returns the maximum sky light nibble {@code [0..15]} across interior {@code [0..15]^3} plus {@code +Y} ceiling {@code ly=16}. */
     int maxSkyLightWithTopHalo();
+
+    /**
+     * Returns the cached neighbor {@code octantFullOpaque8} bitmask ({@code 0..255}) along canonical
+     * direction {@code dir ∈ [0..5]}, or {@code -1} when explicit neighbor octants are unavailable.
+     */
+    default int neighborOctantFullOpaque8(int dir) {
+        return -1;
+    }
 }

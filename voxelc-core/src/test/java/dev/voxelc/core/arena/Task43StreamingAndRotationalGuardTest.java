@@ -170,16 +170,16 @@ final class Task43StreamingAndRotationalGuardTest {
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 64)) {
             // Camera at (8, 8, 8) looking -Z; place a solid ceiling/wall blocking cave BFS to section (0, 0, -4)
             // plus a section just outside the tight north plane at z=+10m (within +16m inflated frustum!).
-            for (int x = -1; x <= 1; x++) {
-                for (int y = -1; y <= 1; y++) {
-                    arena.uploadSection(SectionUploadPayload.builder(
-                                    new VmaRegionArena.SectionKey(x, y, -2), 1L, _ -> true, _ -> 2)
-                            .visibilityMask(SectionVisibilityBuilder.NONE_VISIBLE).build());
-                }
-            }
+            // Seal (0, 0, -4) inside its 6 immediate rock neighbors so no non-monotonic path leaks in under-roof mode
             int occludedNearLod0 = arena.uploadSection(SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(0, 0, -4), 1L, _ -> true, _ -> 4)
                     .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE).build()).sectionSlot();
+            int[][] cubeFaces = {{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}};
+            for (int[] d : cubeFaces) {
+                arena.uploadSection(SectionUploadPayload.builder(
+                                new VmaRegionArena.SectionKey(d[0], d[1], -4 + d[2]), 1L, _ -> true, _ -> 2)
+                        .visibilityMask(SectionVisibilityBuilder.NONE_VISIBLE).build());
+            }
 
             float[] northOnlyPlanes = new float[24];
             for (int i = 0; i < 6; i++) {
@@ -188,16 +188,21 @@ final class Task43StreamingAndRotationalGuardTest {
             northOnlyPlanes[2] = -1.0f;
             northOnlyPlanes[3] = 0.0f; // -z >= 0
 
+            // Place a solid roof ceiling at sy=1..2 so underground camera tests portal BFS cleanly,
+            // while open-sky cameras (camY = 40) emit in-frustum sections unconditionally even at omega=0.
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(0, 1, 0), 1L, _ -> true, _ -> 2)
+                    .visibilityMask(SectionVisibilityBuilder.NONE_VISIBLE).build());
             SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
             int[] out = new int[64];
-            // Stationary (omega=0): occludedNearLod0 is culled by cave BFS and pruned by chebXz <= bfsMaxDistance
-            int slowCount = traverser.traverse(arena, CameraView.of(8, 8, 8, northOnlyPlanes, 8, 16, false, false, 0.0f), out);
-            assertFalse(contains(out, slowCount, occludedNearLod0));
+            // Under solid roof: occludedNearLod0 is culled by conservative portal BFS regardless of omega!
+            int underRoofCount = traverser.traverse(arena, CameraView.of(8, 8, 8, northOnlyPlanes, 8, 16, false, false, 120.0f), out);
+            assertFalse(contains(out, underRoofCount, occludedNearLod0));
 
-            // Fast rotation (omega=120 deg/s > 45 deg/s): bypasses lod==0 && chebXz<=bfsMaxDistance prune -> zero holes!
-            int fastCount = traverser.traverse(arena, CameraView.of(8, 8, 8, northOnlyPlanes, 8, 16, false, false, 120.0f), out);
-            assertTrue(contains(out, fastCount, occludedNearLod0),
-                    "Fast rotation (>45 deg/s) must bypass near LOD 0 BFS prune to eliminate rotational holes");
+            // Open-sky (no roof above camera): retires CPU cave BFS so occludedNearLod0 emits unconditionally -> zero rotational holes!
+            int openSkyCount = traverser.traverse(arena, CameraView.of(8, 40, 8, northOnlyPlanes, 8, 16, false, false, 0.0f), out);
+            assertTrue(contains(out, openSkyCount, occludedNearLod0),
+                    "Open-sky must emit in-frustum sections without rotational bypass hacks");
 
             // Scheduler rotational priority: under |omega| > 30 deg/s, in-frustum section beats closer out-of-frustum section
             WorldStreamingScheduler scheduler = new WorldStreamingScheduler();

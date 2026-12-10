@@ -37,6 +37,7 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
     private final int[] blockStateIds;
     private final byte[] packedLight;
     private final int[] biomeIds;
+    private final int[] neighborOctantMasks;
 
     public VoxelSectionSnapshot(
             int sectionX,
@@ -66,6 +67,44 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
             byte[] packedLight,
             int[] biomeIds
     ) {
+        this(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
+                residentCardinalMask, authoritativeSkyLight, blockStateIds, packedLight, biomeIds, null);
+    }
+
+    /** Creates a {@link VoxelSectionSnapshot} with explicit 6-face neighbor {@code octantFullOpaque8} certificates. */
+    public static VoxelSectionSnapshot withNeighborOctants(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long worldEpoch,
+            long generation,
+            boolean centerOnlyAir,
+            int residentCardinalMask,
+            boolean authoritativeSkyLight,
+            int[] blockStateIds,
+            byte[] packedLight,
+            int[] biomeIds,
+            int[] neighborOctantMasks
+    ) {
+        return new VoxelSectionSnapshot(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
+                residentCardinalMask, authoritativeSkyLight, blockStateIds, packedLight, biomeIds,
+                neighborOctantMasks != null ? neighborOctantMasks.clone() : new int[6]);
+    }
+
+    private VoxelSectionSnapshot(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long worldEpoch,
+            long generation,
+            boolean centerOnlyAir,
+            int residentCardinalMask,
+            boolean authoritativeSkyLight,
+            int[] blockStateIds,
+            byte[] packedLight,
+            int[] biomeIds,
+            int[] neighborOctantMasks
+    ) {
         Objects.requireNonNull(blockStateIds, "blockStateIds");
         Objects.requireNonNull(packedLight, "packedLight");
         Objects.requireNonNull(biomeIds, "biomeIds");
@@ -92,6 +131,10 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
         this.blockStateIds = blockStateIds;
         this.packedLight = packedLight;
         this.biomeIds = biomeIds;
+        if (neighborOctantMasks != null && neighborOctantMasks.length < 6) {
+            throw new IllegalArgumentException("neighborOctantMasks must have >= 6 entries");
+        }
+        this.neighborOctantMasks = neighborOctantMasks;
     }
 
     /**
@@ -160,6 +203,14 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
     @Override
     public int residentCardinalMask() {
         return residentCardinalMask;
+    }
+
+    @Override
+    public int neighborOctantFullOpaque8(int dir) {
+        if (neighborOctantMasks == null || dir < 0 || dir >= 6) {
+            return -1;
+        }
+        return neighborOctantMasks[dir] & 0xFF;
     }
 
     /** Returns {@code true} when {@link #packedLight} holds authoritative sky light from a sky-lit dimension. */

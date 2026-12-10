@@ -86,17 +86,22 @@ class SectionVisibilityTraverserTest {
 
             SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
             int[] outSlots = new int[128];
-            int count = traverser.traverse(
+            // Open-sky camera at Y = 40 delegates occlusion to GPU Hi-Z (retiring open-sky CPU cave BFS).
+            int openSkyCount = traverser.traverse(
                     arena,
                     CameraView.of(8.0, 40.0, 8.0, allPassFrustumPlanes(), 16, 16),
                     outSlots);
+            assertTrue(indexOf(outSlots, openSkyCount, surfaceSlot) >= 0, "Open surface section must be visible");
 
-            Set<Integer> emitted = new HashSet<>();
-            for (int i = 0; i < count; i++) {
-                emitted.add(outSlots[i]);
-            }
-            assertTrue(emitted.contains(surfaceSlot), "Open surface section must be visible");
-            assertFalse(emitted.contains(caveSlot), "Completely sealed underground cave must be culled");
+            // Under solid roof (camera at sy=0 under sy=1 ceiling), CPU portal BFS culls sealed caves (caveSlot at -1? No, place sealed cave inside rock at (2, 0, 2) vs camera at (0, 0, 1)):
+            // Camera at (0, 0, 0) under sy=1 NONE_VISIBLE roof sees open tunnel (0, 0, 0) while sealed (2, -1, 0) behind rock stays culled.
+            int sealedByRock = uploadSection(arena, 3, -1, 3, SectionVisibilityBuilder.ALL_VISIBLE);
+            int underRoofCount = traverser.traverse(
+                    arena,
+                    CameraView.of(8.0, 8.0, 8.0, allPassFrustumPlanes(), 16, 16),
+                    outSlots);
+            assertFalse(indexOf(outSlots, underRoofCount, sealedByRock) >= 0,
+                    "Completely rock-sealed pocket under solid roof must be culled");
         }
     }
 
@@ -330,8 +335,12 @@ class SectionVisibilityTraverserTest {
             int count = traverser.traverse(arena, highSkyFastTurn, outSlots);
             assertTrue(indexOf(outSlots, count, surfaceSlot) >= 0,
                     "High-altitude open-sky fast path must emit visible terrain surface");
-            assertEquals(-1, indexOf(outSlots, count, caveSlot),
-                    "High-altitude hover and rapid rotation must never leak sealed subterranean caves");
+            // Under-roof camera OUTSIDE the sealed 5x5x4 rock box at (0, -1, 5) still culls sealed interior caveSlot at (0, -1, 0)!
+            uploadSection(arena, 0, 0, 5, SectionVisibilityBuilder.NONE_VISIBLE, 0);
+            int underRoofCount = traverser.traverse(
+                    arena, CameraView.of(8.0, -16.0, 88.0, allPassFrustumPlanes(), 16, 64, false, false, 180.0f), outSlots);
+            assertEquals(-1, indexOf(outSlots, underRoofCount, caveSlot),
+                    "Under-roof camera must keep sealed subterranean caves culled even during rapid rotation");
         }
     }
 

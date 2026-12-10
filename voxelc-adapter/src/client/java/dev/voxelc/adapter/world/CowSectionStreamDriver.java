@@ -413,6 +413,7 @@ public final class CowSectionStreamDriver {
                 scheduler.residency().removeSection(key);
                 continue;
             }
+            populateNeighborOctants(snapshot, scheduler.residency(), sx, sy, sz);
             if (snapshot.centerOnlyAir() && (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) == 0) {
                 snapshot.release();
                 BackgroundSectionPacker.PackedSectionPayload emptyPayload =
@@ -440,6 +441,8 @@ public final class CowSectionStreamDriver {
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                             SubchunkExtractor.ExtractedSection extracted = extractFullLod0Section(
                                     sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
+                            scheduler.residency().publishOctantFullOpaque8(
+                                    vclodKey, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                             if (diskCache != null && !s.centerOnlyAir()) {
                                 buildAndCacheMacroPayload(vclodKey, 2, s, assetContext, diskCache);
                             }
@@ -468,6 +471,8 @@ public final class CowSectionStreamDriver {
                     }
                     BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                             sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
+                    scheduler.residency().publishOctantFullOpaque8(
+                            vclodKey, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                     if (diskCache != null && !s.centerOnlyAir()) {
                         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
@@ -487,6 +492,20 @@ public final class CowSectionStreamDriver {
             dispatched++;
         }
         return dispatched;
+    }
+
+    private static void populateNeighborOctants(
+            CowSectionSnapshot snapshot, WorldSectionResidencyTable residency, int sx, int sy, int sz) {
+        for (int d = 0; d < 6; d++) {
+            int nx = sx + FACE_DX[d];
+            int ny = sy + FACE_DY[d];
+            int nz = sz + FACE_DZ[d];
+            int mask = residency.readNeighborOctantFullOpaque8(NodeKey.packLod0(nx, ny, nz)) & 0xFF;
+            if (mask == 0) {
+                mask = residency.readNeighborOctantFullOpaque8(NodeKey.pack(1, nx, ny, nz)) & 0xFF;
+            }
+            snapshot.setNeighborOctantMask(d, mask);
+        }
     }
 
     private static BackgroundSectionPacker.PackedSectionPayload extractAndPackFullLod0Section(

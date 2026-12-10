@@ -24,6 +24,7 @@ public final class MacroSectionMesher {
     private static final QuadDirection[] ALL_DIRS = QuadDirection.values();
 
     private static final long DROP4_NO_VERTICAL_MASK = 0xFL << 28;
+    private static final long KEY_FLOOR_SKIRT_DOWN = 1L << 27;
     private static final ThreadLocal<MesherScratch> SCRATCH = ThreadLocal.withInitial(MesherScratch::new);
 
     private static final class MesherScratch {
@@ -120,7 +121,7 @@ public final class MacroSectionMesher {
                 }
             }
             if (anyS0) {
-                if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim) && st.isNeighborResident(d)) {
+                if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim)) {
                     emitCliffAndShoreSkirts(st, grid, d, slice, dx, dy, dz, s0Mask);
                 }
                 greedyEmitStream0(st, dir, d, slice, isSideFace, s0Mask);
@@ -137,10 +138,15 @@ public final class MacroSectionMesher {
                 mask, st.activeDim, isSideFace ? DROP4_NO_VERTICAL_MASK : 0L, st);
     }
 
+    private static int integerDropBlocks(MacroCellAggregator.MacroCellGridSoa grid, int idx) {
+        int raw = grid.topDrop4(idx);
+        return grid.isFluid(idx) ? (raw & 7) : raw;
+    }
+
     private static boolean isFaceOccluded(
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int selfIdx,
             int dir, int x, int y, int z, int dx, int dy, int dz) {
-        int selfDrop = grid.topDrop4(selfIdx) & 7;
+        int selfDrop = integerDropBlocks(grid, selfIdx);
         if (dy > 0 && selfDrop > 0) {
             return false;
         }
@@ -148,15 +154,14 @@ public final class MacroSectionMesher {
         boolean selfFluid = grid.isFluid(selfIdx);
         boolean selfTransFluid = grid.isTranslucentFluid(selfIdx);
         boolean selfGlass = grid.isGlass(selfIdx);
-        boolean selfTrans = (st.lodLevel == 1 && selfGlass)
-                || (st.topHaloHasFluid && (selfTransFluid || selfGlass));
+        boolean selfTrans = selfTransFluid || selfGlass;
         if (nx >= 0 && nx < st.activeDim && ny >= 0 && ny < st.activeDim && nz >= 0 && nz < st.activeDim) {
             int nbIdx = grid.index(nx, ny, nz);
             if (!grid.isSolid(nbIdx)) {
                 return false;
             }
             int nbDrop4 = grid.topDrop4(nbIdx);
-            int nbDrop = nbDrop4 & 7;
+            int nbDrop = integerDropBlocks(grid, nbIdx);
             if (dy == 0 && (nbDrop > selfDrop || (!selfFluid && (nbDrop4 & 8) != 0))) {
                 return false;
             }
@@ -165,17 +170,64 @@ public final class MacroSectionMesher {
             }
             boolean nbTransFluid = grid.isTranslucentFluid(nbIdx);
             boolean nbGlass = grid.isGlass(nbIdx);
-            boolean nbTrans = (st.lodLevel == 1 && nbGlass)
-                    || (st.topHaloHasFluid && (nbTransFluid || nbGlass));
+            boolean nbTrans = nbTransFluid || nbGlass;
             return selfTrans
                     ? (!nbTrans || (selfTransFluid == nbTransFluid && selfGlass == nbGlass))
                     : !nbTrans;
         }
-        if (st.snapshot == null || st.descriptors == null) {
+        if (st.snapshot == null) {
+            return false;
+        }
+        int nbOct = st.snapshot.neighborOctantFullOpaque8(dir);
+        if (nbOct >= 0) {
+            if (isNeighborOctantOpaque(nbOct, dir, x, y, z, st.cellDim)) {
+                return true;
+            }
+            if (!selfFluid && !selfGlass) {
+                return false;
+            }
+            return st.isNeighborResident(dir) && st.descriptors != null
+                    && isHaloOccluded(st.snapshot, st.descriptors, selfFluid, selfGlass,
+                            selfDrop, x, y, z, dx, dy, dz, st.cellDim);
+        }
+        if (st.descriptors == null) {
             return false;
         }
         return isHaloOccluded(st.snapshot, st.descriptors, selfFluid, selfGlass,
                 selfDrop, x, y, z, dx, dy, dz, st.cellDim);
+    }
+
+    private static boolean isNeighborOctantOpaque(int octMask, int dir, int mx, int my, int mz, int cellDim) {
+        int ox = dir == 0 ? 0 : (dir == 1 ? 1 : ((mx * cellDim) >>> 3) & 1);
+        int oy = dir == 2 ? 0 : (dir == 3 ? 1 : ((my * cellDim) >>> 3) & 1);
+        int oz = dir == 4 ? 0 : (dir == 5 ? 1 : ((mz * cellDim) >>> 3) & 1);
+        return ((octMask >>> ((oy << 2) | (oz << 1) | ox)) & 1) != 0;
+    }
+
+    private static boolean isOuterSolidOccluded(EmitState st, int d, int x, int y, int z) {
+        if (st.snapshot == null) {
+            return false;
+        }
+        int nbOct = st.snapshot.neighborOctantFullOpaque8(d);
+        if (nbOct >= 0) {
+            return isNeighborOctantOpaque(nbOct, d, x, y, z, st.cellDim);
+        }
+        return st.isNeighborResident(d) && st.descriptors != null
+                && isHaloOccluded(st.snapshot, st.descriptors, false, false, 0,
+                        x, y, z, DIR_DX[d], DIR_DY[d], DIR_DZ[d], st.cellDim);
+    }
+
+    private static boolean isFloorBelowOpaque(EmitState st, int x, int z) {
+        if (st.snapshot == null) {
+            return false;
+        }
+        int downOct = st.snapshot.neighborOctantFullOpaque8(QuadDirection.DOWN.dir());
+        if (downOct >= 0) {
+            return isNeighborOctantOpaque(downOct, QuadDirection.DOWN.dir(), x, 0, z, st.cellDim);
+        }
+        return st.isNeighborResident(QuadDirection.DOWN.dir()) && st.descriptors != null
+                && isHaloOccluded(st.snapshot, st.descriptors, false, false, 0,
+                        x, 0, z, 0, -1, 0, st.cellDim);
     }
 
     private static boolean isOuterBoundarySlice(int d, int slice, int dim) {
@@ -190,31 +242,36 @@ public final class MacroSectionMesher {
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d, int slice,
             int dx, int dy, int dz, long[] s0Mask) {
         int dim = st.activeDim;
-        for (int v = 1; v < dim; v++) {
+        for (int v = 0; v < dim; v++) {
             for (int u = 0; u < dim; u++) {
                 long key = s0Mask[v * dim + u];
-                if (key == 0L || s0Mask[(v - 1) * dim + u] != 0L) {
+                if (key == 0L) {
+                    continue;
+                }
+                if (v > 0 && s0Mask[(v - 1) * dim + u] != 0L) {
                     continue;
                 }
                 int x = coordX(d, slice, u, v), z = coordZ(d, slice, u, v);
                 int topIdx = grid.index(x, v, z);
-                if (!grid.isTerrainSolid(topIdx)) {
+                if (!grid.isTerrainSolid(topIdx) && !grid.hasBoundarySolidAnchor(topIdx)) {
                     continue;
                 }
                 boolean topExposed = (v == dim - 1);
                 if (!topExposed) {
                     int aboveIdx = grid.index(x, v + 1, z);
-                    topExposed = !grid.isSolid(aboveIdx) || grid.isFluid(aboveIdx);
+                    topExposed = !grid.isSolid(aboveIdx) || grid.isFluid(aboveIdx) || integerDropBlocks(grid, topIdx) > 0;
                 }
                 if (!topExposed) {
                     continue;
                 }
-                int belowIdx = grid.index(x, v - 1, z);
-                if (grid.isTerrainSolid(belowIdx)) {
+                if (v == 0) {
+                    if (!isOuterSolidOccluded(st, d, x, 0, z) && !isFloorBelowOpaque(st, x, z)) {
+                        s0Mask[u] = key | KEY_FLOOR_SKIRT_DOWN;
+                    }
                     continue;
                 }
-                if (st.snapshot != null && st.descriptors != null
-                        && isHaloOccluded(st.snapshot, st.descriptors, false, false, 0, x, v - 1, z, dx, dy, dz, st.cellDim)) {
+                int belowIdx = grid.index(x, v - 1, z);
+                if (grid.isTerrainSolid(belowIdx) || isOuterSolidOccluded(st, d, x, v - 1, z)) {
                     continue;
                 }
                 // Clear topDrop4 (bits [31:28]) and floraSplat (bit 27) while keeping sampledLight [39:32] and sentinel bit 40.
@@ -261,7 +318,6 @@ public final class MacroSectionMesher {
         int activeEmitSlice;
         final int residentCardinalMask;
         final boolean hasAuthoritativeSkyLight;
-        final boolean topHaloHasFluid;
         int cachedSectionMaxSky = -1;
         long skySum, skyWeight, blkSum, blkWeight;
         boolean hasExposedWaterTop;
@@ -277,7 +333,6 @@ public final class MacroSectionMesher {
             this.scratch = scratch;
             this.residentCardinalMask = snapshot != null ? snapshot.residentCardinalMask() : 0x3F;
             this.hasAuthoritativeSkyLight = snapshot != null && snapshot.hasAuthoritativeSkyLight();
-            this.topHaloHasFluid = lodLevel >= 1 && hasTopHaloFluid(snapshot, descriptors);
         }
 
         @Override
@@ -293,21 +348,6 @@ public final class MacroSectionMesher {
                     (int) (key & 0xFFFFL), false, ((key >>> 27) & 1L) != 0L,
                     (int) ((key >>> 28) & 0xFL), porosityAo2, (int) ((key >>> 16) & 0xFFL));
             emitS0(word0, word1);
-        }
-
-        private static boolean hasTopHaloFluid(VoxelSectionView snap, BlockStateDescriptorTable desc) {
-            if (snap == null || desc == null) {
-                return false;
-            }
-            for (int lz = 0; lz < 16; lz++) {
-                for (int lx = 0; lx < 16; lx++) {
-                    int sid = snap.blockStateId(lx, 16, lz);
-                    if (sid > 0 && BlockStateFlagBit.FLUID.isSet(desc.flags(sid))) {
-                        return true;
-                    }
-                }
-            }
-            return false;
         }
 
         boolean isNeighborResident(int d) {
@@ -337,8 +377,9 @@ public final class MacroSectionMesher {
                 return 0xF0;
             }
             int half = cellDim >> 1;
+            int dropBlocks = integerDropBlocks(grid, idx);
             int sx = dx > 0 ? (mx + 1) * cellDim : (dx < 0 ? mx * cellDim - 1 : mx * cellDim + half);
-            int sy = dy > 0 ? (my + 1) * cellDim - (grid.topDrop4(idx) & 7)
+            int sy = dy > 0 ? (my + 1) * cellDim - dropBlocks
                     : (dy < 0 ? my * cellDim - 1 : my * cellDim + half);
             int sz = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + half);
             int clx = Math.clamp(sx, -1, 16);
@@ -352,7 +393,7 @@ public final class MacroSectionMesher {
                 sL = (packedL >>> 4) & 0xF;
                 bL = packedL & 0xF;
                 if (dy == 0 && sL == 0 && bL == 0) {
-                    int syTop = Math.clamp(my * cellDim + Math.max(0, cellDim - 1 - (grid.topDrop4(idx) & 7)), -1, 16);
+                    int syTop = Math.clamp(my * cellDim + Math.max(0, cellDim - 1 - dropBlocks), -1, 16);
                     if (syTop != cly) {
                         int topPackedL = snapshot.packedLight(clx, syTop, clz);
                         sL = (topPackedL >>> 4) & 0xF;

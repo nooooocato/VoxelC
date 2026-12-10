@@ -194,6 +194,8 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     private final int biomeOffXz;
     private byte[] packedLightHalo;
     private final boolean pooledLightOwned;
+    private final int[] neighborOctantMasks = {-1, -1, -1, -1, -1, -1};
+    private volatile byte computedOctantFullOpaque8;
 
     CowSectionSnapshot(
             int sectionX, int sectionY, int sectionZ, int minY, int height,
@@ -700,6 +702,25 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     @Override
     public int residentCardinalMask() {
         return residentCardinalMask;
+    }
+
+    @Override
+    public int neighborOctantFullOpaque8(int dir) {
+        return (dir >= 0 && dir < 6) ? neighborOctantMasks[dir] : -1;
+    }
+
+    public void setNeighborOctantMask(int dir, int mask) {
+        if (dir >= 0 && dir < 6) {
+            neighborOctantMasks[dir] = mask < 0 ? -1 : (mask & 0xFF);
+        }
+    }
+
+    public byte computedOctantFullOpaque8() {
+        return computedOctantFullOpaque8;
+    }
+
+    public void setComputedOctantFullOpaque8(byte octantMask8) {
+        this.computedOctantFullOpaque8 = octantMask8;
     }
 
     @Override

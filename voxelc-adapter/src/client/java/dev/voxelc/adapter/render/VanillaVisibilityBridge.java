@@ -33,7 +33,6 @@ final class VanillaVisibilityBridge {
     private long lastCleanArenaVersion = -1L;
     private boolean lastCleanBypassCaveCulling;
     private boolean lastCleanMaskFarLodRings;
-    private boolean lastCleanFastRotateBypass;
     private int lastDispatchedCount = -1;
     private boolean lastDispatchWasClean;
     private boolean nativeVisibilityEnabled = true;
@@ -61,7 +60,6 @@ final class VanillaVisibilityBridge {
         lastCleanArenaVersion = -1L;
         lastCleanBypassCaveCulling = false;
         lastCleanMaskFarLodRings = false;
-        lastCleanFastRotateBypass = false;
         lastDispatchedCount = -1;
         lastDispatchWasClean = false;
     }
@@ -161,11 +159,9 @@ final class VanillaVisibilityBridge {
         if (!nativeVisibilityEnabled) {
             return -1;
         }
-        boolean fastRotateBypass = angularVelocityDegPerSec > SectionVisibilityTraverser.FAST_ROTATION_BYPASS_DEG_PER_SEC;
         long arenaVer = arena.mutationVersion();
         if (lastCleanBypassCaveCulling == bypassCaveCulling
                 && lastCleanMaskFarLodRings == maskFarLodRings
-                && lastCleanFastRotateBypass == fastRotateBypass
                 && !isDispatchDirty(frustumPlanes, maxFrustumDistance, camX, camY, camZ, arenaVer)
                 && lastDispatchedCount >= 0) {
             lastDispatchWasClean = true;
@@ -174,7 +170,6 @@ final class VanillaVisibilityBridge {
         lastDispatchWasClean = false;
         lastCleanBypassCaveCulling = bypassCaveCulling;
         lastCleanMaskFarLodRings = maskFarLodRings;
-        lastCleanFastRotateBypass = fastRotateBypass;
 
         int safeMaxDist = Math.max(1, maxFrustumDistance);
         int bfsCap = Math.clamp(maxBfsRadiusCap, 1, SectionVisibilityTraverser.MAX_BFS_DISTANCE);

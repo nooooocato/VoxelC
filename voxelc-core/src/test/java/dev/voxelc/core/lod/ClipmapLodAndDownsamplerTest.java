@@ -824,17 +824,27 @@ final class ClipmapLodAndDownsamplerTest {
             MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.downsampleSectionSnapshot(
                     snap, lod, table, 0xFF45B040, 0xFF2D8A2E, 0xFF3F76E4);
             assertEquals(0, sec.generalQuads().size(), "LOD " + lod + " water uses Stream 0, not Stream 1");
-            assertEquals(1, sec.quadCount(), "Full 16x16 LOD " + lod + " ocean top must greedy-merge to 1 Stream-0 quad");
-            QuadData q = QuadData.unpack(sec.packedVoxelQuads()[0], sec.packedVoxelQuads()[1]);
+            assertEquals(2, sec.quadCount(),
+                    "LOD " + lod + " ocean must keep sand seabed UP quad underneath 1 merged water UP quad");
+            int waterQuadIdx = -1;
+            for (int qi = 0; qi < sec.quadCount(); qi++) {
+                QuadData cand = QuadData.unpack(sec.packedVoxelQuads()[qi * 2], sec.packedVoxelQuads()[qi * 2 + 1]);
+                if (cand.materialId() == 11) {
+                    waterQuadIdx = qi;
+                    break;
+                }
+            }
+            assertTrue(waterQuadIdx >= 0, "Expected merged LOD " + lod + " ocean water quad");
+            QuadData q = QuadData.unpack(sec.packedVoxelQuads()[waterQuadIdx * 2], sec.packedVoxelQuads()[waterQuadIdx * 2 + 1]);
             assertEquals(QuadDirection.UP, q.direction());
             assertEquals(16 >> lod, q.width());
             assertEquals(16 >> lod, q.height());
             assertEquals(QuadData.packTopDrop4(1, true), q.topDrop4(), "LOD " + lod + " water topDrop4 must drop 1.125m");
             double worldY = 48.0 + (q.y() + 1) * (1 << lod) - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? 0.125 : 0.0));
             assertEquals(62.875, worldY, 1e-6, "LOD " + lod + " water surface must equal exact 62.875m");
-            assertEquals(3, QuadData.unpackMacroPorosityAo2(sec.packedVoxelQuads()[1]));
-            assertEquals(15, QuadData.unpackMacroSky4(sec.packedVoxelQuads()[0]));
-            assertEquals(0, QuadData.unpackMacroBlk4(sec.packedVoxelQuads()[0]));
+            assertEquals(3, QuadData.unpackMacroPorosityAo2(sec.packedVoxelQuads()[waterQuadIdx * 2 + 1]));
+            assertEquals(15, QuadData.unpackMacroSky4(sec.packedVoxelQuads()[waterQuadIdx * 2]));
+            assertEquals(0, QuadData.unpackMacroBlk4(sec.packedVoxelQuads()[waterQuadIdx * 2]));
             assertEquals(15, (sec.uniformLight() >>> 4) & 0xF, "LOD " + lod + " ocean must clamp uniform sky=15");
             // Beer-Lambert tint must attenuate raw waterTintArgb for deep water (never washed out at 100%)
             int palTint = sec.biomePalette()[q.biomeColorIdx()];

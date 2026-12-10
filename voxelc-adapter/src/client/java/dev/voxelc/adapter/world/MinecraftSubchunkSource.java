@@ -644,6 +644,18 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     @Override
+    public int neighborOctantFullOpaque8(QuadDirection dir) {
+        return region instanceof CowSectionSnapshot cow ? cow.neighborOctantFullOpaque8(dir.dir()) : -1;
+    }
+
+    @Override
+    public void onOctantFullOpaque8Computed(byte octantMask8) {
+        if (region instanceof CowSectionSnapshot cow) {
+            cow.setComputedOctantFullOpaque8(octantMask8);
+        }
+    }
+
+    @Override
     public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
         int wx = sectionPos.minBlockX() + x;
         int wy = sectionPos.minBlockY() + y;

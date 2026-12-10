@@ -1,9 +1,8 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
+import dev.voxelc.core.meshing.PlanarGreedyMergeKernel;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
@@ -24,12 +23,11 @@ public final class MacroSectionMesher {
     private static final int[] DIR_DZ = {0, 0, 0, 0, 1, -1};
     private static final QuadDirection[] ALL_DIRS = QuadDirection.values();
 
+    private static final long DROP4_NO_VERTICAL_MASK = 0xFL << 28;
     private static final ThreadLocal<MesherScratch> SCRATCH = ThreadLocal.withInitial(MesherScratch::new);
 
     private static final class MesherScratch {
         final long[] s0Mask = new long[256];
-        final long[] s1Mask = new long[256];
-        final float[] uvScratch = new float[4];
         int[] quads = new int[512];
     }
 
@@ -81,33 +79,28 @@ public final class MacroSectionMesher {
 
         MesherScratch scratch = SCRATCH.get();
         EmitState state = new EmitState(
-                lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, descriptors, uvLookup, scratch);
+                lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, descriptors, scratch);
         long[] s0Mask = scratch.s0Mask;
-        long[] s1Mask = (lodLevel == 1) ? scratch.s1Mask : null;
         for (int d = 0; d < 6; d++) {
-            emitDirectionSlices(state, grid, d, palette, paletteCount, s0Mask, s1Mask);
+            emitDirectionSlices(state, grid, d, palette, paletteCount, s0Mask);
         }
 
         byte uniformLight = state.resolveUniformLight(maxEmit);
-        Stream1QuadList generalQuads = state.stream1Builder != null
-                ? state.stream1Builder.build() : Stream1QuadList.EMPTY;
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,
-                palette, paletteCount[0], maxEmit, uniformLight, grid.visibilityMask, generalQuads);
+                palette, paletteCount[0], maxEmit, uniformLight, grid.visibilityMask, Stream1QuadList.EMPTY);
     }
 
     private static void emitDirectionSlices(
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d,
-            int[] palette, int[] paletteCount, long[] s0Mask, long[] s1Mask) {
+            int[] palette, int[] paletteCount, long[] s0Mask) {
         QuadDirection dir = ALL_DIRS[d];
         boolean isTop = dir == QuadDirection.UP, isBottom = dir == QuadDirection.DOWN;
+        boolean isSideFace = d == 0 || d == 1 || d == 4 || d == 5;
         int dim = st.activeDim, sliceLen = dim * dim, dx = DIR_DX[d], dy = DIR_DY[d], dz = DIR_DZ[d];
         for (int slice = 0; slice < dim; slice++) {
             Arrays.fill(s0Mask, 0, sliceLen, 0L);
-            if (s1Mask != null) {
-                Arrays.fill(s1Mask, 0, sliceLen, 0L);
-            }
-            boolean anyS0 = false, anyS1 = false;
+            boolean anyS0 = false;
             for (int v = 0; v < dim; v++) {
                 for (int u = 0; u < dim; u++) {
                     int x = coordX(d, slice, u, v), y = coordY(d, slice, u, v), z = coordZ(d, slice, u, v);
@@ -116,138 +109,32 @@ public final class MacroSectionMesher {
                         continue;
                     }
                     int sampledLight = st.accumulateLight(grid, idx, d, x, y, z, dx, dy, dz, isTop);
-                    boolean routeStream1 = st.lodLevel == 1 && grid.isGlass(idx);
                     int matId = isTop ? grid.topMat[idx] : grid.sideMat[idx];
                     int faceArgb = isTop ? grid.topArgb[idx] : grid.sideArgb[idx];
                     int drop4 = grid.topDrop4(idx);
-                    if (routeStream1 && s1Mask != null) {
-                        s1Mask[v * dim + u] = packS1Key(matId, drop4, grid.isFluid(idx), faceArgb, sampledLight);
-                        anyS1 = true;
-                    } else {
-                        boolean biomeTint = isTop ? grid.isTopTinted(idx) : (!isBottom && grid.isSideTinted(idx));
-                        int biomeIdx = biomeTint ? internColor(palette, paletteCount, faceArgb) : 0;
-                        s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, grid.porosityAo(idx),
-                                biomeTint, isTop && grid.isFloraSplatted(idx), drop4, sampledLight);
-                        anyS0 = true;
-                    }
+                    boolean biomeTint = isTop ? grid.isTopTinted(idx) : (!isBottom && grid.isSideTinted(idx));
+                    int biomeIdx = biomeTint ? internColor(palette, paletteCount, faceArgb) : 0;
+                    s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, grid.porosityAo(idx),
+                            biomeTint, isTop && grid.isFloraSplatted(idx), drop4, sampledLight);
+                    anyS0 = true;
                 }
             }
             if (anyS0) {
                 if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim) && st.isNeighborResident(d)) {
                     emitCliffAndShoreSkirts(st, grid, d, slice, dx, dy, dz, s0Mask);
                 }
-                greedyEmitStream0(st, dir, d, slice, s0Mask);
-            }
-            if (anyS1 && s1Mask != null) {
-                greedyEmitStream1(st, dir, d, slice, s1Mask);
+                greedyEmitStream0(st, dir, d, slice, isSideFace, s0Mask);
             }
         }
     }
 
-    private static void greedyEmitStream0(EmitState st, QuadDirection dir, int d, int slice, long[] mask) {
-        int dim = st.activeDim;
-        for (int v = 0; v < dim; v++) {
-            for (int u = 0; u < dim; u++) {
-                long key = mask[v * dim + u];
-                if (key == 0L) {
-                    continue;
-                }
-                int wh = scanAndClearRect(mask, dim, u, v, key);
-                int w = wh >>> 8, h = wh & 0xFF;
-                int porosityAo2 = (int) ((key >>> 24) & 3L);
-                int sampledLight = (int) ((key >>> 32) & 0xFFL);
-                int word0 = QuadData.packWord0Raw(
-                        coordX(d, slice, u, v), coordY(d, slice, u, v), coordZ(d, slice, u, v),
-                        w, h, dir.dir(), sampledLight, ((key >>> 26) & 1L) != 0L);
-                int word1 = QuadData.packWord1Raw(
-                        (int) (key & 0xFFFFL), false, ((key >>> 27) & 1L) != 0L,
-                        (int) ((key >>> 28) & 0xFL), porosityAo2, (int) ((key >>> 16) & 0xFFL));
-                st.emitS0(word0, word1);
-            }
-        }
-    }
-
-    private static void greedyEmitStream1(EmitState st, QuadDirection dir, int d, int slice, long[] mask) {
-        int dim = st.activeDim;
-        float[] uv = st.scratch.uvScratch;
-        for (int v = 0; v < dim; v++) {
-            for (int u = 0; u < dim; u++) {
-                long key = mask[v * dim + u];
-                if (key == 0L) {
-                    continue;
-                }
-                int wh = scanAndClearRect(mask, dim, u, v, key);
-                int w = wh >>> 8, h = wh & 0xFF;
-                int matId = (int) (key & 0xFFFFL);
-                int drop4 = (int) ((key >>> 16) & 0xFL);
-                boolean isFluid = ((key >>> 20) & 1L) != 0L;
-                int rgb24 = (int) ((key >>> 21) & 0xFFFFFFL);
-                int lightByte = (int) ((key >>> 45) & 0xFFL);
-                if (st.uvLookup == null || !st.uvLookup.resolveAtlasUv(matId, uv)) {
-                    uv[0] = 0f;
-                    uv[1] = 0f;
-                    uv[2] = 1f;
-                    uv[3] = 1f;
-                }
-                st.emitS1(buildStream1Quad(dir, coordX(d, slice, u, v), coordY(d, slice, u, v),
-                        coordZ(d, slice, u, v), w, h, st.cellDim, drop4, isFluid, rgb24, lightByte, uv));
-            }
-        }
-    }
-
-    private static int scanAndClearRect(long[] mask, int dim, int u, int v, long key) {
-        int w = 1;
-        while (u + w < dim && mask[v * dim + u + w] == key) {
-            w++;
-        }
-        int h = 1;
-        outer:
-        while (v + h < dim) {
-            for (int du = 0; du < w; du++) {
-                if (mask[(v + h) * dim + u + du] != key) {
-                    break outer;
-                }
-            }
-            h++;
-        }
-        for (int dv = 0; dv < h; dv++) {
-            Arrays.fill(mask, (v + dv) * dim + u, (v + dv) * dim + u + w, 0L);
-        }
-        return (w << 8) | h;
-    }
-
-    private static GeneralQuadLayout.GeneralQuad buildStream1Quad(
-            QuadDirection dir, int cx, int cy, int cz, int w, int h, int cellDim,
-            int drop4, boolean isFluid, int rgb24, int lightByte, float[] uv) {
-        float ox = cx * cellDim, oy = cy * cellDim, oz = cz * cellDim;
-        float wu = w * cellDim, hv = h * cellDim;
-        float drop = (drop4 & 7) + ((drop4 & 8) != 0 ? 0.125f : 0.0f);
-        float u0 = uv[0], v0 = uv[1], du = uv[2] - uv[0], dv = uv[3] - uv[1];
-        float px = ox, py = oy, pz = oz, eux = 0, euy = 0, euz = 0, evx = 0, evy = 0, evz = 0;
-        float uo = u0, vo = v0, uau = du, uav = 0, vau = 0, vav = dv;
-        int tileU = Math.max(1, Math.round(wu)), tileV = Math.max(1, Math.round(hv));
-        float spanY = Math.max(0.125f, hv - drop);
-        switch (dir) {
-            case UP -> { py = oy + cellDim - drop; euz = hv; evx = wu; uau = 0; uav = dv; vau = du; vav = 0;
-                tileU = Math.max(1, Math.round(hv)); tileV = Math.max(1, Math.round(wu)); }
-            case DOWN -> { eux = wu; evz = hv; }
-            case EAST -> { px = ox + cellDim; pz = oz + wu; euz = -wu; evy = spanY; vo = uv[3]; vav = -dv;
-                tileV = Math.max(1, Math.round(spanY)); }
-            case WEST -> { euz = wu; evy = spanY; vo = uv[3]; vav = -dv; tileV = Math.max(1, Math.round(spanY)); }
-            case SOUTH -> { pz = oz + cellDim; eux = wu; evy = spanY; vo = uv[3]; vav = -dv;
-                tileV = Math.max(1, Math.round(spanY)); }
-            case NORTH -> { px = ox + wu; eux = -wu; evy = spanY; vo = uv[3]; vav = -dv;
-                tileV = Math.max(1, Math.round(spanY)); }
-        }
-        int packedRgba = 0xFF000000 | ((rgb24 & 0xFF) << 16) | (rgb24 & 0xFF00) | ((rgb24 >>> 16) & 0xFF);
-        int meta = GeneralQuadLayout.packMeta(GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
-                isFluid && dir == QuadDirection.UP, false, false, false, dir.dir(), false, false, false, 0);
-        int sky = (lightByte >>> 4) & 0xF;
-        int blk = lightByte & 0xF;
-        int packedLight = (sky << 8) | blk;
-        int tileSpan = (Math.min(255, tileU) & 0xFF) | ((Math.min(255, tileV) & 0xFF) << 8);
-        return new GeneralQuadLayout.GeneralQuad(px, py, pz, meta, eux, euy, euz, packedRgba,
-                evx, evy, evz, packedLight, uo, vo, uau, uav, vau, vav, tileSpan, 0);
+    private static void greedyEmitStream0(
+            EmitState st, QuadDirection dir, int d, int slice, boolean isSideFace, long[] mask) {
+        st.activeEmitDir = dir;
+        st.activeEmitD = d;
+        st.activeEmitSlice = slice;
+        PlanarGreedyMergeKernel.mergeLongGrid(
+                mask, st.activeDim, isSideFace ? DROP4_NO_VERTICAL_MASK : 0L, st);
     }
 
     private static boolean isFaceOccluded(
@@ -363,14 +250,15 @@ public final class MacroSectionMesher {
         return true;
     }
 
-    private static final class EmitState {
+    private static final class EmitState implements PlanarGreedyMergeKernel.LongRectConsumer {
         final int lodLevel, activeDim, cellDim;
         final VoxelSectionView snapshot;
         final BlockStateDescriptorTable descriptors;
-        final MacroVoxelDownsampler.MaterialUvLookup uvLookup;
         final MesherScratch scratch;
         int quadCount;
-        Stream1QuadList.Builder stream1Builder;
+        QuadDirection activeEmitDir;
+        int activeEmitD;
+        int activeEmitSlice;
         final int residentCardinalMask;
         final boolean hasAuthoritativeSkyLight;
         final boolean topHaloHasFluid;
@@ -380,18 +268,31 @@ public final class MacroSectionMesher {
         int maxWaterTopSky;
 
         EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionView snapshot,
-                  BlockStateDescriptorTable descriptors, MacroVoxelDownsampler.MaterialUvLookup uvLookup,
-                  MesherScratch scratch) {
+                  BlockStateDescriptorTable descriptors, MesherScratch scratch) {
             this.lodLevel = lodLevel;
             this.activeDim = activeDim;
             this.cellDim = cellDim;
             this.snapshot = snapshot;
             this.descriptors = descriptors;
-            this.uvLookup = uvLookup;
             this.scratch = scratch;
             this.residentCardinalMask = snapshot != null ? snapshot.residentCardinalMask() : 0x3F;
             this.hasAuthoritativeSkyLight = snapshot != null && snapshot.hasAuthoritativeSkyLight();
             this.topHaloHasFluid = lodLevel >= 1 && hasTopHaloFluid(snapshot, descriptors);
+        }
+
+        @Override
+        public void accept(int u, int v, int w, int h, long key) {
+            int d = activeEmitD;
+            int slice = activeEmitSlice;
+            int porosityAo2 = (int) ((key >>> 24) & 3L);
+            int sampledLight = (int) ((key >>> 32) & 0xFFL);
+            int word0 = QuadData.packWord0Raw(
+                    coordX(d, slice, u, v), coordY(d, slice, u, v), coordZ(d, slice, u, v),
+                    w, h, activeEmitDir.dir(), sampledLight, ((key >>> 26) & 1L) != 0L);
+            int word1 = QuadData.packWord1Raw(
+                    (int) (key & 0xFFFFL), false, ((key >>> 27) & 1L) != 0L,
+                    (int) ((key >>> 28) & 0xFL), porosityAo2, (int) ((key >>> 16) & 0xFFL));
+            emitS0(word0, word1);
         }
 
         private static boolean hasTopHaloFluid(VoxelSectionView snap, BlockStateDescriptorTable desc) {
@@ -428,13 +329,6 @@ public final class MacroSectionMesher {
             scratch.quads[quadCount * 2] = word0;
             scratch.quads[quadCount * 2 + 1] = word1;
             quadCount++;
-        }
-
-        void emitS1(GeneralQuadLayout.GeneralQuad q) {
-            if (stream1Builder == null) {
-                stream1Builder = Stream1QuadList.builder();
-            }
-            stream1Builder.add(q, StaticGeneralLodSidecarLayout.EMPTY);
         }
 
         int accumulateLight(MacroCellAggregator.MacroCellGridSoa grid, int idx, int d,
@@ -532,11 +426,6 @@ public final class MacroSectionMesher {
         return (1L << 40) | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
                 | (tint ? (1L << 26) : 0L) | (flora ? (1L << 27) : 0L) | ((drop4 & 0xFL) << 28)
                 | ((sampledLight & 0xFFL) << 32);
-    }
-
-    private static long packS1Key(int matId, int drop4, boolean fluid, int argb, int lightByte) {
-        return (1L << 53) | (matId & 0xFFFFL) | ((drop4 & 0xFL) << 16) | (fluid ? (1L << 20) : 0L)
-                | ((argb & 0xFFFFFFL) << 21) | ((lightByte & 0xFFL) << 45);
     }
 
     private static int internColor(int[] palette, int[] countBox, int argb) {

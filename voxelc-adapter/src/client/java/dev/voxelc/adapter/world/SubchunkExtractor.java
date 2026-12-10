@@ -543,7 +543,7 @@ public final class SubchunkExtractor {
             SectionSnapshot snapshot = new SectionSnapshot(
                     solidOpaque, aoSolid, lightBlocking, lightGrid, biomePalette,
                     solidVoxelCount, source::resolveSolidFaceMaterial);
-            return BackgroundSectionPacker.packDirect(snapshot, finalQuads, finalSidecars, lodTable, false);
+            return BackgroundSectionPacker.packDirect(snapshot, finalQuads, finalSidecars, lodTable, true);
         } finally {
             scratch.clearReferences();
         }

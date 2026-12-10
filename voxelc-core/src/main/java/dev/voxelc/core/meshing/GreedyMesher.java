@@ -33,15 +33,37 @@ public final class GreedyMesher {
             {-1, 1}
     };
 
-    private static final class MeshScratch {
+    private static final class MeshScratch implements PlanarGreedyMergeKernel.LongRectConsumer {
         final boolean[] exposed = new boolean[VoxelCoords.CORE_VOLUME];
         final long[] sliceKeys = new long[SIZE * SIZE];
         int[] packedWords = new int[4096 * 2];
+        int packedQuadCount;
+        QuadDirection activeDir;
+        int activeSlice;
 
         void ensureWordCapacity(int neededInts) {
             if (packedWords.length < neededInts) {
                 packedWords = new int[Math.max(neededInts, packedWords.length * 2)];
             }
+        }
+
+        @Override
+        public void accept(int u, int v, int width, int height, long key) {
+            QuadDirection dir = activeDir;
+            int slice = activeSlice;
+            int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
+            int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
+            int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
+            int packedAo = (int) ((key >>> 26) & 0xFF);
+            int w0 = QuadData.packWord0Raw(x, y, z, width, height, dir.dir(), packedAo, (key & KEY_BIOME_TINT) != 0L);
+            int w1 = QuadData.packWord1Raw(
+                    (int) (key & 0xFFFFL), (key & KEY_CENTER_OCCLUDED) != 0L, false, 0,
+                    (int) ((key >>> 18) & 0xFF));
+            int writeIdx = packedQuadCount * 2;
+            ensureWordCapacity(writeIdx + 2);
+            packedWords[writeIdx] = w0;
+            packedWords[writeIdx + 1] = w1;
+            packedQuadCount++;
         }
     }
 
@@ -190,15 +212,18 @@ public final class GreedyMesher {
         }
 
         long[] sliceKeys = scratch.sliceKeys;
-        int quadCount = 0;
+        scratch.packedQuadCount = 0;
         for (QuadDirection dir : QuadDirection.values()) {
             for (int slice = 0; slice < SIZE; slice++) {
                 if (fillSliceKeys(snapshot, solid, aoSolid, lightBlocking, exposed, dir, slice, sliceKeys) > 0) {
-                    quadCount = greedyMergeSlicePacked(sliceKeys, dir, slice, scratch, quadCount);
+                    scratch.activeDir = dir;
+                    scratch.activeSlice = slice;
+                    PlanarGreedyMergeKernel.mergeLongGrid(sliceKeys, SIZE, 0L, scratch);
                 }
             }
-            dirEnds[dir.dir()] = quadCount;
+            dirEnds[dir.dir()] = scratch.packedQuadCount;
         }
+        int quadCount = scratch.packedQuadCount;
 
         if (quadCount == 0) {
             return new PackedBytesResult(EMPTY_BYTES, 0, dirEnds);
@@ -254,65 +279,6 @@ public final class GreedyMesher {
         return queries;
     }
 
-    private static int findMergeWidth(long[] sliceKeys, int v, int u, long key) {
-        int width = 1;
-        int row = v * SIZE;
-        while (u + width < SIZE && sliceKeys[row + u + width] == key) {
-            width++;
-        }
-        return width;
-    }
-
-    private static int findMergeHeightAndClear(long[] sliceKeys, int v, int u, int width, long key) {
-        int height = 1;
-        outer:
-        while (v + height < SIZE) {
-            int row = (v + height) * SIZE + u;
-            for (int du = 0; du < width; du++) {
-                if (sliceKeys[row + du] != key) {
-                    break outer;
-                }
-            }
-            height++;
-        }
-        for (int dv = 0; dv < height; dv++) {
-            int row = (v + dv) * SIZE + u;
-            for (int du = 0; du < width; du++) {
-                sliceKeys[row + du] = 0L;
-            }
-        }
-        return height;
-    }
-
-    private static int greedyMergeSlicePacked(
-            long[] sliceKeys, QuadDirection dir, int slice, MeshScratch scratch, int quadCount) {
-        int dirId = dir.dir();
-        for (int v = 0; v < SIZE; v++) {
-            for (int u = 0; u < SIZE; u++) {
-                long key = sliceKeys[v * SIZE + u];
-                if (key == 0L) {
-                    continue;
-                }
-                int width = findMergeWidth(sliceKeys, v, u, key);
-                int height = findMergeHeightAndClear(sliceKeys, v, u, width, key);
-                int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
-                int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
-                int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
-                int packedAo = (int) ((key >>> 26) & 0xFF);
-                int w0 = QuadData.packWord0Raw(x, y, z, width, height, dirId, packedAo, (key & KEY_BIOME_TINT) != 0L);
-                int w1 = QuadData.packWord1Raw(
-                        (int) (key & 0xFFFFL), (key & KEY_CENTER_OCCLUDED) != 0L, false, 0,
-                        (int) ((key >>> 18) & 0xFF));
-                int writeIdx = quadCount * 2;
-                scratch.ensureWordCapacity(writeIdx + 2);
-                scratch.packedWords[writeIdx] = w0;
-                scratch.packedWords[writeIdx + 1] = w1;
-                quadCount++;
-            }
-        }
-        return quadCount;
-    }
-
     private static boolean isBuried(boolean[] solid, int x, int y, int z) {
         return solid[VoxelCoords.paddedIndex(x + 1, y, z)]
                 && solid[VoxelCoords.paddedIndex(x - 1, y, z)]
@@ -358,30 +324,22 @@ public final class GreedyMesher {
     }
 
     private static void greedyMergeSlice(long[] sliceKeys, QuadDirection dir, int slice, List<QuadData> out) {
-        for (int v = 0; v < SIZE; v++) {
-            for (int u = 0; u < SIZE; u++) {
-                long key = sliceKeys[v * SIZE + u];
-                if (key == 0L) {
-                    continue;
-                }
-                int width = findMergeWidth(sliceKeys, v, u, key);
-                int height = findMergeHeightAndClear(sliceKeys, v, u, width, key);
-                int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
-                int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
-                int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
-                int packedAo = (int) ((key >>> 26) & 0xFF);
-                out.add(new QuadData(
-                        x, y, z, width, height, dir,
-                        packedAo & 0x3,
-                        (packedAo >>> 2) & 0x3,
-                        (packedAo >>> 4) & 0x3,
-                        (packedAo >>> 6) & 0x3,
-                        (key & KEY_BIOME_TINT) != 0L,
-                        (int) (key & 0xFFFFL),
-                        (key & KEY_CENTER_OCCLUDED) != 0L,
-                        (int) ((key >>> 18) & 0xFF)
-                ));
-            }
-        }
+        PlanarGreedyMergeKernel.mergeLongGrid(sliceKeys, SIZE, 0L, (u, v, width, height, key) -> {
+            int x = coordAlongAxis(dir.normalX(), slice) + u * dir.tangentUX() + v * dir.tangentVX();
+            int y = coordAlongAxis(dir.normalY(), slice) + u * dir.tangentUY() + v * dir.tangentVY();
+            int z = coordAlongAxis(dir.normalZ(), slice) + u * dir.tangentUZ() + v * dir.tangentVZ();
+            int packedAo = (int) ((key >>> 26) & 0xFF);
+            out.add(new QuadData(
+                    x, y, z, width, height, dir,
+                    packedAo & 0x3,
+                    (packedAo >>> 2) & 0x3,
+                    (packedAo >>> 4) & 0x3,
+                    (packedAo >>> 6) & 0x3,
+                    (key & KEY_BIOME_TINT) != 0L,
+                    (int) (key & 0xFFFFL),
+                    (key & KEY_CENTER_OCCLUDED) != 0L,
+                    (int) ((key >>> 18) & 0xFF)
+            ));
+        });
     }
 }

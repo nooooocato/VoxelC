@@ -153,6 +153,7 @@ public final class VoxelCDebugCli {
                 case "shutdown" -> handleShutdown(http, port, inst, instanceFile, out, err);
                 case "restart" -> handleRestart(http, port, instanceFile, repoRoot, subArgs, out, err);
                 case "reload" -> postAndCheck(http, port, "/api/automation/reload", "{}", 50, out, err);
+                case "hot-eval" -> HotEvalCommand.handleHotEval(http, port, subArgs, out, err);
                 case "goto" -> handleGoto(http, port, subArgs, out, err);
                 case "scenario" -> handleScenario(http, port, subArgs, out, err);
                 case "world" -> handleWorld(http, port, subArgs, out, err);
@@ -1063,7 +1064,7 @@ public final class VoxelCDebugCli {
         return switch (flag) {
             case "--hand", "--no-hand", "--ruler", "--no-ruler", "--no-grid", "--patch",
                     "--center", "--unlock", "--no-vvl", "--keep-alive", "--no-restore",
-                    "--no-auto-xray", "--fail-if-busy", "--raw" -> true;
+                    "--no-auto-xray", "--fail-if-busy", "--raw", "--no-reload" -> true;
             default -> false;
         };
     }
@@ -1127,6 +1128,8 @@ public final class VoxelCDebugCli {
                   wait-ready [--timeout N] [--no-restore]Wait for readiness (auto-restores minimized SDL3 window)
                   restore-window                         Programmatically un-minimize & raise the client SDL3 window
                   reload                                 Hot-reload .slang shaders, await PSO swap + ISA refresh
+                  hot-eval [--pass P] [--isa-pass I] [--bookmark B] [--samples 3] [--no-reload] [--no-hand] [--append-tsv FILE] [--label L]
+                                                         Single-command ~3s warm shader loop (reload + pose + profile + ISA + VVL)
                   isa [--pass <name>] [--raw]            Inspect live driver Vulkan ISA (VGPR/SGPR/spills)
                   diagnose [--label L] [--samples 3]     One-shot Agent medical chart (agent_summary.json + ruled PNG)
                   goto <bookmark | x y z [yaw pitch]>    Lock pose to bookmark or coordinates (--unlock to release)

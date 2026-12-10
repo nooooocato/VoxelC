@@ -36,3 +36,51 @@ tasks.withType(JavaCompile).configureEach {
 tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
 }
+
+def traceCliArgsRaw = providers.gradleProperty('traceArgs').getOrElse('--scenario all')
+tasks.register('replayTrace', JavaExec) {
+    group = 'verification'
+    description = 'L1.5: Headless .vctrace streaming & VmaRegionArena replay benchmark (pass -PtraceArgs="--scenario high_rd_flight --rd 16").'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.voxelc.debug.core.trace.StreamingTraceCli'
+    jvmArgs '--add-modules=jdk.incubator.vector'
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    def parsed = []
+    def cur = new StringBuilder()
+    boolean inQ = false
+    boolean hasToken = false
+    char qChar = 0
+    for (int i = 0; i < traceCliArgsRaw.length(); i++) {
+        char c = traceCliArgsRaw.charAt(i)
+        if (inQ) {
+            if (c == qChar) {
+                inQ = false
+            } else {
+                cur.append(c)
+            }
+        } else if (c == '"' || c == '\'') {
+            inQ = true
+            hasToken = true
+            qChar = c
+        } else if (Character.isWhitespace(c)) {
+            if (hasToken) {
+                parsed.add(cur.toString())
+                cur.setLength(0)
+                hasToken = false
+            }
+        } else {
+            cur.append(c)
+            hasToken = true
+        }
+    }
+    if (inQ) {
+        throw new GradleException("Unclosed quote in -PtraceArgs: " + traceCliArgsRaw)
+    }
+    if (hasToken) {
+        parsed.add(cur.toString())
+    }
+    args parsed
+    outputs.upToDateWhen { false }
+}

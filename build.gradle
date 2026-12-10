@@ -379,6 +379,12 @@ def debugCliTask = tasks.register('voxelcDebugCli', Exec) {
     args([debugCliScript] + parseCliArgs(debugCliArgs.trim()))
 }
 
+def replayTraceTask = tasks.register('replayTrace') {
+    group = 'verification'
+    description = 'L1.5: Headless .vctrace streaming & VmaRegionArena replay benchmark (pass -PtraceArgs="--scenario high_rd_flight --rd 16").'
+    dependsOn(':voxelc-debug-core:replayTrace')
+}
+
 project(':voxelc-api').plugins.withType(JavaPlugin).configureEach {
     def javaExe = project(':voxelc-api').extensions.getByType(JavaToolchainService)
             .launcherFor { languageVersion = JavaLanguageVersion.of(25) }

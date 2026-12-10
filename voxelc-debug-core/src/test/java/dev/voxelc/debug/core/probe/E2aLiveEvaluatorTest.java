@@ -51,6 +51,7 @@ final class E2aLiveEvaluatorTest {
         int rc = compiler.run(null, null, null,
                 "-d", compiledDir.toString(),
                 repoRoot.resolve("tools/VoxelCDebugCli.java").toString(),
+                repoRoot.resolve("tools/HotEvalCommand.java").toString(),
                 repoRoot.resolve("tools/ProbeCommand.java").toString(),
                 repoRoot.resolve("tools/E2aLiveCommand.java").toString(),
                 repoRoot.resolve("tools/E2aLiveEvaluator.java").toString());

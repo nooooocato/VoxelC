@@ -417,6 +417,8 @@ final class VclodRegionDiskCacheTest {
                 "Exceeding 128 dirty regions must evict the 32 oldest regenerable regions");
         // Oldest region (0, 0) was evicted; newest region (159, 0) remains resident in RAM!
         assertNull(cache.findSectionInRam(ChunkResidencyTable.packSectionPos(1, 4, 1), (byte) 2));
+        assertFalse(cache.hasRegionData(0, 0),
+                "Un-flushed evicted region must not remain in knownRegionKeys without a disk file");
         assertNotNull(cache.findSectionInRam(ChunkResidencyTable.packSectionPos(159 * 8 + 1, 4, 1), (byte) 2));
 
         // Close with full 128-region dirty backlog MUST complete in <= 250 ms!

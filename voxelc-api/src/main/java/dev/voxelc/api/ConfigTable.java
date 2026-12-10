@@ -56,7 +56,7 @@ public final class ConfigTable {
         rawBits[key.ordinal()] = key.canonicalizeBits(bits);
         sourceLayer[key.ordinal()] = (byte) layer;
         presentMask |= key.bit();
-        if (clamped) { clampedMask |= key.bit(); }
+        if (clamped) { clampedMask |= key.bit(); } else { clampedMask &= ~key.bit(); }
     }
 
     public void clear(ConfigKey k) {

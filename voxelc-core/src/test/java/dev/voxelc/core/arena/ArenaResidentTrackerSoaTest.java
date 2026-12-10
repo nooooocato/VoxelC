@@ -125,4 +125,21 @@ final class ArenaResidentTrackerSoaTest {
             assertFalse(arena.activePrimaryCount() > 16);
         }
     }
+
+    @Test
+    void regionBucketTableCompactsTombstonesWithoutUnboundedGrowth() {
+        ArenaRegionBuckets buckets = new ArenaRegionBuckets(64);
+        int initialCap = buckets.tableCapacityForTest();
+        for (int step = 0; step < 5_000; step++) {
+            int slot = step & 7;
+            int sx = step * 8;
+            if (step >= 8) {
+                buckets.removePrimarySlot(slot);
+            }
+            buckets.addPrimarySlot(slot, ArenaResidentTracker.packPosLod(sx, 0, 0, 2), sx, 0, 0);
+        }
+        assertEquals(8, buckets.activeBucketCount());
+        assertEquals(initialCap, buckets.tableCapacityForTest(),
+                "Region churn with bounded active buckets must compact tombstones at current capacity instead of growing monotonically");
+    }
 }

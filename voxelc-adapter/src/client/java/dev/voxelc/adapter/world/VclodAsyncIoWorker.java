@@ -98,6 +98,8 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        flushDeque.clear();
+        loadDeque.clear();
         long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
         signalWorker();
         try {
@@ -107,9 +109,12 @@ final class VclodAsyncIoWorker implements AutoCloseable {
             Thread.currentThread().interrupt();
         }
         if (workerThread.isAlive()) {
-            flushDeque.clear();
-            loadDeque.clear();
             workerThread.interrupt();
+            try {
+                workerThread.join(25L);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -119,7 +124,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
     }
 
     private void runLoop() {
-        while (true) {
+        while (!closed.get()) {
             Runnable next = loadDeque.pollFirst();
             if (next == null) {
                 next = flushDeque.pollFirst();
@@ -132,7 +137,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
                 }
                 continue;
             }
-            if (closed.get() && loadDeque.isEmpty() && flushDeque.isEmpty()) {
+            if (closed.get()) {
                 return;
             }
             signalLock.lock();

@@ -12,7 +12,8 @@ import java.util.function.ToIntFunction;
 
 /**
  * Persistent VMA Region Arena managing static Stream 0/1 geometry, per-section auxiliary pools,
- * residency eviction, and hard 14-bit {@code MAX_RESIDENT_SECTIONS = 16,384} enforcement (Spec 2.8 &amp; 4.2).
+ * residency eviction, and configurable {@code MAX_RESIDENT_SECTIONS} (up to 18-bit {@code 262,144}
+ * via {@link VmaBufferFactory.ArenaCapacityConfig}).
  */
 public final class VmaRegionArena implements ResidentSectionSource, AutoCloseable {
 
@@ -566,7 +567,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 }
             }
         }
-        return -1;
+        return tryAllocateFromPool(poolKind, requestedCount);
     }
 
     private int tryAllocateFromPool(EvictionPoolKind k, int req) {

@@ -272,6 +272,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
             scope.dirtyRegionKeys.remove(oldestKey);
             scope.regions.remove(oldestKey, oldestReg);
+            try {
+                if (!Files.isRegularFile(scope.regionPath(oldestReg.regionX, oldestReg.regionZ))) {
+                    scope.knownRegionKeys.remove(oldestKey);
+                }
+            } catch (RuntimeException _) {
+                // Ignore invalid scope path checks during eviction
+            }
             evictedDirtyRegions.incrementAndGet();
         }
     }
@@ -469,11 +476,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public void close() {
         long startNs = System.nanoTime();
         long deadlineNs = startNs + MAX_CLOSE_FLUSH_NANOS;
-        ioWorker.drainPendingSync(Math.min(50_000_000L, Math.max(1_000_000L, deadlineNs - System.nanoTime())));
+        long flushDeadlineNs = deadlineNs - 35_000_000L;
+        ioWorker.drainPendingSync(Math.min(50_000_000L, Math.max(1_000_000L, flushDeadlineNs - System.nanoTime())));
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
             for (Long rKey : scope.dirtyRegionKeys) {
-                if (System.nanoTime() >= deadlineNs) {
+                if (System.nanoTime() >= flushDeadlineNs) {
                     droppedTail++;
                     continue;
                 }
@@ -485,7 +493,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 flushOneRegion(scope, reg);
             }
         }
-        long closeRemNs = Math.max(10_000_000L, deadlineNs - System.nanoTime());
+        long closeRemNs = Math.max(1_000_000L, deadlineNs - System.nanoTime());
         ioWorker.closeWithin(closeRemNs);
         double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
         long pid = ProcessHandle.current().pid();
@@ -613,6 +621,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                                 reg.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>())
                                         .putIfAbsent(subKey, e);
                             }
+                        }
+                    }
+                } else {
+                    synchronized (reg.stateLock) {
+                        if (!reg.dirty && reg.byKey.isEmpty()) {
+                            scope.knownRegionKeys.remove(reg.regionKey);
                         }
                     }
                 }

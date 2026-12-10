@@ -162,11 +162,14 @@ public final class MacroSectionMesher {
                 int wh = scanAndClearRect(mask, dim, u, v, key);
                 int w = wh >>> 8, h = wh & 0xFF;
                 int ao = (int) ((key >>> 24) & 3L);
-                st.emitS0(new QuadData(
+                int packedAo = ao * 0x55;
+                int word0 = QuadData.packWord0Raw(
                         coordX(d, slice, u, v), coordY(d, slice, u, v), coordZ(d, slice, u, v),
-                        w, h, dir, ao, ao, ao, ao,
-                        ((key >>> 26) & 1L) != 0L, (int) (key & 0xFFFFL), false,
-                        (int) ((key >>> 16) & 0xFFL), ((key >>> 27) & 1L) != 0L, (int) ((key >>> 28) & 0xFL)));
+                        w, h, dir.dir(), packedAo, ((key >>> 26) & 1L) != 0L);
+                int word1 = QuadData.packWord1Raw(
+                        (int) (key & 0xFFFFL), false, ((key >>> 27) & 1L) != 0L,
+                        (int) ((key >>> 28) & 0xFL), (int) ((key >>> 16) & 0xFFL));
+                st.emitS0(word0, word1);
             }
         }
     }
@@ -382,12 +385,12 @@ public final class MacroSectionMesher {
             this.scratch = scratch;
         }
 
-        void emitS0(QuadData q) {
+        void emitS0(int word0, int word1) {
             if ((quadCount + 1) * 2 > scratch.quads.length) {
                 scratch.quads = Arrays.copyOf(scratch.quads, scratch.quads.length * 2);
             }
-            scratch.quads[quadCount * 2] = q.packWord0();
-            scratch.quads[quadCount * 2 + 1] = q.packWord1();
+            scratch.quads[quadCount * 2] = word0;
+            scratch.quads[quadCount * 2 + 1] = word1;
             quadCount++;
         }
 

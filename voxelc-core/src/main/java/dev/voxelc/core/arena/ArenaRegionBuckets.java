@@ -99,6 +99,10 @@ public final class ArenaRegionBuckets {
         return activeCount;
     }
 
+    int tableCapacityForTest() {
+        return tableKeys.length;
+    }
+
     /** Backing array of active {@link RegionBucket}s (valid indices {@code [0 .. activeBucketCount() - 1]}). */
     public RegionBucket[] activeBucketsArray() {
         return activeBuckets;
@@ -151,7 +155,10 @@ public final class ArenaRegionBuckets {
 
     private RegionBucket getOrCreateBucket(int rx, int rz) {
         if ((tableUsed + 1) * 10 >= tableKeys.length * 7) {
-            rehash(tableKeys.length * 2);
+            int nextCap = (activeCount + 1) * 2 >= tableKeys.length
+                    ? tableKeys.length * 2
+                    : tableKeys.length;
+            rehash(nextCap);
         }
         long key = packRegionKey(rx, rz);
         int idx = mixKey(key) & tableMask;

@@ -14,14 +14,16 @@ public interface ControlHostBridge {
 
     /** Zero-allocation no-op bridge used when no client host is registered. */
     ControlHostBridge NO_OP = new ControlHostBridge() {
+        private static final int[] EMPTY_BITS = new int[0];
+
         @Override public DebugViewMode viewMode() { return DebugViewMode.OFF; }
         @Override public void setViewMode(DebugViewMode mode) { }
         @Override public boolean isVanillaSuppressionEffective() { return false; }
         @Override public boolean rebuildSections() { return false; }
         @Override public boolean reloadShaders() { return false; }
         @Override public boolean resetDefaults() { return false; }
-        @Override public int[] configRawBits() { return new int[0]; }
-        @Override public int[] configDefaultBits() { return new int[0]; }
+        @Override public int[] configRawBits() { return EMPTY_BITS; }
+        @Override public int[] configDefaultBits() { return EMPTY_BITS; }
         @Override public boolean applyConfigRawPatch(int[] rawBits, long presentMask) { return false; }
     };
 

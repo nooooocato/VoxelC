@@ -216,6 +216,90 @@ public final class ProbeCommand {
 
     private record SemanticOutcome(boolean passed, String json) { }
 
+    /**
+     * Runs the 5 mandatory {@code U1-0} Watertight &amp; Seam Oracles:
+     * (a) submerged seafloor, (b) cliff rims &amp; black rim walls, (c) high-altitude fast yaw/pitch turn,
+     * (d) {@code LOD 0 <-> LOD 1} shallow-sand &amp; deep-ocean water seams, and (e) unloaded horizon frontier.
+     */
+    static int handleWatertightProbe(
+            HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
+        String initStatus = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
+        int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
+        int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
+        int rdChunks = Math.max(2, VoxelCDebugCli.extractInt(initStatus, "renderDistance", 12));
+        SemanticOutcome outcome = runWatertightFiveSceneSuite(http, port, liveW, liveH, rdChunks);
+        out.println(outcome.json());
+        if (!outcome.passed()) {
+            err.println("[WATERTIGHT_PROBE_FAILED] One or more U1 5-scene watertight/seam oracles failed");
+            return 1;
+        }
+        return 0;
+    }
+
+    private static SemanticOutcome runWatertightFiveSceneSuite(
+            HttpClient http, int port, int liveW, int liveH, int rdChunks) throws Exception {
+        double r0Xz = rdChunks * 16.0 + 16.0;
+        // (a) Submerged seafloor (deep ocean floor inspection along yaw=145)
+        lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, true);
+        waitForPendingZero(http, port, 12_000L);
+        String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
+        boolean seafloorOk = isWatertightAuditClean(seafloorAudit, 5_000, false);
+
+        // (b) Cliff rims & black rim walls
+        SemanticOutcome cliffOut = runP33WatertightTerrain(http, port, liveW, liveH, r0Xz);
+        boolean cliffOk = cliffOut.passed();
+
+        // (c) High-altitude fast yaw/pitch rotation
+        lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
+        waitForPendingZero(http, port, 12_000L);
+        String turnProbeReq = "{\"schema\":1,\"frames\":16,\"yawDegPerFrame\":8.0,\"pitchDegPerFrame\":-1.0,"
+                + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"steady\","
+                + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":\"u1_high_alt_turn\"}";
+        String turnProbeBody = VoxelCDebugCli.post(http, port, "/api/capture/probe", turnProbeReq, 65).body();
+        String turnAudit = runFrameAudit(http, port, "u1_high_alt_turn");
+        boolean turnOk = isProbeOk(turnProbeBody)
+                && VoxelCDebugCli.extractInt(turnProbeBody, "rotationalHoleCount", 0) == 0
+                && isWatertightAuditClean(turnAudit, 5_000, false);
+
+        // (d) LOD 0 <-> LOD 1 shallow-sand & deep-ocean water seams
+        warmHorizonCorridor(http, port, rdChunks);
+        SemanticOutcome waterSeamOut = runB1OceanProbe(http, port, liveW, liveH);
+        SemanticOutcome biomeSeamOut = runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
+        String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
+        boolean waterSeamOk = waterSeamOut.passed() && biomeSeamOut.passed()
+                && isWatertightAuditClean(seamAudit, 10_000, true);
+
+        // (e) Unloaded horizon frontier
+        lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, true);
+        waitForPendingZero(http, port, 15_000L);
+        String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
+        boolean frontierOk = isWatertightAuditClean(frontierAudit, 5_000, false);
+
+        boolean passed = seafloorOk && cliffOk && turnOk && waterSeamOk && frontierOk;
+        String json = String.format(Locale.ROOT,
+                "{\"id\":\"U1_WATERTIGHT_FIVE_SCENE\",\"passed\":%s,\"semanticOraclesRun\":true,"
+                        + "\"semanticOraclesPassed\":%s,\"rdChunks\":%d,"
+                        + "\"scenes\":{\"submergedSeafloor\":%s,\"cliffRims\":%s,\"highAltitudeTurn\":%s,"
+                        + "\"lodWaterSeam\":%s,\"unloadedFrontier\":%s},"
+                        + "\"waterSeam\":%s,\"terrainSeam\":%s}",
+                passed, passed, rdChunks,
+                seafloorOk, cliffOk, turnOk, waterSeamOk, frontierOk,
+                waterSeamOut.json(), biomeSeamOut.json());
+        return new SemanticOutcome(passed, json);
+    }
+
+    private static boolean isWatertightAuditClean(String audit, int minTerrainPx, boolean checkBlackSections) {
+        if (audit == null || !audit.contains("\"ok\":true")) {
+            return false;
+        }
+        int terrainPx = VoxelCDebugCli.extractInt(audit, "terrainPixelCount", 0);
+        int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 1);
+        int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
+        int insideRdMacro = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 1);
+        int blacks = checkBlackSections ? VoxelCDebugCli.extractInt(audit, "blackSectionCount", 1) : 0;
+        return terrainPx > minTerrainPx && holes == 0 && moats == 0 && insideRdMacro == 0 && blacks == 0;
+    }
+
     /** Runs the 6 live {@code FR-6} ({@code P3.3}) player-scenario continuity & visual oracles. */
     static int handleP33Probe(
             HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
@@ -915,6 +999,7 @@ public final class ProbeCommand {
         boolean compareVanilla = args.contains("--compare-vanilla");
         boolean doubleDeterminism = args.contains("--double-run-determinism");
         boolean skipFlight = args.contains("--no-flight");
+        boolean runSemantic = !args.contains("--skip-semantic");
         String seedRaw = VoxelCDebugCli.parseStrOpt(args, "--flight-seed", "");
         long flightSeed = seedRaw.isBlank()
                 ? (System.currentTimeMillis() ^ ((long) nonce.hashCode() << 32))
@@ -939,6 +1024,8 @@ public final class ProbeCommand {
         boolean randomFlightOk = skipFlight;
         boolean determinismOk = !doubleDeterminism;
         boolean compareOk = !compareVanilla;
+        boolean semanticOk = !runSemantic;
+        String watertightJson = "{\"skipped\":true}";
         boolean runPassed = false;
         boolean teardownVerified = false;
         try {
@@ -998,7 +1085,16 @@ public final class ProbeCommand {
                         65).body();
                 compareOk = compareBody != null && !compareBody.contains("\"ok\":false");
             }
-            runPassed = probeOk && fixedFlightOk && randomFlightOk && determinismOk && compareOk && maxLocalMemBytes == 0L;
+            if (runSemantic) {
+                int liveW = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportWidth", 1280));
+                int liveH = Math.max(1, VoxelCDebugCli.extractInt(statusBody, "viewportHeight", 720));
+                int rdChunks = Math.max(2, VoxelCDebugCli.extractInt(statusBody, "renderDistance", 12));
+                SemanticOutcome wt = runWatertightFiveSceneSuite(http, livePort, liveW, liveH, rdChunks);
+                semanticOk = wt.passed();
+                watertightJson = wt.json();
+            }
+            runPassed = probeOk && fixedFlightOk && randomFlightOk && determinismOk && compareOk
+                    && semanticOk && maxLocalMemBytes == 0L;
         } finally {
             VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
             if (tearInst == null) {
@@ -1068,6 +1164,9 @@ public final class ProbeCommand {
                 + ",\"determinismSecondHash\":" + VoxelCDebugCli.quote(probeHash2)
                 + ",\"maxHotVgpr\":" + maxHotVgpr
                 + ",\"localMemBytes\":" + maxLocalMemBytes
+                + ",\"semanticOraclesRun\":" + runSemantic
+                + ",\"semanticOraclesPassed\":" + semanticOk
+                + ",\"watertightOracles\":" + watertightJson
                 + ",\"artifactSha256\":" + VoxelCDebugCli.quote(artifactSha)
                 + ",\"gitHead\":" + VoxelCDebugCli.quote(gitHead)
                 + ",\"dirtyDiffSha\":" + VoxelCDebugCli.quote(dirtyDiffSha)

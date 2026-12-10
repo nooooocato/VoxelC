@@ -167,6 +167,7 @@ public final class VoxelCDebugCli {
                 case "frame-audit" -> ProbeCommand.handleFrameAudit(http, port, subArgs, out, err);
                 case "probe" -> ProbeCommand.handleProbe(http, port, subArgs, out, err);
                 case "semantic-probe" -> ProbeCommand.handleSemanticProbe(http, port, subArgs, out, err);
+                case "watertight-probe" -> ProbeCommand.handleWatertightProbe(http, port, subArgs, out, err);
                 case "p33-probe" -> ProbeCommand.handleP33Probe(http, port, subArgs, out, err);
                 case "e2a-run" -> ProbeCommand.handleE2aRun(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "e2a-live" -> E2aLiveCommand.handleE2aLive(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
@@ -1145,6 +1146,7 @@ public final class VoxelCDebugCli {
                   e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--reuse-running] [--nonce U]  Orchestrated Lane-2 VVL E2A verdict + verified teardown
                   semantic-probe [--oracles B1,B2,B3]    Live Lane-2 semantic visual/material oracles (ocean, canopy, stained glass)
+                  watertight-probe                       Live Lane-2 5-scene U1 watertightness & seam ΔE oracles
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)
                   e2a-live [--mode warm|cold] [--perf-compat] [--with-semantic] [--with-vvl]
                                                          Orchestrated Lane-4 VVL-free moving-world perf gate (tools/E2aLiveEvaluator.java)

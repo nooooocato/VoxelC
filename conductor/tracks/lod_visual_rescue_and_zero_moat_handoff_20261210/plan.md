@@ -36,10 +36,10 @@
 
 *Goal: 严守 `8 B QuadData` 零膨胀，`LOD >= 1` 复用原本重复塞 4 遍 2-bit `ao` 的 `word0[30:23]` 存逐面 `(sky4 << 4) | blk4`、空闲位 `word1[23:22]` 存 `porosityAo2`，同步升级 `VclodCodec` 格式版本自动失效旧盘缓存，彻底找回中远景树荫、洞口、悬崖与夜晚火把明暗层次。*
 
-- [~] Task: 落地 `QuadData` / `MacroSectionMesher` / `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 零 ABI 逐面光照编解码，并升级 `VclodCodec.FORMAT_VERSION = 4` 自动作废旧盘 v3 缓存
-  - [ ] 编写失败的 L0/L1 契约单测（`QuadDataTest`、`ClipmapLodAndDownsamplerTest`、`ClipmapAndVclodT0InvariantTest`、`ShaderStructLayoutParityTest`、`ShaderStaticMetricsReportTest`）：断言 (a) 全部 `4,096` 组合下 `(sky4, blk4, porosityAo2, topDrop4)` 在 `word0[30:23]` + `word1[23:18]` 无损编解码；(b) `LOD == 0` 4-corner AO 与 `uLightGridWords` 零改动；(c) `packS0Key` 纳入逐面光照后均匀海面/平原仍最大贪心合并，树荫/洞口/火把保留光照边界；(d) `VclodCodec` 拒绝并清理旧 v3 盘文件；(e) `QuadData == 8 B`、`0/0` spill、`Local Memory == 0 B`、热 Pass `<= 64` VGPR
-  - [ ] 实现 `QuadData` / `MacroSectionMesher` / `VclodCodec` 及 `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 逐面光照编解码，验证 L0/L1/L2 与 `./gradlew gpuSmoke` 全绿
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-2 `runClientVvl` + Lane-3 `runClientSyncVal` verifying non-flat canopy/cliff/cave/night-village light contrast & `0` VVL/SyncVal/spill errors, and attach E2A verification git note)
+- [x] Task: 落地 `QuadData` / `MacroSectionMesher` / `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 零 ABI 逐面光照编解码，并升级 `VclodCodec.FORMAT_VERSION = 4` 自动作废旧盘 v3 缓存 1a0689c
+  - [x] 编写失败的 L0/L1 契约单测（`QuadDataTest`、`ClipmapLodAndDownsamplerTest`、`ClipmapAndVclodT0InvariantTest`、`ShaderStructLayoutParityTest`、`ShaderStaticMetricsReportTest`）：断言 (a) 全部 `4,096` 组合下 `(sky4, blk4, porosityAo2, topDrop4)` 在 `word0[30:23]` + `word1[23:18]` 无损编解码；(b) `LOD == 0` 4-corner AO 与 `uLightGridWords` 零改动；(c) `packS0Key` 纳入逐面光照后均匀海面/平原仍最大贪心合并，树荫/洞口/火把保留光照边界；(d) `VclodCodec` 拒绝并清理旧 v3 盘文件；(e) `QuadData == 8 B`、`0/0` spill、`Local Memory == 0 B`、热 Pass `<= 64` VGPR
+  - [x] 实现 `QuadData` / `MacroSectionMesher` / `VclodCodec` 及 `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 逐面光照编解码，验证 L0/L1/L2 与 `./gradlew gpuSmoke` 全绿
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-2 `runClientVvl` + Lane-3 `runClientSyncVal` verifying non-flat canopy/cliff/cave/night-village light contrast & `0` VVL/SyncVal/spill errors, and attach E2A verification git note)
 
 ---
 

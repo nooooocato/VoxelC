@@ -130,10 +130,7 @@ final class SectionExtractionWorkers {
     ) {
         submitPriorityPackedSection(
                 sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, sourceKind,
-                () -> {
-                    SubchunkExtractor.ExtractedSection extracted = task.get();
-                    return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
-                },
+                wrapExtractAndPack(task),
                 worldEpoch, closed, uploadQueues, priorityQueue);
     }
 
@@ -148,11 +145,47 @@ final class SectionExtractionWorkers {
     ) {
         submitBackgroundPackedSection(
                 sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, sourceKind,
-                () -> {
-                    SubchunkExtractor.ExtractedSection extracted = task.get();
-                    return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
-                },
+                wrapExtractAndPack(task),
                 worldEpoch, closed, uploadQueues, priorityQueue, onCompletePump);
+    }
+
+    private static Supplier<BackgroundSectionPacker.PackedSectionPayload> wrapExtractAndPack(
+            Supplier<SubchunkExtractor.ExtractedSection> task) {
+        return new PackClosingSupplier(task);
+    }
+
+    private static final class PackClosingSupplier
+            implements Supplier<BackgroundSectionPacker.PackedSectionPayload>, AutoCloseable {
+        private final Supplier<SubchunkExtractor.ExtractedSection> task;
+
+        PackClosingSupplier(Supplier<SubchunkExtractor.ExtractedSection> task) {
+            this.task = task;
+        }
+
+        @Override
+        public BackgroundSectionPacker.PackedSectionPayload get() {
+            try {
+                SubchunkExtractor.ExtractedSection extracted = task.get();
+                return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
+            } finally {
+                close();
+            }
+        }
+
+        @Override
+        public void close() {
+            closeQuietly(task);
+        }
+    }
+
+    private static void closeQuietly(Object candidate) {
+        if (candidate instanceof AutoCloseable c) {
+            try {
+                c.close();
+            } catch (Exception _) {
+                // Best-effort drop release
+            }
+        }
     }
 
     void submitPriorityPackedSection(
@@ -259,6 +292,7 @@ final class SectionExtractionWorkers {
                     sourceKind, null, packed));
             queuedForUpload = true;
         } finally {
+            closeQuietly(packedTask);
             if (!queuedForUpload) {
                 uploadQueues.decrementTracked(capturedEpoch, sectionX, sectionY, sectionZ);
                 if (capturedEpoch == worldEpoch.getAsLong() && !closed.getAsBoolean()) {

@@ -1,6 +1,6 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import java.util.Objects;
@@ -91,14 +91,14 @@ public final class MacroVoxelDownsampler {
 
     /** Convenience overload sharing {@code biomeTintArgb} for grass/foliage and default water tint. */
     public static DownsampledSection downsampleSectionSnapshot(
-            VoxelSectionSnapshot snapshot, int lodLevel, BlockStateDescriptorTable descriptors, int biomeTintArgb) {
+            VoxelSectionView snapshot, int lodLevel, BlockStateDescriptorTable descriptors, int biomeTintArgb) {
         return downsampleSectionSnapshot(
                 snapshot, lodLevel, descriptors, biomeTintArgb, biomeTintArgb, DEFAULT_WATER_TINT_ARGB, null);
     }
 
     /** Downsamples a {@code 18×18×18} {@link VoxelSectionSnapshot} into Clipmap {@code LOD 1..3}. */
     public static DownsampledSection downsampleSectionSnapshot(
-            VoxelSectionSnapshot snapshot, int lodLevel, BlockStateDescriptorTable descriptors,
+            VoxelSectionView snapshot, int lodLevel, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         return downsampleSectionSnapshot(
                 snapshot, lodLevel, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, null);
@@ -106,7 +106,7 @@ public final class MacroVoxelDownsampler {
 
     /** Downsamples a {@code 18×18×18} {@link VoxelSectionSnapshot} into Clipmap {@code LOD 1..3} with atlas UV lookup. */
     public static DownsampledSection downsampleSectionSnapshot(
-            VoxelSectionSnapshot snapshot, int lodLevel, BlockStateDescriptorTable descriptors,
+            VoxelSectionView snapshot, int lodLevel, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb, MaterialUvLookup uvLookup) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
@@ -121,7 +121,7 @@ public final class MacroVoxelDownsampler {
      * unified {@link MacroCellAggregator#buildGridSoaIntoScratch} builder for strict consistency.
      */
     public static Lod1WithLod2Fold downsampleLod1WithLod2Fold(
-            VoxelSectionSnapshot snapshot, BlockStateDescriptorTable descriptors,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb,
             MaterialUvLookup uvLookup, boolean alsoBuildLod2) {
         Objects.requireNonNull(snapshot, "snapshot");

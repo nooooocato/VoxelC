@@ -381,7 +381,8 @@ public final class CowSectionStreamDriver {
                 if (lightSnap != null) {
                     coordinator.enqueuePackedSection(
                             sx, sy, sz, false, compileStartNanos, SectionSourceKind.LIVE_WORLD,
-                            () -> BackgroundSectionPacker.packLightOnly(lightSnap.packLightGrid(), 0));
+                            CowSectionSnapshot.wrapReleaseTask(lightSnap,
+                                    s -> BackgroundSectionPacker.packLightOnly(s.packLightGrid(), 0)));
                     dispatched++;
                     continue;
                 }
@@ -413,6 +414,7 @@ public final class CowSectionStreamDriver {
                 continue;
             }
             if (snapshot.centerOnlyAir() && (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) == 0) {
+                snapshot.release();
                 BackgroundSectionPacker.PackedSectionPayload emptyPayload =
                         BackgroundSectionPacker.emptyAirPayload(targetLod);
                 coordinator.enqueuePackedSection(
@@ -434,15 +436,15 @@ public final class CowSectionStreamDriver {
                     Math.max(Math.abs(sy - camSecY), Math.abs(sz - camSecZ)));
             SectionPos sectionPos = snapshot.sectionPos();
             if (highPrio) {
-                java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor =
-                        () -> {
+                Supplier<SubchunkExtractor.ExtractedSection> extractor =
+                        CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                             SubchunkExtractor.ExtractedSection extracted = extractFullLod0Section(
-                                    sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
-                            if (diskCache != null && !snapshot.centerOnlyAir()) {
-                                buildAndCacheMacroPayload(vclodKey, 2, snapshot, assetContext, diskCache);
+                                    sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
+                            if (diskCache != null && !s.centerOnlyAir()) {
+                                buildAndCacheMacroPayload(vclodKey, 2, s, assetContext, diskCache);
                             }
                             return extracted;
-                        };
+                        });
                 boolean syncEdit = (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0;
                 if (syncEdit && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
                     coordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
@@ -452,7 +454,8 @@ public final class CowSectionStreamDriver {
             } else {
                 // Route background LOD 0 streaming through CameraSectionPriorityQueue (zero FIFO trail backlog!)
                 // and short-circuit to macro LOD 1..3 if the player already flew past R_0 + 32m while queued.
-                coordinator.enqueuePackedSection(sx, sy, sz, false, compileStartNanos, () -> {
+                coordinator.enqueuePackedSection(sx, sy, sz, false, compileStartNanos,
+                        CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
                     if (liveLod > 0) {
                         if (!bypassDiskCache && diskCache != null) {
@@ -461,11 +464,11 @@ public final class CowSectionStreamDriver {
                                 return BackgroundSectionPacker.packVclodEntry(cached);
                             }
                         }
-                        return buildAndCacheMacroPayload(vclodKey, liveLod, snapshot, assetContext, diskCache);
+                        return buildAndCacheMacroPayload(vclodKey, liveLod, s, assetContext, diskCache);
                     }
                     BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
-                            sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
-                    if (diskCache != null && !snapshot.centerOnlyAir()) {
+                            sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
+                    if (diskCache != null && !s.centerOnlyAir()) {
                         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                         if (!bypassDiskCache
@@ -475,11 +478,11 @@ public final class CowSectionStreamDriver {
                         }
                         VclodCodec.RegionEntry existingLod2 = diskCache.findSectionInRam(vclodKey, (byte) 2);
                         if (existingLod2 == null || bypassDiskCache || existingLod2.uniformLight() == 0) {
-                            buildAndCacheMacroPayload(vclodKey, 2, snapshot, assetContext, diskCache);
+                            buildAndCacheMacroPayload(vclodKey, 2, s, assetContext, diskCache);
                         }
                     }
                     return lod0Packed;
-                });
+                }));
             }
             dispatched++;
         }
@@ -535,15 +538,15 @@ public final class CowSectionStreamDriver {
         VclodRegionDiskCache diskCache = this.vclodDiskCache;
         coordinator.enqueuePackedSection(
                 sx, sy, sz, highPrio, compileStartNanos, SectionSourceKind.LIVE_WORLD,
-                () -> {
+                CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     if (!bypassDiskCache && diskCache != null) {
                         VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
                         if (cached != null) {
                             return BackgroundSectionPacker.packVclodEntry(cached);
                         }
                     }
-                    return buildAndCacheMacroPayload(sectionKey, targetLod, snapshot, assetContext, diskCache);
-                });
+                    return buildAndCacheMacroPayload(sectionKey, targetLod, s, assetContext, diskCache);
+                }));
     }
 
     static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
@@ -562,11 +565,10 @@ public final class CowSectionStreamDriver {
                 | (snapshot.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
         MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) ->
                 resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
-        var coreSnapshot = snapshot.toCoreSnapshotForMacro();
         if (targetLod == 1) {
             boolean needLod2Archive = diskCache != null && diskCache.findSectionInRam(sectionKey, (byte) 2) == null;
             MacroVoxelDownsampler.Lod1WithLod2Fold folded = MacroVoxelDownsampler.downsampleLod1WithLod2Fold(
-                    coreSnapshot, assetContext.blockStateDescriptors(),
+                    snapshot, assetContext.blockStateDescriptors(),
                     grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
             MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
             if (diskCache != null && needLod2Archive) {
@@ -583,7 +585,7 @@ public final class CowSectionStreamDriver {
         }
         MacroVoxelDownsampler.DownsampledSection downsampled =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(
-                        coreSnapshot, targetLod, assetContext.blockStateDescriptors(),
+                        snapshot, targetLod, assetContext.blockStateDescriptors(),
                         grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();

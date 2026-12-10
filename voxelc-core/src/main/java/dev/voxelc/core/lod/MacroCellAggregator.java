@@ -1,7 +1,7 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
@@ -127,7 +127,7 @@ public final class MacroCellAggregator {
      * scratchpad ({@code 0 B} steady-state heap allocation) using exposed-surface-only voting.
      */
     static MacroCellGridSoa buildGridSoaIntoScratch(
-            VoxelSectionSnapshot snapshot, int lod, BlockStateDescriptorTable descriptors,
+            VoxelSectionView snapshot, int lod, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         int clampedLod = Math.clamp(lod, 1, 3);
         int cellDim = 1 << clampedLod;
@@ -246,7 +246,7 @@ public final class MacroCellAggregator {
     }
 
     private static int sampleWaterTopSky(
-            VoxelSectionSnapshot snapshot, int baseX, int baseY, int baseZ, int cellDim, int drop4) {
+            VoxelSectionView snapshot, int baseX, int baseY, int baseZ, int cellDim, int drop4) {
         int half = cellDim >> 1;
         int sx = Math.clamp(baseX + half, -1, 16);
         int sy = Math.clamp(baseY + cellDim - (drop4 & 7), -1, 16);
@@ -261,7 +261,7 @@ public final class MacroCellAggregator {
     }
 
     private static boolean copyCellStatesAndExposure(
-            VoxelSectionSnapshot snapshot, int baseX, int baseY, int baseZ, int cellDim, int slice,
+            VoxelSectionView snapshot, int baseX, int baseY, int baseZ, int cellDim, int slice,
             BlockStateDescriptorTable descriptors, int[] outStates, boolean[] outExposed) {
         boolean any = false;
         for (int ly = 0; ly < cellDim; ly++) {
@@ -317,7 +317,7 @@ public final class MacroCellAggregator {
     }
 
     private static void copyAboveStates(
-            VoxelSectionSnapshot snapshot, int baseX, int aboveY, int baseZ, int cellDim, int[] outAbove) {
+            VoxelSectionView snapshot, int baseX, int aboveY, int baseZ, int cellDim, int[] outAbove) {
         for (int lz = 0; lz < cellDim; lz++) {
             for (int lx = 0; lx < cellDim; lx++) {
                 outAbove[lz * cellDim + lx] = snapshot.blockStateId(baseX + lx, aboveY, baseZ + lz);
@@ -339,7 +339,7 @@ public final class MacroCellAggregator {
     }
 
     private static long probeWaterColumn(
-            VoxelSectionSnapshot snapshot, BlockStateDescriptorTable descriptors,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             int baseX, int baseY, int baseZ, int cellDim) {
         int sx = Math.clamp(baseX + (cellDim >> 1), 0, 15);
         int sz = Math.clamp(baseZ + (cellDim >> 1), 0, 15);

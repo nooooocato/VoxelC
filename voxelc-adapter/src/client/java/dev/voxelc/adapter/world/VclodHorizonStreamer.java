@@ -368,28 +368,34 @@ public final class VclodHorizonStreamer {
             CowSectionSnapshot snapshot = snapshotCapture.capture(sy, targetLod);
             recordUnloadCaptureNanos(System.nanoTime() - capStart);
             if (snapshot != null && !snapshot.centerOnlyAir()) {
-                java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> macroSup = () -> {
+                java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> macroSup =
+                        CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     VclodCodec.RegionEntry diskHit = diskCache.findSection(vclodKey, targetLod);
                     return diskHit != null ? BackgroundSectionPacker.packVclodEntry(diskHit)
                             : CowSectionStreamDriver.buildAndCacheMacroPayload(
-                                    vclodKey, targetLod, snapshot, assetContext, diskCache);
-                };
+                                    vclodKey, targetLod, s, assetContext, diskCache);
+                });
                 boundScheduler.submitHorizonJob(
                         nodeKey, targetLod, SectionSourceKind.VCLOD_CACHE, 0L, macroSup);
                 enqueuedNonEmpty++;
                 if (hasExistingSlot && prevLod == 0) {
                     needsMacroReconcile = true;
                 }
-            } else if (hasExistingSlot) {
-                if (snapshot == null) {
-                    preservedResidentMask |= sectionBit(sy);
-                    needScanRewind = true;
-                    needsMacroReconcile = true;
-                } else {
-                    java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> emptySup =
-                            () -> EMPTY_HORIZON_PAYLOAD;
-                    boundScheduler.submitHorizonJob(
-                            nodeKey, targetLod, SectionSourceKind.EMPTY_TOMBSTONE, 0L, emptySup);
+            } else {
+                if (snapshot != null) {
+                    snapshot.release();
+                }
+                if (hasExistingSlot) {
+                    if (snapshot == null) {
+                        preservedResidentMask |= sectionBit(sy);
+                        needScanRewind = true;
+                        needsMacroReconcile = true;
+                    } else {
+                        java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> emptySup =
+                                () -> EMPTY_HORIZON_PAYLOAD;
+                        boundScheduler.submitHorizonJob(
+                                nodeKey, targetLod, SectionSourceKind.EMPTY_TOMBSTONE, 0L, emptySup);
+                    }
                 }
             }
         }

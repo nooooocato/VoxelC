@@ -158,6 +158,9 @@ final class CameraSectionPriorityQueue {
         TerrainCoordinator.SectionCoordKey key =
                 new TerrainCoordinator.SectionCoordKey(entry.sectionX(), entry.sectionY(), entry.sectionZ());
         TerrainCoordinator.QueuedSection prev = queuedByCoord.put(key, entry);
+        if (prev != null && prev != entry) {
+            releaseQueuedTasks(prev);
+        }
         if (prev == null && onNewKey != null) {
             onNewKey.accept(key);
         }
@@ -185,6 +188,7 @@ final class CameraSectionPriorityQueue {
                     if (onRemoved != null) {
                         onRemoved.accept(removedItem);
                     }
+                    releaseQueuedTasks(removedItem);
                 }
             }
             if (removed > 0) {
@@ -229,9 +233,13 @@ final class CameraSectionPriorityQueue {
                         heapTop.sectionX(), heapTop.sectionY(), heapTop.sectionZ());
                 TerrainCoordinator.QueuedSection current = queuedByCoord.get(key);
                 if (current == null || current.seq() != heapTop.seq() || current.epoch() != currentEpoch) {
+                    if (current == null || current.seq() != heapTop.seq() || heapTop.epoch() != currentEpoch) {
+                        releaseQueuedTasks(heapTop);
+                    }
                     continue;
                 }
                 if (!queuedByCoord.remove(key, current)) {
+                    releaseQueuedTasks(heapTop);
                     continue;
                 }
                 if (onRemovedItem != null) {
@@ -241,6 +249,7 @@ final class CameraSectionPriorityQueue {
                     if (onDroppedItem != null) {
                         onDroppedItem.accept(current);
                     }
+                    releaseQueuedTasks(current);
                     continue;
                 }
                 batch.add(current);
@@ -253,6 +262,7 @@ final class CameraSectionPriorityQueue {
         TerrainCoordinator.QueuedSection entry;
         while ((entry = ingressQueue.poll()) != null) {
             if (entry.epoch() != currentEpoch) {
+                releaseQueuedTasks(entry);
                 continue;
             }
             backgroundHeap.add(entry);
@@ -289,6 +299,7 @@ final class CameraSectionPriorityQueue {
                     if (onDroppedItem != null && dropped.epoch() == currentEpoch) {
                         onDroppedItem.accept(dropped);
                     }
+                    releaseQueuedTasks(dropped);
                 }
             }
             live = live.subList(0, maxQueuedSections);
@@ -314,6 +325,7 @@ final class CameraSectionPriorityQueue {
                     if (onDroppedItem != null && item.epoch() == currentEpoch) {
                         onDroppedItem.accept(item);
                     }
+                    releaseQueuedTasks(item);
                 }
             } else {
                 live.add(item);
@@ -333,6 +345,7 @@ final class CameraSectionPriorityQueue {
             for (int i = startIndex; i < batch.size(); i++) {
                 TerrainCoordinator.QueuedSection item = batch.get(i);
                 if (item.epoch() != currentEpoch || closedSupplier.getAsBoolean()) {
+                    releaseQueuedTasks(item);
                     continue;
                 }
                 TerrainCoordinator.SectionCoordKey key =
@@ -342,6 +355,8 @@ final class CameraSectionPriorityQueue {
                         onNewItem.accept(item);
                     }
                     backgroundHeap.add(item);
+                } else {
+                    releaseQueuedTasks(item);
                 }
             }
         }
@@ -349,10 +364,34 @@ final class CameraSectionPriorityQueue {
 
     void clear() {
         synchronized (lock) {
+            for (TerrainCoordinator.QueuedSection item : queuedByCoord.values()) {
+                releaseQueuedTasks(item);
+            }
+            TerrainCoordinator.QueuedSection q;
+            while ((q = ingressQueue.poll()) != null) {
+                releaseQueuedTasks(q);
+            }
             queuedByCoord.clear();
             ingressQueue.clear();
             backgroundHeap.clear();
             heapNeedsResort = false;
+        }
+    }
+
+    private static void releaseQueuedTasks(TerrainCoordinator.QueuedSection item) {
+        if (item != null) {
+            closeQuietly(item.task());
+            closeQuietly(item.packedTask());
+        }
+    }
+
+    private static void closeQuietly(Object candidate) {
+        if (candidate instanceof AutoCloseable c) {
+            try {
+                c.close();
+            } catch (Exception _) {
+                // Best-effort drop release
+            }
         }
     }
 

@@ -4,7 +4,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
@@ -71,7 +71,7 @@ public final class MacroSectionMesher {
 
     static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
             int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
-            VoxelSectionSnapshot snapshot, BlockStateDescriptorTable descriptors,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         Objects.requireNonNull(grid, "grid");
         int[] palette = new int[256];
@@ -337,7 +337,7 @@ public final class MacroSectionMesher {
     }
 
     private static boolean isHaloOccluded(
-            VoxelSectionSnapshot snap, BlockStateDescriptorTable desc, boolean selfFluid, boolean selfGlass,
+            VoxelSectionView snap, BlockStateDescriptorTable desc, boolean selfFluid, boolean selfGlass,
             int topDrop3, int mx, int my, int mz, int dx, int dy, int dz, int cellDim) {
         int x0 = dx > 0 ? 16 : (dx < 0 ? -1 : mx * cellDim), x1 = dx != 0 ? x0 : mx * cellDim + cellDim - 1;
         int y0 = dy > 0 ? 16 : (dy < 0 ? -1 : my * cellDim);
@@ -365,7 +365,7 @@ public final class MacroSectionMesher {
 
     private static final class EmitState {
         final int lodLevel, activeDim, cellDim;
-        final VoxelSectionSnapshot snapshot;
+        final VoxelSectionView snapshot;
         final BlockStateDescriptorTable descriptors;
         final MacroVoxelDownsampler.MaterialUvLookup uvLookup;
         final MesherScratch scratch;
@@ -379,7 +379,7 @@ public final class MacroSectionMesher {
         boolean hasExposedWaterTop;
         int maxWaterTopSky;
 
-        EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionSnapshot snapshot,
+        EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionView snapshot,
                   BlockStateDescriptorTable descriptors, MacroVoxelDownsampler.MaterialUvLookup uvLookup,
                   MesherScratch scratch) {
             this.lodLevel = lodLevel;
@@ -394,7 +394,7 @@ public final class MacroSectionMesher {
             this.topHaloHasFluid = lodLevel >= 1 && hasTopHaloFluid(snapshot, descriptors);
         }
 
-        private static boolean hasTopHaloFluid(VoxelSectionSnapshot snap, BlockStateDescriptorTable desc) {
+        private static boolean hasTopHaloFluid(VoxelSectionView snap, BlockStateDescriptorTable desc) {
             if (snap == null || desc == null) {
                 return false;
             }

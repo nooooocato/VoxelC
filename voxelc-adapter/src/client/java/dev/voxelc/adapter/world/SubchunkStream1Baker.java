@@ -7,6 +7,7 @@ import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.lod.Stream1QuadList;
+import dev.voxelc.core.meshing.SectionExtractScratch;
 import dev.voxelc.core.meshing.VoxelCoords;
 
 import java.util.ArrayList;
@@ -31,7 +32,7 @@ final class SubchunkStream1Baker {
     static void bakeStaticCellFromBuffer(
             SubchunkExtractor.SubchunkSource source,
             CompiledLodTable lodTable,
-            SubchunkExtractor.BlockClassification bc,
+            int cellToken,
             int x,
             int y,
             int z,
@@ -60,8 +61,13 @@ final class SubchunkStream1Baker {
             return;
         }
 
+        boolean isVolumetric = (cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0;
+        boolean blocksMotion = (cellToken & SectionExtractScratch.FLAG_BLOCKS_MOTION) != 0;
+        boolean blockEntity = (cellToken & SectionExtractScratch.FLAG_BLOCK_ENTITY) != 0;
+        boolean lightEmitting = (cellToken & SectionExtractScratch.FLAG_LIGHT_EMITTING) != 0;
+
         ModelPrototype proto = source.modelPrototype(x, y, z);
-        if (bc.volumetricCutout() || proto == ModelPrototype.CUBE_VOLUMETRIC) {
+        if (isVolumetric || proto == ModelPrototype.CUBE_VOLUMETRIC) {
             for (int depth = 0; depth < PhysicalCutoutLodClassifier.STATIC_CULL_MIN_DEPTH; depth++) {
                 int selCount = 0;
                 for (int i = 0; i < count; i++) {
@@ -80,15 +86,15 @@ final class SubchunkStream1Baker {
             return;
         }
 
-        if (bc.blocksMotion()
-                && !bc.blockEntity()
+        if (blocksMotion
+                && !blockEntity
                 && proto != ModelPrototype.CROSS
                 && proto != ModelPrototype.CROP_GRID
                 && proto != ModelPrototype.FLAT_SHEET
                 && proto != ModelPrototype.FIRE_MULTIPLANE) {
             ModelPrototype fallback = proto == ModelPrototype.UNKNOWN
                     ? QuadLodBaker.inferBakedFallbackPrototype(
-                            cellBuf, x, y, z, true, false, bc.lightEmission() > 0)
+                            cellBuf, x, y, z, true, false, lightEmitting)
                     : proto;
             if (fallback == ModelPrototype.CUBE_GLASS) {
                 int residentMask = source.residentNeighborMask();
@@ -125,19 +131,19 @@ final class SubchunkStream1Baker {
             proto = fallback;
         }
 
-        if (proto == ModelPrototype.UNKNOWN && !bc.blocksMotion() && !bc.blockEntity()) {
+        if (proto == ModelPrototype.UNKNOWN && !blocksMotion && !blockEntity) {
             proto = QuadLodBaker.inferBakedFallbackPrototype(
-                    cellBuf, x, y, z, false, false, bc.lightEmission() > 0);
+                    cellBuf, x, y, z, false, false, lightEmitting);
         }
         int coreIdx = VoxelCoords.coreIndex(x, y, z);
         int vineRank = vineRankFromTop[coreIdx] & 0xFF;
         int vineBelow = vineBelowCount[coreIdx] & 0xFF;
         boolean taperedCone = isTaperedVerticalCone(blockId);
-        boolean inVerticalColumn = (vineRank > 0 || vineBelow > 0) && bc.lightEmission() == 0;
+        boolean inVerticalColumn = (vineRank > 0 || vineBelow > 0) && !lightEmitting;
         boolean isChain1d = inVerticalColumn && !taperedCone;
         if ((proto == ModelPrototype.UNKNOWN || proto == ModelPrototype.FLAT_SHEET)
-                && !bc.blocksMotion()
-                && !bc.blockEntity()
+                && !blocksMotion
+                && !blockEntity
                 && !inVerticalColumn
                 && PhysicalCutoutLodClassifier.isSolidBackedOverlay(
                         cellBuf.cardinalHint(0),

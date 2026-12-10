@@ -8,6 +8,7 @@ import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.material.MacroMaskRegistry;
+import dev.voxelc.core.meshing.SectionExtractScratch;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
@@ -59,6 +60,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     private final float[] stateClassCacheShades = new float[128];
     private final SubchunkExtractor.BlockClassification[] stateClassCacheVals =
             new SubchunkExtractor.BlockClassification[128];
+    private final BlockState[] packedCacheKeys = new BlockState[128];
+    private final float[] packedCacheShades = new float[128];
+    private final int[] packedCacheTokens = new int[128];
     private final int[] biomePalette = new int[256];
     private int biomePaletteCount = 1;
 
@@ -132,6 +136,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         if (this.assetContext != assetContext) {
             Arrays.fill(this.stateClassCacheKeys, null);
             Arrays.fill(this.stateClassCacheVals, null);
+            Arrays.fill(this.packedCacheKeys, null);
         }
         this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
         this.blockProfiles = assetContext.blockProfiles();
@@ -162,6 +167,142 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     /** @return 256-entry packed ARGB biome palette populated during solid face material resolution. */
     public int[] biomePalette() {
         return biomePalette;
+    }
+
+    @Override
+    public void classifyPacked(int x, int y, int z, SubchunkExtractor.MutableCellData out) {
+        int bx = sectionPos.minBlockX() + x;
+        int by = sectionPos.minBlockY() + y;
+        int bz = sectionPos.minBlockZ() + z;
+        mutablePos.set(bx, by, bz);
+        BlockState state = region.getBlockState(mutablePos);
+        BlockRenderProfile profile = blockProfiles.resolve(state);
+        BlockRenderProfile.StreamRoute route = profile.streamRoute();
+        if (route == BlockRenderProfile.StreamRoute.AIR) {
+            out.tokenFlags = 0;
+            out.fluidKindCode = 0;
+            return;
+        }
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        FluidQuadExtractor.FluidKind fluidKind = fluidKindForRoute(route);
+        populateFluidSample(fluidKind, x, y, z, bx, by, bz, out);
+        boolean canCache = (fluidKind == FluidQuadExtractor.FluidKind.NONE) || nativeFluidsActive;
+        float shadeBrightness = state.getShadeBrightness(region, mutablePos);
+        if (canCache && stateId >= 0) {
+            int slot = stateId & 127;
+            if (packedCacheKeys[slot] == state && packedCacheShades[slot] == shadeBrightness) {
+                out.tokenFlags = packedCacheTokens[slot];
+                return;
+            }
+        }
+        int token = computePackedToken(state, stateId, profile, route, fluidKind, shadeBrightness);
+        out.tokenFlags = token;
+        if (canCache && stateId >= 0) {
+            int slot = stateId & 127;
+            packedCacheKeys[slot] = state;
+            packedCacheShades[slot] = shadeBrightness;
+            packedCacheTokens[slot] = token;
+        }
+    }
+
+    private static FluidQuadExtractor.FluidKind fluidKindForRoute(BlockRenderProfile.StreamRoute route) {
+        return switch (route) {
+            case FLUID_WATER -> FluidQuadExtractor.FluidKind.WATER;
+            case FLUID_LAVA -> FluidQuadExtractor.FluidKind.LAVA;
+            default -> FluidQuadExtractor.FluidKind.NONE;
+        };
+    }
+
+    private void populateFluidSample(
+            FluidQuadExtractor.FluidKind fluidKind, int x, int y, int z, int bx, int by, int bz,
+            SubchunkExtractor.MutableCellData out) {
+        out.fluidKindCode = (byte) fluidKind.ordinal();
+        if (fluidKind == FluidQuadExtractor.FluidKind.NONE || nativeFluidsActive) {
+            out.fluidHeight = 0.0f;
+            out.fluidColor = 0xFFFFFFFF;
+            out.fluidFlowX = 0.0f;
+            out.fluidFlowZ = 0.0f;
+            return;
+        }
+        FluidState fluid = region.getFluidState(mutablePos);
+        boolean submergedSame = false;
+        if (fluid.isSource()) {
+            mutablePos.set(bx, by + 1, bz);
+            FluidState aboveFluid = region.getFluidState(mutablePos);
+            mutablePos.set(bx, by, bz);
+            submergedSame = !aboveFluid.isEmpty() && aboveFluid.getType().isSame(fluid.getType());
+        }
+        if (submergedSame) {
+            out.fluidHeight = 1.0f;
+            out.fluidFlowX = 0.0f;
+            out.fluidFlowZ = 0.0f;
+        } else {
+            out.fluidHeight = fluid.getHeight(region, mutablePos);
+            Vec3 flow = fluid.getFlow(region, mutablePos);
+            out.fluidFlowX = (float) flow.x;
+            out.fluidFlowZ = (float) flow.z;
+        }
+        if (fluidKind == FluidQuadExtractor.FluidKind.WATER) {
+            int rgb = quadCollector.getOrComputeWaterTint(x, z, mutablePos);
+            out.fluidColor = 0xFF000000 | ((rgb & 0xFF) << 16) | (rgb & 0x00FF00) | ((rgb >>> 16) & 0xFF);
+        } else {
+            out.fluidColor = 0xFFFFFFFF;
+        }
+    }
+
+    private int computePackedToken(
+            BlockState state, int stateId, BlockRenderProfile profile,
+            BlockRenderProfile.StreamRoute route, FluidQuadExtractor.FluidKind fluidKind, float shadeBrightness) {
+        boolean hasDesc = stateId >= 0 && stateId < blockDescriptors.size();
+        int descFlags = hasDesc ? blockDescriptors.flags(stateId) : 0;
+        boolean modelFlagsBaked = hasDesc && BlockStateFlagBit.MODEL_FLAGS_BAKED.isSet(descFlags);
+        boolean fullSolid = route == BlockRenderProfile.StreamRoute.STREAM0_SOLID;
+        boolean hasBe = route == BlockRenderProfile.StreamRoute.BLOCK_ENTITY;
+        BlockStateModelSet modelSet = null;
+        boolean routedCustom3D = modelFlagsBaked
+                ? (fullSolid && BlockStateFlagBit.CUSTOM_3D_MODEL.isSet(descFlags))
+                : (fullSolid && assetContext.custom3DModels().isCustom3DModel(
+                        state, (modelSet = resolveModelSet()), blockSeedRandom, reusableParts));
+        if (routedCustom3D) {
+            fullSolid = false;
+        }
+        boolean isFluid = fluidKind != FluidQuadExtractor.FluidKind.NONE;
+        boolean hasStaticModel = routedCustom3D
+                || route == BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
+                || ((hasBe || isFluid) && profile.hasRandomOffset());
+        boolean lightPermeable = hasDesc
+                ? BlockStateFlagBit.LIGHT_PERMEABLE.isSet(descFlags)
+                : profile.lightPermeable();
+        boolean fluidSolidOccludes = hasDesc
+                ? BlockStateFlagBit.FLUID_SOLID_OCCLUDES.isSet(descFlags)
+                : state.isSolid();
+        int lightEmission = hasDesc ? blockDescriptors.lightEmission(stateId) : (state.getLightEmission() & 0xF);
+        boolean blocksMotion = fullSolid || (hasDesc
+                ? BlockStateFlagBit.BLOCKS_MOTION.isSet(descFlags)
+                : !state.getCollisionShape(region, mutablePos).isEmpty());
+        boolean volumetricCutout = modelFlagsBaked
+                ? BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.isSet(descFlags)
+                : assetContext.cutoutSpriteMasks().isVolumetricHighFillCutout(
+                        state, profile, region, mutablePos,
+                        modelSet != null ? modelSet : resolveModelSet(),
+                        cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
+        boolean emissiveRendering = hasDesc
+                ? BlockStateFlagBit.EMISSIVE_RENDERING.isSet(descFlags)
+                : state.emissiveRendering();
+        boolean isSolidOpaque = fullSolid && !hasBe && !isFluid;
+        boolean isAoSolid = isSolidOpaque || (fullSolid && hasBe) || shadeBrightness < 0.8f;
+        boolean isLightBlocking = isSolidOpaque || (fullSolid && hasBe) || !lightPermeable;
+        return (isSolidOpaque ? SectionExtractScratch.FLAG_SOLID_OPAQUE : 0)
+                | (isAoSolid ? SectionExtractScratch.FLAG_AO_SOLID : 0)
+                | (isLightBlocking ? SectionExtractScratch.FLAG_LIGHT_BLOCKING : 0)
+                | (emissiveRendering ? SectionExtractScratch.FLAG_EMISSIVE_RENDER : 0)
+                | (hasStaticModel ? SectionExtractScratch.FLAG_STATIC_MODEL : 0)
+                | (volumetricCutout ? SectionExtractScratch.FLAG_VOLUMETRIC : 0)
+                | (blocksMotion ? SectionExtractScratch.FLAG_BLOCKS_MOTION : 0)
+                | (hasBe ? SectionExtractScratch.FLAG_BLOCK_ENTITY : 0)
+                | (lightEmission > 0 ? SectionExtractScratch.FLAG_LIGHT_EMITTING : 0)
+                | (fluidSolidOccludes ? SectionExtractScratch.FLAG_FLUID_SOLID_OCC : 0)
+                | ((fluidKind.ordinal() & 0x3) << SectionExtractScratch.FLUID_KIND_SHIFT);
     }
 
     @Override

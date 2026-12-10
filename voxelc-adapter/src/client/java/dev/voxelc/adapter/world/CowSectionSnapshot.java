@@ -1,8 +1,15 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.streaming.VoxelSectionView;
+import java.util.Arrays;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.BiomeColors;
@@ -39,15 +46,129 @@ import net.minecraft.world.level.material.FluidState;
  * {@link #getBlockTint(BlockPos, ColorResolver)}, and retains zero {@link ClientLevel},
  * {@link LevelChunk}, or {@code RenderSectionRegion} references.
  */
-public final class CowSectionSnapshot implements BlockAndTintGetter {
+public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectionView {
 
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private static final DataLayer FULL_SKY_LIGHT = new DataLayer(15);
-    private static final int[] EMPTY_BIOME_IDS = new int[VoxelSectionSnapshot.HALO_VOLUME];
     private static final byte[] EMPTY_LIGHT_HALO = new byte[VoxelSectionSnapshot.HALO_VOLUME];
     private static final int NEIGHBOR_COUNT = 27; // 3x3x3
     private static final int BORDER_HALO_VOLUME = 1736; // 18^3 - 16^3
     private static final int DEFAULT_BIOME_BLEND_RADIUS = 2;
+    private static final int MAX_POOLED_BUFFERS = 256;
+
+    private static final ConcurrentLinkedDeque<byte[]> LIGHT_HALO_POOL = new ConcurrentLinkedDeque<>();
+    private static final AtomicInteger LIGHT_HALO_POOL_SIZE = new AtomicInteger();
+    private static final ConcurrentLinkedDeque<BlockState[]> BORDER_POOL = new ConcurrentLinkedDeque<>();
+    private static final AtomicInteger BORDER_POOL_SIZE = new AtomicInteger();
+
+    /** Drop-safe wrapper releasing {@link CowSectionSnapshot} on worker completion OR queue cancellation. */
+    private static final class ReleasableSnapshotSupplier<R> implements Supplier<R>, AutoCloseable {
+        private final CowSectionSnapshot snapshot;
+        private final Function<CowSectionSnapshot, R> work;
+        private final AtomicBoolean released = new AtomicBoolean(false);
+
+        ReleasableSnapshotSupplier(CowSectionSnapshot snapshot, Function<CowSectionSnapshot, R> work) {
+            this.snapshot = snapshot;
+            this.work = work;
+        }
+
+        @Override
+        public R get() {
+            try {
+                return work.apply(snapshot);
+            } finally {
+                close();
+            }
+        }
+
+        @Override
+        public void close() {
+            if (released.compareAndSet(false, true) && snapshot != null) {
+                snapshot.release();
+            }
+        }
+    }
+
+    /** Wraps {@code work} over {@code snapshot} so both worker execution and task cancellation release pooled buffers. */
+    public static <R> Supplier<R> wrapReleaseTask(
+            CowSectionSnapshot snapshot, Function<CowSectionSnapshot, R> work) {
+        Objects.requireNonNull(work, "work");
+        return snapshot == null ? () -> work.apply(null) : new ReleasableSnapshotSupplier<>(snapshot, work);
+    }
+
+    /** Idempotently triggers release hook on cancelled/pruned {@code AutoCloseable} task suppliers. */
+    public static void releaseIfAutoCloseable(Object candidate) {
+        if (candidate instanceof AutoCloseable c) {
+            try {
+                c.close();
+            } catch (Exception _) {
+                // Best-effort drop release
+            }
+        }
+    }
+
+    private static byte[] acquirePooledLightHalo() {
+        byte[] buf = LIGHT_HALO_POOL.pollFirst();
+        if (buf != null) {
+            LIGHT_HALO_POOL_SIZE.decrementAndGet();
+            return buf;
+        }
+        return new byte[VoxelSectionSnapshot.HALO_VOLUME];
+    }
+
+    private static void returnPooledLightHalo(byte[] buf) {
+        if (buf == null || buf == EMPTY_LIGHT_HALO || buf.length != VoxelSectionSnapshot.HALO_VOLUME) {
+            return;
+        }
+        if (LIGHT_HALO_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
+            return;
+        }
+        Arrays.fill(buf, (byte) 0);
+        if (LIGHT_HALO_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
+            LIGHT_HALO_POOL.offerFirst(buf);
+        } else {
+            LIGHT_HALO_POOL_SIZE.decrementAndGet();
+        }
+    }
+
+    private static BlockState[] acquirePooledBorderArray() {
+        BlockState[] buf = BORDER_POOL.pollFirst();
+        if (buf != null) {
+            BORDER_POOL_SIZE.decrementAndGet();
+            return buf;
+        }
+        return new BlockState[BORDER_HALO_VOLUME];
+    }
+
+    private static void returnPooledBorderArray(BlockState[] buf) {
+        if (buf == null || buf.length != BORDER_HALO_VOLUME) {
+            return;
+        }
+        Arrays.fill(buf, null);
+        if (BORDER_POOL_SIZE.get() >= MAX_POOLED_BUFFERS) {
+            return;
+        }
+        if (BORDER_POOL_SIZE.incrementAndGet() <= MAX_POOLED_BUFFERS) {
+            BORDER_POOL.offerFirst(buf);
+        } else {
+            BORDER_POOL_SIZE.decrementAndGet();
+        }
+    }
+
+    static int pooledLightHaloCount() {
+        return LIGHT_HALO_POOL.size();
+    }
+
+    static int pooledBorderArrayCount() {
+        return BORDER_POOL.size();
+    }
+
+    static void clearHaloPoolForTest() {
+        LIGHT_HALO_POOL.clear();
+        LIGHT_HALO_POOL_SIZE.set(0);
+        BORDER_POOL.clear();
+        BORDER_POOL_SIZE.set(0);
+    }
 
     private final int sectionX;
     private final int sectionY;
@@ -65,12 +186,14 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     private final boolean dimensionHasSkyLight;
     private final CardinalLighting cardinalLighting;
 
+    private final AtomicInteger refCount = new AtomicInteger(1);
     private final PalettedContainer<BlockState> centerStates;
-    private final BlockState[] borderStates;
-    private final Holder<Biome>[] biomeGrid;
+    private BlockState[] borderStates;
+    private Holder<Biome>[] biomeGrid;
     private final int biomeDimXz;
     private final int biomeOffXz;
-    private final byte[] packedLightHalo;
+    private byte[] packedLightHalo;
+    private final boolean pooledLightOwned;
 
     CowSectionSnapshot(
             int sectionX, int sectionY, int sectionZ, int minY, int height,
@@ -117,6 +240,49 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         this.biomeDimXz = biomeDimXz;
         this.biomeOffXz = biomeOffXz;
         this.packedLightHalo = Objects.requireNonNull(packedLightHalo, "packedLightHalo");
+        this.pooledLightOwned = this.packedLightHalo != EMPTY_LIGHT_HALO;
+    }
+
+    /** Increments reference count so shared snapshot buffers remain valid across concurrent consumers. */
+    public CowSectionSnapshot retain() {
+        while (true) {
+            int cur = refCount.get();
+            if (cur <= 0) {
+                throw new IllegalStateException("Cannot retain already-released CowSectionSnapshot");
+            }
+            if (refCount.compareAndSet(cur, cur + 1)) {
+                return this;
+            }
+        }
+    }
+
+    /** Decrements reference count and returns owned halo/border buffers to the bounded pool at zero. */
+    public void release() {
+        while (true) {
+            int cur = refCount.get();
+            if (cur <= 0) {
+                return;
+            }
+            if (refCount.compareAndSet(cur, cur - 1)) {
+                if (cur == 1) {
+                    BlockState[] border = this.borderStates;
+                    this.borderStates = null;
+                    returnPooledBorderArray(border);
+                    byte[] light = this.packedLightHalo;
+                    this.packedLightHalo = EMPTY_LIGHT_HALO;
+                    if (pooledLightOwned) {
+                        returnPooledLightHalo(light);
+                    }
+                    this.biomeGrid = null;
+                }
+                return;
+            }
+        }
+    }
+
+    /** Returns {@code true} once the final reference has released this snapshot's pooled buffers. */
+    public boolean isReleased() {
+        return refCount.get() <= 0;
     }
 
     /**
@@ -201,7 +367,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         Holder<Biome>[] biomeGrid = new Holder[macroFastPath ? 1 : (6 * bDimXz * bDimXz)];
         PalettedContainer<BlockState> centerStates = centerSec.getStates().copy();
         BlockState[] borderStates = null;
-        byte[] packedLightHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] packedLightHalo = acquirePooledLightHalo();
 
         LevelLightEngine lightEngine = level.getLightEngine();
         LayerLightEventListener skyListener = lightEngine != null ? lightEngine.getLayerListener(LightLayer.SKY) : null;
@@ -234,7 +400,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                             LevelChunkSection sec = chunkSections[secIdx];
                             if (sec != null) {
                                 if (!(dx == 0 && dy == 0 && dz == 0) && !sec.hasOnlyAir()) {
-                                    if (borderStates == null) borderStates = new BlockState[BORDER_HALO_VOLUME];
+                                    if (borderStates == null) borderStates = acquirePooledBorderArray();
                                     copyNeighborBorderStates(sec.getStates(), dx, dy, dz, borderStates);
                                 }
                                 PalettedContainerRO<Holder<Biome>> secBiomes = sec.getBiomes();
@@ -299,7 +465,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         LayerLightEventListener blockListener = lightEngine.getLayerListener(LightLayer.BLOCK);
         boolean hasSkyLight = level.dimensionType().hasSkyLight();
         int maxSectionY = level.getMaxSectionY();
-        byte[] packedLightHalo = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] packedLightHalo = acquirePooledLightHalo();
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 if (level.getChunkSource().getChunk(sx + dx, sz + dz, ChunkStatus.FULL, false) == null) continue;
@@ -405,7 +571,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     PalettedContainer<BlockState> c = states[neighborIndex(dx, dy, dz)];
                     if (c != null) {
-                        if (border == null) border = new BlockState[BORDER_HALO_VOLUME];
+                        if (border == null) border = acquirePooledBorderArray();
                         copyNeighborBorderStates(c, dx, dy, dz, border);
                     }
                 }
@@ -506,7 +672,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     }
 
     private static byte[] packFromDataLayers(DataLayer[] skyLayers, DataLayer[] blockLayers) {
-        byte[] out = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] out = acquirePooledLightHalo();
         for (int ly = -1; ly <= 16; ly++) {
             int dy = Math.floorDiv(ly, 16), syLocal = ly & 15;
             int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
@@ -531,8 +697,47 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
     }
 
     /** Returns a 6-bit mask of resident cardinal neighbors indexed by {@code QuadDirection.dir()}. */
+    @Override
     public int residentCardinalMask() {
         return residentCardinalMask;
+    }
+
+    @Override
+    public boolean hasAuthoritativeSkyLight() {
+        return dimensionHasSkyLight;
+    }
+
+    @Override
+    public int blockStateId(int lx, int ly, int lz) {
+        BlockState st = blockStateLocal(lx, ly, lz);
+        return (st != null && st != AIR_STATE) ? Block.BLOCK_STATE_REGISTRY.getId(st) : 0;
+    }
+
+    @Override
+    public int packedLight(int lx, int ly, int lz) {
+        return samplePackedLightLocal(lx, ly, lz);
+    }
+
+    @Override
+    public int maxSkyLightWithTopHalo() {
+        int maxSky = 0;
+        byte[] halo = this.packedLightHalo;
+        for (int ly = 0; ly <= 16; ly++) {
+            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
+            for (int lz = 0; lz < 16; lz++) {
+                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
+                for (int lx = 0; lx < 16; lx++) {
+                    int sky = (halo[rowBase + lx] >>> 4) & 0xF;
+                    if (sky > maxSky) {
+                        maxSky = sky;
+                        if (maxSky == 15) {
+                            return 15;
+                        }
+                    }
+                }
+            }
+        }
+        return maxSky;
     }
 
     /**
@@ -627,17 +832,6 @@ public final class CowSectionSnapshot implements BlockAndTintGetter {
         fillCoreArrays(stateIds, biomeIds, false);
         return new VoxelSectionSnapshot(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
                 residentCardinalMask, dimensionHasSkyLight, stateIds, packedLightHalo.clone(), biomeIds);
-    }
-
-    private static final ThreadLocal<int[]> MACRO_STATE_SCRATCH =
-            ThreadLocal.withInitial(() -> new int[VoxelSectionSnapshot.HALO_VOLUME]);
-
-    /** Zero-array-allocation worker-side conversion for {@code LOD >= 1} macro downsampling. */
-    public VoxelSectionSnapshot toCoreSnapshotForMacro() {
-        int[] stateIds = MACRO_STATE_SCRATCH.get();
-        fillCoreArrays(stateIds, null, true);
-        return new VoxelSectionSnapshot(sectionX, sectionY, sectionZ, worldEpoch, generation, centerOnlyAir,
-                residentCardinalMask, dimensionHasSkyLight, stateIds, packedLightHalo, EMPTY_BIOME_IDS);
     }
 
     private void fillCoreArrays(int[] stateIds, int[] biomeIds, boolean cardinalOnly) {

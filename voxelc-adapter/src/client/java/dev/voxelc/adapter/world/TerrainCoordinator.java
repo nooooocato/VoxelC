@@ -371,6 +371,16 @@ public final class TerrainCoordinator implements AutoCloseable {
         return uploadQueues.trackedSequenceMapSize();
     }
 
+    private static void closeQuietly(Object candidate) {
+        if (candidate instanceof AutoCloseable c) {
+            try {
+                c.close();
+            } catch (Exception _) {
+                // Best-effort drop release
+            }
+        }
+    }
+
     public void enqueueSection(
             int sectionX, int sectionY, int sectionZ, Supplier<SubchunkExtractor.ExtractedSection> task) {
         enqueueSection(sectionX, sectionY, sectionZ, false, 0L, task);
@@ -413,6 +423,8 @@ public final class TerrainCoordinator implements AutoCloseable {
         SectionCoordKey key = new SectionCoordKey(sx, sy, sz);
         synchronized (this) {
             if (closed) {
+                closeQuietly(task);
+                closeQuietly(packedTask);
                 return;
             }
             long epoch = worldEpoch.get();
@@ -420,6 +432,8 @@ public final class TerrainCoordinator implements AutoCloseable {
                 QueuedSection removed = priorityQueue.remove(key);
                 if (removed != null) {
                     uploadQueues.decrementTracked(removed.epoch(), sx, sy, sz);
+                    closeQuietly(removed.task());
+                    closeQuietly(removed.packedTask());
                 }
                 long seq = uploadQueues.assignSectionSeq(epoch, key);
                 if (packedTask != null) {
@@ -478,6 +492,8 @@ public final class TerrainCoordinator implements AutoCloseable {
             QueuedSection removed = priorityQueue.remove(key);
             if (removed != null) {
                 uploadQueues.decrementTracked(removed.epoch(), sectionX, sectionY, sectionZ);
+                closeQuietly(removed.task());
+                closeQuietly(removed.packedTask());
             }
             capturedSeq = uploadQueues.assignSectionSeq(capturedEpoch, key);
             uploadQueues.incrementTracked(capturedEpoch, key);
@@ -564,9 +580,13 @@ public final class TerrainCoordinator implements AutoCloseable {
             Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
             long compileStartNanos, SectionSourceKind sourceKind, long preAssignedEpoch, long preAssignedSeq) {
         if (closed) {
+            closeQuietly(task);
+            closeQuietly(packedTask);
             return SubmitResult.REJECTED_CLOSED;
         }
         if (airOnly) {
+            closeQuietly(task);
+            closeQuietly(packedTask);
             return SubmitResult.SKIPPED_AIR_ONLY;
         }
         if (packedTask == null && !inFrustum && outOfFrustumThisFrame.get() >= MAX_OUT_OF_FRUSTUM_PER_FRAME) {
@@ -587,6 +607,8 @@ public final class TerrainCoordinator implements AutoCloseable {
         synchronized (this) {
             if (closed || (preAssignedEpoch >= 0L && preAssignedEpoch != worldEpoch.get())) {
                 workers.releaseBackgroundSlot();
+                closeQuietly(task);
+                closeQuietly(packedTask);
                 return SubmitResult.REJECTED_CLOSED;
             }
             long capturedEpoch = worldEpoch.get();

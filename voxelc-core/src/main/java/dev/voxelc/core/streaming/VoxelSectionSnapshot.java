@@ -12,7 +12,7 @@ import java.util.Objects;
  * and provides a lock-free foundation for both {@code LOD 0..5} downsampling and {@code P3.5}
  * Continuity diagonal CTM rules.
  */
-public final class VoxelSectionSnapshot {
+public final class VoxelSectionSnapshot implements VoxelSectionView {
 
     /** Section interior dimension in blocks ({@code 16}). */
     public static final int SECTION_DIM = 16;
@@ -130,11 +130,13 @@ public final class VoxelSectionSnapshot {
     }
 
     /** Returns the palette/registry block-state ID at {@code (lx, ly, lz) ∈ [-1, 16]^3}. */
+    @Override
     public int blockStateId(int lx, int ly, int lz) {
         return blockStateIds[index(lx, ly, lz)];
     }
 
     /** Returns packed {@code (sky << 4) | block} light in {@code [0, 255]} at {@code (lx, ly, lz) ∈ [-1, 16]^3}. */
+    @Override
     public int packedLight(int lx, int ly, int lz) {
         return packedLight[index(lx, ly, lz)] & 0xFF;
     }
@@ -155,16 +157,19 @@ public final class VoxelSectionSnapshot {
     }
 
     /** Returns 6-bit mask of resident cardinal neighbor chunks indexed by {@code QuadDirection.dir()}. */
+    @Override
     public int residentCardinalMask() {
         return residentCardinalMask;
     }
 
     /** Returns {@code true} when {@link #packedLight} holds authoritative sky light from a sky-lit dimension. */
+    @Override
     public boolean hasAuthoritativeSkyLight() {
         return authoritativeSkyLight;
     }
 
     /** Returns the maximum sky light nibble {@code [0..15]} across interior {@code [0..15]^3} plus {@code +Y} ceiling {@code ly=16}. */
+    @Override
     public int maxSkyLightWithTopHalo() {
         int maxSky = 0;
         for (int ly = 0; ly <= 16; ly++) {

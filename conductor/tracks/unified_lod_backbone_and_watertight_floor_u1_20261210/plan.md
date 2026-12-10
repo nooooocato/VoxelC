@@ -61,7 +61,7 @@
 - [x] Task: Apply infinite Reversed-Z, strip `fadePhase8`, fix Phase-2 Per-Quad Hi-Z, `FACE_INSET >= 0.005m`, clamped physical UVs, and branchless unbaked `MAT_CLASS_WATER` / `MAT_CLASS_GLASS`
   - [x] Write failing L1 shader contract & ABI tests (`ShaderStructLayoutParityTest`, `ShaderStaticMetricsReportTest`, `InfiniteReversedZTest`) asserting: (a) infinite Reversed-Z (`m22 = 0, m32 = zNear`) yields `q24 > 0` up to `46.3 km`; (b) `fadePhase8/fadeIn` removed (`SectionMeta.lodAndFlags[31:8]` free); (c) `quad_setup.slang:195` passes `cellShift` and gates `tryCullQuadByHiZ` strictly to `hiZMode == 2u` (`recordOccluded = false`); (d) `BLIT_VOXEL` stays `<= 56` live VGPRs, `<= 162` static branches, `0 B LocalMem`, `0/0` spills with clamped `relMeters` UVs and branchless `select` `MAT_CLASS_WATER` (`select(isMacroWater, 3.0, porAo)`) + `probeWaterColumn` enabled for `LOD >= 1` + `FACE_INSET >= 0.005f`
   - [x] Implement Java and Slang shader changes, verifying `./gradlew contractTest integrationTest` and `./gradlew gpuSmoke` pass cleanly
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke` and `npx jscpd`, verify `ShaderStaticMetricsReportTest` and `gpu-smoke-report.md`, and attach verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke` and `npx jscpd`, verify `ShaderStaticMetricsReportTest` and `gpu-smoke-report.md`, and attach verification git note) [checkpoint: 2b5cbe5]
 
 ---
 

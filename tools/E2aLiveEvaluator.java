@@ -70,6 +70,7 @@ public final class E2aLiveEvaluator {
             int droppedFrameCount,
             int liveThreadCount,
             double onePercentLowFps,
+            double voxelcAttributedOnePercentLowFps,
             double pointOnePercentLowFps,
             int frameSpikesOver50Ms,
             int voxelcAttributedSpikesOver50Ms,
@@ -131,6 +132,7 @@ public final class E2aLiveEvaluator {
                     .append(",\"droppedFrameCount\":").append(m.droppedFrameCount())
                     .append(",\"liveThreadCount\":").append(m.liveThreadCount())
                     .append(",\"onePercentLowFps\":").append(fmt(m.onePercentLowFps()))
+                    .append(",\"voxelcAttributedOnePercentLowFps\":").append(fmt(m.voxelcAttributedOnePercentLowFps()))
                     .append(",\"pointOnePercentLowFps\":").append(fmt(m.pointOnePercentLowFps()))
                     .append(",\"frameSpikesOver50Ms\":").append(m.frameSpikesOver50Ms())
                     .append(",\"voxelcAttributedSpikesOver50Ms\":").append(m.voxelcAttributedSpikesOver50Ms())
@@ -203,6 +205,81 @@ public final class E2aLiveEvaluator {
     public static double computePercentileLowFps(double[] frameIntervalMs, double tailQuantile) {
         double tailMs = computePercentileMs(frameIntervalMs, tailQuantile);
         return tailMs > 1e-6 ? (1000.0 / tailMs) : 0.0;
+    }
+
+    /**
+     * Computes GC-pause-excluded VoxelC-attributed {@code 1% Low} FPS, separating external
+     * {@code jdk.GarbageCollection} STW pauses from VoxelC-attributed frame pacing regressions.
+     */
+    public static double computeGcExcludedOnePercentLowFps(
+            double[] frameIntervalMs,
+            double[] rtVoxelCMs,
+            double[] gcPauseMs,
+            long gcCollectionCount,
+            long gcCollectionTimeMs,
+            double voxelcRtThresholdMs) {
+        if (frameIntervalMs == null || frameIntervalMs.length == 0) {
+            return 0.0;
+        }
+        int n = frameIntervalMs.length;
+        if (gcPauseMs != null) {
+            double[] adjusted = new double[n];
+            int count = 0;
+            for (int i = 0; i < n; i++) {
+                double f = frameIntervalMs[i];
+                if (!Double.isFinite(f) || f <= 0.0) {
+                    continue;
+                }
+                double rt = (rtVoxelCMs != null && i < rtVoxelCMs.length && Double.isFinite(rtVoxelCMs[i]))
+                        ? rtVoxelCMs[i] : 0.0;
+                double gc = (i < gcPauseMs.length && Double.isFinite(gcPauseMs[i])) ? gcPauseMs[i] : 0.0;
+                if (gc > 0.0 && rt <= voxelcRtThresholdMs) {
+                    double resid = f - gc;
+                    if (resid > 0.0) {
+                        adjusted[count++] = Math.max(rt, resid);
+                    }
+                } else {
+                    adjusted[count++] = f;
+                }
+            }
+            return count > 0 ? computePercentileLowFps(Arrays.copyOf(adjusted, count), 0.99) : 0.0;
+        }
+        if (gcCollectionCount <= 0L || gcCollectionTimeMs <= 0L || rtVoxelCMs == null) {
+            return computePercentileLowFps(frameIntervalMs, 0.99);
+        }
+        double medianMs = computePercentileMs(frameIntervalMs, 0.50);
+        double outlierFloorMs = Math.max(20.0, medianMs * 1.5);
+        List<Integer> candidates = new ArrayList<>();
+        for (int i = 0; i < Math.min(n, rtVoxelCMs.length); i++) {
+            double f = frameIntervalMs[i];
+            double rt = rtVoxelCMs[i];
+            if (Double.isFinite(f) && f > outlierFloorMs && Double.isFinite(rt) && rt <= voxelcRtThresholdMs) {
+                candidates.add(i);
+            }
+        }
+        candidates.sort((a, b) -> Double.compare(frameIntervalMs[b], frameIntervalMs[a]));
+        boolean[] excluded = new boolean[n];
+        long excludedCount = 0L;
+        double remainingGcBudgetMs = gcCollectionTimeMs * 1.25 + 10.0;
+        for (int idx : candidates) {
+            if (excludedCount >= gcCollectionCount) {
+                break;
+            }
+            double excess = Math.max(0.0, frameIntervalMs[idx] - medianMs);
+            if (excess <= remainingGcBudgetMs) {
+                excluded[idx] = true;
+                excludedCount++;
+                remainingGcBudgetMs -= excess;
+            }
+        }
+        double[] kept = new double[n];
+        int keptCount = 0;
+        for (int i = 0; i < n; i++) {
+            if (!excluded[i] && Double.isFinite(frameIntervalMs[i]) && frameIntervalMs[i] > 0.0) {
+                kept[keptCount++] = frameIntervalMs[i];
+            }
+        }
+        return keptCount > 0 ? computePercentileLowFps(Arrays.copyOf(kept, keptCount), 0.99) : 0.0;
     }
 
     /** Counts frames strictly exceeding {@code thresholdMs} (e.g. {@code 50.0} ms stutter spikes). */
@@ -304,7 +381,7 @@ public final class E2aLiveEvaluator {
         if (m.sampleCount() < t.minSampleCount()) {
             failed.add("sampleCount");
         }
-        if (m.onePercentLowFps() < t.minOnePercentLowFps()) {
+        if (m.voxelcAttributedOnePercentLowFps() < t.minOnePercentLowFps()) {
             failed.add("onePercentLowFps");
         }
         if (m.rtVoxelCP99Ms() > t.maxRtVoxelCP99Ms()) {

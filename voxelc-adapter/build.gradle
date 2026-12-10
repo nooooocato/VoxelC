@@ -192,7 +192,8 @@ loom {
 
     runs {
         def baseClientVmArgs = [
-                '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions', '-XX:+AllowEnhancedClassRedefinition',
+                '-Xms8G', '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions',
+                '-XX:+UseCompactObjectHeaders', '-XX:+AllowEnhancedClassRedefinition',
                 '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
         ]
         client {

@@ -263,6 +263,8 @@ public final class E2aLiveCommand {
         long deltaGcTimeMs = Math.max(0L,
                 extractLong(statusEnd, "gcCollectionTimeMs", 0L) - extractLong(statusStart, "gcCollectionTimeMs", 0L));
         String gcName = extractStr(statusEnd, "gcName", "");
+        double voxelcAttributedOnePctLowFps = E2aLiveEvaluator.computeGcExcludedOnePercentLowFps(
+                frameMs, rtMs, null, deltaGcCount, deltaGcTimeMs, thresholds.voxelcSpikeAttributionRtMs());
 
         long deltaWritten = Math.max(0L,
                 extractLong(statusEnd, "vclodBytesWritten", 0L) - extractLong(statusStart, "vclodBytesWritten", 0L));
@@ -289,10 +291,10 @@ public final class E2aLiveCommand {
                 clientNonce, clientPid, gitHead, dirtyDiffSha, perfCompat, flightMode, flightSeconds,
                 keepRunning, vvlEnabled, debugAllocatorEnabled, perturbedByVvl, enableVsync, maxFps, gcName,
                 vpW, vpH, rd, horizonChunks, totalSamples, droppedFrames, liveThreads,
-                onePctLowFps, pointOnePctLowFps, spikesOver50, voxelcAttributedSpikesOver50,
-                rtP99Ms, rtMaxMs, gcAllocMBps, jvmTotalAllocMBps, deltaGcCount, deltaGcTimeMs,
-                deltaWritten, deltaGen, vclodWriteAmp, exitFlushMs, vramUsedMiB,
-                horizonHoleCount, vvlErrors, maxHotVgpr, maxLocalMemBytes,
+                onePctLowFps, voxelcAttributedOnePctLowFps, pointOnePctLowFps, spikesOver50,
+                voxelcAttributedSpikesOver50, rtP99Ms, rtMaxMs, gcAllocMBps, jvmTotalAllocMBps,
+                deltaGcCount, deltaGcTimeMs, deltaWritten, deltaGen, vclodWriteAmp, exitFlushMs,
+                vramUsedMiB, horizonHoleCount, vvlErrors, maxHotVgpr, maxLocalMemBytes,
                 runSemantic, semanticOk, teardownVerified);
         E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
                 metrics, thresholds, nonce, gitHead, dirtyDiffSha);

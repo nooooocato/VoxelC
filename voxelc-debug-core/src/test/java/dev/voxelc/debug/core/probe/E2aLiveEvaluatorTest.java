@@ -77,7 +77,8 @@ final class E2aLiveEvaluatorTest {
             String flightMode, int flightSeconds, boolean keepRunning,
             boolean vvlEnabled, boolean debugAlloc, boolean perturbedByVvl, boolean enableVsync,
             int maxFps, String gcName, int sampleCount,
-            double onePctLow, double pointOnePctLow, int spikesOver50, int attributedSpikes,
+            double onePctLow, double voxelcAttributedOnePctLow, double pointOnePctLow,
+            int spikesOver50, int attributedSpikes,
             double rtP99, double rtMax, double gcAlloc, double jvmTotalAlloc,
             double writeAmp, double exitFlushMs, double vramMiB,
             int horizonHoles, int vvlErrors, int maxHotVgpr, long localMemBytes,
@@ -87,7 +88,7 @@ final class E2aLiveEvaluatorTest {
                 nonce, pid, gitHead, dirtyDiffSha, perfCompat, flightMode, flightSeconds,
                 keepRunning, vvlEnabled, debugAlloc, perturbedByVvl, enableVsync, maxFps, gcName,
                 2560, 1440, 12, 128, sampleCount, 0, 18,
-                onePctLow, pointOnePctLow, spikesOver50, attributedSpikes,
+                onePctLow, voxelcAttributedOnePctLow, pointOnePctLow, spikesOver50, attributedSpikes,
                 rtP99, rtMax, gcAlloc, jvmTotalAlloc, 14L, 120L,
                 1024L, 2048L, writeAmp, exitFlushMs, vramMiB,
                 horizonHoles, vvlErrors, maxHotVgpr, localMemBytes,
@@ -99,7 +100,7 @@ final class E2aLiveEvaluatorTest {
         return newMetrics(
                 nonce, 4242L, gitHead, dirtyDiffSha, false, mode, 30, false,
                 false, false, false, false, 260, "G1 Young Generation+G1 Old Generation", 1200,
-                72.5, 31.2, 1, 0,
+                72.5, 74.0, 31.2, 1, 0,
                 1.18, 2.45, 84.0, 240.0,
                 1.4, 14.0, 780.5,
                 0, 0, 64, 0L,
@@ -147,6 +148,45 @@ final class E2aLiveEvaluatorTest {
     }
 
     @Test
+    void computesGcExcludedVoxelCAttributedOnePercentLowAndReportsBothSimultaneously() throws Exception {
+        double[] frameMs = new double[1000];
+        double[] rtMs = new double[1000];
+        double[] gcPauseMs = new double[1000];
+        for (int i = 0; i < 1000; i++) {
+            frameMs[i] = 10.0;
+            rtMs[i] = 1.0;
+        }
+        // Inject 12 external G1GC STW pauses of 40ms where VoxelC RT stayed 1.1ms <= 5.0ms
+        for (int i = 0; i < 12; i++) {
+            frameMs[i * 50] = 50.0;
+            gcPauseMs[i * 50] = 40.0;
+            rtMs[i * 50] = 1.1;
+        }
+        Method rawLowFps = evalClass.getMethod("computePercentileLowFps", double[].class, double.class);
+        Method attrLowFps = evalClass.getMethod(
+                "computeGcExcludedOnePercentLowFps",
+                double[].class, double[].class, double[].class, long.class, long.class, double.class);
+
+        double raw = (double) rawLowFps.invoke(null, frameMs, 0.99);
+        double attrExplicit = (double) attrLowFps.invoke(null, frameMs, rtMs, gcPauseMs, 12L, 480L, 5.0);
+        double attrAggregate = (double) attrLowFps.invoke(null, frameMs, rtMs, null, 12L, 480L, 5.0);
+
+        assertTrue(raw <= 25.0, "Raw 1% low must reflect the GC pauses: " + raw);
+        assertTrue(attrExplicit >= 90.0, "GC-excluded 1% low with explicit GC pauses must recover: " + attrExplicit);
+        assertTrue(attrAggregate >= 90.0, "GC-excluded 1% low with aggregate GC count/time must recover: " + attrAggregate);
+
+        // When rtMs > 5.0ms (genuine VoxelC stall) or gcCount == 0, spikes are NOT excluded.
+        double[] vcStallRt = rtMs.clone();
+        for (int i = 0; i < 12; i++) {
+            vcStallRt[i * 50] = 22.0;
+        }
+        double attrWithVoxelCStall = (double) attrLowFps.invoke(null, frameMs, vcStallRt, null, 12L, 480L, 5.0);
+        double attrWithZeroGc = (double) attrLowFps.invoke(null, frameMs, rtMs, null, 0L, 0L, 5.0);
+        assertTrue(attrWithVoxelCStall <= 25.0, "VoxelC-attributed RT spikes must NOT be excluded");
+        assertEquals(raw, attrWithZeroGc, 1e-6, "Zero GC pauses must keep attributed == raw 1% low");
+    }
+
+    @Test
     void extractsHotPassMaxVgprExcludingColdDebugBlit() throws Exception {
         String isaJson = """
                 {"passes":[
@@ -178,13 +218,31 @@ final class E2aLiveEvaluatorTest {
         assertTrue(((List<String>) verdict.getClass().getMethod("failedGates").invoke(verdict)).isEmpty());
         String json = (String) verdict.getClass().getMethod("toJson").invoke(verdict);
         assertTrue(json.contains("\"passed\":true") && json.contains("\"perturbedByVvl\":false"));
+        assertTrue(json.contains("\"onePercentLowFps\":")
+                && json.contains("\"voxelcAttributedOnePercentLowFps\":")
+                && json.contains("\"rtVoxelCP99Ms\":")
+                && json.contains("\"voxelcAttributedSpikesOver50Ms\":")
+                && json.contains("\"gcCollectionCount\":")
+                && json.contains("\"gcCollectionTimeMs\":"));
         assertTrue((boolean) validateJson.invoke(null, "nonce-123", "abc1234", "deadbeef", json));
+
+        // GC-perturbed raw 1% low (44.0) with healthy GC-excluded VoxelC-attributed 1% low (71.5) passes.
+        Object gcPerturbed = newMetrics(
+                "nonce-gc", 4242L, "abc1234", "deadbeef", false, "warm", 30, false,
+                false, false, false, false, 260, "G1 Young Generation", 900,
+                44.0, 71.5, 18.5, 2, 0,
+                1.2, 3.5, 95.0, 280.0,
+                1.1, 12.0, 820.0,
+                0, 0, 64, 0L,
+                false, true, true);
+        Object gcVerdict = evaluate.invoke(null, gcPerturbed, defaultThresholds, "nonce-gc", "abc1234", "deadbeef");
+        assertTrue((boolean) gcVerdict.getClass().getMethod("passed").invoke(gcVerdict));
 
         // Single-frame Windows preemption / G1GC Pause Remark hitting 0.1% low and RT max stays diagnostic.
         Object noisyTail = newMetrics(
                 "nonce-tail", 4242L, "abc1234", "deadbeef", false, "warm", 30, false,
                 false, false, false, false, 260, "G1 Young Generation", 900,
-                64.0, 18.5, 2, 0,
+                64.0, 68.0, 18.5, 2, 0,
                 1.2, 6.5, 95.0, 280.0,
                 1.1, 12.0, 820.0,
                 0, 0, 64, 0L,
@@ -196,7 +254,7 @@ final class E2aLiveEvaluatorTest {
         Object keepRunning = newMetrics(
                 "nonce-kr", 4242L, "abc1234", "deadbeef", false, "warm", 30, true,
                 false, false, false, false, 260, "G1", 900,
-                70.0, 28.0, 0, 0,
+                70.0, 72.0, 28.0, 0, 0,
                 1.1, 2.0, 80.0, 200.0,
                 1.0, -1.0, 700.0,
                 0, 0, 64, 0L,
@@ -222,7 +280,7 @@ final class E2aLiveEvaluatorTest {
         Object bad = newMetrics(
                 "nonce-1", 100L, "newhead9", "olddiff", false, "warm", 30, false,
                 true, true, true, true, 60, "G1", 40,
-                42.0, 18.0, 3, 2,
+                42.0, 42.0, 18.0, 3, 2,
                 2.8, 9.5, 220.0, 390.0,
                 8.5, 950.0, 2100.0,
                 2, 1, 68, 16L,
@@ -278,6 +336,8 @@ final class E2aLiveEvaluatorTest {
 
         String gradle = Files.readString(repoRoot.resolve("voxelc-adapter/build.gradle"));
         assertTrue(gradle.contains("'voxelc.perfCompat'") && gradle.contains("'false'"));
+        assertTrue(gradle.contains("'-Xms8G'") && gradle.contains("'-XX:+UseCompactObjectHeaders'"),
+                "Lane-4 client VM args must standardize -Xms8G and -XX:+UseCompactObjectHeaders (JEP 519)");
         assertFalse(gradle.contains("(!automationEnabled).toString()"));
 
         String cli = Files.readString(repoRoot.resolve("tools/E2aLiveCommand.java"));

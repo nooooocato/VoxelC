@@ -580,7 +580,7 @@ public final class ProbeCommand {
         safeCommand(http, port, "fill 112 260 0 143 260 15 minecraft:grass_block");
         safeCommand(http, port, "fill 128 261 0 143 261 15 minecraft:short_grass");
         waitForPendingZero(http, port, 10_000L);
-        double deckOffset = r0Xz + 80.0;
+        double deckOffset = r0Xz + 128.0;
         double camX = 128.0;
         double camZ = 8.0 - deckOffset;
         double camY = 260.0 + deckOffset * 0.45;
@@ -588,9 +588,11 @@ public final class ProbeCommand {
         int offsetPx = Math.max(8, (int) Math.round(7.5 * 514.13 / Math.hypot(deckOffset, deckOffset * 0.45)));
         int barePx = 640 + offsetPx;
         int floraPx = 640 - offsetPx;
-        lockPoseAndSteady(http, port, camX, camY, camZ, 0.0, pitchDeg, true);
-        waitUntilPixelMinY(http, port, barePx, 360, liveW, liveH, 259.0, 10_000L);
+        lockPoseAndSteady(http, port, camX, camY, camZ, 0.0, pitchDeg, false);
+        waitUntilPixelMinY(http, port, barePx, 360, liveW, liveH, 259.0, 15_000L);
+        waitUntilMacroLoaded(http, port, barePx, 360, liveW, liveH, 20_000L);
         waitUntilPixelMinY(http, port, floraPx, 360, liveW, liveH, 259.0, 10_000L);
+        lockPoseAndSteady(http, port, camX, camY, camZ, 0.0, pitchDeg, true);
         waitForPendingZero(http, port, 10_000L);
         String bareXr = inspectPixel(http, port, barePx, 360, liveW, liveH);
         String floraXr = inspectPixel(http, port, floraPx, 360, liveW, liveH);
@@ -708,7 +710,8 @@ public final class ProbeCommand {
         long end = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < end) {
             String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
-            if (VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0) {
+            if (VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
+                    && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0) {
                 VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 30);
                 return;
             }
@@ -872,10 +875,15 @@ public final class ProbeCommand {
             // Authoritatively lock pose + freeze ticks before stationary/yaw ABA probe so 20Hz client gravity
             // from a previous mid-air logout never shifts Camera.setup() vertically mid-burst.
             lockPoseAndSteady(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
-            waitForPendingZero(http, livePort, 30_000L);
+            waitForPendingZero(http, livePort, 45_000L);
             VoxelCDebugCli.post(http, livePort, "/api/automation/await-steady", "{\"minSteadyFrames\":5}", 30);
 
-            String probeReq = buildProbeBody(args);
+            List<String> probeArgs = new ArrayList<>(args);
+            if (!probeArgs.contains("--settle") && !probeArgs.contains("--spec")) {
+                probeArgs.add("--settle");
+                probeArgs.add("steady");
+            }
+            String probeReq = buildProbeBody(probeArgs);
             probeBody = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", probeReq, 65).body();
             boolean probeOk = isProbeOk(probeBody);
 
@@ -952,6 +960,7 @@ public final class ProbeCommand {
                 + ",\"vvlVoxelCErrorCount\":" + vvlCount
                 + ",\"externalHostWarningCount\":" + extWarn
                 + ",\"abaFlickerCount\":" + VoxelCDebugCli.extractInt(probeBody, "abaFlickerCount", 0)
+                + ",\"probeSummary\":" + VoxelCDebugCli.quote(extractStr(probeBody, "summary", ""))
                 + ",\"rotationalHoleCount\":" + VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", 0)
                 + ",\"flashCount\":" + VoxelCDebugCli.extractInt(probeBody, "flashCount", 0)
                 + ",\"statsHash\":" + VoxelCDebugCli.quote(extractStr(probeBody, "statsHash", ""))

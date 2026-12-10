@@ -46,8 +46,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public static final int REGION_SIZE_CHUNKS = 8;
     public static final int REGION_SHIFT = 3;
 
-    /** Default fallback age before flushing a stationary dirty region ({@code 30 s}). */
-    public static final long DEFAULT_FLUSH_AGE_NANOS = 30_000_000_000L;
+    /** Default fallback age before flushing a stationary dirty region ({@code 60 s}). */
+    public static final long DEFAULT_FLUSH_AGE_NANOS = 60_000_000_000L;
 
     /** Default dirty byte threshold ({@code 256 KiB}) when camera bounds are unset. */
     public static final int DEFAULT_FLUSH_THRESHOLD_BYTES = 256 * 1024;

@@ -501,7 +501,7 @@ public final class CowSectionStreamDriver {
                     coreSnapshot, assetContext.blockStateDescriptors(),
                     grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
             MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
-            if (diskCache != null) {
+            if (diskCache != null && needLod2Archive) {
                 long now = System.nanoTime();
                 if (lod1.generalQuads().isEmpty()) {
                     diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);

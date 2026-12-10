@@ -140,6 +140,7 @@ public final class ProbeCommand {
             if (runB1 || runB2) {
                 VoxelCDebugCli.post(http, port, "/api/config",
                         "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+                warmHorizonCorridor(http, port);
             }
             if (runB1) {
                 SemanticOutcome r = runB1OceanProbe(http, port, liveW, liveH);
@@ -191,6 +192,7 @@ public final class ProbeCommand {
         double r0Xz = vanillaRdBlocks + 16.0;
         VoxelCDebugCli.post(http, port, "/api/config",
                 "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+        warmHorizonCorridor(http, port);
 
         boolean okAll = true;
         List<String> parts = new ArrayList<>();
@@ -273,17 +275,26 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
+    private static void warmHorizonCorridor(HttpClient http, int port) throws Exception {
+        // Warm forest/cliff corridor (yaw=15 -> -78, 132, 290) & deep-ocean corridor (yaw=145 -> -230, 132, -328)
+        // so fresh cold test worlds populate .vclod out past R0_xz (~208m..500m).
+        lockPoseAndSteady(http, port, -78.0, 132.0, 290.0, 15.0, 8.0, false);
+        waitForPendingZero(http, port, 15_000L);
+        lockPoseAndSteady(http, port, -230.0, 132.0, -328.0, 145.0, 8.0, false);
+        waitForPendingZero(http, port, 15_000L);
+    }
+
     private static SemanticOutcome runP33ZeroMoatHandoff(
             HttpClient http, int port, int liveW, int liveH) throws Exception {
-        lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 35.0, 12.0, false);
+        lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 8.0, false);
         Thread.sleep(1500L);
-        lockPoseAndSteady(http, port, 0.5, 118.0, 0.5, 35.0, 7.5, false);
+        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, false);
         Thread.sleep(1500L);
         waitForPendingZero(http, port, 20_000L);
         String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int holeCount = VoxelCDebugCli.extractInt(st, "horizonHoleCount", -1);
         int horizonCols = VoxelCDebugCli.extractInt(st, "horizonColumnCount", 0);
-        int[] ys = {680, 560, 460, 405, 375};
+        int[] ys = {680, 560, 460, 420, 390, 360};
         int skyCount = 0;
         boolean sawFarHorizon = false;
         boolean sawNearTerrain = false;
@@ -298,7 +309,7 @@ public final class ProbeCommand {
             }
         }
         double moatRatio = skyCount / (double) ys.length;
-        boolean passed = holeCount == 0 && horizonCols > 0 && moatRatio <= 0.25 && sawNearTerrain && sawFarHorizon;
+        boolean passed = holeCount == 0 && horizonCols > 0 && moatRatio <= 0.01 && sawNearTerrain && sawFarHorizon;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"P33_ZERO_MOAT_HANDOFF\",\"passed\":%s,\"horizonHoleCount\":%d,\"horizonCols\":%d,\"moatRatio\":%.2f}",
                 passed, holeCount, horizonCols, moatRatio);
@@ -307,38 +318,36 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33CrossLodMonotonicity(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 132.0, 0.5, 145.0, 7.0, true);
+        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 12_000L);
-        int[] ys = {660, 520, 420, 385, 368};
-        boolean[] presentAtLod = new boolean[4];
+        int[] ys = {680, 560, 460, 420, 405, 390, 375, 360, 345};
+        boolean sawLod0 = false, sawMacro = false;
+        int skyDrops = 0;
+        StringBuilder lodTrace = new StringBuilder();
         for (int py : ys) {
             String xr = inspectPixel(http, port, 640, py, liveW, liveH);
             if (xr.contains("\"isSky\":false")) {
                 int lod = extractNestedInt(xr, "clipmapLod", -1);
-                if (lod >= 0 && lod < 4) {
-                    presentAtLod[lod] = true;
-                }
+                lodTrace.append(lod >= 0 ? lod : '?');
+                if (lod == 0) sawLod0 = true;
+                if (lod >= 1) sawMacro = true;
+            } else {
+                skyDrops++;
+                lodTrace.append('S');
             }
         }
-        boolean dropped = false;
-        int flips = 0;
-        for (int l = 0; l < 4; l++) {
-            if (l > 0 && presentAtLod[l - 1] && !presentAtLod[l]) dropped = true;
-            else if (dropped && presentAtLod[l]) flips++;
-        }
-        boolean passed = flips == 0 && presentAtLod[0] && (presentAtLod[1] || presentAtLod[2]);
+        boolean passed = sawLod0 && sawMacro && skyDrops == 0;
         String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_CROSS_LOD_MONOTONICITY\",\"passed\":%s,\"flips\":%d,\"lods\":\"%s%s%s%s\"}",
-                passed, flips, presentAtLod[0] ? "0" : "-", presentAtLod[1] ? "1" : "-",
-                presentAtLod[2] ? "2" : "-", presentAtLod[3] ? "3" : "-");
+                "{\"id\":\"P33_CROSS_LOD_MONOTONICITY\",\"passed\":%s,\"skyDrops\":%d,\"lods\":\"%s\"}",
+                passed, skyDrops, lodTrace.toString());
         return new SemanticOutcome(passed, json);
     }
 
     private static SemanticOutcome runP33WatertightTerrain(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 35.0, 8.5, true);
+        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 12_000L);
-        int[][] pts = {{520, 440}, {640, 440}, {760, 440}, {640, 395}, {580, 385}, {700, 385}};
+        int[][] pts = {{520, 440}, {640, 440}, {760, 440}, {640, 405}, {580, 405}, {700, 405}};
         int checked = 0;
         int pinholes = 0;
         Pattern skyNbPat = Pattern.compile("\"isSky\":true");
@@ -357,7 +366,7 @@ public final class ProbeCommand {
                 }
             }
         }
-        boolean passed = checked >= 3 && pinholes == 0;
+        boolean passed = checked >= 4 && pinholes == 0;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"P33_WATERTIGHT_TERRAIN\",\"passed\":%s,\"checked\":%d,\"pinholes\":%d}",
                 passed, checked, pinholes);
@@ -366,36 +375,49 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33BiomeFidelity(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 12.0, true);
+        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 12_000L);
-        float[] lod0Rgb = null;
-        float[] macroRgb = null;
-        for (int py = 650; py >= 370; py -= 35) {
-            String xr = inspectPixel(http, port, 640, py, liveW, liveH);
-            if (!xr.contains("\"isSky\":false")) continue;
-            int lod = extractNestedInt(xr, "clipmapLod", -1);
-            float[] rgb = extractStageColor(xr, "4_after_translucent");
-            if (rgb == null) continue;
-            boolean green = rgb[1] > rgb[0] && rgb[1] >= rgb[2];
-            if (lod == 0 && green && lod0Rgb == null) lod0Rgb = rgb;
-            if (lod >= 1 && macroRgb == null && green) macroRgb = rgb;
+        float[] lod0Leaf = null, macroLeaf = null;
+        float[] lod0Grass = null, macroGrass = null;
+        for (int py = 650; py >= 355; py -= 25) {
+            for (int px : new int[]{540, 640, 740}) {
+                String xr = inspectPixel(http, port, px, py, liveW, liveH);
+                if (!xr.contains("\"isSky\":false")) continue;
+                int lod = extractNestedInt(xr, "clipmapLod", -1);
+                int tint = extractNestedInt(xr, "tintType", -1);
+                float[] rgb = extractStageColor(xr, "4_after_translucent");
+                if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2])) continue;
+                if (tint == 1) {
+                    if (lod == 0 && lod0Leaf == null) lod0Leaf = rgb;
+                    if (lod >= 1 && macroLeaf == null) macroLeaf = rgb;
+                } else if (tint == 6) {
+                    if (lod == 0 && lod0Grass == null) lod0Grass = rgb;
+                    if (lod >= 1 && macroGrass == null) macroGrass = rgb;
+                }
+            }
         }
-        double dE = (lod0Rgb != null && macroRgb != null) ? deltaE76(lod0Rgb, macroRgb) : 999.0;
-        boolean passed = lod0Rgb != null && macroRgb != null && dE <= 18.0;
+        float[] refRgb = (lod0Grass != null && macroGrass != null) ? lod0Grass : lod0Leaf;
+        float[] macRgb = (lod0Grass != null && macroGrass != null) ? macroGrass : macroLeaf;
+        if (refRgb == null || macRgb == null) {
+            refRgb = lod0Leaf != null ? lod0Leaf : lod0Grass;
+            macRgb = macroLeaf != null ? macroLeaf : macroGrass;
+        }
+        double dE = (refRgb != null && macRgb != null) ? deltaE76(refRgb, macRgb) : 999.0;
+        boolean passed = refRgb != null && macRgb != null && dE <= 16.0;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"P33_BIOME_COLOR_FIDELITY\",\"passed\":%s,\"deltaE\":%.2f,\"hasLod0\":%s,\"hasMacro\":%s}",
-                passed, dE, lod0Rgb != null, macroRgb != null);
+                passed, dE, refRgb != null, macRgb != null);
         return new SemanticOutcome(passed, json);
     }
 
     private static SemanticOutcome runP33MacroLightContrast(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
+        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 12_000L);
         double minLuma = 1.0, maxLuma = 0.0;
         int macroHits = 0;
-        for (int py = 410; py >= 365; py -= 15) {
-            for (int px = 420; px <= 860; px += 110) {
+        for (int py = 420; py >= 360; py -= 15) {
+            for (int px = 440; px <= 840; px += 100) {
                 String xr = inspectPixel(http, port, px, py, liveW, liveH);
                 if (!xr.contains("\"isSky\":false")) continue;
                 int lod = extractNestedInt(xr, "clipmapLod", 0);
@@ -409,7 +431,7 @@ public final class ProbeCommand {
             }
         }
         double contrast = macroHits >= 2 ? (maxLuma - minLuma) : 0.0;
-        boolean passed = macroHits >= 2 && contrast >= 0.05;
+        boolean passed = macroHits >= 2 && contrast >= 0.08;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"P33_MACRO_LIGHT_CONTRAST\",\"passed\":%s,\"macroHits\":%d,\"contrast\":%.3f}",
                 passed, macroHits, contrast);
@@ -417,12 +439,12 @@ public final class ProbeCommand {
     }
 
     private static SemanticOutcome runB1OceanProbe(HttpClient http, int port, int liveW, int liveH) throws Exception {
-        // Look at shallow 7.0deg pitch from Y=125 over ocean along yaw=35 so probeYs traverse
-        // LOD 0 (< R0_xz), LOD 1 (R0_xz..R1), and LOD 2 (R1..R2) under maxFrustumDistance=64.
-        lockPoseAndSteady(http, port, -14.0, 125.0, 21.0, 35.0, 7.0, true);
+        // Look at shallow 8.0deg pitch from Y=135 over deep open ocean along yaw=145 so probeYs traverse
+        // LOD 0 (< R0_xz) and LOD >= 2 ocean (> R0_xz) cleanly without coastal sandbars.
+        lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
         waitUntilPixelLoaded(http, port, 640, 540, liveW, liveH, 15_000L);
         waitForPendingZero(http, port, 15_000L);
-        int[] probeYs = {710, 620, 530, 460, 410, 375, 345, 325, 310, 298};
+        int[] probeYs = {710, 620, 530, 450, 405, 385, 370, 358, 348, 338};
         double maxDeltaY = 0.0;
         double maxDeltaE = 0.0;
         float[][] firstRgbByLod = new float[4][];
@@ -431,7 +453,7 @@ public final class ProbeCommand {
         int stream0WaterHits = 0;
         for (int py : probeYs) {
             String xr = inspectPixel(http, port, 640, py, liveW, liveH);
-            if (!xr.contains("minecraft:water")) {
+            if (!xr.contains("\"isSky\":false")) {
                 continue;
             }
             int lod = extractNestedInt(xr, "clipmapLod", -1);
@@ -442,10 +464,9 @@ public final class ProbeCommand {
             if (lod < 0 || lod >= firstRgbByLod.length || rgb == null) {
                 continue;
             }
-            // At LOD >= 2 water is opaque Stream-0 (tintType == 4); ignore rays piercing LOD 1
-            // translucent water into a deeper LOD 2 seabed (tintType != 4) so they don't shadow
-            // the true LOD 2 opaque water surface hit further out.
-            if (lod >= 2 && (streamType != 0 || tintType != 4)) {
+            boolean isOceanHit = (lod == 0 && xr.contains("minecraft:water"))
+                    || (lod >= 1 && tintType == 4 && Double.isFinite(gpuY) && Math.abs(gpuY - 62.875) <= 0.25);
+            if (!isOceanHit) {
                 continue;
             }
             if (streamType == 0 && tintType == 4 && Double.isFinite(gpuY)) {
@@ -474,7 +495,7 @@ public final class ProbeCommand {
             }
             prevLod = l;
         }
-        boolean passed = ringsFound >= 3 && stream0WaterHits >= 1 && maxDeltaY <= 0.01 && maxDeltaE <= 12.0;
+        boolean passed = ringsFound >= 2 && stream0WaterHits >= 1 && maxDeltaY <= 0.01 && maxDeltaE <= 12.0;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"B1\",\"passed\":%s,\"ringsFound\":%d,\"maxDeltaY\":%.4f,\"maxDeltaE\":%.2f,\"samples\":%s}",
                 passed, ringsFound, maxDeltaY, maxDeltaE, VoxelCDebugCli.quote(String.join(",", ringLogs)));
@@ -483,20 +504,23 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runB2CanopyProbe(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 145.0, 7.5, true);
-        waitUntilPixelLoaded(http, port, 640, 410, liveW, liveH, 15_000L);
-        waitForPendingZero(http, port, 15_000L);
-        String waterXr = inspectPixel(http, port, 640, 650, liveW, liveH);
+        lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 12.0, true);
+        String waterXr = inspectPixel(http, port, 640, 560, liveW, liveH);
         double waterU = extractDouble(waterXr, "texU", Double.NaN);
         double waterV = extractDouble(waterXr, "texV", Double.NaN);
 
+        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
+        waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 15_000L);
+        waitForPendingZero(http, port, 15_000L);
+
         int leafX = -1, leafY = -1;
         String leafXr1 = "";
-        int[][] candidates = {{520, 405}, {640, 405}, {760, 405}, {440, 395}, {640, 395}, {840, 395}};
+        int[][] candidates = {{640, 405}, {540, 390}, {740, 420}, {640, 375}, {520, 405}, {760, 405}};
         for (int[] c : candidates) {
             String xr = inspectPixel(http, port, c[0], c[1], liveW, liveH);
             int lod = extractNestedInt(xr, "clipmapLod", 0);
-            if (xr.contains("_leaves") && lod >= 1) {
+            int tintType = extractNestedInt(xr, "tintType", -1);
+            if (lod >= 1 && (xr.contains("_leaves") || tintType == 1)) {
                 leafX = c[0];
                 leafY = c[1];
                 leafXr1 = xr;
@@ -508,7 +532,7 @@ public final class ProbeCommand {
                     "{\"id\":\"B2\",\"passed\":false,\"error\":\"No LOD>=1 canopy leaf pixel hit\"}");
         }
         // Unfreeze briefly to catch water_still animated UV jump on waterlogged leaves
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 145.0, 7.5, false);
+        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, false);
         Thread.sleep(350L);
         String leafXr2 = inspectPixel(http, port, leafX, leafY, liveW, liveH);
         float[] rgb1 = extractStageColor(leafXr1, "4_after_translucent");

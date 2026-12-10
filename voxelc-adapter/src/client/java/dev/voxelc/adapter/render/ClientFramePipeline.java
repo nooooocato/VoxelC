@@ -480,7 +480,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                             clipmapRingRadiiScratch, terrainCoordinator,
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
-                    if (!diffCompare && gpuSession.maxArenaPoolUtilization() < 0.72) {
+                    if (!diffCompare
+                            && gpuSession.maxArenaPoolUtilization() < 0.72
+                            && streamDriver.scheduler().residency().dirtyCount() <= 512) {
                         var vel = streamDriver.scheduler().velocityPredictor();
                         horizonStreamer.prefetchTravelAheadRegions(
                                 camCx, camCz, liveRdChunks, vel.dirX(), vel.dirZ(), vclodDiskCache);

@@ -41,6 +41,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         BIOME_PALETTE_SLOT
     }
 
+    private static final EvictionPoolKind[] EVICTION_POOLS = EvictionPoolKind.values();
     private static final int MAX_EVICTIONS_PER_ALLOC = 128;
     /** Schmidt-trigger high-water threshold (85%): pauses new non-urgent uploads until pressure drops to 75%. */
     public static final double PRESSURE_HIGH_WATER = 0.85;
@@ -426,19 +427,16 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     /** Returns the highest utilization ratio in {@code [0.0, 1.0]} across all 5 dynamic Arena pools. */
     public double maxPoolUtilization() {
         double maxUtil = 0.0;
-        for (EvictionPoolKind kind : EvictionPoolKind.values()) {
+        for (EvictionPoolKind kind : EVICTION_POOLS) {
             maxUtil = Math.max(maxUtil, poolUtilization(kind));
         }
         return maxUtil;
     }
 
-    /** Evaluates and returns Schmidt-trigger admission pause state for shared geometry/section pools ({@code >= 85%} / {@code <= 75%}). */
+    /** Evaluates and returns Schmidt-trigger admission pause state across all 5 Arena pools ({@code >= 85%} / {@code <= 75%}). */
     public boolean isAdmissionPaused() {
         updateAdmissionPressureState();
-        int sharedMask = (1 << EvictionPoolKind.SECTION_SLOT.ordinal())
-                | (1 << EvictionPoolKind.VOXEL_QUADS.ordinal())
-                | (1 << EvictionPoolKind.GENERAL_QUADS.ordinal());
-        return (pausedPoolsMask & sharedMask) != 0;
+        return pausedPoolsMask != 0;
     }
 
     private double poolUtilization(EvictionPoolKind kind) {
@@ -569,7 +567,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (maxVictimSections <= 0 || deferredFreePendingCount() > 0 || !isAdmissionPaused()) {
             return 0;
         }
-        EvictionPoolKind targetPool = mostPressuredSharedPool();
+        EvictionPoolKind targetPool = mostPressuredPool();
         int cap = poolCapacity(targetPool);
         int deficit = Math.max(1, (int) Math.ceil((poolUtilization(targetPool) - PRESSURE_LOW_WATER) * cap));
         IntUnaryOperator contrib = contributionFnForPool(targetPool);
@@ -595,11 +593,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return evicted;
     }
 
-    private EvictionPoolKind mostPressuredSharedPool() {
-        EvictionPoolKind best = EvictionPoolKind.SECTION_SLOT;
+    private EvictionPoolKind mostPressuredPool() {
+        EvictionPoolKind best = EVICTION_POOLS[0];
         double bestUtil = poolUtilization(best);
-        for (EvictionPoolKind k : new EvictionPoolKind[] {
-                EvictionPoolKind.VOXEL_QUADS, EvictionPoolKind.GENERAL_QUADS }) {
+        for (int i = 1; i < EVICTION_POOLS.length; i++) {
+            EvictionPoolKind k = EVICTION_POOLS[i];
             double u = poolUtilization(k);
             if (u > bestUtil) {
                 bestUtil = u;

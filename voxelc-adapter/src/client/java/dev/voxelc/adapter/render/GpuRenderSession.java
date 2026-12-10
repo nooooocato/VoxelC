@@ -377,11 +377,11 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.isReady() && runtime != null && !closed;
     }
 
-    boolean isArenaAdmissionPaused() {
+    public boolean isArenaAdmissionPaused() {
         return sectionResidency.isArenaAdmissionPaused();
     }
 
-    double maxArenaPoolUtilization() {
+    public double maxArenaPoolUtilization() {
         return sectionResidency.maxArenaPoolUtilization();
     }
 

@@ -490,6 +490,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("shaderRecompileCount", framePipeline.shaderRecompileCount());
         out.addProperty("reloadAttemptCount", framePipeline.reloadAttemptCount());
         out.addProperty("terrainPendingCount", terrainPending);
+        if (framePipeline != null) {
+            var sched = framePipeline.streamDriver().scheduler();
+            out.addProperty("terrainQueuedCount", terrainCoordinator.queuedCount());
+            out.addProperty("terrainInFlightCount", terrainCoordinator.currentEpochInFlightCount());
+            out.addProperty("terrainPendingUploadCount", terrainCoordinator.pendingUploadCount());
+            out.addProperty("terrainDirtyCount", sched.residency().dirtyCount());
+            out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());
+            out.addProperty("arenaPaused", framePipeline.gpuSession().isArenaAdmissionPaused());
+            out.addProperty("arenaMaxPoolUtil", framePipeline.gpuSession().maxArenaPoolUtilization());
+        }
         out.addProperty("vanillaChunksCompiling", vanillaPending);
         out.addProperty("steadyFrames", steadyCoordinator.consecutiveSteadyFrames());
         out.addProperty("vvlErrorCount", vvlTracker.voxelCErrorCount());

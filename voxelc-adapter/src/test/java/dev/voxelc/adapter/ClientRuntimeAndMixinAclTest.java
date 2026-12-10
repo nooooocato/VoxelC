@@ -135,7 +135,7 @@ final class ClientRuntimeAndMixinAclTest {
                 futures.add(pool.submit(() -> {
                     start.await();
                     for (int y = -20; y <= 40; y++) {
-                        hooks.markSectionNonEmpty(SectionPos.asLong(tid, y, tid), true);
+                        hooks.recordTrackedSectionY(y);
                     }
                     return null;
                 }));
@@ -147,8 +147,9 @@ final class ClientRuntimeAndMixinAclTest {
             assertEquals(-20, hooks.minTrackedSecY());
             assertEquals(40, hooks.maxTrackedSecY());
             hooks.onChunkColumnUnload(0, 0);
-            assertFalse(hooks.isSectionKnownNonEmpty(SectionPos.asLong(0, -20, 0)));
-            assertFalse(hooks.isSectionKnownNonEmpty(SectionPos.asLong(0, 40, 0)));
+            hooks.clearShortCircuitedSections();
+            assertEquals(-4, hooks.minTrackedSecY());
+            assertEquals(20, hooks.maxTrackedSecY());
         } finally {
             pool.shutdownNow();
         }

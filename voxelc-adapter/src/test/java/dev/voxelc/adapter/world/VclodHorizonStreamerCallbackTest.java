@@ -3,7 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.testutil.AllocationAssertions;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
@@ -34,8 +34,8 @@ final class VclodHorizonStreamerCallbackTest {
 
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            long validKey = ChunkResidencyTable.packSectionPos(6, 4, 0);
-            long headlessKey = ChunkResidencyTable.packSectionPos(7, 0, 0);
+            long validKey = VclodCodec.packV4SectionKey(6, 4, 0);
+            long headlessKey = VclodCodec.packV4SectionKey(7, 0, 0);
 
             // Seed one valid sky-lit column (6, 0) and one headless unlit underground column (7, 0).
             int[] quads = new int[]{0x00AA0001, 0x00AA0002, 0x00AA0003, 0x00AA0004};
@@ -128,7 +128,7 @@ final class VclodHorizonStreamerCallbackTest {
 
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            long key = ChunkResidencyTable.packSectionPos(8, 4, 0);
+            long key = VclodCodec.packV4SectionKey(8, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
             diskCache.putEntry(new VclodCodec.RegionEntry(key, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
@@ -163,7 +163,7 @@ final class VclodHorizonStreamerCallbackTest {
 
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            long key = ChunkResidencyTable.packSectionPos(6, 4, 0);
+            long key = VclodCodec.packV4SectionKey(6, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
             diskCache.putEntry(new VclodCodec.RegionEntry(key, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
@@ -193,7 +193,7 @@ final class VclodHorizonStreamerCallbackTest {
         int[] quads = new int[]{0x00AA0001, 0x00AA0002};
         int[] pal = new int[]{0xFFFFFFFF};
         // Region ahead of +X travel at RD=12: chunk (11, 0) lies inside [RD-2, RD] -> region (1, 0).
-        long aheadKey = ChunkResidencyTable.packSectionPos(11, 4, 0);
+        long aheadKey = VclodCodec.packV4SectionKey(11, 4, 0);
         try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
             writer.putEntry(new VclodCodec.RegionEntry(aheadKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
             writer.flushAllSync();
@@ -239,8 +239,8 @@ final class VclodHorizonStreamerCallbackTest {
         ResourcePackAssetContext assetContext = ResourcePackAssetContext.createDefault();
 
         // Mark (14, 4, 0) as already GPU-resident at LOD 0 inside ChunkResidencyTable & arena.
-        long secKey = ChunkResidencyTable.packSectionPos(14, 4, 0);
-        streamDriver.scheduler().onSectionDirty(14, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        long secKey = VclodCodec.packV4SectionKey(14, 4, 0);
+        streamDriver.scheduler().onSectionDirty(14, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         long[] k = new long[1]; byte[] l = new byte[1]; int[] f = new int[1]; long[] g = new long[1];
         assertEquals(1, streamDriver.scheduler().pollNextBatch(1, k, l, f, g));
         assertTrue(streamDriver.scheduler().onSectionUploadOutcome(14, 4, 0, (byte) 0, true, false));
@@ -276,14 +276,14 @@ final class VclodHorizonStreamerCallbackTest {
         // Put region (0, 1) loaded in RAM via putEntry at ring 16..32: chunk (0, 33) -> region (0, 1).
         int[] quads = new int[]{0x00AA0001, 0x00AA0002};
         int[] pal = new int[]{0xFFFFFFFF};
-        long unloadedDiskKey = ChunkResidencyTable.packSectionPos(16, 4, 0); // rx=0? wait: 16>>5=0; use rx=1 -> cx=32!
-        unloadedDiskKey = ChunkResidencyTable.packSectionPos(32, 4, 0); // region (1, 0), ring 32
+        long unloadedDiskKey = VclodCodec.packV4SectionKey(16, 4, 0); // rx=0? wait: 16>>5=0; use rx=1 -> cx=32!
+        unloadedDiskKey = VclodCodec.packV4SectionKey(32, 4, 0); // region (1, 0), ring 32
         // Wait: test smaller ring so scan reaches ring 1..5 quickly: place cam at (0,0),
         // let unloaded disk region be (-32, 0) [rx=-1, rz=0] at ring 32? No, scan rings 1..32 is 32*8*16 = ~4000 cols;
         // set cam at (-1, 0) so chunk (0, 0) is in region (0,0) and chunk (-1, 0) is in region (-1,0) on ring 1!
         try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
             writer.putEntry(new VclodCodec.RegionEntry(
-                    ChunkResidencyTable.packSectionPos(-1, 4, 0), (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+                    VclodCodec.packV4SectionKey(-1, 4, 0), (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
             writer.flushAllSync();
         }
 
@@ -301,7 +301,7 @@ final class VclodHorizonStreamerCallbackTest {
 
             // Add RAM-loaded region (0, 0) on ring 2 BEFORE pumping:
             diskCache.putEntry(new VclodCodec.RegionEntry(
-                    ChunkResidencyTable.packSectionPos(2, 4, 0), (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
+                    VclodCodec.packV4SectionKey(2, 4, 0), (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
             assertTrue(diskCache.isRegionLoadedInRam(0, 0));
 
             // Saturate coordinator queue to 60% (> 50%, still well below maxQueuedSections - 8)
@@ -329,7 +329,7 @@ final class VclodHorizonStreamerCallbackTest {
 
         int[] quads = new int[]{0x00AA0001, 0x00AA0002};
         int[] pal = new int[]{0xFFFFFFFF};
-        long secKey = ChunkResidencyTable.packSectionPos(4, 4, 0);
+        long secKey = VclodCodec.packV4SectionKey(4, 4, 0);
 
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              TerrainCoordinator coordinator = new TerrainCoordinator()) {
@@ -362,7 +362,7 @@ final class VclodHorizonStreamerCallbackTest {
 
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            long secKey = ChunkResidencyTable.packSectionPos(6, 4, 0);
+            long secKey = VclodCodec.packV4SectionKey(6, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
             diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
@@ -397,7 +397,7 @@ final class VclodHorizonStreamerCallbackTest {
 
         int[] quads = new int[]{0x00AA0001, 0x00AA0002};
         int[] pal = new int[]{0xFFFFFFFF};
-        long secKey = ChunkResidencyTable.packSectionPos(6, 4, 0);
+        long secKey = VclodCodec.packV4SectionKey(6, 4, 0);
 
         VclodHorizonStreamer.ResidentSectionPredicate staleLod0 = new VclodHorizonStreamer.ResidentSectionPredicate() {
             @Override
@@ -443,7 +443,7 @@ final class VclodHorizonStreamerCallbackTest {
 
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              TerrainCoordinator coordinator = new TerrainCoordinator()) {
-            long secKey = ChunkResidencyTable.packSectionPos(3, 3, 0);
+            long secKey = VclodCodec.packV4SectionKey(3, 3, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
             diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
@@ -483,8 +483,8 @@ final class VclodHorizonStreamerCallbackTest {
 
         int[] quads = new int[]{0x00AA0001, 0x00AA0002};
         int[] pal = new int[]{0xFFFFFFFF};
-        long sy2Key = ChunkResidencyTable.packSectionPos(5, 2, 0);
-        long sy3Key = ChunkResidencyTable.packSectionPos(5, 3, 0);
+        long sy2Key = VclodCodec.packV4SectionKey(5, 2, 0);
+        long sy3Key = VclodCodec.packV4SectionKey(5, 3, 0);
 
         int[] liveLods = {0, 0}; // [0]=sy2, [1]=sy3 -> both start at stale LOD 0
         VclodHorizonStreamer.ResidentSectionPredicate pred = new VclodHorizonStreamer.ResidentSectionPredicate() {

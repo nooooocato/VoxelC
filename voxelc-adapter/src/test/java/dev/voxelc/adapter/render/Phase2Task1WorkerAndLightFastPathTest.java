@@ -8,7 +8,8 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.meshing.VoxelCoords;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
@@ -186,24 +187,24 @@ final class Phase2Task1WorkerAndLightFastPathTest {
     @Test
     void nearEditMarksOnlyCenterSectionSyncAndNeighborsAsPriorityWorkerLane() {
         CowSectionStreamDriver driver = new CowSectionStreamDriver();
-        ChunkResidencyTable residency = driver.scheduler().residency();
+        WorldSectionResidencyTable residency = driver.scheduler().residency();
 
         driver.onSectionDirtyWithNeighbors(0, 4, 0);
-        long center = ChunkResidencyTable.packSectionPos(0, 4, 0);
-        long neighbor = ChunkResidencyTable.packSectionPos(1, 4, 0);
-        assertTrue((residency.dirtyFlagsOf(center) & ChunkResidencyTable.DIRTY_SYNC_EDIT) != 0,
+        long center = NodeKey.packLod0(0, 4, 0);
+        long neighbor = NodeKey.packLod0(1, 4, 0);
+        assertTrue((residency.dirtyFlagsOf(center) & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0,
                 "Edited center section must carry DIRTY_SYNC_EDIT for immediate Render-Thread sync");
-        assertTrue((residency.dirtyFlagsOf(center) & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0);
-        assertEquals(0, residency.dirtyFlagsOf(neighbor) & ChunkResidencyTable.DIRTY_SYNC_EDIT,
+        assertTrue((residency.dirtyFlagsOf(center) & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0);
+        assertEquals(0, residency.dirtyFlagsOf(neighbor) & WorldSectionResidencyTable.DIRTY_SYNC_EDIT,
                 "26 neighbor sections must NOT run synchronous meshing on Render Thread");
-        assertTrue((residency.dirtyFlagsOf(neighbor) & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0,
+        assertTrue((residency.dirtyFlagsOf(neighbor) & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0,
                 "26 neighbor sections must dispatch to high-priority worker lane");
 
         driver.onWorldReset();
         driver.onBlockDirty(new BlockPos(0, 64, 0)); // corner (0,0,0) of section (0,4,0)
-        assertTrue((residency.dirtyFlagsOf(center) & ChunkResidencyTable.DIRTY_SYNC_EDIT) != 0);
-        long diagNeighbor = ChunkResidencyTable.packSectionPos(-1, 3, -1);
-        assertEquals(0, residency.dirtyFlagsOf(diagNeighbor) & ChunkResidencyTable.DIRTY_SYNC_EDIT);
-        assertTrue((residency.dirtyFlagsOf(diagNeighbor) & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0);
+        assertTrue((residency.dirtyFlagsOf(center) & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0);
+        long diagNeighbor = NodeKey.packLod0(-1, 3, -1);
+        assertEquals(0, residency.dirtyFlagsOf(diagNeighbor) & WorldSectionResidencyTable.DIRTY_SYNC_EDIT);
+        assertTrue((residency.dirtyFlagsOf(diagNeighbor) & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0);
     }
 }

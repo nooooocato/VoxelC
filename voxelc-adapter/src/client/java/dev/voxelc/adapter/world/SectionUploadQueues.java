@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.NodeKey;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -82,7 +82,7 @@ final class SectionUploadQueues {
         if (tracker.epoch != epoch) {
             return -1L;
         }
-        long colKey = ChunkResidencyTable.packColumnPos(key.x(), key.z());
+        long colKey = NodeKey.columnKey(0, key.x(), key.z());
         long[] assigned = new long[1];
         tracker.latestSeqByColumn
                 .computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>())
@@ -99,7 +99,7 @@ final class SectionUploadQueues {
             return true;
         }
         ConcurrentHashMap<Integer, Long> colMap =
-                tracker.latestSeqByColumn.get(ChunkResidencyTable.packColumnPos(key.x(), key.z()));
+                tracker.latestSeqByColumn.get(NodeKey.columnKey(0, key.x(), key.z()));
         Long latest = colMap != null ? colMap.get(key.y()) : null;
         return latest != null && latest.longValue() == seq;
     }
@@ -230,7 +230,7 @@ final class SectionUploadQueues {
 
     void purgeChunkColumn(int chunkX, int chunkZ, CameraSectionPriorityQueue priorityQueue) {
         EpochTracker tracker = currentTracker;
-        tracker.latestSeqByColumn.remove(ChunkResidencyTable.packColumnPos(chunkX, chunkZ));
+        tracker.latestSeqByColumn.remove(NodeKey.columnKey(0, chunkX, chunkZ));
         priorityQueue.removeChunkColumn(
                 chunkX, chunkZ, q -> decrementTracked(q.epoch(), q.sectionX(), q.sectionY(), q.sectionZ()));
         purgeColumnFromQueue(syncPendingUploads, syncPendingUploadCount, null, chunkX, chunkZ);

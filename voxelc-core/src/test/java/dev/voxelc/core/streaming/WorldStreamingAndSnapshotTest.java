@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for Phase 3 ({@code FR-4}) core streaming primitives: {@link ChunkResidencyTable},
+ * Unit tests for Phase 3 ({@code FR-4}) core streaming primitives: {@link WorldSectionResidencyTable},
  * {@link VelocityPredictor}, {@link WorldStreamingScheduler}, and {@code 18×18×18} {@code ±1}
  * diagonal-inclusive {@link VoxelSectionSnapshot}.
  */
@@ -27,42 +27,42 @@ final class WorldStreamingAndSnapshotTest {
                 {-1_875_000, -4, 1_875_000}
         };
         for (int[] c : coords) {
-            long packed = ChunkResidencyTable.packSectionPos(c[0], c[1], c[2]);
-            assertEquals(c[0], ChunkResidencyTable.unpackX(packed));
-            assertEquals(c[1], ChunkResidencyTable.unpackY(packed));
-            assertEquals(c[2], ChunkResidencyTable.unpackZ(packed));
+            long packed = NodeKey.packLod0(c[0], c[1], c[2]);
+            assertEquals(c[0], NodeKey.nx(packed));
+            assertEquals(c[1], NodeKey.ny(packed));
+            assertEquals(c[2], NodeKey.nz(packed));
         }
 
-        ChunkResidencyTable table = new ChunkResidencyTable(32);
-        long key = ChunkResidencyTable.packSectionPos(3, 4, -5);
-        long gen1 = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable(32);
+        long key = NodeKey.packLod0(3, 4, -5);
+        long gen1 = table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_GEO);
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(key));
         assertEquals(1, table.dirtyCount());
 
         long inFlightGen = table.markInFlight(key);
         assertEquals(gen1, inFlightGen);
-        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
         assertEquals(0, table.dirtyCount());
 
         // Player edits the same section while worker gen1 is still in-flight!
-        long gen2 = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_HIGH_PRIORITY);
+        long gen2 = table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY);
         assertTrue(gen2 > gen1);
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(key));
 
         // Stale gen1 worker completes -> must be rejected so gen2 stays DIRTY and is never dropped!
         assertFalse(table.markCompleted(key, table.worldEpoch(), gen1, (byte) 0, false));
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(key));
         assertEquals(1, table.dirtyCount());
 
         // Gen2 dispatches and completes cleanly -> RESIDENT.
         assertEquals(gen2, table.markInFlight(key));
         assertTrue(table.markCompleted(key, table.worldEpoch(), gen2, (byte) 0, false));
-        assertEquals(ChunkResidencyTable.STATE_RESIDENT, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_RESIDENT, table.stateOf(key));
         assertEquals(1, table.residentCount());
 
         // Chunk unload evicts column; world reset bumps epoch and clears everything.
         assertEquals(1, table.markChunkColumnUnloaded(3, -5, -4, 20));
-        assertEquals(ChunkResidencyTable.STATE_UNLOADED, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_UNLOADED, table.stateOf(key));
         assertEquals(0, table.residentCount());
 
         table.markChunkColumnLoaded(10, 10, -4, 4);
@@ -90,15 +90,15 @@ final class WorldStreamingAndSnapshotTest {
                 "VelocityPredictor direction must align with -Z flight");
 
         int camSecZ = Math.floorDiv((int) Math.floor(z), 16);
-        long nearEdit = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 1);
-        long midFine = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 4);     // ~64m -> LOD 0 (must NOT starve!)
-        long farCoarseAhead = ChunkResidencyTable.packSectionPos(0, 8, camSecZ - 20); // ~320m -> LOD 2 ahead
-        long farCoarseBehind = ChunkResidencyTable.packSectionPos(0, 8, camSecZ + 20); // ~320m -> LOD 2 behind
+        long nearEdit = NodeKey.packLod0(0, 8, camSecZ - 1);
+        long midFine = NodeKey.packLod0(0, 8, camSecZ - 4);     // ~64m -> LOD 0 (must NOT starve!)
+        long farCoarseAhead = NodeKey.packLod0(0, 8, camSecZ - 20); // ~320m -> LOD 2 ahead
+        long farCoarseBehind = NodeKey.packLod0(0, 8, camSecZ + 20); // ~320m -> LOD 2 behind
 
-        scheduler.onSectionDirty(0, 8, camSecZ - 1, ChunkResidencyTable.DIRTY_HIGH_PRIORITY);
-        scheduler.onSectionDirty(0, 8, camSecZ - 4, ChunkResidencyTable.DIRTY_GEO);
-        scheduler.onSectionDirty(0, 8, camSecZ - 20, ChunkResidencyTable.DIRTY_GEO);
-        scheduler.onSectionDirty(0, 8, camSecZ + 20, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(0, 8, camSecZ - 1, WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY);
+        scheduler.onSectionDirty(0, 8, camSecZ - 4, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(0, 8, camSecZ - 20, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(0, 8, camSecZ + 20, WorldSectionResidencyTable.DIRTY_GEO);
 
         long[] outKeys = new long[8];
         byte[] outLods = new byte[8];
@@ -116,7 +116,7 @@ final class WorldStreamingAndSnapshotTest {
 
         // Cancelled section restores DIRTY so zero sections are ever dropped!
         assertTrue(scheduler.onSectionCancelled(midFine, scheduler.worldEpoch(), outGens[1], outFlags[1]));
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, scheduler.residency().stateOf(midFine));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, scheduler.residency().stateOf(midFine));
 
         // Surface-Before-Cave Gate: in a distant mountain column (cx=10, cz=-10) with topSy=10,
         // deep cave sy=2 MUST NOT poll until surface cap (sy=10 and sy=9) finishes GPU upload!
@@ -124,18 +124,18 @@ final class WorldStreamingAndSnapshotTest {
         scheduler.updateCamera(0.0, 68.0, 0.0, 0.05, ringRadii); // player in Y=68 valley (camSecY=4)
         scheduler.setColumnTopSectionY(0, 0, 4);
         scheduler.setColumnTopSectionY(10, -10, 10); // mountain peak at Y=160 (sy=10)
-        long mountainPeak = ChunkResidencyTable.packSectionPos(10, 10, -10);
-        long mountainSubCap = ChunkResidencyTable.packSectionPos(10, 9, -10);
-        long deepCave = ChunkResidencyTable.packSectionPos(10, 2, -10);
-        scheduler.onSectionDirty(10, 2, -10, ChunkResidencyTable.DIRTY_GEO);
-        scheduler.onSectionDirty(10, 9, -10, ChunkResidencyTable.DIRTY_GEO);
-        scheduler.onSectionDirty(10, 10, -10, ChunkResidencyTable.DIRTY_GEO);
+        long mountainPeak = NodeKey.packLod0(10, 10, -10);
+        long mountainSubCap = NodeKey.packLod0(10, 9, -10);
+        long deepCave = NodeKey.packLod0(10, 2, -10);
+        scheduler.onSectionDirty(10, 2, -10, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(10, 9, -10, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(10, 10, -10, WorldSectionResidencyTable.DIRTY_GEO);
 
         int gatedCount = scheduler.pollNextBatch(8, outKeys, outLods, outFlags, outGens);
         assertEquals(2, gatedCount, "Deep cave sy=2 must stay gated while mountain surface cap sy=10,9 is pending");
         assertEquals(mountainPeak, outKeys[0], "Top surface section sy=10 must dispatch before sy=9");
         assertEquals(mountainSubCap, outKeys[1]);
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, scheduler.residency().stateOf(deepCave));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, scheduler.residency().stateOf(deepCave));
 
         // Once surface cap uploads to GPU, deep cave unblocks cleanly!
         assertTrue(scheduler.onSectionUploadOutcome(10, 10, -10, outLods[0], true, false));
@@ -191,23 +191,23 @@ final class WorldStreamingAndSnapshotTest {
 
     @Test
     void residencyTableSupportsArbitraryLongKeysEliminatesUnloadReloadAbaAndSyncsDropAndArenaEviction() {
-        ChunkResidencyTable table = new ChunkResidencyTable(16);
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable(16);
         // M5: Long.MIN_VALUE and Long.MIN_VALUE + 1L must NEVER collide as magic sentinels!
-        long gMin = table.markSectionDirty(Long.MIN_VALUE, ChunkResidencyTable.DIRTY_GEO);
-        long gMin1 = table.markSectionDirty(Long.MIN_VALUE + 1L, ChunkResidencyTable.DIRTY_LIGHT);
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE));
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE + 1L));
+        long gMin = table.markSectionDirty(Long.MIN_VALUE, WorldSectionResidencyTable.DIRTY_GEO);
+        long gMin1 = table.markSectionDirty(Long.MIN_VALUE + 1L, WorldSectionResidencyTable.DIRTY_LIGHT);
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE + 1L));
         assertTrue(gMin1 > gMin);
         assertTrue(table.removeSection(Long.MIN_VALUE));
-        assertEquals(ChunkResidencyTable.STATE_UNLOADED, table.stateOf(Long.MIN_VALUE));
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE + 1L));
+        assertEquals(WorldSectionResidencyTable.STATE_UNLOADED, table.stateOf(Long.MIN_VALUE));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE + 1L));
 
         // m1: Unload + immediate reload in same worldEpoch issues strictly greater generation (0 ABA).
-        long key = ChunkResidencyTable.packSectionPos(7, 2, -9);
-        long genBeforeUnload = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
+        long key = NodeKey.packLod0(7, 2, -9);
+        long genBeforeUnload = table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_GEO);
         assertEquals(genBeforeUnload, table.markInFlight(key));
         assertTrue(table.removeSection(key));
-        long genAfterReload = table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
+        long genAfterReload = table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_GEO);
         assertTrue(genAfterReload > genBeforeUnload, "Reload generation must strictly exceed pre-unload generation");
         assertFalse(table.markCompleted(key, table.worldEpoch(), genBeforeUnload, (byte) 0, false),
                 "Slow pre-unload worker must not corrupt newly reloaded section");
@@ -217,31 +217,31 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(genAfterReload, table.markInFlight(key));
         // Worker dropped before upload -> back to DIRTY (never stuck in IN_FLIGHT!)
         assertTrue(scheduler.onSectionDropped(7, 2, -9));
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(key));
 
         // Dispatched again, slab full / backpressured (uploaded=false, empty=false) -> STATE_PRESSURE_EVICTED (no livelock!)
         assertTrue(table.markInFlight(key) > 0L);
         assertFalse(scheduler.onSectionUploadOutcome(7, 2, -9, (byte) 0, false, false));
-        assertEquals(ChunkResidencyTable.STATE_PRESSURE_EVICTED, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_PRESSURE_EVICTED, table.stateOf(key));
         assertEquals(1, table.pressureEvictedCount());
         // Readmitted cleanly once pressure drops <= 75%
         assertEquals(1, scheduler.readmitPressureEvicted(16));
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(key));
         assertEquals(0, table.pressureEvictedCount());
 
         // Uploaded cleanly -> RESIDENT with hasGpuSlot=true!
         assertTrue(table.markInFlight(key) > 0L);
         assertTrue(scheduler.onSectionUploadOutcome(7, 2, -9, (byte) 0, true, false));
-        assertEquals(ChunkResidencyTable.STATE_RESIDENT, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_RESIDENT, table.stateOf(key));
         assertTrue(table.hasGpuSlot(key));
 
         // Arena pressure eviction -> clears gpuPresence & transitions to STATE_PRESSURE_EVICTED (NEVER immediate STATE_DIRTY!)
         assertTrue(scheduler.onArenaSectionEvicted(7, 2, -9));
         assertFalse(table.hasGpuSlot(key));
-        assertEquals(ChunkResidencyTable.STATE_PRESSURE_EVICTED, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_PRESSURE_EVICTED, table.stateOf(key));
         assertEquals(1, table.pressureEvictedCount());
         assertEquals(1, scheduler.readmitPressureEvicted(16));
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(key));
     }
 
     @Test
@@ -253,8 +253,8 @@ final class WorldStreamingAndSnapshotTest {
 
         // Mountain column (10, 0) has its OWN surface cap (sy=10, 9) already resident on GPU.
         scheduler.setColumnTopSectionY(10, 0, 10);
-        scheduler.onSectionDirty(10, 10, 0, ChunkResidencyTable.DIRTY_GEO);
-        scheduler.onSectionDirty(10, 9, 0, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(10, 10, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(10, 9, 0, WorldSectionResidencyTable.DIRTY_GEO);
         long[] keys = new long[8];
         byte[] lods = new byte[8];
         int[] flags = new int[8];
@@ -265,11 +265,11 @@ final class WorldStreamingAndSnapshotTest {
 
         // Adjacent valley column (11, 0) still has its surface cap (sy=4) pending!
         scheduler.setColumnTopSectionY(11, 0, 4);
-        scheduler.onSectionDirty(11, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(11, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
 
         // Mountain cliff wall (10, 4, 0) must NOT stall on neighbor (11, 0)'s surface cap.
-        long cliffWall = ChunkResidencyTable.packSectionPos(10, 4, 0);
-        scheduler.onSectionDirty(10, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        long cliffWall = NodeKey.packLod0(10, 4, 0);
+        scheduler.onSectionDirty(10, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         assertFalse(scheduler.residency().isColumnSurfaceCapPending(10, 0, 10),
                 "Column surface-cap gate must inspect only the column's own (topSy, topSy - 1) cap, never 3x3 neighbors");
 
@@ -285,17 +285,17 @@ final class WorldStreamingAndSnapshotTest {
 
     @Test
     void workerDropAndColumnTopReadNeverBlockWhileRenderThreadIteratesDirtyList() throws Exception {
-        ChunkResidencyTable table = new ChunkResidencyTable(64);
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable(64);
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler(table, new VelocityPredictor());
         scheduler.updateCamera(0.0, 68.0, 0.0, 0.05, new float[]{96f, 192f, 384f, 768f});
 
         // Populate 50 dirty sections + 1 in-flight section + column top metadata.
         for (int i = 0; i < 50; i++) {
-            table.markSectionDirty(i, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+            table.markSectionDirty(i, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         }
-        long inFlightKey = ChunkResidencyTable.packSectionPos(7, 3, -9);
+        long inFlightKey = NodeKey.packLod0(7, 3, -9);
         table.setColumnTopSectionY(7, -9, 8);
-        table.markSectionDirty(inFlightKey, ChunkResidencyTable.DIRTY_GEO);
+        table.markSectionDirty(inFlightKey, WorldSectionResidencyTable.DIRTY_GEO);
         assertTrue(table.markInFlight(inFlightKey) > 0L);
 
         CountDownLatch insideVisitor = new CountDownLatch(1);
@@ -316,7 +316,7 @@ final class WorldStreamingAndSnapshotTest {
         assertTrue(insideVisitor.await(2, TimeUnit.SECONDS), "Render thread must enter forEachDirty");
 
         AtomicBoolean workerCompleted = new AtomicBoolean(false);
-        AtomicInteger workerReadTop = new AtomicInteger(ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y);
+        AtomicInteger workerReadTop = new AtomicInteger(WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y);
         Thread workerThread = new Thread(() -> {
             workerReadTop.set(table.columnTopSectionY(7, -9));
             scheduler.onSectionDropped(7, 3, -9);
@@ -335,14 +335,14 @@ final class WorldStreamingAndSnapshotTest {
         }
 
         assertEquals(50, visitedCount.get(), "forEachDirty must visit exact dense dirty count");
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, table.stateOf(inFlightKey),
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(inFlightKey),
                 "Lock-free MPSC worker drop must drain into STATE_DIRTY on Render Thread");
         assertEquals(51, table.dirtyCount());
     }
 
     @Test
     void seqlockedColumnTopTableHandlesMultipleRehashesWithoutArrayBoundsError() {
-        ChunkResidencyTable table = new ChunkResidencyTable();
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable();
         for (int cx = -25; cx <= 25; cx++) {
             for (int cz = -25; cz <= 25; cz++) {
                 table.setColumnTopSectionY(cx, cz, (cx ^ cz) & 15);
@@ -375,37 +375,37 @@ final class WorldStreamingAndSnapshotTest {
     @Test
     void mismatchedVclodUploadOutcomeNeverPrematurelyCompletesInFlightLod0() {
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
-        ChunkResidencyTable table = scheduler.residency();
+        WorldSectionResidencyTable table = scheduler.residency();
         scheduler.updateCamera(8.0, 130.0, 8.0, 0.016, new float[]{144f, 384f, 768f, 1536f});
 
-        long key = ChunkResidencyTable.packSectionPos(3, 3, 0);
-        table.markSectionDirty(key, ChunkResidencyTable.DIRTY_GEO);
+        long key = NodeKey.packLod0(3, 3, 0);
+        table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_GEO);
         long[] keys = new long[1];
         byte[] lods = new byte[1];
         int[] flags = new int[1];
         long[] gens = new long[1];
         assertEquals(1, scheduler.pollNextBatch(1, keys, lods, flags, gens));
         assertEquals(0, lods[0]);
-        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
         assertEquals(0, table.inFlightLodOf(key));
 
         // Competing .vclod LOD 2 proxy uploads while live LOD 0 is still in flight:
         // must record temporary GPU presence without completing STATE_IN_FLIGHT!
         assertTrue(table.markUploadOutcome(key, (byte) 2, true, false));
-        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key),
+        assertEquals(WorldSectionResidencyTable.STATE_IN_FLIGHT, table.stateOf(key),
                 "Mismatched LOD 2 upload must NOT prematurely settle in-flight LOD 0 to STATE_RESIDENT");
         assertTrue(table.hasGpuSlot(key));
         assertEquals(2, table.residentLodOf(key));
 
         // Mismatched LOD 2 empty or rejected outcome must NOT evict or empty-mark in-flight LOD 0.
         assertFalse(table.markUploadOutcome(key, (byte) 2, false, true));
-        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
         assertFalse(table.markUploadOutcome(key, (byte) 2, false, false));
-        assertEquals(ChunkResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_IN_FLIGHT, table.stateOf(key));
 
         // Live LOD 0 upload completes cleanly -> STATE_RESIDENT at LOD 0.
         assertTrue(table.markUploadOutcome(key, (byte) 0, true, false));
-        assertEquals(ChunkResidencyTable.STATE_RESIDENT, table.stateOf(key));
+        assertEquals(WorldSectionResidencyTable.STATE_RESIDENT, table.stateOf(key));
         assertEquals(0, table.residentLodOf(key));
     }
 }

@@ -4,10 +4,13 @@ import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.streaming.SectionSourceKind;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import java.util.Objects;
+import java.util.function.Supplier;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockModelLighter;
@@ -96,6 +99,31 @@ public final class CowSectionStreamDriver {
         return scheduler;
     }
 
+    /** Binds {@link WorldStreamingScheduler} as the sole producer into {@code coordinator} for horizon tasks. */
+    public static void bindHorizonCoordinator(
+            WorldStreamingScheduler scheduler, TerrainCoordinator coordinator) {
+        if (scheduler == null || coordinator == null || scheduler.isHorizonCoordinatorBound(coordinator)) {
+            return;
+        }
+        scheduler.setHorizonTaskSink((nodeKey, lodLevel, sourceKind, compileStartNanos, payloadTask) -> {
+            if (!(payloadTask instanceof Supplier<?> rawSupplier)) {
+                return false;
+            }
+            @SuppressWarnings("unchecked")
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> supplier =
+                    (Supplier<BackgroundSectionPacker.PackedSectionPayload>) rawSupplier;
+            coordinator.enqueuePackedSection(
+                    NodeKey.originSectionX(nodeKey),
+                    NodeKey.originSectionY(nodeKey),
+                    NodeKey.originSectionZ(nodeKey),
+                    false,
+                    compileStartNanos,
+                    sourceKind,
+                    supplier);
+            return true;
+        }, coordinator);
+    }
+
     /**
      * Authoritative MC 26.3 light-readiness check: {@code ClientPacketListener.handleLevelChunkWithLight}
      * installs {@code LevelChunk} into {@code ClientChunkCache} before {@code ClientLevel.pollLightUpdates()}
@@ -117,7 +145,7 @@ public final class CowSectionStreamDriver {
     public void onChunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
         if (level == null) {
             scheduler.onChunkColumnLoaded(chunkX, chunkZ, minSecY, maxSecY);
-            dirtyTrackedHorizontalNeighbors(chunkX, chunkZ, minSecY, maxSecY, ChunkResidencyTable.DIRTY_GEO);
+            dirtyTrackedHorizontalNeighbors(chunkX, chunkZ, minSecY, maxSecY, WorldSectionResidencyTable.DIRTY_GEO);
             return;
         }
         updateVerticalBounds(level);
@@ -127,7 +155,7 @@ public final class CowSectionStreamDriver {
         }
         LevelChunkSection[] sections = chunk.getSections();
         int levelMinSecY = level.getMinSectionY();
-        int topNonAirSy = ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
+        int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
         boolean lightReady = isColumnLightReady(level, chunkX, chunkZ);
         // Top-down iteration ensures surface & canopy sections enter residency first and records topNonAirSy.
         for (int i = sections.length - 1; i >= 0; i--) {
@@ -135,20 +163,20 @@ public final class CowSectionStreamDriver {
             LevelChunkSection sec = sections[i];
             boolean onlyAir = (sec == null || sec.hasOnlyAir());
             if (!onlyAir) {
-                if (topNonAirSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                     topNonAirSy = sy;
                 }
                 if (lightReady) {
-                    scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
+                    scheduler.onSectionDirty(chunkX, sy, chunkZ, WorldSectionResidencyTable.DIRTY_GEO);
                 }
             } else if (lightReady) {
                 // If a chunk packet (or prior .vclod proxy) left a GPU slot for an now-air section, re-dirty to evict ghost geometry.
-                long key = ChunkResidencyTable.packSectionPos(chunkX, sy, chunkZ);
+                long key = NodeKey.packLod0(chunkX, sy, chunkZ);
                 var gpuPred = this.residentSectionPredicate;
                 if (scheduler.residency().hasGpuSlot(key)
-                        || scheduler.residency().stateOf(key) == ChunkResidencyTable.STATE_IN_FLIGHT
+                        || scheduler.residency().stateOf(key) == WorldSectionResidencyTable.STATE_IN_FLIGHT
                         || (gpuPred != null && gpuPred.isResident(chunkX, sy, chunkZ))) {
-                    scheduler.onSectionDirty(chunkX, sy, chunkZ, ChunkResidencyTable.DIRTY_GEO);
+                    scheduler.onSectionDirty(chunkX, sy, chunkZ, WorldSectionResidencyTable.DIRTY_GEO);
                 }
             }
         }
@@ -163,7 +191,7 @@ public final class CowSectionStreamDriver {
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
                 for (int sy = minSecY; sy <= maxSecY; sy++) {
-                    scheduler.onTrackedSectionDirty(chunkX + dx, sy, chunkZ + dz, ChunkResidencyTable.DIRTY_BIOME);
+                    scheduler.onTrackedSectionDirty(chunkX + dx, sy, chunkZ + dz, WorldSectionResidencyTable.DIRTY_BIOME);
                 }
             }
         }
@@ -184,8 +212,8 @@ public final class CowSectionStreamDriver {
         int bx = pos.getX(), by = pos.getY(), bz = pos.getZ();
         int sx = SectionPos.blockToSectionCoord(bx), sy = SectionPos.blockToSectionCoord(by), sz = SectionPos.blockToSectionCoord(bz);
         int lx = bx & 15, ly = by & 15, lz = bz & 15;
-        int neighborFlags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
-        int syncFlags = neighborFlags | ChunkResidencyTable.DIRTY_SYNC_EDIT;
+        int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
+        int syncFlags = neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT;
         for (int nsy = sy + (ly == 0 ? -1 : 0); nsy <= sy + (ly == 15 ? 1 : 0); nsy++) {
             for (int nsz = sz + (lz == 0 ? -1 : 0); nsz <= sz + (lz == 15 ? 1 : 0); nsz++) {
                 for (int nsx = sx + (lx == 0 ? -1 : 0); nsx <= sx + (lx == 15 ? 1 : 0); nsx++) {
@@ -196,19 +224,19 @@ public final class CowSectionStreamDriver {
     }
 
     public void onSectionDirtyWithNeighbors(int sx, int sy, int sz) {
-        int neighborFlags = ChunkResidencyTable.DIRTY_GEO | ChunkResidencyTable.DIRTY_HIGH_PRIORITY;
+        int neighborFlags = WorldSectionResidencyTable.DIRTY_GEO | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY;
         scheduler.onSectionRangeDirty(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1, neighborFlags);
-        scheduler.onSectionDirty(sx, sy, sz, neighborFlags | ChunkResidencyTable.DIRTY_SYNC_EDIT);
+        scheduler.onSectionDirty(sx, sy, sz, neighborFlags | WorldSectionResidencyTable.DIRTY_SYNC_EDIT);
     }
 
     public void onSectionRangeDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        scheduler.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ, WorldSectionResidencyTable.DIRTY_GEO);
     }
 
     public void onLightUpdate(int sx, int sy, int sz) {
-        scheduler.onSectionDirty(sx, sy, sz, ChunkResidencyTable.DIRTY_LIGHT);
+        scheduler.onSectionDirty(sx, sy, sz, WorldSectionResidencyTable.DIRTY_LIGHT);
         for (int d = 0; d < 6; d++) {
-            scheduler.onTrackedSectionDirty(sx + FACE_DX[d], sy + FACE_DY[d], sz + FACE_DZ[d], ChunkResidencyTable.DIRTY_LIGHT);
+            scheduler.onTrackedSectionDirty(sx + FACE_DX[d], sy + FACE_DY[d], sz + FACE_DZ[d], WorldSectionResidencyTable.DIRTY_LIGHT);
         }
     }
 
@@ -288,7 +316,7 @@ public final class CowSectionStreamDriver {
 
         for (int i = 0; i < polled; i++) {
             int flags = batchFlags[i];
-            boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
+            boolean highPrio = (flags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
             if (!highPrio && dispatched >= MIN_SNAPSHOTS_PER_FRAME
                     && (Util.getNanos() - compileStartNanos) >= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS) {
                 for (int j = i; j < polled; j++) {
@@ -298,9 +326,10 @@ public final class CowSectionStreamDriver {
             }
 
             long key = batchKeys[i];
-            int sx = ChunkResidencyTable.unpackX(key);
-            int sy = ChunkResidencyTable.unpackY(key);
-            int sz = ChunkResidencyTable.unpackZ(key);
+            int sx = NodeKey.originSectionX(key);
+            int sy = NodeKey.originSectionY(key);
+            int sz = NodeKey.originSectionZ(key);
+            long vclodKey = VclodCodec.packV4SectionKey(sx, sy, sz);
             byte targetLod = batchLods[i];
             long gen = batchGens[i];
 
@@ -338,12 +367,12 @@ public final class CowSectionStreamDriver {
             // Fast-path DIRTY_LIGHT: update LightGrid & SectionMeta in place with 0 geometry/GreedyMesher work!
             // Fall through if an in-RAM .vclod LOD 2 entry has poisoned 0x00 light so macro horizon refreshes too.
             VclodCodec.RegionEntry existingLod2ForLight = (diskCache != null && targetLod == 0)
-                    ? diskCache.findSectionInRam(key, (byte) 2) : null;
+                    ? diskCache.findSectionInRam(vclodKey, (byte) 2) : null;
             boolean lightOnlyDirty = targetLod == 0
-                    && (flags & ChunkResidencyTable.DIRTY_LIGHT) != 0
-                    && (flags & (ChunkResidencyTable.DIRTY_GEO
-                            | ChunkResidencyTable.DIRTY_BIOME
-                            | ChunkResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
+                    && (flags & WorldSectionResidencyTable.DIRTY_LIGHT) != 0
+                    && (flags & (WorldSectionResidencyTable.DIRTY_GEO
+                            | WorldSectionResidencyTable.DIRTY_BIOME
+                            | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
                     && scheduler.residency().hasGpuSlot(key)
                     && scheduler.residency().residentLodOf(key) == 0
                     && (existingLod2ForLight == null || existingLod2ForLight.uniformLight() != 0);
@@ -351,21 +380,21 @@ public final class CowSectionStreamDriver {
                 CowSectionSnapshot lightSnap = CowSectionSnapshot.captureLightOnly(level, sx, sy, sz, epoch, gen);
                 if (lightSnap != null) {
                     coordinator.enqueuePackedSection(
-                            sx, sy, sz, false, compileStartNanos,
+                            sx, sy, sz, false, compileStartNanos, SectionSourceKind.LIVE_WORLD,
                             () -> BackgroundSectionPacker.packLightOnly(lightSnap.packLightGrid(), 0));
                     dispatched++;
                     continue;
                 }
             }
 
-            boolean bypassDiskCache = (flags & (ChunkResidencyTable.DIRTY_HIGH_PRIORITY
-                    | ChunkResidencyTable.DIRTY_LIGHT
-                    | ChunkResidencyTable.DIRTY_BIOME)) != 0;
+            boolean bypassDiskCache = (flags & (WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY
+                    | WorldSectionResidencyTable.DIRTY_LIGHT
+                    | WorldSectionResidencyTable.DIRTY_BIOME)) != 0;
             if (targetLod > 0 && !bypassDiskCache && diskCache != null) {
-                VclodCodec.RegionEntry ramHit = diskCache.findSectionInRam(key, targetLod);
+                VclodCodec.RegionEntry ramHit = diskCache.findSectionInRam(vclodKey, targetLod);
                 if (ramHit != null) {
                     coordinator.enqueuePackedSection(
-                            sx, sy, sz, false, compileStartNanos,
+                            sx, sy, sz, false, compileStartNanos, SectionSourceKind.VCLOD_CACHE,
                             () -> BackgroundSectionPacker.packVclodEntry(ramHit));
                     dispatched++;
                     continue;
@@ -383,17 +412,19 @@ public final class CowSectionStreamDriver {
                 scheduler.residency().removeSection(key);
                 continue;
             }
-            if (snapshot.centerOnlyAir() && (flags & ChunkResidencyTable.DIRTY_SYNC_EDIT) == 0) {
+            if (snapshot.centerOnlyAir() && (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) == 0) {
                 BackgroundSectionPacker.PackedSectionPayload emptyPayload =
                         BackgroundSectionPacker.emptyAirPayload(targetLod);
-                coordinator.enqueuePackedSection(sx, sy, sz, highPrio, compileStartNanos, () -> emptyPayload);
+                coordinator.enqueuePackedSection(
+                        sx, sy, sz, highPrio, compileStartNanos,
+                        SectionSourceKind.EMPTY_TOMBSTONE, () -> emptyPayload);
                 dispatched++;
                 continue;
             }
 
             if (targetLod > 0) {
                 dispatchMacroLodSection(
-                        key, sx, sy, sz, targetLod, highPrio, bypassDiskCache, compileStartNanos,
+                        vclodKey, sx, sy, sz, targetLod, highPrio, bypassDiskCache, compileStartNanos,
                         snapshot, coordinator, assetContext);
                 dispatched++;
                 continue;
@@ -408,11 +439,11 @@ public final class CowSectionStreamDriver {
                             SubchunkExtractor.ExtractedSection extracted = extractFullLod0Section(
                                     sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
                             if (diskCache != null && !snapshot.centerOnlyAir()) {
-                                buildAndCacheMacroPayload(key, 2, snapshot, assetContext, diskCache);
+                                buildAndCacheMacroPayload(vclodKey, 2, snapshot, assetContext, diskCache);
                             }
                             return extracted;
                         };
-                boolean syncEdit = (flags & ChunkResidencyTable.DIRTY_SYNC_EDIT) != 0;
+                boolean syncEdit = (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0;
                 if (syncEdit && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
                     coordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
                 } else {
@@ -425,12 +456,12 @@ public final class CowSectionStreamDriver {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
                     if (liveLod > 0) {
                         if (!bypassDiskCache && diskCache != null) {
-                            VclodCodec.RegionEntry cached = diskCache.findSection(key, liveLod);
+                            VclodCodec.RegionEntry cached = diskCache.findSection(vclodKey, liveLod);
                             if (cached != null) {
                                 return BackgroundSectionPacker.packVclodEntry(cached);
                             }
                         }
-                        return buildAndCacheMacroPayload(key, liveLod, snapshot, assetContext, diskCache);
+                        return buildAndCacheMacroPayload(vclodKey, liveLod, snapshot, assetContext, diskCache);
                     }
                     BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                             sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
@@ -442,9 +473,9 @@ public final class CowSectionStreamDriver {
                                 && !diskCache.isRegionLoadedInRam(rx, rz)) {
                             diskCache.requestAsyncRegionLoad(rx, rz);
                         }
-                        VclodCodec.RegionEntry existingLod2 = diskCache.findSectionInRam(key, (byte) 2);
+                        VclodCodec.RegionEntry existingLod2 = diskCache.findSectionInRam(vclodKey, (byte) 2);
                         if (existingLod2 == null || bypassDiskCache || existingLod2.uniformLight() == 0) {
-                            buildAndCacheMacroPayload(key, 2, snapshot, assetContext, diskCache);
+                            buildAndCacheMacroPayload(vclodKey, 2, snapshot, assetContext, diskCache);
                         }
                     }
                     return lod0Packed;
@@ -503,7 +534,7 @@ public final class CowSectionStreamDriver {
     ) {
         VclodRegionDiskCache diskCache = this.vclodDiskCache;
         coordinator.enqueuePackedSection(
-                sx, sy, sz, highPrio, compileStartNanos,
+                sx, sy, sz, highPrio, compileStartNanos, SectionSourceKind.LIVE_WORLD,
                 () -> {
                     if (!bypassDiskCache && diskCache != null) {
                         VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
@@ -573,7 +604,7 @@ public final class CowSectionStreamDriver {
 
     private void dirtyNeighborsWithSharedBoundaryDelta(
             ClientLevel level, int chunkX, int chunkZ, LevelChunkSection[] loadedSections, int levelMinSecY) {
-        ChunkResidencyTable residency = scheduler.residency();
+        WorldSectionResidencyTable residency = scheduler.residency();
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
                 if (dx == 0 && dz == 0) continue;
@@ -586,12 +617,13 @@ public final class CowSectionStreamDriver {
                     LevelChunkSection loaded = loadedSections[i], neighbor = neighborSections[i];
                     if (loaded == null || loaded.hasOnlyAir() || neighbor == null || neighbor.hasOnlyAir()) continue;
                     int sy = levelMinSecY + i;
-                    long nKey = ChunkResidencyTable.packSectionPos(ncx, sy, ncz);
+                    long nKey = NodeKey.packLod0(ncx, sy, ncz);
                     byte nState = residency.stateOf(nKey);
-                    if ((nState == ChunkResidencyTable.STATE_RESIDENT || nState == ChunkResidencyTable.STATE_IN_FLIGHT
+                    if ((nState == WorldSectionResidencyTable.STATE_RESIDENT
+                            || nState == WorldSectionResidencyTable.STATE_IN_FLIGHT
                             || residency.hasGpuSlot(nKey))
                             && hasSharedBoundaryFaceChange(loaded.getStates(), neighbor.getStates(), dx, dz)) {
-                        scheduler.onTrackedSectionDirty(ncx, sy, ncz, ChunkResidencyTable.DIRTY_GEO);
+                        scheduler.onTrackedSectionDirty(ncx, sy, ncz, WorldSectionResidencyTable.DIRTY_GEO);
                     }
                 }
             }
@@ -644,16 +676,16 @@ public final class CowSectionStreamDriver {
                 }
                 LevelChunkSection[] sections = chunk.getSections();
                 boolean lightReady = isColumnLightReady(level, cx, cz);
-                int topNonAirSy = ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
+                int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
                 for (int i = sections.length - 1; i >= 0; i--) {
                     LevelChunkSection sec = sections[i];
                     if (sec != null && !sec.hasOnlyAir()) {
                         int sy = levelMinSecY + i;
-                        if (topNonAirSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                        if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                             topNonAirSy = sy;
                         }
                         if (lightReady) {
-                            scheduler.onSectionDirty(cx, sy, cz, ChunkResidencyTable.DIRTY_GEO);
+                            scheduler.onSectionDirty(cx, sy, cz, WorldSectionResidencyTable.DIRTY_GEO);
                         }
                     }
                 }

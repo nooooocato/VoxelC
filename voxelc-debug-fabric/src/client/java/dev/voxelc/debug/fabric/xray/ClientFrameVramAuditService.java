@@ -11,7 +11,7 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.xray.FrameVramAuditAnalyzer;
@@ -133,7 +133,7 @@ public final class ClientFrameVramAuditService {
                     int cz = camCz + dz;
                     LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
                     boolean liveLoaded = chunk != null;
-                    int topNonAirSy = ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y;
+                    int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
                     boolean lightReady = false;
                     if (chunk != null) {
                         LevelChunkSection[] sections = chunk.getSections();

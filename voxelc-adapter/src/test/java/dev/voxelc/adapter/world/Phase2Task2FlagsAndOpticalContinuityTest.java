@@ -3,7 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.nio.file.Path;
@@ -116,7 +116,7 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
         VclodHorizonStreamer streamer = new VclodHorizonStreamer();
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              TerrainCoordinator coordinator = new TerrainCoordinator(1, 16L * 1024 * 1024, 32)) {
-            long landKey = ChunkResidencyTable.packSectionPos(lod1Cx, 4, 0);
+            long landKey = VclodCodec.packV4SectionKey(lod1Cx, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
             // Store BOTH LOD 1 (pure Stream-0 land) and LOD 2 in .vclod cache.

@@ -4,7 +4,6 @@ import dev.voxelc.adapter.world.VclodRegionScopeState.RegionRamState;
 import dev.voxelc.adapter.world.VclodRegionScopeState.SectionLodKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -212,12 +211,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Stages a raw {@link VclodCodec.RegionEntry} into write-behind coalescing RAM (0 disk I/O). */
     public void putEntry(VclodCodec.RegionEntry entry, long nowNanos) {
         Objects.requireNonNull(entry, "entry");
-        int sx = ChunkResidencyTable.unpackX(entry.sectionKey());
-        int sz = ChunkResidencyTable.unpackZ(entry.sectionKey());
+        int sx = VclodCodec.unpackV4X(entry.sectionKey());
+        int sz = VclodCodec.unpackV4Z(entry.sectionKey());
         int rx = sx >> REGION_SHIFT;
         int rz = sz >> REGION_SHIFT;
         long rKey = packRegionKey(rx, rz);
-        long colKey = ChunkResidencyTable.packColumnPos(sx, sz);
+        long colKey = VclodCodec.packV4ColumnKey(sx, sz);
         SectionLodKey subKey = new SectionLodKey(entry.sectionKey(), entry.lodLevel());
 
         VclodRegionScopeState scope = this.activeScope;
@@ -336,8 +335,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Strictly RAM-only wait-free lookup (0 locks, 0 disk I/O). */
     public VclodCodec.RegionEntry findSectionInRam(long sectionKey, byte lodLevel) {
-        int rx = ChunkResidencyTable.unpackX(sectionKey) >> REGION_SHIFT;
-        int rz = ChunkResidencyTable.unpackZ(sectionKey) >> REGION_SHIFT;
+        int rx = VclodCodec.unpackV4X(sectionKey) >> REGION_SHIFT;
+        int rz = VclodCodec.unpackV4Z(sectionKey) >> REGION_SHIFT;
         RegionRamState reg = activeScope.regions.get(packRegionKey(rx, rz));
         return reg != null ? reg.byKey.get(new SectionLodKey(sectionKey, lodLevel)) : null;
     }
@@ -619,9 +618,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                         for (VclodCodec.RegionEntry e : decoded.entries()) {
                             SectionLodKey subKey = new SectionLodKey(e.sectionKey(), e.lodLevel());
                             if (reg.byKey.putIfAbsent(subKey, e) == null) {
-                                long colKey = ChunkResidencyTable.packColumnPos(
-                                        ChunkResidencyTable.unpackX(e.sectionKey()),
-                                        ChunkResidencyTable.unpackZ(e.sectionKey()));
+                                long colKey = VclodCodec.packV4ColumnKey(
+                                        VclodCodec.unpackV4X(e.sectionKey()),
+                                        VclodCodec.unpackV4Z(e.sectionKey()));
                                 reg.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>())
                                         .putIfAbsent(subKey, e);
                             }
@@ -793,14 +792,14 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private static int collectFromRegionRam(
             RegionRamState reg, int chunkX, int chunkZ, byte preferredLod, List<VclodCodec.RegionEntry> outTopDown) {
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colEntries =
-                reg.byColumn.get(ChunkResidencyTable.packColumnPos(chunkX, chunkZ));
+                reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
         if (colEntries == null || colEntries.isEmpty()) {
             return 0;
         }
         int pref = Math.clamp(preferredLod & 0xFF, 1, 3);
         Map<Integer, VclodCodec.RegionEntry> bestBySy = new HashMap<>();
         for (VclodCodec.RegionEntry e : colEntries.values()) {
-            int sy = ChunkResidencyTable.unpackY(e.sectionKey());
+            int sy = VclodCodec.unpackV4Y(e.sectionKey());
             VclodCodec.RegionEntry prev = bestBySy.get(sy);
             if (prev == null || lodDistanceScore(e.lodLevel() & 0xFF, pref)
                     < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
@@ -809,8 +808,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         outTopDown.addAll(bestBySy.values());
         outTopDown.sort((a, b) -> Integer.compare(
-                ChunkResidencyTable.unpackY(b.sectionKey()),
-                ChunkResidencyTable.unpackY(a.sectionKey())));
+                VclodCodec.unpackV4Y(b.sectionKey()),
+                VclodCodec.unpackV4Y(a.sectionKey())));
         return outTopDown.size();
     }
 

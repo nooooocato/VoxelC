@@ -4,12 +4,11 @@ import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Objects;
 
 /**
- * Authoritative event-driven world streaming scheduler backed by {@link ChunkResidencyTable} and
- * {@link VelocityPredictor} ({@code FR-4}).
+ * Authoritative event-driven world streaming scheduler backed by {@link WorldSectionResidencyTable}
+ * and {@link VelocityPredictor} ({@code FR-4}).
  *
- * <p>Holds strictly 64-bit packed section coordinates (zero retained {@code RenderSectionRegion}
- * objects) and uses pre-allocated fields + a non-capturing visitor so {@link #pollNextBatch}
- * allocates {@code 0} bytes per frame.
+ * <p>Holds strictly 55-bit {@link NodeKey} coordinates (zero retained {@code RenderSectionRegion}
+ * objects) and acts as the sole job producer into downstream compilation queues.
  */
 public final class WorldStreamingScheduler {
 
@@ -34,9 +33,29 @@ public final class WorldStreamingScheduler {
         int selectLodWithHysteresis(double horizDistBlocks, double dist3dBlocks, int currentLod);
     }
 
-    private final ChunkResidencyTable residency;
+    /** Producer sink receiving horizon / unload jobs strictly through this scheduler. */
+    @FunctionalInterface
+    public interface JobProducerSink {
+        boolean enqueueHorizonJob(long nodeKey, byte lodLevel, SectionSourceKind sourceKind, long compileStartNanos);
+    }
+
+    /** Adapter-bound payload sink used when submitting packed horizon tasks through this scheduler. */
+    @FunctionalInterface
+    public interface HorizonTaskSink {
+        boolean dispatch(
+                long nodeKey,
+                byte lodLevel,
+                SectionSourceKind sourceKind,
+                long compileStartNanos,
+                Object payloadTask);
+    }
+
+    private final WorldSectionResidencyTable residency;
     private final VelocityPredictor velocityPredictor;
     private LodRingSelector lodRingSelector;
+    private JobProducerSink jobProducerSink;
+    private HorizonTaskSink horizonTaskSink;
+    private Object boundHorizonCoordinator;
 
     private volatile double camX;
     private volatile double camY;
@@ -55,7 +74,7 @@ public final class WorldStreamingScheduler {
     private boolean hasCamForward;
     private int maxStreamingDistanceSections = Integer.MAX_VALUE;
     private int countedInRangeDirty;
-    private final ChunkResidencyTable.DirtyEntryVisitor inRangeDirtyCounter = this::countDirtyIfInRange;
+    private final WorldSectionResidencyTable.DirtyEntryVisitor inRangeDirtyCounter = this::countDirtyIfInRange;
 
     // Zero-allocation top-K selection scratch buffers and per-poll state (main thread only).
     private final long[] bestKeys = new long[MAX_POLL_BATCH];
@@ -83,28 +102,77 @@ public final class WorldStreamingScheduler {
     private boolean pollFastRotating;
     private long pollOutOfFrustumPenalty;
     private boolean pollCameraOnOrAboveSurface;
-    private final ChunkResidencyTable.DirtyEntryVisitor pollVisitor = this::visitDirtyForPoll;
-    private final ChunkResidencyTable.ResidentLodPredicate lodReconcilePredicate = this::needsLodTransition;
+    private final WorldSectionResidencyTable.DirtyEntryVisitor pollVisitor = this::visitDirtyForPoll;
+    private final WorldSectionResidencyTable.ResidentLodPredicate lodReconcilePredicate = this::needsLodTransition;
     private double lastReconcileCamX = Double.NaN;
     private double lastReconcileCamY = Double.NaN;
     private double lastReconcileCamZ = Double.NaN;
     private float lastReconcileR0 = Float.NaN;
 
     public WorldStreamingScheduler() {
-        this(new ChunkResidencyTable(), new VelocityPredictor());
+        this(new WorldSectionResidencyTable(), new VelocityPredictor());
     }
 
-    public WorldStreamingScheduler(ChunkResidencyTable residency, VelocityPredictor velocityPredictor) {
+    public WorldStreamingScheduler(WorldSectionResidencyTable residency, JobProducerSink jobProducerSink) {
+        this(residency, new VelocityPredictor());
+        this.jobProducerSink = jobProducerSink;
+    }
+
+    public WorldStreamingScheduler(WorldSectionResidencyTable residency, VelocityPredictor velocityPredictor) {
         this.residency = Objects.requireNonNull(residency, "residency");
         this.velocityPredictor = Objects.requireNonNull(velocityPredictor, "velocityPredictor");
     }
 
-    public ChunkResidencyTable residency() {
+    public WorldSectionResidencyTable residency() {
         return residency;
     }
 
     public VelocityPredictor velocityPredictor() {
         return velocityPredictor;
+    }
+
+    /** Binds an optional scalar {@link JobProducerSink} for horizon dispatch. */
+    public void setJobProducerSink(JobProducerSink sink) {
+        this.jobProducerSink = sink;
+    }
+
+    /** Binds the adapter-level {@link HorizonTaskSink} backed by {@code TerrainCoordinator}. */
+    public void setHorizonTaskSink(HorizonTaskSink sink) {
+        setHorizonTaskSink(sink, sink);
+    }
+
+    /** Binds the adapter-level {@link HorizonTaskSink} along with an identity key for 0-alloc checks. */
+    public void setHorizonTaskSink(HorizonTaskSink sink, Object coordinatorIdentity) {
+        this.horizonTaskSink = sink;
+        this.boundHorizonCoordinator = coordinatorIdentity;
+    }
+
+    /** Returns {@code true} if {@code horizonTaskSink} is already bound to {@code coordinatorIdentity}. */
+    public boolean isHorizonCoordinatorBound(Object coordinatorIdentity) {
+        return horizonTaskSink != null && boundHorizonCoordinator == coordinatorIdentity;
+    }
+
+    /** Single-producer submission path for horizon/unload section tasks without packed payload attachment. */
+    public boolean submitHorizonJob(
+            long nodeKey, byte lodLevel, SectionSourceKind sourceKind, long compileStartNanos) {
+        return submitHorizonJob(nodeKey, lodLevel, sourceKind, compileStartNanos, null);
+    }
+
+    /** Single-producer submission path for horizon/unload section tasks into {@code TerrainCoordinator}. */
+    public boolean submitHorizonJob(
+            long nodeKey,
+            byte lodLevel,
+            SectionSourceKind sourceKind,
+            long compileStartNanos,
+            Object payloadTask) {
+        Objects.requireNonNull(sourceKind, "sourceKind");
+        if (horizonTaskSink != null && payloadTask != null) {
+            return horizonTaskSink.dispatch(nodeKey, lodLevel, sourceKind, compileStartNanos, payloadTask);
+        }
+        if (jobProducerSink != null) {
+            return jobProducerSink.enqueueHorizonJob(nodeKey, lodLevel, sourceKind, compileStartNanos);
+        }
+        return false;
     }
 
     /** Binds an authoritative hysteresis-guarded Clipmap LOD selector (e.g. {@code ClipmapLodManager::selectLodWithHysteresis}). */
@@ -208,8 +276,8 @@ public final class WorldStreamingScheduler {
     }
 
     private void countDirtyIfInRange(long key, int flags, long gen, byte residentLod) {
-        int sx = ChunkResidencyTable.unpackX(key);
-        int sz = ChunkResidencyTable.unpackZ(key);
+        int sx = NodeKey.originSectionX(key);
+        int sz = NodeKey.originSectionZ(key);
         if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxStreamingDistanceSections) {
             countedInRangeDirty++;
         }
@@ -235,7 +303,7 @@ public final class WorldStreamingScheduler {
         this.camSecY = Math.floorDiv((int) Math.floor(camY), 16);
         this.camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         int camColTopSy = residency.columnTopSectionY(this.camSecX, this.camSecZ);
-        this.cameraSubterranean = camColTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+        this.cameraSubterranean = camColTopSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 && this.camSecY < camColTopSy - 1;
         velocityPredictor.update(camX, camY, camZ, dtSeconds);
         if (clipmapRingRadiiBlocks != null && clipmapRingRadiiBlocks.length >= 4) {
@@ -266,9 +334,9 @@ public final class WorldStreamingScheduler {
     }
 
     private boolean needsLodTransition(long key, byte residentLod, boolean isEmpty) {
-        int sx = ChunkResidencyTable.unpackX(key);
-        int sy = ChunkResidencyTable.unpackY(key);
-        int sz = ChunkResidencyTable.unpackZ(key);
+        int sx = NodeKey.originSectionX(key);
+        int sy = NodeKey.originSectionY(key);
+        int sz = NodeKey.originSectionZ(key);
         int current = residentLod & 0x7;
         int target = currentTargetLodForSection(sx, sy, sz, current) & 0x7;
         return isEmpty ? (target < current) : (target != current);
@@ -286,14 +354,14 @@ public final class WorldStreamingScheduler {
             }
             return selectTargetLod(horizDist, subDist, currentLod);
         }
-        int refSy = (colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y && sy <= colTopSy) ? colTopSy : sy;
+        int refSy = (colTopSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y && sy <= colTopSy) ? colTopSy : sy;
         double dy = (refSy << 4) + 8.0 - camY;
         return selectTargetLod(horizDist, Math.sqrt(dx * dx + dy * dy + dz * dz), currentLod);
     }
 
     /** Thread-safe live target LOD evaluation for section {@code (sx, sy, sz)} relative to current camera. */
     public byte currentTargetLodForSection(int sx, int sy, int sz, int currentLod) {
-        int colTopSy = cameraSubterranean ? ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+        int colTopSy = cameraSubterranean ? WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 : residency.columnTopSectionY(sx, sz);
         return currentTargetLodWithColumnTop(sx, sy, sz, currentLod, colTopSy);
     }
@@ -319,16 +387,20 @@ public final class WorldStreamingScheduler {
         return residency.markCompleted(sectionKey, epoch, generation, lod, empty);
     }
     public boolean onSectionUploadOutcome(int sx, int sy, int sz, byte lod, boolean uploaded, boolean empty) {
-        return residency.markUploadOutcome(ChunkResidencyTable.packSectionPos(sx, sy, sz), lod, uploaded, empty);
+        return residency.markUploadOutcome(NodeKey.packLod0(sx, sy, sz), lod, uploaded, empty);
+    }
+    public boolean onSectionUploadOutcome(
+            int sx, int sy, int sz, byte lod, SectionSourceKind sourceKind, boolean uploaded, boolean empty) {
+        return residency.markUploadOutcome(NodeKey.packLod0(sx, sy, sz), lod, sourceKind, uploaded, empty);
     }
     public boolean onSectionDropped(int sx, int sy, int sz) {
-        return residency.markInFlightBackToDirty(ChunkResidencyTable.packSectionPos(sx, sy, sz), ChunkResidencyTable.DIRTY_GEO);
+        return residency.markInFlightBackToDirty(NodeKey.packLod0(sx, sy, sz), WorldSectionResidencyTable.DIRTY_GEO);
     }
-    public boolean onSectionCancelled(long sectionKey, long epoch, long generation, int restoredFlags) {
-        return residency.markCancelled(sectionKey, epoch, generation, restoredFlags);
+    public boolean onSectionCancelled(long nodeKey, long epoch, long generation, int restoredFlags) {
+        return residency.markCancelled(nodeKey, epoch, generation, restoredFlags);
     }
     public boolean onArenaSectionEvicted(int sx, int sy, int sz) {
-        return residency.markEvictedFromArena(ChunkResidencyTable.packSectionPos(sx, sy, sz));
+        return residency.markEvictedFromArena(NodeKey.packLod0(sx, sy, sz));
     }
 
     /** Resets residency and flight velocity predictor on world/dimension switch. */
@@ -398,7 +470,7 @@ public final class WorldStreamingScheduler {
         pollFastRotating = angularVelocityDegPerSec > FAST_ROTATION_DEG_PER_SEC_THRESHOLD;
         pollOutOfFrustumPenalty = pollFastRotating ? 25_000_000L : 8_000_000L;
         int camColTopSy = residency.columnTopSectionY(camSecX, camSecZ);
-        pollCameraOnOrAboveSurface = camColTopSy == ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+        pollCameraOnOrAboveSurface = camColTopSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 || camSecY >= camColTopSy - 2;
 
         residency.forEachDirtyBounded(640, pollVisitor);
@@ -469,9 +541,9 @@ public final class WorldStreamingScheduler {
     }
 
     private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {
-        int sx = ChunkResidencyTable.unpackX(key);
-        int sy = ChunkResidencyTable.unpackY(key);
-        int sz = ChunkResidencyTable.unpackZ(key);
+        int sx = NodeKey.originSectionX(key);
+        int sy = NodeKey.originSectionY(key);
+        int sz = NodeKey.originSectionZ(key);
         int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
         if (chebXz > maxStreamingDistanceSections) {
             return;
@@ -480,7 +552,7 @@ public final class WorldStreamingScheduler {
         double centerY = (sy << 4) + 8.0;
         double centerZ = (sz << 4) + 8.0;
 
-        boolean highPrio = (flags & ChunkResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
+        boolean highPrio = (flags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
         int chebCam = Math.max(chebXz, Math.abs(sy - camSecY));
         boolean immediate = highPrio || chebCam <= IMMEDIATE_EDIT_RADIUS_SECTIONS;
 
@@ -530,12 +602,12 @@ public final class WorldStreamingScheduler {
         }
 
         // Only evaluate Surface-Before-Cave Gate, hasGpuSlot, and targetLod for top-K candidates (~50/frame vs 6,000)!
-        int colTopSy = cameraSubterranean ? ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+        int colTopSy = cameraSubterranean ? WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 : residency.columnTopSectionY(sx, sz);
         if (pollCameraOnOrAboveSurface
                 && chebXz > IMMEDIATE_EDIT_RADIUS_SECTIONS
                 && !highPrio
-                && colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
+                && colTopSy != WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 && sy < colTopSy - 1
                 && residency.isColumnSurfaceCapPending(sx, sz, colTopSy)) {
             return;

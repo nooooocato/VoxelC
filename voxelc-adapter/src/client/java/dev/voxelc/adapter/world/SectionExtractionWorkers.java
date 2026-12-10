@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.streaming.SectionSourceKind;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -110,7 +111,8 @@ final class SectionExtractionWorkers {
             LongSupplier worldEpoch, BooleanSupplier closed, SectionUploadQueues uploadQueues
     ) {
         executeIfCurrent(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, false,
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
+                SectionSourceKind.LIVE_WORLD, false,
                 () -> {
                     SubchunkExtractor.ExtractedSection extracted = task.get();
                     return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
@@ -121,12 +123,13 @@ final class SectionExtractionWorkers {
     void submitPrioritySection(
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
+            SectionSourceKind sourceKind,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue
     ) {
         submitPriorityPackedSection(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, sourceKind,
                 () -> {
                     SubchunkExtractor.ExtractedSection extracted = task.get();
                     return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
@@ -137,13 +140,14 @@ final class SectionExtractionWorkers {
     void submitBackgroundSection(
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
+            SectionSourceKind sourceKind,
             Supplier<SubchunkExtractor.ExtractedSection> task,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
             Runnable onCompletePump
     ) {
         submitBackgroundPackedSection(
-                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, sourceKind,
                 () -> {
                     SubchunkExtractor.ExtractedSection extracted = task.get();
                     return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
@@ -154,6 +158,7 @@ final class SectionExtractionWorkers {
     void submitPriorityPackedSection(
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
+            SectionSourceKind sourceKind,
             Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue
@@ -165,7 +170,8 @@ final class SectionExtractionWorkers {
         unifiedPool.execute(new PrioritizedTask(LANE_EDIT, submitOrder.incrementAndGet(), () -> {
             try {
                 executeIfCurrent(
-                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, packedTask,
+                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
+                        sourceKind, true, packedTask,
                         worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addPriorityUpload);
             } finally {
                 uploadQueues.decrementEpochInFlight(capturedEpoch);
@@ -177,6 +183,7 @@ final class SectionExtractionWorkers {
     void submitBackgroundPackedSection(
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
+            SectionSourceKind sourceKind,
             Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
@@ -184,13 +191,14 @@ final class SectionExtractionWorkers {
     ) {
         submitBackgroundPackedSection(
                 LANE_VISIBLE, sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
-                packedTask, worldEpoch, closed, uploadQueues, priorityQueue, onCompletePump);
+                sourceKind, packedTask, worldEpoch, closed, uploadQueues, priorityQueue, onCompletePump);
     }
 
     void submitBackgroundPackedSection(
             int lane,
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
+            SectionSourceKind sourceKind,
             Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
@@ -202,7 +210,8 @@ final class SectionExtractionWorkers {
         unifiedPool.execute(new PrioritizedTask(lane, submitOrder.incrementAndGet(), () -> {
             try {
                 executeIfCurrent(
-                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, true, packedTask,
+                        sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
+                        sourceKind, true, packedTask,
                         worldEpoch, closed, uploadQueues, priorityQueue, uploadQueues::addBackgroundUpload);
             } finally {
                 uploadQueues.decrementEpochInFlight(capturedEpoch);
@@ -219,6 +228,7 @@ final class SectionExtractionWorkers {
     private static void executeIfCurrent(
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
+            SectionSourceKind sourceKind,
             boolean checkStaleDistance,
             Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
@@ -245,7 +255,8 @@ final class SectionExtractionWorkers {
                 return;
             }
             uploadSink.accept(new TerrainCoordinator.CompletedSection(
-                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, null, packed));
+                    sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
+                    sourceKind, null, packed));
             queuedForUpload = true;
         } finally {
             if (!queuedForUpload) {

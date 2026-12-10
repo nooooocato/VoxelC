@@ -8,6 +8,7 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
@@ -245,8 +246,8 @@ final class SectionUploadController {
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long sectionNode = SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long compileStartNanos = sec.compileStartNanos();
-        // Never allow a stale async .vclod horizon job (compileStartNanos == 0, lod > 0) to overwrite live LOD 0!
-        if (packed.lodLevel() > 0 && compileStartNanos == 0L) {
+        // Never allow a VCLOD_CACHE horizon proxy to overwrite live LOD 0.
+        if (packed.lodLevel() > 0 && sec.sourceKind() == SectionSourceKind.VCLOD_CACHE) {
             int existingSlot = arena.findSectionSlot(sec.sectionX(), sec.sectionY(), sec.sectionZ());
             if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0) {
                 notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, true, false);
@@ -262,7 +263,7 @@ final class SectionUploadController {
         }
         boolean hasRenderableQuads = voxelQuadCount > 0 || generalQuadCount > 0;
         if (sectionCompileHooks != null) {
-            sectionCompileHooks.markSectionNonEmpty(sectionNode, hasRenderableQuads);
+            sectionCompileHooks.recordTrackedSectionY(sec.sectionY());
         }
         if (!hasRenderableQuads) {
             arena.recordEmptySection(sectionKey, visibilityMask);

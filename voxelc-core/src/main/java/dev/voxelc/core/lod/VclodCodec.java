@@ -387,4 +387,31 @@ public final class VclodCodec {
     public static int contentCrc32(byte[] data) {
         return contentCrc32(data, 0, data.length);
     }
+
+    /** Packs {@code (chunkX, chunkZ)} into a 64-bit column key for {@code .vclod} v4 region indexes. */
+    public static long packV4ColumnKey(int chunkX, int chunkZ) {
+        return (((long) chunkX) << 32) | (chunkZ & 0xFFFFFFFFL);
+    }
+
+    /** Packs {@code (sx, sy, sz)} using the {@code .vclod} v4 {@code 22+22+20} section key format. */
+    public static long packV4SectionKey(int sx, int sy, int sz) {
+        return (((long) sx & 0x3FFFFFL) << 42)
+                | (((long) sz & 0x3FFFFFL) << 20)
+                | ((long) sy & 0xFFFFFL);
+    }
+
+    /** Unpacks signed 22-bit section X from a {@code .vclod} v4 section key. */
+    public static int unpackV4X(long packed) {
+        return (int) (packed >> 42);
+    }
+
+    /** Unpacks signed 20-bit section Y from a {@code .vclod} v4 section key. */
+    public static int unpackV4Y(long packed) {
+        return (int) ((packed << 44) >> 44);
+    }
+
+    /** Unpacks signed 22-bit section Z from a {@code .vclod} v4 section key. */
+    public static int unpackV4Z(long packed) {
+        return (int) ((packed << 22) >> 42);
+    }
 }

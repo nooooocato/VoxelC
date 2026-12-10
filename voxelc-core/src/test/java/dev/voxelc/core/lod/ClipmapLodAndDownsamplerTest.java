@@ -5,8 +5,9 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
@@ -587,8 +588,8 @@ final class ClipmapLodAndDownsamplerTest {
             repeatedQuads[i] = 0x10203000 | (i & 7);
         }
         int[] palette = {0xFFFFFFFF, 0xFF45B040, 0xFFE6C83A};
-        long keyA = ChunkResidencyTable.packSectionPos(12, 4, -8);
-        long keyB = ChunkResidencyTable.packSectionPos(13, 4, -8);
+        long keyA = VclodCodec.packV4SectionKey(12, 4, -8);
+        long keyB = VclodCodec.packV4SectionKey(13, 4, -8);
         List<VclodCodec.RegionEntry> input = List.of(
                 new VclodCodec.RegionEntry(keyA, (byte) 2, (short) 0x7FFF, (byte) 0xF0, repeatedQuads, palette),
                 new VclodCodec.RegionEntry(keyB, (byte) 3, (short) 0x00FF, (byte) 0xF4, repeatedQuads, palette));
@@ -663,11 +664,11 @@ final class ClipmapLodAndDownsamplerTest {
         scheduler.updateCamera(0.0, 64.0, 0.0, 0.016, radii);
 
         int farSecX = (int) Math.ceil((r0 + 80.0) / 16.0);
-        long solidKey = ChunkResidencyTable.packSectionPos(farSecX, 4, 0);
-        long emptyCoarseKey = ChunkResidencyTable.packSectionPos(farSecX, 5, 0);
+        long solidKey = NodeKey.packLod0(farSecX, 4, 0);
+        long emptyCoarseKey = NodeKey.packLod0(farSecX, 5, 0);
 
-        scheduler.onSectionDirty(farSecX, 4, 0, ChunkResidencyTable.DIRTY_GEO);
-        scheduler.onSectionDirty(farSecX, 5, 0, ChunkResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(farSecX, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(farSecX, 5, 0, WorldSectionResidencyTable.DIRTY_GEO);
         long[] keys = new long[4];
         byte[] lods = new byte[4];
         int[] flags = new int[4];

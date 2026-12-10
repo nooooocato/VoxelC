@@ -97,7 +97,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final Supplier<HostGraphicsPort.SamplerImageHandles> blockAtlasSupplier;
     private final FrameContext frameContext = new FrameContext();
     private final CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
-    private final VclodHorizonStreamer horizonStreamer = new VclodHorizonStreamer();
+    private final VclodHorizonStreamer horizonStreamer = new VclodHorizonStreamer(streamDriver.scheduler());
     private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
     private final VclodRegionDiskCache vclodDiskCache;
     private final long startNanos;
@@ -204,6 +204,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 this.gpuSession.clipmapLodManager()::selectLodWithHysteresis);
         this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
         this.streamDriver.setResidentSectionPredicate((sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0);
+        CowSectionStreamDriver.bindHorizonCoordinator(this.streamDriver.scheduler(), this.terrainCoordinator);
         this.gpuSession.setPipelineSwapObserver(this.shaderManager::notifyGpuPipelineSwapped);
         this.terrainCoordinator.setSectionDropListener((sx, sy, sz) -> {
             this.streamDriver.onSectionDropped(sx, sy, sz);
@@ -1067,7 +1068,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         horizonStreamer.onWorldReset();
         streamDriver.onWorldReset();
         gpuSession.resetWorld();
-        sectionCompileHooks.clearKnownNonEmptySections();
+        sectionCompileHooks.clearShortCircuitedSections();
         residentSections = 0;
         allocatedQuadSlots = 0;
         if (worldUnloaded) {
@@ -1270,7 +1271,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             closed = true;
             wasVanillaCompileShortCircuited = false;
             sectionCompileHooks.setVanillaCompileShortCircuited(false);
-            sectionCompileHooks.clearKnownNonEmptySections();
+            sectionCompileHooks.clearShortCircuitedSections();
             dynamicCaptureSession.reset();
             frameContext.resetWorld();
             // Stop background worker producers & flush disk cache BEFORE destroying Vulkan/VMA state.

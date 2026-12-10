@@ -322,8 +322,9 @@ final class SectionUploadControllerTest {
             assertTrue(slot >= 0);
             assertEquals(0, arena.sectionLodAtSlot(slot));
 
-            // 1. Live-chunk .vclod guard (compileStartNanos == 0L) must NOT overwrite live LOD 0.
-            coordinator.enqueuePackedSection(8, 16, 0, true, 0L, () -> macroPayload);
+            // 1. Live-chunk .vclod guard (SectionSourceKind.VCLOD_CACHE) must NOT overwrite live LOD 0.
+            coordinator.enqueuePackedSection(
+                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.VCLOD_CACHE, () -> macroPayload);
             TerrainCoordinator.CompletedSection liveGuardSec = null;
             for (int i = 0; i < 100 && liveGuardSec == null; i++) {
                 liveGuardSec = coordinator.pollPriorityUpload();
@@ -332,17 +333,18 @@ final class SectionUploadControllerTest {
             assertFalse(controller.uploadCompletedSectionForTest(arena, liveGuardSec, 8, 0, 2L));
             assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
 
-            // 2. Unloaded-chunk .vclod replacement (compileStartNanos == -1L) MUST overwrite stale LOD 0 with LOD 2!
-            coordinator.enqueuePackedSection(8, 16, 0, true, -1L, () -> macroPayload);
+            // 2. Unloaded-chunk replacement (SectionSourceKind.LIVE_WORLD with compileStartNanos=0) MUST overwrite stale LOD 0 with LOD 2!
+            coordinator.enqueuePackedSection(
+                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.LIVE_WORLD, () -> macroPayload);
             TerrainCoordinator.CompletedSection unloadedReplaceSec = null;
             for (int i = 0; i < 100 && unloadedReplaceSec == null; i++) {
                 unloadedReplaceSec = coordinator.pollPriorityUpload();
                 if (unloadedReplaceSec == null) Thread.sleep(5);
             }
             assertTrue(controller.uploadCompletedSectionForTest(arena, unloadedReplaceSec, 8, -17, 3L),
-                    "Unloaded chunk (compileStartNanos=-1) must replace stale LOD 0 slot with .vclod macro LOD");
+                    "Unloaded chunk replacement must overwrite stale LOD 0 slot without -1L sentinel overloading");
             assertEquals(2, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
-            assertEquals(0, removals.size(), "Negative sentinel -1 must never trigger transient block removal");
+            assertEquals(0, removals.size(), "Zero compileStartNanos must never trigger transient block removal");
         }
     }
 }

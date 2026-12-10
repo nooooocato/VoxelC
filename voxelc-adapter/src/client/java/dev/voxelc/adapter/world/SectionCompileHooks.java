@@ -1,12 +1,8 @@
 package dev.voxelc.adapter.world;
 
-import it.unimi.dsi.fastutil.longs.LongIterator;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.StampedLock;
-import java.util.function.LongConsumer;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.VisibilitySet;
@@ -29,8 +25,6 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class SectionCompileHooks {
 
     private volatile boolean vanillaCompileShortCircuited;
-    private final StampedLock knownNonEmptyLock = new StampedLock();
-    private final LongOpenHashSet knownNonEmptySections = new LongOpenHashSet(4096);
     private final Set<Long> shortCircuitedSections = ConcurrentHashMap.newKeySet();
     private final AtomicInteger minTrackedSecY = new AtomicInteger(-4);
     private final AtomicInteger maxTrackedSecY = new AtomicInteger(20);
@@ -70,24 +64,10 @@ public final class SectionCompileHooks {
         return vanillaCompileShortCircuited;
     }
 
-    /** Atomically updates tracked Y bounds and records section non-empty presence. */
-    public void markSectionNonEmpty(long sectionNode, boolean nonEmpty) {
-        int sy = SectionPos.y(sectionNode);
+    /** Atomically updates tracked Y bounds for unloaded-column cleanup. */
+    public void recordTrackedSectionY(int sy) {
         minTrackedSecY.accumulateAndGet(sy, Math::min);
         maxTrackedSecY.accumulateAndGet(sy, Math::max);
-        if (isSectionKnownNonEmpty(sectionNode) == nonEmpty) {
-            return;
-        }
-        long stamp = knownNonEmptyLock.writeLock();
-        try {
-            if (nonEmpty) {
-                knownNonEmptySections.add(sectionNode);
-            } else {
-                knownNonEmptySections.remove(sectionNode);
-            }
-        } finally {
-            knownNonEmptyLock.unlockWrite(stamp);
-        }
     }
 
     /** Returns current minimum tracked section Y. */
@@ -100,67 +80,17 @@ public final class SectionCompileHooks {
         return maxTrackedSecY.get();
     }
 
-    /** Returns whether a section was observed to contain at least one non-air block. */
-    public boolean isSectionKnownNonEmpty(long sectionNode) {
-        long stamp = knownNonEmptyLock.tryOptimisticRead();
-        if (stamp != 0L) {
-            try {
-                boolean present = knownNonEmptySections.contains(sectionNode);
-                if (knownNonEmptyLock.validate(stamp)) {
-                    return present;
-                }
-            } catch (ArrayIndexOutOfBoundsException _) {
-                // Concurrent rehash in progress; fall back to read lock.
-            }
-        }
-        stamp = knownNonEmptyLock.readLock();
-        try {
-            return knownNonEmptySections.contains(sectionNode);
-        } finally {
-            knownNonEmptyLock.unlockRead(stamp);
-        }
-    }
-
-    /** Visits every known-non-empty packed section coordinate without boxing under a shared read lock. */
-    public void forEachKnownNonEmpty(LongConsumer consumer) {
-        long stamp = knownNonEmptyLock.readLock();
-        try {
-            LongIterator it = knownNonEmptySections.iterator();
-            while (it.hasNext()) {
-                consumer.accept(it.nextLong());
-            }
-        } finally {
-            knownNonEmptyLock.unlockRead(stamp);
-        }
-    }
-
-    /** Clears recorded non-empty and short-circuited section flags on world unload or renderer close. */
-    public void clearKnownNonEmptySections() {
-        long stamp = knownNonEmptyLock.writeLock();
-        try {
-            knownNonEmptySections.clear();
-        } finally {
-            knownNonEmptyLock.unlockWrite(stamp);
-        }
+    /** Clears recorded short-circuited section flags on world unload or renderer close. */
+    public void clearShortCircuitedSections() {
         shortCircuitedSections.clear();
         minTrackedSecY.set(-4);
         maxTrackedSecY.set(20);
     }
 
-    /** Removes unloaded chunk-column sections in O(Y) direct lookups instead of O(N) table scans. */
+    /** Removes unloaded chunk-column short-circuit entries in O(Y) direct lookups. */
     public void onChunkColumnUnload(int chunkX, int chunkZ) {
         int minY = minTrackedSecY.get();
         int maxY = maxTrackedSecY.get();
-        long stamp = knownNonEmptyLock.writeLock();
-        try {
-            if (!knownNonEmptySections.isEmpty()) {
-                for (int sy = minY; sy <= maxY; sy++) {
-                    knownNonEmptySections.remove(SectionPos.asLong(chunkX, sy, chunkZ));
-                }
-            }
-        } finally {
-            knownNonEmptyLock.unlockWrite(stamp);
-        }
         if (!shortCircuitedSections.isEmpty()) {
             for (int sy = minY; sy <= maxY; sy++) {
                 shortCircuitedSections.remove(SectionPos.asLong(chunkX, sy, chunkZ));
@@ -221,7 +151,6 @@ public final class SectionCompileHooks {
         SectionCompiler.Results results = new SectionCompiler.Results();
         if (sectionPos != null && region != null) {
             shortCircuitedSections.add(sectionPos.asLong());
-            boolean hasNonAir = false;
             BlockPos minPos = sectionPos.origin();
             BlockPos maxPos = minPos.offset(15, 15, 15);
             for (BlockPos pos : BlockPos.betweenClosed(minPos, maxPos)) {
@@ -229,7 +158,6 @@ public final class SectionCompileHooks {
                 if (state.isAir()) {
                     continue;
                 }
-                hasNonAir = true;
                 if (state.hasBlockEntity()) {
                     BlockEntity be = region.getBlockEntity(pos);
                     if (be != null) {
@@ -237,7 +165,7 @@ public final class SectionCompileHooks {
                     }
                 }
             }
-            markSectionNonEmpty(sectionPos.asLong(), hasNonAir);
+            recordTrackedSectionY(sectionPos.y());
         }
         results.visibilitySet = ALL_VISIBLE_SET;
         return results;

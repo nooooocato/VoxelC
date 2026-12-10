@@ -4,7 +4,8 @@ import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.VoxelCClientRuntime;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.nio.file.Files;
@@ -143,8 +144,8 @@ final class CowSnapshotAndStreamingBridgeTest {
         driver.onBlockDirty(new BlockPos(0, 0, 0));
         assertEquals(8, driver.scheduler().residency().dirtyCount(),
                 "Corner-boundary edit must mark all 8 touching sections dirty for 18^3 halo CTM/AO");
-        assertEquals(ChunkResidencyTable.STATE_DIRTY,
-                driver.scheduler().residency().stateOf(ChunkResidencyTable.packSectionPos(-1, -1, -1)));
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY,
+                driver.scheduler().residency().stateOf(NodeKey.packLod0(-1, -1, -1)));
 
         driver.onWorldReset();
         // Interior block (8, 8, 8) touches only its own section (0, 0, 0).
@@ -158,7 +159,11 @@ final class CowSnapshotAndStreamingBridgeTest {
         for (var m : SectionCompileHooks.class.getDeclaredMethods()) {
             assertFalse("installCompileHook".equals(m.getName()),
                     "Parasitic installCompileHook must be removed from SectionCompileHooks");
+            assertFalse("isSectionKnownNonEmpty".equals(m.getName()),
+                    "Legacy knownNonEmptySections accessors must be removed from SectionCompileHooks");
         }
+        assertFalse(Files.exists(Path.of("src/client/java/dev/voxelc/adapter/world/HorizonColumnTable.java")),
+                "HorizonColumnTable must be physically deleted after SSOT consolidation");
         String mixinSrc = Files.readString(Path.of(
                 "src/client/java/dev/voxelc/adapter/mixin/SectionCompilerMixin.java"));
         assertTrue(mixinSrc.contains("cancellable = true"),
@@ -218,29 +223,29 @@ final class CowSnapshotAndStreamingBridgeTest {
     @Test
     void neighborChunkLoadAndLightUpdateReDirtyTrackedAdjacentSections() {
         CowSectionStreamDriver driver = new CowSectionStreamDriver();
-        ChunkResidencyTable residency = driver.scheduler().residency();
+        WorldSectionResidencyTable residency = driver.scheduler().residency();
 
         // Mark (0, 4, 0) as RESIDENT (simulating already-meshed chunk awaiting neighbor (1, 4, 0)).
-        long k0 = ChunkResidencyTable.packSectionPos(0, 4, 0);
-        long g0 = residency.markSectionDirty(k0, ChunkResidencyTable.DIRTY_GEO);
+        long k0 = NodeKey.packLod0(0, 4, 0);
+        long g0 = residency.markSectionDirty(k0, WorldSectionResidencyTable.DIRTY_GEO);
         residency.markInFlight(k0);
         residency.markCompleted(k0, residency.worldEpoch(), g0, (byte) 0, false);
-        assertEquals(ChunkResidencyTable.STATE_RESIDENT, residency.stateOf(k0));
+        assertEquals(WorldSectionResidencyTable.STATE_RESIDENT, residency.stateOf(k0));
 
         // M1: Neighbor chunk (1, 0) loads -> already-resident (0, 4, 0) is automatically re-dirtied!
         driver.onChunkLoaded(null, 1, 0);
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, residency.stateOf(k0),
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, residency.stateOf(k0),
                 "Loading neighbor chunk must re-dirty already-resident adjacent chunk sections");
 
         // Complete (0, 4, 0) again, then fire M4 light update in air section (0, 5, 0) directly above it!
         long g1 = residency.markInFlight(k0);
         residency.markCompleted(k0, residency.worldEpoch(), g1, (byte) 0, false);
-        assertEquals(ChunkResidencyTable.STATE_RESIDENT, residency.stateOf(k0));
+        assertEquals(WorldSectionResidencyTable.STATE_RESIDENT, residency.stateOf(k0));
 
         driver.onLightUpdate(0, 5, 0);
-        assertEquals(ChunkResidencyTable.STATE_DIRTY, residency.stateOf(k0),
+        assertEquals(WorldSectionResidencyTable.STATE_DIRTY, residency.stateOf(k0),
                 "Light update in air section above ground must re-dirty adjacent resident ground section");
-        assertTrue((residency.dirtyFlagsOf(k0) & ChunkResidencyTable.DIRTY_LIGHT) != 0);
+        assertTrue((residency.dirtyFlagsOf(k0) & WorldSectionResidencyTable.DIRTY_LIGHT) != 0);
     }
 
     @Test

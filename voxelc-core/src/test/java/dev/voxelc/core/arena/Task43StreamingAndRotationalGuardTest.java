@@ -10,7 +10,8 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.streaming.ChunkResidencyTable;
+import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.core.visibility.CameraView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
@@ -194,10 +195,10 @@ final class Task43StreamingAndRotationalGuardTest {
             WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
             scheduler.updateCamera(8, 8, 8, 1.0 / 60.0, new float[]{192f, 384f, 768f, 1536f});
             scheduler.updateCameraViewState(northOnlyPlanes, 0f, 0f, -1f, 90.0);
-            long behind = ChunkResidencyTable.packSectionPos(0, 0, 5);   // out of frustum, dist=5
-            long ahead = ChunkResidencyTable.packSectionPos(0, 0, -10);  // in frustum, dist=10
-            scheduler.onSectionDirty(0, 0, 5, ChunkResidencyTable.DIRTY_GEO);
-            scheduler.onSectionDirty(0, 0, -10, ChunkResidencyTable.DIRTY_GEO);
+            long behind = NodeKey.packLod0(0, 0, 5);   // out of frustum, dist=5
+            long ahead = NodeKey.packLod0(0, 0, -10);  // in frustum, dist=10
+            scheduler.onSectionDirty(0, 0, 5, WorldSectionResidencyTable.DIRTY_GEO);
+            scheduler.onSectionDirty(0, 0, -10, WorldSectionResidencyTable.DIRTY_GEO);
             long[] keys = new long[4];
             byte[] lods = new byte[4];
             int[] flags = new int[4];
@@ -237,9 +238,9 @@ final class Task43StreamingAndRotationalGuardTest {
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
         scheduler.setMaxStreamingDistanceSections(9);
         scheduler.updateCamera(8.0, 64.0, 8.0, 1.0 / 60.0, new float[]{192f, 384f, 768f, 1536f});
-        long inRangeKey = ChunkResidencyTable.packSectionPos(9, 4, 0);
-        scheduler.onSectionDirty(9, 4, 0, ChunkResidencyTable.DIRTY_GEO);
-        scheduler.onSectionDirty(12, 4, 0, ChunkResidencyTable.DIRTY_GEO);
+        long inRangeKey = NodeKey.packLod0(9, 4, 0);
+        scheduler.onSectionDirty(9, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(12, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         assertEquals(2, scheduler.residency().dirtyCount());
         assertEquals(1, scheduler.inRangeDirtyCount());
 

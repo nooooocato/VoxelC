@@ -267,4 +267,169 @@ final class VclodHorizonStreamerCallbackTest {
                     (sx, sy, sz) -> sx == 14 && sy == 4 && sz == 0, 4, 4));
         }
     }
+
+    @Test
+    void pumpOutOfRdHorizonSkipsPastAsyncLoadingRegionAndStillPumpsAboveHalfQueue() throws Exception {
+        // Put region (1, 0) on disk ONLY (not loaded in RAM yet) at ring 16: chunk (16, 0).
+        // Put region (0, 1) loaded in RAM via putEntry at ring 16..32: chunk (0, 33) -> region (0, 1).
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        long unloadedDiskKey = ChunkResidencyTable.packSectionPos(16, 4, 0); // rx=0? wait: 16>>5=0; use rx=1 -> cx=32!
+        unloadedDiskKey = ChunkResidencyTable.packSectionPos(32, 4, 0); // region (1, 0), ring 32
+        // Wait: test smaller ring so scan reaches ring 1..5 quickly: place cam at (0,0),
+        // let unloaded disk region be (-32, 0) [rx=-1, rz=0] at ring 32? No, scan rings 1..32 is 32*8*16 = ~4000 cols;
+        // set cam at (-1, 0) so chunk (0, 0) is in region (0,0) and chunk (-1, 0) is in region (-1,0) on ring 1!
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.putEntry(new VclodCodec.RegionEntry(
+                    ChunkResidencyTable.packSectionPos(-1, 4, 0), (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            writer.flushAllSync();
+        }
+
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        // Cam at block (8, 68, 8) -> camCx = 0, camCz = 0.
+        // Ring 1 contains chunk (-1, 0) [rx=-1, rz=0, unloaded on disk!].
+        // Ring 2 contains chunk (2, 0) [rx=0, rz=0, loaded in RAM!].
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 8.0, 68.0, 8.0, -64, 384, 12);
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            assertTrue(diskCache.hasRegionData(-1, 0));
+            assertFalse(diskCache.isRegionLoadedInRam(-1, 0));
+
+            // Add RAM-loaded region (0, 0) on ring 2 BEFORE pumping:
+            diskCache.putEntry(new VclodCodec.RegionEntry(
+                    ChunkResidencyTable.packSectionPos(2, 4, 0), (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
+            assertTrue(diskCache.isRegionLoadedInRam(0, 0));
+
+            // Saturate coordinator queue to 60% (> 50%, still well below maxQueuedSections - 8)
+            int halfPlus = (coordinator.maxQueuedSections() / 2) + 2;
+            for (int i = 0; i < halfPlus; i++) {
+                coordinator.enqueuePackedSection(100 + i, 4, 100, false, 0L, () -> null);
+            }
+
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 8.0, 8.0, 16, 3, clipmap, coordinator,
+                    (sx, sy, sz) -> false, diskCache);
+            assertTrue(dispatched >= 1,
+                    "Out-of-RD horizon must NOT stall behind ring 1 async disk load OR starve at >50% queue depth (dispatched=" + dispatched + ")");
+        }
+    }
+
+    @Test
+    void unloadBudgetExhaustionFallsBackToRamCachedLod2WhenTargetLod1Misses() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+        CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
+        SectionCompileHooks compileHooks = new SectionCompileHooks();
+        ResourcePackAssetContext assetContext = ResourcePackAssetContext.createDefault();
+
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        long secKey = ChunkResidencyTable.packSectionPos(4, 4, 0);
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            // Seed LOD 2 in RAM (as pre-cached during LOD 0 streaming), while chunk (4,0) unloads needing targetLod=1.
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            streamer.beginFrame(11L);
+            streamer.recordUnloadCaptureNanos(VclodHorizonStreamer.UNLOAD_CAPTURE_BUDGET_NANOS + 10_000L);
+            assertFalse(streamer.hasUnloadCaptureBudgetRemaining());
+
+            streamer.onLiveChunkUnloading(
+                    4, 0, 4, 1,
+                    idx -> false,
+                    (sy, targetLod) -> null,
+                    true, 0.0, 68.0, 0.0, 64, 3,
+                    clipmap, streamDriver, coordinator, compileHooks,
+                    (sx, sy, sz) -> false,
+                    assetContext, diskCache, (cx, cz) -> {});
+
+            assertTrue(coordinator.queuedCount() + coordinator.pendingUploadCount() + coordinator.inFlightCount() >= 1,
+                    "Unload with exhausted 0.3ms budget must still enqueue RAM-cached LOD 2 fallback instead of dropping a hole");
+        }
+    }
+
+    @Test
+    void pumpOutOfRdHorizonReplacesStaleLod0SlotWhenLiveChunkUnloaded() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            long secKey = ChunkResidencyTable.packSectionPos(6, 4, 0);
+            int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+            int[] pal = new int[]{0xFFFFFFFF};
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            VclodHorizonStreamer.ResidentSectionPredicate staleLod0 = new VclodHorizonStreamer.ResidentSectionPredicate() {
+                @Override
+                public boolean isResident(int sx, int sy, int sz) {
+                    return sx == 6 && sy == 4 && sz == 0;
+                }
+
+                @Override
+                public int residentLod(int sx, int sy, int sz) {
+                    return (sx == 6 && sy == 4 && sz == 0) ? 0 : -1;
+                }
+            };
+
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator, staleLod0, diskCache);
+            assertEquals(1, dispatched,
+                    "Unloaded chunk holding a leftover LOD 0 GPU slot must be replaced with .vclod macro LOD");
+        }
+    }
+
+    @Test
+    void unloadBudgetExhaustionOnExistingLod0StillReconcilesWithVclodOnNextPump() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+        CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
+        SectionCompileHooks compileHooks = new SectionCompileHooks();
+        ResourcePackAssetContext assetContext = ResourcePackAssetContext.createDefault();
+
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        long secKey = ChunkResidencyTable.packSectionPos(6, 4, 0);
+
+        VclodHorizonStreamer.ResidentSectionPredicate staleLod0 = new VclodHorizonStreamer.ResidentSectionPredicate() {
+            @Override
+            public boolean isResident(int sx, int sy, int sz) {
+                return sx == 6 && sy == 4 && sz == 0;
+            }
+
+            @Override
+            public int residentLod(int sx, int sy, int sz) {
+                return (sx == 6 && sy == 4 && sz == 0) ? 0 : -1;
+            }
+        };
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            // Exhaust 0.3ms budget BEFORE unload while RAM cache doesn't have (6, 4, 0) yet.
+            streamer.beginFrame(12L);
+            streamer.recordUnloadCaptureNanos(VclodHorizonStreamer.UNLOAD_CAPTURE_BUDGET_NANOS + 10_000L);
+            streamer.onLiveChunkUnloading(
+                    6, 0, 4, 1,
+                    idx -> false,
+                    (sy, targetLod) -> null,
+                    true, 0.0, 68.0, 0.0, 64, 3,
+                    clipmap, streamDriver, coordinator, compileHooks,
+                    staleLod0, assetContext, diskCache, (cx, cz) -> {});
+            assertEquals(1, streamer.trackedHorizonColumnCount(),
+                    "Preserved slot keeps horizon tracking alive");
+
+            // Now .vclod entry becomes available in RAM; next pump MUST reconcile & replace stale LOD 0!
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator, staleLod0, diskCache);
+            assertEquals(1, dispatched,
+                    "Column preserved due to unload budget exhaustion must NOT block pumpOutOfRdHorizon from replacing stale LOD 0");
+        }
+    }
 }

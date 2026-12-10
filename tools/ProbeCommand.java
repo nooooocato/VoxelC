@@ -140,7 +140,7 @@ public final class ProbeCommand {
             if (runB1 || runB2) {
                 VoxelCDebugCli.post(http, port, "/api/config",
                         "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
-                warmHorizonCorridor(http, port);
+                warmHorizonCorridor(http, port, rdChunks);
             }
             if (runB1) {
                 SemanticOutcome r = runB1OceanProbe(http, port, liveW, liveH);
@@ -193,7 +193,7 @@ public final class ProbeCommand {
         VoxelCDebugCli.post(http, port, "/api/config",
                 "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
         if (!"RD".equals(which)) {
-            warmHorizonCorridor(http, port);
+            warmHorizonCorridor(http, port, rdChunks);
         }
 
         boolean okAll = true;
@@ -277,12 +277,24 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
-    private static void warmHorizonCorridor(HttpClient http, int port) throws Exception {
-        // Warm forest/cliff (yaw=15 -> -40, 132, 160) & deep-ocean (yaw=145 -> -95, 132, -135) overlapping
-        // spawn so RD=12..16 populates [208..355m] in .vclod without generating 40k+ excess distant sections.
-        lockPoseAndSteady(http, port, -40.0, 132.0, 160.0, 15.0, 8.0, false);
-        waitForPendingZero(http, port, 45_000L);
-        lockPoseAndSteady(http, port, -95.0, 132.0, -135.0, 145.0, 8.0, false);
+    private static void warmHorizonCorridor(HttpClient http, int port, int rdChunks) throws Exception {
+        // Warm forest/cliff (yaw=15) & deep-ocean (yaw=145) corridors so [144..450m] exists in .vclod even on
+        // a cold wiped cache and even when client renderDistance is 8 chunks. Wait for rendered pixels to arrive
+        // before waitForPendingZero so integrated server chunk generation never races past pending == 0.
+        warmWaypoint(http, port, -40.0, 132.0, 160.0, 15.0);
+        if (rdChunks < 12) {
+            warmWaypoint(http, port, -70.0, 132.0, 310.0, 15.0);
+        }
+        warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0);
+        if (rdChunks < 12) {
+            warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0);
+        }
+    }
+
+    private static void warmWaypoint(HttpClient http, int port, double x, double y, double z, double yaw) throws Exception {
+        lockPoseAndSteady(http, port, x, y, z, yaw, 35.0, false);
+        waitUntilPixelLoaded(http, port, 640, 520, 1280, 720, 20_000L);
+        Thread.sleep(800L);
         waitForPendingZero(http, port, 45_000L);
     }
 
@@ -347,31 +359,79 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33WatertightTerrain(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitForPendingZero(http, port, 12_000L);
-        int[][] pts = {{520, 440}, {640, 440}, {760, 440}, {640, 405}, {580, 405}, {700, 405}};
+        int[] gridX = {200, 420, 640, 860, 1080};
+        int[] gridY = {390, 450, 510, 570, 630, 675};
+        double[] yaws = {15.0, 145.0};
         int checked = 0;
         int pinholes = 0;
+        int blackWalls = 0;
+        int interiorHoles = 0;
+        List<String> blackSamples = new ArrayList<>();
         Pattern skyNbPat = Pattern.compile("\"isSky\":true");
-        for (int[] pt : pts) {
-            String xr = inspectPixel(http, port, pt[0], pt[1], liveW, liveH);
-            if (!xr.contains("\"isSky\":false")) continue;
-            checked++;
-            int nbIdx = xr.indexOf("\"neighborhood3x3\"");
-            if (nbIdx >= 0) {
-                String nbSlice = xr.substring(nbIdx);
-                Matcher m = skyNbPat.matcher(nbSlice);
-                int c = 0;
-                while (m.find()) c++;
-                if (c > 0 && c <= 2) {
-                    pinholes += c;
+        for (double yaw : yaws) {
+            lockPoseAndSteady(http, port, 0.5, 145.0, 0.5, yaw, 18.0, true);
+            waitForPendingZero(http, port, 12_000L);
+            boolean[][] isTerrain = new boolean[gridY.length][gridX.length];
+            for (int r = 0; r < gridY.length; r++) {
+                for (int c = 0; c < gridX.length; c++) {
+                    String xr = inspectPixel(http, port, gridX[c], gridY[r], liveW, liveH);
+                    boolean hit = xr.contains("\"isSky\":false");
+                    isTerrain[r][c] = hit;
+                    if (!hit) {
+                        continue;
+                    }
+                    checked++;
+                    float[] rgb = extractStageColor(xr, "4_after_translucent");
+                    double luma = rgb != null ? relativeLuma(rgb) : 1.0;
+                    if (luma < 0.005) {
+                        blackWalls++;
+                        if (blackSamples.size() < 6) {
+                            blackSamples.add(String.format(Locale.ROOT,
+                                    "y%.0f(%d,%d)L%d/s%d/w(%.1f,%.1f,%.1f)/l%d,%d/lum%.4f",
+                                    yaw, gridX[c], gridY[r],
+                                    extractNestedInt(xr, "clipmapLod", -1),
+                                    extractNestedInt(xr, "streamType", -1),
+                                    extractDouble(xr, "worldX", Double.NaN),
+                                    extractDouble(xr, "worldY", 0.0),
+                                    extractDouble(xr, "worldZ", Double.NaN),
+                                    extractNestedInt(xr, "skyLight", 15),
+                                    extractNestedInt(xr, "blockLight", 0),
+                                    luma));
+                        }
+                    }
+                    int nbIdx = xr.indexOf("\"neighborhood3x3\"");
+                    if (nbIdx >= 0) {
+                        String nbSlice = xr.substring(nbIdx);
+                        Matcher m = skyNbPat.matcher(nbSlice);
+                        int nbSky = 0;
+                        while (m.find()) nbSky++;
+                        if (nbSky > 0 && nbSky <= 2) {
+                            pinholes += nbSky;
+                        }
+                    }
+                }
+            }
+            for (int r = 0; r < gridY.length; r++) {
+                for (int c = 0; c < gridX.length; c++) {
+                    if (isTerrain[r][c]) {
+                        continue;
+                    }
+                    boolean hasAbove = false, hasBelow = false, hasLeft = false, hasRight = false;
+                    for (int rr = 0; rr < r; rr++) if (isTerrain[rr][c]) hasAbove = true;
+                    for (int rr = r + 1; rr < gridY.length; rr++) if (isTerrain[rr][c]) hasBelow = true;
+                    for (int cc = 0; cc < c; cc++) if (isTerrain[r][cc]) hasLeft = true;
+                    for (int cc = c + 1; cc < gridX.length; cc++) if (isTerrain[r][cc]) hasRight = true;
+                    if ((hasAbove && hasBelow) || (hasLeft && hasRight)) {
+                        interiorHoles++;
+                    }
                 }
             }
         }
-        boolean passed = checked >= 4 && pinholes == 0;
+        boolean passed = checked >= 20 && pinholes == 0 && blackWalls == 0 && interiorHoles == 0;
+        String sampleStr = String.join(";", blackSamples);
         String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_WATERTIGHT_TERRAIN\",\"passed\":%s,\"checked\":%d,\"pinholes\":%d}",
-                passed, checked, pinholes);
+                "{\"id\":\"P33_WATERTIGHT_TERRAIN\",\"passed\":%s,\"checked\":%d,\"pinholes\":%d,\"blackWalls\":%d,\"interiorHoles\":%d,\"blackSamples\":\"%s\"}",
+                passed, checked, pinholes, blackWalls, interiorHoles, sampleStr);
         return new SemanticOutcome(passed, json);
     }
 
@@ -387,8 +447,10 @@ public final class ProbeCommand {
         double bestPairDeltaE = 999.0;
         List<float[]> lod0Rgbs = new ArrayList<>();
         List<float[]> lod0Biomes = new ArrayList<>();
+        List<Integer> lod0Skies = new ArrayList<>();
         List<float[]> macRgbs = new ArrayList<>();
         List<float[]> macBiomes = new ArrayList<>();
+        List<Integer> macSkies = new ArrayList<>();
         for (int py = 500; py >= 370; py -= 15) {
             for (int px : new int[]{580, 640}) {
                 String xr = inspectPixel(http, port, px, py, liveW, liveH);
@@ -402,23 +464,32 @@ public final class ProbeCommand {
                 if (lod == 0) {
                     lod0Rgbs.add(rgb);
                     lod0Biomes.add(biomeRgb);
+                    lod0Skies.add(sky);
                 } else if (lod >= 1) {
                     macRgbs.add(rgb);
                     macBiomes.add(biomeRgb);
+                    macSkies.add(sky);
                 }
             }
         }
-        // Pick deepest LOD 0 + nearest same-biome LOD >= 1 pair (biome tint deltaE <= 18)
-        for (int i = lod0Rgbs.size() - 1; i >= 0 && bestMacro == null; i--) {
-            for (int j = 0; j < macRgbs.size(); j++) {
-                if (deltaE76(lod0Biomes.get(i), macBiomes.get(j)) <= 18.0) {
-                    bestLod0 = lod0Rgbs.get(i);
-                    bestLod0Biome = lod0Biomes.get(i);
-                    bestMacro = macRgbs.get(j);
-                    bestPairDeltaE = deltaE76(bestLod0, bestMacro);
-                    break;
+        // Pick closest color match among same-biome sunlit vegetation pixels (prefer sky>=14 before >=11)
+        for (int minSkyReq : new int[]{14, 11}) {
+            for (int i = lod0Rgbs.size() - 1; i >= 0; i--) {
+                if (lod0Skies.get(i) < minSkyReq) continue;
+                for (int j = 0; j < macRgbs.size(); j++) {
+                    if (macSkies.get(j) < minSkyReq) continue;
+                    if (deltaE76(lod0Biomes.get(i), macBiomes.get(j)) <= 18.0) {
+                        double de = deltaE76(lod0Rgbs.get(i), macRgbs.get(j));
+                        if (de < bestPairDeltaE) {
+                            bestLod0 = lod0Rgbs.get(i);
+                            bestLod0Biome = lod0Biomes.get(i);
+                            bestMacro = macRgbs.get(j);
+                            bestPairDeltaE = de;
+                        }
+                    }
                 }
             }
+            if (bestMacro != null) break;
         }
         if (bestMacro == null && !lod0Rgbs.isEmpty() && !macRgbs.isEmpty()) {
             bestLod0 = lod0Rgbs.getLast();
@@ -466,7 +537,7 @@ public final class ProbeCommand {
         lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
         waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 25_000L);
         waitForPendingZero(http, port, 15_000L);
-        int[] probeYs = {710, 620, 530, 445, 420, 405, 390, 375, 360, 345};
+        int[] probeYs = {710, 620, 530, 485, 465, 445, 420, 405, 390, 375, 360, 345};
         double maxDeltaY = 0.0;
         double maxDeltaE = 0.0;
         float[][] firstRgbByLod = new float[4][];

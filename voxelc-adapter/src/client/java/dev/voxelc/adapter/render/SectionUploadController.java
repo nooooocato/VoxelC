@@ -249,6 +249,7 @@ final class SectionUploadController {
         if (packed.lodLevel() > 0 && compileStartNanos == 0L) {
             int existingSlot = arena.findSectionSlot(sec.sectionX(), sec.sectionY(), sec.sectionZ());
             if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0) {
+                notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, true, false);
                 return false;
             }
         }

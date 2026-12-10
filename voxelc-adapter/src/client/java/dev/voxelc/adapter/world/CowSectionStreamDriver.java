@@ -373,7 +373,14 @@ public final class CowSectionStreamDriver {
             SectionPos sectionPos = snapshot.sectionPos();
             if (highPrio) {
                 java.util.function.Supplier<SubchunkExtractor.ExtractedSection> extractor =
-                        () -> extractFullLod0Section(sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
+                        () -> {
+                            SubchunkExtractor.ExtractedSection extracted = extractFullLod0Section(
+                                    sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
+                            if (diskCache != null && !snapshot.centerOnlyAir()) {
+                                buildAndCacheMacroPayload(key, 2, snapshot, assetContext, diskCache);
+                            }
+                            return extracted;
+                        };
                 boolean syncEdit = (flags & ChunkResidencyTable.DIRTY_SYNC_EDIT) != 0;
                 if (syncEdit && chebCam <= WorldStreamingScheduler.IMMEDIATE_EDIT_RADIUS_SECTIONS) {
                     coordinator.enqueueSectionSync(sx, sy, sz, compileStartNanos, extractor);
@@ -396,10 +403,7 @@ public final class CowSectionStreamDriver {
                     }
                     BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                             sectionPos, snapshot, assetContext, cutoutAlphaMaskRegistry);
-                    int colTopSy = scheduler.residency().columnTopSectionY(sx, sz);
-                    if (diskCache != null
-                            && colTopSy != ChunkResidencyTable.UNKNOWN_TOP_SECTION_Y
-                            && sy >= colTopSy - 1) {
+                    if (diskCache != null && !snapshot.centerOnlyAir()) {
                         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                         if (!bypassDiskCache
@@ -503,11 +507,11 @@ public final class CowSectionStreamDriver {
             MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
             if (diskCache != null && needLod2Archive) {
                 long now = System.nanoTime();
-                if (lod1.generalQuads().isEmpty()) {
+                if (lod1.quadCount() > 0 && lod1.generalQuads().isEmpty()) {
                     diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);
                 }
                 MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
-                if (lod2 != null && lod2.generalQuads().isEmpty()) {
+                if (lod2 != null && lod2.quadCount() > 0 && lod2.generalQuads().isEmpty()) {
                     diskCache.putDownsampledSection(sectionKey, lod2, lod2.visibilityMask(), lod2.uniformLight(), now);
                 }
             }
@@ -519,7 +523,7 @@ public final class CowSectionStreamDriver {
                         grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
-        if (diskCache != null && downsampled.generalQuads().isEmpty()) {
+        if (diskCache != null && downsampled.quadCount() > 0 && downsampled.generalQuads().isEmpty()) {
             diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
         }
         return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);

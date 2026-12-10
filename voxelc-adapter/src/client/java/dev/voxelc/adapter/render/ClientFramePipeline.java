@@ -482,7 +482,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                                 mc.level, camFrame.camPosX(), camFrame.camPosZ(), maxFrustumDist,
                                 controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
                                 gpuSession.clipmapLodManager(), terrainCoordinator,
-                                (sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0,
+                                horizonResidentPredicate,
                                 vclodDiskCache);
                     }
                 }
@@ -1021,6 +1021,19 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     /** Transitions an unloading live chunk into the {@code .vclod} horizon or delegates to {@code hardEvictor}. */
+    private final VclodHorizonStreamer.ResidentSectionPredicate horizonResidentPredicate =
+            new VclodHorizonStreamer.ResidentSectionPredicate() {
+                @Override
+                public boolean isResident(int sx, int sy, int sz) {
+                    return gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0;
+                }
+
+                @Override
+                public int residentLod(int sx, int sy, int sz) {
+                    return gpuSession.residentSectionLod(sx, sy, sz);
+                }
+            };
+
     public void onLiveChunkUnloading(
             ClientLevel level, LevelChunk chunk, VclodHorizonStreamer.HardColumnEvictor hardEvictor) {
         Minecraft mc = safeMinecraft();
@@ -1038,7 +1051,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
                 controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
                 gpuSession.clipmapLodManager(), streamDriver, terrainCoordinator, sectionCompileHooks,
-                (sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0,
+                horizonResidentPredicate,
                 assetContext, vclodDiskCache, hardEvictor);
         residentSections = gpuSession.residentSections();
     }

@@ -1063,6 +1063,118 @@ final class ClipmapLodAndDownsamplerTest {
         assertEquals(0, QuadData.unpackMacroBlk4(flatLod2.packedVoxelQuads()[0]));
     }
 
+    @Test
+    void unloadedNeighborBoundaryWallsReceiveSunlitFallbackWhileEnclosedCaveStaysDark() {
+        int stoneId = 1;
+        int waterId = 2;
+        int grassId = 3;
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        b.set(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0xFF7D7D7D, 0f, 0f);
+        b.set(waterId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask(),
+                0, 0, 0.74f, 20, 20, 0xBC3F76E4, 0f, 0f);
+        b.set(grassId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 30, 30, 0xFF45B040, 0f, 0f);
+        BlockStateDescriptorTable table = b.build();
+
+        // 1. Ocean + seabed + cliff rim bordering an UNLOADED +X (EAST, dir=0) neighbor:
+        // neighbor halo x=16 has blockStateId=0 and packedLight=0x00 (unloaded!), while interior has ocean/sky.
+        int[] rimStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] rimLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = -1; z <= 16; z++) {
+            for (int x = -1; x <= 15; x++) {
+                for (int y = -1; y <= 16; y++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    if (y < 8) {
+                        rimStates[idx] = stoneId;
+                        rimLight[idx] = 0x00;
+                    } else if (y < 14) {
+                        rimStates[idx] = (z >= 8 && y >= 8 && y < 12) ? grassId : waterId;
+                        rimLight[idx] = (rimStates[idx] == waterId) ? (byte) (((15 - (14 - y)) & 0xF) << 4) : 0x00;
+                    } else {
+                        rimStates[idx] = 0;
+                        rimLight[idx] = (byte) 0xF0;
+                    }
+                }
+            }
+        }
+        int maskMissingEast = 0x3F & ~(1 << QuadDirection.EAST.dir());
+        VoxelSectionSnapshot rimSnap = new VoxelSectionSnapshot(
+                10, 3, 0, 1L, 1L, false, maskMissingEast, true,
+                rimStates, rimLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection rimLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                rimSnap, 2, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+
+        int eastQuads = 0;
+        for (int q = 0; q < rimLod2.quadCount(); q++) {
+            QuadData qd = QuadData.unpack(rimLod2.packedVoxelQuads()[q * 2], rimLod2.packedVoxelQuads()[q * 2 + 1]);
+            if (qd.direction() == QuadDirection.EAST) {
+                eastQuads++;
+                int sky4 = QuadData.unpackMacroSky4(rimLod2.packedVoxelQuads()[q * 2]);
+                assertTrue(sky4 >= 8,
+                        "Unloaded +X outer rim cutaway must NEVER render pitch black (got sky4=" + sky4 + ")");
+            }
+        }
+        assertTrue(eastQuads > 0, "Unloaded +X outer rim must emit exterior EAST cutaway faces");
+
+        // 2. Enclosed deep dark cave with all cardinal neighbors resident (mask=0x3F) and 0 sky light must stay dark.
+        int[] caveStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] zeroLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = -1; z <= 16; z++) {
+            for (int x = -1; x <= 16; x++) {
+                for (int y = -1; y <= 16; y++) {
+                    if (y < 4 || y >= 12) {
+                        caveStates[VoxelSectionSnapshot.index(x, y, z)] = stoneId;
+                    }
+                }
+            }
+        }
+        VoxelSectionSnapshot caveSnap = new VoxelSectionSnapshot(
+                0, 0, 0, 1L, 1L, false, 0x3F, true,
+                caveStates, zeroLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection caveLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                caveSnap, 2, table, 0xFF45B040);
+        assertTrue(caveLod2.quadCount() > 0);
+        for (int q = 0; q < caveLod2.quadCount(); q++) {
+            assertEquals(0, QuadData.unpackMacroSky4(caveLod2.packedVoxelQuads()[q * 2]),
+                    "Resident deep enclosed dark cave must stay pitch dark (sky4 == 0)");
+        }
+    }
+
+    @Test
+    void submergedSeafloorAtLod2UnderTranslucentWaterIsRetainedWithoutCulling() {
+        int stoneId = 1;
+        int waterId = 2;
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(4);
+        b.set(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0xFF7D7D7D, 0f, 0f);
+        b.set(waterId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask(),
+                0, 0, 0.74f, 20, 20, 0xBC3F76E4, 0f, 0f);
+        BlockStateDescriptorTable table = b.build();
+
+        // Deep-ocean sy=2 section: solid stone seafloor y=-1..7, water filling y=8..16 (and sy=3 above).
+        // When sy=3 renders translucent LOD 0/1 water while sy=2 drops to LOD 2, sy=2 must NOT cull its seafloor!
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = -1; y <= 16; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    int idx = VoxelSectionSnapshot.index(x, y, z);
+                    if (y < 8) {
+                        states[idx] = stoneId;
+                    } else {
+                        states[idx] = waterId;
+                        light[idx] = (byte) 0xB0;
+                    }
+                }
+            }
+        }
+        VoxelSectionSnapshot seafloorSnap = new VoxelSectionSnapshot(
+                0, 2, 0, 1L, 1L, false, 0x3F, true,
+                states, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection lod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                seafloorSnap, 2, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        assertTrue(hasQuadWithDir(lod2, QuadDirection.UP),
+                "LOD 2 submerged seafloor section must retain UP seafloor quads beneath water (got quadCount=" + lod2.quadCount() + ")");
+    }
+
     private static byte[] wrapRawAsValidArchive(byte[] raw) {
         byte[] out = new byte[VclodCodec.HEADER_BYTES + raw.length];
         VclodCodec.writeHeader(out, 0, 0L, 1, raw.length, VclodCodec.contentCrc32(raw));

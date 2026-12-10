@@ -115,7 +115,7 @@ public final class MacroSectionMesher {
                     if (!grid.isSolid(idx) || isFaceOccluded(st, grid, idx, d, x, y, z, dx, dy, dz)) {
                         continue;
                     }
-                    int sampledLight = st.accumulateLight(grid, idx, x, y, z, dx, dy, dz, isTop);
+                    int sampledLight = st.accumulateLight(grid, idx, d, x, y, z, dx, dy, dz, isTop);
                     boolean routeStream1 = st.lodLevel == 1
                             && (grid.isTranslucentFluid(idx) || grid.isGlass(idx));
                     int matId = isTop ? grid.topMat[idx] : grid.sideMat[idx];
@@ -134,7 +134,7 @@ public final class MacroSectionMesher {
                 }
             }
             if (anyS0) {
-                if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim)) {
+                if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim) && st.isNeighborResident(d)) {
                     emitCliffAndShoreSkirts(st, grid, d, slice, dx, dy, dz, s0Mask);
                 }
                 greedyEmitStream0(st, dir, d, slice, s0Mask);
@@ -262,7 +262,7 @@ public final class MacroSectionMesher {
         boolean selfFluid = grid.isFluid(selfIdx);
         boolean selfTransFluid = grid.isTranslucentFluid(selfIdx);
         boolean selfGlass = grid.isGlass(selfIdx);
-        boolean selfTrans = st.lodLevel == 1 && (selfTransFluid || selfGlass);
+        boolean selfTrans = (st.lodLevel == 1 || st.topHaloHasFluid) && (selfTransFluid || selfGlass);
         if (nx >= 0 && nx < st.activeDim && ny >= 0 && ny < st.activeDim && nz >= 0 && nz < st.activeDim) {
             int nbIdx = grid.index(nx, ny, nz);
             if (!grid.isSolid(nbIdx)) {
@@ -278,7 +278,7 @@ public final class MacroSectionMesher {
             }
             boolean nbTransFluid = grid.isTranslucentFluid(nbIdx);
             boolean nbGlass = grid.isGlass(nbIdx);
-            boolean nbTrans = st.lodLevel == 1 && (nbTransFluid || nbGlass);
+            boolean nbTrans = (st.lodLevel == 1 || st.topHaloHasFluid) && (nbTransFluid || nbGlass);
             return selfTrans
                     ? (!nbTrans || (selfTransFluid == nbTransFluid && selfGlass == nbGlass))
                     : !nbTrans;
@@ -370,6 +370,10 @@ public final class MacroSectionMesher {
         final MesherScratch scratch;
         int quadCount;
         Stream1QuadList.Builder stream1Builder;
+        final int residentCardinalMask;
+        final boolean hasAuthoritativeSkyLight;
+        final boolean topHaloHasFluid;
+        int cachedSectionMaxSky = -1;
         long skySum, skyWeight, blkSum, blkWeight;
         boolean hasExposedWaterTop;
         int maxWaterTopSky;
@@ -384,6 +388,36 @@ public final class MacroSectionMesher {
             this.descriptors = descriptors;
             this.uvLookup = uvLookup;
             this.scratch = scratch;
+            this.residentCardinalMask = snapshot != null ? snapshot.residentCardinalMask() : 0x3F;
+            this.hasAuthoritativeSkyLight = snapshot != null && snapshot.hasAuthoritativeSkyLight();
+            this.topHaloHasFluid = lodLevel >= 2 && hasTopHaloFluid(snapshot, descriptors);
+        }
+
+        private static boolean hasTopHaloFluid(VoxelSectionSnapshot snap, BlockStateDescriptorTable desc) {
+            if (snap == null || desc == null) {
+                return false;
+            }
+            for (int lz = 0; lz < 16; lz++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    int sid = snap.blockStateId(lx, 16, lz);
+                    if (sid > 0 && BlockStateFlagBit.FLUID.isSet(desc.flags(sid))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        boolean isNeighborResident(int d) {
+            return (residentCardinalMask & (1 << d)) != 0;
+        }
+
+        int sectionMaxSky() {
+            if (cachedSectionMaxSky < 0) {
+                cachedSectionMaxSky = (snapshot != null && hasAuthoritativeSkyLight)
+                        ? snapshot.maxSkyLightWithTopHalo() : 0;
+            }
+            return cachedSectionMaxSky;
         }
 
         void emitS0(int word0, int word1) {
@@ -402,7 +436,7 @@ public final class MacroSectionMesher {
             stream1Builder.add(q, StaticGeneralLodSidecarLayout.EMPTY);
         }
 
-        int accumulateLight(MacroCellAggregator.MacroCellGridSoa grid, int idx,
+        int accumulateLight(MacroCellAggregator.MacroCellGridSoa grid, int idx, int d,
                             int mx, int my, int mz, int dx, int dy, int dz, boolean isTop) {
             if (snapshot == null) {
                 return 0xF0;
@@ -412,21 +446,51 @@ public final class MacroSectionMesher {
             int sy = dy > 0 ? (my + 1) * cellDim - (grid.topDrop4(idx) & 7)
                     : (dy < 0 ? my * cellDim - 1 : my * cellDim + half);
             int sz = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + half);
-            int packedL = snapshot.packedLight(Math.clamp(sx, -1, 16), Math.clamp(sy, -1, 16), Math.clamp(sz, -1, 16));
-            int sL = (packedL >>> 4) & 0xF, bL = packedL & 0xF;
-            if (dy == 0 && sL == 0 && bL == 0) {
-                int syTop = my * cellDim + Math.max(0, cellDim - 1 - (grid.topDrop4(idx) & 7));
-                if (syTop != sy) {
-                    int topPackedL = snapshot.packedLight(
-                            Math.clamp(sx, -1, 16), Math.clamp(syTop, -1, 16), Math.clamp(sz, -1, 16));
-                    sL = (topPackedL >>> 4) & 0xF;
-                    bL = topPackedL & 0xF;
+            int clx = Math.clamp(sx, -1, 16);
+            int cly = Math.clamp(sy, -1, 16);
+            int clz = Math.clamp(sz, -1, 16);
+            boolean exteriorHorizontal = sx < 0 || sx > 15 || sz < 0 || sz > 15;
+            boolean unloadedNeighbor = exteriorHorizontal && !isNeighborResident(d);
+            int sL = 0, bL = 0;
+            if (!unloadedNeighbor) {
+                int packedL = snapshot.packedLight(clx, cly, clz);
+                sL = (packedL >>> 4) & 0xF;
+                bL = packedL & 0xF;
+                if (dy == 0 && sL == 0 && bL == 0) {
+                    int syTop = Math.clamp(my * cellDim + Math.max(0, cellDim - 1 - (grid.topDrop4(idx) & 7)), -1, 16);
+                    if (syTop != cly) {
+                        int topPackedL = snapshot.packedLight(clx, syTop, clz);
+                        sL = (topPackedL >>> 4) & 0xF;
+                        bL = topPackedL & 0xF;
+                    }
+                    if (sL == 0 && bL == 0 && grid.isFluid(idx)) {
+                        sL = Math.max(sL, grid.exposedWaterTopSky(idx));
+                    }
+                }
+            }
+            // Unloaded neighbor halos hold block=0 and packedLight=0x00, turning outer rim walls pitch black.
+            // Fall back to the interior boundary column and sunlit section ceiling while keeping closed dark caves dark.
+            if (unloadedNeighbor || (dy == 0 && exteriorHorizontal && sL == 0 && bL == 0 && sectionMaxSky() > 0)) {
+                int inX = Math.clamp(sx, 0, 15);
+                int inZ = Math.clamp(sz, 0, 15);
+                int maxProbeY = Math.min(16, (my + 1) * cellDim);
+                for (int iy = Math.max(0, sy); iy <= maxProbeY; iy++) {
+                    int colL = snapshot.packedLight(inX, iy, inZ);
+                    sL = Math.max(sL, (colL >>> 4) & 0xF);
+                    bL = Math.max(bL, colL & 0xF);
+                }
+                if (grid.isFluid(idx)) {
+                    sL = Math.max(sL, grid.exposedWaterTopSky(idx));
+                }
+                if (sL == 0 && unloadedNeighbor && hasAuthoritativeSkyLight) {
+                    int maxSky = sectionMaxSky();
+                    sL = maxSky > 0 ? Math.max(10, maxSky - 1) : 10;
                 }
             }
             bL = Math.max(bL, grid.emittedLight(idx));
             if (isTop && grid.isFluid(idx)) {
                 int aboveSky = (snapshot.packedLight(
-                        Math.clamp(sx, -1, 16), Math.clamp(sy + 1, -1, 16), Math.clamp(sz, -1, 16)) >>> 4) & 0xF;
+                        clx, Math.clamp(sy + 1, -1, 16), clz) >>> 4) & 0xF;
                 sL = Math.max(sL, Math.max(aboveSky, grid.exposedWaterTopSky(idx)));
                 hasExposedWaterTop = true;
                 maxWaterTopSky = Math.max(maxWaterTopSky, sL);

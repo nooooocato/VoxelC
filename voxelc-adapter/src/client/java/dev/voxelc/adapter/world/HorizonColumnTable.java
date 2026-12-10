@@ -14,6 +14,7 @@ final class HorizonColumnTable {
     static final byte FLAG_RESIDENT = 1;
     static final byte FLAG_LIVE_COMMITTED = 1 << 1;
     static final byte FLAG_LIVE_LOADED = 1 << 2;
+    static final byte FLAG_NEEDS_MACRO_RECONCILE = 1 << 3;
 
     private long[] keys;
     private byte[] occupancy;
@@ -177,11 +178,23 @@ final class HorizonColumnTable {
         residentSectionMask[slot] |= maskBits;
     }
 
+    void markNeedsMacroReconcile(long colKey) {
+        int slot = findOrInsert(colKey);
+        flags[slot] |= FLAG_NEEDS_MACRO_RECONCILE;
+    }
+
+    void clearNeedsMacroReconcileAtSlot(int slot) {
+        if (slot >= 0) {
+            flags[slot] &= ~FLAG_NEEDS_MACRO_RECONCILE;
+        }
+    }
+
     void promoteHorizonSectionAtSlot(int slot, long secBit) {
         if ((flags[slot] & FLAG_RESIDENT) == 0) {
             flags[slot] |= FLAG_RESIDENT;
             residentCount++;
         }
+        flags[slot] &= ~FLAG_NEEDS_MACRO_RECONCILE;
         residentSectionMask[slot] |= secBit;
     }
 
@@ -196,6 +209,7 @@ final class HorizonColumnTable {
             flags[slot] &= ~FLAG_RESIDENT;
             residentCount--;
         }
+        flags[slot] &= ~FLAG_NEEDS_MACRO_RECONCILE;
         inFlight[slot] = 0;
         residentSectionMask[slot] = 0L;
     }

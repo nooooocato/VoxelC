@@ -50,6 +50,11 @@ public final class VclodHorizonStreamer {
     @FunctionalInterface
     public interface ResidentSectionPredicate {
         boolean isResident(int sx, int sy, int sz);
+
+        /** Returns the currently uploaded GPU LOD ({@code 0..3}) or {@code -1} when absent. */
+        default int residentLod(int sx, int sy, int sz) {
+            return isResident(sx, sy, sz) ? 1 : -1;
+        }
     }
 
     /** Predicate checking whether Vanilla currently has {@code (chunkX, chunkZ)} loaded as a live chunk. */
@@ -80,6 +85,7 @@ public final class VclodHorizonStreamer {
     private int scanMaxRadius;
     private int scanRing = 1;
     private int scanPerimeterIdx;
+    private int pendingAsyncRetryRing = Integer.MAX_VALUE;
     private long lastBudgetFrameIndex = Long.MIN_VALUE;
     private long unloadCaptureUsedNanos;
     private int lastPrefetchCx = Integer.MIN_VALUE;
@@ -313,6 +319,7 @@ public final class VclodHorizonStreamer {
         int enqueuedNonEmpty = 0;
         long preservedResidentMask = 0L;
         boolean needScanRewind = false;
+        boolean needsMacroReconcile = false;
         for (int i = sectionCount - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
             boolean hasExistingSlot = residentPredicate.isResident(cx, sy, cz);
@@ -334,25 +341,29 @@ public final class VclodHorizonStreamer {
                 continue;
             }
             VclodCodec.RegionEntry ramCached = diskCache.findSectionInRam(sectionKey, targetLod);
+            if (ramCached == null && !hasUnloadCaptureBudgetRemaining()) {
+                ramCached = diskCache.findNearestLodSection(sectionKey, targetLod);
+            }
             if (ramCached != null) {
+                VclodCodec.RegionEntry entryToPack = ramCached;
                 terrainCoordinator.enqueuePackedSection(
-                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(ramCached));
+                        cx, sy, cz, false, -1L, () -> BackgroundSectionPacker.packVclodEntry(entryToPack));
                 enqueuedNonEmpty++;
                 continue;
             }
             if (!hasUnloadCaptureBudgetRemaining()) {
                 if (hasExistingSlot) {
                     preservedResidentMask |= sectionBit(sy);
-                } else if (hasRegionData) {
-                    needScanRewind = true;
                 }
+                needScanRewind = true;
+                needsMacroReconcile = true;
                 continue;
             }
             long capStart = System.nanoTime();
             CowSectionSnapshot snapshot = snapshotCapture.capture(sy, targetLod);
             recordUnloadCaptureNanos(System.nanoTime() - capStart);
             if (snapshot != null && !snapshot.centerOnlyAir()) {
-                terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> {
+                terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, -1L, () -> {
                     VclodCodec.RegionEntry diskHit = diskCache.findSection(sectionKey, targetLod);
                     return diskHit != null ? BackgroundSectionPacker.packVclodEntry(diskHit)
                             : CowSectionStreamDriver.buildAndCacheMacroPayload(
@@ -362,6 +373,8 @@ public final class VclodHorizonStreamer {
             } else if (hasExistingSlot) {
                 if (snapshot == null) {
                     preservedResidentMask |= sectionBit(sy);
+                    needScanRewind = true;
+                    needsMacroReconcile = true;
                 } else {
                     terrainCoordinator.enqueuePackedSection(cx, sy, cz, false, 0L, () -> EMPTY_HORIZON_PAYLOAD);
                 }
@@ -369,6 +382,9 @@ public final class VclodHorizonStreamer {
         }
         if (preservedResidentMask != 0L) {
             columns.setHorizonResidentMask(colKey, preservedResidentMask);
+        }
+        if (needsMacroReconcile) {
+            columns.markNeedsMacroReconcile(colKey);
         }
         if (enqueuedNonEmpty > 0) {
             columns.setInFlight(colKey, enqueuedNonEmpty);
@@ -401,8 +417,10 @@ public final class VclodHorizonStreamer {
         if (liveChunkPredicate == null || diskCache == null || clipmapMaxLod <= 0 || maxFrustumDistance <= 2) {
             return 0;
         }
-        if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() / 2
-                || terrainCoordinator.pendingUploadCount() >= TerrainCoordinator.MAX_PENDING_UPLOADS / 2) {
+        int queueSlack = Math.max(4, Math.min(8, terrainCoordinator.maxQueuedSections() / 4));
+        int uploadSlack = Math.min(8, TerrainCoordinator.MAX_PENDING_UPLOADS / 4);
+        if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() - queueSlack
+                || terrainCoordinator.pendingUploadCount() >= TerrainCoordinator.MAX_PENDING_UPLOADS - uploadSlack) {
             return 0;
         }
         int camCx = Math.floorDiv((int) Math.floor(camX), 16), camCz = Math.floorDiv((int) Math.floor(camZ), 16);
@@ -413,15 +431,11 @@ public final class VclodHorizonStreamer {
             scanMaxRadius = maxFrustumDistance;
             scanRing = 1;
             scanPerimeterIdx = 0;
+            pendingAsyncRetryRing = Integer.MAX_VALUE;
         }
         int scanned = 0, dispatched = 0;
-        boolean ringAwaitingAsyncLoad = false;
         while (scanRing <= scanMaxRadius && scanned < MAX_COLUMNS_SCANNED_PER_FRAME && dispatched < MAX_HORIZON_SECTIONS_PER_FRAME) {
             if (scanPerimeterIdx >= scanRing * 8) {
-                if (ringAwaitingAsyncLoad) {
-                    scanPerimeterIdx = 0;
-                    break;
-                }
                 scanRing++;
                 scanPerimeterIdx = 0;
                 continue;
@@ -439,34 +453,39 @@ public final class VclodHorizonStreamer {
             }
             long colKey = ChunkResidencyTable.packColumnPos(cx, cz);
             int slot = columns.findSlot(colKey);
-            if (slot >= 0 && ((columns.flags[slot] & (HorizonColumnTable.FLAG_RESIDENT
+            if (slot >= 0
+                    && (columns.flags[slot] & HorizonColumnTable.FLAG_NEEDS_MACRO_RECONCILE) == 0
+                    && ((columns.flags[slot] & (HorizonColumnTable.FLAG_RESIDENT
                     | HorizonColumnTable.FLAG_LIVE_COMMITTED)) != 0 || columns.inFlight[slot] > 0)) {
                 continue;
             }
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
                 diskCache.requestAsyncRegionLoad(rx, rz);
-                ringAwaitingAsyncLoad = true;
+                pendingAsyncRetryRing = Math.min(pendingAsyncRetryRing, scanRing);
                 continue;
             }
+            columns.clearNeedsMacroReconcileAtSlot(slot);
             byte preferredLod = (byte) Math.clamp(clipmapLodManager.selectSectionLod(cx, 4, cz, -1), 1, clipmapMaxLod);
             int entryCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
             if (entryCount <= 0) {
                 continue;
             }
             boolean liveLoaded = liveChunkPredicate.isLiveChunkLoaded(cx, cz);
+            long compileStamp = liveLoaded ? 0L : -1L;
             int enqueued = 0;
             boolean alreadyResident = false;
             long residentMask = 0L;
             for (int i = 0; i < entryCount; i++) {
                 VclodCodec.RegionEntry entry = columnScratch.get(i);
                 int sy = ChunkResidencyTable.unpackY(entry.sectionKey());
-                if (residentPredicate.isResident(cx, sy, cz)) {
+                int resLod = residentPredicate.residentLod(cx, sy, cz);
+                if (resLod >= (liveLoaded ? 0 : 1)) {
                     alreadyResident = true;
                     residentMask |= sectionBit(sy);
                     continue;
                 }
                 terrainCoordinator.enqueuePackedSection(
-                        cx, sy, cz, false, 0L, () -> BackgroundSectionPacker.packVclodEntry(entry));
+                        cx, sy, cz, false, compileStamp, () -> BackgroundSectionPacker.packVclodEntry(entry));
                 enqueued++;
                 dispatched++;
             }
@@ -483,8 +502,10 @@ public final class VclodHorizonStreamer {
                 }
             }
         }
-        if (ringAwaitingAsyncLoad && scanPerimeterIdx >= scanRing * 8) {
+        if (scanRing > scanMaxRadius && pendingAsyncRetryRing <= scanMaxRadius) {
+            scanRing = pendingAsyncRetryRing;
             scanPerimeterIdx = 0;
+            pendingAsyncRetryRing = Integer.MAX_VALUE;
         }
         return dispatched;
     }

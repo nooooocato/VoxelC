@@ -278,4 +278,71 @@ final class SectionUploadControllerTest {
             assertEquals(2, removals.size());
         }
     }
+
+    @Test
+    void unloadedMacroReplacementMinusOneOverwritesStaleLod0WhileZeroGuardPreservesLiveLod0() throws Exception {
+        List<long[]> removals = new ArrayList<>();
+        SectionUploadController controller = new SectionUploadController(
+                new dev.voxelc.adapter.world.SectionCompileHooks(),
+                (sectionNode, compileStartNanos) -> removals.add(new long[]{sectionNode, compileStartNanos}));
+
+        SubchunkExtractor.SubchunkSource solidSource = new SubchunkExtractor.SubchunkSource() {
+            @Override public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return (x == 1 && y == 4 && z == 1)
+                        ? SubchunkExtractor.BlockClassification.SOLID
+                        : SubchunkExtractor.BlockClassification.AIR;
+            }
+            @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
+            @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+            @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return List.of();
+            }
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return false;
+            }
+        };
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        var macroSec = new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
+                2, new int[]{0x00000001, 0x00000002}, 1, new int[]{0xFFFFFFFF}, 1, 0, (byte) 0xF0,
+                (short) 0x7FFF, dev.voxelc.core.lod.Stream1QuadList.EMPTY);
+        var macroPayload = dev.voxelc.adapter.world.BackgroundSectionPacker.packMacroSection(
+                macroSec, (short) 0x7FFF, (byte) 0xF0);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 64, 8);
+             TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            // Upload live LOD 0 first.
+            coordinator.enqueueSectionSync(8, 16, 0, 0L, () -> SubchunkExtractor.extract(solidSource, palette));
+            assertTrue(controller.uploadCompletedSectionForTest(arena, coordinator.pollSyncUpload(), 8, 0, 1L));
+            int slot = arena.findSectionSlot(8, 16, 0);
+            assertTrue(slot >= 0);
+            assertEquals(0, arena.sectionLodAtSlot(slot));
+
+            // 1. Live-chunk .vclod guard (compileStartNanos == 0L) must NOT overwrite live LOD 0.
+            coordinator.enqueuePackedSection(8, 16, 0, true, 0L, () -> macroPayload);
+            TerrainCoordinator.CompletedSection liveGuardSec = null;
+            for (int i = 0; i < 100 && liveGuardSec == null; i++) {
+                liveGuardSec = coordinator.pollPriorityUpload();
+                if (liveGuardSec == null) Thread.sleep(5);
+            }
+            assertFalse(controller.uploadCompletedSectionForTest(arena, liveGuardSec, 8, 0, 2L));
+            assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+
+            // 2. Unloaded-chunk .vclod replacement (compileStartNanos == -1L) MUST overwrite stale LOD 0 with LOD 2!
+            coordinator.enqueuePackedSection(8, 16, 0, true, -1L, () -> macroPayload);
+            TerrainCoordinator.CompletedSection unloadedReplaceSec = null;
+            for (int i = 0; i < 100 && unloadedReplaceSec == null; i++) {
+                unloadedReplaceSec = coordinator.pollPriorityUpload();
+                if (unloadedReplaceSec == null) Thread.sleep(5);
+            }
+            assertTrue(controller.uploadCompletedSectionForTest(arena, unloadedReplaceSec, 8, -17, 3L),
+                    "Unloaded chunk (compileStartNanos=-1) must replace stale LOD 0 slot with .vclod macro LOD");
+            assertEquals(2, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+            assertEquals(0, removals.size(), "Negative sentinel -1 must never trigger transient block removal");
+        }
+    }
 }

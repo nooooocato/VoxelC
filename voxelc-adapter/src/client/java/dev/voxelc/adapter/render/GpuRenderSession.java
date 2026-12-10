@@ -174,6 +174,16 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.sectionMetaAtSlot(ownerSlot);
     }
 
+    /** Returns the GPU-resident LOD level {@code [0..3]} for {@code (sx, sy, sz)}, or {@code -1} if absent. */
+    public int residentSectionLod(int sx, int sy, int sz) {
+        int slot = findResidentSectionSlot(sx, sy, sz);
+        if (slot < 0) {
+            return -1;
+        }
+        var meta = sectionMetaAtSlot(slot);
+        return meta != null ? dev.voxelc.core.layout.SectionMetaLayout.unpackLod(meta.lodAndFlags()) : 0;
+    }
+
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
     void setDirectDepthStorageSupported(boolean supported) {
         resolveBridge.setDirectDepthStorageSupported(supported);

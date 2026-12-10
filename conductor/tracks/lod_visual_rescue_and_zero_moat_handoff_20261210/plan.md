@@ -18,7 +18,7 @@
 
 ---
 
-## Phase 2: 单调表层投票、`blendW` 修复、竹子/树冠保真（`FR-3`）与水密跨 LOD 边界/裙边（`FR-4`）
+## Phase 2: 单调表层投票、`blendW` 修复、竹子/树冠保真（`FR-3`）与水密跨 LOD 边界/裙边（`FR-4`） [checkpoint: 01d542a]
 
 *Goal: 物理删除双烘焙器 `foldLod1ToLod2IntoScratch`，改为暴露表层投票 + 单调 `LOD 1..3` 聚合 + `100%` 实心边界剔除 + 1 格悬崖/岸线裙边，彻底消灭草地变土、竹子“有->无->有”跳变、秃冠歪树与山坡/山洞/海岸镂空。*
 
@@ -28,7 +28,7 @@
 - [x] Task: 改造 `MacroSectionMesher` 水密跨 LOD 边界——删除 `50%` `isHaloOccluded`、删除 `maxSkyLight == 0` 杀山洞与 `isCoveredAboveForUnloadedBorder`，落地 `100%` 实心边界剔除、悬崖/岸线 `1`-cell 向下裙边与水陆岸线统一 01d542a
   - [x] 编写失败的 L0 单测（`ClipmapLodAndDownsamplerTest`）：构造 45° 斜坡、地下山洞/峡谷（`maxSkyLight == 0`）、未加载邻块悬崖边界及 `LOD 0/1/2/3` 海岸线快照，断言 `0` 边界透空面同时深层全埋藏岩体依然保持 `0`-quad 剔除
   - [x] 在 `MacroSectionMesher` 实施 `100%` `FULL_OPAQUE_CUBE`（或同类流体/玻璃）细邻域剔除条件、移除 3 处镂空短路并添加暴露悬崖/岸线 `1`-cell 向下裙边，验证 L0/L2 全绿
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-2 `runClientVvl` checking grass/forest/beach `ΔE`, `0` slope/cave/shoreline holes & bamboo/tree monotonicity, and attach E2A verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-2 `runClientVvl` checking grass/forest/beach `ΔE`, `0` slope/cave/shoreline holes & bamboo/tree monotonicity, and attach E2A verification git note)
 
 ---
 
@@ -36,7 +36,7 @@
 
 *Goal: 严守 `8 B QuadData` 零膨胀，`LOD >= 1` 复用原本重复塞 4 遍 2-bit `ao` 的 `word0[30:23]` 存逐面 `(sky4 << 4) | blk4`、空闲位 `word1[23:22]` 存 `porosityAo2`，同步升级 `VclodCodec` 格式版本自动失效旧盘缓存，彻底找回中远景树荫、洞口、悬崖与夜晚火把明暗层次。*
 
-- [ ] Task: 落地 `QuadData` / `MacroSectionMesher` / `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 零 ABI 逐面光照编解码，并升级 `VclodCodec.FORMAT_VERSION = 4` 自动作废旧盘 v3 缓存
+- [~] Task: 落地 `QuadData` / `MacroSectionMesher` / `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 零 ABI 逐面光照编解码，并升级 `VclodCodec.FORMAT_VERSION = 4` 自动作废旧盘 v3 缓存
   - [ ] 编写失败的 L0/L1 契约单测（`QuadDataTest`、`ClipmapLodAndDownsamplerTest`、`ClipmapAndVclodT0InvariantTest`、`ShaderStructLayoutParityTest`、`ShaderStaticMetricsReportTest`）：断言 (a) 全部 `4,096` 组合下 `(sky4, blk4, porosityAo2, topDrop4)` 在 `word0[30:23]` + `word1[23:18]` 无损编解码；(b) `LOD == 0` 4-corner AO 与 `uLightGridWords` 零改动；(c) `packS0Key` 纳入逐面光照后均匀海面/平原仍最大贪心合并，树荫/洞口/火把保留光照边界；(d) `VclodCodec` 拒绝并清理旧 v3 盘文件；(e) `QuadData == 8 B`、`0/0` spill、`Local Memory == 0 B`、热 Pass `<= 64` VGPR
   - [ ] 实现 `QuadData` / `MacroSectionMesher` / `VclodCodec` 及 `v2_types.slang` / `blit_voxel.slang` / `debug_blit.slang` 逐面光照编解码，验证 L0/L1/L2 与 `./gradlew gpuSmoke` 全绿
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build`, `npx jscpd`, `./gradlew gpuSmoke`, Lane-2 `runClientVvl` + Lane-3 `runClientSyncVal` verifying non-flat canopy/cliff/cave/night-village light contrast & `0` VVL/SyncVal/spill errors, and attach E2A verification git note)

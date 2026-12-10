@@ -103,6 +103,28 @@ float computeIsotropicMipLod(float2 dUvDx, float2 dUvDy, uint texW, uint texH)
     return 0.5 * log2(max(rhoSq, 1.0e-12));
 }
 
+float2 solveStaticVoxelDebugPlaneUv(
+    SectionMeta meta, QuadData q, uint dir, PlaneBasis basis,
+    uint2 pixelCoord, uint width, uint height,
+    out float2 dUvDx, out float2 dUvDy,
+    out uint sectionLod, out float lodScale, out float3 localOrigin, out float2 size)
+{
+    let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
+    sectionLod = getSectionLod(meta);
+    lodScale = float(1u << sectionLod);
+    localOrigin = float3(unpackQuadPos(q));
+    size = float2(unpackQuadSize(q));
+    var quadOrigin = secRel + (localOrigin + basis.originOffset) * lodScale;
+    let floorSkirtMeters = evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale);
+    quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), floorSkirtMeters);
+    float3 invH0, invH1, invH2;
+    computeInvScreenHomography(
+        quadOrigin, basis.tU * lodScale, basis.tV * lodScale,
+        uFrame.camRelViewProj, float2(float(width), float(height)),
+        invH0, invH1, invH2);
+    return solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy);
+}
+
 [shader("compute")]
 [numthreads(kRasterLocalX, kRasterLocalY, 1)]
 void debugBlitMain(uint3 tid : SV_DispatchThreadID)
@@ -210,60 +232,6 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         let v = saturate(log2(1.0 + revZ * 128.0) / 7.0);
         outRgb = float3(v, v, v);
     }
-    else if (mode == DEBUG_MODE_SECTION_BOUNDARY)
-    {
-        if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
-        {
-            let gq = uDynamicGeneralQuads[unpackPayloadDynamicIndex(payload40.x)];
-            let normal = decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
-            outRgb = float3(0.20, 0.82, 0.96) * entityDualLightShade(normal);
-        }
-        else
-        {
-            let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
-            let meta = uSectionMetas[slot];
-            let secHash = uint(meta.sectionCoord.x * 73856093)
-                    ^ uint(meta.sectionCoord.y * 19349663)
-                    ^ uint(meta.sectionCoord.z * 83492791)
-                    ^ (slot * 2654435761u);
-            let secCol = hashMaterialColor(secHash);
-            let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
-            var onBoundary = false;
-            var shade = 0.85;
-            if (streamType == PRIM_STREAM_STATIC_VOXEL)
-            {
-                let q = uQuads[meta.voxelQuadOffset + unpackPayloadLocalIndex(payload40.x)];
-                let dir = unpackQuadDir(q);
-                let basis = buildPlaneBasis(dir);
-                let sectionLod = getSectionLod(meta);
-                let lodScale = float(1u << sectionLod);
-                let localOrigin = float3(unpackQuadPos(q));
-                let size = float2(unpackQuadSize(q));
-                var quadOrigin = secRel + (localOrigin + basis.originOffset) * lodScale;
-                quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), 0.0);
-                float3 invH0, invH1, invH2;
-                computeInvScreenHomography(
-                    quadOrigin, basis.tU * lodScale, basis.tV * lodScale,
-                    uFrame.camRelViewProj, float2(float(width), float(height)),
-                    invH0, invH1, invH2);
-                float2 dUvDx, dUvDy;
-                let uvPlane = clamp(
-                    solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy),
-                    float2(0.0, 0.0), size);
-                let localHit = (localOrigin + basis.tU * uvPlane.x + basis.tV * uvPlane.y) * lodScale;
-                let edge3 = min(localHit, float3(16.0, 16.0, 16.0) - localHit);
-                let edgeDist = min(edge3.x, min(edge3.y, edge3.z));
-                onBoundary = edgeDist < 0.08;
-                shade = dirHintShade(dir);
-            }
-            else
-            {
-                let gq = uStaticGeneralQuads[meta.generalQuadOffset + unpackPayloadLocalIndex(payload40.x)];
-                shade = dirHintShade(getGeneralNormalDirHint(gq));
-            }
-            outRgb = onBoundary ? float3(1.0, 0.98, 0.85) : secCol * shade;
-        }
-    }
     else if (mode == DEBUG_MODE_GEOMETRY_LOD)
     {
         if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
@@ -310,24 +278,30 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
         }
         else
         {
-            // Shared plane-space homography for UV_AO, TEXTURE_MIP_LOD, and WIREFRAME (avoids triple-inlining).
-            let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
-            let sectionLod = getSectionLod(meta);
-            let lodScale = float(1u << sectionLod);
-            let pos = float3(unpackQuadPos(q));
-            let size = float2(unpackQuadSize(q));
-            var quadOrigin = secRel + (pos + basis.originOffset) * lodScale;
-            quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), 0.0);
-            float3 invH0, invH1, invH2;
-            computeInvScreenHomography(
-                quadOrigin, basis.tU * lodScale, basis.tV * lodScale,
-                uFrame.camRelViewProj, float2(float(width), float(height)),
-                invH0, invH1, invH2);
+            // Single shared plane-space homography for SECTION_BOUNDARY, UV_AO, TEXTURE_MIP_LOD, and WIREFRAME.
             float2 dUvDx, dUvDy;
-            let uvPlane = solveScreenToPlaneUv(invH0, invH1, invH2, float2(pixelCoord) + float2(0.5, 0.5), dUvDx, dUvDy);
-            if (mode == DEBUG_MODE_UV_AO)
+            uint sectionLod;
+            float lodScale;
+            float3 pos;
+            float2 size;
+            let uvPlane = solveStaticVoxelDebugPlaneUv(
+                meta, q, dir, basis, pixelCoord, width, height,
+                dUvDx, dUvDy, sectionLod, lodScale, pos, size);
+            let tiledUv = clamp(uvPlane, float2(0.0, 0.0), size);
+            if (mode == DEBUG_MODE_SECTION_BOUNDARY)
             {
-                let tiledUv = clamp(uvPlane, float2(0.0, 0.0), size);
+                let secHash = uint(meta.sectionCoord.x * 73856093)
+                        ^ uint(meta.sectionCoord.y * 19349663)
+                        ^ uint(meta.sectionCoord.z * 83492791)
+                        ^ (slot * 2654435761u);
+                let secCol = hashMaterialColor(secHash);
+                let localHit = (pos + basis.tU * tiledUv.x + basis.tV * tiledUv.y) * lodScale;
+                let edge3 = min(localHit, float3(16.0, 16.0, 16.0) - localHit);
+                let onBoundary = min(edge3.x, min(edge3.y, edge3.z)) < 0.08;
+                outRgb = onBoundary ? float3(1.0, 0.98, 0.85) : secCol * dirHintShade(dir);
+            }
+            else if (mode == DEBUG_MODE_UV_AO)
+            {
                 let quadUv = tiledUv / size;
                 let st = frac(tiledUv);
                 let aoBits = select(sectionLod > 0u, unpackQuadMacroPorosityAo2(q) * 0x55u, unpackQuadCornerAoBits(q));
@@ -337,7 +311,6 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             }
             else if (mode == DEBUG_MODE_TEXTURE_MIP_LOD)
             {
-                let tiledUv = clamp(uvPlane, float2(0.0, 0.0), size);
                 let voxelCell = min(floor(tiledUv), size - float2(1.0, 1.0));
                 let localVoxel = int3(pos + basis.tU * voxelCell.x + basis.tV * voxelCell.y);
                 let worldVoxel = meta.sectionCoord * 16 + (localVoxel << sectionLod);
@@ -367,6 +340,26 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                     * (0.55 + 0.45 * dirHintShade(dir));
                 outRgb = lerp(pastel, float3(0.98, 0.98, 0.90), wire);
             }
+        }
+    }
+    else if (mode == DEBUG_MODE_SECTION_BOUNDARY)
+    {
+        if (streamType == PRIM_STREAM_DYNAMIC_GENERAL)
+        {
+            let gq = uDynamicGeneralQuads[unpackPayloadDynamicIndex(payload40.x)];
+            let normal = decodeOct16Normal((gq.packedLight >> 16u) & 0xFFFFu);
+            outRgb = float3(0.20, 0.82, 0.96) * entityDualLightShade(normal);
+        }
+        else
+        {
+            let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
+            let meta = uSectionMetas[slot];
+            let secHash = uint(meta.sectionCoord.x * 73856093)
+                    ^ uint(meta.sectionCoord.y * 19349663)
+                    ^ uint(meta.sectionCoord.z * 83492791)
+                    ^ (slot * 2654435761u);
+            let gq = uStaticGeneralQuads[meta.generalQuadOffset + unpackPayloadLocalIndex(payload40.x)];
+            outRgb = hashMaterialColor(secHash) * dirHintShade(getGeneralNormalDirHint(gq));
         }
     }
     else

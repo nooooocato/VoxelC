@@ -336,10 +336,8 @@ public final class ClientFramePipeline implements AutoCloseable {
     public void captureLevelProjectionMatrix(Matrix4f projection) {
         if (projection != null
                 && controller.viewMode().isEnabled()
-                && controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD) > 0
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config())) {
-            float minFar = Math.max(2048.0f, controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 32.0f);
-            RenderpearlCameraExtractor.extendReversedZFarPlaneInPlace(projection, minFar);
+            RenderpearlCameraExtractor.extendReversedZFarToInfiniteInPlace(projection);
         }
         frameContext.captureLevelProjection(projection);
     }

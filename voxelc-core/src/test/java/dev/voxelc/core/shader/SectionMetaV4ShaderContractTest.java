@@ -36,8 +36,6 @@ final class SectionMetaV4ShaderContractTest {
                     uint acc = getSectionGeoModifyFrame16(m)
                              + getSectionLightModifyFrame16(m)
                              + getSectionBiomePaletteSlot(m)
-                             + getSectionFadePhase8(m)
-                             + (isSectionFadeIn(m) ? 1u : 0u)
                              + (isSectionContinuationSlice(m) ? 2u : 0u)
                              + (isQuadFloraSplat(q) ? 4u : 0u)
                              + unpackQuadMacroPorosityAo2(q)

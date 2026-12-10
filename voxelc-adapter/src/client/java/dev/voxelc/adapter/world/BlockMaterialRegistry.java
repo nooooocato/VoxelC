@@ -259,10 +259,21 @@ public final class BlockMaterialRegistry {
             int overlayMatId,
             List<MaterialTable.WeightedVariantInput> variants
     ) {
-        int clampedEmit = Math.clamp(lightEmission, 0, 15);
         int matClass = (tintType == MaterialEntryLayout.TINT_WATER)
                 ? MaterialEntryLayout.MAT_CLASS_WATER
                 : MaterialEntryLayout.MAT_CLASS_DEFAULT;
+        return registerDirect(tintType, emissive, lightEmission, matClass, overlayMatId, variants);
+    }
+
+    private synchronized int registerDirect(
+            int tintType,
+            boolean emissive,
+            int lightEmission,
+            int matClass,
+            int overlayMatId,
+            List<MaterialTable.WeightedVariantInput> variants
+    ) {
+        int clampedEmit = Math.clamp(lightEmission, 0, 15);
         int flags = MaterialEntryLayout.packFlags(
                 emissive, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, matClass, clampedEmit);
         int id = table.registerMaterial(
@@ -287,9 +298,14 @@ public final class BlockMaterialRegistry {
                 notifyVariantSpritesIngestion(overlayMatId, new int[]{1}, List.of(resolved.overlaySprite()));
             }
         }
+        int matClass = (resolved.tintType() == MaterialEntryLayout.TINT_WATER)
+                ? MaterialEntryLayout.MAT_CLASS_WATER
+                : (BlockStateDescriptorBaker.isGlassBlock(key.state().getBlock())
+                        ? MaterialEntryLayout.MAT_CLASS_GLASS
+                        : MaterialEntryLayout.MAT_CLASS_DEFAULT);
         int id = registerDirect(
                 resolved.tintType(), resolved.emissive(), resolved.lightEmission(),
-                overlayMatId, resolved.variants());
+                matClass, overlayMatId, resolved.variants());
         idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
         cacheFastStateDir(key.state(), key.dir(), id, resolved.tintIndex());

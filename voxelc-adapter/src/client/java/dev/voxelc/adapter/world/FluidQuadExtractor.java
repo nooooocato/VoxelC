@@ -29,8 +29,8 @@ public final class FluidQuadExtractor {
     /** Coplanarity / trapezoid split threshold (Spec 4.2). */
     public static final float SPLIT_EPSILON = 1e-4f;
 
-    /** Inward inset for fluid bottom and side faces (Spec 4.2 & 5.3). */
-    public static final float FACE_INSET = 0.001f;
+    /** Inward inset for fluid bottom and side faces (Spec U1c: >= 0.005m against revZ24 Z-fighting). */
+    public static final float FACE_INSET = 0.005f;
 
     /** Fluid kind supported by VoxelC fluid extraction. */
     public enum FluidKind {

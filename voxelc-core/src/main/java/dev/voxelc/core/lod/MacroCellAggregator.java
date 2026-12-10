@@ -231,6 +231,31 @@ public final class MacroCellAggregator {
                 aboveHasFluid, waterDepthBlocks, seabedRgb, outGrid, dstIdx);
     }
 
+    /** Encodes clean unbaked {@code waterTint} RGB + {@code [7:4] waterDepth4 | [3:0] seabedLuma4} alpha for GPU Beer-Lambert evaluation. */
+    static int encodeMacroWaterArgb(int waterTintArgb, int seabedRgb, int waterDepthBlocks) {
+        int d4 = Math.clamp(waterDepthBlocks, 1, 15);
+        int sr = (seabedRgb >>> 16) & 0xFF, sg = (seabedRgb >>> 8) & 0xFF, sb = seabedRgb & 0xFF;
+        float lumaNorm = (0.2126f * sr + 0.7152f * sg + 0.0722f * sb) / 255.0f;
+        int seabedLuma4 = Math.clamp(Math.round(lumaNorm * 15.0f), 1, 15);
+        int encodedAlpha = (d4 << 4) | seabedLuma4;
+        return (encodedAlpha << 24) | (waterTintArgb & 0x00FFFFFF);
+    }
+
+    /** Quantizes seabed RGB into 2-bit hue bucket {@code [0..3]} packed in {@code word1[23:22]} for macro water. */
+    static int quantizeSeabedHue2(int seabedRgb) {
+        int sr = (seabedRgb >>> 16) & 0xFF, sg = (seabedRgb >>> 8) & 0xFF, sb = seabedRgb & 0xFF;
+        if (sg >= sr && sg > sb) {
+            return 1; // olive / seagrass
+        }
+        if (sb >= sr && sb >= sg) {
+            return 2; // cool slate / stone
+        }
+        if (sr > sb + 20 && sr >= sg) {
+            return 0; // warm sand
+        }
+        return 3; // neutral dark mud / clay
+    }
+
     /** Computes Beer-Lambert column-attenuated Stream-0 water tint using default vanilla water alpha/luma. */
     static int beerLambertWaterTint(int waterTintArgb, int seabedRgb, int waterDepthBlocks) {
         return beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks,
@@ -689,8 +714,11 @@ public final class MacroCellAggregator {
         float alphaNorm = acc.fluid.avgAlphaNorm();
         float lumaNorm = acc.fluid.avgRawLumaNorm();
         int faceTint = (tinted && translucent && lodLevel >= 1)
-                ? beerLambertWaterTint(waterTintArgb, seabedRgb, waterDepthBlocks, alphaNorm, lumaNorm)
+                ? encodeMacroWaterArgb(waterTintArgb, seabedRgb, waterDepthBlocks)
                 : (tinted ? waterTintArgb : 0xFFFFFFFF);
+        int macroWaterHueOrAo = (tinted && translucent && lodLevel >= 1)
+                ? quantizeSeabedHue2(seabedRgb)
+                : 3;
         float op = translucent ? Math.clamp(solidFill * 1.15f, 0.55f, 0.95f) : 1.0f;
         int cellFlags = FLAG_SOLID | FLAG_FLUID
                 | (tinted ? (FLAG_TOP_TINTED | FLAG_SIDE_TINTED) : 0)
@@ -698,7 +726,7 @@ public final class MacroCellAggregator {
                 | (exposedTop ? FLAG_EXPOSED_WATER_TOP : 0)
                 | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
         out.setCell(idx, cellFlags, w >= 0 ? acc.fluid.topMats[w] : 0, w >= 0 ? acc.fluid.sideMats[w] : 0,
-                faceTint, faceTint, acc.fluid.avgArgb(), 3, acc.maxEmit,
+                faceTint, faceTint, acc.fluid.avgArgb(), macroWaterHueOrAo, acc.maxEmit,
                 packCellDrop4(acc.n, effectiveMaxY, allowFluidInset), 0, op,
                 translucent ? (1.0f - op * 0.5f) : 0.0f, alphaNorm, lumaNorm);
     }

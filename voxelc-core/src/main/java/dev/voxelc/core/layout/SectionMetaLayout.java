@@ -27,7 +27,7 @@ public final class SectionMetaLayout {
     public static final int OFFSET_GENERAL_QUAD_COUNT = 24;
     /** Offset of {@code uint packedModifyStamps} (4B: {@code geoFrame16 | (lightFrame16 << 16)}). */
     public static final int OFFSET_PACKED_MODIFY_STAMPS = 28;
-    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..7]} flags, {@code [15:8]} fadePhase8, {@code [16]} fadeIn). */
+    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..7]} flags, {@code [31:8]} free / {@code [10:8]} reserved nodeShift). */
     public static final int OFFSET_LOD_AND_FLAGS = 32;
     /** Offset of {@code uint lightGridSlot} (4B). */
     public static final int OFFSET_LIGHT_GRID_SLOT = 36;
@@ -63,12 +63,6 @@ public final class SectionMetaLayout {
     public static final int FLAG_UNIFORM_LIGHT = 1 << 6;
     /** Flag bit 7: CPU error-partitioned continuation {@code ownerSlot} slice ({@code Slice >= 1}, {@code voxelQuadCount == 0}). */
     public static final int FLAG_CONTINUATION_SLICE = 1 << 7;
-    /** Bit shift for 8-bit blue-noise cross-fade phase {@code [15:8]} ({@code 0} = steady opaque). */
-    public static final int FADE_PHASE_SHIFT = 8;
-    /** Bitmask for 8-bit cross-fade phase. */
-    public static final int FADE_PHASE_MASK = 0xFF;
-    /** Flag bit 16: cross-fade direction ({@code 0} = fading out, {@code 1} = fading in). */
-    public static final int FLAG_FADE_IN = 1 << 16;
 
     /**
      * Strict 18x18x18 LightGrid uniformity check result.
@@ -286,45 +280,30 @@ public final class SectionMetaLayout {
             boolean hasStream1Bounds,
             boolean uniformLight
     ) {
-        return packLodAndFlags(lod, active, hasTranslucent, hasStream1Bounds, uniformLight, false, 0, false);
+        return packLodAndFlags(lod, active, hasTranslucent, hasStream1Bounds, uniformLight, false);
     }
 
-    /** Packs {@code lodAndFlags} with full V4 LOD, continuation-slice, and blue-noise cross-fade fields. */
+    /** Packs {@code lodAndFlags} with V4 LOD and continuation-slice fields ({@code [31:8]} free). */
     public static int packLodAndFlags(
             int lod,
             boolean active,
             boolean hasTranslucent,
             boolean hasStream1Bounds,
             boolean uniformLight,
-            boolean continuationSlice,
-            int fadePhase8,
-            boolean fadeIn
+            boolean continuationSlice
     ) {
         LayoutBuffers.requireRange("lod", lod, 0, LOD_MASK);
-        LayoutBuffers.requireRange("fadePhase8", fadePhase8, 0, FADE_PHASE_MASK);
         return lod
                 | (active ? FLAG_ACTIVE : 0)
                 | (hasTranslucent ? FLAG_HAS_TRANSLUCENT : 0)
                 | (hasStream1Bounds ? FLAG_HAS_STREAM1_BOUNDS : 0)
                 | (uniformLight ? FLAG_UNIFORM_LIGHT : 0)
-                | (continuationSlice ? FLAG_CONTINUATION_SLICE : 0)
-                | ((fadePhase8 & FADE_PHASE_MASK) << FADE_PHASE_SHIFT)
-                | (fadeIn ? FLAG_FADE_IN : 0);
+                | (continuationSlice ? FLAG_CONTINUATION_SLICE : 0);
     }
 
     /** @param lodAndFlags packed word @return {@code true} if {@link #FLAG_CONTINUATION_SLICE} is set. */
     public static boolean isContinuationSlice(int lodAndFlags) {
         return (lodAndFlags & FLAG_CONTINUATION_SLICE) != 0;
-    }
-
-    /** @param lodAndFlags packed word @return 8-bit cross-fade phase in {@code [0, 255]}. */
-    public static int unpackFadePhase8(int lodAndFlags) {
-        return (lodAndFlags >>> FADE_PHASE_SHIFT) & FADE_PHASE_MASK;
-    }
-
-    /** @param lodAndFlags packed word @return {@code true} when fading in, {@code false} when fading out. */
-    public static boolean isFadeIn(int lodAndFlags) {
-        return (lodAndFlags & FLAG_FADE_IN) != 0;
     }
 
     /** Packs {@code geoModifyFrame16} ({@code [15:0]}) and {@code lightModifyFrame16} ({@code [31:16]}). */

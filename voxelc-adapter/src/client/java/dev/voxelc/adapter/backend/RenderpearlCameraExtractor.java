@@ -223,6 +223,35 @@ public final class RenderpearlCameraExtractor {
     }
 
     /**
+     * Converts a perspective projection matrix (Vulkan Reversed-Z or Forward-Z) in-place to
+     * Infinite Reversed-Z ({@code m22 = 0, m32 = zNear}), preserving {@code q24 > 0} up to {@code 46.3 km+}.
+     */
+    public static Matrix4f extendReversedZFarToInfiniteInPlace(Matrix4f projection) {
+        if (projection == null || projection.m23() > -0.5f || Math.abs(projection.m33()) > 1e-5f) {
+            return projection; // Not a standard perspective projection (e.g. orthographic).
+        }
+        float m22 = projection.m22();
+        float m32 = projection.m32();
+        if (Math.abs(m22) <= 1e-8f && m32 > 1e-4f) {
+            return projection; // Already Infinite Reversed-Z.
+        }
+        if (m22 > 1e-8f && m32 > 0.0f) {
+            float zNear = m32 / (1.0f + m22);
+            if (zNear > 1e-4f) {
+                projection.m22(0.0f);
+                projection.m32(zNear);
+            }
+        } else if (m22 < -1.0f && m32 < 0.0f) {
+            float zNear = m32 / m22;
+            if (zNear > 1e-4f) {
+                projection.m22(0.0f);
+                projection.m32(zNear);
+            }
+        }
+        return projection;
+    }
+
+    /**
      * Extends a perspective projection matrix's far clip plane in-place to at least {@code minFarBlocks}
      * (supporting both Vulkan Reversed-Z {@code [0, 1]} and Forward-Z {@code [0, 1]} perspective matrices)
      * so Clipmap LOD rings beyond Vanilla's {@code 4 * renderDistance} {@code depthFar} are never clipped
@@ -749,6 +778,11 @@ public final class RenderpearlCameraExtractor {
             out[offset + 1] = ny * inv;
             out[offset + 2] = nz * inv;
             out[offset + 3] = d * inv;
+        } else {
+            out[offset] = 0.0f;
+            out[offset + 1] = 0.0f;
+            out[offset + 2] = 0.0f;
+            out[offset + 3] = d;
         }
     }
 

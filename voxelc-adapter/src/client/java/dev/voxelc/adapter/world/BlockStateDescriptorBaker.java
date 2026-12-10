@@ -391,6 +391,10 @@ public final class BlockStateDescriptorBaker {
         return flags;
     }
 
+    static boolean isGlassBlock(Block block) {
+        return block instanceof StainedGlassBlock || block instanceof TransparentBlock;
+    }
+
     private static int classifyTransparentAndEntityFlags(Block block, Identifier blockId) {
         int flags = 0;
         if (block instanceof StainedGlassBlock || block instanceof TransparentBlock

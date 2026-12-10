@@ -90,15 +90,14 @@ final class SectionMetaV4AndContinuationTest {
                 SectionMetaLayout.unpackBiomePaletteSlot(sentinelBiome));
 
         int lodAndFlags = SectionMetaLayout.packLodAndFlags(
-                5, true, true, true, false, true, 180, true);
+                5, true, true, true, false, true);
         assertEquals(5, SectionMetaLayout.unpackLod(lodAndFlags));
         assertTrue(SectionMetaLayout.isActive(lodAndFlags));
         assertTrue(SectionMetaLayout.hasTranslucent(lodAndFlags));
         assertTrue(SectionMetaLayout.hasStream1Bounds(lodAndFlags));
         assertFalse(SectionMetaLayout.hasUniformLight(lodAndFlags));
         assertTrue(SectionMetaLayout.isContinuationSlice(lodAndFlags));
-        assertEquals(180, SectionMetaLayout.unpackFadePhase8(lodAndFlags));
-        assertTrue(SectionMetaLayout.isFadeIn(lodAndFlags));
+        assertEquals(0, lodAndFlags >>> 8);
     }
 
     @Test

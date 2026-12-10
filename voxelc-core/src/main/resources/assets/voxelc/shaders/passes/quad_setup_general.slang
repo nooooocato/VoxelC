@@ -85,7 +85,7 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
 
 void processStream1Quad(
     uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin,
-    float sectionElevGain, uint hiZMode, bool testHiZ, bool recordOccluded)
+    float sectionElevGain, uint hiZMode)
 {
     let globalIdx = generalQuadOffset + localIdx;
     let gq = uStaticGeneralQuads[globalIdx];
@@ -134,7 +134,8 @@ void processStream1Quad(
         isTriangle);
 
     if (!pre.valid || tryCullQuadByHiZ(
-            uFrame.hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40, testHiZ, recordOccluded))
+            uFrame.hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40,
+            hiZMode == 2u, false))
     {
         return;
     }
@@ -225,8 +226,6 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var generalOffset = g_GeneralQuadOffset;
     var secOrigin = g_SectionOriginCamRel;
     var sectionElevGain = g_SectionElevGain;
-    var testPerQuadHiZ = (hiZMode == 1u) || (hiZMode == 2u);
-    var recordPerQuadHiZ = (hiZMode == 1u);
 
     if (isPhase2QuadDispatch)
     {
@@ -251,8 +250,6 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     sectionElevGain = evalSectionLodElevGain(secOrigin) * decodeFrameLodFocalGain(uFrame);
                     loopStart = unpackPayloadLocalIndex(payload.x);
                     loopEnd = loopStart + 1u;
-                    testPerQuadHiZ = true;
-                    recordPerQuadHiZ = false;
                 }
             }
         }
@@ -261,7 +258,6 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     for (uint i = loopStart; i < loopEnd; i += loopStep)
     {
         processStream1Quad(
-            slot, generalOffset, i, secOrigin, sectionElevGain, hiZMode,
-            testPerQuadHiZ, recordPerQuadHiZ);
+            slot, generalOffset, i, secOrigin, sectionElevGain, hiZMode);
     }
 }

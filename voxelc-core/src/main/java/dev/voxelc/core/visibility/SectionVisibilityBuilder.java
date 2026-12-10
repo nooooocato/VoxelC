@@ -180,7 +180,7 @@ public final class SectionVisibilityBuilder {
             }
         }
 
-        return floodOpenBitset(open, scratch.comp);
+        return floodOpenBitset(open, scratch.comp, true);
     }
 
     /**
@@ -232,12 +232,12 @@ public final class SectionVisibilityBuilder {
                 }
             }
         }
-        return floodOpenBitset(open, scratch.comp);
+        return floodOpenBitset(open, scratch.comp, false);
     }
 
-    private static short floodOpenBitset(long[] open, long[] comp) {
+    private static short floodOpenBitset(long[] open, long[] comp, boolean allowVectorKernel) {
         int resultMask = 0;
-        boolean useVectorApi = VectorApiSupport.isAvailable();
+        boolean useVectorApi = allowVectorKernel && VectorApiSupport.isAvailable();
         for (int w = 0; w < WORDS; w++) {
             long boundaryOpen = open[w] & BOUNDARY_MASK[w];
             while (boundaryOpen != 0L) {

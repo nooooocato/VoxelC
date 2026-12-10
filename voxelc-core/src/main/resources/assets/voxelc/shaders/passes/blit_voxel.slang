@@ -38,8 +38,7 @@ void loadVoxelQuad(
     let rawLightState = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
         : (meta.lightGridSlot & 0x3FFFFFu);
-    let fadeBits = (getSectionFadePhase8(meta) << 22u) | (isSectionFadeIn(meta) ? (1u << 30u) : 0u);
-    lightAndFadeWord = rawLightState | fadeBits;
+    lightAndFadeWord = rawLightState;
 
     q = uQuads[meta.voxelQuadOffset + localIdx];
     let dir = unpackQuadDir(q);
@@ -47,7 +46,8 @@ void loadVoxelQuad(
     let secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
     let lodScale = float(1u << sectionLod);
     quadOrigin = secOrigin + (float3(unpackQuadPos(q)) + basis.originOffset) * lodScale;
-    quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), 0.0);
+    let floorSkirtMeters = evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale);
+    quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), floorSkirtMeters);
 }
 
 void sampleLightGridRow3Coalesced(
@@ -132,10 +132,9 @@ void solveAxisAlignedRayPlane(
     uint height,
     float3 quadOrigin,
     PlaneBasis basis,
-    float2 size,
-    float lodScale,
+    float2 sizeMeters,
     out float3 camRelPos,
-    out float2 tiledUv,
+    out float2 relMetersRaw,
     out float2 dtiledDx,
     out float2 dtiledDy)
 {
@@ -156,7 +155,6 @@ void solveAxisAlignedRayPlane(
     let ndc = float2((float(pixelCoord.x) + 0.5) * twoInvW - 1.0, (float(pixelCoord.y) + 0.5) * twoInvH - 1.0);
     let rayDir = rx * ndc.x + ry * ndc.y + rb;
 
-    let invLodScale = rcp(lodScale);
     let denom = dot(rayDir, basis.normal);
     if (abs(denom) >= 1e-6)
     {
@@ -165,7 +163,7 @@ void solveAxisAlignedRayPlane(
         let t = planeDist * invDenom;
         camRelPos = rayOrigin + rayDir * t;
         let rel = camRelPos - quadOrigin;
-        tiledUv = float2(dot(rel, basis.tU), dot(rel, basis.tV)) * invLodScale;
+        relMetersRaw = float2(dot(rel, basis.tU), dot(rel, basis.tV));
 
         // Keep screen-space texture derivatives in physical world-meter units (t, not t/2^L)
         // so SampleGrad selects continuous mip levels across LOD 0 <-> LOD 1..5 Clipmap seams.
@@ -176,8 +174,8 @@ void solveAxisAlignedRayPlane(
     }
     else
     {
-        tiledUv = size * 0.5;
-        camRelPos = quadOrigin + (basis.tU * tiledUv.x + basis.tV * tiledUv.y) * lodScale;
+        relMetersRaw = sizeMeters * 0.5;
+        camRelPos = quadOrigin + basis.tU * relMetersRaw.x + basis.tV * relMetersRaw.y;
         dtiledDx = float2(0.0, 0.0);
         dtiledDy = float2(0.0, 0.0);
     }
@@ -255,18 +253,23 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let sectionLod = (biomeAndLodWord >> 24u) & 0x7u;
 
     let dir = unpackQuadDir(q);
-    let pos = float3(unpackQuadPos(q));
+    let pos = unpackQuadPos(q);
     let size = float2(unpackQuadSize(q));
     let basis = buildPlaneBasis(dir);
     let lodScale = float(1u << sectionLod);
+    let dropMeters = select(sectionLod > 0u, evalQuadTopDropMeters(q, sectionLod), 0.0);
+    let floorSkirtMeters = evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale);
+    let sizeMeters = float2(
+        size.x * lodScale,
+        select((dir != 2u) & (dir != 3u), max(0.125, size.y * lodScale + floorSkirtMeters - dropMeters), size.y * lodScale));
 
     float3 camRelPos;
-    float2 tiledUv;
+    float2 relMetersRaw;
     float2 dtiledDx;
     float2 dtiledDy;
     solveAxisAlignedRayPlane(
-        pixelCoord, width, height, quadOrigin, basis, size, lodScale,
-        camRelPos, tiledUv, dtiledDx, dtiledDy);
+        pixelCoord, width, height, quadOrigin, basis, sizeMeters,
+        camRelPos, relMetersRaw, dtiledDx, dtiledDy);
 
     if (uniformVoxelTile)
     {
@@ -279,14 +282,15 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
     }
 
-    tiledUv = clamp(tiledUv, float2(0.0, 0.0), size);
-    let voxelCell = min(floor(tiledUv), size - float2(1.0, 1.0));
-    let localFrac = clamp(tiledUv - voxelCell, float2(0.0, 0.0), float2(1.0, 1.0));
+    let relMeters = clamp(relMetersRaw, float2(0.0, 0.0), sizeMeters);
+    let meterCell = min(floor(relMeters), max(sizeMeters - float2(1.0, 1.0), float2(0.0, 0.0)));
+    let localFrac = relMeters - meterCell;
     let st = basis.stOffset + basis.stSign * localFrac;
     let dstDx = basis.stSign * dtiledDx;
     let dstDy = basis.stSign * dtiledDy;
 
-    let localVoxel = int3(pos + basis.tU * voxelCell.x + basis.tV * voxelCell.y);
+    let localMeter = (int3(pos) << int(sectionLod)) + int3(basis.tU * meterCell.x + basis.tV * meterCell.y);
+    let localVoxel = clamp(localMeter >> int(sectionLod), int3(0, 0, 0), int3(15, 15, 15));
     let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
     let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
     // Keep adaptive Light-LOD uniform across the active wave so waveUniformVoxel single-lane fetches
@@ -296,13 +300,14 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let mat = uMaterials[unpackQuadMaterialId(q)];
     let matTintType = mat.tintType;
     let matOverlayMatId = mat.overlayMatId;
+    let isMacroWater = (sectionLod > 0u) & (getMaterialPbrClass(mat) == MAT_CLASS_WATER);
     let isMatEmissive = isMaterialEmissive(mat);
     let matAnimSlot = getMaterialAnimSlot(mat);
     let selfEmit = float(getMaterialLightEmission(mat));
     var varIdx = mat.variantOffset;
     if (!waveUniformVoxel || WaveIsFirstLane())
     {
-        let worldVoxel = sectionCoord * 16 + (localVoxel << sectionLod);
+        let worldVoxel = sectionCoord * 16 + localMeter;
         varIdx = selectVariantIndex(mat.variantOffset, mat.variantCount, worldVoxel);
     }
     if (waveUniformVoxel)
@@ -361,7 +366,20 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         else
         {
-            albedo *= biomeRgba.rgb;
+            let byteA = uint(biomeRgba.a * 255.0 + 0.5);
+            let d4 = float(byteA >> 4u);
+            let effDepth = d4 + d4 * d4 * 0.0625;
+            let seabedAtten = exp(-0.22 * effDepth);
+            let seabedLuma = float(byteA & 0xFu) * (1.0 / 15.0);
+            let hue2 = unpackQuadMacroPorosityAo2(q);
+            let hueRgb = select(
+                hue2 == 0u,
+                float3(1.0, 0.96, 0.86),
+                select(hue2 == 1u, float3(0.84, 0.94, 0.78), select(hue2 == 2u, float3(0.86, 0.88, 0.92), float3(0.76, 0.78, 0.84))));
+            let texLuma = max(dot(albedo, float3(0.2126, 0.7152, 0.0722)), 0.20);
+            let tinted = albedo * biomeRgba.rgb;
+            let beerLambert = 0.74 * tinted + (0.26 * seabedAtten) * seabedLuma * hueRgb * (texLuma * 1.38);
+            albedo = select(isMacroWater, beerLambert, tinted);
         }
     }
 
@@ -450,7 +468,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         if (!isLightEmitter)
         {
             let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
-            let porAo = float(unpackQuadMacroPorosityAo2(q));
+            let porAo = select(isMacroWater, 3.0, float(unpackQuadMacroPorosityAo2(q)));
             let cornerW = select(sectionLod > 0u, float4(porAo, porAo, porAo, porAo), aoCorners);
             let aoS00 = clamp(aoFloor + 0.20 * cornerW.x, aoFloor, 1.0);
             let aoS10 = clamp(aoFloor + 0.20 * cornerW.y, aoFloor, 1.0);
@@ -465,17 +483,6 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let dirShade = directionalShade(dir, shading);
     var shaded = albedo * litAoColor * dirShade;
     shaded = applyVanillaFog(shaded, camRelPos, shading);
-    let fadePhase8 = (lightAndFadeWord >> 22u) & 0xFFu;
-    if (fadePhase8 != 0u)
-    {
-        let horizonMinDist = 0.85 * uFrame.camFracAndMaxDist.w;
-        let inHorizon = step(horizonMinDist * horizonMinDist, dot(camRelPos, camRelPos));
-        let fadeIn = ((lightAndFadeWord >> 30u) & 0x1u) != 0u;
-        let fadeT = float(fadePhase8) * (1.0 / 255.0);
-        let ign = frac(52.9829189 * frac(dot(float2(pixelCoord), float2(0.06711056, 0.00583715))));
-        let fadeHide = select(fadeIn, step(fadeT, ign), step(ign, fadeT)) * inHorizon;
-        shaded = lerp(shaded, shading.fogColor.rgb, fadeHide);
-    }
 
     uOutColor[pixelCoord] = float4(shaded, 1.0);
     uOutDepth[pixelCoord] = revZ;

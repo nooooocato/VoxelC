@@ -22,9 +22,7 @@ public final class ClipmapLodManager {
     /** Minimum hysteresis band in blocks ({@code 2} chunks = {@code 32} blocks) preventing ring thrashing. */
     public static final float HYSTERESIS_BLOCKS = 32.0f;
 
-    /** Default cross-fade duration in seconds when transitioning between adjacent Clipmap rings. */
-    public static final float DEFAULT_CROSSFADE_SECONDS = 0.25f;
-
+    private final CompiledLodPolicyTable policyTable = CompiledLodPolicyTable.u1Default();
     private final float[] ringRadiiBlocks = new float[CASCADE_COUNT];
     private double camX;
     private double camY;
@@ -112,6 +110,11 @@ public final class ClipmapLodManager {
 
     public float maxHorizontalRadiusBlocks() {
         return maxHorizontalRadiusBlocks;
+    }
+
+    /** Returns the compiled Track {@code U1} 8-row LOD policy table backing this clipmap manager. */
+    public CompiledLodPolicyTable policyTable() {
+        return policyTable;
     }
 
     public int terrainMinY() {
@@ -227,17 +230,5 @@ public final class ClipmapLodManager {
             }
         }
         return limit;
-    }
-
-    /**
-     * Computes packed {@code SectionMetaLayout} fade bits ({@code fadePhase8} in {@code [0..255]}
-     * + {@code fadeIn} flag) for smooth IGN blue-noise Clipmap ring transitions.
-     */
-    public static int packTransitionFade(float elapsedSeconds, float durationSeconds, boolean fadeIn) {
-        float dur = Math.max(1e-3f, durationSeconds);
-        float t = Math.clamp(elapsedSeconds / dur, 0.0f, 1.0f);
-        int phase8 = Math.round(t * 255.0f);
-        return ((phase8 & SectionMetaLayout.FADE_PHASE_MASK) << SectionMetaLayout.FADE_PHASE_SHIFT)
-                | (fadeIn ? SectionMetaLayout.FLAG_FADE_IN : 0);
     }
 }

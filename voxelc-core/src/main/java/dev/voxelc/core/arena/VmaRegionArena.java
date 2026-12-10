@@ -246,7 +246,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int slice0GeneralCount = Math.min(payload.generalQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
         int slice0Flags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), safeBounds.valid(),
-                safeHints.uniformLight(), false, payload.fadePhase8(), payload.fadeIn());
+                safeHints.uniformLight(), false);
         SectionMetaLayout.SectionMeta primaryMeta = new SectionMetaLayout.SectionMeta(
                 key.sx(), key.sy(), key.sz(),
                 voxelOffset, slice0VoxelCount,
@@ -262,7 +262,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             contMetas = new SectionMetaLayout.SectionMeta[contSlots.length];
             int contFlags = SectionMetaLayout.packLodAndFlags(
                     payload.lodLevel(), true, payload.hasTranslucent(), false,
-                    safeHints.uniformLight(), true, payload.fadePhase8(), payload.fadeIn());
+                    safeHints.uniformLight(), true);
             for (int s = 0; s < contSlots.length; s++) {
                 int sliceIdx = s + 1;
                 int vStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;

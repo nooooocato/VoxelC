@@ -192,14 +192,16 @@ void processStream0Quad(
 {
     let q = uQuads[voxelQuadOffset + localIdx];
     let dir = unpackQuadDir(q);
-    let dropMeters = select(lodScale > 1.0, evalQuadTopDropMeters(q, 1u), 0.0);
+    let sectionLod = countbits(max(1u, uint(lodScale)) - 1u);
+    let dropMeters = select(sectionLod > 0u, evalQuadTopDropMeters(q, sectionLod), 0.0);
+    let floorSkirtMeters = select(sectionLod > 0u, evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale), 0.0);
     var anchor = (float3(unpackQuadPos(q)) + float3(
         dir == 0u ? 1.0 : 0.0,
         dir == 2u ? 1.0 : 0.0,
         dir == 4u ? 1.0 : 0.0)) * lodScale;
-    anchor.y -= select(dir == 2u, dropMeters, 0.0);
+    anchor.y -= select(dir == 2u, dropMeters, floorSkirtMeters);
     var size = float2(unpackQuadSize(q)) * lodScale;
-    size.y = select((dir != 2u) & (dir != 3u), max(0.125, size.y - dropMeters), size.y);
+    size.y = select((dir != 2u) & (dir != 3u), max(0.125, size.y - dropMeters + floorSkirtMeters), size.y);
 
     let quadOrigin = secOrigin + anchor;
     if (!isAxialFrontFacing(dir, quadOrigin, uFrame.timingAndClip.z))
@@ -233,7 +235,7 @@ void processStream0Quad(
     let hiZMode = uFrame.hiZParams.x;
     if (!pre.valid || tryCullQuadByHiZ(
             uFrame.hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40,
-            hiZMode != 0u, hiZMode == 1u))
+            hiZMode == 2u, false))
     {
         return;
     }

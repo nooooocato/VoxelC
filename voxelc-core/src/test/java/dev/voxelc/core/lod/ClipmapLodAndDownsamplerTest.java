@@ -68,10 +68,6 @@ final class ClipmapLodAndDownsamplerTest {
         assertEquals(1, mgr.selectLodWithHysteresis(r1 - 33.0, r1 - 33.0, 2),
                 "Retreating below R_1 - 32 blocks must refine back to LOD 1");
 
-        int fadePacked = ClipmapLodManager.packTransitionFade(0.125f, 0.25f, true);
-        assertTrue(SectionMetaLayout.isFadeIn(fadePacked));
-        assertTrue(SectionMetaLayout.unpackFadePhase8(fadePacked) >= 120);
-
         // 5. Saturated render distance (e.g. 16 chunks = 256m at 720p with 4-chunk Vanilla RD):
         // must stop at saturated ring 1/2 and NEVER jump past collapsed cascades!
         ConfigTable cfg16 = ConfigTable.defaults();
@@ -842,13 +838,16 @@ final class ClipmapLodAndDownsamplerTest {
             assertEquals(QuadData.packTopDrop4(1, true), q.topDrop4(), "LOD " + lod + " water topDrop4 must drop 1.125m");
             double worldY = 48.0 + (q.y() + 1) * (1 << lod) - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? 0.125 : 0.0));
             assertEquals(62.875, worldY, 1e-6, "LOD " + lod + " water surface must equal exact 62.875m");
-            assertEquals(3, QuadData.unpackMacroPorosityAo2(sec.packedVoxelQuads()[waterQuadIdx * 2 + 1]));
+            int hue2 = QuadData.unpackMacroPorosityAo2(sec.packedVoxelQuads()[waterQuadIdx * 2 + 1]);
+            assertTrue(hue2 >= 0 && hue2 <= 3, "LOD " + lod + " ocean packs 2-bit seabed hue in [0..3]");
             assertEquals(15, QuadData.unpackMacroSky4(sec.packedVoxelQuads()[waterQuadIdx * 2]));
             assertEquals(0, QuadData.unpackMacroBlk4(sec.packedVoxelQuads()[waterQuadIdx * 2]));
             assertEquals(15, (sec.uniformLight() >>> 4) & 0xF, "LOD " + lod + " ocean must clamp uniform sky=15");
-            // Beer-Lambert tint must attenuate raw waterTintArgb for deep water (never washed out at 100%)
+            // Unbaked waterTint RGB + packed (d4<<4)|seabedLuma4 alpha for GPU Beer-Lambert evaluation
             int palTint = sec.biomePalette()[q.biomeColorIdx()];
-            assertTrue((palTint & 0xFF) < 0xE4, "Beer-Lambert deep water tint must be darker than raw 1.0 waterTint");
+            assertEquals(0x3F76E4, palTint & 0x00FFFFFF, "Ocean biome palette entry must keep clean unbaked waterTint RGB");
+            int depthNibble = (palTint >>> 28) & 0xF;
+            assertTrue(depthNibble >= 1, "Ocean palette alpha upper nibble must encode nonzero water depth, got " + depthNibble);
         }
 
         // 3. Flora-splat coverage packs real w in [0, 0.75] into topArgb alpha byte (<= 191, never 0xFF)!

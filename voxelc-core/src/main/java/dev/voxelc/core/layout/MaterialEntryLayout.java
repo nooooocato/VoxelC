@@ -64,8 +64,10 @@ public final class MaterialEntryLayout {
     public static final int FLAG_DOUBLE_SIDED = 1 << 1;
     /** {@code flags[15:8]} material class 0: default opaque/cutout/general material. */
     public static final int MAT_CLASS_DEFAULT = 0;
-    /** {@code flags[15:8]} material class 1: water fluid surface ({@code LOD 2..3} optical tagging). */
+    /** {@code flags[15:8]} material class 1: water fluid surface ({@code LOD 1..3} optical tagging). */
     public static final int MAT_CLASS_WATER = 1;
+    /** {@code flags[15:8]} material class 2: glass shell surface ({@code LOD 1} Stream-0 optical tagging). */
+    public static final int MAT_CLASS_GLASS = 2;
 
     private MaterialEntryLayout() {
     }

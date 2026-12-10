@@ -43,9 +43,7 @@ public record SectionUploadPayload(
         short visibilityMask,
         SectionMetaLayout.Stream1Bounds stream1Bounds,
         SectionMetaLayout.Stream0LayoutHints stream0Hints,
-        int lodLevel,
-        int fadePhase8,
-        boolean fadeIn
+        int lodLevel
 ) {
     public SectionUploadPayload {
         Objects.requireNonNull(key, "key");
@@ -54,10 +52,9 @@ public record SectionUploadPayload(
         stream1Bounds = stream1Bounds != null ? stream1Bounds : SectionMetaLayout.Stream1Bounds.EMPTY;
         stream0Hints = stream0Hints != null ? stream0Hints : SectionMetaLayout.Stream0LayoutHints.EMPTY;
         lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
-        fadePhase8 = Math.clamp(fadePhase8, 0, SectionMetaLayout.FADE_PHASE_MASK);
     }
 
-    /** Backward-compatible constructor defaulting {@code lodLevel = 0}, {@code fadePhase8 = 0}, {@code fadeIn = false}. */
+    /** Backward-compatible constructor defaulting {@code lodLevel = 0}. */
     public SectionUploadPayload(
             VmaRegionArena.SectionKey key,
             ByteBuffer voxelQuads,
@@ -77,7 +74,7 @@ public record SectionUploadPayload(
     ) {
         this(key, voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
                 lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
-                visibilityMask, stream1Bounds, stream0Hints, 0, 0, false);
+                visibilityMask, stream1Bounds, stream0Hints, 0);
     }
 
     /** Creates a fluent builder for {@link SectionUploadPayload}. */
@@ -108,8 +105,6 @@ public record SectionUploadPayload(
         private SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.Stream1Bounds.EMPTY;
         private SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.EMPTY;
         private int lodLevel;
-        private int fadePhase8;
-        private boolean fadeIn;
 
         private Builder(
                 VmaRegionArena.SectionKey key,
@@ -171,16 +166,6 @@ public record SectionUploadPayload(
             return this;
         }
 
-        public Builder fadePhase8(int fadePhase8) {
-            this.fadePhase8 = fadePhase8;
-            return this;
-        }
-
-        public Builder fadeIn(boolean fadeIn) {
-            this.fadeIn = fadeIn;
-            return this;
-        }
-
         public SectionUploadPayload build() {
             return new SectionUploadPayload(
                     key, voxelQuads, voxelQuadCount,
@@ -188,7 +173,7 @@ public record SectionUploadPayload(
                     lightGrid, biomePalette,
                     hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                     visibilityMask, stream1Bounds, stream0Hints,
-                    lodLevel, fadePhase8, fadeIn);
+                    lodLevel);
         }
     }
 }

@@ -172,11 +172,17 @@ public uint unpackQuadTopDrop4(QuadData q)
 }
 
 [ForceInline]
-public float evalQuadTopDropMeters(QuadData q, uint sectionLod)
+public float evalQuadTopDropMeters(QuadData q, uint cellShift)
 {
     let d = unpackQuadTopDrop4(q);
-    let meters = float(d & 7u) + float(d >> 3u) * 0.125;
-    return select(sectionLod != 0u, meters, 0.0);
+    let meters = select(cellShift >= 4u, float(d), float(d & 7u) + float(d >> 3u) * 0.125);
+    return select(cellShift != 0u, meters, 0.0);
+}
+
+[ForceInline]
+public float evalQuadFloorSkirtMeters(QuadData q, uint dir, uint sectionLod, float lodScale)
+{
+    return select((sectionLod > 0u) & (dir != 2u) & (dir != 3u) & isQuadFloraSplat(q), lodScale, 0.0);
 }
 
 public uint unpackQuadBiomeIdx(QuadData q)
@@ -389,6 +395,7 @@ public uint getMaterialAlphaCutoffMode(MaterialEntry m)
 
 public static const uint MAT_CLASS_DEFAULT = 0u;
 public static const uint MAT_CLASS_WATER = 1u;
+public static const uint MAT_CLASS_GLASS = 2u;
 
 public uint getMaterialLightEmission(MaterialEntry m)
 {
@@ -487,16 +494,6 @@ public bool sectionHasUniformLight(SectionMeta meta)
 public bool isSectionContinuationSlice(SectionMeta meta)
 {
     return ((meta.lodAndFlags >> 7u) & 0x1u) != 0u;
-}
-
-public uint getSectionFadePhase8(SectionMeta meta)
-{
-    return (meta.lodAndFlags >> 8u) & 0xFFu;
-}
-
-public bool isSectionFadeIn(SectionMeta meta)
-{
-    return ((meta.lodAndFlags >> 16u) & 0x1u) != 0u;
 }
 
 public uint getSectionUniformBlockLight(SectionMeta meta)

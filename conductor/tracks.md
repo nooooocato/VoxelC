@@ -1,22 +1,32 @@
 # VoxelC Tracks
 
-Development track registry for VoxelC.
+Development track registry for VoxelC (governed by `[DEC-20261210-01]` & `[DEC-20261210-02]` in [ACTIVE.md](./decisions/ACTIVE.md)).
 
 ## Active / Queued
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
-| `lod_visual_rescue_and_zero_moat_handoff_20261210` | **P3.3:** LOD Visual Rescue, Vanilla-RD Cylindrical Boundary, Zero-Moat Atomic Handoff & Zero-ABI Per-Face Macro Lighting (`[DEC-20261208-03]`, `[DEC-20261209-01]`) | [~] In Progress (Active Priority — Ahead of `P3.4` & `P3.5`) | [index](./tracks/lod_visual_rescue_and_zero_moat_handoff_20261210/index.md) |
-| `sp_local_mca_prebake_20261210` | **P3.4:** Singleplayer Local `.mca` Offline Pre-Encoding into `.vclod` v4 (`[DEC-20261208-03]`, `[DEC-20261209-01]`) | [ ] New (Queued — Strictly After `P3.3`, Ahead of `P3.5`) | [index](./tracks/sp_local_mca_prebake_20261210/index.md) |
-| `frapi_ctm_hybrid_and_stream1_tier_a_20261208` | **P3.5:** COW-Snapshot FRAPI / CTM Hybrid, Stream 1 Tier A & 100x Topological Micro-LOD (V3 Retirement) | [ ] Frozen (After `P3.3` & `P3.4`) | [index](./tracks/frapi_ctm_hybrid_and_stream1_tier_a_20261208/index.md) |
-| `stage2_temporal_substrate_and_light_cache_20261206` | **P4 (Stage 2):** Temporal Reprojection Substrate, `uLightHistory` Cache & Hi-Z Gating | [ ] Frozen (After `P3.5`) | [index](./tracks/stage2_temporal_substrate_and_light_cache_20261206/index.md) |
-| `stage3_shader_operator_fusion_20261207` | **P5 (Stage 3):** Unified `CanvasSurface`, Slang LayerStack, LabPBR & Cone Tracing SDK | [ ] Frozen (After `P4`) | [index](./tracks/stage3_shader_operator_fusion_20261207/index.md) |
+| `unified_lod_backbone_and_watertight_floor_u1_20261210` | **Track U1:** Unified LOD Backbone, Four-SSOT Consolidation (`NodeKey`, Single-Thread Residency + Seqlock `octantFullOpaque8`, `26.8 KB` 64-Tree IR, `PlanarGreedyMergeKernel`, `commitNodeSwap`) & Watertight `LOD 0..1` Floor (`[DEC-20261210-01]`, `[DEC-20261210-02]`) | [ ] New (**Active Priority 1** — Floor-First Gate; carries forward unresolved `P3.3` visual exit gate) | [index](./tracks/unified_lod_backbone_and_watertight_floor_u1_20261210/index.md) |
+| `band1_live_optical_lod_and_focal_zoom_u2_20261210` | **Track U2:** Band-1 Live Optical/Topological `LOD 0` (`M0..M3`), `RASTER_MICRO_CUTOUT`, `0 ms` Focal Zoom, `32 MiB` Sidecar Retirement & 4-Preset UI (`[DEC-20261210-01]`, `[DEC-20261210-02]`) | [ ] New (Queued — Strictly After `U1`) | [index](./tracks/band1_live_optical_lod_and_focal_zoom_u2_20261210/index.md) |
+| `voxel_lod_pyramid_antibaldness_and_mca_baker_u3_20261210` | **Track U3:** `3D` Voxel Pyramid `LOD 1..4` (`<= 512c`), `nodeShift[10:8]`, Porter-Duff Anti-Baldness, `<= 4,096`-Slot Zoom Cone, `.vclod` v5 Mmap Store & Isolated Child-JVM `.mca` Baker (`[DEC-20261210-01]`, `[DEC-20261210-02]`) | [ ] New (Queued — Strictly After `U2`) | [index](./tracks/voxel_lod_pyramid_antibaldness_and_mca_baker_u3_20261210/index.md) |
+| `stream3_smooth_horizon_heightfield_u35_20261210` | **Track U3.5:** `Stream 3` 2.5D Smooth Horizon Heightfield (`LOD 5..7`, `512–2048c = 32.8 km`), `BLIT_HORIZON` (`+0` `BLIT_VOXEL` VGPR), Mountain Relief, Canopy Optics & Pack-0 Aerial Perspective (`[DEC-20261210-01]`, `[DEC-20261210-02]`) | [ ] New (Queued — Strictly After `U3` Green) | [index](./tracks/stream3_smooth_horizon_heightfield_u35_20261210/index.md) |
+| `frapi_ctm_mod_ecosystem_u4_20261210` | **Track U4:** Fabric FRAPI / Continuity CTM Mod Ecosystem, Stream 1 Tier A Promotion, `SpriteSourceEnumerator` & `.ktx2` JFA Upgrade (`[DEC-20261210-01]`, `[DEC-20261210-02]`) | [ ] New (Queued — Strictly After `U3.5`) | [index](./tracks/frapi_ctm_mod_ecosystem_u4_20261210/index.md) |
+| `stage2_temporal_substrate_and_light_cache_20261206` | **Stage 2 (P4):** Temporal Reprojection Substrate, `uLightHistory` Cache & Hi-Z Gating | [ ] Frozen (After `U4`) | [index](./tracks/stage2_temporal_substrate_and_light_cache_20261206/index.md) |
+| `stage3_shader_operator_fusion_20261207` | **Stage 3 (P5):** Unified `CanvasSurface`, Slang LayerStack, LabPBR & Cone Tracing SDK | [ ] Frozen (After `Stage 2`) | [index](./tracks/stage3_shader_operator_fusion_20261207/index.md) |
 
 ## Deferred / On Hold
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
-| `rendering_research_workbench_p6_20261207` | Rendering Research Workbench (On-Demand After P5) | [ ] Deferred | [index](./tracks/rendering_research_workbench_p6_20261207/index.md) |
+| `rendering_research_workbench_p6_20261207` | **P6:** Rendering Research Workbench & Secondary-Ray `4×4×4` 64-Tree Brickmap (On-Demand After `Stage 3`, inheriting `U1`'s `long[64]` verbatim) | [ ] Deferred | [index](./tracks/rendering_research_workbench_p6_20261207/index.md) |
+
+## Superseded (Archived)
+
+| Track ID | Title | Status | Link |
+|---|---|---|---|
+| `lod_visual_rescue_and_zero_moat_handoff_20261210` | **P3.3:** LOD Visual Rescue & Zero-Moat Handoff *(Phases 1–3 landed; Phase 4 exit gate hit kill-switch and carried forward into `Track U1` per `[DEC-20261210-02]`)* | [-] Superseded -> `U1` | [archive](./archive/lod_visual_rescue_and_zero_moat_handoff_20261210/index.md) |
+| `sp_local_mca_prebake_20261210` | **P3.4:** Singleplayer Local `.mca` Offline Pre-Encoding *(Consolidated into `Track U3` isolated child-JVM baker per `[DEC-20261210-02]`)* | [-] Superseded -> `U3` | [archive](./archive/sp_local_mca_prebake_20261210/index.md) |
+| `frapi_ctm_hybrid_and_stream1_tier_a_20261208` | **P3.5:** COW-Snapshot FRAPI/CTM & Topological Micro-LOD *(Unbundled cleanly into `Track U2` + `Track U4` per `[DEC-20261210-02]`)* | [-] Superseded -> `U2` + `U4` | [archive](./archive/frapi_ctm_hybrid_and_stream1_tier_a_20261208/index.md) |
 
 ## Dropped / Cancelled
 

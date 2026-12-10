@@ -1,0 +1,7 @@
+RETIREMENT_REASON: KILL_SWITCH_HIT_AND_SUPERSEDED_BY DEC-20261210-02 (P3.3 visual/1% low gate hit kill-switch; overturned into floor-first U1->U2->U3->U3.5->U4->Stage 2->Stage 3->P6 integration roadmap)
+
+### [DEC-20261209-01] `P3.3 -> P3.4 -> P3.5 -> P3.6 -> Stage 2 -> Stage 3 -> P6` 冻结路线与四轨防回归门禁
+- **定案结论 (Decision)**: `P3`/`P3.2` 已于 `1b7d7ce4` 归档；**硬冻结 `P3.5+` 路线**，优先顺次执行 **`P3.3`（LOD 视觉与零护城河救治）`-> P3.4`（单人本地 `.mca` 离线预编码，严格隔离于 `voxelc-adapter`，借 `chunkScanner` 限流 + `LANE_CODEC` 让步，不触发世界生成）`-> P3.5` `-> P3.6`（数据门控 `FLAG_MACRO_64M`）`-> Stage 2` `-> Stage 3`（LabPBR 懒加载 `Pack-0 0/0/0`）`-> P6`（区块对齐固定深度 1-bit `4×4×4` Brickmap + 命中后 1 次 `uClipmapVolume3D` TMU 解析，经 `voxelc_api.slang` 暴露 `voxelcTraceVoxel{AnyHit,Ray}` 且严禁进入 `DIRECT_FUSED`）**。`P3.3` 必须全绿通过 4 轨验证（Lane-1 `gpuSmoke`、Lane-2 `runClientVvl` 含玩家场景多分辨率/高空 `0` 护城河/`0` 镂空/单调性/`ΔE`/光照方差预言机、Lane-3 `runClientSyncVal`、Lane-4 无 VVL `e2a-live` 且不逊于 `P3.2` 基线）。
+- **核心取舍 (Why & Rejected Alternatives)**: 将验证层（Lanes 1–3）与性能测量（Lane 4）物理隔离，先用 `P3.3` 救活视觉与无缝交接再做 `P3.4` 预烘焙（避免把坏视觉烤满硬盘）与 `P3.5` Micro-LOD；严禁将二次光线树暴露原始节点布局或塞进 `DIRECT_FUSED` 撞 `64` VGPR 悬崖。
+- **成立前提 (Assumptions)**: `e2a-live` 经 `verify-verdict` 校对新鲜度与无 VVL/VSync 污染；调试探针隔离在 `voxelc-debug-core` 与 `ProbeCommand`（冻结 `ClientCaptureService < 800L`，发布 JAR `0 B` 泄漏）。
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: `P3.3` 任一视觉预言机失败、Lane-4 `1% low`/主机 RT/GC/write-amp 显著退化于 `P3.2`、`ClientCaptureService >= 800L`、或 `P3.3` + `P3.4` 完整签收归档（届时自动解冻 `P3.5`）时触发重审。

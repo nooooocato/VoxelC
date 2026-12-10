@@ -1,0 +1,8 @@
+{
+  "track_id": "voxel_lod_pyramid_antibaldness_and_mca_baker_u3_20261210",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-10T20:41:00+08:00",
+  "updated_at": "2026-12-10T20:41:00+08:00",
+  "description": "Track U3 ([DEC-20261210-01], [DEC-20261210-02]): Queued strictly after Track U2. Delivers the full 3D baked voxel pyramid LOD 1..4 (up to 512c Overworld or R_max Nether/End), expressive anti-baldness silhouettes, Band-2 focal zoom, and isolated offline .mca pre-baking: SectionMeta.lodAndFlags[10:8] nodeShift (16m..256m) + 64-tree solid/air super-node collapse + nodeFullOpaque8 watertightness, Porter-Duff directional projected-area anti-baldness (skyline h_max, 2.5x structures, canopy tau, night emissive MAX, quantized BiomePalette), <=4,096-slot 2-stage focal zoom cone (0 zoom holes), Windows-11-safe single-writer batched 256m .vclod v5 FFM mmap store (cached off-heap LZ4 decode + quiescence-fenced close, 2m <=256c), and Jar-in-Jar pure-JDK headless child-JVM .mca pre-baker writing .vclod-inbox batches."
+}

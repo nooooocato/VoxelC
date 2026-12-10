@@ -1,8 +1,10 @@
 {
   "track_id": "frapi_ctm_hybrid_and_stream1_tier_a_20261208",
   "type": "feature",
-  "status": "new",
+  "status": "superseded",
+  "superseded_by": "band1_live_optical_lod_and_focal_zoom_u2_20261210, frapi_ctm_mod_ecosystem_u4_20261210",
+  "retirement_note": "Unbundled and superseded before implementation by [DEC-20261210-01] and [DEC-20261210-02]: Micro-LOD / RASTER_MICRO_CUTOUT / V3 Sidecar retirement moved to Track U2; Fabric FRAPI / Continuity CTM / Stream 1 Tier A / .ktx2 JFA moved to Track U4.",
   "created_at": "2026-12-08T14:15:00+08:00",
-  "updated_at": "2026-12-08T16:37:00+08:00",
+  "updated_at": "2026-12-10T20:32:00+08:00",
   "description": "P3.5 ([DEC-20261208-02]): executes after P3 world_streaming_lod_v4_20261203. Consumes P3's 18^3 ±1-halo COW VoxelSectionSnapshot (SnapshotBlockView implements BlockAndTintGetter, zero RenderSectionRegion dependency) and BlockStateDescriptorTable.requiresFrapiEmit O(1) fast-path bit to deliver Continuity CTM & FRAPI hybrid Stream 0/1 compatibility, SpriteSourceEnumerator CTM .ktx2 pre-caching, and Stream 1 GeneralQuad Tier A promotion (bake-time-promoted-only materialId>0 rule, raster_larrabee:174 bakedLight/MacroMask decoupling, NON_AFFINE->Tier B guard, and emissive overlay precedence)."
 }

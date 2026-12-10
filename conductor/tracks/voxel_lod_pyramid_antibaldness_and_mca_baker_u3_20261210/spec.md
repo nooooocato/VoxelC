@@ -1,0 +1,78 @@
+# Specification: Track U3 — `3D` Voxel Pyramid `LOD 1..4` (`≤ 512c`), Anti-Baldness Silhouettes, Zoom Cone & Isolated Child-JVM `.mca` Pre-Baker
+
+**Track ID:** `voxel_lod_pyramid_antibaldness_and_mca_baker_u3_20261210`  
+**Track Type:** Feature & Horizon Infrastructure  
+**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-02]`, `[DEC-20261210-01]`, `[DEC-20261210-02]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
+**Prerequisite Baseline:** Completed & signed-off `Track U1` and `Track U2`.  
+**Priority:** **Track U3** — Executes strictly after `Track U2` and ahead of `Track U3.5` (`Stream 3` `512–2048c`).
+
+---
+
+## 1. Overview
+Track `U3` scales VoxelC's 3D baked voxel horizon (`100% Stream 0`, `0` Stream-1 quads) cleanly to **`512` chunks (`8.2 km`)** inside the existing **`128 MiB` Stream-0 pool** without losing distant architectural silhouettes, forest canopies, or night village glow, while moving heavy `.mca` offline pre-baking into an isolated headless pure-JDK child JVM so the live game JVM never suffers G1GC `1% low` stalls.
+
+---
+
+## 2. Functional Requirements
+
+### FR-1: Scaled Octree Super-Nodes (`nodeShift[10:8]`, `LOD 1..4`) & `4×4×4` Solid/Air Collapse
+1. **GPU Super-Node Decoding (`0 B` Struct Growth, `+0` VGPR on `BLIT_VOXEL`)**:
+   - Wire `SectionMeta.lodAndFlags[10:8] = nodeShift (0..4)` across `SectionMetaLayout`, `VmaRegionArena`, and `quad_setup.slang` (`sectionExtent = float(16u << nodeShift)`), keeping `sectionCoord` in `16 m` units so `BLIT_VOXEL` requires zero `nodeShift` math.
+   - Activate `LOD 1` (`2 m`, `16 m³` `n=0` 1-chunk `RD` collar + `32 m³` `n=1` interior/zoom), `LOD 2` (`4 m`, `64 m³` `n=2`), `LOD 3` (`8 m`, `128 m³` `n=3`), and `LOD 4` (`16 m`, `256 m³` `n=4` up to `512c`, or `R_max` in Nether/End) with proportional `topDrop4 = float(d) * float(1u << (cellShift - 4u))` preserving exact `1 m` (`0..15 m`) vertical roof/ridge height at `LOD 4`.
+2. **Restricted Octree Partition, Recursive Watertightness & 64-Tree Collapse**:
+   - Generalize `octantFullOpaque8` to `nodeFullOpaque8` (`1 B/node`: bit `q = 1` iff all 8 child octants are `0xFF`) across `2×2×2` folding and `4×4×4` (`16 m → 64 m → 256 m`) super-node solid/air collapse (buried solid rock and empty sky collapse to `0` GPU slots & `0 B` disk).
+   - Transition parent↔child nodes atomically via `Track U1`'s `VmaRegionArena.commitNodeSwap` (`0` overlap Z-fighting, `0` sky moats) with all-6-face closed-hull + downward skirts on exposed rims.
+
+### FR-2: Porter-Duff Feature-Preserving Anti-Baldness Aggregation (`LOD 2..4`, `0` Extra ABI Bits)
+Replace volume-averaging attenuation (`solidFill >= 0.25`) during `LOD 1 → 2 → 3 → 4` `2×2×2` rollup with four feature-preserving operators:
+1. **Skyline Max-Envelope**: Propagate $h_{\max}(\text{parent}) = \max_{c \in 2^3} h_{\max}(c)$ into `topDrop4` (`1 m` exact through `LOD 4`) so ridges, spires, and roofs never shrink.
+2. **Directional Projected-Area Opacity $(\alpha_{XZ}, \alpha_Y)$ (Porter-Duff Over)**: Stack children via $\alpha_{\text{stack}} = \alpha_{\text{front}} + (1 - \alpha_{\text{front}})\alpha_{\text{back}}$ averaged over perpendicular faces so `1 m`-thick castle walls (`\alpha_{XZ} = 100%`) survive through `LOD 4`.
+3. **Semantic Survival Floors & Vote Boosts (`BlockStateDescriptorTable`)**:
+   - Structures (`STRUCTURE / GLASS / ROOF`): survive at $\max(\alpha_{XZ}, \alpha_Y) \ge 0.12$ with `2.5×` material vote boost (`MAT_CLASS_GLASS` retained).
+   - Tree Canopies (`FOLIAGE_CANOPY`): optical survival $1 - e^{-\Sigma/\text{slice}} \ge \tau_L$ with $\tau_{1..4} = \{0.22, 0.18, 0.14, 0.10\}$, tagged `MAT_CLASS_FOLIAGE` + `porosityAo2`.
+   - Night Lights (`EMISSIVE`, `emit >= 8`): pure `MAX` propagation into `QuadData.word0[26:23]` (`blk4`) so distant villages and lava glow at night.
+   - Dust-Speck Suppression: prune isolated non-boundary, non-structure, non-emissive specks (`fill < 0.06`).
+4. **Quantized `BiomePalette` Anti-Overflow (`128 m³..256 m³` Nodes)**:
+   - Quantize CPU intern keys to 5-5-5 RGB (+ quantized flora alpha) for terrain and 4-4-4 tint + `waterDepth4` + `seabedLuma3` for water, falling back to nearest-ARGB L1 match at `256` entries instead of clobbering slot `255`.
+
+### FR-3: Two-Stage Band-2 Focal Zoom Cone (`<= 4,096` Extra GPU Slots, `0` Zoom Holes)
+- Drive Band-2 focal zoom strictly within the narrowed view cone by `px/cell <= 3.5` (using pyramid tile Y-envelopes, `0` new `Set 0` readback buffers), hard-capped at **`<= 4,096` extra GPU slots (`<= 8 MiB` Stream-0)**:
+  - **Stage 1 (`1–2` frames)**: Promote visible zoomed frustum cone to `LOD 2` (`4 m / 64 m` nodes).
+  - **Stage 2 (`2–4` frames, `30–60 ms` SSD packed pages)**: Refine frontmost crosshair ridge patch to `LOD 1` (`2 m / 32 m`, `nodeShift = 1`).
+- **Strict Zero-Hole Zoom Invariant**: Coarse parents remain resident on GPU until replacement children finish uploading and swap atomically via `commitNodeSwap`; refine strictly front-to-back (never placing coarse `LOD 4` in front of a finer `LOD 2` patch without vertical rim sealing); if fine tiers are absent on disk, stay at the finest available tier with zero synchronous stalls.
+
+### FR-4: Windows-11-Safe `.vclod` v5 Batched `256 m` Pyramid Store (`0 B` Band-2 Java Heap)
+- **Batched `256 m` Pack Format**: Group entries into `256 m` per-level pack pages with shared page palettes (eliminating per-`16 m` 20 B header bloat), 28 B header splitting **`u16 formatVersion = 5 | u16 geometryEpoch`** (hard-drop on topology fixes) + **`i64 opticalPolicyHash`** (`STALE` soft-serve + background rebake), per-section `1 B` `octantFullOpaque8`, and per-page CRC32. Enforce disk budget policy: `2 m` baked `<= 256c` (`~68 MB` raw), `4..16 m` `<= 512c`. Replace silent drop at `MAX_DIRTY_RAM_REGIONS` with forced async backpressure flush.
+- **Zero-GC Off-Heap Windows 11 Mapping & Cache-Friendly Decompression**:
+  - Store fixed-size append-segmented pack files mapped via JDK 25 FFM `FileChannel.map(READ_WRITE, ..., Arena.ofShared())` with **the Game JVM as the sole pack-file writer** (no Windows `MoveFileEx` on mapped files, no cross-process mapped coherence races).
+  - Execute `arena.close()` strictly on the IO owner thread **after** an epoch/refcount quiescence fence acknowledged by the Render Thread (preventing native `memCopy`/JNI `EXCEPTION_ACCESS_VIOLATION`).
+  - Decompress LZ4 into a reusable **off-heap cached IO scratch buffer** and perform `MaterialKey -> runtimeId` remapping there before a single contiguous `memcpy` into NVIDIA Write-Combined `RingStagingBelt` (`0 B` Java heap).
+- **In-Game Incremental Seeding**: Live `LOD 0` workers emit `LOD 1` seeds from the same `26.8 KB` L2 IR (`+5–10%` worker cost); `vclod-io` rolls up `LOD 2..4` parents incrementally bottom-up.
+
+### FR-5: Isolated Headless Pure-JDK Child-JVM `.mca` Pre-Baker (`voxelc-adapter`, `0` New Modules)
+- **Production Fabric Jar-in-Jar Packaging Support**: Resolve nested `voxelc-core` / `voxelc-api` JARs from `FabricLoader` `ModContainer` / `CodeSource`, extract hash-named copies to `<gameDir>/voxelc/baker/`, and construct an explicit `-cp` (including runtime `lz4`/`slf4j`/`joml`) invoking a pure-core baker entrypoint (`0` `net.minecraft.*` / Fabric boot).
+- **Process & GC Isolation**: Launch via `ProcessHandle.current().info().command()` with `-Xmx2G`, ParallelGC, default **`3` threads** (configurable, cap `4`) at `Thread.MIN_PRIORITY`, and a parent-PID watchdog. Export a modset/resource-pack-hash-bound `BakeDictionary.bin` (keyed by `name[props]`, including swamp/dark-forest grass & biome blending) at runtime.
+- **Torn-Read Safety & Inbox Adoption**: Read `.mca` files read-only (verifying `xPos/zPos`, tolerating torn sectors/zlib failures, filtering `DataVersion` with live backfill for un-upgraded legacy chunks, skipping active `serverRd + 4` open regions). Write baked batches to **immutable `.vclod-inbox` files** that the Game JVM IO thread validates and appends safely into its mapped pack segments. Expose explicit world-select/menu trigger with progress bar, resume, and cancel; fall back to 1-thread pause-only baking if subprocess launch is blocked.
+
+---
+
+## 3. Non-Functional Requirements
+- **8 GB GPU Budgets (`<= 512c`)**: Stream-0 fits cleanly inside existing `128 MiB` pool (`~32–48 MiB` active at `512c`); `QUAD_SETUP <= 48` live / `<= 76` ptxas (`<= 3,000` SPIR-V insts); `BLIT_VOXEL <= 56` live VGPRs (`+0` VGPRs from `nodeShift`); `RASTER_TRANSLUCENT <= 64` live; `0 B LocalMem` & `0/0` spills.
+- **Host & OS Hygiene**: `0 B` Java heap per loaded Band-2 tile; `0` live-game G1GC stalls during offline `.mca` pre-bake; clean Windows 11 unmap & teardown (`<= 250 ms` on exit/reload); strict 8-module isolation (`0` 9th Gradle module, `0` disk I/O in `voxelc-core`), `jscpd < 3%`, `pmdBlocking` `0` violations.
+
+---
+
+## 4. Acceptance Criteria
+1. **L0 / L1 / L2 Gates**: `./gradlew build`, 8-module `npx jscpd < 3%`, `./gradlew repoAtlas`, and `./gradlew coverageReport` (`> 80%` Tier-1 coverage radar) pass. L0 tests verify `nodeFullOpaque8` collapse, Porter-Duff wall/tree/emissive survival, quantized `BiomePalette`, `.vclod` v5 round-trip + CRC + `geometryEpoch` vs `opticalPolicyHash`, Jar-in-Jar classpath builder, and quiescence-fenced unmap.
+2. **Lane-1 Headless GPU (`./gradlew gpuSmoke`)**: `0` VVL/SyncVal errors, `0` VMA leaks, `0/0` spills, `LocalMem == 0 B`.
+3. **Lane-2 Live VVL (`runClientVvl` + `e2a-run` + `ProbeCommand`)**: `0` holes/cracks across `LOD 0..4` up to `512c` (including `RD = 2, 4, 5, 12, 32` and Nether/End), expressive non-bald distant castles/villages/forests/night lights, and `0`-hole 2-stage Spyglass zoom refinement (`<= 4,096` extra slots).
+4. **Lane-3 SyncVal (`runClientSyncVal`)**: `0` `VoxelC::*` `SYNC-*` hazards.
+5. **Lane-4 VVL-Free Perf (`e2a-live` + Child-JVM `.mca` Bake Test)**: Verified `0` live-game GC/RT interference during child-JVM bake (and verified production Jar-in-Jar launch), SSD zoom latency `30–60 ms`, `<= 250 ms` exit teardown.
+6. **Mandatory User Visual Sign-Off**: Player signs off on `512c` distant villages/forests/mountains (non-bald, night glow, zero cracks), `RD = 2 / 4` visual tolerance, Spyglass zoom refinement, and offline `.mca` baker UX.
+
+---
+
+## 5. Out of Scope (Strictly Deferred)
+- `Stream 3` (`PRIM_STREAM_HORIZON_HF = 3u`) 2.5D smooth heightfield (`LOD 5..7`, `512–2048c`), `BLIT_HORIZON`, and Pack-0 aerial perspective -> **`Track U3.5`**.
+- Fabric FRAPI / Continuity CTM & `.ktx2` JFA -> **`Track U4`**.
+- Seed-based procedural distant world synthesis for ungenerated chunks -> Strictly out of `U`-series (ungenerated areas render clean fog).

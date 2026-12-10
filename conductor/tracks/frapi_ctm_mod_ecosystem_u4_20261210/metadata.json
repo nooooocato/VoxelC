@@ -1,0 +1,8 @@
+{
+  "track_id": "frapi_ctm_mod_ecosystem_u4_20261210",
+  "type": "feature",
+  "status": "new",
+  "created_at": "2026-12-10T20:47:00+08:00",
+  "updated_at": "2026-12-10T20:47:00+08:00",
+  "description": "Track U4 ([DEC-20261210-01], [DEC-20261210-02]): Queued strictly after Track U3.5 (clean mod-ecosystem remainder unbundled from archived P3.5 frapi_ctm_hybrid_and_stream1_tier_a_20261208). Delivers Fabric Rendering API (FRAPI) & Continuity CTM hybrid Stream 0/1 compatibility on U1's CowSectionSnapshot (< 800L) with main-thread COW BlockEntityRenderData capture & liveModelSet REQUIRES_FRAPI_EMIT detection, Stream 1 GeneralQuad bake-time-only Tier A promotion + raster_larrabee:174 MacroMask decoupling + warp-hoisted GeneralQuad loads, SpriteSourceEnumerator CTM .ktx2 pre-caching (shrinking TierATextureCoordinator < 800L), and the single .ktx2 encoder bump (albedo.a==0 JFA RGB dilation + getResourceStack texture_rules.json overlay merge)."
+}

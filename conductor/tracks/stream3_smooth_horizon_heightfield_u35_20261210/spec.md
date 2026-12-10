@@ -1,0 +1,69 @@
+# Specification: Track U3.5 — `Stream 3` 2.5D Smooth Horizon Heightfield (`LOD 5..7`, `512–2048c = 32.8 km`), Mountain Relief & Vegetated Canopy Optics
+
+**Track ID:** `stream3_smooth_horizon_heightfield_u35_20261210`  
+**Track Type:** Feature (Ultra-Horizon Rendering & Optics)  
+**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-02]`, `[DEC-20261207-04]`, `[DEC-20261210-01]`, `[DEC-20261210-02]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
+**Prerequisite Baseline:** Completed & signed-off `Track U1`, `Track U2`, and `Track U3` (`512c` 3D voxel pyramid green).  
+**Priority:** **Track U3.5** — Executes strictly after `Track U3` and ahead of `Track U4`.
+
+---
+
+## 1. Overview
+Beyond `512` chunks (`8.2 km` out to `2048` chunks = `32.8 km`), individual `16 m`/`32 m` cubes have 6 cardinal normals that flatten mountain slopes into stairstep blocks (`1.00–1.61×` sunlit contrast) while individual trees fall below Nyquist (`0.3–0.6 px`). Track `U3.5` activates VoxelC's already-reserved **`PRIM_STREAM_HORIZON_HF = 3u`** (`VisBuffer64`) to render **`LOD 5..7`** as a **2.5D Smooth Horizon Heightfield** directly inside the unified `VisBuffer64` + infinite `revZ24` + `CanvasSurface` pipeline—delivering `6.46×` sunlit mountain relief, `16–32 km` mountain cast shadows, velvety procedural canopy feel, `32.8 km` night city glow, ocean Fresnel continuity, and Pack-0 aerial perspective at **`~0.10–0.18 ms`** on GTX 1070 with **`+0` VGPRs on `BLIT_VOXEL`** and **zero Distant-Horizons-style dual shaders**.
+
+---
+
+## 2. Functional Requirements
+
+### FR-1: `VisBuffer64` `Stream 3`, `TileMeta` / Indirect Dispatch Expansion & `RenderGraph` Pass Placement
+1. **Exact `26-bit` Geometry Key & Buffer Wiring**:
+   - Activate `PRIM_STREAM_HORIZON_HF = 3u` (`v2_types.slang:10`) with exact `26-bit` `VisBuffer64` payload: **`ring:2 | layer:1 | triHalf:1 | cellX:11 (0..2047) | cellZ:11 (0..2047)`** (`12` bits reserved; zero `6-bit` barycentric stair-stepping—`BLIT_HORIZON` re-intersects the winning triangle in full FP32).
+   - Assign **`kTileFlagHasHorizon = 0x10000000u` (bit 28)** in `uTileTotalCounts` (shrinking `kTileCountMask = 0x0FFFFFFFu` and updating `debug_blit.slang:155`), assign **`TILE_META_FLAG_HAS_HORIZON` (bit 5)** in `TileMeta.word0`, guard `UNIFORM_VOXEL_PRIM` in `tile_classify.slang:151` with `&& !hasHorizon` (and `:142` with `&& !hasHorizon`), expand `ViewportSizing` & `clear.slang` to `3L * totalTiles8x8 * 16 B` (`uTileMeta`, `+0.90 MiB` @ 1440p) and `(9L + hiZMips) * 16 B` (`uIndirectArgs`, `+16 B`), add explicit `stream == 3u` branches in `debug_blit.slang` (preventing OOB `uSectionMetas` reads), and register `uHorizon*` in `VulkanFrameDescriptorBinder`.
+2. **Exact Pass Sequence & `Set 1` Push-Descriptor Isolation (`0` `Set 0` Shifts)**:
+   - Bind all `Stream 3` clipmaps strictly via **`Set 1` Push Descriptors** (`0` Set-0 shifts; `RuntimeResourceStateTracker` elides both passes cleanly at `0.00 ms` / `0 B` VRAM when `HORIZON_MAX_DISTANCE <= 512` or in ceiling dimensions like the Nether).
+   - **`STREAM3_HORIZON_TRACE`**: Executes strictly **after `phase2_hiz_build` and before `tile_classify`** (never polluting Hi-Z). Traces only `VisBuffer64 == EMPTY` sky pixels (`0` VisBuffer atomics), emits 1 coalesced `InterlockedOr(uTileTotalCounts[tile32], kTileFlagHasHorizon)` per `32×32` tile, treats `rayY(t_enter) <= H(t_enter)` at domain entry as an immediate vertical-skirt hit (preventing `512c` underground tunneling), and masks out active `LOD 0..4` and zoomed Band-2 column tiles (preventing Spyglass ghost-horizon fill behind arches/saddles).
+   - **`BLIT_HORIZON`**: Executes in `GBUFFER_RESOLVE` **before `env_sky_clouds` and `raster_translucent`**, writing **`uOutColor` and `uOutDepth = revZ`** (so 3D clouds and foreground water/glass occlude/blend accurately) and honoring `FRAME_FLAG_VANILLA_SOLID_FALLBACK`. **`BLIT_VOXEL` remains 100% untouched (`+0` VGPRs, `0` HF fetches)**.
+
+### FR-2: Coalesced `12 B` 4-Plane SoA + 4-Corner Dilated `MaxMip` + Radius-Corrected Toroidal Clipmaps
+1. **4 Hardware-Coalesced SoA Planes (`12 B/texel`) + Separate 4-Corner Dilated `MaxMip` + Optional Dual-Layer (`+4 B`)**:
+   - `uHorizonHeight` (`R16_UNORM`, `2 B`): `surfaceY16` (`[-64..+960 m]` @ `1/64 m`; `0` strictly `UNPOPULATED`, valid min height mapped `>= 1`).
+   - `uHorizonMaxMip` (`R16_UNORM` `Mip 0..11`, `+10.67 MiB / 2048² ring`): **`Mip 0` stores 4-corner dilated cell max `max(H[i,j], H[i+1,j], H[i,j+1], H[i+1,j+1])`** so grazing rays never skip peaks (sole 2 B plane touched by DDA and tilted-sun shadow march -> `6×` L2 hit rate).
+   - `uHorizonNormal` (`R8G8_SNORM`, `2 B`, Blit-only): pre-baked smooth `macroNormalOct16` (`6.46×` mountain contrast at 25° sun).
+   - `uHorizonAlbedoMeta` (`R32_UINT`, `4 B`, Blit-only): `[23:0]` unbaked `albedoRgb8` | `[26:24]` `pbrClass3` (`ROCK, WATER, FOLIAGE, SNOW_ICE, GLASS_STRUCT, EMISSIVE_LAVA, SAND, GRASS_DIRT`) | `[30:27]` `emissive4` (`0..15` max-pooled night cities/lava) | `[31]` `dualLayerValid`.
+   - `uHorizonReliefShadow` (`R32_UINT`, `4 B`): `[7:0]` `eastHorizon8` | `[15:8]` `westHorizon8` | `[19:16]` `canopyDensity4` (on `WATER`: quadratic `waterDepth4`) | `[23:20]` `macroAo4` (on `WATER`: `seabedLuma4`) | `[27:24]` `canopyThickness4` (on `WATER`: `seabedHue2`) | `[31:28]` `skyLight4`.
+   - Optional `uHorizonDual` (`R32_UINT`, `+4 B` -> `16 B` Dual-Layer for End floating islands / overhangs): `[15:0] floorOrBottomY16 | [31:16] floorRgb565`.
+2. **Radius-Corrected Toroidal Clipmaps (`2.01 → 1.00 px/texel` All the Way to `32.8 km`)**:
+   - **`Epic 1024c`**: Ring `H0` only (`2048² @ 16 m`, radius `±16.4 km = ±1024c`) = **`58.7 MiB`** (`74.7 MiB` dual-layer).
+   - **`Vista 2048c`**: Ring `H0` + Ring `H1` (`2048² @ 32 m`, radius `±32.8 km = ±2048c`, allocated ONLY when `HORIZON_MAX_DISTANCE > 1024`) = **`117.3 MiB`** (`149.3 MiB` dual-layer).
+
+### FR-3: Grand Sunlit Relief, Vegetated Canopy Feel, Pack-0 Aerial Perspective & Zero-DH ShaderPack SPI
+- **Compute-Safe Vegetated Feel (`BLIT_HORIZON`)**: Band-limit procedural crown-dome micro-normal perturbation (`±15–25°`), inter-crown cavity micro-AO (`0.65–1.15×`), high canopy roughness (`0.90–0.95`), and foliage wrapped SSS strictly using **analytic `metersPerPixel = length(dPdx)`** from `invCamRelViewProj` (never fragment `fwidth()`) + integer-wrapped `voxelcWrapWorldPos` (zero shimmer or FP32 jitter at `32.8 km`).
+- **Pack-0 Aerial Perspective**: Implement analytical Rayleigh/Mie blue-shift and height-stratified atmospheric perspective strictly inside Pack-0's shading operator (never baked into `CanvasSurface.baseAlbedo` so Stage-3 packs keep clean albedo).
+- **ShaderPack Horizon Shadow SPI (`voxelc_api.slang`)**: Never pre-bake `(eastHorizon8, westHorizon8)` into `albedo/ao`. Expose **`voxelcSampleHorizonShadow(camRelPos, sunDir)`** (`O(1)` 1-tap from `east/westHorizon8` when `abs(sunDir.z) < 0.08`, automatic 8–12 tap 2D march on `2 B` `uHorizonHeight` `~0.05 ms` when packs tilt `sunPathRotation`). Dimension policy automatically disables `Stream 3` in the Nether.
+
+### FR-4: Zero-GC Incremental Column Bake, Toroidal Streaming & Fast Child-JVM HF `.mca` Mode
+- Live `LOD 0` meshers emit HF columns (`2–5 µs/chunk`, `< 1%` worker cost) from `SectionExtractScratch` into Windows-11-safe append-segmented FFM mmap HF tiles (`256²` texels, CRC32 + epoch, `0 B` Java heap; toroidal Elytra streaming `~90 KB/s`). Macro-normals and E-W horizon angles compute at mip/upload time from `3×3` neighborhoods.
+- Extend `Track U3`'s pure-JDK headless child-JVM `.mca` baker with a **fast HF-only mode** for `512–2048c` reading only NBT `Heightmaps` + top section palette (`0.3–0.5 ms/chunk` -> `~16–27 min` on 4 threads for existing `2048c` `.mca`; ungenerated regions render clean aerial-perspective fog).
+
+---
+
+## 3. Non-Functional Requirements
+- **GP104 Silicon Ceilings (1440p)**: `BLIT_VOXEL` **`+0` VGPRs** (`<= 56` live, `<= 162` branches); `STREAM3_HORIZON_TRACE` & `BLIT_HORIZON` register-only stackless DDA (`~34–42` live VGPRs, `0 B LocalMem`, `0/0` spills, combined `~0.10–0.18 ms`); total 8 GB GPU VRAM `~800 MiB` (`1024c`) / `~858 MiB` (`2048c`).
+- **Disk & Host Budgets**: `16 m` `1024c` HF `~27 MB` LZ4 (`+27 MB` for `32 m` `2048c` -> total `~200–400 MB` across entire `2048c` cache); `0 B` Java heap; strict 8-module isolation, `jscpd < 3%`, `pmdBlocking` `0` violations.
+
+---
+
+## 4. Acceptance Criteria
+1. **L0 / L1 / L2 Gates**: `./gradlew build`, 8-module `npx jscpd < 3%`, `./gradlew repoAtlas`, and `./gradlew coverageReport` (`> 80%` Tier-1 coverage radar) pass. L0/L1 tests verify `26-bit` Stream-3 payload round-trip, `uTileTotalCounts` bit 28 / `TileMeta` bit 5 / `3× uTileMeta` / `9+hiZMips uIndirectArgs`, 4-corner dilated `MaxMip` grazing-ridge hits, `debug_blit` Stream-3 safety, and `BLIT_VOXEL +0 VGPR`.
+2. **Lane-1 Headless GPU (`./gradlew gpuSmoke`)**: `0` VVL/SyncVal errors, `0` VMA leaks, `0/0` spills, `LocalMem == 0 B`.
+3. **Lane-2 Live VVL + `512c` Voxel↔HF Oracles (`runClientVvl` + `e2a-run` + `ProbeCommand`)**: `0` `512c` underground tunneling slivers, `0` Spyglass zoom ghost-horizon artifacts behind carved peaks/arches, `0` ocean specular/color cliffs across `512c`, verified `1024c` & `2048c` smooth sunlit mountain relief, `16–32 km` shadows, vegetated canopy texture, night cities, and Nether auto-fallback.
+4. **Lane-3 SyncVal (`runClientSyncVal`)**: `0` `VoxelC::*` `SYNC-*` hazards across `STREAM3_HORIZON_TRACE -> tile_classify -> BLIT_HORIZON -> env_sky_clouds -> raster_translucent`.
+5. **Lane-4 VVL-Free Perf (`e2a-live`)**: `STREAM3_HORIZON_TRACE + BLIT_HORIZON <= 0.20 ms` @ 1440p on GTX 1070, total VRAM within budget, zero live-game GC impact.
+6. **Mandatory User Visual Sign-Off**: Player signs off on `1024c`/`2048c` majestic sunlit mountains, vegetated canopy feel, `512c` seam & ocean reflection continuity, and Spyglass zoom transition.
+
+---
+
+## 5. Out of Scope (Strictly Deferred)
+- Fabric FRAPI / Continuity CTM & `.ktx2` JFA -> **`Track U4`**.
+- Seed-based procedural noise synthesis for ungenerated chunks -> Future optional post-core plugin (ungenerated areas render clean aerial-perspective fog).
+- Stage-3 opt-in `voxelcSampleHorizonNormal` cross-fade inside `TILE_SURFACE_SHADE` -> **`Stage 3`**.

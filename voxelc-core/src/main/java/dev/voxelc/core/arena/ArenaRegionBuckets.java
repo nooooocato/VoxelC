@@ -1,5 +1,6 @@
 package dev.voxelc.core.arena;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import java.util.Arrays;
 
 /**
@@ -23,9 +24,16 @@ public final class ArenaRegionBuckets {
         public final int rz;
         public int[] slots;
         public long[] packedPosLod;
+        public long[] nodeKeys;
         public int count;
         public int minSy;
         public int maxSy;
+        public int minOriginSx;
+        public int maxEndSx;
+        public int maxEndSy;
+        public int minOriginSz;
+        public int maxEndSz;
+        public int maxNodeShift;
         int activeIndex;
 
         RegionBucket(int rx, int rz, int activeIndex) {
@@ -33,24 +41,62 @@ public final class ArenaRegionBuckets {
             this.rz = rz;
             this.slots = new int[32];
             this.packedPosLod = new long[32];
-            this.minSy = Integer.MAX_VALUE;
-            this.maxSy = Integer.MIN_VALUE;
+            this.nodeKeys = new long[32];
+            resetBounds();
             this.activeIndex = activeIndex;
         }
 
-        int add(int slot, long packed, int sy) {
+        private void resetBounds() {
+            this.minSy = Integer.MAX_VALUE;
+            this.maxSy = Integer.MIN_VALUE;
+            this.minOriginSx = Integer.MAX_VALUE;
+            this.maxEndSx = Integer.MIN_VALUE;
+            this.maxEndSy = Integer.MIN_VALUE;
+            this.minOriginSz = Integer.MAX_VALUE;
+            this.maxEndSz = Integer.MIN_VALUE;
+            this.maxNodeShift = 0;
+        }
+
+        /** Returns node extent in meters ({@code 16 << nodeShift}) for bucket slot index {@code idx}. */
+        public int nodeExtentMeters(int idx) {
+            return PackedNodeKey.extentMeters(nodeKeys[idx]);
+        }
+
+        int add(int slot, long packed, long nodeKey, int sx, int sy, int sz) {
             int pos = count;
             if (pos >= slots.length) {
                 int newCap = slots.length * 2;
                 slots = Arrays.copyOf(slots, newCap);
                 packedPosLod = Arrays.copyOf(packedPosLod, newCap);
+                nodeKeys = Arrays.copyOf(nodeKeys, newCap);
             }
             slots[pos] = slot;
             packedPosLod[pos] = packed;
+            nodeKeys[pos] = nodeKey;
             count = pos + 1;
+            expandBounds(sx, sy, sz, PackedNodeKey.nodeShift(nodeKey));
+            return pos;
+        }
+
+        private void expandBounds(int sx, int sy, int sz, int shift) {
+            int extSec = 1 << shift;
             if (sy < minSy) minSy = sy;
             if (sy > maxSy) maxSy = sy;
-            return pos;
+            if (sx < minOriginSx) minOriginSx = sx;
+            if (sx + extSec > maxEndSx) maxEndSx = sx + extSec;
+            if (sy + extSec > maxEndSy) maxEndSy = sy + extSec;
+            if (sz < minOriginSz) minOriginSz = sz;
+            if (sz + extSec > maxEndSz) maxEndSz = sz + extSec;
+            if (shift > maxNodeShift) maxNodeShift = shift;
+        }
+
+        void recomputeBounds() {
+            resetBounds();
+            for (int i = 0; i < count; i++) {
+                long nk = nodeKeys[i];
+                expandBounds(PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk),
+                        PackedNodeKey.originSectionZ(nk), PackedNodeKey.nodeShift(nk));
+            }
         }
     }
 
@@ -108,11 +154,19 @@ public final class ArenaRegionBuckets {
         return activeBuckets;
     }
 
+    RegionBucket bucketForSlot(int slot) {
+        return (slot >= 0 && slot < slotToBucket.length) ? slotToBucket[slot] : null;
+    }
+
     void addPrimarySlot(int slot, long packed, int sx, int sy, int sz) {
+        addPrimarySlot(slot, packed, PackedNodeKey.packLod0(sx, sy, sz), sx, sy, sz);
+    }
+
+    void addPrimarySlot(int slot, long packed, long nodeKey, int sx, int sy, int sz) {
         int rx = sx >> REGION_SHIFT;
         int rz = sz >> REGION_SHIFT;
         RegionBucket bucket = getOrCreateBucket(rx, rz);
-        int pos = bucket.add(slot, packed, sy);
+        int pos = bucket.add(slot, packed, nodeKey, sx, sy, sz);
         slotToBucket[slot] = bucket;
         slotInBucketPos[slot] = pos;
     }
@@ -123,6 +177,7 @@ public final class ArenaRegionBuckets {
             return;
         }
         int pos = slotInBucketPos[slot];
+        long removedNk = pos >= 0 ? bucket.nodeKeys[pos] : 0L;
         slotToBucket[slot] = null;
         slotInBucketPos[slot] = -1;
         int lastPos = --bucket.count;
@@ -130,10 +185,13 @@ public final class ArenaRegionBuckets {
             int movedSlot = bucket.slots[lastPos];
             bucket.slots[pos] = movedSlot;
             bucket.packedPosLod[pos] = bucket.packedPosLod[lastPos];
+            bucket.nodeKeys[pos] = bucket.nodeKeys[lastPos];
             slotInBucketPos[movedSlot] = pos;
         }
         if (bucket.count == 0) {
             removeBucket(bucket);
+        } else if (PackedNodeKey.nodeShift(removedNk) == bucket.maxNodeShift && bucket.count <= 64) {
+            bucket.recomputeBounds();
         }
     }
 

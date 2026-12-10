@@ -1,10 +1,11 @@
 package dev.voxelc.core.arena;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import java.util.Arrays;
 
 /**
- * Zero-allocation primitive open-addressing hash map from packed section coordinates {@code (sx, sy, sz)}
- * to resident {@code sectionSlot} ({@code -1} when absent).
+ * Zero-allocation primitive open-addressing hash map from 55-bit {@link NodeKey} (or {@code LOD 0}
+ * section coordinates) to resident {@code sectionSlot} ({@code -1} when absent).
  */
 final class SectionSlotIndex {
 
@@ -28,15 +29,11 @@ final class SectionSlotIndex {
     }
 
     static long pack(int sx, int sy, int sz) {
-        long px = ((long) sx & 0x3FFFFFL) << 42;
-        long pz = ((long) sz & 0x3FFFFFL) << 20;
-        long py = (long) sy & 0xFFFFFL;
-        long packed = px | pz | py;
-        return packed == EMPTY ? EMPTY + 1L : packed;
+        return PackedNodeKey.packLod0(sx, sy, sz);
     }
 
-    int getSlot(int sx, int sy, int sz) {
-        long k = pack(sx, sy, sz);
+    int getSlot(long nodeKey) {
+        long k = normalizeKey(nodeKey);
         int idx = mix(k) & mask;
         while (true) {
             long cur = keys[idx];
@@ -50,11 +47,15 @@ final class SectionSlotIndex {
         }
     }
 
-    void put(int sx, int sy, int sz, int slot) {
+    int getSlot(int sx, int sy, int sz) {
+        return getSlot(PackedNodeKey.packLod0(sx, sy, sz));
+    }
+
+    void put(long nodeKey, int slot) {
         if (size >= resizeThreshold) {
             rehash(keys.length << 1);
         }
-        long k = pack(sx, sy, sz);
+        long k = normalizeKey(nodeKey);
         int idx = mix(k) & mask;
         while (true) {
             long cur = keys[idx];
@@ -72,8 +73,12 @@ final class SectionSlotIndex {
         }
     }
 
-    void remove(int sx, int sy, int sz) {
-        long k = pack(sx, sy, sz);
+    void put(int sx, int sy, int sz, int slot) {
+        put(PackedNodeKey.packLod0(sx, sy, sz), slot);
+    }
+
+    void remove(long nodeKey) {
+        long k = normalizeKey(nodeKey);
         int idx = mix(k) & mask;
         while (true) {
             long cur = keys[idx];
@@ -87,6 +92,14 @@ final class SectionSlotIndex {
             }
             idx = (idx + 1) & mask;
         }
+    }
+
+    void remove(int sx, int sy, int sz) {
+        remove(PackedNodeKey.packLod0(sx, sy, sz));
+    }
+
+    private static long normalizeKey(long nodeKey) {
+        return nodeKey == EMPTY ? EMPTY + 1L : nodeKey;
     }
 
     void clear() {
@@ -104,12 +117,12 @@ final class SectionSlotIndex {
         int slice = dimXz * dimXz;
         for (int i = 0; i < keys.length; i++) {
             long k = keys[i];
-            if (k == EMPTY || values[i] != targetValueMatch) {
+            if (k == EMPTY || values[i] != targetValueMatch || PackedNodeKey.nodeShift(k) != 0) {
                 continue;
             }
-            int sx = (int) (k >> 42);
-            int sz = (int) ((k << 22) >> 42);
-            int sy = (int) ((k << 44) >> 44);
+            int sx = PackedNodeKey.nx(k);
+            int sz = PackedNodeKey.nz(k);
+            int sy = PackedNodeKey.ny(k);
             int lx = sx - winMinX;
             int ly = sy - winMinY;
             int lz = sz - winMinZ;

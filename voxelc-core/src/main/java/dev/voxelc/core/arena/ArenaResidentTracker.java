@@ -1,6 +1,7 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import java.util.Arrays;
 import java.util.Objects;
@@ -36,6 +37,7 @@ final class ArenaResidentTracker {
     // Dense primary arrays compacted to [0 .. residentCount - 1] via O(1) swap-remove.
     private final int[] activeSlots;
     private final long[] activePackedPosLod;
+    private final long[] activeNodeKeys;
     private final int[] activeLastUsedFrame;
     private final int[] slotToDenseIdx;
     private int residentCount;
@@ -44,6 +46,7 @@ final class ArenaResidentTracker {
 
     // Flat per-slot primitive arrays indexed by ownerSlot [0 .. maxSections - 1].
     private final long[] slotPackedPosLod;
+    private final long[] slotNodeKey;
     private final byte[] slotKind;
     private final int[] slotPrimaryOwner;
     private final int[] slotVoxelOffset;
@@ -69,11 +72,13 @@ final class ArenaResidentTracker {
         this.regionBuckets = new ArenaRegionBuckets(maxSections);
         this.activeSlots = new int[maxSections];
         this.activePackedPosLod = new long[maxSections];
+        this.activeNodeKeys = new long[maxSections];
         this.activeLastUsedFrame = new int[maxSections];
         this.slotToDenseIdx = new int[maxSections];
         Arrays.fill(this.slotToDenseIdx, -1);
 
         this.slotPackedPosLod = new long[maxSections];
+        this.slotNodeKey = new long[maxSections];
         this.slotKind = new byte[maxSections];
         this.slotPrimaryOwner = new int[maxSections];
         Arrays.fill(this.slotPrimaryOwner, -1);
@@ -108,6 +113,8 @@ final class ArenaResidentTracker {
     boolean containsKey(VmaRegionArena.SectionKey key) { return slotIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0; }
     boolean containsSection(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz) >= 0; }
     int findSectionSlot(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz); }
+    int findNodeSlot(long nodeKey) { return slotIndex.getSlot(nodeKey); }
+    long nodeKeyAtSlot(int slot) { return slotNodeKey[slot]; }
     int voxelOffsetAt(int primarySlot) { return slotVoxelOffset[primarySlot]; }
     int voxelCountAt(int primarySlot) { return slotVoxelCount[primarySlot]; }
     int generalOffsetAt(int primarySlot) { return slotGeneralOffset[primarySlot]; }
@@ -115,6 +122,7 @@ final class ArenaResidentTracker {
 
     void recordUpload(
             VmaRegionArena.SectionKey key,
+            long nodeKey,
             int sectionSlot,
             int voxelOffset,
             int voxelCount,
@@ -126,7 +134,7 @@ final class ArenaResidentTracker {
             SectionMetaLayout.SectionMeta[] continuationMetas,
             long frameIndex,
             short visibilityMask) {
-        int prevSlot = slotIndex.getSlot(key.sx(), key.sy(), key.sz());
+        int prevSlot = slotIndex.getSlot(nodeKey);
         if (prevSlot >= 0) {
             removePrimarySlotInternal(prevSlot, false);
         }
@@ -134,17 +142,21 @@ final class ArenaResidentTracker {
 
         long packed = packPosLod(key.sx(), key.sy(), key.sz(), lodLevel);
         int frame32 = (int) frameIndex;
-        slotIndex.put(key.sx(), key.sy(), key.sz(), sectionSlot);
-        opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
+        slotIndex.put(nodeKey, sectionSlot);
+        if (PackedNodeKey.nodeShift(nodeKey) == 0) {
+            opaqueEmptyIndex.remove(nodeKey);
+        }
 
         int denseIdx = residentCount++;
         activeSlots[denseIdx] = sectionSlot;
         activePackedPosLod[denseIdx] = packed;
+        activeNodeKeys[denseIdx] = nodeKey;
         activeLastUsedFrame[denseIdx] = frame32;
         slotToDenseIdx[sectionSlot] = denseIdx;
-        regionBuckets.addPrimarySlot(sectionSlot, packed, key.sx(), key.sy(), key.sz());
+        regionBuckets.addPrimarySlot(sectionSlot, packed, nodeKey, key.sx(), key.sy(), key.sz());
 
         slotPackedPosLod[sectionSlot] = packed;
+        slotNodeKey[sectionSlot] = nodeKey;
         slotKind[sectionSlot] = KIND_PRIMARY;
         slotPrimaryOwner[sectionSlot] = sectionSlot;
         slotVoxelOffset[sectionSlot] = voxelOffset;
@@ -162,6 +174,7 @@ final class ArenaResidentTracker {
         for (int i = 0; i < safeCont.length; i++) {
             int cs = safeCont[i];
             slotPackedPosLod[cs] = packed;
+            slotNodeKey[cs] = nodeKey;
             slotKind[cs] = KIND_CONTINUATION;
             slotPrimaryOwner[cs] = sectionSlot;
             slotVisibilityMasks[cs] = visibilityMask;
@@ -193,11 +206,12 @@ final class ArenaResidentTracker {
 
     private void removePrimarySlotInternal(int primarySlot, boolean removeFromIndex) {
         long packed = slotPackedPosLod[primarySlot];
+        long removedNk = slotNodeKey[primarySlot];
         int sx = unpackX(packed);
         int sy = unpackY(packed);
         int sz = unpackZ(packed);
         if (removeFromIndex) {
-            slotIndex.remove(sx, sy, sz);
+            slotIndex.remove(removedNk);
         }
 
         int denseIdx = slotToDenseIdx[primarySlot];
@@ -208,6 +222,7 @@ final class ArenaResidentTracker {
                 int movedSlot = activeSlots[lastIdx];
                 activeSlots[denseIdx] = movedSlot;
                 activePackedPosLod[denseIdx] = activePackedPosLod[lastIdx];
+                activeNodeKeys[denseIdx] = activeNodeKeys[lastIdx];
                 activeLastUsedFrame[denseIdx] = activeLastUsedFrame[lastIdx];
                 slotToDenseIdx[movedSlot] = denseIdx;
             }
@@ -244,6 +259,7 @@ final class ArenaResidentTracker {
         slotKind[slot] = KIND_FREE;
         slotPrimaryOwner[slot] = -1;
         slotPackedPosLod[slot] = 0L;
+        slotNodeKey[slot] = 0L;
         slotToMeta[slot] = null;
         slotVisibilityMasks[slot] = SectionVisibilityBuilder.ALL_VISIBLE;
     }
@@ -439,6 +455,23 @@ final class ArenaResidentTracker {
             Predicate<VmaRegionArena.SectionKey> inFrustumFn,
             ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
             int[] outSlots) {
+        return selectClockEvictionSlots(
+                slotContributionFn, protectedKey, null, 0, incomingLodLevel,
+                currentFrame, minIdleProtectionFrames, neededPoolUnits, inFrustumFn, chebyshevDistFn, outSlots);
+    }
+
+    int selectClockEvictionSlots(
+            IntUnaryOperator slotContributionFn,
+            VmaRegionArena.SectionKey protectedKey,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            int incomingLodLevel,
+            long currentFrame,
+            long minIdleProtectionFrames,
+            int neededPoolUnits,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
+            int[] outSlots) {
         int n = residentCount;
         if (n <= 0 || outSlots.length == 0) {
             return 0;
@@ -463,10 +496,14 @@ final class ArenaResidentTracker {
             for (int step = 0; step < steps; step++) {
                 int slot = activeSlots[cursor];
                 long packed = activePackedPosLod[cursor];
+                long nk = activeNodeKeys[cursor];
                 int lastUsed = activeLastUsedFrame[cursor];
                 cursor++;
                 if (cursor == n) {
                     cursor = 0;
+                }
+                if (isNodePinned(nk, pinnedNodeKeys, pinnedCount)) {
+                    continue;
                 }
                 int idle = curFrame32 - lastUsed;
                 if (idle < minIdle32) {
@@ -604,6 +641,18 @@ final class ArenaResidentTracker {
             }
         }
         return count;
+    }
+
+    private static boolean isNodePinned(long nodeKey, long[] pinnedNodeKeys, int pinnedCount) {
+        if (pinnedNodeKeys == null || pinnedCount <= 0) {
+            return false;
+        }
+        for (int i = 0; i < pinnedCount; i++) {
+            if (pinnedNodeKeys[i] == nodeKey) {
+                return true;
+            }
+        }
+        return false;
     }
 
     int[] evictionSlotScratch() {

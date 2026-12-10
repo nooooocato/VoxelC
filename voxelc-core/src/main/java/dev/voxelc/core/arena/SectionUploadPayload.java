@@ -1,6 +1,7 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import java.nio.ByteBuffer;
 import java.util.Objects;
@@ -43,7 +44,8 @@ public record SectionUploadPayload(
         short visibilityMask,
         SectionMetaLayout.Stream1Bounds stream1Bounds,
         SectionMetaLayout.Stream0LayoutHints stream0Hints,
-        int lodLevel
+        int lodLevel,
+        int nodeShift
 ) {
     public SectionUploadPayload {
         Objects.requireNonNull(key, "key");
@@ -52,9 +54,39 @@ public record SectionUploadPayload(
         stream1Bounds = stream1Bounds != null ? stream1Bounds : SectionMetaLayout.Stream1Bounds.EMPTY;
         stream0Hints = stream0Hints != null ? stream0Hints : SectionMetaLayout.Stream0LayoutHints.EMPTY;
         lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
+        nodeShift = Math.clamp(nodeShift, 0, PackedNodeKey.MAX_NODE_SHIFT);
     }
 
-    /** Backward-compatible constructor defaulting {@code lodLevel = 0}. */
+    /** Returns the canonical 55-bit {@link NodeKey} identifying this upload's octree node and extent. */
+    public long nodeKey() {
+        return PackedNodeKey.fromSection(nodeShift, key.sx(), key.sy(), key.sz());
+    }
+
+    /** Backward-compatible constructor defaulting {@code nodeShift = 0}. */
+    public SectionUploadPayload(
+            VmaRegionArena.SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            ByteBuffer generalLodSidecars,
+            int generalQuadCount,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds,
+            SectionMetaLayout.Stream0LayoutHints stream0Hints,
+            int lodLevel
+    ) {
+        this(key, voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
+                lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
+                visibilityMask, stream1Bounds, stream0Hints, lodLevel, 0);
+    }
+
+    /** Backward-compatible constructor defaulting {@code lodLevel = 0, nodeShift = 0}. */
     public SectionUploadPayload(
             VmaRegionArena.SectionKey key,
             ByteBuffer voxelQuads,
@@ -74,7 +106,7 @@ public record SectionUploadPayload(
     ) {
         this(key, voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
                 lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
-                visibilityMask, stream1Bounds, stream0Hints, 0);
+                visibilityMask, stream1Bounds, stream0Hints, 0, 0);
     }
 
     /** Creates a fluent builder for {@link SectionUploadPayload}. */
@@ -105,6 +137,7 @@ public record SectionUploadPayload(
         private SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.Stream1Bounds.EMPTY;
         private SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.EMPTY;
         private int lodLevel;
+        private int nodeShift;
 
         private Builder(
                 VmaRegionArena.SectionKey key,
@@ -166,6 +199,11 @@ public record SectionUploadPayload(
             return this;
         }
 
+        public Builder nodeShift(int nodeShift) {
+            this.nodeShift = nodeShift;
+            return this;
+        }
+
         public SectionUploadPayload build() {
             return new SectionUploadPayload(
                     key, voxelQuads, voxelQuadCount,
@@ -173,7 +211,7 @@ public record SectionUploadPayload(
                     lightGrid, biomePalette,
                     hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                     visibilityMask, stream1Bounds, stream0Hints,
-                    lodLevel);
+                    lodLevel, nodeShift);
         }
     }
 }

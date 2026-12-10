@@ -29,6 +29,7 @@ public final class MacroCellAggregator {
     static final int FLAG_TRANSLUCENT_FLUID = 1 << 5;
     static final int FLAG_GLASS = 1 << 6;
     static final int FLAG_EXPOSED_WATER_TOP = 1 << 7;
+    static final int FLAG_TERRAIN_SOLID = 1 << 8;
 
     private static final ThreadLocal<MacroScratch> SCRATCH = ThreadLocal.withInitial(MacroScratch::new);
 
@@ -37,14 +38,15 @@ public final class MacroCellAggregator {
 
     /** Reusable flat primitive SoA grid for {@code LOD 1..3} ({@code <= 512} cells). */
     static final class MacroCellGridSoa {
-        final byte[] flags, porosityAo, emittedLight, topDrop4, exposedWaterTopSky;
+        final short[] flags;
+        final byte[] porosityAo, emittedLight, topDrop4, exposedWaterTopSky;
         final int[] topMat, sideMat, topArgb, sideArgb, volumeAlbedo;
         final float[] opacity, skyVis, fluidAlphaNorm, fluidLumaNorm;
         int cellsPerAxis, cellDim, lodLevel, maxEmittedLight;
         short visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
 
         MacroCellGridSoa(int maxCells) {
-            this.flags = new byte[maxCells];
+            this.flags = new short[maxCells];
             this.porosityAo = new byte[maxCells];
             this.emittedLight = new byte[maxCells];
             this.topDrop4 = new byte[maxCells];
@@ -67,7 +69,7 @@ public final class MacroCellAggregator {
             this.maxEmittedLight = 0;
             this.visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
             int total = cellsPerAxis * cellsPerAxis * cellsPerAxis;
-            Arrays.fill(flags, 0, total, (byte) 0);
+            Arrays.fill(flags, 0, total, (short) 0);
             Arrays.fill(emittedLight, 0, total, (byte) 0);
             Arrays.fill(exposedWaterTopSky, 0, total, (byte) 0);
         }
@@ -81,6 +83,7 @@ public final class MacroCellAggregator {
         boolean isTranslucentFluid(int i) { return (flags[i] & FLAG_TRANSLUCENT_FLUID) != 0; }
         boolean isGlass(int i) { return (flags[i] & FLAG_GLASS) != 0; }
         boolean hasExposedWaterTop(int i) { return (flags[i] & FLAG_EXPOSED_WATER_TOP) != 0; }
+        boolean isTerrainSolid(int i) { return (flags[i] & FLAG_TERRAIN_SOLID) != 0; }
         int topDrop4(int i) { return topDrop4[i] & 0xF; }
         int exposedWaterTopSky(int i) { return exposedWaterTopSky[i] & 0xF; }
         int emittedLight(int i) { return emittedLight[i] & 0xF; }
@@ -89,7 +92,7 @@ public final class MacroCellAggregator {
         void setCell(
                 int i, int cellFlags, int topM, int sideM, int topC, int sideC, int volAlbedo,
                 int ao, int emit, int drop4, int waterTopSky, float op, float sv, float fAlpha, float fLuma) {
-            flags[i] = (byte) cellFlags; topMat[i] = topM; sideMat[i] = sideM;
+            flags[i] = (short) cellFlags; topMat[i] = topM; sideMat[i] = sideM;
             topArgb[i] = topC; sideArgb[i] = sideC; volumeAlbedo[i] = volAlbedo;
             porosityAo[i] = (byte) (ao & 3); emittedLight[i] = (byte) (emit & 0xF);
             topDrop4[i] = (byte) (drop4 & 0xF); exposedWaterTopSky[i] = (byte) (waterTopSky & 0xF);
@@ -98,7 +101,7 @@ public final class MacroCellAggregator {
         }
 
         MacroVoxelDownsampler.MacroCell toRecord(int i) {
-            int f = flags[i] & 0xFF;
+            int f = flags[i] & 0xFFFF;
             if ((f & FLAG_SOLID) == 0 && (emittedLight[i] & 0xF) == 0) {
                 return MacroVoxelDownsampler.MacroCell.EMPTY;
             }
@@ -700,7 +703,8 @@ public final class MacroCellAggregator {
             }
         }
         float op = Math.clamp(solidFill * 1.25f, 0.5f, 1.0f);
-        int cellFlags = FLAG_SOLID | (topTinted ? FLAG_TOP_TINTED : 0) | (tinted ? FLAG_SIDE_TINTED : 0)
+        int cellFlags = FLAG_SOLID | FLAG_TERRAIN_SOLID
+                | (topTinted ? FLAG_TOP_TINTED : 0) | (tinted ? FLAG_SIDE_TINTED : 0)
                 | (splatted ? FLAG_FLORA_SPLATTED : 0);
         int maxY = hasExposed ? acc.solid.maxY : acc.maxSolidY;
         out.setCell(idx, cellFlags, topMat, sideMat,

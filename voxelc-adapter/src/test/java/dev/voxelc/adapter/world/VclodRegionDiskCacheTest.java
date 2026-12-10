@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -291,7 +292,8 @@ final class VclodRegionDiskCacheTest {
             assertNotNull(reader.findSectionInRam(coldKey, (byte) 2));
         }
 
-        // Verify far LOD >= 2 suppresses sealed zero-skylight caves (even with glow lichen) while keeping Nether/oceans.
+        // Verify far LOD >= 2 preserves caves/tunnels with maxSkyLight == 0 (never erasing caves/ravines)
+        // while still culling 100% buried solid rock to 0 quads.
         BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(4);
         b.set(1, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 0, 0xFF808080, 0f, 0f);
         b.set(2, BlockStateFlagBit.THIN_OVERLAY.mask(), 7, 0, 0.2f, 11, 0, 0xFF99BB88, 0.3f, 0.1f);
@@ -307,12 +309,21 @@ final class VclodRegionDiskCacheTest {
             }
         }
         byte[] zeroSkyLight = new byte[VoxelSectionSnapshot.HALO_VOLUME];
-        VoxelSectionSnapshot overworldSealedCave = new VoxelSectionSnapshot(
+        VoxelSectionSnapshot overworldCave = new VoxelSectionSnapshot(
                 0, -2, 0, 1L, 1L, false, 0x3F, true,
                 caveStates, zeroSkyLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
-        MacroVoxelDownsampler.DownsampledSection suppressed =
-                MacroVoxelDownsampler.downsampleSectionSnapshot(overworldSealedCave, 2, table, 0xFF45B040);
-        assertEquals(0, suppressed.quadCount(), "Sealed dark Overworld cave at LOD >= 2 must emit 0 floating quads");
+        MacroVoxelDownsampler.DownsampledSection caveOut =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(overworldCave, 2, table, 0xFF45B040);
+        assertTrue(caveOut.quadCount() > 0, "Dark Overworld cave/ravine at LOD >= 2 must preserve geometry");
+
+        int[] solidRockStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(solidRockStates, 1);
+        VoxelSectionSnapshot solidRock = new VoxelSectionSnapshot(
+                0, -2, 0, 1L, 1L, false, 0x3F, true,
+                solidRockStates, zeroSkyLight, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection buriedCulled =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(solidRock, 2, table, 0xFF45B040);
+        assertEquals(0, buriedCulled.quadCount(), "100% buried solid rock at LOD >= 2 must emit 0 quads");
 
         VoxelSectionSnapshot netherCavern = new VoxelSectionSnapshot(
                 0, 4, 0, 1L, 1L, false, 0x3F, false,

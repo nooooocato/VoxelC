@@ -425,6 +425,141 @@ final class ClipmapLodAndDownsamplerTest {
     }
 
     @Test
+    void macroSectionMesherEnforcesWatertightCrossLodBordersCavesShorelinesSkirtsAndDeepRockCulling() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        int stoneId = 1;
+        int grassId = 2;
+        int waterId = 3;
+        b.set(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0xFF808080, 0f, 0f);
+        b.set(grassId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 1.0f, 11, 12, 0xFF909090, 0f, 0f);
+        b.set(waterId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 0.74f, 20, 20, 0xBCAAAAAA, 0f, 0f);
+        BlockStateDescriptorTable table = b.build();
+
+        // 1. 45-deg slope border: 50% opaque halo (y=0..1 stone, y=2..3 air at x=16) must NOT cull +X face!
+        int[] slopeStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 4; y++) {
+                    slopeStates[VoxelSectionSnapshot.index(x, y, z)] = stoneId;
+                }
+            }
+            for (int y = 0; y < 2; y++) {
+                slopeStates[VoxelSectionSnapshot.index(16, y, z)] = stoneId;
+            }
+        }
+        VoxelSectionSnapshot slopeSnap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, slopeStates, skyLit, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection slopeLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                slopeSnap, 2, table, 0xFF45B040);
+        assertTrue(hasQuadWithDir(slopeLod2, QuadDirection.EAST),
+                "50% partial halo on 45-deg slope border must NOT cull +X macro face");
+
+        // 2. Deep underground cave with maxSkyLight == 0 must remain visible at LOD 2 & LOD 3!
+        int[] caveStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] zeroSky = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 4; y++) {
+                    caveStates[VoxelSectionSnapshot.index(x, y, z)] = stoneId;
+                }
+                for (int y = 12; y < 16; y++) {
+                    caveStates[VoxelSectionSnapshot.index(x, y, z)] = stoneId;
+                }
+            }
+        }
+        VoxelSectionSnapshot caveSnap = new VoxelSectionSnapshot(
+                0, 1, 0, 1L, 1L, false, 0x3F, true, caveStates, zeroSky, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        for (int lod = 2; lod <= 3; lod++) {
+            MacroVoxelDownsampler.DownsampledSection caveSec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                    caveSnap, lod, table, 0xFF45B040);
+            assertTrue(caveSec.quadCount() > 0, "Zero-skylight cave at LOD " + lod + " must NOT be erased");
+            assertTrue(caveSec.visibilityMask() != SectionVisibilityBuilder.NONE_VISIBLE);
+        }
+
+        // 3. Unloaded neighbor cliff border (residentCardinalMask == 0): must NOT erase cliff side walls!
+        int[] cliffStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 16; y++) {
+                    cliffStates[VoxelSectionSnapshot.index(x, y, z)] = stoneId;
+                }
+            }
+        }
+        VoxelSectionSnapshot unloadedCliffSnap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, 0, true, cliffStates, skyLit, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection cliffLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                unloadedCliffSnap, 2, table, 0xFF45B040);
+        assertTrue(hasQuadWithDir(cliffLod2, QuadDirection.EAST),
+                "Unloaded neighbor cliff border must retain exterior +X cliff walls");
+
+        // 4. Shoreline & 1-cell downward seam skirt: grass shore at y=4..7 (my=1), water in halo x=16 (y=0..7)
+        // plus air below at x=12..15, y=0..3 -> must emit +X shore wall AND 1-cell downward skirt at my=0!
+        int[] shoreStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                for (int y = 4; y < 8; y++) {
+                    shoreStates[VoxelSectionSnapshot.index(x, y, z)] = grassId;
+                }
+                if (x < 12) {
+                    for (int y = 0; y < 4; y++) {
+                        shoreStates[VoxelSectionSnapshot.index(x, y, z)] = stoneId;
+                    }
+                }
+            }
+            for (int y = 0; y < 8; y++) {
+                shoreStates[VoxelSectionSnapshot.index(16, y, z)] = waterId;
+            }
+        }
+        VoxelSectionSnapshot shoreSnap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, shoreStates, skyLit, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection shoreLod2 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                shoreSnap, 2, table, 0xFF45B040);
+        assertTrue(hasQuadAtCell(shoreLod2, QuadDirection.EAST, 3, 1),
+                "Water in halo must NOT cull +X shore wall");
+        assertTrue(hasQuadAtCell(shoreLod2, QuadDirection.EAST, 3, 0),
+                "Exposed macro shore/cliff rim at my=1 must emit 1-cell downward seam skirt at my=0");
+
+        // 5. Deeply buried 100% opaque stone across entire 18x18x18 halo -> 0 quads culled cleanly!
+        int[] buriedStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(buriedStates, stoneId);
+        VoxelSectionSnapshot buriedSnap = new VoxelSectionSnapshot(
+                0, 0, 0, 1L, 1L, false, 0x3F, true, buriedStates, zeroSky, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        for (int lod = 1; lod <= 3; lod++) {
+            MacroVoxelDownsampler.DownsampledSection buriedSec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                    buriedSnap, lod, table, 0xFF45B040);
+            assertEquals(0, buriedSec.quadCount(), "100% buried opaque rock at LOD " + lod + " must cull to 0 quads");
+            assertEquals(SectionVisibilityBuilder.NONE_VISIBLE, buriedSec.visibilityMask());
+        }
+    }
+
+    private static boolean hasQuadWithDir(MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir) {
+        for (int i = 0; i < sec.quadCount(); i++) {
+            QuadData q = QuadData.unpack(sec.packedVoxelQuads()[i * 2], sec.packedVoxelQuads()[i * 2 + 1]);
+            if (q.direction() == dir) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasQuadAtCell(
+            MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir, int cx, int cy) {
+        for (int i = 0; i < sec.quadCount(); i++) {
+            QuadData q = QuadData.unpack(sec.packedVoxelQuads()[i * 2], sec.packedVoxelQuads()[i * 2 + 1]);
+            if (q.direction() == dir
+                    && cx >= q.x() && cx < q.x() + (dir.dir() < 2 ? 1 : q.width())
+                    && cy >= q.y() && cy < q.y() + ((dir.dir() == 2 || dir.dir() == 3) ? 1 : q.height())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
     void worldStreamingSchedulerDelegatesHysteresisToClipmapLodManager() {
         ConfigTable cfg = ConfigTable.defaults();
         cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);

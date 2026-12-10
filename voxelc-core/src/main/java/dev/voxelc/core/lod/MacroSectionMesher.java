@@ -79,15 +79,6 @@ public final class MacroSectionMesher {
         int[] paletteCount = {1};
         int maxEmit = grid.maxEmittedLight;
 
-        if (lodLevel >= 2
-                && snapshot != null
-                && snapshot.hasAuthoritativeSkyLight()
-                && snapshot.maxSkyLightWithTopHalo() == 0) {
-            return new MacroVoxelDownsampler.DownsampledSection(
-                    lodLevel, new int[0], 0, palette, 1, maxEmit,
-                    (byte) (maxEmit & 0xF), SectionVisibilityBuilder.NONE_VISIBLE, Stream1QuadList.EMPTY);
-        }
-
         MesherScratch scratch = SCRATCH.get();
         EmitState state = new EmitState(
                 lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, descriptors, uvLookup, scratch);
@@ -143,6 +134,9 @@ public final class MacroSectionMesher {
                 }
             }
             if (anyS0) {
+                if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim)) {
+                    emitCliffAndShoreSkirts(st, grid, d, slice, dx, dy, dz, s0Mask);
+                }
                 greedyEmitStream0(st, dir, d, slice, s0Mask);
             }
             if (anyS1 && s1Mask != null) {
@@ -292,21 +286,53 @@ public final class MacroSectionMesher {
         if (st.snapshot == null || st.descriptors == null) {
             return false;
         }
-        if (dy == 0 && !selfFluid && !selfGlass && selfDrop == 0
-                && (st.snapshot.residentCardinalMask() & (1 << dir)) == 0) {
-            return isCoveredAboveForUnloadedBorder(st, grid, x, y, z);
-        }
         return isHaloOccluded(st.snapshot, st.descriptors, selfFluid, selfGlass,
                 selfDrop, x, y, z, dx, dy, dz, st.cellDim);
     }
 
-    private static boolean isCoveredAboveForUnloadedBorder(
-            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int mx, int my, int mz) {
-        if (my + 1 < st.activeDim) {
-            int aboveIdx = grid.index(mx, my + 1, mz);
-            return grid.isSolid(aboveIdx) && !grid.isTranslucentFluid(aboveIdx) && !grid.isGlass(aboveIdx);
+    private static boolean isOuterBoundarySlice(int d, int slice, int dim) {
+        return switch (d) {
+            case 0, 4 -> slice == dim - 1;
+            case 1, 5 -> slice == 0;
+            default -> false;
+        };
+    }
+
+    private static void emitCliffAndShoreSkirts(
+            EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d, int slice,
+            int dx, int dy, int dz, long[] s0Mask) {
+        int dim = st.activeDim;
+        for (int v = 1; v < dim; v++) {
+            for (int u = 0; u < dim; u++) {
+                long key = s0Mask[v * dim + u];
+                if (key == 0L || s0Mask[(v - 1) * dim + u] != 0L) {
+                    continue;
+                }
+                int x = coordX(d, slice, u, v), z = coordZ(d, slice, u, v);
+                int topIdx = grid.index(x, v, z);
+                if (!grid.isTerrainSolid(topIdx)) {
+                    continue;
+                }
+                boolean topExposed = (v == dim - 1);
+                if (!topExposed) {
+                    int aboveIdx = grid.index(x, v + 1, z);
+                    topExposed = !grid.isSolid(aboveIdx) || grid.isFluid(aboveIdx);
+                }
+                if (!topExposed) {
+                    continue;
+                }
+                int belowIdx = grid.index(x, v - 1, z);
+                if (grid.isTerrainSolid(belowIdx)) {
+                    continue;
+                }
+                if (st.snapshot != null && st.descriptors != null
+                        && isHaloOccluded(st.snapshot, st.descriptors, false, false, 0, x, v - 1, z, dx, dy, dz, st.cellDim)) {
+                    continue;
+                }
+                // Clear topDrop4 (bits [31:28]) and floraSplat (bit 27) so skirt spans full [v-1..v] cell height.
+                s0Mask[(v - 1) * dim + u] = key & 0x0000_0000_07FF_FFFFL;
+            }
         }
-        return isHaloOccluded(st.snapshot, st.descriptors, false, false, 0, mx, my, mz, 0, 1, 0, st.cellDim);
     }
 
     private static boolean isHaloOccluded(
@@ -316,49 +342,24 @@ public final class MacroSectionMesher {
         int y0 = dy > 0 ? 16 : (dy < 0 ? -1 : my * cellDim);
         int y1 = dy != 0 ? y0 : Math.max(y0, my * cellDim + cellDim - 1 - topDrop3);
         int z0 = dz > 0 ? 16 : (dz < 0 ? -1 : mz * cellDim), z1 = dz != 0 ? z0 : mz * cellDim + cellDim - 1;
-        if (selfFluid || selfGlass) {
-            for (int ly = y0; ly <= y1; ly++) {
-                for (int lz = z0; lz <= z1; lz++) {
-                    for (int lx = x0; lx <= x1; lx++) {
-                        int sid = snap.blockStateId(lx, ly, lz);
-                        if (sid <= 0) {
-                            return false;
-                        }
-                        int flags = desc.flags(sid);
-                        boolean occ = BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
-                                || (selfFluid && BlockStateFlagBit.FLUID.isSet(flags))
-                                || (selfGlass && BlockStateFlagBit.GLASS_SHELL.isSet(flags));
-                        if (!occ) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            return true;
-        }
-        int total = 0, occCount = 0, topTotal = 0, topOcc = 0;
         for (int ly = y0; ly <= y1; ly++) {
-            boolean isTopRow = (ly == y1);
             for (int lz = z0; lz <= z1; lz++) {
                 for (int lx = x0; lx <= x1; lx++) {
-                    total++;
-                    if (isTopRow) {
-                        topTotal++;
-                    }
                     int sid = snap.blockStateId(lx, ly, lz);
-                    if (sid > 0) {
-                        int flags = desc.flags(sid);
-                        if (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || desc.opaqueRatio(sid) >= 0.45f) {
-                            occCount++;
-                            if (isTopRow) {
-                                topOcc++;
-                            }
-                        }
+                    if (sid <= 0) {
+                        return false;
+                    }
+                    int flags = desc.flags(sid);
+                    boolean occ = BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
+                            || (selfFluid && BlockStateFlagBit.FLUID.isSet(flags))
+                            || (selfGlass && BlockStateFlagBit.GLASS_SHELL.isSet(flags));
+                    if (!occ) {
+                        return false;
                     }
                 }
             }
         }
-        return total > 0 && (occCount * 2 >= total) && (topOcc * 2 >= topTotal);
+        return true;
     }
 
     private static final class EmitState {

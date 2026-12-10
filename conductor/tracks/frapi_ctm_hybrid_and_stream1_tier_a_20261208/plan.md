@@ -2,17 +2,17 @@
 
 **Track ID:** `frapi_ctm_hybrid_and_stream1_tier_a_20261208`  
 **Spec:** [spec.md](./spec.md)  
-**Prerequisite:** Executes **after** `p2_stabilization_and_mip_lod_20261208` and `world_streaming_lod_v4_20261203` (`[DEC-20261208-02]`, `[DEC-20261208-03]`)  
+**Prerequisite:** Executes **after** archived `p2_stabilization_and_mip_lod_20261208`, `world_streaming_lod_v4_20261203` (`P3`), `host_perf_and_streaming_stabilization_20261209` (`P3.2`, `1b7d7ce4`), and queued `P3.3` (`lod_visual_rescue_and_zero_moat_handoff_20261210`) + `P3.4` (`sp_local_mca_prebake_20261210`) (`[DEC-20261208-03]`, `[DEC-20261209-01]`)  
 **Workflow Reference:** [conductor/workflow.md](../../workflow.md)
 
 ---
 
-## Phase 1: `SnapshotBlockView` (`18^3` COW Halo) FRAPI Emitter & Hybrid Stream 0 / Stream 1 Routing (`FR-1`)
-*Goal: Build `FrapiBlockModelBridge` directly atop `P3`'s immutable `18^3` `VoxelSectionSnapshot` (`SnapshotBlockView implements BlockAndTintGetter`) and `BlockStateDescriptorTable.requiresFrapiEmit` O(1) bit (zero `RenderSectionRegion`), delivering Continuity CTM while preserving Stream 0 8B greedy meshing.*
+## Phase 1: `CowSectionSnapshot`（`18^3` COW Halo + `BlockEntityRenderData`）直接接入 FRAPI Emitter 与混合流分流（`FR-1`）
+*Goal: 直接复用已实现 `BlockAndTintGetter` 且保留 `LOD 0` 完整 `borderStates[1736]` 6 面/12 棱/8 对角角点 Halo 的 `CowSectionSnapshot`（瘦身 `804L -> < 800L`，不建冗余 `SnapshotBlockView`），补齐主线程 COW `BlockEntityRenderData` 采集与 `BlockStateDescriptorBaker.bakeSingleState` 运行时 `liveModelSet` 探测，落地 `FrapiBlockModelBridge`（零 `RenderSectionRegion`），让 Continuity CTM、`FramedBlocks`、`Chisels & Bits` 原生生效并保住 Stream 0 8B 贪婪合并。*
 
-- [ ] Task: `SnapshotBlockView` & Table-Driven `FrapiBlockModelBridge`
-  - [ ] Write failing unit tests in `voxelc-adapter` covering `BlockStateDescriptorTable.requiresFrapiEmit` O(1) fast-path gating, `SnapshotBlockView` `18^3` face/edge/diagonal-corner neighbor & biome/light lookups, per-worker reusable `MutableMesh` emission, `NON_AFFINE` UV rejection to Tier B, and `EMISSIVE_OVERLAY` precedence
-  - [ ] Implement `SnapshotBlockView` and `FrapiBlockModelBridge` in `dev.voxelc.adapter.world` wired into `ResourcePackAssetContext` (reload-cleared, zero mutable statics)
+- [ ] Task: 升级运行时 `REQUIRES_FRAPI_EMIT` 探测、补齐 `CowSectionSnapshot` `BlockEntityRenderData`（`< 800L`）与 `FrapiBlockModelBridge`
+  - [ ] Write failing unit tests in `voxelc-adapter` covering `BlockStateDescriptorBaker.bakeSingleState` runtime `liveModelSet` detection (including Continuity-wrapped vanilla `glass`/`oak_planks`/`grass_block`), `CowSectionSnapshot` `18^3` face/edge/diagonal-corner + `RenderDataBlockEntity` COW `BlockEntityRenderData` lookup (zero live `BlockEntity` retention), per-worker reusable `MutableMesh` emission, `NON_AFFINE` UV rejection to Tier B, and `EMISSIVE_OVERLAY` precedence
+  - [ ] Upgrade `BlockStateDescriptorBaker.bakeSingleState`, add COW `BlockEntityRenderData` capture & trim `CowSectionSnapshot` (`< 800L`), and implement `FrapiBlockModelBridge` in `dev.voxelc.adapter.world` wired into `ResourcePackAssetContext` (reload-cleared, zero mutable statics)
 - [ ] Task: Stream 1 FRAPI `emitQuads` & Hybrid Stream 0 / Stream 1 Solid Routing
   - [ ] Write failing unit tests verifying Continuity `无缝玻璃 100%`, `无缝 铜格栅`, single-face Stream 0 CTM swaps (`完美 草方块侧面`, `连接 木板` preserving `materialId` greedy merge), and multi-quad (`ctm_compact` / `overlay`) selective Stream 1 fallback with intact `solidOpaque`/`aoSolid` neighbor culling
   - [ ] Wire `FrapiBlockModelBridge` into `P3`'s snapshot extraction & `BlockMaterialRegistry.resolveDirectSpriteMaterial(...)`
@@ -26,7 +26,7 @@
 
 - [ ] Task: `texture_rules.json` 栈合并、`albedo.a==0` JFA 外扩与 `SpriteSourceEnumerator` CTM `.ktx2` 预缓存
   - [ ] Write failing unit tests for `getResourceStack("voxelc:texture_rules.json")` bottom-to-top sparse merge, `albedo.a==0`-only JFA dilation (`0` `_n.a`/`_s.a` false trigger, decal overlay Castaño-boost bypass, animated `MacroMask` frame union, linear `UNORM` negotiation), and `SpriteSourceEnumerator` (`optifine/ctm/**/*.png` discovery skipping `_n/_s/_e.png` & non-PoT, 100% warm `index.txt` hit)
-  - [ ] Implement JFA RGB dilation + `TextureRuleConfig.mergeOverlay` in `voxelc-texture` (`512x+` Tier-B cold-compile throttling) and extract `SpriteSourceEnumerator` into `TierATextureCoordinator` (`< 800L`)
+  - [ ] Implement JFA RGB dilation + `TextureRuleConfig.mergeOverlay` in `voxelc-texture` (`512x+` Tier-B cold-compile throttling) and extract `SpriteSourceEnumerator` shrinking `TierATextureCoordinator` from `1,068L` back to `< 800L`
 - [ ] Task: Stream 1 Tier A 绑定、`raster_larrabee:174` `MacroMask` 解耦与 3 文件 `RASTER_MICRO_CUTOUT` 间接队列拆分
   - [ ] Write failing unit & L1 shader contract tests verifying: (1) bake-time-promoted `materialId > 0` + `[0, 1]^2` UV remap (`0` in-place UV flip), (2) `raster_larrabee.slang` evaluates 4-mip `MacroMask` + `BC4` `g_AlphaArrays[]` with `g_Batch[q]` warp-hoisted `GeneralQuad` load, and (3) `RASTER_MICRO_CUTOUT` 3-file split brings `QUAD_SETUP_GENERAL` `ptxas <= 64`, unlocks Tier-A micro-cutouts, and keeps `LocalMem == 0 B` & `0/0` spills
   - [ ] Implement Stream 1 Tier A binding, `raster_larrabee` `MacroMask` decoupling + warp-hoist, and 3-file `RASTER_MICRO_CUTOUT` indirect queue pass
@@ -43,7 +43,7 @@
   - [ ] Implement `Stream1SectionScratch`, `TopologicalQuadClassifier`, and FRAPI quad-list content-hash LRU; switch `tuningParams.z` to raw $S_{\text{micro}} = f_y / (\epsilon_{\text{px}} k_{\text{micro}})$
 - [ ] Task: `BLIT_GENERAL` 零 LOD 化与 V3 遗产物理删除（Law 5 Zero Bonsai）
   - [ ] Clamp `uv = clamp(uv, 0.0, 0.9999)` before `camRelPos`/`texUv` in `BLIT_GENERAL`; strip all `uStaticGeneralLodSidecars` reads, `evalChain1dLodStretch`, 6-tap `sampleCutoutShellHoleFallbackRgb`, and hardcoded-sky `solidifyPreblend` (`BLIT_GENERAL` / `RASTER_TRANSLUCENT` safely `<= 56` VGPR)
-  - [ ] Physically delete `VanillaModelPrototypeScanner.java`, `CutoutSpriteMaskCache.java`, `QuadLodBaker.java`, `MicroLodGsonLoader.java`, `LodSlangTableGenerator.java`, and `32 MiB` `uStaticGeneralLodSidecars` (`Set 0 [7]` bound to `64B fallbackStorageBuffer`)
+  - [ ] First migrate `P3.2`'s `VOLUMETRIC_HIGH_FILL_CUTOUT` baking (`BlockStateDescriptorBaker`, `MinecraftSubchunkSource`) off reflection-based `CutoutSpriteMaskCache` onto zero-reflection `MacroMaskRegistry` and strip `StaticGeneralLodSidecarLayout.EMPTY` from `MacroSectionMesher`; then physically delete `VanillaModelPrototypeScanner.java`, `CutoutSpriteMaskCache.java`, `QuadLodBaker.java`, `MicroLodGsonLoader.java`, `LodSlangTableGenerator.java`, and `32 MiB` `uStaticGeneralLodSidecars` (`Set 0 [7]` bound to `64B fallbackStorageBuffer`)
 - [ ] Task: Phase Verification & Checkpoint
   - [ ] Run `./gradlew build contractTest integrationTest` and `ShaderStaticMetricsReportTest`
 

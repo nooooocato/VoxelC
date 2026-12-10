@@ -19,12 +19,12 @@ Pick the fastest honest judge that directly measures the bottleneck (target `<= 
 | Optimization Target | Outside Judge Command | Key Metrics & Non-Regression Guards |
 | :--- | :--- | :--- |
 | **Live `.slang` pass ms + driver VGPRs** *(warm client running)* | `java tools/VoxelCDebugCli.java hot-eval --pass <pass> --samples 3 --append-tsv "<log>" --label <exp>` | `passMedianMs`, `passP90Ms`, `vgprs`, `spillInstructionCount == 0`, `spillOrLmemFail == false`, `newVvlErrors == 0` *(use VVL-free `runClientWithAgent` when optimizing frame/pass ms; add `--isa-pass <name>` if RenderGraph and ISA pass names differ)* |
-| **Offline `.slang` VGPR / branch / spill tuning** | `.\gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks` | `ptxas` VGPRs, `0/0` spills, SPIR-V instructions/branches (`shader-static-metrics.md`) |
-| **Streaming / Arena allocator / Eviction policy (`voxelc-core`)** | `.\gradlew replayTrace -PtraceArgs="--scenario <name> --append-tsv '<log>' --label <exp>"` | `inFrustumLod0Evictions == 0`, `admissionPauseTicks`, `maxConsecutivePauseTicks`, `peakMaxPoolUtil`, `failedUploads`, `tickMedianMs`, `tickP99Ms`, `steadyAllocBytesPerTick` |
+| **Offline `.slang` VGPR / branch / spill tuning** | `./gradlew :voxelc-core:contractTest --tests dev.voxelc.core.shader.ShaderStaticMetricsReportTest --rerun-tasks` | `ptxas` VGPRs, `0/0` spills, SPIR-V instructions/branches (`shader-static-metrics.md`) |
+| **Streaming / Arena allocator / Eviction policy (`voxelc-core`)** | `./gradlew replayTrace -PtraceArgs="--scenario <name> --append-tsv '<log>' --label <exp>"` *(or sub-second direct `java --add-modules=jdk.incubator.vector @voxelc-debug-core/build/trace-classpath.argfile dev.voxelc.debug.core.trace.StreamingTraceCli ...` after one build)* | `inFrustumLod0Evictions == 0`, `admissionPauseTicks`, `maxConsecutivePauseTicks`, `peakMaxPoolUtil`, `failedUploads`, `tickMedianMs`, `tickP99Ms`, `steadyAllocBytesPerTick` |
 
 ## 2. Out-of-Repo Experiment Ledger
 
-Keep the experiment log **outside the git working tree** (e.g., `$env:TEMP\voxelc-hillclimb-<topic>.tsv` or conversation scratch; quote the path inside `-PtraceArgs` if it may contain spaces) so `git status` stays clean. Record `baseline` first (2 back-to-back runs so you know the measurement noise floor!).
+Keep the experiment log **outside the git working tree** (e.g., OS temp dir or conversation scratch; quote the path inside `-PtraceArgs` if it may contain spaces) so `git status` stays clean. Record `baseline` first (2 back-to-back runs so you know the measurement noise floor!).
 
 ## 3. Single-Variable Iteration Discipline
 

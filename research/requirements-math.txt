@@ -1,0 +1,7 @@
+# Optional scientific Python stack for ephemeral math derivations & numerical proofs
+# under research/scratch/. Completely decoupled from Gradle, Java, and CI builds.
+numpy>=2.0
+scipy>=1.14
+sympy>=1.13
+mpmath>=1.3
+z3-solver>=4.13

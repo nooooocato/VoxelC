@@ -34,6 +34,14 @@ mods/
 
 # Local analysis / agent scratch
 .claude/
+AGENTS.local.md
+.venv/
+__pycache__/
+*.py[cod]
+research/scratch/*
+!research/scratch/README.md
+!research/scratch/_recipes/
+!research/scratch/_recipes/*.py
 jscpd-report/
 NEW_REPO_MAP.xml
 .fabric

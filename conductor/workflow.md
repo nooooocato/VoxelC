@@ -6,12 +6,12 @@
 ## Guiding Principles
 
 1. **Plan & Decisions Are the Source of Truth**: Track active work in `plan.md`. Reordering or inserting a track in `conductor/tracks.md` ahead of an active `[DEC-*]` roadmap order requires citing an entry in `conductor/decisions/ACTIVE.md`.
-2. **Outcome-Milestone Altitude**: Frame `plan.md` tasks as **outcome milestones** (what must be true, hard guardrails, and the outside judge that verifies it) rather than micro-step scripts. Let the implementer choose the cleanest internal structure and iterate rapidly with fast scoped checks before running heavy full-repo gates.
+2. **Balanced `spec` + `plan` Granularity**: Keep `spec.md` as the macro contract (requirements, invariants, kill-switches) and `plan.md` as structured, independently rollbackable phases/tasks. Frame each `plan.md` task around its **observable outcome, invariants, and verification gate** rather than micromanaging internal helper classes or forcing ceremonial micro-commits.
 3. **Proportionate Verification**: Match verification to the change—pure logic, parsers, and binary contracts benefit from red-first unit/contract tests; streaming/allocator changes benefit from `L1.5` headless `.vctrace` replay; GPU, Mixin, and rendering work is proven through real `L3` GPU runs and artifacts rather than brittle mocks.
 4. **Deliberate Tech Stack**: Document dependency or toolchain changes in `tech-stack.md` before adopting them.
 5. **Layered Coverage Radar (`>80%` Tier-1)**: Review `.\gradlew coverageReport` (`build/reports/atlas/coverage.md`) at phase/review checkpoints, targeting `>80%` line/branch coverage on Tier-1 pure-logic modules and inspecting missed branches in changed files. Keep Tier-2 Vulkan FFI / Mixin glue and dev debug modules observational.
 6. **Global Context Before Big Moves**: Refresh `.\gradlew repoAtlas` (incremental) and check `build/reports/atlas/index.md` before starting a new track, major refactor, or `conductor-review`.
-7. **Non-Interactive Windows Execution**: Use PowerShell 7 non-interactive invocations (set `$env:CI = "true"` for watch-mode tools so they exit after one run; never use Linux `timeout`).
+7. **Cross-Platform Non-Interactive Execution**: Adapt command syntax to the active host shell (`./gradlew` + `CI=true` on POSIX; `.\gradlew` + `$env:CI="true"` on Windows PowerShell; never invoke Linux `timeout` on Windows).
 
 ---
 
@@ -32,9 +32,8 @@
    - If implementation must diverge from `tech-stack.md`, update `tech-stack.md` with a dated note before continuing.
    - Mark the task `[x]` in `plan.md` and commit the code + `plan.md` update together in **one** clean Conventional Commit (`<type>(<scope>): <description>` — `feat`, `fix`, `refactor`, `test`, `docs`, `chore`), avoiding noisy per-task `conductor(plan)` micro-commits.
    - Attach a concise audit summary via `git notes` on milestone/phase commits (read by future review agents):
-     ~~~powershell
-     $sha = git log -1 --format="%H"
-     git notes add -m "<Milestone, concise summary of changes, touched files, verification evidence, and rationale>" $sha
+     ~~~sh
+     git notes add -m "<Milestone, concise summary of changes, touched files, verification evidence, and rationale>" HEAD
      ~~~
 
 ### Corrections, Evidence-Backed Reviews & Reversions
@@ -90,50 +89,52 @@ Runs immediately after completing the final milestone of a phase in `plan.md`.
 
 ---
 
-## Canonical Commands (`L0`–`L4`, Windows 11 / PowerShell 7)
+## Canonical Commands (`L0`–`L4` — use `./gradlew` on POSIX or `.\gradlew` on Windows)
 
-~~~powershell
+~~~sh
 # Toolchain sanity
-.\gradlew --version
+./gradlew --version
 
 # L0: Fast pure-Java unit loop (2-5s scoped; excludes Slang compile & GPU; use StubShaderCompilerBackend)
-.\gradlew :<affected-module>:fastTest
-.\gradlew fastTest
+./gradlew :<affected-module>:fastTest
+./gradlew fastTest
 
 # L1: SPIR-V 1.5, Binding/Offset ABI parity, static shader metrics & module guards
 # (shared cache: .gradle/voxelc-test-shader-cache; use SharedTestShaderCompiler.backend(); pass -Dvoxelc.test.shaderCache=false for cold compile)
-.\gradlew contractTest
+./gradlew contractTest
 
-# L1.5: Headless streaming & VmaRegionArena .vctrace replay benchmark (<= 1.5s, zero Minecraft boot)
-.\gradlew replayTrace
-.\gradlew replayTrace -PtraceArgs="--scenario high_rd_flight --rd 16"
+# L1.5: Headless streaming & VmaRegionArena .vctrace replay benchmark (zero Minecraft boot)
+./gradlew replayTrace
+./gradlew replayTrace -PtraceArgs="--scenario high_rd_flight --rd 16"
+# Sub-second Gradle-free direct replay after running replayTrace or :voxelc-debug-core:writeTraceClasspath once:
+java --add-modules=jdk.incubator.vector @voxelc-debug-core/build/trace-classpath.argfile dev.voxelc.debug.core.trace.StreamingTraceCli --scenario high_rd_flight
 
 # L2: Integration tests + ThreadMXBean 0 B alloc audits + LWJGL DebugAllocator
-.\gradlew integrationTest
+./gradlew integrationTest
 
 # L3 (Lane 1): Headless real-GPU Vulkan smoke (SyncVal + VVL + live driver ISA + VMA zero-leak)
-.\gradlew gpuSmoke
+./gradlew gpuSmoke
 
 # L3 (Warm Shader Loop): Single-command reload + pose + profile + ISA + VVL on a running client (~3s)
 java tools/VoxelCDebugCli.java hot-eval --pass blit_voxel --samples 3
 
 # L3 (Lane 2): Live visual/temporal/0-VVL check (SyncVal OFF)
-.\gradlew :voxelc-adapter:runClientVvl
-.\gradlew liveGpuCheck
+./gradlew :voxelc-adapter:runClientVvl
+./gradlew liveGpuCheck
 
 # L3 (Lane 3): Live SyncVal barrier/ring hazard check (Capture OFF)
-.\gradlew :voxelc-adapter:runClientSyncVal
+./gradlew :voxelc-adapter:runClientSyncVal
 
 # L3 (Lane 4): Performance sign-off (VVL OFF, DebugAllocator OFF, VSync/FPS-cap OFF)
 java tools/VoxelCDebugCli.java e2a-live --mode warm
 java tools/VoxelCDebugCli.java verify-verdict build/reports/e2a/e2a_live_verdict.json
 
 # L4: Incremental Repo Atlas & on-demand Tier-1 JaCoCo Coverage Radar
-.\gradlew repoAtlas
-.\gradlew coverageReport
-.\gradlew coverageReport -PcoverageBase=<git-sha>
+./gradlew repoAtlas
+./gradlew coverageReport
+./gradlew coverageReport -PcoverageBase=<git-sha>
 
 # Pre-Commit Gate: 8-module duplication (< 3%) + full GPU-free build (L0+L1+L2+pmdBlocking, no double-run)
 npx jscpd voxelc-api voxelc-texture voxelc-shader-compiler voxelc-core voxelc-adapter voxelc-agent voxelc-debug-core voxelc-debug-fabric --format java,hlsl --formats-exts "java:java;hlsl:slang,hlsl" --min-lines 10 --min-tokens 50 --threshold 3 --reporters console,json --output build/reports/jscpd
-.\gradlew build
+./gradlew build
 ~~~

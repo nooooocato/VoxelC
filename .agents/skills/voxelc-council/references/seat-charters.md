@@ -33,7 +33,7 @@ VoxelC Full-Stack Invariants Checklist (evaluate every axis touched by <TOPIC>; 
 
 ## 3. Shared Worker Rule Blocks
 
-Keep `workspace="inherit"` for all workers and pass an explicit out-of-repo absolute `<SCRATCH_DIR>` path (Windows 11 / PowerShell 7 safe — never invoke Linux `timeout <sec> <cmd>`, which launches interactive `timeout.exe`).
+Keep `workspace="inherit"` for all workers and pass an explicit out-of-repo absolute `<SCRATCH_DIR>` path (adapt shell syntax to the active host OS; on Windows, never invoke Linux `timeout <sec> <cmd>`, which launches interactive `timeout.exe`).
 
 ### 3.1 `<COMMON_WORKER_RULES>` (Inject ONLY into Phase-2 Debating Seats)
 

@@ -37,10 +37,28 @@ tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
 }
 
+def traceClasspathFile = layout.buildDirectory.file('trace-classpath.argfile')
+def writeTraceClasspath = tasks.register('writeTraceClasspath') {
+    group = 'verification'
+    description = 'Exports resolved runtime classpath to build/trace-classpath.argfile for sub-second Gradle-free .vctrace replay.'
+    dependsOn tasks.named('classes')
+    def cpFiles = sourceSets.main.runtimeClasspath
+    inputs.files(cpFiles)
+    outputs.file(traceClasspathFile)
+    doLast {
+        def outFile = traceClasspathFile.get().asFile
+        outFile.parentFile.mkdirs()
+        def joined = cpFiles.files.collect { it.absolutePath }.join(File.pathSeparator)
+                .replace('\\', '\\\\').replace('"', '\\"')
+        outFile.setText("-cp\n\"${joined}\"\n", 'UTF-8')
+    }
+}
+
 def traceCliArgsRaw = providers.gradleProperty('traceArgs').getOrElse('--scenario all')
 tasks.register('replayTrace', JavaExec) {
     group = 'verification'
     description = 'L1.5: Headless .vctrace streaming & VmaRegionArena replay benchmark (pass -PtraceArgs="--scenario high_rd_flight --rd 16").'
+    dependsOn writeTraceClasspath
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'dev.voxelc.debug.core.trace.StreamingTraceCli'
     jvmArgs '--add-modules=jdk.incubator.vector'

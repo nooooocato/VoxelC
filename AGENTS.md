@@ -1,8 +1,11 @@
 # VoxelC Agent & Contributor Rules
 
-## Environment & Toolchain
-- **OS / Shell**: Windows 11 with **PowerShell 7** (use PowerShell syntax for env vars and `.\gradlew`, never Linux prefixes like `CI=true ./gradlew` or Linux `timeout`).
-- **Toolchain**: **JDK 25** (`JAVA_HOME` on local `PATH`; Gradle foojay auto-provisions JDK 25). Never commit machine-local paths, secrets, or proprietary Minecraft assets.
+## Environment & Toolchain (OS-Agnostic)
+- **Host Shell Adaptation**: Detect the active OS/shell at runtime rather than assuming one host:
+  - *Linux / macOS (POSIX)*: `./gradlew` and `VAR=val <cmd>`.
+  - *Windows (PowerShell)*: `.\gradlew` and `$env:VAR="val"; <cmd>` — never invoke Linux `timeout <sec>` on Windows (it launches interactive `timeout.exe`).
+  - Keep machine-local hardware specs, paths, and worker-count preferences in personal agent memory or gitignored `AGENTS.local.md`, never hardcoded in shared repo docs.
+- **Toolchain**: **JDK 25** (Gradle foojay auto-provisions JDK 25; CLI tools run directly on local JDK 25). Never commit machine-local paths, secrets, or proprietary Minecraft assets.
 
 ## Project Context & Reference Map (Load On Demand)
 - **Architecture & Decisions**: Read [conductor/index.md](conductor/index.md), [conductor/architecture-paradigms.md](conductor/architecture-paradigms.md), and [conductor/decisions/ACTIVE.md](conductor/decisions/ACTIVE.md) before architectural or multi-module work.
@@ -14,6 +17,7 @@
   - Hotfixes & Releases: [conductor/release-checklist.md](conductor/release-checklist.md)
   - Live Render Debug & `hot-eval`: `.agents/skills/voxelc-render-debug/SKILL.md` and `java tools/VoxelCDebugCli.java --help`
   - Autonomous Performance Hillclimbing: `.agents/skills/voxelc-hillclimb/SKILL.md`
+  - Ephemeral Math & Numerical Scratchpad *(optional Python `.venv`)*: [research/scratch/README.md](research/scratch/README.md)
   - Multi-Model Decision Council *(user-triggered only)*: `.agents/skills/voxelc-council/SKILL.md`
 
 ## Collaboration & Engineering Mindset (Guiding Principles)
@@ -39,7 +43,7 @@ Mechanically enforced by `ArchitectureBoundaryGuardTest`, `ShaderStructLayoutPar
 - **Invariants Over Line Counts**: Do not impose hard file line caps or split cohesive code purely to chase LOC metrics. Files `>= 800` lines (`600–799` watchlist) are surfaced as a soft review warning in `build/reports/atlas/large-files.md`; anti-bloat is enforced mechanically by `ArchitectureBoundaryGuardTest`, blocking method-level PMD, and `jscpd < 3%`.
 
 ## Verification Cadence (Summary — Full Commands in `conductor/workflow.md`)
-- **Fast inner loops (`2–5s`)**: `.\gradlew :<module>:fastTest` (`L0`), `.\gradlew replayTrace` (`L1.5` headless streaming/arena trace), and `java tools/VoxelCDebugCli.java hot-eval` (warm-client `.slang` loop).
-- **Pre-commit GPU-free gate**: `.\gradlew build` (`L0 fastTest` + `L1 contractTest` + `L2 integrationTest` + `pmdBlocking`) + 8-module `npx jscpd < 3%`.
+- **Fast inner loops (`< 1s`–`5s`)**: `./gradlew :<module>:fastTest` (`L0`), `./gradlew replayTrace` or direct `@argfile` (`L1.5` headless streaming/arena trace), and `java tools/VoxelCDebugCli.java hot-eval` (warm-client `.slang` loop).
+- **Pre-commit GPU-free gate**: `./gradlew build` (`L0 fastTest` + `L1 contractTest` + `L2 integrationTest` + `pmdBlocking`) + 8-module `npx jscpd < 3%`.
 - **Real-GPU (`L3`, 4 physically isolated lanes)**: `gpuSmoke` (Lane 1), `runClientVvl` + `e2a-run` / `liveGpuCheck` (Lane 2), `runClientSyncVal` (Lane 3), and VVL-free `runClientWithAgent` + `e2a-live` (Lane 4, **sole valid lane for FPS / host-RT performance**).
-- **Atlas & Coverage (`L4`, on-demand)**: `.\gradlew repoAtlas` before new tracks, major refactors, or reviews; `.\gradlew coverageReport` at phase/review checkpoints (`>80%` radar on Tier-1 pure logic; JaCoCo stays OFF during daily `fastTest`/`integrationTest`).
+- **Atlas & Coverage (`L4`, on-demand)**: `./gradlew repoAtlas` before new tracks, major refactors, or reviews; `./gradlew coverageReport` at phase/review checkpoints (`>80%` radar on Tier-1 pure logic; JaCoCo stays OFF during daily `fastTest`/`integrationTest`).

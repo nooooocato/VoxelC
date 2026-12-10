@@ -22,18 +22,18 @@ Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas o
 
 ## Environment Setup
 
-Ensure JDK 25 is active on `PATH` (Gradle toolchains also auto-provision JDK 25 for `.\gradlew` tasks; on Windows PowerShell 7):
+Ensure JDK 25 is active on `PATH` (Gradle toolchains also auto-provision JDK 25 for Gradle tasks; use `./gradlew` on Linux/macOS or `.\gradlew` on Windows PowerShell):
 
-```powershell
-$env:JAVA_HOME = "<path-to-jdk-25>"
-$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+```sh
+# POSIX (Linux/macOS): export JAVA_HOME="<path-to-jdk-25>" && export PATH="$JAVA_HOME/bin:$PATH"
+# Windows PowerShell:    $env:JAVA_HOME = "<path-to-jdk-25>"; $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 ```
 
 ## Standard Closed-Loop Debug Workflow
 
-1. **Launch non-intrusive background client (VVL enabled — ALWAYS use daemon/long-lived shell on Windows)**:
-   ```powershell
-   .\gradlew :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"
+1. **Launch non-intrusive background client (VVL enabled — use a daemon/long-lived shell)**:
+   ```sh
+   ./gradlew :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"
    ```
    - On Windows Agent terminals (Job Objects kill child trees when a short command exits), launch `runClientVvl` in a dedicated daemon task (`IsDaemon: true`) rather than spawning it from short-lived `restart` (or use `restart --keep-alive` inside a daemon slot).
    - Writes `voxelc-adapter/run/voxelc-automation/instance.json` for port auto-discovery.
@@ -94,7 +94,7 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
      ```
      Reloads disk `.slang`, optionally jumps to `--bookmark <id>`, runs zero-copy `profile-passes`, pulls live driver `/api/shader-isa`, asserts `0` new VVL errors & `0` register spills, and optionally appends a row to `--append-tsv <path> --label <name>` (pairs with `.agents/skills/voxelc-hillclimb/SKILL.md`). Pass `--no-reload` to sample without recompiling.
    - **Standalone reload**: `java tools/VoxelCDebugCli.java reload` (recompiles disk `.slang`, awaits PSO swap + ISA refresh, asserts 0 new VVL errors).
-   - **After runtime `.java` edits** (`src/main` or `src/client`; `src/test` is ignored): CLI warns `[STALE_JAVA_RUNTIME]`; for `voxelc-core` streaming/arena logic iterate in `< 1.5s` via `.\gradlew replayTrace` first, then `shutdown` and relaunch the daemon client for live GPU confirmation.
+   - **After runtime `.java` edits** (`src/main` or `src/client`; `src/test` is ignored): CLI warns `[STALE_JAVA_RUNTIME]`; for `voxelc-core` streaming/arena logic iterate in `< 1s` via `./gradlew replayTrace` (or direct `@voxelc-debug-core/build/trace-classpath.argfile`) first, then `shutdown` and relaunch the daemon client for live GPU confirmation.
 
 9. **Export `< 2s` headless `.voxelc-repro` regression bundle & Guaranteed Anti-Zombie Teardown**:
    ```powershell

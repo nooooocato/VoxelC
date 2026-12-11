@@ -452,6 +452,7 @@ public final class SectionMetaLayout {
                 || GeneralQuadLayout.disableDirShade(meta)
                 || GeneralQuadLayout.hasShellPorosityAo(meta)
                 || GeneralQuadLayout.isStructuralLattice(meta)
+                || GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_OPAQUE
                 || GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
             return 0;
         }

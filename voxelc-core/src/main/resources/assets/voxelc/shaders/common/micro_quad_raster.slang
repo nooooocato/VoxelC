@@ -349,7 +349,7 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : ITranslucentAlphaSampl
                 continue;
             }
             uint maskInc = 0u;
-            let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && bayer4x4Index(coord) < holeFill4;
+            let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && (holeFill4 >= 15u || bayer4x4Index(coord) < holeFill4);
             let passed = bayerFill || testMicroQuadCutoutAlpha(
                 h.invH0, h.invH1, h.invH2, p.xy,
                 uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
@@ -436,7 +436,7 @@ public bool rasterizeMicroQuadCutout<TSampler : ITranslucentAlphaSampler, TFill 
                 continue;
             }
             uint maskInc = 0u;
-            let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && bayer4x4Index(coord) < holeFill4;
+            let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && (holeFill4 >= 15u || bayer4x4Index(coord) < holeFill4);
             let passed = bayerFill || testMicroQuadCutoutAlpha(
                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,
                 uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,

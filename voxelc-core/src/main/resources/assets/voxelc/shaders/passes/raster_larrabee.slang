@@ -143,7 +143,7 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         inout uint localMaskHits)
     {
         let holeFill4 = unpackRasterCutoutHoleFill4(rasterFlags);
-        if (holeFill4 > 0u && bayer4x4Index(pixelCoord) < holeFill4)
+        if (holeFill4 > 0u && (holeFill4 >= 15u || bayer4x4Index(pixelCoord) < holeFill4))
         {
             return true;
         }

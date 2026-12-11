@@ -10,6 +10,8 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
@@ -114,6 +116,15 @@ final class Band1OpticalConvergenceContractTest {
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
+
+        int opaqueMeta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, false, false, false, 0, false, false, 1);
+        GeneralQuadLayout.GeneralQuad opaqueQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, opaqueMeta, 0.2f, 0f, 0f, -1, 0f, 0.2f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertEquals(0, SectionMetaLayout.stream1SurvivalBucket(opaqueQuad),
+                "LAYER_OPAQUE Stream-1 geometry must always remain in protected bucket 0");
     }
 
     @Test

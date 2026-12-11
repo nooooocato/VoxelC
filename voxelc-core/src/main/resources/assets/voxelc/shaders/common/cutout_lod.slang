@@ -28,27 +28,22 @@ public uint resolveActiveGeneralQuadCount(
         return meta.generalQuadCount;
     }
 
-    let p0 = meta.reserved.x & 0xFFFFu;
+    let p1 = (meta.reserved.x >> 16u) & 0xFFFFu;
     let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
     let rawDistSq = dot(closestToCam, closestToCam);
     let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
     if (rawDistSq > rClamp * rClamp)
     {
-        return min(p0, meta.generalQuadCount);
+        return min(p1, meta.generalQuadCount);
     }
 
     let safeGain = max(lodFocalGain, 1e-2);
     let secMinDistSq = rawDistSq * rcp(safeGain * safeGain);
 
-    let p1 = (meta.reserved.x >> 16u) & 0xFFFFu;
     let p2 = meta.reserved.y & 0xFFFFu;
     let p3 = (meta.reserved.y >> 16u) & 0xFFFFu;
 
-    var activeCount = p0;
-    if (kLodBucketHardMaxDistSq[0] > 0.0 && secMinDistSq <= kLodBucketHardMaxDistSq[0])
-    {
-        activeCount = max(activeCount, p1);
-    }
+    var activeCount = p1;
     if (kLodBucketHardMaxDistSq[1] > 0.0 && secMinDistSq <= kLodBucketHardMaxDistSq[1])
     {
         activeCount = max(activeCount, p2);

@@ -435,12 +435,12 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     let rayThickness = (bgDepth <= 1.0e-6)
                         ? 16.0
                         : clamp(waterDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
-                    let nearRamp = smoothstep(0.40 * rLive, 0.88 * rLive, waterDist * rcp(gain));
-                    let frontierClamp = smoothstep(0.84 * rLive, 0.96 * rLive, waterDist);
+                    let nearRamp = smoothstep(0.30 * rLive, 0.78 * rLive, waterDist * rcp(gain));
+                    let frontierClamp = smoothstep(0.68 * rLive, 0.84 * rLive, waterDist);
                     let convT = max(nearRamp, frontierClamp);
                     let seabedAtten = exp(-0.22 * rayThickness);
-                    let alphaBoost = saturate(convT * (1.35 - 0.35 * seabedAtten));
-                    src.a = lerp(src.a, 1.0, alphaBoost);
+                    let convergedRgb = 0.74 * src.rgb + (0.26 * seabedAtten) * accum.rgb;
+                    src = float4(lerp(src.rgb, convergedRgb, convT), lerp(src.a, 1.0, convT));
                 }
                 accum = blendSrcOver(accum, src);
                 if (src.a >= 0.5 && isDynamicLayer)

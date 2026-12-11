@@ -633,6 +633,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 region, mutablePos, blockState, fluidState,
                 assetContext.activeLodTable(),
                 blockId(x, y, z), blockTags(x, y, z),
+                assetContext.blockMaterials(),
                 out, maxQuads);
     }
 

@@ -529,6 +529,14 @@ public final class BlockMaterialRegistry {
         return true;
     }
 
+    /** Returns {@code true} when {@code materialId} is already promoted to a Tier-A color texture array handle. */
+    public synchronized boolean isTierAMaterial(int materialId) {
+        if (materialId <= 0 || materialId >= table.entryCount()) {
+            return false;
+        }
+        return !table.entry(materialId).colorTexHandle().isTierB();
+    }
+
     /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */
     public synchronized void reset() {
         resetEpoch.incrementAndGet();

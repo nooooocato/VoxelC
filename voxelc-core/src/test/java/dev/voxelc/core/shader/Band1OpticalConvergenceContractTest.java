@@ -206,8 +206,9 @@ final class Band1OpticalConvergenceContractTest {
         assertTrue(rt.contains("MAT_CLASS_WATER")
                         && rt.contains("useGeneralSmoothLightGrid(gq)")
                         && rt.contains("exp(-0.22")
-                        && rt.contains("alphaBoost"),
-                "raster_translucent must converge static water (MAT_CLASS_WATER and native smooth-grid fluids) via analytical Beer-Lambert");
+                        && rt.contains("convergedRgb")
+                        && rt.contains("0.74 * src.rgb"),
+                "raster_translucent must converge static water radiance (0.74 + Beer-Lambert seabed) to LOD 1");
         // Verify zero off-pixel RWTexture2D reads (only uOutDepth[uint2(px, py)], uOutColor[pixelCoord], uOutDepth[pixelCoord])
         assertFalse(rt.contains("+ 1") && rt.contains("uOutDepth["),
                 "raster_translucent must never issue off-pixel RWTexture2D reads");

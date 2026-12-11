@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.Oct16NormalCodec;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.Set;
@@ -11,6 +12,7 @@ import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.FluidStateModelSet;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -54,6 +56,11 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private CompiledLodTable activeLodTable;
     private String activeBlockId = "";
     private Set<String> activeBlockTags = Set.of();
+    private int activeTierAStillMatId;
+    private float activeStillU0;
+    private float activeStillV0;
+    private float activeStillU1;
+    private float activeStillV1;
 
     /** Returns whether a fluid block itself emits light (preventing torch-lit water false positives). */
     static boolean isFluidBlockEmissive(int lightEmission) {
@@ -97,6 +104,22 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             Stream1QuadList.Builder out,
             int maxQuads
     ) {
+        return extractFluidQuads(
+                region, pos, blockState, fluidState, lodTable, blockId, blockTags, null, out, maxQuads);
+    }
+
+    boolean extractFluidQuads(
+            BlockAndTintGetter region,
+            BlockPos pos,
+            BlockState blockState,
+            FluidState fluidState,
+            CompiledLodTable lodTable,
+            String blockId,
+            Set<String> blockTags,
+            BlockMaterialRegistry blockMaterials,
+            Stream1QuadList.Builder out,
+            int maxQuads
+    ) {
         FluidRenderer renderer = resolveFluidRenderer();
         if (renderer == null) {
             return false;
@@ -107,7 +130,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.activeLodTable = lodTable;
         this.activeBlockId = blockId != null ? blockId : "";
         this.activeBlockTags = blockTags != null ? blockTags : Set.of();
-        this.vertexCount = 0;
+        resolveActiveTierAStillSprite(fluidState, blockMaterials);
         this.vertexCount = 0;
         this.hasPendingQuad = false;
         try {
@@ -118,6 +141,46 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             this.targetOut = null;
             this.activeBlockEmissive = false;
             this.activeBlockTags = Set.of();
+            this.activeTierAStillMatId = 0;
+        }
+        return true;
+    }
+
+    private void resolveActiveTierAStillSprite(FluidState fluidState, BlockMaterialRegistry blockMaterials) {
+        this.activeTierAStillMatId = 0;
+        if (fluidState == null || fluidState.isEmpty() || blockMaterials == null || cachedModelSet == null) {
+            return;
+        }
+        var model = cachedModelSet.get(fluidState);
+        var stillMat = model != null ? model.stillMaterial() : null;
+        TextureAtlasSprite sprite = stillMat != null ? stillMat.sprite() : null;
+        if (sprite == null) {
+            return;
+        }
+        float u0 = sprite.getU0();
+        float v0 = sprite.getV0();
+        float u1 = sprite.getU1();
+        float v1 = sprite.getV1();
+        if (u1 <= u0 || v1 <= v0) {
+            return;
+        }
+        int matId = blockMaterials.resolveMaterialId(fluidState.createLegacyBlock(), QuadDirection.UP);
+        if (matId > 0 && blockMaterials.isTierAMaterial(matId)) {
+            this.activeTierAStillMatId = matId;
+            this.activeStillU0 = u0;
+            this.activeStillV0 = v0;
+            this.activeStillU1 = u1;
+            this.activeStillV1 = v1;
+        }
+    }
+
+    private static boolean isUvInsideSprite(
+            float[] u, float[] v, float u0, float v0, float u1, float v1) {
+        final float eps = 1e-4f;
+        for (int i = 0; i < 4; i++) {
+            if (u[i] < u0 - eps || u[i] > u1 + eps || v[i] < v0 - eps || v[i] > v1 + eps) {
+                return false;
+            }
         }
         return true;
     }
@@ -269,16 +332,35 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                 || Math.abs((pvv[0] + pvv[2]) - (pvv[1] + pvv[3])) > SPLIT_EPSILON;
 
         if (!nonPlanar && !nonAffineUv) {
+            boolean useTierAStill = activeTierAStillMatId > 0
+                    && isUvInsideSprite(pvu, pvv, activeStillU0, activeStillV0, activeStillU1, activeStillV1);
+            int matId = useTierAStill ? activeTierAStillMatId : 0;
+            float uOrigin = pvu[0];
+            float vOrigin = pvv[0];
+            float uAxisU = pvu[1] - pvu[0];
+            float vAxisU = pvv[1] - pvv[0];
+            float uAxisV = pvu[3] - pvu[0];
+            float vAxisV = pvv[3] - pvv[0];
+            if (useTierAStill) {
+                float invDu = 1.0f / (activeStillU1 - activeStillU0);
+                float invDv = 1.0f / (activeStillV1 - activeStillV0);
+                uOrigin = (pvu[0] - activeStillU0) * invDu;
+                vOrigin = (pvv[0] - activeStillV0) * invDv;
+                uAxisU = (pvu[1] - pvu[0]) * invDu;
+                vAxisU = (pvv[1] - pvv[0]) * invDv;
+                uAxisV = (pvu[3] - pvu[0]) * invDu;
+                vAxisV = (pvv[3] - pvv[0]) * invDv;
+            }
             int meta = GeneralQuadLayout.packMeta(
                     pendingLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, useSmoothGrid,
-                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, false, 0);
+                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, false, matId);
             emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                     pvx[0], pvy[0], pvz[0], meta,
                     euX, euY, euZ, packedColor,
                     evX, evY, evZ, packedLightOct,
-                    pvu[0], pvv[0],
-                    pvu[1] - pvu[0], pvv[1] - pvv[0],
-                    pvu[3] - pvu[0], pvv[3] - pvv[0],
+                    uOrigin, vOrigin,
+                    uAxisU, vAxisU,
+                    uAxisV, vAxisV,
                     shadeWord, quadLightWord));
             return;
         }

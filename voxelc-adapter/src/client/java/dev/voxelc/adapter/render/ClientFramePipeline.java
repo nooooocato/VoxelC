@@ -590,11 +590,12 @@ public final class ClientFramePipeline implements AutoCloseable {
                                     nearBudget);
                         }
                         if (nearReadmitted == 0 && generalOk) {
+                            int guardRd = outOfFrustumGuardRadius(liveRd);
                             nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
-                                    key -> isNearLiveColumnKey(key, camCx, camCz, liveRd),
+                                    key -> isNearLiveColumnKey(key, camCx, camCz, guardRd),
                                     nearBudget);
                         }
-                        if (nearReadmitted == 0 && generalOk) {
+                        if (nearReadmitted == 0 && allowFarOutOfFrustumReadmit(maxUtil)) {
                             streamDriver.scheduler().readmitPressureEvicted(16);
                         }
                     }
@@ -1211,6 +1212,16 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
         return maxArenaUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_HIGH_WATER
                 && inRangeDirtyCount <= 128;
+    }
+
+    /** Clamps out-of-frustum fallback readmission to the 12-chunk near rotational guard. */
+    static int outOfFrustumGuardRadius(int liveRdChunks) {
+        return Math.min(Math.max(2, liveRdChunks), 12);
+    }
+
+    /** Permits unbounded out-of-frustum readmission only with ample pool headroom ({@code < 65%}). */
+    static boolean allowFarOutOfFrustumReadmit(double maxArenaUtil) {
+        return maxArenaUtil < 0.65;
     }
 
     /** Returns how many short-circuited vanilla sections are still awaiting paced redraw. */

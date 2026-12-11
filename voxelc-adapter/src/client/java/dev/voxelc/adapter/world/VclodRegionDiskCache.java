@@ -562,8 +562,24 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 scope.dirtyRegionKeys.remove(rKey);
                 continue;
             }
+            long minWarmDirty = WARM_QUIESCENT_MIN_DIRTY_BYTES;
+            if (reg.hasPreExistingDiskData) {
+                long prevDiskBytes = reg.lastFlushedDiskBytes;
+                if (prevDiskBytes <= 0L) {
+                    try {
+                        Path p = scope.regionPath(reg.regionX, reg.regionZ);
+                        if (Files.isRegularFile(p)) {
+                            prevDiskBytes = Files.size(p);
+                            reg.lastFlushedDiskBytes = prevDiskBytes;
+                        }
+                    } catch (IOException _) {
+                        // Fall back to default warm threshold.
+                    }
+                }
+                minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, prevDiskBytes);
+            }
             boolean quiescentOutsideRd = isRegionQuiescentOutsideRdPlus2(reg.regionX, reg.regionZ)
-                    && (!reg.hasPreExistingDiskData || reg.estimatedDirtyBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES);
+                    && (!reg.hasPreExistingDiskData || reg.estimatedDirtyBytes >= minWarmDirty);
             boolean ageDue;
             boolean sizeDue;
             synchronized (reg.stateLock) {
@@ -610,6 +626,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 Path path = scope.regionPath(reg.regionX, reg.regionZ);
                 if (Files.isRegularFile(path)) {
                     byte[] bytes = Files.readAllBytes(path);
+                    reg.lastFlushedDiskBytes = bytes.length;
                     DecodedArchive decoded = decodeArchiveBytes(bytes, scope.resourcePackHash, scope.idResolver);
                     synchronized (reg.stateLock) {
                         if (!reg.dirty && reg.lastFlushedCrc == null) {
@@ -707,6 +724,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                         Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
                     }
                     reg.lastFlushedCrc = rawCrc;
+                    reg.lastFlushedDiskBytes = totalLen;
                     reg.hasPreExistingDiskData = true;
                     scope.knownRegionKeys.add(reg.regionKey);
                     totalDiskWrites.incrementAndGet();

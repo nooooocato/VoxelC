@@ -34,6 +34,7 @@ final class VclodRegionScopeState {
         int estimatedDirtyBytes;
         long writeVersion;
         volatile Integer lastFlushedCrc;
+        volatile long lastFlushedDiskBytes;
 
         RegionRamState(int regionX, int regionZ, long regionKey) {
             this.regionX = regionX;

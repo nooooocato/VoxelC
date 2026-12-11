@@ -608,4 +608,41 @@ final class HighRdPressureEvictionAndLightGridTest {
             }
         }
     }
+
+    @Test
+    void outOfFrustumFarGeneralQuadsSoftlyDeferAboveLowWaterWithoutTrippingHardAllocFailures() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // 100 general slabs (minSlab=64 -> 6400 general quads); 75% = 4800 quads.
+        VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
+                16_384, 6_400, 256, 256, 256);
+        try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            ByteBuffer vq = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer gq64 = ByteBuffer.allocate(64 * 80).order(ByteOrder.LITTLE_ENDIAN);
+            // Fill 75% (75 in-frustum sections * 64 general quads = 4800/6400 = 75%).
+            for (int i = 0; i < 75; i++) {
+                var key = new VmaRegionArena.SectionKey(i, 4, 0);
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 4)
+                        .voxelQuads(vq.duplicate(), 4)
+                        .generalQuads(gq64.duplicate(), ByteBuffer.allocate(64 * 8), 64)
+                        .lodLevel(0)
+                        .build()));
+            }
+            // Out-of-frustum far (dist=20 > 12) general-quad upload above 75% must defer softly (0 non-paused failures!).
+            var farOutKey = new VmaRegionArena.SectionKey(0, 4, 20);
+            assertEquals(null, arena.uploadSection(SectionUploadPayload.builder(farOutKey, 2L, _ -> false, _ -> 20)
+                    .voxelQuads(vq.duplicate(), 4)
+                    .generalQuads(gq64.duplicate(), ByteBuffer.allocate(64 * 8), 64)
+                    .lodLevel(0)
+                    .build()));
+            assertEquals(0L, arena.nonPausedAllocationFailureCount(),
+                    "Out-of-frustum far general-quad deferral must NOT increment nonPausedAllocationFailureCount");
+            // In-frustum LOD 0 MUST still succeed!
+            var visibleKey = new VmaRegionArena.SectionKey(0, 4, -20);
+            assertNotNull(arena.uploadSection(SectionUploadPayload.builder(visibleKey, 2L, _ -> true, _ -> 20)
+                    .voxelQuads(vq.duplicate(), 4)
+                    .generalQuads(gq64.duplicate(), ByteBuffer.allocate(64 * 8), 64)
+                    .lodLevel(0)
+                    .build()));
+        }
+    }
 }

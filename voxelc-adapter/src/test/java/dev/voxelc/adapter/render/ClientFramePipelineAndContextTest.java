@@ -605,5 +605,9 @@ final class ClientFramePipelineAndContextTest {
         assertEquals(14, ClientFramePipeline.decayReadmitCooldown(15, 5.0f));
         assertTrue(ClientFramePipeline.allowInFrustumLod0Readmit(15, 0.80, 12),
                 "In-frustum LOD 0 readmission must be exempted even during active readmitCooldownFrames");
+        assertEquals(12, ClientFramePipeline.outOfFrustumGuardRadius(32),
+                "Out-of-frustum readmission fallback at RD=32 must stay clamped to the 12-chunk near rotational guard");
+        assertTrue(ClientFramePipeline.allowFarOutOfFrustumReadmit(0.60));
+        assertFalse(ClientFramePipeline.allowFarOutOfFrustumReadmit(0.70));
     }
 }

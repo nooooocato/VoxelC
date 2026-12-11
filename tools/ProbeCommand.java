@@ -460,6 +460,10 @@ public final class ProbeCommand {
             err.printf(Locale.ROOT, " probeOk=%s rotHoles=%d",
                     isProbeOk(probeBody), VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", -1));
         }
+        if (audit != null && !audit.contains("\"ok\":true")) {
+            String snippet = audit.length() > 240 ? audit.substring(0, 240) : audit;
+            err.printf(Locale.ROOT, " raw=%s", snippet);
+        }
         err.println();
     }
 
@@ -736,8 +740,8 @@ public final class ProbeCommand {
         List<float[]> macRgbs = new ArrayList<>();
         List<float[]> macBiomes = new ArrayList<>();
         List<Integer> macSkies = new ArrayList<>();
-        for (int py = 500; py >= 310; py -= 15) {
-            for (int px : new int[]{580, 640}) {
+        for (int py = 500; py >= 310; py -= 10) {
+            for (int px : new int[]{440, 540, 580, 640, 740, 840}) {
                 String xr = inspectPixel(http, port, px, py, liveW, liveH);
                 if (!xr.contains("\"isSky\":false")) continue;
                 int sky = extractNestedInt(xr, "skyLight", 15);

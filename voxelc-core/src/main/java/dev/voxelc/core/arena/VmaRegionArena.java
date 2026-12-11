@@ -209,6 +209,12 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             diagPausedRejects++;
             return null;
         }
+        if (existingSlot < 0 && !incomingInFrustum && incomingDist > 12
+                && payload.generalQuadCount() > 0
+                && poolUtilization(EvictionPoolKind.GENERAL_QUADS) >= PRESSURE_LOW_WATER) {
+            diagPausedRejects++;
+            return null;
+        }
 
         SwapReservation res = reservePayload(payload, null, 0);
         if (res == null) {

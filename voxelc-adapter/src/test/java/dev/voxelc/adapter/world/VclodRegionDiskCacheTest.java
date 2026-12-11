@@ -494,4 +494,47 @@ final class VclodRegionDiskCacheTest {
             assertEquals(1, reopened.flushDueRegions(t0 + VclodRegionDiskCache.DEFAULT_FLUSH_AGE_NANOS + 100L));
         }
     }
+
+    @Test
+    void preExistingLargeWarmRegionDefersRewriteUntilDirtyMatchesDiskSizeKeepingWriteAmpLow(@TempDir Path tempDir)
+            throws Exception {
+        int[] pal = {0xFFFFFFFF, 0xFF33AA44, 0xFF887766, 0xFF2244AA};
+        long t0 = 1_000_000_000L;
+
+        // Pre-seed an incompressible ~384 KB pre-existing warm region (0, 0) on disk across 48 distinct entries.
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            for (int e = 0; e < 48; e++) {
+                int[] quads = new int[2048];
+                int seed = e * 0x45D9F3B + 1;
+                for (int i = 0; i < quads.length; i++) {
+                    seed ^= seed << 13;
+                    seed ^= seed >>> 17;
+                    seed ^= seed << 5;
+                    quads[i] = seed;
+                }
+                long k = VclodCodec.packV4SectionKey(e & 7, (e >>> 3) - 2, (e >>> 3) & 7);
+                writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
+            }
+            assertEquals(1, writer.flushAllSync());
+            assertTrue(Files.size(writer.regionPath(0, 0)) > 200_000L);
+        }
+
+        // Reopen warm cache, add ~135 KiB (> 128 KiB legacy threshold, but < pre-existing disk bytes) outside RD+2:
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            reopened.updateCameraBounds(200, 200, 12);
+            int[] deltaQuads = new int[2048];
+            for (int i = 0; i < deltaQuads.length; i++) {
+                deltaQuads[i] = i * 0x9E3779B9;
+            }
+            for (int i = 0; i < 18; i++) {
+                long k = VclodCodec.packV4SectionKey(i & 7, 10 + (i >>> 3), (i >>> 3) & 7);
+                reopened.putEntry(new VclodCodec.RegionEntry(
+                        k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, deltaQuads, pal), t0 + 100L);
+            }
+            assertTrue(reopened.totalBytesGenerated() > 128 * 1024);
+            assertEquals(0, reopened.flushDueRegions(t0 + 2_000_000_000L),
+                    "Warm quiescent rewrite must stay deferred while dirty bytes < existing disk archive size so vclodWriteAmp <= 3.0");
+            assertEquals(0L, reopened.totalBytesWritten());
+        }
+    }
 }

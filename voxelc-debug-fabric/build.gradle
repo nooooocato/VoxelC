@@ -53,6 +53,7 @@ processResources {
 
 tasks.withType(Test).configureEach {
     jvmArgs '--add-modules=jdk.incubator.vector'
+    systemProperty 'voxelc.automation.globalLockFile', 'none'
 }
 
 tasks.named('contractTest').configure {

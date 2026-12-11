@@ -425,6 +425,10 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.lightGridPoolUtilizationPct();
     }
 
+    public void collectStream1Audit(double camX, double camY, double camZ, int[] outNear16, int[] outFar16) {
+        sectionResidency.collectStream1Audit(camX, camY, camZ, outNear16, outFar16);
+    }
+
     public long failedUploadCount() {
         return sectionResidency.failedUploadCount();
     }

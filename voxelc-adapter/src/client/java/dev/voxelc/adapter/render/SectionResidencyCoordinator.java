@@ -185,6 +185,12 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null && !closed ? arena.lightGridPoolUtilizationPct() : 0;
     }
 
+    void collectStream1Audit(double camX, double camY, double camZ, int[] outNear16, int[] outFar16) {
+        if (arena != null && !closed) {
+            arena.collectStream1Audit(camX, camY, camZ, outNear16, outFar16);
+        }
+    }
+
     long failedUploadCount() {
         return sectionUploadController.failedUploadCount();
     }

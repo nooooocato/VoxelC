@@ -302,7 +302,8 @@ final class SectionUploadController {
         if (packed.lightOnly()) {
             SectionMetaLayout.LightUniformity uniformity =
                     SectionMetaLayout.detectUniformLight(packed.lightGrid());
-            boolean updated = arena.updateSectionLighting(sectionKey, lightBuf, uniformity, frameIndex);
+            int chebDist = chebyshevDistXz(sectionKey, camSecX, camSecZ);
+            boolean updated = arena.updateSectionLighting(sectionKey, lightBuf, uniformity, frameIndex, chebDist);
             notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), updated, false);
             return updated;
         }

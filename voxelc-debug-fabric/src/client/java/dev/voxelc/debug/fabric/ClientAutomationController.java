@@ -11,6 +11,8 @@ import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
+import dev.voxelc.core.arena.Stream1LodClassAudit;
+import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;
 import dev.voxelc.debug.fabric.xray.ClientFrameVramAuditService;
@@ -513,6 +515,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("lightGridPoolUtilPct", framePipeline.gpuSession().lightGridPoolUtilizationPct());
             out.addProperty("policyMaxActiveLod", framePipeline.gpuSession().clipmapLodManager().policyTable().maxActiveLod());
             out.addProperty("arenaPools", framePipeline.gpuSession().arenaPoolSummary());
+            if (liveCam != null) {
+                out.add("stream1LodAudit", buildStream1AuditJson(
+                        liveCam.camPosX(), liveCam.camPosY(), liveCam.camPosZ()));
+            }
             out.addProperty("uploadFailedCount", framePipeline.gpuSession().failedUploadCount());
             out.addProperty("frameIndex", framePipeline.frameIndex());
         }
@@ -544,6 +550,31 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("activeAction", actionDispatcher != null ? actionDispatcher.activeActionName() : "");
         out.add("hostTelemetry", buildHostTelemetryJson(mc));
         return out.toString();
+    }
+
+    private JsonObject buildStream1AuditJson(double camX, double camY, double camZ) {
+        int[] near = new int[Stream1LodClassAudit.CLASS_COUNT];
+        int[] far = new int[Stream1LodClassAudit.CLASS_COUNT];
+        framePipeline.gpuSession().collectStream1Audit(camX, camY, camZ, near, far);
+        int totalNear = 0;
+        int totalFar = 0;
+        com.google.gson.JsonArray nearArr = new com.google.gson.JsonArray(Stream1LodClassAudit.CLASS_COUNT);
+        com.google.gson.JsonArray farArr = new com.google.gson.JsonArray(Stream1LodClassAudit.CLASS_COUNT);
+        for (int c = 0; c < Stream1LodClassAudit.CLASS_COUNT; c++) {
+            totalNear += near[c];
+            totalFar += far[c];
+            nearArr.add(near[c]);
+            farArr.add(far[c]);
+        }
+        JsonObject audit = new JsonObject();
+        audit.addProperty("thresholdMeters", Stream1LodClassAudit.FAR_DISTANCE_METERS);
+        audit.addProperty("leavesShell0Near", near[GeneralQuadLayout.CUTOUT_LOD_SHELL_0]);
+        audit.addProperty("leavesShell0Far", far[GeneralQuadLayout.CUTOUT_LOD_SHELL_0]);
+        audit.addProperty("totalNear", totalNear);
+        audit.addProperty("totalFar", totalFar);
+        audit.add("nearByClass", nearArr);
+        audit.add("farByClass", farArr);
+        return audit;
     }
 
     private JsonObject buildHostTelemetryJson(Minecraft mc) {

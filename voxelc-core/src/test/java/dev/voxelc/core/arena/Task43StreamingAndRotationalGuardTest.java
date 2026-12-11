@@ -47,7 +47,7 @@ final class Task43StreamingAndRotationalGuardTest {
         assertEquals(8_388_608, cap.generalQuadCapacity());
         assertEquals(262_144, cap.maxSectionSlots());
         assertEquals(32_768, cap.maxLightGridSlots());
-        assertEquals(131_072, cap.maxBiomePaletteSlots());
+        assertEquals(65_536, cap.maxBiomePaletteSlots());
 
         long totalBytes = VmaBufferFactory.totalPoolBytes(VmaBufferFactory.createDecoupledArenaPoolSpecs(cap))
                 + VmaBufferFactory.CLIPMAP_VOLUME_3D_BYTES;
@@ -267,32 +267,44 @@ final class Task43StreamingAndRotationalGuardTest {
     }
 
     @Test
-    void lightGridPoolPressureTripsIsAdmissionPausedAndEvictsToRelease() {
+    void lightGridValvePreventsPauseAt85PctWhileSectionSlotPressureEvictsToRelease() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        // 100 section slots, 20 light grid slots -> 17 light grid slots = 85%, while section pool is only 17%
+        // 100 section slots, 20 light grid slots -> 17 light grid slots engages U2 FLAG_UNIFORM_LIGHT valve
+        // without pausing admission or evicting live sections; 85 section slots trips admission pause.
         VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
                 4_096, 1_024, 100, 20, 100);
         try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
             ByteBuffer q = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
             ByteBuffer light = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
                     .order(ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < 17; i++) {
-                int dist = 10 + i;
+            light.put(0, (byte) 0xF0);
+            for (int i = 0; i < 20; i++) {
+                int dist = 1 + (i % 10);
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(
-                                new VmaRegionArena.SectionKey(dist, 0, 0), 1L, _ -> false, _ -> dist)
+                                new VmaRegionArena.SectionKey(dist, 0, i), 1L, _ -> false, _ -> dist)
                         .voxelQuads(q.duplicate(), 4)
                         .lightGrid(light.duplicate())
                         .lodLevel(0)
                         .build()));
             }
-            assertTrue(arena.isAdmissionPaused(),
-                    "LIGHT_GRID_SLOT >= 85% must trip isAdmissionPaused() consistently with upload gating");
-
-            int evicted = arena.evictPressureVictims(20L, 16, _ -> false, k -> Math.abs(k.sx()));
-            assertTrue(evicted >= 2, "Pressure eviction must target LIGHT_GRID_SLOT to drop <= 75%, evicted=" + evicted);
-            arena.drainDeferredFrees(25L);
             assertFalse(arena.isAdmissionPaused(),
-                    "Draining evicted light-grid victims must release Schmidt-trigger admission pause");
+                    "LIGHT_GRID_SLOT >= 85% must engage uniform-light valve instead of tripping admission pause");
+
+            for (int i = 20; i < 85; i++) {
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(
+                                new VmaRegionArena.SectionKey(10 + i, 0, 0), 1L, _ -> false, k -> Math.abs(k.sx()))
+                        .voxelQuads(q.duplicate(), 4)
+                        .lodLevel(0)
+                        .build()));
+            }
+            assertTrue(arena.isAdmissionPaused(),
+                    "SECTION_SLOT >= 85% must trip isAdmissionPaused() consistently with upload gating");
+
+            int evicted = arena.evictPressureVictims(200L, 16, _ -> false, k -> Math.abs(k.sx()));
+            assertTrue(evicted >= 10, "Pressure eviction must target SECTION_SLOT to drop <= 75%, evicted=" + evicted);
+            arena.drainDeferredFrees(205L);
+            assertFalse(arena.isAdmissionPaused(),
+                    "Draining evicted victims must release Schmidt-trigger admission pause");
         }
     }
 

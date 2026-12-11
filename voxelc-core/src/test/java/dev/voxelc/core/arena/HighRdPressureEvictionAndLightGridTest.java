@@ -41,12 +41,13 @@ final class HighRdPressureEvictionAndLightGridTest {
     @Test
     void lightGridPressureEvictionDrainsProgressivelyBeyond128DeficitWithoutEvictingInFrustumLod0() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        // 2000 section slots, 1600 light grid slots -> 85% = 1360, 75% = 1200 -> deficit >= 160 (> 128 batch cap!)
+        // 2000 section slots, 1600 biome palette slots -> 85% = 1360, 75% = 1200 -> deficit >= 160 (> 128 batch cap!)
         VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
-                131_072, 16_384, 2_000, 1_600, 2_000);
+                131_072, 16_384, 2_000, 1_600, 1_600);
         try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
             ByteBuffer q = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-            ByteBuffer light = nonUniformLightGrid();
+            ByteBuffer biome = ByteBuffer.allocate(SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION)
+                    .order(ByteOrder.LITTLE_ENDIAN);
 
             // 400 in-frustum LOD 0 sections (sz <= 0)
             for (int i = 0; i < 400; i++) {
@@ -56,7 +57,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                                 new VmaRegionArena.SectionKey(sx, 0, sz), 1L, k -> k.sz() <= 0,
                                 k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                         .voxelQuads(q.duplicate(), 4)
-                        .lightGrid(light.duplicate())
+                        .biomePalette(biome.duplicate())
                         .lodLevel(0)
                         .build()));
             }
@@ -68,11 +69,11 @@ final class HighRdPressureEvictionAndLightGridTest {
                                 new VmaRegionArena.SectionKey(sx, 0, sz), 1L, k -> k.sz() <= 0,
                                 k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                         .voxelQuads(q.duplicate(), 4)
-                        .lightGrid(light.duplicate())
+                        .biomePalette(biome.duplicate())
                         .lodLevel(0)
                         .build()));
             }
-            assertTrue(arena.isAdmissionPaused(), "1360/1600 LightGrid slots must trip 85% admission pause");
+            assertTrue(arena.isAdmissionPaused(), "1360/1600 BIOME_PALETTE slots must trip 85% admission pause");
 
             long frame = 20L;
             int totalEvicted = 0;
@@ -99,12 +100,13 @@ final class HighRdPressureEvictionAndLightGridTest {
     @Test
     void partialOutOfFrustumAvailabilityStillMakesProgressAndProtectsInFrustumLod0() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        // 1600 light grid slots: 85% = 1360, 75% = 1200 -> deficit = 170
+        // 1600 biome palette slots: 85% = 1360, 75% = 1200 -> deficit = 160
         VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
-                131_072, 16_384, 2_000, 1_600, 2_000);
+                131_072, 16_384, 2_000, 1_600, 1_600);
         try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
             ByteBuffer q = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-            ByteBuffer light = nonUniformLightGrid();
+            ByteBuffer biome = ByteBuffer.allocate(SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION)
+                    .order(ByteOrder.LITTLE_ENDIAN);
 
             // 1280 in-frustum LOD 0 sections (sz <= 0)
             for (int i = 0; i < 1280; i++) {
@@ -114,7 +116,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                                 new VmaRegionArena.SectionKey(sx, 0, sz), 1L, k -> k.sz() <= 0,
                                 k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                         .voxelQuads(q.duplicate(), 4)
-                        .lightGrid(light.duplicate())
+                        .biomePalette(biome.duplicate())
                         .lodLevel(0)
                         .build()));
             }
@@ -126,7 +128,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                                 new VmaRegionArena.SectionKey(sx, 0, sz), 1L, k -> k.sz() <= 0,
                                 k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                         .voxelQuads(q.duplicate(), 4)
-                        .lightGrid(light.duplicate())
+                        .biomePalette(biome.duplicate())
                         .lodLevel(0)
                         .build()));
             }

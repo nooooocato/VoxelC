@@ -112,6 +112,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public static final double PRESSURE_LOW_WATER = 0.75;
     /** Minimum idle frames before an out-of-frustum section becomes eligible for pressure eviction (3s at 60 FPS). */
     public static final long HOT_SECTION_PROTECTION_FRAMES = 180L;
+    /** Live-section Chebyshev distance (in chunks) beyond which {@code LightGrid} valve forces {@code FLAG_UNIFORM_LIGHT}. */
+    public static final int LIGHT_GRID_VALVE_DISTANCE_CHUNKS = 16;
+    /** {@code LightGrid} occupancy threshold ({@code 85%}) engaging the {@code FLAG_UNIFORM_LIGHT} pressure valve. */
+    public static final double LIGHT_GRID_VALVE_OCCUPANCY = 0.85;
     private static final int NO_LIGHT_GRID_SLOT = 0xFFFFFFFF;
 
     private final ArenaPoolBackend backend;
@@ -122,6 +126,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final BitsetSlotAllocator lightGridSlotAllocator;
     private final BitsetSlotAllocator biomePaletteSlotAllocator;
     private final ArenaResidentTracker tracker;
+    private final Stream1LodClassAudit stream1Audit;
     private final ArenaSectionPoolWriter poolWriter;
     private final DeferredArenaFreeRing deferredFreeRing = new DeferredArenaFreeRing();
     private final int[] clockVictimScratch = new int[MAX_EVICTIONS_PER_ALLOC];
@@ -170,6 +175,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             backend.allocatePool(spec.pool(), spec.byteSize(), spec.usageFlags());
         }
         this.tracker = new ArenaResidentTracker(cfg.maxSectionSlots());
+        this.stream1Audit = new Stream1LodClassAudit(cfg.maxSectionSlots());
         this.sectionSlotAllocator = new BitsetSlotAllocator(cfg.maxSectionSlots());
         this.voxelQuadAllocator = new SizeClassSlabAllocator(cfg.voxelQuadCapacity());
         this.generalQuadAllocator = new SizeClassSlabAllocator(
@@ -198,7 +204,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         boolean incomingInFrustum = payload.inFrustumFn().test(key);
         int incomingDist = payload.chebyshevDistFn().applyAsInt(key);
         int incomingLod = payload.lodLevel();
-        boolean needsLightGrid = needsLightGrid(payload);
+        boolean needsLightGrid = needsLightGrid(payload, incomingDist);
         boolean needsBiomePalette = needsBiomePalette(payload);
 
         int existingSlot = tracker.findNodeSlot(payload.nodeKey());
@@ -290,10 +296,41 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 && payload.stream0Hints().uniformLight();
     }
 
-    private static boolean needsLightGrid(SectionUploadPayload payload) {
+    private boolean shouldUseLightGridValve(int chebyshevDist) {
+        return chebyshevDist > LIGHT_GRID_VALVE_DISTANCE_CHUNKS
+                || poolUtilization(EvictionPoolKind.LIGHT_GRID_SLOT) >= LIGHT_GRID_VALVE_OCCUPANCY;
+    }
+
+    private boolean needsLightGrid(SectionUploadPayload payload, int incomingDist) {
         return payload.lodLevel() == 0
                 && !hasUniformLight(payload)
-                && payload.lightGrid() != null && payload.lightGrid().remaining() > 0;
+                && payload.lightGrid() != null && payload.lightGrid().remaining() > 0
+                && !shouldUseLightGridValve(incomingDist);
+    }
+
+    static int computeFallbackUniformLightByte(ByteBuffer lightGrid) {
+        if (lightGrid == null || lightGrid.remaining() <= 0) {
+            return 0;
+        }
+        int pos = lightGrid.position();
+        int lim = lightGrid.limit();
+        long sumBlock = 0L;
+        long sumSky = 0L;
+        int nonZero = 0;
+        for (int i = pos; i < lim; i++) {
+            int val = lightGrid.get(i) & 0xFF;
+            if (val != 0) {
+                sumBlock += val & 0xF;
+                sumSky += (val >>> 4) & 0xF;
+                nonZero++;
+            }
+        }
+        if (nonZero == 0) {
+            return 0;
+        }
+        int avgBlock = Math.clamp(Math.round((float) sumBlock / nonZero), 0, 15);
+        int avgSky = Math.clamp(Math.round((float) sumSky / nonZero), 0, 15);
+        return avgBlock | (avgSky << 4);
     }
 
     private static boolean needsBiomePalette(SectionUploadPayload payload) {
@@ -331,9 +368,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private SwapReservation reservePayload(SectionUploadPayload payload, long[] pinnedKeys, int pinnedCount) {
         SectionKey key = payload.key();
         int lod = payload.lodLevel();
+        int incomingDist = payload.chebyshevDistFn().applyAsInt(key);
         int totalSlices = Math.max(1, Math.max(
                 sliceCountFor(payload.voxelQuadCount()), sliceCountFor(payload.generalQuadCount())));
-        boolean lightNeeded = needsLightGrid(payload);
+        boolean lightNeeded = needsLightGrid(payload, incomingDist);
         boolean biomeNeeded = needsBiomePalette(payload);
 
         int sectionSlot = allocatePoolWithEviction(
@@ -466,16 +504,24 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 voxelSlices <= 1 && payload.stream0Hints() != null
                         ? payload.stream0Hints()
                         : SectionMetaLayout.Stream0LayoutHints.EMPTY;
-        int uniformBlock = safeHints.uniformLight() ? (safeHints.uniformLightByte() & 0xF) : 0;
-        int uniformSky = safeHints.uniformLight() ? ((safeHints.uniformLightByte() >>> 4) & 0xF) : 0;
+        boolean valveForcedUniform = res.lightGridSlot == NO_LIGHT_GRID_SLOT
+                && payload.lodLevel() == 0
+                && !safeHints.uniformLight()
+                && payload.lightGrid() != null && payload.lightGrid().remaining() > 0;
+        boolean effectiveUniformLight = safeHints.uniformLight() || valveForcedUniform;
+        int effectiveUniformByte = safeHints.uniformLight()
+                ? safeHints.uniformLightByte()
+                : (valveForcedUniform ? computeFallbackUniformLightByte(payload.lightGrid()) : 0);
+        int uniformBlock = effectiveUniformLight ? (effectiveUniformByte & 0xF) : 0;
+        int uniformSky = effectiveUniformLight ? ((effectiveUniformByte >>> 4) & 0xF) : 0;
         int uniformLightAndBiome = SectionMetaLayout.packUniformLightAndBiomeSlot(
                 uniformBlock, uniformSky, res.biomePaletteSlot);
 
         SectionMetaLayout.SectionMeta primaryMeta = buildPrimaryMeta(
-                key, payload, res, packedStamps, safeBounds, safeHints, uniformLightAndBiome);
+                key, payload, res, packedStamps, safeBounds, safeHints, effectiveUniformLight, uniformLightAndBiome);
         poolWriter.writeSectionMeta(res.sectionSlot, primaryMeta);
         SectionMetaLayout.SectionMeta[] contMetas = buildAndWriteContMetas(
-                key, payload, res, packedStamps, safeHints, uniformLightAndBiome);
+                key, payload, res, packedStamps, effectiveUniformLight, uniformLightAndBiome);
 
         ResidentSection updated = new ResidentSection(
                 key, res.sectionSlot, res.voxelOffset, payload.voxelQuadCount(),
@@ -485,12 +531,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 res.generalOffset, payload.generalQuadCount(), payload.lodLevel(),
                 primaryMeta, res.contSlots, contMetas, payload.frameIndex(), payload.visibilityMask());
         if (prevSlot >= 0) {
+            stream1Audit.removeSection(prevSlot);
             logicalVoxelQuads -= prevVoxelCount;
             logicalGeneralQuads -= prevGeneralCount;
             deferredFreeRing.enqueue(
                     prevSlot, existingCont, prevVoxelOffset, prevVoxelCount,
                     prevGeneralOffset, prevGeneralCount, prevLightGridSlot, prevBiomeSlot, currentFrameIndex);
         }
+        stream1Audit.recordSection(res.sectionSlot, payload);
         logicalVoxelQuads += payload.voxelQuadCount();
         logicalGeneralQuads += payload.generalQuadCount();
         return updated;
@@ -503,12 +551,13 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int packedStamps,
             SectionMetaLayout.Stream1Bounds safeBounds,
             SectionMetaLayout.Stream0LayoutHints safeHints,
+            boolean uniformLight,
             int uniformLightAndBiome) {
         int slice0VoxelCount = Math.min(payload.voxelQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
         int slice0GeneralCount = Math.min(payload.generalQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
         int slice0Flags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), safeBounds.valid(),
-                safeHints.uniformLight(), false);
+                uniformLight, false);
         return new SectionMetaLayout.SectionMeta(
                 key.sx(), key.sy(), key.sz(),
                 res.voxelOffset, slice0VoxelCount,
@@ -524,7 +573,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             SectionUploadPayload payload,
             SwapReservation res,
             int packedStamps,
-            SectionMetaLayout.Stream0LayoutHints safeHints,
+            boolean uniformLight,
             int uniformLightAndBiome) {
         if (res.contSlots == null) {
             return null;
@@ -532,7 +581,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         SectionMetaLayout.SectionMeta[] contMetas = new SectionMetaLayout.SectionMeta[res.contSlots.length];
         int contFlags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), false,
-                safeHints.uniformLight(), true);
+                uniformLight, true);
         for (int s = 0; s < res.contSlots.length; s++) {
             int sliceIdx = s + 1;
             int vStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;
@@ -561,6 +610,19 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             ByteBuffer lightGrid,
             SectionMetaLayout.LightUniformity uniformity,
             long frameIndex) {
+        return updateSectionLighting(key, lightGrid, uniformity, frameIndex, 0);
+    }
+
+    /**
+     * Distance-aware {@link #updateSectionLighting} engaging the {@code LightGrid} pressure valve
+     * beyond {@code 16c} or at {@code >= 85%} occupancy.
+     */
+    public boolean updateSectionLighting(
+            SectionKey key,
+            ByteBuffer lightGrid,
+            SectionMetaLayout.LightUniformity uniformity,
+            long frameIndex,
+            int chebyshevDist) {
         Objects.requireNonNull(key, "key");
         int primarySlot = tracker.findSectionSlot(key.sx(), key.sy(), key.sz());
         if (primarySlot < 0) {
@@ -569,17 +631,22 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         SectionMetaLayout.SectionMeta primaryMeta = tracker.metaAtSlot(primarySlot);
         int lightGridSlot = primaryMeta != null ? primaryMeta.lightGridSlot() : NO_LIGHT_GRID_SLOT;
         boolean isUniform = uniformity != null && uniformity.uniform();
+        int lightByte = isUniform ? (uniformity.packedLightByte() & 0xFF) : 0;
         if (!isUniform && lightGridSlot == NO_LIGHT_GRID_SLOT) {
-            lightGridSlot = lightGridSlotAllocator.allocateOne();
-            if (lightGridSlot < 0) {
-                return false;
+            if (shouldUseLightGridValve(chebyshevDist)) {
+                isUniform = true;
+                lightByte = computeFallbackUniformLightByte(lightGrid);
+            } else {
+                lightGridSlot = lightGridSlotAllocator.allocateOne();
+                if (lightGridSlot < 0) {
+                    return false;
+                }
             }
         }
         if (lightGridSlot != NO_LIGHT_GRID_SLOT && lightGrid != null) {
             poolWriter.writeLightGrid(lightGridSlot, lightGrid);
         }
         int lightFrame16 = resolveWorldFrame16(frameIndex);
-        int lightByte = isUniform ? (uniformity.packedLightByte() & 0xFF) : 0;
 
         stampLightingOnSlot(primarySlot, lightGridSlot, lightFrame16, isUniform, lightByte, frameIndex);
         for (int cs : tracker.continuationSlots(primarySlot)) {
@@ -785,6 +852,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private void updateAdmissionPressureState() {
         for (EvictionPoolKind kind : EvictionPoolKind.values()) {
             int bit = 1 << kind.ordinal();
+            if (kind == EvictionPoolKind.LIGHT_GRID_SLOT) {
+                pausedPoolsMask &= ~bit;
+                continue;
+            }
             double util = poolUtilization(kind);
             if ((pausedPoolsMask & bit) == 0 && util >= PRESSURE_HIGH_WATER) {
                 pausedPoolsMask |= bit;
@@ -891,13 +962,15 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
         }
         SizeClassSlabAllocator quadAlloc = slabAllocatorForQuadPool(poolKind);
-        if (quadAlloc != null && neededSlab > quadAlloc.minSlabQuads()) {
+        int blockPow2 = neededSlab <= 0 ? 0
+                : (Integer.bitCount(neededSlab) == 1 ? neededSlab : Integer.highestOneBit(neededSlab) << 1);
+        if (quadAlloc != null && blockPow2 > quadAlloc.minSlabQuads() && blockPow2 <= poolCap) {
             VmaRegionArena.SectionCoordPredicate safeInFrustum =
                     (sx, sy, sz) -> inFrustumFn != null && inFrustumFn.test(new SectionKey(sx, sy, sz));
             int buddyCount = tracker.selectBuddyBlockEvictionSlots(
                     poolKind == EvictionPoolKind.GENERAL_QUADS,
                     quadAlloc,
-                    neededSlab,
+                    blockPow2,
                     deferredFreeRing,
                     protectedKey,
                     pinnedNodeKeys,
@@ -912,7 +985,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 buddyCount = tracker.selectBuddyBlockEvictionSlots(
                         poolKind == EvictionPoolKind.GENERAL_QUADS,
                         quadAlloc,
-                        neededSlab,
+                        blockPow2,
                         deferredFreeRing,
                         protectedKey,
                         pinnedNodeKeys,
@@ -925,11 +998,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                         safeInFrustum);
                 // Pass 3: when teleport churn leaves no >=180f out-of-frustum buddy block for a large multi-slab
                 // visible LOD 0 upload, coalesce the oldest 100% out-of-frustum block without evicting visible terrain.
-                if (buddyCount == 0 && neededSlab >= quadAlloc.minSlabQuads() * 4) {
+                if (buddyCount == 0 && blockPow2 >= quadAlloc.minSlabQuads() * 4) {
                     buddyCount = tracker.selectBuddyBlockEvictionSlots(
                             poolKind == EvictionPoolKind.GENERAL_QUADS,
                             quadAlloc,
-                            neededSlab,
+                            blockPow2,
                             deferredFreeRing,
                             protectedKey,
                             pinnedNodeKeys,
@@ -1215,6 +1288,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (!tracker.removePrimarySlot(primarySlot)) {
             return -1;
         }
+        stream1Audit.removeSection(primarySlot);
         logicalVoxelQuads -= voxelCount;
         logicalGeneralQuads -= generalCount;
 
@@ -1283,6 +1357,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
                 maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist,
                 currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
+    }
+
+    /** Collects zero-allocation Stream-1 {@code lodClass x {<109m, >=109m}} counts relative to camera. */
+    public void collectStream1Audit(
+            double camX, double camY, double camZ, int[] outNear16, int[] outFar16) {
+        stream1Audit.collect(tracker, camX, camY, camZ, outNear16, outFar16);
+    }
+
+    /** Returns an immutable {@link Stream1LodClassAudit.Snapshot} split at {@code 109 m} from camera. */
+    public Stream1LodClassAudit.Snapshot snapshotStream1Audit(double camX, double camY, double camZ) {
+        return stream1Audit.snapshot(tracker, camX, camY, camZ);
     }
 
     public int activeSectionSlotBound() { return sectionSlotAllocator.activeBound(); }
@@ -1377,6 +1462,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             poolWriter.zeroSectionMetaRange(0, maxSlot + 1);
         }
         tracker.clear();
+        stream1Audit.clear();
         sectionSlotAllocator.reset();
         voxelQuadAllocator.reset();
         generalQuadAllocator.reset();

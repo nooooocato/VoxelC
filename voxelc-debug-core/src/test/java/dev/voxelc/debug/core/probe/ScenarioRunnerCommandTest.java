@@ -51,7 +51,8 @@ final class ScenarioRunnerCommandTest {
 
     private static final Set<String> KNOWN_ACTIONS = Set.of(
             "config", "bookmark", "scenario", "pose", "cmd", "world",
-            "flight", "fuzz-walk", "probe", "frame-audit", "compare", "xray-batch", "export-repro");
+            "flight", "fuzz-walk", "probe", "frame-audit", "compare", "xray-batch",
+            "snapshot-status", "assert-status", "export-repro");
 
     private static final List<String> ALL_13_AUDIT_CHECKS = List.of(
             "zeroHoles", "zeroInsideRdMacro", "zeroBlackSections", "zeroMissingColumns",
@@ -91,6 +92,7 @@ final class ScenarioRunnerCommandTest {
                 repoRoot.resolve("tools/ProbeCommand.java").toString(),
                 repoRoot.resolve("tools/E2aLiveCommand.java").toString(),
                 repoRoot.resolve("tools/E2aLiveEvaluator.java").toString(),
+                repoRoot.resolve("tools/ScenarioAssertions.java").toString(),
                 repoRoot.resolve("tools/ScenarioRunnerCommand.java").toString());
         assertEquals(0, rc, "tools/*.java must compile cleanly:\n" + diagOut.toString(StandardCharsets.UTF_8));
 

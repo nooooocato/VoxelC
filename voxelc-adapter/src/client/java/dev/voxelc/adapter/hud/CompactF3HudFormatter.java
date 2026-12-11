@@ -45,6 +45,10 @@ public final class CompactF3HudFormatter {
             int residentSections,
             int maxResidentSections,
             int allocatedQuadSlots,
+            int voxPct,
+            int genPct,
+            int lgtPct,
+            boolean admissionPaused,
             String pipelineStatus,
             String failureReason
     ) {
@@ -79,8 +83,47 @@ public final class CompactF3HudFormatter {
                     residentSections,
                     maxResidentSections,
                     allocatedQuadSlots,
+                    0,
+                    0,
+                    0,
+                    false,
                     "",
                     ""
+            );
+        }
+
+        /**
+         * Convenience constructor defaulting pool utilization percentages and pause flag.
+         */
+        public CompactHudSnapshot(
+                CapabilityEvaluator.BackendStatus backendStatus,
+                DebugViewMode viewMode,
+                boolean vanillaSuppressed,
+                double frameIntervalMs,
+                double gpuTotalMs,
+                double cpuTotalMs,
+                int residentSections,
+                int maxResidentSections,
+                int allocatedQuadSlots,
+                String pipelineStatus,
+                String failureReason
+        ) {
+            this(
+                    backendStatus,
+                    viewMode,
+                    vanillaSuppressed,
+                    frameIntervalMs,
+                    gpuTotalMs,
+                    cpuTotalMs,
+                    residentSections,
+                    maxResidentSections,
+                    allocatedQuadSlots,
+                    0,
+                    0,
+                    0,
+                    false,
+                    pipelineStatus,
+                    failureReason
             );
         }
     }
@@ -145,12 +188,17 @@ public final class CompactF3HudFormatter {
                 formatNonNegativeMs(snapshot.gpuTotalMs()),
                 formatNonNegativeMs(snapshot.cpuTotalMs())
         );
+        String pausedTag = snapshot.admissionPaused() ? " [PAUSED]" : "";
         String line3 = String.format(
                 Locale.ROOT,
-                "[VoxelC] Arena: %d/%d sections | Quads: %d",
+                "[VoxelC] Arena: %d/%d sections | Quads: %d | vox=%d%% gen=%d%% lgt=%d%%%s",
                 snapshot.residentSections(),
                 snapshot.maxResidentSections(),
-                snapshot.allocatedQuadSlots()
+                snapshot.allocatedQuadSlots(),
+                snapshot.voxPct(),
+                snapshot.genPct(),
+                snapshot.lgtPct(),
+                pausedTag
         );
 
         boolean attached = DiagnosticsSpi.isAgentAttached();

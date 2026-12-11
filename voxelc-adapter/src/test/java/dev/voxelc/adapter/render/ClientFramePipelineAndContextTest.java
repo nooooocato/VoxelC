@@ -592,4 +592,18 @@ final class ClientFramePipelineAndContextTest {
         assertEquals(0, ClientFramePipeline.computeHorizonDispatchBudget(0.80, 0, false));
         assertEquals(0, ClientFramePipeline.computeHorizonDispatchBudget(0.82, 0, true));
     }
+
+    @Test
+    void readmitCooldownCapsAt15FramesResetsOnTurnAndExemptsInFrustumLod0() {
+        for (int shift = 0; shift <= 5; shift++) {
+            int cooldown = ClientFramePipeline.computeReadmitCooldownFrames(shift);
+            assertTrue(cooldown >= 1 && cooldown <= 15,
+                    "readmitCooldownFrames must be capped <= 15, got " + cooldown);
+        }
+        assertEquals(0, ClientFramePipeline.decayReadmitCooldown(15, 35.0f),
+                "Turning >= 30 deg/s must reset readmitCooldownFrames to 0 immediately");
+        assertEquals(14, ClientFramePipeline.decayReadmitCooldown(15, 5.0f));
+        assertTrue(ClientFramePipeline.allowInFrustumLod0Readmit(15, 0.80, 12),
+                "In-frustum LOD 0 readmission must be exempted even during active readmitCooldownFrames");
+    }
 }

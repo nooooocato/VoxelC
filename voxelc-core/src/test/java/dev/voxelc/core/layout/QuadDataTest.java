@@ -54,7 +54,11 @@ final class QuadDataTest {
                         assertEquals(centerOcc, q1.centerOccluded());
                         assertEquals(floraSplat, q1.floraSplat());
                         assertEquals(topDrop4, q1.topDrop4());
+                        assertEquals(porosityAo2, q1.porosityAo2(), "QuadData.unpack must preserve word1[23:22] porosityAo2");
                         assertEquals(biomeIdx, q1.biomeColorIdx());
+                        QuadData repacked = QuadData.unpack(q1.packWord0(), q1.packWord1());
+                        assertEquals(porosityAo2, repacked.porosityAo2(),
+                                "QuadData.packWord1/unpack round-trip must preserve porosityAo2");
                     }
                 }
             }

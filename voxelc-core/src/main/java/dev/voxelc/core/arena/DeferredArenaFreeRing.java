@@ -118,6 +118,26 @@ final class DeferredArenaFreeRing {
         return pending.size();
     }
 
+    /** Returns total pending deferred-free units for the given arena pool without allocating. */
+    long pendingPoolUnits(
+            VmaRegionArena.EvictionPoolKind poolKind,
+            SizeClassSlabAllocator voxelAlloc,
+            SizeClassSlabAllocator generalAlloc,
+            int noLightGridSlot,
+            int noBiomePaletteSlot) {
+        long units = 0L;
+        for (RetiredBundle b : pending) {
+            units += switch (poolKind) {
+                case SECTION_SLOT -> 1L + b.continuationSlots().length;
+                case VOXEL_QUADS -> b.voxelCount() > 0 ? voxelAlloc.slabSizeFor(b.voxelCount()) : 0L;
+                case GENERAL_QUADS -> b.generalCount() > 0 ? generalAlloc.slabSizeFor(b.generalCount()) : 0L;
+                case LIGHT_GRID_SLOT -> b.lightGridSlot() != noLightGridSlot ? 1L : 0L;
+                case BIOME_PALETTE_SLOT -> b.biomePaletteSlot() != noBiomePaletteSlot ? 1L : 0L;
+            };
+        }
+        return units;
+    }
+
     boolean isEmpty() {
         return pending.isEmpty();
     }

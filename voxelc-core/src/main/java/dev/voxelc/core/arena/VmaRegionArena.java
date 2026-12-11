@@ -1,7 +1,10 @@
 package dev.voxelc.core.arena;
 
+import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Objects;
@@ -93,7 +96,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     ) {
     }
 
-    private enum EvictionPoolKind {
+    enum EvictionPoolKind {
         SECTION_SLOT,
         VOXEL_QUADS,
         GENERAL_QUADS,
@@ -293,9 +296,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private static long estimateSwapStagingBytes(SectionUploadPayload[] installs) {
         long bytes = 0L;
         for (SectionUploadPayload p : installs) {
-            bytes += p.voxelQuadCount() * 8L + p.generalQuadCount() * 32L;
+            bytes += p.voxelQuadCount() * (long) QuadData.BYTE_SIZE
+                    + p.generalQuadCount() * (long) GeneralQuadLayout.BYTE_SIZE;
             if (p.generalLodSidecars() != null) {
-                bytes += p.generalQuadCount() * 16L;
+                bytes += p.generalQuadCount() * (long) StaticGeneralLodSidecarLayout.BYTE_SIZE;
             }
             if (p.lightGrid() != null) {
                 bytes += p.lightGrid().remaining();
@@ -706,6 +710,19 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return (pausedPoolsMask & horizonMask) != 0;
     }
 
+    /** Returns integer utilization percentages [0..100] for VOXEL_QUADS, GENERAL_QUADS, and LIGHT_GRID_SLOT. */
+    public int voxelPoolUtilizationPct() {
+        return (int) Math.round(poolUtilization(EvictionPoolKind.VOXEL_QUADS) * 100.0);
+    }
+
+    public int generalPoolUtilizationPct() {
+        return (int) Math.round(poolUtilization(EvictionPoolKind.GENERAL_QUADS) * 100.0);
+    }
+
+    public int lightGridPoolUtilizationPct() {
+        return (int) Math.round(poolUtilization(EvictionPoolKind.LIGHT_GRID_SLOT) * 100.0);
+    }
+
     /** Returns compact per-pool utilization percentages and deferred-free queue depth for live diagnostics. */
     public String poolUtilizationSummary() {
         return String.format(java.util.Locale.ROOT,
@@ -941,31 +958,46 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (frameIndex > currentFrameIndex) {
             currentFrameIndex = frameIndex;
         }
-        if (maxVictimSections <= 0 || deferredFreePendingCount() > 0 || !isAdmissionPaused()) {
+        if (maxVictimSections <= 0 || !isAdmissionPaused()) {
             return 0;
         }
         EvictionPoolKind targetPool = mostPressuredPausedPool();
         int cap = poolCapacity(targetPool);
-        int deficit = Math.max(1, (int) Math.ceil((poolUtilization(targetPool) - PRESSURE_LOW_WATER) * cap));
+        int rawDeficit = Math.max(1, (int) Math.ceil((poolUtilization(targetPool) - PRESSURE_LOW_WATER) * cap));
+        long pendingUnits = deferredFreeRing.pendingPoolUnits(
+                targetPool, voxelQuadAllocator, generalQuadAllocator,
+                NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
+        long deficit = rawDeficit - pendingUnits;
+        if (deficit <= 0L) {
+            return 0;
+        }
         IntUnaryOperator contrib = contributionFnForPool(targetPool);
         SectionCoordPredicate safeFrustum = inFrustumFn != null ? inFrustumFn : (_, _, _) -> false;
         SectionCoordToInt safeDist = chebyshevDistFn != null ? chebyshevDistFn : (_, _, _) -> 0;
         SectionCoordPredicate allowInFrustum = (_, _, _) -> false;
+        SectionCoordPredicate nearGuardOrInFrustum = (sx, sy, sz) ->
+                safeFrustum.test(sx, sy, sz) || safeDist.applyAsInt(sx, sy, sz) <= 12;
 
-        // Progressive multi-tier fill (requireFullDeficit=false so deficit > 128 or partial availability
-        // drains steadily across N+3 cycles, shedding all coarse LOD >= 1 horizon before touching any
-        // out-of-frustum LOD 0 sections and NEVER evicting visible in-frustum LOD 0 sections):
+        // Progressive multi-tier fill (subtracts pending N+3 deferred units instead of blacking out,
+        // and evicts out-of-frustum far LOD 0 (dist > 12) ahead of in-frustum LOD >= 1 while strictly
+        // preserving the dist <= 12 near rotational guard behind in-frustum LOD >= 1):
         //   Tier 0: out-of-frustum, LOD >= 1, cold (>= HOT_SECTION_PROTECTION_FRAMES)
         //   Tier 1: out-of-frustum, LOD >= 1, any age
-        //   Tier 2: in-frustum,     LOD >= 1, any age (prefer shedding far horizon over behind-player LOD 0)
-        //   Tier 3: out-of-frustum, any LOD (incl. LOD 0), cold
-        //   Tier 4: out-of-frustum, any LOD (incl. LOD 0), any age
+        //   Tier 2: out-of-frustum, far LOD 0 (dist > 12), cold
+        //   Tier 3: out-of-frustum, far LOD 0 (dist > 12), any age
+        //   Tier 4: in-frustum,     LOD >= 1, any age
+        //   Tier 5: out-of-frustum, near LOD 0 (dist <= 12), cold
+        //   Tier 6: out-of-frustum, near LOD 0 (dist <= 12), any age
         int evicted = 0;
         long reclaimedUnits = 0L;
-        for (int tier = 0; tier < 5 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
-            int tierLod = (tier <= 2) ? 1 : 0;
-            long tierMinIdle = (tier == 0 || tier == 3) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
-            SectionCoordPredicate tierFrustum = (tier == 2) ? allowInFrustum : safeFrustum;
+        for (int tier = 0; tier < 7 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
+            int tierLod = (tier <= 1 || tier == 4) ? 1 : 0;
+            long tierMinIdle = (tier == 0 || tier == 2 || tier == 5) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
+            SectionCoordPredicate tierFrustum = switch (tier) {
+                case 2, 3 -> nearGuardOrInFrustum;
+                case 4 -> allowInFrustum;
+                default -> safeFrustum;
+            };
             while (evicted < maxVictimSections && reclaimedUnits < deficit) {
                 int remainingDeficit = (int) Math.min(Integer.MAX_VALUE, deficit - reclaimedUnits);
                 int picked = tracker.selectClockEvictionSlots(

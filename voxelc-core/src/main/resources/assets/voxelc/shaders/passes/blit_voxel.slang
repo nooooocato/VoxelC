@@ -452,7 +452,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
 
     let isLightEmitter = isMatEmissive || selfEmit > 0.0;
-    let centerOccluded = isQuadCenterOccluded(q);
+    let centerOccluded = (sectionLod == 0u) & isQuadCenterOccluded(q);
     let aoFloor = centerOccluded ? 0.20 : 0.40;
     var litAoColor = float3(1.0, 1.0, 1.0);
 

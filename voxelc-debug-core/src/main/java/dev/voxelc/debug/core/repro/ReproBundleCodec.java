@@ -185,7 +185,8 @@ public final class ReproBundleCodec {
                 remappedVoxel.add(new QuadData(
                         q.x(), q.y(), q.z(), q.width(), q.height(), q.direction(),
                         q.ao0(), q.ao1(), q.ao2(), q.ao3(),
-                        q.biomeTint(), newMat, q.centerOccluded(), q.biomeColorIdx()));
+                        q.biomeTint(), newMat, q.centerOccluded(), q.biomeColorIdx(),
+                        q.floraSplat(), q.topDrop4(), q.porosityAo2()));
             }
             List<GeneralQuadLayout.GeneralQuad> remappedGeneral = new ArrayList<>(sec.generalQuads().size());
             for (GeneralQuadLayout.GeneralQuad gq : sec.generalQuads()) {

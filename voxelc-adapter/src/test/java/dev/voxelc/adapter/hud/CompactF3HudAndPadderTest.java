@@ -144,6 +144,34 @@ class CompactF3HudAndPadderTest {
     }
 
     @Test
+    void formatsPoolUtilizationsAndPausedBadgeWhenAdmissionPaused() {
+        CompactF3HudFormatter.CompactHudSnapshot paused = new CompactF3HudFormatter.CompactHudSnapshot(
+                CapabilityEvaluator.BackendStatus.ACTIVE,
+                DebugViewMode.SHADED,
+                true,
+                16.6,
+                1.2,
+                0.8,
+                222_822,
+                262_144,
+                100_000,
+                87,
+                42,
+                91,
+                true,
+                "",
+                ""
+        );
+        List<String> lines = CompactF3HudFormatter.buildCompactLines(paused, false);
+        assertEquals(4, lines.size());
+        assertTrue(lines.get(2).contains("222822/262144 sections"));
+        assertTrue(lines.get(2).contains("vox=87%"));
+        assertTrue(lines.get(2).contains("gen=42%"));
+        assertTrue(lines.get(2).contains("lgt=91%"));
+        assertTrue(lines.get(2).contains("[PAUSED]"));
+    }
+
+    @Test
     void padsProportionalFontLinesByBothCharLengthAndPixelWidth() {
         java.util.function.ToIntFunction<String> proportionalFont = s -> {
             int width = 0;

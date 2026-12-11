@@ -401,6 +401,18 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.arenaPoolSummary();
     }
 
+    public int voxelPoolUtilizationPct() {
+        return sectionResidency.voxelPoolUtilizationPct();
+    }
+
+    public int generalPoolUtilizationPct() {
+        return sectionResidency.generalPoolUtilizationPct();
+    }
+
+    public int lightGridPoolUtilizationPct() {
+        return sectionResidency.lightGridPoolUtilizationPct();
+    }
+
     public long failedUploadCount() {
         return sectionResidency.failedUploadCount();
     }

@@ -72,7 +72,7 @@
 - [x] Task: Upgrade `SectionSlotIndex`, `ArenaResidentTracker`, `ArenaRegionBuckets`, and `VmaRegionArena.commitNodeSwap`
   - [x] Write failing L0/L2 tests (`VmaRegionArenaSwapTest`, `ArenaRegionBucketsVariableExtentTest`) proving: (a) `NodeKey` eliminates parent/child `(sx, sy, sz)` slot aliasing; (b) `ArenaRegionBuckets` & `foldBoxExtentIntoPlanes` honor `16 << nodeShift` bounds (`16 m .. 256 m`); (c) `commitNodeSwap` atomically reserves all slots/pools, pins swap set from eviction, rolls back cleanly on partial shortage, retires via `COW N+3`, and respects per-frame swap budgets without staging-belt hitch storms
   - [x] Implement `NodeKey` arena indexing, variable-extent `ArenaRegionBuckets`, and `VmaRegionArena.commitNodeSwap`, verifying `./gradlew fastTest integrationTest` pass
-- [ ] Task: Full 4-Lane Real-GPU Verification & Quality Audit
+- [~] Task: Full 4-Lane Real-GPU Verification & Quality Audit
   - [ ] Run Lane-1 `./gradlew gpuSmoke` (`0` VVL/SyncVal, `0` VMA leaks, `0/0` spills, `LocalMem == 0 B`, `BLIT_VOXEL <= 56` live VGPRs)
   - [ ] Run Lane-2 `runClientVvl` + `e2a-run` + `U1-0` 5-scene Watertight Oracles across `RD = 2, 5, 12, 32` (`1440p/70°`), verifying `0` void pixels, `0` moats, `0` VVL errors, and green water/terrain `ΔE`
   - [ ] Run Lane-3 `runClientSyncVal` (`0` `VoxelC::*` `SYNC-*` hazards) and Lane-4 VVL-free `e2a-live --mode warm` + `verify-verdict`

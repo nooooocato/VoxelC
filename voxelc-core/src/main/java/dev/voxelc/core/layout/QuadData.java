@@ -24,6 +24,7 @@ import java.util.Objects;
  * @param floraSplat     whether {@code +Y} far/top-down surface flora-splat blending is enabled ({@code word1[17]})
  * @param topDrop4       4-bit sub-cell top-face drop for {@code LOD >= 1} ({@code word1[21:18]}:
  *                       {@code [20:18] topDrop3 ∈ [0..7]}, {@code [21] fluidInset -0.125m})
+ * @param porosityAo2    2-bit macro canopy porosity AO for {@code LOD >= 1} ({@code word1[23:22]})
  */
 public record QuadData(
         int x,
@@ -41,7 +42,8 @@ public record QuadData(
         boolean centerOccluded,
         int biomeColorIdx,
         boolean floraSplat,
-        int topDrop4
+        int topDrop4,
+        int porosityAo2
 ) {
 
     /** Size in bytes of one {@code QuadData} struct ({@code uvec2}). */
@@ -115,6 +117,29 @@ public record QuadData(
                 biomeTint, materialId, centerOccluded, biomeColorIdx, floraSplat, 0);
     }
 
+    /** Convenience constructor defaulting {@code porosityAo2 = 0}. */
+    public QuadData(
+            int x,
+            int y,
+            int z,
+            int width,
+            int height,
+            QuadDirection direction,
+            int ao0,
+            int ao1,
+            int ao2,
+            int ao3,
+            boolean biomeTint,
+            int materialId,
+            boolean centerOccluded,
+            int biomeColorIdx,
+            boolean floraSplat,
+            int topDrop4
+    ) {
+        this(x, y, z, width, height, direction, ao0, ao1, ao2, ao3,
+                biomeTint, materialId, centerOccluded, biomeColorIdx, floraSplat, topDrop4, 0);
+    }
+
     /** Packs {@code topDrop3 ∈ [0..7]} and {@code fluidInset} ({@code -0.125m}) into 4-bit {@code topDrop4}. */
     public static int packTopDrop4(int topDrop3, boolean fluidInset) {
         LayoutBuffers.requireRange("topDrop3", topDrop3, 0, 7);
@@ -138,6 +163,7 @@ public record QuadData(
         LayoutBuffers.requireRange("materialId", materialId, 0, 0xFFFF);
         LayoutBuffers.requireRange("biomeColorIdx", biomeColorIdx, 0, 0xFF);
         LayoutBuffers.requireRange("topDrop4", topDrop4, 0, TOP_DROP4_MASK);
+        LayoutBuffers.requireRange("porosityAo2", porosityAo2, 0, POROSITY_AO2_MASK);
     }
 
     /**
@@ -255,6 +281,7 @@ public record QuadData(
                 | (centerOccluded ? FLAG_CENTER_OCCLUDED : 0)
                 | (floraSplat ? FLAG_FLORA_SPLAT : 0)
                 | ((topDrop4 & TOP_DROP4_MASK) << TOP_DROP4_SHIFT)
+                | ((porosityAo2 & POROSITY_AO2_MASK) << POROSITY_AO2_SHIFT)
                 | (biomeColorIdx << 24);
     }
 
@@ -282,7 +309,8 @@ public record QuadData(
                 (word1 & FLAG_CENTER_OCCLUDED) != 0,
                 (word1 >>> 24) & 0xFF,
                 (word1 & FLAG_FLORA_SPLAT) != 0,
-                (word1 >>> TOP_DROP4_SHIFT) & TOP_DROP4_MASK
+                (word1 >>> TOP_DROP4_SHIFT) & TOP_DROP4_MASK,
+                (word1 >>> POROSITY_AO2_SHIFT) & POROSITY_AO2_MASK
         );
     }
 

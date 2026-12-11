@@ -161,6 +161,18 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null && !closed ? arena.poolUtilizationSummary() : "uninitialized";
     }
 
+    int voxelPoolUtilizationPct() {
+        return arena != null && !closed ? arena.voxelPoolUtilizationPct() : 0;
+    }
+
+    int generalPoolUtilizationPct() {
+        return arena != null && !closed ? arena.generalPoolUtilizationPct() : 0;
+    }
+
+    int lightGridPoolUtilizationPct() {
+        return arena != null && !closed ? arena.lightGridPoolUtilizationPct() : 0;
+    }
+
     long failedUploadCount() {
         return sectionUploadController.failedUploadCount();
     }

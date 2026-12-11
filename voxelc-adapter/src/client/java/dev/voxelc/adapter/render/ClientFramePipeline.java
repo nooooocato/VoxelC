@@ -522,16 +522,14 @@ public final class ClientFramePipeline implements AutoCloseable {
                 if (curFailCount > lastObservedUploadFailCount) {
                     lastObservedUploadFailCount = curFailCount;
                     int shift = Math.min(3, uploadFailBackoffShift++);
-                    readmitCooldownFrames = Math.min(240, 30 << shift);
+                    readmitCooldownFrames = computeReadmitCooldownFrames(shift);
                 } else {
                     if (curMaxUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_LOW_WATER
                             || streamDriver.scheduler().residency().pressureEvictedCount() == 0
                             || (frameIndex % 120L == 0L && readmitCooldownFrames == 0)) {
                         uploadFailBackoffShift = 0;
                     }
-                    if (readmitCooldownFrames > 0) {
-                        readmitCooldownFrames--;
-                    }
+                    readmitCooldownFrames = decayReadmitCooldown(readmitCooldownFrames, omegaDegPerSec);
                 }
                 if (gpuSession.isArenaAdmissionPaused() && camFrame != null) {
                     gpuSession.evictPressureIfPaused(
@@ -540,13 +538,13 @@ public final class ClientFramePipeline implements AutoCloseable {
                             camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
                     urgentPressureRecovery = true;
                 } else if (!gpuSession.isArenaAdmissionPaused()
-                        && readmitCooldownFrames == 0
                         && streamDriver.scheduler().residency().pressureEvictedCount() > 0
                         && streamDriver.scheduler().inRangeDirtyCount() <= 512) {
                     double maxUtil = gpuSession.maxArenaPoolUtilization();
                     int inRangeDirty = streamDriver.scheduler().inRangeDirtyCount();
                     int readmitted = 0;
-                    if (allowGeneralPressureReadmission(maxUtil)
+                    if (readmitCooldownFrames == 0
+                            && allowGeneralPressureReadmission(maxUtil)
                             && frameContext.hasFrustumPlanes() && camFrame != null) {
                         float[] planes = frameContext.frustumPlanes();
                         double cx = camFrame.camPosX();
@@ -563,25 +561,26 @@ public final class ClientFramePipeline implements AutoCloseable {
                     }
                     int nearReadmitted = 0;
                     if (readmitted == 0 && terrainCoordinator.queuedCount() <= 32 && camFrame != null
-                            && allowNearPressureReadmission(maxUtil, inRangeDirty)
-                            && (uploadFailBackoffShift < 2 || maxUtil < 0.78)) {
+                            && allowInFrustumLod0Readmit(readmitCooldownFrames, maxUtil, inRangeDirty)
+                            && (readmitCooldownFrames > 0 || uploadFailBackoffShift < 2 || maxUtil < 0.78)) {
                         Minecraft mcRef = Minecraft.getInstance();
                         int liveRd = (mcRef != null && mcRef.options != null)
                                 ? mcRef.options.getEffectiveRenderDistance() : 12;
-                        boolean generalOk = allowGeneralPressureReadmission(maxUtil);
+                        boolean generalOk = readmitCooldownFrames == 0 && allowGeneralPressureReadmission(maxUtil);
                         int nearBudget = generalOk ? 32 : (maxUtil < 0.82 ? 16 : 8);
                         int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
                         int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
                         // Always prioritize visible in-frustum live LOD 0 sections across full liveRd so
-                        // RD=32 chunks never stay stranded as EVICTED holes; only readmit out-of-frustum
-                        // sections once utilization clears below PRESSURE_LOW_WATER (avoids >= 85% thrashing).
+                        // RD=32 chunks never stay stranded as EVICTED holes (exempted from readmit cooldown);
+                        // only readmit out-of-frustum sections once utilization clears below PRESSURE_LOW_WATER.
                         if (frameContext.hasFrustumPlanes()) {
                             float[] planes = frameContext.frustumPlanes();
                             double cx = camFrame.camPosX();
                             double cy = camFrame.camPosY();
                             double cz = camFrame.camPosZ();
                             nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
-                                    key -> isNearLiveColumnKey(key, camCx, camCz, liveRd)
+                                    key -> dev.voxelc.core.streaming.NodeKey.nodeShift(key) == 0
+                                            && isNearLiveColumnKey(key, camCx, camCz, liveRd)
                                             && dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
                                                     planes,
                                                     dev.voxelc.core.streaming.NodeKey.originSectionX(key),
@@ -1191,6 +1190,29 @@ public final class ClientFramePipeline implements AutoCloseable {
                         && inRangeDirtyCount <= 128);
     }
 
+    /** Caps readmission cooldown to {@code <= 15} frames across backoff shifts ({@code FM-3}). */
+    static int computeReadmitCooldownFrames(int backoffShift) {
+        return Math.min(15, 4 << Math.clamp(backoffShift, 0, 3));
+    }
+
+    /** Resets readmission cooldown immediately when turning ({@code omega >= 30 deg/s}), else decrements by 1. */
+    static int decayReadmitCooldown(int cooldownFrames, float omegaDegPerSec) {
+        if (omegaDegPerSec >= 30.0f) {
+            return 0;
+        }
+        return Math.max(0, cooldownFrames - 1);
+    }
+
+    /** Exempts in-frustum {@code LOD 0} readmission from active {@code readmitCooldownFrames}. */
+    static boolean allowInFrustumLod0Readmit(
+            int cooldownFrames, double maxArenaUtil, int inRangeDirtyCount) {
+        if (cooldownFrames <= 0) {
+            return allowNearPressureReadmission(maxArenaUtil, inRangeDirtyCount);
+        }
+        return maxArenaUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_HIGH_WATER
+                && inRangeDirtyCount <= 128;
+    }
+
     /** Returns how many short-circuited vanilla sections are still awaiting paced redraw. */
     public int pendingShortCircuitedVanillaSections() {
         return sectionCompileHooks.shortCircuitedSectionCount();
@@ -1303,6 +1325,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         String effectiveError = !shaderManager.lastError().isBlank()
                 ? shaderManager.lastError()
                 : controller.failureReason();
+        int realMaxResidentSections = gpuSession.isArenaReady()
+                ? gpuSession.maxResidentSections()
+                : controller.config().getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
         return new CompactF3HudFormatter.CompactHudSnapshot(
                 controller.backendStatus(),
                 controller.viewMode(),
@@ -1311,8 +1336,12 @@ public final class ClientFramePipeline implements AutoCloseable {
                 gpuSession.telemetry().gpuTotalMs(),
                 lastCpuTotalMs,
                 residentSections,
-                controller.config().getInt(ConfigKey.MAX_RESIDENT_SECTIONS),
+                realMaxResidentSections,
                 allocatedQuadSlots,
+                gpuSession.voxelPoolUtilizationPct(),
+                gpuSession.generalPoolUtilizationPct(),
+                gpuSession.lightGridPoolUtilizationPct(),
+                gpuSession.isArenaAdmissionPaused(),
                 shaderManager.pipelineState().name(),
                 effectiveError);
     }

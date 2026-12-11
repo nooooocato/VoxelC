@@ -527,4 +527,85 @@ final class HighRdPressureEvictionAndLightGridTest {
             assertEquals(82, arena.residentCount(), "All 82 in-frustum LOD 0 sections must remain intact");
         }
     }
+
+    @Test
+    void evictPressureVictimsSubtractsPendingDeferredUnitsInsteadOfBlackout() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // 100 section slots: 85% = 85, 75% = 75 -> raw deficit = 10 (85 - 75).
+        VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
+                16_384, 4_096, 100, 100, 100);
+        try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            ByteBuffer q = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < 85; i++) {
+                var key = new VmaRegionArena.SectionKey(15 + i, 4, 10); // out-of-frustum
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> false, k -> k.sx())
+                        .voxelQuads(q.duplicate(), 4)
+                        .lodLevel(0)
+                        .build()));
+            }
+            assertTrue(arena.isAdmissionPaused());
+            // Frame 200: evict max 4 sections -> 4 pending in DeferredArenaFreeRing.
+            int ev1 = arena.evictPressureVictims(200L, 4, _ -> false, k -> k.sx());
+            assertEquals(4, ev1);
+            assertTrue(arena.deferredFreePendingCount() > 0);
+            // Frame 201 (before N+3 drain!): must NOT return 0 blackout; must subtract 4 pending units from deficit 10 -> evict 4 more!
+            int ev2 = arena.evictPressureVictims(201L, 4, _ -> false, k -> k.sx());
+            assertEquals(4, ev2, "evictPressureVictims must subtract pending deferred units instead of blacking out when deferredFreePendingCount > 0");
+            // Frame 202: remaining deficit 10 - 8 = 2 -> evict last 2; frame 203: pending 10 covers deficit -> evict 0!
+            int ev3 = arena.evictPressureVictims(202L, 10, _ -> false, k -> k.sx());
+            assertEquals(2, ev3);
+            int ev4 = arena.evictPressureVictims(203L, 10, _ -> false, k -> k.sx());
+            assertEquals(0, ev4, "Once pending N+3 deferred units cover the full deficit, avoid over-evicting");
+        }
+    }
+
+    @Test
+    void evictPressureVictimsEvictsOutOfFrustumFarLod0AheadOfInFrustumHorizonWhilePreservingNearGuard() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // 20 section slots -> 85% = 17, 75% = 15. Upload 17 sections (need to evict 2 to reach 75%).
+        VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
+                16_384, 4_096, 20, 20, 20);
+        try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            ByteBuffer q = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            // 10 in-frustum LOD 0 (sz <= 0, dist <= 10)
+            for (int i = 0; i < 10; i++) {
+                var key = new VmaRegionArena.SectionKey(i, 4, 0);
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, k -> k.sz() <= 0, k -> k.sx())
+                        .voxelQuads(q.duplicate(), 4).lodLevel(0).build()));
+            }
+            // 2 out-of-frustum near LOD 0 (dist = 8 <= 12) -> near rotational guard
+            for (int i = 0; i < 2; i++) {
+                var key = new VmaRegionArena.SectionKey(i, 4, 8);
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, k -> k.sz() <= 0, _ -> 8)
+                        .voxelQuads(q.duplicate(), 4).lodLevel(0).build()));
+            }
+            // 3 in-frustum LOD 1 horizon (sz <= 0, dist = 25)
+            for (int i = 0; i < 3; i++) {
+                var key = new VmaRegionArena.SectionKey(20 + i, 4, -25);
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, k -> k.sz() <= 0, _ -> 25)
+                        .voxelQuads(q.duplicate(), 4).lodLevel(1).build()));
+            }
+            // 2 out-of-frustum far LOD 0 (dist = 20 > 12)
+            for (int i = 0; i < 2; i++) {
+                var key = new VmaRegionArena.SectionKey(i, 4, 20);
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, k -> k.sz() <= 0, _ -> 20)
+                        .voxelQuads(q.duplicate(), 4).lodLevel(0).build()));
+            }
+            assertTrue(arena.isAdmissionPaused());
+
+            int evicted = arena.evictPressureVictims(
+                    250L, 2, k -> k.sz() <= 0, k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())));
+            assertEquals(2, evicted);
+            // Out-of-frustum far LOD 0 (dist=20 > 12) must be evicted ahead of in-frustum LOD 1!
+            assertFalse(arena.containsSection(0, 4, 20));
+            assertFalse(arena.containsSection(1, 4, 20));
+            // In-frustum LOD 1 and near rotational guard LOD 0 (dist=8 <= 12) must both remain intact!
+            for (int i = 0; i < 3; i++) {
+                assertTrue(arena.containsSection(20 + i, 4, -25), "In-frustum LOD 1 must survive ahead of far out-of-frustum LOD 0");
+            }
+            for (int i = 0; i < 2; i++) {
+                assertTrue(arena.containsSection(i, 4, 8), "Near rotational guard out-of-frustum LOD 0 (dist<=12) must be preserved");
+            }
+        }
+    }
 }

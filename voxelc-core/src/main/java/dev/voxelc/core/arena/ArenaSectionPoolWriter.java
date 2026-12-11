@@ -15,6 +15,12 @@ import java.nio.ByteOrder;
  */
 final class ArenaSectionPoolWriter {
 
+    static final int BULK_ZERO_SLOTS = 256;
+    private static final ByteBuffer ZERO_META_CHUNK =
+            ByteBuffer.allocate(BULK_ZERO_SLOTS * SectionMetaLayout.BYTE_SIZE)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .asReadOnlyBuffer();
+
     private final ArenaPoolBackend backend;
     private final ByteBuffer metaScratch =
             ByteBuffer.allocate(SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
@@ -74,6 +80,23 @@ final class ArenaSectionPoolWriter {
         metaScratch.position(0).limit(SectionMetaLayout.BYTE_SIZE);
         backend.writePool(ArenaPoolId.SECTION_META,
                 (long) sectionSlot * SectionMetaLayout.BYTE_SIZE, metaScratch);
+    }
+
+    /**
+     * Zeroes a contiguous range {@code [startSlot .. startSlot + slotCount)} of {@code SectionMeta}
+     * slots in ascending {@code BULK_ZERO_SLOTS}-slot chunks, avoiding O(N^2) per-slot overlap scans
+     * in {@code RingStagingBelt} during world unload / shutdown.
+     */
+    void zeroSectionMetaRange(int startSlot, int slotCount) {
+        int remaining = slotCount;
+        int cur = startSlot;
+        while (remaining > 0) {
+            int chunk = Math.min(BULK_ZERO_SLOTS, remaining);
+            ByteBuffer slice = ZERO_META_CHUNK.slice(0, chunk * SectionMetaLayout.BYTE_SIZE);
+            backend.writePool(ArenaPoolId.SECTION_META, (long) cur * SectionMetaLayout.BYTE_SIZE, slice);
+            cur += chunk;
+            remaining -= chunk;
+        }
     }
 
     private void writeSectionAux(ArenaPoolId pool, int sectionSlot, ByteBuffer data) {

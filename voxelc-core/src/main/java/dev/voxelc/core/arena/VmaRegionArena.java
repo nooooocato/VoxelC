@@ -1339,15 +1339,42 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
     /** Clears all resident state, drains deferred frees, zeroes active GPU SectionMeta entries, and resets allocators. */
     public void reset() {
-        deferredFreeRing.drainAll(this::releaseRetiredBundle);
+        resetInternal(true);
+    }
+
+    private void resetInternal(boolean zeroGpuSectionMeta) {
+        int[] maxSlotHolder = {-1};
+        deferredFreeRing.drainAll(b -> {
+            voxelQuadAllocator.free(b.voxelOffset(), b.voxelCount());
+            generalQuadAllocator.free(b.generalOffset(), b.generalCount());
+            releaseAllocatedAux(b.lightGridSlot(), b.biomePaletteSlot());
+            sectionSlotAllocator.freeOne(b.primarySlot());
+            if (b.primarySlot() > maxSlotHolder[0]) {
+                maxSlotHolder[0] = b.primarySlot();
+            }
+            for (int cs : b.continuationSlots()) {
+                sectionSlotAllocator.freeOne(cs);
+                if (cs > maxSlotHolder[0]) {
+                    maxSlotHolder[0] = cs;
+                }
+            }
+        });
         int activeCount = tracker.size();
         int[] active = tracker.activeSlotsArray();
+        int maxSlot = maxSlotHolder[0];
         for (int i = 0; i < activeCount; i++) {
             int primarySlot = active[i];
-            poolWriter.zeroSectionMetaSlot(primarySlot);
-            for (int cs : tracker.continuationSlots(primarySlot)) {
-                poolWriter.zeroSectionMetaSlot(cs);
+            if (primarySlot > maxSlot) {
+                maxSlot = primarySlot;
             }
+            for (int cs : tracker.continuationSlots(primarySlot)) {
+                if (cs > maxSlot) {
+                    maxSlot = cs;
+                }
+            }
+        }
+        if (zeroGpuSectionMeta && maxSlot >= 0) {
+            poolWriter.zeroSectionMetaRange(0, maxSlot + 1);
         }
         tracker.clear();
         sectionSlotAllocator.reset();
@@ -1362,7 +1389,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
     @Override
     public void close() {
-        reset();
+        resetInternal(false);
         backend.destroyAll();
     }
 }

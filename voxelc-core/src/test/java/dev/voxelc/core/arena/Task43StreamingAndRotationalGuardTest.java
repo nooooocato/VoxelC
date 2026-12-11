@@ -296,6 +296,48 @@ final class Task43StreamingAndRotationalGuardTest {
         }
     }
 
+    @Test
+    void resetBulkZeroesActiveSlotsInAscendingChunksAvoidingStagingStorm() {
+        int[] metaWrites = {0};
+        RecordingArenaPoolBackend recording = new RecordingArenaPoolBackend();
+        ArenaPoolBackend countingBackend = new ArenaPoolBackend() {
+            @Override public void allocatePool(ArenaPoolId pool, long byteSize, int usageFlags) {
+                recording.allocatePool(pool, byteSize, usageFlags);
+            }
+            @Override public void writePool(ArenaPoolId pool, long dstByteOffset, ByteBuffer src) {
+                if (pool == ArenaPoolId.SECTION_META) {
+                    metaWrites[0]++;
+                }
+                recording.writePool(pool, dstByteOffset, src);
+            }
+            @Override public void destroyAll() {
+                recording.destroyAll();
+            }
+        };
+        VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
+                131_072, 4_096, 4_096, 4_096, 4_096);
+        try (VmaRegionArena arena = new VmaRegionArena(countingBackend, cap)) {
+            ByteBuffer q = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < 2_048; i++) {
+                assertNotNull(arena.uploadSection(SectionUploadPayload.builder(
+                                new VmaRegionArena.SectionKey(i, 4, 0), 1L, _ -> true, _ -> 1)
+                        .voxelQuads(q.duplicate(), 4)
+                        .lodLevel(1)
+                        .build()));
+            }
+            metaWrites[0] = 0;
+            arena.reset();
+            assertEquals(0, arena.residentCount());
+            assertTrue(metaWrites[0] <= 16,
+                    "Resetting 2,048 active slots must bulk-zero in <= 16 ascending writes, got " + metaWrites[0]);
+            ByteBuffer metaBuf = recording.poolBuffer(ArenaPoolId.SECTION_META);
+            for (int s = 0; s < 2_048; s++) {
+                SectionMetaLayout.SectionMeta m = SectionMetaLayout.readFrom(metaBuf, s * SectionMetaLayout.BYTE_SIZE);
+                assertEquals(0, m.voxelQuadCount(), "Slot " + s + " must be zeroed after reset()");
+            }
+        }
+    }
+
     private static boolean contains(int[] arr, int count, int target) {
         for (int i = 0; i < count; i++) {
             if (arr[i] == target) {

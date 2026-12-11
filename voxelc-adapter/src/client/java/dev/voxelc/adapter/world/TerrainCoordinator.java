@@ -504,6 +504,41 @@ public final class TerrainCoordinator implements AutoCloseable {
     }
 
     /**
+     * Synchronously runs an already-fused extract-and-pack task directly into the unbounded
+     * synchronous upload queue so COW snapshots stay retained through Stream 0 biome tinting.
+     */
+    public void enqueuePackedSectionSync(
+            int sectionX,
+            int sectionY,
+            int sectionZ,
+            long compileStartNanos,
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask
+    ) {
+        Objects.requireNonNull(packedTask, "packedTask");
+        SectionCoordKey key = new SectionCoordKey(sectionX, sectionY, sectionZ);
+        final long capturedEpoch;
+        final long capturedSeq;
+        synchronized (this) {
+            if (closed) {
+                closeQuietly(packedTask);
+                return;
+            }
+            capturedEpoch = worldEpoch.get();
+            QueuedSection removed = priorityQueue.remove(key);
+            if (removed != null) {
+                uploadQueues.decrementTracked(removed.epoch(), sectionX, sectionY, sectionZ);
+                closeQuietly(removed.task());
+                closeQuietly(removed.packedTask());
+            }
+            capturedSeq = uploadQueues.assignSectionSeq(capturedEpoch, key);
+            uploadQueues.incrementTracked(capturedEpoch, key);
+        }
+        workers.runSyncPackedTracked(
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos, packedTask,
+                worldEpoch::get, () -> closed, uploadQueues);
+    }
+
+    /**
      * Dispatches queued background section extraction jobs in nearest-to-camera order while
      * {@code inFlightCount < MAX_IN_FLIGHT} and {@code pendingUploadCount < MAX_PENDING_UPLOADS}.
      *

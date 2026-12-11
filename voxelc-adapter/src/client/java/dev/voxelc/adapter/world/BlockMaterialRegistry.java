@@ -306,9 +306,9 @@ public final class BlockMaterialRegistry {
         int id = registerDirect(
                 resolved.tintType(), resolved.emissive(), resolved.lightEmission(),
                 matClass, overlayMatId, resolved.variants());
-        idByKey.put(key, id);
         tintIndexByKey.put(key, resolved.tintIndex());
         cacheFastStateDir(key.state(), key.dir(), id, resolved.tintIndex());
+        idByKey.put(key, id);
         VclodCodec.MaterialKey stableKey = buildStableMaterialKey(key, resolved, overlayMatId != 0);
         stableKeyById.put(id, stableKey);
         idByStableKey.putIfAbsent(stableKey, id);

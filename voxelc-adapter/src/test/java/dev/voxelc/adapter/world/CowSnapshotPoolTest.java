@@ -146,4 +146,56 @@ final class CowSnapshotPoolTest {
         assertEquals(pooledBefore, CowSectionSnapshot.pooledLightHaloCount(),
                 "Steady-state acquire+release must reuse pooled halo arrays without pool growth");
     }
+
+    @Test
+    @Tag("integration")
+    void highPrioritySyncAndAsyncPackedTasksKeepSnapshotAliveThroughPackingBeforeRelease() throws Exception {
+        Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        PalettedContainer<BlockState>[] states = new PalettedContainer[27];
+        states[CowSectionSnapshot.neighborIndex(0, 0, 0)] =
+                new PalettedContainer<>(Blocks.AIR.defaultBlockState(), strategy);
+        PalettedContainerRO[] biomes = new PalettedContainerRO[27];
+        DataLayer[] sky = new DataLayer[27];
+        DataLayer[] block = new DataLayer[27];
+
+        CowSectionSnapshot syncSnap = CowSectionSnapshot.fromContainers(
+                2, 4, 3, -64, 384, 1L, 1L, false, 0, states, biomes, sky, block);
+        CowSectionSnapshot asyncSnap = CowSectionSnapshot.fromContainers(
+                3, 4, 3, -64, 384, 1L, 2L, false, 0, states, biomes, sky, block);
+
+        java.util.concurrent.atomic.AtomicBoolean syncAliveDuringPack = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean asyncAliveDuringPack = new java.util.concurrent.atomic.AtomicBoolean();
+        CountDownLatch asyncDone = new CountDownLatch(1);
+
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(1, 16L * 1024L * 1024L, 16)) {
+            coordinator.enqueuePackedSectionSync(2, 4, 3, 0L,
+                    CowSectionSnapshot.wrapReleaseTask(syncSnap, s -> {
+                        syncAliveDuringPack.set(!s.isReleased());
+                        return BackgroundSectionPacker.emptyAirPayload(0);
+                    }));
+            assertTrue(syncAliveDuringPack.get(),
+                    "Sync high-priority packed task must run extract+pack before CowSectionSnapshot.release()");
+            assertTrue(syncSnap.isReleased(),
+                    "Sync high-priority packed task must release snapshot right after packing");
+            org.junit.jupiter.api.Assertions.assertNotNull(
+                    coordinator.pollSyncUpload(), "Sync packed upload must be immediately available");
+
+            coordinator.enqueuePackedSection(3, 4, 3, true, 0L,
+                    CowSectionSnapshot.wrapReleaseTask(asyncSnap, s -> {
+                        asyncAliveDuringPack.set(!s.isReleased());
+                        asyncDone.countDown();
+                        return BackgroundSectionPacker.emptyAirPayload(0);
+                    }));
+            assertTrue(asyncDone.await(5, TimeUnit.SECONDS), "Async high-priority packed task must finish");
+            assertTrue(asyncAliveDuringPack.get(),
+                    "Async high-priority packed task must run extract+pack before CowSectionSnapshot.release()");
+            // Wait briefly for wrapReleaseTask finally block to complete release() after countDown.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!asyncSnap.isReleased() && System.nanoTime() < deadline) {
+                Thread.yield();
+            }
+            assertTrue(asyncSnap.isReleased(),
+                    "Async high-priority packed task must release snapshot right after packing");
+        }
+    }
 }

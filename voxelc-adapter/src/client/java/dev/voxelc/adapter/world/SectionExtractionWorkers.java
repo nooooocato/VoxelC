@@ -120,6 +120,19 @@ final class SectionExtractionWorkers {
                 worldEpoch, closed, uploadQueues, null, uploadQueues::addSyncUpload);
     }
 
+    void runSyncPackedTracked(
+            int sectionX, int sectionY, int sectionZ,
+            long capturedEpoch, long capturedSeq, long compileStartNanos,
+            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            LongSupplier worldEpoch, BooleanSupplier closed, SectionUploadQueues uploadQueues
+    ) {
+        executeIfCurrent(
+                sectionX, sectionY, sectionZ, capturedEpoch, capturedSeq, compileStartNanos,
+                SectionSourceKind.LIVE_WORLD, false,
+                packedTask,
+                worldEpoch, closed, uploadQueues, null, uploadQueues::addSyncUpload);
+    }
+
     void submitPrioritySection(
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,

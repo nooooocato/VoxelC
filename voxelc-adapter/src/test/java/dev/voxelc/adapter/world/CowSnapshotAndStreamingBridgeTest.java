@@ -243,6 +243,9 @@ final class CowSnapshotAndStreamingBridgeTest {
         assertEquals(WorldSectionResidencyTable.STATE_RESIDENT, residency.stateOf(k0));
 
         driver.onLightUpdate(0, 5, 0);
+        assertEquals(WorldSectionResidencyTable.STATE_UNLOADED,
+                residency.stateOf(dev.voxelc.core.streaming.NodeKey.packLod0(0, 5, 0)),
+                "Light update in untracked air section must not insert phantom air sections into residency");
         assertEquals(WorldSectionResidencyTable.STATE_DIRTY, residency.stateOf(k0),
                 "Light update in air section above ground must re-dirty adjacent resident ground section");
         assertTrue((residency.dirtyFlagsOf(k0) & WorldSectionResidencyTable.DIRTY_LIGHT) != 0);
@@ -286,5 +289,13 @@ final class CowSnapshotAndStreamingBridgeTest {
                 "Far section (x/z > 128 chunks) must look up packed (nx, nz, ny) without triggering ny 8-bit overflow");
         assertEquals(0, CowSectionStreamDriver.readNeighborOctantMask(table, 156, 8, 159),
                 "Unloaded neighbor fallback to nodeShift=1 must use shifted NodeKey.fromSection without throwing");
+    }
+
+    @Test
+    void resolveTopNonAirSyFindsHighestSolidOrWaterSectionOrUnknown() {
+        assertEquals(dev.voxelc.core.streaming.WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+                CowSectionStreamDriver.resolveTopNonAirSy(null, -4));
+        assertEquals(dev.voxelc.core.streaming.WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
+                CowSectionStreamDriver.resolveTopNonAirSy(new net.minecraft.world.level.chunk.LevelChunkSection[0], -4));
     }
 }

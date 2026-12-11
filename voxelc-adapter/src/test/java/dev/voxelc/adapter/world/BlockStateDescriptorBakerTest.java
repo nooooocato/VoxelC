@@ -93,5 +93,10 @@ final class BlockStateDescriptorBakerTest {
 
         int bambooSaplingId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.BAMBOO_SAPLING.defaultBlockState());
         assertTrue(table.hasFlag(bambooSaplingId, BlockStateFlagBit.SURFACE_FLORA));
+
+        int vineId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.VINE.defaultBlockState());
+        assertTrue(table.hasFlag(vineId, BlockStateFlagBit.FOLIAGE_CANOPY),
+                "Hanging VineBlock curtains must contribute to FOLIAGE_CANOPY at LOD 1..2");
+        assertTrue(table.hasFlag(vineId, BlockStateFlagBit.CUTOUT));
     }
 }

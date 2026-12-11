@@ -43,6 +43,7 @@ import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.StainedGlassBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -357,7 +358,7 @@ public final class BlockStateDescriptorBaker {
     private static int classifyFoliageAndOverlayFlags(
             BlockState state, Block block, int currentFlags, BlockMaterialRegistry materials) {
         int flags = 0;
-        if (block instanceof LeavesBlock) {
+        if (block instanceof LeavesBlock || block instanceof VineBlock) {
             flags |= BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.CUTOUT.mask();
             if (materials == null || materials.isTintedFace(state, QuadDirection.UP)) {
                 flags |= BlockStateFlagBit.BIOME_TINTED.mask();

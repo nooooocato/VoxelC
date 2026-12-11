@@ -1,8 +1,8 @@
 {
   "track_id": "band1_live_optical_lod_and_focal_zoom_u2_20261210",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "created_at": "2026-12-10T20:38:00+08:00",
-  "updated_at": "2026-12-10T20:38:00+08:00",
+  "updated_at": "2026-12-11T23:46:00+08:00",
   "description": "Track U2 ([DEC-20261210-01], [DEC-20261210-02]): Queued strictly after Track U1 passes all watertight oracles and user sign-off. Delivers Band-1 live optical/topological LOD 0 (M0..M3 continuous GPU focal-scaled ramp across [0..RD]) for significant forest/ocean/plains FPS gains with imperceptible transitions and 0 ms Spyglass zoom-to-HD: 3-file RASTER_MICRO_CUTOUT split (locking QUAD_SETUP_GENERAL <= 74 ptxas), O(n) 18^3 SWAR TopologicalQuadClassifier + Forest 3-Shell Early-Z + FLUID_TRANSLUCENT/CUBE_GLASS/A2 fire rules, physical retirement of V3 heuristics & 32 MiB uStaticGeneralLodSidecars, <=0.85*R_live water/cutout optical convergence (0 off-pixel RWTexture2D SyncVal hazards), >16c & 85% dynamic LightGrid valve, and 4-preset + 3-knob UI with cold-reload lod_policy.json."
 }

@@ -126,18 +126,22 @@ public struct ExplicitShadingEnv : IShadingEnvironment
 // eliminate unreachable cutout/translucent branches and extra texture samples during SPIR-V->ISA DCE.
 public interface IGeneralLayerShadingPolicy
 {
+    static const bool kAllowCutoutHoleFillPorosity;
 }
 
 public struct OpaqueAndCutoutLayerPolicy : IGeneralLayerShadingPolicy
 {
+    public static const bool kAllowCutoutHoleFillPorosity = true;
 }
 
 public struct TranslucentOnlyLayerPolicy : IGeneralLayerShadingPolicy
 {
+    public static const bool kAllowCutoutHoleFillPorosity = false;
 }
 
 public struct AllLayersShadingPolicy : IGeneralLayerShadingPolicy
 {
+    public static const bool kAllowCutoutHoleFillPorosity = true;
 }
 
 // Fast Stream 2 First-Person Hand pixel shading helper with early alpha-cutoff reject BEFORE
@@ -256,6 +260,14 @@ public float4 shadeGeneralQuadPixelCore<
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO
         ? float4(1.0, 1.0, 1.0, texSample.a * vertColor.a)
         : (texSample * vertColor);
+    if (TLayerPolicy.kAllowCutoutHoleFillPorosity
+        && !isDynamic
+        && (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT)
+        && (getGeneralAlphaCutoffMode(gq) == ALPHA_CUTOFF_0_5)
+        && (texSample.a < 0.5))
+    {
+        albedo.rgb *= 0.50;
+    }
 
     let isTri = isGeneralTriangle(gq);
     var litShadeRgb = float3(1.0, 1.0, 1.0);
@@ -330,10 +342,14 @@ public float4 shadeGeneralQuadPixelCore<
         {
             litShadeRgb = env.sampleLightmapRgb(lightCoordsToLightmapUv(blockSkyLight)) * shadeFactor;
         }
-        let hasShellPorosity = isGeneralShellPorosityAo(gq);
-        let isSolidifiedFoliage = (env.loadMaterialPbrClass(getGeneralMaterialId(gq)) == MAT_CLASS_FOLIAGE)
-            && (getGeneralRenderLayer(gq) == RENDER_LAYER_OPAQUE);
-        let porosityAo = (hasShellPorosity || isSolidifiedFoliage) ? 0.50 : 1.0;
+        var porosityAo = 1.0;
+        if (TLayerPolicy.kAllowCutoutHoleFillPorosity)
+        {
+            let hasShellPorosity = isGeneralShellPorosityAo(gq);
+            let isSolidifiedFoliage = (env.loadMaterialPbrClass(getGeneralMaterialId(gq)) == MAT_CLASS_FOLIAGE)
+                && (getGeneralRenderLayer(gq) == RENDER_LAYER_OPAQUE);
+            porosityAo = (hasShellPorosity || isSolidifiedFoliage) ? 0.50 : 1.0;
+        }
         shadedRgb = albedo.rgb * litShadeRgb * porosityAo;
     }
 

@@ -449,21 +449,21 @@ public final class SectionMetaLayout {
     public static int stream1SurvivalBucket(GeneralQuadLayout.GeneralQuad q) {
         int meta = q.packedMeta();
         if (GeneralQuadLayout.isEmissiveProtect(meta)
-                || GeneralQuadLayout.disableDirShade(meta)
                 || GeneralQuadLayout.hasShellPorosityAo(meta)
                 || GeneralQuadLayout.isStructuralLattice(meta)
                 || GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_OPAQUE
                 || GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
             return 0;
         }
+        int dirHint = GeneralQuadLayout.normalDirHint(meta);
         float cx = q.edgeUY() * q.edgeVZ() - q.edgeUZ() * q.edgeVY();
         float cy = q.edgeUZ() * q.edgeVX() - q.edgeUX() * q.edgeVZ();
         float cz = q.edgeUX() * q.edgeVY() - q.edgeUY() * q.edgeVX();
         float areaSq = cx * cx + cy * cy + cz * cz;
-        if (areaSq >= 0.45f * 0.45f) {
+        if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16 && areaSq >= 0.45f * 0.45f) {
             return 1;
         }
-        if (areaSq >= 0.18f * 0.18f) {
+        if (areaSq >= 0.45f * 0.45f) {
             return 2;
         }
         return 3;

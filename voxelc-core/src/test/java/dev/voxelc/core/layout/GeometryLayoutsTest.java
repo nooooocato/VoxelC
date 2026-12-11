@@ -93,11 +93,11 @@ class GeometryLayoutsTest {
         int boundsFlags = SectionMetaLayout.packLodAndFlags(1, true, false, true);
         assertTrue(SectionMetaLayout.hasStream1Bounds(boundsFlags));
         List<GeneralQuadLayout.GeneralQuad> sorted = List.of(
-                dummyQuadWithBucket(true, 1.0f),
-                dummyQuadWithBucket(false, 1.0f),
-                dummyQuadWithBucket(false, 0.5f),
-                dummyQuadWithBucket(false, 0.2f),
-                dummyQuadWithBucket(false, 0.2f)
+                dummyQuadWithBucket(true, 0, 1.0f),
+                dummyQuadWithBucket(false, 0, 1.0f),
+                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.8f),
+                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.2f),
+                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.2f)
         );
         SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(sorted);
         assertTrue(bounds.valid());
@@ -105,8 +105,8 @@ class GeometryLayoutsTest {
         assertEquals(3 | (5 << 16), bounds.boundsHigh());
 
         List<GeneralQuadLayout.GeneralQuad> unsorted = List.of(
-                dummyQuadWithBucket(false, 0.2f),
-                dummyQuadWithBucket(true, 1.0f)
+                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.2f),
+                dummyQuadWithBucket(true, 0, 1.0f)
         );
         assertFalse(SectionMetaLayout.computeSortedBounds(unsorted).valid());
 
@@ -117,10 +117,11 @@ class GeometryLayoutsTest {
         assertEquals(withBounds, SectionMetaLayout.readFrom(buf, 0));
     }
 
-    private static GeneralQuadLayout.GeneralQuad dummyQuadWithBucket(boolean protectedBucket, float edge) {
+    private static GeneralQuadLayout.GeneralQuad dummyQuadWithBucket(
+            boolean protectedBucket, int dirHint, float edge) {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, 0, true, false, 0);
+                false, false, false, false, dirHint, true, false, 0);
         if (protectedBucket) {
             meta = GeneralQuadLayout.withEmissiveProtect(meta, true);
         }

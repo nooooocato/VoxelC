@@ -31,28 +31,19 @@ public uint resolveActiveGeneralQuadCount(
     let p1 = (meta.reserved.x >> 16u) & 0xFFFFu;
     let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
     let rawDistSq = dot(closestToCam, closestToCam);
-    let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
-    if (rawDistSq > rClamp * rClamp)
-    {
-        return min(p1, meta.generalQuadCount);
-    }
-
     let safeGain = max(lodFocalGain, 1e-2);
     let secMinDistSq = rawDistSq * rcp(safeGain * safeGain);
+    let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
+    let rClampSq = rClamp * rClamp;
 
     let p2 = meta.reserved.y & 0xFFFFu;
-    let p3 = (meta.reserved.y >> 16u) & 0xFFFFu;
 
     var activeCount = p1;
-    if (kLodBucketHardMaxDistSq[1] > 0.0 && secMinDistSq <= kLodBucketHardMaxDistSq[1])
+    if (kLodBucketHardMaxDistSq[2] > 0.0 && secMinDistSq <= min(kLodBucketHardMaxDistSq[2], rClampSq))
     {
         activeCount = max(activeCount, p2);
     }
-    if (kLodBucketHardMaxDistSq[2] > 0.0 && secMinDistSq <= kLodBucketHardMaxDistSq[2])
-    {
-        activeCount = max(activeCount, p3);
-    }
-    if (kLodBucketHardMaxDistSq[3] > 0.0 && secMinDistSq <= kLodBucketHardMaxDistSq[3])
+    if (kLodBucketHardMaxDistSq[3] > 0.0 && secMinDistSq <= min(kLodBucketHardMaxDistSq[3], rClampSq))
     {
         activeCount = meta.generalQuadCount;
     }

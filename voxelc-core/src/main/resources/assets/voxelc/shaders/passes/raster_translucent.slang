@@ -107,8 +107,7 @@ float4 shadeKBufferQuad(
     int layerSlot,
     uint2 pixelCoord,
     out bool isDynamicOut,
-    out bool isStaticWaterOut,
-    out float waterDistOut)
+    out float waterHorizDistOut)
 {
     let payload40 = unpackRasterPayload40(uRasterQuads[quadIdx]);
     let invH0 = uRasterQuads[quadIdx].invH_row0;
@@ -118,8 +117,7 @@ float4 shadeKBufferQuad(
     let resolved = resolveGeneralQuadForPrim(payload40);
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
-    isStaticWaterOut = false;
-    waterDistOut = 0.0;
+    waterHorizDistOut = -1.0;
 
     float2 duvDx;
     float2 duvDy;
@@ -149,8 +147,10 @@ float4 shadeKBufferQuad(
         gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y
     };
     let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
-    isStaticWaterOut = !resolved.isDynamic && (matBinding.pbrClass == MAT_CLASS_WATER);
-    waterDistOut = length(camRelPos);
+    let isWater = !resolved.isDynamic
+        && (matBinding.pbrClass == MAT_CLASS_WATER
+            || (useGeneralSmoothLightGrid(gq) && !hasBakedVertexLight(gq)));
+    waterHorizDistOut = isWater ? length(camRelPos.xz) : -1.0;
     var shaded = shadeGeneralQuadPixelCore(
         resolved,
         pixel,
@@ -425,10 +425,9 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     cloudColorBits = 0u;
                 }
                 bool isDynamicLayer = false;
-                bool isStaticWater = false;
-                float waterDist = 0.0;
-                var src = shadeKBufferQuad(quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, isStaticWater, waterDist);
-                if (isStaticWater)
+                float waterDist = -1.0;
+                var src = shadeKBufferQuad(quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, waterDist);
+                if (waterDist >= 0.0)
                 {
                     let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
                     let gain = max(decodeFrameLodFocalGain(uFrame), 1.0e-2);
@@ -436,12 +435,12 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     let rayThickness = (bgDepth <= 1.0e-6)
                         ? 16.0
                         : clamp(waterDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
-                    let nearRamp = smoothstep(0.5 * rLive, 0.92 * rLive, waterDist * rcp(gain));
-                    let frontierClamp = smoothstep(0.90 * rLive, rLive, waterDist);
-                    let wRefract = 1.0 - max(nearRamp, frontierClamp);
+                    let nearRamp = smoothstep(0.40 * rLive, 0.88 * rLive, waterDist * rcp(gain));
+                    let frontierClamp = smoothstep(0.84 * rLive, 0.96 * rLive, waterDist);
+                    let convT = max(nearRamp, frontierClamp);
                     let seabedAtten = exp(-0.22 * rayThickness);
-                    let convergedRgb = 0.74 * src.rgb + (0.26 * seabedAtten) * accum.rgb;
-                    src = float4(lerp(convergedRgb, src.rgb, wRefract), lerp(1.0, src.a, wRefract));
+                    let alphaBoost = saturate(convT * (1.35 - 0.35 * seabedAtten));
+                    src.a = lerp(src.a, 1.0, alphaBoost);
                 }
                 accum = blendSrcOver(accum, src);
                 if (src.a >= 0.5 && isDynamicLayer)

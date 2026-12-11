@@ -110,8 +110,10 @@ final class Band1OpticalConvergenceContractTest {
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(setupGeneral.contains("evalBand1HoleFill4(")
-                        && setupGeneral.contains("decodeFrameLiveLod0Radius("),
-                "quad_setup_general.slang must drive clamped holeFill4 and bucket count from R_live and lodFocalGain");
+                        && setupGeneral.contains("decodeFrameLiveLod0Radius(")
+                        && setupGeneral.contains("dirHint < 6u")
+                        && setupGeneral.contains("localIdx >= bucket0End"),
+                "quad_setup_general.slang must restrict holeFill4 strictly to volumetric Bucket-1 cardinal leaves");
 
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
@@ -125,6 +127,30 @@ final class Band1OpticalConvergenceContractTest {
                 0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
         assertEquals(0, SectionMetaLayout.stream1SurvivalBucket(opaqueQuad),
                 "LAYER_OPAQUE Stream-1 geometry must always remain in protected bucket 0");
+
+        int leafMeta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                false, false, false, false, 0, true, false, 0);
+        GeneralQuadLayout.GeneralQuad leafQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, leafMeta, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertEquals(1, SectionMetaLayout.stream1SurvivalBucket(leafQuad),
+                "Cardinal volumetric Shell-0 foliage must map to survival bucket 1");
+
+        int crossFloraMeta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                false, false, false, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, false, 0);
+        GeneralQuadLayout.GeneralQuad flowerQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, crossFloraMeta, 0.9f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertEquals(2, SectionMetaLayout.stream1SurvivalBucket(flowerQuad),
+                "Cross ground flora (flowers/grass/seagrass/firefly_bush) must map to bucket 2, never bucket 1");
+
+        GeneralQuadLayout.GeneralQuad smallClutter = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, crossFloraMeta, 0.3f, 0f, 0f, -1, 0f, 0.3f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertEquals(3, SectionMetaLayout.stream1SurvivalBucket(smallClutter),
+                "Tiny ground flora/wildflowers must map to bucket 3");
     }
 
     @Test
@@ -169,9 +195,10 @@ final class Band1OpticalConvergenceContractTest {
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(rt.contains("MAT_CLASS_WATER")
+                        && rt.contains("useGeneralSmoothLightGrid(gq)")
                         && rt.contains("exp(-0.22")
-                        && rt.contains("wRefract"),
-                "raster_translucent must converge MAT_CLASS_WATER over [0.5*R_live..R_live] via analytical Beer-Lambert");
+                        && rt.contains("alphaBoost"),
+                "raster_translucent must converge static water (MAT_CLASS_WATER and native smooth-grid fluids) via analytical Beer-Lambert");
         // Verify zero off-pixel RWTexture2D reads (only uOutDepth[uint2(px, py)], uOutColor[pixelCoord], uOutDepth[pixelCoord])
         assertFalse(rt.contains("+ 1") && rt.contains("uOutDepth["),
                 "raster_translucent must never issue off-pixel RWTexture2D reads");

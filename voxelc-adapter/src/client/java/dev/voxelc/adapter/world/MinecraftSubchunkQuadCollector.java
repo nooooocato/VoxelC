@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.QuadInstance;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
+import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -103,7 +104,9 @@ final class MinecraftSubchunkQuadCollector {
 
     static boolean isBakedEmissiveQuad(
             boolean profileEmissive, int stateLightEmission, int quadLightEmission) {
-        return profileEmissive || stateLightEmission > 0 || quadLightEmission > 0;
+        return profileEmissive
+                || stateLightEmission >= TopologicalQuadClassifier.EMISSIVE_PROTECT_MIN_LIGHT
+                || quadLightEmission >= TopologicalQuadClassifier.EMISSIVE_PROTECT_MIN_LIGHT;
     }
 
     static QuadDirection resolveEffectiveCardinalHint(

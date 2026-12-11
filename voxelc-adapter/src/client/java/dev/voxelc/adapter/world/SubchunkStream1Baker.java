@@ -107,7 +107,7 @@ final class SubchunkStream1Baker {
                 }
                 if (outerCount > 0) {
                     Stream1QuadEncoder.encodeCellQuadsInto(
-                            cellBuf, idxScratch, outerCount, structuralLattice, emissiveProtect, 0,
+                            cellBuf, idxScratch, outerCount, true, emissiveProtect, 0,
                             stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
                 }
                 if (outerCount < count) {

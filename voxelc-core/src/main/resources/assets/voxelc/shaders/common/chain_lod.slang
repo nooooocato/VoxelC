@@ -75,19 +75,21 @@ public float evalBand1ClampedEnd(float profileDist, float lodFocalGain, float li
     return min(profileDist * gain, rClamp);
 }
 
-// Clamped Band-1 Bayer 4x4 cutout holeFill4 [0..15] converging before 0.85 * R_live (0 under 10x zoom).
+// Clamped Band-1 Bayer 4x4 cutout holeFill4 [0..15] for volumetric Shell-0 foliage only.
+// Evaluates focal-scaled d_eff = dist / lodFocalGain against the <= 0.85 * R_live curve so
+// Spyglass zoom snaps distant canopies back to sharp M0 (holeFill4 == 0).
 public uint evalBand1HoleFill4(float distSq, float lodFocalGain, float liveRadiusBlocks)
 {
     let gain = max(lodFocalGain, 1.0e-2);
+    let dEffSq = distSq * rcp(gain * gain);
     let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
-    let d1 = evalBand1ClampedEnd(kLodGlobalTuning.foliageHoleBlurFarDist, gain, liveRadiusBlocks);
-    let nearBase = min(kLodGlobalTuning.foliageHoleBlurNearDist, 0.55 * rClamp);
-    let d0 = min(nearBase * gain, d1);
+    let d1 = min(kLodGlobalTuning.foliageHoleBlurFarDist, rClamp);
+    let d0 = min(kLodGlobalTuning.foliageHoleBlurNearDist, 0.55 * rClamp);
     if (d1 <= d0 + 0.01)
     {
-        return distSq >= d1 * d1 ? 15u : 0u;
+        return dEffSq >= d1 * d1 ? 15u : 0u;
     }
-    let t = invDistSCurve(distSq, d0, d1);
+    let t = invDistSCurve(dEffSq, d0, d1);
     return min(uint(t * 15.0 + 0.5), 15u);
 }
 

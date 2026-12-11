@@ -33,6 +33,7 @@ groupshared uint g_GeneralQuadOffset;
 groupshared uint g_ActiveGeneralQuadCount;
 groupshared float g_SectionElevGain;
 groupshared float3 g_SectionOriginCamRel;
+groupshared uint g_SectionBucket01;
 
 void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
 {
@@ -79,6 +80,7 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
             g_SectionElevGain = evalSectionLodElevGain(originCamRel) * lodFocalGain;
             g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(
                 meta, decodeFrameCutoutLodFlags(frame), bmin, bmax, lodFocalGain, decodeFrameLiveLod0Radius(frame));
+            g_SectionBucket01 = sectionHasStream1Bounds(meta) ? meta.reserved.x : 0u;
         }
     }
 }
@@ -121,7 +123,7 @@ void enqueueMicroCutoutQuad(
 }
 
 void processStream1Quad(
-    uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin, float sectionElevGain)
+    uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin, float sectionElevGain, uint bucket01)
 {
     let globalIdx = generalQuadOffset + localIdx;
     let gq = uStaticGeneralQuads[globalIdx];
@@ -160,7 +162,14 @@ void processStream1Quad(
     let totalSpan = uint2(1u, 1u);
     let canStretch = false;
     let hiZMode = uFrame.hiZParams.x;
+    let bucket0End = bucket01 & 0xFFFFu;
+    let bucket1End = (bucket01 >> 16u) & 0xFFFFu;
+    // Restrict Bayer holeFill4 strictly to volumetric Shell-0 tree leaves (Bucket 1, cardinal cube faces);
+    // ground flora (flowers, wildflowers, grass, seagrass, firefly_bush) never solidify into solid cards.
     let enableHoleFill = (renderLayer == RENDER_LAYER_CUTOUT)
+        && (dirHint < 6u)
+        && (localIdx >= bucket0End)
+        && (localIdx < bucket1End)
         && !isGeneralStructuralLattice(gq)
         && !isGeneralEmissiveProtect(gq)
         && ((decodeFrameCutoutLodFlags(uFrame) & CUTOUT_LOD_FLAG_ENABLED) != 0u);
@@ -242,6 +251,7 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var generalOffset = g_GeneralQuadOffset;
     var secOrigin = g_SectionOriginCamRel;
     var sectionElevGain = g_SectionElevGain;
+    var bucket01 = g_SectionBucket01;
 
     if (isPhase2QuadDispatch)
     {
@@ -263,6 +273,7 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     generalOffset = occMeta.generalQuadOffset;
                     secOrigin = float3(secDelta) * 16.0 - uFrame.camFracAndMaxDist.xyz;
                     sectionElevGain = evalSectionLodElevGain(secOrigin) * decodeFrameLodFocalGain(uFrame);
+                    bucket01 = sectionHasStream1Bounds(occMeta) ? occMeta.reserved.x : 0u;
                     loopStart = unpackPayloadLocalIndex(payload.x);
                     loopEnd = loopStart + 1u;
                 }
@@ -272,7 +283,7 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     for (uint i = loopStart; i < loopEnd; i += kCullLocalX)
     {
-        processStream1Quad(slot, generalOffset, i, secOrigin, sectionElevGain);
+        processStream1Quad(slot, generalOffset, i, secOrigin, sectionElevGain, bucket01);
     }
 }
 

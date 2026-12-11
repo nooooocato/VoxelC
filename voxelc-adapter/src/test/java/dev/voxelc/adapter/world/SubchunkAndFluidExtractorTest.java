@@ -362,6 +362,8 @@ final class SubchunkAndFluidExtractorTest {
     void preservesBakedEmissiveSoulFireLightAndProtectsSpawnerInnerFaces() {
         assertTrue(MinecraftSubchunkQuadCollector.isBakedEmissiveQuad(false, 10, 0));
         assertTrue(MinecraftSubchunkQuadCollector.isBakedEmissiveQuad(false, 0, 12));
+        assertFalse(MinecraftSubchunkQuadCollector.isBakedEmissiveQuad(false, 2, 0),
+                "Low-emission flora like firefly_bush (light=2 < 4) must enter plant LOD instead of emissive protection");
         assertFalse(MinecraftSubchunkQuadCollector.isBakedEmissiveQuad(false, 0, 0));
 
         // Inner faces of cube_all_inner_faces retain their inward quadNormalDir even when cullFaceDir is opposite.

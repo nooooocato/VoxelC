@@ -77,9 +77,10 @@ public final class FrameVramAuditAnalyzer {
             int activeMaxSlots,
             List<ColumnAuditInfo> columns,
             int maxAllowedLod,
-            float[] lodRingRadiiBlocks
+            float[] lodRingRadiiBlocks,
+            boolean strict360Eviction
     ) {
-        /** Backwards-compatible 8-arg constructor without LOD policy ceiling or ring radii checks. */
+        /** Backwards-compatible 8-arg constructor without LOD policy ceiling, ring radii, or strict360 checks. */
         public AuditInput(
                 CaptureSnapshot snapshot,
                 double camX,
@@ -89,7 +90,23 @@ public final class FrameVramAuditAnalyzer {
                 double r0XzBlocks,
                 int activeMaxSlots,
                 List<ColumnAuditInfo> columns) {
-            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns, -1, null);
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns, -1, null, false);
+        }
+
+        /** Backwards-compatible 10-arg constructor with default {@code strict360Eviction = false}. */
+        public AuditInput(
+                CaptureSnapshot snapshot,
+                double camX,
+                double camY,
+                double camZ,
+                int vanillaRdChunks,
+                double r0XzBlocks,
+                int activeMaxSlots,
+                List<ColumnAuditInfo> columns,
+                int maxAllowedLod,
+                float[] lodRingRadiiBlocks) {
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
+                    maxAllowedLod, lodRingRadiiBlocks, false);
         }
 
         public AuditInput {
@@ -495,7 +512,7 @@ public final class FrameVramAuditAnalyzer {
         float[] frustumPlanes = decodeFrustumPlanes(snap.extraSlice(SLICE_U_FRAME));
         TransitionBandSummary band = auditTransitionBand(
                 input.columns(), input.camX(), input.camY(), input.camZ(), camCx, camCz,
-                input.vanillaRdChunks(), input.r0XzBlocks(), frustumPlanes,
+                input.vanillaRdChunks(), input.r0XzBlocks(), frustumPlanes, input.strict360Eviction(),
                 sectionToSlot, colMinLod, slotLod, slotUniformLight, slotUniformLightByte,
                 submittedSlot, occludedSlot, renderedPixels);
 
@@ -730,6 +747,7 @@ public final class FrameVramAuditAnalyzer {
             int vanillaRdChunks,
             double r0XzBlocks,
             float[] frustumPlanes,
+            boolean strict360Eviction,
             Map<Long, Integer> sectionToSlot,
             Map<Long, Integer> colMinLod,
             byte[] slotLod,
@@ -743,9 +761,9 @@ public final class FrameVramAuditAnalyzer {
         int maxBand = vanillaRdChunks + 2;
         int insideRdMaxCheb = Math.max(1, vanillaRdChunks - 1);
         double insideRdMaxEuclidean = Math.max(16.0, Math.min(vanillaRdChunks * 16.0 - 8.0, r0XzBlocks - 16.0));
-        // At high RD (>= 24) on 8 GB GPUs under the 1.8 GiB Arena cap, VmaRegionArena intentionally
-        // evicts out-of-frustum sections behind/under the camera while preserving 100% in-frustum residency.
-        boolean frustumScopedEviction = vanillaRdChunks >= 24 && frustumPlanes != null;
+        // At high RD (>= 24) on 8 GB GPUs under the 1.8 GiB Arena cap, VmaRegionArena may evict
+        // out-of-frustum sections behind/under the camera unless strict360Eviction disables the waiver.
+        boolean frustumScopedEviction = !strict360Eviction && vanillaRdChunks >= 24 && frustumPlanes != null;
         int expectedBandCols = 0;
         int vramLod0Cols = 0;
         int vramMacroCols = 0;

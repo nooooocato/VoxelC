@@ -208,6 +208,12 @@ final class AutomationActionDispatcher {
         if (optionalBoolean(req, "unlock", false)) {
             return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().unlockPose()));
         }
+        PoseLockState.PoseSpec pose = parsePoseSpec(req);
+        host.steadyCoordinator().markWorldMutated();
+        return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().applyPoseLock(pose)));
+    }
+
+    static PoseLockState.PoseSpec parsePoseSpec(JsonObject req) {
         List<String> statusEffects = new ArrayList<>();
         if (req.has("statusEffects") && !req.get("statusEffects").isJsonNull()) {
             if (!req.get("statusEffects").isJsonArray()) {
@@ -219,7 +225,10 @@ final class AutomationActionDispatcher {
                 }
             }
         }
-        PoseLockState.PoseSpec pose = new PoseLockState.PoseSpec(
+        Float zoomFactor = hasNonNull(req, "zoomFactor")
+                ? optionalPositiveFloatObj(req, "zoomFactor")
+                : optionalPositiveFloatObj(req, "zoom");
+        return new PoseLockState.PoseSpec(
                 optionalDouble(req, "x", 0.0),
                 optionalDouble(req, "y", 64.0),
                 optionalDouble(req, "z", 0.0),
@@ -234,9 +243,8 @@ final class AutomationActionDispatcher {
                 optionalNullableString(req, "dimension"),
                 optionalNullableString(req, "biome"),
                 optionalNullableString(req, "immersion"),
-                statusEffects);
-        host.steadyCoordinator().markWorldMutated();
-        return CompletableFuture.completedFuture(actionOutcomeJson(host.puppetController().applyPoseLock(pose)));
+                statusEffects,
+                zoomFactor);
     }
 
     private CompletableFuture<String> handleScenario(JsonObject req) {
@@ -562,6 +570,21 @@ final class AutomationActionDispatcher {
 
     private static float optionalFloat(JsonObject req, String key, float def) {
         double v = optionalDouble(req, key, def);
+        return (float) v;
+    }
+
+    private static Float optionalPositiveFloatObj(JsonObject req, String key) {
+        if (!hasNonNull(req, key)) {
+            return null;
+        }
+        JsonElement el = req.get(key);
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a positive finite number");
+        }
+        double v = el.getAsDouble();
+        if (!Double.isFinite(v) || v <= 0.0) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a positive finite number");
+        }
         return (float) v;
     }
 

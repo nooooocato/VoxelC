@@ -70,6 +70,7 @@ public final class ClientFrameVramAuditService {
             label = "frame_audit";
         }
         final String safeLabel = label;
+        final boolean strict360 = parseStrict360(req);
 
         return runOnRenderThreadAsync(() -> collectWorldAuditMeta(cam)).thenCompose(meta -> {
             int maxSlots = Math.clamp(meta.activeMaxSlots(), 1, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
@@ -93,7 +94,7 @@ public final class ClientFrameVramAuditService {
                     new FrameVramAuditAnalyzer.AuditInput(
                             snap, meta.camX(), meta.camY(), meta.camZ(),
                             meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
-                            meta.maxAllowedLod(), meta.lodRingRadiiBlocks())))
+                            meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360)))
                     .thenCompose(report -> runOnRenderThreadAsync(() -> formatJson(report, buildDefectDetails(report))));
         }).exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
     }
@@ -363,6 +364,21 @@ public final class ClientFrameVramAuditService {
         out.addProperty("errorCode", code);
         out.addProperty("error", Objects.requireNonNullElse(message, ""));
         return out.toString();
+    }
+
+    private static boolean parseStrict360(JsonObject req) {
+        return optionalBoolean(req, "strict360") || optionalBoolean(req, "strict360Eviction");
+    }
+
+    private static boolean optionalBoolean(JsonObject req, String key) {
+        if (req == null || !req.has(key) || req.get(key).isJsonNull()) {
+            return false;
+        }
+        var el = req.get(key);
+        if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isBoolean()) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a boolean");
+        }
+        return el.getAsBoolean();
     }
 
     private static Minecraft safeMinecraft() {

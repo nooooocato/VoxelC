@@ -65,6 +65,12 @@ public final class DebugAutomationMixinBridge {
         return ctrl != null && ctrl.puppetController().poseLockState().isLocked();
     }
 
+    /** Returns the active Pose Lock optical FOV modifier ({@code 1.0f} when unlocked or unzoomed). */
+    public static float activePoseFovModifier() {
+        ClientAutomationController ctrl = activeController;
+        return ctrl != null ? ctrl.puppetController().poseLockState().activeFovModifier() : 1.0f;
+    }
+
     /**
      * Returns whether persisting {@code options.txt} to disk should be suppressed so temporary
      * in-memory automation/Pose-Lock overrides (FOV, view bobbing, camera perspective) never leak

@@ -493,6 +493,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("camX", Math.round(liveCam.camPosX() * 100.0) / 100.0);
             out.addProperty("camY", Math.round(liveCam.camPosY() * 100.0) / 100.0);
             out.addProperty("camZ", Math.round(liveCam.camPosZ() * 100.0) / 100.0);
+            out.addProperty("lodFocalGain", Math.round(liveCam.lodFocalGain() * 1000.0) / 1000.0);
         }
         out.addProperty("pipelineState", pState.name());
         out.addProperty("shaderRecompileCount", framePipeline.shaderRecompileCount());

@@ -37,8 +37,11 @@ public final class ProbeCommand {
             throws Exception {
         String label = VoxelCDebugCli.parseStrOpt(args, "--label", "frame_audit");
         boolean strict = args.contains("--strict");
+        boolean strict360 = args.contains("--strict360");
         boolean xrayFirst = args.contains("--xray-first");
-        String body = "{\"label\":" + VoxelCDebugCli.quote(label) + "}";
+        String body = strict360
+                ? "{\"label\":" + VoxelCDebugCli.quote(label) + ",\"strict360\":true}"
+                : "{\"label\":" + VoxelCDebugCli.quote(label) + "}";
         HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65);
         String resp = res.body() == null ? "" : res.body();
         out.println(resp);

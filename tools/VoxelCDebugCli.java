@@ -472,28 +472,43 @@ public final class VoxelCDebugCli {
     private static int handleGoto(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
             throws Exception {
         if (args.isEmpty()) {
-            err.println("Usage: goto <bookmarkId> | goto <x> <y> <z> [yaw] [pitch] [--unlock]");
+            err.println("Usage: goto <bookmarkId> | goto <x> <y> <z> [yaw] [pitch] [--zoom N] [--unlock]");
             return 2;
         }
         if (args.contains("--unlock")) {
             return postAndCheck(http, port, "/api/automation/pose", "{\"unlock\":true}", 45, out, err);
         }
-        if (args.size() == 1) {
-            String body = "{\"action\":\"goto\",\"id\":" + quote(args.getFirst()) + "}";
+        boolean hasZoomFlag = args.contains("--zoom") || args.contains("--zoom-factor");
+        String zoomOpt = parseStrOpt(args, "--zoom", parseStrOpt(args, "--zoom-factor", ""));
+        if (hasZoomFlag && (zoomOpt.isEmpty() || zoomOpt.startsWith("--"))) {
+            throw new IllegalArgumentException("Missing value for --zoom");
+        }
+        List<String> pos = positionalArgs(args);
+        if (pos.size() == 1 && !hasZoomFlag) {
+            String body = "{\"action\":\"goto\",\"id\":" + quote(pos.getFirst()) + "}";
             return postAndCheck(http, port, "/api/automation/bookmarks", body, 45, out, err);
         }
-        if (args.size() < 3) {
-            err.println("Usage: goto <x> <y> <z> [yaw] [pitch]");
+        if (pos.size() < 3) {
+            err.println("Usage: goto <x> <y> <z> [yaw] [pitch] [--zoom 1..20]");
             return 2;
         }
-        double x = parseFiniteDouble(args.get(0), "x");
-        double y = parseFiniteDouble(args.get(1), "y");
-        double z = parseFiniteDouble(args.get(2), "z");
-        double yaw = args.size() >= 4 ? parseFiniteDouble(args.get(3), "yaw") : 0.0;
-        double pitch = args.size() >= 5 ? parseFiniteDouble(args.get(4), "pitch") : 0.0;
-        String body = String.format(Locale.ROOT,
-                "{\"x\":%s,\"y\":%s,\"z\":%s,\"yaw\":%s,\"pitch\":%s}", x, y, z, yaw, pitch);
-        return postAndCheck(http, port, "/api/automation/pose", body, 45, out, err);
+        double x = parseFiniteDouble(pos.get(0), "x");
+        double y = parseFiniteDouble(pos.get(1), "y");
+        double z = parseFiniteDouble(pos.get(2), "z");
+        double yaw = pos.size() >= 4 ? parseFiniteDouble(pos.get(3), "yaw") : 0.0;
+        double pitch = pos.size() >= 5 ? parseFiniteDouble(pos.get(4), "pitch") : 0.0;
+        StringBuilder sb = new StringBuilder(128);
+        sb.append(String.format(Locale.ROOT,
+                "{\"x\":%s,\"y\":%s,\"z\":%s,\"yaw\":%s,\"pitch\":%s", x, y, z, yaw, pitch));
+        if (!zoomOpt.isEmpty()) {
+            double zoomVal = parseFiniteDouble(zoomOpt, "--zoom");
+            if (zoomVal <= 0.0) {
+                throw new IllegalArgumentException("--zoom must be > 0 (got " + zoomOpt + ")");
+            }
+            sb.append(",\"zoomFactor\":").append(zoomVal);
+        }
+        sb.append('}');
+        return postAndCheck(http, port, "/api/automation/pose", sb.toString(), 45, out, err);
     }
 
     private static int handleScenario(HttpClient http, int port, List<String> args, PrintStream out, PrintStream err)
@@ -996,8 +1011,14 @@ public final class VoxelCDebugCli {
     private static boolean isBooleanFlag(String flag) {
         return switch (flag) {
             case "--hand", "--no-hand", "--ruler", "--no-ruler", "--no-grid", "--patch",
-                    "--center", "--unlock", "--no-vvl", "--keep-alive", "--no-restore",
-                    "--no-auto-xray", "--fail-if-busy", "--raw", "--no-reload", "--gpu-only" -> true;
+                    "--center", "--unlock", "--vvl", "--no-vvl", "--keep-alive", "--no-restore",
+                    "--no-auto-xray", "--fail-if-busy", "--raw", "--no-reload", "--gpu-only",
+                    "--strict", "--strict360", "--xray-first", "--no-fail-fast", "--list",
+                    "--launch", "--keep-running", "--reuse-running", "--warm-iter",
+                    "--export-repro-on-fail", "--strict-arena", "--quick", "--roundtrip",
+                    "--perf-compat", "--with-vvl", "--with-semantic", "--skip-semantic",
+                    "--baseline-only", "--compare-vanilla", "--double-run-determinism",
+                    "--no-flight", "--syncval" -> true;
             default -> false;
         };
     }
@@ -1071,7 +1092,8 @@ public final class VoxelCDebugCli {
                                                          Single-command ~3s warm shader loop (reload + pose + profile + ISA + VVL)
                   isa [--pass <name>] [--raw]            Inspect live driver Vulkan ISA (VGPR/SGPR/spills)
                   diagnose [--label L] [--samples 3]     One-shot Agent medical chart (agent_summary.json + ruled PNG)
-                  goto <bookmark | x y z [yaw pitch]>    Lock pose to bookmark or coordinates (--unlock to release)
+                  goto <bookmark | x y z [yaw pitch] [--zoom 1..20]>
+                                                         Lock pose to bookmark or coordinates with optional optical zoom (--unlock to release)
                   scenario [list | <presetId> --x ...]   List or apply multi-scenario preset (with optional pose overrides)
                   world place|break|equip|spawn ...      Semantic world/hand mutation (tracked for rollback)
                   bookmark list|save|goto|delete [id]    Manage persistent scene bookmarks
@@ -1085,6 +1107,8 @@ public final class VoxelCDebugCli {
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
                   xray center | <x> <y> [--patch] [--gpu-only] | --pixels x1,y1;x2,y2
                                                          Zero-intrusion single or single-frame batch pixel X-ray
+                  frame-audit [--label L] [--strict] [--strict360] [--xray-first]
+                                                         Single-frame full-screen VIS_BUFFER, VRAM & R0_xz audit (--strict360 disables RD>=24 waiver)
                   probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
                   e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
                   e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]

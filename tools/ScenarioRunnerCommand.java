@@ -158,6 +158,7 @@ public final class ScenarioRunnerCommand {
             }
 
             double[] camPos = readCurrentCamera(http, livePort);
+            String[] baselineStatus = {safeGetStatus(http, livePort)};
             for (int i = 0; i < rawSteps.size(); i++) {
                 Map<String, Object> step = asObject(rawSteps.get(i));
                 String stepId = str(step, "id", "step_" + (i + 1));
@@ -166,7 +167,7 @@ public final class ScenarioRunnerCommand {
                 }
                 long t0 = System.nanoTime();
                 StepResult res = executeStep(
-                        http, livePort, stepId, step, camPos, cliSeedOverride, failFast,
+                        http, livePort, stepId, step, camPos, baselineStatus, cliSeedOverride, failFast,
                         exportReproOnFail, defaultDebugView, err);
                 long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
                 results.add(res.withDurationMs(elapsedMs));
@@ -238,7 +239,7 @@ public final class ScenarioRunnerCommand {
 
     private static StepResult executeStep(
             HttpClient http, int port, String stepId, Map<String, Object> step,
-            double[] camPos, Long cliSeedOverride, boolean failFast,
+            double[] camPos, String[] baselineStatus, Long cliSeedOverride, boolean failFast,
             boolean exportReproOnFail, String defaultDebugViewOnFail, PrintStream err) throws Exception {
         String action = str(step, "action", "").toLowerCase(Locale.ROOT);
         List<String> failures = new ArrayList<>();
@@ -301,13 +302,23 @@ public final class ScenarioRunnerCommand {
                 double yaw = num(step, "yaw", 0.0);
                 double pitch = num(step, "pitch", 0.0);
                 boolean tickFreeze = bool(step, "tickFreeze", true);
-                String poseBody = String.format(Locale.ROOT,
+                StringBuilder poseSb = new StringBuilder(160);
+                poseSb.append(String.format(Locale.ROOT,
                         "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":%.2f,\"fov\":%d,"
-                                + "\"timeOfDay\":%d,\"weather\":%s,\"tickFreeze\":%s}",
+                                + "\"timeOfDay\":%d,\"weather\":%s,\"tickFreeze\":%s",
                         x, y, z, yaw, pitch, integer(step, "fov", 70),
                         integer(step, "timeOfDay", 6000),
-                        VoxelCDebugCli.quote(str(step, "weather", "clear")), tickFreeze);
-                HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/automation/pose", poseBody, 30);
+                        VoxelCDebugCli.quote(str(step, "weather", "clear")), tickFreeze));
+                Object rawZoom = step.containsKey("zoomFactor") ? step.get("zoomFactor") : step.get("zoom");
+                if (rawZoom != null) {
+                    if (!(rawZoom instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() <= 0.0) {
+                        failures.add("invalidZoomFactor");
+                    } else {
+                        poseSb.append(String.format(Locale.ROOT, ",\"zoomFactor\":%.3f", n.doubleValue()));
+                    }
+                }
+                poseSb.append('}');
+                HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/automation/pose", poseSb.toString(), 30);
                 if (res.statusCode() != 200 || (res.body() != null && res.body().contains("\"ok\":false"))) {
                     failures.add("poseHttp=" + res.statusCode());
                 }
@@ -390,6 +401,29 @@ public final class ScenarioRunnerCommand {
                 summary = "compare=" + oracle;
             }
             case "xray-batch" -> summary = executeXrayBatchStep(http, port, step, failures);
+            case "snapshot-status" -> {
+                String snapped = safeGetStatus(http, port);
+                if (snapped.isBlank()) {
+                    failures.add("statusSnapshotFailed");
+                    summary = "status snapshot failed";
+                } else {
+                    baselineStatus[0] = snapped;
+                    summary = "status snapshot captured";
+                }
+            }
+            case "assert-status" -> {
+                String curSt = safeGetStatus(http, port);
+                Object rawRules = step.get("rules");
+                if (!(rawRules instanceof List<?> list)) {
+                    failures.add("invalidStatusRules");
+                    summary = "assertStatus rules=0";
+                } else {
+                    @SuppressWarnings("unchecked")
+                    List<Object> rules = (List<Object>) list;
+                    ScenarioAssertions.evaluateStatusRules(curSt, baselineStatus[0], rules, failures);
+                    summary = "assertStatus rules=" + rules.size();
+                }
+            }
             case "export-repro" -> {
                 reproPath = exportRepro(http, port, str(step, "label", stepId), str(step, "mode", "SCRUBBED_CI"));
                 if (reproPath.isEmpty()) {
@@ -450,6 +484,16 @@ public final class ScenarioRunnerCommand {
         int minNonSky = integer(step, "minNonSky", 0);
         if (nonSky < minNonSky) {
             failures.add("xrayNonSky=" + nonSky + "<" + minNonSky);
+        }
+        if (step.containsKey("asserts")) {
+            Object rawAsserts = step.get("asserts");
+            if (!(rawAsserts instanceof List<?> list)) {
+                failures.add("invalidXrayAsserts");
+            } else {
+                @SuppressWarnings("unchecked")
+                List<Object> assertList = (List<Object>) list;
+                ScenarioAssertions.evaluateXrayAsserts(xrs, assertList, failures);
+            }
         }
         return "xrayBatch=" + xrs.size() + " nonSky=" + nonSky;
     }
@@ -588,9 +632,12 @@ public final class ScenarioRunnerCommand {
             HttpClient http, int port, String label, Map<String, Object> step, Set<String> checks,
             int vvlBefore, long lod0EvictBefore, long pausedRejectBefore, long uploadFailBefore,
             List<String> failures) throws Exception {
+        boolean strict360 = bool(step, "strict360", false) || bool(step, "strict360Eviction", false);
+        String auditBody = strict360
+                ? "{\"label\":" + VoxelCDebugCli.quote(label) + ",\"strict360\":true}"
+                : "{\"label\":" + VoxelCDebugCli.quote(label) + "}";
         HttpResponse<String> res = VoxelCDebugCli.post(
-                http, port, "/api/inspect/frame-audit",
-                "{\"label\":" + VoxelCDebugCli.quote(label) + "}", 65);
+                http, port, "/api/inspect/frame-audit", auditBody, 65);
         String audit = res.body() == null ? "" : res.body();
         if (res.statusCode() != 200 || !audit.contains("\"ok\":true")) {
             failures.add("frameAuditHttp=" + res.statusCode());

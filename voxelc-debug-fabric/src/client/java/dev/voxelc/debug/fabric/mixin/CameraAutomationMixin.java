@@ -26,8 +26,9 @@ public abstract class CameraAutomationMixin {
     @Inject(method = "tickFov", at = @At("HEAD"), cancellable = true)
     private void voxelc$freezeFovModifierTickDuringPoseLock(CallbackInfo ci) {
         if (DebugAutomationMixinBridge.isPoseLockActive()) {
-            this.fovModifier = 1.0f;
-            this.oldFovModifier = 1.0f;
+            float mod = DebugAutomationMixinBridge.activePoseFovModifier();
+            this.fovModifier = mod;
+            this.oldFovModifier = mod;
             ci.cancel();
         }
     }
@@ -35,8 +36,9 @@ public abstract class CameraAutomationMixin {
     @Inject(method = "calculateFov", at = @At("HEAD"))
     private void voxelc$snapFovModifierDuringPoseLock(float partialTick, CallbackInfoReturnable<Float> cir) {
         if (DebugAutomationMixinBridge.isPoseLockActive()) {
-            this.fovModifier = 1.0f;
-            this.oldFovModifier = 1.0f;
+            float mod = DebugAutomationMixinBridge.activePoseFovModifier();
+            this.fovModifier = mod;
+            this.oldFovModifier = mod;
         }
     }
 }

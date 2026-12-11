@@ -39,14 +39,37 @@ public final class PoseLockState {
             String dimension,
             String biome,
             String immersion,
-            List<String> statusEffects
+            List<String> statusEffects,
+            Float zoomFactor
     ) {
         /** Normalizes {@code statusEffects} to an immutable list. */
         public PoseSpec {
             statusEffects = statusEffects != null ? List.copyOf(statusEffects) : List.of();
         }
 
-        /** Backwards-compatible 11-arg constructor without dimension/biome/immersion/effect overrides. */
+        /** Backwards-compatible 15-arg constructor without optical {@code zoomFactor}. */
+        public PoseSpec(
+                double x,
+                double y,
+                double z,
+                float yaw,
+                float pitch,
+                Integer fov,
+                String cameraType,
+                Long timeOfDay,
+                String weather,
+                Boolean tickFreeze,
+                Float frozenElapsedSeconds,
+                String dimension,
+                String biome,
+                String immersion,
+                List<String> statusEffects
+        ) {
+            this(x, y, z, yaw, pitch, fov, cameraType, timeOfDay, weather, tickFreeze,
+                    frozenElapsedSeconds, dimension, biome, immersion, statusEffects, null);
+        }
+
+        /** Backwards-compatible 11-arg constructor without dimension/biome/immersion/effect/zoom overrides. */
         public PoseSpec(
                 double x,
                 double y,
@@ -61,12 +84,24 @@ public final class PoseLockState {
                 Float frozenElapsedSeconds
         ) {
             this(x, y, z, yaw, pitch, fov, cameraType, timeOfDay, weather, tickFreeze,
-                    frozenElapsedSeconds, null, null, null, List.of());
+                    frozenElapsedSeconds, null, null, null, List.of(), null);
         }
 
         /** Convenience factory for simple position/angle pose locks with default noon/clear freeze. */
         public static PoseSpec simple(double x, double y, double z, float yaw, float pitch) {
             return new PoseSpec(x, y, z, yaw, pitch, 70, "FIRST_PERSON", 6_000L, "clear", true, 0.0f);
+        }
+
+        /**
+         * Returns the effective Minecraft {@code Camera#fovModifier} in {@code [0.05, 1.0]} matching
+         * optical zoom ({@code zoomFactor = 10 -> 0.1f}, identical to vanilla spyglass scoping).
+         */
+        public float effectiveFovModifier() {
+            if (zoomFactor == null || !Float.isFinite(zoomFactor) || zoomFactor <= 1.0f) {
+                return 1.0f;
+            }
+            float clamped = Math.clamp(zoomFactor, 1.0f, 20.0f);
+            return 1.0f / clamped;
         }
 
         /** @return {@code true} when this pose specifies underwater fluid immersion. */
@@ -148,7 +183,7 @@ public final class PoseLockState {
                 b.x() + k * motionDx, b.y() + k * motionDy, b.z() + k * motionDz,
                 b.yaw() + k * motionYawStep, pitch,
                 b.fov(), b.cameraType(), b.timeOfDay(), b.weather(), b.tickFreeze(), k / 60.0f,
-                b.dimension(), b.biome(), b.immersion(), b.statusEffects());
+                b.dimension(), b.biome(), b.immersion(), b.statusEffects(), b.zoomFactor());
         this.activePose = stepped;
         this.frozenElapsedSeconds = k / 60.0f;
         return stepped;
@@ -168,6 +203,12 @@ public final class PoseLockState {
     /** @return {@code true} when deterministic Pose Lock is currently engaged. */
     public boolean isLocked() {
         return locked;
+    }
+
+    /** @return effective {@code Camera#fovModifier} for the active locked pose ({@code 1.0f} when unlocked). */
+    public float activeFovModifier() {
+        PoseSpec p = activePose;
+        return (locked && p != null) ? p.effectiveFovModifier() : 1.0f;
     }
 
     /** @return {@code true} when Pose Lock is engaged with underwater fluid immersion. */

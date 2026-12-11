@@ -2,7 +2,7 @@
 
 - **Track ID**: `unified_lod_backbone_and_watertight_floor_u1_20261210`
 - **Type**: Core Architecture Refactor & Watertightness Floor
-- **Status**: New (**Track U1** — Active Priority 1 per `[DEC-20261210-01]` & `[DEC-20261210-02]`; supersedes archived `P3.3` `lod_visual_rescue_and_zero_moat_handoff_20261210` and explicitly carries forward its unresolved visual/watertight exit gate)
+- **Status**: Completed & Archived (**Track U1** — 4-Lane real-GPU gates + 5-scene human visual sign-off passed on `143b2d21`; supersedes archived `P3.3` `lod_visual_rescue_and_zero_moat_handoff_20261210` and unlocks `Track U2`)
 
 ## Artifacts
 - [Specification](./spec.md)

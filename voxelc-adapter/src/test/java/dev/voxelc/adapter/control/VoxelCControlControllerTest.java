@@ -3,6 +3,7 @@ package dev.voxelc.adapter.control;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.LodPreset;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.testutil.FakeClientHost;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -183,6 +184,27 @@ class VoxelCControlControllerTest {
         mobileCtrl.applyAutoRenderDistance(12);
         mobileCtrl.applyAutoBaseline(solvedMobile);
         assertEquals(16, mobileCtrl.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+    }
+
+    @Test
+    void lodPresetAndThreeKnobsCoupleAndFallbackToCustom() {
+        RecordingHooks hooks = new RecordingHooks();
+        ConfigTable config = ConfigTable.defaults();
+        VoxelCControlController controller = new VoxelCControlController(config, hooks);
+
+        int[] presetBits = new int[ConfigKey.COUNT];
+        presetBits[ConfigKey.LOD_PRESET.ordinal()] = LodPreset.EPIC_1024.configOrdinal();
+        controller.applyConfigRawPatch(presetBits, ConfigKey.LOD_PRESET.bit());
+        assertEquals(LodPreset.EPIC_1024.configOrdinal(), config.getInt(ConfigKey.LOD_PRESET));
+        assertEquals(1024, config.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
+        assertEquals(1.25f, config.getFloat(ConfigKey.QUALITY_ERROR_PX));
+        assertEquals(2, config.getInt(ConfigKey.VEGETATION_QUALITY));
+
+        int[] knobBits = new int[ConfigKey.COUNT];
+        knobBits[ConfigKey.HORIZON_MAX_DISTANCE.ordinal()] = 640;
+        controller.applyConfigRawPatch(knobBits, ConfigKey.HORIZON_MAX_DISTANCE.bit());
+        assertEquals(LodPreset.CUSTOM.configOrdinal(), config.getInt(ConfigKey.LOD_PRESET));
+        assertEquals(640, config.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
     }
 
     private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {

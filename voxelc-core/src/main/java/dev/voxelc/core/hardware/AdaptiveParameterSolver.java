@@ -1,9 +1,13 @@
 package dev.voxelc.core.hardware;
 
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.HardwareSnapshot;
+import dev.voxelc.api.LodPreset;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.lod.LodPresetSolver;
 
 import java.util.Objects;
 
@@ -348,6 +352,21 @@ public final class AdaptiveParameterSolver {
             }
         }
         return cfg;
+    }
+
+    /** Auto-seeds {@link LodPreset} defaults bounded safely by probed GPU VRAM/architecture (FR-4). */
+    public static ConfigTable seedPresetLayer(
+            VulkanPhysicalDeviceInfo vkDevice,
+            LodPreset preset,
+            int viewportWidth,
+            int viewportHeight,
+            int vanillaRdChunks
+    ) {
+        SolvedParameters solved = solve(vkDevice, viewportWidth, viewportHeight);
+        HardwareSnapshot hw = solved.toHardwareSnapshot(vkDevice);
+        ConfigTable layer = ConfigTable.emptyLayer();
+        LodPresetSolver.applyPreset(layer, preset, hw, vanillaRdChunks, ConfigKey.LAYER_SOLVER);
+        return layer;
     }
 
     public static int[] solveActiveMicroThresholds(HardwareSnapshot hw, int viewportWidth, int viewportHeight) {

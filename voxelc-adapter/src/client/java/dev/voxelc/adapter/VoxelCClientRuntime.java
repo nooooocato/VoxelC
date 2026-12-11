@@ -32,6 +32,7 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.config.VulkanCapabilityClamp;
+import dev.voxelc.core.lod.CompiledLodPolicyTable;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -99,6 +100,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final ClientLifecycleBus lifecycleBus;
     private final VoxelCDebugExtension debugExtension;
     private final VoxelCKeybinds keybinds;
+    private volatile CompiledLodPolicyTable activePolicyTable;
     private int lastSyncedRenderDistance = -1;
     private volatile boolean closed;
 
@@ -131,6 +133,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 VulkanCapabilityClamp.HardwareLimits.forHostCpu(Runtime.getRuntime().availableProcessors());
         this.controller = new VoxelCControlController(config, bootLayers, limits, createRuntimeHooks());
         this.config = this.controller.config();
+        this.activePolicyTable = gameDir != null
+                ? GsonConfigStore.loadLodPolicy(gameDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH), 12, false).table()
+                : CompiledLodPolicyTable.u1Default();
 
         this.terrainCoordinator = new TerrainCoordinator(this.config);
 
@@ -347,6 +352,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
                                 controller.applyPackLodLayer(GsonConfigStore.loadPackLodLayer(ctx.resourceManager()));
+                                if (gameDir != null) {
+                                    int rd = lastSyncedRenderDistance > 0 ? lastSyncedRenderDistance : 12;
+                                    activePolicyTable = GsonConfigStore.loadLodPolicy(
+                                            gameDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH), rd, false).table();
+                                }
                                 resourcePackAssets.reload(ctx.resourceManager(), gpuSession.registrySync().macroMaskRegistry());
                             }
                         },
@@ -461,6 +471,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Returns the active resolved {@link ConfigTable}. */
     public ConfigTable config() { return config; }
+
+    /** Returns the active compiled {@link CompiledLodPolicyTable} loaded from {@code lod_policy.json}. */
+    public CompiledLodPolicyTable activePolicyTable() { return activePolicyTable; }
 
     /** Returns the resource-pack-scoped {@link ResourcePackAssetContext}. */
     public ResourcePackAssetContext resourcePackAssets() { return resourcePackAssets; }

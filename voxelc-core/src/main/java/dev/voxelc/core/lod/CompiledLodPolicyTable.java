@@ -5,16 +5,18 @@ import java.util.Objects;
 /**
  * Eight-row Unified LOD Policy Table ({@code LOD 0..7}, {@code §1.7} SSOT) separating orthogonal
  * geometric scale, optical evaluation tier, representation, and octree node shift
- * ({@code [DEC-20261210-01]}).
- *
- * <p>Track {@code U1} activates strictly {@link LodTier#LOD0} ({@code 1 m LIVE_HYBRID}) and
- * {@link LodTier#LOD1} ({@code 2 m BAKED_VOXEL}, {@code 16 m^3}); tiers {@code LOD 2..7} remain
- * declared as schema slots with {@code activeInRuntime = false} until Tracks {@code U3}/{@code U3.5}.
+ * ({@code [DEC-20261210-01]}), plus {@code K3b} foliage shell and safety invariants (FR-4).
  */
 public final class CompiledLodPolicyTable {
 
     /** Total number of LOD tiers in the canonical {@code 0..7} table. */
     public static final int TIER_COUNT = 8;
+    /** Default K3b foliage shell solidify distance in meters. */
+    public static final float DEFAULT_SOLIDIFY_DIST_METERS = 36.0f;
+    /** Default K3b foliage inner shell cull distance in meters ({@code solidifyDist <= innerCullDist}). */
+    public static final float DEFAULT_INNER_CULL_DIST_METERS = 44.0f;
+    /** Default live {@code LOD 0} max radius in chunks when opt-in cap is enabled. */
+    public static final int DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS = 16;
 
     /** Canonical LOD tier indices {@code 0..7}. */
     public enum LodTier {
@@ -61,6 +63,15 @@ public final class CompiledLodPolicyTable {
 
         public int cellMeters() {
             return cellMeters;
+        }
+
+        public static GeomLevel forShift(int cellShift) {
+            for (GeomLevel lvl : values()) {
+                if (lvl.geomIndex == cellShift) {
+                    return lvl;
+                }
+            }
+            return values()[Math.clamp(cellShift, 0, values().length - 1)];
         }
     }
 
@@ -110,10 +121,33 @@ public final class CompiledLodPolicyTable {
     private static final CompiledLodPolicyTable U1_DEFAULT = createU1Default();
 
     private final TierPolicy[] tiers;
+    private final float[] tierMaxRadiiBlocks;
+    private final float solidifyDistMeters;
+    private final float innerCullDistMeters;
+    private final int liveLod0MaxRadiusChunks;
+    private final boolean netherHeightfieldEnabled;
+    private final boolean watertightEnforced;
+    private final boolean atomicSwapEnforced;
     private final int maxActiveLod;
 
-    private CompiledLodPolicyTable(TierPolicy[] tiers) {
+    private CompiledLodPolicyTable(
+            TierPolicy[] tiers,
+            float[] tierMaxRadiiBlocks,
+            float solidifyDistMeters,
+            float innerCullDistMeters,
+            int liveLod0MaxRadiusChunks,
+            boolean netherHeightfieldEnabled,
+            boolean watertightEnforced,
+            boolean atomicSwapEnforced
+    ) {
         this.tiers = tiers.clone();
+        this.tierMaxRadiiBlocks = tierMaxRadiiBlocks.clone();
+        this.solidifyDistMeters = solidifyDistMeters;
+        this.innerCullDistMeters = innerCullDistMeters;
+        this.liveLod0MaxRadiusChunks = liveLod0MaxRadiusChunks;
+        this.netherHeightfieldEnabled = netherHeightfieldEnabled;
+        this.watertightEnforced = watertightEnforced;
+        this.atomicSwapEnforced = atomicSwapEnforced;
         int maxActive = 0;
         for (int i = 0; i < this.tiers.length; i++) {
             if (this.tiers[i].activeInRuntime()) {
@@ -121,6 +155,33 @@ public final class CompiledLodPolicyTable {
             }
         }
         this.maxActiveLod = maxActive;
+    }
+
+    /** Creates an immutable compiled policy table (enforcing valid array lengths). */
+    public static CompiledLodPolicyTable of(
+            TierPolicy[] tiers,
+            float[] tierMaxRadiiBlocks,
+            float solidifyDistMeters,
+            float innerCullDistMeters,
+            int liveLod0MaxRadiusChunks,
+            boolean netherHeightfieldEnabled,
+            boolean watertightEnforced,
+            boolean atomicSwapEnforced
+    ) {
+        Objects.requireNonNull(tiers, "tiers");
+        Objects.requireNonNull(tierMaxRadiiBlocks, "tierMaxRadiiBlocks");
+        if (tiers.length != TIER_COUNT || tierMaxRadiiBlocks.length != TIER_COUNT) {
+            throw new IllegalArgumentException("Expected " + TIER_COUNT + " tier rows and radii");
+        }
+        return new CompiledLodPolicyTable(
+                tiers,
+                tierMaxRadiiBlocks,
+                solidifyDistMeters,
+                innerCullDistMeters,
+                liveLod0MaxRadiusChunks,
+                netherHeightfieldEnabled,
+                watertightEnforced,
+                atomicSwapEnforced);
     }
 
     private static CompiledLodPolicyTable createU1Default() {
@@ -141,7 +202,16 @@ public final class CompiledLodPolicyTable {
                 Representation.INACTIVE, 4, 8, 32);
         rows[7] = new TierPolicy(LodTier.LOD7, false, GeomLevel.G5_32M, OpticalTier.O2_UNIFIED_TERRAIN,
                 Representation.INACTIVE, 4, 8, 32);
-        return new CompiledLodPolicyTable(rows);
+        float[] radii = {192.0f, 4096.0f, 4096.0f, 4096.0f, 8192.0f, 16384.0f, 32768.0f, 32768.0f};
+        return new CompiledLodPolicyTable(
+                rows,
+                radii,
+                DEFAULT_SOLIDIFY_DIST_METERS,
+                DEFAULT_INNER_CULL_DIST_METERS,
+                DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS,
+                false,
+                true,
+                true);
     }
 
     /** Returns the canonical Track {@code U1} 8-row policy table ({@code LOD 0..1} active). */
@@ -159,6 +229,34 @@ public final class CompiledLodPolicyTable {
 
     public TierPolicy tier(int lod) {
         return tiers[Math.clamp(lod, 0, TIER_COUNT - 1)];
+    }
+
+    public float tierMaxRadiusBlocks(int lod) {
+        return tierMaxRadiiBlocks[Math.clamp(lod, 0, TIER_COUNT - 1)];
+    }
+
+    public float solidifyDistMeters() {
+        return solidifyDistMeters;
+    }
+
+    public float innerCullDistMeters() {
+        return innerCullDistMeters;
+    }
+
+    public int liveLod0MaxRadiusChunks() {
+        return liveLod0MaxRadiusChunks;
+    }
+
+    public boolean netherHeightfieldEnabled() {
+        return netherHeightfieldEnabled;
+    }
+
+    public boolean watertightEnforced() {
+        return watertightEnforced;
+    }
+
+    public boolean atomicSwapEnforced() {
+        return atomicSwapEnforced;
     }
 
     public boolean isActive(int lod) {

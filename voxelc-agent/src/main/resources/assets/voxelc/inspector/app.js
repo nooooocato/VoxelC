@@ -301,6 +301,8 @@ function renderMetrics(payload) {
 }
 
 const NUMERIC_FIELDS = [
+  {id: 'horizonMaxDistance', isInt: true},
+  {id: 'qualityErrorPx', isInt: false},
   {id: 'maxFrustumDistance', isInt: true},
   {id: 'outOfFrustumRetentionDistance', isInt: true},
   {id: 'maxUploadsPerFrame', isInt: true},
@@ -308,6 +310,13 @@ const NUMERIC_FIELDS = [
   {id: 'nearEpsilon', isInt: false},
   {id: 'bobMargin', isInt: false},
 ];
+
+const LOD_PRESET_KNOBS = {
+  0: {horizonMaxDistance: 128, qualityErrorPx: 2.0, vegetationQuality: 0},
+  1: {horizonMaxDistance: 256, qualityErrorPx: 1.5, vegetationQuality: 1},
+  2: {horizonMaxDistance: 1024, qualityErrorPx: 1.25, vegetationQuality: 2},
+  3: {horizonMaxDistance: 2048, qualityErrorPx: 1.0, vegetationQuality: 2},
+};
 
 /**
  * Formats a schema bound descriptor into a compact range label.
@@ -416,6 +425,23 @@ async function loadConfig(force = false) {
     if (force || activeEl !== select) {
       select.value = values.viewMode || 'OFF';
     }
+  }
+
+  const presetSel = document.getElementById('lodPreset');
+  if (presetSel && Array.isArray(data.lodPresets)) {
+    if (presetSel.options.length !== data.lodPresets.length) {
+      presetSel.innerHTML = data.lodPresets
+          .map((p, idx) => `<option value="${idx}">${escHtml(p)}</option>`)
+          .join('');
+    }
+    if ((force || activeEl !== presetSel) && values.lodPreset !== undefined) {
+      presetSel.value = String(values.lodPreset);
+    }
+  }
+
+  const vegSel = document.getElementById('vegetationQuality');
+  if (vegSel && (force || activeEl !== vegSel) && values.vegetationQuality !== undefined) {
+    vegSel.value = String(values.vegetationQuality);
   }
 
   const boolIds = [
@@ -537,14 +563,32 @@ function initInspector() {
   const form = document.getElementById('config-form');
 
   if (form) {
+    const presetSel = document.getElementById('lodPreset');
+    if (presetSel) {
+      presetSel.addEventListener('change', () => {
+        const knobs = LOD_PRESET_KNOBS[Number(presetSel.value)];
+        if (knobs) {
+          for (const [k, v] of Object.entries(knobs)) {
+            const input = document.getElementById(k);
+            if (input) { input.value = String(v); }
+          }
+        }
+      });
+    }
     form.addEventListener('input', (event) => {
       formDirty = true;
       if (event.target && event.target.classList) {
         event.target.classList.remove('input-invalid');
       }
+      if (event.target && (event.target.id === 'horizonMaxDistance' || event.target.id === 'qualityErrorPx')) {
+        if (presetSel) { presetSel.value = '4'; }
+      }
     });
-    form.addEventListener('change', () => {
+    form.addEventListener('change', (event) => {
       formDirty = true;
+      if (event.target && event.target.id === 'vegetationQuality' && presetSel) {
+        presetSel.value = '4';
+      }
     });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -560,6 +604,14 @@ function initInspector() {
         cutoutLodEnabled:
             document.getElementById('cutoutLodEnabled').checked,
       };
+      const presetEl = document.getElementById('lodPreset');
+      if (presetEl && presetEl.value !== '') {
+        patch.lodPreset = Number(presetEl.value);
+      }
+      const vegEl = document.getElementById('vegetationQuality');
+      if (vegEl && vegEl.value !== '') {
+        patch.vegetationQuality = Number(vegEl.value);
+      }
       const errors = [];
       for (const {id, isInt} of NUMERIC_FIELDS) {
         const el = document.getElementById(id);

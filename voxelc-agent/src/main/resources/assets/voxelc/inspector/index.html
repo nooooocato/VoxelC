@@ -103,6 +103,38 @@
           <span>View Mode (F8)</span>
           <select id="viewMode" name="viewMode"></select>
         </label>
+        <div class="num-grid">
+          <label>
+            <span class="field-head">
+              <span>LOD Preset</span>
+            </span>
+            <select id="lodPreset" name="lodPreset"></select>
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Horizon Max Dist <small class="field-hint" data-hint-for="horizonMaxDistance"></small></span>
+              <button type="button" class="field-reset" data-reset-field="horizonMaxDistance" title="Restore default">↺</button>
+            </span>
+            <input id="horizonMaxDistance" name="horizonMaxDistance" type="text" inputmode="numeric" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Detail Error (px) <small class="field-hint" data-hint-for="qualityErrorPx"></small></span>
+              <button type="button" class="field-reset" data-reset-field="qualityErrorPx" title="Restore default">↺</button>
+            </span>
+            <input id="qualityErrorPx" name="qualityErrorPx" type="text" inputmode="decimal" autocomplete="off">
+          </label>
+          <label>
+            <span class="field-head">
+              <span>Vegetation Quality</span>
+            </span>
+            <select id="vegetationQuality" name="vegetationQuality">
+              <option value="0">Performance</option>
+              <option value="1">Balanced</option>
+              <option value="2">Fancy</option>
+            </select>
+          </label>
+        </div>
         <div class="toggle-grid">
           <label class="checkbox">
             <input id="twoPhaseHiZEnabled" name="twoPhaseHiZEnabled" type="checkbox">

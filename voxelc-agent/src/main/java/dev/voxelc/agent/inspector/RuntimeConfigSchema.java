@@ -4,6 +4,7 @@ import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.LodPreset;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -125,7 +126,13 @@ public final class RuntimeConfigSchema {
                 sb.append('}');
             }
         }
-        sb.append("},\"clampedMask\":").append(clampedMask).append(",\"viewModes\":[");
+        sb.append("},\"clampedMask\":").append(clampedMask).append(",\"lodPresets\":[");
+        LodPreset[] presets = LodPreset.values();
+        for (int i = 0; i < presets.length; i++) {
+            if (i > 0) { sb.append(','); }
+            sb.append('"').append(presets[i].name()).append('"');
+        }
+        sb.append("],\"viewModes\":[");
         DebugViewMode[] modes = DebugViewMode.values();
         for (int i = 0; i < modes.length; i++) {
             if (i > 0) { sb.append(','); }

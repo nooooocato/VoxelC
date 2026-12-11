@@ -5,10 +5,12 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.LodPreset;
 import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.lod.LodPresetSolver;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -287,7 +289,32 @@ public final class VoxelCControlController implements ControlHostBridge {
         }
         boolean wasSuppressed = isVanillaSuppressionEffective();
         // Atomic validation & write strictly into SESSION layer (never mutating USER/client.json)
-        layers[ConfigKey.LAYER_SESSION].applyRawPatch(rawBits, presentMask, ConfigKey.LAYER_SESSION);
+        ConfigTable session = layers[ConfigKey.LAYER_SESSION];
+        session.applyRawPatch(rawBits, presentMask, ConfigKey.LAYER_SESSION);
+        boolean presetTouched = (presentMask & ConfigKey.LOD_PRESET.bit()) != 0L;
+        long knobMask = ConfigKey.HORIZON_MAX_DISTANCE.bit()
+                | ConfigKey.QUALITY_ERROR_PX.bit()
+                | ConfigKey.VEGETATION_QUALITY.bit();
+        boolean knobsTouched = (presentMask & knobMask) != 0L;
+        if (presetTouched && !knobsTouched) {
+            LodPreset chosen = LodPreset.fromOrdinal(session.getInt(ConfigKey.LOD_PRESET));
+            if (chosen != LodPreset.CUSTOM) {
+                int rd = lastClientRenderDistance > 0 ? lastClientRenderDistance : 12;
+                LodPresetSolver.applyPreset(session, chosen, null, rd, ConfigKey.LAYER_SESSION);
+            }
+        } else if (knobsTouched) {
+            if ((presentMask & ConfigKey.VEGETATION_QUALITY.bit()) != 0L
+                    && (presentMask & ConfigKey.MICRO_LOD_SCALE.bit()) == 0L) {
+                session.setFloat(ConfigKey.MICRO_LOD_SCALE,
+                        LodPresetSolver.microLodScaleForVegetationQuality(session.getInt(ConfigKey.VEGETATION_QUALITY)),
+                        ConfigKey.LAYER_SESSION);
+            }
+            if (!presetTouched) {
+                ConfigTable preview = ConfigResolver.resolve(layers, hardwareLimits);
+                session.setInt(ConfigKey.LOD_PRESET,
+                        LodPresetSolver.inferEffectivePreset(preview).configOrdinal(), ConfigKey.LAYER_SESSION);
+            }
+        }
         reResolveIntoActive();
         hooks.onConfigChanged(activeConfig);
         boolean nowSuppressed = isVanillaSuppressionEffective();

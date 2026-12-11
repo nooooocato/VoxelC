@@ -124,4 +124,38 @@ final class GsonConfigStoreTest {
         assertEquals(2, jvmLayer.getInt(ConfigKey.TEXTURE_ENCODE_THREADS));
         assertTrue(jvmLayer.getBool(ConfigKey.ENABLE_STREAMING_TEXTURE_COMPILE));
     }
+
+    @Test
+    void coldReloadsLodPolicyJsonEnforcesK3bClampingAndBacksUpCorruptPolicyFile(@TempDir Path tmp) throws Exception {
+        Path policyPath = tmp.resolve(GsonConfigStore.POLICY_RELATIVE_PATH);
+        Files.createDirectories(policyPath.getParent());
+        Files.writeString(policyPath, """
+                {
+                  "solidifyDistMeters": 60.0,
+                  "innerCullDistMeters": 44.0,
+                  "liveLod0MaxRadiusChunks": 32,
+                  "allowNetherHeightfield": true,
+                  "disableWatertight": true,
+                  "tiers": [
+                    { "lod": 1, "activeInRuntime": true, "cellShift": 1, "nodeShift": 0, "maxRadiusBlocks": 512.0, "representation": "BAKED_VOXEL" },
+                    { "lod": 5, "activeInRuntime": true, "cellShift": 4, "nodeShift": 2, "maxRadiusBlocks": 2048.0, "representation": "FAR_HEIGHTFIELD" }
+                  ]
+                }
+                """, StandardCharsets.UTF_8);
+
+        var compiled = GsonConfigStore.loadLodPolicy(policyPath, 16, true);
+        assertTrue(compiled.hadRejections());
+        assertEquals(44.0f, compiled.table().solidifyDistMeters(), "K3b clamps solidifyDist <= innerCullDist");
+        assertEquals(16, compiled.table().liveLod0MaxRadiusChunks(), "Clamps LIVE_HYBRID <= Vanilla RD");
+        assertFalse(compiled.table().netherHeightfieldEnabled());
+        assertTrue(compiled.table().watertightEnforced());
+        assertFalse(compiled.table().isActive(5), "Nether heightfield tier must be deactivated");
+
+        String corrupt = "{ bad policy json";
+        Files.writeString(policyPath, corrupt, StandardCharsets.UTF_8);
+        var fallback = GsonConfigStore.loadLodPolicy(policyPath, 12, false);
+        assertEquals(dev.voxelc.core.lod.CompiledLodPolicyTable.DEFAULT_SOLIDIFY_DIST_METERS,
+                fallback.table().solidifyDistMeters());
+        assertTrue(Files.isRegularFile(policyPath.resolveSibling("lod_policy.json.bak")));
+    }
 }

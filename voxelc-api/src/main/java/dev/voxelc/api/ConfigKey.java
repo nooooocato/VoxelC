@@ -31,7 +31,7 @@ public enum ConfigKey {
     CUTOUT_LOD_ENABLED("cutoutLodEnabled", "lod.cutoutLodEnabled", Kind.BOOL, 1, 0, 1,
             ReloadImpact.NONE, Layers.RUNTIME, false),
     QUALITY_ERROR_PX("qualityErrorPx", "quality.errorPx", Kind.FLOAT,
-            fBits(1.5f), fBits(0.25f), fBits(8.0f), ReloadImpact.NONE, Layers.RUNTIME, false),
+            fBits(1.5f), fBits(0.25f), fBits(8.0f), ReloadImpact.NONE, Layers.SOLVER_RUNTIME, false),
     SAMPLER_MIP_LOD_BIAS("samplerMipLodBias", "sampler.mipLodBias", Kind.FLOAT,
             fBits(0.0f), fBits(-2.0f), fBits(2.0f), ReloadImpact.SAMPLER, Layers.PACK_RUNTIME, false),
     SAMPLER_MAX_ANISOTROPY("samplerMaxAnisotropy", "sampler.maxAnisotropy", Kind.INT, 4, 1, 16,
@@ -59,11 +59,11 @@ public enum ConfigKey {
     HORIZON_MAX_DISTANCE("horizonMaxDistance", "render.horizonMaxDistance", Kind.INT, 256, 2, 2048,
             ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
     LOD_PRESET("lodPreset", "lod.preset", Kind.INT, 1, 0, 4,
-            ReloadImpact.POLICY, Layers.RUNTIME, false),
+            ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
     HORIZON_BACKEND_MODE("horizonBackendMode", "lod.horizonBackendMode", Kind.INT, 1, 0, 2,
             ReloadImpact.POLICY, Layers.RUNTIME, false),
     VEGETATION_QUALITY("vegetationQuality", "lod.vegetationQuality", Kind.INT, 1, 0, 2,
-            ReloadImpact.POLICY, Layers.RUNTIME, false);
+            ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false);
 
     public enum Kind { INT, FLOAT, BOOL, ENUM }
 

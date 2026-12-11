@@ -10,6 +10,8 @@ import com.google.gson.JsonSyntaxException;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.lod.CompiledLodPolicyTable;
+import dev.voxelc.core.lod.LodPolicyCompiler;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +37,7 @@ public final class GsonConfigStore {
 
     public static final String DEFAULTS_RELATIVE_PATH = "config/voxelc/defaults.json";
     public static final String CLIENT_RELATIVE_PATH = "config/voxelc/client.json";
+    public static final String POLICY_RELATIVE_PATH = "config/voxelc/lod_policy.json";
     public static final String LEGACY_OPTIONS_FILE = "VoxelCoptions.txt";
     public static final Identifier PACK_LOD_JSON_ID = Identifier.fromNamespaceAndPath("voxelc", "lod.json");
 
@@ -165,6 +168,90 @@ public final class GsonConfigStore {
             }
         }
         return layer;
+    }
+
+    /** Cold-loads and validates {@code config/voxelc/lod_policy.json} via {@link LodPolicyCompiler}. */
+    public static LodPolicyCompiler.CompileResult loadLodPolicy(
+            Path path, int vanillaRdChunks, boolean isCeilingDimension) {
+        if (path == null || !Files.isRegularFile(path)) {
+            return LodPolicyCompiler.compile(null, vanillaRdChunks, isCeilingDimension);
+        }
+        try {
+            String raw = Files.readString(path, StandardCharsets.UTF_8);
+            if (raw.isBlank()) {
+                return LodPolicyCompiler.compile(null, vanillaRdChunks, isCeilingDimension);
+            }
+            return loadLodPolicyJson(raw, vanillaRdChunks, isCeilingDimension);
+        } catch (JsonSyntaxException ex) {
+            backupCorruptFile(path, ex.getMessage());
+            return LodPolicyCompiler.compile(null, vanillaRdChunks, isCeilingDimension);
+        } catch (IOException ex) {
+            LOGGER.warn("Failed reading {}: {}", path, ex.getMessage());
+            return LodPolicyCompiler.compile(null, vanillaRdChunks, isCeilingDimension);
+        }
+    }
+
+    /** Parses a JSON string into {@link LodPolicyCompiler.PolicySpec} and compiles with hard invariant guards. */
+    public static LodPolicyCompiler.CompileResult loadLodPolicyJson(
+            String json, int vanillaRdChunks, boolean isCeilingDimension) {
+        if (json == null || json.isBlank()) {
+            return LodPolicyCompiler.compile(null, vanillaRdChunks, isCeilingDimension);
+        }
+        JsonElement el = JsonParser.parseString(json);
+        if (!el.isJsonObject()) {
+            throw new JsonSyntaxException("lod_policy.json root is not a JSON object");
+        }
+        JsonObject root = el.getAsJsonObject();
+        float solidifyDist = readFloat(root, "solidifyDistMeters", CompiledLodPolicyTable.DEFAULT_SOLIDIFY_DIST_METERS);
+        float innerCullDist = readFloat(root, "innerCullDistMeters", CompiledLodPolicyTable.DEFAULT_INNER_CULL_DIST_METERS);
+        int liveMaxRd = readInt(root, "liveLod0MaxRadiusChunks", CompiledLodPolicyTable.DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS);
+        boolean allowNetherHf = readBool(root, "allowNetherHeightfield", false);
+        boolean disableWatertight = readBool(root, "disableWatertight", false);
+        boolean disableAtomicSwap = readBool(root, "disableAtomicSwap", false);
+
+        List<LodPolicyCompiler.TierOverride> overrides = new ArrayList<>();
+        if (root.has("tiers") && root.get("tiers").isJsonArray()) {
+            for (JsonElement elem : root.getAsJsonArray("tiers")) {
+                if (!elem.isJsonObject()) {
+                    continue;
+                }
+                JsonObject obj = elem.getAsJsonObject();
+                int lod = readInt(obj, "lod", -1);
+                boolean active = readBool(obj, "activeInRuntime", false);
+                int cellShift = readInt(obj, "cellShift", Math.min(5, Math.max(0, lod)));
+                int nodeShift = readInt(obj, "nodeShift", 0);
+                float maxR = readFloat(obj, "maxRadiusBlocks", 256.0f * (1 << Math.clamp(lod, 0, 5)));
+                String reprStr = obj.has("representation") && obj.get("representation").isJsonPrimitive()
+                        ? obj.get("representation").getAsString().trim()
+                        : CompiledLodPolicyTable.Representation.INACTIVE.name();
+                CompiledLodPolicyTable.Representation repr;
+                try {
+                    repr = CompiledLodPolicyTable.Representation.valueOf(reprStr.toUpperCase(java.util.Locale.ROOT));
+                } catch (IllegalArgumentException ex) {
+                    repr = CompiledLodPolicyTable.Representation.INACTIVE;
+                }
+                overrides.add(new LodPolicyCompiler.TierOverride(lod, active, cellShift, nodeShift, maxR, repr));
+            }
+        }
+        LodPolicyCompiler.PolicySpec spec = new LodPolicyCompiler.PolicySpec(
+                solidifyDist, innerCullDist, liveMaxRd, allowNetherHf, disableWatertight, disableAtomicSwap, overrides);
+        LodPolicyCompiler.CompileResult result = LodPolicyCompiler.compile(spec, vanillaRdChunks, isCeilingDimension);
+        for (String w : result.warnings()) {
+            LOGGER.warn("[lod_policy.json] {}", w);
+        }
+        return result;
+    }
+
+    private static float readFloat(JsonObject obj, String key, float fallback) {
+        return obj.has(key) && obj.get(key).isJsonPrimitive() ? obj.get(key).getAsFloat() : fallback;
+    }
+
+    private static int readInt(JsonObject obj, String key, int fallback) {
+        return obj.has(key) && obj.get(key).isJsonPrimitive() ? obj.get(key).getAsInt() : fallback;
+    }
+
+    private static boolean readBool(JsonObject obj, String key, boolean fallback) {
+        return obj.has(key) && obj.get(key).isJsonPrimitive() ? obj.get(key).getAsBoolean() : fallback;
     }
 
     public static void loadBootLayers(Path gameDir, ConfigTable[] layers) {

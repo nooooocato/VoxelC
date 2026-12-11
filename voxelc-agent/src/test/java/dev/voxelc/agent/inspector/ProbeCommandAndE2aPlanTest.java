@@ -221,6 +221,32 @@ final class ProbeCommandAndE2aPlanTest {
                 assertTrue(keepVerdict.contains("\"teardownVerified\":false"), keepVerdict);
                 assertTrue(keepVerdict.contains("\"fullMatrix\":false"), keepVerdict);
 
+                // --warm-iter exits 0 on warm client when checks pass while still marking teardownVerified:false & fullMatrix:false
+                Path warmVerdictPath = tempDir.resolve("e2a_verdict_warm.json");
+                RunOut warmRun = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
+                        "e2a-run", "--warm-iter", "--nonce", testNonce,
+                        "--no-flight", "--skip-semantic", "--out", warmVerdictPath.toString()});
+                assertEquals(0, warmRun.exitCode(), "--warm-iter should exit 0 on warm client: " + warmRun.stderr());
+                String warmVerdict = Files.readString(warmVerdictPath, StandardCharsets.UTF_8);
+                assertTrue(warmVerdict.contains("\"teardownVerified\":false"), warmVerdict);
+                assertTrue(warmVerdict.contains("\"fullMatrix\":false"), warmVerdict);
+
+                // Batch xray CLI flag + ProbeCommand.extractBatchResultObjects single-frame parser
+                RunOut batchXray = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "xray", "--gpu-only", "--pixels", "640,360;640,420"});
+                assertEquals(0, batchXray.exitCode(), batchXray.stderr());
+                String batchSent = seen.get(AutomationHostBridge.ACTION_INSPECT_PIXEL);
+                assertTrue(batchSent.contains("\"pixels\":[[640,360],[640,420]]") && batchSent.contains("\"gpuOnly\":true"), batchSent);
+
+                Method extractBatch = probeClass.getDeclaredMethod("extractBatchResultObjects", String.class);
+                @SuppressWarnings("unchecked")
+                List<String> batchItems = (List<String>) extractBatch.invoke(null,
+                        "{\"ok\":true,\"batch\":true,\"results\":[{\"pixelX\":640,\"note\":\"a}b\"},{\"pixelX\":320,\"gpu\":{\"clipmapLod\":2}}]}");
+                assertEquals(2, batchItems.size());
+                assertTrue(batchItems.get(0).contains("\"pixelX\":640"));
+                assertTrue(batchItems.get(1).contains("\"clipmapLod\":2"));
+
                 // Verify exact Minecraft heading -> horizontal flight vector math
                 Method flightVec = probeClass.getDeclaredMethod("computeFlightVector", double.class, double.class);
                 double[] south = (double[]) flightVec.invoke(null, 0.0, 0.75);

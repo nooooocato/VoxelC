@@ -44,6 +44,8 @@ public final class E2aLiveCommand {
         boolean reuseRunning = args.contains("--reuse-running");
         boolean keepRunning = args.contains("--keep-running");
         boolean perfCompat = args.contains("--perf-compat");
+        boolean quick = args.contains("--quick");
+        boolean failFast = !args.contains("--baseline-only") && !args.contains("--no-fail-fast");
         // Lane 4 defaults to VVL-free runClientWithAgent; --with-vvl is diagnostic only (perturbedByVvl=true).
         boolean withVvl = args.contains("--with-vvl") && !args.contains("--no-vvl");
         boolean baselineOnly = args.contains("--baseline-only");
@@ -54,7 +56,7 @@ public final class E2aLiveCommand {
         String size = VoxelCDebugCli.parseStrOpt(args, "--size", "2560x1440");
         int rd = VoxelCDebugCli.parseIntOpt(args, "--rd", 12);
         int horizonChunks = VoxelCDebugCli.parseIntOpt(args, "--horizon", 128);
-        int flightSeconds = Math.max(8, VoxelCDebugCli.parseIntOpt(args, "--flight-sec", 30));
+        int flightSeconds = Math.max(8, VoxelCDebugCli.parseIntOpt(args, "--flight-sec", quick ? 10 : 30));
         double defaultZOffset = "cold".equals(flightMode) ? 2000.0 : 0.0;
         double zOffset = Double.parseDouble(
                 VoxelCDebugCli.parseStrOpt(args, "--z-offset", Double.toString(defaultZOffset)));
@@ -113,88 +115,115 @@ public final class E2aLiveCommand {
                             "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":12.0,\"fov\":70,\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":false}",
                             x, y, z),
                     30);
-            Thread.sleep(1500L);
+            awaitPoseSettled(http, livePort, 1500L);
             long seg1SkipUpTo = queryLatestFrameIndex(http, livePort);
 
             statusStart = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
-            clientPid = VoxelCDebugCli.extractLong(statusStart, "pid", -1L);
-            if (!jfrOutArg.isBlank() && clientPid > 0L) {
-                startJfr(clientPid, err);
-            }
-
-            // Leg A: 30 m/s elytra-speed horizontal flight (tickFreeze=false) with continuous /api/metrics polling.
-            double stepMeters = 3.0; // 10 Hz pose advance -> 30 m/s horizontal flight
-            int flightSteps = flightSeconds * 10;
-            for (int i = 0; i < flightSteps; i++) {
-                long stepStart = System.nanoTime();
-                z += stepMeters;
-                double yaw = (i / 40) % 2 == 0 ? 0.0 : 12.0;
-                String pose = String.format(Locale.ROOT,
-                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":12.0,\"tickFreeze\":false}",
-                        x, y, z, yaw);
-                VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                if ((i % 2) == 0) {
-                    pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
-                }
-                sleepRemainder(stepStart, 100L);
-            }
-
-            // Leg B: Rapid 360-degree yaw sweep (20 steps x 18 deg = 360 deg).
-            for (int i = 0; i < 20; i++) {
-                long stepStart = System.nanoTime();
-                double yaw = (i * 18.0) % 360.0;
-                String pose = String.format(Locale.ROOT,
-                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":10.0,\"tickFreeze\":false}",
-                        x, y, z, yaw);
-                VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
-                sleepRemainder(stepStart, 80L);
-            }
-
-            // Leg C: Teleport to Y=400 high-altitude open-sky, settle briefly (excluded from steady metrics),
-            // then run dive down to Y=110.
-            VoxelCDebugCli.post(http, livePort, "/api/automation/pose",
-                    String.format(Locale.ROOT,
-                            "{\"x\":%.2f,\"y\":400.00,\"z\":%.2f,\"yaw\":35.0,\"pitch\":55.0,\"tickFreeze\":false}",
-                            x, z),
-                    15);
-            Thread.sleep(1500L);
-            long seg2SkipUpTo = queryLatestFrameIndex(http, livePort);
-            for (int i = 1; i <= 29; i++) {
-                long stepStart = System.nanoTime();
-                double diveY = 400.0 - i * 10.0;
-                double pitch = i < 5 ? 55.0 : 35.0;
-                String pose = String.format(Locale.ROOT,
-                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":35.0,\"pitch\":%.2f,\"tickFreeze\":false}",
-                        x, diveY, z, pitch);
-                VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
-                sleepRemainder(stepStart, 100L);
-            }
-
-            // Brief settle for horizon hole, VRAM & ISA inspection.
-            Thread.sleep(1500L);
-            pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
-            statusEnd = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
             isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
             maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
             maxLocalMemBytes = maxLocalMem(isaBody);
-            vvlErrors = VoxelCDebugCli.extractInt(statusEnd, "vvlVoxelCErrorCount", 0);
+            clientPid = VoxelCDebugCli.extractLong(statusStart, "pid", -1L);
 
-            if (!jfrOutArg.isBlank() && clientPid > 0L) {
-                Path jfrPath = Path.of(jfrOutArg).toAbsolutePath().normalize();
-                if (jfrPath.getParent() != null) {
-                    Files.createDirectories(jfrPath.getParent());
+            E2aLiveEvaluator.Thresholds preCheck = E2aLiveEvaluator.Thresholds.DEFAULT;
+            String preAbortReason = failFast
+                    ? detectPreFlightHardFailure(statusStart, withVvl, maxHotVgpr, maxLocalMemBytes, preCheck)
+                    : null;
+            if (preAbortReason != null) {
+                err.println("[E2A_LIVE_FAST_FAIL] Aborting flight before Leg A due to hard static gate breach: "
+                        + preAbortReason);
+                statusEnd = statusStart;
+                vvlErrors = VoxelCDebugCli.extractInt(statusEnd, "vvlVoxelCErrorCount", 0);
+            } else {
+                if (!jfrOutArg.isBlank() && clientPid > 0L) {
+                    startJfr(clientPid, err);
                 }
-                stopJfr(clientPid, jfrPath, err);
-            }
 
-            if (runSemantic) {
-                ByteArrayOutputStream semOut = new ByteArrayOutputStream();
-                int semRc = ProbeCommand.handleSemanticProbe(
-                        http, livePort, List.of("--oracles", "B1,B2,B3"),
-                        new PrintStream(semOut, true, StandardCharsets.UTF_8), err);
-                semanticOk = (semRc == 0);
+                // Leg A: 30 m/s elytra-speed horizontal flight (tickFreeze=false) with continuous /api/metrics polling.
+                double stepMeters = 3.0; // 10 Hz pose advance -> 30 m/s horizontal flight
+                int flightSteps = flightSeconds * 10;
+                boolean midFlightAborted = false;
+                for (int i = 0; i < flightSteps; i++) {
+                    long stepStart = System.nanoTime();
+                    z += stepMeters;
+                    double yaw = (i / 40) % 2 == 0 ? 0.0 : 12.0;
+                    String pose = String.format(Locale.ROOT,
+                            "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":12.0,\"tickFreeze\":false}",
+                            x, y, z, yaw);
+                    VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
+                    if ((i % 2) == 0) {
+                        pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
+                    }
+                    if (failFast && i > 0 && (i % 20) == 0 && seg1Samples.size() >= preCheck.minSampleCount()) {
+                        String midStatus = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 10).body();
+                        if (VoxelCDebugCli.extractInt(midStatus, "vvlVoxelCErrorCount", 0) > preCheck.maxVvlErrors()) {
+                            err.println("[E2A_LIVE_FAST_FAIL] Aborting flight mid-Leg-A on live VVL error");
+                            midFlightAborted = true;
+                            break;
+                        }
+                    }
+                    sleepRemainder(stepStart, 100L);
+                }
+
+                if (!midFlightAborted) {
+                    // Leg B: Rapid 360-degree yaw sweep (20 steps x 18 deg = 360 deg).
+                    for (int i = 0; i < 20; i++) {
+                        long stepStart = System.nanoTime();
+                        double yaw = (i * 18.0) % 360.0;
+                        String pose = String.format(Locale.ROOT,
+                                "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":10.0,\"tickFreeze\":false}",
+                                x, y, z, yaw);
+                        VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
+                        pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
+                        sleepRemainder(stepStart, 80L);
+                    }
+
+                    // Leg C: Teleport to Y=400 high-altitude open-sky, settle adaptively (excluded from steady metrics),
+                    // then run dive down to Y=110.
+                    VoxelCDebugCli.post(http, livePort, "/api/automation/pose",
+                            String.format(Locale.ROOT,
+                                    "{\"x\":%.2f,\"y\":400.00,\"z\":%.2f,\"yaw\":35.0,\"pitch\":55.0,\"tickFreeze\":false}",
+                                    x, z),
+                            15);
+                    awaitPoseSettled(http, livePort, 1500L);
+                    long seg2SkipUpTo = queryLatestFrameIndex(http, livePort);
+                    for (int i = 1; i <= 29; i++) {
+                        long stepStart = System.nanoTime();
+                        double diveY = 400.0 - i * 10.0;
+                        double pitch = i < 5 ? 55.0 : 35.0;
+                        String pose = String.format(Locale.ROOT,
+                                "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":35.0,\"pitch\":%.2f,\"tickFreeze\":false}",
+                                x, diveY, z, pitch);
+                        VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
+                        pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
+                        sleepRemainder(stepStart, 100L);
+                    }
+
+                    // Adaptive settle for horizon hole, VRAM & ISA inspection.
+                    awaitPoseSettled(http, livePort, 1500L);
+                    pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
+                }
+
+                statusEnd = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
+                isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
+                maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
+                maxLocalMemBytes = maxLocalMem(isaBody);
+                vvlErrors = VoxelCDebugCli.extractInt(statusEnd, "vvlVoxelCErrorCount", 0);
+
+                if (!jfrOutArg.isBlank() && clientPid > 0L) {
+                    Path jfrPath = Path.of(jfrOutArg).toAbsolutePath().normalize();
+                    if (jfrPath.getParent() != null) {
+                        Files.createDirectories(jfrPath.getParent());
+                    }
+                    stopJfr(clientPid, jfrPath, err);
+                }
+
+                if (runSemantic && !midFlightAborted) {
+                    ByteArrayOutputStream semOut = new ByteArrayOutputStream();
+                    int semRc = ProbeCommand.handleSemanticProbe(
+                            http, livePort, List.of("--oracles", "B1,B2,B3"),
+                            new PrintStream(semOut, true, StandardCharsets.UTF_8), err);
+                    semanticOk = (semRc == 0);
+                }
             }
         } finally {
             VoxelCDebugCli.InstanceInfo tearInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
@@ -491,6 +520,58 @@ public final class E2aLiveCommand {
             p.waitFor();
         } catch (Exception ex) {
             err.println("[E2A_LIVE] jcmd JFR.stop skipped: " + ex.getMessage());
+        }
+    }
+
+    static String detectPreFlightHardFailure(
+            String statusJson,
+            boolean allowVvlDiagnostic,
+            int maxHotVgpr,
+            long maxLocalMemBytes,
+            E2aLiveEvaluator.Thresholds thresholds) {
+        boolean vvlOn = extractBool(statusJson, "vvlEnabled", false);
+        boolean dbgAlloc = extractBool(statusJson, "debugAllocatorEnabled", false);
+        if (!allowVvlDiagnostic && (vvlOn || dbgAlloc)) {
+            return "perturbedByVvl";
+        }
+        if (extractBool(statusJson, "enableVsync", false)) {
+            return "enableVsync";
+        }
+        int maxFps = VoxelCDebugCli.extractInt(statusJson, "maxFps", 0);
+        if (maxFps > 0 && maxFps < 260) {
+            return "maxFpsCapped(" + maxFps + ")";
+        }
+        int vvlErr = VoxelCDebugCli.extractInt(statusJson, "vvlVoxelCErrorCount", 0);
+        if (vvlErr > thresholds.maxVvlErrors()) {
+            return "vvlVoxelCErrorCount(" + vvlErr + ")";
+        }
+        if (maxHotVgpr > thresholds.maxHotVgpr()) {
+            return "maxHotVgpr(" + maxHotVgpr + ")";
+        }
+        if (maxLocalMemBytes > thresholds.maxLocalMemBytes()) {
+            return "localMemBytes(" + maxLocalMemBytes + ")";
+        }
+        return null;
+    }
+
+    private static void awaitPoseSettled(HttpClient http, int port, long maxWaitMs) throws InterruptedException {
+        long start = System.currentTimeMillis();
+        Thread.sleep(Math.min(200L, maxWaitMs));
+        while (System.currentTimeMillis() - start < maxWaitMs) {
+            try {
+                HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/automation/status", 5);
+                String st = res.body();
+                if (res.statusCode() == 200 && st != null
+                        && !st.contains("\"arenaPaused\":true")
+                        && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
+                        && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
+                        && VoxelCDebugCli.extractInt(st, "steadyFrames", 0) >= 2) {
+                    return;
+                }
+            } catch (Exception _) {
+                // Keep waiting up to maxWaitMs cap
+            }
+            Thread.sleep(120L);
         }
     }
 

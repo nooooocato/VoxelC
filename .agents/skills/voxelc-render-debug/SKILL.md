@@ -17,7 +17,7 @@ Use this skill whenever diagnosing rendering glitches (missing faces, UV/atlas o
   3. **Zero Orphan JVMs (Cross-Platform Teardown):** Always launch background clients in a dedicated `IsDaemon: true` task and unconditionally execute `VoxelCDebugCli shutdown` (plus `manage_task kill` on the daemon wrapper if needed) on pass, failure, or timeout. Never blindly kill unrelated PIDs without matching process identity/start time.
   4. **Evidence-First Escalation:** If live telemetry/JFR shows a gate failure is caused by a flawed test premise or external host/GC/OS floor rather than a VoxelC defect, stop and report the measured data to the user instead of blindly retrying or weakening code quality.
 - **Guided Defaults (Keep Interactive Debugging Fast & Proportionate):**
-  1. **Interactive Debugging vs. Formal Phase E2A:** For ad-hoc bug hunting, invoke `VoxelCDebugCli` commands (`diagnose`, `compare`, `xray`, `probe`, `reload`) directly without nonce boilerplate. Reserve `e2a-plan` / `e2a-run` + client-emitted `-Dvoxelc.e2a.nonce` `e2a_verdict.json` for formal `workflow.md` Phase Checkpoints.
+  1. **Interactive Debugging vs. Formal Phase E2A:** For ad-hoc bug hunting and milestone iteration, invoke `VoxelCDebugCli` commands (`diagnose`, `compare`, `xray --pixels ... --gpu-only`, `probe`, `watertight-probe --scene <id>`, `e2a-run --warm-iter`, `e2a-live --quick --reuse-running --keep-running`, `reload`, `hot-eval`) directly against a warm client without rebooting Minecraft. Reserve full cold-teardown `e2a-run` / `e2a-live` + `verify-verdict` (`teardownVerified: true`) for formal `workflow.md` Phase Checkpoints.
   2. **Reuse Warm Clients & Pick Static vs. Temporal Probes by Risk:** Reuse a single booted client across checks and `.slang`-only `reload` iterations. Use static `diagnose`/`compare`/`xray` (on the 5-station testbench: `Y=260` Sky-Deck on default 3D `voxelc_autotest_terrain`, or `Y=-60` on `-Dvoxelc.autotest.preset=flat`) for static texture/lighting/model fixes; run temporal `probe` (no-steady `720p` single-slab burst flicker + continuous yaw sweep on persisted 3D `voxelc_autotest_terrain`, seed `20260326`, bookmarks `terrain_overlook`/`terrain_canopy`/`terrain_cave`/`terrain_aerial_y320`) whenever world streaming, Clipmap LOD, Hi-Z culling, temporal reprojection, or async upload/reload changes.
 
 ## Environment Setup
@@ -83,6 +83,7 @@ Ensure JDK 25 is active on `PATH` (Gradle toolchains also auto-provision JDK 25 
    ```powershell
    java tools/VoxelCDebugCli.java xray center --patch
    java tools/VoxelCDebugCli.java xray 640 360 --viewport 1280x720 --patch
+   java tools/VoxelCDebugCli.java xray --pixels 640,420;640,390;640,360 --gpu-only
    java tools/VoxelCDebugCli.java isa --pass blit_voxel
    ```
    - `--patch` also exports a `Shaded | VisPrim` 8x side-by-side 32x32 context patch with coordinate rulers.

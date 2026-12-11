@@ -403,5 +403,19 @@ final class E2aLiveEvaluatorTest {
         String probeCmd = Files.readString(repoRoot.resolve("tools/ProbeCommand.java"));
         assertFalse(probeCmd.contains("AsyncTransfer"));
         assertTrue(probeCmd.contains("RingStagingBelt") && probeCmd.contains("\\\"T-P\\\""));
+
+        Method detectPreFlight = cmdClass.getDeclaredMethod(
+                "detectPreFlightHardFailure", String.class, boolean.class, int.class, long.class, thresholdsClass);
+        detectPreFlight.setAccessible(true);
+        String cleanStatus = "{\"vvlEnabled\":false,\"debugAllocatorEnabled\":false,\"enableVsync\":false,\"maxFps\":260,\"vvlVoxelCErrorCount\":0}";
+        assertEquals(null, detectPreFlight.invoke(null, cleanStatus, false, 56, 0L, defaultThresholds));
+        assertEquals("maxHotVgpr(68)", detectPreFlight.invoke(null, cleanStatus, false, 68, 0L, defaultThresholds));
+        assertEquals("localMemBytes(16)", detectPreFlight.invoke(null, cleanStatus, false, 56, 16L, defaultThresholds));
+        assertEquals("enableVsync", detectPreFlight.invoke(
+                null, cleanStatus.replace("\"enableVsync\":false", "\"enableVsync\":true"), false, 56, 0L, defaultThresholds));
+        assertEquals("perturbedByVvl", detectPreFlight.invoke(
+                null, cleanStatus.replace("\"vvlEnabled\":false", "\"vvlEnabled\":true"), false, 56, 0L, defaultThresholds));
+        assertEquals(null, detectPreFlight.invoke(
+                null, cleanStatus.replace("\"vvlEnabled\":false", "\"vvlEnabled\":true"), true, 56, 0L, defaultThresholds));
     }
 }

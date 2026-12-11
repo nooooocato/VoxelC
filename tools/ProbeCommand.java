@@ -48,7 +48,7 @@ public final class ProbeCommand {
             if (sx >= 0 && sy >= 0) {
                 int w = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportWidth", 1280));
                 int h = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportHeight", 720));
-                out.println("{\"autoXray\":" + inspectPixel(http, port, sx, sy, w, h) + "}");
+                out.println("{\"autoXray\":" + inspectPixelFull(http, port, sx, sy, w, h) + "}");
             }
         }
         if (!ok || (strict && !passed)) {
@@ -179,7 +179,7 @@ public final class ProbeCommand {
             if (runB1 || runB2) {
                 VoxelCDebugCli.post(http, port, "/api/config",
                         "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
-                warmHorizonCorridor(http, port, rdChunks, liveH);
+                warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
             }
             if (runB1) {
                 SemanticOutcome r = runB1OceanProbe(http, port, liveW, liveH);
@@ -263,7 +263,7 @@ public final class ProbeCommand {
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
         int rdChunks = Math.max(2, VoxelCDebugCli.extractInt(initStatus, "renderDistance", 12));
         Set<String> sceneFilter = parseSceneFilter(VoxelCDebugCli.parseStrOpt(args, "--scene", ""));
-        boolean failFast = args.contains("--fail-fast");
+        boolean failFast = !args.contains("--no-fail-fast");
         SemanticOutcome outcome = runWatertightFiveSceneSuite(
                 http, port, liveW, liveH, rdChunks, sceneFilter, failFast);
         out.println(outcome.json());
@@ -290,17 +290,9 @@ public final class ProbeCommand {
         // (a) Submerged seafloor (deep ocean floor inspection along yaw=145)
         if (runAll || sceneFilter.contains("submergedSeafloor")) {
             long seafloorSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
-            lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, false);
-            long arriveDeadline = System.currentTimeMillis() + seafloorSettleMs;
-            while (System.currentTimeMillis() < arriveDeadline) {
-                String nearXr = inspectPixel(http, port, 640, 620, liveW, liveH);
-                if (nearXr != null && nearXr.contains("\"isSky\":false")
-                        && extractNestedInt(nearXr, "clipmapLod", -1) == 0) {
-                    break;
-                }
-                Thread.sleep(400L);
-            }
+            setPoseOnly(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, false);
             waitForPendingZero(http, port, seafloorSettleMs);
+            waitUntilLodZeroLoaded(http, port, 640, 620, liveW, liveH, Math.min(8_000L, seafloorSettleMs));
             lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, true);
             String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
             boolean ok = isWatertightAuditClean(seafloorAudit, 5_000, false);
@@ -333,7 +325,7 @@ public final class ProbeCommand {
         // (c) High-altitude fast yaw/pitch rotation
         if (!abortedEarly && (runAll || sceneFilter.contains("highAltitudeTurn"))) {
             long altSettleMs = Math.max(12_000L, rdChunks >= 24 ? 90_000L : (rdChunks >= 12 ? 40_000L : 12_000L));
-            lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
+            setPoseOnly(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
             waitForPendingZero(http, port, altSettleMs);
             boolean probeOk = true;
             int rotHoles = 0;
@@ -347,7 +339,7 @@ public final class ProbeCommand {
                 rotHoles = VoxelCDebugCli.extractInt(turnProbeBody, "rotationalHoleCount", 0);
             } else {
                 for (double turnYaw : new double[]{90.0, 180.0, 270.0}) {
-                    lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, turnYaw, 40.0, true);
+                    setPoseOnly(http, port, 0.5, 280.0, 0.5, turnYaw, 40.0, true);
                     waitForPendingZero(http, port, altSettleMs);
                     String stepAudit = runFrameAudit(http, port, "u1_high_alt_yaw" + (int) turnYaw);
                     rotHoles += Math.max(0, VoxelCDebugCli.extractInt(stepAudit, "interiorSkyHolePixelCount", 0));
@@ -374,7 +366,7 @@ public final class ProbeCommand {
 
         // (d) LOD 0 <-> LOD 1 shallow-sand & deep-ocean water seams
         if (!abortedEarly && (runAll || sceneFilter.contains("lodWaterSeam"))) {
-            warmHorizonCorridor(http, port, rdChunks, liveH);
+            warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
             SemanticOutcome waterSeamOut = runB1OceanProbe(http, port, liveW, liveH);
             SemanticOutcome biomeSeamOut = runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
             String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
@@ -396,17 +388,9 @@ public final class ProbeCommand {
         // (e) Unloaded horizon frontier
         if (!abortedEarly && (runAll || sceneFilter.contains("unloadedFrontier"))) {
             long frontierSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
-            lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
-            long arriveDeadline = System.currentTimeMillis() + frontierSettleMs;
-            while (System.currentTimeMillis() < arriveDeadline) {
-                String nearXr = inspectPixel(http, port, 640, 560, liveW, liveH);
-                if (nearXr != null && nearXr.contains("\"isSky\":false")
-                        && extractNestedInt(nearXr, "clipmapLod", -1) == 0) {
-                    break;
-                }
-                Thread.sleep(400L);
-            }
+            setPoseOnly(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
             waitForPendingZero(http, port, frontierSettleMs);
+            waitUntilLodZeroLoaded(http, port, 640, 560, liveW, liveH, Math.min(8_000L, frontierSettleMs));
             lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, true);
             String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
             boolean ok = isWatertightAuditClean(frontierAudit, 5_000, false);
@@ -493,7 +477,7 @@ public final class ProbeCommand {
         VoxelCDebugCli.post(http, port, "/api/config",
                 "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
         if (!"RD".equals(which)) {
-            warmHorizonCorridor(http, port, rdChunks, liveH);
+            warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
         }
 
         boolean okAll = true;
@@ -552,9 +536,9 @@ public final class ProbeCommand {
         int terrainPixels = 0;
         StringBuilder samples = new StringBuilder();
         for (int i = 0; i < poses.length; i++) {
-            lockPoseAndSteady(http, port, 0.5, poses[i][0], 0.5, poses[i][1], poses[i][2], true);
-            waitUntilPixelLoaded(http, port, 640, 420, liveW, liveH, 12_000L);
+            setPoseOnly(http, port, 0.5, poses[i][0], 0.5, poses[i][1], poses[i][2], true);
             waitForPendingZero(http, port, 12_000L);
+            waitUntilPixelLoaded(http, port, 640, 420, liveW, liveH, 6_000L);
             String audit = runFrameAudit(http, port, "p33_rd_" + i);
             if (!audit.contains("\"ok\":true")) {
                 continue;
@@ -580,33 +564,64 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
-    private static void warmHorizonCorridor(HttpClient http, int port, int rdChunks, int liveH) throws Exception {
-        // Warm forest/cliff (yaw=15) & deep-ocean (yaw=145) corridors so [R0_xz..R1_xz+] exists in .vclod
-        // even on a cold wiped cache across RD=2..32 and 720p..1440p. Wait for rendered pixels before waitForPendingZero.
-        warmWaypoint(http, port, -40.0, 132.0, 160.0, 15.0);
-        warmWaypoint(http, port, -70.0, 132.0, 310.0, 15.0);
-        warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0);
-        warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0);
-        if (rdChunks >= 12 || liveH > 720) {
-            double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
-            warmWaypoint(http, port, -extDist * 0.2588, 132.0, extDist * 0.9659, 15.0);
-            warmWaypoint(http, port, -extDist * 0.5736, 132.0, -extDist * 0.8192, 145.0);
+    private static void warmHorizonCorridor(HttpClient http, int port, int rdChunks, int liveW, int liveH) throws Exception {
+        // Skip heavy cross-map chunkgen waypoints whenever .vclod already holds resident LOD>=1 rings along the corridor.
+        boolean forestWarm = isCorridorMacroWarm(http, port, liveW, liveH, 130.0, 15.0);
+        boolean oceanWarm = isCorridorMacroWarm(http, port, liveW, liveH, 135.0, 145.0);
+        if (!forestWarm) {
+            warmWaypoint(http, port, -40.0, 132.0, 160.0, 15.0);
+            warmWaypoint(http, port, -70.0, 132.0, 310.0, 15.0);
+            if (rdChunks >= 12 || liveH > 720) {
+                double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
+                warmWaypoint(http, port, -extDist * 0.2588, 132.0, extDist * 0.9659, 15.0);
+            }
+        }
+        if (!oceanWarm) {
+            warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0);
+            warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0);
+            if (rdChunks >= 12 || liveH > 720) {
+                double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
+                warmWaypoint(http, port, -extDist * 0.5736, 132.0, -extDist * 0.8192, 145.0);
+            }
         }
     }
 
+    private static boolean isCorridorMacroWarm(
+            HttpClient http, int port, int liveW, int liveH, double y, double yaw) throws Exception {
+        setPoseOnly(http, port, 0.5, y, 0.5, yaw, 8.0, true);
+        waitForPendingZero(http, port, 4_000L);
+        List<int[]> probePts = List.of(
+                new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
+                new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336});
+        List<String> xrs = inspectPixels(http, port, probePts, liveW, liveH);
+        int lod0Hits = 0;
+        int macroHits = 0;
+        for (String xr : xrs) {
+            if (xr != null && xr.contains("\"isSky\":false")) {
+                int lod = extractNestedInt(xr, "clipmapLod", -1);
+                if (lod == 0) {
+                    lod0Hits++;
+                } else if (lod >= 1) {
+                    macroHits++;
+                }
+            }
+        }
+        return lod0Hits >= 1 && macroHits >= 2;
+    }
+
     private static void warmWaypoint(HttpClient http, int port, double x, double y, double z, double yaw) throws Exception {
-        lockPoseAndSteady(http, port, x, y, z, yaw, 35.0, false);
-        waitUntilPixelLoaded(http, port, 640, 520, 1280, 720, 20_000L);
-        Thread.sleep(800L);
+        setPoseOnly(http, port, x, y, z, yaw, 35.0, false);
+        Thread.sleep(150L);
         waitForPendingZero(http, port, 45_000L);
+        waitUntilPixelLoaded(http, port, 640, 520, 1280, 720, 10_000L);
     }
 
     private static SemanticOutcome runP33ZeroMoatHandoff(
             HttpClient http, int port, int liveW, int liveH) throws Exception {
-        lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
-        Thread.sleep(1500L);
-        lockPoseAndSteady(http, port, 0.5, 145.0, 0.5, 15.0, 16.0, false);
-        Thread.sleep(1500L);
+        setPoseOnly(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
+        awaitPoseDrain(http, port, 1_500L);
+        setPoseOnly(http, port, 0.5, 145.0, 0.5, 15.0, 16.0, false);
+        awaitPoseDrain(http, port, 1_500L);
         waitForPendingZero(http, port, 20_000L);
         String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
         int holeCount = VoxelCDebugCli.extractInt(st, "horizonHoleCount", -1);
@@ -640,14 +655,18 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33CrossLodMonotonicity(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
+        setPoseOnly(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 12_000L);
         int[] ys = {680, 560, 460, 420, 405, 390, 375, 360, 345};
+        List<int[]> coords = new ArrayList<>(ys.length);
+        for (int py : ys) {
+            coords.add(new int[]{640, py});
+        }
+        List<String> xrs = inspectPixels(http, port, coords, liveW, liveH);
         boolean sawLod0 = false, sawMacro = false;
         int skyDrops = 0;
         StringBuilder lodTrace = new StringBuilder();
-        for (int py : ys) {
-            String xr = inspectPixel(http, port, 640, py, liveW, liveH);
+        for (String xr : xrs) {
             if (xr.contains("\"isSky\":false")) {
                 int lod = extractNestedInt(xr, "clipmapLod", -1);
                 lodTrace.append(lod >= 0 ? lod : '?');
@@ -679,7 +698,7 @@ public final class ProbeCommand {
         List<String> defectSummaries = new ArrayList<>();
         long settleMs = r0Xz >= 400.0 ? 90_000L : (r0Xz >= 200.0 ? 40_000L : 12_000L);
         for (double yaw : yaws) {
-            lockPoseAndSteady(http, port, 0.5, 175.0, 0.5, yaw, 22.0, true);
+            setPoseOnly(http, port, 0.5, 175.0, 0.5, yaw, 22.0, true);
             waitForPendingZero(http, port, settleMs);
             String audit = runFrameAudit(http, port, String.format(Locale.ROOT, "p33_wt_y%.0f", yaw));
             if (!audit.contains("\"ok\":true")) {
@@ -725,9 +744,9 @@ public final class ProbeCommand {
 
     private static SemanticOutcome runP33BiomeFidelity(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 25_000L);
+        setPoseOnly(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 20_000L);
+        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 12_000L);
         // Compare same-biome sunlit foliage/grass across R0_xz along center ridge (px=580,640)
         // matching underlying biomeTintArgb so distinct MC biomes (e.g. Jungle vs Beach) aren't conflated.
         float[] bestLod0 = null;
@@ -740,25 +759,29 @@ public final class ProbeCommand {
         List<float[]> macRgbs = new ArrayList<>();
         List<float[]> macBiomes = new ArrayList<>();
         List<Integer> macSkies = new ArrayList<>();
+        int[] sampleXs = {440, 540, 580, 640, 740, 840};
+        List<int[]> gridCoords = new ArrayList<>(120);
         for (int py = 500; py >= 310; py -= 10) {
-            for (int px : new int[]{440, 540, 580, 640, 740, 840}) {
-                String xr = inspectPixel(http, port, px, py, liveW, liveH);
-                if (!xr.contains("\"isSky\":false")) continue;
-                int sky = extractNestedInt(xr, "skyLight", 15);
-                if (sky < 11) continue;
-                int lod = extractNestedInt(xr, "clipmapLod", -1);
-                float[] rgb = extractStageColor(xr, "4_after_translucent");
-                float[] biomeRgb = extractBiomeRgb(xr);
-                if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2]) || biomeRgb == null) continue;
-                if (lod == 0) {
-                    lod0Rgbs.add(rgb);
-                    lod0Biomes.add(biomeRgb);
-                    lod0Skies.add(sky);
-                } else if (lod >= 1) {
-                    macRgbs.add(rgb);
-                    macBiomes.add(biomeRgb);
-                    macSkies.add(sky);
-                }
+            for (int px : sampleXs) {
+                gridCoords.add(new int[]{px, py});
+            }
+        }
+        for (String xr : inspectPixels(http, port, gridCoords, liveW, liveH)) {
+            if (!xr.contains("\"isSky\":false")) continue;
+            int sky = extractNestedInt(xr, "skyLight", 15);
+            if (sky < 11) continue;
+            int lod = extractNestedInt(xr, "clipmapLod", -1);
+            float[] rgb = extractStageColor(xr, "4_after_translucent");
+            float[] biomeRgb = extractBiomeRgb(xr);
+            if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2]) || biomeRgb == null) continue;
+            if (lod == 0) {
+                lod0Rgbs.add(rgb);
+                lod0Biomes.add(biomeRgb);
+                lod0Skies.add(sky);
+            } else if (lod >= 1) {
+                macRgbs.add(rgb);
+                macBiomes.add(biomeRgb);
+                macSkies.add(sky);
             }
         }
         // Pick closest color match among same-biome sunlit vegetation pixels (prefer sky>=14 before >=11)
@@ -798,18 +821,21 @@ public final class ProbeCommand {
         waitForPendingZero(http, port, 12_000L);
         double minLuma = 1.0, maxLuma = 0.0;
         int macroHits = 0;
+        List<int[]> contrastCoords = new ArrayList<>(25);
         for (int py = 420; py >= 360; py -= 15) {
             for (int px = 440; px <= 840; px += 100) {
-                String xr = inspectPixel(http, port, px, py, liveW, liveH);
-                if (!xr.contains("\"isSky\":false")) continue;
-                int lod = extractNestedInt(xr, "clipmapLod", 0);
-                float[] rgb = extractStageColor(xr, "4_after_translucent");
-                if (lod >= 1 && rgb != null) {
-                    macroHits++;
-                    double lum = relativeLuma(rgb);
-                    minLuma = Math.min(minLuma, lum);
-                    maxLuma = Math.max(maxLuma, lum);
-                }
+                contrastCoords.add(new int[]{px, py});
+            }
+        }
+        for (String xr : inspectPixels(http, port, contrastCoords, liveW, liveH)) {
+            if (!xr.contains("\"isSky\":false")) continue;
+            int lod = extractNestedInt(xr, "clipmapLod", 0);
+            float[] rgb = extractStageColor(xr, "4_after_translucent");
+            if (lod >= 1 && rgb != null) {
+                macroHits++;
+                double lum = relativeLuma(rgb);
+                minLuma = Math.min(minLuma, lum);
+                maxLuma = Math.max(maxLuma, lum);
             }
         }
         double contrast = macroHits >= 2 ? (maxLuma - minLuma) : 0.0;
@@ -823,20 +849,23 @@ public final class ProbeCommand {
     private static SemanticOutcome runB1OceanProbe(HttpClient http, int port, int liveW, int liveH) throws Exception {
         // Look at shallow 8.0deg pitch from Y=135 over deep open ocean along yaw=145 so probeYs traverse
         // LOD 0 (< R0_xz) and LOD >= 2 ocean (> R0_xz) cleanly without coastal sandbars.
-        lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
-        waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 25_000L);
-        if (liveH > 720) {
-            waitUntilMacroLoaded(http, port, 640, 336, liveW, liveH, 30_000L);
-        }
+        setPoseOnly(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
         waitForPendingZero(http, port, 15_000L);
+        waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 10_000L);
+        if (liveH > 720) {
+            waitUntilMacroLoaded(http, port, 640, 336, liveW, liveH, 15_000L);
+        }
         int[] probeYs = {710, 665, 620, 530, 485, 465, 445, 420, 405, 390, 375, 360, 345, 338, 336, 334, 330, 328, 322, 315};
+        List<int[]> oceanCoords = new ArrayList<>(probeYs.length);
+        for (int py : probeYs) {
+            oceanCoords.add(new int[]{640, py});
+        }
         double maxDeltaY = 0.0;
         record OceanSample(int lod, float[] rgb, float[] biomeRgb) {}
         List<OceanSample> hits = new ArrayList<>();
         String[] sampleLogByLod = new String[4];
         int stream0WaterHits = 0;
-        for (int py : probeYs) {
-            String xr = inspectPixel(http, port, 640, py, liveW, liveH);
+        for (String xr : inspectPixels(http, port, oceanCoords, liveW, liveH)) {
             if (!xr.contains("\"isSky\":false")) {
                 continue;
             }
@@ -903,9 +932,9 @@ public final class ProbeCommand {
         double waterU = extractDouble(waterXr, "texU", Double.NaN);
         double waterV = extractDouble(waterXr, "texV", Double.NaN);
 
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 25_000L);
+        setPoseOnly(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
         waitForPendingZero(http, port, 15_000L);
+        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 12_000L);
 
         int leafX = -1, leafY = -1;
         String leafXr1 = "";
@@ -913,8 +942,11 @@ public final class ProbeCommand {
                 {640, 375}, {540, 405}, {620, 375}, {320, 405}, {320, 375},
                 {640, 405}, {700, 400}, {740, 420}, {540, 390}, {640, 390}
         };
-        for (int[] c : candidates) {
-            String xr = inspectPixel(http, port, c[0], c[1], liveW, liveH);
+        List<int[]> leafCoords = List.of(candidates);
+        List<String> leafXrs = inspectPixels(http, port, leafCoords, liveW, liveH);
+        for (int i = 0; i < candidates.length && i < leafXrs.size(); i++) {
+            int[] c = candidates[i];
+            String xr = leafXrs.get(i);
             int lod = extractNestedInt(xr, "clipmapLod", 0);
             int tintType = extractNestedInt(xr, "tintType", -1);
             float[] rgb = extractStageColor(xr, "4_after_translucent");
@@ -960,14 +992,17 @@ public final class ProbeCommand {
         int offsetPx = Math.max(8, (int) Math.round(7.5 * 514.13 / Math.hypot(deckOffset, deckOffset * 0.45)));
         int barePx = 640 + offsetPx;
         int floraPx = 640 - offsetPx;
-        lockPoseAndSteady(http, port, camX, camY, camZ, 0.0, pitchDeg, false);
-        waitUntilPixelMinY(http, port, barePx, 360, liveW, liveH, 259.0, 15_000L);
-        waitUntilMacroLoaded(http, port, barePx, 360, liveW, liveH, 20_000L);
-        waitUntilPixelMinY(http, port, floraPx, 360, liveW, liveH, 259.0, 10_000L);
-        lockPoseAndSteady(http, port, camX, camY, camZ, 0.0, pitchDeg, true);
+        setPoseOnly(http, port, camX, camY, camZ, 0.0, pitchDeg, false);
         waitForPendingZero(http, port, 10_000L);
-        String bareXr = inspectPixel(http, port, barePx, 360, liveW, liveH);
-        String floraXr = inspectPixel(http, port, floraPx, 360, liveW, liveH);
+        waitUntilPixelMinY(http, port, barePx, 360, liveW, liveH, 259.0, 10_000L);
+        waitUntilMacroLoaded(http, port, barePx, 360, liveW, liveH, 12_000L);
+        waitUntilPixelMinY(http, port, floraPx, 360, liveW, liveH, 259.0, 8_000L);
+        setPoseOnly(http, port, camX, camY, camZ, 0.0, pitchDeg, true);
+        waitForPendingZero(http, port, 10_000L);
+        List<String> deckXrs = inspectPixels(
+                http, port, List.of(new int[]{barePx, 360}, new int[]{floraPx, 360}), liveW, liveH);
+        String bareXr = deckXrs.get(0);
+        String floraXr = deckXrs.get(1);
         float[] bareRgb = extractStageColor(bareXr, "4_after_translucent");
         float[] floraRgb = extractStageColor(floraXr, "4_after_translucent");
         double bareY = extractDouble(bareXr, "worldY", Double.NaN);
@@ -1029,6 +1064,19 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
+    private static void waitUntilLodZeroLoaded(
+            HttpClient http, int port, int x, int y, int liveW, int liveH, long timeoutMs) throws Exception {
+        long end = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < end) {
+            String xr = inspectPixel(http, port, x, y, liveW, liveH);
+            if (xr != null && xr.contains("\"isSky\":false")
+                    && extractNestedInt(xr, "clipmapLod", -1) == 0) {
+                return;
+            }
+            Thread.sleep(250L);
+        }
+    }
+
     private static void waitUntilPixelLoaded(
             HttpClient http, int port, int x, int y, int liveW, int liveH, long timeoutMs) throws Exception {
         long end = System.currentTimeMillis() + timeoutMs;
@@ -1037,7 +1085,7 @@ public final class ProbeCommand {
             if (xr != null && xr.contains("\"isSky\":false")) {
                 return;
             }
-            Thread.sleep(400L);
+            Thread.sleep(250L);
         }
     }
 
@@ -1049,7 +1097,7 @@ public final class ProbeCommand {
             if (xr != null && xr.contains("\"isSky\":false") && extractNestedInt(xr, "clipmapLod", 0) >= 1) {
                 return;
             }
-            Thread.sleep(500L);
+            Thread.sleep(300L);
         }
     }
 
@@ -1078,6 +1126,21 @@ public final class ProbeCommand {
         }
     }
 
+    private static void awaitPoseDrain(HttpClient http, int port, long maxWaitMs) throws Exception {
+        long start = System.currentTimeMillis();
+        Thread.sleep(Math.min(200L, maxWaitMs));
+        while (System.currentTimeMillis() - start < maxWaitMs) {
+            String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
+            if (!st.contains("\"arenaPaused\":true")
+                    && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
+                    && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
+                    && VoxelCDebugCli.extractInt(st, "steadyFrames", 0) >= 2) {
+                return;
+            }
+            Thread.sleep(150L);
+        }
+    }
+
     private static void waitForPendingZero(HttpClient http, int port, long timeoutMs) throws Exception {
         long start = System.currentTimeMillis();
         long effectiveTimeoutMs = timeoutMs;
@@ -1094,7 +1157,9 @@ public final class ProbeCommand {
                     && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
                     && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
                     && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0) {
-                VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 30);
+                if (VoxelCDebugCli.extractInt(st, "steadyFrames", 0) < 3) {
+                    VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 30);
+                }
                 String after = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
                 if (!after.contains("\"arenaPaused\":true")
                         && VoxelCDebugCli.extractInt(after, "terrainPendingCount", 1) == 0
@@ -1102,11 +1167,11 @@ public final class ProbeCommand {
                     return;
                 }
             }
-            Thread.sleep(250L);
+            Thread.sleep(150L);
         }
     }
 
-    private static void lockPoseAndSteady(
+    private static void setPoseOnly(
             HttpClient http, int port, double x, double y, double z, double yaw, double pitch, boolean tickFreeze)
             throws Exception {
         String poseReq = String.format(Locale.ROOT,
@@ -1114,15 +1179,118 @@ public final class ProbeCommand {
                         + "\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":%s}",
                 x, y, z, yaw, pitch, tickFreeze);
         VoxelCDebugCli.post(http, port, "/api/automation/pose", poseReq, 30);
+    }
+
+    private static void lockPoseAndSteady(
+            HttpClient http, int port, double x, double y, double z, double yaw, double pitch, boolean tickFreeze)
+            throws Exception {
+        setPoseOnly(http, port, x, y, z, yaw, pitch, tickFreeze);
         VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 60);
     }
 
     private static String inspectPixel(HttpClient http, int port, int x720, int y720, int liveW, int liveH) throws Exception {
+        return inspectPixelInternal(http, port, x720, y720, liveW, liveH, true);
+    }
+
+    private static String inspectPixelFull(HttpClient http, int port, int x720, int y720, int liveW, int liveH) throws Exception {
+        return inspectPixelInternal(http, port, x720, y720, liveW, liveH, false);
+    }
+
+    private static String inspectPixelInternal(
+            HttpClient http, int port, int x720, int y720, int liveW, int liveH, boolean gpuOnly) throws Exception {
         int sx = Math.clamp((int) Math.round(x720 * (liveW / 1280.0)), 0, liveW - 1);
         int sy = Math.clamp((int) Math.round(y720 * (liveH / 720.0)), 0, liveH - 1);
         String req = "{\"x\":" + sx + ",\"y\":" + sy
-                + ",\"viewportWidth\":" + liveW + ",\"viewportHeight\":" + liveH + ",\"exportPatch\":false}";
+                + ",\"viewportWidth\":" + liveW + ",\"viewportHeight\":" + liveH
+                + ",\"gpuOnly\":" + gpuOnly + ",\"exportPatch\":false}";
         return VoxelCDebugCli.post(http, port, "/api/inspect/pixel", req, 45).body();
+    }
+
+    /**
+     * Single-frame batch GPU X-ray helper: collapses N pixel checks into one {@code /api/inspect/pixel}
+     * batch capture, falling back transparently to single-pixel calls against older clients or simple test mocks.
+     */
+    static List<String> inspectPixels(
+            HttpClient http, int port, List<int[]> coords720, int liveW, int liveH) throws Exception {
+        if (coords720 == null || coords720.isEmpty()) {
+            return List.of();
+        }
+        if (coords720.size() == 1) {
+            int[] c = coords720.getFirst();
+            return List.of(inspectPixel(http, port, c[0], c[1], liveW, liveH));
+        }
+        StringBuilder sb = new StringBuilder(coords720.size() * 14 + 96);
+        sb.append("{\"pixels\":[");
+        for (int i = 0; i < coords720.size(); i++) {
+            int[] c = coords720.get(i);
+            int sx = Math.clamp((int) Math.round(c[0] * (liveW / 1280.0)), 0, liveW - 1);
+            int sy = Math.clamp((int) Math.round(c[1] * (liveH / 720.0)), 0, liveH - 1);
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append('[').append(sx).append(',').append(sy).append(']');
+        }
+        sb.append("],\"viewportWidth\":").append(liveW)
+                .append(",\"viewportHeight\":").append(liveH)
+                .append(",\"gpuOnly\":true,\"exportPatch\":false}");
+        String resp = VoxelCDebugCli.post(http, port, "/api/inspect/pixel", sb.toString(), 60).body();
+        List<String> parsed = extractBatchResultObjects(resp);
+        if (parsed.size() == coords720.size()) {
+            return parsed;
+        }
+        List<String> fallback = new ArrayList<>(coords720.size());
+        for (int[] c : coords720) {
+            fallback.add(inspectPixel(http, port, c[0], c[1], liveW, liveH));
+        }
+        return fallback;
+    }
+
+    public static List<String> extractBatchResultObjects(String json) {
+        if (json == null || !json.contains("\"results\"")) {
+            return List.of();
+        }
+        int keyIdx = json.indexOf("\"results\"");
+        int arrStart = json.indexOf('[', keyIdx);
+        if (arrStart < 0) {
+            return List.of();
+        }
+        List<String> items = new ArrayList<>();
+        int depth = 0;
+        int objStart = -1;
+        boolean inStr = false;
+        boolean esc = false;
+        for (int i = arrStart + 1; i < json.length(); i++) {
+            char ch = json.charAt(i);
+            if (esc) {
+                esc = false;
+                continue;
+            }
+            if (ch == '\\' && inStr) {
+                esc = true;
+                continue;
+            }
+            if (ch == '"') {
+                inStr = !inStr;
+                continue;
+            }
+            if (!inStr) {
+                if (ch == '{') {
+                    if (depth == 0) {
+                        objStart = i;
+                    }
+                    depth++;
+                } else if (ch == '}') {
+                    depth--;
+                    if (depth == 0 && objStart >= 0) {
+                        items.add(json.substring(objStart, i + 1));
+                        objStart = -1;
+                    }
+                } else if (ch == ']' && depth == 0) {
+                    break;
+                }
+            }
+        }
+        return items;
     }
 
     private static void safeCommand(HttpClient http, int port, String command) {
@@ -1208,13 +1376,14 @@ public final class ProbeCommand {
             HttpClient http, int port, VoxelCDebugCli.InstanceInfo inst, Path instanceFile, Path repoRoot,
             List<String> args, PrintStream out, PrintStream err) throws Exception {
         String nonce = VoxelCDebugCli.parseStrOpt(args, "--nonce", UUID.randomUUID().toString());
-        boolean reuseRunning = args.contains("--reuse-running");
-        boolean keepRunning = args.contains("--keep-running");
+        boolean warmIter = args.contains("--warm-iter");
+        boolean reuseRunning = warmIter || args.contains("--reuse-running");
+        boolean keepRunning = warmIter || args.contains("--keep-running");
         boolean compareVanilla = args.contains("--compare-vanilla");
         boolean doubleDeterminism = args.contains("--double-run-determinism");
         boolean skipFlight = args.contains("--no-flight");
         boolean runSemantic = !args.contains("--skip-semantic");
-        boolean failFast = args.contains("--fail-fast");
+        boolean failFast = !args.contains("--no-fail-fast");
         int rdOverride = VoxelCDebugCli.parseIntOpt(args, "--rd", 0);
         String sceneArg = VoxelCDebugCli.parseStrOpt(args, "--scene", "");
         Set<String> sceneFilter = parseSceneFilter(sceneArg);
@@ -1271,9 +1440,9 @@ public final class ProbeCommand {
 
             // Authoritatively lock pose + freeze ticks before stationary/yaw ABA probe so 20Hz client gravity
             // from a previous mid-air logout never shifts Camera.setup() vertically mid-burst.
-            lockPoseAndSteady(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
+            setPoseOnly(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
             waitForPendingZero(http, livePort, 45_000L);
-            VoxelCDebugCli.post(http, livePort, "/api/automation/await-steady", "{\"minSteadyFrames\":5}", 30);
+            VoxelCDebugCli.post(http, livePort, "/api/automation/await-steady", "{\"minSteadyFrames\":4}", 30);
 
             List<String> probeArgs = new ArrayList<>(args);
             if (!probeArgs.contains("--settle") && !probeArgs.contains("--spec")) {
@@ -1370,7 +1539,7 @@ public final class ProbeCommand {
         String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
         String dirtyDiffSha = E2aLiveCommand.computeDirtyWorktreeSha(repoRoot);
         String artifactSha = sha256Hex(probeBody + "|" + fixedFlightBody + "|" + randomFlightBody + "|" + compareBody);
-        boolean fullMatrix = !skipFlight && runSemantic && !isSceneFiltered && !abortedEarly;
+        boolean fullMatrix = !warmIter && !keepRunning && !skipFlight && runSemantic && !isSceneFiltered && !abortedEarly;
         boolean finalPassed = runPassed && teardownVerified && vvlCount == 0 && nonce.equals(clientNonce) && pid > 0L;
 
         String verdict = "{"
@@ -1424,6 +1593,9 @@ public final class ProbeCommand {
         }
         Files.writeString(verdictPath, verdict + "\n", StandardCharsets.UTF_8);
         out.println(verdict);
+        if (warmIter && runPassed && vvlCount == 0 && pid > 0L) {
+            return 0;
+        }
         if (!validateVerdictJson(nonce, verdict)) {
             err.println("[E2A_VERDICT_INVALID] Verdict failed nonce/VVL/teardown verification: " + verdictPath);
             return 1;

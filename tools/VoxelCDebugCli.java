@@ -671,15 +671,42 @@ public final class VoxelCDebugCli {
             throws Exception {
         List<String> pos = positionalArgs(args);
         boolean patch = args.contains("--patch");
+        boolean gpuOnly = args.contains("--gpu-only");
+        String batchSpec = parseStrOpt(args, "--pixels", "");
         boolean center = args.contains("--center") || (!pos.isEmpty() && "center".equalsIgnoreCase(pos.getFirst()));
-        if (!center && pos.size() < 2) {
-            err.println("Usage: xray center [--patch] | xray <x> <y> [--viewport WxH] [--max-distance N] [--patch]");
+        if (batchSpec.isEmpty() && !center && pos.size() < 2) {
+            err.println("Usage: xray center [--patch] [--gpu-only] | xray <x> <y> [--viewport WxH] [--max-distance N] [--patch] [--gpu-only] | xray --pixels x1,y1;x2,y2 [--viewport WxH]");
             return 2;
         }
         String vp = parseStrOpt(args, "--viewport", "");
         String maxDist = parseStrOpt(args, "--max-distance", "");
         StringBuilder sb = new StringBuilder("{");
-        if (center) {
+        if (!batchSpec.isEmpty()) {
+            sb.append("\"pixels\":[");
+            String[] pairs = batchSpec.split(";");
+            int emitted = 0;
+            for (String pair : pairs) {
+                String trimmed = pair.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                String[] xy = trimmed.split(",");
+                if (xy.length != 2) {
+                    err.println("Invalid --pixels coordinate pair (expected x,y): " + trimmed);
+                    return 2;
+                }
+                if (emitted++ > 0) {
+                    sb.append(',');
+                }
+                sb.append('[').append(Integer.parseInt(xy[0].trim()))
+                        .append(',').append(Integer.parseInt(xy[1].trim())).append(']');
+            }
+            if (emitted == 0) {
+                err.println("--pixels must specify at least one x,y coordinate pair");
+                return 2;
+            }
+            sb.append(']');
+        } else if (center) {
             sb.append("\"center\":true");
         } else {
             sb.append("\"x\":").append(Integer.parseInt(pos.getFirst()))
@@ -687,6 +714,9 @@ public final class VoxelCDebugCli {
         }
         if (patch) {
             sb.append(",\"patch\":true");
+        }
+        if (gpuOnly) {
+            sb.append(",\"gpuOnly\":true");
         }
         if (!vp.isEmpty()) {
             sb.append(",\"expectedViewport\":").append(quote(vp));
@@ -1064,7 +1094,7 @@ public final class VoxelCDebugCli {
         return switch (flag) {
             case "--hand", "--no-hand", "--ruler", "--no-ruler", "--no-grid", "--patch",
                     "--center", "--unlock", "--no-vvl", "--keep-alive", "--no-restore",
-                    "--no-auto-xray", "--fail-if-busy", "--raw", "--no-reload" -> true;
+                    "--no-auto-xray", "--fail-if-busy", "--raw", "--no-reload", "--gpu-only" -> true;
             default -> false;
         };
     }
@@ -1144,17 +1174,18 @@ public final class VoxelCDebugCli {
                                                          Cold-path N+3 pass capture or DebugView PNG export with optional ROI/ruler
                   crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
-                  xray center | <x> <y> [--patch]        Zero-intrusion pixel X-ray + CPU raycast (+ optional Shaded|VisPrim patch)
+                  xray center | <x> <y> [--patch] [--gpu-only] | --pixels x1,y1;x2,y2
+                                                         Zero-intrusion single or single-frame batch pixel X-ray
                   probe [--spec F | --frames N --yaw-rate D ...] Zero-stall 720p single-slab temporal burst oscilloscope
                   e2a-plan [--base <sha>]                Deterministic changed-file 4-lane E2A classifier (T-A/T-B/T-C/T-P)
-                  e2a-run [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--fail-fast]
-                                                         Orchestrated Lane-2 VVL E2A verdict + verified teardown (partial filters set fullMatrix=false)
-                  semantic-probe [--oracles B1,B2,B3]    Live Lane-2 semantic visual/material oracles (ocean, canopy, stained glass)
-                  watertight-probe [--scene s1,s2] [--fail-fast]
-                                                         Live Lane-2 5-scene U1 watertightness & seam ΔE oracles
+                  e2a-run [--warm-iter] [--reuse-running] [--nonce U] [--rd N] [--scene a,b,...] [--no-fail-fast]
+                                                         Orchestrated Lane-2 VVL E2A (fail-fast default; --warm-iter keeps warm client alive)
+                  semantic-probe [--oracles B1,B2,B3]    Live Lane-2 semantic visual/material oracles (single-frame batch X-ray)
+                  watertight-probe [--scene s1,s2] [--no-fail-fast]
+                                                         Live Lane-2 5-scene U1 watertightness & seam ΔE oracles (fail-fast default)
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)
-                  e2a-live [--mode warm|cold] [--perf-compat] [--with-semantic] [--with-vvl]
-                                                         Orchestrated Lane-4 VVL-free moving-world perf gate (tools/E2aLiveEvaluator.java)
+                  e2a-live [--mode warm|cold] [--quick] [--no-fail-fast] [--perf-compat] [--with-semantic] [--with-vvl]
+                                                         Orchestrated Lane-4 VVL-free moving-world perf gate (pre-flight fail-fast; --quick = 10s flight)
                   verify-verdict [path] [--nonce U]      Mechanically verify e2a_live_verdict.json / e2a_verdict.json freshness & integrity
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle

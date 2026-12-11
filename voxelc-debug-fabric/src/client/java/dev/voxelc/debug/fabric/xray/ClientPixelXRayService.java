@@ -7,17 +7,10 @@ import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
-import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.MaterialEntryLayout;
-import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
-import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.debug.core.capture.CaptureDirectoryManager;
@@ -56,15 +49,8 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
  */
 public final class ClientPixelXRayService {
 
-    private static final String SLICE_U_FRAME = "uFrame";
-    private static final String SLICE_SECTION_ORDER = "sectionOrder";
-    private static final String SLICE_SECTION_META = "sectionMeta";
-    private static final String SLICE_VOXEL_QUAD = "voxelQuad";
-    private static final String SLICE_GENERAL_QUAD = "generalQuad";
-    private static final String SLICE_GENERAL_SIDECAR = "generalSidecar";
-    private static final String SLICE_DYNAMIC_QUAD = "dynamicQuad";
-    private static final String SLICE_LIGHT_GRID = "lightGrid";
-    private static final String SLICE_BIOME_PALETTE = "biomePalette";
+    static final String SLICE_U_FRAME = "uFrame";
+    static final String SLICE_SECTION_ORDER = "sectionOrder";
 
     private final ClientFramePipeline framePipeline;
     private final Supplier<FrameCaptureCoordinator> coordinatorSupplier;
@@ -97,6 +83,8 @@ public final class ClientPixelXRayService {
     public CompletableFuture<String> handleInspectPixel(JsonObject req) {
         boolean center = req.has("center") && req.get("center").getAsBoolean();
         boolean exportPatch = req.has("patch") && req.get("patch").getAsBoolean();
+        boolean gpuOnly = (req.has("gpuOnly") && req.get("gpuOnly").getAsBoolean())
+                || (req.has("skipCpuRaycast") && req.get("skipCpuRaycast").getAsBoolean());
         int rawX = req.has("x") && !req.get("x").isJsonNull() ? req.get("x").getAsInt() : -1;
         int rawY = req.has("y") && !req.get("y").isJsonNull() ? req.get("y").getAsInt() : -1;
         int[] expectedVp = parseExpectedViewport(req);
@@ -112,17 +100,10 @@ public final class ClientPixelXRayService {
         }
         int w = cam.viewportWidth();
         int h = cam.viewportHeight();
-        int x = (center || (rawX < 0 && rawY < 0)) ? (w / 2) : rawX;
-        int y = (center || (rawX < 0 && rawY < 0)) ? (h / 2) : rawY;
         if (expectedVp[0] > 0 && expectedVp[1] > 0 && (expectedVp[0] != w || expectedVp[1] != h)) {
             return CompletableFuture.completedFuture(errorJson(
                     "VIEWPORT_MISMATCH",
                     "Expected viewport " + expectedVp[0] + "x" + expectedVp[1] + " but live viewport is " + w + "x" + h));
-        }
-        if (x < 0 || x >= w || y < 0 || y >= h) {
-            return CompletableFuture.completedFuture(errorJson(
-                    "COORDINATE_OUT_OF_BOUNDS",
-                    "Pixel (" + x + ", " + y + ") out of bounds for viewport " + w + "x" + h));
         }
 
         float[] fallbackVpMat = new float[16];
@@ -134,11 +115,41 @@ public final class ClientPixelXRayService {
         float fallbackFracY = (float) (cam.camPosY() - fallbackSecY * 16.0);
         float fallbackFracZ = (float) (cam.camPosZ() - fallbackSecZ * 16.0);
 
+        if (req.has("pixels") && !req.get("pixels").isJsonNull()) {
+            if (!req.get("pixels").isJsonArray()) {
+                return CompletableFuture.completedFuture(errorJson(
+                        "INVALID_BATCH_PIXELS", "Field 'pixels' must be a JSON array"));
+            }
+            List<PixelXRayBatchHelper.PixelCoord> batchCoords;
+            try {
+                batchCoords = PixelXRayBatchHelper.parseBatchCoords(req.getAsJsonArray("pixels"));
+            } catch (IllegalArgumentException ex) {
+                return CompletableFuture.completedFuture(errorJson("INVALID_BATCH_PIXELS", ex.getMessage()));
+            }
+            return PixelXRayBatchHelper.executeBatch(
+                    batchCoords, w, h, expectedVp,
+                    fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
+                    fallbackFracX, fallbackFracY, fallbackFracZ,
+                    framePipeline, assetContext, coordinatorSupplier.get(),
+                    this::captureTextureDimsSnapshot, ClientPixelXRayService::runOnRenderThreadAsync)
+                    .exceptionally(ex -> errorJson("XRAY_FAILED", unwrapMessage(ex)));
+        }
+
+        int x = (center || (rawX < 0 && rawY < 0)) ? (w / 2) : rawX;
+        int y = (center || (rawX < 0 && rawY < 0)) ? (h / 2) : rawY;
+        if (x < 0 || x >= w || y < 0 || y >= h) {
+            return CompletableFuture.completedFuture(errorJson(
+                    "COORDINATE_OUT_OF_BOUNDS",
+                    "Pixel (" + x + ", " + y + ") out of bounds for viewport " + w + "x" + h));
+        }
+
         // Convert top-left screen pixel Y (0=top, h-1=bottom) to VoxelC/Renderpearl bottom-up GPU row
         int gpuY = h - 1 - y;
 
-        CompletableFuture<CpuPixelRaycastReconciler.CpuRaycastHit> cpuFuture = runCpuRaycastAsync(
-                fallbackVpMat, cam.camPosX(), cam.camPosY(), cam.camPosZ(), w, h, x, gpuY, maxDist);
+        CompletableFuture<CpuPixelRaycastReconciler.CpuRaycastHit> cpuFuture = gpuOnly
+                ? CompletableFuture.completedFuture(null)
+                : runCpuRaycastAsync(
+                        fallbackVpMat, cam.camPosX(), cam.camPosY(), cam.camPosZ(), w, h, x, gpuY, maxDist);
 
         FrameCaptureCoordinator coordinator = coordinatorSupplier.get();
         if (coordinator == null) {
@@ -180,8 +191,11 @@ public final class ClientPixelXRayService {
             }
 
             // Pass B: marshal ArenaResidentTracker + texture dimension lookup onto render thread, then read ~7 KiB GPU slices.
-            return runOnRenderThreadAsync(() -> new TargetedPassBPlan(
-                    buildTargetedArenaSlices(centerVis), captureTextureDimsSnapshot()))
+            return runOnRenderThreadAsync(() -> {
+                Map<String, CaptureRequest.BufferSliceSpec> slices = new LinkedHashMap<>();
+                PixelXRayBatchHelper.collectKeyedArenaSlices(slices, centerVis, framePipeline);
+                return new TargetedPassBPlan(List.copyOf(slices.values()), captureTextureDimsSnapshot());
+            })
                     .thenCompose(plan -> {
                         if (plan.slices().isEmpty()) {
                             return cpuFuture.thenCompose(cpuHit -> resolveAssignedSlotAsync(cpuHit)
@@ -210,7 +224,7 @@ public final class ClientPixelXRayService {
             TextureDimsSnapshot textureDims) {
     }
 
-    private record TextureDimsSnapshot(
+    record TextureDimsSnapshot(
             PixelXRaySnapshot.TextureDims blockAtlas,
             Map<Integer, PixelXRaySnapshot.TextureDims> tierAColorPools) {
         static final TextureDimsSnapshot EMPTY = new TextureDimsSnapshot(null, Map.of());
@@ -248,62 +262,6 @@ public final class ClientPixelXRayService {
         }
         return runOnRenderThreadAsync(() -> framePipeline.gpuSession().findResidentSectionSlot(
                 cpuHit.sectionX(), cpuHit.sectionY(), cpuHit.sectionZ()));
-    }
-
-    private List<CaptureRequest.BufferSliceSpec> buildTargetedArenaSlices(long centerVis) {
-        long payload40 = VisBuffer64.unpackPayload40(centerVis);
-        int streamType = PrimId.streamType40(payload40);
-        List<CaptureRequest.BufferSliceSpec> slices = new ArrayList<>(6);
-        if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
-            int dynIdx = PrimId.dynamicIndex40(payload40);
-            slices.add(new CaptureRequest.BufferSliceSpec(
-                    SLICE_DYNAMIC_QUAD, EngineGraphResource.DYNAMIC_GENERAL_QUADS,
-                    (long) dynIdx * GeneralQuadLayout.BYTE_SIZE, GeneralQuadLayout.BYTE_SIZE));
-            return slices;
-        }
-        if (streamType == PrimId.STREAM_STATIC_VOXEL_8B || streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
-            int ownerSlot = PrimId.ownerSlot40(payload40);
-            int localIdx = PrimId.localIndex40(payload40);
-            VmaRegionArena.ResidentSection sec = framePipeline.gpuSession().residentSectionAtSlot(ownerSlot);
-            SectionMetaLayout.SectionMeta meta = framePipeline.gpuSession().sectionMetaAtSlot(ownerSlot);
-            slices.add(new CaptureRequest.BufferSliceSpec(
-                    SLICE_SECTION_META, EngineGraphResource.SECTION_METAS,
-                    (long) ownerSlot * SectionMetaLayout.BYTE_SIZE, SectionMetaLayout.BYTE_SIZE));
-            int lightGridSlot = meta != null ? meta.lightGridSlot() : -1;
-            if (lightGridSlot >= 0) {
-                slices.add(new CaptureRequest.BufferSliceSpec(
-                        SLICE_LIGHT_GRID, EngineGraphResource.LIGHT_GRID_WORDS,
-                        (long) lightGridSlot * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
-                        SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION));
-            }
-            int biomePaletteSlot = meta != null
-                    ? SectionMetaLayout.unpackBiomePaletteSlot(meta.uniformLightAndReserved())
-                    : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
-            if (biomePaletteSlot >= 0 && biomePaletteSlot < SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
-                slices.add(new CaptureRequest.BufferSliceSpec(
-                        SLICE_BIOME_PALETTE, EngineGraphResource.BIOME_PALETTES,
-                        (long) biomePaletteSlot * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION,
-                        SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION));
-            }
-            if (sec != null) {
-                if (streamType == PrimId.STREAM_STATIC_VOXEL_8B && localIdx < sec.voxelQuadCount()) {
-                    long globalIdx = sec.voxelQuadOffset() + (long) localIdx;
-                    slices.add(new CaptureRequest.BufferSliceSpec(
-                            SLICE_VOXEL_QUAD, EngineGraphResource.QUADS,
-                            globalIdx * QuadData.BYTE_SIZE, QuadData.BYTE_SIZE));
-                } else if (streamType == PrimId.STREAM_STATIC_GENERAL_80B && localIdx < sec.generalQuadCount()) {
-                    long globalIdx = sec.generalQuadOffset() + (long) localIdx;
-                    slices.add(new CaptureRequest.BufferSliceSpec(
-                            SLICE_GENERAL_QUAD, EngineGraphResource.STATIC_GENERAL_QUADS,
-                            globalIdx * GeneralQuadLayout.BYTE_SIZE, GeneralQuadLayout.BYTE_SIZE));
-                    slices.add(new CaptureRequest.BufferSliceSpec(
-                            SLICE_GENERAL_SIDECAR, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS,
-                            globalIdx * StaticGeneralLodSidecarLayout.BYTE_SIZE,
-                            StaticGeneralLodSidecarLayout.BYTE_SIZE));
-                }
-            }
-        }
-        return slices;
     }
 
     private String finalizeReport(
@@ -361,13 +319,13 @@ public final class ClientPixelXRayService {
 
         long centerVis = vis3x3[4];
         if (snapB != null && !VisBuffer64.isSkyVis(centerVis)) {
-            populateArenaSlices(sb, centerVis, snapB);
+            PixelXRayBatchHelper.populateKeyedArenaSlices(sb, centerVis, snapB, framePipeline, assetContext);
         }
 
         PixelXRayReport gpuReport = PixelXRayAnalyzer.analyze(sb.build(), x, gpuY, expectedVp[0], expectedVp[1]);
 
         MissingGeometryTracer.CausalTraceReport traceReport = null;
-        if (cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
+        if (cpuHit != null && cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
             byte[] secOrderBytes = snapA.extraSlice(SLICE_SECTION_ORDER);
             Set<Integer> submittedSlots = secOrderBytes != null
                     ? decodeSlotSet(secOrderBytes, activeSectionSlots > 0 ? activeSectionSlots : PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS)
@@ -400,106 +358,7 @@ public final class ClientPixelXRayService {
                 x, screenY, gpuY, snapA.width(), snapA.height(), gpuReport, cpuHit, traceReport, "", patchPath);
     }
 
-    private void populateArenaSlices(PixelXRaySnapshot.Builder sb, long centerVis, CaptureSnapshot snapB) {
-        long payload40 = VisBuffer64.unpackPayload40(centerVis);
-        int streamType = PrimId.streamType40(payload40);
-        if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
-            byte[] dynBytes = snapB.extraSlice(SLICE_DYNAMIC_QUAD);
-            if (dynBytes != null && dynBytes.length >= GeneralQuadLayout.BYTE_SIZE) {
-                sb.dynamicQuad(PrimId.dynamicIndex40(payload40), decodeGeneralQuad(dynBytes));
-            }
-            return;
-        }
-        int ownerSlot = PrimId.ownerSlot40(payload40);
-        int localIdx = PrimId.localIndex40(payload40);
-        byte[] metaBytes = snapB.extraSlice(SLICE_SECTION_META);
-        if (metaBytes != null && metaBytes.length >= SectionMetaLayout.BYTE_SIZE) {
-            ByteBuffer mb = ByteBuffer.wrap(metaBytes).order(ByteOrder.LITTLE_ENDIAN);
-            SectionMetaLayout.SectionMeta sm = SectionMetaLayout.readFrom(mb, 0);
-            sb.sectionMeta(ownerSlot, new PixelXRaySnapshot.SectionMetaInfo(
-                    sm.sectionX(), sm.sectionY(), sm.sectionZ(),
-                    sm.voxelQuadOffset(), sm.voxelQuadCount(),
-                    sm.generalQuadOffset(), sm.generalQuadCount(),
-                    sm.lodAndFlags(), sm.lightGridSlot(), sm.uniformLightAndReserved()));
-            byte[] lightBytes = snapB.extraSlice(SLICE_LIGHT_GRID);
-            if (lightBytes != null && lightBytes.length >= SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION
-                    && sm.lightGridSlot() >= 0) {
-                sb.lightGrid(sm.lightGridSlot(), lightBytes);
-            }
-        }
-        byte[] biomeBytes = snapB.extraSlice(SLICE_BIOME_PALETTE);
-        if (biomeBytes != null && biomeBytes.length >= SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION) {
-            ByteBuffer bb = ByteBuffer.wrap(biomeBytes).order(ByteOrder.LITTLE_ENDIAN);
-            int[] palette = new int[256];
-            for (int i = 0; i < 256; i++) {
-                palette[i] = bb.getInt(i * 4);
-            }
-            sb.biomePalette(ownerSlot, palette);
-        }
-
-        if (streamType == PrimId.STREAM_STATIC_VOXEL_8B) {
-            byte[] qBytes = snapB.extraSlice(SLICE_VOXEL_QUAD);
-            if (qBytes != null && qBytes.length >= QuadData.BYTE_SIZE) {
-                QuadData q = QuadData.readFrom(ByteBuffer.wrap(qBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
-                sb.voxelQuad(ownerSlot, localIdx, q);
-                attachMaterialAndVariants(sb, q.materialId());
-            }
-        } else if (streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
-            byte[] gqBytes = snapB.extraSlice(SLICE_GENERAL_QUAD);
-            if (gqBytes != null && gqBytes.length >= GeneralQuadLayout.BYTE_SIZE) {
-                PixelXRaySnapshot.GeneralQuadInfo gq = decodeGeneralQuad(gqBytes);
-                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = null;
-                byte[] scBytes = snapB.extraSlice(SLICE_GENERAL_SIDECAR);
-                if (scBytes != null && scBytes.length >= StaticGeneralLodSidecarLayout.BYTE_SIZE) {
-                    sidecar = StaticGeneralLodSidecarLayout.readFrom(
-                            ByteBuffer.wrap(scBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
-                }
-                sb.staticGeneralQuad(ownerSlot, localIdx, gq, sidecar);
-                int matId = (gq.packedMeta() >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT)
-                        & GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_MASK;
-                attachMaterialAndVariants(sb, matId);
-                if ((gq.packedMeta() & GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT) != 0) {
-                    attachCutoutMask(sb, gq.packedLight() & 0xFFFF);
-                }
-            }
-        }
-    }
-
-    private void attachMaterialAndVariants(PixelXRaySnapshot.Builder sb, int matId) {
-        if (assetContext == null || matId < 0) {
-            return;
-        }
-        MaterialEntryLayout.MaterialEntry entry = assetContext.blockMaterials().entry(matId);
-        if (entry == null) {
-            return;
-        }
-        sb.material(matId, entry);
-        attachCutoutMask(sb, (entry.animAndMacroId() >>> 16) & 0xFFFF);
-        for (int i = 0; i < entry.variantCount(); i++) {
-            int varIdx = entry.variantOffset() + i;
-            MaterialVariantLayout.MaterialVariant v = assetContext.blockMaterials().variant(varIdx);
-            if (v != null) {
-                sb.materialVariant(varIdx, v);
-            }
-        }
-    }
-
-    private void attachCutoutMask(PixelXRaySnapshot.Builder sb, int maskId) {
-        if (maskId <= 0) {
-            return;
-        }
-        MacroMaskRegistry reg = framePipeline.gpuSession().registrySync().macroMaskRegistry();
-        if (reg == null || maskId > reg.size()) {
-            return;
-        }
-        try {
-            sb.macroMask(maskId, reg.getEntry(maskId));
-        } catch (IllegalArgumentException _) {
-            // Concurrent resource-pack reload cleared mask table
-        }
-    }
-
-    private static PixelXRaySnapshot.GeneralQuadInfo decodeGeneralQuad(byte[] bytes) {
+    static PixelXRaySnapshot.GeneralQuadInfo decodeGeneralQuad(byte[] bytes) {
         ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         GeneralQuadLayout.GeneralQuad gq = GeneralQuadLayout.readFrom(bb, 0);
         return new PixelXRaySnapshot.GeneralQuadInfo(
@@ -525,7 +384,7 @@ public final class ClientPixelXRayService {
                 mc, crosshairInspector, assetContext, camRelVp, cx, cy, cz, w, h, x, y, maxDist));
     }
 
-    private static long[] extractVisWindow3x3(byte[] visBytes, int w, int h, int cx, int cy) {
+    static long[] extractVisWindow3x3(byte[] visBytes, int w, int h, int cx, int cy) {
         long[] win = new long[9];
         if (visBytes == null || visBytes.length < VisBuffer64.BYTE_SIZE) {
             return win;
@@ -549,7 +408,7 @@ public final class ClientPixelXRayService {
         return win;
     }
 
-    private static float[] sampleStagePixel(
+    static float[] sampleStagePixel(
             byte[] bytes, int w, int x, int y, ComputeOutputTarget.ColorPrecision precision) {
         if (bytes == null) {
             return null;
@@ -658,7 +517,7 @@ public final class ClientPixelXRayService {
         return new int[]{0, 0};
     }
 
-    private static String errorJson(String code, String message) {
+    static String errorJson(String code, String message) {
         JsonObject out = new JsonObject();
         out.addProperty("ok", false);
         out.addProperty("errorCode", code);

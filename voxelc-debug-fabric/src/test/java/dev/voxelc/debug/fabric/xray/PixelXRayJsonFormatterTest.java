@@ -9,6 +9,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Unit tests verifying {@link PixelXRayJsonFormatter} serializes {@code gpu.lodProbe}. */
@@ -46,5 +47,23 @@ final class PixelXRayJsonFormatterTest {
         assertTrue(skyLod.get("computedMipLod").isJsonNull(), "NaN computedMipLod must serialize as JSON null");
         assertEquals("NONE", skyLod.get("mipBand").getAsString());
         assertEquals(-1, skyLod.get("clipmapLod").getAsInt());
+    }
+
+    @Test
+    void parsesBatchPixelCoordinateArraysAndObjectsAndRejectsMalformedPayloads() {
+        var coords = PixelXRayBatchHelper.parseBatchCoords(
+                JsonParser.parseString("[[640,360],{\"x\":120,\"y\":240}]").getAsJsonArray());
+        assertEquals(2, coords.size());
+        assertEquals(640, coords.get(0).x());
+        assertEquals(360, coords.get(0).y());
+        assertEquals(120, coords.get(1).x());
+        assertEquals(240, coords.get(1).y());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> PixelXRayBatchHelper.parseBatchCoords(JsonParser.parseString("[]").getAsJsonArray()));
+        assertThrows(IllegalArgumentException.class,
+                () -> PixelXRayBatchHelper.parseBatchCoords(JsonParser.parseString("[[640]]").getAsJsonArray()));
+        assertThrows(IllegalArgumentException.class,
+                () -> PixelXRayBatchHelper.parseBatchCoords(JsonParser.parseString("[{\"x\":10}]").getAsJsonArray()));
     }
 }

@@ -54,7 +54,6 @@ final class RenderGraphAtlasExporterTest {
             Map.entry("DynamicAnimFrame", "DynamicAnimFrameLayout"),
             Map.entry("SectionMeta", "SectionMetaLayout"),
             Map.entry("MacroMaskHeader", "MacroMaskHeaderLayout"),
-            Map.entry("StaticGeneralLodSidecar", "StaticGeneralLodSidecarLayout"),
             Map.entry("GeneralQuad", "GeneralQuadLayout"),
             Map.entry("ShadingUniforms", "ShadingUniformsLayout"),
             Map.entry("RasterQuad", "RasterQuadLayout"),

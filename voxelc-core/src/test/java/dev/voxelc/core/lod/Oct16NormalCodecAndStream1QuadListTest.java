@@ -1,25 +1,21 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.layout.Oct16NormalCodec;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for {@link Oct16NormalCodec} and {@link Stream1QuadList} integration with
- * {@link QuadLodBaker}, {@link HorizontalChainLodBaker}, and {@link SectionMetaLayout#computeSortedBounds}.
+ * Unit tests for {@link Oct16NormalCodec}, sidecar-free {@link Stream1QuadList}, and
+ * {@link Stream1QuadEncoder#sortBySurvivalOrder}.
  */
 final class Oct16NormalCodecAndStream1QuadListTest {
 
@@ -53,77 +49,47 @@ final class Oct16NormalCodecAndStream1QuadListTest {
     }
 
     @Test
-    void stream1QuadListEnforcesLockstepSizeInvariantAndIntegratesWithBakersAndBounds() {
-        GeneralQuadLayout.GeneralQuad protectedQuad = makeQuad(0f, false);
-        GeneralQuadLayout.GeneralQuad clutterQuad = makeQuad(1f, true);
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar clutterSidecar =
-                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(
-                                GeneralQuadLayout.CUTOUT_LOD_CLUTTER, 0, 0, 1, false, true),
-                        0);
+    void stream1QuadListAndSurvivalOrderIntegrationCleanWithoutSidecars() {
+        GeneralQuadLayout.GeneralQuad protectedQuad = makeQuad(0f, 1.0f, true);
+        GeneralQuadLayout.GeneralQuad clutterQuad = makeQuad(1f, 0.1f, false);
 
-        // Lockstep mismatch MUST throw IllegalArgumentException
-        assertThrows(IllegalArgumentException.class,
-                () -> Stream1QuadList.of(List.of(protectedQuad, clutterQuad), List.of(clutterSidecar)));
-
-        assertSame(Stream1QuadList.EMPTY, Stream1QuadList.of(List.of(), List.of()));
+        assertSame(Stream1QuadList.EMPTY, Stream1QuadList.of(List.of()));
         assertSame(Stream1QuadList.EMPTY, Stream1QuadList.builder().build());
 
-        // Builder assembles lockstep quads + sidecars in unsorted order (clutter before protected)
+        // Unsorted (clutter bucket 3 before protected bucket 0) -> computeSortedBounds reports invalid
         Stream1QuadList unsorted = Stream1QuadList.builder()
-                .add(clutterQuad, clutterSidecar)
-                .addWithoutSidecar(protectedQuad)
+                .add(clutterQuad)
+                .add(protectedQuad)
                 .build();
         assertEquals(2, unsorted.size());
-        assertFalse(unsorted.computeSortedBounds(SectionMetaLayout::stream1SurvivalBucket).valid());
+        assertFalse(unsorted.computeSortedBounds().valid());
 
-        // Survival sort via QuadLodBaker reorders both quads AND sidecars in lockstep
-        CompiledLodTable table = LodRuleCompiler.compile(
-                LodGlobalTuning.DEFAULTS,
-                Set.of(),
-                Map.of(),
-                List.of(new LodRuleSpec(
-                        "clutter_plant", true,
-                        LodRuleSpec.MatchCriteria.EMPTY.withModelPrototypes(Set.of(ModelPrototype.CROSS)),
-                        LodProfileLayout.ACTION_FAR_CULL,
-                        0, 0, 0, 96, 0, 0, null, 0, 0, 0,
-                        LodProfileLayout.PLANE_COLLAPSE_NONE, Set.of())));
-        int clutterSlot = table.resolveSlot(new CompiledLodTable.MatchInput(
-                "minecraft:short_grass", Set.of(), ModelPrototype.CROSS, "CUTOUT", false, false, 0));
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar slotSidecar =
-                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(clutterSlot, 0, 0, 1, false, true), 0);
-        Stream1QuadList unsortedForTable = Stream1QuadList.builder()
-                .add(clutterQuad, slotSidecar)
-                .addWithoutSidecar(protectedQuad)
-                .build();
-        Stream1QuadList sorted = QuadLodBaker.sortStream1BySurvivalOrder(unsortedForTable, table);
+        List<GeneralQuadLayout.GeneralQuad> mutable = new ArrayList<>(unsorted.quads());
+        Stream1QuadEncoder.sortBySurvivalOrder(mutable);
+        Stream1QuadList sorted = Stream1QuadList.of(mutable);
         assertEquals(2, sorted.size());
         assertEquals(protectedQuad, sorted.quad(0));
-        assertEquals(StaticGeneralLodSidecarLayout.EMPTY, sorted.sidecar(0));
         assertEquals(clutterQuad, sorted.quad(1));
-        assertEquals(slotSidecar, sorted.sidecar(1));
 
-        SectionMetaLayout.Stream1Bounds bounds =
-                sorted.computeSortedBounds(table::survivalBucket);
+        SectionMetaLayout.Stream1Bounds bounds = sorted.computeSortedBounds();
         assertTrue(bounds.valid());
         assertEquals(1, bounds.boundsLow() & 0xFFFF);
-        assertEquals(2, (bounds.boundsLow() >>> 16) & 0xFFFF);
-
-        // Horizontal chain bake via Stream1QuadList overload preserves lockstep size
-        Stream1QuadList chained = QuadLodBaker.bakeHorizontalChains(sorted, new int[]{11, 22}, table);
-        assertEquals(sorted.size(), chained.size());
-        assertEquals(sorted.quads(), chained.quads());
+        assertEquals(1, (bounds.boundsLow() >>> 16) & 0xFFFF);
+        assertEquals(1, bounds.boundsHigh() & 0xFFFF);
+        assertEquals(2, (bounds.boundsHigh() >>> 16) & 0xFFFF);
     }
 
-    private static GeneralQuadLayout.GeneralQuad makeQuad(float originX, boolean hasSidecar) {
+    private static GeneralQuadLayout.GeneralQuad makeQuad(float originX, float edgeLen, boolean emissiveProtect) {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, 2, false, false, hasSidecar, 0);
+                false, false, false, false, 2, false, false, 0);
+        if (emissiveProtect) {
+            meta = GeneralQuadLayout.withEmissiveProtect(meta, true);
+        }
         return new GeneralQuadLayout.GeneralQuad(
                 originX, 0f, 0f, meta,
-                1f, 0f, 0f, -1,
-                0f, 1f, 0f, 0,
+                edgeLen, 0f, 0f, -1,
+                0f, edgeLen, 0f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f,
                 0, 0);
     }

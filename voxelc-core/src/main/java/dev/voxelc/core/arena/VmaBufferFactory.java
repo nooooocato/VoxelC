@@ -8,7 +8,6 @@ import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import org.lwjgl.vulkan.VK10;
 
 import java.util.EnumMap;
@@ -122,9 +121,6 @@ public final class VmaBufferFactory {
         specs.put(ArenaPoolId.STATIC_GENERAL_QUAD,
                 new PoolSpec(ArenaPoolId.STATIC_GENERAL_QUAD,
                         (long) cfg.generalQuadCapacity() * GeneralQuadLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
-        specs.put(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR,
-                new PoolSpec(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR,
-                        (long) cfg.generalQuadCapacity() * StaticGeneralLodSidecarLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));
         specs.put(ArenaPoolId.SECTION_META,
                 new PoolSpec(ArenaPoolId.SECTION_META,
                         (long) cfg.maxSectionSlots() * SectionMetaLayout.BYTE_SIZE, STORAGE_USAGE_FLAGS));

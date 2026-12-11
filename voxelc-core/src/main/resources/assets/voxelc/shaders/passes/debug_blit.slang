@@ -254,12 +254,6 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                 let gqIdx = meta.generalQuadOffset + localIdx;
                 let gq = uStaticGeneralQuads[gqIdx];
                 dirHint = getGeneralNormalDirHint(gq);
-                let stripe = ((gq.packedMeta >> 13u) & 1u) & uint(((pixelCoord.x + pixelCoord.y) & 7u) < 2u);
-                if (stripe != 0u)
-                {
-                    let lodProfile = uStaticGeneralLodSidecars[gqIdx].lodMeta & 0xFu;
-                    ringCol = lerp(ringCol, select(lodProfile > 0u, float3(1.0), float3(0.12)), 0.55);
-                }
             }
             outRgb = ringCol * (0.55 + 0.45 * dirHintShade(dirHint));
         }
@@ -379,14 +373,11 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let hasTileRepeat = !resolved.isDynamic
                 && (resolved.gq.packedMeta & 0x800u) == 0u
                 && (resolved.gq.bakedShadeOrAux & 0xFFFFu) != 0u;
-            let hasTileSpan = !resolved.isDynamic
-                && (resolved.chainTileSpan.x > 1.0 || resolved.chainTileSpan.y > 1.0);
-            if (hasTileRepeat || hasTileSpan)
+            if (hasTileRepeat)
             {
-                let baseSpan = hasTileRepeat
-                    ? float2(float(resolved.gq.bakedShadeOrAux & 0xFFu), float((resolved.gq.bakedShadeOrAux >> 8u) & 0xFFu))
-                    : float2(1.0, 1.0);
-                let tileSpan = baseSpan * (hasTileSpan ? resolved.chainTileSpan : float2(1.0, 1.0));
+                let tileSpan = float2(
+                    float(resolved.gq.bakedShadeOrAux & 0xFFu),
+                    float((resolved.gq.bakedShadeOrAux >> 8u) & 0xFFu));
                 evalDuvDx = dUvDx * tileSpan;
                 evalDuvDy = dUvDy * tileSpan;
             }

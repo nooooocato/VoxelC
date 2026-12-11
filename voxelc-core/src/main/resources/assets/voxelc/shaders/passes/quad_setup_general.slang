@@ -141,23 +141,7 @@ void processStream1Quad(
 
     let isTriangle = isGeneralTriangle(gq);
     let materialId = getGeneralMaterialId(gq);
-    let hasSidecar = hasGeneralLodSidecar(gq);
     let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
-    let lodFlags = decodeCutoutLodFlagsWord(uFrame.tuningParams.w);
-    StaticGeneralLodSidecar sidecar;
-    sidecar.lodMeta = 0u;
-    sidecar.chainMeta = 0u;
-    if (hasSidecar)
-    {
-        sidecar = uStaticGeneralLodSidecars[globalIdx];
-    }
-    CutoutLodEvalCtx lodCtx;
-    if (!evalLodProfilePreClip(
-            lodFlags, slot, payload40.x, gq, sidecar, secOrigin, sectionElevGain,
-            quadOriginCamRel, quadEdgeU, quadEdgeV, lodCtx))
-    {
-        return;
-    }
 
     let pre = preSetupClipQuad(
         quadOriginCamRel,
@@ -168,25 +152,13 @@ void processStream1Quad(
         uFrame.timingAndClip.y,
         isTriangle);
 
-    if (!pre.valid)
+    if (!pre.valid || shouldCullSubpixelFilament(gq, pre.twiceArea))
     {
         return;
     }
 
-    let realPixelArea = max(1u, uint(ceil(abs(pre.twiceArea) * 0.5)));
-    let aabbArea = uint((pre.pixelRect.z - pre.pixelRect.x + 1) * (pre.pixelRect.w - pre.pixelRect.y + 1));
-    var effectiveLayer = renderLayer;
-    var postHoleFlags = effectiveLayer & 0x3u;
-    if (!evalLodProfilePostClip(
-            lodFlags, hasSidecar, sidecar, sectionElevGain, lodCtx, min(realPixelArea, aabbArea),
-            effectiveLayer, postHoleFlags))
-    {
-        return;
-    }
-
-    let greedySpan = hasSidecar ? getSidecarGreedySpan(sidecar) : uint2(1u, 1u);
-    let totalSpan = clamp(lodCtx.chainSpan * greedySpan, uint2(1u, 1u), uint2(16u, 16u));
-    let canStretch = isSidecarCanStretch(sidecar);
+    let totalSpan = uint2(1u, 1u);
+    let canStretch = false;
     let hiZMode = uFrame.hiZParams.x;
 
     if (tryCullQuadByHiZ(
@@ -202,7 +174,7 @@ void processStream1Quad(
         doubleSided,
         isTriangle,
         payload40,
-        effectiveLayer,
+        renderLayer,
         materialId,
         totalSpan);
 
@@ -210,21 +182,20 @@ void processStream1Quad(
     {
         return;
     }
-    setup.rasterFlags = (setup.rasterFlags & ~(0xFu << 27u)) | (postHoleFlags & (0xFu << 27u));
 
-    if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame)))
+    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame)))
     {
         rasterizeMicroQuadOpaqueHomography(setup, uFrame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }
-    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
+    else if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
     {
         enqueueMicroCutoutQuad(
             uFrame.binAndDebug.w, hiZMode, buildRasterQuadFromHomography(setup), setup.pixelRect, globalIdx, canStretch);
     }
     else
     {
-        let binLayer = effectiveLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
+        let binLayer = renderLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
         emitHomographyQuadToBin(
             uFrame.binAndDebug.w, uFrame.viewportAndTiles, hiZMode,
             setup, binLayer,

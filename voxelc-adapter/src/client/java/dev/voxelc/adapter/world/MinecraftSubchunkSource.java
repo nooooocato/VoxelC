@@ -6,7 +6,8 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
-import dev.voxelc.core.lod.QuadLodBaker;
+import dev.voxelc.core.lod.Stream1InputQuadBuffer;
+import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionExtractScratch;
 import dev.voxelc.core.meshing.SectionSnapshot;
@@ -104,7 +105,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.blockDescriptors = assetContext.blockStateDescriptors();
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector = new MinecraftSubchunkQuadCollector(
-                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.cutoutSpriteMasks());
+                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry);
         Minecraft mc = Minecraft.getInstance();
         this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
@@ -143,7 +144,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.blockDescriptors = assetContext.blockStateDescriptors();
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector.rebind(
-                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.cutoutSpriteMasks());
+                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry);
         Minecraft mc = Minecraft.getInstance();
         this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         if (this.biomePaletteCount > 1) {
@@ -282,10 +283,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 : !state.getCollisionShape(region, mutablePos).isEmpty());
         boolean volumetricCutout = modelFlagsBaked
                 ? BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.isSet(descFlags)
-                : assetContext.cutoutSpriteMasks().isVolumetricHighFillCutout(
-                        state, profile, region, mutablePos,
-                        modelSet != null ? modelSet : resolveModelSet(),
-                        cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
+                : isFallbackVolumetricCutout(state, profile);
         boolean emissiveRendering = hasDesc
                 ? BlockStateFlagBit.EMISSIVE_RENDERING.isSet(descFlags)
                 : state.emissiveRendering();
@@ -400,17 +398,9 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         boolean blocksMotion = fullSolid || (hasDescriptor
                 ? BlockStateFlagBit.BLOCKS_MOTION.isSet(descFlags)
                 : !state.getCollisionShape(region, mutablePos).isEmpty());
-        boolean volumetricCutout;
-        if (modelFlagsBaked) {
-            volumetricCutout = BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.isSet(descFlags);
-        } else {
-            if (modelSet == null) {
-                modelSet = resolveModelSet();
-            }
-            volumetricCutout = assetContext.cutoutSpriteMasks().isVolumetricHighFillCutout(
-                    state, profile, region, mutablePos, modelSet,
-                    cutoutAlphaMaskRegistry, blockSeedRandom, reusableParts);
-        }
+        boolean volumetricCutout = modelFlagsBaked
+                ? BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.isSet(descFlags)
+                : isFallbackVolumetricCutout(state, profile);
         int lodOverride = profile.cutoutLodTagOverride();
         boolean emissiveRendering = hasDescriptor
                 ? BlockStateFlagBit.EMISSIVE_RENDERING.isSet(descFlags)
@@ -515,10 +505,18 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
                 : null;
     }
 
+    private boolean isFallbackVolumetricCutout(BlockState state, BlockRenderProfile profile) {
+        return profile.streamRoute() == BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
+                && profile.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
+                && !profile.emissive()
+                && BlockStateDescriptorBaker.isFoliageCanopyBlock(state.getBlock())
+                && state.isCollisionShapeFullBlock(region, mutablePos);
+    }
+
     @Override
     public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
         reusableModelQuads.clear();
-        QuadLodBaker.InputQuadBuffer tmp = new QuadLodBaker.InputQuadBuffer(16);
+        Stream1InputQuadBuffer tmp = new Stream1InputQuadBuffer(16);
         extractStaticModelQuadsInto(x, y, z, tmp);
         for (int i = 0; i < tmp.size(); i++) {
             reusableModelQuads.add(new SubchunkExtractor.StaticModelQuad(
@@ -535,7 +533,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     @Override
-    public void extractStaticModelQuadsInto(int x, int y, int z, QuadLodBaker.InputQuadBuffer out) {
+    public void extractStaticModelQuadsInto(int x, int y, int z, Stream1InputQuadBuffer out) {
         out.clear();
         int wx = sectionPos.minBlockX() + x;
         int wy = sectionPos.minBlockY() + y;
@@ -682,7 +680,40 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     @Override
     public ModelPrototype modelPrototype(int x, int y, int z) {
         mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
-        return assetContext.modelPrototypeScanner().resolveBlockState(region.getBlockState(mutablePos));
+        BlockState state = region.getBlockState(mutablePos);
+        if (BlockStateDescriptorBaker.isGlassBlock(state.getBlock())) {
+            return ModelPrototype.CUBE_GLASS;
+        }
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        if (stateId >= 0 && stateId < blockDescriptors.size()
+                && BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.isSet(blockDescriptors.flags(stateId))) {
+            return ModelPrototype.CUBE_VOLUMETRIC;
+        }
+        return ModelPrototype.UNKNOWN;
+    }
+
+    @Override
+    public boolean isStructuralLattice(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        BlockState state = region.getBlockState(mutablePos);
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        if (stateId >= 0 && stateId < blockDescriptors.size()) {
+            return BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(blockDescriptors.flags(stateId));
+        }
+        Block block = state.getBlock();
+        return BlockStateDescriptorBaker.isStructuralLatticeBlock(
+                block, net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block));
+    }
+
+    @Override
+    public boolean isEmissiveProtect(int x, int y, int z) {
+        mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
+        BlockState state = region.getBlockState(mutablePos);
+        int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        int emission = (stateId >= 0 && stateId < blockDescriptors.size())
+                ? blockDescriptors.lightEmission(stateId)
+                : (state.getLightEmission() & 0xF);
+        return emission >= TopologicalQuadClassifier.EMISSIVE_PROTECT_MIN_LIGHT;
     }
 
     @Override

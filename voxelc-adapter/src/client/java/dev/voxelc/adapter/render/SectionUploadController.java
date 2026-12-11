@@ -271,7 +271,6 @@ final class SectionUploadController {
         ByteBuffer voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
         int generalQuadCount = packed.generalQuadCount();
         ByteBuffer generalBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer sidecarBuf = ByteBuffer.wrap(packed.generalLodSidecars()).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer lightBuf = ByteBuffer.wrap(packed.lightGrid()).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer biomeBuf = ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes())
                 .order(ByteOrder.LITTLE_ENDIAN);
@@ -327,7 +326,7 @@ final class SectionUploadController {
                                 lastFrustumPlanes, key.sx(), key.sy(), key.sz(), lastCamX, lastCamY, lastCamZ),
                         key -> chebyshevDistXz(key, camSecX, camSecZ))
                 .voxelQuads(voxelBuf, voxelQuadCount)
-                .generalQuads(generalBuf, sidecarBuf, generalQuadCount)
+                .generalQuads(generalBuf, generalQuadCount)
                 .lightGrid(lightBuf)
                 .biomePalette(biomeBuf)
                 .hasTranslucent(hasTranslucent)

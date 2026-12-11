@@ -1,12 +1,13 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.LodGlobalTuning;
+import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.lod.ModelPrototype;
-import dev.voxelc.core.lod.QuadLodBaker;
+import dev.voxelc.core.lod.Stream1InputQuadBuffer;
+import dev.voxelc.core.lod.Stream1QuadEncoder;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.Stream1SectionScratch;
 import dev.voxelc.core.lod.TopologicalQuadClassifier;
@@ -17,6 +18,7 @@ import dev.voxelc.core.meshing.VoxelCoords;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -39,6 +41,8 @@ public final class SubchunkExtractor {
 
     /** Hard 16-bit {@code PrimId.localIndex} ceiling for Stream 1 quads per section (Spec 4.2). */
     public static final int MAX_STREAM1_QUADS = 65_535;
+    static final CompiledLodTable EMPTY_LOD_TABLE = LodRuleCompiler.compile(
+            LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), List.of());
 
     /** Default packed light for missing neighbors: {@code block=0, sky=15} (Spec 4.2). */
     public static final byte DEFAULT_MISSING_LIGHT = (byte) 0xF0;
@@ -154,18 +158,6 @@ public final class SubchunkExtractor {
             int bakedShadeWord,
             int bakedLightWord
     ) {
-        /** Converts this static model quad into a pure Core {@link QuadLodBaker.InputQuad}. */
-        public QuadLodBaker.InputQuad toBakerInput() {
-            int cutoffMode = renderLayer == GeneralQuadLayout.LAYER_CUTOUT
-                    ? (emissive ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5)
-                    : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
-            return new QuadLodBaker.InputQuad(
-                    p0x, p0y, p0z, p1x, p1y, p1z, p3x, p3y, p3z,
-                    renderLayer, cutoffMode, emissive, cardinalHint,
-                    packedColor, cutoutMaskId,
-                    uvOriginU, uvOriginV, uvAxisUU, uvAxisUV, uvAxisVU, uvAxisVV,
-                    bakedShadeWord, bakedLightWord);
-        }
     }
 
     /** Reusable primitive cell sample eliminating per-voxel {@link BlockClassification} allocations. */
@@ -190,8 +182,8 @@ public final class SubchunkExtractor {
 
         List<StaticModelQuad> extractStaticModelQuads(int x, int y, int z);
 
-        /** Zero-allocation static model quad extraction directly into a reusable {@link QuadLodBaker.InputQuadBuffer}. */
-        default void extractStaticModelQuadsInto(int x, int y, int z, QuadLodBaker.InputQuadBuffer out) {
+        /** Zero-allocation static model quad extraction directly into a reusable {@link Stream1InputQuadBuffer}. */
+        default void extractStaticModelQuadsInto(int x, int y, int z, Stream1InputQuadBuffer out) {
             out.clear();
             List<StaticModelQuad> list = extractStaticModelQuads(x, y, z);
             for (int i = 0; i < list.size(); i++) {
@@ -227,12 +219,7 @@ public final class SubchunkExtractor {
         default void onOctantFullOpaque8Computed(byte octantMask8) {
         }
 
-        /**
-         * Optional native fluid quad extraction hook (e.g. delegating directly to Minecraft 26.3's
-         * {@code FluidRenderer}). Returns {@code true} if handled natively, or {@code false} to
-         * fall back to {@link FluidQuadExtractor}.
-         */
-        /** Native fluid quad + sidecar extraction directly into a lockstep {@link Stream1QuadList.Builder}. */
+        /** Native fluid quad extraction directly into a {@link Stream1QuadList.Builder}. */
         default boolean extractNativeFluidQuads(
                 int x,
                 int y,
@@ -241,38 +228,27 @@ public final class SubchunkExtractor {
                 int maxQuads
         ) {
             List<GeneralQuadLayout.GeneralQuad> tmpQuads = new ArrayList<>();
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> tmpSidecars = new ArrayList<>();
-            boolean handled = extractNativeFluidQuads(x, y, z, tmpQuads, tmpSidecars, maxQuads);
+            boolean handled = extractNativeFluidQuads(x, y, z, tmpQuads, maxQuads);
             for (int i = 0; i < tmpQuads.size() && out.size() < maxQuads; i++) {
-                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sc =
-                        i < tmpSidecars.size() ? tmpSidecars.get(i) : StaticGeneralLodSidecarLayout.EMPTY;
-                out.add(tmpQuads.get(i), sc);
+                out.add(tmpQuads.get(i));
             }
             return handled;
         }
 
-        /** Legacy list-based fluid quad + sidecar hook kept for synthetic fixture subclasses. */
+        /** List-based fluid quad hook for synthetic fixture subclasses. */
         default boolean extractNativeFluidQuads(
                 int x, int y, int z, List<GeneralQuadLayout.GeneralQuad> out, int maxQuads) {
             return false;
         }
 
-        /** Legacy list-based fluid quad + sidecar hook kept for synthetic fixture subclasses. */
-        default boolean extractNativeFluidQuads(
-                int x,
-                int y,
-                int z,
-                List<GeneralQuadLayout.GeneralQuad> out,
-                List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> outSidecars,
-                int maxQuads
-        ) {
-            boolean handled = extractNativeFluidQuads(x, y, z, out, maxQuads);
-            if (outSidecars != null) {
-                while (outSidecars.size() < out.size()) {
-                    outSidecars.add(StaticGeneralLodSidecarLayout.EMPTY);
-                }
-            }
-            return handled;
+        /** Returns {@code true} if {@code (x, y, z)} is a sub-pixel exempt structural lattice (iron bars/chains/grates/fences/walls). */
+        default boolean isStructuralLattice(int x, int y, int z) {
+            return false;
+        }
+
+        /** Returns {@code true} if {@code (x, y, z)} is emissive-protected ({@code lightEmission >= 4}). */
+        default boolean isEmissiveProtect(int x, int y, int z) {
+            return false;
         }
 
         /** Returns {@code [u0, v0, u1, v1]} block-atlas UV bounds for still {@code fluidKind}. */
@@ -285,9 +261,9 @@ public final class SubchunkExtractor {
             return resolveFluidSpriteUv(fluidKind);
         }
 
-        /** Active compiled V3 Micro-LOD runtime table (defaults to immutable classpath {@code default.json}). */
+        /** Active compiled LOD table (defaults to empty fallback rules when no custom policy is active). */
         default CompiledLodTable compiledLodTable() {
-            return MicroLodGsonLoader.defaultTable();
+            return EMPTY_LOD_TABLE;
         }
 
         /** Structural {@link ModelPrototype} scanned from {@code models/block/*.json} ({@code UNKNOWN} if synthetic). */
@@ -356,7 +332,7 @@ public final class SubchunkExtractor {
     ) {
         public ExtractedSection {
             stream1 = stream1 != null ? stream1 : Stream1QuadList.EMPTY;
-            lodTable = lodTable != null ? lodTable : MicroLodGsonLoader.defaultTable();
+            lodTable = lodTable != null ? lodTable : EMPTY_LOD_TABLE;
         }
 
         public ExtractedSection(
@@ -366,23 +342,7 @@ public final class SubchunkExtractor {
                 int buriedSolidSkippedCount,
                 int lightQueriesExecuted
         ) {
-            this(snapshot, occupancyBitmap, stream1, buriedSolidSkippedCount, lightQueriesExecuted,
-                    MicroLodGsonLoader.defaultTable());
-        }
-
-        public ExtractedSection(
-                SectionSnapshot snapshot,
-                long[] occupancyBitmap,
-                List<GeneralQuadLayout.GeneralQuad> stream1Quads,
-                List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stream1LodSidecars,
-                int buriedSolidSkippedCount,
-                int lightQueriesExecuted
-        ) {
-            this(snapshot, occupancyBitmap,
-                    (stream1LodSidecars == null || stream1LodSidecars.isEmpty())
-                            ? Stream1QuadList.ofQuadsWithoutSidecars(stream1Quads != null ? stream1Quads : List.of())
-                            : Stream1QuadList.of(stream1Quads != null ? stream1Quads : List.of(), stream1LodSidecars),
-                    buriedSolidSkippedCount, lightQueriesExecuted);
+            this(snapshot, occupancyBitmap, stream1, buriedSolidSkippedCount, lightQueriesExecuted, EMPTY_LOD_TABLE);
         }
 
         public ExtractedSection(
@@ -393,18 +353,13 @@ public final class SubchunkExtractor {
                 int lightQueriesExecuted
         ) {
             this(snapshot, occupancyBitmap,
-                    Stream1QuadList.ofQuadsWithoutSidecars(stream1Quads != null ? stream1Quads : List.of()),
+                    Stream1QuadList.of(stream1Quads != null ? stream1Quads : List.of()),
                     buriedSolidSkippedCount, lightQueriesExecuted);
         }
 
-        /** Lockstep immutable view of Stream 1 {@link GeneralQuadLayout.GeneralQuad}s. */
+        /** Immutable view of Stream 1 {@link GeneralQuadLayout.GeneralQuad}s. */
         public List<GeneralQuadLayout.GeneralQuad> stream1Quads() {
             return stream1.quads();
-        }
-
-        /** Lockstep immutable view of Stream 1 {@link StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar}s. */
-        public List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> stream1LodSidecars() {
-            return stream1.sidecars();
         }
     }
 
@@ -431,9 +386,8 @@ public final class SubchunkExtractor {
         float[] fFlowZ = new float[64];
         int fluidPaletteCount = 1;
         boolean hadAnyFluidCell;
-        final QuadLodBaker.InputQuadBuffer cellQuadBuf = new QuadLodBaker.InputQuadBuffer(32);
+        final Stream1InputQuadBuffer cellQuadBuf = new Stream1InputQuadBuffer(32);
         final Stream1QuadList.Builder stream1Builder = Stream1QuadList.builder(512);
-        int[] stream1StateHashes = new int[4096];
         int[] cellIdxScratch = new int[32];
 
         void reset() {
@@ -496,13 +450,6 @@ public final class SubchunkExtractor {
             return cellIdxScratch;
         }
 
-        void setStateHash(int index, int value) {
-            if (index >= stream1StateHashes.length) {
-                stream1StateHashes = Arrays.copyOf(stream1StateHashes, Math.max(stream1StateHashes.length * 2, index + 1));
-            }
-            stream1StateHashes[index] = value;
-        }
-
         void clearReferences() {
             stream1Builder.clear();
             cellQuadBuf.clear();
@@ -536,31 +483,25 @@ public final class SubchunkExtractor {
             int solidVoxelCount = runPass1Classify(
                     source, scratch, solidOpaque, aoSolid, lightBlocking, occupancyBitmap);
             runPass2LightGrid(source, scratch.coreScratch.cellTokens, solidOpaque, lightGrid);
-            CompiledLodTable lodTable = Objects.requireNonNullElseGet(
-                    source.compiledLodTable(), MicroLodGsonLoader::defaultTable);
+            CompiledLodTable lodTable = Objects.requireNonNullElse(source.compiledLodTable(), EMPTY_LOD_TABLE);
             boolean hasAnyFluid = runPass3Stream1(source, scratch, solidOpaque, lodTable);
             Stream1QuadList.Builder stream1Builder = scratch.stream1Builder;
             List<GeneralQuadLayout.GeneralQuad> finalQuads;
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> finalSidecars;
             if (stream1Builder.isEmpty()) {
                 finalQuads = List.of();
-                finalSidecars = List.of();
             } else {
                 List<GeneralQuadLayout.GeneralQuad> mutQuads = stream1Builder.mutableQuads();
-                List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutSidecars = stream1Builder.mutableSidecars();
-                QuadLodBaker.bakeHorizontalChains(mutQuads, mutSidecars, scratch.stream1StateHashes, lodTable);
                 if (hasAnyFluid && mutQuads.size() >= 2) {
-                    FluidQuadGreedyMerger.mergeInPlace(mutQuads, mutSidecars);
+                    FluidQuadGreedyMerger.mergeInPlace(mutQuads);
                 }
-                Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
-                QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
+                Stream1AxialGreedyMerger.mergeInPlace(mutQuads);
+                Stream1QuadEncoder.sortBySurvivalOrder(mutQuads);
                 finalQuads = mutQuads;
-                finalSidecars = mutSidecars;
             }
             SectionSnapshot snapshot = new SectionSnapshot(
                     solidOpaque, aoSolid, lightBlocking, lightGrid, biomePalette,
                     solidVoxelCount, source::resolveSolidFaceMaterial);
-            return BackgroundSectionPacker.packDirect(snapshot, finalQuads, finalSidecars, lodTable, true);
+            return BackgroundSectionPacker.packDirect(snapshot, finalQuads, true);
         } finally {
             scratch.clearReferences();
         }
@@ -574,10 +515,8 @@ public final class SubchunkExtractor {
         boolean[] volumetricCutout = scratch.volumetricCutout;
         boolean[] glassFullCube = scratch.glassFullCube;
         byte[] shellDepth = scratch.shellDepth;
-        byte[] vineRankFromTop = scratch.vineRankFromTop;
-        byte[] vineBelowCount = scratch.vineBelowCount;
         Stream1QuadList.Builder stream1Builder = scratch.stream1Builder;
-        QuadLodBaker.InputQuadBuffer cellQuadBuf = scratch.cellQuadBuf;
+        Stream1InputQuadBuffer cellQuadBuf = scratch.cellQuadBuf;
         FluidQuadExtractor.FluidFieldSource fluidSource = (fx, fy, fz) -> {
             if (fx < -1 || fx > 16 || fy < -1 || fy > 16 || fz < -1 || fz > 16) {
                 return FluidQuadExtractor.FluidCell.EMPTY;
@@ -600,17 +539,11 @@ public final class SubchunkExtractor {
                     if ((token & SectionExtractScratch.FLAG_STATIC_MODEL) != 0) {
                         source.extractStaticModelQuadsInto(x, y, z, cellQuadBuf);
                         if (!cellQuadBuf.isEmpty()) {
-                            int before = stream1Builder.size();
                             SubchunkStream1Baker.bakeStaticCellFromBuffer(
                                     source, lodTable, scratch.stream1Scratch, token, x, y, z, pIdx,
                                     blockId, blockTags, cellQuadBuf,
                                     scratch.ensureCellIdxScratch(cellQuadBuf.size()),
-                                    volumetricCutout, glassFullCube, shellDepth, solidOpaque,
-                                    vineRankFromTop, vineBelowCount, stream1Builder);
-                            int cellStateHash = source.blockStateHash(x, y, z);
-                            for (int qi = before; qi < stream1Builder.size(); qi++) {
-                                scratch.setStateHash(qi, cellStateHash);
-                            }
+                                    volumetricCutout, glassFullCube, shellDepth, solidOpaque, stream1Builder);
                         }
                     }
                     int fkOrd = (token & SectionExtractScratch.FLUID_KIND_MASK) >>> SectionExtractScratch.FLUID_KIND_SHIFT;
@@ -630,9 +563,6 @@ public final class SubchunkExtractor {
                         }
                         if (stream1Builder.size() > beforeFluid) {
                             hasAnyFluid = true;
-                            for (int fi = beforeFluid; fi < stream1Builder.size(); fi++) {
-                                scratch.setStateHash(fi, 0);
-                            }
                         }
                     }
                 }
@@ -670,8 +600,7 @@ public final class SubchunkExtractor {
 
         // Pass 3: Count buried 6-solid fast-skips & emit Stream 1 GeneralQuads (up to 65,535).
         int buriedSkipped = countBuriedSolids(solidOpaque);
-        CompiledLodTable lodTable = Objects.requireNonNullElseGet(
-                source.compiledLodTable(), MicroLodGsonLoader::defaultTable);
+        CompiledLodTable lodTable = Objects.requireNonNullElse(source.compiledLodTable(), EMPTY_LOD_TABLE);
         boolean hasAnyFluid = runPass3Stream1(source, scratch, solidOpaque, lodTable);
         Stream1QuadList.Builder stream1Builder = scratch.stream1Builder;
 
@@ -680,13 +609,11 @@ public final class SubchunkExtractor {
             stream1 = Stream1QuadList.EMPTY;
         } else {
             List<GeneralQuadLayout.GeneralQuad> mutQuads = stream1Builder.mutableQuads();
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> mutSidecars = stream1Builder.mutableSidecars();
-            QuadLodBaker.bakeHorizontalChains(mutQuads, mutSidecars, scratch.stream1StateHashes, lodTable);
             if (hasAnyFluid && mutQuads.size() >= 2) {
-                FluidQuadGreedyMerger.mergeInPlace(mutQuads, mutSidecars);
+                FluidQuadGreedyMerger.mergeInPlace(mutQuads);
             }
-            Stream1AxialGreedyMerger.mergeInPlace(mutQuads, mutSidecars, lodTable);
-            QuadLodBaker.sortStream1BySurvivalOrder(mutQuads, mutSidecars, lodTable);
+            Stream1AxialGreedyMerger.mergeInPlace(mutQuads);
+            Stream1QuadEncoder.sortBySurvivalOrder(mutQuads);
             stream1 = stream1Builder.build();
         }
 
@@ -707,7 +634,7 @@ public final class SubchunkExtractor {
     }
 
     /**
-     * Encodes a single unprotected Stream 1 static model quad via {@link QuadLodBaker}
+     * Encodes a single unprotected Stream 1 static model quad via {@link Stream1QuadEncoder}
      * (with {@code doubleSided = false} and outward CCW canonicalization for cardinal normals).
      */
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(StaticModelQuad mq) {

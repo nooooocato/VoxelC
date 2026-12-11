@@ -14,7 +14,6 @@ import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
@@ -298,14 +297,9 @@ final class PixelXRayBatchHelper {
                 } else if (streamType == PrimId.STREAM_STATIC_GENERAL_80B && localIdx < sec.generalQuadCount()) {
                     long globalIdx = sec.generalQuadOffset() + (long) localIdx;
                     String gqKey = generalQuadKey(ownerSlot, localIdx);
-                    String gsKey = generalSidecarKey(ownerSlot, localIdx);
                     out.putIfAbsent(gqKey, new CaptureRequest.BufferSliceSpec(
                             gqKey, EngineGraphResource.STATIC_GENERAL_QUADS,
                             globalIdx * GeneralQuadLayout.BYTE_SIZE, GeneralQuadLayout.BYTE_SIZE));
-                    out.putIfAbsent(gsKey, new CaptureRequest.BufferSliceSpec(
-                            gsKey, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS,
-                            globalIdx * StaticGeneralLodSidecarLayout.BYTE_SIZE,
-                            StaticGeneralLodSidecarLayout.BYTE_SIZE));
                 }
             }
         }
@@ -377,13 +371,7 @@ final class PixelXRayBatchHelper {
             byte[] gqBytes = snapB.extraSlice(generalQuadKey(ownerSlot, localIdx));
             if (gqBytes != null && gqBytes.length >= GeneralQuadLayout.BYTE_SIZE) {
                 PixelXRaySnapshot.GeneralQuadInfo gq = ClientPixelXRayService.decodeGeneralQuad(gqBytes);
-                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = null;
-                byte[] scBytes = snapB.extraSlice(generalSidecarKey(ownerSlot, localIdx));
-                if (scBytes != null && scBytes.length >= StaticGeneralLodSidecarLayout.BYTE_SIZE) {
-                    sidecar = StaticGeneralLodSidecarLayout.readFrom(
-                            ByteBuffer.wrap(scBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
-                }
-                sb.staticGeneralQuad(ownerSlot, localIdx, gq, sidecar);
+                sb.staticGeneralQuad(ownerSlot, localIdx, gq);
                 int matId = (gq.packedMeta() >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT)
                         & GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_MASK;
                 attachMaterial(sb, matId, arenaLookup, assetContext);
@@ -537,10 +525,6 @@ final class PixelXRayBatchHelper {
 
     private static String generalQuadKey(int slot, int localIdx) {
         return "gq_" + slot + "_" + localIdx;
-    }
-
-    private static String generalSidecarKey(int slot, int localIdx) {
-        return "gs_" + slot + "_" + localIdx;
     }
 
     private static String dynQuadKey(int dynIdx) {

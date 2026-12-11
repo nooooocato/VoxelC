@@ -83,7 +83,6 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
                 states, new PalettedContainerRO[27], new DataLayer[27], new DataLayer[27]);
 
         long customLookupsBefore = assetContext.custom3DModels().lookupCount();
-        long cutoutLookupsBefore = assetContext.cutoutSpriteMasks().volumetricLookupCount();
 
         MinecraftSubchunkSource source = new MinecraftSubchunkSource(SectionPos.of(0, 4, 0), snap, assetContext, null);
         SubchunkExtractor.BlockClassification stoneClass = source.classify(1, 1, 1);
@@ -94,8 +93,6 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
         assertTrue(leavesClass.volumetricCutout(), "Baked VOLUMETRIC_HIGH_FILL_CUTOUT flag must set volumetricCutout");
         assertEquals(customLookupsBefore, assetContext.custom3DModels().lookupCount(),
                 "classify() must perform 0 Custom3DModelCache CHM lookups when MODEL_FLAGS_BAKED is set");
-        assertEquals(cutoutLookupsBefore, assetContext.cutoutSpriteMasks().volumetricLookupCount(),
-                "classify() must perform 0 CutoutSpriteMaskCache volumetric CHM lookups when MODEL_FLAGS_BAKED is set");
     }
 
     @Test

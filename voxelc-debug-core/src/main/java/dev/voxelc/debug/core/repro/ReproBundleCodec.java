@@ -10,7 +10,6 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -76,7 +75,7 @@ public final class ReproBundleCodec {
             case U_FRAME -> ENTRY_U_FRAME;
             case U_SHADING -> ENTRY_U_SHADING;
             case U_SKY_CLOUD -> ENTRY_U_SKY;
-            case SECTION_ORDER, QUADS, STATIC_GENERAL_QUADS, STATIC_GENERAL_LOD_SIDECARS,
+            case SECTION_ORDER, QUADS, STATIC_GENERAL_QUADS,
                  SECTION_METAS, LIGHT_GRID_WORDS, BIOME_PALETTES -> ENTRY_SECTIONS;
             case DYNAMIC_GENERAL_QUADS -> ENTRY_DYNAMIC_QUADS;
             case MACRO_MASK_WORDS, MACRO_MASK_HEADERS -> ENTRY_CUTOUT_MASKS;
@@ -84,7 +83,7 @@ public final class ReproBundleCodec {
             case MATERIAL_VARIANTS -> ENTRY_VARIANTS;
             case BLOCK_ATLAS -> ENTRY_ATLAS_RGBA;
             // Set 0 resources synthesized deterministically on headless replay
-            case LIGHTMAP, DYNAMIC_ANIM_FRAMES, CLIPMAP_VOLUME_3D, CLIPMAP_VOLUME_3D_MAX -> null;
+            case LIGHTMAP, DYNAMIC_ANIM_FRAMES, CLIPMAP_VOLUME_3D, CLIPMAP_VOLUME_3D_MAX, RESERVED_SLOT_7 -> null;
             // Set 1 transient viewport buffers, images, and output/external targets
             case VIS_BUFFER, TILE_COUNTS, TILE_OFFSETS, TILE_CURSORS, TILE_TOTAL_COUNTS,
                  TILE_QUAD_INDICES, ACTIVE_TILE_WORK_LIST, TILE_META, RASTER_QUADS,
@@ -117,7 +116,6 @@ public final class ReproBundleCodec {
             int stream1BoundsHigh,
             List<QuadData> voxelQuads,
             List<GeneralQuadLayout.GeneralQuad> generalQuads,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars,
             byte[] lightGrid,
             int[] biomePalette
     ) {
@@ -130,11 +128,10 @@ public final class ReproBundleCodec {
                 int stream1BoundsLow,
                 List<QuadData> voxelQuads,
                 List<GeneralQuadLayout.GeneralQuad> generalQuads,
-                List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars,
                 byte[] lightGrid,
                 int[] biomePalette) {
             this(originalOwnerSlot, sectionX, sectionY, sectionZ, lodAndFlags, stream1BoundsLow, 0,
-                    voxelQuads, generalQuads, generalSidecars, lightGrid, biomePalette);
+                    voxelQuads, generalQuads, lightGrid, biomePalette);
         }
     }
 
@@ -202,7 +199,7 @@ public final class ReproBundleCodec {
                     sec.sectionX(), sec.sectionY(), sec.sectionZ(),
                     sec.lodAndFlags() | SectionMetaLayout.FLAG_ACTIVE,
                     sec.stream1BoundsLow(), sec.stream1BoundsHigh(),
-                    remappedVoxel, remappedGeneral, sec.generalSidecars(), light, biome));
+                    remappedVoxel, remappedGeneral, light, biome));
         }
 
         List<GeneralQuadLayout.GeneralQuad> remappedDyn = new ArrayList<>(raw.dynamicQuads().size());
@@ -460,7 +457,6 @@ public final class ReproBundleCodec {
         DataOutputStream dos = new DataOutputStream(zos);
         dos.writeInt(sections.size());
         ByteBuffer gqBuf = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer scBuf = ByteBuffer.allocate(StaticGeneralLodSidecarLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         for (ReproBundle.SectionSlice s : sections) {
             dos.writeInt(s.compactedSlot());
             dos.writeInt(s.originalOwnerSlot());
@@ -479,11 +475,6 @@ public final class ReproBundleCodec {
             for (GeneralQuadLayout.GeneralQuad gq : s.generalQuads()) {
                 GeneralQuadLayout.writeTo(gq, gqBuf, 0);
                 dos.write(gqBuf.array());
-            }
-            dos.writeInt(s.generalSidecars().size());
-            for (StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sc : s.generalSidecars()) {
-                StaticGeneralLodSidecarLayout.writeTo(sc, scBuf, 0);
-                dos.write(scBuf.array());
             }
             byte[] lg = s.lightGrid();
             dos.writeInt(lg.length);
@@ -505,8 +496,6 @@ public final class ReproBundleCodec {
         List<ReproBundle.SectionSlice> out = new ArrayList<>(count);
         byte[] gqRaw = new byte[GeneralQuadLayout.BYTE_SIZE];
         ByteBuffer gqBuf = ByteBuffer.wrap(gqRaw).order(ByteOrder.LITTLE_ENDIAN);
-        byte[] scRaw = new byte[StaticGeneralLodSidecarLayout.BYTE_SIZE];
-        ByteBuffer scBuf = ByteBuffer.wrap(scRaw).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < count; i++) {
             int compactedSlot = dis.readInt();
             int origSlot = dis.readInt();
@@ -528,14 +517,6 @@ public final class ReproBundleCodec {
                 dis.readFully(gqRaw);
                 gqs.add(GeneralQuadLayout.readFrom(gqBuf, 0));
             }
-            int scCount = validateCount(
-                    dis.readInt(), MAX_ELEMENT_COUNT, bais.available(),
-                    StaticGeneralLodSidecarLayout.BYTE_SIZE, "generalSidecars");
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> scs = new ArrayList<>(scCount);
-            for (int j = 0; j < scCount; j++) {
-                dis.readFully(scRaw);
-                scs.add(StaticGeneralLodSidecarLayout.readFrom(scBuf, 0));
-            }
             int lgLen = validateCount(
                     dis.readInt(), SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION, bais.available(), 1L, "lightGrid");
             byte[] lg = new byte[lgLen];
@@ -546,7 +527,7 @@ public final class ReproBundleCodec {
                 bp[j] = dis.readInt();
             }
             out.add(new ReproBundle.SectionSlice(
-                    compactedSlot, origSlot, sx, sy, sz, lodAndFlags, bLow, bHigh, vqs, gqs, scs, lg, bp));
+                    compactedSlot, origSlot, sx, sy, sz, lodAndFlags, bLow, bHigh, vqs, gqs, lg, bp));
         }
         return out;
     }

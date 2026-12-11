@@ -15,7 +15,6 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
@@ -246,7 +245,6 @@ public final class HeadlessReproRunner {
         ByteBuffer secMetaBuf = ByteBuffer.allocate(secCount * SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer vqBuf = ByteBuffer.allocate(Math.max(1, totalVq) * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer gqBuf = ByteBuffer.allocate(Math.max(1, totalGq) * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer scBuf = ByteBuffer.allocate(Math.max(1, totalGq) * StaticGeneralLodSidecarLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer lgBuf = ByteBuffer.allocate(secCount * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer bpBuf = ByteBuffer.allocate(secCount * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION).order(ByteOrder.LITTLE_ENDIAN);
 
@@ -262,10 +260,6 @@ public final class HeadlessReproRunner {
             int gqOff = gqCursor;
             for (int i = 0; i < s.generalQuads().size(); i++) {
                 GeneralQuadLayout.writeTo(s.generalQuads().get(i), gqBuf, gqCursor * GeneralQuadLayout.BYTE_SIZE);
-                if (i < s.generalSidecars().size()) {
-                    StaticGeneralLodSidecarLayout.writeTo(
-                            s.generalSidecars().get(i), scBuf, gqCursor * StaticGeneralLodSidecarLayout.BYTE_SIZE);
-                }
                 gqCursor++;
             }
             byte[] lg = s.lightGrid();
@@ -333,7 +327,6 @@ public final class HeadlessReproRunner {
         allocateAndStage(rt, ArenaPoolId.SECTION_META, secMetaBuf, usage);
         allocateAndStage(rt, ArenaPoolId.QUAD_DATA, vqBuf, usage);
         allocateAndStage(rt, ArenaPoolId.STATIC_GENERAL_QUAD, gqBuf, usage);
-        allocateAndStage(rt, ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR, scBuf, usage);
         allocateAndStage(rt, ArenaPoolId.LIGHT_GRID, lgBuf, usage);
         allocateAndStage(rt, ArenaPoolId.BIOME_PALETTE, bpBuf, usage);
         allocateAndStage(rt, ArenaPoolId.MATERIAL_TABLE, matBuf, usage);

@@ -125,9 +125,10 @@ void blitGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     float2 duvDx;
     float2 duvDy;
-    let uv = solveScreenToPlaneUv(
+    let rawUv = solveScreenToPlaneUv(
         invH.row0, invH.row1, invH.row2,
         float2(float(px) + 0.5, float(py) + 0.5), duvDx, duvDy);
+    let uv = clamp(rawUv, float2(0.0, 0.0), float2(0.9999, 0.9999));
 
     let gq = resolved.gq;
     let camRelPos = resolved.originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;

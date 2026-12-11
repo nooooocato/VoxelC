@@ -1,7 +1,6 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.compiler.api.CompileRequest;
@@ -15,7 +14,8 @@ import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.lod.CompiledLodTable;
-import dev.voxelc.core.lod.LodSlangTableGenerator;
+import dev.voxelc.core.lod.LodGlobalTuning;
+import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ComputePipelineCompilePlan;
@@ -85,11 +85,14 @@ public final class ShaderPipelineManager implements AutoCloseable {
     private final AtomicInteger reloadAttemptCount = new AtomicInteger();
     private volatile boolean closed;
 
+    private static final CompiledLodTable FALLBACK_EMPTY_LOD_TABLE =
+            LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, java.util.Set.of(), java.util.Map.of(), java.util.List.of());
+
     public ShaderPipelineManager(
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             ShaderArtifactCache artifactCache) {
-        this(compilerFactory, nanoTimeSupplier, artifactCache, MicroLodGsonLoader::defaultTable);
+        this(compilerFactory, nanoTimeSupplier, artifactCache, () -> FALLBACK_EMPTY_LOD_TABLE);
     }
 
     public ShaderPipelineManager(
@@ -196,7 +199,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 hardwareSnapshot,
                 enableCutoutAlphaMask,
                 requestedProfile,
-                MicroLodGsonLoader.defaultTable());
+                FALLBACK_EMPTY_LOD_TABLE);
     }
 
     static CompiledPipelineBundle compileAllShaders(
@@ -229,11 +232,7 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 .withTierATextures(enableTierATextures);
         BackendProfile backendProfile = plan.backendProfile();
         Map<String, String> computeMacros = plan.computeMacros();
-        CompiledLodTable effectiveLodTable = lodTable != null
-                ? lodTable
-                : MicroLodGsonLoader.defaultTable();
-        VirtualShaderOverlay profileOverlay = plan.backendOverlay()
-                .merge(LodSlangTableGenerator.generateOverlay(effectiveLodTable));
+        VirtualShaderOverlay profileOverlay = plan.backendOverlay();
         SpecializationConstants specConstants = plan.specializationConstants();
 
         LOGGER.info("VoxelC compiling {} compute passes (profile={}, macros={})",

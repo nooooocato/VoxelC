@@ -1,10 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
-import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -375,9 +372,6 @@ final class SubchunkAndFluidExtractorTest {
         assertEquals(null, MinecraftSubchunkQuadCollector.resolveEffectiveCardinalHint(
                 null, QuadDirection.SOUTH, 1f, 0f, 0f, 0f, 1f, 0f));
 
-        CompiledLodTable lodTable = MicroLodGsonLoader.defaultTable();
-        int fireSlot = lodTable.ruleNameToSlot().get("emissive_multiplane");
-
         SubchunkExtractor.BlockClassification soulFireBc = new SubchunkExtractor.BlockClassification(
                 false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
                 0xFFFFFFFF, 0f, 0f, false, 10, false, false, -1, false);
@@ -442,11 +436,6 @@ final class SubchunkAndFluidExtractorTest {
             }
 
             @Override
-            public CompiledLodTable compiledLodTable() {
-                return lodTable;
-            }
-
-            @Override
             public ModelPrototype modelPrototype(int x, int y, int z) {
                 if (x == 3 && y == 2 && z == 3) {
                     return ModelPrototype.FIRE_MULTIPLANE;
@@ -473,18 +462,14 @@ final class SubchunkAndFluidExtractorTest {
         int fireCount = 0;
         for (int i = 0; i < section.stream1().size(); i++) {
             GeneralQuadLayout.GeneralQuad q = section.stream1().quad(i);
-            StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar s = section.stream1().sidecar(i);
             if (Math.floor(q.originX()) == 3.0) {
                 fireCount++;
                 assertTrue(GeneralQuadLayout.disableDirShade(q.packedMeta()));
                 assertTrue(GeneralQuadLayout.hasBakedVertexLight(q.packedMeta()));
                 assertEquals(0x0A0A0A0A, q.auxFlags());
-                assertEquals(fireSlot, StaticGeneralLodSidecarLayout.lodProfileId(s.lodMeta()));
             } else {
                 spawnerCount++;
-                assertEquals(GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
-                        StaticGeneralLodSidecarLayout.lodProfileId(s.lodMeta()),
-                        "Spawner outer and inner faces must never be CULLED by glass_inner");
+                assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(q.packedMeta()));
             }
         }
         assertEquals(2, fireCount);

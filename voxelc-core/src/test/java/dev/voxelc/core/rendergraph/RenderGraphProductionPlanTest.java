@@ -482,9 +482,9 @@ class RenderGraphProductionPlanTest {
     }
 
     @Test
-    void worldGraphReflectsThreeSetSidecarsInSet0AndRemovesDeadTranslucentHiZ() {
-        assertEquals(7, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS.set0Binding());
-        assertEquals(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS, EngineGraphResource.bySet0Binding(7));
+    void worldGraphReservesSlot7InSet0AndRemovesDeadTranslucentHiZ() {
+        assertEquals(7, EngineGraphResource.RESERVED_SLOT_7.set0Binding());
+        assertEquals(EngineGraphResource.RESERVED_SLOT_7, EngineGraphResource.bySet0Binding(7));
 
         RenderGraph world = ProductionRenderGraphBuilder.buildWorldGraph(1920, 1080, false);
         RenderGraph.CompiledRenderGraph compiled = world.compile(1920, 1080);

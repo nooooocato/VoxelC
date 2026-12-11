@@ -63,7 +63,7 @@ public record CompiledLodTable(
     }
 
     /**
-     * Block/model facts supplied by CPU meshing or {@code QuadLodBaker} when resolving a rule.
+     * Block/model facts supplied by CPU meshing when resolving a rule.
      *
      * @param blockId     canonical registry ID (e.g. {@code "minecraft:oak_leaves"}), nullable
      * @param blockTags   normalized or raw block tags associated with the block

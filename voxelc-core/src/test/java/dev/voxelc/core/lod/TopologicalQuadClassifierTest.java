@@ -111,7 +111,7 @@ final class TopologicalQuadClassifierTest {
             int layer = (i % 3 == 0) ? GeneralQuadLayout.LAYER_CUTOUT : GeneralQuadLayout.LAYER_OPAQUE;
             int packedMeta = GeneralQuadLayout.packMeta(
                     layer, GeneralQuadLayout.ALPHA_CUTOFF_0_5, false, false, false, false,
-                    QuadDirection.UP.dir(), false, false, false, 1);
+                    QuadDirection.UP.dir(), false, false, 1);
             quads.add(x, y, z, packedMeta,
                     span, 0f, 0f, 0xFFFFFFFF,
                     0f, 0f, span, 0,

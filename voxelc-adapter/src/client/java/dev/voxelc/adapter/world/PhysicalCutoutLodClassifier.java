@@ -6,7 +6,6 @@ import dev.voxelc.core.meshing.VoxelCoords;
 /**
  * Spatial {@code 18^3} neighborhood helper computing 3-step Manhattan volumetric shell depths,
  * vertical hanging chain metrics, interior glass enclosure, and solid-backed overlay proximity.
- * All profile selection, plane pairing, and survival sorting now live in Core {@code QuadLodBaker}.
  */
 public final class PhysicalCutoutLodClassifier {
 

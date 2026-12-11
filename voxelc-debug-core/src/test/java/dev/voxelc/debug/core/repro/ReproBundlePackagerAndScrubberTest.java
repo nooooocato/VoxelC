@@ -11,7 +11,6 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -43,16 +42,12 @@ final class ReproBundlePackagerAndScrubberTest {
         QuadData vq = new QuadData(1, 2, 3, 2, 1, QuadDirection.UP, 3, 3, 3, 3, true, 335, false, 7);
         int gqMeta = GeneralQuadLayout.LAYER_CUTOUT
                 | (GeneralQuadLayout.ALPHA_CUTOFF_0_5 << 2)
-                | GeneralQuadLayout.META_HAS_LOD_SIDECAR
                 | (335 << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
         GeneralQuadLayout.GeneralQuad gq = new GeneralQuadLayout.GeneralQuad(
                 0f, 0f, 0f, gqMeta,
                 1f, 0f, 0f, 0xFFFFFFFF,
                 0f, 1f, 0f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
-                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(1, 0, 0, 42, false, true), 0);
 
         MaterialEntryLayout.MaterialEntry mat335 = new MaterialEntryLayout.MaterialEntry(
                 500, 2, MaterialEntryLayout.TINT_GRASS, MaterialEntryLayout.FLAG_EMISSIVE,
@@ -91,7 +86,7 @@ final class ReproBundlePackagerAndScrubberTest {
                 uFrame, uShading, uSky,
                 List.of(new ReproBundleCodec.RawSectionInput(
                         4147, -7, 7, -4, SectionMetaLayout.FLAG_ACTIVE, 0,
-                        List.of(vq), List.of(gq), List.of(sidecar), lightGrid, biomePalette)),
+                        List.of(vq), List.of(gq), lightGrid, biomePalette)),
                 Map.of(335, mat335),
                 Map.of(500, v500, 501, v501),
                 Map.of(9, mask9),
@@ -186,7 +181,7 @@ final class ReproBundlePackagerAndScrubberTest {
             throws Exception {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
-                false, false, false, false, 1, true, false, false, 1);
+                false, false, false, false, 1, true, false, 1);
         int packedLight = (0x1234 << 16) | GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG;
         GeneralQuadLayout.GeneralQuad translucentQuad = new GeneralQuadLayout.GeneralQuad(
                 0f, 0f, 0f, meta,
@@ -210,7 +205,7 @@ final class ReproBundlePackagerAndScrubberTest {
                 new byte[0],
                 List.of(new ReproBundleCodec.RawSectionInput(
                         0, 0, 0, 0, 0, 0, 0,
-                        List.of(), List.of(translucentQuad), List.of(),
+                        List.of(), List.of(translucentQuad),
                         new byte[SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION],
                         new int[256])),
                 Map.of(1, mat),
@@ -241,7 +236,8 @@ final class ReproBundlePackagerAndScrubberTest {
             } else if (res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.LIGHTMAP
                     || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.DYNAMIC_ANIM_FRAMES
                     || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D
-                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D_MAX) {
+                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D_MAX
+                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.RESERVED_SLOT_7) {
                 org.junit.jupiter.api.Assertions.assertNull(
                         entry, "Replay-synthesized Set 0 resource must map to null archive entry: " + res);
             } else {

@@ -3,7 +3,7 @@ package dev.voxelc.adapter.world;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.QuadLodBaker;
+import dev.voxelc.core.lod.Stream1InputQuadBuffer;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -13,6 +13,8 @@ import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -32,7 +34,6 @@ final class MinecraftSubchunkQuadCollector {
     private SectionPos sectionPos;
     private BlockAndTintGetter region;
     private MacroMaskRegistry cutoutAlphaMaskRegistry;
-    private CutoutSpriteMaskCache cutoutSpriteMasks;
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
@@ -41,20 +42,17 @@ final class MinecraftSubchunkQuadCollector {
     MinecraftSubchunkQuadCollector(
             SectionPos sectionPos,
             BlockAndTintGetter region,
-            MacroMaskRegistry cutoutAlphaMaskRegistry,
-            CutoutSpriteMaskCache cutoutSpriteMasks) {
-        rebind(sectionPos, region, cutoutAlphaMaskRegistry, cutoutSpriteMasks);
+            MacroMaskRegistry cutoutAlphaMaskRegistry) {
+        rebind(sectionPos, region, cutoutAlphaMaskRegistry);
     }
 
     void rebind(
             SectionPos sectionPos,
             BlockAndTintGetter region,
-            MacroMaskRegistry cutoutAlphaMaskRegistry,
-            CutoutSpriteMaskCache cutoutSpriteMasks) {
+            MacroMaskRegistry cutoutAlphaMaskRegistry) {
         this.sectionPos = sectionPos;
         this.region = region;
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
-        this.cutoutSpriteMasks = cutoutSpriteMasks;
         this.columnTintCache.reset();
     }
 
@@ -62,7 +60,6 @@ final class MinecraftSubchunkQuadCollector {
         this.sectionPos = null;
         this.region = null;
         this.cutoutAlphaMaskRegistry = null;
-        this.cutoutSpriteMasks = null;
         this.smoothLighter.clearLevelRef();
         this.columnTintCache.reset();
     }
@@ -143,7 +140,7 @@ final class MinecraftSubchunkQuadCollector {
         if (quads.isEmpty()) {
             return;
         }
-        QuadLodBaker.InputQuadBuffer tmp = new QuadLodBaker.InputQuadBuffer(quads.size());
+        Stream1InputQuadBuffer tmp = new Stream1InputQuadBuffer(quads.size());
         collectLitStaticQuadsInto(quads, pos, state, baseX, baseY, baseZ, dirHint,
                 foliageTint, layer, emissive, useAo, tmp);
         for (int i = 0; i < tmp.size(); i++) {
@@ -161,7 +158,7 @@ final class MinecraftSubchunkQuadCollector {
             int layer,
             boolean emissive,
             boolean useAo,
-            QuadLodBaker.InputQuadBuffer out) {
+            Stream1InputQuadBuffer out) {
         if (quads.isEmpty()) {
             return;
         }
@@ -238,8 +235,8 @@ final class MinecraftSubchunkQuadCollector {
                     float tu = duU, tv = dvU;
                     duU = duV; dvU = dvV;
                     duV = tu; dvV = tv;
-                    shadeWord = QuadLodBaker.swapCorners1And3(shadeWord);
-                    lightWord = QuadLodBaker.swapCorners1And3(lightWord);
+                    shadeWord = GeneralQuadLayout.swapCorners1And3(shadeWord);
+                    lightWord = GeneralQuadLayout.swapCorners1And3(lightWord);
                 }
             }
             QuadDirection effectiveDirHint = resolveEffectiveCardinalHint(
@@ -251,8 +248,7 @@ final class MinecraftSubchunkQuadCollector {
                 packedColor = 0xFF000000 | ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >>> 16) & 0xFF);
             }
             int quadLayer = resolveQuadRenderLayer(q, layer);
-            int cutoutMaskId = cutoutSpriteMasks.resolveCutoutMaskId(
-                    q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV, cutoutAlphaMaskRegistry);
+            int cutoutMaskId = resolveCutoutMaskId(q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV);
             out.add(
                     baseX + p0x, baseY + p0y, baseZ + p0z,
                     baseX + p1x, baseY + p1y, baseZ + p1z,
@@ -263,7 +259,36 @@ final class MinecraftSubchunkQuadCollector {
         }
     }
 
-    private static SubchunkExtractor.StaticModelQuad toStaticModelQuad(QuadLodBaker.InputQuadBuffer b, int i) {
+    private int resolveCutoutMaskId(
+            BakedQuad q,
+            int quadLayer,
+            boolean fullBright,
+            float u0, float v0, float duU, float dvU, float duV, float dvV) {
+        if (q == null || quadLayer != GeneralQuadLayout.LAYER_CUTOUT || cutoutAlphaMaskRegistry == null) {
+            return 0;
+        }
+        TextureAtlasSprite sprite = q.materialInfo().sprite();
+        if (sprite == null || sprite.contents() == null || sprite.contents().isAnimated()) {
+            return 0;
+        }
+        CutoutSpriteMaskHelper.UvOrientation orientation = CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
+                u0, v0, duU, dvU, duV, dvV,
+                sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), false);
+        if (orientation == CutoutSpriteMaskHelper.UvOrientation.NONE) {
+            return 0;
+        }
+        SpriteContents contents = sprite.contents();
+        String key = contents.name().toString();
+        int mode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
+        int id = cutoutAlphaMaskRegistry.findMaskId(key, mode);
+        if (id > 0) {
+            return id;
+        }
+        int altMode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_5 : GeneralQuadLayout.ALPHA_CUTOFF_0_1;
+        return cutoutAlphaMaskRegistry.findMaskId(key, altMode);
+    }
+
+    private static SubchunkExtractor.StaticModelQuad toStaticModelQuad(Stream1InputQuadBuffer b, int i) {
         return new SubchunkExtractor.StaticModelQuad(
                 b.p0x(i), b.p0y(i), b.p0z(i), b.p1x(i), b.p1y(i), b.p1z(i), b.p3x(i), b.p3y(i), b.p3z(i),
                 b.renderLayer(i), b.emissive(i), b.cardinalHint(i), b.packedColor(i), b.cutoutMaskId(i),

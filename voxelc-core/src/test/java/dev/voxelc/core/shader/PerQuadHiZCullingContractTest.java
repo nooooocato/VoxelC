@@ -109,7 +109,7 @@ final class PerQuadHiZCullingContractTest {
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(quadSetupGeneral.bytecode());
         Set<String> expectedQuadSetupGeneralBindings = Stream.of(
-                Stream.of("0:0", "0:3", "0:6", "0:7", "0:8"),
+                Stream.of("0:0", "0:3", "0:6", "0:8"),
                 IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
         ).flatMap(s -> s).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedQuadSetupGeneralBindings,

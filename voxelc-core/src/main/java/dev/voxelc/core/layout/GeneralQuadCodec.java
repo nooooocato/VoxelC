@@ -23,7 +23,6 @@ final class GeneralQuadCodec {
             int normalDirHint,
             boolean hasBakedVertexLight,
             boolean isTriangle,
-            boolean hasLodSidecar,
             int materialIdOrTexSlot) {
         LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 2);
         LayoutBuffers.requireRange("alphaCutoffMode", alphaCutoffMode, 0, 3);
@@ -38,7 +37,6 @@ final class GeneralQuadCodec {
                 | ((normalDirHint & 0x7) << 8)
                 | (hasBakedVertexLight ? GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT : 0)
                 | (isTriangle ? GeneralQuadLayout.META_IS_TRIANGLE : 0)
-                | (hasLodSidecar ? GeneralQuadLayout.META_HAS_LOD_SIDECAR : 0)
                 | ((materialIdOrTexSlot & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
     }
 

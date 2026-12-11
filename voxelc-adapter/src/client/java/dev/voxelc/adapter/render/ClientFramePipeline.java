@@ -7,7 +7,6 @@ import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
@@ -1338,10 +1337,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         dynamicCaptureSession.invalidateCache();
         gpuSession.registrySync().resetDynamicQuadRing();
         gpuSession.registrySync().clearOnResourceReload(frameIndex, atlasViewHandle, atlasSamplerHandle);
-        MicroLodGsonLoader.ReloadResult lodResult = assetContext.reload(null, null, null);
-        if (lodResult.requiresRemesh()) {
-            shaderManager.queueShaderReload();
-        }
+        assetContext.reload(null, gpuSession.registrySync().macroMaskRegistry());
         skyAndCloudExtractor.invalidateTextureSlots();
         resetGpuAndVisibility(false);
         LOGGER.info(

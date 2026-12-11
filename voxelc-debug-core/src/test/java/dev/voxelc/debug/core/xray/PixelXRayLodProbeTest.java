@@ -8,7 +8,6 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import org.junit.jupiter.api.Test;
 
@@ -213,7 +212,7 @@ final class PixelXRayLodProbeTest {
         PixelXRaySnapshot snap1 = new PixelXRaySnapshot.Builder(width, height, vp)
                 .visCenterOnly(vis1)
                 .sectionMeta(ownerSlot, meta)
-                .staticGeneralQuad(ownerSlot, localIdx, gq1, null)
+                .staticGeneralQuad(ownerSlot, localIdx, gq1)
                 .material(4, mat1)
                 .tierAColorPoolDims(1, new PixelXRaySnapshot.TextureDims(64, 64, 2))
                 .build();
@@ -233,7 +232,7 @@ final class PixelXRayLodProbeTest {
         PixelXRaySnapshot snapLod3 = new PixelXRaySnapshot.Builder(width, height, vp)
                 .visCenterOnly(vis1)
                 .sectionMeta(ownerSlot, metaLod3)
-                .staticGeneralQuad(ownerSlot, localIdx, gq1, null)
+                .staticGeneralQuad(ownerSlot, localIdx, gq1)
                 .material(4, mat1)
                 .tierAColorPoolDims(1, new PixelXRaySnapshot.TextureDims(64, 64, 2))
                 .build();
@@ -246,7 +245,7 @@ final class PixelXRayLodProbeTest {
         PixelXRaySnapshot snapLod3NoTex = new PixelXRaySnapshot.Builder(width, height, vp)
                 .visCenterOnly(vis1)
                 .sectionMeta(ownerSlot, metaLod3)
-                .staticGeneralQuad(ownerSlot, localIdx, gq1, null)
+                .staticGeneralQuad(ownerSlot, localIdx, gq1)
                 .material(4, mat1)
                 .build();
         PixelXRayReport repLod3NoTex = PixelXRayAnalyzer.analyze(snapLod3NoTex, 640, 360, width, height);
@@ -326,7 +325,7 @@ final class PixelXRayLodProbeTest {
         assertEquals(expectedLod, lod2Rep.lodProbe().computedMipLod(), 0.03f,
                 "sectionLod=2 must scale Stream 0 plane basis by lodScale=4 matching debug_blit.slang");
 
-        // Stream 1 quad WITHOUT META_HAS_LOD_SIDECAR must ignore any unzeroed/stale sidecar entry!
+        // Stream 1 quad with bakedShadeOrAux == 0 must keep exact base UV derivatives.
         long vis1 = VisBuffer64.pack(0.05f / 16.0f, PrimId.packStaticGeneral40(ownerSlot, localIdx));
         PixelXRaySnapshot.SectionMetaInfo sec1 = new PixelXRaySnapshot.SectionMetaInfo(
                 0, 0, -1, 0, 0, 0, 1, SectionMetaLayout.FLAG_ACTIVE, -1, 0xFF);
@@ -337,26 +336,18 @@ final class PixelXRayLodProbeTest {
                 0.0f, 4.0f, 0.0f,
                 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f,
                 noSidecarMeta, 0xFFFFFFFF, 0x00FF, 0, 0);
-        // Deliberately populate a non-zero stale sidecar with greedySpan=16x16 & profile=9
-        int staleLodMeta = StaticGeneralLodSidecarLayout.packLodMeta(9, 0, 0, 0, false, false)
-                | (15 << StaticGeneralLodSidecarLayout.GREEDY_SPAN_U_SHIFT)
-                | (15 << StaticGeneralLodSidecarLayout.GREEDY_SPAN_V_SHIFT);
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar staleSidecar =
-                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(staleLodMeta, 0);
 
         PixelXRaySnapshot noSidecarSnap = new PixelXRaySnapshot.Builder(width, height, vp)
                 .visCenterOnly(vis1)
                 .sectionMeta(ownerSlot, sec1)
-                .staticGeneralQuad(ownerSlot, localIdx, gqNoSidecar, staleSidecar)
+                .staticGeneralQuad(ownerSlot, localIdx, gqNoSidecar)
                 .material(7, mat)
                 .tierAColorPoolDims(1, new PixelXRaySnapshot.TextureDims(512, 512, 10))
                 .build();
 
         PixelXRayReport noSidecarRep = PixelXRayAnalyzer.analyze(noSidecarSnap, 640, 360, width, height);
         assertTrue(noSidecarRep.ok());
-        assertEquals(0, noSidecarRep.lodProfileId(),
-                "Non-sidecar Stream 1 quad must ignore stale sidecar lodProfileId");
-        assertEquals(expectedLod, noSidecarRep.lodProbe().computedMipLod(), 0.03f,
-                "Non-sidecar Stream 1 quad must NOT multiply UV derivatives by stale sidecar greedySpan");
+        assertEquals(0, noSidecarRep.lodProfileId());
+        assertEquals(expectedLod, noSidecarRep.lodProbe().computedMipLod(), 0.03f);
     }
 }

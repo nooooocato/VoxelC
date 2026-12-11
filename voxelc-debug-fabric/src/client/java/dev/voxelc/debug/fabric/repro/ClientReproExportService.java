@@ -15,7 +15,6 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.debug.core.capture.CaptureRequest;
@@ -199,10 +198,6 @@ public final class ClientReproExportService {
                         "gq_" + slot, EngineGraphResource.STATIC_GENERAL_QUADS,
                         (long) sec.generalQuadOffset() * GeneralQuadLayout.BYTE_SIZE,
                         gqCount * GeneralQuadLayout.BYTE_SIZE));
-                slices.add(new CaptureRequest.BufferSliceSpec(
-                        "sc_" + slot, EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS,
-                        (long) sec.generalQuadOffset() * StaticGeneralLodSidecarLayout.BYTE_SIZE,
-                        gqCount * StaticGeneralLodSidecarLayout.BYTE_SIZE));
             }
         }
         return slices;
@@ -232,14 +227,12 @@ public final class ClientReproExportService {
                             ByteBuffer.wrap(metaBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
                     List<QuadData> vqs = decodeVoxelQuads(snap2.extraSlice("vq_" + slot), mats, vars, masks);
                     List<GeneralQuadLayout.GeneralQuad> gqs = decodeGeneralQuads(snap2.extraSlice("gq_" + slot), mats, vars, masks);
-                    List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> scs =
-                            decodeSidecars(snap2.extraSlice("sc_" + slot));
                     byte[] lg = snap2.extraSlice("lg_" + slot);
                     int[] bp = decodeBiomePalette(snap2.extraSlice("bp_" + slot));
                     rawSections.add(new ReproBundleCodec.RawSectionInput(
                             slot, sm.sectionX(), sm.sectionY(), sm.sectionZ(),
                             sm.lodAndFlags(), sm.stream1BoundsLow(), sm.stream1BoundsHigh(),
-                            vqs, gqs, scs, lg, bp));
+                            vqs, gqs, lg, bp));
                 }
             }
 
@@ -308,19 +301,6 @@ public final class ClientReproExportService {
             if ((gq.packedMeta() & GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT) != 0) {
                 collectCutoutMask(gq.packedLight() & 0xFFFF, masks);
             }
-        }
-        return out;
-    }
-
-    private static List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> decodeSidecars(byte[] bytes) {
-        if (bytes == null || bytes.length < StaticGeneralLodSidecarLayout.BYTE_SIZE) {
-            return List.of();
-        }
-        int count = bytes.length / StaticGeneralLodSidecarLayout.BYTE_SIZE;
-        ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> out = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            out.add(StaticGeneralLodSidecarLayout.readFrom(bb, i * StaticGeneralLodSidecarLayout.BYTE_SIZE));
         }
         return out;
     }

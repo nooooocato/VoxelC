@@ -107,7 +107,7 @@ final class SectionUploadControllerTest {
         SubchunkExtractor.ExtractedSection ext = new SubchunkExtractor.ExtractedSection(
                 snap,
                 new long[VoxelCoords.OCCUPANCY_WORDS],
-                dev.voxelc.core.lod.Stream1QuadList.ofQuadsWithoutSidecars(List.of(gq)),
+                dev.voxelc.core.lod.Stream1QuadList.of(List.of(gq)),
                 0, 0);
 
         dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed =
@@ -156,7 +156,7 @@ final class SectionUploadControllerTest {
         var sec = arena.uploadSection(SectionUploadPayload.builder(
                         new VmaRegionArena.SectionKey(0, 1, 2), 1L, _ -> true, _ -> 0)
                 .voxelQuads(quads, 9)
-                .generalQuads(empty, null, 0)
+                .generalQuads(empty, 0)
                 .lightGrid(lightBuf)
                 .biomePalette(empty)
                 .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
@@ -182,7 +182,7 @@ final class SectionUploadControllerTest {
         arena.uploadSection(SectionUploadPayload.builder(
                         new VmaRegionArena.SectionKey(1, 1, 2), 2L, _ -> true, _ -> 0)
                 .voxelQuads(quads, 9)
-                .generalQuads(empty, null, 0)
+                .generalQuads(empty, 0)
                 .lightGrid(ByteBuffer.wrap(uniformLight).order(ByteOrder.LITTLE_ENDIAN))
                 .biomePalette(empty)
                 .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)

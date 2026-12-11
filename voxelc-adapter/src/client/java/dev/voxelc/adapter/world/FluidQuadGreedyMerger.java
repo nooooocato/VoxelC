@@ -1,7 +1,6 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.Stream1SoaBuilder;
 import dev.voxelc.core.meshing.PlanarGreedyMergeKernel;
@@ -33,11 +32,8 @@ final class FluidQuadGreedyMerger {
 
         private boolean sameFluidCell(int seedIdx, int candIdx) {
             int[] qw = activeSrc.quadWords();
-            int[] sw = activeSrc.sidecarWords();
             int qa = seedIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
             int qb = candIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
-            int sa = seedIdx * Stream1SoaBuilder.WORDS_PER_SIDECAR;
-            int sb = candIdx * Stream1SoaBuilder.WORDS_PER_SIDECAR;
             return dirCodes[seedIdx] == dirCodes[candIdx]
                     && qw[qa + Stream1SoaBuilder.W_OY] == qw[qb + Stream1SoaBuilder.W_OY]
                     && qw[qa + Stream1SoaBuilder.W_PACKED_META] == qw[qb + Stream1SoaBuilder.W_PACKED_META]
@@ -48,9 +44,7 @@ final class FluidQuadGreedyMerger {
                     && qw[qa + Stream1SoaBuilder.W_UV_AXIS_UU] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_UU]
                     && qw[qa + Stream1SoaBuilder.W_UV_AXIS_UV] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_UV]
                     && qw[qa + Stream1SoaBuilder.W_UV_AXIS_VU] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_VU]
-                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_VV] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV]
-                    && sw[sa + Stream1SoaBuilder.S_LOD_META] == sw[sb + Stream1SoaBuilder.S_LOD_META]
-                    && sw[sa + Stream1SoaBuilder.S_CHAIN_META] == sw[sb + Stream1SoaBuilder.S_CHAIN_META];
+                    && qw[qa + Stream1SoaBuilder.W_UV_AXIS_VV] == qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV];
         }
 
         private void acceptFluidRect(int seedIdx, int x, int z, int w, int h) {
@@ -71,9 +65,7 @@ final class FluidQuadGreedyMerger {
             int tiledAuxSpan = (spanU & 0xFF) | ((spanV & 0xFF) << 8);
 
             int[] qw = activeSrc.quadWords();
-            int[] sw = activeSrc.sidecarWords();
             int qb = seedIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
-            int sb = seedIdx * Stream1SoaBuilder.WORDS_PER_SIDECAR;
             outSoa.addQuad(
                     origX,
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]),
@@ -94,9 +86,7 @@ final class FluidQuadGreedyMerger {
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VU]),
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV]),
                     tiledAuxSpan,
-                    0,
-                    sw[sb + Stream1SoaBuilder.S_LOD_META],
-                    sw[sb + Stream1SoaBuilder.S_CHAIN_META]);
+                    0);
         }
     }
 
@@ -186,42 +176,33 @@ final class FluidQuadGreedyMerger {
         }
     }
 
-    /** Merges eligible flat horizontal fluid quads preserving lockstep {@link Stream1QuadList} pairing. */
+    /** Merges eligible flat horizontal fluid quads cleanly without sidecars. */
     static Stream1QuadList merge(Stream1QuadList stream1) {
         if (stream1 == null || stream1.size() < 2) {
             return stream1 != null ? stream1 : Stream1QuadList.EMPTY;
         }
         Stream1SoaBuilder soa = SCRATCH.get().inSoa;
-        soa.loadFrom(stream1.quads(), stream1.sidecars());
+        soa.loadFrom(stream1.quads());
         if (mergeSoa(soa) == 0) {
             soa.clear();
             return stream1;
         }
         List<GeneralQuadLayout.GeneralQuad> quads = new java.util.ArrayList<>(soa.size());
-        List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars =
-                new java.util.ArrayList<>(soa.size());
-        soa.writeToLists(quads, sidecars);
+        soa.writeToList(quads);
         soa.clear();
-        return Stream1QuadList.of(quads, sidecars);
+        return Stream1QuadList.of(quads);
     }
 
-    /** Convenience mutating wrapper kept for list-based unit tests. */
+    /** In-place merge delegating to {@link #mergeSoa(Stream1SoaBuilder)}. */
     static int mergeInPlace(List<GeneralQuadLayout.GeneralQuad> quads) {
-        return mergeInPlace(quads, null);
-    }
-
-    /** In-place lockstep merge delegating to {@link #mergeSoa(Stream1SoaBuilder)}. */
-    static int mergeInPlace(
-            List<GeneralQuadLayout.GeneralQuad> quads,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars) {
         if (quads == null || quads.size() < 2) {
             return 0;
         }
         Stream1SoaBuilder soa = SCRATCH.get().inSoa;
-        soa.loadFrom(quads, sidecars);
+        soa.loadFrom(quads);
         int eliminated = mergeSoa(soa);
         if (eliminated > 0) {
-            soa.writeToLists(quads, sidecars);
+            soa.writeToList(quads);
         }
         soa.clear();
         return eliminated;

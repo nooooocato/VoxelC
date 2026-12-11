@@ -415,20 +415,10 @@ public final class SectionMetaLayout {
 
     /**
      * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds
-     * {@code [p0=end(bucket0), p1=end(bucket1), p2=end(bucket2), p3=end(bucket3)]}
-     * using parallel {@code StaticGeneralLodSidecar} entries and {@code profileIdToBucket}.
-     *
-     * @param quads             Stream 1 quads partitioned in survival order
-     * @param sidecars          parallel {@code StaticGeneralLodSidecar} list (nullable when no LOD sidecars)
-     * @param profileIdToBucket maps 4-bit {@code lodProfileId} ({@code 0..15}) to survival bucket ({@code 0..4})
-     * @return monotonic prefix bounds or {@link Stream1Bounds#EMPTY} if unsorted
+     * {@code [p0=end(bucket0), p1=end(bucket1), p2=end(bucket2), p3=end(bucket3)]} directly from
+     * survival-sorted Stream 1 {@code GeneralQuad}s (sidecar-free U2b path).
      */
-    public static Stream1Bounds computeSortedBounds(
-            List<GeneralQuadLayout.GeneralQuad> quads,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> sidecars,
-            IntUnaryOperator profileIdToBucket
-    ) {
-        Objects.requireNonNull(profileIdToBucket, "profileIdToBucket");
+    public static Stream1Bounds computeSortedBounds(List<GeneralQuadLayout.GeneralQuad> quads) {
         if (quads == null || quads.isEmpty()) {
             return new Stream1Bounds(true, 0, 0);
         }
@@ -439,12 +429,7 @@ public final class SectionMetaLayout {
         int prevBucket = 0;
         int[] ends = new int[5];
         for (int i = 0; i < count; i++) {
-            GeneralQuadLayout.GeneralQuad q = quads.get(i);
-            int profileId = (GeneralQuadLayout.hasLodSidecar(q.packedMeta())
-                    && sidecars != null && i < sidecars.size())
-                    ? StaticGeneralLodSidecarLayout.lodProfileId(sidecars.get(i).lodMeta())
-                    : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
-            int bucket = Math.clamp(profileIdToBucket.applyAsInt(profileId), 0, 4);
+            int bucket = Math.clamp(stream1SurvivalBucket(quads.get(i)), 0, 4);
             if (bucket < prevBucket) {
                 return Stream1Bounds.EMPTY;
             }
@@ -458,6 +443,29 @@ public final class SectionMetaLayout {
         int low = (ends[0] & 0xFFFF) | ((ends[1] & 0xFFFF) << 16);
         int high = (ends[2] & 0xFFFF) | ((ends[3] & 0xFFFF) << 16);
         return new Stream1Bounds(true, low, high);
+    }
+
+    /** Classifies one {@link GeneralQuadLayout.GeneralQuad} into optical survival bucket {@code 0..3}. */
+    public static int stream1SurvivalBucket(GeneralQuadLayout.GeneralQuad q) {
+        int meta = q.packedMeta();
+        if (GeneralQuadLayout.isEmissiveProtect(meta)
+                || GeneralQuadLayout.disableDirShade(meta)
+                || GeneralQuadLayout.hasShellPorosityAo(meta)
+                || GeneralQuadLayout.isStructuralLattice(meta)
+                || GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
+            return 0;
+        }
+        float cx = q.edgeUY() * q.edgeVZ() - q.edgeUZ() * q.edgeVY();
+        float cy = q.edgeUZ() * q.edgeVX() - q.edgeUX() * q.edgeVZ();
+        float cz = q.edgeUX() * q.edgeVY() - q.edgeUY() * q.edgeVX();
+        float areaSq = cx * cx + cy * cy + cz * cz;
+        if (areaSq >= 0.45f * 0.45f) {
+            return 1;
+        }
+        if (areaSq >= 0.18f * 0.18f) {
+            return 2;
+        }
+        return 3;
     }
 
     /** @param lodAndFlags packed word @return LOD level in {@code [0, 7]}. */

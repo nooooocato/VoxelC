@@ -2,12 +2,14 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
+import dev.voxelc.core.lod.LodGlobalTuning;
+import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
@@ -84,13 +86,12 @@ final class SkyFluidAndStream1UnificationTest {
                 0, 0, 0,
                 0f, 0f, 1f, 1f,
                 0f, 0f, 1f, 1f,
-                MicroLodGsonLoader.defaultTable(),
+                LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), List.of()),
                 "minecraft:water", Set.of("#minecraft:water"),
                 builder, 64);
 
         Stream1QuadList built = builder.build();
         assertEquals(1, built.size());
-        assertEquals(built.quads().size(), built.sidecars().size());
 
         // Real VanillaFluidQuadBridge test: water (lightEmission=0) adjacent to a torch (blockLight=15)
         // must route to smooth LightGrid (NOT emissive) so FluidQuadGreedyMerger collapses adjacent faces.
@@ -114,8 +115,7 @@ final class SkyFluidAndStream1UnificationTest {
 
         Stream1QuadList merged = FluidQuadGreedyMerger.merge(bridgeList);
         assertEquals(1, merged.size(),
-                "Lockstep Stream1QuadList greedy merger must merge adjacent water quads even next to torch");
-        assertEquals(1, merged.sidecars().size());
+                "Stream1QuadList greedy merger must merge adjacent water quads even next to torch");
     }
 
     @Test
@@ -143,7 +143,6 @@ final class SkyFluidAndStream1UnificationTest {
         Stream1QuadList stream1 = ext.stream1();
         assertSame(Stream1QuadList.EMPTY, stream1);
         assertEquals(stream1.quads(), ext.stream1Quads());
-        assertEquals(stream1.sidecars(), ext.stream1LodSidecars());
     }
 
     @Test

@@ -20,7 +20,6 @@ import dev.voxelc.core.layout.RasterQuadLayout;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.TileMetaLayout;
 import dev.voxelc.core.layout.TileWorkItemLayout;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
@@ -205,11 +204,6 @@ final class ShaderStructLayoutParityTest {
                 "gridW", MacroMaskHeaderLayout.OFFSET_GRID_W,
                 "gridH", MacroMaskHeaderLayout.OFFSET_GRID_H,
                 "maxMipThreshold", MacroMaskHeaderLayout.OFFSET_MAX_MIP_THRESHOLD
-        ));
-
-        assertLayout("StaticGeneralLodSidecar", StaticGeneralLodSidecarLayout.BYTE_SIZE, Map.of(
-                "lodMeta", StaticGeneralLodSidecarLayout.OFFSET_LOD_META,
-                "chainMeta", StaticGeneralLodSidecarLayout.OFFSET_CHAIN_META
         ));
 
         assertLayout("GeneralQuad", GeneralQuadLayout.BYTE_SIZE, Map.ofEntries(

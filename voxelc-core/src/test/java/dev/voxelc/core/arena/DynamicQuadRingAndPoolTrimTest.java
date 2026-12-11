@@ -61,15 +61,15 @@ final class DynamicQuadRingAndPoolTrimTest {
     void vmaRegionArenaAllocatesZeroDeadOccupancyPoolAndWritesZeroReservedOffset() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         VmaRegionArena arena = new VmaRegionArena(backend, 64, 16);
-        assertEquals(11, backend.allocatedSizes().size(),
-                "Dead OCCUPANCY_BITMAP pool must not be allocated (11 active pools incl. MACRO_MASK_WORD & MACRO_MASK_HEADER)");
+        assertEquals(10, backend.allocatedSizes().size(),
+                "Dead OCCUPANCY_BITMAP & retired sidecar pools must not be allocated (10 active pools)");
 
         ByteBuffer lightGrid = ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer biome = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
         arena.uploadSection(SectionUploadPayload.builder(
                         new VmaRegionArena.SectionKey(0, 0, 0), 1L, _ -> true, _ -> 0)
                 .voxelQuads(ByteBuffer.allocate(0), 0)
-                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .generalQuads(ByteBuffer.allocate(0), 0)
                 .lightGrid(lightGrid)
                 .biomePalette(biome)
                 .build());

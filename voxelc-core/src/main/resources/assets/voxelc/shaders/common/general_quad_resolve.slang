@@ -3,13 +3,10 @@ module general_quad_resolve;
 import common.v2_types;
 import common.material_eval;
 import common.quad_math;
-import common.lod_profile_table;
-import common.chain_lod;
 import common.frame_bindings;
 
 // Shared GeneralQuad lookup, wave broadcast, translucent Stage-2 alpha metadata resolution,
-// on-demand StaticGeneralLodSidecar loading, and screen-to-plane homography inversion.
-// Reads persistent Set 0 arena buffers directly from common.frame_bindings.
+// and screen-to-plane homography inversion. Reads persistent Set 0 arena buffers directly.
 
 public interface IGeneralAlbedoSampler
 {
@@ -55,7 +52,6 @@ public struct ResolvedGeneralQuad
     public GeneralQuad gq;
     public float3 originCamRel;
     public uint lightGridSlot;
-    public uint sidecarLodMeta;
     public float2 chainTileSpan;
     public bool isDynamic;
 };
@@ -90,7 +86,6 @@ public void waveBroadcastResolvedQuad(
     resolved.isDynamic = WaveReadLaneFirst(resolved.isDynamic ? 1u : 0u) != 0u;
     resolved.originCamRel = WaveReadLaneFirst(resolved.originCamRel);
     resolved.lightGridSlot = WaveReadLaneFirst(resolved.lightGridSlot);
-    resolved.sidecarLodMeta = WaveReadLaneFirst(resolved.sidecarLodMeta);
     resolved.chainTileSpan = WaveReadLaneFirst(resolved.chainTileSpan);
     invH.row0 = WaveReadLaneFirst(invH.row0);
     invH.row1 = WaveReadLaneFirst(invH.row1);
@@ -182,35 +177,16 @@ public float sampleTranslucentAlpha<TSampler : ITranslucentAlphaSampler>(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
 }
 
-public interface IChainStretchResolvePolicy
-{
-    static const bool kEnableChainStretch;
-}
-
-public struct EnableChainStretchPolicy : IChainStretchResolvePolicy
-{
-    public static const bool kEnableChainStretch = true;
-}
-
-public struct NoChainStretchPolicy : IChainStretchResolvePolicy
-{
-    public static const bool kEnableChainStretch = false;
-}
-
-// Core GeneralQuad resolver taking explicit camera-origin vectors and scalar LOD words so
-// hot-loop callers (e.g. raster_translucent) never materialize the full 272B FrameUniforms struct.
-ResolvedGeneralQuad resolveGeneralQuadCore<TChainPolicy : IChainStretchResolvePolicy>(
+// Core GeneralQuad resolver taking explicit camera-origin vectors so hot-loop callers
+// (e.g. raster_translucent) never materialize the full 272B FrameUniforms struct.
+ResolvedGeneralQuad resolveGeneralQuadCore(
     uint2 payload40,
     int3 camSection,
-    float3 camFrac,
-    uint tuningParamsZ,
-    uint tuningParamsW,
-    TChainPolicy chainPolicy)
+    float3 camFrac)
 {
     ResolvedGeneralQuad outRes;
     let isDynamic = unpackPayloadStreamType(payload40.y) == PRIM_STREAM_DYNAMIC_GENERAL;
     outRes.isDynamic = isDynamic;
-    outRes.sidecarLodMeta = 0u;
     outRes.chainTileSpan = float2(1.0, 1.0);
     if (isDynamic)
     {
@@ -223,92 +199,31 @@ ResolvedGeneralQuad resolveGeneralQuadCore<TChainPolicy : IChainStretchResolvePo
     let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
     let meta = uSectionMetas[slot];
     let globalIdx = meta.generalQuadOffset + unpackPayloadLocalIndex(payload40.x);
-    var gq = uStaticGeneralQuads[globalIdx];
+    let gq = uStaticGeneralQuads[globalIdx];
     outRes.lightGridSlot = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
         : meta.lightGridSlot;
     let secDelta = meta.sectionCoord - camSection;
     let secOriginCamRel = float3(secDelta) * 16.0 - camFrac;
-    let baseOriginCamRel = secOriginCamRel + gq.origin;
-    outRes.originCamRel = baseOriginCamRel;
-    if (!isDynamic && hasGeneralLodSidecar(gq))
-    {
-        let sidecar = uStaticGeneralLodSidecars[globalIdx];
-        outRes.sidecarLodMeta = sidecar.lodMeta;
-        outRes.chainTileSpan = float2(getSidecarGreedySpanFromMeta(outRes.sidecarLodMeta));
-        if (TChainPolicy.kEnableChainStretch)
-        {
-            let pid = getSidecarLodProfileIdFromMeta(outRes.sidecarLodMeta);
-            let lodFlags = decodeCutoutLodFlagsWord(tuningParamsW);
-            let requiredFlags = CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL;
-            if (pid != CUTOUT_LOD_PROTECTED
-                && isSidecarCanStretch(sidecar)
-                && (lodFlags & requiredFlags) == requiredFlags)
-            {
-                let profile = getLodProfile(pid);
-                if ((profile.actionAndDist.x & (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
-                    == (LOD_ACTION_ENABLED | LOD_ACTION_CHAIN_STRETCH))
-                {
-                    let elevGain = evalSectionLodElevGain(secOriginCamRel) * decodeLodFocalGainWord(tuningParamsZ);
-                    var stretchedOriginCamRel = baseOriginCamRel;
-                    var stretchedEdgeU = gq.edgeU;
-                    var stretchedEdgeV = gq.edgeV;
-                    uint2 spanU2 = uint2(1u, 1u);
-                    if (evalChain1dLodStretch(
-                            profile, slot, gq, sidecar, elevGain, baseOriginCamRel,
-                            stretchedOriginCamRel, stretchedEdgeU, stretchedEdgeV, spanU2))
-                    {
-                        gq.origin += (stretchedOriginCamRel - baseOriginCamRel);
-                        gq.edgeU = stretchedEdgeU;
-                        gq.edgeV = stretchedEdgeV;
-                        outRes.originCamRel = stretchedOriginCamRel;
-                        outRes.chainTileSpan = min(
-                            outRes.chainTileSpan * float2(float(spanU2.x), float(spanU2.y)),
-                            float2(16.0, 16.0));
-                    }
-                }
-            }
-        }
-    }
+    outRes.originCamRel = secOriginCamRel + gq.origin;
     outRes.gq = gq;
     return outRes;
 }
 
-// Resolves a Stream 1 or Stream 2 GeneralQuad reading only minimal scalar/vec3 fields from Set 0 uFrame.
-public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
-    uint2 payload40,
-    TChainPolicy chainPolicy)
+public ResolvedGeneralQuad resolveGeneralQuadForPrim(uint2 payload40)
 {
-    uint tz = TChainPolicy.kEnableChainStretch ? uFrame.tuningParams.z : 0u;
-    uint tw = TChainPolicy.kEnableChainStretch ? uFrame.tuningParams.w : 0u;
     return resolveGeneralQuadCore(
         payload40,
         uFrame.camSectionAndSlots.xyz,
-        uFrame.camFracAndMaxDist.xyz,
-        tz,
-        tw,
-        chainPolicy);
-}
-
-// Resolves a Stream 1 or Stream 2 GeneralQuad, its camera-relative origin, its LightGrid slot,
-// and on-demand StaticGeneralLodSidecar.lodMeta + stretched chainTileSpan (triple-guarded for Stream 2 safety).
-public ResolvedGeneralQuad resolveGeneralQuadForPrim<TChainPolicy : IChainStretchResolvePolicy>(
-    uint2 payload40,
-    FrameUniforms frame,
-    TChainPolicy chainPolicy)
-{
-    return resolveGeneralQuadCore(
-        payload40,
-        frame.camSectionAndSlots.xyz,
-        frame.camFracAndMaxDist.xyz,
-        frame.tuningParams.z,
-        frame.tuningParams.w,
-        chainPolicy);
+        uFrame.camFracAndMaxDist.xyz);
 }
 
 public ResolvedGeneralQuad resolveGeneralQuadForPrim(uint2 payload40, FrameUniforms frame)
 {
-    return resolveGeneralQuadForPrim(payload40, frame, EnableChainStretchPolicy());
+    return resolveGeneralQuadCore(
+        payload40,
+        frame.camSectionAndSlots.xyz,
+        frame.camFracAndMaxDist.xyz);
 }
 
 // Single-instance GeneralQuad metadata + inverse screen homography resolution reading uFrame
@@ -318,7 +233,7 @@ public ResolvedGeneralQuad resolveGeneralQuadAndInvH(
     float2 viewportSize,
     out ScreenInvHomography outInvH)
 {
-    let resolved = resolveGeneralQuadForPrim(payload40, EnableChainStretchPolicy());
+    let resolved = resolveGeneralQuadForPrim(payload40);
     computeInvScreenHomography(
         resolved.originCamRel, resolved.gq.edgeU, resolved.gq.edgeV,
         uFrame.camRelViewProj, viewportSize,
@@ -326,16 +241,13 @@ public ResolvedGeneralQuad resolveGeneralQuadAndInvH(
     return resolved;
 }
 
-// Single-instance GeneralQuad metadata + inverse screen homography resolution.
-// Callers (e.g. blit_general) handle wave-uniform WaveActiveAllEqual(lo32) && WaveActiveAllEqual(hi8)
-// around this call so resolveGeneralQuadForPrim and computeInvScreenHomography are instantiated once.
 public ResolvedGeneralQuad resolveGeneralQuadAndInvH(
     uint2 payload40,
     FrameUniforms frame,
     float2 viewportSize,
     out ScreenInvHomography invH)
 {
-    let resolved = resolveGeneralQuadForPrim(payload40, frame, EnableChainStretchPolicy());
+    let resolved = resolveGeneralQuadForPrim(payload40, frame);
     computeInvScreenHomography(
         resolved.originCamRel, resolved.gq.edgeU, resolved.gq.edgeV,
         frame.camRelViewProj, viewportSize,

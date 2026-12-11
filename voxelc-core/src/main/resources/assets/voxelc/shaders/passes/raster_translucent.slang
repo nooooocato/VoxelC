@@ -113,7 +113,7 @@ float4 shadeKBufferQuad(
     let invH1 = uRasterQuads[quadIdx].invH_row1;
     let invH2 = uRasterQuads[quadIdx].invH_row2;
 
-    let resolved = resolveGeneralQuadForPrim(payload40, NoChainStretchPolicy());
+    let resolved = resolveGeneralQuadForPrim(payload40);
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
 

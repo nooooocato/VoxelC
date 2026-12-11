@@ -85,7 +85,9 @@ public enum EngineGraphResource {
     // -------------------------------------------------------------------------
     QUADS(ArenaPoolId.QUAD_DATA, "uQuads", 5),
     STATIC_GENERAL_QUADS(ArenaPoolId.STATIC_GENERAL_QUAD, "uStaticGeneralQuads", 6),
-    STATIC_GENERAL_LOD_SIDECARS(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR, "uStaticGeneralLodSidecars", 7),
+    RESERVED_SLOT_7("reservedSlot7", "uReservedSlot7", StorageClass.GLOBAL_EXTERNAL,
+            ResourceKind.BUFFER, VK10.VK_FORMAT_UNDEFINED, false, true, true, 7,
+            null, null, Flag.STORAGE_SSBO, null, false, false),
     SECTION_METAS(ArenaPoolId.SECTION_META, "uSectionMetas", 8),
     MACRO_MASK_WORDS(ArenaPoolId.MACRO_MASK_WORD, "uMacroMaskWords", 9),
     LIGHT_GRID_WORDS(ArenaPoolId.LIGHT_GRID, "uLightGridWords", 10),

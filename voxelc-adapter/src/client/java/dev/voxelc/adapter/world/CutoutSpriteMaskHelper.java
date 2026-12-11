@@ -4,7 +4,7 @@ import dev.voxelc.core.material.MacroMaskRegistry;
 
 /**
  * Stateless UV-alignment, animation-safety, and opaque-ratio helpers for cutout alpha masks.
- * All mutable sprite/mask caches live inside instance-scoped {@link CutoutSpriteMaskCache}.
+ * All pre-baked sprite masks live inside {@link MacroMaskRegistry}.
  */
 public final class CutoutSpriteMaskHelper {
 

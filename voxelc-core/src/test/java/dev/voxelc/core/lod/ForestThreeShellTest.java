@@ -43,7 +43,7 @@ final class ForestThreeShellTest {
         Stream1SectionScratch.MutableQuadSoa quads = new Stream1SectionScratch.MutableQuadSoa(16);
         int baseCutoutMeta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, QuadDirection.UP.dir(), false, false, false, 7);
+                false, false, false, false, QuadDirection.UP.dir(), false, false, 7);
 
         // Shell 0 quad (remains CUTOUT, zero porosity bit)
         quads.add(2f, 5f, 5f, baseCutoutMeta, 1f, 0f, 0f, 0xFFFFFFFF, 0f, 0f, 1f, 0,

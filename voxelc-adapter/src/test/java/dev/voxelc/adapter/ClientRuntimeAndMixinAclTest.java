@@ -4,7 +4,6 @@ import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.GpuRenderSession;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
@@ -12,7 +11,6 @@ import dev.voxelc.adapter.world.CutoutSpriteMaskHelper;
 import dev.voxelc.adapter.world.MinecraftSubchunkSource;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
-import dev.voxelc.adapter.world.VanillaModelPrototypeScanner;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
@@ -74,9 +72,6 @@ final class ClientRuntimeAndMixinAclTest {
             assertNotSame(rtA.resourcePackAssets(), rtB.resourcePackAssets());
             assertNotSame(rtA.resourcePackAssets().blockProfiles(), rtB.resourcePackAssets().blockProfiles());
             assertNotSame(rtA.resourcePackAssets().blockMaterials(), rtB.resourcePackAssets().blockMaterials());
-            assertNotSame(rtA.resourcePackAssets().microLodLoader(), rtB.resourcePackAssets().microLodLoader());
-            assertNotSame(rtA.resourcePackAssets().modelPrototypeScanner(), rtB.resourcePackAssets().modelPrototypeScanner());
-            assertNotSame(rtA.resourcePackAssets().cutoutSpriteMasks(), rtB.resourcePackAssets().cutoutSpriteMasks());
             assertNotSame(rtA.resourcePackAssets().blockStateLookups(), rtB.resourcePackAssets().blockStateLookups());
             assertNotSame(rtA.hostClientPort(), rtB.hostClientPort());
 
@@ -221,8 +216,10 @@ final class ClientRuntimeAndMixinAclTest {
         assertThrows(ClassNotFoundException.class,
                 () -> Class.forName("dev.voxelc.adapter.registry.VoxelCRenderWiring"));
         assertThrows(NoSuchMethodException.class, () -> BlockMaterialRegistry.class.getDeclaredMethod("shared"));
-        assertThrows(NoSuchMethodException.class, () -> MicroLodGsonLoader.class.getDeclaredMethod("shared"));
-        assertThrows(NoSuchMethodException.class, () -> VanillaModelPrototypeScanner.class.getDeclaredMethod("shared"));
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("dev.voxelc.adapter.config.MicroLodGsonLoader"));
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("dev.voxelc.adapter.world.VanillaModelPrototypeScanner"));
         assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("lastFrustumPlanes"));
         assertThrows(NoSuchFieldException.class, () -> GpuRenderSession.class.getDeclaredField("lastTwoPhaseHiZEnabled"));
         assertThrows(NoSuchFieldException.class, () -> ClientFramePipeline.class.getDeclaredField("lastObservedLevel"));
@@ -234,9 +231,7 @@ final class ClientRuntimeAndMixinAclTest {
                 SectionCompileHooks.class,
                 CutoutSpriteMaskHelper.class,
                 MinecraftSubchunkSource.class,
-                BlockMaterialRegistry.class,
-                MicroLodGsonLoader.class,
-                VanillaModelPrototypeScanner.class)) {
+                BlockMaterialRegistry.class)) {
             for (Field f : cls.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) {
                     assertTrue(Modifier.isFinal(f.getModifiers()),

@@ -33,7 +33,7 @@ class PortalBfsConservatismTest {
         return arena.uploadSection(SectionUploadPayload.builder(
                         new SectionKey(sx, sy, sz), 1L, _ -> true, _ -> 0)
                 .voxelQuads(ByteBuffer.allocate(0), 0)
-                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .generalQuads(ByteBuffer.allocate(0), 0)
                 .visibilityMask(visMask)
                 .build()
         ).sectionSlot();

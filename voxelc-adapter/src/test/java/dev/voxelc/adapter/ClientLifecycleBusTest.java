@@ -1,6 +1,5 @@
 package dev.voxelc.adapter;
 
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
@@ -112,24 +111,10 @@ final class ClientLifecycleBusTest {
     }
 
     @Test
-    void microLodChangesDuringResourceReloadQueueShaderRecompileAndPreserveParticipantOrder() {
+    void resourceReloadPreservesDeterministicParticipantOrder() {
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
         List<String> order = new ArrayList<>();
         boolean[] shaderReloadQueued = { false };
-
-        String baseJson = MicroLodGsonLoader.readClasspathDefaultJson();
-        String modifiedOverlay = """
-                {
-                  "globalTuning": {
-                    "targetMaxPixels": 12.0
-                  },
-                  "rules": [
-                    { "name": "test_custom_profile", "target": "leaves", "lodProfileId": 9 }
-                  ]
-                }
-                """;
-        List<List<String>> packFeed = new ArrayList<>();
-        packFeed.add(List.of(baseJson, modifiedOverlay));
 
         ClientLifecycleBus bus = new ClientLifecycleBus(
                 () -> 100L,
@@ -138,13 +123,8 @@ final class ClientLifecycleBusTest {
                         participant("epoch", order, _ -> {}),
                         participant("session", order, _ -> {}),
                         participant("assets", order, ctx -> {
-                            MicroLodGsonLoader.ReloadResult res = assets.reload(
-                                    ctx.resourceManager(),
-                                    _ -> packFeed.isEmpty() ? List.of(baseJson) : packFeed.removeFirst(),
-                                    null);
-                            if (res.requiresRemesh()) {
-                                ctx.markMicroLodRequiresRemesh();
-                            }
+                            assets.reload(ctx.resourceManager());
+                            ctx.markMicroLodRequiresRemesh();
                         }),
                         participant("registry", order, _ -> {}),
                         participant("shaders", order, ctx -> {
@@ -159,8 +139,7 @@ final class ClientLifecycleBusTest {
         assertEquals(
                 List.of("epoch", "session", "assets", "registry", "shaders", "extractors", "terrain"),
                 order);
-        assertTrue(shaderReloadQueued[0],
-                "MicroLodGsonLoader table change during F3+T reload must queue ShaderPipelineManager reload");
+        assertTrue(shaderReloadQueued[0]);
     }
 
     @Test

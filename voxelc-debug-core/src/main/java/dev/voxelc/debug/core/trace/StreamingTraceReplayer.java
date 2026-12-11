@@ -7,7 +7,6 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
@@ -332,7 +331,7 @@ public final class StreamingTraceReplayer {
                     .stream0Hints(uniform ? bufs.uniformHints(vq) : bufs.nonUniformHints(vq))
                     .lodLevel(lod);
             if (gq > 0) {
-                builder.generalQuads(bufs.generalSlice(gq), bufs.sidecarSlice(gq), gq);
+                builder.generalQuads(bufs.generalSlice(gq), gq);
             }
             VmaRegionArena.ResidentSection res = arena.uploadSection(builder.build());
             boolean uploaded = res != null;
@@ -401,8 +400,6 @@ public final class StreamingTraceReplayer {
                 .order(ByteOrder.LITTLE_ENDIAN);
         private final ByteBuffer generalBuf = ByteBuffer.allocate(MAX_SYNTH_GENERAL_QUADS * GeneralQuadLayout.BYTE_SIZE)
                 .order(ByteOrder.LITTLE_ENDIAN);
-        private final ByteBuffer sidecarBuf = ByteBuffer.allocate(
-                MAX_SYNTH_GENERAL_QUADS * StaticGeneralLodSidecarLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         private final ByteBuffer nonUniformLight = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
                 .order(ByteOrder.LITTLE_ENDIAN);
         private final ByteBuffer uniformLight = ByteBuffer.allocate(SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION)
@@ -426,10 +423,6 @@ public final class StreamingTraceReplayer {
 
         ByteBuffer generalSlice(int quads) {
             return generalBuf.slice(0, quads * GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        }
-
-        ByteBuffer sidecarSlice(int quads) {
-            return sidecarBuf.slice(0, quads * StaticGeneralLodSidecarLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         }
 
         ByteBuffer nonUniformLightSlice() {

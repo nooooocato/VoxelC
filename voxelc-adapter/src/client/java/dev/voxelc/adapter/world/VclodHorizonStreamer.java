@@ -49,7 +49,7 @@ public final class VclodHorizonStreamer {
     private static final BackgroundSectionPacker.PackedSectionPayload EMPTY_HORIZON_PAYLOAD =
             new BackgroundSectionPacker.PackedSectionPayload(
                     new byte[0], 0,
-                    new byte[0], new byte[0], 0,
+                    new byte[0], 0,
                     new byte[0],
                     new byte[0], 0,
                     false,

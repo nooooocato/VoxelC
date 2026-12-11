@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 /**
  * SPIR-V 1.5 contract tests verifying zero-conflict binary struct de-overloading in {@code v2_types.slang}:
  * {@code MaterialEntry} (32B), {@code MaterialVariant} (24B), {@code DynamicAnimFrame} (32B),
- * {@code GeneralQuad} (80B), {@code StaticGeneralLodSidecar} (8B), and {@code MacroMaskHeader} (16B).
+ * {@code GeneralQuad} (80B), and {@code MacroMaskHeader} (16B).
  */
 @Tag("contract")
 final class BinaryContractDeOverloadingTest {
@@ -45,7 +45,6 @@ final class BinaryContractDeOverloadingTest {
                 [[vk::binding(1, 0)]] StructuredBuffer<MaterialVariant> uVariants;
                 [[vk::binding(2, 0)]] StructuredBuffer<DynamicAnimFrame> uAnimFrames;
                 [[vk::binding(3, 0)]] StructuredBuffer<GeneralQuad> uGeneralQuads;
-                [[vk::binding(4, 0)]] StructuredBuffer<StaticGeneralLodSidecar> uSidecars;
                 [[vk::binding(5, 0)]] StructuredBuffer<MacroMaskHeader> uMacroHeaders;
                 [[vk::binding(6, 0)]] RWStructuredBuffer<uint> uOut;
 
@@ -61,7 +60,6 @@ final class BinaryContractDeOverloadingTest {
                     let anim = uAnimFrames[animSlot];
                     let gq = uGeneralQuads[idx];
                     let texHandle = resolveGeneralTexHandle(gq, uMaterials);
-                    let sidecar = uSidecars[idx];
                     let header = uMacroHeaders[macroId];
 
                     uint accum = mat.colorTexHandle
@@ -70,7 +68,7 @@ final class BinaryContractDeOverloadingTest {
                         ^ texHandle
                         ^ (isAnimLayerMode(anim) ? (getAnimLayerOffsetA(anim) + getAnimLayerOffsetB(anim)) : 0u)
                         ^ (hasBakedVertexLight(gq) ? gq.bakedShadeOrAux : gq.auxFlags)
-                        ^ (hasGeneralLodSidecar(gq) ? getSidecarLodProfileId(sidecar) : 0u)
+                        ^ (isGeneralStructuralLattice(gq) ? 0x10u : 0u)
                         ^ header.wordOffset
                         ^ header.maxMipThreshold;
                     uOut[idx] = accum;
@@ -90,7 +88,6 @@ final class BinaryContractDeOverloadingTest {
         SpirvTestAssertions.assertStructArrayStride(spirv, "MaterialVariant", 24);
         SpirvTestAssertions.assertStructArrayStride(spirv, "DynamicAnimFrame", 32);
         SpirvTestAssertions.assertStructArrayStride(spirv, "GeneralQuad", 80);
-        SpirvTestAssertions.assertStructArrayStride(spirv, "StaticGeneralLodSidecar", 8);
         SpirvTestAssertions.assertStructArrayStride(spirv, "MacroMaskHeader", 16);
     }
 }

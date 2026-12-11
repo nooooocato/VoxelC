@@ -7,14 +7,13 @@ import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Persistent device-local VMA Arena GPU buffer pools (Spec Section 2.8 + Stream 1 LOD sidecar).
+ * Persistent device-local VMA Arena GPU buffer pools (Spec Section 2.8, U2b sidecar-free).
  *
  * <p>Each pool declares both its {@code std430} element byte stride and its canonical shader
  * descriptor binding name so {@code VulkanFrameDescriptorBinder} resolves pool SSBOs from a
@@ -25,8 +24,6 @@ public enum ArenaPoolId {
     QUAD_DATA(QuadData.BYTE_SIZE, "quads"),
     /** Stream 1 static general quads (80B each). */
     STATIC_GENERAL_QUAD(GeneralQuadLayout.BYTE_SIZE, "staticGeneralQuads"),
-    /** Stream 1 parallel Micro-LOD V3 sidecar metadata (8B each, aligned with {@link #STATIC_GENERAL_QUAD}). */
-    STATIC_GENERAL_LOD_SIDECAR(StaticGeneralLodSidecarLayout.BYTE_SIZE, "staticGeneralLodSidecars"),
     /** Per-section metadata (64B each). */
     SECTION_META(SectionMetaLayout.BYTE_SIZE, "sectionMetas"),
     /** Global packed 2-bit macro-block cutout state words (4B uint32 each, Set 0 binding 9). */

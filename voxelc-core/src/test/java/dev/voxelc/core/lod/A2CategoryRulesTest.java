@@ -65,7 +65,7 @@ final class A2CategoryRulesTest {
         Stream1SectionScratch.MutableQuadSoa quads = new Stream1SectionScratch.MutableQuadSoa(4);
         int translucentMeta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
-                true, false, false, false, QuadDirection.UP.dir(), false, false, false, 2);
+                true, false, false, false, QuadDirection.UP.dir(), false, false, 2);
         // Inner CUBE_GLASS quad vs FLUID_TRANSLUCENT water quad:
         quads.add(4f, 4f, 4f, translucentMeta, 1f, 0f, 0f, 0x80FFFFFF, 0f, 0f, 1f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f, 0, 0, 0, false, (byte) Stream1SectionScratch.CLASS_GLASS_INNER);

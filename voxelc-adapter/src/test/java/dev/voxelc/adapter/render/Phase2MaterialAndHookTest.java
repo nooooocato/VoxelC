@@ -133,7 +133,7 @@ final class Phase2MaterialAndHookTest {
             arena.uploadSection(SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(1, 4, -2), 1L, _ -> true, _ -> 0)
                     .voxelQuads(ByteBuffer.allocate(8), 1)
-                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
                     .build());
 
             assertTrue(arena.isActive(0));

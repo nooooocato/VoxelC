@@ -9,7 +9,6 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -196,7 +195,6 @@ final class PixelXRayForwardDecoderTest {
         int packedMeta = GeneralQuadLayout.LAYER_CUTOUT
                 | (GeneralQuadLayout.ALPHA_CUTOFF_0_5 << 2)
                 | GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID
-                | GeneralQuadLayout.META_HAS_LOD_SIDECAR
                 | (12 << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
         PixelXRaySnapshot.GeneralQuadInfo gq = new PixelXRaySnapshot.GeneralQuadInfo(
                 -1.0f, -1.0f, 12.0f, // sec (0,0,-1) => secOrigin z = -16, +12 = -4.0
@@ -206,10 +204,6 @@ final class PixelXRayForwardDecoderTest {
                 1.0f, 0.0f,
                 0.0f, 1.0f,
                 packedMeta, 0xFFFFFFFF, 0, 0, 0);
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
-                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(5, 1, 2, 77, true, true),
-                        StaticGeneralLodSidecarLayout.packChainMeta(2, 4, 0, 19));
 
         // 16x16 MacroMaskHeader: pixel (640, 360) center (640.5, 360.5) maps to u > 0.5 (cx=8), v < 0.5 (cy=7)
         int[] maskWords = new int[MacroMaskHeaderLayout.wordCountForGrid(16, 16)];
@@ -230,7 +224,7 @@ final class PixelXRayForwardDecoderTest {
                 .cameraFrac(0.0f, 0.0f, 0.0f)
                 .visCenterOnly(vis)
                 .sectionMeta(ownerSlot, new PixelXRaySnapshot.SectionMetaInfo(0, 0, -1, 0, 0, 0, 4, SectionMetaLayout.FLAG_ACTIVE, 0xFFFFFFFF, (15 << 4) | 12))
-                .staticGeneralQuad(ownerSlot, localIdx, gq, sidecar)
+                .staticGeneralQuad(ownerSlot, localIdx, gq)
                 .material(12, mat)
                 .macroMask(1, mask)
                 .build();
@@ -238,7 +232,7 @@ final class PixelXRayForwardDecoderTest {
         PixelXRayReport r1 = PixelXRayAnalyzer.analyze(snap1, 640, 360, width, height);
         assertTrue(r1.ok(), r1.error());
         assertEquals(PrimId.STREAM_STATIC_GENERAL_80B, r1.streamType());
-        assertEquals(5, r1.lodProfileId());
+        assertEquals(0, r1.lodProfileId());
         assertEquals(MacroMaskHeaderLayout.MaskClassification.OPAQUE, r1.cutoutMaskClassification());
         assertEquals(8, r1.cutoutMaskCellX());
         assertEquals(7, r1.cutoutMaskCellY());

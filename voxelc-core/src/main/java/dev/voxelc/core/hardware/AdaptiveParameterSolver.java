@@ -332,11 +332,10 @@ public final class AdaptiveParameterSolver {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
                     33_554_432, 16_777_216, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
         } else if (vram >= VRAM_7_GIB) {
-            // 8 GB class (e.g. GTX 1070): ~1.25 GiB Arena V3 + 24 MiB ClipmapVolume3D = ~1.27 GiB << 1.8 GiB cap.
-            // U2 Phase 1 resizes BIOME_PALETTE 128 -> 64 MiB (65,536 slots) while keeping 32M VOXEL_QUADS (256 MiB)
-            // and reserving >= 64 MiB headroom for U3.5 ahead of U2 Phase 3's 64 MiB sidecar retirement.
+            // 8 GB class (e.g. GTX 1070): finalized VOXEL_QUADS 192 MiB (25,165,824 slots) +
+            // BIOME_PALETTE 64 MiB + retired 64 MiB sidecar -> >= 64 MiB U3.5 reserve under 1.8 GiB cap.
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    33_554_432, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 65_536);
+                    25_165_824, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 65_536);
         } else {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
                     4_194_304, 1_048_576, 65_536, 8_192, 32_768);

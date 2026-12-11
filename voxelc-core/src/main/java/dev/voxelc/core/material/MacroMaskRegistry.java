@@ -35,6 +35,15 @@ public final class MacroMaskRegistry {
     private int dirtyWordStart;
     private int lastWrittenWordEnd;
 
+    /** Returns an already-registered 1-based {@code macroMaskId} for {@code (spriteKey, alphaCutoffMode)}, or {@code 0}. */
+    public int findMaskId(String spriteKey, int alphaCutoffMode) {
+        if (spriteKey == null || spriteKey.isEmpty()) {
+            return 0;
+        }
+        Integer existing = keyToId.get(new SpriteMaskKey(spriteKey, alphaCutoffMode));
+        return existing != null ? existing : 0;
+    }
+
     /**
      * Registers or returns an existing 1-based {@code macroMaskId} using the default {@code 8x8}
      * cell size and {@code maxMipThreshold = 1}.

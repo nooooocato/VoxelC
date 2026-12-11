@@ -2,7 +2,6 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.LodProfileLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -80,11 +79,8 @@ public final class Stream1LodClassAudit {
         Arrays.fill(counts, base, base + CLASS_COUNT, 0);
 
         ByteBuffer gqBuf = payload.generalQuads();
-        ByteBuffer scBuf = payload.generalLodSidecars();
         int gqPos = gqBuf != null ? gqBuf.position() : 0;
         int gqLim = gqBuf != null ? gqBuf.limit() : 0;
-        int scPos = scBuf != null ? scBuf.position() : 0;
-        int scLim = scBuf != null ? scBuf.limit() : 0;
 
         for (int i = 0; i < gqCount; i++) {
             int gqOff = gqPos + i * GeneralQuadLayout.BYTE_SIZE;
@@ -93,16 +89,23 @@ public final class Stream1LodClassAudit {
                 break;
             }
             int packedMeta = gqBuf.getInt(gqOff + GeneralQuadLayout.OFFSET_PACKED_META);
-            int lodClass = GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
-            if (GeneralQuadLayout.hasLodSidecar(packedMeta) && scBuf != null) {
-                int scOff = scPos + i * StaticGeneralLodSidecarLayout.BYTE_SIZE;
-                if (scOff + StaticGeneralLodSidecarLayout.BYTE_SIZE <= scLim) {
-                    int lodMeta = scBuf.getInt(scOff + StaticGeneralLodSidecarLayout.OFFSET_LOD_META);
-                    lodClass = StaticGeneralLodSidecarLayout.lodProfileId(lodMeta);
-                }
-            }
+            int lodClass = classifyPackedMeta(packedMeta);
             counts[base + lodClass]++;
         }
+    }
+
+    private static int classifyPackedMeta(int packedMeta) {
+        if (GeneralQuadLayout.hasShellPorosityAo(packedMeta)) {
+            return GeneralQuadLayout.CUTOUT_LOD_SHELL_1;
+        }
+        int layer = GeneralQuadLayout.renderLayer(packedMeta);
+        if (layer == GeneralQuadLayout.LAYER_CUTOUT) {
+            return GeneralQuadLayout.CUTOUT_LOD_SHELL_0;
+        }
+        if (layer == GeneralQuadLayout.LAYER_TRANSLUCENT) {
+            return GeneralQuadLayout.LOD_PROFILE_FLUID_WATER;
+        }
+        return GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
     }
 
     void removeSection(int primarySlot) {

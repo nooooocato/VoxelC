@@ -15,10 +15,9 @@ import common.sky_types;
 // Global external dynamic stream buffer (4)
 [[vk::binding(4, 0)]]  public StructuredBuffer<GeneralQuad> uDynamicGeneralQuads;
 
-// Persistent ArenaPoolId buffers (5..15, matching 5 + ArenaPoolId.ordinal())
+// Persistent ArenaPoolId buffers (5..15; slot 7 reserved with 64B fallbackStorageBuffer)
 [[vk::binding(5, 0)]]  public StructuredBuffer<QuadData> uQuads;
 [[vk::binding(6, 0)]]  public StructuredBuffer<GeneralQuad> uStaticGeneralQuads;
-[[vk::binding(7, 0)]]  public StructuredBuffer<StaticGeneralLodSidecar> uStaticGeneralLodSidecars;
 [[vk::binding(8, 0)]]  public StructuredBuffer<SectionMeta> uSectionMetas;
 [[vk::binding(9, 0)]]  public StructuredBuffer<uint> uMacroMaskWords;
 [[vk::binding(10, 0)]] public StructuredBuffer<uint> uLightGridWords;

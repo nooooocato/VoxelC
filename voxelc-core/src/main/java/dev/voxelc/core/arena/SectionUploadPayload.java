@@ -16,7 +16,6 @@ import java.util.function.ToIntFunction;
  * @param voxelQuads         Stream 0 packed {@code QuadData} buffer
  * @param voxelQuadCount     number of Stream 0 voxel quads
  * @param generalQuads       Stream 1 packed {@code GeneralQuad} buffer
- * @param generalLodSidecars optional Stream 1 packed {@code StaticGeneralLodSidecar} buffer
  * @param generalQuadCount   number of Stream 1 static general quads
  * @param lightGrid          optional 5,832B padded section light grid
  * @param biomePalette       optional biome palette words
@@ -33,7 +32,6 @@ public record SectionUploadPayload(
         ByteBuffer voxelQuads,
         int voxelQuadCount,
         ByteBuffer generalQuads,
-        ByteBuffer generalLodSidecars,
         int generalQuadCount,
         ByteBuffer lightGrid,
         ByteBuffer biomePalette,
@@ -68,7 +66,6 @@ public record SectionUploadPayload(
             ByteBuffer voxelQuads,
             int voxelQuadCount,
             ByteBuffer generalQuads,
-            ByteBuffer generalLodSidecars,
             int generalQuadCount,
             ByteBuffer lightGrid,
             ByteBuffer biomePalette,
@@ -81,7 +78,7 @@ public record SectionUploadPayload(
             SectionMetaLayout.Stream0LayoutHints stream0Hints,
             int lodLevel
     ) {
-        this(key, voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
+        this(key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
                 lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                 visibilityMask, stream1Bounds, stream0Hints, lodLevel, 0);
     }
@@ -92,7 +89,6 @@ public record SectionUploadPayload(
             ByteBuffer voxelQuads,
             int voxelQuadCount,
             ByteBuffer generalQuads,
-            ByteBuffer generalLodSidecars,
             int generalQuadCount,
             ByteBuffer lightGrid,
             ByteBuffer biomePalette,
@@ -104,7 +100,7 @@ public record SectionUploadPayload(
             SectionMetaLayout.Stream1Bounds stream1Bounds,
             SectionMetaLayout.Stream0LayoutHints stream0Hints
     ) {
-        this(key, voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
+        this(key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
                 lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                 visibilityMask, stream1Bounds, stream0Hints, 0, 0);
     }
@@ -128,7 +124,6 @@ public record SectionUploadPayload(
         private ByteBuffer voxelQuads;
         private int voxelQuadCount;
         private ByteBuffer generalQuads;
-        private ByteBuffer generalLodSidecars;
         private int generalQuadCount;
         private ByteBuffer lightGrid;
         private ByteBuffer biomePalette;
@@ -157,9 +152,8 @@ public record SectionUploadPayload(
             return this;
         }
 
-        public Builder generalQuads(ByteBuffer quads, ByteBuffer sidecars, int count) {
+        public Builder generalQuads(ByteBuffer quads, int count) {
             this.generalQuads = quads;
-            this.generalLodSidecars = sidecars;
             this.generalQuadCount = count;
             return this;
         }
@@ -207,7 +201,7 @@ public record SectionUploadPayload(
         public SectionUploadPayload build() {
             return new SectionUploadPayload(
                     key, voxelQuads, voxelQuadCount,
-                    generalQuads, generalLodSidecars, generalQuadCount,
+                    generalQuads, generalQuadCount,
                     lightGrid, biomePalette,
                     hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                     visibilityMask, stream1Bounds, stream0Hints,

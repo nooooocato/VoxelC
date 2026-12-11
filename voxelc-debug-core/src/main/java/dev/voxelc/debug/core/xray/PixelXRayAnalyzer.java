@@ -9,7 +9,6 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,8 +21,7 @@ import java.util.Objects;
  * clip Y; call {@link #analyzeTopLeft} when passing top-left screen coordinates for OpenGL/Renderpearl
  * Y-up projection matrices), reconstructs hit world coordinates and UV using the exact GPU inverse
  * screen homography from {@code quad_math.slang}, and resolves Arena/Dynamic geometry, Material/Variant/Tier
- * handles, {@code MacroMaskHeader} 2-bit cell, {@code LightGrid}, {@code BiomePalette}, and
- * {@code StaticGeneralLodSidecar}.
+ * handles, {@code MacroMaskHeader} 2-bit cell, {@code LightGrid}, and {@code BiomePalette}.
  */
 public final class PixelXRayAnalyzer {
 
@@ -285,12 +283,7 @@ public final class PixelXRayAnalyzer {
                 ? GpuScreenHomographyMath.sampleMacroMask(snap.cutoutMask(maskId), solved.u(), solved.v())
                 : new GpuScreenHomographyMath.CutoutMaskSample(-1, -1, -1, MacroMaskHeaderLayout.MaskClassification.INDETERMINATE);
 
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = GeneralQuadLayout.hasLodSidecar(gq.packedMeta())
-                ? snap.staticSidecar(ownerSlot, localIdx)
-                : null;
-        int lodProfileId = sidecar != null
-                ? (sidecar.lodMeta() & StaticGeneralLodSidecarLayout.LOD_PROFILE_MASK)
-                : 0;
+        int lodProfileId = 0;
 
         float spanU = 1.0f;
         float spanV = 1.0f;
@@ -298,14 +291,6 @@ public final class PixelXRayAnalyzer {
         if (useSmoothLightGrid && (gq.bakedShadeOrAux() & 0xFFFF) != 0) {
             spanU *= (gq.bakedShadeOrAux() & 0xFF);
             spanV *= ((gq.bakedShadeOrAux() >>> 8) & 0xFF);
-        }
-        if (sidecar != null) {
-            int greedyU = ((sidecar.lodMeta() >>> StaticGeneralLodSidecarLayout.GREEDY_SPAN_U_SHIFT)
-                    & StaticGeneralLodSidecarLayout.GREEDY_SPAN_MASK) + 1;
-            int greedyV = ((sidecar.lodMeta() >>> StaticGeneralLodSidecarLayout.GREEDY_SPAN_V_SHIFT)
-                    & StaticGeneralLodSidecarLayout.GREEDY_SPAN_MASK) + 1;
-            spanU *= greedyU;
-            spanV *= greedyV;
         }
         float evalDuDx = solved.duDx() * spanU;
         float evalDvDx = solved.dvDx() * spanV;

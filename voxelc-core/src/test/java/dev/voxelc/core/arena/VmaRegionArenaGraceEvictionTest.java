@@ -23,7 +23,7 @@ class VmaRegionArenaGraceEvictionTest {
                         _ -> true,
                         k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                 .voxelQuads(ByteBuffer.allocate(0), 0)
-                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .generalQuads(ByteBuffer.allocate(0), 0)
                 .build());
     }
 
@@ -119,7 +119,7 @@ class VmaRegionArenaGraceEvictionTest {
                             _ -> true,
                             k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                     .voxelQuads(ByteBuffer.allocate(0), 0)
-                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
                     .lodLevel(1)
                     .build());
 

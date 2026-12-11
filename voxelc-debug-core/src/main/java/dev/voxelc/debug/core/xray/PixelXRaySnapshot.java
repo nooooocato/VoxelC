@@ -4,7 +4,6 @@ import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -74,7 +73,6 @@ public final class PixelXRaySnapshot {
     private final Map<Integer, SectionMetaInfo> sectionMetas;
     private final Map<StaticPrimKey, QuadData> voxelQuads;
     private final Map<StaticPrimKey, GeneralQuadInfo> staticGeneralQuads;
-    private final Map<StaticPrimKey, StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> staticSidecars;
     private final Map<Integer, GeneralQuadInfo> dynamicQuads;
     private final Map<Integer, MaterialEntryLayout.MaterialEntry> materials;
     private final Map<Integer, MaterialVariantLayout.MaterialVariant> materialVariants;
@@ -100,7 +98,6 @@ public final class PixelXRaySnapshot {
         this.sectionMetas = Map.copyOf(b.sectionMetas);
         this.voxelQuads = Map.copyOf(b.voxelQuads);
         this.staticGeneralQuads = Map.copyOf(b.staticGeneralQuads);
-        this.staticSidecars = Map.copyOf(b.staticSidecars);
         this.dynamicQuads = Map.copyOf(b.dynamicQuads);
         this.materials = Map.copyOf(b.materials);
         this.materialVariants = Map.copyOf(b.materialVariants);
@@ -130,9 +127,6 @@ public final class PixelXRaySnapshot {
     public SectionMetaInfo sectionMeta(int ownerSlot) { return sectionMetas.get(ownerSlot); }
     public QuadData voxelQuad(int ownerSlot, int localIdx) { return voxelQuads.get(new StaticPrimKey(ownerSlot, localIdx)); }
     public GeneralQuadInfo staticGeneralQuad(int ownerSlot, int localIdx) { return staticGeneralQuads.get(new StaticPrimKey(ownerSlot, localIdx)); }
-    public StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar staticSidecar(int ownerSlot, int localIdx) {
-        return staticSidecars.get(new StaticPrimKey(ownerSlot, localIdx));
-    }
     public GeneralQuadInfo dynamicQuad(int dynamicIdx) { return dynamicQuads.get(dynamicIdx); }
     public MaterialEntryLayout.MaterialEntry material(int matId) { return materials.get(matId); }
     public MaterialVariantLayout.MaterialVariant materialVariant(int varIdx) { return materialVariants.get(varIdx); }
@@ -159,7 +153,6 @@ public final class PixelXRaySnapshot {
         private final Map<Integer, SectionMetaInfo> sectionMetas = new LinkedHashMap<>();
         private final Map<StaticPrimKey, QuadData> voxelQuads = new LinkedHashMap<>();
         private final Map<StaticPrimKey, GeneralQuadInfo> staticGeneralQuads = new LinkedHashMap<>();
-        private final Map<StaticPrimKey, StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> staticSidecars = new LinkedHashMap<>();
         private final Map<Integer, GeneralQuadInfo> dynamicQuads = new LinkedHashMap<>();
         private final Map<Integer, MaterialEntryLayout.MaterialEntry> materials = new LinkedHashMap<>();
         private final Map<Integer, MaterialVariantLayout.MaterialVariant> materialVariants = new LinkedHashMap<>();
@@ -223,14 +216,8 @@ public final class PixelXRaySnapshot {
             return this;
         }
 
-        public Builder staticGeneralQuad(
-                int ownerSlot, int localIdx, GeneralQuadInfo gq,
-                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar) {
-            StaticPrimKey key = new StaticPrimKey(ownerSlot, localIdx);
-            this.staticGeneralQuads.put(key, Objects.requireNonNull(gq, "gq"));
-            if (sidecar != null) {
-                this.staticSidecars.put(key, sidecar);
-            }
+        public Builder staticGeneralQuad(int ownerSlot, int localIdx, GeneralQuadInfo gq) {
+            this.staticGeneralQuads.put(new StaticPrimKey(ownerSlot, localIdx), Objects.requireNonNull(gq, "gq"));
             return this;
         }
 

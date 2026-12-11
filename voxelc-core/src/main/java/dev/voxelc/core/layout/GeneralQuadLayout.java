@@ -6,9 +6,6 @@ import java.util.function.IntUnaryOperator;
 /**
  * {@code GeneralQuad} binary layout (80 bytes = 5x {@code float4}, 16-byte aligned, {@code std430})
  * for Stream 1 static and Stream 2 dynamic primitives with zero bitfield overloading.
- *
- * <p>Micro-LOD V3 metadata resides in the parallel 8-byte {@link StaticGeneralLodSidecarLayout}
- * buffer when {@link #META_HAS_LOD_SIDECAR} is set.
  */
 public final class GeneralQuadLayout {
 
@@ -76,8 +73,10 @@ public final class GeneralQuadLayout {
     public static final int META_HAS_BAKED_VERTEX_LIGHT = 1 << 11;
     /** {@code packedMeta} bit 12: native 3-vertex triangle primitive. */
     public static final int META_IS_TRIANGLE = 1 << 12;
-    /** {@code packedMeta} bit 13: Stream 1 quad has a non-empty {@code StaticGeneralLodSidecar} entry. */
-    public static final int META_HAS_LOD_SIDECAR = 1 << 13;
+    /** {@code packedMeta} bit 13: Stream 1 STRUCTURAL_LATTICE (exempt from &lt;0.35 px filament cull). */
+    public static final int META_STRUCTURAL_LATTICE = 1 << 13;
+    /** {@code packedMeta} bit 14: Stream 1 emissive protection ({@code lightEmission >= 4}, never culled). */
+    public static final int META_EMISSIVE_PROTECT = 1 << 14;
     /** {@code packedMeta} bit 15: Stream 1 Forest Shell-1 promoted quad carries porosity AO (~0.50). */
     public static final int META_POROSITY_AO = 1 << 15;
 
@@ -206,7 +205,6 @@ public final class GeneralQuadLayout {
      * @param normalDirHint       {@code 0..5} cardinal direction or {@code 6} for oct16
      * @param hasBakedVertexLight explicit Stream 1 baked per-vertex light/shade flag ({@code [11]})
      * @param isTriangle          native 3-vertex triangle flag ({@code [12]})
-     * @param hasLodSidecar       parallel {@code StaticGeneralLodSidecar} presence flag ({@code [13]})
      * @param materialIdOrTexSlot 16-bit {@code materialId} (Stream 1) or Tier B {@code bindlessSlot} (Stream 2)
      * @return packed 32-bit {@code packedMeta}
      */
@@ -220,18 +218,15 @@ public final class GeneralQuadLayout {
             int normalDirHint,
             boolean hasBakedVertexLight,
             boolean isTriangle,
-            boolean hasLodSidecar,
             int materialIdOrTexSlot
     ) {
         return GeneralQuadCodec.packMeta(
                 renderLayer, alphaCutoffMode, doubleSided, isCameraRelative,
                 useSmoothLightGrid, disableDirShade, normalDirHint,
-                hasBakedVertexLight, isTriangle, hasLodSidecar, materialIdOrTexSlot);
+                hasBakedVertexLight, isTriangle, materialIdOrTexSlot);
     }
 
-    /**
-     * Convenience {@code packMeta} for non-baked, non-LOD quads (e.g. Stream 2 dynamic quads or fluids).
-     */
+    /** Convenience {@code packMeta} for non-baked quads (e.g. Stream 2 dynamic quads or fluids). */
     public static int packMeta(
             int renderLayer,
             int alphaCutoffMode,
@@ -246,12 +241,24 @@ public final class GeneralQuadLayout {
         return packMeta(
                 renderLayer, alphaCutoffMode, doubleSided, isCameraRelative,
                 useSmoothLightGrid, disableDirShade, normalDirHint,
-                false, isTriangle, false, materialIdOrTexSlot);
+                false, isTriangle, materialIdOrTexSlot);
     }
 
-    /** Returns {@code packedMeta} with {@link #META_HAS_LOD_SIDECAR} updated. */
-    public static int withHasLodSidecar(int packedMeta, boolean hasLodSidecar) {
-        return hasLodSidecar ? (packedMeta | META_HAS_LOD_SIDECAR) : (packedMeta & ~META_HAS_LOD_SIDECAR);
+    /** Returns {@code packedMeta} with {@link #META_STRUCTURAL_LATTICE} updated. */
+    public static int withStructuralLattice(int packedMeta, boolean structuralLattice) {
+        return structuralLattice ? (packedMeta | META_STRUCTURAL_LATTICE) : (packedMeta & ~META_STRUCTURAL_LATTICE);
+    }
+
+    /** Returns {@code packedMeta} with {@link #META_EMISSIVE_PROTECT} updated. */
+    public static int withEmissiveProtect(int packedMeta, boolean emissiveProtect) {
+        return emissiveProtect ? (packedMeta | META_EMISSIVE_PROTECT) : (packedMeta & ~META_EMISSIVE_PROTECT);
+    }
+
+    /** Swaps corner 1 (bits {@code [15:8]}) and corner 3 (bits {@code [31:24]}) in packed 4x uint8 vertex words. */
+    public static int swapCorners1And3(int packed4Bytes) {
+        return (packed4Bytes & 0x00FF00FF)
+                | ((packed4Bytes >>> 16) & 0x0000FF00)
+                | ((packed4Bytes & 0x0000FF00) << 16);
     }
 
     /** Returns {@code packedMeta} with {@link #META_POROSITY_AO} ({@code bit 15}) updated. */
@@ -316,9 +323,14 @@ public final class GeneralQuadLayout {
         return (packedMeta & META_IS_TRIANGLE) != 0;
     }
 
-    /** @param packedMeta packed word @return {@code true} if parallel {@code StaticGeneralLodSidecar} is present. */
-    public static boolean hasLodSidecar(int packedMeta) {
-        return !isCameraRelative(packedMeta) && (packedMeta & META_HAS_LOD_SIDECAR) != 0;
+    /** @param packedMeta packed word @return {@code true} if {@link #META_STRUCTURAL_LATTICE} ({@code bit 13}) is set. */
+    public static boolean isStructuralLattice(int packedMeta) {
+        return !isCameraRelative(packedMeta) && (packedMeta & META_STRUCTURAL_LATTICE) != 0;
+    }
+
+    /** @param packedMeta packed word @return {@code true} if {@link #META_EMISSIVE_PROTECT} ({@code bit 14}) is set. */
+    public static boolean isEmissiveProtect(int packedMeta) {
+        return !isCameraRelative(packedMeta) && (packedMeta & META_EMISSIVE_PROTECT) != 0;
     }
 
     /** @param packedMeta packed word @return {@code true} if Shell-1 porosity AO flag ({@code bit 15}) is set. */

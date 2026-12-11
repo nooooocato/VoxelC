@@ -3,7 +3,6 @@ package dev.voxelc.core.arena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.testutil.AllocationAssertions;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
@@ -35,9 +34,15 @@ final class LightGridValveAndStream1AuditTest {
         ByteBuffer quads = ByteBuffer.allocate(lodProfiles.length * GeneralQuadLayout.BYTE_SIZE)
                 .order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < lodProfiles.length; i++) {
+            int p = lodProfiles[i];
+            int layer = p == GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
+                    ? GeneralQuadLayout.LAYER_TRANSLUCENT
+                    : (p == GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                            ? GeneralQuadLayout.LAYER_OPAQUE
+                            : GeneralQuadLayout.LAYER_CUTOUT);
             int meta = GeneralQuadLayout.packMeta(
-                    GeneralQuadLayout.LAYER_CUTOUT,
-                    GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                    layer,
+                    layer == GeneralQuadLayout.LAYER_CUTOUT ? GeneralQuadLayout.ALPHA_CUTOFF_0_5 : GeneralQuadLayout.ALPHA_CUTOFF_NONE,
                     true,
                     false,
                     true,
@@ -45,26 +50,15 @@ final class LightGridValveAndStream1AuditTest {
                     0,
                     false,
                     false,
-                    lodProfiles[i] != GeneralQuadLayout.CUTOUT_LOD_PROTECTED,
                     1);
+            if (p == GeneralQuadLayout.CUTOUT_LOD_SHELL_1) {
+                meta = GeneralQuadLayout.withShellPorosityAo(meta, true);
+            }
             GeneralQuadLayout.writeTo(new GeneralQuadLayout.GeneralQuad(
                     0f, 0f, 0f, meta, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
                     0f, 0f, 1f, 0f, 0f, 1f, 0, 0), quads, i * GeneralQuadLayout.BYTE_SIZE);
         }
         return quads;
-    }
-
-    private static ByteBuffer buildSidecars(int[] lodProfiles) {
-        ByteBuffer sidecars = ByteBuffer.allocate(lodProfiles.length * StaticGeneralLodSidecarLayout.BYTE_SIZE)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < lodProfiles.length; i++) {
-            int lodMeta = StaticGeneralLodSidecarLayout.packLodMeta(
-                    lodProfiles[i], 0, 0, 0, false, lodProfiles[i] == GeneralQuadLayout.CUTOUT_LOD_SHELL_0);
-            StaticGeneralLodSidecarLayout.writeTo(
-                    new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, 0),
-                    sidecars, i * StaticGeneralLodSidecarLayout.BYTE_SIZE);
-        }
-        return sidecars;
     }
 
     @Test
@@ -126,12 +120,12 @@ final class LightGridValveAndStream1AuditTest {
                     GeneralQuadLayout.CUTOUT_LOD_SHELL_0,
                     GeneralQuadLayout.CUTOUT_LOD_SHELL_0,
                     GeneralQuadLayout.CUTOUT_LOD_SHELL_1,
-                    GeneralQuadLayout.CUTOUT_LOD_CLUTTER
+                    GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
             };
             var nearKey = new VmaRegionArena.SectionKey(2, 0, 0);
             assertNotNull(arena.uploadSection(SectionUploadPayload.builder(nearKey, 1L, _ -> true, _ -> 2)
                     .voxelQuads(vq.duplicate(), 4)
-                    .generalQuads(buildGeneralQuads(nearClasses), buildSidecars(nearClasses), nearClasses.length)
+                    .generalQuads(buildGeneralQuads(nearClasses), nearClasses.length)
                     .lodLevel(0)
                     .build()));
 
@@ -145,7 +139,7 @@ final class LightGridValveAndStream1AuditTest {
             var farKey = new VmaRegionArena.SectionKey(8, 0, 0);
             assertNotNull(arena.uploadSection(SectionUploadPayload.builder(farKey, 1L, _ -> true, _ -> 8)
                     .voxelQuads(vq.duplicate(), 4)
-                    .generalQuads(buildGeneralQuads(farClasses), buildSidecars(farClasses), farClasses.length)
+                    .generalQuads(buildGeneralQuads(farClasses), farClasses.length)
                     .lodLevel(0)
                     .build()));
 
@@ -153,7 +147,7 @@ final class LightGridValveAndStream1AuditTest {
             assertEquals(2, snap.leavesShell0Near(), "Expected 2 leaves_shell_0 quads < 109m");
             assertEquals(3, snap.leavesShell0Far(), "Expected 3 leaves_shell_0 quads >= 109m");
             assertEquals(1, snap.nearQuadsByClass()[GeneralQuadLayout.CUTOUT_LOD_SHELL_1]);
-            assertEquals(1, snap.nearQuadsByClass()[GeneralQuadLayout.CUTOUT_LOD_CLUTTER]);
+            assertEquals(1, snap.nearQuadsByClass()[GeneralQuadLayout.LOD_PROFILE_FLUID_WATER]);
             assertEquals(1, snap.farQuadsByClass()[GeneralQuadLayout.CUTOUT_LOD_PROTECTED]);
             assertEquals(8, snap.nearTotalQuads() + snap.farTotalQuads());
 
@@ -161,7 +155,7 @@ final class LightGridValveAndStream1AuditTest {
             int[] updatedNear = {GeneralQuadLayout.CUTOUT_LOD_SHELL_0};
             assertNotNull(arena.uploadSection(SectionUploadPayload.builder(nearKey, 2L, _ -> true, _ -> 2)
                     .voxelQuads(vq.duplicate(), 4)
-                    .generalQuads(buildGeneralQuads(updatedNear), buildSidecars(updatedNear), updatedNear.length)
+                    .generalQuads(buildGeneralQuads(updatedNear), updatedNear.length)
                     .lodLevel(0)
                     .build()));
             Stream1LodClassAudit.Snapshot afterCow = arena.snapshotStream1Audit(8.0, 8.0, 8.0);
@@ -184,11 +178,11 @@ final class LightGridValveAndStream1AuditTest {
                 16_384, 8_192, 64, 32, 64);
         try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
             ByteBuffer vq = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-            int[] classes = {GeneralQuadLayout.CUTOUT_LOD_SHELL_0, GeneralQuadLayout.CUTOUT_LOD_CLUTTER};
+            int[] classes = {GeneralQuadLayout.CUTOUT_LOD_SHELL_0, GeneralQuadLayout.CUTOUT_LOD_PROTECTED};
             arena.uploadSection(SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(2, 0, 0), 1L, _ -> true, _ -> 2)
                     .voxelQuads(vq, 4)
-                    .generalQuads(buildGeneralQuads(classes), buildSidecars(classes), classes.length)
+                    .generalQuads(buildGeneralQuads(classes), classes.length)
                     .lodLevel(0)
                     .build());
 

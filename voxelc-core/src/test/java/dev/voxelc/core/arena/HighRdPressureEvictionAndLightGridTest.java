@@ -248,7 +248,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                 var key = new VmaRegionArena.SectionKey(10 + i, 4, 10);
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, k -> k.sx())
                         .voxelQuads(vq.duplicate(), 4)
-                        .generalQuads(gqSmall.duplicate(), ByteBuffer.allocate(64 * 4), 64)
+                        .generalQuads(gqSmall.duplicate(), 64)
                         .lodLevel(0)
                         .build()));
             }
@@ -263,7 +263,7 @@ final class HighRdPressureEvictionAndLightGridTest {
             var incoming = new VmaRegionArena.SectionKey(0, 4, 0);
             assertNotNull(arena.uploadSection(SectionUploadPayload.builder(incoming, 250L, k -> k.sx() == 0, k -> k.sx())
                             .voxelQuads(vq.duplicate(), 4)
-                            .generalQuads(gqMedium, ByteBuffer.allocate(256 * 4), 256)
+                            .generalQuads(gqMedium, 256)
                             .lodLevel(0)
                             .build()),
                     "Fragmented pool with plenty of free slots must evict >= neededSlab instead of clamping deficit=1");
@@ -328,7 +328,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                 var key = new VmaRegionArena.SectionKey(10 + i, 4, dist);
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, frame, _ -> true, k -> k.sz())
                         .voxelQuads(vq.duplicate(), 4)
-                        .generalQuads(gqLeaf.duplicate(), ByteBuffer.allocate(64 * 4), 64)
+                        .generalQuads(gqLeaf.duplicate(), 64)
                         .lodLevel(0)
                         .build()));
             }
@@ -347,7 +347,7 @@ final class HighRdPressureEvictionAndLightGridTest {
             var incoming = new VmaRegionArena.SectionKey(0, 4, 0);
             assertNotNull(arena.uploadSection(SectionUploadPayload.builder(incoming, 250L, k -> k.sx() == 0, k -> k.sx())
                             .voxelQuads(vq.duplicate(), 4)
-                            .generalQuads(gq512, ByteBuffer.allocate(512 * 4), 512)
+                            .generalQuads(gq512, 512)
                             .lodLevel(0)
                             .build()),
                     "Buddy-aligned eviction fallback must coalesce clean 512-quad block when scattered eviction leaves fragmentation");
@@ -409,7 +409,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                 var key = new VmaRegionArena.SectionKey(10 + i, 4, 20 + block);
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, frame, _ -> true, _ -> 0)
                         .voxelQuads(vq.duplicate(), 4)
-                        .generalQuads(gqLeaf.duplicate(), ByteBuffer.allocate(64 * 4), 64)
+                        .generalQuads(gqLeaf.duplicate(), 64)
                         .lodLevel(lod)
                         .build()));
             }
@@ -428,7 +428,7 @@ final class HighRdPressureEvictionAndLightGridTest {
             assertNotNull(arena.uploadSection(SectionUploadPayload.builder(
                                     incoming, 252L, k -> k.sx() == 0 || ((k.sx() - 10) % 8 == 0), k -> k.sx())
                             .voxelQuads(vq.duplicate(), 4)
-                            .generalQuads(gq512, ByteBuffer.allocate(512 * 4), 512)
+                            .generalQuads(gq512, 512)
                             .lodLevel(0)
                             .build()),
                     "Visible incoming LOD 0 section must coalesce a 512-quad block whose hot/in-frustum blocker is coarse LOD >= 1 horizon");
@@ -457,7 +457,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                 var key = new VmaRegionArena.SectionKey(10 + i, 4, 20 + block);
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, frame, _ -> true, _ -> 0)
                         .voxelQuads(vq.duplicate(), 4)
-                        .generalQuads(gqLeaf.duplicate(), ByteBuffer.allocate(64 * 4), 64)
+                        .generalQuads(gqLeaf.duplicate(), 64)
                         .lodLevel(0)
                         .build()));
             }
@@ -478,7 +478,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                                     k -> k.sx() == 0 || (k.sz() < 35 && ((k.sx() - 10) % 16 == 0)),
                                     k -> k.sx())
                             .voxelQuads(vq.duplicate(), 4)
-                            .generalQuads(gq1024, ByteBuffer.allocate(1024 * 4), 1024)
+                            .generalQuads(gq1024, 1024)
                             .lodLevel(0)
                             .build()),
                     "Visible large LOD 0 upload must coalesce the oldest 100% out-of-frustum buddy block when teleport churn blocks 180f Pass 1/2");
@@ -502,7 +502,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                 var key = new VmaRegionArena.SectionKey(i, 4, 0); // in-frustum
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 10L, _ -> true, _ -> 8)
                         .voxelQuads(vq.duplicate(), 4)
-                        .generalQuads(gq.duplicate(), ByteBuffer.allocate(64 * 4), 64)
+                        .generalQuads(gq.duplicate(), 64)
                         .lodLevel(0)
                         .build()));
             }
@@ -510,7 +510,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                 var key = new VmaRegionArena.SectionKey(i, 4, 10); // out-of-frustum
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 10L, _ -> true, _ -> 20)
                         .voxelQuads(vq.duplicate(), 4)
-                        .generalQuads(gq.duplicate(), ByteBuffer.allocate(64 * 4), 64)
+                        .generalQuads(gq.duplicate(), 64)
                         .lodLevel(0)
                         .build()));
             }
@@ -625,7 +625,7 @@ final class HighRdPressureEvictionAndLightGridTest {
                 var key = new VmaRegionArena.SectionKey(i, 4, 0);
                 assertNotNull(arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 4)
                         .voxelQuads(vq.duplicate(), 4)
-                        .generalQuads(gq64.duplicate(), ByteBuffer.allocate(64 * 8), 64)
+                        .generalQuads(gq64.duplicate(), 64)
                         .lodLevel(0)
                         .build()));
             }
@@ -633,7 +633,7 @@ final class HighRdPressureEvictionAndLightGridTest {
             var farOutKey = new VmaRegionArena.SectionKey(0, 4, 20);
             assertEquals(null, arena.uploadSection(SectionUploadPayload.builder(farOutKey, 2L, _ -> false, _ -> 20)
                     .voxelQuads(vq.duplicate(), 4)
-                    .generalQuads(gq64.duplicate(), ByteBuffer.allocate(64 * 8), 64)
+                    .generalQuads(gq64.duplicate(), 64)
                     .lodLevel(0)
                     .build()));
             assertEquals(0L, arena.nonPausedAllocationFailureCount(),
@@ -642,7 +642,7 @@ final class HighRdPressureEvictionAndLightGridTest {
             var visibleKey = new VmaRegionArena.SectionKey(0, 4, -20);
             assertNotNull(arena.uploadSection(SectionUploadPayload.builder(visibleKey, 2L, _ -> true, _ -> 20)
                     .voxelQuads(vq.duplicate(), 4)
-                    .generalQuads(gq64.duplicate(), ByteBuffer.allocate(64 * 8), 64)
+                    .generalQuads(gq64.duplicate(), 64)
                     .lodLevel(0)
                     .build()));
         }

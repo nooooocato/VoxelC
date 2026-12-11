@@ -73,7 +73,7 @@ final class FrameResourceTableFiller {
                         table, source, res, dynamicQuadsBuffer, activeVisBuffer);
                 case QUADS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case STATIC_GENERAL_QUADS -> bindArenaPool(table, source, res, activeVisBuffer);
-                case STATIC_GENERAL_LOD_SIDECARS -> bindArenaPool(table, source, res, activeVisBuffer);
+                case RESERVED_SLOT_7 -> bindFallbackStorageOnly(table, source, res, activeVisBuffer);
                 case SECTION_METAS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case MACRO_MASK_WORDS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case LIGHT_GRID_WORDS -> bindArenaPool(table, source, res, activeVisBuffer);
@@ -147,6 +147,25 @@ final class FrameResourceTableFiller {
         long fallbackHandle = poolHandle != 0L ? poolHandle : activeVisBuffer;
         if (fallbackHandle != 0L) {
             table.bindBuffer(res, fallbackHandle, 0L);
+            return true;
+        }
+        table.absent(res);
+        return false;
+    }
+
+    private static boolean bindFallbackStorageOnly(
+            FrameResourceTable table,
+            SlotSource source,
+            EngineGraphResource res,
+            long activeVisBuffer
+    ) {
+        long fallback = source.fallbackStorageBufferHandle();
+        if (fallback != 0L) {
+            table.bindBuffer(res, fallback, 0L);
+            return true;
+        }
+        if (activeVisBuffer != 0L) {
+            table.bindBuffer(res, activeVisBuffer, 0L);
             return true;
         }
         table.absent(res);

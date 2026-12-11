@@ -5,7 +5,6 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -74,14 +73,12 @@ public final class ReproBundle {
             int stream1BoundsHigh,
             List<QuadData> voxelQuads,
             List<GeneralQuadLayout.GeneralQuad> generalQuads,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars,
             byte[] lightGrid,
             int[] biomePalette
     ) {
         public SectionSlice {
             voxelQuads = List.copyOf(Objects.requireNonNull(voxelQuads, "voxelQuads"));
             generalQuads = List.copyOf(Objects.requireNonNull(generalQuads, "generalQuads"));
-            generalSidecars = List.copyOf(Objects.requireNonNull(generalSidecars, "generalSidecars"));
             lightGrid = lightGrid != null ? Arrays.copyOf(lightGrid, lightGrid.length) : new byte[0];
             biomePalette = biomePalette != null ? Arrays.copyOf(biomePalette, biomePalette.length) : new int[0];
         }

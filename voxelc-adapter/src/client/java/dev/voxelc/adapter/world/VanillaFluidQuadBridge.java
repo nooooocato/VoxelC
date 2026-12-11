@@ -1,12 +1,9 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.Oct16NormalCodec;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.CompiledLodTable;
-import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
@@ -54,7 +51,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private boolean activeBlockEmissive;
     private Stream1QuadList.Builder targetOut;
     private int targetMaxQuads;
-    private CompiledLodTable activeLodTable = MicroLodGsonLoader.defaultTable();
+    private CompiledLodTable activeLodTable;
     private String activeBlockId = "";
     private Set<String> activeBlockTags = Set.of();
 
@@ -68,7 +65,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(lightEmission);
-        this.activeLodTable = MicroLodGsonLoader.defaultTable();
+        this.activeLodTable = null;
         this.activeBlockId = "minecraft:water";
         this.activeBlockTags = Set.of("#minecraft:water");
         this.activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
@@ -107,7 +104,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(blockState != null ? blockState.getLightEmission() : 0);
-        this.activeLodTable = lodTable != null ? lodTable : MicroLodGsonLoader.defaultTable();
+        this.activeLodTable = lodTable;
         this.activeBlockId = blockId != null ? blockId : "";
         this.activeBlockTags = blockTags != null ? blockTags : Set.of();
         this.vertexCount = 0;
@@ -271,20 +268,10 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         boolean nonAffineUv = Math.abs((pvu[0] + pvu[2]) - (pvu[1] + pvu[3])) > SPLIT_EPSILON
                 || Math.abs((pvv[0] + pvv[2]) - (pvv[1] + pvv[3])) > SPLIT_EPSILON;
 
-        int fluidLodSlot = pendingLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
-                ? activeLodTable.resolveSlot(new CompiledLodTable.MatchInput(
-                        activeBlockId, activeBlockTags, ModelPrototype.FLUID_TRANSLUCENT,
-                        "TRANSLUCENT", false, false, 0))
-                : GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
-        boolean hasSidecar = fluidLodSlot != GeneralQuadLayout.CUTOUT_LOD_PROTECTED;
-        int lodMeta = hasSidecar
-                ? StaticGeneralLodSidecarLayout.packLodMeta(
-                        fluidLodSlot, 0, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0, false, true)
-                : 0;
         if (!nonPlanar && !nonAffineUv) {
             int meta = GeneralQuadLayout.packMeta(
                     pendingLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, useSmoothGrid,
-                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, false, hasSidecar, 0);
+                    true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, false, 0);
             emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                     pvx[0], pvy[0], pvz[0], meta,
                     euX, euY, euZ, packedColor,
@@ -292,13 +279,13 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                     pvu[0], pvv[0],
                     pvu[1] - pvu[0], pvv[1] - pvv[0],
                     pvu[3] - pvu[0], pvv[3] - pvv[0],
-                    shadeWord, quadLightWord), lodMeta);
+                    shadeWord, quadLightWord));
             return;
         }
 
         int triMeta = GeneralQuadLayout.packMeta(
                 pendingLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, useSmoothGrid,
-                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, true, hasSidecar, 0);
+                true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, true, 0);
         // Triangle 1: (v0, v1, v2)
         emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                 pvx[0], pvy[0], pvz[0], triMeta,
@@ -307,7 +294,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                 pvu[0], pvv[0],
                 pvu[1] - pvu[0], pvv[1] - pvv[0],
                 pvu[2] - pvu[0], pvv[2] - pvv[0],
-                shadeWord, isEmissiveFluid ? packTriLights(pvLight[0], pvLight[1], pvLight[2]) : 0), lodMeta);
+                shadeWord, isEmissiveFluid ? packTriLights(pvLight[0], pvLight[1], pvLight[2]) : 0));
         if (targetOut.size() < targetMaxQuads) {
             // Triangle 2: (v0, v2, v3)
             emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
@@ -317,16 +304,12 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
                     pvu[0], pvv[0],
                     pvu[2] - pvu[0], pvv[2] - pvv[0],
                     pvu[3] - pvu[0], pvv[3] - pvv[0],
-                    shadeWord, isEmissiveFluid ? packTriLights(pvLight[0], pvLight[2], pvLight[3]) : 0), lodMeta);
+                    shadeWord, isEmissiveFluid ? packTriLights(pvLight[0], pvLight[2], pvLight[3]) : 0));
         }
     }
 
-    private void emitFluidQuad(GeneralQuadLayout.GeneralQuad quad, int lodMeta) {
-        targetOut.add(
-                quad,
-                lodMeta != 0
-                        ? new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(lodMeta, 0)
-                        : StaticGeneralLodSidecarLayout.EMPTY);
+    private void emitFluidQuad(GeneralQuadLayout.GeneralQuad quad) {
+        targetOut.add(quad);
     }
 
     private static int packLightByte(int mcLightCoords) {

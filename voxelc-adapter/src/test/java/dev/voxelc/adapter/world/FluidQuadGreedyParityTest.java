@@ -1,7 +1,6 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.lod.Stream1SoaBuilder;
 import dev.voxelc.testutil.AllocationAssertions;
 import org.junit.jupiter.api.Tag;
@@ -19,13 +18,13 @@ final class FluidQuadGreedyParityTest {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
                 false, false, true, true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16,
-                false, false, false, 42);
+                false, false, 42);
         soa.addQuad(
                 x, 0.875f, z, meta,
                 1f, 0f, 0f, 0xFFCC8844,
                 0f, 0f, 1f, 0,
                 0f, 0f, 0.0625f, 0f, 0f, 0.0625f,
-                0, 0, 0, 0);
+                0, 0);
     }
 
     @Test
@@ -47,9 +46,7 @@ final class FluidQuadGreedyParityTest {
         soa.clear();
         int axialMeta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, 0, false, false, true, 99);
-        int sidecarLod = StaticGeneralLodSidecarLayout.packLodMeta(
-                GeneralQuadLayout.CUTOUT_LOD_PROTECTED, 0, 0, 0, false, false);
+                false, false, false, false, 0, false, false, 99);
         for (int z = 0; z < 2; z++) {
             for (int y = 0; y < 3; y++) {
                 soa.addQuad(
@@ -57,10 +54,10 @@ final class FluidQuadGreedyParityTest {
                         0f, 0f, 1f, 0xFFFFFFFF,
                         0f, 1f, 0f, 0,
                         0f, 0f, 0.0625f, 0f, 0f, 0.0625f,
-                        0, 0, sidecarLod, 0);
+                        0, 0);
             }
         }
-        Stream1AxialGreedyMerger.mergeSoa(soa, null);
+        Stream1AxialGreedyMerger.mergeSoa(soa);
         assertEquals(1, soa.size());
     }
 
@@ -79,7 +76,7 @@ final class FluidQuadGreedyParityTest {
                         }
                     }
                     FluidQuadGreedyMerger.mergeSoa(soa);
-                    Stream1AxialGreedyMerger.mergeSoa(soa, null);
+                    Stream1AxialGreedyMerger.mergeSoa(soa);
                 },
                 "Fluid+Axial SoA GreedyMerge");
     }

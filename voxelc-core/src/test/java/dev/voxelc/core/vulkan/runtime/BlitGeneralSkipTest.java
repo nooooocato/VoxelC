@@ -37,14 +37,14 @@ class BlitGeneralSkipTest {
             SectionKey voxelOnly = new SectionKey(0, 0, 0);
             arena.uploadSection(SectionUploadPayload.builder(voxelOnly, 1L, _ -> true, _ -> 0)
                     .voxelQuads(ByteBuffer.allocate(QuadData.BYTE_SIZE), 1)
-                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
                     .build());
             assertFalse(arena.hasActiveStaticGeneralQuads());
 
             SectionKey withGeneral = new SectionKey(1, 0, 0);
             arena.uploadSection(SectionUploadPayload.builder(withGeneral, 2L, _ -> true, _ -> 1)
                     .voxelQuads(ByteBuffer.allocate(0), 0)
-                    .generalQuads(ByteBuffer.allocate(3 * GeneralQuadLayout.BYTE_SIZE), null, 3)
+                    .generalQuads(ByteBuffer.allocate(3 * GeneralQuadLayout.BYTE_SIZE), 3)
                     .build());
             assertTrue(arena.hasActiveStaticGeneralQuads());
             assertEquals(3, arena.allocatedGeneralQuadSlots());
@@ -55,7 +55,7 @@ class BlitGeneralSkipTest {
 
             arena.uploadSection(SectionUploadPayload.builder(withGeneral, 3L, _ -> true, _ -> 1)
                     .voxelQuads(ByteBuffer.allocate(0), 0)
-                    .generalQuads(ByteBuffer.allocate(2 * GeneralQuadLayout.BYTE_SIZE), null, 2)
+                    .generalQuads(ByteBuffer.allocate(2 * GeneralQuadLayout.BYTE_SIZE), 2)
                     .build());
             assertTrue(arena.hasActiveStaticGeneralQuads());
 

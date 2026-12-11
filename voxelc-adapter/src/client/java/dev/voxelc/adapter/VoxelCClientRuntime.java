@@ -7,7 +7,6 @@ import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.config.GsonConfigStore;
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
@@ -269,9 +268,6 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     private ClientLifecycleBus buildLifecycleBus(Path gameDir) {
-        Path userLodConfig = gameDir != null
-                ? gameDir.resolve(MicroLodGsonLoader.USER_CONFIG_RELATIVE_PATH)
-                : null;
         Path userTextureRules = gameDir != null
                 ? gameDir.resolve(TierATextureCoordinator.USER_RULES_RELATIVE_PATH)
                 : null;
@@ -351,11 +347,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                             @Override
                             public void onResourceReload(ReloadContext ctx) {
                                 controller.applyPackLodLayer(GsonConfigStore.loadPackLodLayer(ctx.resourceManager()));
-                                MicroLodGsonLoader.ReloadResult lodResult =
-                                        resourcePackAssets.reload(ctx.resourceManager(), null, userLodConfig);
-                                if (lodResult.requiresRemesh()) {
-                                    ctx.markMicroLodRequiresRemesh();
-                                }
+                                resourcePackAssets.reload(ctx.resourceManager(), gpuSession.registrySync().macroMaskRegistry());
                             }
                         },
                         // Participant #5: Queue async Slang recompile if Micro-LOD GPU table changed.

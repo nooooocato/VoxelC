@@ -45,7 +45,7 @@ class VmaRegionArenaEvictionIsolationTest {
                         k -> inFrustum && k.sx() < 20,
                         k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                 .voxelQuads(ByteBuffer.allocate(voxelQuadCount * QuadData.BYTE_SIZE), voxelQuadCount)
-                .generalQuads(ByteBuffer.allocate(generalQuadCount * GeneralQuadLayout.BYTE_SIZE), null, generalQuadCount)
+                .generalQuads(ByteBuffer.allocate(generalQuadCount * GeneralQuadLayout.BYTE_SIZE), generalQuadCount)
                 .build());
     }
 

@@ -94,7 +94,7 @@ final class HeadlessReproRunnerGpuTest {
                 uFrameBuf.array(), uShadingBuf.array(), uSkyBuf.array(),
                 List.of(new ReproBundleCodec.RawSectionInput(
                         5, 0, 0, -1, SectionMetaLayout.FLAG_ACTIVE, 0,
-                        List.of(quad), List.of(), List.of(), lightGrid, biomePalette)),
+                        List.of(quad), List.of(), lightGrid, biomePalette)),
                 Map.of(1, mat),
                 Map.of(0, variant),
                 Map.of(),

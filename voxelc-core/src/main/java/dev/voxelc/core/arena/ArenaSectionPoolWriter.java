@@ -3,7 +3,6 @@ package dev.voxelc.core.arena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -39,7 +38,6 @@ final class ArenaSectionPoolWriter {
             int generalOffset,
             int generalQuadCount,
             ByteBuffer generalQuads,
-            ByteBuffer generalLodSidecars,
             ByteBuffer lightGrid,
             ByteBuffer biomePalette) {
         if (voxelQuadCount > 0 && voxelQuads != null && voxelQuads.remaining() > 0) {
@@ -48,10 +46,6 @@ final class ArenaSectionPoolWriter {
         if (generalQuadCount > 0 && generalQuads != null && generalQuads.remaining() > 0) {
             backend.writePool(ArenaPoolId.STATIC_GENERAL_QUAD,
                     (long) generalOffset * GeneralQuadLayout.BYTE_SIZE, generalQuads);
-            if (generalLodSidecars != null && generalLodSidecars.remaining() > 0) {
-                backend.writePool(ArenaPoolId.STATIC_GENERAL_LOD_SIDECAR,
-                        (long) generalOffset * StaticGeneralLodSidecarLayout.BYTE_SIZE, generalLodSidecars);
-            }
         }
         if (lightGridSlot >= 0) {
             writeSectionAux(ArenaPoolId.LIGHT_GRID, lightGridSlot, lightGrid);

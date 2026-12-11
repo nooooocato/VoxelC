@@ -4,7 +4,6 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Objects;
@@ -342,9 +341,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         for (SectionUploadPayload p : installs) {
             bytes += p.voxelQuadCount() * (long) QuadData.BYTE_SIZE
                     + p.generalQuadCount() * (long) GeneralQuadLayout.BYTE_SIZE;
-            if (p.generalLodSidecars() != null) {
-                bytes += p.generalQuadCount() * (long) StaticGeneralLodSidecarLayout.BYTE_SIZE;
-            }
             if (p.lightGrid() != null) {
                 bytes += p.lightGrid().remaining();
             }
@@ -490,7 +486,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         poolWriter.writeSectionDataPools(
                 res.lightGridSlot, res.biomePaletteSlot,
                 res.voxelOffset, payload.voxelQuadCount(), payload.voxelQuads(),
-                res.generalOffset, payload.generalQuadCount(), payload.generalQuads(), payload.generalLodSidecars(),
+                res.generalOffset, payload.generalQuadCount(), payload.generalQuads(),
                 payload.lightGrid(), payload.biomePalette());
 
         int voxelSlices = sliceCountFor(payload.voxelQuadCount());

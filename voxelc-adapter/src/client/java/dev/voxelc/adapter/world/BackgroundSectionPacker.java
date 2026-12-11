@@ -1,11 +1,8 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.config.MicroLodGsonLoader;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
-import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.VclodCodec;
@@ -32,7 +29,7 @@ public final class BackgroundSectionPacker {
     /** Pre-meshed, pre-packed binary payloads ready for direct GPU staging. */
     public record PackedSectionPayload(
             byte[] voxelQuads, int voxelQuadCount,
-            byte[] generalQuads, byte[] generalLodSidecars, int generalQuadCount,
+            byte[] generalQuads, int generalQuadCount,
             byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
             boolean hasTranslucent, short visibilityMask,
             SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints,
@@ -43,36 +40,35 @@ public final class BackgroundSectionPacker {
 
         public PackedSectionPayload(
                 byte[] voxelQuads, int voxelQuadCount,
-                byte[] generalQuads, byte[] generalLodSidecars, int generalQuadCount,
+                byte[] generalQuads, int generalQuadCount,
                 byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
                 boolean hasTranslucent, short visibilityMask,
                 SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints,
                 int lodLevel) {
-            this(voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
+            this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
                     lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
                     stream1Bounds, stream0Hints, lodLevel, false);
         }
 
         public PackedSectionPayload(
                 byte[] voxelQuads, int voxelQuadCount,
-                byte[] generalQuads, byte[] generalLodSidecars, int generalQuadCount,
+                byte[] generalQuads, int generalQuadCount,
                 byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
                 boolean hasTranslucent, short visibilityMask,
                 SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints) {
-            this(voxelQuads, voxelQuadCount, generalQuads, generalLodSidecars, generalQuadCount,
+            this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
                     lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
                     stream1Bounds, stream0Hints, 0, false);
         }
 
         public long totalBytes() {
-            return (long) voxelQuads.length + generalQuads.length + generalLodSidecars.length
+            return (long) voxelQuads.length + generalQuads.length
                     + lightGrid.length + biomePaletteBytes;
         }
     }
 
     private static final class ThreadScratch {
         ByteBuffer generalBuf = allocLe(1024 * GeneralQuadLayout.BYTE_SIZE);
-        ByteBuffer sidecarBuf = allocLe(1024 * StaticGeneralLodSidecarLayout.BYTE_SIZE);
 
         private static ByteBuffer allocLe(int bytes) {
             return ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -83,7 +79,6 @@ public final class BackgroundSectionPacker {
         }
 
         ByteBuffer ensureGeneralCapacity(int bytes) { return generalBuf = ensure(generalBuf, bytes); }
-        ByteBuffer ensureSidecarCapacity(int bytes) { return sidecarBuf = ensure(sidecarBuf, bytes); }
     }
 
     private static final ThreadLocal<ThreadScratch> SCRATCH = ThreadLocal.withInitial(ThreadScratch::new);
@@ -94,7 +89,7 @@ public final class BackgroundSectionPacker {
         PackedSectionPayload[] arr = new PackedSectionPayload[SectionMetaLayout.LOD_MASK + 1];
         for (int lod = 0; lod < arr.length; lod++) {
             arr[lod] = new PackedSectionPayload(
-                    EMPTY_BYTES, 0, EMPTY_BYTES, EMPTY_BYTES, 0,
+                    EMPTY_BYTES, 0, EMPTY_BYTES, 0,
                     EMPTY_BYTES, EMPTY_BYTES, 0, false,
                     SectionVisibilityBuilder.ALL_VISIBLE,
                     SectionMetaLayout.Stream1Bounds.EMPTY,
@@ -122,21 +117,16 @@ public final class BackgroundSectionPacker {
     public static PackedSectionPayload pack(SubchunkExtractor.ExtractedSection extracted) {
         Objects.requireNonNull(extracted, "extracted");
         Stream1QuadList stream1 = extracted.stream1();
-        CompiledLodTable activeLodTable = extracted.lodTable() != null
-                ? extracted.lodTable()
-                : MicroLodGsonLoader.defaultTable();
-        return packDirect(extracted.snapshot(), stream1.quads(), stream1.sidecars(), activeLodTable, true);
+        return packDirect(extracted.snapshot(), stream1.quads(), true);
     }
 
     /**
-     * Packs directly from caller-owned {@link SectionSnapshot} and lockstep Stream 1 lists without
+     * Packs directly from caller-owned {@link SectionSnapshot} and Stream 1 quad list without
      * copying immutable {@link Stream1QuadList} views or redundantly cloning freshly-allocated light grids.
      */
     static PackedSectionPayload packDirect(
             SectionSnapshot snap,
             List<GeneralQuadLayout.GeneralQuad> generalQuads,
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> generalSidecars,
-            CompiledLodTable activeLodTable,
             boolean copyLightGrid) {
         GreedyMesher.PackedBytesResult mesh = GreedyMesher.meshToPackedBytes(snap);
         byte[] voxelBytes = mesh.voxelQuadBytes();
@@ -144,22 +134,14 @@ public final class BackgroundSectionPacker {
         ThreadScratch scratch = SCRATCH.get();
 
         byte[] generalBytes = EMPTY_BYTES;
-        byte[] sidecarBytes = EMPTY_BYTES;
         int generalCount = generalQuads.size();
         boolean hasTranslucent = false;
         if (generalCount > 0) {
             int len = generalCount * GeneralQuadLayout.BYTE_SIZE;
             ByteBuffer buf = scratch.ensureGeneralCapacity(len);
-            int sidecarLen = generalCount * StaticGeneralLodSidecarLayout.BYTE_SIZE;
-            ByteBuffer sidecarBuf = scratch.ensureSidecarCapacity(sidecarLen);
             for (int i = 0; i < generalCount; i++) {
                 GeneralQuadLayout.GeneralQuad q = generalQuads.get(i);
                 GeneralQuadLayout.writeTo(q, buf, i * GeneralQuadLayout.BYTE_SIZE);
-                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar = i < generalSidecars.size()
-                        ? generalSidecars.get(i)
-                        : StaticGeneralLodSidecarLayout.EMPTY;
-                StaticGeneralLodSidecarLayout.writeTo(
-                        sidecar, sidecarBuf, i * StaticGeneralLodSidecarLayout.BYTE_SIZE);
                 if (!hasTranslucent
                         && GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
                     hasTranslucent = true;
@@ -168,9 +150,6 @@ public final class BackgroundSectionPacker {
             generalBytes = new byte[len];
             buf.position(0).limit(len);
             buf.get(generalBytes);
-            sidecarBytes = new byte[sidecarLen];
-            sidecarBuf.position(0).limit(sidecarLen);
-            sidecarBuf.get(sidecarBytes);
         }
 
         byte[] rawLight = snap.lightGrid();
@@ -195,15 +174,14 @@ public final class BackgroundSectionPacker {
         }
 
         short visibilityMask = SectionVisibilityBuilder.build(snap.solidOpaque(), snap.solidVoxelCount());
-        SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(
-                generalQuads, generalSidecars, activeLodTable::survivalBucket);
+        SectionMetaLayout.Stream1Bounds stream1Bounds = SectionMetaLayout.computeSortedBounds(generalQuads);
         SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.of(
                 mesh.dirEnds(),
                 SectionMetaLayout.detectUniformLight(lightBytes));
 
         return new PackedSectionPayload(
                 voxelBytes, voxelCount,
-                generalBytes, sidecarBytes, generalCount,
+                generalBytes, generalCount,
                 lightBytes,
                 paletteBytes, paletteByteLen,
                 hasTranslucent,
@@ -223,7 +201,7 @@ public final class BackgroundSectionPacker {
                 : new byte[VoxelCoords.PADDED_VOLUME];
         return new PackedSectionPayload(
                 EMPTY_BYTES, 0,
-                EMPTY_BYTES, EMPTY_BYTES, 0,
+                EMPTY_BYTES, 0,
                 lightBytes,
                 EMPTY_BYTES, 0,
                 false,
@@ -311,21 +289,14 @@ public final class BackgroundSectionPacker {
 
         int generalCount = generalList != null ? generalList.size() : 0;
         byte[] generalBytes = EMPTY_BYTES;
-        byte[] sidecarBytes = EMPTY_BYTES;
         boolean hasTranslucent = false;
         if (generalCount > 0) {
             generalBytes = new byte[generalCount * GeneralQuadLayout.BYTE_SIZE];
-            sidecarBytes = new byte[generalCount * StaticGeneralLodSidecarLayout.BYTE_SIZE];
             ByteBuffer gBuf = ByteBuffer.wrap(generalBytes).order(ByteOrder.LITTLE_ENDIAN);
-            ByteBuffer sBuf = ByteBuffer.wrap(sidecarBytes).order(ByteOrder.LITTLE_ENDIAN);
             List<GeneralQuadLayout.GeneralQuad> gQuads = generalList.quads();
-            List<StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar> gSidecars = generalList.sidecars();
             for (int i = 0; i < generalCount; i++) {
                 GeneralQuadLayout.GeneralQuad gq = gQuads.get(i);
                 GeneralQuadLayout.writeTo(gq, gBuf, i * GeneralQuadLayout.BYTE_SIZE);
-                StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sc =
-                        i < gSidecars.size() ? gSidecars.get(i) : StaticGeneralLodSidecarLayout.EMPTY;
-                StaticGeneralLodSidecarLayout.writeTo(sc, sBuf, i * StaticGeneralLodSidecarLayout.BYTE_SIZE);
                 if (!hasTranslucent
                         && GeneralQuadLayout.renderLayer(gq.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
                     hasTranslucent = true;
@@ -349,7 +320,7 @@ public final class BackgroundSectionPacker {
                 new SectionMetaLayout.LightUniformity(true, uniformLight & 0xFF));
         return new PackedSectionPayload(
                 voxelBytes, quadCount,
-                generalBytes, sidecarBytes, generalCount,
+                generalBytes, generalCount,
                 EMPTY_BYTES,
                 paletteBytes, paletteByteLen,
                 hasTranslucent,

@@ -1,0 +1,161 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.Oct16NormalCodec;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.SectionMetaLayout;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Sidecar-free Stream 1 {@link GeneralQuadLayout.GeneralQuad} binary encoder and O(n) bucket
+ * survival sorter (Track U2b FR-2).
+ */
+public final class Stream1QuadEncoder {
+
+    private static final ThreadLocal<List<GeneralQuadLayout.GeneralQuad>[]> SORT_BUCKETS =
+            ThreadLocal.withInitial(() -> {
+                @SuppressWarnings("unchecked")
+                List<GeneralQuadLayout.GeneralQuad>[] buckets = new List[4];
+                for (int i = 0; i < 4; i++) {
+                    buckets[i] = new ArrayList<>(128);
+                }
+                return buckets;
+            });
+
+    private Stream1QuadEncoder() {
+    }
+
+    /** Encodes one single static quad directly (outward-CCW canonicalized for cardinal faces). */
+    public static GeneralQuadLayout.GeneralQuad encodeSingleQuad(
+            float ox, float oy, float oz,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            int renderLayer, int alphaCutoffMode, boolean emissive, QuadDirection cardinalHint,
+            int packedColor, int cutoutMaskId,
+            float uvOx, float uvOy, float uvUx, float uvUy, float uvVx, float uvVy,
+            int bakedShadeWord, int bakedLightWord, int materialId,
+            boolean structuralLattice, boolean emissiveProtect, boolean shellPorosityAo
+    ) {
+        float euX = p1x - ox, euY = p1y - oy, euZ = p1z - oz;
+        float evX = p3x - ox, evY = p3y - oy, evZ = p3z - oz;
+        int dirHint = cardinalHint != null
+                ? cardinalHint.dir()
+                : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+        if (cardinalHint != null) {
+            float nx = euY * evZ - euZ * evY;
+            float ny = euZ * evX - euX * evZ;
+            float nz = euX * evY - euY * evX;
+            float dot = nx * cardinalHint.normalX()
+                    + ny * cardinalHint.normalY()
+                    + nz * cardinalHint.normalZ();
+            if (dot < 0f) {
+                float tx = euX, ty = euY, tz = euZ;
+                euX = evX; euY = evY; euZ = evZ;
+                evX = tx; evY = ty; evZ = tz;
+                float tu = uvUx, tv = uvUy;
+                uvUx = uvVx; uvUy = uvVy;
+                uvVx = tu; uvVy = tv;
+                bakedShadeWord = GeneralQuadLayout.swapCorners1And3(bakedShadeWord);
+                bakedLightWord = GeneralQuadLayout.swapCorners1And3(bakedLightWord);
+            }
+        }
+        int packedLight;
+        if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
+            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, 128, 128);
+        } else {
+            int oct16 = Oct16NormalCodec.encodeOct16FromEdges(euX, euY, euZ, evX, evY, evZ);
+            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(
+                    cutoutMaskId, Oct16NormalCodec.octX(oct16), Oct16NormalCodec.octY(oct16));
+        }
+        boolean hasBakedVertexLight = bakedShadeWord != 0;
+        int packedMeta = GeneralQuadLayout.packMeta(
+                renderLayer, alphaCutoffMode, false, false, false, emissive,
+                dirHint, hasBakedVertexLight, false, materialId);
+        if (structuralLattice) {
+            packedMeta = GeneralQuadLayout.withStructuralLattice(packedMeta, true);
+        }
+        if (emissiveProtect) {
+            packedMeta = GeneralQuadLayout.withEmissiveProtect(packedMeta, true);
+        }
+        if (shellPorosityAo) {
+            packedMeta = GeneralQuadLayout.withShellPorosityAo(packedMeta, true);
+        }
+        return new GeneralQuadLayout.GeneralQuad(
+                ox, oy, oz, packedMeta,
+                euX, euY, euZ, packedColor,
+                evX, evY, evZ, packedLight,
+                uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
+                bakedShadeWord, bakedLightWord);
+    }
+
+    /** Encodes selected entries from {@link Stream1InputQuadBuffer} directly into {@code out}. */
+    public static void encodeCellQuadsInto(
+            Stream1InputQuadBuffer buf,
+            int[] selectedIndices,
+            int n,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            int shellDepth,
+            Stream1QuadList.Builder out,
+            int maxQuads
+    ) {
+        if (n <= 0 || out.size() >= maxQuads) {
+            return;
+        }
+        boolean isShell1 = shellDepth == 1;
+        for (int i = 0; i < n && out.size() < maxQuads; i++) {
+            int qi = selectedIndices != null ? selectedIndices[i] : i;
+            int layer = buf.renderLayer[qi];
+            boolean porosityAo = isShell1 && layer == GeneralQuadLayout.LAYER_CUTOUT;
+            int effectiveLayer = porosityAo ? GeneralQuadLayout.LAYER_OPAQUE : layer;
+            boolean protectEmissive = emissiveProtect || buf.emissive[qi];
+            out.add(encodeSingleQuad(
+                    buf.p0x[qi], buf.p0y[qi], buf.p0z[qi],
+                    buf.p1x[qi], buf.p1y[qi], buf.p1z[qi],
+                    buf.p3x[qi], buf.p3y[qi], buf.p3z[qi],
+                    effectiveLayer, buf.alphaCutoffMode[qi], buf.emissive[qi], buf.cardinalHint[qi],
+                    buf.packedColor[qi], buf.cutoutMaskId[qi],
+                    buf.uvOriginU[qi], buf.uvOriginV[qi],
+                    buf.uvAxisUU[qi], buf.uvAxisUV[qi], buf.uvAxisVU[qi], buf.uvAxisVV[qi],
+                    buf.bakedShadeWord[qi], buf.bakedLightWord[qi], buf.materialId[qi],
+                    structuralLattice, protectEmissive, porosityAo));
+        }
+    }
+
+    /** Infers {@link ModelPrototype#CUBE_GLASS} for full-collision blocks with outer-only faces. */
+    public static ModelPrototype inferBlockPrototype(Stream1InputQuadBuffer buf, boolean blocksMotion) {
+        int count = buf != null ? buf.size() : 0;
+        if (!blocksMotion || count <= 6) {
+            return blocksMotion && count > 0 ? ModelPrototype.CUBE_GLASS : ModelPrototype.UNKNOWN;
+        }
+        return ModelPrototype.UNKNOWN;
+    }
+
+    /** Classifies one {@link GeneralQuadLayout.GeneralQuad} into optical survival bucket {@code 0..3}. */
+    public static int survivalBucket(GeneralQuadLayout.GeneralQuad q) {
+        return SectionMetaLayout.stream1SurvivalBucket(q);
+    }
+
+    /** O(n) linear bucket sort of Stream 1 quads into monotonic {@code [0..3]} survival order. */
+    public static void sortBySurvivalOrder(List<GeneralQuadLayout.GeneralQuad> quads) {
+        int n = quads != null ? quads.size() : 0;
+        if (n < 2) {
+            return;
+        }
+        List<GeneralQuadLayout.GeneralQuad>[] buckets = SORT_BUCKETS.get();
+        for (int b = 0; b < 4; b++) {
+            buckets[b].clear();
+        }
+        for (int i = 0; i < n; i++) {
+            GeneralQuadLayout.GeneralQuad q = quads.get(i);
+            buckets[survivalBucket(q)].add(q);
+        }
+        quads.clear();
+        for (int b = 0; b < 4; b++) {
+            quads.addAll(buckets[b]);
+            buckets[b].clear();
+        }
+    }
+}

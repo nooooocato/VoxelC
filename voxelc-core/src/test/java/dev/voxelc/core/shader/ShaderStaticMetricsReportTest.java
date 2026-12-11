@@ -103,7 +103,7 @@ final class ShaderStaticMetricsReportTest {
             Map.entry("TILE_CLASSIFY", new PassBudget(650, 45, 64)),
             Map.entry("BLIT_VOXEL", new PassBudget(3500, 162, 76)),
             Map.entry("ENV_SKY_CLOUDS", new PassBudget(2200, 120, 64)),
-            Map.entry("BLIT_GENERAL", new PassBudget(6797, 450, 76)),
+            Map.entry("BLIT_GENERAL", new PassBudget(4200, 240, 64)),
             Map.entry("DEBUG_BLIT", new PassBudget(6000, 260, 96)),
             Map.entry("RASTER_TRANSLUCENT", new PassBudget(6200, 355, 94)));
 

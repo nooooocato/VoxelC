@@ -11,7 +11,6 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.layout.StaticGeneralLodSidecarLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
@@ -317,17 +316,14 @@ final class PixelXRayBatchExecutionTest {
         assertEquals(Set.of("meta_3", "lg_4", "bp_2", "vq_3_7", "vq_3_9"), sameQuad.keySet());
         assertEquals((100L + 9L) * QuadData.BYTE_SIZE, sameQuad.get("vq_3_9").byteOffset());
 
-        // 3. Static general quad -> emits both gq_<slot>_<localIdx> and gs_<slot>_<localIdx>
+        // 3. Static general quad -> emits meta_5 + gq_5_2 without sidecar slices
         Map<String, CaptureRequest.BufferSliceSpec> genSlices = new LinkedHashMap<>();
         long gen52 = VisBuffer64.pack(0.25f, PrimId.packStaticGeneral40(5, 2));
         PixelXRayBatchHelper.collectKeyedArenaSlices(genSlices, gen52, arena);
-        assertEquals(Set.of("meta_5", "gq_5_2", "gs_5_2"), genSlices.keySet());
+        assertEquals(Set.of("meta_5", "gq_5_2"), genSlices.keySet());
         assertEquals(EngineGraphResource.STATIC_GENERAL_QUADS, genSlices.get("gq_5_2").resource());
         assertEquals((20L + 2L) * GeneralQuadLayout.BYTE_SIZE, genSlices.get("gq_5_2").byteOffset());
         assertEquals(GeneralQuadLayout.BYTE_SIZE, genSlices.get("gq_5_2").byteLength());
-        assertEquals(EngineGraphResource.STATIC_GENERAL_LOD_SIDECARS, genSlices.get("gs_5_2").resource());
-        assertEquals((20L + 2L) * StaticGeneralLodSidecarLayout.BYTE_SIZE, genSlices.get("gs_5_2").byteOffset());
-        assertEquals(StaticGeneralLodSidecarLayout.BYTE_SIZE, genSlices.get("gs_5_2").byteLength());
 
         // 4. Dynamic general quad -> emits dq_<dynIdx> and NO meta_ slice
         Map<String, CaptureRequest.BufferSliceSpec> dynSlices = new LinkedHashMap<>();
@@ -462,17 +458,12 @@ final class PixelXRayBatchExecutionTest {
 
         int genMeta = GeneralQuadLayout.LAYER_CUTOUT
                 | (GeneralQuadLayout.ALPHA_CUTOFF_0_5 << 2)
-                | GeneralQuadLayout.META_HAS_LOD_SIDECAR
                 | (29 << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
         GeneralQuadLayout.GeneralQuad genQuad = new GeneralQuadLayout.GeneralQuad(
                 0.0f, 0.0f, 13.0f, genMeta,
                 2.0f, 0.0f, 0.0f, 0xFFFFFFFF,
                 0.0f, 2.0f, 0.0f, (12 << 8) | 6,
                 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0, 0);
-        StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar =
-                new StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar(
-                        StaticGeneralLodSidecarLayout.packLodMeta(5, 1, 2, 42, true, true),
-                        StaticGeneralLodSidecarLayout.packChainMeta(1, 3, 0, 7));
 
         int dynMeta = GeneralQuadLayout.LAYER_OPAQUE
                 | GeneralQuadLayout.META_IS_CAMERA_RELATIVE
@@ -490,7 +481,6 @@ final class PixelXRayBatchExecutionTest {
                 "bp_0", bp0,
                 "meta_2", serializeMeta(meta2),
                 "gq_2_0", serializeGeneralQuad(genQuad),
-                "gs_2_0", serializeSidecar(sidecar),
                 "dq_5", serializeGeneralQuad(dynQuad));
 
         List<CaptureRequest> capturedRequests = new ArrayList<>();
@@ -526,7 +516,7 @@ final class PixelXRayBatchExecutionTest {
         Set<String> passBKeys = capturedRequests.get(1).extraSlices().stream()
                 .map(CaptureRequest.BufferSliceSpec::key)
                 .collect(Collectors.toSet());
-        assertEquals(Set.of("meta_1", "vq_1_0", "lg_0", "bp_0", "meta_2", "gq_2_0", "gs_2_0", "dq_5"), passBKeys);
+        assertEquals(Set.of("meta_1", "vq_1_0", "lg_0", "bp_0", "meta_2", "gq_2_0", "dq_5"), passBKeys);
 
         JsonObject root = JsonParser.parseString(batchJson).getAsJsonObject();
         assertTrue(root.get("ok").getAsBoolean());
@@ -565,7 +555,7 @@ final class PixelXRayBatchExecutionTest {
         assertEquals(PrimId.STREAM_STATIC_GENERAL_80B, gpu2.get("streamType").getAsInt());
         assertEquals(1, gpu2.getAsJsonObject("lodProbe").get("clipmapLod").getAsInt());
         assertEquals(29, gpu2.get("materialId").getAsInt());
-        assertEquals(5, gpu2.get("lodProfileId").getAsInt());
+        assertEquals(0, gpu2.get("lodProfileId").getAsInt());
         assertEquals(12, gpu2.get("skyLight").getAsInt());
         assertEquals(6, gpu2.get("blockLight").getAsInt());
 
@@ -640,12 +630,6 @@ final class PixelXRayBatchExecutionTest {
     private static byte[] serializeGeneralQuad(GeneralQuadLayout.GeneralQuad quad) {
         byte[] bytes = new byte[GeneralQuadLayout.BYTE_SIZE];
         GeneralQuadLayout.writeTo(quad, ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), 0);
-        return bytes;
-    }
-
-    private static byte[] serializeSidecar(StaticGeneralLodSidecarLayout.StaticGeneralLodSidecar sidecar) {
-        byte[] bytes = new byte[StaticGeneralLodSidecarLayout.BYTE_SIZE];
-        StaticGeneralLodSidecarLayout.writeTo(sidecar, ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), 0);
         return bytes;
     }
 

@@ -43,7 +43,7 @@ final class Task43StreamingAndRotationalGuardTest {
     void eightGbLayerSolverUnlocks262kSectionsAndStaysUnder765MiBBudget() {
         VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
         VmaBufferFactory.ArenaCapacityConfig cap = AdaptiveParameterSolver.solveArenaCapacityConfig(gtx1070);
-        assertEquals(33_554_432, cap.voxelQuadCapacity());
+        assertEquals(25_165_824, cap.voxelQuadCapacity());
         assertEquals(8_388_608, cap.generalQuadCapacity());
         assertEquals(262_144, cap.maxSectionSlots());
         assertEquals(32_768, cap.maxLightGridSlots());
@@ -60,7 +60,7 @@ final class Task43StreamingAndRotationalGuardTest {
         ConfigResolver.applyAutoBaseline(layers[ConfigKey.LAYER_SOLVER], solved);
         ConfigTable resolved = ConfigResolver.resolve(layers, VulkanCapabilityClamp.HardwareLimits.UNCONSTRAINED);
 
-        assertEquals(33_554_432, resolved.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
+        assertEquals(25_165_824, resolved.getInt(ConfigKey.QUAD_ARENA_CAPACITY_SLOTS));
         assertEquals(262_144, resolved.getInt(ConfigKey.MAX_RESIDENT_SECTIONS));
         assertEquals(ConfigKey.LAYER_SOLVER, resolved.sourceLayer(ConfigKey.MAX_RESIDENT_SECTIONS));
         assertFalse(resolved.isClamped(ConfigKey.MAX_RESIDENT_SECTIONS));

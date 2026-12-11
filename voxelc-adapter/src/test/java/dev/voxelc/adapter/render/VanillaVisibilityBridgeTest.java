@@ -33,7 +33,7 @@ class VanillaVisibilityBridgeTest {
         return arena.uploadSection(SectionUploadPayload.builder(
                         key, 1L, _ -> true, k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
                 .voxelQuads(ByteBuffer.allocate(0), 0)
-                .generalQuads(ByteBuffer.allocate(0), null, 0)
+                .generalQuads(ByteBuffer.allocate(0), 0)
                 .visibilityMask(visMask)
                 .lodLevel(lodLevel)
                 .build()

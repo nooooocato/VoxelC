@@ -109,7 +109,7 @@ class SectionVisibilityBuilderTest {
             short customMask = 0x1234;
             var sec = arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 1)
                     .voxelQuads(ByteBuffer.allocate(0), 0)
-                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
                     .visibilityMask(customMask)
                     .build());
             assertEquals(customMask, arena.visibilityMask(sec.sectionSlot()));

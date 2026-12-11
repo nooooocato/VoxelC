@@ -1,5 +1,4 @@
-// Default disk fallback when no VirtualShaderOverlay override is injected.
-// Overridden at compile time via LodSlangTableGenerator + VirtualShaderOverlay.
+// Default compile-time tuning table for shader passes.
 module lod_profile_table;
 
 __exported import common.v2_types;

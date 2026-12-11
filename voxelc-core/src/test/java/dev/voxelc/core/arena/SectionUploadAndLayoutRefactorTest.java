@@ -97,12 +97,12 @@ final class SectionUploadAndLayoutRefactorTest {
     }
 
     @Test
-    void sectionMetaLayoutDeletesZeroSidecarComputeSortedBoundsOverloads() {
+    void sectionMetaLayoutExposesSingleSidecarFreeComputeSortedBoundsOverload() {
         List<Method> overloads = Arrays.stream(SectionMetaLayout.class.getDeclaredMethods())
                 .filter(m -> "computeSortedBounds".equals(m.getName()))
                 .toList();
         assertEquals(1, overloads.size(),
-                "Only the single sidecar-aware computeSortedBounds overload may remain on SectionMetaLayout");
-        assertEquals(3, overloads.getFirst().getParameterCount());
+                "Only the single sidecar-free computeSortedBounds(List) overload may exist on SectionMetaLayout");
+        assertEquals(1, overloads.getFirst().getParameterCount());
     }
 }

@@ -5,57 +5,12 @@ import common.v2_types;
 import common.packing;
 import common.light_sampling;
 import common.material_eval;
-import common.lod_profile_table;
-import common.cutout_lod;
 import common.lighting_fog;
 import common.general_quad_resolve;
 import common.frame_bindings;
 
 // Shared GeneralQuad pixel shading routine for Stream 1 & Stream 2 (Spec 4.4 & 6.1),
 // specialized by IShadingEnvironment and IGeneralLayerShadingPolicy.
-
-// Alpha-safe local blur fallback for promoted Shell 0 (tag 1) leaves hitting transparent holes.
-float3 sampleCutoutShellHoleFallbackRgb<TSampler : IGeneralAlbedoSampler>(
-    GeneralQuad gq, float2 evalUv, float blurT, float alphaThreshold, TSampler albedoSampler)
-{
-    let safeUv = clamp(evalUv, float2(0.08, 0.08), float2(0.92, 0.92));
-    let radius = lerp(0.12, 0.28, blurT);
-    var rgbSum = float3(0.0, 0.0, 0.0);
-    var weightSum = 0.0;
-    float2 offsets[4] = {
-        float2(-radius, 0.0),
-        float2(radius, 0.0),
-        float2(0.0, -radius),
-        float2(0.0, radius)
-    };
-    for (int i = 0; i < 4; ++i)
-    {
-        let tapUv = clamp(safeUv + offsets[i], float2(0.08, 0.08), float2(0.92, 0.92));
-        let s = albedoSampler.sampleLevel(
-            tapUv, gq.uvOrigin + tapUv.x * gq.uvAxisU + tapUv.y * gq.uvAxisV, 0.0);
-        if (s.a >= alphaThreshold)
-        {
-            rgbSum += s.rgb;
-            weightSum += 1.0;
-        }
-    }
-    let interiorScale = lerp(0.74, 0.90, blurT);
-    if (weightSum > 0.0)
-    {
-        return (rgbSum / weightSum) * interiorScale;
-    }
-    let centerSample = albedoSampler.sampleLevel(
-        float2(0.5, 0.5), gq.uvOrigin + 0.5 * (gq.uvAxisU + gq.uvAxisV), 0.0);
-    if (centerSample.a >= alphaThreshold)
-    {
-        return centerSample.rgb * interiorScale;
-    }
-    let mipScale = lerp(0.14, 0.26, blurT);
-    let localTexUv = gq.uvOrigin + safeUv.x * gq.uvAxisU + safeUv.y * gq.uvAxisV;
-    return albedoSampler.sampleGrad(
-        safeUv, float2(mipScale, 0.0), float2(0.0, mipScale),
-        localTexUv, mipScale * gq.uvAxisU, mipScale * gq.uvAxisV).rgb * interiorScale;
-}
 
 // Cohesive per-pixel geometric inputs for GeneralQuad shading.
 public struct GeneralQuadPixelInput
@@ -171,26 +126,18 @@ public struct ExplicitShadingEnv : IShadingEnvironment
 // eliminate unreachable cutout/translucent branches and extra texture samples during SPIR-V->ISA DCE.
 public interface IGeneralLayerShadingPolicy
 {
-    static const bool kIncludeCutoutFallback;
-    static const bool kIncludeChainStretch;
 }
 
 public struct OpaqueAndCutoutLayerPolicy : IGeneralLayerShadingPolicy
 {
-    public static const bool kIncludeCutoutFallback = true;
-    public static const bool kIncludeChainStretch = true;
 }
 
 public struct TranslucentOnlyLayerPolicy : IGeneralLayerShadingPolicy
 {
-    public static const bool kIncludeCutoutFallback = false;
-    public static const bool kIncludeChainStretch = false;
 }
 
 public struct AllLayersShadingPolicy : IGeneralLayerShadingPolicy
 {
-    public static const bool kIncludeCutoutFallback = true;
-    public static const bool kIncludeChainStretch = true;
 }
 
 // Fast Stream 2 First-Person Hand pixel shading helper with early alpha-cutoff reject BEFORE
@@ -270,9 +217,7 @@ public float4 shadeGeneralQuadPixelCore<
     let gq = resolved.gq;
     let isDynamic = resolved.isDynamic;
     let lightGridSlot = resolved.lightGridSlot;
-    let sidecarLodMeta = resolved.sidecarLodMeta;
-    let chainTileSpan = resolved.chainTileSpan;
-    let uv = pixel.uv;
+    let uv = clamp(pixel.uv, float2(0.0, 0.0), float2(0.9999, 0.9999));
     let duvDx = pixel.duvDx;
     let duvDy = pixel.duvDy;
     let camRelPos = pixel.camRelPos;
@@ -288,16 +233,11 @@ public float4 shadeGeneralQuadPixelCore<
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
     let hasTileRepeat = !isDynamic && (gq.packedMeta & 0x800u) == 0u && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
-    let hasTileSpan = !isDynamic && (chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0);
-    let is1dChainStretch = TLayerPolicy.kIncludeChainStretch
-        && hasTileSpan
-        && isSidecarCanStretchMeta(sidecarLodMeta);
-    if (hasTileRepeat || hasTileSpan)
+    if (hasTileRepeat)
     {
-        let baseSpan = hasTileRepeat
-            ? float2(float(gq.bakedShadeOrAux & 0xFFu), float((gq.bakedShadeOrAux >> 8u) & 0xFFu))
-            : float2(1.0, 1.0);
-        let tileSpan = baseSpan * (hasTileSpan ? chainTileSpan : float2(1.0, 1.0));
+        let tileSpan = float2(
+            float(gq.bakedShadeOrAux & 0xFFu),
+            float((gq.bakedShadeOrAux >> 8u) & 0xFFu));
         evalUv = frac(uv * tileSpan);
         evalDuvDx = duvDx * tileSpan;
         evalDuvDy = duvDy * tileSpan;
@@ -308,35 +248,10 @@ public float4 shadeGeneralQuadPixelCore<
     float2 dtexDy;
     evalAffineUvAndDerivs(
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
-        texUv, dtexDx, dtexDy, !is1dChainStretch);
+        texUv, dtexDx, dtexDy, true);
 
     var texSample = albedoSampler.sampleGrad(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
-    let cutoutLodFlags = env.cutoutLodFlags();
-    let holeFallbackEnabled = (cutoutLodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO))
-        == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_OPAQUE_PROMO);
-    if (TLayerPolicy.kIncludeCutoutFallback && !isDynamic && holeFallbackEnabled && hasGeneralLodSidecar(gq))
-    {
-        let pid = getSidecarLodProfileIdFromMeta(sidecarLodMeta);
-        let profile = getLodProfile(pid);
-        let profileActions = (pid != CUTOUT_LOD_PROTECTED && (profile.actionAndDist.x & LOD_ACTION_ENABLED) != 0u)
-            ? profile.actionAndDist.x
-            : 0u;
-        let holeFallbackAllowed = (profileActions & LOD_ACTION_HOLE_RGB_FALLBACK) != 0u;
-        let cutoutThreshold = (getGeneralAlphaCutoffMode(gq) == ALPHA_CUTOFF_0_1) ? 0.1 : 0.5;
-        if (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT
-            && holeFallbackAllowed
-            && texSample.a < cutoutThreshold)
-        {
-            let lodFocalGain = env.lodFocalGain();
-            let foliageBlurT = invDistSCurve(
-                dot(camRelPos, camRelPos),
-                kLodGlobalTuning.foliageHoleBlurNearDist * lodFocalGain,
-                kLodGlobalTuning.foliageHoleBlurFarDist * lodFocalGain);
-            texSample.rgb = sampleCutoutShellHoleFallbackRgb(
-                gq, evalUv, foliageBlurT, cutoutThreshold, albedoSampler);
-        }
-    }
     let vertColor = unpackRgba8(gq.packedColor);
     var albedo = debugModeId == DEBUG_MODE_WHITE_AO
         ? float4(1.0, 1.0, 1.0, texSample.a * vertColor.a)
@@ -444,11 +359,10 @@ public float4 shadeGeneralQuadPixel(
     Sampler2D<float4> albedoSampler,
     Sampler2D<float4> lightmapSampler,
     uint cutoutLodFlags = 0u,
-    uint sidecarLodMeta = 0u,
     float2 chainTileSpan = float2(1.0, 1.0))
 {
     ResolvedGeneralQuad resolved = {
-        gq, camRelPos, lightGridSlot, sidecarLodMeta, chainTileSpan, isDynamic
+        gq, camRelPos, lightGridSlot, chainTileSpan, isDynamic
     };
     GeneralQuadPixelInput pixel = { uv, duvDx, duvDy, camRelPos, sectionLocalPos };
     ExplicitShadingEnv env = {

@@ -547,34 +547,6 @@ public struct MacroMaskHeader
     public uint maxMipThreshold;
 };
 
-// --- 2.4 StaticGeneralLodSidecar (8 Bytes, std430 ArrayStride = 8) ---
-public static const uint LOD_META_CAN_STRETCH = 1u << 17u;
-public static const uint LOD_META_IS_OUTER_SHELL = 1u << 19u;
-
-public struct StaticGeneralLodSidecar
-{
-    public uint lodMeta;   // [3:0] lodProfileId, [5:4] planeRank, [8:6] facingGroup, [16:9] coherentHash, [17] canStretch, [18] reserved(0), [19] isOuterShell
-    public uint chainMeta; // [3:0] rankFromStart, [7:4] remainingCount, [9:8] chainAxis, [15:10] strandHash6
-};
-
-public uint getSidecarLodProfileIdFromMeta(uint lodMeta) { return lodMeta & 0xFu; }
-public bool isSidecarCanStretchMeta(uint lodMeta) { return (lodMeta & LOD_META_CAN_STRETCH) != 0u; }
-public uint2 getSidecarGreedySpanFromMeta(uint lodMeta)
-{
-    return uint2(((lodMeta >> 20u) & 0xFu) + 1u, ((lodMeta >> 24u) & 0xFu) + 1u);
-}
-public uint2 getSidecarGreedySpan(StaticGeneralLodSidecar s) { return getSidecarGreedySpanFromMeta(s.lodMeta); }
-public uint getSidecarLodProfileId(StaticGeneralLodSidecar s) { return getSidecarLodProfileIdFromMeta(s.lodMeta); }
-public uint getSidecarPlaneRank(StaticGeneralLodSidecar s) { return (s.lodMeta >> 4u) & 0x3u; }
-public uint getSidecarFacingGroup(StaticGeneralLodSidecar s) { return (s.lodMeta >> 6u) & 0x7u; }
-public uint getSidecarCoherentHash(StaticGeneralLodSidecar s) { return (s.lodMeta >> 9u) & 0xFFu; }
-public bool isSidecarCanStretch(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 17u) & 0x1u) != 0u; }
-public bool isSidecarOuterShell(StaticGeneralLodSidecar s) { return ((s.lodMeta >> 19u) & 0x1u) != 0u; }
-public uint getSidecarChainRank(StaticGeneralLodSidecar s) { return s.chainMeta & 0xFu; }
-public uint getSidecarChainRemaining(StaticGeneralLodSidecar s) { return (s.chainMeta >> 4u) & 0xFu; }
-public uint getSidecarChainAxis(StaticGeneralLodSidecar s) { return (s.chainMeta >> 8u) & 0x3u; }
-public uint getSidecarChainStrandHash(StaticGeneralLodSidecar s) { return (s.chainMeta >> 10u) & 0x3Fu; }
-
 // --- 2.4 GeneralQuad (80 Bytes = 5 x float4, std430 ArrayStride = 80) ---
 public struct GeneralQuad
 {
@@ -600,7 +572,8 @@ public bool isGeneralDirShadeDisabled(GeneralQuad q) { return ((q.packedMeta >> 
 public uint getGeneralNormalDirHint(GeneralQuad q) { return (q.packedMeta >> 8u) & 0x7u; }
 public bool hasBakedVertexLight(GeneralQuad q) { return !isGeneralCameraRelative(q) && ((q.packedMeta >> 11u) & 0x1u) != 0u; }
 public bool isGeneralTriangle(GeneralQuad q) { return ((q.packedMeta >> 12u) & 0x1u) != 0u; }
-public bool hasGeneralLodSidecar(GeneralQuad q) { return !isGeneralCameraRelative(q) && ((q.packedMeta >> 13u) & 0x1u) != 0u; }
+public bool isGeneralStructuralLattice(GeneralQuad q) { return !isGeneralCameraRelative(q) && ((q.packedMeta >> 13u) & 0x1u) != 0u; }
+public bool isGeneralEmissiveProtect(GeneralQuad q) { return !isGeneralCameraRelative(q) && ((q.packedMeta >> 14u) & 0x1u) != 0u; }
 public uint getGeneralMaterialId(GeneralQuad q) { return !isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u; }
 public uint getGeneralTextureSlot(GeneralQuad q) { return isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u; }
 public uint getGeneralOverlayFlags(GeneralQuad q) { return (q.auxFlags >> 16u) & 0xFu; }

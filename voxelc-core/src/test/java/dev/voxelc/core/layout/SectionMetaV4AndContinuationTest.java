@@ -135,7 +135,7 @@ final class SectionMetaV4AndContinuationTest {
         VmaRegionArena.ResidentSection res = arena.uploadSection(SectionUploadPayload.builder(
                         key, 10L, _ -> true, _ -> 0)
                 .voxelQuads(voxelBuf, voxelCount)
-                .generalQuads(generalBuf, null, generalCount)
+                .generalQuads(generalBuf, generalCount)
                 .lightGrid(lightBuf)
                 .biomePalette(biomeBuf)
                 .lodLevel(0)
@@ -217,7 +217,7 @@ final class SectionMetaV4AndContinuationTest {
         VmaRegionArena.ResidentSection shrunk = arena.uploadSection(SectionUploadPayload.builder(
                         key, 65_535L, _ -> true, _ -> 0)
                 .voxelQuads(voxelBuf, voxelCount)
-                .generalQuads(smallGenBuf, null, 32)
+                .generalQuads(smallGenBuf, 32)
                 .lightGrid(lightBuf)
                 .biomePalette(biomeBuf)
                 .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)

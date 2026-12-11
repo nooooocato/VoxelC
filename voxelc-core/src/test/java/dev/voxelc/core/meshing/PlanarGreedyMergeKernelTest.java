@@ -94,13 +94,13 @@ final class PlanarGreedyMergeKernelTest {
                 1.0f, 0.0f, 0.0f, 0xAABB_CCDD,
                 0.0f, 0.0f, 1.0f, 0x0000_0F0E,
                 0.25f, 0.5f, 0.1f, 0.0f, 0.0f, 0.1f,
-                11, 22, 33, 44);
+                11, 22);
         assertEquals(1, soa.size());
         assertEquals(20, soa.quadWords().length / Math.max(1, soa.capacity()));
         assertEquals(Float.floatToRawIntBits(1.0f), soa.quadWords()[0]);
         assertEquals(0x1234_5678, soa.quadWords()[3]);
-        assertEquals(33, soa.sidecarWords()[0]);
-        assertEquals(44, soa.sidecarWords()[1]);
+        assertEquals(11, soa.quadWords()[Stream1SoaBuilder.W_BAKED_SHADE]);
+        assertEquals(22, soa.quadWords()[Stream1SoaBuilder.W_AUX_FLAGS]);
     }
 
     @Test
@@ -123,7 +123,7 @@ final class PlanarGreedyMergeKernelTest {
                             1f, 0f, 0f, -1,
                             0f, 0f, 1f, 0xF00,
                             0f, 0f, 1f, 0f, 0f, 1f,
-                            0, 0, 0, 0);
+                            0, 0);
                 },
                 "PlanarGreedyMergeKernel+Stream1SoaBuilder");
         assertTrue(soa.size() == 1);

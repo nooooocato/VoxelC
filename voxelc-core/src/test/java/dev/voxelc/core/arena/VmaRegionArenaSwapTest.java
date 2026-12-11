@@ -177,23 +177,22 @@ final class VmaRegionArenaSwapTest {
     }
 
     @Test
-    void commitNodeSwapUsesExact80ByteGeneralAnd8ByteSidecarMultipliers() {
+    void commitNodeSwapUsesExact80ByteGeneralMultiplier() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 2048, 32)) {
             ByteBuffer vq = ByteBuffer.allocate(2 * QuadData.BYTE_SIZE);
             ByteBuffer gq = ByteBuffer.allocate(3 * 80);
-            ByteBuffer sidecars = ByteBuffer.allocate(3 * 8);
             SectionUploadPayload payload = SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(0, 0, 0), 1L, _ -> true, _ -> 0)
                     .voxelQuads(vq, 2)
-                    .generalQuads(gq, sidecars, 3)
+                    .generalQuads(gq, 3)
                     .build();
             VmaRegionArena.SwapResult res = arena.commitNodeSwap(
                     1L, new long[0], new SectionUploadPayload[]{payload}, VmaRegionArena.SwapBudget.UNLIMITED);
             assertEquals(VmaRegionArena.SwapStatus.COMMITTED, res.status());
-            long expectedBytes = 2L * 8L + 3L * 80L + 3L * 8L + dev.voxelc.core.layout.SectionMetaLayout.BYTE_SIZE;
+            long expectedBytes = 2L * 8L + 3L * 80L + dev.voxelc.core.layout.SectionMetaLayout.BYTE_SIZE;
             assertEquals(expectedBytes, res.stagingBytesUsed(),
-                    "commitNodeSwap stagingBytesUsed must use 80L per GeneralQuad and 8L per StaticGeneralLodSidecar");
+                    "commitNodeSwap stagingBytesUsed must use 80L per GeneralQuad with zero sidecar overhead");
         }
     }
 }

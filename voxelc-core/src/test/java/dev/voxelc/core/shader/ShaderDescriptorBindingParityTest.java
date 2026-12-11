@@ -171,11 +171,16 @@ final class ShaderDescriptorBindingParityTest {
             assertTrue(set0Decls.put(binding, new String[]{m0.group(3), m0.group(4)}) == null,
                     "Duplicate set=0 binding in frame_bindings.slang: " + binding);
         }
-        assertEquals(EngineGraphResource.SET0_BINDING_COUNT, set0Decls.size(),
-                "frame_bindings.slang binding count must match EngineGraphResource.SET0_BINDING_COUNT");
+        assertEquals(EngineGraphResource.SET0_BINDING_COUNT - 1, set0Decls.size(),
+                "frame_bindings.slang binding count must match active Set 0 slots (excluding RESERVED_SLOT_7)");
         for (int b = 0; b < EngineGraphResource.SET0_BINDING_COUNT; b++) {
             EngineGraphResource res = EngineGraphResource.bySet0Binding(b);
             String[] decl = set0Decls.get(b);
+            if (res == EngineGraphResource.RESERVED_SLOT_7) {
+                org.junit.jupiter.api.Assertions.assertNull(
+                        decl, "frame_bindings.slang must not bind retired Set 0 [7]");
+                continue;
+            }
             assertNotNull(decl, "frame_bindings.slang missing binding " + b + " (" + res.slangName() + ")");
             String expectedType = switch (res.set0VkDescriptorType()) {
                 case VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER -> "ConstantBuffer";

@@ -122,6 +122,10 @@ public final class ScenarioRunnerCommand {
         boolean keepRunning = args.contains("--keep-running");
         boolean failFast = !args.contains("--no-fail-fast") && bool(defaults, "failFast", true);
         boolean exportReproOnFail = args.contains("--export-repro-on-fail") || bool(defaults, "exportReproOnFail", false);
+        String cliSeedRaw = VoxelCDebugCli.parseStrOpt(args, "--seed", "");
+        Long cliSeedOverride = cliSeedRaw.isBlank() ? null : Long.parseLong(cliSeedRaw.trim());
+        String cliDebugView = VoxelCDebugCli.parseStrOpt(args, "--debug-view-on-fail", "").trim();
+        String defaultDebugView = cliDebugView.isEmpty() ? str(defaults, "debugViewOnFail", "").trim() : cliDebugView;
         int rd = VoxelCDebugCli.parseIntOpt(args, "--rd", integer(defaults, "rd", 0));
         String size = VoxelCDebugCli.parseStrOpt(args, "--size", str(defaults, "size", "1280x720"));
         boolean useVvl = args.contains("--vvl") || (!args.contains("--no-vvl") && bool(defaults, "vvl", true));
@@ -161,7 +165,9 @@ public final class ScenarioRunnerCommand {
                     continue;
                 }
                 long t0 = System.nanoTime();
-                StepResult res = executeStep(http, livePort, stepId, step, camPos, exportReproOnFail, err);
+                StepResult res = executeStep(
+                        http, livePort, stepId, step, camPos, cliSeedOverride, failFast,
+                        exportReproOnFail, defaultDebugView, err);
                 long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
                 results.add(res.withDurationMs(elapsedMs));
                 if (!res.passed()) {
@@ -222,19 +228,24 @@ public final class ScenarioRunnerCommand {
             long durationMs,
             List<String> failures,
             String summary,
-            String reproPath) {
+            String reproPath,
+            String debugViewPath,
+            Long seed) {
         StepResult withDurationMs(long ms) {
-            return new StepResult(id, action, passed, ms, failures, summary, reproPath);
+            return new StepResult(id, action, passed, ms, failures, summary, reproPath, debugViewPath, seed);
         }
     }
 
     private static StepResult executeStep(
             HttpClient http, int port, String stepId, Map<String, Object> step,
-            double[] camPos, boolean exportReproOnFail, PrintStream err) throws Exception {
+            double[] camPos, Long cliSeedOverride, boolean failFast,
+            boolean exportReproOnFail, String defaultDebugViewOnFail, PrintStream err) throws Exception {
         String action = str(step, "action", "").toLowerCase(Locale.ROOT);
         List<String> failures = new ArrayList<>();
         String summary = "";
         String reproPath = "";
+        String debugViewPath = "";
+        Long stepSeed = null;
 
         String statusBefore = safeGetStatus(http, port);
         int vvlBefore = VoxelCDebugCli.extractInt(statusBefore, "vvlVoxelCErrorCount", 0);
@@ -327,6 +338,13 @@ public final class ScenarioRunnerCommand {
             }
             case "flight" -> summary = executeFlightStep(
                     http, port, step, camPos, vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures);
+            case "fuzz-walk" -> {
+                ScenarioFuzzWalker.FuzzOutcome outFuzz = ScenarioFuzzWalker.executeFuzzWalkStep(
+                        http, port, stepId, step, camPos, cliSeedOverride, failFast,
+                        vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures);
+                stepSeed = outFuzz.seed();
+                summary = outFuzz.summary();
+            }
             case "probe" -> {
                 Map<String, Object> body = new LinkedHashMap<>();
                 body.put("schema", 1);
@@ -389,7 +407,17 @@ public final class ScenarioRunnerCommand {
                 err.println("[SCENARIO_REPRO_EXPORTED] step=" + stepId + " bundle=" + reproPath);
             }
         }
-        return new StepResult(stepId, action, passed, 0L, List.copyOf(failures), summary, reproPath);
+        String stepDebugView = str(step, "debugViewOnFail", "").trim();
+        String effectiveDebugView = !stepDebugView.isEmpty() ? stepDebugView : defaultDebugViewOnFail;
+        if (!passed && effectiveDebugView != null && !effectiveDebugView.isBlank()) {
+            debugViewPath = captureDebugViewOnFail(http, port, "fail_" + stepId, effectiveDebugView);
+            if (!debugViewPath.isEmpty()) {
+                err.println("[SCENARIO_DEBUG_VIEW_CAPTURED] step=" + stepId + " view=" + effectiveDebugView
+                        + " path=" + debugViewPath);
+            }
+        }
+        return new StepResult(stepId, action, passed, 0L, List.copyOf(failures), summary,
+                reproPath, debugViewPath, stepSeed);
     }
 
     private static String executeXrayBatchStep(
@@ -551,8 +579,15 @@ public final class ScenarioRunnerCommand {
             List<String> failures) throws Exception {
         Set<String> checks = stringSet(step.get("checks"));
         validateKnownChecks(checks, KNOWN_AUDIT_CHECKS, failures);
-
         String label = str(step, "label", stepId);
+        return evaluateFrameAudit(
+                http, port, label, step, checks, vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures);
+    }
+
+    static String evaluateFrameAudit(
+            HttpClient http, int port, String label, Map<String, Object> step, Set<String> checks,
+            int vvlBefore, long lod0EvictBefore, long pausedRejectBefore, long uploadFailBefore,
+            List<String> failures) throws Exception {
         HttpResponse<String> res = VoxelCDebugCli.post(
                 http, port, "/api/inspect/frame-audit",
                 "{\"label\":" + VoxelCDebugCli.quote(label) + "}", 65);
@@ -643,7 +678,7 @@ public final class ScenarioRunnerCommand {
                 Math.max(0, mixedCols), Math.max(0, ringMismatch), Math.max(0, insideRdEvicted));
     }
 
-    private static void validateKnownChecks(Set<String> checks, Set<String> known, List<String> failures) {
+    static void validateKnownChecks(Set<String> checks, Set<String> known, List<String> failures) {
         for (String chk : checks) {
             if (!known.contains(chk)) {
                 failures.add("unknownCheck(" + chk + ")");
@@ -662,7 +697,7 @@ public final class ScenarioRunnerCommand {
         return val;
     }
 
-    private static void applySettle(HttpClient http, int port, String settle, int timeoutMs) throws Exception {
+    static void applySettle(HttpClient http, int port, String settle, int timeoutMs) throws Exception {
         switch (settle == null ? "none" : settle.toLowerCase(Locale.ROOT)) {
             case "pendingzero", "pending-zero" -> ProbeCommand.waitForPendingZero(http, port, timeoutMs);
             case "steady" -> VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 35);
@@ -690,13 +725,42 @@ public final class ScenarioRunnerCommand {
         return "";
     }
 
+    private static String captureDebugViewOnFail(HttpClient http, int port, String label, String viewSpec) {
+        try {
+            String body = "{\"mode\":\"views\",\"view\":" + VoxelCDebugCli.quote(viewSpec)
+                    + ",\"label\":" + VoxelCDebugCli.quote(label)
+                    + ",\"ruler\":true,\"includeHand\":false}";
+            HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/capture/run", body, 60);
+            String resp = res.body() == null ? "" : res.body();
+            if (res.statusCode() == 200 && !resp.contains("\"ok\":false")) {
+                Map<String, Object> parsed = asObject(CliSupport.MiniJson.parse(resp));
+                String gridPath = str(parsed, "gridPath", "");
+                if (!gridPath.isEmpty()) {
+                    return gridPath;
+                }
+                List<Object> written = asList(parsed.get("writtenFiles"));
+                if (!written.isEmpty() && written.getFirst() instanceof String first && !first.isBlank()) {
+                    return first;
+                }
+                String outDir = str(parsed, "outputDir", "");
+                if (!outDir.isEmpty()) {
+                    return outDir;
+                }
+                return "captured:" + label;
+            }
+        } catch (Exception _) {
+            // Best effort debug view capture on failure
+        }
+        return "";
+    }
+
     private static double[] readCurrentCamera(HttpClient http, int port) {
         double[] pos = {0.5, 132.0, 0.5};
         updateCameraPos(http, port, pos);
         return pos;
     }
 
-    private static void updateCameraPos(HttpClient http, int port, double[] pos) {
+    static void updateCameraPos(HttpClient http, int port, double[] pos) {
         String st = safeGetStatus(http, port);
         double cx = CliSupport.extractDouble(st, "camX", Double.NaN);
         double cy = CliSupport.extractDouble(st, "camY", Double.NaN);
@@ -708,7 +772,7 @@ public final class ScenarioRunnerCommand {
         }
     }
 
-    private static String safeGetStatus(HttpClient http, int port) {
+    static String safeGetStatus(HttpClient http, int port) {
         try {
             HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/automation/status", 10);
             return res.body() == null ? "" : res.body();
@@ -757,6 +821,12 @@ public final class ScenarioRunnerCommand {
             if (!r.reproPath().isEmpty()) {
                 sb.append(",\"reproPath\":").append(VoxelCDebugCli.quote(r.reproPath()));
             }
+            if (!r.debugViewPath().isEmpty()) {
+                sb.append(",\"debugViewPath\":").append(VoxelCDebugCli.quote(r.debugViewPath()));
+            }
+            if (r.seed() != null) {
+                sb.append(",\"seed\":").append(r.seed());
+            }
             sb.append(",\"failures\":").append(CliSupport.quoteStringList(r.failures())).append('}');
         }
         return sb.append("]}").toString();
@@ -804,30 +874,35 @@ public final class ScenarioRunnerCommand {
         return (o instanceof List<?> l) ? (List<Object>) l : List.of();
     }
 
-    private static String str(Map<String, Object> m, String key, String def) {
+    static String str(Map<String, Object> m, String key, String def) {
         Object v = m.get(key);
         return v instanceof String s ? s : def;
     }
 
-    private static boolean bool(Map<String, Object> m, String key, boolean def) {
+    static boolean bool(Map<String, Object> m, String key, boolean def) {
         Object v = m.get(key);
         return v instanceof Boolean b ? b : def;
     }
 
-    private static int integer(Map<String, Object> m, String key, int def) {
+    static int integer(Map<String, Object> m, String key, int def) {
         return toInt(m.get(key), def);
+    }
+
+    static long longVal(Map<String, Object> m, String key, long def) {
+        Object v = m.get(key);
+        return v instanceof Number n ? n.longValue() : def;
     }
 
     private static int toInt(Object v, int def) {
         return v instanceof Number n ? n.intValue() : def;
     }
 
-    private static double num(Map<String, Object> m, String key, double def) {
+    static double num(Map<String, Object> m, String key, double def) {
         Object v = m.get(key);
         return v instanceof Number n ? n.doubleValue() : def;
     }
 
-    private static Set<String> stringSet(Object o) {
+    static Set<String> stringSet(Object o) {
         Set<String> out = new LinkedHashSet<>();
         for (Object item : asList(o)) {
             if (item instanceof String s && !s.isBlank()) {

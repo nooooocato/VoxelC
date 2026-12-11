@@ -1,0 +1,56 @@
+{
+  "name": "seeded_fuzz_explore",
+  "description": "Seeded exploratory fuzz-walk driving player-like reversals, altitude dives, speed variation, and bounded teleports under RD=16 with periodic LOD/watertight/Arena invariants plus automatic failure repro + geometry_lod debug view capture. Pass --seed <N> to replay any discovered failure deterministically.",
+  "defaults": {
+    "rd": 16,
+    "size": "1280x720",
+    "vvl": true,
+    "failFast": true,
+    "exportReproOnFail": true,
+    "debugViewOnFail": "geometry_lod"
+  },
+  "steps": [
+    {
+      "id": "start_canopy",
+      "action": "bookmark",
+      "bookmark": "terrain_canopy",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 30000
+    },
+    {
+      "id": "exploratory_fuzz",
+      "action": "fuzz-walk",
+      "segments": 6,
+      "segmentSeconds": 4.0,
+      "stepMs": 100,
+      "speedMin": 20.0,
+      "speedMax": 38.0,
+      "minY": 80.0,
+      "maxY": 240.0,
+      "maxRadius": 550.0,
+      "reversalChance": 0.4,
+      "teleportChance": 0.15,
+      "auditEverySegments": 2,
+      "settle": "drain",
+      "settleTimeoutMs": 2000,
+      "maxGeneralPoolPct": 84,
+      "checks": [
+        "zeroArenaPause",
+        "zeroLod0Evict",
+        "zeroUploadFail",
+        "zeroVvl"
+      ],
+      "auditChecks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "zeroMissingColumns",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl"
+      ]
+    }
+  ]
+}

@@ -677,8 +677,8 @@ public final class WorldSectionResidencyTable {
     }
 
     /** Enqueues an asynchronous horizon drop into the MPSC worker ring without touching Render-Thread state. */
-    public void markHorizonSectionDropped(int sx, int sz) {
-        workerRing.offerHorizonDrop(NodeKey.columnKey(0, sx, sz), worldEpoch);
+    public void markHorizonSectionDropped(int sx, int sy, int sz) {
+        workerRing.offerHorizonDrop(NodeKey.packLod0(sx, sy, sz), worldEpoch);
     }
 
     /** Drains pending worker events from the internal MPSC ring against {@link #worldEpoch()}. */
@@ -723,10 +723,15 @@ public final class WorldSectionResidencyTable {
             updateOctantMaskAndDirtyNeighbors(idx, nodeKey, prevMask, nextMask);
             return;
         }
-        if (kind == MpscSectionDropRing.EVENT_HORIZON_DROP
-                && columnHorizon.clearHorizonIfTracked(nodeKey)
-                && horizonRewindCallback != null) {
-            horizonRewindCallback.accept(nodeKey);
+        if (kind == MpscSectionDropRing.EVENT_HORIZON_DROP) {
+            int sx = NodeKey.originSectionX(nodeKey);
+            int sy = NodeKey.originSectionY(nodeKey);
+            int sz = NodeKey.originSectionZ(nodeKey);
+            long colKey = NodeKey.columnKey(0, sx, sz);
+            if (columnHorizon.clearHorizonSectionInFlight(colKey, horizonSectionBit(sy))
+                    && horizonRewindCallback != null) {
+                horizonRewindCallback.accept(colKey);
+            }
         }
     }
 
@@ -930,7 +935,7 @@ public final class WorldSectionResidencyTable {
         columnHorizon.clearLiveAndHorizon(NodeKey.columnKey(0, cx, cz));
     }
 
-    public void setHorizonColumnInFlight(int cx, int cz, int enqueuedCount, boolean replacedStaleLod0, long preservedMask) {
+    public void setHorizonColumnInFlight(int cx, int cz, long enqueuedMask, boolean replacedStaleLod0, long preservedMask) {
         drainPendingWorkerEvents();
         long colKey = NodeKey.columnKey(0, cx, cz);
         if (preservedMask != 0L) {
@@ -939,8 +944,8 @@ public final class WorldSectionResidencyTable {
         if (replacedStaleLod0) {
             columnHorizon.markNeedsMacroReconcile(colKey);
         }
-        if (enqueuedCount > 0) {
-            columnHorizon.setInFlight(colKey, enqueuedCount);
+        if (enqueuedMask != 0L) {
+            columnHorizon.addInFlightMask(colKey, enqueuedMask);
         }
     }
 
@@ -961,11 +966,19 @@ public final class WorldSectionResidencyTable {
     }
 
     public boolean isHorizonColumnReadyOrInFlight(int cx, int cz) {
+        return isHorizonColumnReadyOrInFlight(cx, cz, true);
+    }
+
+    public boolean isHorizonColumnReadyOrInFlight(int cx, int cz, boolean liveLoaded) {
         int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
         if (slot < 0) {
             return false;
         }
-        if (columnHorizon.inFlight[slot] > 0) {
+        if (!liveLoaded && (columnHorizon.flags[slot]
+                & (ColumnHorizonIndex.FLAG_LIVE_LOADED | ColumnHorizonIndex.FLAG_LIVE_COMMITTED)) != 0) {
+            columnHorizon.clearLiveFlagsAtSlot(slot);
+        }
+        if (columnHorizon.inFlightMask[slot] != 0L) {
             return true;
         }
         boolean needsReconcile = (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_NEEDS_MACRO_RECONCILE) != 0;
@@ -973,16 +986,23 @@ public final class WorldSectionResidencyTable {
                 | ColumnHorizonIndex.FLAG_LIVE_COMMITTED)) != 0;
     }
 
+    public void clearHorizonLiveFlags(int cx, int cz) {
+        drainPendingWorkerEvents();
+        columnHorizon.clearLiveFlags(NodeKey.columnKey(0, cx, cz));
+    }
+
     /** Updates column horizon residency on upload outcome; returns {@code true} if scan rewind is needed. */
     public boolean onHorizonUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
         drainPendingWorkerEvents();
         long colKey = NodeKey.columnKey(0, sx, sz);
-        long secBit = sectionBit(sy);
+        long secBit = horizonSectionBit(sy);
         if (lodLevel == 0) {
             if (uploaded && !empty) {
                 columnHorizon.onLiveLod0SectionCommitted(colKey, secBit);
             } else if (empty) {
                 columnHorizon.onLiveSectionEmpty(colKey, secBit);
+            } else {
+                columnHorizon.clearInFlightSection(colKey, secBit);
             }
             return false;
         }
@@ -991,18 +1011,19 @@ public final class WorldSectionResidencyTable {
             return false;
         }
         if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_LIVE_COMMITTED) != 0) {
-            columnHorizon.decrementInFlightAtSlot(slot);
+            columnHorizon.clearInFlightSectionAtSlot(slot, secBit);
             return false;
         }
-        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0 && columnHorizon.inFlight[slot] <= 0) {
+        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0
+                && columnHorizon.inFlightMask[slot] == 0L) {
             return false;
         }
         if (uploaded && !empty) {
             columnHorizon.promoteHorizonSectionAtSlot(slot, secBit);
-            columnHorizon.decrementInFlightAtSlot(slot);
+            columnHorizon.clearInFlightSectionAtSlot(slot, secBit);
             return false;
         } else if (empty) {
-            columnHorizon.decrementInFlightAtSlot(slot);
+            columnHorizon.clearInFlightSectionAtSlot(slot, secBit);
             return false;
         }
         columnHorizon.clearHorizonAtSlot(slot);
@@ -1015,12 +1036,26 @@ public final class WorldSectionResidencyTable {
     }
 
     public void markHorizonSectionResidentForTest(int sx, int sy, int sz) {
-        columnHorizon.setHorizonResidentMask(NodeKey.columnKey(0, sx, sz), sectionBit(sy));
+        columnHorizon.setHorizonResidentMask(NodeKey.columnKey(0, sx, sz), horizonSectionBit(sy));
     }
 
     public int trackedHorizonColumnCount() {
         drainPendingWorkerEvents();
         return columnHorizon.residentCount;
+    }
+
+    public String debugHorizonColumnState(int cx, int cz) {
+        drainPendingWorkerEvents();
+        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
+        if (slot < 0) {
+            return "absent";
+        }
+        return String.format(java.util.Locale.ROOT,
+                "flags=0x%X inFlight=%d inFlightMask=0x%X mask=0x%X",
+                columnHorizon.flags[slot] & 0xFF,
+                Long.bitCount(columnHorizon.inFlightMask[slot]),
+                columnHorizon.inFlightMask[slot],
+                columnHorizon.residentMask[slot]);
     }
 
     public int countEmptyTrackedHorizonColumns(
@@ -1037,8 +1072,9 @@ public final class WorldSectionResidencyTable {
         columnHorizon.pruneOutsideChebyshev(camCx, camCz, maxRadius);
     }
 
-    private static long sectionBit(int sy) {
-        return 1L << ((sy + 16) & 63);
+    /** Canonical 64-bit section-Y bitmask shared between {@link WorldSectionResidencyTable} and {@code VclodHorizonStreamer}. */
+    public static long horizonSectionBit(int sy) {
+        return 1L << Math.clamp(sy + 16, 0, 63);
     }
 
     /** Clears all residency entries and advances {@code worldEpoch} on dimension change or unload. */

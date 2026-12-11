@@ -408,4 +408,29 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(WorldSectionResidencyTable.STATE_RESIDENT, table.stateOf(key));
         assertEquals(0, table.residentLodOf(key));
     }
+
+    @Test
+    void pollNextBatchAdaptiveScanFindsNearDirtySectionInsideLargeTable() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        WorldSectionResidencyTable table = scheduler.residency();
+        scheduler.updateCamera(8.0, 96.0, 8.0, 0.016, new float[]{528f, 768f, 1536f, 2048f});
+        scheduler.setMaxStreamingDistanceSections(40);
+
+        for (int i = 0; i < 3500; i++) {
+            int cx = 18 + (i % 16);
+            int cz = 18 + (i / 16) % 16;
+            int sy = 2 + (i / 256);
+            table.markSectionDirty(NodeKey.packLod0(cx, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        long nearKey = NodeKey.packLod0(1, 5, 1);
+        table.markSectionDirty(nearKey, WorldSectionResidencyTable.DIRTY_GEO);
+
+        long[] keys = new long[1];
+        byte[] lods = new byte[1];
+        int[] flags = new int[1];
+        long[] gens = new long[1];
+        assertEquals(1, scheduler.pollNextBatch(1, keys, lods, flags, gens));
+        assertEquals(nearKey, keys[0],
+                "Adaptive dirty scan (>640 when dirtyCount is large) must find near-camera sections in a single poll");
+    }
 }

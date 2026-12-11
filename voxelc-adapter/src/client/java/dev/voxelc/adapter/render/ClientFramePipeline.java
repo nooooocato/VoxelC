@@ -51,6 +51,7 @@ import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -134,6 +135,9 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile int lastViewportHeight;
 
     private long frameIndex;
+    private long lastObservedUploadFailCount;
+    private int readmitCooldownFrames;
+    private int uploadFailBackoffShift;
     private float prevCamFwdX;
     private float prevCamFwdY;
     private float prevCamFwdZ;
@@ -214,7 +218,14 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.gpuSession.setStreamingOutcomeListeners(
                 (sx, sy, sz, lod, uploaded, empty) -> {
                     this.streamDriver.onSectionUploadOutcome(sx, sy, sz, lod, uploaded, empty);
-                    this.horizonStreamer.onSectionUploadOutcome(sx, sy, sz, lod, uploaded, empty);
+                    boolean liveLoaded = true;
+                    if (lod == 0) {
+                        Minecraft mc = safeMinecraft();
+                        if (mc != null && mc.level != null) {
+                            liveLoaded = mc.level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false) != null;
+                        }
+                    }
+                    this.horizonStreamer.onSectionUploadOutcome(sx, sy, sz, lod, uploaded, empty, liveLoaded);
                 },
                 (sx, sy, sz) -> {
                     this.streamDriver.onArenaSectionEvicted(sx, sy, sz);
@@ -300,6 +311,71 @@ public final class ClientFramePipeline implements AutoCloseable {
                 || vclodDiskCache.hasPendingAsyncLoads()
                 || (!FrameContext.isDiffCompareActive(controller.viewMode(), controller.config())
                         && horizonStreamer.isNearRingScanPending(vclodDiskCache));
+    }
+
+    /**
+     * Returns whether out-of-RD {@code .vclod} horizon streaming should run this frame.
+     *
+     * <p>Near-ring horizon ({@code <= 40} chunks) stays enabled whenever admission is not paused
+     * ({@code < PRESSURE_HIGH_WATER}) so post-eviction recovery in {@code [0.75..0.85)} cannot
+     * deadlock near horizon columns, while speculative far rings stop at {@code 0.83} to avoid
+     * crossing the {@code 0.85} Schmidt trigger.
+     */
+    static boolean isNearLiveColumnKey(long nodeKey, int camSecX, int camSecZ, int radiusChunks) {
+        int sx = dev.voxelc.core.streaming.NodeKey.originSectionX(nodeKey);
+        int sz = dev.voxelc.core.streaming.NodeKey.originSectionZ(nodeKey);
+        return Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= radiusChunks;
+    }
+
+    static final double HORIZON_BACKFILL_360_LIMIT = 0.72;
+    static final double HORIZON_FORWARD_FULL_LIMIT = 0.78;
+    static final double HORIZON_NEAR_SEAM_LIMIT = 0.82;
+
+    static boolean allowHorizonBackfill360(double horizonPoolUtil) {
+        return horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT;
+    }
+
+    static int computeHorizonDispatchBudget(
+            double horizonPoolUtil, int pendingTotal, boolean forwardNearPending) {
+        int maxPending;
+        int maxDispatch;
+        if (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT) {
+            maxPending = 96;
+            maxDispatch = 96;
+        } else if (horizonPoolUtil < HORIZON_FORWARD_FULL_LIMIT) {
+            maxPending = 48;
+            maxDispatch = 32;
+        } else if (horizonPoolUtil < HORIZON_NEAR_SEAM_LIMIT && forwardNearPending) {
+            maxPending = 16;
+            maxDispatch = 8;
+        } else {
+            return 0;
+        }
+        return Math.min(maxDispatch, Math.max(0, maxPending - Math.max(0, pendingTotal)));
+    }
+
+    static boolean shouldPumpHorizon(
+            boolean admissionPaused,
+            boolean diffCompare,
+            double maxPoolUtil,
+            int dirtyCount,
+            boolean nearRingPending) {
+        return shouldPumpHorizon(
+                admissionPaused, diffCompare, maxPoolUtil, dirtyCount, nearRingPending, 0);
+    }
+
+    static boolean shouldPumpHorizon(
+            boolean admissionPaused,
+            boolean diffCompare,
+            double maxPoolUtil,
+            int dirtyCount,
+            boolean nearRingPending,
+            int pressureEvictedCount) {
+        if (admissionPaused || diffCompare || dirtyCount > 512 || pressureEvictedCount > 0) {
+            return false;
+        }
+        double limit = nearRingPending ? VmaRegionArena.PRESSURE_HIGH_WATER : 0.83;
+        return maxPoolUtil < limit;
     }
 
     /**
@@ -438,19 +514,40 @@ public final class ClientFramePipeline implements AutoCloseable {
                     ? (lastFrameIntervalMs * 0.001) : (1.0 / 60.0);
             float omegaDegPerSec = updateAngularVelocityDegPerSec(camFrame, dtSec);
             frameContext.setAngularVelocityDegPerSec(omegaDegPerSec);
+            boolean urgentPressureRecovery = false;
             if (gpuSession.isArenaReady()) {
                 gpuSession.drainDeferredArenaFrees(frameIndex);
+                long curFailCount = gpuSession.nonPausedAllocationFailureCount();
+                double curMaxUtil = gpuSession.maxArenaPoolUtilization();
+                if (curFailCount > lastObservedUploadFailCount) {
+                    lastObservedUploadFailCount = curFailCount;
+                    int shift = Math.min(3, uploadFailBackoffShift++);
+                    readmitCooldownFrames = Math.min(240, 30 << shift);
+                } else {
+                    if (curMaxUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_LOW_WATER
+                            || streamDriver.scheduler().residency().pressureEvictedCount() == 0
+                            || (frameIndex % 120L == 0L && readmitCooldownFrames == 0)) {
+                        uploadFailBackoffShift = 0;
+                    }
+                    if (readmitCooldownFrames > 0) {
+                        readmitCooldownFrames--;
+                    }
+                }
                 if (gpuSession.isArenaAdmissionPaused() && camFrame != null) {
                     gpuSession.evictPressureIfPaused(
                             frameIndex,
                             frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
                             camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+                    urgentPressureRecovery = true;
                 } else if (!gpuSession.isArenaAdmissionPaused()
+                        && readmitCooldownFrames == 0
                         && streamDriver.scheduler().residency().pressureEvictedCount() > 0
-                        && streamDriver.scheduler().residency().dirtyCount() <= 512) {
+                        && streamDriver.scheduler().inRangeDirtyCount() <= 512) {
+                    double maxUtil = gpuSession.maxArenaPoolUtilization();
+                    int inRangeDirty = streamDriver.scheduler().inRangeDirtyCount();
                     int readmitted = 0;
-                    if (frameContext.hasFrustumPlanes() && camFrame != null
-                            && gpuSession.maxArenaPoolUtilization() <= VmaRegionArena.PRESSURE_LOW_WATER) {
+                    if (allowGeneralPressureReadmission(maxUtil)
+                            && frameContext.hasFrustumPlanes() && camFrame != null) {
                         float[] planes = frameContext.frustumPlanes();
                         double cx = camFrame.camPosX();
                         double cy = camFrame.camPosY();
@@ -462,13 +559,47 @@ public final class ClientFramePipeline implements AutoCloseable {
                                         dev.voxelc.core.streaming.NodeKey.originSectionY(key),
                                         dev.voxelc.core.streaming.NodeKey.originSectionZ(key),
                                         cx, cy, cz),
-                                32);
+                                64);
                     }
-                    if (readmitted == 0
-                            && gpuSession.maxArenaPoolUtilization() <= (VmaRegionArena.PRESSURE_LOW_WATER - 0.03)
-                            && terrainCoordinator.queuedCount() == 0) {
-                        streamDriver.scheduler().readmitPressureEvicted(16);
+                    int nearReadmitted = 0;
+                    if (readmitted == 0 && terrainCoordinator.queuedCount() <= 32 && camFrame != null
+                            && allowNearPressureReadmission(maxUtil, inRangeDirty)
+                            && (uploadFailBackoffShift < 2 || maxUtil < 0.78)) {
+                        Minecraft mcRef = Minecraft.getInstance();
+                        int liveRd = (mcRef != null && mcRef.options != null)
+                                ? mcRef.options.getEffectiveRenderDistance() : 12;
+                        boolean generalOk = allowGeneralPressureReadmission(maxUtil);
+                        int nearBudget = generalOk ? 32 : (maxUtil < 0.82 ? 16 : 8);
+                        int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
+                        int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
+                        // Always prioritize visible in-frustum live LOD 0 sections across full liveRd so
+                        // RD=32 chunks never stay stranded as EVICTED holes; only readmit out-of-frustum
+                        // sections once utilization clears below PRESSURE_LOW_WATER (avoids >= 85% thrashing).
+                        if (frameContext.hasFrustumPlanes()) {
+                            float[] planes = frameContext.frustumPlanes();
+                            double cx = camFrame.camPosX();
+                            double cy = camFrame.camPosY();
+                            double cz = camFrame.camPosZ();
+                            nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
+                                    key -> isNearLiveColumnKey(key, camCx, camCz, liveRd)
+                                            && dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                                                    planes,
+                                                    dev.voxelc.core.streaming.NodeKey.originSectionX(key),
+                                                    dev.voxelc.core.streaming.NodeKey.originSectionY(key),
+                                                    dev.voxelc.core.streaming.NodeKey.originSectionZ(key),
+                                                    cx, cy, cz),
+                                    nearBudget);
+                        }
+                        if (nearReadmitted == 0 && generalOk) {
+                            nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
+                                    key -> isNearLiveColumnKey(key, camCx, camCz, liveRd),
+                                    nearBudget);
+                        }
+                        if (nearReadmitted == 0 && generalOk) {
+                            streamDriver.scheduler().readmitPressureEvicted(16);
+                        }
                     }
+                    urgentPressureRecovery = (readmitted > 0 || nearReadmitted > 0);
                 }
             }
             Minecraft mc = safeMinecraft();
@@ -502,19 +633,37 @@ public final class ClientFramePipeline implements AutoCloseable {
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
                 }
-                if (!admissionPaused
-                        && !diffCompare
-                        && gpuSession.maxArenaPoolUtilization() < 0.72
-                        && streamDriver.scheduler().residency().dirtyCount() <= 512) {
+                double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
+                boolean allowBackfill360 = allowHorizonBackfill360(horizonPoolUtil);
+                boolean nearRingPending = allowBackfill360
+                        ? horizonStreamer.isNearRingScanPending(vclodDiskCache)
+                        : horizonStreamer.isForwardNearRingScanPending(vclodDiskCache);
+                int pendingTotal = terrainCoordinator.queuedCount()
+                        + terrainCoordinator.inFlightCount()
+                        + terrainCoordinator.pendingUploadCount();
+                int horizonBudget = computeHorizonDispatchBudget(
+                        horizonPoolUtil, pendingTotal, horizonStreamer.isForwardNearRingScanPending(vclodDiskCache));
+                if (horizonBudget > 0 && shouldPumpHorizon(
+                        gpuSession.isHorizonArenaAdmissionPaused(),
+                        diffCompare,
+                        horizonPoolUtil,
+                        streamDriver.scheduler().inRangeDirtyCount(),
+                        nearRingPending,
+                        urgentPressureRecovery ? streamDriver.scheduler().residency().pressureEvictedCount() : 0)) {
                     var vel = streamDriver.scheduler().velocityPredictor();
                     horizonStreamer.prefetchTravelAheadRegions(
                             camCx, camCz, liveRdChunks, vel.dirX(), vel.dirZ(), vclodDiskCache);
                     horizonStreamer.pumpOutOfRdHorizon(
-                            mc.level, camFrame.camPosX(), camFrame.camPosZ(), maxFrustumDist,
+                            mc.level, camFrame.camPosX(), camFrame.camPosZ(),
+                            camFrame.forwardX(), camFrame.forwardZ(), liveRdChunks,
+                            maxFrustumDist,
                             controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
                             gpuSession.clipmapLodManager(), terrainCoordinator,
                             horizonResidentPredicate,
-                            vclodDiskCache);
+                            vclodDiskCache,
+                            horizonBudget,
+                            allowBackfill360,
+                            horizonPoolUtil >= HORIZON_FORWARD_FULL_LIMIT);
                 }
             }
             if (gpuSession.isArenaReady()) {
@@ -1028,6 +1177,18 @@ public final class ClientFramePipeline implements AutoCloseable {
     /** Queues an asynchronous shader reload for the next active frame (used by F9). */
     public boolean queueShaderReload() {
         return !closed && shaderManager.queueShaderReload();
+    }
+
+    /** Returns {@code true} when pool utilization has cleared below pressure low-water for general readmission. */
+    static boolean allowGeneralPressureReadmission(double maxArenaUtil) {
+        return maxArenaUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_LOW_WATER;
+    }
+
+    /** Returns {@code true} when visible in-frustum live pressure-evicted sections may be readmitted. */
+    static boolean allowNearPressureReadmission(double maxArenaUtil, int inRangeDirtyCount) {
+        return allowGeneralPressureReadmission(maxArenaUtil)
+                || (maxArenaUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_HIGH_WATER
+                        && inRangeDirtyCount <= 128);
     }
 
     /** Returns how many short-circuited vanilla sections are still awaiting paced redraw. */

@@ -20,7 +20,7 @@ final class ColumnHorizonIndex {
     long[] keys;
     byte[] occ;
     byte[] flags;
-    int[] inFlight;
+    long[] inFlightMask;
     long[] residentMask;
     int mask;
     int size;
@@ -36,7 +36,7 @@ final class ColumnHorizonIndex {
         this.keys = new long[cap];
         this.occ = new byte[cap];
         this.flags = new byte[cap];
-        this.inFlight = new int[cap];
+        this.inFlightMask = new long[cap];
         this.residentMask = new long[cap];
         this.mask = cap - 1;
         this.size = 0;
@@ -48,7 +48,7 @@ final class ColumnHorizonIndex {
         Arrays.fill(occ, EMPTY);
         Arrays.fill(keys, 0L);
         Arrays.fill(flags, (byte) 0);
-        Arrays.fill(inFlight, 0);
+        Arrays.fill(inFlightMask, 0L);
         Arrays.fill(residentMask, 0L);
         size = 0;
         usedSlots = 0;
@@ -90,7 +90,7 @@ final class ColumnHorizonIndex {
                 occ[target] = OCCUPIED;
                 keys[target] = colKey;
                 flags[target] = 0;
-                inFlight[target] = 0;
+                inFlightMask[target] = 0L;
                 residentMask[target] = 0L;
                 size++;
                 return target;
@@ -116,6 +116,7 @@ final class ColumnHorizonIndex {
     void onLiveLod0SectionCommitted(long colKey, long sectionBit) {
         int slot = findOrInsert(colKey);
         flags[slot] = (byte) ((flags[slot] & 0xFF) | FLAG_LIVE_LOADED | FLAG_LIVE_COMMITTED);
+        inFlightMask[slot] &= ~sectionBit;
         if ((flags[slot] & FLAG_RESIDENT) != 0) {
             long updated = residentMask[slot] & ~sectionBit;
             residentMask[slot] = updated;
@@ -128,7 +129,11 @@ final class ColumnHorizonIndex {
 
     void onLiveSectionEmpty(long colKey, long sectionBit) {
         int slot = findSlot(colKey);
-        if (slot >= 0 && (flags[slot] & FLAG_RESIDENT) != 0) {
+        if (slot < 0) {
+            return;
+        }
+        inFlightMask[slot] &= ~sectionBit;
+        if ((flags[slot] & FLAG_RESIDENT) != 0) {
             long updated = residentMask[slot] & ~sectionBit;
             residentMask[slot] = updated;
             if (updated == 0L) {
@@ -138,9 +143,12 @@ final class ColumnHorizonIndex {
         }
     }
 
-    void setInFlight(long colKey, int count) {
+    void addInFlightMask(long colKey, long mask64) {
+        if (mask64 == 0L) {
+            return;
+        }
         int slot = findOrInsert(colKey);
-        inFlight[slot] = Math.max(0, inFlight[slot] + count);
+        inFlightMask[slot] |= mask64;
     }
 
     void setHorizonResidentMask(long colKey, long mask64) {
@@ -174,10 +182,30 @@ final class ColumnHorizonIndex {
         }
     }
 
-    void decrementInFlightAtSlot(int slot) {
-        if (inFlight[slot] > 0) {
-            inFlight[slot]--;
+    void clearInFlightSectionAtSlot(int slot, long sectionBit) {
+        if (slot >= 0) {
+            inFlightMask[slot] &= ~sectionBit;
         }
+    }
+
+    void clearInFlightSection(long colKey, long sectionBit) {
+        clearInFlightSectionAtSlot(findSlot(colKey), sectionBit);
+    }
+
+    boolean clearHorizonSectionInFlight(long colKey, long sectionBit) {
+        int slot = findSlot(colKey);
+        if (slot < 0) {
+            return false;
+        }
+        long prevInFlight = inFlightMask[slot];
+        if ((prevInFlight & sectionBit) == 0L) {
+            return false;
+        }
+        inFlightMask[slot] = prevInFlight & ~sectionBit;
+        if ((flags[slot] & FLAG_RESIDENT) != 0) {
+            flags[slot] = (byte) ((flags[slot] & 0xFF) | FLAG_NEEDS_MACRO_RECONCILE);
+        }
+        return true;
     }
 
     void clearHorizonAtSlot(int slot) {
@@ -186,7 +214,7 @@ final class ColumnHorizonIndex {
         }
         flags[slot] = (byte) ((flags[slot] & 0xFF) & ~(FLAG_RESIDENT | FLAG_NEEDS_MACRO_RECONCILE));
         residentMask[slot] = 0L;
-        inFlight[slot] = 0;
+        inFlightMask[slot] = 0L;
     }
 
     boolean clearHorizonIfTracked(long colKey) {
@@ -194,9 +222,20 @@ final class ColumnHorizonIndex {
         if (slot < 0) {
             return false;
         }
-        boolean tracked = (flags[slot] & FLAG_RESIDENT) != 0 || inFlight[slot] > 0;
+        boolean tracked = (flags[slot] & (FLAG_RESIDENT | FLAG_LIVE_COMMITTED)) != 0 || inFlightMask[slot] != 0L;
         clearHorizonAtSlot(slot);
+        flags[slot] = (byte) ((flags[slot] & 0xFF) & ~FLAG_LIVE_COMMITTED);
         return tracked;
+    }
+
+    void clearLiveFlagsAtSlot(int slot) {
+        if (slot >= 0) {
+            flags[slot] = (byte) ((flags[slot] & 0xFF) & ~(FLAG_LIVE_LOADED | FLAG_LIVE_COMMITTED));
+        }
+    }
+
+    void clearLiveFlags(long colKey) {
+        clearLiveFlagsAtSlot(findSlot(colKey));
     }
 
     void clearLiveAndHorizon(long colKey) {
@@ -221,7 +260,7 @@ final class ColumnHorizonIndex {
         occ[slot] = TOMBSTONE;
         keys[slot] = 0L;
         flags[slot] = 0;
-        inFlight[slot] = 0;
+        inFlightMask[slot] = 0L;
         residentMask[slot] = 0L;
         size--;
     }
@@ -271,7 +310,7 @@ final class ColumnHorizonIndex {
         long[] oldKeys = keys;
         byte[] oldOcc = occ;
         byte[] oldFlags = flags;
-        int[] oldInFlight = inFlight;
+        long[] oldInFlight = inFlightMask;
         long[] oldMask = residentMask;
         int oldRes = residentCount;
         allocate(newCap);
@@ -287,7 +326,7 @@ final class ColumnHorizonIndex {
             occ[slot] = OCCUPIED;
             keys[slot] = k;
             flags[slot] = oldFlags[i];
-            inFlight[slot] = oldInFlight[i];
+            inFlightMask[slot] = oldInFlight[i];
             residentMask[slot] = oldMask[i];
             size++;
             usedSlots++;

@@ -553,4 +553,172 @@ final class VclodHorizonStreamerCallbackTest {
             }
         }
     }
+
+    @Test
+    void coldAsyncRegionLoadKeepsNearScanPendingAndRewindsImmediatelyOnCompletion() throws Exception {
+        int[] quads = new int[] { 0x00AA0001, 0x00AA0002 };
+        int[] pal = new int[] { 0xFFFFFFFF };
+        long farKey = VclodCodec.packV4SectionKey(0, 3, 25); // ring 25 from origin (region 0, 3)
+
+        // Flush a persisted region to disk, then re-open diskCache so region (0, 3) starts cold.
+        try (VclodRegionDiskCache writerCache = new VclodRegionDiskCache(tempDir)) {
+            writerCache.putEntry(new VclodCodec.RegionEntry(farKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            writerCache.flushAllSync();
+        }
+
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+        VclodHorizonStreamer.ResidentSectionPredicate noneResident = (sx, sy, sz) -> false;
+
+        try (VclodRegionDiskCache coldCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            assertFalse(coldCache.isRegionLoadedInRam(0, 3), "Precondition: cold region (0, 3) starts unloaded");
+
+            // Pump enough times for scanRing to pass ring 25 without reaching maxFrustumDistance=128.
+            int dispatched = 0;
+            for (int i = 0; i < 60 && dispatched == 0; i++) {
+                dispatched += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 128, 3, clipmap, coordinator, noneResident, coldCache);
+                Thread.sleep(2L);
+            }
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!coldCache.isRegionLoadedInRam(0, 3) && System.nanoTime() < deadline) {
+                Thread.sleep(2L);
+            }
+            assertTrue(coldCache.isRegionLoadedInRam(0, 3), "Cold region (0, 3) should complete async load");
+
+            if (dispatched == 0) {
+                assertTrue(streamer.isNearRingScanPending(coldCache),
+                        "Near scan must remain pending while ring 25 awaits async retry");
+                dispatched += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 128, 3, clipmap, coordinator, noneResident, coldCache);
+            }
+            assertTrue(dispatched >= 1,
+                    "Completed async region load at ring 25 must rewind and dispatch before scan reaches ring 128");
+        }
+    }
+
+    @Test
+    void unloadedColumnWithStaleLiveCommittedAndArenaEvictionRewindsAndRestreamsVclod() throws Exception {
+        int[] quads = new int[] { 0x00AA0001, 0x00AA0002 };
+        int[] pal = new int[] { 0xFFFFFFFF };
+        long keyA = VclodCodec.packV4SectionKey(-14, 3, 6);
+        long keyB = VclodCodec.packV4SectionKey(-15, 3, 7);
+
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+        VclodHorizonStreamer.ResidentSectionPredicate noneResident = (sx, sy, sz) -> false;
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(keyA, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(keyB, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            // Part A: late LOD 0 upload arrives after chunk unloaded (liveChunkLoaded = false) -> must not poison (-14, 6).
+            streamer.onSectionUploadOutcome(-14, 3, 6, (byte) 0, true, false, false);
+            int dispatchedA = 0;
+            for (int i = 0; i < 30; i++) {
+                dispatchedA += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> cx == -15 && cz == 7,
+                        0.0, 0.0, 32, 3, clipmap, coordinator, noneResident, diskCache);
+            }
+            assertTrue(dispatchedA >= 1,
+                    "Late LOD 0 commit after chunk unload must not block (-14, 6) from horizon streaming");
+
+            // Part B: (-15, 7) committed LOD 0 while scanRing passed it, then arena evicted -> must rewind and restream.
+            streamer.onSectionUploadOutcome(-15, 3, 7, (byte) 0, true, false, true);
+            streamer.onArenaSectionEvicted(-15, 7);
+            int dispatchedB = 0;
+            for (int i = 0; i < 30; i++) {
+                dispatchedB += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 32, 3, clipmap, coordinator, noneResident, diskCache);
+            }
+            assertTrue(dispatchedB >= 1,
+                    "Arena eviction on a FLAG_LIVE_COMMITTED column (-15, 7) must rewind scanRing and restream .vclod");
+        }
+    }
+
+    @Test
+    void supersededLod0CommitAndPartialDropNeverLeakHorizonInFlight() throws Exception {
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        long key2 = VclodCodec.packV4SectionKey(-15, 2, 7);
+        long key3 = VclodCodec.packV4SectionKey(-15, 3, 7);
+
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+        VclodHorizonStreamer.ResidentSectionPredicate noneResident = (sx, sy, sz) -> false;
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(key2, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(key3, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            int dispatched = 0;
+            for (int i = 0; i < 30 && dispatched == 0; i++) {
+                dispatched += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 32, 3, clipmap, coordinator, noneResident, diskCache);
+            }
+            assertEquals(2, dispatched);
+
+            // First: live LOD 0 supersedes both sy=3 and sy=2 while .vclod jobs were in flight -> zero leaked inFlight!
+            streamer.onSectionUploadOutcome(-15, 3, 7, (byte) 0, true, false, true);
+            streamer.onSectionUploadOutcome(-15, 2, 7, (byte) 0, true, false, true);
+            String afterLiveState = streamer.debugColumnStateForTest(-15, 7);
+            assertTrue(afterLiveState.contains("inFlight=0"),
+                    "Live LOD 0 commit must clear superseded horizon inFlight bits: " + afterLiveState);
+
+            // Second: column (-15, 7) unloads (arena evicted), re-streams sy=2 & sy=3; sy=2 uploads and sy=3 drops.
+            streamer.onArenaSectionEvicted(-15, 7);
+            int reDispatched = 0;
+            for (int i = 0; i < 30 && reDispatched == 0; i++) {
+                reDispatched += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 32, 3, clipmap, coordinator, noneResident, diskCache);
+            }
+            assertEquals(2, reDispatched);
+            streamer.onSectionUploadOutcome(-15, 2, 7, (byte) 2, true, false);
+            streamer.onSectionDropped(-15, 3, 7);
+
+            // sy=2 stays resident (horizonSectionBit(2) = 1 << 18 = 0x40000) and sy=3 clears inFlight cleanly.
+            String state = streamer.debugColumnStateForTest(-15, 7);
+            assertTrue(state.contains("inFlight=0"),
+                    "Partial drop must not leak horizon inFlight: " + state);
+            assertTrue(state.contains("mask=0x40000"),
+                    "Resident sibling sy=2 must remain tracked with aligned horizonSectionBit(2): " + state);
+        }
+    }
+
+    @Test
+    void pumpOutOfRdHorizonPrioritizesForwardLookConeAndSkipsInteriorLiveRdRings() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 130.0, 0.0, -64, 384, 32);
+        VclodHorizonStreamer.ResidentSectionPredicate noneResident = (sx, sy, sz) -> false;
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        // Looking toward +Z (fwdX=0, fwdZ=1) at RD=32:
+        // Place one cached column directly behind at (0, 3, -34) and one directly ahead at (0, 3, +34).
+        long behindKey = VclodCodec.packV4SectionKey(0, 3, -34);
+        long aheadKey = VclodCodec.packV4SectionKey(0, 3, 34);
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(behindKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(aheadKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            // Single call with liveRdChunks=32 must skip rings 1..30 AND reach ring 34 ahead (+Z) immediately!
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false,
+                    0.0, 0.0, 0.0, 1.0, 32,
+                    64, 3, clipmap, coordinator, noneResident, diskCache);
+            assertTrue(dispatched >= 1, "Forward-cone pass must reach ring 34 in a single frame when skipping RD=32 interior");
+            String aheadState = streamer.debugColumnStateForTest(0, 34);
+            assertTrue(aheadState.contains("inFlight="), "Forward column (0, 34) must be dispatched immediately: " + aheadState);
+            assertFalse(aheadState.contains("inFlight=0"), "Forward column (0, 34) must have non-zero inFlight bit: " + aheadState);
+        }
+    }
 }

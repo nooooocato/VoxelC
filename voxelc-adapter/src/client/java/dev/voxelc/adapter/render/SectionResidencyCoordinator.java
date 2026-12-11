@@ -141,8 +141,20 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null && !closed && arena.isAdmissionPaused();
     }
 
+    boolean isHorizonArenaAdmissionPaused() {
+        return arena != null && !closed && arena.isHorizonAdmissionPaused();
+    }
+
     double maxArenaPoolUtilization() {
         return arena != null && !closed ? arena.maxPoolUtilization() : 0.0;
+    }
+
+    double maxHorizonArenaPoolUtilization() {
+        return arena != null && !closed ? arena.maxHorizonPoolUtilization() : 0.0;
+    }
+
+    long nonPausedAllocationFailureCount() {
+        return arena != null && !closed ? arena.nonPausedAllocationFailureCount() : 0L;
     }
 
     String arenaPoolSummary() {
@@ -162,7 +174,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         return arena.evictPressureVictims(
                 frameIndex,
-                128,
+                512,
                 (sx, sy, sz) -> frustumPlanes != null && SectionFrustumCuller.intersectsSection(
                         frustumPlanes, sx, sy, sz, camX, camY, camZ),
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));

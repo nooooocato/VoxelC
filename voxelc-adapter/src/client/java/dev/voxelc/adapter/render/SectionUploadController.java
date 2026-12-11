@@ -14,6 +14,7 @@ import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import net.minecraft.client.Minecraft;
@@ -114,14 +115,19 @@ final class SectionUploadController {
         long stagingCapacityBytes = runtime.stagingSlabCapacityBytes();
 
         boolean[] anyAdmitted = {false};
+        // Even while Schmidt-trigger admission pause is active, keep draining a bounded slice so
+        // empty tombstones, DIRTY_LIGHT updates, and visible in-frustum LOD 0 sections never stall
+        // behind a full 128-item pendingUpload queue (VmaRegionArena still rejects non-urgent items).
+        int bgBudget = arena.isAdmissionPaused() ? Math.min(16, maxUploads) : maxUploads;
         int uploadedCount = drainWithDualBudget(
                 coordinator,
-                maxUploads,
+                bgBudget,
                 DEFAULT_UPLOAD_TIME_BUDGET_NANOS,
                 stagingWatermarkBytes,
                 stagingCapacityBytes,
                 runtime::stagingSlabUsedBytes,
                 System::nanoTime,
+                () -> false,
                 sec -> {
                     if (uploadCompletedSection(
                             arena, sec, camSecX, camSecZ, frameIndex,
@@ -160,6 +166,21 @@ final class SectionUploadController {
             LongSupplier stagingUsedBytesSupplier,
             LongSupplier nanoTimeSupplier,
             Consumer<TerrainCoordinator.CompletedSection> uploader) {
+        return drainWithDualBudget(
+                coordinator, maxUploads, timeBudgetNanos, stagingWatermarkBytes, hardStagingCapacityBytes,
+                stagingUsedBytesSupplier, nanoTimeSupplier, () -> false, uploader);
+    }
+
+    static int drainWithDualBudget(
+            TerrainCoordinator coordinator,
+            int maxUploads,
+            long timeBudgetNanos,
+            long stagingWatermarkBytes,
+            long hardStagingCapacityBytes,
+            LongSupplier stagingUsedBytesSupplier,
+            LongSupplier nanoTimeSupplier,
+            BooleanSupplier stopBackgroundUploads,
+            Consumer<TerrainCoordinator.CompletedSection> uploader) {
         long startNanos = nanoTimeSupplier.getAsLong();
         int uploaded = 0;
 
@@ -192,6 +213,9 @@ final class SectionUploadController {
         }
         int bgUploaded = 0;
         while (bgUploaded < maxUploads) {
+            if (stopBackgroundUploads != null && stopBackgroundUploads.getAsBoolean()) {
+                break;
+            }
             if (uploaded >= 1
                     && ((nanoTimeSupplier.getAsLong() - startNanos) >= timeBudgetNanos
                     || stagingUsedBytesSupplier.getAsLong() >= stagingWatermarkBytes)) {

@@ -24,8 +24,14 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  */
 public final class VclodHorizonStreamer {
 
-    private static final int MAX_COLUMNS_SCANNED_PER_FRAME = 256;
-    private static final int MAX_HORIZON_SECTIONS_PER_FRAME = 24;
+    private static final int MAX_COLUMNS_SCANNED_PER_FRAME = 1024;
+    private static final int MAX_HORIZON_SECTIONS_PER_FRAME = 96;
+    /** Soft Render-Thread time cap for {@link #pumpOutOfRdHorizon} ({@code 0.35 ms/f}) once progress is made. */
+    private static final long PUMP_TIME_BUDGET_NANOS = 350_000L;
+    /** Cosine half-angle threshold for forward-cone priority scanning ({@code cos(75.5 deg) = 0.25}). */
+    private static final double FORWARD_CONE_COS_THRESHOLD = 0.25;
+    /** Re-trigger forward-cone scan when horizontal look direction rotates more than {@code ~25 deg}. */
+    private static final double FORWARD_TURN_RESET_COS = 0.90;
     /** Maximum Render-Thread fallback {@code captureForLod} budget per frame on unload cache misses ({@code 0.3 ms/f}). */
     public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 300_000L;
 
@@ -99,9 +105,17 @@ public final class VclodHorizonStreamer {
     private int scanOriginCx = Integer.MIN_VALUE;
     private int scanOriginCz = Integer.MIN_VALUE;
     private int scanMaxRadius;
+    private int scanMinRing = 1;
     private int scanRing = 1;
     private int scanPerimeterIdx;
+    private int forwardScanRing = 1;
+    private int forwardScanPerimeterIdx;
+    private double lastForwardUnitX;
+    private double lastForwardUnitZ;
+    private boolean hasLastForwardDir;
     private int pendingAsyncRetryRing = Integer.MAX_VALUE;
+    private int pendingAsyncRetryRx;
+    private int pendingAsyncRetryRz;
     private long lastBudgetFrameIndex = Long.MIN_VALUE;
     private long unloadCaptureUsedNanos;
     private int lastPrefetchCx = Integer.MIN_VALUE;
@@ -171,16 +185,28 @@ public final class VclodHorizonStreamer {
         boundScheduler.residency().drainPendingWorkerEvents();
         columnScratch.clear();
         scanOriginCx = scanOriginCz = lastPrefetchCx = lastPrefetchCz = Integer.MIN_VALUE;
-        scanMaxRadius = scanPerimeterIdx = 0;
-        scanRing = 1;
+        scanMaxRadius = scanPerimeterIdx = forwardScanPerimeterIdx = 0;
+        scanMinRing = scanRing = forwardScanRing = 1;
+        hasLastForwardDir = false;
+        pendingAsyncRetryRing = Integer.MAX_VALUE;
         lastBudgetFrameIndex = Long.MIN_VALUE;
         unloadCaptureUsedNanos = 0L;
     }
 
     public boolean isNearRingScanPending(VclodRegionDiskCache diskCache) {
         boundScheduler.residency().drainPendingWorkerEvents();
+        int effectiveRing = Math.min(Math.min(scanRing, forwardScanRing), pendingAsyncRetryRing);
+        int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
         return diskCache != null && diskCache.hasAnyKnownRegions()
-                && scanMaxRadius > 0 && scanRing <= Math.min(scanMaxRadius, 24);
+                && scanMaxRadius > 0 && effectiveRing <= nearCap;
+    }
+
+    public boolean isForwardNearRingScanPending(VclodRegionDiskCache diskCache) {
+        boundScheduler.residency().drainPendingWorkerEvents();
+        int effectiveRing = Math.min(forwardScanRing, pendingAsyncRetryRing);
+        int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
+        return diskCache != null && diskCache.hasAnyKnownRegions()
+                && scanMaxRadius > 0 && effectiveRing <= nearCap;
     }
 
     /** Records that Vanilla loaded live chunk {@code (chunkX, chunkZ)}. */
@@ -194,11 +220,28 @@ public final class VclodHorizonStreamer {
     }
 
     public void onSectionDropped(int sectionX, int sectionY, int sectionZ) {
-        boundScheduler.residency().markHorizonSectionDropped(sectionX, sectionZ);
+        boundScheduler.residency().markHorizonSectionDropped(sectionX, sectionY, sectionZ);
+    }
+
+    String debugColumnStateForTest(int cx, int cz) {
+        return boundScheduler.residency().debugHorizonColumnState(cx, cz);
     }
 
     public void onSectionUploadOutcome(
             int sectionX, int sectionY, int sectionZ, byte lodLevel, boolean uploaded, boolean empty) {
+        onSectionUploadOutcome(sectionX, sectionY, sectionZ, lodLevel, uploaded, empty, true);
+    }
+
+    public void onSectionUploadOutcome(
+            int sectionX, int sectionY, int sectionZ, byte lodLevel,
+            boolean uploaded, boolean empty, boolean liveChunkLoaded) {
+        if (lodLevel == 0 && !liveChunkLoaded) {
+            boundScheduler.residency().clearHorizonLiveFlags(sectionX, sectionZ);
+            if (uploaded && !empty) {
+                rewindScanForColumn(sectionX, sectionZ);
+            }
+            return;
+        }
         if (boundScheduler.residency().onHorizonUploadOutcome(
                 sectionX, sectionY, sectionZ, lodLevel, uploaded, empty)) {
             rewindScanForColumn(sectionX, sectionZ);
@@ -303,7 +346,7 @@ public final class VclodHorizonStreamer {
         if (hasRegionData && !diskCache.isRegionLoadedInRam(rx, rz)) {
             diskCache.requestAsyncRegionLoad(rx, rz);
         }
-        int enqueuedNonEmpty = 0;
+        long enqueuedMask = 0L;
         long preservedResidentMask = 0L;
         boolean needScanRewind = false;
         boolean needsMacroReconcile = false;
@@ -349,7 +392,7 @@ public final class VclodHorizonStreamer {
                         () -> BackgroundSectionPacker.packVclodEntry(entryToPack);
                 boundScheduler.submitHorizonJob(
                         nodeKey, targetLod, SectionSourceKind.VCLOD_CACHE, 0L, packSup);
-                enqueuedNonEmpty++;
+                enqueuedMask |= sectionBit(sy);
                 if (hasExistingSlot && prevLod == 0) {
                     needsMacroReconcile = true;
                 }
@@ -377,7 +420,7 @@ public final class VclodHorizonStreamer {
                 });
                 boundScheduler.submitHorizonJob(
                         nodeKey, targetLod, SectionSourceKind.VCLOD_CACHE, 0L, macroSup);
-                enqueuedNonEmpty++;
+                enqueuedMask |= sectionBit(sy);
                 if (hasExistingSlot && prevLod == 0) {
                     needsMacroReconcile = true;
                 }
@@ -399,7 +442,7 @@ public final class VclodHorizonStreamer {
                 }
             }
         }
-        residency.setHorizonColumnInFlight(cx, cz, enqueuedNonEmpty, needsMacroReconcile, preservedResidentMask);
+        residency.setHorizonColumnInFlight(cx, cz, enqueuedMask, needsMacroReconcile, preservedResidentMask);
         if (needScanRewind) {
             rewindScanForColumn(cx, cz);
         }
@@ -410,13 +453,41 @@ public final class VclodHorizonStreamer {
             ClientLevel level, double camX, double camZ, int maxFrustumDistance, int clipmapMaxLod,
             ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
             ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
-        if (level == null) {
+        return pumpOutOfRdHorizon(level, camX, camZ, 0.0, 0.0, 0, maxFrustumDistance, clipmapMaxLod,
+                clipmapLodManager, terrainCoordinator, residentPredicate, diskCache);
+    }
+
+    /**
+     * Feeds out-of-RD {@code .vclod} horizon columns with forward-cone priority first, starting at
+     * {@code max(1, liveRdChunks - 1)} so interior live chunks are skipped and the player's look arc
+     * populates immediately under a {@code 0.35 ms/f} Render-Thread budget.
+     */
+    public int pumpOutOfRdHorizon(
+            ClientLevel level, double camX, double camZ,
+            double fwdX, double fwdZ, int liveRdChunks,
+            int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
+        return pumpOutOfRdHorizon(level, camX, camZ, fwdX, fwdZ, liveRdChunks, maxFrustumDistance, clipmapMaxLod,
+                clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
+                MAX_HORIZON_SECTIONS_PER_FRAME, true, false);
+    }
+
+    public int pumpOutOfRdHorizon(
+            ClientLevel level, double camX, double camZ,
+            double fwdX, double fwdZ, int liveRdChunks,
+            int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache,
+            int maxSectionsPerFrame, boolean allowBackfill360, boolean nearForwardOnly) {
+        if (level == null || maxSectionsPerFrame <= 0) {
             return 0;
         }
         return pumpOutOfRdHorizon(level.dimensionType().hasSkyLight(),
                 (cx, cz) -> level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null,
-                camX, camZ, maxFrustumDistance, clipmapMaxLod, clipmapLodManager,
-                terrainCoordinator, residentPredicate, diskCache);
+                camX, camZ, fwdX, fwdZ, liveRdChunks, maxFrustumDistance, clipmapMaxLod, clipmapLodManager,
+                terrainCoordinator, residentPredicate, diskCache,
+                maxSectionsPerFrame, allowBackfill360, nearForwardOnly);
     }
 
     int pumpOutOfRdHorizon(
@@ -424,10 +495,35 @@ public final class VclodHorizonStreamer {
             double camX, double camZ, int maxFrustumDistance, int clipmapMaxLod,
             ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
             ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
+        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, 0.0, 0.0, 0,
+                maxFrustumDistance, clipmapMaxLod, clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
+                MAX_HORIZON_SECTIONS_PER_FRAME, true, false);
+    }
+
+    int pumpOutOfRdHorizon(
+            boolean hasSkyLight, LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX, double camZ, double fwdX, double fwdZ, int liveRdChunks,
+            int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
+        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, fwdX, fwdZ, liveRdChunks,
+                maxFrustumDistance, clipmapMaxLod, clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
+                MAX_HORIZON_SECTIONS_PER_FRAME, true, false);
+    }
+
+    int pumpOutOfRdHorizon(
+            boolean hasSkyLight, LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX, double camZ, double fwdX, double fwdZ, int liveRdChunks,
+            int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache,
+            int maxSectionsPerFrame, boolean allowBackfill360, boolean nearForwardOnly) {
         CowSectionStreamDriver.bindHorizonCoordinator(boundScheduler, terrainCoordinator);
         WorldSectionResidencyTable residency = boundScheduler.residency();
         residency.drainPendingWorkerEvents();
-        if (liveChunkPredicate == null || diskCache == null || clipmapMaxLod <= 0 || maxFrustumDistance <= 2) {
+        int effectiveBudget = Math.clamp(maxSectionsPerFrame, 0, MAX_HORIZON_SECTIONS_PER_FRAME);
+        if (effectiveBudget <= 0 || liveChunkPredicate == null || diskCache == null
+                || clipmapMaxLod <= 0 || maxFrustumDistance <= 2) {
             return 0;
         }
         int queueSlack = Math.max(4, Math.min(8, terrainCoordinator.maxQueuedSections() / 4));
@@ -437,39 +533,139 @@ public final class VclodHorizonStreamer {
             return 0;
         }
         int camCx = Math.floorDiv((int) Math.floor(camX), 16), camCz = Math.floorDiv((int) Math.floor(camZ), 16);
-        if (Math.abs(camCx - scanOriginCx) >= 2 || Math.abs(camCz - scanOriginCz) >= 2 || maxFrustumDistance != scanMaxRadius) {
+        int desiredMinRing = Math.clamp(liveRdChunks > 2 ? (liveRdChunks - 1) : 1, 1, maxFrustumDistance);
+        double fwdLen = Math.hypot(fwdX, fwdZ);
+        boolean hasFwd = fwdLen > 1e-4;
+        double ufX = hasFwd ? (fwdX / fwdLen) : 0.0;
+        double ufZ = hasFwd ? (fwdZ / fwdLen) : 0.0;
+
+        if (Math.abs(camCx - scanOriginCx) >= 2
+                || Math.abs(camCz - scanOriginCz) >= 2
+                || maxFrustumDistance != scanMaxRadius
+                || desiredMinRing != scanMinRing) {
             residency.pruneHorizonColumnsOutsideChebyshev(camCx, camCz, maxFrustumDistance + 2);
             scanOriginCx = camCx;
             scanOriginCz = camCz;
             scanMaxRadius = maxFrustumDistance;
-            scanRing = 1;
+            scanMinRing = desiredMinRing;
+            scanRing = desiredMinRing;
             scanPerimeterIdx = 0;
+            forwardScanRing = desiredMinRing;
+            forwardScanPerimeterIdx = 0;
+            hasLastForwardDir = hasFwd;
+            lastForwardUnitX = ufX;
+            lastForwardUnitZ = ufZ;
+            pendingAsyncRetryRing = Integer.MAX_VALUE;
+        } else if (hasFwd && (!hasLastForwardDir
+                || (ufX * lastForwardUnitX + ufZ * lastForwardUnitZ) < FORWARD_TURN_RESET_COS)) {
+            forwardScanRing = scanMinRing;
+            forwardScanPerimeterIdx = 0;
+            hasLastForwardDir = true;
+            lastForwardUnitX = ufX;
+            lastForwardUnitZ = ufZ;
+        }
+        if (pendingAsyncRetryRing < scanRing
+                && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)) {
+            scanRing = Math.max(scanMinRing, pendingAsyncRetryRing);
+            scanPerimeterIdx = 0;
+            if (pendingAsyncRetryRing < forwardScanRing) {
+                forwardScanRing = Math.max(scanMinRing, pendingAsyncRetryRing);
+                forwardScanPerimeterIdx = 0;
+            }
             pendingAsyncRetryRing = Integer.MAX_VALUE;
         }
-        int scanned = 0, dispatched = 0;
-        while (scanRing <= scanMaxRadius && scanned < MAX_COLUMNS_SCANNED_PER_FRAME && dispatched < MAX_HORIZON_SECTIONS_PER_FRAME) {
-            if (scanPerimeterIdx >= scanRing * 8) {
-                scanRing++;
-                scanPerimeterIdx = 0;
+        long startNanos = System.nanoTime();
+        int dispatched = 0;
+        int forwardMaxRing = nearForwardOnly
+                ? Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24))
+                : scanMaxRadius;
+        if (hasFwd && forwardScanRing <= forwardMaxRing) {
+            int forwardBudget = allowBackfill360
+                    ? Math.max(1, (effectiveBudget * 3) / 4)
+                    : effectiveBudget;
+            dispatched += scanHorizonRings(
+                    true, ufX, ufZ, forwardBudget, forwardMaxRing, startNanos,
+                    liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
+                    terrainCoordinator, residentPredicate, diskCache, residency);
+        }
+        int remainingDispatch = effectiveBudget - dispatched;
+        if (allowBackfill360 && remainingDispatch > 0 && scanRing <= scanMaxRadius
+                && (dispatched == 0 || (System.nanoTime() - startNanos) < PUMP_TIME_BUDGET_NANOS)) {
+            dispatched += scanHorizonRings(
+                    false, ufX, ufZ, remainingDispatch, scanMaxRadius, startNanos,
+                    liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
+                    terrainCoordinator, residentPredicate, diskCache, residency);
+        }
+        if (scanRing > scanMaxRadius && pendingAsyncRetryRing <= scanMaxRadius) {
+            scanRing = Math.max(scanMinRing, pendingAsyncRetryRing);
+            scanPerimeterIdx = 0;
+            forwardScanRing = Math.min(forwardScanRing, scanRing);
+            forwardScanPerimeterIdx = 0;
+            pendingAsyncRetryRing = Integer.MAX_VALUE;
+        }
+        return dispatched;
+    }
+
+    private int scanHorizonRings(
+            boolean forwardOnly,
+            double ufX,
+            double ufZ,
+            int maxDispatch,
+            int maxRingLimit,
+            long startNanos,
+            LiveChunkLoadedPredicate liveChunkPredicate,
+            int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager,
+            TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate,
+            VclodRegionDiskCache diskCache,
+            WorldSectionResidencyTable residency) {
+        int ring = forwardOnly ? forwardScanRing : scanRing;
+        int perimIdx = forwardOnly ? forwardScanPerimeterIdx : scanPerimeterIdx;
+        int scanned = 0;
+        int rawSteps = 0;
+        int maxRawSteps = MAX_COLUMNS_SCANNED_PER_FRAME * 4;
+        int dispatched = 0;
+        while (ring <= maxRingLimit
+                && scanned < MAX_COLUMNS_SCANNED_PER_FRAME
+                && rawSteps < maxRawSteps
+                && dispatched < maxDispatch) {
+            if ((rawSteps & 31) == 31 && dispatched > 0
+                    && (System.nanoTime() - startNanos) >= PUMP_TIME_BUDGET_NANOS) {
+                break;
+            }
+            if (perimIdx >= ring * 8) {
+                ring++;
+                perimIdx = 0;
                 continue;
             }
-            int idx = scanPerimeterIdx++, sideLen = scanRing * 2;
+            int idx = perimIdx++;
+            int sideLen = ring * 2;
+            rawSteps++;
+            int dx = idx < sideLen ? (-ring + idx) : idx < sideLen * 2 ? ring
+                    : idx < sideLen * 3 ? (ring - (idx - sideLen * 2)) : -ring;
+            int dz = idx < sideLen ? -ring : idx < sideLen * 2 ? (-ring + (idx - sideLen))
+                    : idx < sideLen * 3 ? ring : (ring - (idx - sideLen * 3));
+            if (forwardOnly && (dx * ufX + dz * ufZ) < FORWARD_CONE_COS_THRESHOLD * ring) {
+                continue;
+            }
             scanned++;
-            int dx = idx < sideLen ? (-scanRing + idx) : idx < sideLen * 2 ? scanRing
-                    : idx < sideLen * 3 ? (scanRing - (idx - sideLen * 2)) : -scanRing;
-            int dz = idx < sideLen ? -scanRing : idx < sideLen * 2 ? (-scanRing + (idx - sideLen))
-                    : idx < sideLen * 3 ? scanRing : (scanRing - (idx - sideLen * 3));
             int cx = scanOriginCx + dx, cz = scanOriginCz + dz;
             int rx = cx >> VclodRegionDiskCache.REGION_SHIFT, rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
             if (!diskCache.hasRegionData(rx, rz)) {
                 continue;
             }
-            if (residency.isHorizonColumnReadyOrInFlight(cx, cz)) {
+            boolean liveLoaded = liveChunkPredicate.isLiveChunkLoaded(cx, cz);
+            if (residency.isHorizonColumnReadyOrInFlight(cx, cz, liveLoaded)) {
                 continue;
             }
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
                 diskCache.requestAsyncRegionLoad(rx, rz);
-                pendingAsyncRetryRing = Math.min(pendingAsyncRetryRing, scanRing);
+                if (ring < pendingAsyncRetryRing) {
+                    pendingAsyncRetryRing = ring;
+                    pendingAsyncRetryRx = rx;
+                    pendingAsyncRetryRz = rz;
+                }
                 continue;
             }
             byte preferredLod = (byte) Math.clamp(clipmapLodManager.selectSectionLod(cx, 4, cz, -1), 1, clipmapMaxLod);
@@ -477,9 +673,9 @@ public final class VclodHorizonStreamer {
             if (entryCount <= 0) {
                 continue;
             }
-            boolean liveLoaded = liveChunkPredicate.isLiveChunkLoaded(cx, cz);
             SectionSourceKind sourceKind = SectionSourceKind.VCLOD_CACHE;
             int enqueued = 0;
+            long enqueuedMask = 0L;
             boolean alreadyResident = false;
             boolean replacedStaleLod0 = false;
             long residentMask = 0L;
@@ -492,8 +688,18 @@ public final class VclodHorizonStreamer {
                     residentMask |= sectionBit(sy);
                     continue;
                 }
-                if (liveLoaded && terrainCoordinator.isSectionTracked(cx, sy, cz)) {
-                    continue;
+                long liveKey = NodeKey.packLod0(cx, sy, cz);
+                if (liveLoaded) {
+                    if (terrainCoordinator.isSectionTracked(cx, sy, cz)) {
+                        continue;
+                    }
+                    byte liveState = residency.stateOf(liveKey);
+                    if (liveState == WorldSectionResidencyTable.STATE_DIRTY
+                            || liveState == WorldSectionResidencyTable.STATE_IN_FLIGHT
+                            || liveState == WorldSectionResidencyTable.STATE_PRESSURE_EVICTED
+                            || liveState == WorldSectionResidencyTable.STATE_EMPTY) {
+                        continue;
+                    }
                 }
                 if (!liveLoaded && resLod == 0) {
                     replacedStaleLod0 = true;
@@ -501,22 +707,25 @@ public final class VclodHorizonStreamer {
                 java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> packSup =
                         () -> BackgroundSectionPacker.packVclodEntry(entry);
                 boundScheduler.submitHorizonJob(
-                        NodeKey.packLod0(cx, sy, cz), entry.lodLevel(), sourceKind, 0L, packSup);
+                        liveKey, entry.lodLevel(), sourceKind, 0L, packSup);
                 enqueued++;
+                enqueuedMask |= sectionBit(sy);
                 dispatched++;
             }
             if (enqueued > 0) {
                 residency.setHorizonColumnInFlight(
-                        cx, cz, enqueued, !liveLoaded && replacedStaleLod0,
+                        cx, cz, enqueuedMask, !liveLoaded && replacedStaleLod0,
                         !liveLoaded && alreadyResident ? residentMask : 0L);
             } else if (alreadyResident) {
                 residency.setHorizonColumnAlreadyResident(cx, cz, liveLoaded, residentMask);
             }
         }
-        if (scanRing > scanMaxRadius && pendingAsyncRetryRing <= scanMaxRadius) {
-            scanRing = pendingAsyncRetryRing;
-            scanPerimeterIdx = 0;
-            pendingAsyncRetryRing = Integer.MAX_VALUE;
+        if (forwardOnly) {
+            forwardScanRing = ring;
+            forwardScanPerimeterIdx = perimIdx;
+        } else {
+            scanRing = ring;
+            scanPerimeterIdx = perimIdx;
         }
         return dispatched;
     }
@@ -525,15 +734,24 @@ public final class VclodHorizonStreamer {
         if (scanOriginCx == Integer.MIN_VALUE || scanMaxRadius <= 0) {
             return;
         }
-        int ring = Math.max(Math.abs(cx - scanOriginCx), Math.abs(cz - scanOriginCz));
-        if (ring >= 1 && ring <= scanMaxRadius && ring <= scanRing) {
-            scanRing = ring;
-            scanPerimeterIdx = 0;
+        int dx = cx - scanOriginCx;
+        int dz = cz - scanOriginCz;
+        int ring = Math.max(Math.abs(dx), Math.abs(dz));
+        if (ring >= 1 && ring <= scanMaxRadius) {
+            if (ring <= scanRing) {
+                scanRing = ring;
+                scanPerimeterIdx = 0;
+            }
+            if (ring <= forwardScanRing
+                    && (!hasLastForwardDir
+                            || (dx * lastForwardUnitX + dz * lastForwardUnitZ) >= FORWARD_CONE_COS_THRESHOLD * ring)) {
+                forwardScanRing = ring;
+                forwardScanPerimeterIdx = 0;
+            }
         }
     }
 
     private static long sectionBit(int sy) {
-        int shifted = Math.clamp(sy + 32, 0, 63);
-        return 1L << shifted;
+        return WorldSectionResidencyTable.horizonSectionBit(sy);
     }
 }

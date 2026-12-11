@@ -381,8 +381,20 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.isArenaAdmissionPaused();
     }
 
+    public boolean isHorizonArenaAdmissionPaused() {
+        return sectionResidency.isHorizonArenaAdmissionPaused();
+    }
+
     public double maxArenaPoolUtilization() {
         return sectionResidency.maxArenaPoolUtilization();
+    }
+
+    public double maxHorizonArenaPoolUtilization() {
+        return sectionResidency.maxHorizonArenaPoolUtilization();
+    }
+
+    public long nonPausedAllocationFailureCount() {
+        return sectionResidency.nonPausedAllocationFailureCount();
     }
 
     public String arenaPoolSummary() {

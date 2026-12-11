@@ -478,7 +478,8 @@ public final class WorldStreamingScheduler {
         pollCameraOnOrAboveSurface = camColTopSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 || camSecY >= camColTopSy - 2;
 
-        residency.forEachDirtyBounded(640, pollVisitor);
+        int dirtyScanBudget = Math.clamp(residency.dirtyCount(), 640, 4096);
+        residency.forEachDirtyBounded(dirtyScanBudget, pollVisitor);
 
         int count = pollSelected;
         for (int i = 1; i < count; i++) {

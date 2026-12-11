@@ -49,15 +49,16 @@ final class SubchunkStream1Baker {
         boolean structuralLattice = source.isStructuralLattice(x, y, z);
         boolean emissiveProtect = source.isEmissiveProtect(x, y, z);
         boolean disableVolumetric = blockTags != null && blockTags.contains("#voxelc:disable_volumetric_cutout");
+        boolean hasVolumetricFlag = (cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0;
         if ((lodTable != null && lodTable.isDisabledBlock(blockId, blockTags))
-                || (disableVolumetric && ((cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0))) {
+                || (disableVolumetric && hasVolumetricFlag)) {
             Stream1QuadEncoder.encodeCellQuadsInto(
                     cellBuf, null, count, structuralLattice, emissiveProtect, 0,
-                    stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+                    hasVolumetricFlag, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
             return;
         }
 
-        boolean isVolumetric = (cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0 && !disableVolumetric;
+        boolean isVolumetric = hasVolumetricFlag && !disableVolumetric;
         boolean blocksMotion = (cellToken & SectionExtractScratch.FLAG_BLOCKS_MOTION) != 0;
         boolean blockEntity = (cellToken & SectionExtractScratch.FLAG_BLOCK_ENTITY) != 0;
         boolean lightEmitting = (cellToken & SectionExtractScratch.FLAG_LIGHT_EMITTING) != 0;
@@ -80,7 +81,7 @@ final class SubchunkStream1Baker {
                 if (selCount > 0) {
                     Stream1QuadEncoder.encodeCellQuadsInto(
                             cellBuf, idxScratch, selCount, structuralLattice, emissiveProtect, depth,
-                            stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+                            true, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
                 }
             }
             return;

@@ -60,6 +60,12 @@ public final class GeneralQuadLayout {
 
     /** {@code normalDirHint} value 6: decode normal from {@code packedLight[31:16]} oct16. */
     public static final int NORMAL_DIR_HINT_OCT16 = 6;
+    /**
+     * {@code normalDirHint} value 7: decode normal from {@code packedLight[31:16]} oct16 for
+     * non-cullface volumetric canopy Shell-0 leaves (e.g. bushy 3D leaf resource packs) so they
+     * stay in survival Bucket 1 across {@code [0..R_live]} without solidifying into cardinal cards.
+     */
+    public static final int NORMAL_DIR_HINT_VOLUMETRIC_OCT16 = 7;
 
     /** {@code packedMeta} bit 4: double-sided face. */
     public static final int META_DOUBLE_SIDED = 1 << 4;

@@ -200,6 +200,77 @@ final class PhysicalCutoutLodClassifierTest {
         assertTrue(GeneralQuadLayout.isStructuralLattice(res.stream1Quads().getFirst().packedMeta()));
     }
 
+    @Test
+    void nonCullfaceBushyLeavesKeepShell0InBucket1AndNeverPromoteShell1ToOpaqueBlackBoards() {
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                if (x >= 2 && x <= 10 && y >= 2 && y <= 10 && z >= 2 && z <= 10) {
+                    return HIGH_FILL_LEAVES;
+                }
+                return SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF0;
+            }
+
+            @Override
+            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
+                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                if (y == 6 && z == 6 && (x == 2 || x == 3)) {
+                    // Bushy 3D resource-pack leaf cards have cardinalHint == null (no cullface).
+                    return List.of(unitQuad(x, y, z, null, GeneralQuadLayout.LAYER_CUTOUT, false));
+                }
+                return List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+
+            @Override
+            public ModelPrototype modelPrototype(int x, int y, int z) {
+                return (x >= 2 && x <= 10 && y >= 2 && y <= 10 && z >= 2 && z <= 10)
+                        ? ModelPrototype.CUBE_VOLUMETRIC
+                        : ModelPrototype.UNKNOWN;
+            }
+        };
+
+        SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
+        List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
+        assertEquals(2, quads.size());
+
+        GeneralQuadLayout.GeneralQuad shell0 = quadNearX(quads, 3.0f);
+        GeneralQuadLayout.GeneralQuad shell1 = quadNearX(quads, 4.0f);
+        assertNotNull(shell0);
+        assertNotNull(shell1);
+
+        assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(shell0.packedMeta()));
+        assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_VOLUMETRIC_OCT16,
+                GeneralQuadLayout.normalDirHint(shell0.packedMeta()),
+                "Shell-0 non-cullface bushy leaves must use NORMAL_DIR_HINT_VOLUMETRIC_OCT16");
+        assertEquals(1, SectionMetaLayout.stream1SurvivalBucket(shell0),
+                "Shell-0 non-cullface bushy leaves must survive in Bucket 1 across [0..R_live]");
+
+        assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(shell1.packedMeta()),
+                "Non-cullface bushy Shell-1 leaves must stay LAYER_CUTOUT (never solid black opaque cards)");
+        assertFalse(GeneralQuadLayout.hasShellPorosityAo(shell1.packedMeta()));
+        assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(shell1.packedMeta()));
+        assertEquals(2, SectionMetaLayout.stream1SurvivalBucket(shell1));
+        assertTrue(SectionMetaLayout.computeSortedBounds(quads).valid());
+    }
+
     private static GeneralQuadLayout.GeneralQuad quadNearX(
             List<GeneralQuadLayout.GeneralQuad> quads, float expectedOriginX) {
         for (GeneralQuadLayout.GeneralQuad q : quads) {

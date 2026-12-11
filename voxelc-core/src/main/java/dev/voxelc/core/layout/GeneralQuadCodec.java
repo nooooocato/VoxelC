@@ -26,7 +26,7 @@ final class GeneralQuadCodec {
             int materialIdOrTexSlot) {
         LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 2);
         LayoutBuffers.requireRange("alphaCutoffMode", alphaCutoffMode, 0, 3);
-        LayoutBuffers.requireRange("normalDirHint", normalDirHint, 0, 6);
+        LayoutBuffers.requireRange("normalDirHint", normalDirHint, 0, 7);
         LayoutBuffers.requireRange("materialIdOrTexSlot", materialIdOrTexSlot, 0, 0xFFFF);
         return renderLayer
                 | (alphaCutoffMode << 2)

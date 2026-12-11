@@ -460,7 +460,9 @@ public final class SectionMetaLayout {
         float cy = q.edgeUZ() * q.edgeVX() - q.edgeUX() * q.edgeVZ();
         float cz = q.edgeUX() * q.edgeVY() - q.edgeUY() * q.edgeVX();
         float areaSq = cx * cx + cy * cy + cz * cz;
-        if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16 && areaSq >= 0.45f * 0.45f) {
+        boolean volumetricLeaf = dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16
+                || dirHint == GeneralQuadLayout.NORMAL_DIR_HINT_VOLUMETRIC_OCT16;
+        if (volumetricLeaf && areaSq >= 0.45f * 0.45f) {
             return 1;
         }
         if (areaSq >= 0.45f * 0.45f) {

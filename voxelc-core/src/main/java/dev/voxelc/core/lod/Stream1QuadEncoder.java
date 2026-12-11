@@ -38,11 +38,34 @@ public final class Stream1QuadEncoder {
             int bakedShadeWord, int bakedLightWord, int materialId,
             boolean structuralLattice, boolean emissiveProtect, boolean shellPorosityAo
     ) {
+        return encodeSingleQuad(
+                ox, oy, oz, p1x, p1y, p1z, p3x, p3y, p3z,
+                renderLayer, alphaCutoffMode, emissive, cardinalHint,
+                packedColor, cutoutMaskId,
+                uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
+                bakedShadeWord, bakedLightWord, materialId,
+                structuralLattice, emissiveProtect, shellPorosityAo, false);
+    }
+
+    /** Encodes one single static quad with optional volumetric-canopy oct16 survival tagging. */
+    public static GeneralQuadLayout.GeneralQuad encodeSingleQuad(
+            float ox, float oy, float oz,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            int renderLayer, int alphaCutoffMode, boolean emissive, QuadDirection cardinalHint,
+            int packedColor, int cutoutMaskId,
+            float uvOx, float uvOy, float uvUx, float uvUy, float uvVx, float uvVy,
+            int bakedShadeWord, int bakedLightWord, int materialId,
+            boolean structuralLattice, boolean emissiveProtect, boolean shellPorosityAo,
+            boolean volumetricOct16
+    ) {
         float euX = p1x - ox, euY = p1y - oy, euZ = p1z - oz;
         float evX = p3x - ox, evY = p3y - oy, evZ = p3z - oz;
         int dirHint = cardinalHint != null
                 ? cardinalHint.dir()
-                : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+                : (volumetricOct16
+                        ? GeneralQuadLayout.NORMAL_DIR_HINT_VOLUMETRIC_OCT16
+                        : GeneralQuadLayout.NORMAL_DIR_HINT_OCT16);
         if (cardinalHint != null) {
             float nx = euY * evZ - euZ * evY;
             float ny = euZ * evX - euX * evZ;
@@ -101,6 +124,31 @@ public final class Stream1QuadEncoder {
             Stream1QuadList.Builder out,
             int maxQuads
     ) {
+        encodeCellQuadsInto(
+                buf, selectedIndices, n, structuralLattice, emissiveProtect, shellDepth,
+                false, out, maxQuads);
+    }
+
+    /**
+     * Encodes selected entries from {@link Stream1InputQuadBuffer} into {@code out}.
+     *
+     * <p>Only cardinal cube-skin faces ({@code cardinalHint != null}) promote at Shell 1 to
+     * {@code LAYER_OPAQUE + porosityAo}; non-cardinal 3D bushy-leaf cards stay {@code LAYER_CUTOUT}
+     * so transparent protruding borders never turn into solid black boards, while volumetric
+     * Shell-0 non-cardinal leaves receive {@link GeneralQuadLayout#NORMAL_DIR_HINT_VOLUMETRIC_OCT16}
+     * to remain in survival Bucket 1 across {@code [0..R_live]}.
+     */
+    public static void encodeCellQuadsInto(
+            Stream1InputQuadBuffer buf,
+            int[] selectedIndices,
+            int n,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            int shellDepth,
+            boolean volumetricCanopy,
+            Stream1QuadList.Builder out,
+            int maxQuads
+    ) {
         if (n <= 0 || out.size() >= maxQuads) {
             return;
         }
@@ -108,19 +156,24 @@ public final class Stream1QuadEncoder {
         for (int i = 0; i < n && out.size() < maxQuads; i++) {
             int qi = selectedIndices != null ? selectedIndices[i] : i;
             int layer = buf.renderLayer[qi];
-            boolean porosityAo = isShell1 && layer == GeneralQuadLayout.LAYER_CUTOUT;
+            QuadDirection hint = buf.cardinalHint[qi];
+            boolean porosityAo = isShell1 && hint != null && layer == GeneralQuadLayout.LAYER_CUTOUT;
             int effectiveLayer = porosityAo ? GeneralQuadLayout.LAYER_OPAQUE : layer;
+            boolean volumetricOct16 = volumetricCanopy
+                    && shellDepth == 0
+                    && hint == null
+                    && effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT;
             boolean protectEmissive = emissiveProtect || buf.emissive[qi];
             out.add(encodeSingleQuad(
                     buf.p0x[qi], buf.p0y[qi], buf.p0z[qi],
                     buf.p1x[qi], buf.p1y[qi], buf.p1z[qi],
                     buf.p3x[qi], buf.p3y[qi], buf.p3z[qi],
-                    effectiveLayer, buf.alphaCutoffMode[qi], buf.emissive[qi], buf.cardinalHint[qi],
+                    effectiveLayer, buf.alphaCutoffMode[qi], buf.emissive[qi], hint,
                     buf.packedColor[qi], buf.cutoutMaskId[qi],
                     buf.uvOriginU[qi], buf.uvOriginV[qi],
                     buf.uvAxisUU[qi], buf.uvAxisUV[qi], buf.uvAxisVU[qi], buf.uvAxisVV[qi],
                     buf.bakedShadeWord[qi], buf.bakedLightWord[qi], buf.materialId[qi],
-                    structuralLattice, protectEmissive, porosityAo));
+                    structuralLattice, protectEmissive, porosityAo, volumetricOct16));
         }
     }
 

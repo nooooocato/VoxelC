@@ -137,6 +137,15 @@ final class Band1OpticalConvergenceContractTest {
         assertEquals(1, SectionMetaLayout.stream1SurvivalBucket(leafQuad),
                 "Cardinal volumetric Shell-0 foliage must map to survival bucket 1");
 
+        int bushyLeafMeta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
+                false, false, false, false, GeneralQuadLayout.NORMAL_DIR_HINT_VOLUMETRIC_OCT16, true, false, 0);
+        GeneralQuadLayout.GeneralQuad bushyLeafQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, bushyLeafMeta, 1.1f, 0f, 0f, -1, 0f, 1.1f, 0f, 0,
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertEquals(1, SectionMetaLayout.stream1SurvivalBucket(bushyLeafQuad),
+                "Non-cullface 3D bushy volumetric Shell-0 foliage must stay in survival bucket 1");
+
         int crossFloraMeta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
                 false, false, false, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, false, 0);

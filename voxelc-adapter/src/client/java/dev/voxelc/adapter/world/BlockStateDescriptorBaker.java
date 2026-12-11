@@ -241,7 +241,8 @@ public final class BlockStateDescriptorBaker {
                 && !state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
             return false;
         }
-        return PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(opaqueRatio);
+        return (state.getBlock() instanceof LeavesBlock)
+                || PhysicalCutoutLodClassifier.isVolumetricHighFillRatio(opaqueRatio);
     }
 
     private static ProxyMatKey proxyKeyFor(BlockState state, Block block) {

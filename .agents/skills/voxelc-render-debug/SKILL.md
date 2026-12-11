@@ -37,7 +37,7 @@ java tools/VoxelCDebugCli.java wait-ready --timeout 180
 java tools/VoxelCDebugCli.java shutdown
 ```
 
-- Reuse **one warm client** across iterations. For `.slang`-only edits, never reboot Minecraft — use `hot-eval` or `reload`.
+- Reuse **one warm client** across iterations. Warm automation clients auto-throttle to `10 FPS` after `10s` of inactivity and wake to uncapped `260 FPS` immediately on the next request (`-Dvoxelc.automation.idleThrottleSec=0` disables). For `.slang`-only edits, never reboot Minecraft — use `hot-eval` or `reload`.
 - After runtime `.java` edits (`src/main` / `src/client`; `src/test` is ignored), try `java tools/VoxelCDebugCli.java hot-reload` first (uses JBR `-XX:+AllowEnhancedClassRedefinition` via `/api/agent/hot-reload` to swap changed `.class` files in ~2s; add `--reload-shaders` / `--rebuild-sections` when needed). If `hot-reload` exits `3` (`NEEDS_RESTART` — e.g. `@Mixin` edits, startup-only init/Vulkan pool layout changes, or JVM rejection), or before formal Phase E2A sign-off, `shutdown` + relaunch cold. For streaming/arena logic you can also iterate sub-second via `.\gradlew replayTrace`.
 
 ## 3-Tier Command Routing Map

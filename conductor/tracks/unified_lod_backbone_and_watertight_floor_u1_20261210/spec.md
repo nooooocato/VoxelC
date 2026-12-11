@@ -68,6 +68,10 @@ Track `U1` establishes the clean, single-source **Four-SSOT Backbone** across fo
 1. Key `SectionSlotIndex` and `ArenaResidentTracker` by `NodeKey` (preventing parent/child `(sx, sy, sz)` aliasing).
 2. Generalize `ArenaRegionBuckets` and `foldBoxExtentIntoPlanes` to honor `16 << nodeShift` node bounds (`16 m .. 256 m`).
 3. Implement all-or-nothing `VmaRegionArena.commitNodeSwap(NodeKey[] retire, UploadSpec[] install)`: pre-reserve all slots and pool memory, pin `retire ∪ install` against eviction, mutate tracker atomically once, defer `retire` via `COW N+3`, and enforce per-frame swap budgeting to avoid `RingStagingBelt` overflow hitches.
+4. **U1d Closure & Hygiene (`0` GPU ABI Changes, No `U1.5` Track, No `K1–K5` Pulled into `U1d`)**:
+   - **Eviction Order**: Out-of-frustum far `LOD 0` (`dist > 12`) evicts ahead of in-frustum `LOD >= 1`, strictly preserving the `dist <= 12` near rotational guard.
+   - **Turn-Recovery Freeze Fix (`FM-3`)**: Cap `readmitCooldownFrames <= 15` with in-frustum `LOD 0` exemption/turn reset; subtract `DeferredArenaFreeRing` pending units in `evictPressureVictims` instead of triggering a hard blackout when `deferredFreePendingCount > 0`.
+   - **Observability & Latent Bug Hygiene**: Expose real `maxResidentSections`, `vox%/gen%/lgt%`, and `[PAUSED]` in `CompactF3HudFormatter`; fix `commitNodeSwap` byte multipliers (`80L`/`8L`), `QuadData.unpack` preserving `word1[23:22]`, and the `blit_voxel.slang:455` `sectionLod == 0u` gate.
 
 ---
 
@@ -81,7 +85,8 @@ Track `U1` establishes the clean, single-source **Four-SSOT Backbone** across fo
 ## 4. Acceptance Criteria
 1. **L0 / L1 / L2 Gates**: `./gradlew build`, 8-module `npx jscpd < 3%`, `./gradlew repoAtlas`, and `./gradlew coverageReport` (`> 80%` Tier-1 coverage radar on changed classes) pass. Randomized L0 property tests prove 0 watertight holes across `LOD 0 <-> LOD 1` (including overhangs, ledges, shorelines, `v = 0` floors, and `1 -> 0` `octantFullOpaque8` updates) and residency commutativity.
 2. **Lane-1 Headless GPU (`./gradlew gpuSmoke`)**: `VVL: ACTIVE (errors=0, syncVal=true)`, `0` VMA leaks, `0/0` spills, `Local Memory == 0 B`, `BLIT_VOXEL <= 56` live VGPRs.
-3. **Lane-2 Live VVL + Watertight Oracles (`runClientVvl` + `e2a-run` + `ProbeCommand`)**: `0` VVL errors, `0` void/sky-leak pixels across all 5 mandatory scenes at `RD = 2, 5, 12, 32` (`1440p/70°`), `0` moat frames, `0` `abaFlicker`/`rotationalHole`, green water/terrain `ΔE` across `LOD 0 ↔ LOD 1`.
+3. **Lane-2 Live VVL + Watertight Oracles (`runClientVvl` + `e2a-run` + `ProbeCommand`)**: `0` VVL errors, `0` void/sky-leak pixels across all 5 mandatory scenes (`1440p/70°`), `0` moat frames, `0` `abaFlicker`/`rotationalHole`, green water/terrain `ΔE` across `LOD 0 ↔ LOD 1`.
+   - **`RD = 32` Gate Policy**: `RD = 2, 5, 12` remain 360°-strict Vanilla-only VVL; `RD = 32` permits explicit `-Dvoxelc.perfCompat=true` + temporary `RD >= 24` frustum-scoped audit waiver (re-audited post-`U2`); contingency **ONLY** if live `RD = 32` still thrashes after the `FM-3` + eviction-tier fix is pulling zero-ABI `VOXEL_QUADS` `TLSF(16, SL=8)` forward (NOT the `LightGrid` valve).
 4. **Lane-3 SyncVal (`runClientSyncVal`)**: `0` `VoxelC::*` `SYNC-*` hazards.
 5. **Lane-4 VVL-Free Perf (`e2a-live --mode warm` + `verify-verdict`)**: `rtVoxelCP99Ms <= 1.5 ms`, `voxelcAttributedSpikesOver50Ms == 0`, GC-attributed `1% low` green under `-Xms8G -XX:+UseCompactObjectHeaders`.
 6. **Mandatory User Visual Sign-Off**: Explicit human sign-off on all 5 real-world gameplay scenes (seafloor, cliff walls, high-altitude turns, `LOD 0↔1` water shoreline, unloaded frontier).
@@ -89,8 +94,9 @@ Track `U1` establishes the clean, single-source **Four-SSOT Backbone** across fo
 ---
 
 ## 5. Out of Scope (Strictly Deferred)
-- Band-1 `RASTER_MICRO_CUTOUT`, `M0..M3` optical tuning, `32 MiB` sidecar retirement, and 4-preset UI -> **`Track U2`**.
-- `LOD 2..4` super-nodes (`nodeShift >= 1`), `.vclod` v5 batched mmap store, Porter-Duff anti-baldness, Band-2 zoom cone, and child-JVM `.mca` baker -> **`Track U3`**.
-- `Stream 3` (`PRIM_STREAM_HORIZON_HF = 3u`) 2.5D smooth heightfield (`512..2048c`), `BLIT_HORIZON`, and Pack-0 aerial perspective -> **`Track U3.5`**.
+- Band-1 `RASTER_MICRO_CUTOUT`, `M0..M3` optical tuning, **`64 MiB` (`8 B` actual) `uStaticGeneralLodSidecars`** retirement, `K3a/b`, and 4-preset UI -> **`Track U2`**.
+- `LOD 2..4` super-nodes (`nodeShift >= 1`), `.vclod` v5 batched mmap store, Porter-Duff anti-baldness, `K1/K4`, Band-2 zoom cone, and child-JVM `.mca` baker -> **`Track U3`**.
+- `Stream 3` (`PRIM_STREAM_HORIZON_HF = 3u`) 2.5D smooth heightfield (`512..2048c`), `BLIT_HORIZON`, `K5`, and Pack-0 aerial perspective -> **`Track U3.5`**.
 - Fabric FRAPI / Continuity CTM & `.ktx2` JFA -> **`Track U4`**.
 - Temporal history, `CanvasSurface` SDK, and `P6` secondary-ray Brickmap -> **`Stage 2` / `Stage 3` / `P6`**.
+- **Permanently Rejected**: `K2` (`CANOPY_RISE` / `PILLAR` GPU shapes) and `K4` `2×2` canopy merge cap.

@@ -51,7 +51,7 @@ final class ScenarioRunnerCommandTest {
 
     private static final Set<String> KNOWN_ACTIONS = Set.of(
             "config", "bookmark", "scenario", "pose", "cmd", "world",
-            "flight", "probe", "frame-audit", "compare", "xray-batch", "export-repro");
+            "flight", "fuzz-walk", "probe", "frame-audit", "compare", "xray-batch", "export-repro");
 
     private static final List<String> ALL_13_AUDIT_CHECKS = List.of(
             "zeroHoles", "zeroInsideRdMacro", "zeroBlackSections", "zeroMissingColumns",
@@ -205,7 +205,8 @@ final class ScenarioRunnerCommandTest {
                     .filter(p -> p.getFileName().toString().endsWith(".json")).sorted().toList();
         }
         List<String> names = jsonFiles.stream().map(p -> p.getFileName().toString()).toList();
-        assertTrue(names.containsAll(List.of("quick_smoke.json", "u1_watertight.json", "forest_roundtrip_rd16.json")),
+        assertTrue(names.containsAll(List.of(
+                        "quick_smoke.json", "u1_watertight.json", "forest_roundtrip_rd16.json", "seeded_fuzz_explore.json")),
                 "Missing canonical presets in tools/scenarios/: " + names);
 
         for (Path presetFile : jsonFiles) {
@@ -231,10 +232,17 @@ final class ScenarioRunnerCommandTest {
                 String action = String.valueOf(step.get("action")).toLowerCase(Locale.ROOT);
                 assertTrue(KNOWN_ACTIONS.contains(action), "Unknown action in " + preset + ": " + action);
                 if (step.containsKey("checks")) {
-                    Set<String> allowed = "flight".equals(action) ? KNOWN_FLIGHT_CHECKS : KNOWN_AUDIT_CHECKS;
+                    Set<String> allowed = ("flight".equals(action) || "fuzz-walk".equals(action))
+                            ? KNOWN_FLIGHT_CHECKS : KNOWN_AUDIT_CHECKS;
                     for (Object chkObj : asList(step.get("checks"))) {
                         assertTrue(allowed.contains(String.valueOf(chkObj)),
                                 "Unknown check '" + chkObj + "' for action '" + action + "' in " + preset);
+                    }
+                }
+                if ("fuzz-walk".equals(action) && step.containsKey("auditChecks")) {
+                    for (Object chkObj : asList(step.get("auditChecks"))) {
+                        assertTrue(KNOWN_AUDIT_CHECKS.contains(String.valueOf(chkObj)),
+                                "Unknown auditCheck '" + chkObj + "' for action '" + action + "' in " + preset);
                     }
                 }
             }

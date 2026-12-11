@@ -18,14 +18,14 @@
 
 ---
 
-## Phase 2 (`U2b`): 3-File `RASTER_MICRO_CUTOUT` Split & `QUAD_SETUP_GENERAL` VGPR Lock (`FR-1`)
+## Phase 2 (`U2b`): 3-File `RASTER_MICRO_CUTOUT` Split & `QUAD_SETUP_GENERAL` VGPR Lock (`FR-1`) [checkpoint: 4505c5b]
 
 *Goal: Split micro-cutout rasterization out of `QUAD_SETUP_GENERAL` into an indirect compute pass, cutting setup reads `88 B -> 48 B` via Slang DCE and permanently retiring the `90/96` temporary exemption.*
 
 - [x] Task: Implement `RASTER_MICRO_CUTOUT` pass and lock `QUAD_SETUP_GENERAL` `STRICT_BUDGETS <= 74 ptxas`
   - [x] Write failing L1 shader contract & budget tests (`ShaderStaticMetricsReportTest`, `RenderGraphContractTest`) asserting `QUAD_SETUP_GENERAL <= 74 ptxas` (`<= 48` live), `RASTER_MICRO_CUTOUT` `0/0` spills & `0 B LocalMem`, and `0` Set-0 binding shifts
   - [x] Add `RASTER_MICRO_CUTOUT` across `quad_setup_general.slang`, `ComputePassId`, and `ProductionRenderGraphBuilder`, removing inline cutout scatter from `QUAD_SETUP_GENERAL`, and verify `./gradlew contractTest gpuSmoke` pass
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, Lane-3 `runClientSyncVal`, and attach verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, Lane-3 `runClientSyncVal`, and attach verification git note)
 
 ---
 
@@ -33,7 +33,7 @@
 
 *Goal: Replace $O(n^2)$ `QuadLodBaker` and reflection-based `CutoutSpriteMaskCache` with `2.2 KB` L1 SWAR topological classification, Forest 3-Shell Early-Z, `1.0×` `K3a` Mip RGB dilation, and full category rules while reclaiming `64 MiB` VRAM (`8 B × 8,388,608`) to complete the `+0 B` net pool rebalance (`VOXEL_QUADS 192 MiB` + `64 MiB U3.5` reserve).*
 
-- [ ] Task: Implement `Stream1SectionScratch`, `TopologicalQuadClassifier` (`18³` SWAR flood-fill + `zMin`), Forest 3-Shell Early-Z, `K3a` Mip dilation, and `FLUID_TRANSLUCENT`/`CUBE_GLASS`/`A2` rules
+- [~] Task: Implement `Stream1SectionScratch`, `TopologicalQuadClassifier` (`18³` SWAR flood-fill + `zMin`), Forest 3-Shell Early-Z, `K3a` Mip dilation, and `FLUID_TRANSLUCENT`/`CUBE_GLASS`/`A2` rules
   - [ ] Write failing L0/L2 tests (`TopologicalQuadClassifierTest`, `ForestThreeShellTest`, `A2CategoryRulesTest`, `CoveragePreservingMipDilationTest`) verifying: (a) stairs, pipes, hoppers, louvers, open courtyards (`0` false `SEALED` holes) vs sealed cavities (`0 m` cull); (b) $O(n)$ timing on 4,096-quad micro-sculpture + `0 B` `ThreadMXBean` alloc; (c) `Shell >= 3` cull, `Shell 0` never blurred, `Shell 1` `packedMeta[15]` Early-Z + `#voxelc:disable_volumetric_cutout`; (d) `K3a` extracts `R8` alpha mip chain first, preserves bit-identical `RGBA8` `alpha` (`TierA=0` parity), dilates `alpha == 0` RGB with 2-pass `1.0×` nearest-opaque RGB (zero `0.62×` baked darkening), and applies `porosityAo` on BOTH `Shell 1` and shader-solidify paths into `CanvasSurface.ao`; (e) `CUBE_GLASS` inner cull, `lightEmission >= 4` min `1.0 px` energy-conserving fire/torch clamp, `< 0.35 px` thin clutter cull with `STRUCTURAL_LATTICE` exemption, and `> 64 m` static BE proxies
   - [ ] Implement `Stream1SectionScratch`, `TopologicalQuadClassifier`, and `K3a` Mip dilation across `voxelc-core`/`voxelc-texture`, switch `uFrame.tuningParams.z` to physical focal scale $S_{\text{micro}}$, and verify `./gradlew fastTest integrationTest` pass
 - [ ] Task: Clean `BLIT_GENERAL` / `RASTER_TRANSLUCENT`, physically delete V3 heuristics & `64 MiB` `uStaticGeneralLodSidecars`, and finalize `VOXEL_QUADS 192 MiB` + `64 MiB U3.5` reserve rebalance

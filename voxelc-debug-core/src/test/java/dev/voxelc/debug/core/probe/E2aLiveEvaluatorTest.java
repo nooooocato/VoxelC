@@ -54,7 +54,8 @@ final class E2aLiveEvaluatorTest {
                 repoRoot.resolve("tools/HotEvalCommand.java").toString(),
                 repoRoot.resolve("tools/ProbeCommand.java").toString(),
                 repoRoot.resolve("tools/E2aLiveCommand.java").toString(),
-                repoRoot.resolve("tools/E2aLiveEvaluator.java").toString());
+                repoRoot.resolve("tools/E2aLiveEvaluator.java").toString(),
+                repoRoot.resolve("tools/ScenarioRunnerCommand.java").toString());
         assertEquals(0, rc, "tools/*.java (including single-source E2aLiveEvaluator) must compile cleanly");
 
         toolLoader = new URLClassLoader(

@@ -1,0 +1,120 @@
+{
+  "name": "u1_watertight",
+  "description": "On-demand JSON-configurable U1 watertight & LOD integrity suite reusing bookmarks (pass --only <id> to run a single scene on a warm client).",
+  "defaults": {
+    "rd": 12,
+    "size": "1280x720",
+    "vvl": true,
+    "failFast": true,
+    "exportReproOnFail": true
+  },
+  "steps": [
+    {
+      "id": "overlook",
+      "action": "bookmark",
+      "bookmark": "terrain_overlook",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 25000
+    },
+    {
+      "id": "overlook_audit",
+      "action": "frame-audit",
+      "label": "u1_overlook",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "zeroMissingColumns",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl",
+        "zeroLocalMem"
+      ]
+    },
+    {
+      "id": "seafloor_pose",
+      "action": "pose",
+      "x": -95.0,
+      "y": 54.0,
+      "z": -135.0,
+      "yaw": 145.0,
+      "pitch": 35.0,
+      "tickFreeze": true,
+      "settle": "pendingZero",
+      "settleTimeoutMs": 25000
+    },
+    {
+      "id": "seafloor",
+      "action": "frame-audit",
+      "label": "u1_seafloor",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl"
+      ]
+    },
+    {
+      "id": "aerial_pose",
+      "action": "bookmark",
+      "bookmark": "terrain_aerial_y320",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 30000
+    },
+    {
+      "id": "aerial_turn",
+      "action": "probe",
+      "frames": 16,
+      "yawDegPerFrame": 8.0,
+      "pitchDegPerFrame": -1.0,
+      "settle": "steady",
+      "oracles": ["abaFlicker", "rotationalHole", "flash"],
+      "label": "u1_aerial_turn"
+    },
+    {
+      "id": "aerial_audit",
+      "action": "frame-audit",
+      "label": "u1_aerial_audit",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl"
+      ]
+    },
+    {
+      "id": "frontier_pose",
+      "action": "pose",
+      "x": 2500.5,
+      "y": 140.0,
+      "z": 2500.5,
+      "yaw": 15.0,
+      "pitch": 16.0,
+      "tickFreeze": true,
+      "settle": "pendingZero",
+      "settleTimeoutMs": 30000
+    },
+    {
+      "id": "frontier",
+      "action": "frame-audit",
+      "label": "u1_frontier",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl"
+      ]
+    }
+  ]
+}

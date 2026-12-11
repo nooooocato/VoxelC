@@ -486,6 +486,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("viewportWidth", hostClientPort.viewportWidth());
         out.addProperty("viewportHeight", hostClientPort.viewportHeight());
         out.addProperty("windowIconified", iconified);
+        var liveCam = framePipeline != null ? framePipeline.frameContext().cameraFrame() : null;
+        if (liveCam != null) {
+            out.addProperty("camX", Math.round(liveCam.camPosX() * 100.0) / 100.0);
+            out.addProperty("camY", Math.round(liveCam.camPosY() * 100.0) / 100.0);
+            out.addProperty("camZ", Math.round(liveCam.camPosZ() * 100.0) / 100.0);
+        }
         out.addProperty("pipelineState", pState.name());
         out.addProperty("shaderRecompileCount", framePipeline.shaderRecompileCount());
         out.addProperty("reloadAttemptCount", framePipeline.reloadAttemptCount());
@@ -498,8 +504,14 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("terrainDirtyCount", sched.residency().dirtyCount());
             out.addProperty("unlitLoadedColumnsCount", framePipeline.streamDriver().unlitLoadedColumnCount());
             out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());
+            out.addProperty("lod0PressureEvictionCount", framePipeline.gpuSession().lod0PressureEvictionCount());
+            out.addProperty("pausedAdmissionRejectCount", framePipeline.gpuSession().pausedAdmissionRejectCount());
             out.addProperty("arenaPaused", framePipeline.gpuSession().isArenaAdmissionPaused());
             out.addProperty("arenaMaxPoolUtil", framePipeline.gpuSession().maxArenaPoolUtilization());
+            out.addProperty("voxelPoolUtilPct", framePipeline.gpuSession().voxelPoolUtilizationPct());
+            out.addProperty("generalPoolUtilPct", framePipeline.gpuSession().generalPoolUtilizationPct());
+            out.addProperty("lightGridPoolUtilPct", framePipeline.gpuSession().lightGridPoolUtilizationPct());
+            out.addProperty("policyMaxActiveLod", framePipeline.gpuSession().clipmapLodManager().policyTable().maxActiveLod());
             out.addProperty("arenaPools", framePipeline.gpuSession().arenaPoolSummary());
             out.addProperty("uploadFailedCount", framePipeline.gpuSession().failedUploadCount());
             out.addProperty("frameIndex", framePipeline.frameIndex());

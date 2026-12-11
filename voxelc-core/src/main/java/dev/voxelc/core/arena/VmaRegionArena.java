@@ -131,6 +131,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private int logicalVoxelQuads;
     private int logicalGeneralQuads;
     private long diagPausedRejects;
+    private long diagLod0PressureEvictions;
     private long diagVoxFails;
     private long diagGenFails;
     private long diagAuxFails;
@@ -697,6 +698,16 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return diagVoxFails + diagGenFails + diagAuxFails;
     }
 
+    /** Returns cumulative Schmidt-trigger admission pause rejections across all pools. */
+    public long pausedAdmissionRejectCount() {
+        return diagPausedRejects;
+    }
+
+    /** Returns cumulative {@code LOD 0} sections evicted by pool pressure or buddy/clock reclamation. */
+    public long lod0PressureEvictionCount() {
+        return diagLod0PressureEvictions;
+    }
+
     /** Evaluates and returns Schmidt-trigger admission pause state across all 5 Arena pools ({@code >= 85%} / {@code <= 75%}). */
     public boolean isAdmissionPaused() {
         updateAdmissionPressureState();
@@ -861,7 +872,12 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
         if (picked > 0) {
             for (int i = 0; i < picked; i++) {
-                int mergedSpan = evictSlotInternal(clockVictimScratch[i], poolKind, true);
+                int victimSlot = clockVictimScratch[i];
+                boolean wasLod0 = isSlotLodZero(victimSlot);
+                int mergedSpan = evictSlotInternal(victimSlot, poolKind, true);
+                if (mergedSpan >= 0 && wasLod0) {
+                    diagLod0PressureEvictions++;
+                }
                 if (mergedSpan >= neededSlab) {
                     offset = tryAllocateFromPool(poolKind, requestedCount);
                     if (offset >= 0) {
@@ -929,7 +945,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             if (buddyCount > 0) {
                 int[] victims = tracker.evictionSlotScratch();
                 for (int i = 0; i < buddyCount; i++) {
-                    evictSlotInternal(victims[i], poolKind, true);
+                    int victimSlot = victims[i];
+                    boolean wasLod0 = isSlotLodZero(victimSlot);
+                    if (evictSlotInternal(victimSlot, poolKind, true) >= 0 && wasLod0) {
+                        diagLod0PressureEvictions++;
+                    }
                 }
                 return tryAllocateFromPool(poolKind, requestedCount);
             }
@@ -1016,7 +1036,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 for (int i = 0; i < picked && evicted < maxVictimSections && reclaimedUnits < deficit; i++) {
                     int slot = clockVictimScratch[i];
                     int slotContrib = contrib.applyAsInt(slot);
+                    boolean wasLod0 = isSlotLodZero(slot);
                     if (evictSlotInternal(slot, null, false) >= 0) {
+                        if (wasLod0) {
+                            diagLod0PressureEvictions++;
+                        }
                         evicted++;
                         evictedThisPass++;
                         reclaimedUnits += Math.max(0, slotContrib);
@@ -1047,7 +1071,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     for (int i = 0; i < picked && evicted < maxVictimSections && reclaimedUnits < emergencyDeficit; i++) {
                         int slot = clockVictimScratch[i];
                         int slotContrib = contrib.applyAsInt(slot);
+                        boolean wasLod0 = isSlotLodZero(slot);
                         if (evictSlotInternal(slot, null, false) >= 0) {
+                            if (wasLod0) {
+                                diagLod0PressureEvictions++;
+                            }
                             evicted++;
                             evictedThisPass++;
                             reclaimedUnits += Math.max(0, slotContrib);
@@ -1063,6 +1091,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
         }
         return evicted;
+    }
+
+    private boolean isSlotLodZero(int slot) {
+        SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
+        return m != null && SectionMetaLayout.unpackLod(m.lodAndFlags()) == 0;
     }
 
     private EvictionPoolKind mostPressuredPausedPool() {

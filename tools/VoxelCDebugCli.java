@@ -134,6 +134,14 @@ public final class VoxelCDebugCli {
                 return 1;
             }
         }
+        if ("run-scenario".equals(sub) && subArgs.contains("--list")) {
+            try {
+                return ScenarioRunnerCommand.handleListOffline(repoRoot, subArgs, out, err);
+            } catch (Exception ex) {
+                err.println("run-scenario --list failed: " + ex.getMessage());
+                return 1;
+            }
+        }
         Path instanceFile = explicitInstanceFile != null
                 ? explicitInstanceFile.toAbsolutePath().normalize()
                 : repoRoot.resolve("voxelc-adapter/run/voxelc-automation/instance.json");
@@ -172,6 +180,7 @@ public final class VoxelCDebugCli {
                 case "p33-probe" -> ProbeCommand.handleP33Probe(http, port, subArgs, out, err);
                 case "e2a-run" -> ProbeCommand.handleE2aRun(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "e2a-live" -> E2aLiveCommand.handleE2aLive(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
+                case "run-scenario" -> ScenarioRunnerCommand.handleRunScenario(http, port, inst, instanceFile, repoRoot, subArgs, out, err);
                 case "export-repro" -> handleExportRepro(http, port, subArgs, out, err);
                 case "rollback" -> postAndCheck(http, port, "/api/automation/rollback", "{}", 50, out, err);
                 default -> {
@@ -1184,8 +1193,10 @@ public final class VoxelCDebugCli {
                   watertight-probe [--scene s1,s2] [--no-fail-fast]
                                                          Live Lane-2 5-scene U1 watertightness & seam ΔE oracles (fail-fast default)
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)
-                  e2a-live [--mode warm|cold] [--quick] [--no-fail-fast] [--perf-compat] [--with-semantic] [--with-vvl]
+                  e2a-live [--mode warm|cold] [--quick] [--roundtrip] [--no-fail-fast] [--perf-compat] [--with-semantic] [--with-vvl]
                                                          Orchestrated Lane-4 VVL-free moving-world perf gate (pre-flight fail-fast; --quick = 10s flight)
+                  run-scenario <file.json|preset> [--list] [--only id1,id2] [--launch] [--rd N] [--export-repro-on-fail]
+                                                         JSON-driven on-demand test runner reusing bookmarks, scenarios, roundtrip flights & export-repro
                   verify-verdict [path] [--nonce U]      Mechanically verify e2a_live_verdict.json / e2a_verdict.json freshness & integrity
                   export-repro [--label L] [--mode SCRUBBED_CI|LOCAL_EXACT] [--hiz-mode SINGLE_FRAME_HIZ0|TWO_FRAME_WARMUP]
                                                          Export compact .voxelc-repro headless replay bundle

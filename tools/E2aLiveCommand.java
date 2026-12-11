@@ -45,6 +45,8 @@ public final class E2aLiveCommand {
         boolean keepRunning = args.contains("--keep-running");
         boolean perfCompat = args.contains("--perf-compat");
         boolean quick = args.contains("--quick");
+        boolean roundtrip = args.contains("--roundtrip");
+        boolean strictArena = args.contains("--strict-arena");
         boolean failFast = !args.contains("--baseline-only") && !args.contains("--no-fail-fast");
         // Lane 4 defaults to VVL-free runClientWithAgent; --with-vvl is diagnostic only (perturbedByVvl=true).
         boolean withVvl = args.contains("--with-vvl") && !args.contains("--no-vvl");
@@ -103,12 +105,15 @@ public final class E2aLiveCommand {
                 return readyCode;
             }
 
-            // Configure Clipmap horizon & unlock live world ticks (tickFreeze=false).
+            // Configure Clipmap horizon obeying engine's active CompiledLodPolicyTable maxActiveLod (no forced LOD 3 leak).
+            String bootStatus = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
+            int policyMaxLod = VoxelCDebugCli.parseIntOpt(
+                    args, "--clipmap-max-lod", VoxelCDebugCli.extractInt(bootStatus, "policyMaxActiveLod", 1));
             double x = 0.5;
             double y = 132.0;
             double z = 0.5 + zOffset;
             VoxelCDebugCli.post(http, livePort, "/api/config",
-                    "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":"
+                    "{\"clipmapMaxLod\":" + policyMaxLod + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":"
                             + horizonChunks + "}", 15);
             VoxelCDebugCli.post(http, livePort, "/api/automation/pose",
                     String.format(Locale.ROOT,
@@ -138,14 +143,20 @@ public final class E2aLiveCommand {
                     startJfr(clientPid, err);
                 }
 
-                // Leg A: 30 m/s elytra-speed horizontal flight (tickFreeze=false) with continuous /api/metrics polling.
+                // Leg A: 30 m/s elytra-speed horizontal flight (outbound or --roundtrip) with /api/metrics + Arena telemetry.
                 double stepMeters = 3.0; // 10 Hz pose advance -> 30 m/s horizontal flight
                 int flightSteps = flightSeconds * 10;
+                int halfSteps = flightSteps / 2;
+                long lod0EvictStart = VoxelCDebugCli.extractLong(statusStart, "lod0PressureEvictionCount", 0L);
+                boolean anyArenaPaused = statusStart.contains("\"arenaPaused\":true");
+                int peakGenPoolPct = VoxelCDebugCli.extractInt(statusStart, "generalPoolUtilPct", 0);
                 boolean midFlightAborted = false;
                 for (int i = 0; i < flightSteps; i++) {
                     long stepStart = System.nanoTime();
-                    z += stepMeters;
-                    double yaw = (i / 40) % 2 == 0 ? 0.0 : 12.0;
+                    boolean returnLeg = roundtrip && i >= halfSteps;
+                    z += returnLeg ? -stepMeters : stepMeters;
+                    double baseYaw = returnLeg ? 180.0 : 0.0;
+                    double yaw = (baseYaw + (((i / 40) % 2 == 0) ? 0.0 : 12.0)) % 360.0;
                     String pose = String.format(Locale.ROOT,
                             "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":12.0,\"tickFreeze\":false}",
                             x, y, z, yaw);
@@ -153,15 +164,30 @@ public final class E2aLiveCommand {
                     if ((i % 2) == 0) {
                         pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
                     }
-                    if (failFast && i > 0 && (i % 20) == 0 && seg1Samples.size() >= preCheck.minSampleCount()) {
+                    if (i > 0 && (i % 20) == 0) {
                         String midStatus = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 10).body();
-                        if (VoxelCDebugCli.extractInt(midStatus, "vvlVoxelCErrorCount", 0) > preCheck.maxVvlErrors()) {
+                        if (midStatus.contains("\"arenaPaused\":true")) {
+                            anyArenaPaused = true;
+                        }
+                        peakGenPoolPct = Math.max(peakGenPoolPct, VoxelCDebugCli.extractInt(midStatus, "generalPoolUtilPct", 0));
+                        long lod0EvictNow = VoxelCDebugCli.extractLong(midStatus, "lod0PressureEvictionCount", lod0EvictStart);
+                        if (failFast && seg1Samples.size() >= preCheck.minSampleCount()
+                                && VoxelCDebugCli.extractInt(midStatus, "vvlVoxelCErrorCount", 0) > preCheck.maxVvlErrors()) {
                             err.println("[E2A_LIVE_FAST_FAIL] Aborting flight mid-Leg-A on live VVL error");
+                            midFlightAborted = true;
+                            break;
+                        }
+                        if (strictArena && (anyArenaPaused || lod0EvictNow > lod0EvictStart)) {
+                            err.println("[E2A_LIVE_FAST_FAIL] Arena pressure breach mid-flight (paused=" + anyArenaPaused
+                                    + ", lod0Evict=" + (lod0EvictNow - lod0EvictStart) + ", peakGenPct=" + peakGenPoolPct + ")");
                             midFlightAborted = true;
                             break;
                         }
                     }
                     sleepRemainder(stepStart, 100L);
+                }
+                if (anyArenaPaused) {
+                    err.println("[E2A_LIVE_ARENA_WARN] Arena admission paused during flight (peakGenPct=" + peakGenPoolPct + "%)");
                 }
 
                 if (!midFlightAborted) {

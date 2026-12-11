@@ -177,8 +177,9 @@ public final class ProbeCommand {
         } catch (Exception _) { }
         try {
             if (runB1 || runB2) {
+                int activeMaxLod = VoxelCDebugCli.extractInt(initStatus, "policyMaxActiveLod", 1);
                 VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+                        "{\"clipmapMaxLod\":" + activeMaxLod + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
                 warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
             }
             if (runB1) {
@@ -436,10 +437,15 @@ public final class ProbeCommand {
         int blacks = VoxelCDebugCli.extractInt(audit, "blackSectionCount", -1);
         int missingCols = extractNestedInt(audit, "missingColumns", -1);
         int zeroLight = extractNestedInt(audit, "zeroLightSurfaceSections", -1);
+        int disLod = extractNestedInt(audit, "disallowedLodSlotCount", 0);
+        int staleL0 = extractNestedInt(audit, "outsideRdStaleLod0SlotCount", 0);
+        int mixedCols = extractNestedInt(audit, "mixedLodColumnCount", 0);
+        int ringMis = extractNestedInt(audit, "lodRingMismatchSlotCount", 0);
+        int rdEvict = extractNestedInt(audit, "insideRdEvictedSectionCount", 0);
         err.printf(Locale.ROOT,
-                "[WATERTIGHT_DETAIL] scene=%s ok=%s terrainPx=%d holePx=%d moatPx=%d rdMacroPx=%d black=%d missCols=%d zeroLight=%d",
+                "[WATERTIGHT_DETAIL] scene=%s ok=%s terrainPx=%d holePx=%d moatPx=%d rdMacroPx=%d black=%d missCols=%d zeroLight=%d disLod=%d staleL0=%d mixed=%d ringMis=%d rdEvict=%d",
                 scene, audit != null && audit.contains("\"ok\":true"), terrainPx, holes, moats,
-                insideRdMacro, blacks, missingCols, zeroLight);
+                insideRdMacro, blacks, missingCols, zeroLight, disLod, staleL0, mixedCols, ringMis, rdEvict);
         if (probeBody != null) {
             err.printf(Locale.ROOT, " probeOk=%s rotHoles=%d",
                     isProbeOk(probeBody), VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", -1));
@@ -460,7 +466,13 @@ public final class ProbeCommand {
         int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
         int insideRdMacro = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 1);
         int blacks = checkBlackSections ? VoxelCDebugCli.extractInt(audit, "blackSectionCount", 1) : 0;
-        return terrainPx > minTerrainPx && holes == 0 && moats == 0 && insideRdMacro == 0 && blacks == 0;
+        int disLod = extractNestedInt(audit, "disallowedLodSlotCount", 0);
+        int staleL0 = extractNestedInt(audit, "outsideRdStaleLod0SlotCount", 0);
+        int mixedCols = extractNestedInt(audit, "mixedLodColumnCount", 0);
+        int ringMis = extractNestedInt(audit, "lodRingMismatchSlotCount", 0);
+        int rdEvict = extractNestedInt(audit, "insideRdEvictedSectionCount", 0);
+        return terrainPx > minTerrainPx && holes == 0 && moats == 0 && insideRdMacro == 0 && blacks == 0
+                && disLod == 0 && staleL0 == 0 && mixedCols == 0 && ringMis == 0 && rdEvict == 0;
     }
 
     /** Runs the 6 live {@code FR-6} ({@code P3.3}) player-scenario continuity & visual oracles. */
@@ -474,8 +486,9 @@ public final class ProbeCommand {
         int rdChunks = Math.max(4, VoxelCDebugCli.extractInt(initStatus, "renderDistance", 12));
         double vanillaRdBlocks = rdChunks * 16.0;
         double r0Xz = vanillaRdBlocks + 16.0;
+        int activeMaxLod = VoxelCDebugCli.extractInt(initStatus, "policyMaxActiveLod", 1);
         VoxelCDebugCli.post(http, port, "/api/config",
-                "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+                "{\"clipmapMaxLod\":" + activeMaxLod + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
         if (!"RD".equals(which)) {
             warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
         }
@@ -1126,7 +1139,7 @@ public final class ProbeCommand {
         }
     }
 
-    private static void awaitPoseDrain(HttpClient http, int port, long maxWaitMs) throws Exception {
+    static void awaitPoseDrain(HttpClient http, int port, long maxWaitMs) throws Exception {
         long start = System.currentTimeMillis();
         Thread.sleep(Math.min(200L, maxWaitMs));
         while (System.currentTimeMillis() - start < maxWaitMs) {
@@ -1141,7 +1154,7 @@ public final class ProbeCommand {
         }
     }
 
-    private static void waitForPendingZero(HttpClient http, int port, long timeoutMs) throws Exception {
+    static void waitForPendingZero(HttpClient http, int port, long timeoutMs) throws Exception {
         long start = System.currentTimeMillis();
         long effectiveTimeoutMs = timeoutMs;
         boolean scaledBudget = false;

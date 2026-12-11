@@ -247,6 +247,40 @@ final class ProbeCommandAndE2aPlanTest {
                 assertTrue(batchItems.get(0).contains("\"pixelX\":640"));
                 assertTrue(batchItems.get(1).contains("\"clipmapLod\":2"));
 
+                // JSON-driven run-scenario: offline --list on preset, live execution reusing bookmarks/probe/audit, and exportReproOnFail
+                RunOut listRun = invoke(runMethod, new String[]{
+                        "--repo-root", repoRoot.toString(), "run-scenario", "forest_roundtrip_rd16", "--list"});
+                assertEquals(0, listRun.exitCode(), listRun.stderr());
+                assertTrue(listRun.stdout().contains("\"bookmark\":\"terrain_canopy\""), listRun.stdout());
+                assertTrue(listRun.stdout().contains("\"action\":\"flight\""), listRun.stdout());
+
+                RunOut quickScenario = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
+                        "run-scenario", "quick_smoke"});
+                assertEquals(0, quickScenario.exitCode(), "quick_smoke stderr=" + quickScenario.stderr() + " out=" + quickScenario.stdout());
+                assertTrue(seen.get(AutomationHostBridge.ACTION_BOOKMARKS).contains("terrain_overlook"),
+                        "run-scenario must reuse /api/automation/bookmarks");
+
+                // Custom failing scenario (e.g., maxActiveLod / zeroArenaPause breach) triggers exportReproOnFail
+                Path failScenarioFile = tempDir.resolve("fail_scenario.json");
+                Files.writeString(failScenarioFile, """
+                        {
+                          "name": "fail_repro_test",
+                          "defaults": { "exportReproOnFail": true },
+                          "steps": [
+                            { "id": "bad_probe", "action": "probe", "frames": 8, "settle": "none" }
+                          ]
+                        }
+                        """, StandardCharsets.UTF_8);
+                probePass[0] = false;
+                seen.remove(AutomationHostBridge.ACTION_CAPTURE_REPRO);
+                RunOut failScenario = invoke(runMethod, new String[]{
+                        "--instance-file", instFile.toString(), "--repo-root", repoRoot.toString(),
+                        "run-scenario", failScenarioFile.toString()});
+                assertNotEquals(0, failScenario.exitCode(), "Failing JSON scenario must exit non-zero");
+                assertTrue(seen.containsKey(AutomationHostBridge.ACTION_CAPTURE_REPRO),
+                        "exportReproOnFail must invoke /api/capture/repro automatically on step failure");
+
                 // Verify exact Minecraft heading -> horizontal flight vector math
                 Method flightVec = probeClass.getDeclaredMethod("computeFlightVector", double.class, double.class);
                 double[] south = (double[]) flightVec.invoke(null, 0.0, 0.75);

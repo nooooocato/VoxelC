@@ -55,8 +55,15 @@ public final class FrameVramAuditAnalyzer {
             int topNonAirSy,
             boolean liveLoaded,
             boolean lightReady,
-            boolean hasVclodData
+            boolean hasVclodData,
+            int evictedSectionCount
     ) {
+        /** Backwards-compatible 6-arg constructor with zero pressure-evicted sections. */
+        public ColumnAuditInfo(
+                int chunkX, int chunkZ, int topNonAirSy,
+                boolean liveLoaded, boolean lightReady, boolean hasVclodData) {
+            this(chunkX, chunkZ, topNonAirSy, liveLoaded, lightReady, hasVclodData, 0);
+        }
     }
 
     /** Input bundle for a single-frame VRAM + full-screen visibility audit. */
@@ -68,11 +75,27 @@ public final class FrameVramAuditAnalyzer {
             int vanillaRdChunks,
             double r0XzBlocks,
             int activeMaxSlots,
-            List<ColumnAuditInfo> columns
+            List<ColumnAuditInfo> columns,
+            int maxAllowedLod,
+            float[] lodRingRadiiBlocks
     ) {
+        /** Backwards-compatible 8-arg constructor without LOD policy ceiling or ring radii checks. */
+        public AuditInput(
+                CaptureSnapshot snapshot,
+                double camX,
+                double camY,
+                double camZ,
+                int vanillaRdChunks,
+                double r0XzBlocks,
+                int activeMaxSlots,
+                List<ColumnAuditInfo> columns) {
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns, -1, null);
+        }
+
         public AuditInput {
             Objects.requireNonNull(snapshot, "snapshot");
             columns = columns != null ? List.copyOf(columns) : List.of();
+            lodRingRadiiBlocks = lodRingRadiiBlocks != null ? lodRingRadiiBlocks.clone() : null;
         }
     }
 
@@ -147,6 +170,32 @@ public final class FrameVramAuditAnalyzer {
     ) {
     }
 
+    /** Structural LOD policy, ring-band, stale-LOD0, and inside-RD eviction integrity summary. */
+    public record LodIntegritySummary(
+            int maxAllowedLod,
+            int disallowedLodSlotCount,
+            int disallowedLodPixelCount,
+            int outsideRdStaleLod0SlotCount,
+            int outsideRdStaleLod0PixelCount,
+            int mixedLodColumnCount,
+            int lodRingMismatchSlotCount,
+            int insideRdEvictedSectionCount,
+            List<SectionAnomaly> samples
+    ) {
+        public static final LodIntegritySummary EMPTY =
+                new LodIntegritySummary(-1, 0, 0, 0, 0, 0, 0, 0, List.of());
+
+        public boolean isClean() {
+            return disallowedLodSlotCount == 0
+                    && disallowedLodPixelCount == 0
+                    && outsideRdStaleLod0SlotCount == 0
+                    && outsideRdStaleLod0PixelCount == 0
+                    && mixedLodColumnCount == 0
+                    && lodRingMismatchSlotCount == 0
+                    && insideRdEvictedSectionCount == 0;
+        }
+    }
+
     /** Full single-frame VRAM + screen audit report. */
     public record AuditReport(
             boolean passed,
@@ -173,7 +222,8 @@ public final class FrameVramAuditAnalyzer {
             int pinholeSkyPixelCount,
             List<HoleCluster> holeClusters,
             TransitionBandSummary transitionBand,
-            TranslucentSummary translucent
+            TranslucentSummary translucent,
+            LodIntegritySummary lodIntegrity
     ) {
     }
 
@@ -449,12 +499,23 @@ public final class FrameVramAuditAnalyzer {
                 sectionToSlot, colMinLod, slotLod, slotUniformLight, slotUniformLightByte,
                 submittedSlot, occludedSlot, renderedPixels);
 
+        int insideRdEvictedSections = countInsideRdEvictedSections(
+                input.columns(), camCx, camCz, insideRdMaxCheb);
+        LodIntegritySummary lodIntegrity = LodIntegrityAuditor.audit(
+                slotCap, slotActive, slotSx, slotSy, slotSz, slotLod,
+                slotUniformLight, slotUniformLightByte, submittedSlot, occludedSlot,
+                renderedPixels, sumLuma, firstHitX, firstHitY,
+                input.camX(), input.camY(), input.camZ(), camCx, camCz,
+                input.vanillaRdChunks(), input.maxAllowedLod(), input.lodRingRadiiBlocks(),
+                insideRdEvictedSections);
+
         boolean passed = insideRdMacroPixelCount == 0
                 && blackSections.isEmpty()
                 && holeScan.interiorHolePixels() == 0
                 && holeScan.seamMoatPixels() == 0
                 && band.insideRdVramMacroColumns() == 0
-                && band.missingColumns() == 0;
+                && band.missingColumns() == 0
+                && lodIntegrity.isClean();
 
         return new AuditReport(
                 passed, w, h, input.camX(), input.camY(), input.camZ(),
@@ -466,7 +527,23 @@ public final class FrameVramAuditAnalyzer {
                 holeScan.interiorHolePixels(), holeScan.seamMoatPixels(), holeScan.pinholePixels(),
                 truncate(holeScan.clusters()),
                 band,
-                new TranslucentSummary(vramTranslucentSections, submittedTranslucentSections, translucentModifiedPixels));
+                new TranslucentSummary(vramTranslucentSections, submittedTranslucentSections, translucentModifiedPixels),
+                lodIntegrity);
+    }
+
+    private static int countInsideRdEvictedSections(
+            List<ColumnAuditInfo> columns, int camCx, int camCz, int insideRdMaxCheb) {
+        int evicted = 0;
+        for (ColumnAuditInfo col : columns) {
+            if (col.evictedSectionCount() <= 0 || !col.liveLoaded()) {
+                continue;
+            }
+            int cheb = Math.max(Math.abs(col.chunkX() - camCx), Math.abs(col.chunkZ() - camCz));
+            if (cheb <= insideRdMaxCheb) {
+                evicted += col.evictedSectionCount();
+            }
+        }
+        return evicted;
     }
 
     private record HoleScanResult(

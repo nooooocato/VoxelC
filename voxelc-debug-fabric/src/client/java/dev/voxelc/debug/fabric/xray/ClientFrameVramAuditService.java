@@ -92,7 +92,8 @@ public final class ClientFrameVramAuditService {
             return coordinator.armCapture(capReq).thenApplyAsync(snap -> FrameVramAuditAnalyzer.analyze(
                     new FrameVramAuditAnalyzer.AuditInput(
                             snap, meta.camX(), meta.camY(), meta.camZ(),
-                            meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns())))
+                            meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
+                            meta.maxAllowedLod(), meta.lodRingRadiiBlocks())))
                     .thenCompose(report -> runOnRenderThreadAsync(() -> formatJson(report, buildDefectDetails(report))));
         }).exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
     }
@@ -104,6 +105,8 @@ public final class ClientFrameVramAuditService {
             int vanillaRdChunks,
             double r0XzBlocks,
             int activeMaxSlots,
+            int maxAllowedLod,
+            float[] lodRingRadiiBlocks,
             List<FrameVramAuditAnalyzer.ColumnAuditInfo> columns
     ) {
     }
@@ -116,6 +119,11 @@ public final class ClientFrameVramAuditService {
         }
         double r0Xz = rdChunks * 16.0 + 16.0;
         int maxSlots = Math.max(1, framePipeline.gpuSession().maxResidentSections());
+        var lodMgr = framePipeline.gpuSession().clipmapLodManager();
+        int maxAllowedLod = lodMgr.policyTable().maxActiveLod();
+        float[] ringRadii = new float[dev.voxelc.core.lod.ClipmapLodManager.CASCADE_COUNT];
+        lodMgr.copyRingRadiiBlocks(ringRadii);
+        var residency = framePipeline.streamDriver().scheduler().residency();
         List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = new ArrayList<>();
 
         ClientLevel level = mc != null ? mc.level : null;
@@ -135,13 +143,20 @@ public final class ClientFrameVramAuditService {
                     boolean liveLoaded = chunk != null;
                     int topNonAirSy = WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y;
                     boolean lightReady = false;
+                    int evictedSections = 0;
                     if (chunk != null) {
                         LevelChunkSection[] sections = chunk.getSections();
                         for (int i = sections.length - 1; i >= 0; i--) {
                             LevelChunkSection sec = sections[i];
                             if (sec != null && !sec.hasOnlyAir()) {
-                                topNonAirSy = minSecY + i;
-                                break;
+                                int sy = minSecY + i;
+                                if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
+                                    topNonAirSy = sy;
+                                }
+                                if (residency.state(NodeKey.packLod0(cx, sy, cz))
+                                        == WorldSectionResidencyTable.State.EVICTED) {
+                                    evictedSections++;
+                                }
                             }
                         }
                         lightReady = lightEngine == null
@@ -157,12 +172,14 @@ public final class ClientFrameVramAuditService {
                     }
                     if (liveLoaded || hasVclod) {
                         cols.add(new FrameVramAuditAnalyzer.ColumnAuditInfo(
-                                cx, cz, topNonAirSy, liveLoaded, lightReady, hasVclod));
+                                cx, cz, topNonAirSy, liveLoaded, lightReady, hasVclod, evictedSections));
                     }
                 }
             }
         }
-        return new WorldAuditMeta(cam.camPosX(), cam.camPosY(), cam.camPosZ(), rdChunks, r0Xz, maxSlots, cols);
+        return new WorldAuditMeta(
+                cam.camPosX(), cam.camPosY(), cam.camPosZ(), rdChunks, r0Xz,
+                maxSlots, maxAllowedLod, ringRadii, cols);
     }
 
     private List<String> buildDefectDetails(FrameVramAuditAnalyzer.AuditReport report) {
@@ -254,6 +271,19 @@ public final class ClientFrameVramAuditService {
         trObj.addProperty("submittedTranslucentSections", r.translucent().submittedTranslucentSections());
         trObj.addProperty("pixelsModifiedByTranslucent", r.translucent().pixelsModifiedByTranslucent());
         out.add("translucent", trObj);
+
+        FrameVramAuditAnalyzer.LodIntegritySummary li = r.lodIntegrity();
+        JsonObject liObj = new JsonObject();
+        liObj.addProperty("maxAllowedLod", li.maxAllowedLod());
+        liObj.addProperty("disallowedLodSlotCount", li.disallowedLodSlotCount());
+        liObj.addProperty("disallowedLodPixelCount", li.disallowedLodPixelCount());
+        liObj.addProperty("outsideRdStaleLod0SlotCount", li.outsideRdStaleLod0SlotCount());
+        liObj.addProperty("outsideRdStaleLod0PixelCount", li.outsideRdStaleLod0PixelCount());
+        liObj.addProperty("mixedLodColumnCount", li.mixedLodColumnCount());
+        liObj.addProperty("lodRingMismatchSlotCount", li.lodRingMismatchSlotCount());
+        liObj.addProperty("insideRdEvictedSectionCount", li.insideRdEvictedSectionCount());
+        liObj.add("samples", formatAnomalies(li.samples()));
+        out.add("lodIntegrity", liObj);
         return out.toString();
     }
 

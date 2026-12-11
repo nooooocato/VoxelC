@@ -1,0 +1,45 @@
+{
+  "name": "quick_smoke",
+  "description": "Sub-5s warm-client inner-loop smoke suite using built-in bookmarks, full LOD integrity audit, and 16-frame flicker probe.",
+  "defaults": {
+    "rd": 12,
+    "size": "1280x720",
+    "vvl": true,
+    "failFast": true,
+    "exportReproOnFail": false
+  },
+  "steps": [
+    {
+      "id": "overlook_goto",
+      "action": "bookmark",
+      "bookmark": "terrain_overlook",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 15000
+    },
+    {
+      "id": "overlook_audit",
+      "action": "frame-audit",
+      "label": "quick_overlook",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl",
+        "zeroLocalMem"
+      ]
+    },
+    {
+      "id": "overlook_probe",
+      "action": "probe",
+      "frames": 16,
+      "yawDegPerFrame": 6.0,
+      "settle": "steady",
+      "oracles": ["abaFlicker", "rotationalHole", "flash"],
+      "label": "quick_sweep"
+    }
+  ]
+}

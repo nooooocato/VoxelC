@@ -1,0 +1,76 @@
+{
+  "name": "forest_roundtrip_rd16",
+  "description": "High-RD forest roundtrip stress test catching GENERAL_QUADS 85% admission pauses, near-field LOD 0 Buddy eviction cracks, disallowed LOD 2 leaks, and stuck non-upgrading macro LOD patchwork.",
+  "defaults": {
+    "rd": 16,
+    "size": "1280x720",
+    "vvl": true,
+    "failFast": true,
+    "exportReproOnFail": true
+  },
+  "steps": [
+    {
+      "id": "goto_canopy",
+      "action": "bookmark",
+      "bookmark": "terrain_canopy",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 35000
+    },
+    {
+      "id": "baseline_audit",
+      "action": "frame-audit",
+      "label": "forest_baseline",
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "zeroMissingColumns",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroVvl",
+        "zeroLocalMem"
+      ]
+    },
+    {
+      "id": "forest_roundtrip",
+      "action": "flight",
+      "yaw": 15,
+      "pitch": 14,
+      "speed": 30,
+      "seconds": 10,
+      "roundtrip": true,
+      "settle": "pendingZero",
+      "settleTimeoutMs": 35000,
+      "maxGeneralPoolPct": 84,
+      "checks": [
+        "zeroArenaPause",
+        "zeroLod0Evict",
+        "zeroUploadFail",
+        "zeroVvl"
+      ]
+    },
+    {
+      "id": "return_audit",
+      "action": "frame-audit",
+      "label": "forest_return_audit",
+      "settle": "pendingZero",
+      "settleTimeoutMs": 35000,
+      "checks": [
+        "zeroHoles",
+        "zeroInsideRdMacro",
+        "zeroBlackSections",
+        "zeroMissingColumns",
+        "maxActiveLod",
+        "zeroStaleLod0",
+        "zeroMixedLod",
+        "zeroInsideRdEvicted",
+        "zeroArenaPause",
+        "zeroLod0Evict",
+        "zeroVvl",
+        "zeroLocalMem"
+      ]
+    }
+  ]
+}

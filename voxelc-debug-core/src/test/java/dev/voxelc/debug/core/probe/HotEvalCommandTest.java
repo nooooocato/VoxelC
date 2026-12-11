@@ -49,7 +49,8 @@ final class HotEvalCommandTest {
                 repoRoot.resolve("tools/HotEvalCommand.java").toString(),
                 repoRoot.resolve("tools/ProbeCommand.java").toString(),
                 repoRoot.resolve("tools/E2aLiveCommand.java").toString(),
-                repoRoot.resolve("tools/E2aLiveEvaluator.java").toString());
+                repoRoot.resolve("tools/E2aLiveEvaluator.java").toString(),
+                repoRoot.resolve("tools/ScenarioRunnerCommand.java").toString());
         assertEquals(0, rc, "tools/*.java must compile cleanly with HotEvalCommand");
         toolLoader = new URLClassLoader(
                 new URL[]{compiledDir.toUri().toURL()}, HotEvalCommandTest.class.getClassLoader());

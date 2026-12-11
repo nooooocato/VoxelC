@@ -372,6 +372,76 @@ final class FrameVramAuditAnalyzerTest {
                 new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 96.0, 8.0, 8, 144.0, slots, List.of()));
     }
 
+    @Test
+    void detectsDisallowedLodStaleLod0MixedMacroColumnRingMismatchAndInsideRdEvictedSections() {
+        int w = 32;
+        int h = 32;
+        int slots = 8;
+
+        // RD=8 (cheb<=7 inside RD, cheb>=11 stale LOD 0):
+        // slot 1: healthy near LOD 0 at (2, 3, 0) [cheb=2]
+        // slot 2: DISALLOWED LOD 2 at (12, 3, 0) [cheb=12, dist=192m] when maxAllowedLod=1 & R1=400m (also ring mismatch!)
+        // slot 3: STALE LOD 0 stranded outside RD at (13, 3, 0) [cheb=13 >= 11]
+        // slot 4 & 5: MIXED macro column at (10, 3, 0) LOD 1 + (10, 4, 0) LOD 2
+        byte[] metas = new byte[slots * SectionMetaLayout.BYTE_SIZE];
+        ByteBuffer mb = ByteBuffer.wrap(metas).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(mb, 1, 2, 3, 0, 12, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(mb, 2, 12, 3, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(mb, 3, 13, 3, 0, 8, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(mb, 4, 10, 3, 0, 8, 1, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        writeMeta(mb, 5, 10, 4, 0, 8, 2, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] trans = new byte[w * h * 4];
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                // Zero sky holes at all (terrain fills entire screen, masking any near-field eviction behind terrain!)
+                int slot = sy < 8 ? 2 : (sy < 16 ? 3 : 1);
+                int visIdx = VisBuffer64.tileSubblockIndex(x, gpuY, w);
+                vb.putLong(visIdx * VisBuffer64.BYTE_SIZE, VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(slot, 1)));
+                int cOff = (gpuY * w + x) * 4;
+                trans[cOff] = (byte) 100;
+                trans[cOff + 1] = (byte) 160;
+                trans[cOff + 2] = (byte) 120;
+                trans[cOff + 3] = (byte) 255;
+            }
+        }
+
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "lod_integrity_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null, Map.of(), Map.of(), null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas));
+
+        // Column (2, 0) has top surface present in VRAM, but 2 sub-canopy live sections pressure-evicted!
+        List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = List.of(
+                new FrameVramAuditAnalyzer.ColumnAuditInfo(2, 0, 3, true, true, true, 2));
+        float[] ringRadii = {144.0f, 400.0f, 800.0f, 1600.0f};
+
+        FrameVramAuditAnalyzer.AuditReport u1Report = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, 8, 144.0, slots, cols, 1, ringRadii));
+        assertFalse(u1Report.passed(), "Audit must fail on disallowed LOD 2, stale LOD 0, mixed macro column, and evicted sections");
+        assertEquals(0, u1Report.interiorSkyHolePixelCount(), "No sky holes present — defects must still be caught!");
+        assertEquals(2, u1Report.lodIntegrity().disallowedLodSlotCount());
+        assertEquals(8 * w, u1Report.lodIntegrity().disallowedLodPixelCount());
+        assertEquals(1, u1Report.lodIntegrity().outsideRdStaleLod0SlotCount());
+        assertEquals(8 * w, u1Report.lodIntegrity().outsideRdStaleLod0PixelCount());
+        assertEquals(1, u1Report.lodIntegrity().mixedLodColumnCount());
+        assertEquals(2, u1Report.lodIntegrity().insideRdEvictedSectionCount());
+
+        // When maxAllowedLod=2, slot 2 at dist=192m is well inside R1(400m)-48m=352m -> caught as stuck non-upgraded ring mismatch!
+        FrameVramAuditAnalyzer.AuditReport ringReport = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(
+                        snap, 8.0, 64.0, 8.0, 8, 144.0, slots, cols, 2, ringRadii));
+        assertEquals(0, ringReport.lodIntegrity().disallowedLodSlotCount());
+        assertEquals(2, ringReport.lodIntegrity().lodRingMismatchSlotCount(),
+                "LOD 2 slots at 160m..192m inside R1(400m)-48m must be flagged as stuck non-upgraded ring mismatches");
+    }
+
     private static void writeMeta(
             ByteBuffer mb, int slot, int sx, int sy, int sz, int voxelQuads,
             int lod, int flags, int uniformLightByte) {

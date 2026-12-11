@@ -397,6 +397,14 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.nonPausedAllocationFailureCount();
     }
 
+    public long pausedAdmissionRejectCount() {
+        return sectionResidency.pausedAdmissionRejectCount();
+    }
+
+    public long lod0PressureEvictionCount() {
+        return sectionResidency.lod0PressureEvictionCount();
+    }
+
     public String arenaPoolSummary() {
         return sectionResidency.arenaPoolSummary();
     }

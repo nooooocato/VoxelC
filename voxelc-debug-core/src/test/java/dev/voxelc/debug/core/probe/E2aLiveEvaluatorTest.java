@@ -49,8 +49,10 @@ final class E2aLiveEvaluatorTest {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         assertTrue(compiler != null, "JDK javac compiler must be available");
         int rc = compiler.run(null, null, null,
+                "-sourcepath", repoRoot.resolve("tools").toAbsolutePath().toString(),
                 "-d", compiledDir.toString(),
                 repoRoot.resolve("tools/VoxelCDebugCli.java").toString(),
+                repoRoot.resolve("tools/CliSupport.java").toString(),
                 repoRoot.resolve("tools/HotEvalCommand.java").toString(),
                 repoRoot.resolve("tools/ProbeCommand.java").toString(),
                 repoRoot.resolve("tools/E2aLiveCommand.java").toString(),

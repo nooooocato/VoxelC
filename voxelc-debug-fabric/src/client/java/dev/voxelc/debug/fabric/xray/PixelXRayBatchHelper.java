@@ -47,6 +47,41 @@ final class PixelXRayBatchHelper {
     record PixelCoord(int x, int y) {
     }
 
+    /** Minimal GPU-session lookup seam allowing pure-Java L0 testing without a live Minecraft/Vulkan runtime. */
+    interface ArenaMetaLookup {
+        int maxResidentSections();
+
+        VmaRegionArena.ResidentSection residentSectionAtSlot(int slot);
+
+        SectionMetaLayout.SectionMeta sectionMetaAtSlot(int slot);
+
+        MacroMaskRegistry macroMaskRegistry();
+
+        static ArenaMetaLookup forPipeline(ClientFramePipeline framePipeline) {
+            return new ArenaMetaLookup() {
+                @Override
+                public int maxResidentSections() {
+                    return framePipeline.gpuSession().maxResidentSections();
+                }
+
+                @Override
+                public VmaRegionArena.ResidentSection residentSectionAtSlot(int slot) {
+                    return framePipeline.gpuSession().residentSectionAtSlot(slot);
+                }
+
+                @Override
+                public SectionMetaLayout.SectionMeta sectionMetaAtSlot(int slot) {
+                    return framePipeline.gpuSession().sectionMetaAtSlot(slot);
+                }
+
+                @Override
+                public MacroMaskRegistry macroMaskRegistry() {
+                    return framePipeline.gpuSession().registrySync().macroMaskRegistry();
+                }
+            };
+        }
+    }
+
     private PixelXRayBatchHelper() {
     }
 
@@ -96,6 +131,33 @@ final class PixelXRayBatchHelper {
             FrameCaptureCoordinator coordinator,
             Supplier<ClientPixelXRayService.TextureDimsSnapshot> textureDimsSupplier,
             Function<Supplier<BatchPassBPlan>, CompletableFuture<BatchPassBPlan>> renderThreadRunner) {
+        Function<CaptureRequest, CompletableFuture<CaptureSnapshot>> captureArmer =
+                coordinator != null ? coordinator::armCapture : null;
+        return executeBatchWithArmer(
+                coords, liveW, liveH, expectedVp, fallbackVpMat,
+                fallbackSecX, fallbackSecY, fallbackSecZ,
+                fallbackFracX, fallbackFracY, fallbackFracZ,
+                ArenaMetaLookup.forPipeline(framePipeline), assetContext,
+                captureArmer, textureDimsSupplier, renderThreadRunner);
+    }
+
+    static CompletableFuture<String> executeBatchWithArmer(
+            List<PixelCoord> coords,
+            int liveW,
+            int liveH,
+            int[] expectedVp,
+            float[] fallbackVpMat,
+            int fallbackSecX,
+            int fallbackSecY,
+            int fallbackSecZ,
+            float fallbackFracX,
+            float fallbackFracY,
+            float fallbackFracZ,
+            ArenaMetaLookup arenaLookup,
+            ResourcePackAssetContext assetContext,
+            Function<CaptureRequest, CompletableFuture<CaptureSnapshot>> captureArmer,
+            Supplier<ClientPixelXRayService.TextureDimsSnapshot> textureDimsSupplier,
+            Function<Supplier<BatchPassBPlan>, CompletableFuture<BatchPassBPlan>> renderThreadRunner) {
         for (PixelCoord c : coords) {
             if (c.x() < 0 || c.x() >= liveW || c.y() < 0 || c.y() >= liveH) {
                 return CompletableFuture.completedFuture(ClientPixelXRayService.errorJson(
@@ -103,13 +165,13 @@ final class PixelXRayBatchHelper {
                         "Pixel (" + c.x() + ", " + c.y() + ") out of bounds for viewport " + liveW + "x" + liveH));
             }
         }
-        if (coordinator == null) {
+        if (captureArmer == null) {
             return CompletableFuture.completedFuture(ClientPixelXRayService.errorJson(
                     "CAPTURE_COORDINATOR_UNAVAILABLE", "GPU capture coordinator unavailable for batch pixel X-ray"));
         }
 
         int activeMaxSlots = Math.clamp(
-                framePipeline.gpuSession().maxResidentSections(),
+                arenaLookup.maxResidentSections(),
                 PrimId.MAX_RESIDENT_SECTIONS,
                 PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
         CaptureRequest passAReq = CaptureRequest.stageStripWithSlices(
@@ -122,7 +184,7 @@ final class PixelXRayBatchHelper {
                                 ClientPixelXRayService.SLICE_SECTION_ORDER,
                                 EngineGraphResource.SECTION_ORDER, 0L, activeMaxSlots * 4L)));
 
-        return coordinator.armCapture(passAReq).thenComposeAsync(snapA -> {
+        return captureArmer.apply(passAReq).thenComposeAsync(snapA -> {
             List<long[]> visWindows = new ArrayList<>(coords.size());
             boolean anyNonSky = false;
             for (PixelCoord c : coords) {
@@ -145,14 +207,14 @@ final class PixelXRayBatchHelper {
                         coords, visWindows, expectedVp, snapA, null,
                         ClientPixelXRayService.TextureDimsSnapshot.EMPTY,
                         fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
-                        fallbackFracX, fallbackFracY, fallbackFracZ, framePipeline, assetContext));
+                        fallbackFracX, fallbackFracY, fallbackFracZ, arenaLookup, assetContext));
             }
             return renderThreadRunner.apply(() -> {
                 Map<String, CaptureRequest.BufferSliceSpec> dedup = new LinkedHashMap<>();
                 for (long[] vis3x3 : visWindows) {
                     long centerVis = vis3x3[4];
                     if (!VisBuffer64.isSkyVis(centerVis)) {
-                        collectKeyedArenaSlices(dedup, centerVis, framePipeline);
+                        collectKeyedArenaSlices(dedup, centerVis, arenaLookup);
                     }
                 }
                 return new BatchPassBPlan(List.copyOf(dedup.values()), textureDimsSupplier.get());
@@ -161,14 +223,14 @@ final class PixelXRayBatchHelper {
                     return CompletableFuture.completedFuture(buildBatchJson(
                             coords, visWindows, expectedVp, snapA, null, plan.textureDims(),
                             fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
-                            fallbackFracX, fallbackFracY, fallbackFracZ, framePipeline, assetContext));
+                            fallbackFracX, fallbackFracY, fallbackFracZ, arenaLookup, assetContext));
                 }
                 CaptureRequest passBReq = CaptureRequest.multiSlices(
                         "xray_batch_p2_" + plan.slices().size(), "present_transition", plan.slices());
-                return coordinator.armCapture(passBReq).thenApply(snapB -> buildBatchJson(
+                return captureArmer.apply(passBReq).thenApply(snapB -> buildBatchJson(
                         coords, visWindows, expectedVp, snapA, snapB, plan.textureDims(),
                         fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
-                        fallbackFracX, fallbackFracY, fallbackFracZ, framePipeline, assetContext));
+                        fallbackFracX, fallbackFracY, fallbackFracZ, arenaLookup, assetContext));
             });
         });
     }
@@ -182,6 +244,13 @@ final class PixelXRayBatchHelper {
             Map<String, CaptureRequest.BufferSliceSpec> out,
             long centerVis,
             ClientFramePipeline framePipeline) {
+        collectKeyedArenaSlices(out, centerVis, ArenaMetaLookup.forPipeline(framePipeline));
+    }
+
+    static void collectKeyedArenaSlices(
+            Map<String, CaptureRequest.BufferSliceSpec> out,
+            long centerVis,
+            ArenaMetaLookup arenaLookup) {
         long payload40 = VisBuffer64.unpackPayload40(centerVis);
         int streamType = PrimId.streamType40(payload40);
         if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
@@ -195,8 +264,8 @@ final class PixelXRayBatchHelper {
         if (streamType == PrimId.STREAM_STATIC_VOXEL_8B || streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
             int ownerSlot = PrimId.ownerSlot40(payload40);
             int localIdx = PrimId.localIndex40(payload40);
-            VmaRegionArena.ResidentSection sec = framePipeline.gpuSession().residentSectionAtSlot(ownerSlot);
-            SectionMetaLayout.SectionMeta meta = framePipeline.gpuSession().sectionMetaAtSlot(ownerSlot);
+            VmaRegionArena.ResidentSection sec = arenaLookup.residentSectionAtSlot(ownerSlot);
+            SectionMetaLayout.SectionMeta meta = arenaLookup.sectionMetaAtSlot(ownerSlot);
             String mKey = metaKey(ownerSlot);
             out.putIfAbsent(mKey, new CaptureRequest.BufferSliceSpec(
                     mKey, EngineGraphResource.SECTION_METAS,
@@ -248,6 +317,15 @@ final class PixelXRayBatchHelper {
             CaptureSnapshot snapB,
             ClientFramePipeline framePipeline,
             ResourcePackAssetContext assetContext) {
+        populateKeyedArenaSlices(sb, centerVis, snapB, ArenaMetaLookup.forPipeline(framePipeline), assetContext);
+    }
+
+    static void populateKeyedArenaSlices(
+            PixelXRaySnapshot.Builder sb,
+            long centerVis,
+            CaptureSnapshot snapB,
+            ArenaMetaLookup arenaLookup,
+            ResourcePackAssetContext assetContext) {
         long payload40 = VisBuffer64.unpackPayload40(centerVis);
         int streamType = PrimId.streamType40(payload40);
         if (streamType == PrimId.STREAM_DYNAMIC_GENERAL_80B) {
@@ -293,7 +371,7 @@ final class PixelXRayBatchHelper {
             if (qBytes != null && qBytes.length >= QuadData.BYTE_SIZE) {
                 QuadData q = QuadData.readFrom(ByteBuffer.wrap(qBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
                 sb.voxelQuad(ownerSlot, localIdx, q);
-                attachMaterial(sb, q.materialId(), framePipeline, assetContext);
+                attachMaterial(sb, q.materialId(), arenaLookup, assetContext);
             }
         } else if (streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
             byte[] gqBytes = snapB.extraSlice(generalQuadKey(ownerSlot, localIdx));
@@ -308,9 +386,9 @@ final class PixelXRayBatchHelper {
                 sb.staticGeneralQuad(ownerSlot, localIdx, gq, sidecar);
                 int matId = (gq.packedMeta() >>> GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT)
                         & GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_MASK;
-                attachMaterial(sb, matId, framePipeline, assetContext);
+                attachMaterial(sb, matId, arenaLookup, assetContext);
                 if ((gq.packedMeta() & GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT) != 0) {
-                    attachCutoutMask(sb, gq.packedLight() & 0xFFFF, framePipeline);
+                    attachCutoutMask(sb, gq.packedLight() & 0xFFFF, arenaLookup);
                 }
             }
         }
@@ -330,7 +408,7 @@ final class PixelXRayBatchHelper {
             float fallbackFracX,
             float fallbackFracY,
             float fallbackFracZ,
-            ClientFramePipeline framePipeline,
+            ArenaMetaLookup arenaLookup,
             ResourcePackAssetContext assetContext) {
         float[] vpMat = fallbackVpMat;
         int camSecX = fallbackSecX;
@@ -389,7 +467,7 @@ final class PixelXRayBatchHelper {
             }
             long centerVis = vis3x3[4];
             if (snapB != null && !VisBuffer64.isSkyVis(centerVis)) {
-                populateKeyedArenaSlices(sb, centerVis, snapB, framePipeline, assetContext);
+                populateKeyedArenaSlices(sb, centerVis, snapB, arenaLookup, assetContext);
             }
             PixelXRayReport gpuReport = PixelXRayAnalyzer.analyze(
                     sb.build(), c.x(), gpuY, expectedVp[0], expectedVp[1]);
@@ -405,7 +483,7 @@ final class PixelXRayBatchHelper {
     private static void attachMaterial(
             PixelXRaySnapshot.Builder sb,
             int matId,
-            ClientFramePipeline framePipeline,
+            ArenaMetaLookup arenaLookup,
             ResourcePackAssetContext assetContext) {
         if (assetContext == null || matId < 0) {
             return;
@@ -415,7 +493,7 @@ final class PixelXRayBatchHelper {
             return;
         }
         sb.material(matId, entry);
-        attachCutoutMask(sb, (entry.animAndMacroId() >>> 16) & 0xFFFF, framePipeline);
+        attachCutoutMask(sb, (entry.animAndMacroId() >>> 16) & 0xFFFF, arenaLookup);
         for (int i = 0; i < entry.variantCount(); i++) {
             int varIdx = entry.variantOffset() + i;
             MaterialVariantLayout.MaterialVariant v = assetContext.blockMaterials().variant(varIdx);
@@ -426,11 +504,11 @@ final class PixelXRayBatchHelper {
     }
 
     private static void attachCutoutMask(
-            PixelXRaySnapshot.Builder sb, int maskId, ClientFramePipeline framePipeline) {
-        if (maskId <= 0) {
+            PixelXRaySnapshot.Builder sb, int maskId, ArenaMetaLookup arenaLookup) {
+        if (maskId <= 0 || arenaLookup == null) {
             return;
         }
-        MacroMaskRegistry reg = framePipeline.gpuSession().registrySync().macroMaskRegistry();
+        MacroMaskRegistry reg = arenaLookup.macroMaskRegistry();
         if (reg == null || maskId > reg.size()) {
             return;
         }

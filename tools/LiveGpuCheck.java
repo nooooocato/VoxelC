@@ -10,7 +10,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,7 +19,7 @@ import java.util.TreeMap;
 /**
  * L3 live GPU telemetry &amp; pipeline ISA verification script against {@code voxelc-agent}'s Web Inspector.
  *
- * <p>Uses a dependency-free recursive-descent JSON parser ({@link MiniJson}), dynamically consumes
+ * <p>Uses {@link CliSupport.MiniJson} (dependency-free strict RFC 8259 parser), dynamically consumes
  * the server-served {@code passCatalog} from {@code /api/metrics} &amp; {@code /api/shader-isa},
  * trusts server-side {@code analysis} when present (NVIDIA/AMD/Intel/UNMODELED) and applies
  * cross-vendor fallbacks otherwise, and fails non-zero if a live server reports 0 pipelines unless
@@ -83,8 +82,8 @@ public final class LiveGpuCheck {
         }
         String profileJson = getOptional(client, "http://127.0.0.1:" + port + "/api/gpu-profile");
 
-        Map<String, Object> metricsRoot = asObject(MiniJson.parse(metricsJson), "/api/metrics");
-        Map<String, Object> isaRoot = asObject(MiniJson.parse(isaJson), "/api/shader-isa");
+        Map<String, Object> metricsRoot = asObject(CliSupport.MiniJson.parse(metricsJson), "/api/metrics");
+        Map<String, Object> isaRoot = asObject(CliSupport.MiniJson.parse(isaJson), "/api/shader-isa");
         Map<String, Object> latest = optObject(metricsRoot.get("latest"));
         Map<String, Object> hardware = optObject(metricsRoot.get("hardware"));
         Map<String, Object> compileConfig = optObject(isaRoot.get("compileConfig"));
@@ -304,7 +303,7 @@ public final class LiveGpuCheck {
     }
 
     private static void appendPmuTriageSummary(StringBuilder md, String profileJson) {
-        Map<String, Object> prof = optObject(MiniJson.parse(profileJson));
+        Map<String, Object> prof = optObject(CliSupport.MiniJson.parse(profileJson));
         if (prof == null) {
             return;
         }
@@ -496,183 +495,6 @@ public final class LiveGpuCheck {
             } catch (NumberFormatException _) {
                 return 0L;
             }
-        }
-    }
-
-    /**
-     * Minimal zero-dependency recursive-descent RFC 8259 JSON parser.
-     */
-    private static final class MiniJson {
-        private final String src;
-        private int pos;
-
-        private MiniJson(String src) {
-            this.src = src;
-        }
-
-        static Object parse(String json) {
-            if (json == null) {
-                throw new IllegalArgumentException("Null JSON input");
-            }
-            MiniJson p = new MiniJson(json);
-            Object val = p.readValue();
-            p.skipWs();
-            if (p.pos != p.src.length()) {
-                throw new IllegalStateException("Trailing JSON content at offset " + p.pos);
-            }
-            return val;
-        }
-
-        private Object readValue() {
-            skipWs();
-            if (pos >= src.length()) {
-                throw new IllegalStateException("Unexpected end of JSON");
-            }
-            char c = src.charAt(pos);
-            return switch (c) {
-                case '{' -> readObject();
-                case '[' -> readArray();
-                case '"' -> readString();
-                case 't' -> readLiteral("true", Boolean.TRUE);
-                case 'f' -> readLiteral("false", Boolean.FALSE);
-                case 'n' -> readLiteral("null", null);
-                default -> readNumber();
-            };
-        }
-
-        private Map<String, Object> readObject() {
-            expect('{');
-            Map<String, Object> map = new LinkedHashMap<>();
-            skipWs();
-            if (peek('}')) {
-                pos++;
-                return map;
-            }
-            while (true) {
-                skipWs();
-                String key = readString();
-                skipWs();
-                expect(':');
-                Object val = readValue();
-                map.put(key, val);
-                skipWs();
-                if (peek(',')) {
-                    pos++;
-                } else {
-                    expect('}');
-                    return map;
-                }
-            }
-        }
-
-        private List<Object> readArray() {
-            expect('[');
-            List<Object> list = new ArrayList<>();
-            skipWs();
-            if (peek(']')) {
-                pos++;
-                return list;
-            }
-            while (true) {
-                list.add(readValue());
-                skipWs();
-                if (peek(',')) {
-                    pos++;
-                } else {
-                    expect(']');
-                    return list;
-                }
-            }
-        }
-
-        private String readString() {
-            expect('"');
-            StringBuilder sb = new StringBuilder();
-            while (pos < src.length()) {
-                char c = src.charAt(pos++);
-                if (c == '"') {
-                    return sb.toString();
-                }
-                if (c == '\\') {
-                    if (pos >= src.length()) {
-                        throw new IllegalStateException("Unterminated escape");
-                    }
-                    char esc = src.charAt(pos++);
-                    switch (esc) {
-                        case '"', '\\', '/' -> sb.append(esc);
-                        case 'b' -> sb.append('\b');
-                        case 'f' -> sb.append('\f');
-                        case 'n' -> sb.append('\n');
-                        case 'r' -> sb.append('\r');
-                        case 't' -> sb.append('\t');
-                        case 'u' -> {
-                            if (pos + 4 > src.length()) {
-                                throw new IllegalStateException("Incomplete unicode escape");
-                            }
-                            sb.append((char) Integer.parseInt(src.substring(pos, pos + 4), 16));
-                            pos += 4;
-                        }
-                        default -> throw new IllegalStateException("Invalid escape \\" + esc);
-                    }
-                } else {
-                    sb.append(c);
-                }
-            }
-            throw new IllegalStateException("Unterminated string literal");
-        }
-
-        private Object readLiteral(String lit, Object val) {
-            if (!src.startsWith(lit, pos)) {
-                throw new IllegalStateException("Expected '" + lit + "' at " + pos);
-            }
-            pos += lit.length();
-            return val;
-        }
-
-        private Number readNumber() {
-            int start = pos;
-            if (peek('-')) {
-                pos++;
-            }
-            boolean isFloat = false;
-            while (pos < src.length()) {
-                char c = src.charAt(pos);
-                if (c >= '0' && c <= '9') {
-                    pos++;
-                } else if (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
-                    if (pos == start && (c == '+' || c == '.')) {
-                        break;
-                    }
-                    if (c == '.' || c == 'e' || c == 'E') {
-                        isFloat = true;
-                    }
-                    pos++;
-                } else {
-                    break;
-                }
-            }
-            String token = src.substring(start, pos);
-            if (isFloat) {
-                return Double.valueOf(token);
-            }
-            return Long.valueOf(token);
-        }
-
-        private void skipWs() {
-            while (pos < src.length() && Character.isWhitespace(src.charAt(pos))) {
-                pos++;
-            }
-        }
-
-        private boolean peek(char c) {
-            return pos < src.length() && src.charAt(pos) == c;
-        }
-
-        private void expect(char c) {
-            if (pos >= src.length() || src.charAt(pos) != c) {
-                throw new IllegalStateException("Expected '" + c + "' at offset " + pos);
-            }
-            pos++;
         }
     }
 }

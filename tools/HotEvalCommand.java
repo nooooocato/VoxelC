@@ -130,9 +130,9 @@ public final class HotEvalCommand {
             return 1;
         }
 
-        double worldTotalMedianMs = extractDouble(profBody, "worldTotalMedianMs",
-                extractDouble(profBody, "worldTotalMs", -1.0));
-        double worldTotalP90Ms = extractDouble(profBody, "worldTotalP90Ms", -1.0);
+        double worldTotalMedianMs = CliSupport.extractDouble(profBody, "worldTotalMedianMs",
+                CliSupport.extractDouble(profBody, "worldTotalMs", -1.0));
+        double worldTotalP90Ms = CliSupport.extractDouble(profBody, "worldTotalP90Ms", -1.0);
         PassTiming timing = extractPassTiming(profBody, opt.passFilter(), worldTotalMedianMs, worldTotalP90Ms);
         String effectiveIsaFilter = !opt.isaPassFilter().isEmpty() ? opt.isaPassFilter() : opt.passFilter();
         IsaSummary isa = extractIsaSummary(isaBody, effectiveIsaFilter);
@@ -280,10 +280,10 @@ public final class HotEvalCommand {
             String keyStem = normalizePassStem(key);
             PassTiming entry = new PassTiming(
                     key, 1,
-                    extractDouble(entryJson, "minMs", -1.0),
-                    extractDouble(entryJson, "medianMs", -1.0),
-                    extractDouble(entryJson, "p90Ms", -1.0),
-                    extractDouble(entryJson, "sharePct", -1.0));
+                    CliSupport.extractDouble(entryJson, "minMs", -1.0),
+                    CliSupport.extractDouble(entryJson, "medianMs", -1.0),
+                    CliSupport.extractDouble(entryJson, "p90Ms", -1.0),
+                    CliSupport.extractDouble(entryJson, "sharePct", -1.0));
             if (keyLower.equals(rawNeedle)) {
                 exactMatches.add(entry);
             } else if (!stemNeedle.isEmpty() && keyStem.equals(stemNeedle)) {
@@ -501,11 +501,6 @@ public final class HotEvalCommand {
             }
         }
         return Math.max(1, count);
-    }
-
-    private static double extractDouble(String json, String key, double def) {
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)").matcher(json);
-        return m.find() ? Double.parseDouble(m.group(1)) : def;
     }
 
     private static String extractObjectBlock(String json, String key) {

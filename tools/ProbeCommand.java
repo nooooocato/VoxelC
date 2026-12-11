@@ -6,7 +6,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,14 +13,21 @@ import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * JDK 25 JEP 458 sibling CLI handler for {@code probe}, {@code e2a-plan}, and {@code e2a-run}
- * (auto-loaded by {@code java tools/VoxelCDebugCli.java ...} without bloating {@code VoxelCDebugCli}).
+ * JDK 25 JEP 458 sibling CLI handler for {@code frame-audit}, {@code probe}, {@code e2a-plan},
+ * {@code semantic-probe}, {@code watertight-probe}, {@code p33-probe}, and {@code e2a-run}.
+ * Heavy pixel-XRay semantic &amp; P3.3 visual probes live in {@link VisualOracleProbes}; shared
+ * parsing/process/hashing helpers live in {@link CliSupport}.
  */
 public final class ProbeCommand {
+
+    record SemanticOutcome(boolean passed, String json) {
+    }
+
+    /** Canonical scene IDs for {@code runWatertightFiveSceneSuite} and {@code --scene} filtering. */
+    private static final List<String> ALL_WATERTIGHT_SCENES = List.of(
+            "submergedSeafloor", "cliffRims", "highAltitudeTurn", "lodWaterSeam", "unloadedFrontier");
 
     private ProbeCommand() {
     }
@@ -32,23 +38,24 @@ public final class ProbeCommand {
         String label = VoxelCDebugCli.parseStrOpt(args, "--label", "frame_audit");
         boolean strict = args.contains("--strict");
         boolean xrayFirst = args.contains("--xray-first");
-        String body = "{\"label\":\"" + label.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+        String body = "{\"label\":" + VoxelCDebugCli.quote(label) + "}";
         HttpResponse<String> res = VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65);
         String resp = res.body() == null ? "" : res.body();
         out.println(resp);
         boolean ok = res.statusCode() == 200 && !resp.contains("\"ok\":false");
         boolean passed = ok && !resp.contains("\"passed\":false");
         if (xrayFirst && ok && !passed) {
-            int sx = extractNestedInt(resp, "sampleX", -1);
-            int sy = extractNestedInt(resp, "sampleY", -1);
+            int sx = VoxelCDebugCli.extractInt(resp, "sampleX", -1);
+            int sy = VoxelCDebugCli.extractInt(resp, "sampleY", -1);
             if (sx < 0 || sy < 0) {
-                sx = extractNestedInt(resp, "centerX", -1);
-                sy = extractNestedInt(resp, "centerY", -1);
+                sx = VoxelCDebugCli.extractInt(resp, "centerX", -1);
+                sy = VoxelCDebugCli.extractInt(resp, "centerY", -1);
             }
             if (sx >= 0 && sy >= 0) {
                 int w = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportWidth", 1280));
                 int h = Math.max(1, VoxelCDebugCli.extractInt(resp, "viewportHeight", 720));
-                out.println("{\"autoXray\":" + inspectPixelFull(http, port, sx, sy, w, h) + "}");
+                // sampleX/sampleY/centerX/centerY from frame-audit are already in native viewport coordinates.
+                out.println("{\"autoXray\":" + inspectPixelRaw(http, port, sx, sy, w, h, false) + "}");
             }
         }
         if (!ok || (strict && !passed)) {
@@ -58,8 +65,8 @@ public final class ProbeCommand {
         return 0;
     }
 
-    private static String runFrameAudit(HttpClient http, int port, String label) throws Exception {
-        String body = "{\"label\":\"" + label.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+    static String runFrameAudit(HttpClient http, int port, String label) throws Exception {
+        String body = "{\"label\":" + VoxelCDebugCli.quote(label) + "}";
         return VoxelCDebugCli.post(http, port, "/api/inspect/frame-audit", body, 65).body();
     }
 
@@ -170,41 +177,49 @@ public final class ProbeCommand {
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
         int rdChunks = Math.max(4, VoxelCDebugCli.extractInt(initStatus, "renderDistance", 12));
         double r0Xz = rdChunks * 16.0 + 16.0;
+        int policyMaxLod = VoxelCDebugCli.extractInt(initStatus, "policyMaxActiveLod", 1);
+        int prevClipmapMaxLod = policyMaxLod;
         int prevMaxFrustum = 128;
         try {
             String cfgBody = VoxelCDebugCli.get(http, port, "/api/config", 10).body();
+            prevClipmapMaxLod = Math.max(0, VoxelCDebugCli.extractInt(cfgBody, "clipmapMaxLod", policyMaxLod));
             prevMaxFrustum = Math.max(2, VoxelCDebugCli.extractInt(cfgBody, "maxFrustumDistance", 128));
-        } catch (Exception _) { }
+        } catch (Exception _) {
+            // Keep policyMaxLod / 128 defaults
+        }
         try {
             if (runB1 || runB2) {
-                int activeMaxLod = VoxelCDebugCli.extractInt(initStatus, "policyMaxActiveLod", 1);
                 VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapMaxLod\":" + activeMaxLod + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
-                warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+                        "{\"clipmapMaxLod\":" + policyMaxLod
+                                + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+                VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
             }
             if (runB1) {
-                SemanticOutcome r = runB1OceanProbe(http, port, liveW, liveH);
+                SemanticOutcome r = VisualOracleProbes.runB1OceanProbe(http, port, liveW, liveH);
                 b1Ok = r.passed();
                 b1Json = r.json();
             }
             if (runB2) {
-                SemanticOutcome r = runB2CanopyProbe(http, port, liveW, liveH, r0Xz);
+                SemanticOutcome r = VisualOracleProbes.runB2CanopyProbe(http, port, liveW, liveH, r0Xz);
                 b2Ok = r.passed();
                 b2Json = r.json();
             }
             if (runB3) {
-                SemanticOutcome r = runB3StainedGlassProbe(http, port, liveW, liveH);
+                SemanticOutcome r = VisualOracleProbes.runB3StainedGlassProbe(http, port, liveW, liveH);
                 b3Ok = r.passed();
                 b3Json = r.json();
             }
         } finally {
-            safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
-            safeCommand(http, port, "fill 0 259 0 11 270 11 air");
+            VisualOracleProbes.safeCommand(http, port, "fill 110 259 -2 146 263 18 air");
+            VisualOracleProbes.safeCommand(http, port, "fill 0 259 0 11 270 11 air");
             try {
                 VoxelCDebugCli.post(http, port, "/api/config",
-                        "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"microLodScale\":1.0,"
+                        "{\"clipmapMaxLod\":" + prevClipmapMaxLod
+                                + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"microLodScale\":1.0,"
                                 + "\"maxFrustumDistance\":" + prevMaxFrustum + "}", 15);
-            } catch (Exception _) { }
+            } catch (Exception _) {
+                // Best effort config restoration
+            }
         }
         boolean passed = b1Ok && b2Ok && b3Ok;
         String resp = "{\"ok\":" + passed + ",\"passed\":" + passed
@@ -216,12 +231,6 @@ public final class ProbeCommand {
         }
         return 0;
     }
-
-    private record SemanticOutcome(boolean passed, String json) { }
-
-    /** Canonical scene IDs for {@code runWatertightFiveSceneSuite} and {@code --scene} filtering. */
-    private static final List<String> ALL_WATERTIGHT_SCENES = List.of(
-            "submergedSeafloor", "cliffRims", "highAltitudeTurn", "lodWaterSeam", "unloadedFrontier");
 
     /**
      * Parses a comma-separated {@code --scene} filter into canonical scene names (empty set = all 5 scenes).
@@ -288,12 +297,11 @@ public final class ProbeCommand {
         String waterSeamJson = "{\"skipped\":true}";
         String biomeSeamJson = "{\"skipped\":true}";
 
-        // (a) Submerged seafloor (deep ocean floor inspection along yaw=145)
         if (runAll || sceneFilter.contains("submergedSeafloor")) {
             long seafloorSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
             setPoseOnly(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, false);
             waitForPendingZero(http, port, seafloorSettleMs);
-            waitUntilLodZeroLoaded(http, port, 640, 620, liveW, liveH, Math.min(8_000L, seafloorSettleMs));
+            VisualOracleProbes.waitUntilLodZeroLoaded(http, port, 640, 620, liveW, liveH, Math.min(8_000L, seafloorSettleMs));
             lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, true);
             String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
             boolean ok = isWatertightAuditClean(seafloorAudit, 5_000, false);
@@ -308,9 +316,8 @@ public final class ProbeCommand {
             skippedScenes.add("submergedSeafloor");
         }
 
-        // (b) Cliff rims & black rim walls
         if (!abortedEarly && (runAll || sceneFilter.contains("cliffRims"))) {
-            SemanticOutcome cliffOut = runP33WatertightTerrain(http, port, liveW, liveH, r0Xz);
+            SemanticOutcome cliffOut = VisualOracleProbes.runP33WatertightTerrain(http, port, r0Xz);
             boolean ok = cliffOut.passed();
             if (!ok) {
                 System.err.println("[WATERTIGHT_DETAIL] cliffRims=" + cliffOut.json());
@@ -323,7 +330,6 @@ public final class ProbeCommand {
             skippedScenes.add("cliffRims");
         }
 
-        // (c) High-altitude fast yaw/pitch rotation
         if (!abortedEarly && (runAll || sceneFilter.contains("highAltitudeTurn"))) {
             long altSettleMs = Math.max(12_000L, rdChunks >= 24 ? 90_000L : (rdChunks >= 12 ? 40_000L : 12_000L));
             setPoseOnly(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
@@ -365,11 +371,10 @@ public final class ProbeCommand {
             skippedScenes.add("highAltitudeTurn");
         }
 
-        // (d) LOD 0 <-> LOD 1 shallow-sand & deep-ocean water seams
         if (!abortedEarly && (runAll || sceneFilter.contains("lodWaterSeam"))) {
-            warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
-            SemanticOutcome waterSeamOut = runB1OceanProbe(http, port, liveW, liveH);
-            SemanticOutcome biomeSeamOut = runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
+            VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+            SemanticOutcome waterSeamOut = VisualOracleProbes.runB1OceanProbe(http, port, liveW, liveH);
+            SemanticOutcome biomeSeamOut = VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
             String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
             boolean ok = waterSeamOut.passed() && biomeSeamOut.passed()
                     && isWatertightAuditClean(seamAudit, 10_000, true);
@@ -386,12 +391,11 @@ public final class ProbeCommand {
             skippedScenes.add("lodWaterSeam");
         }
 
-        // (e) Unloaded horizon frontier
         if (!abortedEarly && (runAll || sceneFilter.contains("unloadedFrontier"))) {
             long frontierSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
             setPoseOnly(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
             waitForPendingZero(http, port, frontierSettleMs);
-            waitUntilLodZeroLoaded(http, port, 640, 560, liveW, liveH, Math.min(8_000L, frontierSettleMs));
+            VisualOracleProbes.waitUntilLodZeroLoaded(http, port, 640, 560, liveW, liveH, Math.min(8_000L, frontierSettleMs));
             lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, true);
             String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
             boolean ok = isWatertightAuditClean(frontierAudit, 5_000, false);
@@ -413,20 +417,10 @@ public final class ProbeCommand {
                         + "\"scenes\":{%s},"
                         + "\"waterSeam\":%s,\"terrainSeam\":%s}",
                 passed, passed, rdChunks, abortedEarly,
-                quoteStringList(executedScenes), quoteStringList(skippedScenes),
+                CliSupport.quoteStringList(executedScenes), CliSupport.quoteStringList(skippedScenes),
                 String.join(",", sceneEntries),
                 waterSeamJson, biomeSeamJson);
         return new SemanticOutcome(passed, json);
-    }
-
-    private static String quoteStringList(List<String> items) {
-        StringBuilder sb = new StringBuilder("[");
-        for (int i = 0; i < items.size(); i++) {
-            if (i > 0) sb.append(',');
-            sb.append(VoxelCDebugCli.quote(items.get(i)));
-        }
-        sb.append(']');
-        return sb.toString();
     }
 
     private static void logAuditFailure(PrintStream err, String scene, String audit, String probeBody) {
@@ -435,13 +429,13 @@ public final class ProbeCommand {
         int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", -1);
         int insideRdMacro = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", -1);
         int blacks = VoxelCDebugCli.extractInt(audit, "blackSectionCount", -1);
-        int missingCols = extractNestedInt(audit, "missingColumns", -1);
-        int zeroLight = extractNestedInt(audit, "zeroLightSurfaceSections", -1);
-        int disLod = extractNestedInt(audit, "disallowedLodSlotCount", 0);
-        int staleL0 = extractNestedInt(audit, "outsideRdStaleLod0SlotCount", 0);
-        int mixedCols = extractNestedInt(audit, "mixedLodColumnCount", 0);
-        int ringMis = extractNestedInt(audit, "lodRingMismatchSlotCount", 0);
-        int rdEvict = extractNestedInt(audit, "insideRdEvictedSectionCount", 0);
+        int missingCols = VoxelCDebugCli.extractInt(audit, "missingColumns", -1);
+        int zeroLight = VoxelCDebugCli.extractInt(audit, "zeroLightSurfaceSections", -1);
+        int disLod = VoxelCDebugCli.extractInt(audit, "disallowedLodSlotCount", 0);
+        int staleL0 = VoxelCDebugCli.extractInt(audit, "outsideRdStaleLod0SlotCount", 0);
+        int mixedCols = VoxelCDebugCli.extractInt(audit, "mixedLodColumnCount", 0);
+        int ringMis = VoxelCDebugCli.extractInt(audit, "lodRingMismatchSlotCount", 0);
+        int rdEvict = VoxelCDebugCli.extractInt(audit, "insideRdEvictedSectionCount", 0);
         err.printf(Locale.ROOT,
                 "[WATERTIGHT_DETAIL] scene=%s ok=%s terrainPx=%d holePx=%d moatPx=%d rdMacroPx=%d black=%d missCols=%d zeroLight=%d disLod=%d staleL0=%d mixed=%d ringMis=%d rdEvict=%d",
                 scene, audit != null && audit.contains("\"ok\":true"), terrainPx, holes, moats,
@@ -457,7 +451,7 @@ public final class ProbeCommand {
         err.println();
     }
 
-    private static boolean isWatertightAuditClean(String audit, int minTerrainPx, boolean checkBlackSections) {
+    public static boolean isWatertightAuditClean(String audit, int minTerrainPx, boolean checkBlackSections) {
         if (audit == null || !audit.contains("\"ok\":true")) {
             return false;
         }
@@ -466,16 +460,16 @@ public final class ProbeCommand {
         int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
         int insideRdMacro = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 1);
         int blacks = checkBlackSections ? VoxelCDebugCli.extractInt(audit, "blackSectionCount", 1) : 0;
-        int disLod = extractNestedInt(audit, "disallowedLodSlotCount", 0);
-        int staleL0 = extractNestedInt(audit, "outsideRdStaleLod0SlotCount", 0);
-        int mixedCols = extractNestedInt(audit, "mixedLodColumnCount", 0);
-        int ringMis = extractNestedInt(audit, "lodRingMismatchSlotCount", 0);
-        int rdEvict = extractNestedInt(audit, "insideRdEvictedSectionCount", 0);
+        int disLod = VoxelCDebugCli.extractInt(audit, "disallowedLodSlotCount", 0);
+        int staleL0 = VoxelCDebugCli.extractInt(audit, "outsideRdStaleLod0SlotCount", 0);
+        int mixedCols = VoxelCDebugCli.extractInt(audit, "mixedLodColumnCount", 0);
+        int ringMis = VoxelCDebugCli.extractInt(audit, "lodRingMismatchSlotCount", 0);
+        int rdEvict = VoxelCDebugCli.extractInt(audit, "insideRdEvictedSectionCount", 0);
         return terrainPx > minTerrainPx && holes == 0 && moats == 0 && insideRdMacro == 0 && blacks == 0
                 && disLod == 0 && staleL0 == 0 && mixedCols == 0 && ringMis == 0 && rdEvict == 0;
     }
 
-    /** Runs the 6 live {@code FR-6} ({@code P3.3}) player-scenario continuity & visual oracles. */
+    /** Runs the 6 live {@code FR-6} ({@code P3.3}) player-scenario continuity &amp; visual oracles. */
     static int handleP33Probe(
             HttpClient http, int port, List<String> args, PrintStream out, PrintStream err) throws Exception {
         String which = VoxelCDebugCli.parseStrOpt(args, "--oracles", "RD,MOAT,MONO,WATERTIGHT,BIOME,LIGHT")
@@ -484,46 +478,66 @@ public final class ProbeCommand {
         int liveW = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportWidth", 1280));
         int liveH = Math.max(1, VoxelCDebugCli.extractInt(initStatus, "viewportHeight", 720));
         int rdChunks = Math.max(4, VoxelCDebugCli.extractInt(initStatus, "renderDistance", 12));
-        double vanillaRdBlocks = rdChunks * 16.0;
-        double r0Xz = vanillaRdBlocks + 16.0;
+        double r0Xz = rdChunks * 16.0 + 16.0;
         int activeMaxLod = VoxelCDebugCli.extractInt(initStatus, "policyMaxActiveLod", 1);
-        VoxelCDebugCli.post(http, port, "/api/config",
-                "{\"clipmapMaxLod\":" + activeMaxLod + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
-        if (!"RD".equals(which)) {
-            warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+        int prevClipmapMaxLod = activeMaxLod;
+        int prevMaxFrustum = 128;
+        try {
+            String cfgBody = VoxelCDebugCli.get(http, port, "/api/config", 10).body();
+            prevClipmapMaxLod = Math.max(0, VoxelCDebugCli.extractInt(cfgBody, "clipmapMaxLod", activeMaxLod));
+            prevMaxFrustum = Math.max(2, VoxelCDebugCli.extractInt(cfgBody, "maxFrustumDistance", 128));
+        } catch (Exception _) {
+            // Keep policy defaults
         }
 
         boolean okAll = true;
         List<String> parts = new ArrayList<>();
-        if (which.contains("RD")) {
-            SemanticOutcome o = runP33VanillaRdBoundary(http, port, liveW, liveH, vanillaRdBlocks);
-            okAll &= o.passed();
-            parts.add("\"RD\":" + o.json());
-        }
-        if (which.contains("MOAT")) {
-            SemanticOutcome o = runP33ZeroMoatHandoff(http, port, liveW, liveH);
-            okAll &= o.passed();
-            parts.add("\"MOAT\":" + o.json());
-        }
-        if (which.contains("MONO")) {
-            SemanticOutcome o = runP33CrossLodMonotonicity(http, port, liveW, liveH, r0Xz);
-            okAll &= o.passed();
-            parts.add("\"MONO\":" + o.json());
-        }
-        if (which.contains("WATERTIGHT")) {
-            SemanticOutcome o = runP33WatertightTerrain(http, port, liveW, liveH, r0Xz);
-            okAll &= o.passed();
-            parts.add("\"WATERTIGHT\":" + o.json());
-        }
-        if (which.contains("BIOME")) {
-            SemanticOutcome o = runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
-            okAll &= o.passed();
-            parts.add("\"BIOME\":" + o.json());
-        }
-        if (which.contains("LIGHT")) {
-            SemanticOutcome o = runP33MacroLightContrast(http, port, liveW, liveH, r0Xz);
-            okAll &= o.passed();
-            parts.add("\"LIGHT\":" + o.json());
+        try {
+            VoxelCDebugCli.post(http, port, "/api/config",
+                    "{\"clipmapMaxLod\":" + activeMaxLod
+                            + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
+            if (!"RD".equals(which)) {
+                VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+            }
+            if (which.contains("RD")) {
+                SemanticOutcome o = VisualOracleProbes.runP33VanillaRdBoundary(http, port, liveW, liveH);
+                okAll &= o.passed();
+                parts.add("\"RD\":" + o.json());
+            }
+            if (which.contains("MOAT")) {
+                SemanticOutcome o = VisualOracleProbes.runP33ZeroMoatHandoff(http, port);
+                okAll &= o.passed();
+                parts.add("\"MOAT\":" + o.json());
+            }
+            if (which.contains("MONO")) {
+                SemanticOutcome o = VisualOracleProbes.runP33CrossLodMonotonicity(http, port, liveW, liveH);
+                okAll &= o.passed();
+                parts.add("\"MONO\":" + o.json());
+            }
+            if (which.contains("WATERTIGHT")) {
+                SemanticOutcome o = VisualOracleProbes.runP33WatertightTerrain(http, port, r0Xz);
+                okAll &= o.passed();
+                parts.add("\"WATERTIGHT\":" + o.json());
+            }
+            if (which.contains("BIOME")) {
+                SemanticOutcome o = VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
+                okAll &= o.passed();
+                parts.add("\"BIOME\":" + o.json());
+            }
+            if (which.contains("LIGHT")) {
+                SemanticOutcome o = VisualOracleProbes.runP33MacroLightContrast(http, port, liveW, liveH);
+                okAll &= o.passed();
+                parts.add("\"LIGHT\":" + o.json());
+            }
+        } finally {
+            try {
+                VoxelCDebugCli.post(http, port, "/api/config",
+                        "{\"clipmapMaxLod\":" + prevClipmapMaxLod
+                                + ",\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":"
+                                + prevMaxFrustum + "}", 15);
+            } catch (Exception _) {
+                // Best effort restoration
+            }
         }
         String resp = "{\"ok\":" + okAll + ",\"passed\":" + okAll + ",\"rdChunks\":" + rdChunks
                 + (parts.isEmpty() ? "" : "," + String.join(",", parts)) + "}";
@@ -533,625 +547,6 @@ public final class ProbeCommand {
             return 1;
         }
         return 0;
-    }
-
-    private static SemanticOutcome runP33VanillaRdBoundary(
-            HttpClient http, int port, int liveW, int liveH, double vanillaRdBlocks) throws Exception {
-        double[][] poses = {
-                {95.0, 35.0, 28.0},
-                {200.0, 35.0, 50.0},
-                {400.0, 35.0, 72.0},
-                {175.0, 145.0, 22.0}
-        };
-        int viewsChecked = 0;
-        int macroPixels = 0;
-        int macroVramCols = 0;
-        int terrainPixels = 0;
-        StringBuilder samples = new StringBuilder();
-        for (int i = 0; i < poses.length; i++) {
-            setPoseOnly(http, port, 0.5, poses[i][0], 0.5, poses[i][1], poses[i][2], true);
-            waitForPendingZero(http, port, 12_000L);
-            waitUntilPixelLoaded(http, port, 640, 420, liveW, liveH, 6_000L);
-            String audit = runFrameAudit(http, port, "p33_rd_" + i);
-            if (!audit.contains("\"ok\":true")) {
-                continue;
-            }
-            viewsChecked++;
-            terrainPixels += VoxelCDebugCli.extractInt(audit, "terrainPixelCount", 0);
-            int mp = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 0);
-            int vc = extractNestedInt(audit, "insideRdVramMacroColumns", 0);
-            macroPixels += mp;
-            macroVramCols += vc;
-            if ((mp > 0 || vc > 0) && samples.length() < 300) {
-                if (!samples.isEmpty()) samples.append(';');
-                samples.append(String.format(Locale.ROOT, "y%.0f_yaw%.0f:px=%d,vram=%d",
-                        poses[i][0], poses[i][1], mp, vc));
-            }
-        }
-        boolean passed = viewsChecked == poses.length && terrainPixels > 10_000
-                && macroPixels == 0 && macroVramCols == 0;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_VANILLA_RD_BOUNDARY\",\"passed\":%s,\"viewsChecked\":%d,\"terrainPixels\":%d,"
-                        + "\"insideRdMacroPixels\":%d,\"insideRdVramMacroCols\":%d,\"samples\":\"%s\"}",
-                passed, viewsChecked, terrainPixels, macroPixels, macroVramCols, samples.toString());
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static void warmHorizonCorridor(HttpClient http, int port, int rdChunks, int liveW, int liveH) throws Exception {
-        // Skip heavy cross-map chunkgen waypoints whenever .vclod already holds resident LOD>=1 rings along the corridor.
-        boolean forestWarm = isCorridorMacroWarm(http, port, liveW, liveH, 130.0, 15.0);
-        boolean oceanWarm = isCorridorMacroWarm(http, port, liveW, liveH, 135.0, 145.0);
-        if (!forestWarm) {
-            warmWaypoint(http, port, -40.0, 132.0, 160.0, 15.0);
-            warmWaypoint(http, port, -70.0, 132.0, 310.0, 15.0);
-            if (rdChunks >= 12 || liveH > 720) {
-                double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
-                warmWaypoint(http, port, -extDist * 0.2588, 132.0, extDist * 0.9659, 15.0);
-            }
-        }
-        if (!oceanWarm) {
-            warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0);
-            warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0);
-            if (rdChunks >= 12 || liveH > 720) {
-                double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
-                warmWaypoint(http, port, -extDist * 0.5736, 132.0, -extDist * 0.8192, 145.0);
-            }
-        }
-    }
-
-    private static boolean isCorridorMacroWarm(
-            HttpClient http, int port, int liveW, int liveH, double y, double yaw) throws Exception {
-        setPoseOnly(http, port, 0.5, y, 0.5, yaw, 8.0, true);
-        waitForPendingZero(http, port, 4_000L);
-        List<int[]> probePts = List.of(
-                new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
-                new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336});
-        List<String> xrs = inspectPixels(http, port, probePts, liveW, liveH);
-        int lod0Hits = 0;
-        int macroHits = 0;
-        for (String xr : xrs) {
-            if (xr != null && xr.contains("\"isSky\":false")) {
-                int lod = extractNestedInt(xr, "clipmapLod", -1);
-                if (lod == 0) {
-                    lod0Hits++;
-                } else if (lod >= 1) {
-                    macroHits++;
-                }
-            }
-        }
-        return lod0Hits >= 1 && macroHits >= 2;
-    }
-
-    private static void warmWaypoint(HttpClient http, int port, double x, double y, double z, double yaw) throws Exception {
-        setPoseOnly(http, port, x, y, z, yaw, 35.0, false);
-        Thread.sleep(150L);
-        waitForPendingZero(http, port, 45_000L);
-        waitUntilPixelLoaded(http, port, 640, 520, 1280, 720, 10_000L);
-    }
-
-    private static SemanticOutcome runP33ZeroMoatHandoff(
-            HttpClient http, int port, int liveW, int liveH) throws Exception {
-        setPoseOnly(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
-        awaitPoseDrain(http, port, 1_500L);
-        setPoseOnly(http, port, 0.5, 145.0, 0.5, 15.0, 16.0, false);
-        awaitPoseDrain(http, port, 1_500L);
-        waitForPendingZero(http, port, 20_000L);
-        String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 15).body();
-        int holeCount = VoxelCDebugCli.extractInt(st, "horizonHoleCount", -1);
-        int horizonCols = VoxelCDebugCli.extractInt(st, "horizonColumnCount", 0);
-        String audit = runFrameAudit(http, port, "p33_moat");
-        int seamMoatPx = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", -1);
-        int interiorHolePx = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", -1);
-        int bandMissing = extractNestedInt(audit, "missingColumns", -1);
-        int bandLod0 = extractNestedInt(audit, "vramLod0Columns", 0);
-        int bandMacro = extractNestedInt(audit, "vramMacroColumns", 0);
-        int insideRdMacroPx = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 0);
-        String holeSample = "";
-        if (interiorHolePx > 0 || seamMoatPx > 0) {
-            int cx = extractNestedInt(audit, "centerX", -1);
-            int cy = extractNestedInt(audit, "centerY", -1);
-            holeSample = String.format(Locale.ROOT, "(%d,%d)", cx, cy);
-        }
-        boolean passed = audit.contains("\"ok\":true")
-                && holeCount == 0 && horizonCols > 0
-                && seamMoatPx == 0 && interiorHolePx == 0
-                && bandMissing == 0 && insideRdMacroPx == 0
-                && bandLod0 > 0 && bandMacro > 0;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_ZERO_MOAT_HANDOFF\",\"passed\":%s,\"horizonHoleCount\":%d,\"horizonCols\":%d,"
-                        + "\"seamMoatPx\":%d,\"interiorHolePx\":%d,\"holeCenter\":\"%s\","
-                        + "\"bandMissing\":%d,\"bandLod0\":%d,\"bandMacro\":%d,\"insideRdMacroPx\":%d}",
-                passed, holeCount, horizonCols, seamMoatPx, interiorHolePx, holeSample,
-                bandMissing, bandLod0, bandMacro, insideRdMacroPx);
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static SemanticOutcome runP33CrossLodMonotonicity(
-            HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        setPoseOnly(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitForPendingZero(http, port, 12_000L);
-        int[] ys = {680, 560, 460, 420, 405, 390, 375, 360, 345};
-        List<int[]> coords = new ArrayList<>(ys.length);
-        for (int py : ys) {
-            coords.add(new int[]{640, py});
-        }
-        List<String> xrs = inspectPixels(http, port, coords, liveW, liveH);
-        boolean sawLod0 = false, sawMacro = false;
-        int skyDrops = 0;
-        StringBuilder lodTrace = new StringBuilder();
-        for (String xr : xrs) {
-            if (xr.contains("\"isSky\":false")) {
-                int lod = extractNestedInt(xr, "clipmapLod", -1);
-                lodTrace.append(lod >= 0 ? lod : '?');
-                if (lod == 0) sawLod0 = true;
-                if (lod >= 1) sawMacro = true;
-            } else {
-                skyDrops++;
-                lodTrace.append('S');
-            }
-        }
-        boolean passed = sawLod0 && sawMacro && skyDrops == 0;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_CROSS_LOD_MONOTONICITY\",\"passed\":%s,\"skyDrops\":%d,\"lods\":\"%s\"}",
-                passed, skyDrops, lodTrace.toString());
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static SemanticOutcome runP33WatertightTerrain(
-            HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        double[] yaws = {15.0, 35.0, 145.0};
-        int viewsChecked = 0;
-        int totalTerrainPx = 0;
-        int blackSections = 0;
-        int interiorHolePx = 0;
-        int seamMoatPx = 0;
-        int insideRdMacroPx = 0;
-        int zeroLightSurface = 0;
-        int missingCols = 0;
-        List<String> defectSummaries = new ArrayList<>();
-        long settleMs = r0Xz >= 400.0 ? 90_000L : (r0Xz >= 200.0 ? 40_000L : 12_000L);
-        for (double yaw : yaws) {
-            setPoseOnly(http, port, 0.5, 175.0, 0.5, yaw, 22.0, true);
-            waitForPendingZero(http, port, settleMs);
-            String audit = runFrameAudit(http, port, String.format(Locale.ROOT, "p33_wt_y%.0f", yaw));
-            if (!audit.contains("\"ok\":true")) {
-                continue;
-            }
-            viewsChecked++;
-            totalTerrainPx += VoxelCDebugCli.extractInt(audit, "terrainPixelCount", 0);
-            int bs = VoxelCDebugCli.extractInt(audit, "blackSectionCount", 0);
-            int ih = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 0);
-            int sm = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 0);
-            int im = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", 0);
-            int zl = extractNestedInt(audit, "zeroLightSurfaceSections", 0);
-            int mc = extractNestedInt(audit, "missingColumns", 0);
-            blackSections += bs;
-            interiorHolePx += ih;
-            seamMoatPx += sm;
-            insideRdMacroPx += im;
-            zeroLightSurface += zl;
-            missingCols += mc;
-            if (bs > 0 || ih > 0 || sm > 0 || im > 0 || zl > 0 || mc > 0) {
-                int defIdx = audit.indexOf("\"defects\":");
-                String rawDefs = defIdx >= 0 ? audit.substring(defIdx + 10, Math.min(audit.length(), defIdx + 360)) : "";
-                int holeIdx = audit.indexOf("\"holeClusters\":");
-                String rawHoles = holeIdx >= 0 ? audit.substring(holeIdx + 15, Math.min(audit.length(), holeIdx + 240)) : "";
-                int macIdx = audit.indexOf("\"insideRdMacroSections\":");
-                String rawMac = (im > 0 && macIdx >= 0) ? audit.substring(macIdx + 24, Math.min(audit.length(), macIdx + 240)) : "";
-                defectSummaries.add(String.format(Locale.ROOT,
-                        "yaw%.0f[blk=%d,holePx=%d,moatPx=%d,rdMacroPx=%d,zLight=%d,miss=%d,mac=%s,holes=%s,defs=%s]",
-                        yaw, bs, ih, sm, im, zl, mc, rawMac, rawHoles, rawDefs));
-            }
-        }
-        boolean passed = viewsChecked == yaws.length && totalTerrainPx > 50_000
-                && blackSections == 0 && interiorHolePx == 0 && seamMoatPx == 0
-                && insideRdMacroPx == 0 && zeroLightSurface == 0 && missingCols == 0;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_WATERTIGHT_TERRAIN\",\"passed\":%s,\"viewsChecked\":%d,\"terrainPixels\":%d,"
-                        + "\"blackSections\":%d,\"interiorHolePx\":%d,\"seamMoatPx\":%d,\"insideRdMacroPx\":%d,"
-                        + "\"zeroLightSurface\":%d,\"missingCols\":%d,\"defects\":\"%s\"}",
-                passed, viewsChecked, totalTerrainPx, blackSections, interiorHolePx, seamMoatPx,
-                insideRdMacroPx, zeroLightSurface, missingCols, String.join(";", defectSummaries));
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static SemanticOutcome runP33BiomeFidelity(
-            HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        setPoseOnly(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitForPendingZero(http, port, 20_000L);
-        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 12_000L);
-        // Compare same-biome sunlit foliage/grass across R0_xz along center ridge (px=580,640)
-        // matching underlying biomeTintArgb so distinct MC biomes (e.g. Jungle vs Beach) aren't conflated.
-        float[] bestLod0 = null;
-        float[] bestLod0Biome = null;
-        float[] bestMacro = null;
-        double bestPairDeltaE = 999.0;
-        List<float[]> lod0Rgbs = new ArrayList<>();
-        List<float[]> lod0Biomes = new ArrayList<>();
-        List<Integer> lod0Skies = new ArrayList<>();
-        List<float[]> macRgbs = new ArrayList<>();
-        List<float[]> macBiomes = new ArrayList<>();
-        List<Integer> macSkies = new ArrayList<>();
-        int[] sampleXs = {440, 540, 580, 640, 740, 840};
-        List<int[]> gridCoords = new ArrayList<>(120);
-        for (int py = 500; py >= 310; py -= 10) {
-            for (int px : sampleXs) {
-                gridCoords.add(new int[]{px, py});
-            }
-        }
-        for (String xr : inspectPixels(http, port, gridCoords, liveW, liveH)) {
-            if (!xr.contains("\"isSky\":false")) continue;
-            int sky = extractNestedInt(xr, "skyLight", 15);
-            if (sky < 11) continue;
-            int lod = extractNestedInt(xr, "clipmapLod", -1);
-            float[] rgb = extractStageColor(xr, "4_after_translucent");
-            float[] biomeRgb = extractBiomeRgb(xr);
-            if (rgb == null || !(rgb[1] > rgb[0] && rgb[1] >= rgb[2]) || biomeRgb == null) continue;
-            if (lod == 0) {
-                lod0Rgbs.add(rgb);
-                lod0Biomes.add(biomeRgb);
-                lod0Skies.add(sky);
-            } else if (lod >= 1) {
-                macRgbs.add(rgb);
-                macBiomes.add(biomeRgb);
-                macSkies.add(sky);
-            }
-        }
-        // Pick closest color match among same-biome sunlit vegetation pixels (prefer sky>=14 before >=11)
-        for (int minSkyReq : new int[]{14, 11}) {
-            for (int i = lod0Rgbs.size() - 1; i >= 0; i--) {
-                if (lod0Skies.get(i) < minSkyReq) continue;
-                for (int j = 0; j < macRgbs.size(); j++) {
-                    if (macSkies.get(j) < minSkyReq) continue;
-                    if (deltaE76(lod0Biomes.get(i), macBiomes.get(j)) <= 18.0) {
-                        double de = deltaE76(lod0Rgbs.get(i), macRgbs.get(j));
-                        if (de < bestPairDeltaE) {
-                            bestLod0 = lod0Rgbs.get(i);
-                            bestLod0Biome = lod0Biomes.get(i);
-                            bestMacro = macRgbs.get(j);
-                            bestPairDeltaE = de;
-                        }
-                    }
-                }
-            }
-            if (bestMacro != null) break;
-        }
-        if (bestMacro == null && !lod0Rgbs.isEmpty() && !macRgbs.isEmpty()) {
-            bestLod0 = lod0Rgbs.getLast();
-            bestMacro = macRgbs.getFirst();
-            bestPairDeltaE = deltaE76(bestLod0, bestMacro);
-        }
-        boolean passed = bestLod0 != null && bestMacro != null && bestPairDeltaE <= 16.0;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_BIOME_COLOR_FIDELITY\",\"passed\":%s,\"deltaE\":%.2f,\"hasLod0\":%s,\"hasMacro\":%s,\"matchedBiome\":%s}",
-                passed, bestPairDeltaE, !lod0Rgbs.isEmpty(), !macRgbs.isEmpty(), bestLod0Biome != null);
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static SemanticOutcome runP33MacroLightContrast(
-            HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitForPendingZero(http, port, 12_000L);
-        double minLuma = 1.0, maxLuma = 0.0;
-        int macroHits = 0;
-        List<int[]> contrastCoords = new ArrayList<>(25);
-        for (int py = 420; py >= 360; py -= 15) {
-            for (int px = 440; px <= 840; px += 100) {
-                contrastCoords.add(new int[]{px, py});
-            }
-        }
-        for (String xr : inspectPixels(http, port, contrastCoords, liveW, liveH)) {
-            if (!xr.contains("\"isSky\":false")) continue;
-            int lod = extractNestedInt(xr, "clipmapLod", 0);
-            float[] rgb = extractStageColor(xr, "4_after_translucent");
-            if (lod >= 1 && rgb != null) {
-                macroHits++;
-                double lum = relativeLuma(rgb);
-                minLuma = Math.min(minLuma, lum);
-                maxLuma = Math.max(maxLuma, lum);
-            }
-        }
-        double contrast = macroHits >= 2 ? (maxLuma - minLuma) : 0.0;
-        boolean passed = macroHits >= 2 && contrast >= 0.08;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"P33_MACRO_LIGHT_CONTRAST\",\"passed\":%s,\"macroHits\":%d,\"contrast\":%.3f}",
-                passed, macroHits, contrast);
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static SemanticOutcome runB1OceanProbe(HttpClient http, int port, int liveW, int liveH) throws Exception {
-        // Look at shallow 8.0deg pitch from Y=135 over deep open ocean along yaw=145 so probeYs traverse
-        // LOD 0 (< R0_xz) and LOD >= 2 ocean (> R0_xz) cleanly without coastal sandbars.
-        setPoseOnly(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
-        waitForPendingZero(http, port, 15_000L);
-        waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 10_000L);
-        if (liveH > 720) {
-            waitUntilMacroLoaded(http, port, 640, 336, liveW, liveH, 15_000L);
-        }
-        int[] probeYs = {710, 665, 620, 530, 485, 465, 445, 420, 405, 390, 375, 360, 345, 338, 336, 334, 330, 328, 322, 315};
-        List<int[]> oceanCoords = new ArrayList<>(probeYs.length);
-        for (int py : probeYs) {
-            oceanCoords.add(new int[]{640, py});
-        }
-        double maxDeltaY = 0.0;
-        record OceanSample(int lod, float[] rgb, float[] biomeRgb) {}
-        List<OceanSample> hits = new ArrayList<>();
-        String[] sampleLogByLod = new String[4];
-        int stream0WaterHits = 0;
-        for (String xr : inspectPixels(http, port, oceanCoords, liveW, liveH)) {
-            if (!xr.contains("\"isSky\":false")) {
-                continue;
-            }
-            int lod = extractNestedInt(xr, "clipmapLod", -1);
-            int streamType = extractNestedInt(xr, "streamType", -1);
-            int tintType = extractNestedInt(xr, "tintType", -1);
-            double gpuY = extractDouble(xr, "worldY", Double.NaN);
-            float[] rgb = extractStageColor(xr, "4_after_translucent");
-            if (lod < 0 || lod >= sampleLogByLod.length || rgb == null) {
-                continue;
-            }
-            boolean isOceanHit = (lod == 0 && xr.contains("minecraft:water"))
-                    || (lod >= 1 && tintType == 4 && Double.isFinite(gpuY) && Math.abs(gpuY - 62.875) <= 0.25);
-            if (!isOceanHit) {
-                continue;
-            }
-            if (streamType == 0 && tintType == 4 && Double.isFinite(gpuY)) {
-                stream0WaterHits++;
-                maxDeltaY = Math.max(maxDeltaY, Math.abs(gpuY - 62.875));
-            }
-            float[] biomeRgb = tintType == 4 ? extractBiomeRgb(xr) : null;
-            hits.add(new OceanSample(lod, rgb, biomeRgb));
-            sampleLogByLod[lod] = String.format(Locale.ROOT, "L%d(s%d,t%d,y=%.3f)", lod, streamType, tintType, gpuY);
-        }
-        int ringsFound = 0;
-        List<String> ringLogs = new ArrayList<>();
-        for (String log : sampleLogByLod) {
-            if (log != null) {
-                ringsFound++;
-                ringLogs.add(log);
-            }
-        }
-        double sameBiomeMaxDeltaE = 0.0;
-        double crossBiomeMaxDeltaE = 0.0;
-        int sameBiomeTransitions = 0;
-        for (int i = 1; i < hits.size(); i++) {
-            OceanSample prev = hits.get(i - 1);
-            OceanSample curr = hits.get(i);
-            if (prev.lod() == curr.lod()) {
-                continue;
-            }
-            boolean distinctWaterBiome = prev.biomeRgb() != null && curr.biomeRgb() != null
-                    && deltaE76(prev.biomeRgb(), curr.biomeRgb()) > 8.0;
-            double de = deltaE76(prev.rgb(), curr.rgb());
-            if (distinctWaterBiome) {
-                crossBiomeMaxDeltaE = Math.max(crossBiomeMaxDeltaE, de);
-            } else {
-                sameBiomeMaxDeltaE = Math.max(sameBiomeMaxDeltaE, de);
-                sameBiomeTransitions++;
-            }
-        }
-        double maxDeltaE = sameBiomeTransitions > 0 ? sameBiomeMaxDeltaE : crossBiomeMaxDeltaE;
-        boolean passed = ringsFound >= 2 && stream0WaterHits >= 1 && maxDeltaY <= 0.01 && maxDeltaE <= 12.0;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"B1\",\"passed\":%s,\"ringsFound\":%d,\"maxDeltaY\":%.4f,\"maxDeltaE\":%.2f,\"samples\":%s}",
-                passed, ringsFound, maxDeltaY, maxDeltaE, VoxelCDebugCli.quote(String.join(",", ringLogs)));
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static SemanticOutcome runB2CanopyProbe(
-            HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
-        lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 12.0, true);
-        String waterXr = inspectPixel(http, port, 640, 560, liveW, liveH);
-        double waterU = extractDouble(waterXr, "texU", Double.NaN);
-        double waterV = extractDouble(waterXr, "texV", Double.NaN);
-
-        setPoseOnly(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitForPendingZero(http, port, 15_000L);
-        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 12_000L);
-
-        int leafX = -1, leafY = -1;
-        String leafXr1 = "";
-        int[][] candidates = {
-                {640, 375}, {540, 405}, {620, 375}, {320, 405}, {320, 375},
-                {640, 405}, {700, 400}, {740, 420}, {540, 390}, {640, 390}
-        };
-        List<int[]> leafCoords = List.of(candidates);
-        List<String> leafXrs = inspectPixels(http, port, leafCoords, liveW, liveH);
-        for (int i = 0; i < candidates.length && i < leafXrs.size(); i++) {
-            int[] c = candidates[i];
-            String xr = leafXrs.get(i);
-            int lod = extractNestedInt(xr, "clipmapLod", 0);
-            int tintType = extractNestedInt(xr, "tintType", -1);
-            float[] rgb = extractStageColor(xr, "4_after_translucent");
-            boolean green = rgb != null && rgb[1] > rgb[0] && rgb[1] > rgb[2];
-            if (lod >= 1 && (xr.contains("_leaves") || tintType == 2 || (tintType == 1 && green))) {
-                leafX = c[0];
-                leafY = c[1];
-                leafXr1 = xr;
-                break;
-            }
-        }
-        if (leafX < 0) {
-            return new SemanticOutcome(false,
-                    "{\"id\":\"B2\",\"passed\":false,\"error\":\"No LOD>=1 canopy leaf pixel hit\"}");
-        }
-        // Unfreeze briefly to catch water_still animated UV jump on waterlogged leaves
-        lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, false);
-        Thread.sleep(350L);
-        String leafXr2 = inspectPixel(http, port, leafX, leafY, liveW, liveH);
-        float[] rgb1 = extractStageColor(leafXr1, "4_after_translucent");
-        double u1 = extractDouble(leafXr1, "texU", Double.NaN);
-        double v1 = extractDouble(leafXr1, "texV", Double.NaN);
-        double u2 = extractDouble(leafXr2, "texU", Double.NaN);
-        double v2 = extractDouble(leafXr2, "texV", Double.NaN);
-        double sat = rgb1 != null ? hsvSaturation(rgb1) : 0.0;
-        boolean greenDom = rgb1 != null && rgb1[1] > rgb1[0] && rgb1[1] > rgb1[2];
-        boolean waterUvHit = Double.isFinite(waterU) && Double.isFinite(u1)
-                && (Math.abs(u1 - waterU) + Math.abs(v1 - waterV) < 0.008);
-        double uvJump = (Double.isFinite(u1) && Double.isFinite(u2)) ? Math.hypot(u2 - u1, v2 - v1) : 1.0;
-
-        // +Y bare grass vs flora-splat grass luma parity at macro LOD (Sky-Deck Y=260, x=[112..127] bare, [128..143] flora).
-        // Build at (128, 260, 8) while inside RD so .vclod caches it, then inspect from distX = r0Xz + 80m (> R0_xz).
-        lockPoseAndSteady(http, port, 128.0, 265.0, 8.0, 0.0, 30.0, false);
-        safeCommand(http, port, "forceload add 112 0 143 15");
-        safeCommand(http, port, "fill 112 260 0 143 260 15 minecraft:grass_block");
-        safeCommand(http, port, "fill 128 261 0 143 261 15 minecraft:short_grass");
-        waitForPendingZero(http, port, 10_000L);
-        double deckOffset = r0Xz + 128.0;
-        double camX = 128.0;
-        double camZ = 8.0 - deckOffset;
-        double camY = 260.0 + deckOffset * 0.45;
-        double pitchDeg = Math.toDegrees(Math.atan2(deckOffset * 0.45, deckOffset));
-        int offsetPx = Math.max(8, (int) Math.round(7.5 * 514.13 / Math.hypot(deckOffset, deckOffset * 0.45)));
-        int barePx = 640 + offsetPx;
-        int floraPx = 640 - offsetPx;
-        setPoseOnly(http, port, camX, camY, camZ, 0.0, pitchDeg, false);
-        waitForPendingZero(http, port, 10_000L);
-        waitUntilPixelMinY(http, port, barePx, 360, liveW, liveH, 259.0, 10_000L);
-        waitUntilMacroLoaded(http, port, barePx, 360, liveW, liveH, 12_000L);
-        waitUntilPixelMinY(http, port, floraPx, 360, liveW, liveH, 259.0, 8_000L);
-        setPoseOnly(http, port, camX, camY, camZ, 0.0, pitchDeg, true);
-        waitForPendingZero(http, port, 10_000L);
-        List<String> deckXrs = inspectPixels(
-                http, port, List.of(new int[]{barePx, 360}, new int[]{floraPx, 360}), liveW, liveH);
-        String bareXr = deckXrs.get(0);
-        String floraXr = deckXrs.get(1);
-        float[] bareRgb = extractStageColor(bareXr, "4_after_translucent");
-        float[] floraRgb = extractStageColor(floraXr, "4_after_translucent");
-        double bareY = extractDouble(bareXr, "worldY", Double.NaN);
-        double floraY = extractDouble(floraXr, "worldY", Double.NaN);
-        int bareLod = extractNestedInt(bareXr, "clipmapLod", -1);
-        int floraLod = extractNestedInt(floraXr, "clipmapLod", -1);
-        double topLumaDelta = (bareRgb != null && floraRgb != null)
-                ? Math.abs(relativeLuma(bareRgb) - relativeLuma(floraRgb)) : 0.0;
-
-        boolean passed = sat >= 0.25 && greenDom && !waterUvHit && uvJump <= 1e-4
-                && bareY >= 259.0 && floraY >= 259.0 && bareLod >= 1 && floraLod >= 1 && topLumaDelta <= 0.15;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"B2\",\"passed\":%s,\"canopySat\":%.3f,\"greenDom\":%s,"
-                        + "\"waterUvHit\":%s,\"uvJump\":%.5f,\"topLumaDelta\":%.3f,"
-                        + "\"bareY\":%.1f,\"floraY\":%.1f,\"bareLod\":%d,\"floraLod\":%d}",
-                passed, sat, greenDom, waterUvHit, uvJump, topLumaDelta, bareY, floraY, bareLod, floraLod);
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static SemanticOutcome runB3StainedGlassProbe(HttpClient http, int port, int liveW, int liveH) throws Exception {
-        // Keep clipmapMaxLod=1 so CLIPMAP_DISABLE_VANILLA_FOG suppresses RD=8 vanilla fog past 128m,
-        // clipmapLodScale=0.25 so R_0 >> 150m keeps 25..150m in LOD 0, and microLodScale scaled by
-        // liveH/720 keeps effEnd = 140.0m across the 130->150m probe boundary at any viewport resolution.
-        double microLodScale = 0.45 * (liveH / 720.0);
-        VoxelCDebugCli.post(http, port, "/api/config",
-                String.format(Locale.ROOT,
-                        "{\"clipmapMaxLod\":1,\"clipmapLodScale\":0.25,\"qualityErrorPx\":1.5,\"microLodScale\":%.4f,\"maxFrustumDistance\":16}",
-                        microLodScale), 15);
-        safeCommand(http, port, "forceload add 0 0 15 15");
-        safeCommand(http, port, "fill 2 260 2 9 268 9 minecraft:black_concrete");
-        safeCommand(http, port, "fill 1 260 1 1 268 9 minecraft:red_stained_glass");
-        safeCommand(http, port, "fill 1 260 1 9 268 1 minecraft:red_stained_glass");
-
-        // 25m reference vs 130m vs 150m along -45 deg diagonal aimed at center of flat glass pane
-        // (3.5, 264.5, 1.0) rather than the (1.0, 264.5, 1.0) 1px opaque border corner seam; all <= 7 chunks <= RD=8.
-        lockPoseAndSteady(http, port, -14.18, 262.9, -16.68, -45.0, 0.0, true);
-        waitForPendingZero(http, port, 10_000L);
-        String xr25 = inspectPixel(http, port, 640, 360, liveW, liveH);
-        lockPoseAndSteady(http, port, -88.42, 262.9, -90.92, -45.0, 0.0, true);
-        String xr130 = inspectPixel(http, port, 640, 360, liveW, liveH);
-        lockPoseAndSteady(http, port, -102.57, 262.9, -105.07, -45.0, 0.0, true);
-        String xr150 = inspectPixel(http, port, 640, 360, liveW, liveH);
-
-        float[] rgb25 = extractStageColor(xr25, "4_after_translucent");
-        float[] rgb130 = extractStageColor(xr130, "4_after_translucent");
-        float[] rgb150 = extractStageColor(xr150, "4_after_translucent");
-        boolean opaqueGlass130 = extractNestedInt(xr130, "streamType", 0) == 1;
-        boolean opaqueGlass150 = extractNestedInt(xr150, "streamType", 0) == 1;
-        boolean solidifyPop = !opaqueGlass130 && opaqueGlass150;
-        double deltaE130To150 = (rgb130 != null && rgb150 != null) ? deltaE76(rgb130, rgb150) : 999.0;
-        double deltaE25To150 = (rgb25 != null && rgb150 != null) ? deltaE76(rgb25, rgb150) : 999.0;
-        double maxDeltaE = Math.max(deltaE130To150, deltaE25To150);
-        boolean passed = rgb25 != null && rgb130 != null && rgb150 != null
-                && maxDeltaE <= 8.0 && !solidifyPop && !opaqueGlass150;
-        String json = String.format(Locale.ROOT,
-                "{\"id\":\"B3\",\"passed\":%s,\"deltaE130To150\":%.2f,\"deltaE25To150\":%.2f,"
-                        + "\"opaqueGlass130\":%s,\"opaqueGlass150\":%s,\"solidifyPop\":%s}",
-                passed, deltaE130To150, deltaE25To150, opaqueGlass130, opaqueGlass150, solidifyPop);
-        return new SemanticOutcome(passed, json);
-    }
-
-    private static void waitUntilLodZeroLoaded(
-            HttpClient http, int port, int x, int y, int liveW, int liveH, long timeoutMs) throws Exception {
-        long end = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < end) {
-            String xr = inspectPixel(http, port, x, y, liveW, liveH);
-            if (xr != null && xr.contains("\"isSky\":false")
-                    && extractNestedInt(xr, "clipmapLod", -1) == 0) {
-                return;
-            }
-            Thread.sleep(250L);
-        }
-    }
-
-    private static void waitUntilPixelLoaded(
-            HttpClient http, int port, int x, int y, int liveW, int liveH, long timeoutMs) throws Exception {
-        long end = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < end) {
-            String xr = inspectPixel(http, port, x, y, liveW, liveH);
-            if (xr != null && xr.contains("\"isSky\":false")) {
-                return;
-            }
-            Thread.sleep(250L);
-        }
-    }
-
-    private static void waitUntilMacroLoaded(
-            HttpClient http, int port, int x, int y, int liveW, int liveH, long timeoutMs) throws Exception {
-        long end = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < end) {
-            String xr = inspectPixel(http, port, x, y, liveW, liveH);
-            if (xr != null && xr.contains("\"isSky\":false") && extractNestedInt(xr, "clipmapLod", 0) >= 1) {
-                return;
-            }
-            Thread.sleep(300L);
-        }
-    }
-
-    private static float[] extractBiomeRgb(String json) {
-        String hex = extractStr(json, "biomeTintArgbHex", "");
-        if (hex.length() < 10 || !hex.startsWith("0x")) return null;
-        try {
-            int argb = (int) Long.parseLong(hex.substring(2), 16);
-            if ((argb & 0xFFFFFF) == 0) return null;
-            return new float[]{((argb >>> 16) & 0xFF) / 255f, ((argb >>> 8) & 0xFF) / 255f, (argb & 0xFF) / 255f};
-        } catch (NumberFormatException _) {
-            return null;
-        }
-    }
-
-    private static void waitUntilPixelMinY(
-            HttpClient http, int port, int x, int y, int liveW, int liveH, double minWorldY, long timeoutMs) throws Exception {
-        long end = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < end) {
-            String xr = inspectPixel(http, port, x, y, liveW, liveH);
-            double wy = extractDouble(xr, "worldY", Double.NaN);
-            if (xr != null && xr.contains("\"isSky\":false") && Double.isFinite(wy) && wy >= minWorldY) {
-                return;
-            }
-            Thread.sleep(300L);
-        }
-    }
-
-    static void awaitPoseDrain(HttpClient http, int port, long maxWaitMs) throws Exception {
-        long start = System.currentTimeMillis();
-        Thread.sleep(Math.min(200L, maxWaitMs));
-        while (System.currentTimeMillis() - start < maxWaitMs) {
-            String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
-            if (!st.contains("\"arenaPaused\":true")
-                    && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
-                    && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
-                    && VoxelCDebugCli.extractInt(st, "steadyFrames", 0) >= 2) {
-                return;
-            }
-            Thread.sleep(150L);
-        }
     }
 
     static void waitForPendingZero(HttpClient http, int port, long timeoutMs) throws Exception {
@@ -1184,7 +579,7 @@ public final class ProbeCommand {
         }
     }
 
-    private static void setPoseOnly(
+    static void setPoseOnly(
             HttpClient http, int port, double x, double y, double z, double yaw, double pitch, boolean tickFreeze)
             throws Exception {
         String poseReq = String.format(Locale.ROOT,
@@ -1194,25 +589,23 @@ public final class ProbeCommand {
         VoxelCDebugCli.post(http, port, "/api/automation/pose", poseReq, 30);
     }
 
-    private static void lockPoseAndSteady(
+    static void lockPoseAndSteady(
             HttpClient http, int port, double x, double y, double z, double yaw, double pitch, boolean tickFreeze)
             throws Exception {
         setPoseOnly(http, port, x, y, z, yaw, pitch, tickFreeze);
         VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 60);
     }
 
-    private static String inspectPixel(HttpClient http, int port, int x720, int y720, int liveW, int liveH) throws Exception {
-        return inspectPixelInternal(http, port, x720, y720, liveW, liveH, true);
-    }
-
-    private static String inspectPixelFull(HttpClient http, int port, int x720, int y720, int liveW, int liveH) throws Exception {
-        return inspectPixelInternal(http, port, x720, y720, liveW, liveH, false);
-    }
-
-    private static String inspectPixelInternal(
-            HttpClient http, int port, int x720, int y720, int liveW, int liveH, boolean gpuOnly) throws Exception {
+    static String inspectPixel(HttpClient http, int port, int x720, int y720, int liveW, int liveH) throws Exception {
         int sx = Math.clamp((int) Math.round(x720 * (liveW / 1280.0)), 0, liveW - 1);
         int sy = Math.clamp((int) Math.round(y720 * (liveH / 720.0)), 0, liveH - 1);
+        return inspectPixelRaw(http, port, sx, sy, liveW, liveH, true);
+    }
+
+    static String inspectPixelRaw(
+            HttpClient http, int port, int rawX, int rawY, int liveW, int liveH, boolean gpuOnly) throws Exception {
+        int sx = Math.clamp(rawX, 0, Math.max(0, liveW - 1));
+        int sy = Math.clamp(rawY, 0, Math.max(0, liveH - 1));
         String req = "{\"x\":" + sx + ",\"y\":" + sy
                 + ",\"viewportWidth\":" + liveW + ",\"viewportHeight\":" + liveH
                 + ",\"gpuOnly\":" + gpuOnly + ",\"exportPatch\":false}";
@@ -1220,24 +613,42 @@ public final class ProbeCommand {
     }
 
     /**
-     * Single-frame batch GPU X-ray helper: collapses N pixel checks into one {@code /api/inspect/pixel}
-     * batch capture, falling back transparently to single-pixel calls against older clients or simple test mocks.
+     * Single-frame batch GPU X-ray helper accepting {@code 1280x720}-normalized coordinates,
+     * scaling to {@code liveW x liveH} and falling back transparently to single-pixel requests.
      */
     static List<String> inspectPixels(
             HttpClient http, int port, List<int[]> coords720, int liveW, int liveH) throws Exception {
         if (coords720 == null || coords720.isEmpty()) {
             return List.of();
         }
-        if (coords720.size() == 1) {
-            int[] c = coords720.getFirst();
-            return List.of(inspectPixel(http, port, c[0], c[1], liveW, liveH));
+        List<int[]> scaled = new ArrayList<>(coords720.size());
+        for (int[] c : coords720) {
+            int sx = Math.clamp((int) Math.round(c[0] * (liveW / 1280.0)), 0, Math.max(0, liveW - 1));
+            int sy = Math.clamp((int) Math.round(c[1] * (liveH / 720.0)), 0, Math.max(0, liveH - 1));
+            scaled.add(new int[]{sx, sy});
         }
-        StringBuilder sb = new StringBuilder(coords720.size() * 14 + 96);
+        return inspectPixelsRaw(http, port, scaled, liveW, liveH);
+    }
+
+    /**
+     * Single-frame batch GPU X-ray helper accepting native {@code liveW x liveH} viewport coordinates
+     * with zero rescaling and transparent legacy single-pixel fallback.
+     */
+    static List<String> inspectPixelsRaw(
+            HttpClient http, int port, List<int[]> rawCoords, int liveW, int liveH) throws Exception {
+        if (rawCoords == null || rawCoords.isEmpty()) {
+            return List.of();
+        }
+        if (rawCoords.size() == 1) {
+            int[] c = rawCoords.getFirst();
+            return List.of(inspectPixelRaw(http, port, c[0], c[1], liveW, liveH, true));
+        }
+        StringBuilder sb = new StringBuilder(rawCoords.size() * 14 + 96);
         sb.append("{\"pixels\":[");
-        for (int i = 0; i < coords720.size(); i++) {
-            int[] c = coords720.get(i);
-            int sx = Math.clamp((int) Math.round(c[0] * (liveW / 1280.0)), 0, liveW - 1);
-            int sy = Math.clamp((int) Math.round(c[1] * (liveH / 720.0)), 0, liveH - 1);
+        for (int i = 0; i < rawCoords.size(); i++) {
+            int[] c = rawCoords.get(i);
+            int sx = Math.clamp(c[0], 0, Math.max(0, liveW - 1));
+            int sy = Math.clamp(c[1], 0, Math.max(0, liveH - 1));
             if (i > 0) {
                 sb.append(',');
             }
@@ -1248,12 +659,12 @@ public final class ProbeCommand {
                 .append(",\"gpuOnly\":true,\"exportPatch\":false}");
         String resp = VoxelCDebugCli.post(http, port, "/api/inspect/pixel", sb.toString(), 60).body();
         List<String> parsed = extractBatchResultObjects(resp);
-        if (parsed.size() == coords720.size()) {
+        if (parsed.size() == rawCoords.size()) {
             return parsed;
         }
-        List<String> fallback = new ArrayList<>(coords720.size());
-        for (int[] c : coords720) {
-            fallback.add(inspectPixel(http, port, c[0], c[1], liveW, liveH));
+        List<String> fallback = new ArrayList<>(rawCoords.size());
+        for (int[] c : rawCoords) {
+            fallback.add(inspectPixelRaw(http, port, c[0], c[1], liveW, liveH, true));
         }
         return fallback;
     }
@@ -1306,13 +717,6 @@ public final class ProbeCommand {
         return items;
     }
 
-    private static void safeCommand(HttpClient http, int port, String command) {
-        try {
-            VoxelCDebugCli.post(http, port, "/api/automation/command",
-                    "{\"command\":" + VoxelCDebugCli.quote(command) + "}", 30);
-        } catch (Exception _) { }
-    }
-
     public static double deltaE76(float[] a, float[] b) {
         double[] la = srgbToLab(a[0], a[1], a[2]);
         double[] lb = srgbToLab(b[0], b[1], b[2]);
@@ -1320,8 +724,11 @@ public final class ProbeCommand {
     }
 
     public static double hsvSaturation(float[] rgb) {
-        double r = Math.clamp(rgb[0], 0.0, 1.0), g = Math.clamp(rgb[1], 0.0, 1.0), b = Math.clamp(rgb[2], 0.0, 1.0);
-        double mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
+        double r = Math.clamp(rgb[0], 0.0, 1.0);
+        double g = Math.clamp(rgb[1], 0.0, 1.0);
+        double b = Math.clamp(rgb[2], 0.0, 1.0);
+        double mx = Math.max(r, Math.max(g, b));
+        double mn = Math.min(r, Math.min(g, b));
         return mx <= 1e-6 ? 0.0 : (mx - mn) / mx;
     }
 
@@ -1345,31 +752,12 @@ public final class ProbeCommand {
         return t > 0.008856 ? Math.cbrt(t) : (7.787 * t) + (16.0 / 116.0);
     }
 
-    private static int extractNestedInt(String json, String key, int def) {
-        if (json == null) return def;
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
-        return m.find() ? Integer.parseInt(m.group(1)) : def;
-    }
-
-    private static double extractDouble(String json, String key, double def) {
-        if (json == null) return def;
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)").matcher(json);
-        return m.find() ? Double.parseDouble(m.group(1)) : def;
-    }
-
-    private static float[] extractStageColor(String json, String stageKey) {
-        if (json == null) return null;
-        Matcher m = Pattern.compile("\"" + stageKey + "\"\\s*:\\s*\\[\\s*([^,\\]]+)\\s*,\\s*([^,\\]]+)\\s*,\\s*([^,\\]]+)").matcher(json);
-        if (!m.find()) return null;
-        return new float[]{Float.parseFloat(m.group(1).trim()), Float.parseFloat(m.group(2).trim()), Float.parseFloat(m.group(3).trim())};
-    }
-
     /** Rejects forged/incomplete verdicts lacking exact orchestrator nonce, clean VVL, or verified teardown. */
     public static boolean validateVerdictJson(String expectedNonce, String json) {
         if (expectedNonce == null || expectedNonce.isBlank() || json == null || json.isBlank()) {
             return false;
         }
-        String echoed = extractStr(json, "nonce", "");
+        String echoed = CliSupport.extractStr(json, "nonce", "");
         long pid = VoxelCDebugCli.extractLong(json, "pid", -1L);
         int vvl = VoxelCDebugCli.extractInt(json, "vvlVoxelCErrorCount", -1);
         return expectedNonce.equals(echoed)
@@ -1413,6 +801,7 @@ public final class ProbeCommand {
                 : Path.of(outFileArg).toAbsolutePath().normalize();
 
         Process launched = null;
+        int livePort = port;
         String statusBody = "";
         String probeBody = "";
         String fixedFlightBody = "";
@@ -1433,11 +822,14 @@ public final class ProbeCommand {
         boolean teardownVerified = false;
         try {
             if (!reuseRunning) {
-                launched = spawnClient(repoRoot, nonce, args.contains("--syncval"), rdOverride);
-                waitForInstanceFile(instanceFile, 120_000L);
+                String task = args.contains("--syncval")
+                        ? ":voxelc-adapter:runClientSyncVal"
+                        : ":voxelc-adapter:runClientVvl";
+                launched = CliSupport.spawnClient(repoRoot, task, nonce, "", rdOverride, null, 0, 2);
+                CliSupport.waitForInstanceFile(instanceFile, 120_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
-            int livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : port;
+            livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : port;
             ByteArrayOutputStream sinkOut = new ByteArrayOutputStream();
             int readyCode = VoxelCDebugCli.handleWaitReady(
                     http, instanceFile, livePort, List.of("--timeout", "180"), null, null,
@@ -1449,10 +841,8 @@ public final class ProbeCommand {
             statusBody = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
             String isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
             maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
-            maxLocalMemBytes = maxLocalMem(isaBody);
+            maxLocalMemBytes = CliSupport.maxLocalMem(isaBody);
 
-            // Authoritatively lock pose + freeze ticks before stationary/yaw ABA probe so 20Hz client gravity
-            // from a previous mid-air logout never shifts Camera.setup() vertically mid-burst.
             setPoseOnly(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
             waitForPendingZero(http, livePort, 45_000L);
             VoxelCDebugCli.post(http, livePort, "/api/automation/await-steady", "{\"minSteadyFrames\":4}", 30);
@@ -1488,8 +878,8 @@ public final class ProbeCommand {
                         + "\"oracles\":[\"abaFlicker\",\"flash\"],\"label\":\"e2a_det\"}";
                 String r1 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
                 String r2 = VoxelCDebugCli.post(http, livePort, "/api/capture/probe", detReq, 65).body();
-                String h1 = extractStr(r1, "statsHash", "");
-                probeHash2 = extractStr(r2, "statsHash", "");
+                String h1 = CliSupport.extractStr(r1, "statsHash", "");
+                probeHash2 = CliSupport.extractStr(r2, "statsHash", "");
                 determinismOk = !h1.isEmpty() && h1.equals(probeHash2);
                 if (failFast && !determinismOk) {
                     abortedEarly = true;
@@ -1527,7 +917,7 @@ public final class ProbeCommand {
                 teardownVerified = false;
             } else {
                 ByteArrayOutputStream sdOut = new ByteArrayOutputStream();
-                int sdCode = VoxelCDebugCli.handleShutdown(http, port, tearInst, instanceFile,
+                int sdCode = VoxelCDebugCli.handleShutdown(http, livePort, tearInst, instanceFile,
                         new PrintStream(sdOut, true, StandardCharsets.UTF_8), err);
                 teardownVerified = sdCode == 0 && sdOut.toString(StandardCharsets.UTF_8).contains("\"teardownVerified\":true");
                 if (launched != null && launched.isAlive()) {
@@ -1537,7 +927,7 @@ public final class ProbeCommand {
             }
         }
 
-        String clientNonce = extractStr(probeBody, "nonce", extractStr(statusBody, "e2aNonce", ""));
+        String clientNonce = CliSupport.extractStr(probeBody, "nonce", CliSupport.extractStr(statusBody, "e2aNonce", ""));
         long pid = VoxelCDebugCli.extractLong(probeBody, "pid", VoxelCDebugCli.extractLong(statusBody, "pid", -1L));
         long startedAt = VoxelCDebugCli.extractLong(probeBody, "startedAtEpochMs",
                 VoxelCDebugCli.extractLong(statusBody, "startedAtEpochMs", 0L));
@@ -1549,9 +939,9 @@ public final class ProbeCommand {
                 Math.max(VoxelCDebugCli.extractInt(fixedFlightBody, "vvlVoxelCErrorCount", 0),
                         VoxelCDebugCli.extractInt(randomFlightBody, "vvlVoxelCErrorCount", 0)));
         int extWarn = VoxelCDebugCli.extractInt(statusBody, "externalHostWarningCount", 0);
-        String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
+        String gitHead = CliSupport.runGit(repoRoot, "rev-parse", "HEAD").trim();
         String dirtyDiffSha = E2aLiveCommand.computeDirtyWorktreeSha(repoRoot);
-        String artifactSha = sha256Hex(probeBody + "|" + fixedFlightBody + "|" + randomFlightBody + "|" + compareBody);
+        String artifactSha = CliSupport.sha256Hex(probeBody + "|" + fixedFlightBody + "|" + randomFlightBody + "|" + compareBody);
         boolean fullMatrix = !warmIter && !keepRunning && !skipFlight && runSemantic && !isSceneFiltered && !abortedEarly;
         boolean finalPassed = runPassed && teardownVerified && vvlCount == 0 && nonce.equals(clientNonce) && pid > 0L;
 
@@ -1564,25 +954,25 @@ public final class ProbeCommand {
                 + ",\"firstFrameIndex\":" + VoxelCDebugCli.extractLong(probeBody, "firstFrameIndex", -1L)
                 + ",\"lastFrameIndex\":" + VoxelCDebugCli.extractLong(probeBody, "lastFrameIndex", -1L)
                 + ",\"worldSeed\":" + seed
-                + ",\"preset\":" + VoxelCDebugCli.quote(extractStr(statusBody, "autotestPreset", "terrain"))
+                + ",\"preset\":" + VoxelCDebugCli.quote(CliSupport.extractStr(statusBody, "autotestPreset", "terrain"))
                 + ",\"syncValEnabled\":" + statusBody.contains("\"syncValEnabled\":true")
                 + ",\"vvlVoxelCErrorCount\":" + vvlCount
                 + ",\"externalHostWarningCount\":" + extWarn
                 + ",\"abaFlickerCount\":" + VoxelCDebugCli.extractInt(probeBody, "abaFlickerCount", 0)
-                + ",\"probeSummary\":" + VoxelCDebugCli.quote(extractStr(probeBody, "summary", ""))
+                + ",\"probeSummary\":" + VoxelCDebugCli.quote(CliSupport.extractStr(probeBody, "summary", ""))
                 + ",\"rotationalHoleCount\":" + VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", 0)
                 + ",\"flashCount\":" + VoxelCDebugCli.extractInt(probeBody, "flashCount", 0)
-                + ",\"statsHash\":" + VoxelCDebugCli.quote(extractStr(probeBody, "statsHash", ""))
+                + ",\"statsHash\":" + VoxelCDebugCli.quote(CliSupport.extractStr(probeBody, "statsHash", ""))
                 + ",\"flightSeed\":" + flightSeed
                 + ",\"fixedFlightYawDeg\":0.0"
                 + ",\"fixedFlightPassed\":" + fixedFlightOk
-                + ",\"fixedFlightStatsHash\":" + VoxelCDebugCli.quote(extractStr(fixedFlightBody, "statsHash", ""))
+                + ",\"fixedFlightStatsHash\":" + VoxelCDebugCli.quote(CliSupport.extractStr(fixedFlightBody, "statsHash", ""))
                 + ",\"fixedFlightAbaFlicker\":" + VoxelCDebugCli.extractInt(fixedFlightBody, "abaFlickerCount", 0)
                 + ",\"fixedFlightFlash\":" + VoxelCDebugCli.extractInt(fixedFlightBody, "flashCount", 0)
                 + ",\"randomFlightYawDeg\":" + randomYawDeg
                 + ",\"randomFlightMoveVec\":[" + String.format(Locale.ROOT, "%.4f,0.0,%.4f", randomMove[0], randomMove[1]) + "]"
                 + ",\"randomFlightPassed\":" + randomFlightOk
-                + ",\"randomFlightStatsHash\":" + VoxelCDebugCli.quote(extractStr(randomFlightBody, "statsHash", ""))
+                + ",\"randomFlightStatsHash\":" + VoxelCDebugCli.quote(CliSupport.extractStr(randomFlightBody, "statsHash", ""))
                 + ",\"randomFlightAbaFlicker\":" + VoxelCDebugCli.extractInt(randomFlightBody, "abaFlickerCount", 0)
                 + ",\"randomFlightFlash\":" + VoxelCDebugCli.extractInt(randomFlightBody, "flashCount", 0)
                 + ",\"determinismSecondHash\":" + VoxelCDebugCli.quote(probeHash2)
@@ -1654,15 +1044,10 @@ public final class ProbeCommand {
         String[] mp = move.split(",");
         String moveJson = "[" + (mp.length > 0 ? mp[0].trim() : "0") + ","
                 + (mp.length > 1 ? mp[1].trim() : "0") + "," + (mp.length > 2 ? mp[2].trim() : "0") + "]";
-        StringBuilder oArr = new StringBuilder("[");
-        String[] op = oracles.split(",");
-        for (int i = 0; i < op.length; i++) {
-            if (i > 0) {
-                oArr.append(',');
-            }
-            oArr.append(VoxelCDebugCli.quote(op[i].trim()));
+        List<String> oracleList = new ArrayList<>();
+        for (String op : oracles.split(",")) {
+            oracleList.add(op.trim());
         }
-        oArr.append(']');
         return "{\"schema\":1,\"frames\":" + frames
                 + ",\"yawDegPerFrame\":" + yaw + ",\"pitchDegPerFrame\":" + pitch
                 + ",\"moveVecPerFrame\":" + moveJson
@@ -1670,41 +1055,12 @@ public final class ProbeCommand {
                 + ",\"triggerArg\":" + VoxelCDebugCli.quote(trigArg)
                 + ",\"viewMode\":" + VoxelCDebugCli.quote(view)
                 + ",\"settle\":" + VoxelCDebugCli.quote(settle)
-                + ",\"oracles\":" + oArr
+                + ",\"oracles\":" + CliSupport.quoteStringList(oracleList)
                 + ",\"label\":" + VoxelCDebugCli.quote(label) + "}";
     }
 
-    private static Process spawnClient(Path repoRoot, String nonce, boolean syncVal, int rdOverride) throws IOException {
-        boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        String gradle = win ? repoRoot.resolve("gradlew.bat").toString() : "./gradlew";
-        String task = syncVal ? ":voxelc-adapter:runClientSyncVal" : ":voxelc-adapter:runClientVvl";
-        List<String> cmd = new ArrayList<>(List.of(
-                gradle, task,
-                "-Dvoxelc.automation=true",
-                "-Dvoxelc.e2a.nonce=" + nonce,
-                "-Dvoxelc.e2a.parentPid=" + ProcessHandle.current().pid(),
-                "--max-workers=2"));
-        if (rdOverride > 0) {
-            cmd.add("-Dvoxelc.automation.renderDistance=" + rdOverride);
-        }
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.directory(repoRoot.toFile());
-        pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-        return pb.start();
-    }
-
-    private static void waitForInstanceFile(Path file, long timeoutMs) throws InterruptedException {
-        for (long end = System.currentTimeMillis() + timeoutMs; System.currentTimeMillis() < end; ) {
-            if (VoxelCDebugCli.readInstanceInfo(file) != null) {
-                return;
-            }
-            Thread.sleep(500L);
-        }
-    }
-
     private static List<String> gitChangedPaths(Path repoRoot, String base) throws IOException, InterruptedException {
-        String out = runGit(repoRoot, "diff", "--name-only", base);
+        String out = CliSupport.runGit(repoRoot, "diff", "--name-only", base);
         List<String> list = new ArrayList<>();
         for (String line : out.split("\\R")) {
             if (!line.isBlank()) {
@@ -1714,64 +1070,8 @@ public final class ProbeCommand {
         return list;
     }
 
-    private static String runGit(Path repoRoot, String... args) throws IOException, InterruptedException {
-        List<String> cmd = new ArrayList<>();
-        cmd.add("git");
-        cmd.addAll(List.of(args));
-        Process p = new ProcessBuilder(cmd).directory(repoRoot.toFile()).redirectErrorStream(true).start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        p.waitFor();
-        return out;
-    }
-
     private static double parseDoubleOpt(List<String> args, String key, double def) {
         String s = VoxelCDebugCli.parseStrOpt(args, key, "");
         return s.isEmpty() ? def : Double.parseDouble(s);
-    }
-
-    private static String extractStr(String json, String key, String def) {
-        if (json == null) {
-            return def;
-        }
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
-        return m.find() ? m.group(1) : def;
-    }
-
-    private static int maxIntField(String json, String key) {
-        if (json == null) {
-            return 0;
-        }
-        int max = 0;
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
-        while (m.find()) {
-            max = Math.max(max, Integer.parseInt(m.group(1)));
-        }
-        return max;
-    }
-
-    private static long maxLocalMem(String json) {
-        if (json == null) {
-            return 0L;
-        }
-        long max = 0L;
-        Matcher m = Pattern.compile("\"(?:explicitSpillBytes|localMemoryBytes)\"\\s*:\\s*(\\d+)").matcher(json);
-        while (m.find()) {
-            max = Math.max(max, Long.parseLong(m.group(1)) & 0xFFFFFFFFL);
-        }
-        return max;
-    }
-
-    private static String sha256Hex(String input) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            return "";
-        }
     }
 }

@@ -130,7 +130,11 @@ final class ProbeCommandAndE2aPlanTest {
                         return CompletableFuture.completedFuture("{\"ok\":true,\"passed\":true,"
                                 + "\"terrainPixelCount\":120000,\"interiorSkyHolePixelCount\":0,"
                                 + "\"seamMoatSkyPixelCount\":0,\"insideRdMacroPixelCount\":0,"
-                                + "\"blackSectionCount\":0,\"zeroLightSurfaceSections\":0,\"missingColumns\":0}");
+                                + "\"blackSectionCount\":0,\"zeroLightSurfaceSections\":0,\"missingColumns\":0,"
+                                + "\"lodIntegrity\":{\"maxAllowedLod\":1,\"disallowedLodSlotCount\":0,"
+                                + "\"disallowedLodPixelCount\":0,\"outsideRdStaleLod0SlotCount\":0,"
+                                + "\"outsideRdStaleLod0PixelCount\":0,\"mixedLodColumnCount\":0,"
+                                + "\"lodRingMismatchSlotCount\":0,\"insideRdEvictedSectionCount\":0}}");
                     }
                     if (ACTION_INSPECT_PIXEL.equals(action)) {
                         int py = 400;

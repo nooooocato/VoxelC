@@ -48,7 +48,9 @@ class LiveGpuCheckScriptTest {
         Path compiledDir = tempDir.resolve("compiled");
         Files.createDirectories(compiledDir);
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
-        assertEquals(0, javac.run(null, null, null, "-d", compiledDir.toAbsolutePath().toString(),
+        assertEquals(0, javac.run(null, null, null,
+                "-sourcepath", repoRoot.resolve("tools").toAbsolutePath().toString(),
+                "-d", compiledDir.toAbsolutePath().toString(),
                 script.toAbsolutePath().toString()), "LiveGpuCheck.java must compile cleanly");
 
         try (URLClassLoader loader = new URLClassLoader(

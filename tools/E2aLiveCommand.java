@@ -2,7 +2,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.http.HttpClient;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,8 +23,6 @@ import java.util.regex.Pattern;
  */
 public final class E2aLiveCommand {
 
-    private static final Pattern SAMPLE_PATTERN = Pattern.compile(
-            "\"frameIndex\":(\\d+).*?\"frameIntervalMs\":(null|[0-9.]+).*?\"cpuTotalMs\":([0-9.]+)");
     private static final Pattern VCLOD_CLOSE_PID_PATTERN = Pattern.compile(
             "VoxelC \\.vclod cache closed in ([0-9.]+) ms \\(pid=(\\d+),");
 
@@ -41,6 +38,25 @@ public final class E2aLiveCommand {
             List<String> args,
             PrintStream out,
             PrintStream err) throws Exception {
+        return handleE2aLive(http, port, inst, instanceFile, repoRoot, args, out, err, 100L, 1500L);
+    }
+
+    /** Package-private seam allowing fast deterministic unit tests to shrink per-step sleep intervals. */
+    static int handleE2aLive(
+            HttpClient http,
+            int port,
+            VoxelCDebugCli.InstanceInfo inst,
+            Path instanceFile,
+            Path repoRoot,
+            List<String> args,
+            PrintStream out,
+            PrintStream err,
+            long flightStepMs,
+            long settleCapMs) throws Exception {
+        long stepMs = Math.max(0L, flightStepMs);
+        long yawStepMs = stepMs == 0L ? 0L : Math.max(1L, (stepMs * 4L) / 5L);
+        long settleMs = Math.max(0L, settleCapMs);
+
         boolean reuseRunning = args.contains("--reuse-running");
         boolean keepRunning = args.contains("--keep-running");
         boolean perfCompat = args.contains("--perf-compat");
@@ -82,6 +98,7 @@ public final class E2aLiveCommand {
         int vvlErrors = 0;
         boolean semanticOk = true;
         boolean teardownVerified = false;
+        boolean strictArenaBreached = false;
         double exitFlushMs = -1.0;
         long clientPid = -1L;
         int livePort = port;
@@ -90,9 +107,10 @@ public final class E2aLiveCommand {
 
         try {
             if (!reuseRunning) {
-                launched = spawnLiveClient(
-                        repoRoot, nonce, size, rd, perfCompat, withVvl, Math.max(300, flightSeconds + 240));
-                waitForInstanceFile(instanceFile, 150_000L);
+                String task = withVvl ? ":voxelc-adapter:runClientVvl" : ":voxelc-adapter:runClientWithAgent";
+                launched = CliSupport.spawnClient(
+                        repoRoot, task, nonce, size, rd, perfCompat, Math.max(300, flightSeconds + 240), 1);
+                CliSupport.waitForInstanceFile(instanceFile, 150_000L);
             }
             VoxelCDebugCli.InstanceInfo liveInst = VoxelCDebugCli.readInstanceInfo(instanceFile);
             livePort = liveInst != null && liveInst.port() > 0 ? liveInst.port() : port;
@@ -120,13 +138,13 @@ public final class E2aLiveCommand {
                             "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":12.0,\"fov\":70,\"timeOfDay\":6000,\"weather\":\"clear\",\"tickFreeze\":false}",
                             x, y, z),
                     30);
-            awaitPoseSettled(http, livePort, 1500L);
-            long seg1SkipUpTo = queryLatestFrameIndex(http, livePort);
+            CliSupport.awaitPoseDrain(http, livePort, settleMs);
+            long seg1SkipUpTo = CliSupport.queryLatestMetricFrame(http, livePort);
 
             statusStart = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
             isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
             maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
-            maxLocalMemBytes = maxLocalMem(isaBody);
+            maxLocalMemBytes = CliSupport.maxLocalMem(isaBody);
             clientPid = VoxelCDebugCli.extractLong(statusStart, "pid", -1L);
 
             E2aLiveEvaluator.Thresholds preCheck = E2aLiveEvaluator.Thresholds.DEFAULT;
@@ -162,7 +180,7 @@ public final class E2aLiveCommand {
                             x, y, z, yaw);
                     VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
                     if ((i % 2) == 0) {
-                        pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
+                        CliSupport.pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
                     }
                     if (i > 0 && (i % 20) == 0) {
                         String midStatus = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 10).body();
@@ -180,11 +198,12 @@ public final class E2aLiveCommand {
                         if (strictArena && (anyArenaPaused || lod0EvictNow > lod0EvictStart)) {
                             err.println("[E2A_LIVE_FAST_FAIL] Arena pressure breach mid-flight (paused=" + anyArenaPaused
                                     + ", lod0Evict=" + (lod0EvictNow - lod0EvictStart) + ", peakGenPct=" + peakGenPoolPct + ")");
+                            strictArenaBreached = true;
                             midFlightAborted = true;
                             break;
                         }
                     }
-                    sleepRemainder(stepStart, 100L);
+                    sleepRemainder(stepStart, stepMs);
                 }
                 if (anyArenaPaused) {
                     err.println("[E2A_LIVE_ARENA_WARN] Arena admission paused during flight (peakGenPct=" + peakGenPoolPct + "%)");
@@ -199,8 +218,8 @@ public final class E2aLiveCommand {
                                 "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f,\"pitch\":10.0,\"tickFreeze\":false}",
                                 x, y, z, yaw);
                         VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                        pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
-                        sleepRemainder(stepStart, 80L);
+                        CliSupport.pollMetricsInto(http, livePort, seg1Samples, seg1SkipUpTo);
+                        sleepRemainder(stepStart, yawStepMs);
                     }
 
                     // Leg C: Teleport to Y=400 high-altitude open-sky, settle adaptively (excluded from steady metrics),
@@ -210,8 +229,8 @@ public final class E2aLiveCommand {
                                     "{\"x\":%.2f,\"y\":400.00,\"z\":%.2f,\"yaw\":35.0,\"pitch\":55.0,\"tickFreeze\":false}",
                                     x, z),
                             15);
-                    awaitPoseSettled(http, livePort, 1500L);
-                    long seg2SkipUpTo = queryLatestFrameIndex(http, livePort);
+                    CliSupport.awaitPoseDrain(http, livePort, settleMs);
+                    long seg2SkipUpTo = CliSupport.queryLatestMetricFrame(http, livePort);
                     for (int i = 1; i <= 29; i++) {
                         long stepStart = System.nanoTime();
                         double diveY = 400.0 - i * 10.0;
@@ -220,19 +239,24 @@ public final class E2aLiveCommand {
                                 "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":35.0,\"pitch\":%.2f,\"tickFreeze\":false}",
                                 x, diveY, z, pitch);
                         VoxelCDebugCli.post(http, livePort, "/api/automation/pose", pose, 15);
-                        pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
-                        sleepRemainder(stepStart, 100L);
+                        CliSupport.pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
+                        sleepRemainder(stepStart, stepMs);
                     }
 
-                    // Adaptive settle for horizon hole, VRAM & ISA inspection.
-                    awaitPoseSettled(http, livePort, 1500L);
-                    pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
+                    CliSupport.awaitPoseDrain(http, livePort, settleMs);
+                    CliSupport.pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
                 }
 
                 statusEnd = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
+                if (strictArena) {
+                    long lod0EvictEnd = VoxelCDebugCli.extractLong(statusEnd, "lod0PressureEvictionCount", lod0EvictStart);
+                    if (anyArenaPaused || statusEnd.contains("\"arenaPaused\":true") || lod0EvictEnd > lod0EvictStart) {
+                        strictArenaBreached = true;
+                    }
+                }
                 isaBody = VoxelCDebugCli.get(http, livePort, "/api/shader-isa", 20).body();
                 maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
-                maxLocalMemBytes = maxLocalMem(isaBody);
+                maxLocalMemBytes = CliSupport.maxLocalMem(isaBody);
                 vvlErrors = VoxelCDebugCli.extractInt(statusEnd, "vvlVoxelCErrorCount", 0);
 
                 if (!jfrOutArg.isBlank() && clientPid > 0L) {
@@ -301,45 +325,50 @@ public final class E2aLiveCommand {
         double rtP99Ms = E2aLiveEvaluator.computePercentileMs(rtMs, 0.99);
         double rtMaxMs = E2aLiveEvaluator.computeMaxMs(rtMs);
 
-        long t0 = extractLong(statusStart, "timestampNanos", 0L);
-        long t1 = extractLong(statusEnd, "timestampNanos", 0L);
+        long t0 = VoxelCDebugCli.extractLong(statusStart, "timestampNanos", 0L);
+        long t1 = VoxelCDebugCli.extractLong(statusEnd, "timestampNanos", 0L);
         double elapsedSec = Math.max(0.001, (t1 - t0) / 1_000_000_000.0);
-        long alloc0 = extractLong(statusStart, "totalAllocatedBytes", 0L);
-        long alloc1 = extractLong(statusEnd, "totalAllocatedBytes", 0L);
+        long alloc0 = VoxelCDebugCli.extractLong(statusStart, "totalAllocatedBytes", 0L);
+        long alloc1 = VoxelCDebugCli.extractLong(statusEnd, "totalAllocatedBytes", 0L);
         double jvmTotalAllocMBps = Math.max(0.0, (alloc1 - alloc0) / (1024.0 * 1024.0) / elapsedSec);
-        long vcAlloc0 = extractLong(statusStart, "voxelcClientAllocatedBytes", -1L);
-        long vcAlloc1 = extractLong(statusEnd, "voxelcClientAllocatedBytes", -1L);
+        long vcAlloc0 = VoxelCDebugCli.extractLong(statusStart, "voxelcClientAllocatedBytes", -1L);
+        long vcAlloc1 = VoxelCDebugCli.extractLong(statusEnd, "voxelcClientAllocatedBytes", -1L);
         double gcAllocMBps = (vcAlloc0 >= 0L && vcAlloc1 >= vcAlloc0)
                 ? Math.max(0.0, (vcAlloc1 - vcAlloc0) / (1024.0 * 1024.0) / elapsedSec)
                 : jvmTotalAllocMBps;
 
         long deltaGcCount = Math.max(0L,
-                extractLong(statusEnd, "gcCollectionCount", 0L) - extractLong(statusStart, "gcCollectionCount", 0L));
+                VoxelCDebugCli.extractLong(statusEnd, "gcCollectionCount", 0L)
+                        - VoxelCDebugCli.extractLong(statusStart, "gcCollectionCount", 0L));
         long deltaGcTimeMs = Math.max(0L,
-                extractLong(statusEnd, "gcCollectionTimeMs", 0L) - extractLong(statusStart, "gcCollectionTimeMs", 0L));
-        String gcName = extractStr(statusEnd, "gcName", "");
+                VoxelCDebugCli.extractLong(statusEnd, "gcCollectionTimeMs", 0L)
+                        - VoxelCDebugCli.extractLong(statusStart, "gcCollectionTimeMs", 0L));
+        String gcName = CliSupport.extractStr(statusEnd, "gcName", "");
         double voxelcAttributedOnePctLowFps = E2aLiveEvaluator.computeGcExcludedOnePercentLowFps(
                 frameMs, rtMs, null, deltaGcCount, deltaGcTimeMs, thresholds.voxelcSpikeAttributionRtMs());
 
         long deltaWritten = Math.max(0L,
-                extractLong(statusEnd, "vclodBytesWritten", 0L) - extractLong(statusStart, "vclodBytesWritten", 0L));
+                VoxelCDebugCli.extractLong(statusEnd, "vclodBytesWritten", 0L)
+                        - VoxelCDebugCli.extractLong(statusStart, "vclodBytesWritten", 0L));
         long deltaGen = Math.max(0L,
-                extractLong(statusEnd, "vclodBytesGenerated", 0L) - extractLong(statusStart, "vclodBytesGenerated", 0L));
+                VoxelCDebugCli.extractLong(statusEnd, "vclodBytesGenerated", 0L)
+                        - VoxelCDebugCli.extractLong(statusStart, "vclodBytesGenerated", 0L));
         double vclodWriteAmp = deltaGen > 0L ? ((double) deltaWritten / (double) deltaGen) : 0.0;
 
-        long vramUsedBytes = Math.max(0L, extractLong(statusEnd, "vramUsedBytes", 0L));
+        long vramUsedBytes = Math.max(0L, VoxelCDebugCli.extractLong(statusEnd, "vramUsedBytes", 0L));
         double vramUsedMiB = vramUsedBytes / (1024.0 * 1024.0);
         int horizonHoleCount = VoxelCDebugCli.extractInt(statusEnd, "horizonHoleCount", 0);
         int liveThreads = VoxelCDebugCli.extractInt(statusEnd, "liveThreadCount", 0);
         int vpW = VoxelCDebugCli.extractInt(statusEnd, "viewportWidth", 2560);
         int vpH = VoxelCDebugCli.extractInt(statusEnd, "viewportHeight", 1440);
-        boolean vvlEnabled = extractBool(statusEnd, "vvlEnabled", withVvl);
-        boolean debugAllocatorEnabled = extractBool(statusEnd, "debugAllocatorEnabled", withVvl);
+        boolean vvlEnabled = CliSupport.extractBool(statusEnd, "vvlEnabled", withVvl);
+        boolean debugAllocatorEnabled = CliSupport.extractBool(statusEnd, "debugAllocatorEnabled", withVvl);
         boolean perturbedByVvl = withVvl || vvlEnabled || debugAllocatorEnabled;
-        boolean enableVsync = extractBool(statusEnd, "enableVsync", false);
+        boolean enableVsync = CliSupport.extractBool(statusEnd, "enableVsync", false);
         int maxFps = VoxelCDebugCli.extractInt(statusEnd, "maxFps", 0);
-        String clientNonce = extractStr(statusEnd, "e2aNonce", extractStr(statusStart, "e2aNonce", ""));
-        String gitHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
+        String clientNonce = CliSupport.extractStr(statusEnd, "e2aNonce",
+                CliSupport.extractStr(statusStart, "e2aNonce", ""));
+        String gitHead = CliSupport.runGit(repoRoot, "rev-parse", "HEAD").trim();
         String dirtyDiffSha = computeDirtyWorktreeSha(repoRoot);
 
         E2aLiveEvaluator.LiveMetrics metrics = new E2aLiveEvaluator.LiveMetrics(
@@ -353,6 +382,14 @@ public final class E2aLiveCommand {
                 runSemantic, semanticOk, teardownVerified);
         E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
                 metrics, thresholds, nonce, gitHead, dirtyDiffSha);
+        if (strictArenaBreached) {
+            List<String> combinedFailed = new ArrayList<>(verdict.failedGates());
+            if (!combinedFailed.contains("strictArenaBreach")) {
+                combinedFailed.add("strictArenaBreach");
+            }
+            verdict = new E2aLiveEvaluator.Verdict(
+                    false, verdict.metrics(), List.copyOf(combinedFailed), verdict.diagnosticWarnings());
+        }
         String verdictJson = verdict.toJson();
 
         if (verdictPath.getParent() != null) {
@@ -388,23 +425,15 @@ public final class E2aLiveCommand {
             return 1;
         }
         String json = Files.readString(verdictPath, StandardCharsets.UTF_8);
-        String liveHead = runGit(repoRoot, "rev-parse", "HEAD").trim();
+        String liveHead = CliSupport.runGit(repoRoot, "rev-parse", "HEAD").trim();
         String liveDirtySha = computeDirtyWorktreeSha(repoRoot);
         List<String> failures = E2aLiveEvaluator.verifyVerdictJson(expectedNonce, liveHead, liveDirtySha, json);
         int samples = VoxelCDebugCli.extractInt(json, "sampleCount", 0);
         boolean ok = failures.isEmpty();
-        StringBuilder failuresJson = new StringBuilder("[");
-        for (int i = 0; i < failures.size(); i++) {
-            if (i > 0) {
-                failuresJson.append(',');
-            }
-            failuresJson.append(VoxelCDebugCli.quote(failures.get(i)));
-        }
-        failuresJson.append(']');
         out.println("{\"ok\":" + ok + ",\"verdictPath\":" + VoxelCDebugCli.quote(verdictPath.toString())
                 + ",\"gitHead\":" + VoxelCDebugCli.quote(liveHead)
                 + ",\"sampleCount\":" + samples
-                + ",\"failures\":" + failuresJson + "}");
+                + ",\"failures\":" + CliSupport.quoteStringList(failures) + "}");
         if (!ok) {
             err.println("[VERIFY_VERDICT_FAILED] Invalid/stale verdict: " + failures);
             return 1;
@@ -418,11 +447,11 @@ public final class E2aLiveCommand {
         try {
             if (Files.isRegularFile(sidecar)) {
                 String json = Files.readString(sidecar, StandardCharsets.UTF_8);
-                long filePid = extractLong(json, "pid", -1L);
+                long filePid = VoxelCDebugCli.extractLong(json, "pid", -1L);
                 if (expectedPid <= 0L || filePid == expectedPid) {
-                    Matcher m = Pattern.compile("\"exitFlushMs\"\\s*:\\s*([0-9.]+)").matcher(json);
-                    if (m.find()) {
-                        return Double.parseDouble(m.group(1));
+                    double v = CliSupport.extractDouble(json, "exitFlushMs", -1.0);
+                    if (v >= 0.0) {
+                        return v;
                     }
                 }
             }
@@ -450,48 +479,40 @@ public final class E2aLiveCommand {
 
     /** Hashes both tracked diff (`git diff HEAD`) and untracked files (`git status --porcelain`). */
     static String computeDirtyWorktreeSha(Path repoRoot) throws IOException, InterruptedException {
-        String trackedDiff = runGit(repoRoot, "diff", "HEAD");
-        String status = runGit(repoRoot, "status", "--porcelain", "--untracked-files=all");
-        return sha256Hex(trackedDiff + "\n--STATUS--\n" + status);
+        String trackedDiff = CliSupport.runGit(repoRoot, "diff", "HEAD");
+        String status = CliSupport.runGit(repoRoot, "status", "--porcelain", "--untracked-files=all");
+        return CliSupport.sha256Hex(trackedDiff + "\n--STATUS--\n" + status);
     }
 
-    private static long queryLatestFrameIndex(HttpClient http, int port) {
-        try {
-            HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/metrics", 10);
-            if (res.statusCode() != 200 || res.body() == null) {
-                return -1L;
-            }
-            long maxFi = -1L;
-            Matcher m = SAMPLE_PATTERN.matcher(res.body());
-            while (m.find()) {
-                maxFi = Math.max(maxFi, Long.parseLong(m.group(1)));
-            }
-            return maxFi;
-        } catch (Exception _) {
-            return -1L;
+    static String detectPreFlightHardFailure(
+            String statusJson,
+            boolean allowVvlDiagnostic,
+            int maxHotVgpr,
+            long maxLocalMemBytes,
+            E2aLiveEvaluator.Thresholds thresholds) {
+        boolean vvlOn = CliSupport.extractBool(statusJson, "vvlEnabled", false);
+        boolean dbgAlloc = CliSupport.extractBool(statusJson, "debugAllocatorEnabled", false);
+        if (!allowVvlDiagnostic && (vvlOn || dbgAlloc)) {
+            return "perturbedByVvl";
         }
-    }
-
-    private static void pollMetricsInto(HttpClient http, int port, Map<Long, double[]> out, long skipUpToFrame) {
-        try {
-            HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/metrics", 10);
-            if (res.statusCode() != 200 || res.body() == null) {
-                return;
-            }
-            Matcher m = SAMPLE_PATTERN.matcher(res.body());
-            while (m.find()) {
-                long fi = Long.parseLong(m.group(1));
-                if (fi <= skipUpToFrame) {
-                    continue;
-                }
-                String rawInterval = m.group(2);
-                double intervalMs = "null".equals(rawInterval) ? 0.0 : Double.parseDouble(rawInterval);
-                double cpuMs = Double.parseDouble(m.group(3));
-                out.putIfAbsent(fi, new double[]{intervalMs, cpuMs});
-            }
-        } catch (Exception _) {
-            // Transient poll hiccup ignored; moving-world flight continues.
+        if (CliSupport.extractBool(statusJson, "enableVsync", false)) {
+            return "enableVsync";
         }
+        int maxFps = VoxelCDebugCli.extractInt(statusJson, "maxFps", 0);
+        if (maxFps > 0 && maxFps < 260) {
+            return "maxFpsCapped(" + maxFps + ")";
+        }
+        int vvlErr = VoxelCDebugCli.extractInt(statusJson, "vvlVoxelCErrorCount", 0);
+        if (vvlErr > thresholds.maxVvlErrors()) {
+            return "vvlVoxelCErrorCount(" + vvlErr + ")";
+        }
+        if (maxHotVgpr > thresholds.maxHotVgpr()) {
+            return "maxHotVgpr(" + maxHotVgpr + ")";
+        }
+        if (maxLocalMemBytes > thresholds.maxLocalMemBytes()) {
+            return "localMemBytes(" + maxLocalMemBytes + ")";
+        }
+        return null;
     }
 
     private static int computeDroppedFrames(Map<Long, double[]> segmentSamples) {
@@ -506,27 +527,6 @@ public final class E2aLiveCommand {
         }
         long span = (maxFi - minFi) + 1L;
         return (int) Math.max(0L, span - segmentSamples.size());
-    }
-
-    private static Process spawnLiveClient(
-            Path repoRoot, String nonce, String size, int rd, boolean perfCompat, boolean useVvl, int ttlSec) throws IOException {
-        boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        String gradle = win ? repoRoot.resolve("gradlew.bat").toString() : "./gradlew";
-        String task = useVvl ? ":voxelc-adapter:runClientVvl" : ":voxelc-adapter:runClientWithAgent";
-        ProcessBuilder pb = new ProcessBuilder(
-                gradle, task,
-                "-Dvoxelc.automation=true",
-                "-Dvoxelc.automationSize=" + size,
-                "-Dvoxelc.automation.renderDistance=" + rd,
-                "-Dvoxelc.perfCompat=" + perfCompat,
-                "-Dvoxelc.e2a.nonce=" + nonce,
-                "-Dvoxelc.e2a.ttlSeconds=" + ttlSec,
-                "-Dvoxelc.e2a.parentPid=" + ProcessHandle.current().pid(),
-                "--max-workers=1");
-        pb.directory(repoRoot.toFile());
-        pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-        return pb.start();
     }
 
     private static void startJfr(long pid, PrintStream err) {
@@ -549,59 +549,10 @@ public final class E2aLiveCommand {
         }
     }
 
-    static String detectPreFlightHardFailure(
-            String statusJson,
-            boolean allowVvlDiagnostic,
-            int maxHotVgpr,
-            long maxLocalMemBytes,
-            E2aLiveEvaluator.Thresholds thresholds) {
-        boolean vvlOn = extractBool(statusJson, "vvlEnabled", false);
-        boolean dbgAlloc = extractBool(statusJson, "debugAllocatorEnabled", false);
-        if (!allowVvlDiagnostic && (vvlOn || dbgAlloc)) {
-            return "perturbedByVvl";
-        }
-        if (extractBool(statusJson, "enableVsync", false)) {
-            return "enableVsync";
-        }
-        int maxFps = VoxelCDebugCli.extractInt(statusJson, "maxFps", 0);
-        if (maxFps > 0 && maxFps < 260) {
-            return "maxFpsCapped(" + maxFps + ")";
-        }
-        int vvlErr = VoxelCDebugCli.extractInt(statusJson, "vvlVoxelCErrorCount", 0);
-        if (vvlErr > thresholds.maxVvlErrors()) {
-            return "vvlVoxelCErrorCount(" + vvlErr + ")";
-        }
-        if (maxHotVgpr > thresholds.maxHotVgpr()) {
-            return "maxHotVgpr(" + maxHotVgpr + ")";
-        }
-        if (maxLocalMemBytes > thresholds.maxLocalMemBytes()) {
-            return "localMemBytes(" + maxLocalMemBytes + ")";
-        }
-        return null;
-    }
-
-    private static void awaitPoseSettled(HttpClient http, int port, long maxWaitMs) throws InterruptedException {
-        long start = System.currentTimeMillis();
-        Thread.sleep(Math.min(200L, maxWaitMs));
-        while (System.currentTimeMillis() - start < maxWaitMs) {
-            try {
-                HttpResponse<String> res = VoxelCDebugCli.get(http, port, "/api/automation/status", 5);
-                String st = res.body();
-                if (res.statusCode() == 200 && st != null
-                        && !st.contains("\"arenaPaused\":true")
-                        && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
-                        && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
-                        && VoxelCDebugCli.extractInt(st, "steadyFrames", 0) >= 2) {
-                    return;
-                }
-            } catch (Exception _) {
-                // Keep waiting up to maxWaitMs cap
-            }
-            Thread.sleep(120L);
-        }
-    }
-
     private static void sleepRemainder(long startNs, long targetMs) throws InterruptedException {
+        if (targetMs <= 0L) {
+            return;
+        }
         long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
         if (elapsedMs < targetMs) {
             Thread.sleep(targetMs - elapsedMs);
@@ -610,72 +561,7 @@ public final class E2aLiveCommand {
 
     private static String readLiveNonce(HttpClient http, int port) {
         try {
-            return extractStr(VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body(), "e2aNonce", "");
-        } catch (Exception _) {
-            return "";
-        }
-    }
-
-    private static void waitForInstanceFile(Path file, long timeoutMs) throws InterruptedException {
-        for (long end = System.currentTimeMillis() + timeoutMs; System.currentTimeMillis() < end; ) {
-            if (VoxelCDebugCli.readInstanceInfo(file) != null) {
-                return;
-            }
-            Thread.sleep(500L);
-        }
-    }
-
-    private static String runGit(Path repoRoot, String... args) throws IOException, InterruptedException {
-        List<String> cmd = new ArrayList<>();
-        cmd.add("git");
-        cmd.add("--no-optional-locks");
-        cmd.addAll(List.of(args));
-        Process p = new ProcessBuilder(cmd)
-                .directory(repoRoot.toFile())
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        p.waitFor();
-        return out;
-    }
-
-    private static String extractStr(String json, String key, String def) {
-        if (json == null) return def;
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
-        return m.find() ? m.group(1) : def;
-    }
-
-    private static boolean extractBool(String json, String key, boolean def) {
-        if (json == null) return def;
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(true|false)").matcher(json);
-        return m.find() ? Boolean.parseBoolean(m.group(1)) : def;
-    }
-
-    private static long extractLong(String json, String key, long def) {
-        if (json == null) return def;
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
-        return m.find() ? Long.parseLong(m.group(1)) : def;
-    }
-
-    private static long maxLocalMem(String json) {
-        if (json == null) return 0L;
-        long max = 0L;
-        Matcher m = Pattern.compile("\"(?:explicitSpillBytes|localMemoryBytes)\"\\s*:\\s*(\\d+)").matcher(json);
-        while (m.find()) {
-            max = Math.max(max, Long.parseLong(m.group(1)) & 0xFFFFFFFFL);
-        }
-        return max;
-    }
-
-    private static String sha256Hex(String input) {
-        try {
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                sb.append(String.format(Locale.ROOT, "%02x", b & 0xFF));
-            }
-            return sb.toString();
+            return CliSupport.extractStr(VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body(), "e2aNonce", "");
         } catch (Exception _) {
             return "";
         }

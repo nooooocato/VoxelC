@@ -75,7 +75,8 @@ public final class ClipmapLodManager {
         this.camY = camY;
         this.camZ = camZ;
         this.maxLod = Math.clamp(config.getInt(ConfigKey.CLIPMAP_MAX_LOD), 0, CASCADE_COUNT - 1);
-        this.maxHorizontalRadiusBlocks = Math.max(32.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
+        this.maxHorizontalRadiusBlocks = Math.max(
+                32.0f, LodParameterSolver.effectiveHorizonDistanceChunks(config) * 16.0f);
         if (observedTerrainMaxY >= observedTerrainMinY) {
             this.terrainMinY = observedTerrainMinY;
             this.terrainMaxY = observedTerrainMaxY;

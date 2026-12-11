@@ -81,6 +81,8 @@ final class U1cCoreShaderContractsTest {
                 "blit_voxel.slang must compute clamped physical-meter meterCell");
         assertTrue(blitVoxel.contains("select(isMacroWater, 3.0"),
                 "blit_voxel.slang must clamp water porAo branchlessly via select(isMacroWater, 3.0, ...)");
+        assertTrue(blitVoxel.contains("- int3(0, int(floorSkirtMeters), 0)"),
+                "blit_voxel.slang must subtract floorSkirtMeters from localMeter.y on skirted macro side faces");
 
         CompiledArtifact compiled = compiler.compile(CompileRequest.classpath(
                 "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

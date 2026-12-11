@@ -289,7 +289,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let dstDx = basis.stSign * dtiledDx;
     let dstDy = basis.stSign * dtiledDy;
 
-    let localMeter = (int3(pos) << int(sectionLod)) + int3(basis.tU * meterCell.x + basis.tV * meterCell.y);
+    let localMeter = (int3(pos) << int(sectionLod))
+        + int3(basis.tU * meterCell.x + basis.tV * meterCell.y)
+        - int3(0, int(floorSkirtMeters), 0);
     let localVoxel = clamp(localMeter >> int(sectionLod), int3(0, 0, 0), int3(15, 15, 15));
     let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
     let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);

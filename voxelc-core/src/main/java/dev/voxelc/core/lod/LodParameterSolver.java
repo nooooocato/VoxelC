@@ -53,6 +53,21 @@ public final class LodParameterSolver {
         return Math.clamp(config.getFloat(ConfigKey.SAMPLER_MIP_LOD_BIAS), -2.0f, 2.0f);
     }
 
+    /**
+     * Resolves the effective Clipmap horizon radius in chunks, honoring {@link ConfigKey#HORIZON_MAX_DISTANCE}
+     * whenever explicitly configured (or at defaults) while preserving backward compatibility when callers
+     * override only {@link ConfigKey#MAX_FRUSTUM_DISTANCE}.
+     */
+    public static int effectiveHorizonDistanceChunks(ConfigTable config) {
+        if (config.sourceLayer(ConfigKey.HORIZON_MAX_DISTANCE) > ConfigKey.LAYER_BUILTIN) {
+            return config.getInt(ConfigKey.HORIZON_MAX_DISTANCE);
+        }
+        if (config.sourceLayer(ConfigKey.MAX_FRUSTUM_DISTANCE) > ConfigKey.LAYER_BUILTIN) {
+            return config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
+        }
+        return config.getInt(ConfigKey.HORIZON_MAX_DISTANCE);
+    }
+
     /** Returns clamped Tier A {@code VkSamplerCreateInfo.maxAnisotropy} ({@code 1..16}) from {@code config}. */
     public static int solveSamplerMaxAnisotropy(ConfigTable config) {
         return Math.clamp(config.getInt(ConfigKey.SAMPLER_MAX_ANISOTROPY), 1, 16);
@@ -92,7 +107,7 @@ public final class LodParameterSolver {
         float fy = focalPixelsY(viewportHeight, absProjM11);
         float epsPx = Math.max(0.25f, config.getFloat(ConfigKey.QUALITY_ERROR_PX));
         float kMacro = Math.max(0.25f, config.getFloat(ConfigKey.CLIPMAP_LOD_SCALE));
-        float rMax = Math.max(32.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
+        float rMax = Math.max(32.0f, effectiveHorizonDistanceChunks(config) * 16.0f);
         int maxLod = Math.clamp(config.getInt(ConfigKey.CLIPMAP_MAX_LOD), 0, CLIPMAP_CASCADE_COUNT - 1);
 
         if (maxLod == 0) {

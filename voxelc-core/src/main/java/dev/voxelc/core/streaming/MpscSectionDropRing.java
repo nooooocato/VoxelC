@@ -43,7 +43,6 @@ public final class MpscSectionDropRing {
     private final long[] generations = new long[CAPACITY];
     private final int[] payloads = new int[CAPACITY];
     private final ConcurrentLinkedQueue<OverflowEvent> overflow = new ConcurrentLinkedQueue<>();
-    private volatile boolean hasOverflow;
     private long head;
 
     public MpscSectionDropRing() {
@@ -85,7 +84,6 @@ public final class MpscSectionDropRing {
                 }
             } else if (diff < 0L) {
                 overflow.offer(new OverflowEvent(kind, nodeKey, epoch, generation, payload));
-                hasOverflow = true;
                 return;
             }
         }
@@ -95,7 +93,7 @@ public final class MpscSectionDropRing {
     public boolean hasPending() {
         long h = head;
         int pos = (int) (h & MASK);
-        return hasOverflow || seq.getAcquire(pos) == h + 1L;
+        return !overflow.isEmpty() || seq.getAcquire(pos) == h + 1L;
     }
 
     /** Drains pending events to a drop-only consumer (ignoring non-drop events). */
@@ -126,7 +124,7 @@ public final class MpscSectionDropRing {
             consumer.accept(kind, k, ep, gen, pay);
             drained++;
         }
-        if (hasOverflow) {
+        if (!overflow.isEmpty()) {
             OverflowEvent event;
             while ((event = overflow.poll()) != null) {
                 consumer.accept(
@@ -136,9 +134,6 @@ public final class MpscSectionDropRing {
                         event.generation(),
                         event.payload());
                 drained++;
-            }
-            if (overflow.isEmpty()) {
-                hasOverflow = false;
             }
         }
         return drained;

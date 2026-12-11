@@ -125,6 +125,26 @@ final class LodParameterSolverTest {
     }
 
     @Test
+    void horizonMaxDistanceDecouplesHorizonRadiusFromMaxFrustumDistance() {
+        ConfigTable cfg = ConfigTable.defaults();
+        assertEquals(256, LodParameterSolver.effectiveHorizonDistanceChunks(cfg),
+                "Builtin defaults must resolve HORIZON_MAX_DISTANCE=256");
+
+        // Setting only MAX_FRUSTUM_DISTANCE preserves legacy solver/test behavior.
+        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 48, ConfigKey.LAYER_SESSION);
+        assertEquals(48, LodParameterSolver.effectiveHorizonDistanceChunks(cfg));
+
+        // Explicit HORIZON_MAX_DISTANCE decouples Clipmap horizon from live MAX_FRUSTUM_DISTANCE.
+        cfg.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 512, ConfigKey.LAYER_SESSION);
+        assertEquals(512, LodParameterSolver.effectiveHorizonDistanceChunks(cfg));
+
+        ClipmapLodManager mgr = new ClipmapLodManager();
+        mgr.updateFrame(cfg, 1440, FrameUniformsLayout.REFERENCE_FOCAL_P11, 0.0, 96.0, 0.0, -64, 320, 12);
+        assertEquals(512.0f * 16.0f, mgr.maxHorizontalRadiusBlocks(), 1e-3f);
+        assertEquals(512.0f * 16.0f, mgr.ringOuterRadiusBlocks(3), 1e-3f);
+    }
+
+    @Test
     @Tag("integration")
     void solveCallsAllocateZeroHeapBytesInSteadyState() {
         ConfigTable cfg = ConfigTable.defaults();

@@ -1,5 +1,6 @@
 package dev.voxelc.core.streaming;
 
+import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -45,6 +46,7 @@ final class SeqlockedPrimitiveMap {
     void put(long key, int value) {
         long s = writeSeq.getPlain();
         writeSeq.setRelease(s + 1L);
+        VarHandle.storeStoreFence();
         try {
             int idx = findOrInsertSlot(key);
             table.values[idx] = value;
@@ -63,18 +65,18 @@ final class SeqlockedPrimitiveMap {
             BucketArrays t = table;
             int slot = findSlot(t, key);
             int res = slot >= 0 ? t.values[slot] : defaultValue;
-            if (s1 == writeSeq.getAcquire()) {
+            VarHandle.loadLoadFence();
+            if (s1 == writeSeq.getOpaque()) {
                 return res;
             }
         }
-        BucketArrays t = table;
-        int slot = findSlot(t, key);
-        return slot >= 0 ? t.values[slot] : defaultValue;
+        return defaultValue;
     }
 
     void remove(long key) {
         long s = writeSeq.getPlain();
         writeSeq.setRelease(s + 1L);
+        VarHandle.storeStoreFence();
         try {
             BucketArrays t = table;
             int idx = findSlot(t, key);
@@ -92,6 +94,7 @@ final class SeqlockedPrimitiveMap {
     void clear() {
         long s = writeSeq.getPlain();
         writeSeq.setRelease(s + 1L);
+        VarHandle.storeStoreFence();
         try {
             BucketArrays t = table;
             Arrays.fill(t.occupancy, SLOT_EMPTY);

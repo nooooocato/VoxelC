@@ -298,4 +298,29 @@ final class CowSnapshotAndStreamingBridgeTest {
         assertEquals(dev.voxelc.core.streaming.WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y,
                 CowSectionStreamDriver.resolveTopNonAirSy(new net.minecraft.world.level.chunk.LevelChunkSection[0], -4));
     }
+
+    @Test
+    void cowSectionStreamDriverPublishesOctantOpacityUsingNodeKeyNotVclodKey() throws Exception {
+        String driverSrc = Files.readString(Path.of(
+                "src/client/java/dev/voxelc/adapter/world/CowSectionStreamDriver.java"));
+        assertFalse(java.util.regex.Pattern.compile("publishOctantFullOpaque8\\s*\\(\\s*vclodKey")
+                        .matcher(driverSrc).find(),
+                "CowSectionStreamDriver must pass 55-bit NodeKey (never V4 vclodKey) to publishOctantFullOpaque8");
+
+        WorldSectionResidencyTable table = new WorldSectionResidencyTable();
+        long nodeKey = NodeKey.packLod0(-3, -2, 7);
+        long v4Key = dev.voxelc.core.lod.VclodCodec.packV4SectionKey(-3, -2, 7);
+        assertFalse(nodeKey == v4Key, "Non-origin NodeKey and V4 sectionKey have distinct bit layouts");
+        table.markSectionDirty(nodeKey, WorldSectionResidencyTable.DIRTY_GEO);
+        long gen = table.markInFlight(nodeKey);
+
+        // Publishing with V4 key is silently dropped; publishing with NodeKey populates octantOpaqueTable!
+        table.publishOctantFullOpaque8(v4Key, table.worldEpoch(), gen, (byte) 0xFF);
+        table.drainPendingWorkerEvents();
+        assertEquals(0, CowSectionStreamDriver.readNeighborOctantMask(table, -3, -2, 7));
+
+        table.publishOctantFullOpaque8(nodeKey, table.worldEpoch(), gen, (byte) 0xFF);
+        table.drainPendingWorkerEvents();
+        assertEquals(0xFF, CowSectionStreamDriver.readNeighborOctantMask(table, -3, -2, 7));
+    }
 }

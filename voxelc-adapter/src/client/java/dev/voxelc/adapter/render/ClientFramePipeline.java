@@ -630,6 +630,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                 vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
                 horizonStreamer.beginFrame(frameIndex);
                 int maxFrustumDist = Math.max(liveRdChunks, controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+                int horizonMaxDist = Math.max(
+                        liveRdChunks,
+                        dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
                 boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
                 if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
                     streamDriver.pumpMainThreadSnapshots(
@@ -669,7 +672,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                     horizonStreamer.pumpOutOfRdHorizon(
                             mc.level, camFrame.camPosX(), camFrame.camPosZ(),
                             camFrame.forwardX(), camFrame.forwardZ(), velX, velZ, liveRdChunks,
-                            maxFrustumDist,
+                            horizonMaxDist,
                             gpuSession.clipmapLodManager().policyTable().clampActiveLod(
                                     controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD)),
                             gpuSession.clipmapLodManager(), terrainCoordinator,
@@ -1286,7 +1289,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
         horizonStreamer.onLiveChunkUnloading(
                 level, chunk, horizonEnabled, camX, camY, camZ,
-                controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+                dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()),
                 gpuSession.clipmapLodManager().policyTable().clampActiveLod(
                         controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD)),
                 gpuSession.clipmapLodManager(), streamDriver, terrainCoordinator, sectionCompileHooks,
@@ -1396,7 +1399,9 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     private void updateCoordinatorCameraState(RenderpearlCameraExtractor.CapturedCameraFrame camFrame) {
         if (camFrame != null) {
-            int maxFrustum = controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE);
+            int maxFrustum = Math.max(
+                    controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
+                    dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
             terrainCoordinator.updateCameraState(
                     Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
                     Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),

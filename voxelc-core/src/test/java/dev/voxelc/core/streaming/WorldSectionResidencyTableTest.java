@@ -242,4 +242,27 @@ final class WorldSectionResidencyTableTest {
         assertEquals(SectionSourceKind.VCLOD_CACHE, submittedSources.getFirst());
         assertFalse(submittedSources.contains(SectionSourceKind.LIVE_WORLD));
     }
+
+    @Test
+    void mpscOverflowDrainsAllEventsWithoutLostWakeupAcrossRepeatedBursts() {
+        MpscSectionDropRing ring = new MpscSectionDropRing();
+        int totalEvents = 9_000; // Exceeds 8,192 bounded ring capacity to exercise overflow queue.
+        for (int i = 0; i < totalEvents; i++) {
+            ring.offerOctantOpaque(NodeKey.packLod0(i, 4, -2), 1L, i + 1L, (byte) 0xFF);
+        }
+        assertTrue(ring.hasPending(), "Overflowed ring must report pending events");
+        int[] drained = {0};
+        ring.drainEvents((_, _, _, _, _) -> drained[0]++);
+        assertEquals(totalEvents, drained[0], "All ring + overflow events must drain without loss");
+        assertFalse(ring.hasPending(), "Empty ring + overflow must report no pending events");
+
+        // Second overflow burst after draining to empty must still be observed immediately.
+        for (int i = 0; i < totalEvents; i++) {
+            ring.offer(NodeKey.packLod0(i, 0, 1), 1L, WorldSectionResidencyTable.DIRTY_GEO);
+        }
+        assertTrue(ring.hasPending());
+        int second = ring.drain((_, _, _) -> {});
+        assertEquals(totalEvents, second);
+        assertFalse(ring.hasPending());
+    }
 }

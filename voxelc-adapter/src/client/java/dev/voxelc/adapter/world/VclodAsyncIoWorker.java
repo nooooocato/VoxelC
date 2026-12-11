@@ -111,7 +111,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         if (workerThread.isAlive()) {
             workerThread.interrupt();
             try {
-                workerThread.join(25L);
+                workerThread.join(100L);
             } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
             }

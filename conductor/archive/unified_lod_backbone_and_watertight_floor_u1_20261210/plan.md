@@ -78,3 +78,11 @@
   - [x] Run Lane-3 `runClientSyncVal` (`0` `VoxelC::*` `SYNC-*` hazards on `8636fba3`, `0` sync/shader/RenderGraph diffs to `HEAD`) and Lane-4 VVL-free `e2a-live --mode warm` + `verify-verdict` (`PASS`, `2560x1440`, `RD=12`, 3059 frames: `rtVoxelCP99Ms=1.293 ms <= 1.5 ms`, `voxelcAttributedSpikesOver50Ms=0`, `onePercentLowFps=51.31 / voxelcAttributed=52.24`, `vclodWriteAmp=0.000`, `vramUsedMiB=1630.4`, `horizonHoleCount=0`, `failures=[]`)
   - [x] Refresh `./gradlew repoAtlas`, `./gradlew coverageReport` (`voxelc-core` Tier-1 `82.4%`, `VmaRegionArena` `83.3%`, `ArenaResidentTracker` `89.9%`, `ArenaRegionBuckets` `95.8%`, `SectionSlotIndex` `95.5%`, `VclodRegionDiskCache` `86.5%`, `CompactF3HudFormatter` `98.0%`, `QuadData` `100.0%`), `./gradlew replayTrace` (4/4 PASS), and 8-module `npx jscpd` (`0.45% < 3%`)
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` Final Phase Step 5 — 5-scene Track E2E Verification Checklist passed + explicit human visual sign-off received on `143b2d21` including post-checkpoint `201a7cd1` 8GB `32M VOXEL_QUADS` bump & `143b2d21` bulk-zero `VmaRegionArena.reset()` `<1s` unload fix; E2A verification git note attached; `U1` archived & `Track U2` unlocked)
+
+---
+
+## Phase: Review Fixes
+
+*Goal: Resolve all 6 verified findings from the `conductor-review` audit of Track U1 and metabolize partially-stale `ACTIVE.md` entries.*
+
+- [x] Task: Fix all verified review defects (High #1 `CowSectionStreamDriver` `publishOctantFullOpaque8` `NodeKey` key mismatch; High #2 `VclodRegionDiskCache.close()` async worker shutdown race; Medium #3 `MpscSectionDropRing` overflow lost-wakeup race; Medium #4 `SeqlockedPrimitiveMap` JMM fences & conservative fallback; Medium #5 `HORIZON_MAX_DISTANCE` wiring + `architecture-paradigms.md §5` staging slots; Low #6 `blit_voxel.slang` skirt `localMeter.y` offset), add regression tests, refresh `conductor/decisions/ACTIVE.md`, and re-verify `build`, `replayTrace`, `jscpd`, `repoAtlas`, and `gpuSmoke`.

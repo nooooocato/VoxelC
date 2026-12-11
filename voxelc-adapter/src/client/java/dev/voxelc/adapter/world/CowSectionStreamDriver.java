@@ -533,7 +533,7 @@ public final class CowSectionStreamDriver {
                             BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                                     sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                             scheduler.residency().publishOctantFullOpaque8(
-                                    vclodKey, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
+                                    key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                             if (diskCache != null && !s.centerOnlyAir()) {
                                 buildAndCacheMacroPayload(vclodKey, 1, true, s, assetContext, diskCache);
                             }
@@ -563,7 +563,7 @@ public final class CowSectionStreamDriver {
                     BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                             sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                     scheduler.residency().publishOctantFullOpaque8(
-                            vclodKey, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
+                            key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                     if (diskCache != null && !s.centerOnlyAir()) {
                         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;

@@ -567,4 +567,32 @@ final class VclodRegionDiskCacheTest {
             }
         }
     }
+
+    @Test
+    void closeStopsAsyncFlushWorkerBeforeReturningSoCacheDirectoryIsImmediatelyDeletable(@TempDir Path tempDir)
+            throws Exception {
+        int[] quads = new int[512];
+        for (int i = 0; i < quads.length; i++) {
+            quads[i] = 0x33000000 | i;
+        }
+        int[] pal = {0xFFFFFFFF};
+        for (int iter = 0; iter < 3; iter++) {
+            Path subDir = tempDir.resolve("iter_" + iter);
+            try (VclodRegionDiskCache cache = new VclodRegionDiskCache(subDir)) {
+                for (int r = 0; r < 16; r++) {
+                    long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, -3);
+                    cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
+                            100L + r);
+                }
+                cache.flushAllAsync();
+            }
+            // If voxelc-vclod-io outlived close(), recursive deletion fails on Windows with AccessDenied/DirectoryNotEmpty.
+            try (var walk = Files.walk(subDir)) {
+                for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            assertFalse(Files.exists(subDir), "Closed .vclod cache must leave zero active writers in " + subDir);
+        }
+    }
 }

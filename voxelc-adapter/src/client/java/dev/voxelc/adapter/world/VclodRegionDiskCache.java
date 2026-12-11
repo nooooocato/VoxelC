@@ -71,6 +71,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final ConcurrentHashMap<String, VclodRegionScopeState> scopesById = new ConcurrentHashMap<>();
     private final Object scopeAdminLock = new Object();
     private final VclodAsyncIoWorker ioWorker = new VclodAsyncIoWorker();
+    private final AtomicBoolean closing = new AtomicBoolean(false);
     private final AtomicBoolean dueSweepQueued = new AtomicBoolean(false);
     private volatile VclodRegionScopeState activeScope;
     private volatile long resourcePackHash;
@@ -318,7 +319,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         pendingAsyncLoads.incrementAndGet();
         if (!ioWorker.submitLoad(() -> {
             try {
-                loadRegionIntoRam(scope, reg);
+                if (!closing.get()) {
+                    loadRegionIntoRam(scope, reg);
+                }
             } finally {
                 pendingAsyncLoads.decrementAndGet();
             }
@@ -512,7 +515,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         long startNs = System.nanoTime();
         long deadlineNs = startNs + MAX_CLOSE_FLUSH_NANOS;
         long flushDeadlineNs = deadlineNs - 35_000_000L;
-        ioWorker.drainPendingSync(Math.min(50_000_000L, Math.max(1_000_000L, flushDeadlineNs - System.nanoTime())));
+        closing.set(true);
+        // Stop the async I/O worker first so it cannot contend with the bounded tail flush
+        // or continue writing files after close() returns.
+        long workerStopBudgetNs = Math.min(50_000_000L, Math.max(1_000_000L, flushDeadlineNs - System.nanoTime()));
+        ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
             for (Long rKey : scope.dirtyRegionKeys) {
@@ -528,8 +535,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 flushOneRegion(scope, reg);
             }
         }
-        long closeRemNs = Math.max(1_000_000L, deadlineNs - System.nanoTime());
-        ioWorker.closeWithin(closeRemNs);
         double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
         long pid = ProcessHandle.current().pid();
         writeCloseMetricsSidecar(pid, elapsedMs, droppedTail);
@@ -587,7 +592,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         int flushed = 0;
         for (Long rKey : scope.dirtyRegionKeys) {
-            if (flushed >= maxRegions) {
+            if (flushed >= maxRegions || closing.get() || Thread.currentThread().isInterrupted()) {
                 break;
             }
             RegionRamState reg = scope.regions.get(rKey);
@@ -635,6 +640,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         int flushed = 0;
         for (Long rKey : scope.dirtyRegionKeys) {
+            if (closing.get() || Thread.currentThread().isInterrupted()) {
+                break;
+            }
             RegionRamState reg = scope.regions.get(rKey);
             if (reg == null || !reg.dirty) {
                 scope.dirtyRegionKeys.remove(rKey);
@@ -765,6 +773,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     markFlushedIfVersionMatches(scope, reg, snapshotVer);
                     return totalLen;
                 } catch (IOException ex) {
+                    if (ex instanceof java.nio.channels.ClosedByInterruptException) {
+                        Thread.currentThread().interrupt();
+                    }
                     LOGGER.warn("VoxelC failed to flush .vclod region ({}, {}): {}",
                             reg.regionX, reg.regionZ, ex.getMessage());
                     return -1L;

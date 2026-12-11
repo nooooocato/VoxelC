@@ -38,6 +38,7 @@ public final class ConfigResolver {
         Objects.requireNonNull(solver, "solver");
         Objects.requireNonNull(solved, "solved");
         setClamped(solver, ConfigKey.MAX_FRUSTUM_DISTANCE, solved.maxFrustumDistance());
+        setClamped(solver, ConfigKey.HORIZON_MAX_DISTANCE, solved.maxFrustumDistance());
         setClamped(solver, ConfigKey.OUT_OF_FRUSTUM_RETENTION_DISTANCE, solved.outOfFrustumRetentionDistance());
         setClamped(solver, ConfigKey.MAX_SETUP_QUADS, solved.maxSetupQuads());
         setClamped(solver, ConfigKey.QUAD_ARENA_CAPACITY_SLOTS, solved.quadArenaCapacitySlots());

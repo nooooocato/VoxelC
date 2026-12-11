@@ -6,8 +6,11 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
@@ -74,7 +77,12 @@ public final class AutomationInstanceLock implements AutoCloseable {
             return null;
         }
         if (!override.isEmpty()) {
-            return Path.of(override).toAbsolutePath().normalize();
+            try {
+                return Path.of(override).toAbsolutePath().normalize();
+            } catch (InvalidPathException ex) {
+                throw new IllegalArgumentException(
+                        "Invalid " + PROP_GLOBAL_LOCK_FILE + " path: " + override, ex);
+            }
         }
         String home = props.getProperty("user.home", "").trim();
         if (home.isEmpty()) {
@@ -83,11 +91,16 @@ public final class AutomationInstanceLock implements AutoCloseable {
         return Path.of(home, ".voxelc", GLOBAL_LOCK_FILE_NAME).toAbsolutePath().normalize();
     }
 
-    /** Resolves the owner metadata sidecar path corresponding to {@code globalLockPath}. */
+    /** Resolves the owner metadata sidecar path derived from {@code globalLockPath}'s filename. */
     public static Path ownerMetadataPath(Path globalLockPath) {
         Objects.requireNonNull(globalLockPath, "globalLockPath");
+        Path fileNamePath = globalLockPath.getFileName();
+        String fileName = fileNamePath != null ? fileNamePath.toString() : GLOBAL_LOCK_FILE_NAME;
+        String ownerName = fileName.toLowerCase(Locale.ROOT).endsWith(".lock")
+                ? fileName.substring(0, fileName.length() - ".lock".length()) + ".owner"
+                : fileName + ".owner";
         Path parent = globalLockPath.getParent();
-        return parent != null ? parent.resolve(GLOBAL_OWNER_FILE_NAME) : Path.of(GLOBAL_OWNER_FILE_NAME);
+        return parent != null ? parent.resolve(ownerName) : Path.of(ownerName);
     }
 
     /**
@@ -104,32 +117,45 @@ public final class AutomationInstanceLock implements AutoCloseable {
      */
     public static AutomationInstanceLock acquireOrThrow(Path gameDir, Path globalLockPath) {
         Path normalizedGameDir = Objects.requireNonNull(gameDir, "gameDir").toAbsolutePath().normalize();
-        Path localLockPath = lockFilePath(normalizedGameDir);
+        Path localLockPath = lockFilePath(normalizedGameDir).toAbsolutePath().normalize();
+        Path normalizedGlobal = globalLockPath != null ? globalLockPath.toAbsolutePath().normalize() : null;
+        if (normalizedGlobal != null && isSameLockPath(normalizedGlobal, localLockPath)) {
+            throw new IllegalArgumentException(
+                    "Global GPU lock path must not equal local gameDir lock path: " + localLockPath);
+        }
+
         FileChannel localCh = null;
         FileLock localLock = null;
         FileChannel globalCh = null;
         FileLock globalLock = null;
+        Path activePath = normalizedGlobal != null ? normalizedGlobal : localLockPath;
+        boolean acquired = false;
         try {
-            if (globalLockPath != null) {
-                Path normalizedGlobal = globalLockPath.toAbsolutePath().normalize();
+            if (normalizedGlobal != null) {
+                activePath = normalizedGlobal;
+                if (Files.isDirectory(normalizedGlobal)) {
+                    throw new IllegalStateException(
+                            "Global GPU lock path is a directory, not a file: " + normalizedGlobal);
+                }
                 if (normalizedGlobal.getParent() != null) {
                     Files.createDirectories(normalizedGlobal.getParent());
                 }
                 globalCh = FileChannel.open(normalizedGlobal, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                 globalLock = tryLockQuietly(globalCh);
                 if (globalLock == null) {
-                    closeQuietly(globalCh);
-                    globalCh = null;
                     throw new IllegalStateException(formatCrossWorktreeMessage(normalizedGlobal));
                 }
             }
 
+            activePath = localLockPath;
+            if (Files.isDirectory(localLockPath)) {
+                throw new IllegalStateException(
+                        "Local automation lock path is a directory, not a file: " + localLockPath);
+            }
             Files.createDirectories(localLockPath.getParent());
             localCh = FileChannel.open(localLockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             localLock = tryLockQuietly(localCh);
             if (localLock == null) {
-                releaseAndClose(localLock, localCh);
-                releaseAndClose(globalLock, globalCh);
                 throw new IllegalStateException(formatDuplicateMessage(normalizedGameDir, localLockPath));
             }
 
@@ -139,16 +165,35 @@ public final class AutomationInstanceLock implements AutoCloseable {
                     pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
 
             Path ownerPath = null;
-            if (globalLockPath != null) {
-                ownerPath = ownerMetadataPath(globalLockPath.toAbsolutePath().normalize());
+            if (normalizedGlobal != null) {
+                ownerPath = ownerMetadataPath(normalizedGlobal);
                 writeOwnerMetadataQuietly(ownerPath, normalizedGameDir);
             }
+            acquired = true;
             return new AutomationInstanceLock(localCh, localLock, globalCh, globalLock, ownerPath);
         } catch (IOException e) {
-            releaseAndClose(localLock, localCh);
-            releaseAndClose(globalLock, globalCh);
-            throw new IllegalStateException("Failed to acquire automation single-instance lock: " + localLockPath, e);
+            throw new IllegalStateException("Failed to acquire automation single-instance lock: " + activePath, e);
+        } finally {
+            if (!acquired) {
+                releaseAndClose(localLock, localCh);
+                releaseAndClose(globalLock, globalCh);
+            }
         }
+    }
+
+    private static boolean isSameLockPath(Path a, Path b) {
+        if (a.equals(b)) {
+            return true;
+        }
+        try {
+            if (Files.exists(a) && Files.exists(b) && Files.isSameFile(a, b)) {
+                return true;
+            }
+        } catch (IOException _) {
+            // Fall through to case-insensitive Windows check
+        }
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        return isWindows && a.toString().equalsIgnoreCase(b.toString());
     }
 
     private static FileLock tryLockQuietly(FileChannel ch) throws IOException {
@@ -160,13 +205,23 @@ public final class AutomationInstanceLock implements AutoCloseable {
     }
 
     private static void writeOwnerMetadataQuietly(Path ownerPath, Path gameDir) {
+        Path tmpPath = ownerPath.resolveSibling(ownerPath.getFileName() + ".tmp." + ProcessHandle.current().pid());
         try {
             String meta = "pid=" + ProcessHandle.current().pid()
                     + "\ngameDir=" + gameDir
                     + "\nstartedAtEpochMs=" + System.currentTimeMillis() + "\n";
-            Files.writeString(ownerPath, meta, StandardCharsets.UTF_8);
+            Files.writeString(tmpPath, meta, StandardCharsets.UTF_8);
+            try {
+                Files.move(tmpPath, ownerPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException _) {
+                Files.move(tmpPath, ownerPath, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException _) {
-            // Diagnostic sidecar is best-effort; kernel FileLock is the sole authority
+            try {
+                Files.deleteIfExists(tmpPath);
+            } catch (IOException _) {
+                // Ignore temp cleanup error
+            }
         }
     }
 

@@ -205,8 +205,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         this.startNanos = nanoTimeSupplier.getAsLong();
         this.vclodDiskCache = new VclodRegionDiskCache(resolveVclodCacheDir());
         syncVclodMaterialPalette();
-        this.streamDriver.scheduler().setLodRingSelector(
-                this.gpuSession.clipmapLodManager()::selectLodWithHysteresis);
+        this.streamDriver.scheduler().setLodRingSelector((horizDist, dist3d, curLod) ->
+                this.gpuSession.clipmapLodManager().policyTable().clampActiveLod(
+                        this.gpuSession.clipmapLodManager().selectLodWithHysteresis(horizDist, dist3d, curLod)));
         this.streamDriver.setVclodDiskCache(this.vclodDiskCache);
         this.streamDriver.setResidentSectionPredicate((sx, sy, sz) -> gpuSession.findResidentSectionSlot(sx, sy, sz) >= 0);
         CowSectionStreamDriver.bindHorizonCoordinator(this.streamDriver.scheduler(), this.terrainCoordinator);
@@ -669,7 +670,8 @@ public final class ClientFramePipeline implements AutoCloseable {
                             mc.level, camFrame.camPosX(), camFrame.camPosZ(),
                             camFrame.forwardX(), camFrame.forwardZ(), velX, velZ, liveRdChunks,
                             maxFrustumDist,
-                            controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
+                            gpuSession.clipmapLodManager().policyTable().clampActiveLod(
+                                    controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD)),
                             gpuSession.clipmapLodManager(), terrainCoordinator,
                             horizonResidentPredicate,
                             vclodDiskCache,
@@ -1285,7 +1287,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         horizonStreamer.onLiveChunkUnloading(
                 level, chunk, horizonEnabled, camX, camY, camZ,
                 controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
-                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
+                gpuSession.clipmapLodManager().policyTable().clampActiveLod(
+                        controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD)),
                 gpuSession.clipmapLodManager(), streamDriver, terrainCoordinator, sectionCompileHooks,
                 horizonResidentPredicate,
                 assetContext, vclodDiskCache, hardEvictor);

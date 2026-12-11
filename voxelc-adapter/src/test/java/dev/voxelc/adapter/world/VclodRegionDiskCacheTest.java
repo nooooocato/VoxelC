@@ -537,4 +537,34 @@ final class VclodRegionDiskCacheTest {
             assertEquals(0L, reopened.totalBytesWritten());
         }
     }
+
+    @Test
+    void collectLoadedColumnEnforcesMaxAllowedLodAndColumnUniformity(@TempDir Path tempDir) throws Exception {
+        int[] quads = {0x11223344, 0x55667788};
+        int[] pal = {0xFFFFFFFF};
+        long k3 = VclodCodec.packV4SectionKey(10, 3, 12);
+        long k4 = VclodCodec.packV4SectionKey(10, 4, 12);
+        long k5 = VclodCodec.packV4SectionKey(10, 5, 12);
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.putEntry(new VclodCodec.RegionEntry(k3, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            cache.putEntry(new VclodCodec.RegionEntry(k3, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            cache.putEntry(new VclodCodec.RegionEntry(k4, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            cache.putEntry(new VclodCodec.RegionEntry(k5, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            // Under Track U1 (maxAllowedLod = 1): LOD 2 entries must NEVER leak!
+            assertEquals(1, cache.collectLoadedColumnBestLodEntries(10, 12, (byte) 1, 1, out));
+            assertEquals(1, out.getFirst().lodLevel());
+            assertNull(cache.findNearestLodSection(k4, (byte) 1, 1),
+                    "findNearestLodSection with maxAllowedLod=1 must never return LOD 2");
+
+            // Under maxAllowedLod = 2 with incomplete LOD 1 (1/3 sections) vs full LOD 2 (3/3):
+            // must return strictly column-uniform LOD 2 with zero mixed LOD 1+2 patchwork!
+            assertEquals(3, cache.collectLoadedColumnBestLodEntries(10, 12, (byte) 1, 2, out));
+            for (VclodCodec.RegionEntry e : out) {
+                assertEquals(2, e.lodLevel(), "Column lookup must stay uniform across all sections");
+            }
+        }
+    }
 }

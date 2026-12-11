@@ -389,7 +389,11 @@ final class VisualOracleProbes {
             if (lod < 0 || lod >= sampleLogByLod.length || rgb == null) {
                 continue;
             }
-            boolean isOceanHit = (lod == 0 && xr.contains("minecraft:water"))
+            float[] opqRgb = extractStageColor(xr, "2_after_blit_opaque");
+            boolean translucentWaterComposite = opqRgb != null
+                    && (Math.abs(rgb[0] - opqRgb[0]) + Math.abs(rgb[1] - opqRgb[1]) + Math.abs(rgb[2] - opqRgb[2])) > 0.03f
+                    && Double.isFinite(gpuY) && gpuY <= 63.0;
+            boolean isOceanHit = (lod == 0 && (xr.contains("minecraft:water") || translucentWaterComposite))
                     || (lod >= 1 && tintType == 4 && Double.isFinite(gpuY) && Math.abs(gpuY - 62.875) <= 0.25);
             if (!isOceanHit) {
                 continue;

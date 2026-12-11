@@ -4,6 +4,7 @@
   "package": "dev.voxelc.debug.fabric.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "CameraAutomationMixin",
     "LocalPlayerAutomationMixin",
     "MinecraftAutomationMixin",
     "MouseHandlerAutomationMixin",

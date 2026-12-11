@@ -413,6 +413,13 @@ final class SectionUploadControllerTest {
             assertTrue(controller.uploadCompletedSectionForTest(arena, unloadSec, 8, -20, 3L),
                     "Unloaded chunk's VCLOD_CACHE downgrade must overwrite stale LOD 0 to reclaim GENERAL_QUADS/LightGrid");
             assertEquals(1, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+
+            // Late-arriving in-flight LOD 0 for an already-unloaded chunk must be dropped (never re-install stale LOD 0!).
+            coordinator.enqueueSectionSync(8, 16, 0, 0L, () -> SubchunkExtractor.extract(solidSource, palette));
+            assertFalse(controller.uploadCompletedSectionForTest(arena, coordinator.pollSyncUpload(), 8, -20, 4L),
+                    "Late LOD 0 upload for an already-unloaded chunk must be rejected");
+            assertEquals(1, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)),
+                    "Rejected late LOD 0 upload must preserve resident LOD 1 proxy");
         }
     }
 }

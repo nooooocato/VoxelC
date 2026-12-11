@@ -355,9 +355,22 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Wait-free, zero-disk-I/O column lookup for {@link VclodHorizonStreamer} on the Render Thread. */
     public int collectLoadedColumnBestLodEntries(
             int chunkX, int chunkZ, byte preferredLod, List<VclodCodec.RegionEntry> outTopDown) {
+        return collectLoadedColumnBestLodEntries(chunkX, chunkZ, preferredLod, 3, outTopDown);
+    }
+
+    /**
+     * Wait-free, zero-disk-I/O column-uniform lookup capped strictly to {@code [1..maxAllowedLod]}.
+     * Guarantees zero disallowed-LOD leaks (e.g. {@code LOD 2} under Track {@code U1}) and zero
+     * mixed-LOD columns.
+     */
+    public int collectLoadedColumnBestLodEntries(
+            int chunkX, int chunkZ, byte preferredLod, int maxAllowedLod, List<VclodCodec.RegionEntry> outTopDown) {
         outTopDown.clear();
+        if (maxAllowedLod <= 0) {
+            return 0;
+        }
         RegionRamState reg = activeScope.regions.get(packRegionKey(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
-        return reg != null ? collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, outTopDown) : 0;
+        return reg != null ? collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, maxAllowedLod, true, outTopDown) : 0;
     }
 
     /**
@@ -370,13 +383,22 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Strictly RAM-only lookup for the closest available {@code LOD 1..3} cached entry for {@code sectionKey}. */
     public VclodCodec.RegionEntry findNearestLodSection(long sectionKey, byte preferredLod) {
-        int pref = Math.clamp(preferredLod & 0xFF, 1, 3);
+        return findNearestLodSection(sectionKey, preferredLod, 3);
+    }
+
+    /** Strictly RAM-only lookup for the closest available {@code LOD 1..maxAllowedLod} cached entry. */
+    public VclodCodec.RegionEntry findNearestLodSection(long sectionKey, byte preferredLod, int maxAllowedLod) {
+        if (maxAllowedLod <= 0) {
+            return null;
+        }
+        int cap = Math.clamp(maxAllowedLod, 1, 3);
+        int pref = Math.clamp(preferredLod & 0xFF, 1, cap);
         VclodCodec.RegionEntry exact = findSectionInRam(sectionKey, (byte) pref);
         if (exact != null) {
             return exact;
         }
         for (int delta = 1; delta <= 2; delta++) {
-            if (pref + delta <= 3) {
+            if (pref + delta <= cap) {
                 VclodCodec.RegionEntry coarser = findSectionInRam(sectionKey, (byte) (pref + delta));
                 if (coarser != null) {
                     return coarser;
@@ -407,7 +429,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!reg.loadedFromDisk) {
             loadRegionIntoRam(scope, reg);
         }
-        return collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, outTopDown);
+        return collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, 3, false, outTopDown);
     }
 
     /** Schedules a non-blocking background quiescent-region flush sweep onto {@code QuiescentFlushDeque}. */
@@ -819,23 +841,62 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     private static int collectFromRegionRam(
-            RegionRamState reg, int chunkX, int chunkZ, byte preferredLod, List<VclodCodec.RegionEntry> outTopDown) {
+            RegionRamState reg, int chunkX, int chunkZ, byte preferredLod, int maxAllowedLod,
+            boolean enforceColumnUniformLod, List<VclodCodec.RegionEntry> outTopDown) {
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colEntries =
                 reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
         if (colEntries == null || colEntries.isEmpty()) {
             return 0;
         }
-        int pref = Math.clamp(preferredLod & 0xFF, 1, 3);
-        Map<Integer, VclodCodec.RegionEntry> bestBySy = new HashMap<>();
-        for (VclodCodec.RegionEntry e : colEntries.values()) {
-            int sy = VclodCodec.unpackV4Y(e.sectionKey());
-            VclodCodec.RegionEntry prev = bestBySy.get(sy);
-            if (prev == null || lodDistanceScore(e.lodLevel() & 0xFF, pref)
-                    < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
-                bestBySy.put(sy, e);
+        int cap = Math.clamp(maxAllowedLod, 1, 3);
+        int pref = Math.clamp(preferredLod & 0xFF, 1, cap);
+        if (enforceColumnUniformLod) {
+            int[] countsByLod = new int[4];
+            for (VclodCodec.RegionEntry e : colEntries.values()) {
+                int lod = e.lodLevel() & 0xFF;
+                if (lod >= 1 && lod <= cap) {
+                    countsByLod[lod]++;
+                }
             }
+            int bestLod = -1;
+            int bestCount = 0;
+            int bestScore = Integer.MAX_VALUE;
+            for (int lod = 1; lod <= cap; lod++) {
+                int c = countsByLod[lod];
+                if (c <= 0) {
+                    continue;
+                }
+                int score = lodDistanceScore(lod, pref);
+                if (c > bestCount || (c == bestCount && score < bestScore)) {
+                    bestCount = c;
+                    bestScore = score;
+                    bestLod = lod;
+                }
+            }
+            if (bestLod < 1) {
+                return 0;
+            }
+            for (VclodCodec.RegionEntry e : colEntries.values()) {
+                if ((e.lodLevel() & 0xFF) == bestLod) {
+                    outTopDown.add(e);
+                }
+            }
+        } else {
+            Map<Integer, VclodCodec.RegionEntry> bestBySy = new HashMap<>();
+            for (VclodCodec.RegionEntry e : colEntries.values()) {
+                int lod = e.lodLevel() & 0xFF;
+                if (lod < 1 || lod > cap) {
+                    continue;
+                }
+                int sy = VclodCodec.unpackV4Y(e.sectionKey());
+                VclodCodec.RegionEntry prev = bestBySy.get(sy);
+                if (prev == null || lodDistanceScore(lod, pref)
+                        < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
+                    bestBySy.put(sy, e);
+                }
+            }
+            outTopDown.addAll(bestBySy.values());
         }
-        outTopDown.addAll(bestBySy.values());
         outTopDown.sort((a, b) -> Integer.compare(
                 VclodCodec.unpackV4Y(b.sectionKey()),
                 VclodCodec.unpackV4Y(a.sectionKey())));

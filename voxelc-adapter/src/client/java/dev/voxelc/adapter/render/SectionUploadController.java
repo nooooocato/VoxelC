@@ -282,6 +282,12 @@ final class SectionUploadController {
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long sectionNode = SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long compileStartNanos = sec.compileStartNanos();
+        // Never commit a late-arriving in-flight LOD 0 upload for a chunk that has already unloaded
+        // from ClientChunkCache (prevents stale LOD 0 slots stranding past RD+2 and overwriting LOD 1).
+        if (packed.lodLevel() == 0 && !liveChunkLoadedChecker.isLiveChunkLoaded(sec.sectionX(), sec.sectionZ())) {
+            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, false, false);
+            return false;
+        }
         // Never allow a VCLOD_CACHE horizon proxy to overwrite a currently live-loaded LOD 0 chunk,
         // while allowing unloaded-chunk downgrades (LOD 0 -> LOD >= 1) to replace stale LOD 0 slots
         // and immediately reclaim Stream 1 GENERAL_QUADS and LightGrid memory.

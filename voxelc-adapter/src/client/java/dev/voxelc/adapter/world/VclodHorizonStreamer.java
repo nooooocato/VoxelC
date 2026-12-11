@@ -389,24 +389,23 @@ public final class VclodHorizonStreamer {
                     java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> emptySup =
                             () -> EMPTY_HORIZON_PAYLOAD;
                     boundScheduler.submitHorizonJob(
-                            nodeKey, (byte) 2, SectionSourceKind.EMPTY_TOMBSTONE, 0L, emptySup);
+                            nodeKey, targetLod, SectionSourceKind.EMPTY_TOMBSTONE, 0L, emptySup);
                 }
                 continue;
             }
             long vclodKey = VclodCodec.packV4SectionKey(cx, sy, cz);
-            int prevLod = residency.hasGpuSlot(nodeKey) ? (residency.residentLodOf(nodeKey) & 0xFF) : -1;
+            int prevLod = hasExistingSlot ? residentPredicate.residentLod(cx, sy, cz) : -1;
             if (hasExistingSlot && prevLod == (targetLod & 0xFF)
                     && diskCache.findSectionInRam(vclodKey, (byte) prevLod) != null) {
                 preservedResidentMask |= sectionBit(sy);
                 continue;
             }
             VclodCodec.RegionEntry ramCached = diskCache.findSectionInRam(vclodKey, targetLod);
-            if (ramCached == null) {
-                ramCached = diskCache.findNearestLodSection(vclodKey, targetLod);
+            if (ramCached == null && clampedMaxLod > 1) {
+                ramCached = diskCache.findNearestLodSection(vclodKey, targetLod, clampedMaxLod);
             }
             if (ramCached != null) {
-                int unloadQueueLimit = Math.max(8, (terrainCoordinator.maxQueuedSections() * 3) / 4);
-                if (terrainCoordinator.queuedCount() >= unloadQueueLimit) {
+                if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() - 8) {
                     if (hasExistingSlot) {
                         preservedResidentMask |= sectionBit(sy);
                     }
@@ -456,7 +455,8 @@ public final class VclodHorizonStreamer {
                     snapshot.release();
                 }
                 if (hasExistingSlot) {
-                    if (snapshot == null) {
+                    boolean knownMissingInVclod = !hasRegionData || diskCache.isRegionLoadedInRam(rx, rz);
+                    if (snapshot == null && !(prevLod == 0 && knownMissingInVclod)) {
                         preservedResidentMask |= sectionBit(sy);
                         needScanRewind = true;
                         needsMacroReconcile = true;
@@ -839,7 +839,8 @@ public final class VclodHorizonStreamer {
                         cx, cz, -1, clipmapLodManager, clampedMaxLod,
                         camX, camZ, leadCamX, leadCamZ, hasVelLead);
             }
-            int entryCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
+            int entryCount = diskCache.collectLoadedColumnBestLodEntries(
+                    cx, cz, preferredLod, clampedMaxLod, columnScratch);
             if (entryCount <= 0) {
                 continue;
             }

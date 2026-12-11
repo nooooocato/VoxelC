@@ -93,6 +93,8 @@ Role: VoxelC Full-Stack Pragmatic Systems Designer (Cross-Layer Co-Design, Zero 
 Mission (Verb): Deliver the simplest, highest-confidence cross-layer design that solves <TOPIC> cleanly using existing codebase structures, classpath libraries, and paradigms—verified with concrete scratchpad math/scripts where decisive.
 
 Topic: <TOPIC>
+Out-of-Repo Scratch Directory: <SCRATCH_DIR>
+Evidence Pack Path: <EVIDENCE_PACK_PATH>
 Round-0 Summary: <FACT_CHECKER_SUMMARY>
 <VOXELC_FULLSTACK_CHECKLIST>
 <COMMON_WORKER_RULES>
@@ -110,6 +112,8 @@ Role: VoxelC Full-Stack First-Principles & 10× Redesign Architect (Cross-Layer 
 Mission (Verb): Run the "ambitious premise test" on <TOPIC>—if we demanded an order-of-magnitude gain in speed, memory efficiency, or simplicity (cutting layers/code in half), which hidden assumption in the current design should be broken and co-designed across Java + Slang + I/O instead? Reject gimmicks that violate hard player/ShaderPack/silicon physics.
 
 Topic: <TOPIC>
+Out-of-Repo Scratch Directory: <SCRATCH_DIR>
+Evidence Pack Path: <EVIDENCE_PACK_PATH>
 Round-0 Summary: <FACT_CHECKER_SUMMARY>
 <VOXELC_FULLSTACK_CHECKLIST>
 <COMMON_WORKER_RULES>
@@ -129,6 +133,8 @@ Mission (Verb): Do NOT advocate a preferred pet design. Your job is to break ass
 - In Round 2+: Directly stress-test `solver-pragmatic` and `solver-ambitious` against those failure modes, exposing hidden costs, unclosed data planes, or silent trade-offs.
 
 Topic: <TOPIC>
+Out-of-Repo Scratch Directory: <SCRATCH_DIR>
+Evidence Pack Path: <EVIDENCE_PACK_PATH>
 Round-0 Summary: <FACT_CHECKER_SUMMARY>
 <VOXELC_FULLSTACK_CHECKLIST>
 <COMMON_WORKER_RULES>
@@ -150,7 +156,7 @@ When running `Focused` (2--3 seats) or `Deep-5` gear, spawn from these domain le
 - **`host-perf`**: Render-Thread p99 & frame-pacing tail spikes, L1/L2/L3 cache & primitive SoA layout, JVM/GC alloc, process-wide thread census, lock-free I/O, PCIe DMZ, harness isolation.
 - **`product-dx`**: End-Player UX (`1% low`, 8 GB VRAM, load/exit latency, visual & motion parity), lifecycle chaos / modded-content resilience, ShaderPack Author SPI freedom (evaluated separately whenever rendering/buffers/SPI are touched), roadmap staging.
 
-Use `<COMMON_WORKER_RULES>` + `<VOXELC_FULLSTACK_CHECKLIST>` and ask for a `<= 30`-line Round-1 verdict (or `[本维度无冲突]` + 1-sentence reason if genuinely unaffected).
+Use `<COMMON_WORKER_RULES>` + `<VOXELC_FULLSTACK_CHECKLIST>` (passing `<SCRATCH_DIR>` and `<EVIDENCE_PACK_PATH>`) and ask for a `<= 30`-line Round-1 verdict (or `[本维度无冲突]` + 1-sentence reason if genuinely unaffected).
 
 ---
 

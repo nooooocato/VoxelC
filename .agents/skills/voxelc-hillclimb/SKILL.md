@@ -36,8 +36,8 @@ Repeat for a bounded budget (e.g., 5–12 focused hypotheses):
 1. **One Hypothesis at a Time**: State *what* you are changing and *why* it should move the target metric. Avoid bundling unrelated tweaks in one experiment so you know what actually worked.
 2. **Measure Against the Frozen Judge**: Run the exact same judge command with `--label <short_hypothesis_id>`.
 3. **Strict Keep / Revert Rule**:
-   - **Keep**: Clear improvement above the noise floor **and** zero guardrail regressions (`0` VVL errors, `0` spills, `0` in-frustum LOD 0 evictions, passing scoped `fastTest`/`contractTest`).
-   - **Revert Immediately**: Neutral, noisy, or regressive edits get reverted right away (`git checkout -- <touched-files>`), leaving the experiment row in the TSV so you never re-test a dead end. Never stack complexity that didn't measurably pay for itself.
+   - **Keep**: Clear improvement above the noise floor **and** zero guardrail regressions (`0` VVL errors, `0` spills, `0` in-frustum LOD 0 evictions, passing scoped `fastTest`/`contractTest`). Immediately checkpoint the win into the git index (`git add <touched-files>`) so subsequent reverts never wipe prior kept improvements.
+   - **Revert Immediately**: Neutral, noisy, or regressive edits get reverted right away (`git checkout -- <touched-files>`, restoring from the last kept index checkpoint), leaving the experiment row in the TSV so you never re-test a dead end. Never stack complexity that didn't measurably pay for itself.
 
 ## 4. Circuit-Breaker (Know When to Stop & Zoom Out)
 

@@ -92,6 +92,28 @@ final class DeferredArenaFreeRing {
         return drained;
     }
 
+    /** Marks every {@code 1 << blockShift}-aligned slab block overlapped by any un-drained retired bundle. */
+    void markRetiredBlocksBlocked(
+            boolean generalPool,
+            int blockShift,
+            SizeClassSlabAllocator alloc,
+            long[] blockedBits,
+            int numBlocks) {
+        for (RetiredBundle b : pending) {
+            int offset = generalPool ? b.generalOffset() : b.voxelOffset();
+            int count = generalPool ? b.generalCount() : b.voxelCount();
+            if (count <= 0 || offset < 0) {
+                continue;
+            }
+            int slab = alloc.slabSizeFor(count);
+            int bStart = offset >>> blockShift;
+            int bEnd = Math.min(numBlocks - 1, (offset + slab - 1) >>> blockShift);
+            for (int blk = bStart; blk <= bEnd; blk++) {
+                blockedBits[blk >>> 6] |= (1L << (blk & 63));
+            }
+        }
+    }
+
     int pendingCount() {
         return pending.size();
     }

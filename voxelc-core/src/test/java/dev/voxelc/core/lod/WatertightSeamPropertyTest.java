@@ -223,6 +223,83 @@ class WatertightSeamPropertyTest {
                 "Seabed UP face underneath LOD 1 water must NOT be culled when topHaloHasFluid=false (got " + upQuads + ")");
     }
 
+    @Test
+    void macroLightSamplingSkipsOpaqueSpokeOnPartiallyFilledNeighborAndKeepsDarkCaveZero() {
+        BlockStateDescriptorTable table = descriptorTable();
+        byte[] lit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(lit, (byte) 0xF0);
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+
+        // LOD 2 (cellDim=4): fill cell (1,1,1) [x=4..7, y=4..7, z=4..7] solid with STONE.
+        for (int y = 4; y < 8; y++) {
+            for (int z = 4; z < 8; z++) {
+                for (int x = 4; x < 8; x++) {
+                    states[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        // Place opaque STONE blocks at the exact midpoint sample coords of both UP (6, 8, 6) and SOUTH (6, 6, 8)
+        // inside < 25% filled neighbor macro cells, mimicking Minecraft's zero internal packedLight.
+        states[VoxelSectionSnapshot.index(6, 8, 6)] = STONE;
+        lit[VoxelSectionSnapshot.index(6, 8, 6)] = 0;
+        states[VoxelSectionSnapshot.index(6, 6, 8)] = STONE;
+        lit[VoxelSectionSnapshot.index(6, 6, 8)] = 0;
+        states[VoxelSectionSnapshot.index(6, 7, 8)] = STONE;
+        lit[VoxelSectionSnapshot.index(6, 7, 8)] = 0;
+
+        // Enclosed dark cave pocket at cell (1,1,3) facing WEST into (1,1,2): keep cave air at 0x00.
+        for (int y = 4; y < 8; y++) {
+            for (int z = 12; z < 16; z++) {
+                for (int x = 4; x < 8; x++) {
+                    states[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        for (int y = 4; y < 8; y++) {
+            for (int z = 8; z < 12; z++) {
+                for (int x = 4; x < 8; x++) {
+                    if (x == 6 && (z == 8 || z == 9)) continue;
+                    lit[VoxelSectionSnapshot.index(x, y, z)] = 0;
+                }
+            }
+        }
+        for (int y = 4; y < 8; y++) {
+            for (int z = 8; z < 12; z++) {
+                for (int x = 4; x < 8; x++) {
+                    if (!(z == 8 && (y == 6 || y == 7) && x == 6)) {
+                        lit[VoxelSectionSnapshot.index(x, y, z)] = (z >= 10) ? (byte) 0 : (byte) 0xF0;
+                    }
+                }
+            }
+        }
+
+        VoxelSectionSnapshot snap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, states, lit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+        MacroVoxelDownsampler.DownsampledSection sec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 2, table, 0xFF45B040);
+
+        boolean checkedUp = false;
+        boolean checkedSouth = false;
+        boolean checkedNorthCave = false;
+        for (int i = 0; i < sec.quadCount(); i++) {
+            int w0 = sec.packedVoxelQuads()[i * 2];
+            QuadData q = QuadData.unpack(w0, sec.packedVoxelQuads()[i * 2 + 1]);
+            int sky = QuadData.unpackMacroSky4(w0);
+            if (q.direction() == QuadDirection.UP && q.x() == 1 && q.y() == 1 && q.z() == 1) {
+                assertEquals(15, sky, "Sunlit LOD 2 UP face must not black out when midpoint voxel is opaque");
+                checkedUp = true;
+            } else if (q.direction() == QuadDirection.SOUTH && q.x() == 1 && q.y() == 1 && q.z() == 1) {
+                assertTrue(sky >= 12, "Sunlit LOD 2 SOUTH face must sample open air light (got sky=" + sky + ")");
+                checkedSouth = true;
+            } else if (q.direction() == QuadDirection.NORTH && q.x() == 1 && q.y() == 1 && q.z() == 3) {
+                assertEquals(0, sky, "Enclosed cave air with 0 sky light must remain sky=0");
+                checkedNorthCave = true;
+            }
+        }
+        assertTrue(checkedUp && checkedSouth && checkedNorthCave, "Expected UP, SOUTH, and NORTH cave quads");
+    }
+
     private static boolean hasQuadInDirection(MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir) {
         for (int i = 0; i < sec.quadCount(); i++) {
             QuadData q = QuadData.unpack(sec.packedVoxelQuads()[i * 2], sec.packedVoxelQuads()[i * 2 + 1]);

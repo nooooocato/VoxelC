@@ -12,8 +12,10 @@ import java.util.Arrays;
  */
 public final class SizeClassSlabAllocator {
 
-    /** Production minimum slab granularity in quads ({@code 64 = 2^6}, classes {@code 64..65,536}). */
+    /** Production minimum slab granularity in Stream 0 voxel quads ({@code 64 = 2^6}). */
     public static final int MIN_SLAB_QUADS = 64;
+    /** Finer minimum slab granularity for sparse Stream 1 general quads ({@code 16 = 2^4}). */
+    public static final int GENERAL_MIN_SLAB_QUADS = 16;
     /** Maximum primary slab tier ({@code 65,536 = 2^16}, 11 tiers {@code 0..10}). */
     public static final int PRIMARY_CLASS_COUNT = 11;
 
@@ -83,10 +85,24 @@ public final class SizeClassSlabAllocator {
         }
         int availOrder = Long.numberOfTrailingZeros(eligible);
         int leaf = popHead(availOrder);
+        // 3-tier directional buddy segregation for arenas with minSlab >= 16:
+        //   - Tiny slabs (<= 256 quads): always split UPPER buddy -> pack from top down.
+        //   - Medium slabs (512..2048 quads): split UPPER buddy out of >= 8192 blocks, LOWER below 8192.
+        //   - Huge slabs (>= 4096 quads): always split LOWER buddy -> grow cleanly from 0 up.
+        int targetQuads = (1 << targetOrder) << minSlabShift;
+        boolean segregate = minSlab >= GENERAL_MIN_SLAB_QUADS;
         while (availOrder > targetOrder) {
+            int availQuads = (1 << availOrder) << minSlabShift;
             availOrder--;
-            int upperBuddy = leaf + (1 << availOrder);
-            pushHead(upperBuddy, availOrder);
+            int span = 1 << availOrder;
+            boolean takeUpper = segregate && (targetQuads <= 256
+                    || (targetQuads <= 2048 && availQuads >= 8_192));
+            if (takeUpper) {
+                pushHead(leaf, availOrder);
+                leaf += span;
+            } else {
+                pushHead(leaf + span, availOrder);
+            }
         }
         int slabLeaves = 1 << targetOrder;
         usedSlots += slabLeaves << minSlabShift;
@@ -185,6 +201,11 @@ public final class SizeClassSlabAllocator {
     /** @return exclusive upper bound of allocated quads (shrinks in O(1) amortized when tail slabs are freed). */
     public int activeBound() {
         return activeBoundLeaves << minSlabShift;
+    }
+
+    /** @return minimum power-of-two slab granularity in quads. */
+    public int minSlabQuads() {
+        return minSlab;
     }
 
     /** @return total usable quad capacity. */

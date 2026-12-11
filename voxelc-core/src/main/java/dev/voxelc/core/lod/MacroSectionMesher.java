@@ -376,41 +376,42 @@ public final class MacroSectionMesher {
             if (snapshot == null) {
                 return 0xF0;
             }
-            int half = cellDim >> 1;
             int dropBlocks = integerDropBlocks(grid, idx);
-            int sx = dx > 0 ? (mx + 1) * cellDim : (dx < 0 ? mx * cellDim - 1 : mx * cellDim + half);
-            int sy = dy > 0 ? (my + 1) * cellDim - dropBlocks
-                    : (dy < 0 ? my * cellDim - 1 : my * cellDim + half);
-            int sz = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + half);
-            int clx = Math.clamp(sx, -1, 16);
-            int cly = Math.clamp(sy, -1, 16);
-            int clz = Math.clamp(sz, -1, 16);
-            boolean exteriorHorizontal = sx < 0 || sx > 15 || sz < 0 || sz > 15;
+            int x0 = dx > 0 ? Math.min(16, (mx + 1) * cellDim) : (dx < 0 ? Math.max(-1, mx * cellDim - 1) : mx * cellDim);
+            int x1 = dx != 0 ? x0 : mx * cellDim + cellDim - 1;
+            int y0 = dy > 0 ? Math.clamp((my + 1) * cellDim - dropBlocks, -1, 16)
+                    : (dy < 0 ? Math.max(-1, my * cellDim - 1) : my * cellDim);
+            int y1 = dy != 0 ? y0 : Math.max(y0, my * cellDim + Math.max(0, cellDim - 1 - dropBlocks));
+            int z0 = dz > 0 ? Math.min(16, (mz + 1) * cellDim) : (dz < 0 ? Math.max(-1, mz * cellDim - 1) : mz * cellDim);
+            int z1 = dz != 0 ? z0 : mz * cellDim + cellDim - 1;
+            boolean exteriorHorizontal = (dx > 0 && (mx + 1) * cellDim > 15)
+                    || (dx < 0 && mx * cellDim - 1 < 0)
+                    || (dz > 0 && (mz + 1) * cellDim > 15)
+                    || (dz < 0 && mz * cellDim - 1 < 0);
             boolean unloadedNeighbor = exteriorHorizontal && !isNeighborResident(d);
             int sL = 0, bL = 0;
             if (!unloadedNeighbor) {
-                int packedL = snapshot.packedLight(clx, cly, clz);
-                sL = (packedL >>> 4) & 0xF;
-                bL = packedL & 0xF;
-                if (dy == 0 && sL == 0 && bL == 0) {
-                    int syTop = Math.clamp(my * cellDim + Math.max(0, cellDim - 1 - dropBlocks), -1, 16);
-                    if (syTop != cly) {
-                        int topPackedL = snapshot.packedLight(clx, syTop, clz);
-                        sL = (topPackedL >>> 4) & 0xF;
-                        bL = topPackedL & 0xF;
-                    }
-                    if (sL == 0 && bL == 0 && grid.isFluid(idx)) {
-                        sL = Math.max(sL, grid.exposedWaterTopSky(idx));
-                    }
+                int sampled = sampleFaceSliceLight(x0, x1, y0, y1, z0, z1);
+                if (sampled < 0 && dy > 0 && y0 < 16) {
+                    sampled = sampleFaceSliceLight(x0, x1, y0 + 1, y0 + 1, z0, z1);
+                }
+                if (sampled >= 0) {
+                    sL = (sampled >>> 4) & 0xF;
+                    bL = sampled & 0xF;
+                } else if (dy == 0 && grid.isFluid(idx)) {
+                    sL = Math.max(sL, grid.exposedWaterTopSky(idx));
                 }
             }
             // Unloaded neighbor halos hold block=0 and packedLight=0x00, turning outer rim walls pitch black.
             // Fall back to the interior boundary column and sunlit section ceiling while keeping closed dark caves dark.
             if (unloadedNeighbor || (dy == 0 && exteriorHorizontal && sL == 0 && bL == 0 && sectionMaxSky() > 0)) {
-                int inX = Math.clamp(sx, 0, 15);
-                int inZ = Math.clamp(sz, 0, 15);
+                int sxMid = dx > 0 ? (mx + 1) * cellDim : (dx < 0 ? mx * cellDim - 1 : mx * cellDim + (cellDim >> 1));
+                int syMid = my * cellDim + (cellDim >> 1);
+                int szMid = dz > 0 ? (mz + 1) * cellDim : (dz < 0 ? mz * cellDim - 1 : mz * cellDim + (cellDim >> 1));
+                int inX = Math.clamp(sxMid, 0, 15);
+                int inZ = Math.clamp(szMid, 0, 15);
                 int maxProbeY = Math.min(16, (my + 1) * cellDim);
-                for (int iy = Math.max(0, sy); iy <= maxProbeY; iy++) {
+                for (int iy = Math.max(0, syMid); iy <= maxProbeY; iy++) {
                     int colL = snapshot.packedLight(inX, iy, inZ);
                     sL = Math.max(sL, (colL >>> 4) & 0xF);
                     bL = Math.max(bL, colL & 0xF);
@@ -425,8 +426,10 @@ public final class MacroSectionMesher {
             }
             bL = Math.max(bL, grid.emittedLight(idx));
             if (isTop && grid.isFluid(idx)) {
+                int clx = Math.clamp(mx * cellDim + (cellDim >> 1), -1, 16);
+                int clz = Math.clamp(mz * cellDim + (cellDim >> 1), -1, 16);
                 int aboveSky = (snapshot.packedLight(
-                        clx, Math.clamp(sy + 1, -1, 16), clz) >>> 4) & 0xF;
+                        clx, Math.clamp(y0 + 1, -1, 16), clz) >>> 4) & 0xF;
                 sL = Math.max(sL, Math.max(aboveSky, grid.exposedWaterTopSky(idx)));
                 hasExposedWaterTop = true;
                 maxWaterTopSky = Math.max(maxWaterTopSky, sL);
@@ -442,6 +445,36 @@ public final class MacroSectionMesher {
                     blkWeight += w;
                 }
             }
+            return (sL << 4) | bL;
+        }
+
+        private int sampleFaceSliceLight(int x0, int x1, int y0, int y1, int z0, int z1) {
+            int sSum = 0;
+            int bSum = 0;
+            int count = 0;
+            for (int ly = y0; ly <= y1; ly++) {
+                for (int lz = z0; lz <= z1; lz++) {
+                    for (int lx = x0; lx <= x1; lx++) {
+                        int sid = snapshot.blockStateId(lx, ly, lz);
+                        if (sid > 0 && descriptors != null
+                                && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(sid))) {
+                            continue;
+                        }
+                        int packedL = snapshot.packedLight(lx, ly, lz);
+                        if (descriptors == null && packedL == 0) {
+                            continue;
+                        }
+                        sSum += (packedL >>> 4) & 0xF;
+                        bSum += packedL & 0xF;
+                        count++;
+                    }
+                }
+            }
+            if (count == 0) {
+                return -1;
+            }
+            int sL = Math.clamp((sSum + (count >> 1)) / count, 0, 15);
+            int bL = Math.clamp((bSum + (count >> 1)) / count, 0, 15);
             return (sL << 4) | bL;
         }
 

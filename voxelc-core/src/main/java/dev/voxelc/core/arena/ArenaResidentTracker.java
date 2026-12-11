@@ -24,7 +24,7 @@ final class ArenaResidentTracker {
     private static final byte KIND_FREE = 0;
     private static final byte KIND_PRIMARY = 1;
     private static final byte KIND_CONTINUATION = 2;
-    private static final int CLOCK_SCAN_BUDGET = 512;
+    private static final int CLOCK_SCAN_BUDGET = 4096;
     private static final int MUTATION_DELTA_CAP = 256;
     private static final int MUTATION_DELTA_MASK = MUTATION_DELTA_CAP - 1;
     private static final int DELTA_CELL_AIR = -1;
@@ -61,6 +61,10 @@ final class ArenaResidentTracker {
     private final long[] clockScores;
     private final int[] clockContributions;
     private int[] evictionSlotScratch = new int[256];
+    private long[] buddyBlockedBits = new long[0];
+    private long[] buddyCandidateBits = new long[0];
+    private long[] buddyHasLod0Bits = new long[0];
+    private long[] buddyMinIdleInBlock = new long[0];
 
     private final long[] deltaPackedPos = new long[MUTATION_DELTA_CAP];
     private final int[] deltaCellValue = new int[MUTATION_DELTA_CAP];
@@ -550,10 +554,10 @@ final class ArenaResidentTracker {
                     continue;
                 }
                 int dist = chebyshevDistFn.applyAsInt(sx, sy, sz);
-                // Higher score = better eviction victim (higher LOD, older idle frame, farther distance).
+                // Higher score = better eviction victim (higher LOD, farther distance, older idle frame).
                 long score = ((long) secLod << 56)
-                        | ((long) Math.min(0xFFFFFF, Math.max(0, idle)) << 24)
-                        | (dist & 0xFFFFFFL);
+                        | ((long) Math.clamp(dist, 0, 0xFFFFFF) << 32)
+                        | Integer.toUnsignedLong(Math.max(0, idle));
                 if (picked < maxPicked) {
                     outSlots[picked] = slot;
                     clockScores[picked] = score;
@@ -605,6 +609,192 @@ final class ArenaResidentTracker {
             outSlots[j + 1] = sl;
         }
         return picked;
+    }
+
+    /**
+     * Selects all active primary slots overlapping a single {@code blockSizeQuads}-aligned buddy block
+     * whose occupants are 100% cold-evictable (no pinned/protected/hot/in-frustum sections, and no
+     * {@code LOD 0} sections when {@code incomingLodLevel > 0}) and free of retired-pending bundles.
+     * Prefers blocks holding only {@code LOD >= 1} horizon sections before touching {@code LOD 0}.
+     */
+    int selectBuddyBlockEvictionSlots(
+            boolean generalPool,
+            SizeClassSlabAllocator alloc,
+            int blockSizeQuads,
+            DeferredArenaFreeRing deferredFreeRing,
+            VmaRegionArena.SectionKey protectedKey,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            int incomingLodLevel,
+            long currentFrame,
+            long minIdleProtectionFrames,
+            VmaRegionArena.SectionCoordPredicate inFrustumFn) {
+        return selectBuddyBlockEvictionSlots(
+                generalPool, alloc, blockSizeQuads, deferredFreeRing, protectedKey, pinnedNodeKeys, pinnedCount,
+                incomingLodLevel, currentFrame, minIdleProtectionFrames, false, false, inFrustumFn);
+    }
+
+    int selectBuddyBlockEvictionSlots(
+            boolean generalPool,
+            SizeClassSlabAllocator alloc,
+            int blockSizeQuads,
+            DeferredArenaFreeRing deferredFreeRing,
+            VmaRegionArena.SectionKey protectedKey,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            int incomingLodLevel,
+            long currentFrame,
+            long minIdleProtectionFrames,
+            boolean allowHorizonYield,
+            VmaRegionArena.SectionCoordPredicate inFrustumFn) {
+        return selectBuddyBlockEvictionSlots(
+                generalPool, alloc, blockSizeQuads, deferredFreeRing, protectedKey, pinnedNodeKeys, pinnedCount,
+                incomingLodLevel, currentFrame, minIdleProtectionFrames, allowHorizonYield, false, inFrustumFn);
+    }
+
+    int selectBuddyBlockEvictionSlots(
+            boolean generalPool,
+            SizeClassSlabAllocator alloc,
+            int blockSizeQuads,
+            DeferredArenaFreeRing deferredFreeRing,
+            VmaRegionArena.SectionKey protectedKey,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            int incomingLodLevel,
+            long currentFrame,
+            long minIdleProtectionFrames,
+            boolean allowHorizonYield,
+            boolean allowOutOfFrustumAgeBypass,
+            VmaRegionArena.SectionCoordPredicate inFrustumFn) {
+        int n = residentCount;
+        if (n <= 0 || blockSizeQuads <= 0 || Integer.bitCount(blockSizeQuads) != 1) {
+            return 0;
+        }
+        int blockShift = Integer.numberOfTrailingZeros(blockSizeQuads);
+        int numBlocks = alloc.capacity() >>> blockShift;
+        if (numBlocks <= 0) {
+            return 0;
+        }
+        int words = (numBlocks + 63) >>> 6;
+        if (buddyBlockedBits.length < words) {
+            buddyBlockedBits = new long[words];
+            buddyCandidateBits = new long[words];
+            buddyHasLod0Bits = new long[words];
+        } else {
+            Arrays.fill(buddyBlockedBits, 0, words, 0L);
+            Arrays.fill(buddyCandidateBits, 0, words, 0L);
+            Arrays.fill(buddyHasLod0Bits, 0, words, 0L);
+        }
+        if (allowOutOfFrustumAgeBypass) {
+            if (buddyMinIdleInBlock.length < numBlocks) {
+                buddyMinIdleInBlock = new long[numBlocks];
+            }
+            Arrays.fill(buddyMinIdleInBlock, 0, numBlocks, Long.MAX_VALUE);
+        }
+        if (deferredFreeRing != null) {
+            deferredFreeRing.markRetiredBlocksBlocked(generalPool, blockShift, alloc, buddyBlockedBits, numBlocks);
+        }
+        int curFrame32 = (int) currentFrame;
+        int minIdle32 = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, minIdleProtectionFrames));
+        int protX = protectedKey != null ? protectedKey.sx() : Integer.MIN_VALUE;
+        int protY = protectedKey != null ? protectedKey.sy() : Integer.MIN_VALUE;
+        int protZ = protectedKey != null ? protectedKey.sz() : Integer.MIN_VALUE;
+
+        for (int i = 0; i < n; i++) {
+            int slot = activeSlots[i];
+            int count = generalPool ? slotGeneralCount[slot] : slotVoxelCount[slot];
+            int offset = generalPool ? slotGeneralOffset[slot] : slotVoxelOffset[slot];
+            if (count <= 0 || offset < 0) {
+                continue;
+            }
+            int slab = alloc.slabSizeFor(count);
+            int bStart = offset >>> blockShift;
+            int bEnd = Math.min(numBlocks - 1, (offset + slab - 1) >>> blockShift);
+            long packed = activePackedPosLod[i];
+            int secLod = unpackLod(packed);
+            int sx = unpackX(packed);
+            int sy = unpackY(packed);
+            int sz = unpackZ(packed);
+            long idle = Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[i]);
+            boolean horizonCanYield = allowHorizonYield && incomingLodLevel == 0 && secLod > 0;
+            boolean outOfFrustumAgeOk = allowOutOfFrustumAgeBypass && incomingLodLevel == 0;
+            boolean ageBlocked = !horizonCanYield && !outOfFrustumAgeOk && idle < minIdle32;
+            boolean frustumBlocked = !horizonCanYield && inFrustumFn.test(sx, sy, sz);
+            boolean blocked = isNodePinned(activeNodeKeys[i], pinnedNodeKeys, pinnedCount)
+                    || (secLod == 0 && incomingLodLevel > 0)
+                    || (protectedKey != null && sx == protX && sy == protY && sz == protZ)
+                    || ageBlocked
+                    || frustumBlocked;
+            for (int blk = bStart; blk <= bEnd; blk++) {
+                int w = blk >>> 6;
+                long bit = 1L << (blk & 63);
+                if (blocked) {
+                    buddyBlockedBits[w] |= bit;
+                } else {
+                    buddyCandidateBits[w] |= bit;
+                    if (secLod == 0) {
+                        buddyHasLod0Bits[w] |= bit;
+                    }
+                    if (allowOutOfFrustumAgeBypass && idle < buddyMinIdleInBlock[blk]) {
+                        buddyMinIdleInBlock[blk] = idle;
+                    }
+                }
+            }
+        }
+
+        int startBlock = Math.floorMod(evictionClockHand, numBlocks);
+        int chosenBlock = findCleanBuddyBlock(startBlock, numBlocks, true, allowOutOfFrustumAgeBypass);
+        if (chosenBlock < 0) {
+            chosenBlock = findCleanBuddyBlock(startBlock, numBlocks, false, allowOutOfFrustumAgeBypass);
+        }
+        if (chosenBlock < 0) {
+            return 0;
+        }
+        evictionClockHand = (chosenBlock + 1) % numBlocks;
+
+        int outCount = 0;
+        for (int i = 0; i < n; i++) {
+            int slot = activeSlots[i];
+            int count = generalPool ? slotGeneralCount[slot] : slotVoxelCount[slot];
+            int offset = generalPool ? slotGeneralOffset[slot] : slotVoxelOffset[slot];
+            if (count <= 0 || offset < 0) {
+                continue;
+            }
+            int slab = alloc.slabSizeFor(count);
+            int bStart = offset >>> blockShift;
+            int bEnd = (offset + slab - 1) >>> blockShift;
+            if (bStart <= chosenBlock && chosenBlock <= bEnd) {
+                outCount = appendEvictionSlot(outCount, slot);
+            }
+        }
+        return outCount;
+    }
+
+    private int findCleanBuddyBlock(
+            int startBlock, int numBlocks, boolean requireNoLod0, boolean preferOldestIdle) {
+        int bestBlock = -1;
+        long bestMinIdle = -1L;
+        for (int pass = 0; pass < 2; pass++) {
+            int from = (pass == 0) ? startBlock : 0;
+            int to = (pass == 0) ? numBlocks : startBlock;
+            for (int blk = from; blk < to; blk++) {
+                int w = blk >>> 6;
+                long bit = 1L << (blk & 63);
+                if ((buddyBlockedBits[w] & bit) == 0L
+                        && (buddyCandidateBits[w] & bit) != 0L
+                        && (!requireNoLod0 || (buddyHasLod0Bits[w] & bit) == 0L)) {
+                    if (!preferOldestIdle) {
+                        return blk;
+                    }
+                    long minIdle = buddyMinIdleInBlock[blk];
+                    if (minIdle > bestMinIdle) {
+                        bestMinIdle = minIdle;
+                        bestBlock = blk;
+                    }
+                }
+            }
+        }
+        return bestBlock;
     }
 
     int collectOutOfRetentionSlots(

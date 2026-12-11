@@ -127,6 +127,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private int pausedPoolsMask;
     private int logicalVoxelQuads;
     private int logicalGeneralQuads;
+    private long diagPausedRejects;
+    private long diagVoxFails;
+    private long diagGenFails;
+    private long diagAuxFails;
+    private int diagLastFailVoxSlab;
+    private int diagLastFailGenSlab;
+    private int diagLastFailInFrustum;
+    private int diagLastFailLod;
 
     /** Initializes all VMA Arena pools via {@code backend} with coupled legacy capacities. */
     public VmaRegionArena(ArenaPoolBackend backend, int quadCapacity, int maxSections) {
@@ -160,7 +168,9 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         this.tracker = new ArenaResidentTracker(cfg.maxSectionSlots());
         this.sectionSlotAllocator = new BitsetSlotAllocator(cfg.maxSectionSlots());
         this.voxelQuadAllocator = new SizeClassSlabAllocator(cfg.voxelQuadCapacity());
-        this.generalQuadAllocator = new SizeClassSlabAllocator(cfg.generalQuadCapacity());
+        this.generalQuadAllocator = new SizeClassSlabAllocator(
+                cfg.generalQuadCapacity(),
+                cfg.generalQuadCapacity() >= 4_096 ? SizeClassSlabAllocator.GENERAL_MIN_SLAB_QUADS : 1);
         this.lightGridSlotAllocator = new BitsetSlotAllocator(cfg.maxLightGridSlots());
         this.biomePaletteSlotAllocator = new BitsetSlotAllocator(cfg.maxBiomePaletteSlots());
     }
@@ -193,6 +203,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                         payload.voxelQuadCount() > 0, payload.generalQuadCount() > 0,
                         needsLightGrid, needsBiomePalette)
                 && (!incomingInFrustum || incomingLod > 0)) {
+            diagPausedRejects++;
             return null;
         }
 
@@ -318,6 +329,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 EvictionPoolKind.SECTION_SLOT, 1, key, pinnedKeys, pinnedCount, lod,
                 payload.inFrustumFn(), payload.chebyshevDistFn());
         if (sectionSlot < 0 || sectionSlot >= maxResidentSections) {
+            diagAuxFails++;
             return null;
         }
         int lightGridSlot = lightNeeded
@@ -325,6 +337,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                         payload.inFrustumFn(), payload.chebyshevDistFn())
                 : NO_LIGHT_GRID_SLOT;
         if (lightNeeded && lightGridSlot < 0) {
+            diagAuxFails++;
             sectionSlotAllocator.freeOne(sectionSlot);
             return null;
         }
@@ -333,12 +346,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                         payload.inFrustumFn(), payload.chebyshevDistFn())
                 : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
         if (biomeNeeded && biomeSlot < 0) {
+            diagAuxFails++;
             releaseAllocatedAux(lightGridSlot, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
             sectionSlotAllocator.freeOne(sectionSlot);
             return null;
         }
         int[] contSlots = reserveContSlots(totalSlices - 1, key, pinnedKeys, pinnedCount, lod, payload);
         if (totalSlices > 1 && contSlots == null) {
+            diagAuxFails++;
             releaseAllocatedAux(lightGridSlot, biomeSlot);
             sectionSlotAllocator.freeOne(sectionSlot);
             return null;
@@ -347,6 +362,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 EvictionPoolKind.VOXEL_QUADS, payload.voxelQuadCount(), key, pinnedKeys, pinnedCount, lod,
                 payload.inFrustumFn(), payload.chebyshevDistFn());
         if (voxelOffset < 0) {
+            diagVoxFails++;
+            diagLastFailVoxSlab = voxelQuadAllocator.slabSizeFor(payload.voxelQuadCount());
+            diagLastFailInFrustum = payload.inFrustumFn().test(key) ? 1 : 0;
+            diagLastFailLod = lod;
             freeContSlots(contSlots);
             releaseAllocatedAux(lightGridSlot, biomeSlot);
             sectionSlotAllocator.freeOne(sectionSlot);
@@ -356,6 +375,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 EvictionPoolKind.GENERAL_QUADS, payload.generalQuadCount(), key, pinnedKeys, pinnedCount, lod,
                 payload.inFrustumFn(), payload.chebyshevDistFn());
         if (generalOffset < 0) {
+            diagGenFails++;
+            diagLastFailGenSlab = generalQuadAllocator.slabSizeFor(payload.generalQuadCount());
+            diagLastFailInFrustum = payload.inFrustumFn().test(key) ? 1 : 0;
+            diagLastFailLod = lod;
             voxelQuadAllocator.free(voxelOffset, payload.voxelQuadCount());
             freeContSlots(contSlots);
             releaseAllocatedAux(lightGridSlot, biomeSlot);
@@ -646,16 +669,47 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return maxUtil;
     }
 
+    /**
+     * Returns the highest utilization ratio in {@code [0.0, 1.0]} across the 3 Arena pools used by
+     * {@code LOD >= 1} horizon sections ({@code SECTION_SLOT}, {@code VOXEL_QUADS}, {@code BIOME_PALETTE_SLOT}),
+     * excluding {@code LOD 0}-only {@code GENERAL_QUADS} and {@code LIGHT_GRID_SLOT}.
+     */
+    public double maxHorizonPoolUtilization() {
+        return Math.max(
+                poolUtilization(EvictionPoolKind.SECTION_SLOT),
+                Math.max(
+                        poolUtilization(EvictionPoolKind.VOXEL_QUADS),
+                        poolUtilization(EvictionPoolKind.BIOME_PALETTE_SLOT)));
+    }
+
+    /** Returns cumulative hard allocation failures (excluding Schmidt-trigger pause rejections). */
+    public long nonPausedAllocationFailureCount() {
+        return diagVoxFails + diagGenFails + diagAuxFails;
+    }
+
     /** Evaluates and returns Schmidt-trigger admission pause state across all 5 Arena pools ({@code >= 85%} / {@code <= 75%}). */
     public boolean isAdmissionPaused() {
         updateAdmissionPressureState();
         return pausedPoolsMask != 0;
     }
 
+    /**
+     * Evaluates Schmidt-trigger admission pause strictly across the 3 pools used by {@code LOD >= 1}
+     * horizon sections ({@code SECTION_SLOT}, {@code VOXEL_QUADS}, {@code BIOME_PALETTE_SLOT}) so
+     * {@code LOD 0}-only {@code GENERAL_QUADS} foliage pressure never halts out-of-RD horizon streaming.
+     */
+    public boolean isHorizonAdmissionPaused() {
+        updateAdmissionPressureState();
+        int horizonMask = (1 << EvictionPoolKind.SECTION_SLOT.ordinal())
+                | (1 << EvictionPoolKind.VOXEL_QUADS.ordinal())
+                | (1 << EvictionPoolKind.BIOME_PALETTE_SLOT.ordinal());
+        return (pausedPoolsMask & horizonMask) != 0;
+    }
+
     /** Returns compact per-pool utilization percentages and deferred-free queue depth for live diagnostics. */
     public String poolUtilizationSummary() {
         return String.format(java.util.Locale.ROOT,
-                "sec=%.3f(%d/%d) vox=%.3f gen=%.3f lgt=%.3f(%d/%d) bio=%.3f def=%d",
+                "sec=%.3f(%d/%d) vox=%.3f gen=%.3f lgt=%.3f(%d/%d) bio=%.3f def=%d lv=%d lg=%d fail[p=%d,v=%d(%d),g=%d(%d,f%d,L%d),a=%d]",
                 poolUtilization(EvictionPoolKind.SECTION_SLOT),
                 sectionSlotAllocator.capacity() - sectionSlotAllocator.freeSlots(), sectionSlotAllocator.capacity(),
                 poolUtilization(EvictionPoolKind.VOXEL_QUADS),
@@ -663,7 +717,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 poolUtilization(EvictionPoolKind.LIGHT_GRID_SLOT),
                 lightGridSlotAllocator.capacity() - lightGridSlotAllocator.freeSlots(), lightGridSlotAllocator.capacity(),
                 poolUtilization(EvictionPoolKind.BIOME_PALETTE_SLOT),
-                deferredFreePendingCount());
+                deferredFreePendingCount(),
+                voxelQuadAllocator.largestContiguousFreeBlock(),
+                generalQuadAllocator.largestContiguousFreeBlock(),
+                diagPausedRejects, diagVoxFails, diagLastFailVoxSlab,
+                diagGenFails, diagLastFailGenSlab, diagLastFailInFrustum, diagLastFailLod, diagAuxFails);
     }
 
     private double poolUtilization(EvictionPoolKind kind) {
@@ -762,24 +820,98 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
         IntUnaryOperator contributionFn = contributionFnForPool(poolKind);
         int neededSlab = neededSlabForPool(poolKind, requestedCount);
-        int deficit = Math.max(1, neededSlab - poolFreeSlots(poolKind));
+        // If tryAllocateFromPool failed despite poolFreeSlots >= neededSlab, free space is fragmented;
+        // gather up to 4x neededSlab (capped at poolCap) for quad pools so adjacent buddies can coalesce,
+        // falling back to neededSlab when fewer cold quads exist (preserving 180f cold protection).
+        int targetGather = neededSlab > 1 ? Math.min(poolCap, neededSlab * 4) : neededSlab;
+        int deficit = Math.max(targetGather, neededSlab - poolFreeSlots(poolKind));
         int picked = tracker.selectClockEvictionSlots(
                 contributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
                 currentFrameIndex, HOT_SECTION_PROTECTION_FRAMES,
                 deficit, inFrustumFn, chebyshevDistFn, clockVictimScratch);
-        if (picked <= 0) {
-            return -1;
+        if (picked <= 0 && targetGather > neededSlab) {
+            deficit = Math.max(neededSlab, neededSlab - poolFreeSlots(poolKind));
+            picked = tracker.selectClockEvictionSlots(
+                    contributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
+                    currentFrameIndex, HOT_SECTION_PROTECTION_FRAMES,
+                    deficit, inFrustumFn, chebyshevDistFn, clockVictimScratch);
         }
-        for (int i = 0; i < picked; i++) {
-            int mergedSpan = evictSlotInternal(clockVictimScratch[i], poolKind, true);
-            if (mergedSpan >= neededSlab) {
-                offset = tryAllocateFromPool(poolKind, requestedCount);
-                if (offset >= 0) {
-                    return offset;
+        if (picked > 0) {
+            for (int i = 0; i < picked; i++) {
+                int mergedSpan = evictSlotInternal(clockVictimScratch[i], poolKind, true);
+                if (mergedSpan >= neededSlab) {
+                    offset = tryAllocateFromPool(poolKind, requestedCount);
+                    if (offset >= 0) {
+                        return offset;
+                    }
                 }
             }
+            offset = tryAllocateFromPool(poolKind, requestedCount);
+            if (offset >= 0) {
+                return offset;
+            }
         }
-        return tryAllocateFromPool(poolKind, requestedCount);
+        SizeClassSlabAllocator quadAlloc = slabAllocatorForQuadPool(poolKind);
+        if (quadAlloc != null && neededSlab > quadAlloc.minSlabQuads()) {
+            VmaRegionArena.SectionCoordPredicate safeInFrustum =
+                    (sx, sy, sz) -> inFrustumFn != null && inFrustumFn.test(new SectionKey(sx, sy, sz));
+            int buddyCount = tracker.selectBuddyBlockEvictionSlots(
+                    poolKind == EvictionPoolKind.GENERAL_QUADS,
+                    quadAlloc,
+                    neededSlab,
+                    deferredFreeRing,
+                    protectedKey,
+                    pinnedNodeKeys,
+                    pinnedCount,
+                    incomingLod,
+                    currentFrameIndex,
+                    HOT_SECTION_PROTECTION_FRAMES,
+                    false,
+                    safeInFrustum);
+            if (buddyCount == 0 && incomingLod == 0
+                    && inFrustumFn != null && protectedKey != null && inFrustumFn.test(protectedKey)) {
+                buddyCount = tracker.selectBuddyBlockEvictionSlots(
+                        poolKind == EvictionPoolKind.GENERAL_QUADS,
+                        quadAlloc,
+                        neededSlab,
+                        deferredFreeRing,
+                        protectedKey,
+                        pinnedNodeKeys,
+                        pinnedCount,
+                        incomingLod,
+                        currentFrameIndex,
+                        HOT_SECTION_PROTECTION_FRAMES,
+                        true,
+                        false,
+                        safeInFrustum);
+                // Pass 3: when teleport churn leaves no >=180f out-of-frustum buddy block for a large multi-slab
+                // visible LOD 0 upload, coalesce the oldest 100% out-of-frustum block without evicting visible terrain.
+                if (buddyCount == 0 && neededSlab >= quadAlloc.minSlabQuads() * 4) {
+                    buddyCount = tracker.selectBuddyBlockEvictionSlots(
+                            poolKind == EvictionPoolKind.GENERAL_QUADS,
+                            quadAlloc,
+                            neededSlab,
+                            deferredFreeRing,
+                            protectedKey,
+                            pinnedNodeKeys,
+                            pinnedCount,
+                            incomingLod,
+                            currentFrameIndex,
+                            HOT_SECTION_PROTECTION_FRAMES,
+                            true,
+                            true,
+                            safeInFrustum);
+                }
+            }
+            if (buddyCount > 0) {
+                int[] victims = tracker.evictionSlotScratch();
+                for (int i = 0; i < buddyCount; i++) {
+                    evictSlotInternal(victims[i], poolKind, true);
+                }
+                return tryAllocateFromPool(poolKind, requestedCount);
+            }
+        }
+        return -1;
     }
 
     /** Evicts farthest/coarsest victims via N+3 deferred free when admission is paused at {@code >= 85%}. */
@@ -812,7 +944,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (maxVictimSections <= 0 || deferredFreePendingCount() > 0 || !isAdmissionPaused()) {
             return 0;
         }
-        EvictionPoolKind targetPool = mostPressuredPool();
+        EvictionPoolKind targetPool = mostPressuredPausedPool();
         int cap = poolCapacity(targetPool);
         int deficit = Math.max(1, (int) Math.ceil((poolUtilization(targetPool) - PRESSURE_LOW_WATER) * cap));
         IntUnaryOperator contrib = contributionFnForPool(targetPool);
@@ -821,19 +953,19 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         SectionCoordPredicate allowInFrustum = (_, _, _) -> false;
 
         // Progressive multi-tier fill (requireFullDeficit=false so deficit > 128 or partial availability
-        // drains steadily across N+3 cycles, advancing through tiers within one batch until deficit or
-        // maxVictimSections is reached, while NEVER evicting visible in-frustum LOD 0 sections):
-        //   Tier 1: out-of-frustum, LOD >= 1, cold (>= HOT_SECTION_PROTECTION_FRAMES)
-        //   Tier 2: out-of-frustum, LOD >= 1, any age
-        //   Tier 3: out-of-frustum, any LOD (incl. LOD 0 for LightGrid pressure), cold
+        // drains steadily across N+3 cycles, shedding all coarse LOD >= 1 horizon before touching any
+        // out-of-frustum LOD 0 sections and NEVER evicting visible in-frustum LOD 0 sections):
+        //   Tier 0: out-of-frustum, LOD >= 1, cold (>= HOT_SECTION_PROTECTION_FRAMES)
+        //   Tier 1: out-of-frustum, LOD >= 1, any age
+        //   Tier 2: in-frustum,     LOD >= 1, any age (prefer shedding far horizon over behind-player LOD 0)
+        //   Tier 3: out-of-frustum, any LOD (incl. LOD 0), cold
         //   Tier 4: out-of-frustum, any LOD (incl. LOD 0), any age
-        //   Tier 5: in-frustum fallback strictly limited to coarse LOD >= 1 (NEVER evicts in-frustum LOD 0!)
         int evicted = 0;
         long reclaimedUnits = 0L;
         for (int tier = 0; tier < 5 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
-            int tierLod = (tier == 2 || tier == 3) ? 0 : 1;
-            long tierMinIdle = (tier == 0 || tier == 2) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
-            SectionCoordPredicate tierFrustum = (tier == 4) ? allowInFrustum : safeFrustum;
+            int tierLod = (tier <= 2) ? 1 : 0;
+            long tierMinIdle = (tier == 0 || tier == 3) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
+            SectionCoordPredicate tierFrustum = (tier == 2) ? allowInFrustum : safeFrustum;
             while (evicted < maxVictimSections && reclaimedUnits < deficit) {
                 int remainingDeficit = (int) Math.min(Integer.MAX_VALUE, deficit - reclaimedUnits);
                 int picked = tracker.selectClockEvictionSlots(
@@ -857,7 +989,57 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 }
             }
         }
+        // Deadlock breaker when 100% of remaining targetPool occupants are live in-frustum LOD 0:
+        // shed only farthest (dist > 16) in-frustum LOD 0 down to 0.82 if still >= 0.85, and clear
+        // the pause latch once util < 0.85 with zero out-of-frustum/horizon victims remaining.
+        if (evicted == 0) {
+            double curUtil = poolUtilization(targetPool);
+            if (curUtil >= PRESSURE_HIGH_WATER) {
+                int emergencyDeficit = Math.max(1, (int) Math.ceil((curUtil - 0.82) * cap));
+                SectionCoordPredicate protectNearOnly = (sx, sy, sz) -> safeDist.applyAsInt(sx, sy, sz) <= 16;
+                while (evicted < maxVictimSections && reclaimedUnits < emergencyDeficit) {
+                    int remaining = (int) Math.min(Integer.MAX_VALUE, emergencyDeficit - reclaimedUnits);
+                    int picked = tracker.selectClockEvictionSlots(
+                            contrib, null, null, 0, 0, currentFrameIndex, 0L,
+                            remaining, false, protectNearOnly, safeDist, clockVictimScratch);
+                    if (picked <= 0) {
+                        break;
+                    }
+                    int evictedThisPass = 0;
+                    for (int i = 0; i < picked && evicted < maxVictimSections && reclaimedUnits < emergencyDeficit; i++) {
+                        int slot = clockVictimScratch[i];
+                        int slotContrib = contrib.applyAsInt(slot);
+                        if (evictSlotInternal(slot, null, false) >= 0) {
+                            evicted++;
+                            evictedThisPass++;
+                            reclaimedUnits += Math.max(0, slotContrib);
+                        }
+                    }
+                    if (evictedThisPass == 0 || picked < clockVictimScratch.length) {
+                        break;
+                    }
+                }
+            }
+            if (evicted == 0 && poolUtilization(targetPool) < PRESSURE_HIGH_WATER) {
+                pausedPoolsMask &= ~(1 << targetPool.ordinal());
+            }
+        }
         return evicted;
+    }
+
+    private EvictionPoolKind mostPressuredPausedPool() {
+        EvictionPoolKind best = null;
+        double bestUtil = -1.0;
+        for (EvictionPoolKind k : EVICTION_POOLS) {
+            if ((pausedPoolsMask & (1 << k.ordinal())) != 0) {
+                double u = poolUtilization(k);
+                if (u > bestUtil) {
+                    bestUtil = u;
+                    best = k;
+                }
+            }
+        }
+        return best != null ? best : mostPressuredPool();
     }
 
     private EvictionPoolKind mostPressuredPool() {
@@ -926,6 +1108,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             case VOXEL_QUADS -> voxelQuadAllocator.slabSizeFor(req);
             case GENERAL_QUADS -> generalQuadAllocator.slabSizeFor(req);
             default -> 1;
+        };
+    }
+
+    private SizeClassSlabAllocator slabAllocatorForQuadPool(EvictionPoolKind k) {
+        return switch (k) {
+            case VOXEL_QUADS -> voxelQuadAllocator;
+            case GENERAL_QUADS -> generalQuadAllocator;
+            default -> null;
         };
     }
 

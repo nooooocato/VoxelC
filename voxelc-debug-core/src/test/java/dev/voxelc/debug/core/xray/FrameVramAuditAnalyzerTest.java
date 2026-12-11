@@ -208,6 +208,170 @@ final class FrameVramAuditAnalyzerTest {
         assertEquals(0, report.transitionBand().missingColumns());
     }
 
+    @Test
+    void highResolution1440pScalesPinholeClusterFloorProportionally() {
+        int w = 2560;
+        int h = 1440;
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] finalRgba = new byte[w * h * 4];
+        byte[] postOpaqueRgba = new byte[w * h * 4];
+        int slots = 1;
+        ByteBuffer metas = ByteBuffer.allocate(slots * SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(metas, 0, 0, 4, 0, 4, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+
+        long lod0Vis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(0, 1));
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                boolean isSky = sy < 100 || (x >= 500 && x < 508 && sy >= 500 && sy < 508);
+                int idx = gpuY * w + x;
+                if (!isSky) {
+                    int visIdx = VisBuffer64.tileSubblockIndex(x, gpuY, w);
+                    vb.putLong(visIdx * VisBuffer64.BYTE_SIZE, lod0Vis);
+                }
+                int cOff = idx * 4;
+                finalRgba[cOff + 1] = isSky ? (byte) 0 : (byte) 140;
+                finalRgba[cOff + 3] = (byte) 255;
+                postOpaqueRgba[cOff + 1] = isSky ? (byte) 0 : (byte) 140;
+                postOpaqueRgba[cOff + 3] = (byte) 255;
+            }
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "audit_1440p", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_BLIT_OPAQUE, postOpaqueRgba, CaptureStage.AFTER_TRANSLUCENT, finalRgba),
+                Map.of(), visBytes, null,
+                Map.of(), Map.of(),
+                null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas.array()));
+        FrameVramAuditAnalyzer.AuditReport report = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 96.0, 8.0, 8, 144.0, slots, List.of()));
+        assertEquals(0, report.interiorSkyHolePixelCount(),
+                "8x8 (64px) pinhole cluster at 2560x1440 (<144px area-scaled floor) should remain pinhole, not interior hole");
+        assertEquals(64, report.pinholeSkyPixelCount());
+    }
+
+    @Test
+    void foliageFramedCanopySkyWindowAt1440pIsNotCountedAsInteriorTerrainHole() {
+        FrameVramAuditAnalyzer.AuditReport canopyReport = analyze1440pSkyWindow(true);
+        assertTrue(canopyReport.passed(),
+                "Small non-moat sky window framed >=50% by Stream-1 foliage/vines must not trigger interior hole failure");
+        assertEquals(0, canopyReport.interiorSkyHolePixelCount());
+        assertEquals(189, canopyReport.pinholeSkyPixelCount());
+
+        FrameVramAuditAnalyzer.AuditReport solidReport = analyze1440pSkyWindow(false);
+        assertFalse(solidReport.passed(),
+                "189px sky hole framed by Stream-0 solid terrain at 1440p must still fail audit");
+        assertEquals(189, solidReport.interiorSkyHolePixelCount());
+    }
+
+    @Test
+    void openSideMacroFrontierInLowerViewportIsNotCountedAsInteriorHole() {
+        FrameVramAuditAnalyzer.AuditReport macroEdge = analyzeSideEdgeSkyNotch(true);
+        assertTrue(macroEdge.passed(),
+                "Open sky notch touching viewport left edge framed strictly by outer LOD>=1 macro frontier must be treated as exterior frontier");
+        assertEquals(0, macroEdge.interiorSkyHolePixelCount());
+
+        FrameVramAuditAnalyzer.AuditReport lod0Edge = analyzeSideEdgeSkyNotch(false);
+        assertFalse(lod0Edge.passed(),
+                "Sky hole touching viewport left edge inside LOD 0 must still fail interior hole audit");
+        assertEquals(256, lod0Edge.interiorSkyHolePixelCount());
+    }
+
+    private static FrameVramAuditAnalyzer.AuditReport analyzeSideEdgeSkyNotch(boolean macroBorder) {
+        int w = 64;
+        int h = 64;
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] finalRgba = new byte[w * h * 4];
+        byte[] postOpaqueRgba = new byte[w * h * 4];
+        int slots = 1;
+        ByteBuffer metas = ByteBuffer.allocate(slots * SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        int lod = macroBorder ? 2 : 0;
+        int sx = macroBorder ? 14 : 2;
+        writeMeta(metas, 0, sx, 3, 4, 4, lod, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+        long solidVis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(0, 1));
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                boolean isNotch = x < 16 && sy >= 40 && sy <= 55;
+                boolean isSky = sy < 16 || isNotch;
+                int idx = gpuY * w + x;
+                if (!isSky) {
+                    int visIdx = VisBuffer64.tileSubblockIndex(x, gpuY, w);
+                    vb.putLong(visIdx * VisBuffer64.BYTE_SIZE, solidVis);
+                }
+                int cOff = idx * 4;
+                finalRgba[cOff + 1] = isSky ? (byte) 0 : (byte) 140;
+                finalRgba[cOff + 3] = (byte) 255;
+                postOpaqueRgba[cOff + 1] = isSky ? (byte) 0 : (byte) 140;
+                postOpaqueRgba[cOff + 3] = (byte) 255;
+            }
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "audit_side_edge_notch", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_BLIT_OPAQUE, postOpaqueRgba, CaptureStage.AFTER_TRANSLUCENT, finalRgba),
+                Map.of(), visBytes, null,
+                Map.of(), Map.of(),
+                null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas.array()));
+        return FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 96.0, 8.0, 8, 144.0, slots, List.of()));
+    }
+
+    private static FrameVramAuditAnalyzer.AuditReport analyze1440pSkyWindow(boolean foliagePerimeter) {
+        int w = 2560;
+        int h = 1440;
+        int tilesX = (w + 31) >>> 5;
+        int tilesY = (h + 31) >>> 5;
+        byte[] visBytes = new byte[tilesX * tilesY * 1024 * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] finalRgba = new byte[w * h * 4];
+        byte[] postOpaqueRgba = new byte[w * h * 4];
+        int slots = 1;
+        ByteBuffer metas = ByteBuffer.allocate(slots * SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(metas, 0, 0, 4, 0, 4, 0, SectionMetaLayout.FLAG_ACTIVE, 0xF0);
+
+        long solidVis = VisBuffer64.pack(0.5f, PrimId.packStaticVoxel40(0, 1));
+        long stream1Vis = VisBuffer64.pack(0.5f, PrimId.packStaticGeneral40(0, 1));
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                // 21x9 = 189px sky pocket inside terrain: [540..560] x [756..764]
+                boolean isPocket = x >= 540 && x <= 560 && sy >= 756 && sy <= 764;
+                boolean isSky = sy < 400 || isPocket;
+                int idx = gpuY * w + x;
+                if (!isSky) {
+                    boolean isRightSideSolid = foliagePerimeter && x > 560 && sy >= 756 && sy <= 764;
+                    long vis = (foliagePerimeter && !isRightSideSolid) ? stream1Vis : solidVis;
+                    int visIdx = VisBuffer64.tileSubblockIndex(x, gpuY, w);
+                    vb.putLong(visIdx * VisBuffer64.BYTE_SIZE, vis);
+                }
+                int cOff = idx * 4;
+                finalRgba[cOff + 1] = isSky ? (byte) 0 : (byte) 140;
+                finalRgba[cOff + 3] = (byte) 255;
+                postOpaqueRgba[cOff + 1] = isSky ? (byte) 0 : (byte) 140;
+                postOpaqueRgba[cOff + 3] = (byte) 255;
+            }
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "audit_1440p_canopy", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_BLIT_OPAQUE, postOpaqueRgba, CaptureStage.AFTER_TRANSLUCENT, finalRgba),
+                Map.of(), visBytes, null,
+                Map.of(), Map.of(),
+                null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas.array()));
+        return FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 96.0, 8.0, 8, 144.0, slots, List.of()));
+    }
+
     private static void writeMeta(
             ByteBuffer mb, int slot, int sx, int sy, int sz, int voxelQuads,
             int lod, int flags, int uniformLightByte) {

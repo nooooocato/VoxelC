@@ -210,8 +210,10 @@ public final class PixelXRayAnalyzer {
             tierInfo = describeTextureHandle(mat.colorTexHandle());
         }
 
-        int[] light = resolveSectionLight(snap, meta,
-                localVoxX + (int) basis.nx(), localVoxY + (int) basis.ny(), localVoxZ + (int) basis.nz());
+        int[] light = sectionLod > 0
+                ? new int[]{(q.ao0() & 0x3) | ((q.ao1() & 0x3) << 2), (q.ao2() & 0x3) | ((q.ao3() & 0x3) << 2)}
+                : resolveSectionLight(snap, meta,
+                        localVoxX + (int) basis.nx(), localVoxY + (int) basis.ny(), localVoxZ + (int) basis.nz());
         int biomeArgb = 0;
         int[] palette = snap.biomePalette(ownerSlot);
         if (q.biomeTint() && palette != null && q.biomeColorIdx() < palette.length) {

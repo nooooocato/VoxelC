@@ -148,6 +148,40 @@ final class PixelXRayForwardDecoderTest {
     }
 
     @Test
+    void unpacksMacroLodQuadLightWhenSectionLodGreaterThanZero() {
+        int width = 1280;
+        int height = 720;
+        float[] vp = perspectiveLookNegZ((float) width / height, 70f, 0.05f);
+        int ownerSlot = 9;
+        int localIdx = 0;
+        long centerVis = VisBuffer64.pack(0.01f, PrimId.packStaticVoxel40(ownerSlot, localIdx));
+        long[] vis3x3 = new long[9];
+        java.util.Arrays.fill(vis3x3, centerVis);
+
+        int macroLightByte = QuadData.packMacroFaceLight(5, 11);
+        int w0 = QuadData.packWord0Raw(0, 0, 0, 1, 1, QuadDirection.UP.dir(), macroLightByte, false);
+        int w1 = QuadData.packWord1Raw(42, false, false, 0, 0, 0);
+        QuadData quad = QuadData.unpack(w0, w1);
+
+        int metaFlags = SectionMetaLayout.packLodAndFlags(
+                2, true, false, false, true, false);
+        int uniformWord = SectionMetaLayout.packUniformLightAndBiomeSlot(0, 15, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
+        PixelXRaySnapshot snap = new PixelXRaySnapshot.Builder(width, height, vp)
+                .cameraSection(0, 0, 0)
+                .cameraFrac(1.0f, 5.0f, 1.0f)
+                .visWindow3x3(vis3x3)
+                .sectionMeta(ownerSlot, new PixelXRaySnapshot.SectionMetaInfo(
+                        0, 0, -1, 0, 1, 0, 0, metaFlags, -1, uniformWord))
+                .voxelQuad(ownerSlot, localIdx, quad)
+                .build();
+
+        PixelXRayReport report = PixelXRayAnalyzer.analyze(snap, 640, 360, width, height);
+        assertTrue(report.ok(), report.error());
+        assertEquals(5, report.skyLight(), "LOD > 0 X-Ray must read QuadData macro sky4 instead of SectionMeta uniformLight");
+        assertEquals(11, report.blockLight(), "LOD > 0 X-Ray must read QuadData macro blk4 instead of SectionMeta uniformLight");
+    }
+
+    @Test
     void unpacksStream1GeneralQuadWithLodSidecarAndCutoutAlphaMaskAndStream2DynamicQuad() {
         int width = 1280;
         int height = 720;

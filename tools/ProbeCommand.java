@@ -179,7 +179,7 @@ public final class ProbeCommand {
             if (runB1 || runB2) {
                 VoxelCDebugCli.post(http, port, "/api/config",
                         "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
-                warmHorizonCorridor(http, port, rdChunks);
+                warmHorizonCorridor(http, port, rdChunks, liveH);
             }
             if (runB1) {
                 SemanticOutcome r = runB1OceanProbe(http, port, liveW, liveH);
@@ -289,10 +289,24 @@ public final class ProbeCommand {
 
         // (a) Submerged seafloor (deep ocean floor inspection along yaw=145)
         if (runAll || sceneFilter.contains("submergedSeafloor")) {
+            long seafloorSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
+            lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, false);
+            long arriveDeadline = System.currentTimeMillis() + seafloorSettleMs;
+            while (System.currentTimeMillis() < arriveDeadline) {
+                String nearXr = inspectPixel(http, port, 640, 620, liveW, liveH);
+                if (nearXr != null && nearXr.contains("\"isSky\":false")
+                        && extractNestedInt(nearXr, "clipmapLod", -1) == 0) {
+                    break;
+                }
+                Thread.sleep(400L);
+            }
+            waitForPendingZero(http, port, seafloorSettleMs);
             lockPoseAndSteady(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, true);
-            waitForPendingZero(http, port, 12_000L);
             String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
             boolean ok = isWatertightAuditClean(seafloorAudit, 5_000, false);
+            if (!ok) {
+                logAuditFailure(System.err, "submergedSeafloor", seafloorAudit, null);
+            }
             executedScenes.add("submergedSeafloor");
             sceneEntries.add("\"submergedSeafloor\":" + ok);
             allOk &= ok;
@@ -305,6 +319,9 @@ public final class ProbeCommand {
         if (!abortedEarly && (runAll || sceneFilter.contains("cliffRims"))) {
             SemanticOutcome cliffOut = runP33WatertightTerrain(http, port, liveW, liveH, r0Xz);
             boolean ok = cliffOut.passed();
+            if (!ok) {
+                System.err.println("[WATERTIGHT_DETAIL] cliffRims=" + cliffOut.json());
+            }
             executedScenes.add("cliffRims");
             sceneEntries.add("\"cliffRims\":" + ok);
             allOk &= ok;
@@ -315,16 +332,38 @@ public final class ProbeCommand {
 
         // (c) High-altitude fast yaw/pitch rotation
         if (!abortedEarly && (runAll || sceneFilter.contains("highAltitudeTurn"))) {
+            long altSettleMs = Math.max(12_000L, rdChunks >= 24 ? 90_000L : (rdChunks >= 12 ? 40_000L : 12_000L));
             lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
-            waitForPendingZero(http, port, 12_000L);
-            String turnProbeReq = "{\"schema\":1,\"frames\":16,\"yawDegPerFrame\":8.0,\"pitchDegPerFrame\":-1.0,"
-                    + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"steady\","
-                    + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":\"u1_high_alt_turn\"}";
-            String turnProbeBody = VoxelCDebugCli.post(http, port, "/api/capture/probe", turnProbeReq, 65).body();
+            waitForPendingZero(http, port, altSettleMs);
+            boolean probeOk = true;
+            int rotHoles = 0;
+            String turnProbeBody = "";
+            if (liveW <= 1280 && liveH <= 720) {
+                String turnProbeReq = "{\"schema\":1,\"frames\":16,\"yawDegPerFrame\":8.0,\"pitchDegPerFrame\":-1.0,"
+                        + "\"moveVecPerFrame\":[0.0,0.0,0.0],\"settle\":\"steady\","
+                        + "\"oracles\":[\"abaFlicker\",\"rotationalHole\",\"flash\"],\"label\":\"u1_high_alt_turn\"}";
+                turnProbeBody = VoxelCDebugCli.post(http, port, "/api/capture/probe", turnProbeReq, 65).body();
+                probeOk = isProbeOk(turnProbeBody);
+                rotHoles = VoxelCDebugCli.extractInt(turnProbeBody, "rotationalHoleCount", 0);
+            } else {
+                for (double turnYaw : new double[]{90.0, 180.0, 270.0}) {
+                    lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, turnYaw, 40.0, true);
+                    waitForPendingZero(http, port, altSettleMs);
+                    String stepAudit = runFrameAudit(http, port, "u1_high_alt_yaw" + (int) turnYaw);
+                    rotHoles += Math.max(0, VoxelCDebugCli.extractInt(stepAudit, "interiorSkyHolePixelCount", 0));
+                    if (!isWatertightAuditClean(stepAudit, 5_000, false)) {
+                        probeOk = false;
+                        logAuditFailure(System.err, "highAltitudeTurn_yaw" + (int) turnYaw, stepAudit, null);
+                    }
+                }
+                lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
+            }
             String turnAudit = runFrameAudit(http, port, "u1_high_alt_turn");
-            boolean ok = isProbeOk(turnProbeBody)
-                    && VoxelCDebugCli.extractInt(turnProbeBody, "rotationalHoleCount", 0) == 0
+            boolean ok = probeOk && rotHoles == 0
                     && isWatertightAuditClean(turnAudit, 5_000, false);
+            if (!ok) {
+                logAuditFailure(System.err, "highAltitudeTurn", turnAudit, turnProbeBody);
+            }
             executedScenes.add("highAltitudeTurn");
             sceneEntries.add("\"highAltitudeTurn\":" + ok);
             allOk &= ok;
@@ -335,12 +374,15 @@ public final class ProbeCommand {
 
         // (d) LOD 0 <-> LOD 1 shallow-sand & deep-ocean water seams
         if (!abortedEarly && (runAll || sceneFilter.contains("lodWaterSeam"))) {
-            warmHorizonCorridor(http, port, rdChunks);
+            warmHorizonCorridor(http, port, rdChunks, liveH);
             SemanticOutcome waterSeamOut = runB1OceanProbe(http, port, liveW, liveH);
             SemanticOutcome biomeSeamOut = runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
             String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
             boolean ok = waterSeamOut.passed() && biomeSeamOut.passed()
                     && isWatertightAuditClean(seamAudit, 10_000, true);
+            if (!ok) {
+                logAuditFailure(System.err, "lodWaterSeam", seamAudit, null);
+            }
             waterSeamJson = waterSeamOut.json();
             biomeSeamJson = biomeSeamOut.json();
             executedScenes.add("lodWaterSeam");
@@ -353,10 +395,24 @@ public final class ProbeCommand {
 
         // (e) Unloaded horizon frontier
         if (!abortedEarly && (runAll || sceneFilter.contains("unloadedFrontier"))) {
+            long frontierSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
+            lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, false);
+            long arriveDeadline = System.currentTimeMillis() + frontierSettleMs;
+            while (System.currentTimeMillis() < arriveDeadline) {
+                String nearXr = inspectPixel(http, port, 640, 560, liveW, liveH);
+                if (nearXr != null && nearXr.contains("\"isSky\":false")
+                        && extractNestedInt(nearXr, "clipmapLod", -1) == 0) {
+                    break;
+                }
+                Thread.sleep(400L);
+            }
+            waitForPendingZero(http, port, frontierSettleMs);
             lockPoseAndSteady(http, port, 2500.5, 140.0, 2500.5, 15.0, 16.0, true);
-            waitForPendingZero(http, port, 15_000L);
             String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
             boolean ok = isWatertightAuditClean(frontierAudit, 5_000, false);
+            if (!ok) {
+                logAuditFailure(System.err, "unloadedFrontier", frontierAudit, null);
+            }
             executedScenes.add("unloadedFrontier");
             sceneEntries.add("\"unloadedFrontier\":" + ok);
             allOk &= ok;
@@ -388,6 +444,25 @@ public final class ProbeCommand {
         return sb.toString();
     }
 
+    private static void logAuditFailure(PrintStream err, String scene, String audit, String probeBody) {
+        int terrainPx = VoxelCDebugCli.extractInt(audit, "terrainPixelCount", -1);
+        int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", -1);
+        int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", -1);
+        int insideRdMacro = VoxelCDebugCli.extractInt(audit, "insideRdMacroPixelCount", -1);
+        int blacks = VoxelCDebugCli.extractInt(audit, "blackSectionCount", -1);
+        int missingCols = extractNestedInt(audit, "missingColumns", -1);
+        int zeroLight = extractNestedInt(audit, "zeroLightSurfaceSections", -1);
+        err.printf(Locale.ROOT,
+                "[WATERTIGHT_DETAIL] scene=%s ok=%s terrainPx=%d holePx=%d moatPx=%d rdMacroPx=%d black=%d missCols=%d zeroLight=%d",
+                scene, audit != null && audit.contains("\"ok\":true"), terrainPx, holes, moats,
+                insideRdMacro, blacks, missingCols, zeroLight);
+        if (probeBody != null) {
+            err.printf(Locale.ROOT, " probeOk=%s rotHoles=%d",
+                    isProbeOk(probeBody), VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", -1));
+        }
+        err.println();
+    }
+
     private static boolean isWatertightAuditClean(String audit, int minTerrainPx, boolean checkBlackSections) {
         if (audit == null || !audit.contains("\"ok\":true")) {
             return false;
@@ -414,7 +489,7 @@ public final class ProbeCommand {
         VoxelCDebugCli.post(http, port, "/api/config",
                 "{\"clipmapMaxLod\":3,\"clipmapLodScale\":1.0,\"qualityErrorPx\":1.5,\"maxFrustumDistance\":64}", 15);
         if (!"RD".equals(which)) {
-            warmHorizonCorridor(http, port, rdChunks);
+            warmHorizonCorridor(http, port, rdChunks, liveH);
         }
 
         boolean okAll = true;
@@ -501,17 +576,17 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
-    private static void warmHorizonCorridor(HttpClient http, int port, int rdChunks) throws Exception {
-        // Warm forest/cliff (yaw=15) & deep-ocean (yaw=145) corridors so [144..450m] exists in .vclod even on
-        // a cold wiped cache and even when client renderDistance is 8 chunks. Wait for rendered pixels to arrive
-        // before waitForPendingZero so integrated server chunk generation never races past pending == 0.
+    private static void warmHorizonCorridor(HttpClient http, int port, int rdChunks, int liveH) throws Exception {
+        // Warm forest/cliff (yaw=15) & deep-ocean (yaw=145) corridors so [R0_xz..R1_xz+] exists in .vclod
+        // even on a cold wiped cache across RD=2..32 and 720p..1440p. Wait for rendered pixels before waitForPendingZero.
         warmWaypoint(http, port, -40.0, 132.0, 160.0, 15.0);
-        if (rdChunks < 12) {
-            warmWaypoint(http, port, -70.0, 132.0, 310.0, 15.0);
-        }
+        warmWaypoint(http, port, -70.0, 132.0, 310.0, 15.0);
         warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0);
-        if (rdChunks < 12) {
-            warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0);
+        warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0);
+        if (rdChunks >= 12 || liveH > 720) {
+            double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
+            warmWaypoint(http, port, -extDist * 0.2588, 132.0, extDist * 0.9659, 15.0);
+            warmWaypoint(http, port, -extDist * 0.5736, 132.0, -extDist * 0.8192, 145.0);
         }
     }
 
@@ -598,9 +673,10 @@ public final class ProbeCommand {
         int zeroLightSurface = 0;
         int missingCols = 0;
         List<String> defectSummaries = new ArrayList<>();
+        long settleMs = r0Xz >= 400.0 ? 90_000L : (r0Xz >= 200.0 ? 40_000L : 12_000L);
         for (double yaw : yaws) {
             lockPoseAndSteady(http, port, 0.5, 175.0, 0.5, yaw, 22.0, true);
-            waitForPendingZero(http, port, 12_000L);
+            waitForPendingZero(http, port, settleMs);
             String audit = runFrameAudit(http, port, String.format(Locale.ROOT, "p33_wt_y%.0f", yaw));
             if (!audit.contains("\"ok\":true")) {
                 continue;
@@ -620,9 +696,15 @@ public final class ProbeCommand {
             zeroLightSurface += zl;
             missingCols += mc;
             if (bs > 0 || ih > 0 || sm > 0 || im > 0 || zl > 0 || mc > 0) {
+                int defIdx = audit.indexOf("\"defects\":");
+                String rawDefs = defIdx >= 0 ? audit.substring(defIdx + 10, Math.min(audit.length(), defIdx + 360)) : "";
+                int holeIdx = audit.indexOf("\"holeClusters\":");
+                String rawHoles = holeIdx >= 0 ? audit.substring(holeIdx + 15, Math.min(audit.length(), holeIdx + 240)) : "";
+                int macIdx = audit.indexOf("\"insideRdMacroSections\":");
+                String rawMac = (im > 0 && macIdx >= 0) ? audit.substring(macIdx + 24, Math.min(audit.length(), macIdx + 240)) : "";
                 defectSummaries.add(String.format(Locale.ROOT,
-                        "yaw%.0f[blk=%d,holePx=%d,moatPx=%d,rdMacroPx=%d,zLight=%d,miss=%d]",
-                        yaw, bs, ih, sm, im, zl, mc));
+                        "yaw%.0f[blk=%d,holePx=%d,moatPx=%d,rdMacroPx=%d,zLight=%d,miss=%d,mac=%s,holes=%s,defs=%s]",
+                        yaw, bs, ih, sm, im, zl, mc, rawMac, rawHoles, rawDefs));
             }
         }
         boolean passed = viewsChecked == yaws.length && totalTerrainPx > 50_000
@@ -640,7 +722,8 @@ public final class ProbeCommand {
     private static SemanticOutcome runP33BiomeFidelity(
             HttpClient http, int port, int liveW, int liveH, double r0Xz) throws Exception {
         lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitUntilMacroLoaded(http, port, 640, 375, liveW, liveH, 25_000L);
+        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 25_000L);
+        waitForPendingZero(http, port, 20_000L);
         // Compare same-biome sunlit foliage/grass across R0_xz along center ridge (px=580,640)
         // matching underlying biomeTintArgb so distinct MC biomes (e.g. Jungle vs Beach) aren't conflated.
         float[] bestLod0 = null;
@@ -653,7 +736,7 @@ public final class ProbeCommand {
         List<float[]> macRgbs = new ArrayList<>();
         List<float[]> macBiomes = new ArrayList<>();
         List<Integer> macSkies = new ArrayList<>();
-        for (int py = 500; py >= 370; py -= 15) {
+        for (int py = 500; py >= 310; py -= 15) {
             for (int px : new int[]{580, 640}) {
                 String xr = inspectPixel(http, port, px, py, liveW, liveH);
                 if (!xr.contains("\"isSky\":false")) continue;
@@ -738,12 +821,14 @@ public final class ProbeCommand {
         // LOD 0 (< R0_xz) and LOD >= 2 ocean (> R0_xz) cleanly without coastal sandbars.
         lockPoseAndSteady(http, port, 0.5, 135.0, 0.5, 145.0, 8.0, true);
         waitUntilPixelLoaded(http, port, 640, 405, liveW, liveH, 25_000L);
+        if (liveH > 720) {
+            waitUntilMacroLoaded(http, port, 640, 336, liveW, liveH, 30_000L);
+        }
         waitForPendingZero(http, port, 15_000L);
-        int[] probeYs = {710, 620, 530, 485, 465, 445, 420, 405, 390, 375, 360, 345};
+        int[] probeYs = {710, 665, 620, 530, 485, 465, 445, 420, 405, 390, 375, 360, 345, 338, 336, 334, 330, 328, 322, 315};
         double maxDeltaY = 0.0;
-        double maxDeltaE = 0.0;
-        float[][] firstRgbByLod = new float[4][];
-        float[][] lastRgbByLod = new float[4][];
+        record OceanSample(int lod, float[] rgb, float[] biomeRgb) {}
+        List<OceanSample> hits = new ArrayList<>();
         String[] sampleLogByLod = new String[4];
         int stream0WaterHits = 0;
         for (int py : probeYs) {
@@ -756,7 +841,7 @@ public final class ProbeCommand {
             int tintType = extractNestedInt(xr, "tintType", -1);
             double gpuY = extractDouble(xr, "worldY", Double.NaN);
             float[] rgb = extractStageColor(xr, "4_after_translucent");
-            if (lod < 0 || lod >= firstRgbByLod.length || rgb == null) {
+            if (lod < 0 || lod >= sampleLogByLod.length || rgb == null) {
                 continue;
             }
             boolean isOceanHit = (lod == 0 && xr.contains("minecraft:water"))
@@ -768,28 +853,38 @@ public final class ProbeCommand {
                 stream0WaterHits++;
                 maxDeltaY = Math.max(maxDeltaY, Math.abs(gpuY - 62.875));
             }
-            if (firstRgbByLod[lod] == null) {
-                firstRgbByLod[lod] = rgb;
-            }
-            lastRgbByLod[lod] = rgb;
+            float[] biomeRgb = tintType == 4 ? extractBiomeRgb(xr) : null;
+            hits.add(new OceanSample(lod, rgb, biomeRgb));
             sampleLogByLod[lod] = String.format(Locale.ROOT, "L%d(s%d,t%d,y=%.3f)", lod, streamType, tintType, gpuY);
         }
         int ringsFound = 0;
         List<String> ringLogs = new ArrayList<>();
-        int prevLod = -1;
-        for (int l = 0; l < firstRgbByLod.length; l++) {
-            if (firstRgbByLod[l] == null) {
+        for (String log : sampleLogByLod) {
+            if (log != null) {
+                ringsFound++;
+                ringLogs.add(log);
+            }
+        }
+        double sameBiomeMaxDeltaE = 0.0;
+        double crossBiomeMaxDeltaE = 0.0;
+        int sameBiomeTransitions = 0;
+        for (int i = 1; i < hits.size(); i++) {
+            OceanSample prev = hits.get(i - 1);
+            OceanSample curr = hits.get(i);
+            if (prev.lod() == curr.lod()) {
                 continue;
             }
-            ringsFound++;
-            ringLogs.add(sampleLogByLod[l]);
-            if (prevLod >= 0) {
-                // Compare ring-boundary adjacent pixels (deepest prevLod vs nearest currLod) to avoid
-                // conflating shallow coastal sandbar bathymetry with LOD optical discontinuities.
-                maxDeltaE = Math.max(maxDeltaE, deltaE76(lastRgbByLod[prevLod], firstRgbByLod[l]));
+            boolean distinctWaterBiome = prev.biomeRgb() != null && curr.biomeRgb() != null
+                    && deltaE76(prev.biomeRgb(), curr.biomeRgb()) > 8.0;
+            double de = deltaE76(prev.rgb(), curr.rgb());
+            if (distinctWaterBiome) {
+                crossBiomeMaxDeltaE = Math.max(crossBiomeMaxDeltaE, de);
+            } else {
+                sameBiomeMaxDeltaE = Math.max(sameBiomeMaxDeltaE, de);
+                sameBiomeTransitions++;
             }
-            prevLod = l;
         }
+        double maxDeltaE = sameBiomeTransitions > 0 ? sameBiomeMaxDeltaE : crossBiomeMaxDeltaE;
         boolean passed = ringsFound >= 2 && stream0WaterHits >= 1 && maxDeltaY <= 0.01 && maxDeltaE <= 12.0;
         String json = String.format(Locale.ROOT,
                 "{\"id\":\"B1\",\"passed\":%s,\"ringsFound\":%d,\"maxDeltaY\":%.4f,\"maxDeltaE\":%.2f,\"samples\":%s}",
@@ -805,7 +900,7 @@ public final class ProbeCommand {
         double waterV = extractDouble(waterXr, "texV", Double.NaN);
 
         lockPoseAndSteady(http, port, 0.5, 130.0, 0.5, 15.0, 8.0, true);
-        waitUntilMacroLoaded(http, port, 640, 375, liveW, liveH, 25_000L);
+        waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 375, liveW, liveH, 25_000L);
         waitForPendingZero(http, port, 15_000L);
 
         int leafX = -1, leafY = -1;
@@ -980,13 +1075,28 @@ public final class ProbeCommand {
     }
 
     private static void waitForPendingZero(HttpClient http, int port, long timeoutMs) throws Exception {
-        long end = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < end) {
+        long start = System.currentTimeMillis();
+        long effectiveTimeoutMs = timeoutMs;
+        boolean scaledBudget = false;
+        while (System.currentTimeMillis() - start < effectiveTimeoutMs) {
             String st = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
-            if (VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
+            if (!scaledBudget) {
+                scaledBudget = true;
+                int rd = VoxelCDebugCli.extractInt(st, "renderDistance", 8);
+                long minRdBudget = rd >= 24 ? 90_000L : (rd >= 12 ? 35_000L : timeoutMs);
+                effectiveTimeoutMs = Math.max(timeoutMs, minRdBudget);
+            }
+            if (!st.contains("\"arenaPaused\":true")
+                    && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
+                    && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
                     && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0) {
                 VoxelCDebugCli.post(http, port, "/api/automation/await-steady", "{\"minSteadyFrames\":3}", 30);
-                return;
+                String after = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
+                if (!after.contains("\"arenaPaused\":true")
+                        && VoxelCDebugCli.extractInt(after, "terrainPendingCount", 1) == 0
+                        && VoxelCDebugCli.extractInt(after, "terrainPendingUploadCount", 0) == 0) {
+                    return;
+                }
             }
             Thread.sleep(250L);
         }

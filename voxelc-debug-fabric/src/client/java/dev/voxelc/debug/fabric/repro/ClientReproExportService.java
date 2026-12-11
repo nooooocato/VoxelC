@@ -166,17 +166,26 @@ public final class ClientReproExportService {
             if (sec == null) {
                 continue;
             }
+            SectionMetaLayout.SectionMeta meta = framePipeline.gpuSession().sectionMetaAtSlot(slot);
             slices.add(new CaptureRequest.BufferSliceSpec(
                     "meta_" + slot, EngineGraphResource.SECTION_METAS,
                     (long) slot * SectionMetaLayout.BYTE_SIZE, SectionMetaLayout.BYTE_SIZE));
-            slices.add(new CaptureRequest.BufferSliceSpec(
-                    "lg_" + slot, EngineGraphResource.LIGHT_GRID_WORDS,
-                    (long) slot * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
-                    SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION));
-            slices.add(new CaptureRequest.BufferSliceSpec(
-                    "bp_" + slot, EngineGraphResource.BIOME_PALETTES,
-                    (long) slot * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION,
-                    SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION));
+            int lgSlot = meta != null ? meta.lightGridSlot() : -1;
+            if (lgSlot >= 0) {
+                slices.add(new CaptureRequest.BufferSliceSpec(
+                        "lg_" + slot, EngineGraphResource.LIGHT_GRID_WORDS,
+                        (long) lgSlot * SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION,
+                        SectionMetaLayout.LIGHT_GRID_BYTES_PER_SECTION));
+            }
+            int bpSlot = meta != null
+                    ? SectionMetaLayout.unpackBiomePaletteSlot(meta.uniformLightAndReserved())
+                    : SectionMetaLayout.BIOME_PALETTE_SLOT_NONE;
+            if (bpSlot >= 0 && bpSlot < SectionMetaLayout.BIOME_PALETTE_SLOT_NONE) {
+                slices.add(new CaptureRequest.BufferSliceSpec(
+                        "bp_" + slot, EngineGraphResource.BIOME_PALETTES,
+                        (long) bpSlot * SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION,
+                        SectionMetaLayout.BIOME_PALETTE_BYTES_PER_SECTION));
+            }
             int vqCount = Math.min(sec.voxelQuadCount(), MAX_QUADS_PER_SECTION_SLICE);
             if (vqCount > 0) {
                 slices.add(new CaptureRequest.BufferSliceSpec(

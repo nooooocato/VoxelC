@@ -496,6 +496,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("terrainInFlightCount", terrainCoordinator.currentEpochInFlightCount());
             out.addProperty("terrainPendingUploadCount", terrainCoordinator.pendingUploadCount());
             out.addProperty("terrainDirtyCount", sched.residency().dirtyCount());
+            out.addProperty("unlitLoadedColumnsCount", framePipeline.streamDriver().unlitLoadedColumnCount());
             out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());
             out.addProperty("arenaPaused", framePipeline.gpuSession().isArenaAdmissionPaused());
             out.addProperty("arenaMaxPoolUtil", framePipeline.gpuSession().maxArenaPoolUtilization());
@@ -702,14 +703,16 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     private int vanillaChunksCompiling(Minecraft mc) {
-        int pendingShortCircuit = framePipeline.pendingShortCircuitedVanillaSections();
-        if (pendingShortCircuit > 0) {
-            return pendingShortCircuit;
-        }
-        // After vanilla compile short-circuit ends or fallback allChanged() runs, give
-        // LevelExtractor/SectionOcclusionGraph at least 6 frames to queue & upload sections.
-        if (framePipeline.frameIndex() <= framePipeline.lastVanillaRedrawFrameIndex() + 6L) {
-            return 1;
+        if (!controlController.viewMode().isEnabled()) {
+            int pendingShortCircuit = framePipeline.pendingShortCircuitedVanillaSections();
+            if (pendingShortCircuit > 0) {
+                return pendingShortCircuit;
+            }
+            // After vanilla compile short-circuit ends or fallback allChanged() runs, give
+            // LevelExtractor/SectionOcclusionGraph at least 6 frames to queue & upload sections.
+            if (framePipeline.frameIndex() <= framePipeline.lastVanillaRedrawFrameIndex() + 6L) {
+                return 1;
+            }
         }
         if (mc == null || mc.level == null || mc.levelRenderer == null) {
             return 0;

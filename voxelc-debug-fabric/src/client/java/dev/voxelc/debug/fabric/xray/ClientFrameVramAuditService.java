@@ -5,12 +5,14 @@ import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.FrameContext;
+import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
+import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
@@ -87,13 +89,11 @@ public final class ClientFrameVramAuditService {
                                     EngineGraphResource.SECTION_METAS,
                                     0L, (long) maxSlots * SectionMetaLayout.BYTE_SIZE)));
 
-            return coordinator.armCapture(capReq).thenApplyAsync(snap -> {
-                FrameVramAuditAnalyzer.AuditReport report = FrameVramAuditAnalyzer.analyze(
-                        new FrameVramAuditAnalyzer.AuditInput(
-                                snap, meta.camX(), meta.camY(), meta.camZ(),
-                                meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns()));
-                return formatJson(report);
-            });
+            return coordinator.armCapture(capReq).thenApplyAsync(snap -> FrameVramAuditAnalyzer.analyze(
+                    new FrameVramAuditAnalyzer.AuditInput(
+                            snap, meta.camX(), meta.camY(), meta.camZ(),
+                            meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns())))
+                    .thenCompose(report -> runOnRenderThreadAsync(() -> formatJson(report, buildDefectDetails(report))));
         }).exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
     }
 
@@ -126,7 +126,7 @@ public final class ClientFrameVramAuditService {
             LevelLightEngine lightEngine = level.getLightEngine();
             VclodRegionDiskCache diskCache = framePipeline.vclodDiskCache();
             List<VclodCodec.RegionEntry> scratch = new ArrayList<>(16);
-            int scanRadius = Math.min(rdChunks + 2, 24);
+            int scanRadius = Math.min(rdChunks + 2, 40);
             for (int dz = -scanRadius; dz <= scanRadius; dz++) {
                 for (int dx = -scanRadius; dx <= scanRadius; dx++) {
                     int cx = camCx + dx;
@@ -165,7 +165,29 @@ public final class ClientFrameVramAuditService {
         return new WorldAuditMeta(cam.camPosX(), cam.camPosY(), cam.camPosZ(), rdChunks, r0Xz, maxSlots, cols);
     }
 
-    private static String formatJson(FrameVramAuditAnalyzer.AuditReport r) {
+    private List<String> buildDefectDetails(FrameVramAuditAnalyzer.AuditReport report) {
+        Minecraft mc = safeMinecraft();
+        ClientLevel level = mc != null ? mc.level : null;
+        var driver = framePipeline.streamDriver();
+        var residency = driver.scheduler().residency();
+        List<FrameVramAuditAnalyzer.ColumnDefect> defects = report.transitionBand().defects();
+        int cap = Math.min(8, defects.size());
+        List<String> details = new ArrayList<>(cap);
+        for (int i = 0; i < cap; i++) {
+            FrameVramAuditAnalyzer.ColumnDefect d = defects.get(i);
+            long key = NodeKey.packLod0(d.chunkX(), d.topNonAirSy(), d.chunkZ());
+            int arenaSlot = framePipeline.gpuSession().findResidentSectionSlot(d.chunkX(), d.topNonAirSy(), d.chunkZ());
+            boolean waitLight = driver.isColumnWaitingForLight(d.chunkX(), d.chunkZ());
+            boolean skyZero = CowSectionStreamDriver.isColumnSkyAboveZero(level, d.chunkX(), d.chunkZ());
+            details.add(String.format(Locale.ROOT,
+                    "state=%s flags=0x%X hasGpu=%s gpuSlot=%d lod=%d waitLight=%s skyZero=%s",
+                    residency.state(key), residency.dirtyFlagsOf(key), residency.hasGpuSlot(key),
+                    arenaSlot, residency.residentLodOf(key), waitLight, skyZero));
+        }
+        return details;
+    }
+
+    private static String formatJson(FrameVramAuditAnalyzer.AuditReport r, List<String> defectDetails) {
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
         out.addProperty("passed", r.passed());
@@ -204,7 +226,9 @@ public final class ClientFrameVramAuditService {
         tbObj.addProperty("unlitLiveColumns", tb.unlitLiveColumns());
         tbObj.addProperty("insideRdVramMacroColumns", tb.insideRdVramMacroColumns());
         JsonArray defectArr = new JsonArray();
-        for (FrameVramAuditAnalyzer.ColumnDefect d : tb.defects()) {
+        List<FrameVramAuditAnalyzer.ColumnDefect> defects = tb.defects();
+        for (int i = 0; i < defects.size(); i++) {
+            FrameVramAuditAnalyzer.ColumnDefect d = defects.get(i);
             JsonObject item = new JsonObject();
             item.addProperty("cx", d.chunkX());
             item.addProperty("cz", d.chunkZ());
@@ -217,6 +241,9 @@ public final class ClientFrameVramAuditService {
             item.addProperty("occluded", d.occluded());
             item.addProperty("renderedPixels", d.renderedPixels());
             item.addProperty("reason", d.reason());
+            if (defectDetails != null && i < defectDetails.size()) {
+                item.addProperty("residencyDebug", defectDetails.get(i));
+            }
             defectArr.add(item);
         }
         tbObj.add("defects", defectArr);

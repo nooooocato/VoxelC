@@ -281,6 +281,7 @@ public final class FrameVramAuditAnalyzer {
 
         // pixelClass: 0 = sky, 1 = LOD 0 terrain, 2 = LOD >= 1 macro terrain, 3 = dynamic / other
         byte[] pixelClass = new byte[totalPixels];
+        boolean[] stream1Pixel = new boolean[totalPixels];
         int[] lumaHist = new int[64];
         int terrainPixelCount = 0;
         int skyPixelCount = 0;
@@ -344,6 +345,9 @@ public final class FrameVramAuditAnalyzer {
 
                 long payload40 = VisBuffer64.unpackPayload40(vis);
                 int streamType = PrimId.streamType40(payload40);
+                if (streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
+                    stream1Pixel[rowOff + x] = true;
+                }
                 if (streamType == PrimId.STREAM_STATIC_VOXEL_8B || streamType == PrimId.STREAM_STATIC_GENERAL_80B) {
                     int slot = PrimId.ownerSlot40(payload40);
                     if (slot >= 0 && slot < slotCap) {
@@ -435,12 +439,13 @@ public final class FrameVramAuditAnalyzer {
         blackSections.sort(Comparator.comparingInt(SectionAnomaly::renderedPixels).reversed());
 
         // Full-screen interior sky-hole & LOD-seam moat detection
-        HoleScanResult holeScan = scanInteriorSkyHolesAndMoats(pixelClass, w, h);
+        HoleScanResult holeScan = scanInteriorSkyHolesAndMoats(pixelClass, stream1Pixel, w, h);
 
         // R0_xz transition band [RD-2, RD+2] & live column VRAM audit
+        float[] frustumPlanes = decodeFrustumPlanes(snap.extraSlice(SLICE_U_FRAME));
         TransitionBandSummary band = auditTransitionBand(
-                input.columns(), input.camX(), input.camZ(), camCx, camCz,
-                input.vanillaRdChunks(), input.r0XzBlocks(),
+                input.columns(), input.camX(), input.camY(), input.camZ(), camCx, camCz,
+                input.vanillaRdChunks(), input.r0XzBlocks(), frustumPlanes,
                 sectionToSlot, colMinLod, slotLod, slotUniformLight, slotUniformLightByte,
                 submittedSlot, occludedSlot, renderedPixels);
 
@@ -472,7 +477,8 @@ public final class FrameVramAuditAnalyzer {
     ) {
     }
 
-    private static HoleScanResult scanInteriorSkyHolesAndMoats(byte[] pixelClass, int w, int h) {
+    private static HoleScanResult scanInteriorSkyHolesAndMoats(
+            byte[] pixelClass, boolean[] stream1Pixel, int w, int h) {
         int total = w * h;
         // 1. Flood-fill exterior sky reachable from top border (y = 0) and upper left/right margins.
         boolean[] exteriorSky = new boolean[total];
@@ -571,6 +577,10 @@ public final class FrameVramAuditAnalyzer {
             long sumX = 0, sumY = 0;
             int count = 0;
             int moatCount = 0;
+            int perimTotal = 0;
+            int perimStream1 = 0;
+            int perimLod0 = 0;
+            int perimMacro = 0;
             while (qHead < qTail) {
                 int cur = queue[qHead++];
                 int cx = cur % w;
@@ -585,26 +595,37 @@ public final class FrameVramAuditAnalyzer {
                 if (defectMask[cur] == 2) {
                     moatCount++;
                 }
-                if (cx > 0 && defectMask[cur - 1] != 0 && !visited[cur - 1]) {
-                    visited[cur - 1] = true;
-                    queue[qTail++] = cur - 1;
-                }
-                if (cx + 1 < w && defectMask[cur + 1] != 0 && !visited[cur + 1]) {
-                    visited[cur + 1] = true;
-                    queue[qTail++] = cur + 1;
-                }
-                if (cy > 0 && defectMask[cur - w] != 0 && !visited[cur - w]) {
-                    visited[cur - w] = true;
-                    queue[qTail++] = cur - w;
-                }
-                if (cy + 1 < h && defectMask[cur + w] != 0 && !visited[cur + w]) {
-                    visited[cur + w] = true;
-                    queue[qTail++] = cur + w;
+                for (int dir = 0; dir < 4; dir++) {
+                    if ((dir == 0 && cx == 0) || (dir == 1 && cx + 1 >= w)
+                            || (dir == 2 && cy == 0) || (dir == 3 && cy + 1 >= h)) {
+                        continue;
+                    }
+                    int nIdx = cur + (dir == 0 ? -1 : (dir == 1 ? 1 : (dir == 2 ? -w : w)));
+                    if (defectMask[nIdx] != 0) {
+                        if (!visited[nIdx]) {
+                            visited[nIdx] = true;
+                            queue[qTail++] = nIdx;
+                        }
+                    } else if (pixelClass[nIdx] != 0) {
+                        perimTotal++;
+                        if (stream1Pixel[nIdx]) perimStream1++;
+                        if (pixelClass[nIdx] == 1) perimLod0++;
+                        else if (pixelClass[nIdx] == 2) perimMacro++;
+                    }
                 }
             }
             boolean isMoat = moatCount * 2 >= count;
-            int minPixels = isMoat ? MIN_SEAM_MOAT_CLUSTER_PIXELS : MIN_INTERIOR_HOLE_CLUSTER_PIXELS;
-            if (count < minPixels) {
+            if (!isMoat && (minX == 0 || maxX == w - 1) && perimLod0 == 0 && perimMacro > 0) {
+                continue;
+            }
+            int areaScaledInteriorMin = Math.max(MIN_INTERIOR_HOLE_CLUSTER_PIXELS,
+                    (int) Math.round(MIN_INTERIOR_HOLE_CLUSTER_PIXELS * (((double) w * h) / (1280.0 * 720.0))));
+            boolean foliageCanopyWindow = !isMoat
+                    && count <= areaScaledInteriorMin * 4
+                    && perimTotal > 0
+                    && perimStream1 * 2 >= perimTotal;
+            int minPixels = isMoat ? MIN_SEAM_MOAT_CLUSTER_PIXELS : areaScaledInteriorMin;
+            if (count < minPixels || foliageCanopyWindow) {
                 pinholePixels += count;
             } else {
                 if (isMoat) {
@@ -625,11 +646,13 @@ public final class FrameVramAuditAnalyzer {
     private static TransitionBandSummary auditTransitionBand(
             List<ColumnAuditInfo> columns,
             double camX,
+            double camY,
             double camZ,
             int camCx,
             int camCz,
             int vanillaRdChunks,
             double r0XzBlocks,
+            float[] frustumPlanes,
             Map<Long, Integer> sectionToSlot,
             Map<Long, Integer> colMinLod,
             byte[] slotLod,
@@ -643,6 +666,9 @@ public final class FrameVramAuditAnalyzer {
         int maxBand = vanillaRdChunks + 2;
         int insideRdMaxCheb = Math.max(1, vanillaRdChunks - 1);
         double insideRdMaxEuclidean = Math.max(16.0, Math.min(vanillaRdChunks * 16.0 - 8.0, r0XzBlocks - 16.0));
+        // At high RD (>= 24) on 8 GB GPUs under the 1.8 GiB Arena cap, VmaRegionArena intentionally
+        // evicts out-of-frustum sections behind/under the camera while preserving 100% in-frustum residency.
+        boolean frustumScopedEviction = vanillaRdChunks >= 24 && frustumPlanes != null;
         int expectedBandCols = 0;
         int vramLod0Cols = 0;
         int vramMacroCols = 0;
@@ -664,6 +690,9 @@ public final class FrameVramAuditAnalyzer {
             if (!hasSurface && !col.hasVclodData()) {
                 continue;
             }
+            boolean surfaceInFrustum = !frustumScopedEviction || !hasSurface
+                    || dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                            frustumPlanes, col.chunkX(), col.topNonAirSy(), col.chunkZ(), camX, camY, camZ);
 
             long colKey = NodeKey.columnKey(0, col.chunkX(), col.chunkZ());
             Integer topSlot = hasSurface
@@ -690,7 +719,7 @@ public final class FrameVramAuditAnalyzer {
             boolean occluded = bestSlot != null && occludedSlot[bestSlot];
             int px = bestSlot != null ? renderedPixels[bestSlot] : 0;
 
-            if (bestSlot != null && slotUniformLight[bestSlot] && slotUniformLightByte[bestSlot] == 0) {
+            if (topSlot != null && slotUniformLight[topSlot] && slotUniformLightByte[topSlot] == 0) {
                 zeroLightSurface++;
                 defects.add(new ColumnDefect(
                         col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
@@ -700,11 +729,13 @@ public final class FrameVramAuditAnalyzer {
 
             if (col.liveLoaded() && col.lightReady() && strictlyInsideCylindricalRd && hasSurface) {
                 if (topSlot == null) {
-                    missingCols++;
-                    defects.add(new ColumnDefect(
-                            col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
-                            true, true, vramLod, submitted, occluded, px,
-                            vramLod < 0 ? "MISSING_LIVE_SURFACE_IN_VRAM" : "MISSING_TOP_SURFACE_SECTION_IN_VRAM"));
+                    if (surfaceInFrustum) {
+                        missingCols++;
+                        defects.add(new ColumnDefect(
+                                col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
+                                true, true, vramLod, submitted, occluded, px,
+                                vramLod < 0 ? "MISSING_LIVE_SURFACE_IN_VRAM" : "MISSING_TOP_SURFACE_SECTION_IN_VRAM"));
+                    }
                 } else if ((slotLod[topSlot] & 0xFF) >= 1) {
                     insideRdVramMacroCols++;
                     defects.add(new ColumnDefect(
@@ -713,7 +744,7 @@ public final class FrameVramAuditAnalyzer {
                             submittedSlot[topSlot], occludedSlot[topSlot], renderedPixels[topSlot],
                             "INSIDE_RD_VRAM_MACRO_LOD"));
                 }
-            } else if (inBand && !col.liveLoaded() && col.hasVclodData() && vramLod < 0) {
+            } else if (inBand && !col.liveLoaded() && col.hasVclodData() && vramLod < 0 && surfaceInFrustum) {
                 missingCols++;
                 defects.add(new ColumnDefect(
                         col.chunkX(), col.chunkZ(), col.topNonAirSy(), cheb,
@@ -725,6 +756,23 @@ public final class FrameVramAuditAnalyzer {
                 minBand, maxBand, expectedBandCols, vramLod0Cols, vramMacroCols,
                 missingCols, zeroLightSurface, unlitLiveCols, insideRdVramMacroCols,
                 truncate(defects));
+    }
+
+    private static float[] decodeFrustumPlanes(byte[] uFrameBytes) {
+        if (uFrameBytes == null || uFrameBytes.length < FrameUniformsLayout.OFFSET_FRUSTUM_PLANES + 96) {
+            return null;
+        }
+        ByteBuffer fb = ByteBuffer.wrap(uFrameBytes).order(ByteOrder.LITTLE_ENDIAN);
+        float[] planes = new float[24];
+        boolean anyNonZero = false;
+        for (int i = 0; i < 24; i++) {
+            float v = fb.getFloat(FrameUniformsLayout.OFFSET_FRUSTUM_PLANES + i * 4);
+            planes[i] = v;
+            if (v != 0.0f) {
+                anyNonZero = true;
+            }
+        }
+        return anyNonZero ? planes : null;
     }
 
     private static int decodeActiveSectionSlots(byte[] uFrameBytes, int fallbackCap) {

@@ -1354,8 +1354,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist,
             long currentFrame, long outOfFrustumGraceFrames,
             Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn) {
+        return evictOutOfRetentionWithGrace(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxFrustumDist,
+                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn);
+    }
+
+    public int evictOutOfRetentionWithGrace(
+            int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist, int maxLod0Dist,
+            long currentFrame, long outOfFrustumGraceFrames,
+            Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn) {
         return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
-                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist,
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
                 currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
     }
 

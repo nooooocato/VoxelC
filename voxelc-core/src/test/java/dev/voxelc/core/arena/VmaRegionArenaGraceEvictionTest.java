@@ -100,4 +100,38 @@ class VmaRegionArenaGraceEvictionTest {
             assertTrue(arena.findSection(midInFrustum).isPresent());
         }
     }
+
+    @Test
+    void evictOutOfRetentionWithGracePurgesStaleOutsideRdLod0WhilePreservingMacroHorizon() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            SectionKey staleLod0Behind = new SectionKey(11, 0, 0);
+            SectionKey staleLod0InFrustum = new SectionKey(0, 0, -11);
+            SectionKey liveLod0Behind = new SectionKey(10, 0, 0);
+            SectionKey macroLod1Behind = new SectionKey(12, 0, 0);
+
+            uploadDummySection(arena, staleLod0Behind, 100L);
+            uploadDummySection(arena, staleLod0InFrustum, 100L);
+            uploadDummySection(arena, liveLod0Behind, 100L);
+            arena.uploadSection(SectionUploadPayload.builder(
+                            macroLod1Behind,
+                            100L,
+                            _ -> true,
+                            k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())))
+                    .voxelQuads(ByteBuffer.allocate(0), 0)
+                    .generalQuads(ByteBuffer.allocate(0), null, 0)
+                    .lodLevel(1)
+                    .build());
+
+            int evicted = arena.evictOutOfRetentionWithGrace(
+                    18, 18, 18, 10, 105L, 60L,
+                    k -> k.sz() < 0,
+                    k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())));
+            assertEquals(1, evicted);
+            assertFalse(arena.findSection(staleLod0Behind).isPresent());
+            assertTrue(arena.findSection(staleLod0InFrustum).isPresent());
+            assertTrue(arena.findSection(liveLod0Behind).isPresent());
+            assertTrue(arena.findSection(macroLod1Behind).isPresent());
+        }
+    }
 }

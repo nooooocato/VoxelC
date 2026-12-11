@@ -824,9 +824,24 @@ final class ArenaResidentTracker {
             long outOfFrustumGraceFrames,
             Predicate<VmaRegionArena.SectionKey> inFrustumFn,
             ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
+        return collectOutOfRetentionWithGraceSlots(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxFrustumDist,
+                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn);
+    }
+
+    int collectOutOfRetentionWithGraceSlots(
+            int maxFrustumDist,
+            int outOfFrustumRetentionDist,
+            int minRetentionFloorDist,
+            int maxLod0Dist,
+            long currentFrame,
+            long outOfFrustumGraceFrames,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
         int effectiveRetentionDist = Math.min(
                 maxFrustumDist,
                 Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist)));
+        int effectiveMaxLod0Dist = maxLod0Dist > 0 ? Math.min(maxFrustumDist, maxLod0Dist) : maxFrustumDist;
         int curFrame32 = (int) currentFrame;
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
@@ -838,10 +853,15 @@ final class ArenaResidentTracker {
                 count = appendEvictionSlot(count, activeSlots[i]);
                 continue;
             }
+            long idleFrames = Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[i]);
+            if (unpackLod(packed) == 0 && dist > effectiveMaxLod0Dist
+                    && (!inFrustumFn.test(key) || idleFrames >= outOfFrustumGraceFrames)) {
+                count = appendEvictionSlot(count, activeSlots[i]);
+                continue;
+            }
             if (dist <= effectiveRetentionDist) {
                 continue;
             }
-            long idleFrames = Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[i]);
             if (!inFrustumFn.test(key) && idleFrames >= outOfFrustumGraceFrames) {
                 count = appendEvictionSlot(count, activeSlots[i]);
             }

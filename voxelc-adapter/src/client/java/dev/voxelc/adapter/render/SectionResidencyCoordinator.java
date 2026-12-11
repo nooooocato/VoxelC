@@ -41,6 +41,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private boolean pendingUploadHybridSlots;
     private boolean pendingUploadFallbackSort;
     private boolean pendingPrevSortDirty;
+    private int lastRetentionCamSecX = Integer.MIN_VALUE;
+    private int lastRetentionCamSecZ = Integer.MIN_VALUE;
     private boolean closed;
 
     public SectionResidencyCoordinator(SectionCompileHooks sectionCompileHooks) {
@@ -252,19 +254,27 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camX,
             double camY,
             double camZ) {
-        if (arena == null || closed || (frameIndex % 30L) != 0L) {
+        if (arena == null || closed) {
             return;
         }
-        // Only evict sections strictly beyond max(liveRd, maxFrustumDist) + 2 (360-degree full horizon + RD+1 hysteresis).
-        // Never evict out-of-frustum sections beyond 16 chunks after 1s — eliminates rotational turnaround holes
-        // and prevents Vanilla's RD+1 border ring from bouncing between eviction and re-streaming.
-        int retentionDist = Math.max(liveRdChunks, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE)) + 2;
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
+        boolean teleported = lastRetentionCamSecX == Integer.MIN_VALUE
+                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 4;
+        if (!teleported && (frameIndex % 30L) != 0L) {
+            return;
+        }
+        lastRetentionCamSecX = camSecX;
+        lastRetentionCamSecZ = camSecZ;
+        // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, maxFrustumDist) + 2], while
+        // reclaiming stale out-of-frustum / idle LOD 0 islands once past liveRdChunks + 2.
+        int retentionDist = Math.max(liveRdChunks, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE)) + 2;
+        int maxLod0Dist = liveRdChunks > 0 ? liveRdChunks + 2 : retentionDist;
         int evicted = arena.evictOutOfRetentionWithGrace(
                 retentionDist,
                 retentionDist,
                 retentionDist,
+                maxLod0Dist,
                 frameIndex,
                 VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
                 key -> SectionFrustumCuller.intersectsSection(

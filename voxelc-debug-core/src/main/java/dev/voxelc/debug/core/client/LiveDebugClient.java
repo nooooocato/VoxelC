@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -292,6 +293,89 @@ public final class LiveDebugClient implements AutoCloseable {
 
     public Map<String, Object> rollback() throws IOException, InterruptedException {
         return postJsonObject("/api/automation/rollback", Map.of());
+    }
+
+    /** Single class hot-reload descriptor for {@code POST /api/agent/hot-reload}. */
+    public record ClassReloadEntry(String className, Path classFile, byte[] bytecode) {
+        public ClassReloadEntry {
+            if (className == null || className.isBlank()) {
+                throw new IllegalArgumentException("className must not be null or blank");
+            }
+            if (classFile == null && bytecode == null) {
+                throw new IllegalArgumentException("Either classFile or bytecode must be provided");
+            }
+            if (classFile != null && bytecode != null) {
+                throw new IllegalArgumentException("Provide either classFile or bytecode, not both");
+            }
+            bytecode = bytecode == null ? null : bytecode.clone();
+        }
+
+        public static ClassReloadEntry fromFile(String className, Path classFile) {
+            return new ClassReloadEntry(className, Objects.requireNonNull(classFile, "classFile"), null);
+        }
+
+        public static ClassReloadEntry fromBytes(String className, byte[] bytecode) {
+            return new ClassReloadEntry(className, null, Objects.requireNonNull(bytecode, "bytecode"));
+        }
+
+        @Override
+        public byte[] bytecode() {
+            return bytecode == null ? null : bytecode.clone();
+        }
+    }
+
+    /** Queries JBR hot-reload capability status via {@code GET /api/agent/hot-reload}. */
+    public Map<String, Object> hotReloadStatus() throws IOException, InterruptedException {
+        return getJsonObject("/api/agent/hot-reload");
+    }
+
+    /**
+     * Requests runtime class redefinition via {@code POST /api/agent/hot-reload}.
+     *
+     * <p>Returns the parsed response map on both HTTP {@code 200} (success) and HTTP {@code 409}
+     * ({@code needsRestart: true}) so callers can inspect {@code restartReasons} without treating
+     * restart advisories as transport errors; throws {@link DebugClientException} on {@code 400},
+     * {@code 500}, {@code 503}, or malformed JSON.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> hotReloadClasses(List<ClassReloadEntry> entries)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(entries, "entries");
+        List<Map<String, Object>> classes = new ArrayList<>(entries.size());
+        for (ClassReloadEntry entry : entries) {
+            Objects.requireNonNull(entry, "entry");
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("className", entry.className());
+            if (entry.classFile() != null) {
+                item.put("classFile", entry.classFile().toAbsolutePath().toString());
+            } else {
+                item.put("bytecodeBase64", Base64.getEncoder().encodeToString(entry.bytecode()));
+            }
+            classes.add(item);
+        }
+        String payload = MiniJson.stringify(Map.of("classes", classes));
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/agent/hot-reload"))
+                .timeout(DEFAULT_REQUEST_TIMEOUT)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        String body = res.body() == null ? "" : res.body();
+        int code = res.statusCode();
+        if (code != 200 && code != 409) {
+            throw new DebugClientException("POST /api/agent/hot-reload failed with HTTP " + code, code, body);
+        }
+        Object parsed;
+        try {
+            parsed = MiniJson.parse(body);
+        } catch (IllegalArgumentException ex) {
+            throw new DebugClientException(
+                    "POST /api/agent/hot-reload returned invalid JSON: " + ex.getMessage(), code, body);
+        }
+        if (!(parsed instanceof Map<?, ?> raw)) {
+            throw new DebugClientException("POST /api/agent/hot-reload did not return a JSON object", code, body);
+        }
+        return (Map<String, Object>) raw;
     }
 
     @Override

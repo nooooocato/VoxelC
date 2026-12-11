@@ -2,6 +2,7 @@ package dev.voxelc.agent.inspector;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.voxelc.agent.ClassHotReloader;
 import dev.voxelc.agent.inspector.automation.AutomationHttpRouter;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DiagnosticsSpi;
@@ -68,6 +69,7 @@ public final class WebInspectorServer implements AutoCloseable {
     private final Executor clientThreadExecutor;
     private final Duration clientTimeout;
     private final ShaderIsaStore shaderIsaStore;
+    private final ClassHotReloader hotReloader;
     private HttpServer server;
     private ExecutorService requestExecutor;
     private volatile int boundPort = -1;
@@ -124,12 +126,28 @@ public final class WebInspectorServer implements AutoCloseable {
             Duration clientTimeout,
             ShaderIsaStore shaderIsaStore
     ) {
+        this(requestedPort, controlHost, metricsSupplier, clientThreadExecutor, clientTimeout, shaderIsaStore, null);
+    }
+
+    /**
+     * Creates a Web Inspector server with explicit shader ISA store and runtime {@link ClassHotReloader}.
+     */
+    public WebInspectorServer(
+            int requestedPort,
+            ControlHostBridge controlHost,
+            Supplier<MetricsSnapshot> metricsSupplier,
+            Executor clientThreadExecutor,
+            Duration clientTimeout,
+            ShaderIsaStore shaderIsaStore,
+            ClassHotReloader hotReloader
+    ) {
         this.requestedPort = requestedPort;
         this.controlHost = Objects.requireNonNull(controlHost, "controlHost");
         this.metricsSupplier = Objects.requireNonNull(metricsSupplier, "metricsSupplier");
         this.clientThreadExecutor = clientThreadExecutor != null ? clientThreadExecutor : Runnable::run;
         this.clientTimeout = Objects.requireNonNull(clientTimeout, "clientTimeout");
         this.shaderIsaStore = shaderIsaStore != null ? shaderIsaStore : new ShaderIsaStore();
+        this.hotReloader = hotReloader;
     }
 
     /**
@@ -181,6 +199,7 @@ public final class WebInspectorServer implements AutoCloseable {
                 case "/api/inspect/crosshair" -> handleCrosshairInspect(ex, method);
                 case "/api/shader-isa" -> handleShaderIsa(ex, method);
                 case "/api/gpu-profile" -> handleGpuProfile(ex, method);
+                case "/api/agent/hot-reload" -> HotReloadHttpHandler.handle(ex, method, hotReloader);
                 default -> {
                     if (!AutomationHttpRouter.tryHandle(ex, path, method)) {
                         sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unknown route\"}");

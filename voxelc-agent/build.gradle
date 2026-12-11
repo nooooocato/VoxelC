@@ -25,3 +25,14 @@ jar {
         )
     }
 }
+
+def agentJarProvider = tasks.named('jar').flatMap { it.archiveFile }
+tasks.named('integrationTest') {
+    dependsOn tasks.named('jar')
+    jvmArgumentProviders.add(new CommandLineArgumentProvider() {
+        @Override
+        Iterable<String> asArguments() {
+            return ["-Dvoxelc.agent.jar=${agentJarProvider.get().asFile.absolutePath}".toString()]
+        }
+    })
+}

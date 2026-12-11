@@ -24,6 +24,8 @@ public final class AgentRuntime {
     private static final Object LOCK = new Object();
     private static volatile boolean attached;
     private static volatile boolean shutdownHookRegistered;
+    private static volatile Instrumentation activeInstrumentation;
+    private static volatile ClassHotReloader activeHotReloader;
     private static volatile AgentDiagnosticsProvider activeProvider;
     private static volatile VoxelCBytecodeProbeTransformer activeTransformer;
     private static volatile WebInspectorServer activeInspector;
@@ -44,11 +46,14 @@ public final class AgentRuntime {
             if (instrumentation != null) {
                 instrumentation.addTransformer(transformer, false);
             }
+            ClassHotReloader hotReloader = new ClassHotReloader(instrumentation);
 
             int requestedPort = parseRequestedPort(agentArgs);
-            WebInspectorServer inspector = startInspector(requestedPort, ring, isaStore);
+            WebInspectorServer inspector = startInspector(requestedPort, ring, isaStore, hotReloader);
             ensureShutdownHook();
 
+            activeInstrumentation = instrumentation;
+            activeHotReloader = hotReloader;
             activeProvider = provider;
             activeTransformer = transformer;
             activeInspector = inspector;
@@ -67,6 +72,8 @@ public final class AgentRuntime {
         synchronized (LOCK) {
             closeActiveInspector();
             attached = false;
+            activeInstrumentation = null;
+            activeHotReloader = null;
             activeProvider = null;
             activeTransformer = null;
             DiagnosticsSpi.reset();
@@ -89,6 +96,16 @@ public final class AgentRuntime {
 
     public static VoxelCBytecodeProbeTransformer activeTransformer() {
         return activeTransformer;
+    }
+
+    /** @return active JVM {@link Instrumentation} handle, or {@code null} when detached. */
+    public static Instrumentation activeInstrumentation() {
+        return activeInstrumentation;
+    }
+
+    /** @return active {@link ClassHotReloader}, or {@code null} when detached. */
+    public static ClassHotReloader activeHotReloader() {
+        return activeHotReloader;
     }
 
     public static String targetModId() {
@@ -116,7 +133,7 @@ public final class AgentRuntime {
     }
 
     private static WebInspectorServer startInspector(
-            int requestedPort, FrameTelemetryRing ring, ShaderIsaStore isaStore) {
+            int requestedPort, FrameTelemetryRing ring, ShaderIsaStore isaStore, ClassHotReloader hotReloader) {
         if (requestedPort < 0) {
             return null;
         }
@@ -127,7 +144,8 @@ public final class AgentRuntime {
                 () -> buildMetricsSnapshot(ring),
                 Runnable::run,
                 WebInspectorServer.DEFAULT_CLIENT_TIMEOUT,
-                isaStore
+                isaStore,
+                hotReloader
         );
         // Start from a daemon thread so HttpServer's internal HTTP-Dispatcher inherits daemon=true
         // and never blocks JVM exit (e.g. standalone -javaagent runs).

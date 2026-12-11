@@ -155,6 +155,7 @@ public final class VoxelCDebugCli {
                 case "shutdown" -> handleShutdown(http, port, inst, instanceFile, out, err);
                 case "restart" -> handleRestart(http, port, instanceFile, repoRoot, subArgs, out, err);
                 case "reload" -> postAndCheck(http, port, "/api/automation/reload", "{}", 50, out, err);
+                case "hot-reload" -> HotReloadCommand.handleHotReload(http, port, inst, repoRoot, subArgs, out, err);
                 case "hot-eval" -> HotEvalCommand.handleHotEval(http, port, subArgs, out, err);
                 case "goto" -> handleGoto(http, port, subArgs, out, err);
                 case "scenario" -> handleScenario(http, port, subArgs, out, err);
@@ -1018,7 +1019,8 @@ public final class VoxelCDebugCli {
                     "--export-repro-on-fail", "--strict-arena", "--quick", "--roundtrip",
                     "--perf-compat", "--with-vvl", "--with-semantic", "--skip-semantic",
                     "--baseline-only", "--compare-vanilla", "--double-run-determinism",
-                    "--no-flight", "--syncval" -> true;
+                    "--no-flight", "--syncval", "--no-compile", "--reload-shaders",
+                    "--rebuild-sections", "--dry-run" -> true;
             default -> false;
         };
     }
@@ -1088,6 +1090,8 @@ public final class VoxelCDebugCli {
                   wait-ready [--timeout N] [--no-restore]Wait for readiness (auto-restores minimized SDL3 window)
                   restore-window                         Programmatically un-minimize & raise the client SDL3 window
                   reload                                 Hot-reload .slang shaders, await PSO swap + ISA refresh
+                  hot-reload [--modules m1,m2] [--class fqcn=path] [--no-compile] [--since-ms T] [--reload-shaders] [--rebuild-sections] [--dry-run]
+                                                         Incremental JBR DCEVM Java class hot-reload via /api/agent/hot-reload (exit 3 = NEEDS_RESTART)
                   hot-eval [--pass P] [--isa-pass I] [--bookmark B] [--samples 3] [--no-reload] [--no-hand] [--append-tsv FILE] [--label L]
                                                          Single-command ~3s warm shader loop (reload + pose + profile + ISA + VVL)
                   isa [--pass <name>] [--raw]            Inspect live driver Vulkan ISA (VGPR/SGPR/spills)

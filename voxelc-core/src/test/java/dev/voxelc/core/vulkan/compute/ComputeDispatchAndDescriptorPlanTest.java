@@ -55,11 +55,12 @@ class ComputeDispatchAndDescriptorPlanTest {
     }
 
     @Test
-    void definesAll17ComputePassesWithMinimalSet1PushDescriptors() {
-        assertEquals(17, ComputePassId.values().length);
+    void definesAll18ComputePassesWithMinimalSet1PushDescriptors() {
+        assertEquals(18, ComputePassId.values().length);
         assertPassSchema(ComputePassId.CLEAR, 7, 0, 0, 0, false);
         assertPassSchema(ComputePassId.QUAD_SETUP, 9, 1, 0, 0, false);
-        assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 9, 1, 0, 0, true);
+        assertPassSchema(ComputePassId.QUAD_SETUP_GENERAL, 9, 1, 0, 0, false);
+        assertPassSchema(ComputePassId.RASTER_MICRO_CUTOUT, 6, 0, 0, 0, true);
         assertPassSchema(ComputePassId.QUAD_SETUP_DYNAMIC, 7, 0, 0, 8, true);
         assertPassSchema(ComputePassId.TILE_PREFIX_SUM, 10, 0, 0, 0, false);
         assertPassSchema(ComputePassId.TILE_SCATTER, 4, 0, 0, 0, false);

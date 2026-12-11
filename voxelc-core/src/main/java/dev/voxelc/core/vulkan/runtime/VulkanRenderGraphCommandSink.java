@@ -215,8 +215,9 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
         long uFrameBuf = table.bufferHandle(EngineGraphResource.U_FRAME.ordinal());
         long bin0ByteSize = (long) vr.sizing().totalTiles() * Integer.BYTES;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
-                    .srcOffset(0L).dstOffset(Integer.BYTES).size(Integer.BYTES);
+            VkBufferCopy.Buffer copy = VkBufferCopy.calloc(2, stack);
+            copy.get(0).srcOffset(0L).dstOffset(Integer.BYTES).size(Integer.BYTES);
+            copy.get(1).srcOffset(4L * Integer.BYTES).dstOffset(5L * Integer.BYTES).size(Integer.BYTES);
             VK10.vkCmdCopyBuffer(ctx.cmd(), setupCountBuf, setupCountBuf, copy);
             VK10.vkCmdFillBuffer(ctx.cmd(), tileCountsBuf, 0L, bin0ByteSize, 0);
 
@@ -230,6 +231,8 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 0L, zeroDispatch);
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf,
                     VulkanFrameExecutor.indirectRasterLarrabeeCutoutOffset(vr.sizing().hiZMipCount()), zeroDispatch);
+            VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf,
+                    VulkanFrameExecutor.indirectRasterMicroCutoutOffset(vr.sizing().hiZMipCount()), zeroDispatch);
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, 32L, zeroDispatch);
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, VulkanFrameExecutor.hiZBuildIndirectOffset(0), zeroDispatch);
             VK10.vkCmdUpdateBuffer(ctx.cmd(), indirectBuf, VulkanFrameExecutor.hiZBuildIndirectOffset(1), zeroDispatch);

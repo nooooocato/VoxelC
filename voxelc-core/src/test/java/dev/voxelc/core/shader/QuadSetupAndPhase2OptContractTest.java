@@ -127,8 +127,8 @@ final class QuadSetupAndPhase2OptContractTest {
     @Test
     void selectivePhase2SkipsBin1RescatterWhenZeroBin1QuadsResurrect() throws IOException {
         ViewportSizing sizing = ViewportSizing.compute(1920, 1009, 2_097_152, 2_097_152);
-        assertEquals(16L, sizing.setupCountBufBytes(),
-                "setupCountBufBytes must reserve 4 uints (16B) including Phase-2 Bin-1 flag");
+        assertEquals(24L, sizing.setupCountBufBytes(),
+                "setupCountBufBytes must reserve 6 uints (24B) including Phase-2 Bin-1 and micro-cutout flags");
 
         String prefixSumSrc = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/tile_prefix_sum.slang"),

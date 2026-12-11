@@ -129,6 +129,7 @@ final class HeadlessVulkanGpuSmokeTest {
             "BLIT_GENERAL",
             "RASTER_LARRABEE_CUTOUT",
             "QUAD_SETUP_GENERAL",
+            "RASTER_MICRO_CUTOUT",
             "QUAD_SETUP_DYNAMIC");
 
     @Test
@@ -333,10 +334,18 @@ final class HeadlessVulkanGpuSmokeTest {
                             "Repo-wide 0 B Local Memory gate failed for " + m.passName());
                     if ("QUAD_SETUP_GENERAL".equals(m.passName())
                             && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
-                        assertTrue(m.vgprs() <= 64,
-                                "QUAD_SETUP_GENERAL live VGPRs must be <= 64 on Pascal sm_61, got " + m.vgprs());
-                        assertTrue(occ.occupancyPct() >= 50.0,
-                                "QUAD_SETUP_GENERAL live occupancy must be >= 50.0% on Pascal sm_61, got "
+                        assertTrue(m.vgprs() <= 48,
+                                "QUAD_SETUP_GENERAL live VGPRs must be <= 48 on Pascal sm_61, got " + m.vgprs());
+                        assertTrue(occ.occupancyPct() >= 62.5,
+                                "QUAD_SETUP_GENERAL live occupancy must be >= 62.5% on Pascal sm_61, got "
+                                        + occ.formatCompact());
+                    }
+                    if ("RASTER_MICRO_CUTOUT".equals(m.passName())
+                            && archProfile == GpuOccupancyModel.ArchProfile.PASCAL_SM61) {
+                        assertTrue(m.vgprs() <= 56,
+                                "RASTER_MICRO_CUTOUT live VGPRs must be <= 56 on Pascal sm_61, got " + m.vgprs());
+                        assertTrue(occ.occupancyPct() >= 56.25,
+                                "RASTER_MICRO_CUTOUT live occupancy must be >= 56.25% on Pascal sm_61, got "
                                         + occ.formatCompact());
                     }
                     if ("HIZ_BUILD_PASS_A".equals(m.passName())) {

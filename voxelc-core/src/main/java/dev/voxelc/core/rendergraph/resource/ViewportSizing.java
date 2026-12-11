@@ -109,11 +109,11 @@ public record ViewportSizing(
                 2L * totalTiles8x8 * TileMetaLayout.BYTE_SIZE,
                 (long) maxSetupQuads * RasterQuadLayout.BYTE_SIZE,
                 (long) maxSetupQuads * 16L,
-                4L * 4L,
+                6L * 4L,
                 (1L + maxResidentSections) * 4L,
                 (long) OCCLUDED_QUADS_ENTRIES * 8L,
                 (long) maxResidentSections * 4L,
-                (8L + hiZMipCount) * 16L,
+                (9L + hiZMipCount) * 16L,
                 FrameUniformsLayout.BYTE_SIZE,
                 ShadingUniformsLayout.BYTE_SIZE,
                 GpuDiagnosticCountersLayout.BYTE_SIZE

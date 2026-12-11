@@ -29,7 +29,7 @@ public enum GpuPassId {
     FRAME_SPAN(true, false, "FrameSpan"),
     QUAD_SETUP_DYNAMIC(true, true, "QsDyn", "QUAD_SETUP_DYNAMIC"),
     TRANSFER(true, true, "Transfer", "TRANSFER"),
-    QUAD_SETUP_GENERAL(true, true, "QsGen", "QUAD_SETUP_GENERAL"),
+    QUAD_SETUP_GENERAL(true, true, "QsGen", "QUAD_SETUP_GENERAL", "RASTER_MICRO_CUTOUT"),
     POST_PROCESS(false, true, "PostProcess"),
     ENV_SKY_CLOUDS(true, true, "Sky", "ENV_SKY_CLOUDS"),
     HAND_SUBFRAME(true, false, "Hand", "HAND_SUBFRAME"),

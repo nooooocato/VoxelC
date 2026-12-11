@@ -90,7 +90,8 @@ final class ShaderStaticMetricsReportTest {
     private static final Map<String, PassBudget> STRICT_BUDGETS = Map.ofEntries(
             Map.entry("CLEAR", new PassBudget(360, 18, 32)),
             Map.entry("QUAD_SETUP", new PassBudget(3000, 200, 76)),
-            Map.entry("QUAD_SETUP_GENERAL", new PassBudget(7000, 500, 96)),
+            Map.entry("QUAD_SETUP_GENERAL", new PassBudget(7000, 500, 74)),
+            Map.entry("RASTER_MICRO_CUTOUT", new PassBudget(5000, 320, 92)),
             Map.entry("QUAD_SETUP_DYNAMIC", new PassBudget(3000, 200, 104)),
             Map.entry("TILE_PREFIX_SUM", new PassBudget(1300, 95, 76)),
             Map.entry("TILE_SCATTER", new PassBudget(700, 48, 64)),

@@ -51,10 +51,16 @@ final class ZeroLocalMemAndStreamingClipTest {
                 StandardCharsets.UTF_8);
         assertFalse(src.contains("postClipGq"),
                 "quad_setup_general.slang must not perform a duplicate postClipGq global buffer load");
+        int rasterMain = src.indexOf("void rasterMicroCutoutMain");
+        assertTrue(rasterMain > 0, "Expected rasterMicroCutoutMain entry point in quad_setup_general.slang");
         int first = src.indexOf("uStaticGeneralQuads[");
-        assertTrue(first >= 0, "Expected uStaticGeneralQuads read in quad_setup_general.slang");
-        assertEquals(-1, src.indexOf("uStaticGeneralQuads[", first + 1),
-                "quad_setup_general.slang must read uStaticGeneralQuads[globalIdx] at most once");
+        assertTrue(first >= 0 && first < rasterMain,
+                "Expected single uStaticGeneralQuads read inside processStream1Quad before rasterMicroCutoutMain");
+        int second = src.indexOf("uStaticGeneralQuads[", first + 1);
+        assertTrue(second > rasterMain,
+                "Expected second uStaticGeneralQuads read only in indirect rasterMicroCutoutMain");
+        assertEquals(-1, src.indexOf("uStaticGeneralQuads[", second + 1),
+                "quad_setup_general.slang must read uStaticGeneralQuads at most once per pass entry point");
     }
 
     @Test

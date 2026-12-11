@@ -164,7 +164,7 @@ final class DualTierSamplingAndAnimContractTest {
                 "ENABLE_STATIC_BINDLESS", "1"));
 
         String[][] passes = {
-                {"passes/quad_setup_general", "quadSetupGeneralMain"},
+                {"passes/quad_setup_general", "rasterMicroCutoutMain"},
                 {"passes/raster_larrabee", "rasterLarrabeeCutoutMain"}
         };
         for (String[] pass : passes) {
@@ -189,12 +189,16 @@ final class DualTierSamplingAndAnimContractTest {
         String quadSetupGeneral = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
                 StandardCharsets.UTF_8);
+        String bindlessBindings = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/bindless_bindings.slang"),
+                StandardCharsets.UTF_8);
         String rasterLarrabee = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(quadSetupGeneral.contains("kEnableStaticBindless != 0u")
-                        && quadSetupGeneral.contains("getTierBBindlessSlot(resolveGeneralTexHandle(gq, uMaterials))"),
-                "quad_setup_general.slang must resolve static Tier B cutout texture slot via uMaterials when kEnableStaticBindless != 0u");
+        assertTrue(quadSetupGeneral.contains("StaticCutoutAlphaSampler(mat)")
+                        && bindlessBindings.contains("kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle)")
+                        && bindlessBindings.contains("sampleTieredAlphaGrad("),
+                "rasterMicroCutoutMain in quad_setup_general.slang must resolve static Tier A/B cutout handles via StaticCutoutAlphaSampler when kEnableStaticBindless != 0u");
         assertTrue(rasterLarrabee.contains("kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle)")
                         && rasterLarrabee.contains("sampleTieredAlphaGrad("),
                 "raster_larrabee.slang must resolve static Tier A/B cutout handles via uMaterials and sampleTieredAlphaGrad");

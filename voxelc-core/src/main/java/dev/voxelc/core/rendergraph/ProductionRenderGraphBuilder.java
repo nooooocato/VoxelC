@@ -73,6 +73,11 @@ public final class ProductionRenderGraphBuilder {
                 false, new DispatchRule.Indirect(INDIRECT_SLOT_TILE_SCATTER), ComputePassId.TILE_SCATTER,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 GpuPassId.TILE_SCATTER, null, INDIRECT_ARGS_READ));
+        graph.addPass(fromComputePass("phase1_raster_micro_cutout", RenderStageId.GEOMETRY_SETUP_BIN, HookPoint.REPLACE, 55,
+                false, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.RASTER_MICRO_CUTOUT),
+                ComputePassId.RASTER_MICRO_CUTOUT,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
+                null, GpuPassId.QUAD_SETUP_GENERAL, INDIRECT_ARGS_READ));
 
         // Phase 1: Larrabee Rasterization + Merged-SPD Hi-Z Build
         graph.addPass(fromComputePass("phase1_raster_larrabee", RenderStageId.LARRABEE_VBUFFER, HookPoint.REPLACE, 10,
@@ -104,6 +109,11 @@ public final class ProductionRenderGraphBuilder {
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("phase2_tile_scatter", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 50,
                 false, new DispatchRule.Indirect(INDIRECT_SLOT_TILE_SCATTER), ComputePassId.TILE_SCATTER,
+                RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
+                null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
+        graph.addPass(fromComputePass("phase2_raster_micro_cutout", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 55,
+                false, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.RASTER_MICRO_CUTOUT),
+                ComputePassId.RASTER_MICRO_CUTOUT,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
                 null, GpuPassId.PHASE2, INDIRECT_ARGS_READ));
         graph.addPass(fromComputePass("phase2_raster_larrabee", RenderStageId.HIZ_PHASE2, HookPoint.REPLACE, 60,

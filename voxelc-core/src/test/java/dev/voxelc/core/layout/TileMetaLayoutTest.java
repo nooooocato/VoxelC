@@ -97,7 +97,7 @@ final class TileMetaLayoutTest {
     void worldGraphRunsTileClassifyAndDispatchesBlitVoxelAndBlitGeneralIndirectlyConcurrently() {
         ViewportSizing sizing = ViewportSizing.compute(1920, 1080, 4096, 4096);
         assertEquals(2L * 240L * 135L * TileMetaLayout.BYTE_SIZE, sizing.tileMetaBytes());
-        assertEquals((8L + sizing.hiZMipCount()) * 16L, sizing.indirectDispatchArgsBytes());
+        assertEquals((9L + sizing.hiZMipCount()) * 16L, sizing.indirectDispatchArgsBytes());
         assertEquals(4, ComputePassId.TILE_CLASSIFY.descriptorPlan().totalBindings());
 
         RenderGraphExecutor executor = new RenderGraphExecutor(1920, 1080, false);

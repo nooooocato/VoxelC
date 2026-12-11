@@ -62,6 +62,7 @@ public final class FramePassActivation {
                 case CLEAR -> true;
                 case QUAD_SETUP -> !isHand;
                 case QUAD_SETUP_GENERAL -> !isHand && hasStaticGeneralQuads;
+                case RASTER_MICRO_CUTOUT -> !isHand && hasStaticGeneralQuads;
                 case QUAD_SETUP_DYNAMIC -> dynamicQuadCount > 0;
                 case TILE_PREFIX_SUM -> true;
                 case TILE_SCATTER -> true;

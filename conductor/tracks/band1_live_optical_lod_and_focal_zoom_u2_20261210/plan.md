@@ -22,10 +22,10 @@
 
 *Goal: Split micro-cutout rasterization out of `QUAD_SETUP_GENERAL` into an indirect compute pass, cutting setup reads `88 B -> 48 B` via Slang DCE and permanently retiring the `90/96` temporary exemption.*
 
-- [ ] Task: Implement `RASTER_MICRO_CUTOUT` pass and lock `QUAD_SETUP_GENERAL` `STRICT_BUDGETS <= 74 ptxas`
-  - [ ] Write failing L1 shader contract & budget tests (`ShaderStaticMetricsReportTest`, `RenderGraphContractTest`) asserting `QUAD_SETUP_GENERAL <= 74 ptxas` (`<= 48` live), `RASTER_MICRO_CUTOUT` `0/0` spills & `0 B LocalMem`, and `0` Set-0 binding shifts
-  - [ ] Add `RASTER_MICRO_CUTOUT` across `quad_setup_general.slang`, `ComputePassId`, and `ProductionRenderGraphBuilder`, removing inline cutout scatter from `QUAD_SETUP_GENERAL`, and verify `./gradlew contractTest gpuSmoke` pass
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, Lane-3 `runClientSyncVal`, and attach verification git note)
+- [x] Task: Implement `RASTER_MICRO_CUTOUT` pass and lock `QUAD_SETUP_GENERAL` `STRICT_BUDGETS <= 74 ptxas`
+  - [x] Write failing L1 shader contract & budget tests (`ShaderStaticMetricsReportTest`, `RenderGraphContractTest`) asserting `QUAD_SETUP_GENERAL <= 74 ptxas` (`<= 48` live), `RASTER_MICRO_CUTOUT` `0/0` spills & `0 B LocalMem`, and `0` Set-0 binding shifts
+  - [x] Add `RASTER_MICRO_CUTOUT` across `quad_setup_general.slang`, `ComputePassId`, and `ProductionRenderGraphBuilder`, removing inline cutout scatter from `QUAD_SETUP_GENERAL`, and verify `./gradlew contractTest gpuSmoke` pass
+- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, Lane-3 `runClientSyncVal`, and attach verification git note)
 
 ---
 

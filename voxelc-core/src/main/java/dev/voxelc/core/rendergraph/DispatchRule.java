@@ -112,7 +112,9 @@ public sealed interface DispatchRule permits
             /** Indirect 8x8 voxel blit slot at {@code (6L + hiZMipCount) * 16L}. */
             BLIT_VOXEL,
             /** Indirect 8x8 general blit slot at {@code (7L + hiZMipCount) * 16L}. */
-            BLIT_GENERAL
+            BLIT_GENERAL,
+            /** Indirect micro-cutout scatter slot at {@code (8L + hiZMipCount) * 16L}. */
+            RASTER_MICRO_CUTOUT
         }
 
         public ViewportIndirect {
@@ -126,6 +128,7 @@ public sealed interface DispatchRule permits
                 case PHASE2_TILE_PREFIX_SUM -> DispatchRule.indirectPhase2PrefixSumOffset(hiZMipCount);
                 case BLIT_VOXEL -> DispatchRule.indirectBlitVoxelOffset(hiZMipCount);
                 case BLIT_GENERAL -> DispatchRule.indirectBlitGeneralOffset(hiZMipCount);
+                case RASTER_MICRO_CUTOUT -> DispatchRule.indirectRasterMicroCutoutOffset(hiZMipCount);
             };
         }
     }
@@ -258,6 +261,14 @@ public sealed interface DispatchRule permits
             throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
         }
         return (7L + hiZMipCount) * 16L;
+    }
+
+    /** Returns the byte offset into {@code indirectDispatchArgs} for indirect {@code RASTER_MICRO_CUTOUT}. */
+    static long indirectRasterMicroCutoutOffset(int hiZMipCount) {
+        if (hiZMipCount < 0) {
+            throw new IllegalArgumentException("hiZMipCount must be >= 0: " + hiZMipCount);
+        }
+        return (8L + hiZMipCount) * 16L;
     }
 
     private static void requirePositiveViewport(int width, int height) {

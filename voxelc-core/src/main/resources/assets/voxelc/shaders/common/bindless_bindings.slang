@@ -1,5 +1,6 @@
 module bindless_bindings;
 
+import common.config;
 import common.v2_types;
 import common.material_eval;
 import common.general_quad_resolve;
@@ -116,5 +117,31 @@ public struct BindlessAlbedoSampler<TMode : IAlbedoSamplerMode>
         }
         return sampleTierBColorLevel(
             texHandleOrSlot, uBlockAtlas, g_Textures, texUv, level, TMode.kStaticPass);
+    }
+}
+
+public struct StaticCutoutAlphaSampler : ITranslucentAlphaSampler
+{
+    public uint alphaTexHandle;
+    public uint colorTexHandle;
+    public uint animSlot;
+
+    public __init(MaterialEntry mat)
+    {
+        alphaTexHandle = mat.alphaTexHandle;
+        colorTexHandle = (kEnableStaticBindless != 0u || !isTierBHandle(mat.colorTexHandle))
+            ? mat.colorTexHandle
+            : packTierBHandle(0u);
+        animSlot = getMaterialAnimSlot(mat);
+    }
+
+    public float sampleAlphaGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy)
+    {
+        return sampleTieredAlphaGrad(
+            alphaTexHandle, colorTexHandle, animSlot, uDynamicAnimFrames,
+            uBlockAtlas, g_Textures, g_ColorArrays, g_AlphaArrays,
+            quadLocalUv, quadLocalDx, quadLocalDy, texUv, dtexDx, dtexDy);
     }
 }

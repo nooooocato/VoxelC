@@ -62,15 +62,22 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
     if (frame.hiZParams.x == 2u && binLayer == 0u)
     {
-        let setupCount0 = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
+        let maxSetupQuads = min(frame.binAndDebug.w, kMaxRasterQuads);
+        let microTotal0 = min(uSetupCountBuf[4], maxSetupQuads);
+        let microWatermark0 = min(uSetupCountBuf[5], microTotal0);
+        let phase2MicroCount = microTotal0 - microWatermark0;
+        let maxBinned0 = maxSetupQuads - microTotal0;
+        let setupCount0 = min(uSetupCountBuf[0], maxBinned0);
         let watermark0 = min(uSetupCountBuf[1], setupCount0);
         let hasPhase2Binned = (setupCount0 > watermark0) || (uSetupCountBuf[2] != 0u);
         if (!hasPhase2Binned)
         {
             if (gtid == 0u)
             {
+                uIndirectArgs[8u + frame.hiZParams.y] = uint4((phase2MicroCount + 63u) >> 6u, 1u, 1u, 0u);
                 let hasResurrected = (uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS] > 0u)
-                    || (uSetupCountBuf[3] != 0u);
+                    || (uSetupCountBuf[3] != 0u)
+                    || (phase2MicroCount > 0u);
                 writePhase2HiZIndirectArgs(frame, hasResurrected, uIndirectArgs);
             }
             return;
@@ -331,7 +338,13 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 InterlockedAdd(uDiagCounters[DIAG_SPLIT_HEAVY_TILES], g_SplitHeavyTiles);
             }
 
-            let setupCount = min(uSetupCountBuf[0], min(frame.binAndDebug.w, kMaxRasterQuads));
+            let maxSetupQuads = min(frame.binAndDebug.w, kMaxRasterQuads);
+            let microTotal = min(uSetupCountBuf[4], maxSetupQuads);
+            let microWatermark = (frame.hiZParams.x == 2u) ? min(uSetupCountBuf[5], microTotal) : 0u;
+            let microDispatchCount = microTotal - microWatermark;
+            uIndirectArgs[8u + frame.hiZParams.y] = uint4((microDispatchCount + 63u) >> 6u, 1u, 1u, 0u);
+
+            let setupCount = min(uSetupCountBuf[0], maxSetupQuads - microTotal);
             let watermark = min(uSetupCountBuf[1], setupCount);
             let scatterCount = (frame.hiZParams.x == 2u && uSetupCountBuf[2] == 0u)
                 ? (setupCount - watermark)
@@ -353,6 +366,7 @@ void tilePrefixSumMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             {
                 let hasResurrected = (uDiagCounters[DIAG_HIZ_RESURRECTED_SECTIONS] > 0u)
                     || (uSetupCountBuf[3] != 0u)
+                    || (microDispatchCount > 0u)
                     || (g_WorkItemCount > 0u);
                 writePhase2HiZIndirectArgs(frame, hasResurrected, uIndirectArgs);
             }

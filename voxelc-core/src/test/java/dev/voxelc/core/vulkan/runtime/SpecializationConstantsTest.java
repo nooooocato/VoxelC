@@ -144,8 +144,17 @@ class SpecializationConstantsTest {
             CompiledArtifact quadSetupGeneral = backend.compile(CompileRequest.classpath(
                     "passes/quad_setup_general", "quadSetupGeneralMain", ShaderCompileOptions.spirv15()));
             Set<Integer> setupGeneralSpecIds = SpirvTestAssertions.extractSpecConstantIds(quadSetupGeneral.bytecode());
-            assertTrue(setupGeneralSpecIds.contains(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS),
-                    "quadSetupGeneralMain must emit SpecId 5 for kEnableStaticBindless, found: " + setupGeneralSpecIds);
+            assertFalse(setupGeneralSpecIds.contains(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS),
+                    "quadSetupGeneralMain must not emit SpecId 5 after RASTER_MICRO_CUTOUT split, found: "
+                            + setupGeneralSpecIds);
+
+            CompiledArtifact rasterMicroCutout = backend.compile(CompileRequest.classpath(
+                    "passes/quad_setup_general", "rasterMicroCutoutMain", ShaderCompileOptions.spirv15()));
+            Set<Integer> microCutoutSpecIds = SpirvTestAssertions.extractSpecConstantIds(rasterMicroCutout.bytecode());
+            assertTrue(microCutoutSpecIds.contains(SpecializationConstants.ID_ENABLE_STATIC_BINDLESS),
+                    "rasterMicroCutoutMain must emit SpecId 5 for kEnableStaticBindless, found: " + microCutoutSpecIds);
+            assertTrue(microCutoutSpecIds.contains(SpecializationConstants.ID_ENABLE_TIER_A_TEXTURES),
+                    "rasterMicroCutoutMain must emit SpecId 4 for kEnableTierATextures, found: " + microCutoutSpecIds);
 
             CompiledArtifact translucent = backend.compile(CompileRequest.classpath(
                     "passes/raster_translucent", "rasterTranslucentMain", ShaderCompileOptions.spirv15()));

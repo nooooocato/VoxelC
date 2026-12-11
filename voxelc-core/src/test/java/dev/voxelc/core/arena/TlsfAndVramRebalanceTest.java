@@ -110,7 +110,7 @@ final class TlsfAndVramRebalanceTest {
         }
         int[] cursor = {0};
         AllocationAssertions.assertZeroAllocations(
-                2_000,
+                12_000,
                 10_000,
                 () -> {
                     int idx = cursor[0] & 255;

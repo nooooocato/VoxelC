@@ -26,7 +26,7 @@ public interface ITranslucentAlphaSampler
         float2 texUv, float2 dtexDx, float2 dtexDy);
 }
 
-public struct SingleAlbedoSampler : IGeneralAlbedoSampler
+public struct SingleAlbedoSampler : IGeneralAlbedoSampler, ITranslucentAlphaSampler
 {
     public Sampler2D<float4> albedoSampler;
 
@@ -35,6 +35,13 @@ public struct SingleAlbedoSampler : IGeneralAlbedoSampler
         float2 texUv, float2 dtexDx, float2 dtexDy)
     {
         return albedoSampler.SampleGrad(texUv, dtexDx, dtexDy);
+    }
+
+    public float sampleAlphaGrad(
+        float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
+        float2 texUv, float2 dtexDx, float2 dtexDy)
+    {
+        return albedoSampler.SampleGrad(texUv, dtexDx, dtexDy).a;
     }
 
     public float4 sampleLevel(float2 quadLocalUv, float2 texUv, float level)

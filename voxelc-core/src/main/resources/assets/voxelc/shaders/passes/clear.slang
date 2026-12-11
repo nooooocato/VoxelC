@@ -65,7 +65,7 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
             : 0u;
     }
 
-    if (idx < 4u)
+    if (idx < 6u)
     {
         uSetupCountBuf[idx] = 0u;
     }
@@ -75,7 +75,7 @@ void clearMain(uint3 tid : SV_DispatchThreadID)
         uOccludedQuads[0] = uint2(0u, 0u);
     }
 
-    let indirectCount = 8u + frame.hiZParams.y;
+    let indirectCount = 9u + frame.hiZParams.y;
     if (idx < indirectCount)
     {
         uIndirectArgs[idx] = uint4(0u, 1u, 1u, 0u);

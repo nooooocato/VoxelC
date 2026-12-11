@@ -241,7 +241,7 @@ public float alphaCutoffFromMode(uint mode)
     return 0.0;
 }
 
-bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
+bool testMicroQuadCutoutAlpha<TSampler : ITranslucentAlphaSampler>(
     float3 invH0,
     float3 invH1,
     float3 invH2,
@@ -283,7 +283,7 @@ bool testMicroQuadCutoutAlpha<TSampler : IGeneralAlbedoSampler>(
     float2 dtexDy;
     evalAffineUvAndDerivs(
         uvOrigin, uvAxisU, uvAxisV, quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
-    return albedoSampler.sampleGrad(quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy).a >= alphaThreshold;
+    return albedoSampler.sampleAlphaGrad(quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy) >= alphaThreshold;
 }
 
 void flushMicroCutoutMaskHits(uint maskHits, RWStructuredBuffer<uint> diagCounters)
@@ -310,7 +310,7 @@ public struct AllowMicroHoleFillPolicy : IMicroCutoutFillPolicy
     public static const bool kAllowHoleFill = true;
 }
 
-public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler, TFill : IMicroCutoutFillPolicy>(
+public bool rasterizeMicroQuadCutoutHomography<TSampler : ITranslucentAlphaSampler, TFill : IMicroCutoutFillPolicy>(
     QuadHomography h,
     uint4 viewportAndTiles,
     float2 uvOrigin,
@@ -373,7 +373,7 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler,
     return wroteAny;
 }
 
-public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>(
+public bool rasterizeMicroQuadCutoutHomography<TSampler : ITranslucentAlphaSampler>(
     QuadHomography h,
     uint4 viewportAndTiles,
     float2 uvOrigin,
@@ -394,8 +394,8 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : IGeneralAlbedoSampler>
 }
 
 // Nanite Micro-Quad Direct Scatter (Cutout with dynamic 2-bit MacroMask fast path) (Spec 4.4 & 5.1 #6).
-// Generic over IGeneralAlbedoSampler so bindless set=2 vs uBlockAtlas branches only at the SampleGrad call.
-public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
+// Generic over IGeneralAlbedoSampler and IMicroCutoutFillPolicy.
+public bool rasterizeMicroQuadCutout<TSampler : ITranslucentAlphaSampler, TFill : IMicroCutoutFillPolicy>(
     RasterQuad rq,
     int4 pixelRect,
     uint4 viewportAndTiles,
@@ -409,12 +409,13 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
     TSampler albedoSampler,
     VisBufferRW visBuffer,
     RWStructuredBuffer<uint> tileTotalCounts,
-    RWStructuredBuffer<uint> diagCounters)
+    RWStructuredBuffer<uint> diagCounters,
+    TFill fillPolicy)
 {
     let width = viewportAndTiles.x;
     let numTilesX = viewportAndTiles.z;
     let chainTileSpan = unpackRasterChainTileSpan(rq.rasterFlags);
-    let holeFill4 = unpackRasterCutoutHoleFill4(rq.rasterFlags);
+    let holeFill4 = TFill.kAllowHoleFill ? unpackRasterCutoutHoleFill4(rq.rasterFlags) : 0u;
     var wroteAny = false;
     var maskHits = 0u;
 
@@ -435,7 +436,7 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
                 continue;
             }
             uint maskInc = 0u;
-            let bayerFill = holeFill4 > 0u && bayer4x4Index(coord) < holeFill4;
+            let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && bayer4x4Index(coord) < holeFill4;
             let passed = bayerFill || testMicroQuadCutoutAlpha(
                 rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,
                 uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
@@ -457,6 +458,28 @@ public bool rasterizeMicroQuadCutout<TSampler : IGeneralAlbedoSampler>(
     }
     flushMicroCutoutMaskHits(maskHits, diagCounters);
     return wroteAny;
+}
+
+public bool rasterizeMicroQuadCutout<TSampler : ITranslucentAlphaSampler>(
+    RasterQuad rq,
+    int4 pixelRect,
+    uint4 viewportAndTiles,
+    float2 uvOrigin,
+    float2 uvAxisU,
+    float2 uvAxisV,
+    uint cutoutMaskId,
+    float alphaThreshold,
+    StructuredBuffer<MacroMaskHeader> macroMaskHeaders,
+    StructuredBuffer<uint> macroMaskWords,
+    TSampler albedoSampler,
+    VisBufferRW visBuffer,
+    RWStructuredBuffer<uint> tileTotalCounts,
+    RWStructuredBuffer<uint> diagCounters)
+{
+    return rasterizeMicroQuadCutout(
+        rq, pixelRect, viewportAndTiles, uvOrigin, uvAxisU, uvAxisV,
+        cutoutMaskId, alphaThreshold, macroMaskHeaders, macroMaskWords,
+        albedoSampler, visBuffer, tileTotalCounts, diagCounters, NoMicroHoleFillPolicy());
 }
 
 public bool rasterizeMicroQuadCutout(

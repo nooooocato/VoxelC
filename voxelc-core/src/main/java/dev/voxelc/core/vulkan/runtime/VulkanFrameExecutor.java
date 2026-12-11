@@ -250,6 +250,11 @@ public final class VulkanFrameExecutor {
         return DispatchRule.indirectRasterLarrabeeCutoutOffset(hiZMipCount);
     }
 
+    /** Returns the byte offset into {@code indirectDispatchArgs} for {@link ComputePassId#RASTER_MICRO_CUTOUT}. */
+    public static long indirectRasterMicroCutoutOffset(int hiZMipCount) {
+        return DispatchRule.indirectRasterMicroCutoutOffset(hiZMipCount);
+    }
+
     /** Returns the byte offset into {@code indirectDispatchArgs} for Phase-2 indirect {@link ComputePassId#TILE_PREFIX_SUM}. */
     public static long indirectPhase2PrefixSumOffset(int hiZMipCount) {
         return DispatchRule.indirectPhase2PrefixSumOffset(hiZMipCount);

@@ -56,13 +56,29 @@ public enum ComputePassId {
                     .ssbo(EngineGraphResource.RASTER_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .ssbo(EngineGraphResource.QUAD_TILE_RECTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .ssbo(EngineGraphResource.SETUP_COUNT_BUF, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
-                    .ssbo(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .ssbo(EngineGraphResource.OCCLUDED_QUADS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .sampler(EngineGraphResource.HIZ_PYRAMID)
+                    .pushConstants(0)
+                    .bindless(false)
+                    .build()
+    ),
+
+    RASTER_MICRO_CUTOUT(
+            "passes/quad_setup_general.slang",
+            "rasterMicroCutoutMain",
+            false,
+            DescriptorPlan.builder()
+                    .ssbo(EngineGraphResource.RASTER_QUADS)
+                    .ssbo(EngineGraphResource.QUAD_TILE_RECTS)
+                    .ssbo(EngineGraphResource.SETUP_COUNT_BUF)
+                    .ssbo(EngineGraphResource.DIAG_COUNTERS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.VIS_BUFFER, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
+                    .ssbo(EngineGraphResource.TILE_TOTAL_COUNTS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE)
                     .pushConstants(0)
                     .bindless(true)
                     .build()

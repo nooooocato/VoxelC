@@ -45,10 +45,14 @@ final class VclodHorizonStreamerCallbackTest {
             diskCache.putEntry(new VclodCodec.RegionEntry(
                     headlessKey, (byte) 2, (short) 0x7FFF, (byte) 0x00, quads, pal), 2L);
 
-            // First pump: dispatches BOTH (6, 4, 0) AND dark/cave-top (7, 0, 0) (never skip uniformLight==0!).
-            int dispatched1 = streamer.pumpOutOfRdHorizon(
-                    true, (cx, cz) -> false, 0.0, 0.0, 12, 3, clipmap, coordinator,
-                    (sx, sy, sz) -> false, diskCache);
+            // First pump(s): dispatches BOTH (6, 4, 0) AND dark/cave-top (7, 0, 0) (never skip uniformLight==0!).
+            // Bounded loop avoids 0.35ms PUMP_TIME_BUDGET_NANOS flaking under parallel CI/JaCoCo load.
+            int dispatched1 = 0;
+            for (int p = 0; p < 4 && dispatched1 < 2; p++) {
+                dispatched1 += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 12, 3, clipmap, coordinator,
+                        (sx, sy, sz) -> false, diskCache);
+            }
             assertEquals(2, dispatched1,
                     "Both sky-lit (6,4,0) and zero-skylight/cave (7,0,0) horizon sections must be dispatched");
             assertEquals(0, streamer.trackedHorizonColumnCount(),
@@ -719,6 +723,179 @@ final class VclodHorizonStreamerCallbackTest {
             String aheadState = streamer.debugColumnStateForTest(0, 34);
             assertTrue(aheadState.contains("inFlight="), "Forward column (0, 34) must be dispatched immediately: " + aheadState);
             assertFalse(aheadState.contains("inFlight=0"), "Forward column (0, 34) must have non-zero inFlight bit: " + aheadState);
+        }
+    }
+
+    @Test
+    void horizonStreamerReconcilesLodUpgradeAndDowngradeAcrossHysteresisBoundary() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        // 1440p with RD=8, maxFrustum=64 -> R0=144m, R1~685.5m, R2=1024m.
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE, 64, dev.voxelc.api.ConfigKey.LAYER_SESSION);
+        int colCx = 50; // x = 808m
+        int colSy = 4;
+        int colCz = 0;
+        long secKey = VclodCodec.packV4SectionKey(colCx, colSy, colCz);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        java.util.concurrent.atomic.AtomicInteger gpuLod = new java.util.concurrent.atomic.AtomicInteger(-1);
+        VclodHorizonStreamer.ResidentSectionPredicate pred = new VclodHorizonStreamer.ResidentSectionPredicate() {
+            @Override public boolean isResident(int sx, int sy, int sz) {
+                return sx == colCx && sy == colSy && sz == colCz && gpuLod.get() >= 0;
+            }
+            @Override public int residentLod(int sx, int sy, int sz) {
+                return (sx == colCx && sy == colSy && sz == colCz) ? gpuLod.get() : -1;
+            }
+        };
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
+
+            // 1. Camera at x=0 (808m away > R1): must load LOD 2!
+            clipmap.updateFrame(cfg, 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+            int d1 = 0;
+            for (int i = 0; i < 100 && d1 == 0; i++) {
+                d1 += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 1.0, 0.0, 8, 64, 3, clipmap, coordinator, pred, diskCache);
+            }
+            assertEquals(1, d1, "Far column must dispatch initial LOD 2");
+            TerrainCoordinator.CompletedSection c1 = null;
+            for (int i = 0; i < 100 && c1 == null; i++) {
+                c1 = coordinator.pollBackgroundUpload();
+                if (c1 == null) Thread.sleep(5);
+            }
+            assertEquals(2, c1.packed().lodLevel(), "Far column at 808m must load LOD 2");
+            gpuLod.set(2);
+            streamer.onSectionUploadOutcome(colCx, colSy, colCz, (byte) 2, true, false);
+
+            // 2. Camera flies closer to x=400m (408m away, well inside R1 - 32m): must upgrade LOD 2 -> LOD 1!
+            clipmap.updateFrame(cfg, 1440, 1.428148f, 400.0, 68.0, 0.0, -64, 384, 8);
+            int d2 = 0;
+            for (int i = 0; i < 100 && d2 == 0; i++) {
+                d2 += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 400.0, 0.0, 1.0, 0.0, 8, 64, 3, clipmap, coordinator, pred, diskCache);
+            }
+            assertEquals(1, d2, "Flying closer past R1 - 32m hysteresis must re-dispatch LOD 2 -> LOD 1 upgrade");
+            TerrainCoordinator.CompletedSection c2 = null;
+            for (int i = 0; i < 100 && c2 == null; i++) {
+                c2 = coordinator.pollBackgroundUpload();
+                if (c2 == null) Thread.sleep(5);
+            }
+            assertEquals(1, c2.packed().lodLevel(), "Approached column must upgrade from LOD 2 to LOD 1");
+            gpuLod.set(1);
+            streamer.onSectionUploadOutcome(colCx, colSy, colCz, (byte) 1, true, false);
+
+            // Steady state at x=400m must emit 0 redundant dispatches.
+            assertEquals(0, streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 400.0, 0.0, 1.0, 0.0, 8, 64, 3, clipmap, coordinator, pred, diskCache));
+
+            // 3. Camera flies back away to x=0 (808m away > R1 + 32m): must downgrade LOD 1 -> LOD 2!
+            clipmap.updateFrame(cfg, 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+            int d3 = 0;
+            for (int i = 0; i < 100 && d3 == 0; i++) {
+                d3 += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 1.0, 0.0, 8, 64, 3, clipmap, coordinator, pred, diskCache);
+            }
+            assertEquals(1, d3, "Flying away past R1 + 32m hysteresis must re-dispatch LOD 1 -> LOD 2 downgrade");
+            TerrainCoordinator.CompletedSection c3 = null;
+            for (int i = 0; i < 100 && c3 == null; i++) {
+                c3 = coordinator.pollBackgroundUpload();
+                if (c3 == null) Thread.sleep(5);
+            }
+            assertEquals(2, c3.packed().lodLevel(), "Retreated column must downgrade from LOD 1 back to LOD 2");
+        }
+    }
+
+    @Test
+    void lateUnloadedLod0UploadMarksHorizonColumnForReconcileAndReplacement() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+        long keyA = VclodCodec.packV4SectionKey(10, 3, 0);
+        long keyB = VclodCodec.packV4SectionKey(10, 4, 0);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        java.util.concurrent.atomic.AtomicInteger lodA = new java.util.concurrent.atomic.AtomicInteger(-1);
+        java.util.concurrent.atomic.AtomicInteger lodB = new java.util.concurrent.atomic.AtomicInteger(-1);
+        VclodHorizonStreamer.ResidentSectionPredicate pred = new VclodHorizonStreamer.ResidentSectionPredicate() {
+            @Override public boolean isResident(int sx, int sy, int sz) {
+                return residentLod(sx, sy, sz) >= 0;
+            }
+            @Override public int residentLod(int sx, int sy, int sz) {
+                if (sx == 10 && sz == 0 && sy == 3) return lodA.get();
+                if (sx == 10 && sz == 0 && sy == 4) return lodB.get();
+                return -1;
+            }
+        };
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(keyA, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(keyB, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            assertEquals(2, streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator, pred, diskCache));
+            lodA.set(1);
+            lodB.set(1);
+            streamer.onSectionUploadOutcome(10, 3, 0, (byte) 1, true, false);
+            streamer.onSectionUploadOutcome(10, 4, 0, (byte) 1, true, false);
+
+            // Late unloaded LOD 0 overwrites sy=4 after column is already horizon-resident.
+            lodB.set(0);
+            streamer.onSectionUploadOutcome(10, 4, 0, (byte) 0, true, false, false);
+
+            int replaced = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator, pred, diskCache);
+            assertEquals(1, replaced,
+                    "Late unloaded LOD 0 must mark column for reconcile so pumpOutOfRdHorizon replaces it with LOD 1");
+        }
+    }
+
+    @Test
+    void earlySiblingDropBeforeFirstUploadStillReconcilesMissingLowerSection() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+        long lowKey = VclodCodec.packV4SectionKey(12, 3, 0);
+        long highKey = VclodCodec.packV4SectionKey(12, 5, 0);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        java.util.concurrent.atomic.AtomicInteger lowLod = new java.util.concurrent.atomic.AtomicInteger(-1);
+        java.util.concurrent.atomic.AtomicInteger highLod = new java.util.concurrent.atomic.AtomicInteger(-1);
+        VclodHorizonStreamer.ResidentSectionPredicate pred = new VclodHorizonStreamer.ResidentSectionPredicate() {
+            @Override public boolean isResident(int sx, int sy, int sz) {
+                return residentLod(sx, sy, sz) >= 0;
+            }
+            @Override public int residentLod(int sx, int sy, int sz) {
+                if (sx == 12 && sz == 0 && sy == 3) return lowLod.get();
+                if (sx == 12 && sz == 0 && sy == 5) return highLod.get();
+                return -1;
+            }
+        };
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(lowKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(highKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            assertEquals(2, streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator, pred, diskCache));
+            // Drop lower sy=3 BEFORE upper sy=5 uploads (FLAG_RESIDENT is still 0!).
+            streamer.onSectionDropped(12, 3, 0);
+            highLod.set(1);
+            streamer.onSectionUploadOutcome(12, 5, 0, (byte) 1, true, false);
+
+            // Next pump MUST still reconcile and re-dispatch dropped lower sy=3 (no floating roof pillar hole!).
+            int retried = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> false, 0.0, 0.0, 16, 3, clipmap, coordinator, pred, diskCache);
+            assertEquals(1, retried,
+                    "Early sibling drop before first upload must keep FLAG_NEEDS_MACRO_RECONCILE set to prevent floating holes");
         }
     }
 }

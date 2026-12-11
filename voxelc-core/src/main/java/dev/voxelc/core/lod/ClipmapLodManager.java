@@ -164,13 +164,14 @@ public final class ClipmapLodManager {
     }
 
     /**
-     * Cylindrical-floor + 3D-horizon LOD selector:
+     * 2D XZ cylindrical concentric-ring LOD selector with {@code >= 32m} hysteresis:
      * <ul>
      *   <li>Inside {@code horizDistBlocks <= R0_xz}, strictly enforces {@code LOD 0} regardless of altitude.</li>
      *   <li>Outward {@code LOD 0 -> 1} transition occurs only after {@code horizDistBlocks > R0_xz + 32m},
      *       giving a full 2-chunk hysteresis band without ever placing {@code LOD >= 1} inside Vanilla RD.</li>
-     *   <li>Outside Vanilla RD, {@code LOD 1 <-> LOD 2 <-> LOD 3} select by 3D Euclidean distance
-     *       with {@code >= 32m} hysteresis.</li>
+     *   <li>Outside Vanilla RD, {@code LOD 1 <-> LOD 2 <-> LOD 3} also use 2D XZ cylindrical distance
+     *       with {@code >= 32m} hysteresis so high-altitude flight never collapses {@code LOD 1} or causes
+     *       elevation-dependent green/yellow jagged bands across mountains and valleys.</li>
      * </ul>
      */
     public int selectLodWithHysteresis(double horizDistBlocks, double dist3dBlocks, int currentLod) {
@@ -179,39 +180,40 @@ public final class ClipmapLodManager {
             return 0;
         }
         double r0 = ringRadiiBlocks[0];
+        double ringDist = horizDistBlocks;
         int clampedCurrent = currentLod >= 0 ? Math.clamp(currentLod, 0, activeMaxLod) : -1;
         if (clampedCurrent < 0) {
-            if (horizDistBlocks <= r0) {
+            if (ringDist <= r0) {
                 return 0;
             }
             for (int lod = 1; lod < activeMaxLod; lod++) {
-                if (dist3dBlocks <= ringRadiiBlocks[lod]) {
+                if (ringDist <= ringRadiiBlocks[lod]) {
                     return lod;
                 }
             }
             return activeMaxLod;
         }
 
-        if (horizDistBlocks <= r0) {
+        if (ringDist <= r0) {
             return 0;
         }
 
         int target = clampedCurrent;
         if (target == 0) {
-            if (horizDistBlocks <= r0 + HYSTERESIS_BLOCKS) {
+            if (ringDist <= r0 + HYSTERESIS_BLOCKS) {
                 return 0;
             }
             target = 1;
-            while (target < activeMaxLod && dist3dBlocks > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
+            while (target < activeMaxLod && ringDist > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
                 target++;
             }
             return target;
         }
 
-        while (target < activeMaxLod && dist3dBlocks > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
+        while (target < activeMaxLod && ringDist > (ringRadiiBlocks[target] + HYSTERESIS_BLOCKS)) {
             target++;
         }
-        while (target > 1 && dist3dBlocks < Math.max(0.0f, ringRadiiBlocks[target - 1] - HYSTERESIS_BLOCKS)) {
+        while (target > 1 && ringDist < Math.max(0.0f, ringRadiiBlocks[target - 1] - HYSTERESIS_BLOCKS)) {
             target--;
         }
         return target;

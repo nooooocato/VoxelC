@@ -238,6 +238,7 @@ public final class VclodHorizonStreamer {
         if (lodLevel == 0 && !liveChunkLoaded) {
             boundScheduler.residency().clearHorizonLiveFlags(sectionX, sectionZ);
             if (uploaded && !empty) {
+                boundScheduler.residency().markHorizonColumnNeedsReconcile(sectionX, sectionZ);
                 rewindScanForColumn(sectionX, sectionZ);
             }
             return;
@@ -350,6 +351,17 @@ public final class VclodHorizonStreamer {
         long preservedResidentMask = 0L;
         boolean needScanRewind = false;
         boolean needsMacroReconcile = false;
+        int colTopSy = 4;
+        for (int i = sectionCount - 1; i >= 0; i--) {
+            if (!isSectionAir.isAir(i)) {
+                colTopSy = levelMinSecY + i;
+                break;
+            }
+        }
+        int clampedMaxLod = Math.clamp(clipmapMaxLod, 1, ClipmapLodManager.CASCADE_COUNT - 1);
+        byte targetLod = (byte) Math.clamp(
+                clipmapLodManager.selectSectionLod(cx, colTopSy, cz, -1),
+                1, clampedMaxLod);
         for (int i = sectionCount - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
             boolean hasExistingSlot = residentPredicate.isResident(cx, sy, cz);
@@ -364,13 +376,9 @@ public final class VclodHorizonStreamer {
                 continue;
             }
             long vclodKey = VclodCodec.packV4SectionKey(cx, sy, cz);
-            double dx = (cx << 4) + 8.0 - camX, dy = (sy << 4) + 8.0 - camY, dz = (cz << 4) + 8.0 - camZ;
-            byte targetLod = (byte) Math.clamp(
-                    clipmapLodManager.selectLodWithHysteresis(
-                            Math.hypot(dx, dz), Math.sqrt(dx * dx + dy * dy + dz * dz), -1),
-                    1, clipmapMaxLod);
             int prevLod = residency.hasGpuSlot(nodeKey) ? (residency.residentLodOf(nodeKey) & 0xFF) : -1;
-            if (hasExistingSlot && prevLod >= 1 && diskCache.findSectionInRam(vclodKey, (byte) prevLod) != null) {
+            if (hasExistingSlot && prevLod == (targetLod & 0xFF)
+                    && diskCache.findSectionInRam(vclodKey, (byte) prevLod) != null) {
                 preservedResidentMask |= sectionBit(sy);
                 continue;
             }
@@ -391,7 +399,7 @@ public final class VclodHorizonStreamer {
                 java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> packSup =
                         () -> BackgroundSectionPacker.packVclodEntry(entryToPack);
                 boundScheduler.submitHorizonJob(
-                        nodeKey, targetLod, SectionSourceKind.VCLOD_CACHE, 0L, packSup);
+                        nodeKey, entryToPack.lodLevel(), SectionSourceKind.VCLOD_CACHE, 0L, packSup);
                 enqueuedMask |= sectionBit(sy);
                 if (hasExistingSlot && prevLod == 0) {
                     needsMacroReconcile = true;
@@ -442,7 +450,8 @@ public final class VclodHorizonStreamer {
                 }
             }
         }
-        residency.setHorizonColumnInFlight(cx, cz, enqueuedMask, needsMacroReconcile, preservedResidentMask);
+        residency.setHorizonColumnInFlight(
+                cx, cz, enqueuedMask, needsMacroReconcile, preservedResidentMask, targetLod);
         if (needScanRewind) {
             rewindScanForColumn(cx, cz);
         }
@@ -656,7 +665,17 @@ public final class VclodHorizonStreamer {
                 continue;
             }
             boolean liveLoaded = liveChunkPredicate.isLiveChunkLoaded(cx, cz);
-            if (residency.isHorizonColumnReadyOrInFlight(cx, cz, liveLoaded)) {
+            int clampedMaxLod = Math.clamp(clipmapMaxLod, 1, ClipmapLodManager.CASCADE_COUNT - 1);
+            int prevHorizonLod = liveLoaded ? 0 : residency.horizonResidentLod(cx, cz);
+            byte preferredLod = 0;
+            if (prevHorizonLod >= 1) {
+                preferredLod = (byte) Math.clamp(
+                        clipmapLodManager.selectSectionLod(cx, 4, cz, prevHorizonLod),
+                        1, clampedMaxLod);
+                if (residency.isHorizonColumnReadyOrInFlight(cx, cz, false, preferredLod)) {
+                    continue;
+                }
+            } else if (residency.isHorizonColumnReadyOrInFlight(cx, cz, liveLoaded, 0)) {
                 continue;
             }
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
@@ -668,7 +687,14 @@ public final class VclodHorizonStreamer {
                 }
                 continue;
             }
-            byte preferredLod = (byte) Math.clamp(clipmapLodManager.selectSectionLod(cx, 4, cz, -1), 1, clipmapMaxLod);
+            if (!diskCache.hasLoadedColumnData(cx, cz)) {
+                continue;
+            }
+            if (preferredLod == 0) {
+                preferredLod = (byte) Math.clamp(
+                        clipmapLodManager.selectSectionLod(cx, 4, cz, -1),
+                        1, clampedMaxLod);
+            }
             int entryCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
             if (entryCount <= 0) {
                 continue;
@@ -679,13 +705,18 @@ public final class VclodHorizonStreamer {
             boolean alreadyResident = false;
             boolean replacedStaleLod0 = false;
             long residentMask = 0L;
+            int matchedResidentLod = 0;
             for (int i = 0; i < entryCount; i++) {
                 VclodCodec.RegionEntry entry = columnScratch.get(i);
                 int sy = VclodCodec.unpackV4Y(entry.sectionKey());
+                int entryLod = entry.lodLevel() & 0xFF;
                 int resLod = residentPredicate.residentLod(cx, sy, cz);
-                if (resLod >= (liveLoaded ? 0 : 1)) {
+                if (liveLoaded ? (resLod >= 0) : (resLod == entryLod)) {
                     alreadyResident = true;
                     residentMask |= sectionBit(sy);
+                    if (matchedResidentLod == 0 && resLod >= 1) {
+                        matchedResidentLod = resLod;
+                    }
                     continue;
                 }
                 long liveKey = NodeKey.packLod0(cx, sy, cz);
@@ -715,9 +746,11 @@ public final class VclodHorizonStreamer {
             if (enqueued > 0) {
                 residency.setHorizonColumnInFlight(
                         cx, cz, enqueuedMask, !liveLoaded && replacedStaleLod0,
-                        !liveLoaded && alreadyResident ? residentMask : 0L);
+                        !liveLoaded && alreadyResident ? residentMask : 0L,
+                        preferredLod);
             } else if (alreadyResident) {
-                residency.setHorizonColumnAlreadyResident(cx, cz, liveLoaded, residentMask);
+                residency.setHorizonColumnAlreadyResident(
+                        cx, cz, liveLoaded, residentMask, matchedResidentLod, preferredLod);
             }
         }
         if (forwardOnly) {

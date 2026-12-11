@@ -440,7 +440,9 @@ public final class CowSectionStreamDriver {
             }
 
             // Fast-path DIRTY_LIGHT: update LightGrid & SectionMeta in place with 0 geometry/GreedyMesher work!
-            // Fall through if an in-RAM .vclod LOD 2 entry has poisoned 0x00 light so macro horizon refreshes too.
+            // Fall through if an in-RAM .vclod LOD 1/2 entry has poisoned 0x00 light so macro horizon refreshes too.
+            VclodCodec.RegionEntry existingLod1ForLight = (diskCache != null && targetLod == 0)
+                    ? diskCache.findSectionInRam(vclodKey, (byte) 1) : null;
             VclodCodec.RegionEntry existingLod2ForLight = (diskCache != null && targetLod == 0)
                     ? diskCache.findSectionInRam(vclodKey, (byte) 2) : null;
             boolean lightOnlyDirty = targetLod == 0
@@ -450,6 +452,7 @@ public final class CowSectionStreamDriver {
                             | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
                     && scheduler.residency().hasGpuSlot(key)
                     && scheduler.residency().residentLodOf(key) == 0
+                    && (existingLod1ForLight == null || existingLod1ForLight.uniformLight() != 0)
                     && (existingLod2ForLight == null || existingLod2ForLight.uniformLight() != 0);
             if (lightOnlyDirty) {
                 CowSectionSnapshot lightSnap = CowSectionSnapshot.captureLightOnly(level, sx, sy, sz, epoch, gen);
@@ -521,7 +524,7 @@ public final class CowSectionStreamDriver {
                             scheduler.residency().publishOctantFullOpaque8(
                                     vclodKey, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                             if (diskCache != null && !s.centerOnlyAir()) {
-                                buildAndCacheMacroPayload(vclodKey, 2, s, assetContext, diskCache);
+                                buildAndCacheMacroPayload(vclodKey, 1, true, s, assetContext, diskCache);
                             }
                             return lod0Packed;
                         });
@@ -558,9 +561,12 @@ public final class CowSectionStreamDriver {
                                 && !diskCache.isRegionLoadedInRam(rx, rz)) {
                             diskCache.requestAsyncRegionLoad(rx, rz);
                         }
+                        VclodCodec.RegionEntry existingLod1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
                         VclodCodec.RegionEntry existingLod2 = diskCache.findSectionInRam(vclodKey, (byte) 2);
-                        if (existingLod2 == null || bypassDiskCache || existingLod2.uniformLight() == 0) {
-                            buildAndCacheMacroPayload(vclodKey, 2, s, assetContext, diskCache);
+                        if (bypassDiskCache
+                                || existingLod1 == null || existingLod1.uniformLight() == 0
+                                || existingLod2 == null || existingLod2.uniformLight() == 0) {
+                            buildAndCacheMacroPayload(vclodKey, 1, bypassDiskCache, s, assetContext, diskCache);
                         }
                     }
                     return lod0Packed;
@@ -669,6 +675,17 @@ public final class CowSectionStreamDriver {
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache
     ) {
+        return buildAndCacheMacroPayload(sectionKey, targetLod, false, snapshot, assetContext, diskCache);
+    }
+
+    static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
+            long sectionKey,
+            int targetLod,
+            boolean forceRefreshCache,
+            CowSectionSnapshot snapshot,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache
+    ) {
         var centerPos = snapshot.sectionPos().origin().offset(8, 8, 8);
         int grassTintArgb = 0xFF000000
                 | (snapshot.getBlockTint(centerPos, BiomeColors.GRASS_COLOR_RESOLVER) & 0xFFFFFF);
@@ -679,18 +696,25 @@ public final class CowSectionStreamDriver {
         MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) ->
                 resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
         if (targetLod == 1) {
-            boolean needLod2Archive = diskCache != null && diskCache.findSectionInRam(sectionKey, (byte) 2) == null;
+            VclodCodec.RegionEntry existingLod1 = diskCache != null
+                    ? diskCache.findSectionInRam(sectionKey, (byte) 1) : null;
+            VclodCodec.RegionEntry existingLod2 = diskCache != null
+                    ? diskCache.findSectionInRam(sectionKey, (byte) 2) : null;
+            boolean needLod1Archive = diskCache != null
+                    && (forceRefreshCache || existingLod1 == null || existingLod1.uniformLight() == 0);
+            boolean needLod2Archive = diskCache != null
+                    && (forceRefreshCache || existingLod2 == null || existingLod2.uniformLight() == 0);
             MacroVoxelDownsampler.Lod1WithLod2Fold folded = MacroVoxelDownsampler.downsampleLod1WithLod2Fold(
                     snapshot, assetContext.blockStateDescriptors(),
                     grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
             MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
-            if (diskCache != null && needLod2Archive) {
+            if (diskCache != null && (needLod1Archive || needLod2Archive)) {
                 long now = System.nanoTime();
-                if (lod1.quadCount() > 0 && lod1.generalQuads().isEmpty()) {
+                if (needLod1Archive && lod1.quadCount() > 0 && lod1.generalQuads().isEmpty()) {
                     diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);
                 }
                 MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
-                if (lod2 != null && lod2.quadCount() > 0 && lod2.generalQuads().isEmpty()) {
+                if (needLod2Archive && lod2 != null && lod2.quadCount() > 0 && lod2.generalQuads().isEmpty()) {
                     diskCache.putDownsampledSection(sectionKey, lod2, lod2.visibilityMask(), lod2.uniformLight(), now);
                 }
             }

@@ -20,6 +20,8 @@ final class ColumnHorizonIndex {
     long[] keys;
     byte[] occ;
     byte[] flags;
+    byte[] residentLod;
+    byte[] reconciledTargetLod;
     long[] inFlightMask;
     long[] residentMask;
     int mask;
@@ -36,6 +38,8 @@ final class ColumnHorizonIndex {
         this.keys = new long[cap];
         this.occ = new byte[cap];
         this.flags = new byte[cap];
+        this.residentLod = new byte[cap];
+        this.reconciledTargetLod = new byte[cap];
         this.inFlightMask = new long[cap];
         this.residentMask = new long[cap];
         this.mask = cap - 1;
@@ -48,6 +52,8 @@ final class ColumnHorizonIndex {
         Arrays.fill(occ, EMPTY);
         Arrays.fill(keys, 0L);
         Arrays.fill(flags, (byte) 0);
+        Arrays.fill(residentLod, (byte) 0);
+        Arrays.fill(reconciledTargetLod, (byte) 0);
         Arrays.fill(inFlightMask, 0L);
         Arrays.fill(residentMask, 0L);
         size = 0;
@@ -90,6 +96,8 @@ final class ColumnHorizonIndex {
                 occ[target] = OCCUPIED;
                 keys[target] = colKey;
                 flags[target] = 0;
+                residentLod[target] = 0;
+                reconciledTargetLod[target] = 0;
                 inFlightMask[target] = 0L;
                 residentMask[target] = 0L;
                 size++;
@@ -110,6 +118,8 @@ final class ColumnHorizonIndex {
             residentCount--;
         }
         flags[slot] = (byte) (((flags[slot] & 0xFF) | FLAG_LIVE_LOADED | FLAG_LIVE_COMMITTED) & ~FLAG_RESIDENT);
+        residentLod[slot] = 0;
+        reconciledTargetLod[slot] = 0;
         residentMask[slot] = 0L;
     }
 
@@ -122,6 +132,8 @@ final class ColumnHorizonIndex {
             residentMask[slot] = updated;
             if (updated == 0L) {
                 flags[slot] = (byte) ((flags[slot] & 0xFF) & ~FLAG_RESIDENT);
+                residentLod[slot] = 0;
+                reconciledTargetLod[slot] = 0;
                 residentCount--;
             }
         }
@@ -138,25 +150,44 @@ final class ColumnHorizonIndex {
             residentMask[slot] = updated;
             if (updated == 0L) {
                 flags[slot] = (byte) ((flags[slot] & 0xFF) & ~FLAG_RESIDENT);
+                residentLod[slot] = 0;
+                reconciledTargetLod[slot] = 0;
                 residentCount--;
             }
         }
     }
 
     void addInFlightMask(long colKey, long mask64) {
+        addInFlightMask(colKey, mask64, (byte) 0);
+    }
+
+    void addInFlightMask(long colKey, long mask64, byte targetLod) {
         if (mask64 == 0L) {
             return;
         }
         int slot = findOrInsert(colKey);
         inFlightMask[slot] |= mask64;
+        if (targetLod > 0) {
+            reconciledTargetLod[slot] = targetLod;
+        }
     }
 
     void setHorizonResidentMask(long colKey, long mask64) {
+        setHorizonResidentMask(colKey, mask64, (byte) 0, (byte) 0);
+    }
+
+    void setHorizonResidentMask(long colKey, long mask64, byte actualLod, byte targetLod) {
         int slot = findOrInsert(colKey);
         boolean wasResident = (flags[slot] & FLAG_RESIDENT) != 0;
         flags[slot] = (byte) (((flags[slot] & 0xFF) | FLAG_RESIDENT)
                 & ~(FLAG_LIVE_LOADED | FLAG_LIVE_COMMITTED));
         residentMask[slot] |= mask64;
+        if (actualLod > 0) {
+            residentLod[slot] = actualLod;
+        }
+        if (targetLod > 0) {
+            reconciledTargetLod[slot] = targetLod;
+        }
         if (!wasResident && residentMask[slot] != 0L) {
             residentCount++;
         }
@@ -173,10 +204,13 @@ final class ColumnHorizonIndex {
         }
     }
 
-    void promoteHorizonSectionAtSlot(int slot, long sectionBit) {
+    void promoteHorizonSectionAtSlot(int slot, long sectionBit, byte lodLevel) {
         boolean wasResident = (flags[slot] & FLAG_RESIDENT) != 0;
         flags[slot] = (byte) ((flags[slot] & 0xFF) | FLAG_RESIDENT);
         residentMask[slot] |= sectionBit;
+        if (lodLevel > 0) {
+            residentLod[slot] = lodLevel;
+        }
         if (!wasResident && residentMask[slot] != 0L) {
             residentCount++;
         }
@@ -202,7 +236,7 @@ final class ColumnHorizonIndex {
             return false;
         }
         inFlightMask[slot] = prevInFlight & ~sectionBit;
-        if ((flags[slot] & FLAG_RESIDENT) != 0) {
+        if ((flags[slot] & FLAG_RESIDENT) != 0 || inFlightMask[slot] != 0L) {
             flags[slot] = (byte) ((flags[slot] & 0xFF) | FLAG_NEEDS_MACRO_RECONCILE);
         }
         return true;
@@ -213,6 +247,8 @@ final class ColumnHorizonIndex {
             residentCount--;
         }
         flags[slot] = (byte) ((flags[slot] & 0xFF) & ~(FLAG_RESIDENT | FLAG_NEEDS_MACRO_RECONCILE));
+        residentLod[slot] = 0;
+        reconciledTargetLod[slot] = 0;
         residentMask[slot] = 0L;
         inFlightMask[slot] = 0L;
     }
@@ -260,6 +296,8 @@ final class ColumnHorizonIndex {
         occ[slot] = TOMBSTONE;
         keys[slot] = 0L;
         flags[slot] = 0;
+        residentLod[slot] = 0;
+        reconciledTargetLod[slot] = 0;
         inFlightMask[slot] = 0L;
         residentMask[slot] = 0L;
         size--;
@@ -310,6 +348,8 @@ final class ColumnHorizonIndex {
         long[] oldKeys = keys;
         byte[] oldOcc = occ;
         byte[] oldFlags = flags;
+        byte[] oldLod = residentLod;
+        byte[] oldTargetLod = reconciledTargetLod;
         long[] oldInFlight = inFlightMask;
         long[] oldMask = residentMask;
         int oldRes = residentCount;
@@ -326,6 +366,8 @@ final class ColumnHorizonIndex {
             occ[slot] = OCCUPIED;
             keys[slot] = k;
             flags[slot] = oldFlags[i];
+            residentLod[slot] = oldLod[i];
+            reconciledTargetLod[slot] = oldTargetLod[i];
             inFlightMask[slot] = oldInFlight[i];
             residentMask[slot] = oldMask[i];
             size++;

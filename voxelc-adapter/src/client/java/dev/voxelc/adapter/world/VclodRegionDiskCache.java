@@ -341,6 +341,17 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return reg != null ? reg.byKey.get(new SectionLodKey(sectionKey, lodLevel)) : null;
     }
 
+    /** Wait-free check whether column {@code (chunkX, chunkZ)} has any cached entries in RAM. */
+    public boolean hasLoadedColumnData(int chunkX, int chunkZ) {
+        RegionRamState reg = activeScope.regions.get(packRegionKey(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
+        if (reg == null) {
+            return false;
+        }
+        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
+                reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+        return col != null && !col.isEmpty();
+    }
+
     /** Wait-free, zero-disk-I/O column lookup for {@link VclodHorizonStreamer} on the Render Thread. */
     public int collectLoadedColumnBestLodEntries(
             int chunkX, int chunkZ, byte preferredLod, List<VclodCodec.RegionEntry> outTopDown) {

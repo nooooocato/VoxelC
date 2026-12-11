@@ -111,7 +111,15 @@ public final class LodParameterSolver {
             } else {
                 float stepHysteresisScale = (float) (1 << (l - 1));
                 float opticalScale = 0.5f * (float) (1 << l);
-                float minR = Math.min(rMax, outRadii6[l - 1] + 32.0f * stepHysteresisScale);
+                float minStep = 32.0f * stepHysteresisScale;
+                if (vanillaRdBlocks > 0.0f) {
+                    if (l == 1) {
+                        minStep = Math.max(64.0f, Math.min(256.0f, vanillaRdBlocks * 0.5f));
+                    } else if (l == 2) {
+                        minStep = Math.max(128.0f, Math.min(512.0f, vanillaRdBlocks));
+                    }
+                }
+                float minR = Math.min(rMax, outRadii6[l - 1] + minStep);
                 float target = (fy * opticalScale) / (epsPx * kMacro);
                 outRadii6[l] = Math.clamp(target, minR, rMax);
             }

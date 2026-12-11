@@ -103,6 +103,28 @@ final class LodParameterSolverTest {
     }
 
     @Test
+    void smallWindow480pAndHighAltitudePreserveConcentricLod1RingWithoutSkippingToLod2() {
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SESSION);
+        float p11 = FrameUniformsLayout.REFERENCE_FOCAL_P11;
+        ClipmapLodManager mgr = new ClipmapLodManager();
+        mgr.updateFrame(cfg, 480, p11, 0.0, 192.0, 0.0, -64, 320, 12);
+
+        float r0 = mgr.ringOuterRadiusBlocks(0);
+        float r1 = mgr.ringOuterRadiusBlocks(1);
+        float r2 = mgr.ringOuterRadiusBlocks(2);
+        assertTrue(r1 >= r0 + 96.0f - 1e-3f,
+                "480p RD=12 must preserve >= 6-chunk (96m) LOD 1 ring outside R0, got R0=" + r0 + " R1=" + r1);
+        assertTrue(r2 >= r1 + 192.0f - 1e-3f,
+                "480p RD=12 must preserve >= 12-chunk (192m) LOD 2 ring outside R1, got R1=" + r1 + " R2=" + r2);
+        // Right outside R0 (chunk 14 = 232m) at Y=192: both valley (sy=4) and mountain peak (sy=8) must be LOD 1!
+        assertEquals(1, mgr.selectSectionLod(14, 4, 0, -1),
+                "High-altitude valley outside R0 must select LOD 1 instead of jumping straight to LOD 2");
+        assertEquals(1, mgr.selectSectionLod(14, 8, 0, -1),
+                "Mountain peak and valley at equal horizontal distance must share the same concentric ring LOD");
+    }
+
+    @Test
     @Tag("integration")
     void solveCallsAllocateZeroHeapBytesInSteadyState() {
         ConfigTable cfg = ConfigTable.defaults();

@@ -539,7 +539,7 @@ public final class WorldStreamingScheduler {
             return 0;
         }
         for (int lod = 1; lod < 3; lod++) {
-            if (dist3dBlocks <= lodRingRadiiBlocks[lod]) {
+            if (horizDistBlocks <= lodRingRadiiBlocks[lod]) {
                 return (byte) lod;
             }
         }

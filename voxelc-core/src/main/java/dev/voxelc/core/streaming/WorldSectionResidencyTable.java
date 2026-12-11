@@ -936,16 +936,22 @@ public final class WorldSectionResidencyTable {
     }
 
     public void setHorizonColumnInFlight(int cx, int cz, long enqueuedMask, boolean replacedStaleLod0, long preservedMask) {
+        setHorizonColumnInFlight(cx, cz, enqueuedMask, replacedStaleLod0, preservedMask, 0);
+    }
+
+    public void setHorizonColumnInFlight(
+            int cx, int cz, long enqueuedMask, boolean replacedStaleLod0, long preservedMask, int targetLod) {
         drainPendingWorkerEvents();
         long colKey = NodeKey.columnKey(0, cx, cz);
+        byte clampedTarget = targetLod > 0 ? (byte) Math.clamp(targetLod, 1, 7) : 0;
         if (preservedMask != 0L) {
-            columnHorizon.setHorizonResidentMask(colKey, preservedMask);
+            columnHorizon.setHorizonResidentMask(colKey, preservedMask, (byte) 0, clampedTarget);
         }
         if (replacedStaleLod0) {
             columnHorizon.markNeedsMacroReconcile(colKey);
         }
         if (enqueuedMask != 0L) {
-            columnHorizon.addInFlightMask(colKey, enqueuedMask);
+            columnHorizon.addInFlightMask(colKey, enqueuedMask, clampedTarget);
         }
     }
 
@@ -955,21 +961,41 @@ public final class WorldSectionResidencyTable {
     }
 
     public void setHorizonColumnAlreadyResident(int cx, int cz, boolean liveLoaded, long residentMask) {
+        setHorizonColumnAlreadyResident(cx, cz, liveLoaded, residentMask, 0, 0);
+    }
+
+    public void setHorizonColumnAlreadyResident(
+            int cx, int cz, boolean liveLoaded, long residentMask, int actualLod, int targetLod) {
         drainPendingWorkerEvents();
         long colKey = NodeKey.columnKey(0, cx, cz);
         columnHorizon.clearNeedsMacroReconcileAtSlot(columnHorizon.findSlot(colKey));
         if (liveLoaded) {
             columnHorizon.markLiveCommitted(colKey);
         } else {
-            columnHorizon.setHorizonResidentMask(colKey, residentMask);
+            byte aLod = actualLod > 0 ? (byte) Math.clamp(actualLod, 1, 7) : 0;
+            byte tLod = targetLod > 0 ? (byte) Math.clamp(targetLod, 1, 7) : 0;
+            columnHorizon.setHorizonResidentMask(colKey, residentMask, aLod, tLod);
         }
     }
 
+    /** Returns the tracked horizon LOD ({@code 1..7}) for column {@code (cx, cz)}, or {@code 0} when unset. */
+    public int horizonResidentLod(int cx, int cz) {
+        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
+        if (slot < 0 || (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0) {
+            return 0;
+        }
+        return columnHorizon.residentLod[slot] & 0xFF;
+    }
+
     public boolean isHorizonColumnReadyOrInFlight(int cx, int cz) {
-        return isHorizonColumnReadyOrInFlight(cx, cz, true);
+        return isHorizonColumnReadyOrInFlight(cx, cz, true, 0);
     }
 
     public boolean isHorizonColumnReadyOrInFlight(int cx, int cz, boolean liveLoaded) {
+        return isHorizonColumnReadyOrInFlight(cx, cz, liveLoaded, 0);
+    }
+
+    public boolean isHorizonColumnReadyOrInFlight(int cx, int cz, boolean liveLoaded, int targetLod) {
         int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
         if (slot < 0) {
             return false;
@@ -982,8 +1008,23 @@ public final class WorldSectionResidencyTable {
             return true;
         }
         boolean needsReconcile = (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_NEEDS_MACRO_RECONCILE) != 0;
-        return !needsReconcile && (columnHorizon.flags[slot] & (ColumnHorizonIndex.FLAG_RESIDENT
-                | ColumnHorizonIndex.FLAG_LIVE_COMMITTED)) != 0;
+        if (needsReconcile) {
+            return false;
+        }
+        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_LIVE_COMMITTED) != 0) {
+            return true;
+        }
+        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0) {
+            return false;
+        }
+        if (!liveLoaded && targetLod > 0) {
+            int curTarget = columnHorizon.reconciledTargetLod[slot] & 0xFF;
+            int curLod = columnHorizon.residentLod[slot] & 0xFF;
+            if (curTarget != targetLod && curLod != targetLod) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public void clearHorizonLiveFlags(int cx, int cz) {
@@ -1019,7 +1060,7 @@ public final class WorldSectionResidencyTable {
             return false;
         }
         if (uploaded && !empty) {
-            columnHorizon.promoteHorizonSectionAtSlot(slot, secBit);
+            columnHorizon.promoteHorizonSectionAtSlot(slot, secBit, lodLevel);
             columnHorizon.clearInFlightSectionAtSlot(slot, secBit);
             return false;
         } else if (empty) {

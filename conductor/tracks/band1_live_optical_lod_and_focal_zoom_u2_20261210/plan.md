@@ -39,7 +39,7 @@
 - [x] Task: Clean `BLIT_GENERAL` / `RASTER_TRANSLUCENT`, physically delete V3 heuristics & `64 MiB` `uStaticGeneralLodSidecars`, and finalize `VOXEL_QUADS 192 MiB` + `64 MiB U3.5` reserve rebalance
   - [x] Write failing L1 contract tests asserting `BLIT_GENERAL <= 56` live VGPRs, `0` references to `uStaticGeneralLodSidecars` / `CutoutSpriteMaskCache` / `QuadLodBaker` / `VanillaModelPrototypeScanner`, and `Set 0 [7]` cleanly bound to `64 B fallbackStorageBuffer`
   - [x] Migrate `VOLUMETRIC_HIGH_FILL_CUTOUT` to `MacroMaskRegistry`, strip V3 LOD / 6-tap fallback / `solidifyPreblend` code from `BLIT_GENERAL` and `RASTER_TRANSLUCENT`, add `uv = clamp(uv, 0.0, 0.9999)` guard, physically delete the retired V3 classes and `64 MiB` SSBO, and apply the finalized `VOXEL_QUADS 192 MiB` quota, verifying `./gradlew build gpuSmoke` pass
-- [~] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, verify `64 MiB` sidecar retirement + `+0 B` net VRAM balance in `gpu-smoke-report.md`, and attach verification git note)
+- [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, verify `64 MiB` sidecar retirement + `+0 B` net VRAM balance in `gpu-smoke-report.md`, and attach verification git note) [checkpoint: 2539d71]
 
 ---
 

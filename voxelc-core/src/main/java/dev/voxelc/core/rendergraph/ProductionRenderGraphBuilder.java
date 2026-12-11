@@ -77,7 +77,7 @@ public final class ProductionRenderGraphBuilder {
                 false, new DispatchRule.ViewportIndirect(DispatchRule.ViewportIndirect.Kind.RASTER_MICRO_CUTOUT),
                 ComputePassId.RASTER_MICRO_CUTOUT,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
-                null, GpuPassId.QUAD_SETUP_GENERAL, INDIRECT_ARGS_READ));
+                GpuPassId.RASTER_MICRO_CUTOUT, null, INDIRECT_ARGS_READ));
 
         // Phase 1: Larrabee Rasterization + Merged-SPD Hi-Z Build
         graph.addPass(fromComputePass("phase1_raster_larrabee", RenderStageId.LARRABEE_VBUFFER, HookPoint.REPLACE, 10,

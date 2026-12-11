@@ -618,7 +618,7 @@ final class HeadlessVulkanGpuSmokeTest {
                 .activeSectionSlots(0)
                 .uniforms(frameBytes, shadingBytes, skyBytes)
                 .externalTextures(dummyExt)
-                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, false))
+                .dynamicStream(new FrameDispatchRequest.DynamicStreamInput(dynBuf.buffer(), 0, 0, true))
                 .outputTarget(steadyTarget)
                 .strategies(strategies)
                 .timestampSink(ts1)
@@ -721,6 +721,8 @@ final class HeadlessVulkanGpuSmokeTest {
         assertTimestampAvailable(f0Queries, GpuPassId.FRAME_SPAN, "frame 0");
         assertTimestampAvailable(f0Queries, GpuPassId.CLEAR, "frame 0");
         assertTimestampAvailable(f1Queries, GpuPassId.FRAME_SPAN, "frame 1");
+        assertTimestampAvailable(f1Queries, GpuPassId.QUAD_SETUP_GENERAL, "frame 1");
+        assertTimestampAvailable(f1Queries, GpuPassId.RASTER_MICRO_CUTOUT, "frame 1");
         assertTimestampAvailable(f1Queries, GpuPassId.PHASE2, "frame 1");
         assertTimestampAvailable(f1Queries, GpuPassId.HAND_SUBFRAME, "frame 1");
         assertTimestampAvailable(f2Queries, GpuPassId.FRAME_SPAN, "frame 2");

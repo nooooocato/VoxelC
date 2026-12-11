@@ -650,7 +650,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 int horizonBudget = computeHorizonDispatchBudget(
                         horizonPoolUtil, pendingTotal, horizonStreamer.isForwardNearRingScanPending(vclodDiskCache));
                 if (inRangeDirtyNow > 32) {
-                    horizonBudget = Math.min(horizonBudget, 8);
+                    horizonBudget = Math.min(horizonBudget, 24);
                 }
                 if (horizonBudget > 0 && shouldPumpHorizon(
                         gpuSession.isHorizonArenaAdmissionPaused(),
@@ -660,11 +660,14 @@ public final class ClientFramePipeline implements AutoCloseable {
                         nearRingPending,
                         urgentPressureRecovery ? streamDriver.scheduler().residency().pressureEvictedCount() : 0)) {
                     var vel = streamDriver.scheduler().velocityPredictor();
+                    double velSpeed = vel.speedBlocksPerSec();
+                    double velX = vel.dirX() * velSpeed;
+                    double velZ = vel.dirZ() * velSpeed;
                     horizonStreamer.prefetchTravelAheadRegions(
                             camCx, camCz, liveRdChunks, vel.dirX(), vel.dirZ(), vclodDiskCache);
                     horizonStreamer.pumpOutOfRdHorizon(
                             mc.level, camFrame.camPosX(), camFrame.camPosZ(),
-                            camFrame.forwardX(), camFrame.forwardZ(), liveRdChunks,
+                            camFrame.forwardX(), camFrame.forwardZ(), velX, velZ, liveRdChunks,
                             maxFrustumDist,
                             controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD),
                             gpuSession.clipmapLodManager(), terrainCoordinator,

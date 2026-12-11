@@ -898,4 +898,166 @@ final class VclodHorizonStreamerCallbackTest {
                     "Early sibling drop before first upload must keep FLAG_NEEDS_MACRO_RECONCILE set to prevent floating holes");
         }
     }
+
+    @Test
+    void velocityLookAheadPreUpgradesAheadLod2ToLod1BeforeReachingStaticR1() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        // 480p RD=12 -> R0=208m, R1=304m (R1 - 32m = 272m).
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE, 64, dev.voxelc.api.ConfigKey.LAYER_SESSION);
+        clipmap.updateFrame(cfg, 480, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+
+        int colCx = 21; // x = 344m (> R1=304m, so static LOD = 2)
+        int colSy = 4;
+        long secKey = VclodCodec.packV4SectionKey(colCx, colSy, 0);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        java.util.concurrent.atomic.AtomicInteger gpuLod = new java.util.concurrent.atomic.AtomicInteger(-1);
+        VclodHorizonStreamer.ResidentSectionPredicate pred = new VclodHorizonStreamer.ResidentSectionPredicate() {
+            @Override public boolean isResident(int sx, int sy, int sz) {
+                return sx == colCx && sy == colSy && sz == 0 && gpuLod.get() >= 0;
+            }
+            @Override public int residentLod(int sx, int sy, int sz) {
+                return (sx == colCx && sy == colSy && sz == 0) ? gpuLod.get() : -1;
+            }
+        };
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(secKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
+
+            // Stationary at x=0: (21, 4, 0) at 344m loads LOD 2.
+            int d1 = 0;
+            for (int i = 0; i < 40 && d1 == 0; i++) {
+                d1 += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 12,
+                        64, 3, clipmap, coordinator, pred, diskCache);
+            }
+            assertEquals(1, d1);
+            TerrainCoordinator.CompletedSection c1 = null;
+            for (int i = 0; i < 100 && c1 == null; i++) {
+                c1 = coordinator.pollBackgroundUpload();
+                if (c1 == null) Thread.sleep(5);
+            }
+            assertEquals(2, c1.packed().lodLevel());
+            gpuLod.set(2);
+            streamer.onSectionUploadOutcome(colCx, colSy, 0, (byte) 2, true, false);
+
+            // Now flying +X at 64 m/s (2s lead = 128m -> leadDist = 216m < R1 - 32m = 272m):
+            // even after moving just +2 chunks (x=32m, static dist = 312m > R1!), velocity look-ahead MUST upgrade to LOD 1!
+            clipmap.updateFrame(cfg, 480, 1.428148f, 32.0, 68.0, 0.0, -64, 384, 12);
+            int d2 = 0;
+            for (int i = 0; i < 20 && d2 == 0; i++) {
+                d2 += streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 32.0, 0.0, 1.0, 0.0, 64.0, 0.0, 12,
+                        64, 3, clipmap, coordinator, pred, diskCache);
+            }
+            assertEquals(1, d2, "Velocity look-ahead must proactively upgrade ahead LOD 2 -> LOD 1 before static R1");
+            TerrainCoordinator.CompletedSection c2 = null;
+            for (int i = 0; i < 100 && c2 == null; i++) {
+                c2 = coordinator.pollBackgroundUpload();
+                if (c2 == null) Thread.sleep(5);
+            }
+            assertEquals(1, c2.packed().lodLevel(), "Velocity-led ahead column must upgrade to LOD 1");
+        }
+    }
+
+    @Test
+    void continuousFlightStillReachesFarHorizonAndDowngradesBehindLod1TailToLod2() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        // 480p RD=8 -> R0=144m, R1=208m (R1 + 32m = 240m = 15 chunks).
+        ConfigTable cfg = ConfigTable.defaults();
+        cfg.setInt(dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE, 64, dev.voxelc.api.ConfigKey.LAYER_SESSION);
+
+        int behindCx = -10; // starts 10 chunks behind x=0 -> after flying to x=160 (cx=10), 20 chunks = 320m behind (> 240m)!
+        int farAheadCx = 46; // far ahead LOD 2 column
+        long behindKey = VclodCodec.packV4SectionKey(behindCx, 4, 0);
+        long farKey = VclodCodec.packV4SectionKey(farAheadCx, 4, 0);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        java.util.concurrent.atomic.AtomicInteger behindLod = new java.util.concurrent.atomic.AtomicInteger(1);
+        java.util.concurrent.atomic.AtomicInteger farLod = new java.util.concurrent.atomic.AtomicInteger(-1);
+        VclodHorizonStreamer.ResidentSectionPredicate pred = new VclodHorizonStreamer.ResidentSectionPredicate() {
+            @Override public boolean isResident(int sx, int sy, int sz) {
+                return residentLod(sx, sy, sz) >= 0;
+            }
+            @Override public int residentLod(int sx, int sy, int sz) {
+                if (sx == behindCx && sy == 4 && sz == 0) return behindLod.get();
+                if (sx == farAheadCx && sy == 4 && sz == 0) return farLod.get();
+                return -1;
+            }
+        };
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(behindKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(behindKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(farKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 3L);
+
+            // Simulate continuous 2-chunk flight steps from cx=0 to cx=14 without stopping!
+            boolean downgradedBehind = false;
+            boolean loadedFarAhead = false;
+            for (int step = 0; step < 8; step++) {
+                double camX = step * 32.0; // +2 chunks every step (previously hard-reset scanRing every single step!)
+                clipmap.updateFrame(cfg, 480, 1.428148f, camX, 68.0, 0.0, -64, 384, 8);
+                for (int frame = 0; frame < 6; frame++) {
+                    streamer.pumpOutOfRdHorizon(
+                            true, (cx, cz) -> false, camX, 0.0, 1.0, 0.0, 32.0, 0.0, 8,
+                            64, 3, clipmap, coordinator, pred, diskCache);
+                    TerrainCoordinator.CompletedSection done;
+                    while ((done = coordinator.pollBackgroundUpload()) != null) {
+                        int lod = done.packed().lodLevel();
+                        if (done.sectionX() == behindCx && lod == 2) {
+                            behindLod.set(2);
+                            downgradedBehind = true;
+                        } else if (done.sectionX() == farAheadCx && lod == 2) {
+                            farLod.set(2);
+                            loadedFarAhead = true;
+                        }
+                        streamer.onSectionUploadOutcome(done.sectionX(), done.sectionY(), done.sectionZ(), (byte) lod, true, false);
+                    }
+                    Thread.sleep(2);
+                }
+            }
+            assertTrue(loadedFarAhead, "Outer forwardScanRing must reach far LOD 2 even during continuous 2-chunk flight");
+            assertTrue(downgradedBehind, "Outer 360 scanRing must downgrade behind-you LOD 1 tail to LOD 2 during continuous flight");
+        }
+    }
+
+    @Test
+    void worldJoinInteriorPreSeedsDirtyLiveChunksFromVclodWhileKeepingStateDirtyForLod0() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        CowSectionStreamDriver driver = new CowSectionStreamDriver();
+        streamer.bindScheduler(driver.scheduler());
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1440, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+
+        long interiorKey = VclodCodec.packV4SectionKey(2, 4, 0); // ring 2, well inside RD=12!
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(interiorKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            // Mark live interior section STATE_DIRTY (waiting in LOD 0 backlog, NOT yet in coordinator, resLod=-1).
+            driver.scheduler().onSectionDirty(2, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+            long liveNodeKey = dev.voxelc.core.streaming.NodeKey.packLod0(2, 4, 0);
+            assertEquals(WorldSectionResidencyTable.STATE_DIRTY, driver.scheduler().residency().stateOf(liveNodeKey));
+
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> cx == 2 && cz == 0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 12,
+                    64, 3, clipmap, coordinator, (sx, sy, sz) -> false, diskCache);
+            assertEquals(1, dispatched,
+                    "World-join interior STATE_DIRTY chunk without GPU slot must be pre-seeded from .vclod immediately");
+
+            // Confirming .vclod LOD 1 upload must keep STATE_DIRTY intact so LOD 0 still upgrades it!
+            driver.onSectionUploadOutcome(2, 4, 0, (byte) 1, true, false);
+            assertEquals(WorldSectionResidencyTable.STATE_DIRTY, driver.scheduler().residency().stateOf(liveNodeKey),
+                    "Interior .vclod LOD 1 pre-seed must keep STATE_DIRTY so live LOD 0 still meshes and replaces it");
+        }
+    }
 }

@@ -32,6 +32,17 @@ public final class VclodHorizonStreamer {
     private static final double FORWARD_CONE_COS_THRESHOLD = 0.25;
     /** Re-trigger forward-cone scan when horizontal look direction rotates more than {@code ~25 deg}. */
     private static final double FORWARD_TURN_RESET_COS = 0.90;
+    /** Minimum flight speed (blocks/s) to activate velocity look-ahead for forward {@code LOD 2 -> LOD 1} upgrades. */
+    private static final double VELOCITY_LEAD_MIN_SPEED = 6.0;
+    /** Forward velocity look-ahead horizon ({@code 2.0 s}, capped at {@code 160 m} = 10 chunks). */
+    private static final double VELOCITY_LEAD_SECONDS = 2.0;
+    private static final double VELOCITY_LEAD_MAX_BLOCKS = 160.0;
+    /** Chunk-delta threshold treated as a teleport (hard-resets outer 360/forward scan pointers). */
+    private static final int TELEPORT_RESET_CHUNKS = 16;
+    private static final int LANE_INTERIOR = 0;
+    private static final int LANE_FORWARD_NEAR = 1;
+    private static final int LANE_FORWARD_OUTER = 2;
+    private static final int LANE_BACKFILL_360 = 3;
     /** Maximum Render-Thread fallback {@code captureForLod} budget per frame on unload cache misses ({@code 0.3 ms/f}). */
     public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 300_000L;
 
@@ -108,6 +119,10 @@ public final class VclodHorizonStreamer {
     private int scanMinRing = 1;
     private int scanRing = 1;
     private int scanPerimeterIdx;
+    private int interiorPreSeedRing;
+    private int interiorPreSeedPerimIdx;
+    private int forwardNearRing = 1;
+    private int forwardNearPerimIdx;
     private int forwardScanRing = 1;
     private int forwardScanPerimeterIdx;
     private double lastForwardUnitX;
@@ -185,8 +200,9 @@ public final class VclodHorizonStreamer {
         boundScheduler.residency().drainPendingWorkerEvents();
         columnScratch.clear();
         scanOriginCx = scanOriginCz = lastPrefetchCx = lastPrefetchCz = Integer.MIN_VALUE;
-        scanMaxRadius = scanPerimeterIdx = forwardScanPerimeterIdx = 0;
-        scanMinRing = scanRing = forwardScanRing = 1;
+        scanMaxRadius = scanPerimeterIdx = interiorPreSeedPerimIdx = forwardNearPerimIdx = forwardScanPerimeterIdx = 0;
+        interiorPreSeedRing = 0;
+        scanMinRing = scanRing = forwardNearRing = forwardScanRing = 1;
         hasLastForwardDir = false;
         pendingAsyncRetryRing = Integer.MAX_VALUE;
         lastBudgetFrameIndex = Long.MIN_VALUE;
@@ -195,7 +211,9 @@ public final class VclodHorizonStreamer {
 
     public boolean isNearRingScanPending(VclodRegionDiskCache diskCache) {
         boundScheduler.residency().drainPendingWorkerEvents();
-        int effectiveRing = Math.min(Math.min(scanRing, forwardScanRing), pendingAsyncRetryRing);
+        int effectiveRing = Math.min(
+                Math.min(scanRing, Math.min(forwardNearRing, forwardScanRing)),
+                pendingAsyncRetryRing);
         int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
         return diskCache != null && diskCache.hasAnyKnownRegions()
                 && scanMaxRadius > 0 && effectiveRing <= nearCap;
@@ -203,7 +221,7 @@ public final class VclodHorizonStreamer {
 
     public boolean isForwardNearRingScanPending(VclodRegionDiskCache diskCache) {
         boundScheduler.residency().drainPendingWorkerEvents();
-        int effectiveRing = Math.min(forwardScanRing, pendingAsyncRetryRing);
+        int effectiveRing = Math.min(Math.min(forwardNearRing, forwardScanRing), pendingAsyncRetryRing);
         int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
         return diskCache != null && diskCache.hasAnyKnownRegions()
                 && scanMaxRadius > 0 && effectiveRing <= nearCap;
@@ -387,7 +405,8 @@ public final class VclodHorizonStreamer {
                 ramCached = diskCache.findNearestLodSection(vclodKey, targetLod);
             }
             if (ramCached != null) {
-                if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() - 8) {
+                int unloadQueueLimit = Math.max(8, (terrainCoordinator.maxQueuedSections() * 3) / 4);
+                if (terrainCoordinator.queuedCount() >= unloadQueueLimit) {
                     if (hasExistingSlot) {
                         preservedResidentMask |= sectionBit(sy);
                     }
@@ -489,13 +508,25 @@ public final class VclodHorizonStreamer {
             ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
             ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache,
             int maxSectionsPerFrame, boolean allowBackfill360, boolean nearForwardOnly) {
+        return pumpOutOfRdHorizon(level, camX, camZ, fwdX, fwdZ, 0.0, 0.0, liveRdChunks,
+                maxFrustumDistance, clipmapMaxLod, clipmapLodManager, terrainCoordinator,
+                residentPredicate, diskCache, maxSectionsPerFrame, allowBackfill360, nearForwardOnly);
+    }
+
+    public int pumpOutOfRdHorizon(
+            ClientLevel level, double camX, double camZ,
+            double fwdX, double fwdZ, double velX, double velZ, int liveRdChunks,
+            int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache,
+            int maxSectionsPerFrame, boolean allowBackfill360, boolean nearForwardOnly) {
         if (level == null || maxSectionsPerFrame <= 0) {
             return 0;
         }
         return pumpOutOfRdHorizon(level.dimensionType().hasSkyLight(),
                 (cx, cz) -> level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null,
-                camX, camZ, fwdX, fwdZ, liveRdChunks, maxFrustumDistance, clipmapMaxLod, clipmapLodManager,
-                terrainCoordinator, residentPredicate, diskCache,
+                camX, camZ, fwdX, fwdZ, velX, velZ, liveRdChunks, maxFrustumDistance, clipmapMaxLod,
+                clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
                 maxSectionsPerFrame, allowBackfill360, nearForwardOnly);
     }
 
@@ -504,7 +535,7 @@ public final class VclodHorizonStreamer {
             double camX, double camZ, int maxFrustumDistance, int clipmapMaxLod,
             ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
             ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
-        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, 0.0, 0.0, 0,
+        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, 0.0, 0.0, 0.0, 0.0, 0,
                 maxFrustumDistance, clipmapMaxLod, clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
                 MAX_HORIZON_SECTIONS_PER_FRAME, true, false);
     }
@@ -515,7 +546,18 @@ public final class VclodHorizonStreamer {
             int maxFrustumDistance, int clipmapMaxLod,
             ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
             ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
-        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, fwdX, fwdZ, liveRdChunks,
+        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, fwdX, fwdZ, 0.0, 0.0, liveRdChunks,
+                maxFrustumDistance, clipmapMaxLod, clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
+                MAX_HORIZON_SECTIONS_PER_FRAME, true, false);
+    }
+
+    int pumpOutOfRdHorizon(
+            boolean hasSkyLight, LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX, double camZ, double fwdX, double fwdZ, double velX, double velZ, int liveRdChunks,
+            int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache) {
+        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, fwdX, fwdZ, velX, velZ, liveRdChunks,
                 maxFrustumDistance, clipmapMaxLod, clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
                 MAX_HORIZON_SECTIONS_PER_FRAME, true, false);
     }
@@ -523,6 +565,18 @@ public final class VclodHorizonStreamer {
     int pumpOutOfRdHorizon(
             boolean hasSkyLight, LiveChunkLoadedPredicate liveChunkPredicate,
             double camX, double camZ, double fwdX, double fwdZ, int liveRdChunks,
+            int maxFrustumDistance, int clipmapMaxLod,
+            ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
+            ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache,
+            int maxSectionsPerFrame, boolean allowBackfill360, boolean nearForwardOnly) {
+        return pumpOutOfRdHorizon(hasSkyLight, liveChunkPredicate, camX, camZ, fwdX, fwdZ, 0.0, 0.0, liveRdChunks,
+                maxFrustumDistance, clipmapMaxLod, clipmapLodManager, terrainCoordinator, residentPredicate, diskCache,
+                maxSectionsPerFrame, allowBackfill360, nearForwardOnly);
+    }
+
+    int pumpOutOfRdHorizon(
+            boolean hasSkyLight, LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX, double camZ, double fwdX, double fwdZ, double velX, double velZ, int liveRdChunks,
             int maxFrustumDistance, int clipmapMaxLod,
             ClipmapLodManager clipmapLodManager, TerrainCoordinator terrainCoordinator,
             ResidentSectionPredicate residentPredicate, VclodRegionDiskCache diskCache,
@@ -547,26 +601,61 @@ public final class VclodHorizonStreamer {
         boolean hasFwd = fwdLen > 1e-4;
         double ufX = hasFwd ? (fwdX / fwdLen) : 0.0;
         double ufZ = hasFwd ? (fwdZ / fwdLen) : 0.0;
+        double velSpeed = Math.hypot(velX, velZ);
+        boolean hasVelLead = Double.isFinite(velSpeed) && velSpeed >= VELOCITY_LEAD_MIN_SPEED;
+        double leadScale = hasVelLead ? Math.min(VELOCITY_LEAD_MAX_BLOCKS, velSpeed * VELOCITY_LEAD_SECONDS) / velSpeed : 0.0;
+        double leadCamX = hasVelLead ? (camX + velX * leadScale) : camX;
+        double leadCamZ = hasVelLead ? (camZ + velZ * leadScale) : camZ;
 
-        if (Math.abs(camCx - scanOriginCx) >= 2
-                || Math.abs(camCz - scanOriginCz) >= 2
+        boolean firstOrConfigChanged = scanOriginCx == Integer.MIN_VALUE
                 || maxFrustumDistance != scanMaxRadius
-                || desiredMinRing != scanMinRing) {
+                || desiredMinRing != scanMinRing;
+        int moveDelta = firstOrConfigChanged ? Integer.MAX_VALUE
+                : Math.max(Math.abs(camCx - scanOriginCx), Math.abs(camCz - scanOriginCz));
+        boolean teleported = firstOrConfigChanged || moveDelta >= TELEPORT_RESET_CHUNKS;
+        if (teleported) {
             residency.pruneHorizonColumnsOutsideChebyshev(camCx, camCz, maxFrustumDistance + 2);
             scanOriginCx = camCx;
             scanOriginCz = camCz;
             scanMaxRadius = maxFrustumDistance;
             scanMinRing = desiredMinRing;
-            scanRing = desiredMinRing;
-            scanPerimeterIdx = 0;
+            interiorPreSeedRing = 0;
+            interiorPreSeedPerimIdx = 0;
+            forwardNearRing = desiredMinRing;
+            forwardNearPerimIdx = 0;
             forwardScanRing = desiredMinRing;
             forwardScanPerimeterIdx = 0;
+            scanRing = desiredMinRing;
+            scanPerimeterIdx = 0;
             hasLastForwardDir = hasFwd;
             lastForwardUnitX = ufX;
             lastForwardUnitZ = ufZ;
             pendingAsyncRetryRing = Integer.MAX_VALUE;
+        } else if (moveDelta >= 2) {
+            residency.pruneHorizonColumnsOutsideChebyshev(camCx, camCz, maxFrustumDistance + 2);
+            scanOriginCx = camCx;
+            scanOriginCz = camCz;
+            // Only reset fast near pointers on continuous flight; keep outer forwardScanRing & scanRing
+            // marching continuously to R_max so far LOD 2 populates and behind-you LOD 1 tails downgrade!
+            interiorPreSeedRing = 0;
+            interiorPreSeedPerimIdx = 0;
+            forwardNearRing = desiredMinRing;
+            forwardNearPerimIdx = 0;
+            if (forwardScanRing > maxFrustumDistance) {
+                forwardScanRing = desiredMinRing;
+                forwardScanPerimeterIdx = 0;
+            }
+            if (scanRing > maxFrustumDistance) {
+                scanRing = desiredMinRing;
+                scanPerimeterIdx = 0;
+            }
+            hasLastForwardDir = hasFwd;
+            lastForwardUnitX = ufX;
+            lastForwardUnitZ = ufZ;
         } else if (hasFwd && (!hasLastForwardDir
                 || (ufX * lastForwardUnitX + ufZ * lastForwardUnitZ) < FORWARD_TURN_RESET_COS)) {
+            forwardNearRing = scanMinRing;
+            forwardNearPerimIdx = 0;
             forwardScanRing = scanMinRing;
             forwardScanPerimeterIdx = 0;
             hasLastForwardDir = true;
@@ -581,6 +670,10 @@ public final class VclodHorizonStreamer {
                 forwardScanRing = Math.max(scanMinRing, pendingAsyncRetryRing);
                 forwardScanPerimeterIdx = 0;
             }
+            if (pendingAsyncRetryRing < scanMinRing && pendingAsyncRetryRing < interiorPreSeedRing) {
+                interiorPreSeedRing = pendingAsyncRetryRing;
+                interiorPreSeedPerimIdx = 0;
+            }
             pendingAsyncRetryRing = Integer.MAX_VALUE;
         }
         long startNanos = System.nanoTime();
@@ -588,20 +681,47 @@ public final class VclodHorizonStreamer {
         int forwardMaxRing = nearForwardOnly
                 ? Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24))
                 : scanMaxRadius;
-        if (hasFwd && forwardScanRing <= forwardMaxRing) {
-            int forwardBudget = allowBackfill360
-                    ? Math.max(1, (effectiveBudget * 3) / 4)
-                    : effectiveBudget;
+        int r1Chunks = Math.max(scanMinRing, (int) Math.ceil(clipmapLodManager.ringOuterRadiusBlocks(1) / 16.0));
+        int leadChunks = hasVelLead ? (int) Math.ceil(Math.hypot(leadCamX - camX, leadCamZ - camZ) / 16.0) : 0;
+        int nearTransitionCap = Math.min(forwardMaxRing, r1Chunks + leadChunks + 6);
+        int backfillReserve = allowBackfill360 ? Math.min(Math.max(2, effectiveBudget / 4), effectiveBudget) : 0;
+
+        // Pass 0: Near interior [0 .. scanMinRing - 1] .vclod pre-seed for world join / teleport / fast flight.
+        if (scanMinRing > 1 && interiorPreSeedRing < scanMinRing && diskCache.hasAnyKnownRegions()) {
+            int interiorBudget = Math.max(1, (effectiveBudget - backfillReserve) / 2);
             dispatched += scanHorizonRings(
-                    true, ufX, ufZ, forwardBudget, forwardMaxRing, startNanos,
+                    LANE_INTERIOR, ufX, ufZ, interiorBudget, scanMinRing - 1, startNanos,
+                    camX, camZ, leadCamX, leadCamZ, hasVelLead,
                     liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
                     terrainCoordinator, residentPredicate, diskCache, residency);
         }
+        // Pass 1: Near-forward [scanMinRing .. R1 + velLead + 6] proactive LOD 2 -> LOD 1 transition cone.
+        int frontBudget = Math.max(0, effectiveBudget - backfillReserve - dispatched);
+        if (hasFwd && frontBudget > 0 && forwardNearRing <= nearTransitionCap
+                && (dispatched == 0 || (System.nanoTime() - startNanos) < PUMP_TIME_BUDGET_NANOS)) {
+            dispatched += scanHorizonRings(
+                    LANE_FORWARD_NEAR, ufX, ufZ, frontBudget, nearTransitionCap, startNanos,
+                    camX, camZ, leadCamX, leadCamZ, hasVelLead,
+                    liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
+                    terrainCoordinator, residentPredicate, diskCache, residency);
+        }
+        // Pass 2: Outer forward horizon [scanMinRing .. forwardMaxRing] (continuous march during flight).
+        frontBudget = Math.max(0, effectiveBudget - backfillReserve - dispatched);
+        if (hasFwd && frontBudget > 0 && forwardScanRing <= forwardMaxRing
+                && (dispatched == 0 || (System.nanoTime() - startNanos) < PUMP_TIME_BUDGET_NANOS)) {
+            dispatched += scanHorizonRings(
+                    LANE_FORWARD_OUTER, ufX, ufZ, frontBudget, forwardMaxRing, startNanos,
+                    camX, camZ, leadCamX, leadCamZ, hasVelLead,
+                    liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
+                    terrainCoordinator, residentPredicate, diskCache, residency);
+        }
+        // Pass 3: 360-deg backfill & behind-you LOD 1 -> LOD 2 tail downgrade (continuous march during flight).
         int remainingDispatch = effectiveBudget - dispatched;
         if (allowBackfill360 && remainingDispatch > 0 && scanRing <= scanMaxRadius
                 && (dispatched == 0 || (System.nanoTime() - startNanos) < PUMP_TIME_BUDGET_NANOS)) {
             dispatched += scanHorizonRings(
-                    false, ufX, ufZ, remainingDispatch, scanMaxRadius, startNanos,
+                    LANE_BACKFILL_360, ufX, ufZ, remainingDispatch, scanMaxRadius, startNanos,
+                    camX, camZ, leadCamX, leadCamZ, hasVelLead,
                     liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
                     terrainCoordinator, residentPredicate, diskCache, residency);
         }
@@ -616,12 +736,17 @@ public final class VclodHorizonStreamer {
     }
 
     private int scanHorizonRings(
-            boolean forwardOnly,
+            int lane,
             double ufX,
             double ufZ,
             int maxDispatch,
             int maxRingLimit,
             long startNanos,
+            double camX,
+            double camZ,
+            double leadCamX,
+            double leadCamZ,
+            boolean hasVelLead,
             LiveChunkLoadedPredicate liveChunkPredicate,
             int clipmapMaxLod,
             ClipmapLodManager clipmapLodManager,
@@ -629,12 +754,24 @@ public final class VclodHorizonStreamer {
             ResidentSectionPredicate residentPredicate,
             VclodRegionDiskCache diskCache,
             WorldSectionResidencyTable residency) {
-        int ring = forwardOnly ? forwardScanRing : scanRing;
-        int perimIdx = forwardOnly ? forwardScanPerimeterIdx : scanPerimeterIdx;
+        boolean forwardOnly = (lane == LANE_FORWARD_NEAR || lane == LANE_FORWARD_OUTER);
+        int ring = switch (lane) {
+            case LANE_INTERIOR -> interiorPreSeedRing;
+            case LANE_FORWARD_NEAR -> forwardNearRing;
+            case LANE_FORWARD_OUTER -> forwardScanRing;
+            default -> scanRing;
+        };
+        int perimIdx = switch (lane) {
+            case LANE_INTERIOR -> interiorPreSeedPerimIdx;
+            case LANE_FORWARD_NEAR -> forwardNearPerimIdx;
+            case LANE_FORWARD_OUTER -> forwardScanPerimeterIdx;
+            default -> scanPerimeterIdx;
+        };
         int scanned = 0;
         int rawSteps = 0;
         int maxRawSteps = MAX_COLUMNS_SCANNED_PER_FRAME * 4;
         int dispatched = 0;
+        int clampedMaxLod = Math.clamp(clipmapMaxLod, 1, ClipmapLodManager.CASCADE_COUNT - 1);
         while (ring <= maxRingLimit
                 && scanned < MAX_COLUMNS_SCANNED_PER_FRAME
                 && rawSteps < maxRawSteps
@@ -643,19 +780,27 @@ public final class VclodHorizonStreamer {
                     && (System.nanoTime() - startNanos) >= PUMP_TIME_BUDGET_NANOS) {
                 break;
             }
-            if (perimIdx >= ring * 8) {
+            int perimCount = (ring == 0) ? 1 : (ring * 8);
+            if (perimIdx >= perimCount) {
                 ring++;
                 perimIdx = 0;
                 continue;
             }
             int idx = perimIdx++;
-            int sideLen = ring * 2;
             rawSteps++;
-            int dx = idx < sideLen ? (-ring + idx) : idx < sideLen * 2 ? ring
-                    : idx < sideLen * 3 ? (ring - (idx - sideLen * 2)) : -ring;
-            int dz = idx < sideLen ? -ring : idx < sideLen * 2 ? (-ring + (idx - sideLen))
-                    : idx < sideLen * 3 ? ring : (ring - (idx - sideLen * 3));
-            if (forwardOnly && (dx * ufX + dz * ufZ) < FORWARD_CONE_COS_THRESHOLD * ring) {
+            int dx;
+            int dz;
+            if (ring == 0) {
+                dx = 0;
+                dz = 0;
+            } else {
+                int sideLen = ring * 2;
+                dx = idx < sideLen ? (-ring + idx) : idx < sideLen * 2 ? ring
+                        : idx < sideLen * 3 ? (ring - (idx - sideLen * 2)) : -ring;
+                dz = idx < sideLen ? -ring : idx < sideLen * 2 ? (-ring + (idx - sideLen))
+                        : idx < sideLen * 3 ? ring : (ring - (idx - sideLen * 3));
+            }
+            if (forwardOnly && ring > 0 && (dx * ufX + dz * ufZ) < FORWARD_CONE_COS_THRESHOLD * ring) {
                 continue;
             }
             scanned++;
@@ -665,13 +810,12 @@ public final class VclodHorizonStreamer {
                 continue;
             }
             boolean liveLoaded = liveChunkPredicate.isLiveChunkLoaded(cx, cz);
-            int clampedMaxLod = Math.clamp(clipmapMaxLod, 1, ClipmapLodManager.CASCADE_COUNT - 1);
             int prevHorizonLod = liveLoaded ? 0 : residency.horizonResidentLod(cx, cz);
             byte preferredLod = 0;
             if (prevHorizonLod >= 1) {
-                preferredLod = (byte) Math.clamp(
-                        clipmapLodManager.selectSectionLod(cx, 4, cz, prevHorizonLod),
-                        1, clampedMaxLod);
+                preferredLod = selectHorizonTargetLod(
+                        cx, cz, prevHorizonLod, clipmapLodManager, clampedMaxLod,
+                        camX, camZ, leadCamX, leadCamZ, hasVelLead);
                 if (residency.isHorizonColumnReadyOrInFlight(cx, cz, false, preferredLod)) {
                     continue;
                 }
@@ -691,9 +835,9 @@ public final class VclodHorizonStreamer {
                 continue;
             }
             if (preferredLod == 0) {
-                preferredLod = (byte) Math.clamp(
-                        clipmapLodManager.selectSectionLod(cx, 4, cz, -1),
-                        1, clampedMaxLod);
+                preferredLod = liveLoaded ? (byte) 1 : selectHorizonTargetLod(
+                        cx, cz, -1, clipmapLodManager, clampedMaxLod,
+                        camX, camZ, leadCamX, leadCamZ, hasVelLead);
             }
             int entryCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, preferredLod, columnScratch);
             if (entryCount <= 0) {
@@ -725,8 +869,9 @@ public final class VclodHorizonStreamer {
                         continue;
                     }
                     byte liveState = residency.stateOf(liveKey);
-                    if (liveState == WorldSectionResidencyTable.STATE_DIRTY
-                            || liveState == WorldSectionResidencyTable.STATE_IN_FLIGHT
+                    // Allow .vclod pre-seeding for STATE_DIRTY live sections awaiting LOD 0 (resLod < 0),
+                    // while never competing with STATE_IN_FLIGHT / PRESSURE_EVICTED / EMPTY sections.
+                    if (liveState == WorldSectionResidencyTable.STATE_IN_FLIGHT
                             || liveState == WorldSectionResidencyTable.STATE_PRESSURE_EVICTED
                             || liveState == WorldSectionResidencyTable.STATE_EMPTY) {
                         continue;
@@ -753,14 +898,45 @@ public final class VclodHorizonStreamer {
                         cx, cz, liveLoaded, residentMask, matchedResidentLod, preferredLod);
             }
         }
-        if (forwardOnly) {
-            forwardScanRing = ring;
-            forwardScanPerimeterIdx = perimIdx;
-        } else {
-            scanRing = ring;
-            scanPerimeterIdx = perimIdx;
+        switch (lane) {
+            case LANE_INTERIOR -> {
+                interiorPreSeedRing = ring;
+                interiorPreSeedPerimIdx = perimIdx;
+            }
+            case LANE_FORWARD_NEAR -> {
+                forwardNearRing = ring;
+                forwardNearPerimIdx = perimIdx;
+            }
+            case LANE_FORWARD_OUTER -> {
+                forwardScanRing = ring;
+                forwardScanPerimeterIdx = perimIdx;
+            }
+            default -> {
+                scanRing = ring;
+                scanPerimeterIdx = perimIdx;
+            }
         }
         return dispatched;
+    }
+
+    private static byte selectHorizonTargetLod(
+            int cx, int cz, int prevHorizonLod,
+            ClipmapLodManager clipmapLodManager, int clampedMaxLod,
+            double camX, double camZ, double leadCamX, double leadCamZ, boolean hasVelLead) {
+        double centerX = (cx << 4) + 8.0;
+        double centerZ = (cz << 4) + 8.0;
+        double curHoriz = Math.hypot(centerX - camX, centerZ - camZ);
+        double effHoriz = curHoriz;
+        if (hasVelLead) {
+            double leadHoriz = Math.hypot(centerX - leadCamX, centerZ - leadCamZ);
+            if (leadHoriz < curHoriz) {
+                effHoriz = leadHoriz;
+            }
+        }
+        int currentForHysteresis = prevHorizonLod >= 1 ? prevHorizonLod : -1;
+        return (byte) Math.clamp(
+                clipmapLodManager.selectLodWithHysteresis(effHoriz, effHoriz, currentForHysteresis),
+                1, clampedMaxLod);
     }
 
     private void rewindScanForColumn(int cx, int cz) {
@@ -770,16 +946,26 @@ public final class VclodHorizonStreamer {
         int dx = cx - scanOriginCx;
         int dz = cz - scanOriginCz;
         int ring = Math.max(Math.abs(dx), Math.abs(dz));
+        if (ring < scanMinRing && ring <= interiorPreSeedRing) {
+            interiorPreSeedRing = ring;
+            interiorPreSeedPerimIdx = 0;
+        }
         if (ring >= 1 && ring <= scanMaxRadius) {
             if (ring <= scanRing) {
                 scanRing = ring;
                 scanPerimeterIdx = 0;
             }
-            if (ring <= forwardScanRing
-                    && (!hasLastForwardDir
-                            || (dx * lastForwardUnitX + dz * lastForwardUnitZ) >= FORWARD_CONE_COS_THRESHOLD * ring)) {
-                forwardScanRing = ring;
-                forwardScanPerimeterIdx = 0;
+            boolean inFwd = !hasLastForwardDir
+                    || (dx * lastForwardUnitX + dz * lastForwardUnitZ) >= FORWARD_CONE_COS_THRESHOLD * ring;
+            if (inFwd) {
+                if (ring <= forwardNearRing) {
+                    forwardNearRing = ring;
+                    forwardNearPerimIdx = 0;
+                }
+                if (ring <= forwardScanRing) {
+                    forwardScanRing = ring;
+                    forwardScanPerimeterIdx = 0;
+                }
             }
         }
     }

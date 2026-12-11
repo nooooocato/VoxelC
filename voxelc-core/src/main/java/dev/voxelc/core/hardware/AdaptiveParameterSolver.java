@@ -332,9 +332,10 @@ public final class AdaptiveParameterSolver {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
                     33_554_432, 16_777_216, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
         } else if (vram >= VRAM_7_GIB) {
-            // 8 GB class (e.g. GTX 1070): ~1.18 GiB Arena V3 + 24 MiB ClipmapVolume3D = ~1.21 GiB << 1.8 GiB cap
+            // 8 GB class (e.g. GTX 1070): ~1.31 GiB Arena V3 + 24 MiB ClipmapVolume3D = ~1.34 GiB << 1.8 GiB cap
+            // 32M VOXEL_QUADS (256 MiB) gives full LOD 0+1 U1 horizon headroom without hitting 85% pressure eviction.
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
-                    16_777_216, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
+                    33_554_432, 8_388_608, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS, 32_768, 131_072);
         } else {
             cfg = new VmaBufferFactory.ArenaCapacityConfig(
                     4_194_304, 1_048_576, 65_536, 8_192, 32_768);

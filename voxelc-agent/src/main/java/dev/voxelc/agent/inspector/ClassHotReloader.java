@@ -1,4 +1,4 @@
-package dev.voxelc.agent;
+package dev.voxelc.agent.inspector;
 
 import java.io.IOException;
 import java.lang.classfile.Annotation;

@@ -1,5 +1,6 @@
 package dev.voxelc.agent;
 
+import dev.voxelc.agent.inspector.ClassHotReloader;
 import dev.voxelc.agent.inspector.ShaderIsaStore;
 import dev.voxelc.agent.inspector.WebInspectorServer;
 import dev.voxelc.api.ControlHostBridge;

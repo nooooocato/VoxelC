@@ -1,6 +1,5 @@
 package dev.voxelc.agent.inspector;
 
-import dev.voxelc.agent.ClassHotReloader;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.ControlHostBridge;

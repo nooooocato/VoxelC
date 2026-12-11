@@ -2,7 +2,6 @@ package dev.voxelc.agent.inspector;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import dev.voxelc.agent.ClassHotReloader;
 import dev.voxelc.agent.inspector.automation.AutomationHttpRouter;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DiagnosticsSpi;

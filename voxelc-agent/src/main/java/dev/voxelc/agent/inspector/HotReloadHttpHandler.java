@@ -1,7 +1,6 @@
 package dev.voxelc.agent.inspector;
 
 import com.sun.net.httpserver.HttpExchange;
-import dev.voxelc.agent.ClassHotReloader;
 import dev.voxelc.agent.inspector.automation.AutomationHttpRouter;
 
 import java.io.IOException;

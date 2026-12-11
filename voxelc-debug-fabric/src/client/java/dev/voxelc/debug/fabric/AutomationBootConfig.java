@@ -29,7 +29,9 @@ public record AutomationBootConfig(
         int e2aTtlSeconds,
         int e2aIdleSeconds,
         long e2aParentPid,
-        int syncValRenderDistance
+        int syncValRenderDistance,
+        int idleThrottleSeconds,
+        int idleThrottleFps
 ) {
 
     /** JVM system property enabling unobtrusive background automation mode. */
@@ -58,6 +60,16 @@ public record AutomationBootConfig(
     public static final String PROP_AUTOMATION_RENDER_DISTANCE = "voxelc.automation.renderDistance";
     /** Default deterministic in-memory render distance for 3D terrain automation runs (pass {@code -Dvoxelc.automation.renderDistance=16} or {@code 0} to stress higher RD). */
     public static final int DEFAULT_AUTOMATION_RENDER_DISTANCE = 8;
+    /** JVM system property configuring idle FPS throttle delay in seconds ({@code 0} disables). */
+    public static final String PROP_IDLE_THROTTLE_SECONDS = "voxelc.automation.idleThrottleSec";
+    /** JVM system property configuring idle FPS cap (clamped &amp; rounded to legal 10-FPS steps in {@code [10, 60]}). */
+    public static final String PROP_IDLE_THROTTLE_FPS = "voxelc.automation.idleThrottleFps";
+    /** Default automation idle FPS throttle delay in seconds. */
+    public static final int DEFAULT_IDLE_THROTTLE_SECONDS = IdleFpsThrottle.DEFAULT_IDLE_DELAY_SECONDS;
+    /** Maximum configurable automation idle FPS throttle delay in seconds (24 hours). */
+    public static final int MAX_IDLE_THROTTLE_SECONDS = IdleFpsThrottle.MAX_IDLE_DELAY_SECONDS;
+    /** Default automation idle FPS cap. */
+    public static final int DEFAULT_IDLE_THROTTLE_FPS = IdleFpsThrottle.DEFAULT_IDLE_FPS;
 
     /** Pure-ASCII folder name of the persisted fixed-seed 3D terrain test world (default). */
     public static final String AUTOTEST_TERRAIN_WORLD_NAME = "voxelc_autotest_terrain";
@@ -82,6 +94,10 @@ public record AutomationBootConfig(
         e2aIdleSeconds = e2aIdleSeconds > 0 ? e2aIdleSeconds : E2aWatchdog.DEFAULT_IDLE_SECONDS;
         e2aParentPid = Math.max(0L, e2aParentPid);
         syncValRenderDistance = Math.max(0, syncValRenderDistance);
+        idleThrottleSeconds = automationEnabled
+                ? Math.clamp(idleThrottleSeconds, 0, MAX_IDLE_THROTTLE_SECONDS)
+                : 0;
+        idleThrottleFps = IdleFpsThrottle.normalizeIdleFps(idleThrottleFps);
     }
 
     /** Backwards-compatible constructor using default terrain preset and unarmed E2A watchdog. */
@@ -94,7 +110,28 @@ public record AutomationBootConfig(
             long javaBuildStamp) {
         this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
                 javaBuildStamp, "terrain", "", E2aWatchdog.DEFAULT_TTL_SECONDS,
-                E2aWatchdog.DEFAULT_IDLE_SECONDS, 0L, 0);
+                E2aWatchdog.DEFAULT_IDLE_SECONDS, 0L, 0,
+                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS);
+    }
+
+    /** Backwards-compatible 12-arg constructor preserving default idle FPS throttle policy. */
+    public AutomationBootConfig(
+            boolean automationEnabled,
+            boolean autoWorldEnabled,
+            String explicitWorldName,
+            int viewportWidth,
+            int viewportHeight,
+            long javaBuildStamp,
+            String autotestPreset,
+            String e2aNonce,
+            int e2aTtlSeconds,
+            int e2aIdleSeconds,
+            long e2aParentPid,
+            int syncValRenderDistance) {
+        this(automationEnabled, autoWorldEnabled, explicitWorldName, viewportWidth, viewportHeight,
+                javaBuildStamp, autotestPreset, e2aNonce, e2aTtlSeconds, e2aIdleSeconds, e2aParentPid,
+                syncValRenderDistance,
+                automationEnabled ? DEFAULT_IDLE_THROTTLE_SECONDS : 0, DEFAULT_IDLE_THROTTLE_FPS);
     }
 
     /**
@@ -154,9 +191,18 @@ public record AutomationBootConfig(
         int autoRd = syncValRd > 0 ? syncValRd
                 : (int) parseLongProp(props, PROP_AUTOMATION_RENDER_DISTANCE,
                         automation ? DEFAULT_AUTOMATION_RENDER_DISTANCE : 0L);
+        int idleThrottleSec = automation
+                ? (int) Math.clamp(
+                        parseLongProp(props, PROP_IDLE_THROTTLE_SECONDS, DEFAULT_IDLE_THROTTLE_SECONDS),
+                        0L,
+                        MAX_IDLE_THROTTLE_SECONDS)
+                : 0;
+        long rawIdleThrottleFps = parseLongProp(props, PROP_IDLE_THROTTLE_FPS, DEFAULT_IDLE_THROTTLE_FPS);
+        int idleThrottleFps = IdleFpsThrottle.normalizeIdleFps(
+                (int) Math.clamp(rawIdleThrottleFps, IdleFpsThrottle.MIN_IDLE_FPS, IdleFpsThrottle.MAX_IDLE_FPS));
         return new AutomationBootConfig(
                 automation, autoWorld, explicitWorld, width, height, buildStamp,
-                preset, nonce, ttlSec, idleSec, parentPid, autoRd);
+                preset, nonce, ttlSec, idleSec, parentPid, autoRd, idleThrottleSec, idleThrottleFps);
     }
 
     private static long parseLongProp(Properties props, String key, long def) {
@@ -174,6 +220,11 @@ public record AutomationBootConfig(
     /** @return {@code true} when {@code -Dvoxelc.autotest.preset=flat} opt-in superflat mode is active. */
     public boolean isFlatPreset() {
         return "flat".equalsIgnoreCase(autotestPreset);
+    }
+
+    /** @return {@code true} when background automation idle FPS throttling is active. */
+    public boolean isIdleThrottleEnabled() {
+        return automationEnabled && idleThrottleSeconds > 0;
     }
 
     /** @return default 5-station testbench {@code originY} ({@code 260} Sky-Deck on terrain, {@code -60} on flat). */

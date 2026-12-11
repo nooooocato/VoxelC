@@ -40,6 +40,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
 
 /**
  * Instance-scoped client automation controller implementing {@link AutomationHostBridge},
@@ -68,6 +70,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final ClientReproExportService reproExportService;
     private final AutomationActionDispatcher actionDispatcher;
     private final E2aWatchdog e2aWatchdog;
+    private final IdleFpsThrottle idleThrottle;
+    private final AtomicInteger pendingFramerateLimit = new AtomicInteger(-1);
 
     private IntegratedServer lastStabilizedAutoTestServer;
     private boolean syncValRenderDistanceApplied;
@@ -122,6 +126,35 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             HostClientPort hostClientPort,
             CrosshairRenderInspector crosshairInspector,
             ResourcePackAssetContext resourcePackAssets) {
+        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
+                framePipeline, hostClientPort, crosshairInspector, resourcePackAssets,
+                () -> System.nanoTime() / 1_000_000L);
+    }
+
+    ClientAutomationController(
+            AutomationBootConfig bootConfig,
+            Path gameDir,
+            VoxelCControlController controlController,
+            TerrainCoordinator terrainCoordinator,
+            ShaderPipelineManager shaderManager,
+            ClientFramePipeline framePipeline,
+            HostClientPort hostClientPort,
+            LongSupplier idleClockMs) {
+        this(bootConfig, gameDir, controlController, terrainCoordinator, shaderManager,
+                framePipeline, hostClientPort, null, null, idleClockMs);
+    }
+
+    private ClientAutomationController(
+            AutomationBootConfig bootConfig,
+            Path gameDir,
+            VoxelCControlController controlController,
+            TerrainCoordinator terrainCoordinator,
+            ShaderPipelineManager shaderManager,
+            ClientFramePipeline framePipeline,
+            HostClientPort hostClientPort,
+            CrosshairRenderInspector crosshairInspector,
+            ResourcePackAssetContext resourcePackAssets,
+            LongSupplier idleClockMs) {
         this.bootConfig = Objects.requireNonNull(bootConfig, "bootConfig");
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
@@ -159,6 +192,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         this.reproExportService = new ClientReproExportService(
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
+        this.idleThrottle = IdleFpsThrottle.fromBootConfig(
+                bootConfig, Objects.requireNonNull(idleClockMs, "idleClockMs"), this::onIdleThrottleTargetChanged);
         this.e2aWatchdog = E2aWatchdog.fromBootConfig(bootConfig, this::requestGracefulShutdown);
         this.e2aWatchdog.start();
     }
@@ -228,6 +263,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (closed) {
             return CompletableFuture.completedFuture("VoxelC automation unavailable");
         }
+        idleThrottle.touchActivity();
         return actionDispatcher.submitClientCommandAsync(actionName, task);
     }
 
@@ -357,7 +393,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             mc.options.enableVsync().set(false);
             mc.options.framerateLimit().set(Options.UNLIMITED_FRAMERATE_CUTOFF);
             mc.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+            idleThrottle.touchActivity();
         }
+        syncPendingFramerateOnRenderThread(mc);
         refreshClientSnapshot(mc);
         String worldName = cachedActiveWorldName;
         instanceDiscovery.updateWorldName(worldName);
@@ -377,6 +415,15 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 cachedBlockingScreenClass,
                 hostClientPort.isWindowIconified());
         puppetController.maintainPoseLockTick();
+        boolean canThrottle = perfDisplayOptionsApplied
+                && cachedWorldLoaded
+                && cachedPlayerReady
+                && cachedBlockingScreenClass == null
+                && !hostClientPort.isWindowIconified()
+                && !isActionOrMotionActive()
+                && !isShaderOrTerrainBusy();
+        idleThrottle.evaluateTick(canThrottle);
+        syncPendingFramerateOnRenderThread(mc);
     }
 
     /**
@@ -422,10 +469,13 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         cachedBlockingScreenClass = screen;
         cachedVanillaChunksCompiling = vanillaChunksCompiling(mc);
         cachedActiveWorldName = resolveActiveWorldName(mc);
+        syncPendingFramerateOnRenderThread(mc);
         if (mc.options != null) {
             cachedEnableVsync = Boolean.TRUE.equals(mc.options.enableVsync().get());
             Integer fpsVal = mc.options.framerateLimit().get();
-            cachedMaxFps = fpsVal != null ? fpsVal : 0;
+            if (pendingFramerateLimit.get() <= 0) {
+                cachedMaxFps = fpsVal != null ? fpsVal : 0;
+            }
         }
         long fi = framePipeline.frameIndex();
         if (loaded && (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L)) {
@@ -452,6 +502,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     @Override
     public String statusJson() {
         e2aWatchdog.touchActivity();
+        idleThrottle.touchActivity();
         vvlTracker.pollLogFile();
         Minecraft mc = safeMinecraft();
         if (mc != null && mc.isSameThread()) {
@@ -542,7 +593,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         out.addProperty("debugAllocatorEnabled", Boolean.getBoolean("org.lwjgl.util.DebugAllocator"));
         out.addProperty("syncValEnabled", Boolean.getBoolean("voxelc.syncVal"));
         out.addProperty("enableVsync", cachedEnableVsync);
-        out.addProperty("maxFps", cachedMaxFps);
+        int pendingFps = pendingFramerateLimit.get();
+        out.addProperty("maxFps", pendingFps > 0 ? pendingFps : cachedMaxFps);
+        out.addProperty("idleThrottleEnabled", idleThrottle.isEnabled());
+        out.addProperty("idleThrottled", idleThrottle.isThrottled());
+        out.addProperty("idleThrottleFps", idleThrottle.idleFps());
+        out.addProperty("idleThrottleDelayMs", idleThrottle.idleDelayMs());
         out.addProperty("renderDistance", mc != null && mc.options != null ? mc.options.renderDistance().get() : 12);
         if (!bootConfig.e2aNonce().isEmpty()) {
             out.addProperty("e2aNonce", bootConfig.e2aNonce());
@@ -639,6 +695,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             return NO_OP_FUTURE;
         }
         e2aWatchdog.touchActivity();
+        idleThrottle.touchActivity();
         return actionDispatcher.dispatch(action, requestJson, timeoutMs);
     }
 
@@ -646,6 +703,10 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         boolean isFlat = bootConfig.isFlatPreset()
                 || AutomationBootConfig.AUTOTEST_FLAT_WORLD_NAME.equals(cachedActiveWorldName);
         return AutoTestWorldCreator.defaultTestbenchOriginY(isFlat);
+    }
+
+    IdleFpsThrottle idleThrottleForTesting() {
+        return idleThrottle;
     }
 
     InstanceDiscoveryManager instanceDiscovery() {
@@ -677,6 +738,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     void requestGracefulShutdown() {
+        idleThrottle.reset();
+        pendingFramerateLimit.set(-1);
         puppetController.unlockPose();
         Minecraft mc = safeMinecraft();
         instanceDiscovery.markShuttingDown();
@@ -712,6 +775,46 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (restoreInactivity != null) {
             mc.options.inactivityFpsLimit().set(restoreInactivity);
         }
+    }
+
+    private void onIdleThrottleTargetChanged(int targetFps) {
+        if (closed) {
+            return;
+        }
+        pendingFramerateLimit.set(targetFps);
+        cachedMaxFps = targetFps;
+        Minecraft mc = safeMinecraft();
+        if (mc != null) {
+            if (mc.isSameThread()) {
+                syncPendingFramerateOnRenderThread(mc);
+            } else {
+                mc.execute(() -> syncPendingFramerateOnRenderThread(mc));
+            }
+        }
+    }
+
+    private void syncPendingFramerateOnRenderThread(Minecraft mc) {
+        if (closed || !perfDisplayOptionsApplied || mc == null || mc.options == null) {
+            return;
+        }
+        int target = pendingFramerateLimit.get();
+        if (target > 0) {
+            mc.options.framerateLimit().set(target);
+            cachedMaxFps = target;
+            pendingFramerateLimit.compareAndSet(target, -1);
+        }
+    }
+
+    private boolean isActionOrMotionActive() {
+        return (actionDispatcher != null && actionDispatcher.isBusy())
+                || puppetController.poseLockState().isMotionActive();
+    }
+
+    private boolean isShaderOrTerrainBusy() {
+        return shaderManager.isReloadInFlight()
+                || shaderManager.pendingShaderReload()
+                || cachedVanillaChunksCompiling > 0
+                || terrainPendingFastCheck() > 0;
     }
 
     private static boolean isVvlLayerEnabled() {
@@ -824,6 +927,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     public void close() {
         if (!closed) {
             closed = true;
+            idleThrottle.reset();
+            pendingFramerateLimit.set(-1);
             Minecraft mc = safeMinecraft();
             if (mc != null && mc.isSameThread()) {
                 restoreSavedDisplayOptions(mc);

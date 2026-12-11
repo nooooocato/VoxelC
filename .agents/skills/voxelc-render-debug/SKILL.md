@@ -38,7 +38,7 @@ java tools/VoxelCDebugCli.java shutdown
 ```
 
 - Reuse **one warm client** across iterations. For `.slang`-only edits, never reboot Minecraft — use `hot-eval` or `reload`.
-- After runtime `.java` edits (`src/main` / `src/client`; `src/test` is ignored), CLI prints `[STALE_JAVA_RUNTIME]`: iterate streaming/arena logic in `< 1s` via `./gradlew replayTrace` first, then `shutdown` + relaunch for GPU confirmation.
+- After runtime `.java` edits (`src/main` / `src/client`; `src/test` is ignored), CLI prints `[STALE_JAVA_RUNTIME]`: iterate streaming/arena logic in seconds via `.\gradlew replayTrace` (or sub-second via `@trace-classpath.argfile`) first, then `shutdown` + relaunch for GPU confirmation.
 
 ## 3-Tier Command Routing Map
 
@@ -51,8 +51,10 @@ Pick the lightest tier that answers your question, matching the failure shape fi
 | Command | Use When |
 |---|---|
 | `hot-eval [--pass P] [--bookmark B] [--samples 3] [--append-tsv F]` | Editing `.slang`: single ~3s loop (`reload` + optional `bookmark goto` + zero-copy `profile-passes` + live `/api/shader-isa` + 0-VVL/0-spill gate). Pass `--no-reload` to sample without recompiling. |
-| `run-scenario <preset\|file.json> [--only ids] [--list] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]` | On-demand JSON regression & exploratory suites reusing `bookmarks`, `scenario`, `pose`, roundtrip `flight`, seeded `fuzz-walk` (reversals, dives, teleports + checkpoint `frame-audit`), `frame-audit` (holes/moats/LOD policy/stale-LOD0/patchwork/inside-RD eviction/Arena pause/eviction), `probe`, plus automatic `export-repro` & failure-only Debug View PNG capture (`--debug-view-on-fail geometry_lod`). Shipped presets under `tools/scenarios/`: `quick_smoke` (<5s), `u1_watertight`, `forest_roundtrip_rd16`, `seeded_fuzz_explore`. |
+| `run-scenario <preset\|file.json> [--only ids] [--list] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]` | On-demand JSON regression & exploratory suites chaining bookmarks, poses, roundtrip `flight`, seeded `fuzz-walk` (reversals, dives, teleports), full `frame-audit`, and probes. |
 | `reload` | Recompile disk `.slang`, await PSO swap + ISA refresh, assert `0` new VVL errors. |
+
+*`run-scenario` presets (`tools/scenarios/`):* `quick_smoke` (`<5s`), `u1_watertight`, `forest_roundtrip_rd16`, `seeded_fuzz_explore`. Failure flags: `--export-repro-on-fail` (headless `.voxelc-repro` bundle) and `--debug-view-on-fail <view>` (e.g., `geometry_lod`).
 
 ### Tier 2 — Single-Point Visual, Pixel & Timing Triage
 

@@ -33,14 +33,15 @@ Design & Failure-Mode Lenses — apply only where <TOPIC> touches them; skip una
 - Control Plane & Scheduling: Favor one authoritative desired-state/reconciliation model over parallel controllers and scattered watermarks. Align admission, dispatch, downgrade, eviction, and readmission on one priority scale with hysteresis; let resource-freeing work (downgrade, cleanup) relieve pressure instead of starving behind new allocations; include in-flight and N+3 deferred work in feedback loops.
 - Algorithms & Spatial Geometry: Ensure eviction/admission terminates under saturation without deadlock, bound slab/arena fragmentation, and keep multi-res cut-sets watertight with zero holes or overlap.
 - GPU Dynamics & Portability: Check barrier over-sync and pipeline bubbles, cross-vendor behavior across Wave32/64, non-32 subgroups, and WDDM VRAM headroom beyond GP104, plus motion/temporal stability such as shimmer, popping, or ghosting.
-- Host Pacing & Lifecycle Resilience: Prefer flat primitive SoA over heap pointer-chasing; budget process-wide threads, GC allocation, and lock-free PCIe/disk I/O; amortize PSO, upload, and unload bursts; weigh real-world lifecycle chaos and adversarial inputs such as dimension switches, live RD sweeps, multiplayer jitter, dense redstone/glass/modded content, soak stability, and third-party fault isolation.
+- Host Memory, Threads & I/O Pacing: Prefer flat primitive SoA over heap pointer-chasing; budget process-wide threads, GC allocation, and lock-free PCIe/disk I/O; amortize PSO, upload, and unload bursts.
+- Lifecycle & Adversarial Content: Weigh dimension switches, live RD sweeps, multiplayer jitter, dense redstone/glass/modded inputs, soak stability, and third-party fault isolation.
 ~~~
 
 ---
 
 ## 3. Shared Worker Rule Blocks
 
-Keep `workspace="inherit"` for all workers and pass an explicit out-of-repo absolute `<SCRATCH_DIR>` path (adapt shell syntax to the active host OS; on Windows, never invoke Linux `timeout <sec> <cmd>`, which launches interactive `timeout.exe`).
+Keep `workspace="inherit"` for all workers and pass an explicit out-of-repo absolute `<SCRATCH_DIR>` path.
 
 ### 3.1 `<COMMON_WORKER_RULES>` (Inject ONLY into Phase-2 Debating Seats)
 

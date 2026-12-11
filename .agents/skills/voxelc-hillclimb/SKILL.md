@@ -5,7 +5,8 @@ description: >-
   shaders, allocators, eviction policies, and host hot paths backed by a fast outside
   judge (VoxelCDebugCli hot-eval, ShaderStaticMetricsReportTest, or L1.5 .vctrace
   headless replay). Use when optimizing GPU pass time, VGPR/spill counts, arena
-  fragmentation/eviction behavior, or CPU Render-Thread latency.
+  fragmentation/eviction behavior, or CPU Render-Thread latency. In this workspace,
+  supersedes generic conductor-hillclimb (do not load both).
 ---
 
 # VoxelC Single-Variable Hillclimb Loop (`voxelc-hillclimb`)
@@ -26,7 +27,7 @@ Pick the fastest honest judge that directly measures the bottleneck (target `<= 
 
 ## 2. Out-of-Repo Experiment Ledger
 
-Keep the experiment log **outside the git working tree** (e.g., OS temp dir or conversation scratch; quote the path inside `-PtraceArgs` if it may contain spaces) so `git status` stays clean. Record `baseline` first (2 back-to-back runs so you know the measurement noise floor!).
+Keep the experiment log **outside the git working tree** (e.g., OS temp dir or conversation scratch; quote the path inside `-PtraceArgs` if it may contain spaces) so `git status` stays clean. `hot-eval` and `replayTrace` auto-format their `--append-tsv` columns; maintain a simple manual TSV only for `ShaderStaticMetricsReportTest`. Record `baseline` **twice back-to-back** first—`|baseline_1 - baseline_2|` sets the minimum noise floor (any delta within noise counts as `0` gain).
 
 ## 3. Single-Variable Iteration Discipline
 
@@ -43,4 +44,4 @@ Repeat for a bounded budget (e.g., 5–12 focused hypotheses):
 Stop the loop and step back to higher-level design (or escalate to the user with the TSV table) when:
 - 3+ consecutive distinct hypotheses fail to beat the noise floor (you are likely hitting a memory/driver/external ceiling rather than a local tuning issue),
 - A hardware invariant or architectural assumption turns out to be the real limiter, or
-- You hit the target cleanly — then run the broader verification gate (`.\gradlew build` + relevant `L3` GPU lane) before committing.
+- You hit the target cleanly — then run the broader verification gate (`.\gradlew build` + relevant `L3` GPU lane) and record the before/after TSV metrics in `git notes` before committing.

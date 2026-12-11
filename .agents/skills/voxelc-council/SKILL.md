@@ -9,7 +9,8 @@ description: >-
   neutral topic framing, blind Round-1 posting, board-isolated clean-context Q&A
   firewall (including zero-board blind verification), and 3-tier decision metabolism.
   Activate ONLY when the user explicitly asks to convene the council, hold a
-  multi-expert/multi-model debate, or invokes voxelc-council.
+  multi-expert/multi-model debate, or invokes voxelc-council. In this workspace,
+  supersedes generic conductor-council (do not load both).
 ---
 
 # VoxelC Multi-Model Architecture & Product Council (`voxelc-council`)

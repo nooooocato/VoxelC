@@ -7,7 +7,7 @@ description: AI-native closed-loop Vulkan rendering debugging and live E2A verif
 
 Use this skill whenever diagnosing rendering glitches (holes/moats, LOD patchwork, Arena eviction cracks, UV/atlas offsets, biome tint, cutout alpha, translucent sorting, lighting/AO, Hi-Z culling, or VVL errors) or running live-GPU verification in VoxelC.
 
-> **Architecture**: All debug harness code lives strictly in dev-only `voxelc-debug-core` + `voxelc-debug-fabric` (**0 B** in release `voxelc.jar`). Every stateful HTTP/CLI call serializes through a FIFO `StatefulActionMutex`.
+> **Architecture & Live-TDD Layering**: All debug harness code lives strictly in dev-only `voxelc-debug-core` + `voxelc-debug-fabric` (**0 B** in release `voxelc.jar`). Every stateful HTTP/CLI call serializes through a FIFO `StatefulActionMutex`. Keep reusable engine primitives and clients (`dev.voxelc.debug.core.client.LiveDebugClient`, analyzers, CLI helpers) generic and unit-tested; write Track-specific live TDD assertions either declaratively in `tools/scenarios/*.json` (`snapshot-status` / `assert-status` / `xray-batch` `asserts` / `fuzz-walk`) or as JUnit 5 `@Tag("liveGpu")` tests importing `LiveDebugClient` instead of adding hardcoded Track probes into `tools/ProbeCommand.java`.
 
 ## Non-Negotiable Guardrails
 
@@ -51,7 +51,7 @@ Pick the lightest tier that answers your question, matching the failure shape fi
 | Command | Use When |
 |---|---|
 | `hot-eval [--pass P] [--bookmark B] [--samples 3] [--append-tsv F]` | Editing `.slang`: single ~3s loop (`reload` + optional `bookmark goto` + zero-copy `profile-passes` + live `/api/shader-isa` + 0-VVL/0-spill gate). Pass `--no-reload` to sample without recompiling. |
-| `run-scenario <preset\|file.json> [--only ids] [--list] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]` | On-demand JSON regression & exploratory suites chaining bookmarks, poses, roundtrip `flight`, seeded `fuzz-walk` (reversals, dives, teleports), full `frame-audit`, and probes. |
+| `run-scenario <preset\|file.json> [--only ids] [--list] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]` | On-demand JSON regression & exploratory suites chaining bookmarks, poses (incl. optical `zoomFactor`), `snapshot-status` + `assert-status`, `xray-batch` declarative `asserts`, roundtrip `flight`, seeded `fuzz-walk`, `frame-audit` (incl. `strict360`), and probes. |
 | `reload` | Recompile disk `.slang`, await PSO swap + ISA refresh, assert `0` new VVL errors. |
 
 *`run-scenario` presets (`tools/scenarios/`):* `quick_smoke` (`<5s`), `u1_watertight`, `forest_roundtrip_rd16`, `seeded_fuzz_explore`. Failure flags: `--export-repro-on-fail` (headless `.voxelc-repro` bundle) and `--debug-view-on-fail <view>` (e.g., `geometry_lod`).
@@ -61,7 +61,7 @@ Pick the lightest tier that answers your question, matching the failure shape fi
 | Command | Use When |
 |---|---|
 | `diagnose [--samples 3]` | First look at a broken scene: `agent_summary.json` (status, top-5 GPU sub-passes, alerts, center X-ray) + `<= 1280px` coordinate-ruled `preview_ruled.png`. |
-| `frame-audit [--strict] [--xray-first]` | Single-frame full-screen `VIS_BUFFER` + `SECTION_METAS` + `R0_xz` transition-band & LOD-integrity check (`--xray-first` auto-X-rays the first defect at native viewport coordinates). |
+| `frame-audit [--strict] [--strict360] [--xray-first]` | Single-frame full-screen `VIS_BUFFER` + `SECTION_METAS` + `R0_xz` transition-band & LOD-integrity check (`--strict360` disables the `RD>=24` behind-camera frustum waiver; `--xray-first` auto-X-rays the first defect at native viewport coordinates). |
 | `compare --baseline vanilla\|golden\|save-golden [--no-auto-xray]` | Pixel diff against live Vanilla or golden PNG (`diff_report.json` -> `crop_cluster_1.png` 8x triplet -> `diff_llm_overview.png` + Top-2 auto-XRay). |
 | `xray center \| <x> <y> [--patch] \| --pixels x1,y1;x2,y2 [--gpu-only]` | Root-cause exact pixels (GPU `VisBuffer` + `QuadData` + light + biome + material). Use `--pixels ... --gpu-only` for single-frame multi-pixel batch X-ray. |
 | `profile-passes [--samples 5]` / `isa [--pass P]` | Zero-copy `min/median/p90` GPU pass timings (never benchmark using `stage_strip`) and live driver VGPR/SGPR/spill/LDS table. |

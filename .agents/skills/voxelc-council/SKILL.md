@@ -34,22 +34,22 @@ description: >-
 
 ## 2. Council Gears & Roster (Verbs Over Costumes — Zero Artificial Blindfolds)
 
-Read [references/seat-charters.md](references/seat-charters.md) for model-matching chains, the shared **9-Dimension VoxelC Invariants Checklist**, rule blocks, and brief templates.
+Read [references/seat-charters.md](references/seat-charters.md) for model-matching chains, the shared **VoxelC Full-Stack Checklist**, rule blocks, and brief templates.
 
 ### Default Gear: **Whole-Brain 3-Seat (`Whole-Brain`, Recommended)**
-Every seat sees the full VoxelC stack (Architecture/Agent-DX, Algorithms/Allocators/Eviction, GPU SASS/Math, Host CPU/Cache/JVM/I/O, End-Player UX & ShaderPack SPI) with **zero "stay in your lane" blindfolds**, enabling cross-layer co-design differentiated by **action mandate (verb)**:
+Every seat sees the full VoxelC stack (Architecture/Agent-DX, Control Plane/Scheduling, Algorithms/Allocators, GPU Silicon/Temporal Signal, Host CPU/Pacing/I/O, End-Player UX/Lifecycle & ShaderPack SPI) with **zero "stay in your lane" blindfolds**, enabling cross-layer co-design differentiated by **action mandate (verb)**:
 
 | Seat Name | Role Type | Default Model Profile | Action Mandate (Verb) |
 | :--- | :--- | :--- | :--- |
 | **`fact-checker`** | Round-0 Utility | `Carbon Medium` *(fallback `Neon Med`)* | Extracts **opinion-free** literal codebase & `./conductor/*.md` facts into `<SCRATCH_DIR>/fact-checker-evidence.md` + 3-state `ACTIVE.md` scan. Sleeps unless summoned for fact arbitration. |
 | **`solver-pragmatic`** | Whole-Brain 1 | `Neon Extra` / `Neon High` | **Build the cleanest cross-layer grounded solution** reusing current codebase/classpath libraries and established paradigms; verify key byte/register/complexity bounds in `<SCRATCH_DIR>`. |
 | **`solver-ambitious`** | Whole-Brain 2 | `Claude Opus High` | **Challenge hidden premises for 10× leverage** — ask which assumption or whole layer can be deleted, fused, or redesigned across Java + Slang + I/O without breaking core player/ShaderPack invariants. |
-| **`red-team`** | Adversarial Falsifier | `Carbon High` | **Break both proposals empirically** (never advocates a pet solution): write counterexample scripts, hunt eviction deadlocks, VGPR/LocalMem/CAS cliffs, GC/PCIe spikes, **and explicitly audit Player UX (`1% low` / 8 GB VRAM) and ShaderPack SPI lock-in**. |
+| **`red-team`** | Adversarial Falsifier | `Carbon High` | **Break both proposals empirically** (never advocates a pet solution): write counterexample scripts, probe control-loop/scheduling oscillation and eviction deadlocks, VGPR/LocalMem/cross-vendor cliffs, pacing/GC/PCIe spikes, **and explicitly audit Player UX (`1% low` / VRAM / lifecycle chaos) and ShaderPack SPI lock-in**. |
 | **`scribe`** | Phase-5 Utility | `Hydrogen High` / `Medium` | Spawned ONLY after user ruling to execute confirmed writes to `conductor/decisions/**`, 1-line `architecture-paradigms.md` promotions, and confirmed track syncs. |
 
 ### Optional Specialist Gears *(offer when topic warrants)*
 - **Focused Specialist (2--3 seats)**: Narrow single-subsystem, pure-shader, or ShaderPack-SPI-only deep dive (pick from `arch-agent`, `ds-algo`, `gpu-math`, `host-perf`, `product-dx` in `seat-charters.md`).
-- **Deep-5 Specialist (5 seats)**: Legacy 5-seat orthogonal audit when the user explicitly requests separate domain verdicts across all 9 dimensions.
+- **Deep-5 Specialist (5 seats)**: Legacy 5-seat orthogonal audit when the user explicitly requests separate domain verdicts across all full-stack axes.
 
 ---
 
@@ -81,7 +81,7 @@ Every seat sees the full VoxelC stack (Architecture/Agent-DX, Algorithms/Allocat
 2. **Targeted Cross-Examination (Rounds $2 \dots X$)**:
    - If Round 1 converges cleanly with no hidden tension, skip directly to Phase 3.
    - Otherwise, post a neutral Round $r$ moderator prompt `@mention`ing **only the seats needed for the clash** (plus `@fact-checker` only for factual verification). **CRITICAL SEQ-BRIDGE RULE**: Because blind Round-1 seats slept from their own post `seq`, always list the exact `#seq` numbers of all peer posts they must inspect so awakened seats fetch them directly via `read_board(seqs=[...])`. Unmentioned seats stay asleep (`0` tokens).
-   - **Moderator Lenses**: Guard against additive wish-list creep (prefer deleting/simplifying over stacking layers); demand scratchpad verification for decisive bounds or register claims; mark uncalibrated runtime estimates `Provisional`.
+   - **Moderator Lenses**: Guard against additive wish-list creep (prefer deleting/simplifying over stacking layers); when control loops or stateful queues are involved, prefer unifying scattered controllers/watermarks over stacking another local cap or cooldown; demand scratchpad verification for decisive bounds or register claims; mark uncalibrated runtime estimates `Provisional`.
    - Never exceed round $X$; surface unresolved value trade-offs directly to the user in Phase 3.
 
 ### Phase 3 — Anti-Sycophancy Synthesis Report ("禁止和稀泥")
@@ -89,7 +89,7 @@ Every seat sees the full VoxelC stack (Architecture/Agent-DX, Algorithms/Allocat
 Present a crisp decision report:
 
 1. **代码基线与旧决策体检 (`Grounding & Ledger Status`)**: Key repo/`./conductor/*.md` facts + exact `[DEC-*]` IDs flagged `[KILL_SWITCH_HIT]`, `[PARTIALLY_STALE]`, or `[GRADUATED_TO_CI]`.
-2. **全栈硬约束覆盖核验 (`9-Dimension Invariant Audit`)**: Concise status confirming Architecture/Agent-DX, Algo/Eviction, GPU SASS/Math, Host CPU/Cache/JVM/I/O, Player UX, and ShaderPack DX were all checked (highlighting any genuine Player-vs-ShaderPack tension openly).
+2. **全栈约束覆盖核验 (`Full-Stack Audit`)**: Confirm all hard invariants hold, summarize only the design lenses touched by `<TOPIC>` (skip untouched lenses cleanly without filler), and expose any genuine Player-vs-ShaderPack tension openly.
 3. **方案权衡对比表 (`Pragmatic vs. Ambitious / Hybrid Options`)**: Clear table of what each option wins, sacrifices, and requires.
 4. **红队/异议尖锐原声摘录 (`Sharp Dissent Quotes`)**: Verbatim quote of the 1--2 sharpest falsification warnings (attributed by seat & model), never smoothed over.
 5. **Ruling & Handoff Prompt**: Ask the user for their directional call (or Phase-4 Q&A / one-shot `q-blind` verification first), confirmation on any flagged `[DEC-*]` cleanups, and whether to sync settled tactics into `./conductor/tracks/<track_id>/spec.md`.

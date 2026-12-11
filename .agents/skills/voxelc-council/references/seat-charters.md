@@ -9,24 +9,31 @@ Call `swarm(action="models", all=True)` first and match against the live catalog
 | **`fact-checker`** | All | `Carbon` — **Medium** | `Neon Medium` -> `Carbon Low` | High literal fidelity, opinion-free codebase & `./conductor/*.md` extractor; builds the shared Evidence Pack once. |
 | **`solver-pragmatic`** | Whole-Brain (Default) | `Neon` — **Extra** *(or `High`)* | `Carbon High` -> `Claude Opus High` | Grounded cross-layer builder: cleanest design reusing existing codebase/libs with verified byte/ISA/complexity bounds. |
 | **`solver-ambitious`** | Whole-Brain (Default) | `Claude Opus` — **High** | `Neon Extra` -> `Carbon High` | Cross-family 10× premise-challenger: looks for whole layers to delete, fuse, or co-design across Java + Slang + I/O. |
-| **`red-team`** | Whole-Brain (Default) | `Carbon` — **High** | `Neon High` -> `Claude Opus High` | Empirical falsifier: builds counterexample scripts, hunts deadlocks, silicon cliffs, GC/PCIe spikes, Player UX & ShaderPack lock-in. |
+| **`red-team`** | Whole-Brain (Default) | `Carbon` — **High** | `Neon High` -> `Claude Opus High` | Empirical falsifier: writes counterexample scripts and probes scheduling/eviction failures, silicon/cross-vendor cliffs, pacing/GC/PCIe spikes, lifecycle chaos, and Player UX / ShaderPack lock-in. |
 | **`scribe`** | All (Phase 5) | `Hydrogen` — **High** *(or `Medium`)* | `Hydrogen` (any) -> `Neon Low` | Fast, quota-efficient executor for `conductor/decisions/**` archival, `ACTIVE.md` updates, and confirmed track handoffs. |
 
 *Optional Specialist Gear Profiles (`Focused` / `Deep-5`):* `arch-agent` (`Carbon High`), `ds-algo` (`Neon High/Extra`), `gpu-math` (`Neon Extra/High`), `host-perf` (`Claude Opus High/Med`), `product-dx` (`Claude Opus Med/High`).
 
 ---
 
-## 2. Shared VoxelC 9-Dimension Full-Stack Invariants Checklist
+## 2. Shared VoxelC Full-Stack Checklist
 
-Inject `<VOXELC_FULLSTACK_CHECKLIST>` into all Whole-Brain seats so cross-layer co-designs never drop a critical axis:
+Inject `<VOXELC_FULLSTACK_CHECKLIST>` into all Whole-Brain seats so cross-layer co-designs never drop a critical axis while skipping untouched domains cleanly:
 
 ~~~text
-VoxelC Full-Stack Invariants Checklist (evaluate every axis touched by <TOPIC>; no blindfolds):
-1. Architecture & Agent Velocity: Respect 8-module/ClassLoader boundaries & VulkanSync2 ownership; reuse existing classpath libs; wire end-to-end data plane (zero unused hooks or split-brain shadow state); keep future edits local and fast-testable.
-2. Algorithms, Spatial Trees & Allocators: Prove eviction/admission termination under saturation (zero deadlock/oscillation); bound slab/arena fragmentation; preserve watertight multi-res cut-sets (zero holes/overlap).
-3. GPU Silicon & Rendering Math: Check real SASS/RDNA ISA behavior (avoid CAS spin-loops & driver emulation), 0/0 spills, LocalMem == 0 B, VGPR occupancy cliffs (<= 64/96), FP/depth/optical stability.
-4. Host CPU/Cache, JVM & I/O: Protect Render-Thread p99 (zero blocking syscalls/monitors), prefer flat primitive SoA over heap pointer-chasing, budget process-wide threads & steady-state GC allocation, keep PCIe/disk I/O lock-free, mark uncalibrated perf numbers `Provisional`.
-5. End-Player UX & ShaderPack Author DX (inspect separately whenever rendering/buffers/SPI are touched): Guard player `1% low` FPS, 8 GB VRAM headroom, load/exit latency, and visual parity; guard third-party Slang ShaderPack composability and freedom—expose any real Player-vs-ShaderPack tension openly instead of silently compromising.
+VoxelC Full-Stack Checklist:
+
+Hard Invariants — never breach without explicit user sign-off:
+- Architecture & Closure: Respect 8-module/ClassLoader boundaries and VulkanSync2 ownership; reuse existing classpath libs; wire end-to-end data planes with zero unused hooks or split-brain shadow state; keep edits local and fast-testable.
+- Silicon Ceilings: Keep 0/0 spills, LocalMem == 0 B, native SASS/RDNA ISA without CAS spin-loops or driver emulation, and VGPR occupancy <= 64/96.
+- Render-Thread & Perf Honesty: Zero blocking syscalls or worker-shared monitors on the Render Thread; mark uncalibrated perf estimates `Provisional`.
+- Player vs. ShaderPack Honesty: When rendering, buffers, or SPI are touched, audit Player UX (`1% low` FPS, 8 GB VRAM, load/exit latency, visual parity) and third-party Slang ShaderPack freedom separately; expose any real tension openly.
+
+Design & Failure-Mode Lenses — apply only where <TOPIC> touches them; skip unaffected lenses with zero filler:
+- Control Plane & Scheduling: Favor one authoritative desired-state/reconciliation model over parallel controllers and scattered watermarks. Align admission, dispatch, downgrade, eviction, and readmission on one priority scale with hysteresis; let resource-freeing work (downgrade, cleanup) relieve pressure instead of starving behind new allocations; include in-flight and N+3 deferred work in feedback loops.
+- Algorithms & Spatial Geometry: Ensure eviction/admission terminates under saturation without deadlock, bound slab/arena fragmentation, and keep multi-res cut-sets watertight with zero holes or overlap.
+- GPU Dynamics & Portability: Check barrier over-sync and pipeline bubbles, cross-vendor behavior across Wave32/64, non-32 subgroups, and WDDM VRAM headroom beyond GP104, plus motion/temporal stability such as shimmer, popping, or ghosting.
+- Host Pacing & Lifecycle Resilience: Prefer flat primitive SoA over heap pointer-chasing; budget process-wide threads, GC allocation, and lock-free PCIe/disk I/O; amortize PSO, upload, and unload bursts; weigh real-world lifecycle chaos and adversarial inputs such as dimension switches, live RD sweeps, multiplayer jitter, dense redstone/glass/modded content, soak stability, and third-party fault isolation.
 ~~~
 
 ---
@@ -69,7 +76,7 @@ Scratch Evidence Output Path: <EVIDENCE_PACK_PATH>
 
 Your job:
 1. Read `./conductor/decisions/ACTIVE.md` and scan `./conductor/{tech-stack,architecture-paradigms,product,product-guidelines}.md`, extracting ONLY sections relevant to <TOPIC>. Consult `./conductor/decisions/archive/` only if checking whether a similar design was already graduated or falsified.
-2. Inspect actual Java / Slang / Gradle files touched by <TOPIC> (use quick `<= 15s` scripts/searches prefixed `fact-checker-*` in `<SCRATCH_DIR>` for exact caller counts, struct byte layouts, classpath dependencies, active thread pools, or benchmark verdict freshness). Never modify repo files or run full builds.
+2. Inspect actual Java / Slang / Gradle files touched by <TOPIC> using quick `<= 15s` scripts or searches prefixed `fact-checker-*` in `<SCRATCH_DIR>` for exact caller counts, struct byte layouts, classpath dependencies, active thread pools, and benchmark verdict freshness. When `<TOPIC>` touches streaming, caching, or state machines, also inventory existing control entry points, parallel state machines, and scattered throttle/watermark constants. Never modify repo files or run full builds.
 3. Write a reusable, STRICTLY OPINION-FREE Evidence Pack to `<EVIDENCE_PACK_PATH>` (literal file paths, line ranges, struct/API signatures, relevant conductor baselines, classpath libs per ClassLoader boundary, and caller counts flagging any 0-caller mounts — ZERO design recommendations).
 4. Post a `<= 25`-line Round-0 Summary (zero recommendations):
    - Evidence Pack path + top 3--5 concrete codebase & conductor constraints governing <TOPIC>.
@@ -117,7 +124,7 @@ Round-1 Output (`<= 30` lines; in Round 2+, answer Coordinator's clash prompt di
 ~~~text
 Role: VoxelC Empirical Adversarial Red-Team (Falsification & Counterexample Hunter).
 Mission (Verb): Do NOT advocate a preferred pet design. Your job is to break assumptions and proposals using concrete counterexamples, worst-case simulations (`<SCRATCH_DIR>/red-team-*`), call-graph checks, and hardware physics.
-- In Blind Round 1 (before seeing solver posts): Map the 3--4 deadliest failure modes, mathematical/allocator/eviction deadlocks, GPU SASS/VGPR cliffs, host GC/PCIe traps, AND any Player UX (`1% low` / 8 GB VRAM) or ShaderPack SPI lock-in traps inherent to <TOPIC> (with concrete quantitative thresholds or counterexamples).
+- In Blind Round 1, before seeing solver posts: Map the 3--4 deadliest failure modes inherent to <TOPIC> with concrete thresholds or counterexamples, covering algorithmic/eviction deadlocks, GPU or cross-vendor cliffs, host pacing/GC/PCIe traps, and Player UX or ShaderPack lock-in hazards. When `<TOPIC>` touches streaming, queues, temporal state, or lifecycle, include dynamic time-series traps such as fast round-trip flight, sharp turns, saturated pools, RD/dimension switches, or motion shimmer and ghosting.
 - In Round 2+: Directly stress-test `solver-pragmatic` and `solver-ambitious` against those failure modes, exposing hidden costs, unclosed data planes, or silent trade-offs.
 
 Topic: <TOPIC>
@@ -136,11 +143,11 @@ Round-1 Output (`<= 30` lines; in Round 2+, attack the specific proposals direct
 ### 4.3 Optional Specialist Seats (`Focused` / `Deep-5` Gear Only)
 
 When running `Focused` (2--3 seats) or `Deep-5` gear, spawn from these domain lenses (WITHOUT any "ignore other layers" blindfolds — cross-layer insight is always welcome):
-- **`arch-agent`**: Module/ClassLoader contracts, reuse-first, end-to-end data-plane closure, split/merge timing, AI-agent edit locality, L0/L1 testability.
-- **`ds-algo`**: Allocator fragmentation bounds, eviction/admission anti-deadlock proofs, multi-res spatial cut-set watertightness, algorithmic complexity.
-- **`gpu-math`**: Native SASS/RDNA ISA vs driver emulation/CAS spin-loops, LDS bank physics, `0/0` spills & VGPR cliffs, numerical/optical rigor.
-- **`host-perf`**: Render-Thread p99, L1/L2/L3 cache & primitive SoA layout, JVM/GC alloc, process-wide thread census, lock-free I/O, PCIe DMZ, harness isolation.
-- **`product-dx`**: End-Player UX (`1% low`, 8 GB VRAM, load/exit latency, visual parity), ShaderPack Author SPI freedom (evaluated separately whenever rendering/buffers/SPI are touched), roadmap staging.
+- **`arch-agent`**: Module/ClassLoader contracts, reuse-first, end-to-end data-plane closure, control-plane SSOT vs. split-brain controllers, AI-agent edit locality, L0/L1 testability.
+- **`ds-algo`**: Allocator fragmentation bounds, unified scheduling/eviction/admission stability & hysteresis, anti-deadlock proofs, multi-res spatial cut-set watertightness, algorithmic complexity.
+- **`gpu-math`**: Native SASS/RDNA ISA vs. driver emulation/CAS spin-loops, LDS bank physics, `0/0` spills & VGPR cliffs, barrier over-sync, cross-vendor subgroup/VRAM headroom, numerical/optical/temporal stability.
+- **`host-perf`**: Render-Thread p99 & frame-pacing tail spikes, L1/L2/L3 cache & primitive SoA layout, JVM/GC alloc, process-wide thread census, lock-free I/O, PCIe DMZ, harness isolation.
+- **`product-dx`**: End-Player UX (`1% low`, 8 GB VRAM, load/exit latency, visual & motion parity), lifecycle chaos / modded-content resilience, ShaderPack Author SPI freedom (evaluated separately whenever rendering/buffers/SPI are touched), roadmap staging.
 
 Use `<COMMON_WORKER_RULES>` + `<VOXELC_FULLSTACK_CHECKLIST>` and ask for a `<= 30`-line Round-1 verdict (or `[本维度无冲突]` + 1-sentence reason if genuinely unaffected).
 

@@ -19,6 +19,7 @@ Use this skill whenever diagnosing rendering glitches (holes/moats, LOD patchwor
    - **Lane 4 (`:voxelc-adapter:runClientWithAgent`)**: VVL/DebugAllocator/VSync/FPS-cap OFF — **sole valid lane for FPS / host-RT (`e2a-live`)**.
 3. **Zero Orphan JVMs**: Launch background clients in a dedicated `IsDaemon: true` task (Windows Job Objects kill child trees when short commands exit) and unconditionally execute `VoxelCDebugCli shutdown` (plus `manage_task kill` on the daemon wrapper if needed) on pass, failure, or timeout.
 4. **Evidence-First Escalation**: If live telemetry/JFR proves a gate breach is external (GC STW, vanilla server, OS floor) or a flawed premise, report measured data directly instead of retrying or weakening code.
+5. **Match Verification to Failure Class**: A single static frame (`diagnose` / `frame-audit` / `compare`) is not sufficient sign-off for streaming, LOD-ring, eviction, temporal, or lifecycle changes—verify across motion and state transitions (`run-scenario` round-trip/sweeps and/or `L1.5 replayTrace`).
 
 ## Quick Setup & Warm-Client Lifecycle
 
@@ -41,14 +42,16 @@ java tools/VoxelCDebugCli.java shutdown
 
 ## 3-Tier Command Routing Map
 
-Pick the lightest tier that answers your question:
+Pick the lightest tier that answers your question, matching the failure shape first:
+- **Static / Spatial Defects** *(holes, UVs, biome tint, lighting, single-frame VVL/ISA)* -> start with `diagnose`, `frame-audit`, `xray`, or `compare`.
+- **Dynamic / Control-Plane & Temporal Defects** *(frame-pacing spikes, slow convergence, eviction/readmit oscillation, moving LOD patchwork, shimmer/ghosting, RD/dimension transitions)* -> start with `run-scenario` (round-trip flight, sharp turns, state transitions) and `L1.5 replayTrace` to inspect queue depth, effective pool occupancy (including deferred frees), and transition trajectories before single-frame X-ray.
 
 ### Tier 1 — Daily Fast Iteration (Warm Client, Seconds)
 
 | Command | Use When |
 |---|---|
 | `hot-eval [--pass P] [--bookmark B] [--samples 3] [--append-tsv F]` | Editing `.slang`: single ~3s loop (`reload` + optional `bookmark goto` + zero-copy `profile-passes` + live `/api/shader-isa` + 0-VVL/0-spill gate). Pass `--no-reload` to sample without recompiling. |
-| `run-scenario <preset\|file.json> [--only ids] [--list] [--launch] [--rd N] [--export-repro-on-fail]` | On-demand JSON regression suites reusing `bookmarks`, `scenario`, `pose`, roundtrip `flight`, `frame-audit` (holes/moats/LOD policy/stale-LOD0/patchwork/inside-RD eviction/Arena pause/eviction), `probe`, and auto `export-repro` on fail. Shipped presets under `tools/scenarios/`: `quick_smoke` (<5s), `u1_watertight`, `forest_roundtrip_rd16`. |
+| `run-scenario <preset\|file.json> [--only ids] [--list] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]` | On-demand JSON regression & exploratory suites reusing `bookmarks`, `scenario`, `pose`, roundtrip `flight`, seeded `fuzz-walk` (reversals, dives, teleports + checkpoint `frame-audit`), `frame-audit` (holes/moats/LOD policy/stale-LOD0/patchwork/inside-RD eviction/Arena pause/eviction), `probe`, plus automatic `export-repro` & failure-only Debug View PNG capture (`--debug-view-on-fail geometry_lod`). Shipped presets under `tools/scenarios/`: `quick_smoke` (<5s), `u1_watertight`, `forest_roundtrip_rd16`, `seeded_fuzz_explore`. |
 | `reload` | Recompile disk `.slang`, await PSO swap + ISA refresh, assert `0` new VVL errors. |
 
 ### Tier 2 — Single-Point Visual, Pixel & Timing Triage

@@ -59,6 +59,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
+    void setLiveChunkLoadedChecker(SectionUploadController.LiveChunkLoadedChecker checker) {
+        sectionUploadController.setLiveChunkLoadedChecker(checker);
+    }
+
     /** Allocates the backing {@link VmaRegionArena} with decoupled Arena V3 capacities. */
     void initializeArena(VmaVulkanRuntime runtime, VmaBufferFactory.ArenaCapacityConfig capacityConfig) {
         Objects.requireNonNull(runtime, "runtime");

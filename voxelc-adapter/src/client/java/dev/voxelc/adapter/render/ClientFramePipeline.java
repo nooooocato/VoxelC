@@ -215,6 +215,11 @@ public final class ClientFramePipeline implements AutoCloseable {
             this.streamDriver.onSectionDropped(sx, sy, sz);
             this.horizonStreamer.onSectionDropped(sx, sy, sz);
         });
+        this.gpuSession.setLiveChunkLoadedChecker((cx, cz) -> {
+            Minecraft mc = safeMinecraft();
+            return mc != null && mc.level != null
+                    && mc.level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false) != null;
+        });
         this.gpuSession.setStreamingOutcomeListeners(
                 (sx, sy, sz, lod, uploaded, empty) -> {
                     this.streamDriver.onSectionUploadOutcome(sx, sy, sz, lod, uploaded, empty);

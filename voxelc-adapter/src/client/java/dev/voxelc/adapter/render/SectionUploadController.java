@@ -45,9 +45,16 @@ final class SectionUploadController {
         void onSectionUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty);
     }
 
+    /** Predicate checking whether chunk column {@code (chunkX, chunkZ)} is currently live-loaded in Vanilla. */
+    @FunctionalInterface
+    interface LiveChunkLoadedChecker {
+        boolean isLiveChunkLoaded(int chunkX, int chunkZ);
+    }
+
     private final SectionCompileHooks sectionCompileHooks;
     private final TransientBlockRemovalNotifier transientBlockRemovalNotifier;
     private volatile SectionUploadOutcomeListener uploadOutcomeListener;
+    private volatile LiveChunkLoadedChecker liveChunkLoadedChecker = (_, _) -> true;
     private boolean loggedFirstSectionUpload;
     private long failedUploadCount;
 
@@ -80,6 +87,10 @@ final class SectionUploadController {
 
     void setUploadOutcomeListener(SectionUploadOutcomeListener listener) {
         this.uploadOutcomeListener = listener;
+    }
+
+    void setLiveChunkLoadedChecker(LiveChunkLoadedChecker checker) {
+        this.liveChunkLoadedChecker = checker != null ? checker : (_, _) -> true;
     }
 
     void resetFirstUploadLog() {
@@ -271,10 +282,13 @@ final class SectionUploadController {
                 new VmaRegionArena.SectionKey(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long sectionNode = SectionPos.asLong(sec.sectionX(), sec.sectionY(), sec.sectionZ());
         long compileStartNanos = sec.compileStartNanos();
-        // Never allow a VCLOD_CACHE horizon proxy to overwrite live LOD 0.
+        // Never allow a VCLOD_CACHE horizon proxy to overwrite a currently live-loaded LOD 0 chunk,
+        // while allowing unloaded-chunk downgrades (LOD 0 -> LOD >= 1) to replace stale LOD 0 slots
+        // and immediately reclaim Stream 1 GENERAL_QUADS and LightGrid memory.
         if (packed.lodLevel() > 0 && sec.sourceKind() == SectionSourceKind.VCLOD_CACHE) {
             int existingSlot = arena.findSectionSlot(sec.sectionX(), sec.sectionY(), sec.sectionZ());
-            if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0) {
+            if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0
+                    && liveChunkLoadedChecker.isLiveChunkLoaded(sec.sectionX(), sec.sectionZ())) {
                 notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, true, false);
                 return false;
             }

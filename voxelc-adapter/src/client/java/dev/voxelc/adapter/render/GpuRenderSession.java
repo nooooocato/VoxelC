@@ -373,6 +373,10 @@ public final class GpuRenderSession implements AutoCloseable {
         sectionResidency.setStreamingOutcomeListeners(uploadListener, evictionListener);
     }
 
+    void setLiveChunkLoadedChecker(SectionUploadController.LiveChunkLoadedChecker checker) {
+        sectionResidency.setLiveChunkLoadedChecker(checker);
+    }
+
     boolean isArenaReady() {
         return sectionResidency.isReady() && runtime != null && !closed;
     }

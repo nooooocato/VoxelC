@@ -347,4 +347,72 @@ final class SectionUploadControllerTest {
             assertEquals(0, removals.size(), "Zero compileStartNanos must never trigger transient block removal");
         }
     }
+
+    @Test
+    void unloadedVclodCacheDowngradesStaleLod0WhenLiveChunkIsUnloadedWhileProtectingLiveChunks() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean liveLoaded = new java.util.concurrent.atomic.AtomicBoolean(true);
+        SectionUploadController controller = new SectionUploadController(
+                new dev.voxelc.adapter.world.SectionCompileHooks(),
+                (_, _) -> {});
+        controller.setLiveChunkLoadedChecker((cx, cz) -> liveLoaded.get());
+
+        SubchunkExtractor.SubchunkSource solidSource = new SubchunkExtractor.SubchunkSource() {
+            @Override public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return (x == 1 && y == 4 && z == 1)
+                        ? SubchunkExtractor.BlockClassification.SOLID
+                        : SubchunkExtractor.BlockClassification.AIR;
+            }
+            @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
+            @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
+            }
+            @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return List.of();
+            }
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                return false;
+            }
+        };
+        int[] palette = new int[256];
+        Arrays.fill(palette, 0xFFFFFFFF);
+        var lod1Sec = new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
+                1, new int[]{0x00000001, 0x00000002}, 1, new int[]{0xFFFFFFFF}, 1, 0, (byte) 0xF0,
+                (short) 0x7FFF, dev.voxelc.core.lod.Stream1QuadList.EMPTY);
+        var lod1Payload = dev.voxelc.adapter.world.BackgroundSectionPacker.packMacroSection(
+                lod1Sec, (short) 0x7FFF, (byte) 0xF0);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 64, 8);
+             TerrainCoordinator coordinator = new TerrainCoordinator(1, 1024L * 1024L, 16)) {
+            coordinator.enqueueSectionSync(8, 16, 0, 0L, () -> SubchunkExtractor.extract(solidSource, palette));
+            assertTrue(controller.uploadCompletedSectionForTest(arena, coordinator.pollSyncUpload(), 8, 0, 1L));
+            assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+
+            // While chunk is live-loaded, VCLOD_CACHE must NOT overwrite LOD 0.
+            coordinator.enqueuePackedSection(
+                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
+            TerrainCoordinator.CompletedSection blockedSec = null;
+            for (int i = 0; i < 100 && blockedSec == null; i++) {
+                blockedSec = coordinator.pollPriorityUpload();
+                if (blockedSec == null) Thread.sleep(5);
+            }
+            assertFalse(controller.uploadCompletedSectionForTest(arena, blockedSec, 8, 0, 2L),
+                    "Live-loaded LOD 0 chunk must never be overwritten by VCLOD_CACHE");
+            assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+
+            // Once chunk unloads from ClientChunkCache, VCLOD_CACHE MUST overwrite stale LOD 0 with LOD 1!
+            liveLoaded.set(false);
+            coordinator.enqueuePackedSection(
+                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
+            TerrainCoordinator.CompletedSection unloadSec = null;
+            for (int i = 0; i < 100 && unloadSec == null; i++) {
+                unloadSec = coordinator.pollPriorityUpload();
+                if (unloadSec == null) Thread.sleep(5);
+            }
+            assertTrue(controller.uploadCompletedSectionForTest(arena, unloadSec, 8, -20, 3L),
+                    "Unloaded chunk's VCLOD_CACHE downgrade must overwrite stale LOD 0 to reclaim GENERAL_QUADS/LightGrid");
+            assertEquals(1, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+        }
+    }
 }

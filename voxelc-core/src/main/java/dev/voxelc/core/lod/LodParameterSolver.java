@@ -2,6 +2,7 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.LodPreset;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 
 /**
@@ -62,6 +63,26 @@ public final class LodParameterSolver {
                 solveMicroFocalScale(config, viewportHeight, absProjM11) / REFERENCE_MICRO_SCALE,
                 FrameUniformsLayout.MIN_LOD_FOCAL_GAIN,
                 FrameUniformsLayout.MAX_LOD_FOCAL_GAIN);
+    }
+
+    /**
+     * Resolves effective live {@code LOD 0} radius in chunks ({@code R_live}).
+     * {@code K3c}: {@code liveLod0MaxRadius = 16c} is strictly opt-in under {@link LodPreset#PERFORMANCE} ONLY.
+     */
+    public static int solveEffectiveLiveLod0RadiusChunks(ConfigTable config, int vanillaRdChunks) {
+        int clampedRd = Math.max(2, vanillaRdChunks);
+        if (config != null) {
+            int maxCap = LodPreset.fromOrdinal(config.getInt(ConfigKey.LOD_PRESET)).liveLod0MaxRadiusChunks();
+            if (maxCap > 0) {
+                return Math.min(clampedRd, maxCap);
+            }
+        }
+        return clampedRd;
+    }
+
+    /** Resolves effective live {@code LOD 0} radius in blocks ({@code R_live = chunks * 16}). */
+    public static int solveEffectiveLiveLod0RadiusBlocks(ConfigTable config, int vanillaRdChunks) {
+        return solveEffectiveLiveLod0RadiusChunks(config, vanillaRdChunks) * 16;
     }
 
     /** Returns clamped Tier A {@code VkSamplerCreateInfo.mipLodBias} from {@code config}. */

@@ -666,7 +666,7 @@ public struct FrameUniforms
     public uint4 binAndDebug;
     public float4 timingAndClip;
     public uint4 hiZParams;
-    public uint4 tuningParams;   // x = microMaxPixels | (activeSectionSlotCap << 8), y = microCutoutMaxPixels, z = lodFocalGain, w = cutoutLodFlags[31:24]
+    public uint4 tuningParams;   // x = microMaxPixels | (activeSectionSlotCap << 8), y = microCutoutMaxPixels, z = lodFocalGain, w = liveLod0RadiusBlocks[15:0] | ditherHalfBand[23:16] | cutoutLodFlags[31:24]
     public float4x4 prevCamRelViewProj;
 };
 
@@ -724,6 +724,14 @@ public uint decodeCutoutLodFlagsWord(uint tuningParamsW)
     return (tuningParamsW >> 24u) & 0xFFu;
 }
 
+// Decodes live LOD 0 radius R_live (blocks) from tuningParams.w[15:0]; falls back to maxFrustumDist when 0.
+[ForceInline]
+public float decodeLiveLod0RadiusWord(uint tuningParamsW, float fallbackMaxDistBlocks)
+{
+    let raw = tuningParamsW & 0xFFFFu;
+    return raw > 0u ? float(raw) : fallbackMaxDistBlocks;
+}
+
 public static const float MICRO_FOCAL_SCALE_REF = 1028.3 / 1.5;
 
 [ForceInline]
@@ -768,6 +776,12 @@ public uint decodeActiveSectionSlotCap(FrameUniforms frame)
 public uint decodeFrameCutoutLodFlags(FrameUniforms frame)
 {
     return decodeCutoutLodFlagsWord(frame.tuningParams.w);
+}
+
+// Canonical FrameUniforms.tuningParams.w live LOD 0 radius R_live (blocks) decoder.
+public float decodeFrameLiveLod0Radius(FrameUniforms frame)
+{
+    return decodeLiveLod0RadiusWord(frame.tuningParams.w, frame.camFracAndMaxDist.w);
 }
 
 // Canonical FrameUniforms.tuningParams.z FOV/Spyglass focal-length LOD gain (1.0 at 70 deg FOV).

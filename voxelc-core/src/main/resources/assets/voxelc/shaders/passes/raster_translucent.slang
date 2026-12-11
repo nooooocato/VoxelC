@@ -106,7 +106,9 @@ float4 shadeKBufferQuad(
     uint quarterIdx,
     int layerSlot,
     uint2 pixelCoord,
-    out bool isDynamicOut)
+    out bool isDynamicOut,
+    out bool isStaticWaterOut,
+    out float waterDistOut)
 {
     let payload40 = unpackRasterPayload40(uRasterQuads[quadIdx]);
     let invH0 = uRasterQuads[quadIdx].invH_row0;
@@ -116,6 +118,8 @@ float4 shadeKBufferQuad(
     let resolved = resolveGeneralQuadForPrim(payload40);
     let gq = resolved.gq;
     isDynamicOut = resolved.isDynamic;
+    isStaticWaterOut = false;
+    waterDistOut = 0.0;
 
     float2 duvDx;
     float2 duvDy;
@@ -136,14 +140,17 @@ float4 shadeKBufferQuad(
     let alphaCutoff = cutoffMode == ALPHA_CUTOFF_NONE
         ? 0.0
         : (cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5);
+    let camRelPos = resolved.originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y;
     GeneralQuadPixelInput pixel = {
         uv,
         duvDx,
         duvDy,
-        resolved.originCamRel + gq.edgeU * uv.x + gq.edgeV * uv.y,
+        camRelPos,
         gq.origin + gq.edgeU * uv.x + gq.edgeV * uv.y
     };
     let matBinding = resolveGeneralMaterialBinding(gq, uMaterials);
+    isStaticWaterOut = !resolved.isDynamic && (matBinding.pbrClass == MAT_CLASS_WATER);
+    waterDistOut = length(camRelPos);
     var shaded = shadeGeneralQuadPixelCore(
         resolved,
         pixel,
@@ -401,7 +408,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
 
         var accum = uOutColor[pixelCoord];
-        var frontDepth = (sbLocal == 0u) ? tileDepth0 : tileDepth1;
+        let bgDepth = (sbLocal == 0u) ? tileDepth0 : tileDepth1;
+        var frontDepth = bgDepth;
         if (hasTrans)
         {
             for (int s = 3; s >= 0; --s)
@@ -417,7 +425,24 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     cloudColorBits = 0u;
                 }
                 bool isDynamicLayer = false;
-                let src = shadeKBufferQuad(quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer);
+                bool isStaticWater = false;
+                float waterDist = 0.0;
+                var src = shadeKBufferQuad(quadIdx, quarterIdx, s, pixelCoord, isDynamicLayer, isStaticWater, waterDist);
+                if (isStaticWater)
+                {
+                    let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
+                    let gain = max(decodeFrameLodFocalGain(uFrame), 1.0e-2);
+                    let waterRevZ = g_KDepth[s][quarterIdx];
+                    let rayThickness = (bgDepth <= 1.0e-6)
+                        ? 16.0
+                        : clamp(waterDist * (waterRevZ / max(bgDepth, 1.0e-6) - 1.0), 0.0, 32.0);
+                    let nearRamp = smoothstep(0.5 * rLive, 0.92 * rLive, waterDist * rcp(gain));
+                    let frontierClamp = smoothstep(0.90 * rLive, rLive, waterDist);
+                    let wRefract = 1.0 - max(nearRamp, frontierClamp);
+                    let seabedAtten = exp(-0.22 * rayThickness);
+                    let convergedRgb = 0.74 * src.rgb + (0.26 * seabedAtten) * accum.rgb;
+                    src = float4(lerp(convergedRgb, src.rgb, wRefract), lerp(1.0, src.a, wRefract));
+                }
                 accum = blendSrcOver(accum, src);
                 if (src.a >= 0.5 && isDynamicLayer)
                 {
@@ -430,7 +455,7 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             accum = blendSrcOver(accum, unpackUnorm4x8Bits(cloudColorBits));
         }
         uOutColor[pixelCoord] = accum;
-        if (frontDepth > ((sbLocal == 0u) ? tileDepth0 : tileDepth1))
+        if (frontDepth > bgDepth)
         {
             uOutDepth[pixelCoord] = frontDepth;
         }

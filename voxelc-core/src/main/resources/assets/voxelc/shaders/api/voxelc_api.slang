@@ -7,6 +7,7 @@ __exported import common.visibility;
 __exported import common.packing;
 __exported import common.quad_math;
 __exported import common.light_sampling;
+import common.chain_lod;
 import common.frame_bindings;
 
 // ============================================================================
@@ -88,6 +89,17 @@ public float2 voxelcSampleSmoothLight(
         sectionLocalPos,
         normal,
         minBlockEmit);
+}
+
+/// Evaluates the clamped Band-1 live detail factor {@code [0..1]} for wind/POM effects
+/// using {@code min(fadeEndMeters * lodFocalGain, 0.85 * R_live)}.
+public float voxelcEvalLiveDetailFactor(float dist, float fadeEndMeters = 96.0)
+{
+    return evalLiveDetailFactor(
+        dist,
+        decodeFrameLodFocalGain(uFrame),
+        decodeFrameLiveLod0Radius(uFrame),
+        fadeEndMeters);
 }
 
 // ----------------------------------------------------------------------------

@@ -14,6 +14,7 @@ public struct GeneralMaterialBinding
 {
     public uint texHandle;
     public uint animSlot;
+    public uint pbrClass;
 };
 
 public GeneralMaterialBinding resolveGeneralMaterialBinding(
@@ -25,11 +26,13 @@ public GeneralMaterialBinding resolveGeneralMaterialBinding(
     {
         b.texHandle = packTierBHandle((q.packedMeta >> 16u) & 0xFFFFu);
         b.animSlot = 0u;
+        b.pbrClass = 0u;
         return b;
     }
     let mat = materials[(q.packedMeta >> 16u) & 0xFFFFu];
     b.texHandle = mat.colorTexHandle;
     b.animSlot = getMaterialAnimSlot(mat);
+    b.pbrClass = getMaterialPbrClass(mat);
     return b;
 }
 

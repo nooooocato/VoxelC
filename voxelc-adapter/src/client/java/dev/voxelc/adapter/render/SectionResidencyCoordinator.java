@@ -269,7 +269,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, maxFrustumDist) + 2], while
         // reclaiming stale out-of-frustum / idle LOD 0 islands once past liveRdChunks + 2.
         int retentionDist = Math.max(liveRdChunks, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE)) + 2;
-        int maxLod0Dist = liveRdChunks > 0 ? liveRdChunks + 2 : retentionDist;
+        int maxLod0Dist = liveRdChunks > 0
+                ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
+                : retentionDist;
         int evicted = arena.evictOutOfRetentionWithGrace(
                 retentionDist,
                 retentionDist,

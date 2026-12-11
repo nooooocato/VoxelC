@@ -65,3 +65,40 @@ public float evalLodTransitionProb(float distSq, float elevGain, float centerDis
     let d1 = max(effectiveCenter + minHalfBand, effectiveCenter * kLodGlobalTuning.octaveRatio);
     return invDistSCurve(distSq, d0, d1);
 }
+
+// Clamps Band-1 optical curve endpoint strictly inside 0.85 * R_live so M3 converges to LOD 1 across RD = 2..32.
+[ForceInline]
+public float evalBand1ClampedEnd(float profileDist, float lodFocalGain, float liveRadiusBlocks)
+{
+    let gain = max(lodFocalGain, 1.0e-2);
+    let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
+    return min(profileDist * gain, rClamp);
+}
+
+// Clamped Band-1 Bayer 4x4 cutout holeFill4 [0..15] converging before 0.85 * R_live (0 under 10x zoom).
+public uint evalBand1HoleFill4(float distSq, float lodFocalGain, float liveRadiusBlocks)
+{
+    let gain = max(lodFocalGain, 1.0e-2);
+    let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
+    let d1 = evalBand1ClampedEnd(kLodGlobalTuning.foliageHoleBlurFarDist, gain, liveRadiusBlocks);
+    let nearBase = min(kLodGlobalTuning.foliageHoleBlurNearDist, 0.55 * rClamp);
+    let d0 = min(nearBase * gain, d1);
+    if (d1 <= d0 + 0.01)
+    {
+        return distSq >= d1 * d1 ? 15u : 0u;
+    }
+    let t = invDistSCurve(distSq, d0, d1);
+    return min(uint(t * 15.0 + 0.5), 15u);
+}
+
+// Clamped Band-1 optical detail attenuation factor in [0, 1] for wind / POM Shader Packs.
+public float evalLiveDetailFactor(
+    float dist,
+    float lodFocalGain,
+    float liveRadiusBlocks,
+    float fadeEndMeters = 96.0)
+{
+    let d1 = evalBand1ClampedEnd(max(fadeEndMeters, 2.0), lodFocalGain, liveRadiusBlocks);
+    let d0 = min(0.55 * d1, d1 - 1.0);
+    return 1.0 - smootherstep01((dist - d0) * rcp(max(d1 - d0, 1.0)));
+}

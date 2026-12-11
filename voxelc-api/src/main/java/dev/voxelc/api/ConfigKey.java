@@ -58,9 +58,11 @@ public enum ConfigKey {
             Kind.BOOL, 1, 0, 1, ReloadImpact.ARENA, Layers.STARTUP, false),
     HORIZON_MAX_DISTANCE("horizonMaxDistance", "render.horizonMaxDistance", Kind.INT, 256, 2, 2048,
             ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
-    LOD_PRESET("lodPreset", "lod.preset", Kind.INT, 1, 0, 3,
+    LOD_PRESET("lodPreset", "lod.preset", Kind.INT, 1, 0, 4,
             ReloadImpact.POLICY, Layers.RUNTIME, false),
     HORIZON_BACKEND_MODE("horizonBackendMode", "lod.horizonBackendMode", Kind.INT, 1, 0, 2,
+            ReloadImpact.POLICY, Layers.RUNTIME, false),
+    VEGETATION_QUALITY("vegetationQuality", "lod.vegetationQuality", Kind.INT, 1, 0, 2,
             ReloadImpact.POLICY, Layers.RUNTIME, false);
 
     public enum Kind { INT, FLOAT, BOOL, ENUM }

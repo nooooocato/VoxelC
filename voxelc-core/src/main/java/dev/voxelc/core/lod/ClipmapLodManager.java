@@ -81,7 +81,9 @@ public final class ClipmapLodManager {
             this.terrainMinY = observedTerrainMinY;
             this.terrainMaxY = observedTerrainMaxY;
         }
-        float vanillaRdBlocks = Math.max(0, vanillaRenderDistanceChunks) * 16.0f;
+        float vanillaRdBlocks = vanillaRenderDistanceChunks > 0
+                ? LodParameterSolver.solveEffectiveLiveLod0RadiusBlocks(config, vanillaRenderDistanceChunks)
+                : 0.0f;
         LodParameterSolver.solveClipmapRingRadiiBlocks(
                 config, viewportHeight, absProjM11, vanillaRdBlocks, ringRadiiBlocks);
     }

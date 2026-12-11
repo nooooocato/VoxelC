@@ -78,7 +78,7 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
             let lodFocalGain = decodeFrameLodFocalGain(frame);
             g_SectionElevGain = evalSectionLodElevGain(originCamRel) * lodFocalGain;
             g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(
-                meta, decodeFrameCutoutLodFlags(frame), bmin, bmax, lodFocalGain);
+                meta, decodeFrameCutoutLodFlags(frame), bmin, bmax, lodFocalGain, decodeFrameLiveLod0Radius(frame));
         }
     }
 }
@@ -160,6 +160,16 @@ void processStream1Quad(
     let totalSpan = uint2(1u, 1u);
     let canStretch = false;
     let hiZMode = uFrame.hiZParams.x;
+    let enableHoleFill = (renderLayer == RENDER_LAYER_CUTOUT)
+        && !isGeneralStructuralLattice(gq)
+        && !isGeneralEmissiveProtect(gq)
+        && ((decodeFrameCutoutLodFlags(uFrame) & CUTOUT_LOD_FLAG_ENABLED) != 0u);
+    let holeFill4 = enableHoleFill
+        ? evalBand1HoleFill4(
+            dot(baseOriginCamRel, baseOriginCamRel),
+            decodeFrameLodFocalGain(uFrame),
+            decodeFrameLiveLod0Radius(uFrame))
+        : 0u;
 
     if (tryCullQuadByHiZ(
             uFrame.hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40,
@@ -176,7 +186,8 @@ void processStream1Quad(
         payload40,
         renderLayer,
         materialId,
-        totalSpan);
+        totalSpan,
+        holeFill4);
 
     if (!setup.valid)
     {

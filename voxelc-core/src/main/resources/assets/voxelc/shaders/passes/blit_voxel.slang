@@ -327,7 +327,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
         d4Uv, d4Dx, d4Dy, variant.uvMin, variant.uvMax, true).rgb;
-    let isFloraSplat = (dir == 2u) & isQuadFloraSplat(q);
+    let isFloraSplat = (sectionLod > 0u) & (dir == 2u) & isQuadFloraSplat(q);
     if (uFrame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
@@ -343,12 +343,17 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         if (isFloraSplat)
         {
-            // Detail-preserving micro-contrast flora/overlay top-splat blend:
+            // Detail-preserving micro-contrast flora/overlay top-splat blend (K3c):
             // biomeRgba.rgb carries real meanLuma-baked surface/flora albedo; biomeRgba.a holds coverage w in [0, 0.75].
             let distSq = dot(camRelPos, camRelPos);
             let invDist = rsqrt(max(distSq, 1.0e-6));
-            let wDist = smoothstep(32.0, 96.0, distSq * invDist);
-            let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist);
+            let dEff = (distSq * invDist) * rcp(max(decodeFrameLodFocalGain(uFrame), 1.0e-2));
+            let rClamp = 0.85 * max(decodeFrameLiveLod0Radius(uFrame), 1.0);
+            let wDistStart = min(32.0, 0.50 * rClamp);
+            let wDistEnd = max(min(96.0, rClamp), wDistStart + 1.0);
+            let wDist = smoothstep(wDistStart, wDistEnd, dEff);
+            let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist)
+                * select(sectionLod > 0u, smoothstep(24.0, 64.0, dEff), 0.0);
             let texLuma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
             let microContrast = clamp(0.70 + 0.55 * texLuma, 0.75, 1.25);
             let baseTinted = select(matTintType != TINT_NONE, albedo * biomeRgba.rgb, albedo);

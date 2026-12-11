@@ -315,7 +315,8 @@ public QuadHomography finalizeClipQuadHomography(
     uint2 payload40,
     uint renderLayer,
     uint materialId,
-    uint2 chainSpan = uint2(1u, 1u))
+    uint2 chainSpan = uint2(1u, 1u),
+    uint cutoutHoleFill4 = 0u)
 {
     QuadHomography h;
     h.valid = false;
@@ -328,7 +329,7 @@ public QuadHomography finalizeClipQuadHomography(
     h.maxNdcZ = pre.maxNdcZ;
     h.primId = payload40.x;
     h.payloadHi8 = payload40.y & 0xFFu;
-    h.rasterFlags = packRasterFlags(renderLayer, isTriangle, materialId, chainSpan);
+    h.rasterFlags = packRasterFlags(renderLayer, isTriangle, materialId, chainSpan, cutoutHoleFill4);
     h.isTriangle = isTriangle;
     if (!pre.valid)
     {

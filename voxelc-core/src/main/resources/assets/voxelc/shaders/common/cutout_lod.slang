@@ -8,13 +8,15 @@ __exported import common.chain_lod;
 // Sidecar-free U2b Stream-1 optical survival cutoff helper driven by SectionMeta.reserved.xy
 // bucket prefix bounds [p0..p3] and kLodBucketHardMaxDistSq[4].
 
-// Conservative active Stream 1 loop upper bound from survival-sorted prefix bounds in SectionMeta.reserved.xy.
+// Conservative active Stream 1 loop upper bound from survival-sorted prefix bounds in SectionMeta.reserved.xy
+// clamped to <= 0.85 * R_live across RD = 2..32 with instant Spyglass focal restoration inside [0..0.85 * R_live].
 public uint resolveActiveGeneralQuadCount(
     SectionMeta meta,
     uint lodFlags,
     float3 bmin,
     float3 bmax,
-    float lodFocalGain = 1.0)
+    float lodFocalGain = 1.0,
+    float liveRadiusBlocks = 2048.0)
 {
     if (!sectionHasStream1Bounds(meta) || meta.generalQuadCount == 0u)
     {
@@ -26,11 +28,18 @@ public uint resolveActiveGeneralQuadCount(
         return meta.generalQuadCount;
     }
 
-    let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
-    let safeGain = max(lodFocalGain, 1e-2);
-    let secMinDistSq = dot(closestToCam, closestToCam) * rcp(safeGain * safeGain);
-
     let p0 = meta.reserved.x & 0xFFFFu;
+    let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
+    let rawDistSq = dot(closestToCam, closestToCam);
+    let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
+    if (rawDistSq > rClamp * rClamp)
+    {
+        return min(p0, meta.generalQuadCount);
+    }
+
+    let safeGain = max(lodFocalGain, 1e-2);
+    let secMinDistSq = rawDistSq * rcp(safeGain * safeGain);
+
     let p1 = (meta.reserved.x >> 16u) & 0xFFFFu;
     let p2 = meta.reserved.y & 0xFFFFu;
     let p3 = (meta.reserved.y >> 16u) & 0xFFFFu;

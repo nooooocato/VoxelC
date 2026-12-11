@@ -555,7 +555,7 @@ public final class GpuRenderSession implements AutoCloseable {
         writeFrameAndShadingUniformBuffers(
                 camFrame, prevHiZReprojScratch, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 ctx.elapsedSeconds(), maxWorkItems, effectiveHiZMode,
-                ctx.microMaxPixels(), ctx.microCutoutMaxPixels(), diffCompare);
+                ctx.microMaxPixels(), ctx.microCutoutMaxPixels(), liveRdChunks, diffCompare);
 
         HostGraphicsPort.SamplerImageHandles atlas = RenderpearlHandleUnwrapper.unwrapBlockAtlas();
         HostGraphicsPort.SamplerImageHandles lightmap = RenderpearlHandleUnwrapper.unwrapLightmap();
@@ -672,6 +672,7 @@ public final class GpuRenderSession implements AutoCloseable {
             int effectiveHiZMode,
             int microMaxPixels,
             int microCutoutMaxPixels,
+            int liveRdChunks,
             boolean diffCompare) {
         boolean disableVanillaRenderFog = !diffCompare
                 && config.getInt(ConfigKey.CLIPMAP_MAX_LOD) > 0
@@ -682,7 +683,7 @@ public final class GpuRenderSession implements AutoCloseable {
         RenderpearlCameraExtractor.writeWorldFrameUniforms(
                 camFrame, prevCamRelViewProj, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 elapsedSeconds, maxWorkItems, effectiveHiZMode, microMaxPixels, microCutoutMaxPixels,
-                frameUniformsBuf, 0);
+                liveRdChunks, frameUniformsBuf, 0);
         frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
 
         shadingUniformsBuf.clear();

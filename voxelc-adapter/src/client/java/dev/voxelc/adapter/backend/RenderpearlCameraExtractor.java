@@ -416,6 +416,29 @@ public final class RenderpearlCameraExtractor {
             ByteBuffer dst,
             int byteOffset
     ) {
+        writeWorldFrameUniforms(
+                frame, prevCamRelViewProj, config, activeSectionSlots, debugModeId, flags,
+                elapsedSeconds, maxWorkItemsPerBin, hiZMode, microMaxPixels, microCutoutMaxPixels,
+                0, dst, byteOffset);
+    }
+
+    /** Zero-allocation World {@code FrameUniforms} serializer with explicit live {@code RD} for Band-1 {@code R_live} clamping. */
+    public static void writeWorldFrameUniforms(
+            CapturedCameraFrame frame,
+            Matrix4f prevCamRelViewProj,
+            ConfigTable config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int hiZMode,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            int liveRdChunks,
+            ByteBuffer dst,
+            int byteOffset
+    ) {
         Objects.requireNonNull(frame, "frame");
         Objects.requireNonNull(config, "config");
 
@@ -454,7 +477,7 @@ public final class RenderpearlCameraExtractor {
                 hiZMode, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
                 FrameUniformsLayout.packMicroFocalScale(microFocalScale),
-                ConfigResolver.packCutoutLodParams(config),
+                ConfigResolver.packCutoutLodParams(config, liveRdChunks),
                 maxResidentSections);
     }
 

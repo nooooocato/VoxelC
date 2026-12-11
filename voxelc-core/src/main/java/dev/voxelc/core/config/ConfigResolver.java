@@ -4,6 +4,7 @@ import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.lod.LodParameterSolver;
 import java.util.Objects;
 
 /**
@@ -63,9 +64,19 @@ public final class ConfigResolver {
     }
 
     public static int packCutoutLodParams(ConfigTable config) {
-        int flags = Objects.requireNonNull(config, "config").getBool(ConfigKey.CUTOUT_LOD_ENABLED)
+        return packCutoutLodParams(config, 0);
+    }
+
+    /** Packs {@code liveLod0RadiusBlocks[15:0] | ditherHalfBand[23:16] | cutoutLodFlags[31:24]}. */
+    public static int packCutoutLodParams(ConfigTable config, int liveRdChunks) {
+        Objects.requireNonNull(config, "config");
+        int flags = config.getBool(ConfigKey.CUTOUT_LOD_ENABLED)
                 ? FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL : 0;
-        return ((FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS & 0xFF) << 16)
+        int liveRadiusBlocks = liveRdChunks > 0
+                ? Math.clamp(LodParameterSolver.solveEffectiveLiveLod0RadiusBlocks(config, liveRdChunks), 1, 0xFFFF)
+                : 0;
+        return (liveRadiusBlocks & 0xFFFF)
+                | ((FrameUniformsLayout.DEFAULT_DITHER_HALF_BAND_METERS & 0xFF) << 16)
                 | ((flags & 0xFF) << 24);
     }
 

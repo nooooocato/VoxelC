@@ -89,4 +89,41 @@ final class CutoutSpriteMaskHelperTest {
         org.junit.jupiter.api.Assertions.assertArrayEquals(
                 new int[]{13}, grouped.get("minecraft:block/stone_b"));
     }
+
+    @Test
+    void resolveMaskIdForOrientationUsesTransposedMaskForMinecraftCrossQuads() {
+        dev.voxelc.core.material.MacroMaskRegistry registry =
+                new dev.voxelc.core.material.MacroMaskRegistry();
+        // 16x16 upright flower sprite: top-center (x=4..11, y=0..7) solid, bottom/sides empty.
+        byte[] alpha = new byte[16 * 16];
+        for (int y = 0; y < 8; y++) {
+            for (int x = 4; x < 12; x++) {
+                alpha[y * 16 + x] = (byte) 0xFF;
+            }
+        }
+        int stdId = registry.registerOrGet("minecraft:block/oxeye_daisy", 2, 16, 16, alpha, false, 4, 1);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                stdId,
+                MinecraftSubchunkQuadCollector.resolveMaskIdForOrientation(
+                        registry, "minecraft:block/oxeye_daisy", CutoutSpriteMaskHelper.UvOrientation.IDENTITY, false));
+
+        int transId = MinecraftSubchunkQuadCollector.resolveMaskIdForOrientation(
+                registry, "minecraft:block/oxeye_daisy", CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED, false);
+        org.junit.jupiter.api.Assertions.assertTrue(transId > 0 && transId != stdId,
+                "TRANSPOSED cross-quads must receive a transposed macro mask rather than the un-transposed mask");
+        // In quadUv=(s=vertical V, t=horizontal U), top-center is (s=0.1, t=0.5) -> cell (cx=0, cy=2).
+        var transEntry = registry.getEntry(transId);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                dev.voxelc.core.layout.MacroMaskHeaderLayout.MaskClassification.OPAQUE,
+                transEntry.classifyCell(0, 2),
+                "Top-center of upright flower must be OPAQUE in transposed mask");
+        org.junit.jupiter.api.Assertions.assertEquals(
+                dev.voxelc.core.layout.MacroMaskHeaderLayout.MaskClassification.EMPTY,
+                transEntry.classifyCell(2, 0),
+                "Bottom-left empty corner must be EMPTY in transposed mask");
+        org.junit.jupiter.api.Assertions.assertEquals(
+                0,
+                MinecraftSubchunkQuadCollector.resolveMaskIdForOrientation(
+                        registry, "minecraft:block/oxeye_daisy", CutoutSpriteMaskHelper.UvOrientation.NONE, false));
+    }
 }

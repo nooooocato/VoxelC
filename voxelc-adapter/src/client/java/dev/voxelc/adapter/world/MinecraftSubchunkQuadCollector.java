@@ -216,17 +216,25 @@ final class MinecraftSubchunkQuadCollector {
             float euX = p1x - p0x, euY = p1y - p0y, euZ = p1z - p0z;
             float evX = p3x - p0x, evY = p3y - p0y, evZ = p3z - p0z;
             QuadDirection quadNormalDir = q.direction() != null ? fromMcDirection(q.direction()) : null;
-            // When cullface == null, orient axis-aligned BakedQuads outward using q.direction() so
-            // solid-backed overlay detection and backface culling agree with Minecraft's face normal.
-            if (dirHint == null && quadNormalDir != null) {
+            QuadDirection effectiveDirHint = resolveEffectiveCardinalHint(
+                    dirHint, quadNormalDir, euX, euY, euZ, evX, evY, evZ);
+            // Canonicalize winding BEFORE cutout-mask UV classification so Stream1QuadEncoder never
+            // flips edgeU<->edgeV (IDENTITY<->TRANSPOSED) after resolveCutoutMaskId has selected a mask.
+            QuadDirection orientDir = effectiveDirHint != null
+                    ? effectiveDirHint
+                    : (dirHint == null ? quadNormalDir : null);
+            if (orientDir != null) {
                 float nx = euY * evZ - euZ * evY;
                 float ny = euZ * evX - euX * evZ;
                 float nz = euX * evY - euY * evX;
-                float dot = nx * quadNormalDir.normalX()
-                        + ny * quadNormalDir.normalY()
-                        + nz * quadNormalDir.normalZ();
+                float dot = nx * orientDir.normalX()
+                        + ny * orientDir.normalY()
+                        + nz * orientDir.normalZ();
                 float lenSq = nx * nx + ny * ny + nz * nz;
-                if (lenSq > 1e-10f && (dot * dot) > 0.81f * lenSq && dot < 0.0f) {
+                boolean shouldFlip = effectiveDirHint != null
+                        ? (dot < 0.0f)
+                        : (lenSq > 1e-10f && (dot * dot) > 0.81f * lenSq && dot < 0.0f);
+                if (shouldFlip) {
                     float tx = p1x, ty = p1y, tz = p1z;
                     p1x = p3x; p1y = p3y; p1z = p3z;
                     p3x = tx; p3y = ty; p3z = tz;
@@ -239,8 +247,6 @@ final class MinecraftSubchunkQuadCollector {
                     lightWord = GeneralQuadLayout.swapCorners1And3(lightWord);
                 }
             }
-            QuadDirection effectiveDirHint = resolveEffectiveCardinalHint(
-                    dirHint, quadNormalDir, euX, euY, euZ, evX, evY, evZ);
 
             int packedColor = 0xFFFFFFFF;
             if (q.materialInfo().isTinted()) {
@@ -278,14 +284,31 @@ final class MinecraftSubchunkQuadCollector {
             return 0;
         }
         SpriteContents contents = sprite.contents();
-        String key = contents.name().toString();
+        return resolveMaskIdForOrientation(
+                cutoutAlphaMaskRegistry, contents.name().toString(), orientation, fullBright);
+    }
+
+    static int resolveMaskIdForOrientation(
+            MacroMaskRegistry registry,
+            String spriteKey,
+            CutoutSpriteMaskHelper.UvOrientation orientation,
+            boolean fullBright) {
+        if (registry == null || spriteKey == null || spriteKey.isEmpty()
+                || orientation == null || orientation == CutoutSpriteMaskHelper.UvOrientation.NONE) {
+            return 0;
+        }
+        boolean transposed = orientation == CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED;
         int mode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
-        int id = cutoutAlphaMaskRegistry.findMaskId(key, mode);
+        int id = transposed
+                ? registry.findOrCreateTransposedMaskId(spriteKey, mode)
+                : registry.findMaskId(spriteKey, mode);
         if (id > 0) {
             return id;
         }
         int altMode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_5 : GeneralQuadLayout.ALPHA_CUTOFF_0_1;
-        return cutoutAlphaMaskRegistry.findMaskId(key, altMode);
+        return transposed
+                ? registry.findOrCreateTransposedMaskId(spriteKey, altMode)
+                : registry.findMaskId(spriteKey, altMode);
     }
 
     private static SubchunkExtractor.StaticModelQuad toStaticModelQuad(Stream1InputQuadBuffer b, int i) {

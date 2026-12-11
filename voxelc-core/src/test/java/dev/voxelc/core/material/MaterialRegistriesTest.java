@@ -261,4 +261,39 @@ class MaterialRegistriesTest {
         assertEquals(1, hdr.unpackedMaxMipThreshold());
         assertEquals(16, hdr.cellSize());
     }
+
+    @Test
+    void transposedMacroMaskSwapsGridAxesAndPreservesCellStatesAndHeaderMetadata() {
+        MacroMaskRegistry registry = new MacroMaskRegistry();
+        // Asymmetric 4x2 grid (gridW=4, gridH=2): top row has [EMPTY, SOLID, MIXED, EMPTY],
+        // bottom row has [SOLID, EMPTY, EMPTY, MIXED].
+        int word0 = (MacroMaskHeaderLayout.STATE_EMPTY)
+                | (MacroMaskHeaderLayout.STATE_SOLID << 2)
+                | (MacroMaskHeaderLayout.STATE_MIXED << 4)
+                | (MacroMaskHeaderLayout.STATE_EMPTY << 6)
+                | (MacroMaskHeaderLayout.STATE_SOLID << 8)
+                | (MacroMaskHeaderLayout.STATE_EMPTY << 10)
+                | (MacroMaskHeaderLayout.STATE_EMPTY << 12)
+                | (MacroMaskHeaderLayout.STATE_MIXED << 14);
+        int baseId = registry.registerPrebaked("minecraft:block/oxeye_daisy", 2, 4, 2, 1, 2, new int[]{word0}, 0.375f);
+        assertTrue(baseId > 0);
+        assertEquals(0, registry.findOrCreateTransposedMaskId("minecraft:block/missing", 2));
+
+        int transId = registry.findOrCreateTransposedMaskId("minecraft:block/oxeye_daisy", 2);
+        assertTrue(transId > 0 && transId != baseId);
+        assertEquals(transId, registry.findOrCreateTransposedMaskId("minecraft:block/oxeye_daisy", 2));
+
+        MacroMaskHeaderLayout.MacroMaskEntry baseEntry = registry.getEntry(baseId);
+        MacroMaskHeaderLayout.MacroMaskEntry transEntry = registry.getEntry(transId);
+        assertEquals(2, transEntry.header().gridW());
+        assertEquals(4, transEntry.header().gridH());
+        assertEquals(baseEntry.header().maxMipThreshold(), transEntry.header().maxMipThreshold());
+        assertEquals(0.375f, registry.opaqueRatio(transId), 1e-6f);
+        for (int cy = 0; cy < 2; cy++) {
+            for (int cx = 0; cx < 4; cx++) {
+                assertEquals(baseEntry.classifyCell(cx, cy), transEntry.classifyCell(cy, cx),
+                        "Transposed cell (" + cy + "," + cx + ") must match original (" + cx + "," + cy + ")");
+            }
+        }
+    }
 }

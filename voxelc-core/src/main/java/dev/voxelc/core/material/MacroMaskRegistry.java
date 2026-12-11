@@ -35,6 +35,9 @@ public final class MacroMaskRegistry {
     private int dirtyWordStart;
     private int lastWrittenWordEnd;
 
+    /** Suffix appended to transposed ({@code U <-> V}) macro-mask registry keys. */
+    public static final String TRANSPOSED_KEY_SUFFIX = "#T";
+
     /** Returns an already-registered 1-based {@code macroMaskId} for {@code (spriteKey, alphaCutoffMode)}, or {@code 0}. */
     public int findMaskId(String spriteKey, int alphaCutoffMode) {
         if (spriteKey == null || spriteKey.isEmpty()) {
@@ -42,6 +45,61 @@ public final class MacroMaskRegistry {
         }
         Integer existing = keyToId.get(new SpriteMaskKey(spriteKey, alphaCutoffMode));
         return existing != null ? existing : 0;
+    }
+
+    /**
+     * Returns a 1-based transposed ({@code (cx, cy) -> (cy, cx)}) {@code macroMaskId} for a
+     * {@code TRANSPOSED}-UV quad whose {@code quadUv.x} advances along sprite {@code V} and
+     * {@code quadUv.y} advances along sprite {@code U}, lazily deriving it from the registered
+     * standard mask if present (or returning {@code 0} if absent).
+     */
+    public int findOrCreateTransposedMaskId(String spriteKey, int alphaCutoffMode) {
+        if (spriteKey == null || spriteKey.isEmpty()) {
+            return 0;
+        }
+        SpriteMaskKey transposedKey = new SpriteMaskKey(spriteKey + TRANSPOSED_KEY_SUFFIX, alphaCutoffMode);
+        Integer existing = keyToId.get(transposedKey);
+        if (existing != null) {
+            return existing;
+        }
+        Integer baseIdObj = keyToId.get(new SpriteMaskKey(spriteKey, alphaCutoffMode));
+        if (baseIdObj == null || baseIdObj <= 0) {
+            return 0;
+        }
+        synchronized (this) {
+            existing = keyToId.get(transposedKey);
+            if (existing != null) {
+                return existing;
+            }
+            int baseId = baseIdObj;
+            if (baseId < 1 || baseId > entries.size()) {
+                return 0;
+            }
+            MacroMaskHeaderLayout.MacroMaskEntry baseEntry = entries.get(baseId - 1);
+            MacroMaskHeaderLayout.MacroMaskHeader hdr = baseEntry.header();
+            int[] transposedWords = transposeTwoBitGrid(hdr.gridW(), hdr.gridH(), baseEntry.words());
+            return appendLocked(
+                    transposedKey,
+                    hdr.gridH(),
+                    hdr.gridW(),
+                    hdr.maxMipThreshold(),
+                    transposedWords,
+                    opaqueRatios[baseId - 1]);
+        }
+    }
+
+    static int[] transposeTwoBitGrid(int gridW, int gridH, int[] srcWords) {
+        int[] dst = new int[MacroMaskHeaderLayout.wordCountForGrid(gridH, gridW)];
+        for (int cy = 0; cy < gridH; cy++) {
+            int srcRow = cy * gridW;
+            for (int cx = 0; cx < gridW; cx++) {
+                int srcIdx = srcRow + cx;
+                int state = (srcWords[srcIdx >>> 4] >>> ((srcIdx & 0xF) * 2)) & 0x3;
+                int dstIdx = cx * gridH + cy;
+                dst[dstIdx >>> 4] |= state << ((dstIdx & 0xF) * 2);
+            }
+        }
+        return dst;
     }
 
     /**

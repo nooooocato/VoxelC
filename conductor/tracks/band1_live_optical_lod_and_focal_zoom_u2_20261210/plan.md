@@ -7,9 +7,20 @@
 
 ---
 
-## Phase 1: 3-File `RASTER_MICRO_CUTOUT` Split & `QUAD_SETUP_GENERAL` VGPR Lock (`FR-1`)
+## Phase 1 (`U2a` First — Zero-ABI Infrastructure): Per-Pool `TLSF(16, SL=8)`, `LightGrid` Valve, `+0 B` VRAM Rebalance & Stream-1 Audit Counter (`FR-3.3`)
 
-*Goal: Split micro-cutout rasterization out of `QUAD_SETUP_GENERAL` into an indirect compute pass, retiring the `90/96` temporary exemption permanently.*
+*Goal: Relieve `RD = 16..32` `VOXEL_QUADS` / `GENERAL_QUADS` buddy waste and `LIGHT_GRID` pressure at `0` GPU ABI risk before touching Stream-1 shaders, and instrument `leaves_shell_0` residency.*
+
+- [ ] Task: Upgrade per-pool quad allocation to `O(1)` `TLSF(16, SL=8)`, add dynamic `LightGrid` valve (`32,768` slots / `182.25 MiB`), rebalance `BIOME_PALETTE 128 -> 64 MiB` (`+0 B` net VRAM, no unified aliased `VkBuffer`), and wire `lodClass × {<109m, >=109m}` Stream-1 audit counter
+  - [ ] Write failing L0/L2 tests verifying: (a) per-pool `TLSF(16, SL=8)` enforces `<= 12.5%` above-min-block rounding overhead, `<= 16 MiB` combined host metadata, `0 B` steady-state heap alloc, `0` premature OOM below `80%` logical load across `100,000+` mixed-size flight churn cycles, and `100%` full-free boundary-tag coalescing back to `capacity`; (b) `FLAG_UNIFORM_LIGHT` valve activates for non-uniform live sections beyond `16c` or at `>= 85%` `lightGridSlotAllocator` occupancy (`32,768` slots); (c) `BIOME_PALETTE` `64 MiB` resize stays within `1.8 GiB` cap while reserving headroom for `VOXEL_QUADS 192 MiB` + `U3.5 64 MiB`; (d) Stream-1 audit counter accurately splits `leaves_shell_0` `< 109 m` vs `>= 109 m`
+  - [ ] Implement per-pool `TLSF(16, SL=8)`, dynamic `LightGrid` valve, `BIOME_PALETTE` resize, and Stream-1 `lodClass` audit counter, verifying `./gradlew build gpuSmoke` pass
+- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, L1.5 `.vctrace` replay / `npx jscpd`, verify `VOXEL_QUADS`/`GENERAL_QUADS` utilization drop, and attach verification git note)
+
+---
+
+## Phase 2 (`U2b`): 3-File `RASTER_MICRO_CUTOUT` Split & `QUAD_SETUP_GENERAL` VGPR Lock (`FR-1`)
+
+*Goal: Split micro-cutout rasterization out of `QUAD_SETUP_GENERAL` into an indirect compute pass, cutting setup reads `88 B -> 48 B` via Slang DCE and permanently retiring the `90/96` temporary exemption.*
 
 - [ ] Task: Implement `RASTER_MICRO_CUTOUT` pass and lock `QUAD_SETUP_GENERAL` `STRICT_BUDGETS <= 74 ptxas`
   - [ ] Write failing L1 shader contract & budget tests (`ShaderStaticMetricsReportTest`, `RenderGraphContractTest`) asserting `QUAD_SETUP_GENERAL <= 74 ptxas` (`<= 48` live), `RASTER_MICRO_CUTOUT` `0/0` spills & `0 B LocalMem`, and `0` Set-0 binding shifts
@@ -18,31 +29,34 @@
 
 ---
 
-## Phase 2: Zero-Alloc $O(n)$ `TopologicalQuadClassifier`, `A2` Rules & V3 Sidecar Retirement (`FR-2`)
+## Phase 3 (`U2b`): Zero-Alloc $O(n)$ `TopologicalQuadClassifier`, `K3a` Mip Dilation, `A2` Rules & `64 MiB` Sidecar Retirement (`FR-2`)
 
-*Goal: Replace $O(n^2)$ `QuadLodBaker` and reflection-based `CutoutSpriteMaskCache` with `2.2 KB` L1 SWAR topological classification, Forest 3-Shell Early-Z, and full category rules while reclaiming `32 MiB` VRAM.*
+*Goal: Replace $O(n^2)$ `QuadLodBaker` and reflection-based `CutoutSpriteMaskCache` with `2.2 KB` L1 SWAR topological classification, Forest 3-Shell Early-Z, `1.0×` `K3a` Mip RGB dilation, and full category rules while reclaiming `64 MiB` VRAM (`8 B × 8,388,608`) to complete the `+0 B` net pool rebalance (`VOXEL_QUADS 192 MiB` + `64 MiB U3.5` reserve).*
 
-- [ ] Task: Implement `Stream1SectionScratch`, `TopologicalQuadClassifier` (`18³` SWAR flood-fill + `zMin`), Forest 3-Shell Early-Z, and `FLUID_TRANSLUCENT`/`CUBE_GLASS`/`A2` rules
-  - [ ] Write failing L0/L2 tests (`TopologicalQuadClassifierTest`, `ForestThreeShellTest`, `A2CategoryRulesTest`) verifying: (a) stairs, pipes, hoppers, louvers, open courtyards (`0` false `SEALED` holes) vs sealed cavities (`0 m` cull); (b) $O(n)$ timing on 4,096-quad micro-sculpture + `0 B` `ThreadMXBean` alloc; (c) `Shell >= 3` cull, `Shell 0` never blurred, `Shell 1` `packedMeta[15]` Early-Z + `#voxelc:disable_volumetric_cutout`; (d) `CUBE_GLASS` inner cull, `lightEmission >= 4` min `1.0 px` energy-conserving fire/torch clamp, `< 0.35 px` thin clutter cull with `STRUCTURAL_LATTICE` exemption, and `> 64 m` static BE proxies
-  - [ ] Implement `Stream1SectionScratch` and `TopologicalQuadClassifier` in `voxelc-core`, switch `uFrame.tuningParams.z` to physical focal scale $S_{\text{micro}}$, and verify `./gradlew fastTest integrationTest` pass
-- [ ] Task: Clean `BLIT_GENERAL` / `RASTER_TRANSLUCENT` and physically delete V3 heuristics & `32 MiB` `uStaticGeneralLodSidecars`
+- [ ] Task: Implement `Stream1SectionScratch`, `TopologicalQuadClassifier` (`18³` SWAR flood-fill + `zMin`), Forest 3-Shell Early-Z, `K3a` Mip dilation, and `FLUID_TRANSLUCENT`/`CUBE_GLASS`/`A2` rules
+  - [ ] Write failing L0/L2 tests (`TopologicalQuadClassifierTest`, `ForestThreeShellTest`, `A2CategoryRulesTest`, `CoveragePreservingMipDilationTest`) verifying: (a) stairs, pipes, hoppers, louvers, open courtyards (`0` false `SEALED` holes) vs sealed cavities (`0 m` cull); (b) $O(n)$ timing on 4,096-quad micro-sculpture + `0 B` `ThreadMXBean` alloc; (c) `Shell >= 3` cull, `Shell 0` never blurred, `Shell 1` `packedMeta[15]` Early-Z + `#voxelc:disable_volumetric_cutout`; (d) `K3a` extracts `R8` alpha mip chain first, preserves bit-identical `RGBA8` `alpha` (`TierA=0` parity), dilates `alpha == 0` RGB with 2-pass `1.0×` nearest-opaque RGB (zero `0.62×` baked darkening), and applies `porosityAo` on BOTH `Shell 1` and shader-solidify paths into `CanvasSurface.ao`; (e) `CUBE_GLASS` inner cull, `lightEmission >= 4` min `1.0 px` energy-conserving fire/torch clamp, `< 0.35 px` thin clutter cull with `STRUCTURAL_LATTICE` exemption, and `> 64 m` static BE proxies
+  - [ ] Implement `Stream1SectionScratch`, `TopologicalQuadClassifier`, and `K3a` Mip dilation across `voxelc-core`/`voxelc-texture`, switch `uFrame.tuningParams.z` to physical focal scale $S_{\text{micro}}$, and verify `./gradlew fastTest integrationTest` pass
+- [ ] Task: Clean `BLIT_GENERAL` / `RASTER_TRANSLUCENT`, physically delete V3 heuristics & `64 MiB` `uStaticGeneralLodSidecars`, and finalize `VOXEL_QUADS 192 MiB` + `64 MiB U3.5` reserve rebalance
   - [ ] Write failing L1 contract tests asserting `BLIT_GENERAL <= 56` live VGPRs, `0` references to `uStaticGeneralLodSidecars` / `CutoutSpriteMaskCache` / `QuadLodBaker` / `VanillaModelPrototypeScanner`, and `Set 0 [7]` cleanly bound to `64 B fallbackStorageBuffer`
-  - [ ] Migrate `VOLUMETRIC_HIGH_FILL_CUTOUT` to `MacroMaskRegistry`, strip V3 LOD/fallback code from `BLIT_GENERAL` and `RASTER_TRANSLUCENT`, add `uv = clamp(uv, 0.0, 0.9999)` guard, and physically delete the retired V3 classes and `32 MiB` SSBO, verifying `./gradlew build gpuSmoke` pass
-- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, verify `32 MiB` VRAM reduction in `gpu-smoke-report.md`, and attach verification git note)
+  - [ ] Migrate `VOLUMETRIC_HIGH_FILL_CUTOUT` to `MacroMaskRegistry`, strip V3 LOD / 6-tap fallback / `solidifyPreblend` code from `BLIT_GENERAL` and `RASTER_TRANSLUCENT`, add `uv = clamp(uv, 0.0, 0.9999)` guard, physically delete the retired V3 classes and `64 MiB` SSBO, and apply the finalized `VOXEL_QUADS 192 MiB` quota, verifying `./gradlew build gpuSmoke` pass
+- [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` — run `./gradlew build gpuSmoke`, `npx jscpd`, verify `64 MiB` sidecar retirement + `+0 B` net VRAM balance in `gpu-smoke-report.md`, and attach verification git note)
 
 ---
 
-## Phase 3: `<= 0.85 × R_live` Optical Convergence, SyncVal-Safe Water Handoff, `LightGrid` Valve & Preset UI (`FR-3`, `FR-4`)
+## Phase 4 (`U2b`): `<= 0.85 × R_live` Optical Convergence, `K3b`/`K3c`, `0 ms` Zoom, Preset UI & Post-`U2` Escalation Gate (`FR-3`, `FR-4`)
 
-*Goal: Achieve seamless `M0..M3 -> LOD 1` transitions across `RD ∈ [2..32]`, `0 ms` Spyglass zoom-to-HD, safe `LightGrid` scaling at `RD = 16..32`, and clean 4-preset configurability.*
+*Goal: Achieve seamless `M0..M3 -> LOD 1` transitions across `RD ∈ [2..32]`, `0 ms` Spyglass zoom-to-HD, clean 4-preset configurability, 4-lane A/B verification (retiring `U1d`'s `RD >= 24` frustum waiver), and measurement-gated post-`U2` escalation if forest FPS or `RD = 32` VRAM still breaches target.*
 
-- [ ] Task: Clamp Band-1 curves to `<= 0.85 × R_live`, implement same-pixel SyncVal-safe water convergence & `0 ms` Spyglass zoom, add dynamic `LightGrid` valve, and upgrade quad pools to `O(1)` TLSF
-  - [ ] Write failing L0/L1/L2 tests verifying: (a) all `M0..M3` transitions complete before `0.85 * R_live` at `RD = 2, 5, 12, 32`; (b) `lodFocalGain = 10x` restores `M0` buckets & transparency in 1 frame with `0` CPU remesh; (c) `RASTER_TRANSLUCENT` uses strictly same-pixel depth + analytical Beer-Lambert (`<= 64` live VGPRs, `0` off-pixel `RWTexture2D` reads); (d) `FLAG_UNIFORM_LIGHT` valve activates for non-uniform sections beyond `16c` or at `>= 85%` `lightGridSlotAllocator` occupancy; (e) `O(1)` TLSF quad allocator enforces its theoretical above-min-block rounding bound (e.g., `<= 1 / SL` worst-case), `<= 16 MiB` combined host metadata, `0 B` steady-state heap alloc, `0` premature OOM below `80%` logical load across `100,000+` mixed-size flight churn cycles, and `100%` full-free boundary-tag coalescing back to `capacity`
-  - [ ] Implement `0.85 * R_live` clamping, same-pixel water convergence, dynamic `LightGrid` valve, and `O(1)` TLSF quad allocator, verifying `./gradlew build gpuSmoke` pass
-- [ ] Task: Implement 4-Preset + 3-Knob UI and cold-reload `lod_policy.json` -> `LodPolicyCompiler`
-  - [ ] Write failing L0 tests (`LodPolicyCompilerTest`, `LodPresetSolverTest`) verifying 4 presets auto-seeded by `AdaptiveParameterSolver`, JSON cold-reload parsing, and hard rejection/clamping of any non-monotonic, `LIVE > RD`, Nether-HF, or watertight-disabling override
+- [ ] Task: Clamp Band-1 curves to `<= 0.85 × R_live`, apply `K3c` gating (`LOD 0` `FLAG_FLORA_SPLAT` OFF by default), and implement same-pixel SyncVal-safe water convergence & `0 ms` Spyglass zoom
+  - [ ] Write failing L0/L1/L2 tests verifying: (a) all `M0..M3` transitions complete before `0.85 * R_live` at `RD = 2, 5, 12, 32`; (b) `lodFocalGain = 10x` restores `M0` buckets & transparency in 1 frame with `0` CPU remesh; (c) `RASTER_TRANSLUCENT` uses strictly same-pixel depth + analytical Beer-Lambert (`<= 64` live VGPRs, `0` off-pixel `RWTexture2D` reads); (d) `blit_voxel:349` `wTop` is gated to `(sectionLod > 0u) & smoothstep(24, 64, dist / lodFocalGain)` and `liveLod0MaxRadius` (`R_live = 16c`) is OFF by default (`PERFORMANCE` preset opt-in only)
+  - [ ] Implement `0.85 * R_live` clamping, `K3c` `wTop` gate, same-pixel water convergence, and `0 ms` Spyglass zoom wiring, verifying `./gradlew build gpuSmoke` pass
+- [ ] Task: Implement 4-Preset + 3-Knob UI and cold-reload `lod_policy.json` -> `LodPolicyCompiler` (enforcing `K3b`)
+  - [ ] Write failing L0 tests (`LodPolicyCompilerTest`, `LodPresetSolverTest`) verifying 4 presets auto-seeded by `AdaptiveParameterSolver`, `K3b` (`solidifyDist <= innerCullDist`, e.g., `44 / 36 m`), JSON cold-reload parsing, and hard rejection/clamping of any non-monotonic, `LIVE > RD`, Nether-HF, or watertight-disabling override
   - [ ] Implement `LodPolicyCompiler` (`voxelc-core`), cold-reload `Gson` loader (`voxelc-adapter`), and 4-preset + 3-knob UI, verifying `./gradlew fastTest` passes
-- [ ] Task: Full 4-Lane Real-GPU A/B Benchmark & Quality Gates
-  - [ ] Run Lane-1 `./gradlew gpuSmoke`, Lane-2 `runClientVvl` + `e2a-run` (verifying `RD = 2, 5, 12, 32` transitions and `0 ms` Spyglass zoom), Lane-3 `runClientSyncVal` (`0` `SYNC-*`), and Lane-4 VVL-free `e2a-live` A/B forest/ocean/plains FPS comparison vs `U1`
+- [ ] Task: Full 4-Lane Real-GPU A/B Benchmark, `RD = 32` 360°-Strict Re-Audit & Quality Gates
+  - [ ] Run Lane-1 `./gradlew gpuSmoke`, Lane-2 `runClientVvl` + `e2a-run` (verifying `RD = 2, 5, 12, 32` transitions, `0 ms` Spyglass zoom, and **re-auditing `RD = 32` under 360°-strict Vanilla-only audit to retire `U1d`'s `RD >= 24` frustum waiver**), Lane-3 `runClientSyncVal` (`0` `SYNC-*`), and Lane-4 VVL-free `e2a-live` A/B forest/ocean/plains FPS comparison vs `U1` (inspecting the `lodClass × {<109m, >=109m}` `leaves_shell_0` telemetry)
   - [ ] Refresh `./gradlew repoAtlas`, `./gradlew coverageReport`, and 8-module `npx jscpd < 3%`
+- [ ] Task: Conditional Post-`U2` Ordered Escalation *(skip if Lane-4 forest FPS & `RD = 32` VRAM already meet targets)*
+  - [ ] **Escalation #2 (Primary Forest FPS Lever — trigger if Lane-4 forest `QUAD_SETUP_GENERAL > 1.5 ms`)**: Implement sibling `SectionMeta` `lodAndFlags[11] = FAR_LEAF_SLICE` Stream-0 leaf-cube slice (never reusing `bit 7 CONTINUATION_SLICE`) with shared `~6`-inst `gtid == 0` distance gate matching exact snapped `kLodBucketHardMaxDistSq[k]` (`+0` `QUAD_SETUP` live VGPRs, `0 ms` Spyglass zoom preserved), and verify `109 m` (`9.4 px`) shading & Stage-3 ShaderPack parity
+  - [ ] **Escalation #1 (Pure VRAM Lever — trigger ONLY if post-`U2` `RD = 32` still shows `GENERAL_QUADS` eviction/residency pressure)**: Compact `GeneralQuadLayout` `80 -> 48 B` (`-256 MiB` VRAM, splitting Stream-1 static vs Stream-2 dynamic decode), gated on `RASTER_TRANSLUCENT` VGPR policy verification
 - [ ] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` Final Phase Step 5 — present Band-1 visual/FPS/zoom Track E2E Verification Checklist to user, await explicit sign-off, attach verification git note, and prepare archival before `Track U3`)

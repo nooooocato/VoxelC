@@ -211,20 +211,23 @@ public final class VclodHorizonStreamer {
 
     public boolean isNearRingScanPending(VclodRegionDiskCache diskCache) {
         boundScheduler.residency().drainPendingWorkerEvents();
-        int effectiveRing = Math.min(
-                Math.min(scanRing, Math.min(forwardNearRing, forwardScanRing)),
-                pendingAsyncRetryRing);
+        if (diskCache == null || !diskCache.hasAnyKnownRegions() || scanMaxRadius <= 0) {
+            return false;
+        }
         int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
-        return diskCache != null && diskCache.hasAnyKnownRegions()
-                && scanMaxRadius > 0 && effectiveRing <= nearCap;
+        return scanRing <= nearCap
+                || (hasLastForwardDir && forwardScanRing <= nearCap)
+                || pendingAsyncRetryRing <= nearCap;
     }
 
     public boolean isForwardNearRingScanPending(VclodRegionDiskCache diskCache) {
         boundScheduler.residency().drainPendingWorkerEvents();
-        int effectiveRing = Math.min(Math.min(forwardNearRing, forwardScanRing), pendingAsyncRetryRing);
+        if (diskCache == null || !diskCache.hasAnyKnownRegions() || scanMaxRadius <= 0) {
+            return false;
+        }
         int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
-        return diskCache != null && diskCache.hasAnyKnownRegions()
-                && scanMaxRadius > 0 && effectiveRing <= nearCap;
+        return (hasLastForwardDir && forwardScanRing <= nearCap)
+                || pendingAsyncRetryRing <= nearCap;
     }
 
     /** Records that Vanilla loaded live chunk {@code (chunkX, chunkZ)}. */
@@ -662,7 +665,7 @@ public final class VclodHorizonStreamer {
             lastForwardUnitX = ufX;
             lastForwardUnitZ = ufZ;
         }
-        if (pendingAsyncRetryRing < scanRing
+        if (pendingAsyncRetryRing <= scanRing
                 && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)) {
             scanRing = Math.max(scanMinRing, pendingAsyncRetryRing);
             scanPerimeterIdx = 0;

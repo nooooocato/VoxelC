@@ -565,6 +565,7 @@ public final class ProbeCommand {
                 effectiveTimeoutMs = Math.max(timeoutMs, minRdBudget);
             }
             if (!st.contains("\"arenaPaused\":true")
+                    && !st.contains("\"horizonNearPending\":true")
                     && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
                     && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
                     && VoxelCDebugCli.extractInt(st, "vanillaChunksCompiling", 0) == 0) {
@@ -573,6 +574,7 @@ public final class ProbeCommand {
                 }
                 String after = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
                 if (!after.contains("\"arenaPaused\":true")
+                        && !after.contains("\"horizonNearPending\":true")
                         && VoxelCDebugCli.extractInt(after, "terrainPendingCount", 1) == 0
                         && VoxelCDebugCli.extractInt(after, "terrainPendingUploadCount", 0) == 0) {
                     return;

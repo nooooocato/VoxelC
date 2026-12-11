@@ -1060,4 +1060,32 @@ final class VclodHorizonStreamerCallbackTest {
                     "Interior .vclod LOD 1 pre-seed must keep STATE_DIRTY so live LOD 0 still meshes and replaces it");
         }
     }
+
+    @Test
+    void nearRingScanPendingCompletesOnceScanAndForwardOuterPassNearCap() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 720, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+
+        long knownKey = VclodCodec.packV4SectionKey(10, 4, 0);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(knownKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            for (int f = 0; f < 40; f++) {
+                streamer.beginFrame(f);
+                streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 8,
+                        64, 3, clipmap, coordinator, (sx, sy, sz) -> false, diskCache, 48, true, false);
+                if (!streamer.isNearRingScanPending(diskCache)) {
+                    break;
+                }
+            }
+            assertFalse(streamer.isNearRingScanPending(diskCache),
+                    "isNearRingScanPending must clear once scanRing and forwardScanRing pass nearCap (never pinned by forwardNearRing)");
+            assertFalse(streamer.isForwardNearRingScanPending(diskCache));
+        }
+    }
 }

@@ -309,6 +309,42 @@ public final class ClientFramePipeline implements AutoCloseable {
      *
      * @return {@code true} if terrain work is still pending
      */
+    public boolean isHorizonNearPending() {
+        if (vclodDiskCache.hasPendingAsyncLoads()) {
+            return true;
+        }
+        double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
+        int dirtyCount = streamDriver.scheduler().inRangeDirtyCount();
+        int pressureEvictedCount = streamDriver.scheduler().residency().pressureEvictedCount();
+        boolean nearPending = allowHorizonBackfill360(horizonPoolUtil)
+                ? horizonStreamer.isNearRingScanPending(vclodDiskCache)
+                : horizonStreamer.isForwardNearRingScanPending(vclodDiskCache);
+        return isHorizonNearPending(
+                FrameContext.isDiffCompareActive(controller.viewMode(), controller.config()),
+                gpuSession.isArenaAdmissionPaused(),
+                gpuSession.isHorizonArenaAdmissionPaused(),
+                horizonPoolUtil,
+                dirtyCount,
+                pressureEvictedCount,
+                nearPending);
+    }
+
+    static boolean isHorizonNearPending(
+            boolean diffCompare,
+            boolean admissionPaused,
+            boolean horizonAdmissionPaused,
+            double horizonPoolUtil,
+            int dirtyCount,
+            int pressureEvictedCount,
+            boolean nearRingPending) {
+        if (diffCompare || admissionPaused || horizonAdmissionPaused
+                || dirtyCount > 512 || pressureEvictedCount > 0
+                || horizonPoolUtil >= HORIZON_NEAR_SEAM_LIMIT) {
+            return false;
+        }
+        return nearRingPending;
+    }
+
     public boolean hasPendingSections() {
         return terrainCoordinator.queuedCount() > 0
                 || terrainCoordinator.pendingUploadCount() > 0

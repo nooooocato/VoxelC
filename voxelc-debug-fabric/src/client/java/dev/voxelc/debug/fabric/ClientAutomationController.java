@@ -556,6 +556,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             out.addProperty("terrainInFlightCount", terrainCoordinator.currentEpochInFlightCount());
             out.addProperty("terrainPendingUploadCount", terrainCoordinator.pendingUploadCount());
             out.addProperty("terrainDirtyCount", sched.residency().dirtyCount());
+            out.addProperty("horizonNearPending", framePipeline.isHorizonNearPending());
             out.addProperty("unlitLoadedColumnsCount", framePipeline.streamDriver().unlitLoadedColumnCount());
             out.addProperty("pressureEvictedCount", sched.residency().pressureEvictedCount());
             out.addProperty("lod0PressureEvictionCount", framePipeline.gpuSession().lod0PressureEvictionCount());
@@ -843,10 +844,12 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private int terrainPendingCount() {
         int schedulerDirty = framePipeline != null
                 ? framePipeline.streamDriver().scheduler().inRangeDirtyCount() : 0;
+        int horizonNear = (framePipeline != null && framePipeline.isHorizonNearPending()) ? 1 : 0;
         return terrainCoordinator.queuedCount()
                 + terrainCoordinator.pendingUploadCount()
                 + terrainCoordinator.currentEpochInFlightCount()
-                + schedulerDirty;
+                + schedulerDirty
+                + horizonNear;
     }
 
     private int vanillaChunksCompiling(Minecraft mc) {

@@ -190,8 +190,21 @@ final class VoxelCLiveRendererUnitTest {
             assertEquals(0, coordinator.queuedCount());
             assertEquals(0, coordinator.pendingUploadCount());
             assertFalse(renderer.hasPendingSections());
+            assertFalse(renderer.isHorizonNearPending());
             assertFalse(renderer.isTerrainReadyForTakeover());
         }
+    }
+
+    @Test
+    void horizonNearPendingRespectsAdmissionDiffCompareAndNearSeamCap() {
+        assertTrue(ClientFramePipeline.isHorizonNearPending(false, false, false, 0.50, 0, 0, true));
+        assertFalse(ClientFramePipeline.isHorizonNearPending(false, false, false, 0.50, 0, 0, false));
+        assertFalse(ClientFramePipeline.isHorizonNearPending(true, false, false, 0.50, 0, 0, true));
+        assertFalse(ClientFramePipeline.isHorizonNearPending(false, true, false, 0.50, 0, 0, true));
+        assertFalse(ClientFramePipeline.isHorizonNearPending(false, false, true, 0.50, 0, 0, true));
+        assertFalse(ClientFramePipeline.isHorizonNearPending(false, false, false, 0.82, 0, 0, true));
+        assertFalse(ClientFramePipeline.isHorizonNearPending(false, false, false, 0.50, 513, 0, true));
+        assertFalse(ClientFramePipeline.isHorizonNearPending(false, false, false, 0.50, 0, 1, true));
     }
 
     @Test

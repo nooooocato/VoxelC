@@ -38,7 +38,7 @@ java tools/VoxelCDebugCli.java shutdown
 ```
 
 - Reuse **one warm client** across iterations. For `.slang`-only edits, never reboot Minecraft — use `hot-eval` or `reload`.
-- After runtime `.java` edits (`src/main` / `src/client`; `src/test` is ignored), CLI prints `[STALE_JAVA_RUNTIME]`: iterate streaming/arena logic in seconds via `.\gradlew replayTrace` (or sub-second via `@trace-classpath.argfile`) first, then `shutdown` + relaunch for GPU confirmation.
+- After runtime `.java` edits (`src/main` / `src/client`; `src/test` is ignored), try `java tools/VoxelCDebugCli.java hot-reload` first (uses JBR `-XX:+AllowEnhancedClassRedefinition` via `/api/agent/hot-reload` to swap changed `.class` files in ~2s; add `--reload-shaders` / `--rebuild-sections` when needed). If `hot-reload` exits `3` (`NEEDS_RESTART` — e.g. `@Mixin` edits, startup-only init/Vulkan pool layout changes, or JVM rejection), or before formal Phase E2A sign-off, `shutdown` + relaunch cold. For streaming/arena logic you can also iterate sub-second via `.\gradlew replayTrace`.
 
 ## 3-Tier Command Routing Map
 
@@ -50,6 +50,7 @@ Pick the lightest tier that answers your question, matching the failure shape fi
 
 | Command | Use When |
 |---|---|
+| `hot-reload [--modules m1,m2] [--reload-shaders] [--rebuild-sections] [--dry-run]` | Editing `.java`: incremental compile + JBR DCEVM class swap via `/api/agent/hot-reload` in ~2s without rebooting (exit `3` = `NEEDS_RESTART` on `@Mixin` / unsupported schema). |
 | `hot-eval [--pass P] [--bookmark B] [--samples 3] [--append-tsv F]` | Editing `.slang`: single ~3s loop (`reload` + optional `bookmark goto` + zero-copy `profile-passes` + live `/api/shader-isa` + 0-VVL/0-spill gate). Pass `--no-reload` to sample without recompiling. |
 | `run-scenario <preset\|file.json> [--only ids] [--list] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]` | On-demand JSON regression & exploratory suites chaining bookmarks, poses (incl. optical `zoomFactor`), `snapshot-status` + `assert-status`, `xray-batch` declarative `asserts`, roundtrip `flight`, seeded `fuzz-walk`, `frame-audit` (incl. `strict360`), and probes. |
 | `reload` | Recompile disk `.slang`, await PSO swap + ISA refresh, assert `0` new VVL errors. |

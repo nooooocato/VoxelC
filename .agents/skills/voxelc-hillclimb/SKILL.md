@@ -25,9 +25,11 @@ Pick the fastest honest judge that directly measures the bottleneck (target `<= 
 
 **Anti-Goodhart Counter-Metric Guard (Hard Rule)**: Never let an optimization "win" by doing less useful work or deferring debt. Pair every target metric with at least one completeness, throughput, or quality counter-metric (e.g., pair RT `tickP99Ms` or `peakMaxPoolUtil` with convergence speed, loaded-coverage completeness, and zero starvation/eviction holes; pair GPU pass median ms with `p90`/tail pacing, visual/temporal parity, and `0` spills).
 
-## 2. Out-of-Repo Experiment Ledger
+## 2. Out-of-Repo Experiment Ledger & Baseline Index Lock
 
-Keep the experiment log **outside the git working tree** (e.g., OS temp dir or conversation scratch; quote the path inside `-PtraceArgs` if it may contain spaces) so `git status` stays clean. `hot-eval` and `replayTrace` auto-format their `--append-tsv` columns; maintain a simple manual TSV only for `ShaderStaticMetricsReportTest`. Record `baseline` **twice back-to-back** first—`|baseline_1 - baseline_2|` sets the minimum noise floor (any delta within noise counts as `0` gain).
+Keep the experiment log **outside the git working tree** (e.g., OS temp dir or conversation scratch; quote the path inside `-PtraceArgs` if it may contain spaces) so `git status` stays clean. `hot-eval` and `replayTrace` auto-format their `--append-tsv` columns; maintain a simple manual TSV only for `ShaderStaticMetricsReportTest`.
+
+Before running `baseline` (and before first mutating any additional file that already has unstaged edits mid-loop), stage current target files (`git add <target-files>`) so a failed Experiment 1 `git checkout -- <touched-files>` never wipes pre-hillclimb baseline work. Then record `baseline` **twice back-to-back**—`|baseline_1 - baseline_2|` sets the minimum noise floor (any delta within noise counts as `0` gain).
 
 ## 3. Single-Variable Iteration Discipline
 

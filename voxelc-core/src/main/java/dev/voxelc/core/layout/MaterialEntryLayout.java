@@ -68,6 +68,8 @@ public final class MaterialEntryLayout {
     public static final int MAT_CLASS_WATER = 1;
     /** {@code flags[15:8]} material class 2: glass shell surface ({@code LOD 1} Stream-0 optical tagging). */
     public static final int MAT_CLASS_GLASS = 2;
+    /** {@code flags[15:8]} material class 3: foliage canopy/cutout leaves ({@code K3a} porosity AO matching). */
+    public static final int MAT_CLASS_FOLIAGE = 3;
 
     private MaterialEntryLayout() {
     }

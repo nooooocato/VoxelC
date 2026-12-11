@@ -8,6 +8,8 @@ import dev.voxelc.core.lod.CompiledLodTable;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.lod.Stream1QuadList;
+import dev.voxelc.core.lod.Stream1SectionScratch;
+import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.meshing.SectionExtractScratch;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
@@ -408,6 +410,7 @@ public final class SubchunkExtractor {
 
     private static final class Scratch {
         final SectionExtractScratch coreScratch = new SectionExtractScratch();
+        final Stream1SectionScratch stream1Scratch = new Stream1SectionScratch();
         final MutableCellData cellData = new MutableCellData();
         final boolean[] solidOpaque = new boolean[VoxelCoords.PADDED_VOLUME];
         final boolean[] aoSolid = new boolean[VoxelCoords.PADDED_VOLUME];
@@ -435,6 +438,7 @@ public final class SubchunkExtractor {
 
         void reset() {
             coreScratch.reset();
+            stream1Scratch.clear();
             Arrays.fill(generalCandidate, false);
             Arrays.fill(vineCore, false);
             if (hadAnyFluidCell) {
@@ -598,7 +602,7 @@ public final class SubchunkExtractor {
                         if (!cellQuadBuf.isEmpty()) {
                             int before = stream1Builder.size();
                             SubchunkStream1Baker.bakeStaticCellFromBuffer(
-                                    source, lodTable, token, x, y, z, pIdx,
+                                    source, lodTable, scratch.stream1Scratch, token, x, y, z, pIdx,
                                     blockId, blockTags, cellQuadBuf,
                                     scratch.ensureCellIdxScratch(cellQuadBuf.size()),
                                     volumetricCutout, glassFullCube, shellDepth, solidOpaque,
@@ -764,6 +768,10 @@ public final class SubchunkExtractor {
                     }
                     if (isSolidOpaque) {
                         scratch.coreScratch.markSolidInRow(x, y, z);
+                        scratch.stream1Scratch.setSolid(x, y, z);
+                    }
+                    if (cellVolumetric) {
+                        scratch.stream1Scratch.setVolumetricCanopy(x, y, z, false);
                     }
 
                     if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16) {
@@ -791,9 +799,11 @@ public final class SubchunkExtractor {
             }
         }
 
-        applyUnloadedOctantHaloOcclusion(source, scratch.coreScratch, solidOpaque, aoSolid, lightBlocking);
+        applyUnloadedOctantHaloOcclusion(source, scratch.coreScratch, scratch.stream1Scratch, solidOpaque, aoSolid, lightBlocking);
         scratch.coreScratch.computeSwarAndBricks();
         source.onOctantFullOpaque8Computed(scratch.coreScratch.octantFullOpaque8);
+        TopologicalQuadClassifier.floodFillExteriorAir(scratch.stream1Scratch);
+        TopologicalQuadClassifier.erodeForestThreeShells(scratch.stream1Scratch);
         PhysicalCutoutLodClassifier.computeShellDepthField(volumetricCutout, scratch.shellDepth);
         PhysicalCutoutLodClassifier.computeVineChainMetrics(
                 vineCore, scratch.vineRankFromTop, scratch.vineBelowCount);
@@ -803,6 +813,7 @@ public final class SubchunkExtractor {
     private static void applyUnloadedOctantHaloOcclusion(
             SubchunkSource source,
             SectionExtractScratch coreScratch,
+            Stream1SectionScratch stream1Scratch,
             boolean[] solidOpaque,
             boolean[] aoSolid,
             boolean[] lightBlocking
@@ -818,7 +829,7 @@ public final class SubchunkExtractor {
             }
             int octMask = source.neighborOctantFullOpaque8(dirs[d]);
             if (octMask > 0) {
-                applyOctantHaloFace(d, octMask, coreScratch, solidOpaque, aoSolid, lightBlocking);
+                applyOctantHaloFace(d, octMask, coreScratch, stream1Scratch, solidOpaque, aoSolid, lightBlocking);
             }
         }
     }
@@ -827,6 +838,7 @@ public final class SubchunkExtractor {
             int d,
             int octMask,
             SectionExtractScratch coreScratch,
+            Stream1SectionScratch stream1Scratch,
             boolean[] solidOpaque,
             boolean[] aoSolid,
             boolean[] lightBlocking
@@ -851,6 +863,7 @@ public final class SubchunkExtractor {
                 aoSolid[idx] = true;
                 lightBlocking[idx] = true;
                 coreScratch.markSolidInRow(hx, hy, hz);
+                stream1Scratch.setSolid(hx, hy, hz);
             }
         }
     }

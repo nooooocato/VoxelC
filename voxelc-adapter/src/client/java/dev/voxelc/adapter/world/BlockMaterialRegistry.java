@@ -302,7 +302,9 @@ public final class BlockMaterialRegistry {
                 ? MaterialEntryLayout.MAT_CLASS_WATER
                 : (BlockStateDescriptorBaker.isGlassBlock(key.state().getBlock())
                         ? MaterialEntryLayout.MAT_CLASS_GLASS
-                        : MaterialEntryLayout.MAT_CLASS_DEFAULT);
+                        : (BlockStateDescriptorBaker.isFoliageCanopyBlock(key.state().getBlock())
+                                ? MaterialEntryLayout.MAT_CLASS_FOLIAGE
+                                : MaterialEntryLayout.MAT_CLASS_DEFAULT));
         int id = registerDirect(
                 resolved.tintType(), resolved.emissive(), resolved.lightEmission(),
                 matClass, overlayMatId, resolved.variants());

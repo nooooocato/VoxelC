@@ -25,6 +25,8 @@ public final class FrameUniformsLayout {
     public static final float DEFAULT_BOB_MARGIN = 0.15f;
     /** Reference Y-axis focal length {@code P[1][1] = 1 / tan(70 deg / 2)} at vanilla 70° FOV. */
     public static final float REFERENCE_FOCAL_P11 = (float) (1.0 / Math.tan(Math.toRadians(35.0)));
+    /** Reference physical Micro-LOD focal scale {@code S_micro = 1028.3 / 1.5} at 1440p 70 deg. */
+    public static final float REFERENCE_MICRO_SCALE = 1028.3f / 1.5f;
     /** Minimum FOV focal-length gain clamp (prevents foot-level clutter culling at wide FOV). */
     public static final float MIN_LOD_FOCAL_GAIN = 0.125f;
     /** Maximum FOV focal-length gain clamp (covers spyglass ~10x-16x zoom cleanly). */
@@ -552,12 +554,40 @@ public final class FrameUniformsLayout {
         return Float.floatToRawIntBits(Math.clamp(gain, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN));
     }
 
+    /** Packs physical Micro-LOD focal scale {@code S_micro = f_y / (eps_px * k_micro)} into {@code tuningParams.z}. */
+    public static int packMicroFocalScale(float scale) {
+        if (!Float.isFinite(scale) || scale <= 0.0f) {
+            return Float.floatToRawIntBits(REFERENCE_MICRO_SCALE);
+        }
+        return Float.floatToRawIntBits(Math.clamp(
+                scale, MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE, MAX_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE));
+    }
+
+    /** Decodes physical Micro-LOD focal scale {@code S_micro} from {@code tuningParams.z}. */
+    public static float decodeMicroFocalScale(int packed) {
+        if (packed == 0) {
+            return REFERENCE_MICRO_SCALE;
+        }
+        float v = Float.intBitsToFloat(packed);
+        if (!Float.isFinite(v) || v <= 0.0f) {
+            return REFERENCE_MICRO_SCALE;
+        }
+        if (v >= 32.0f) {
+            return Math.clamp(v, MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE, MAX_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE);
+        }
+        return Math.clamp(v, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN) * REFERENCE_MICRO_SCALE;
+    }
+
     public static float decodeLodFocalGain(int packed) {
         if (packed == 0) {
             return 1.0f;
         }
         float v = Float.intBitsToFloat(packed);
-        return (Float.isFinite(v) && v > 0.0f) ? Math.clamp(v, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN) : 1.0f;
+        if (!Float.isFinite(v) || v <= 0.0f) {
+            return 1.0f;
+        }
+        float gain = v >= 32.0f ? (v / REFERENCE_MICRO_SCALE) : v;
+        return Math.clamp(gain, MIN_LOD_FOCAL_GAIN, MAX_LOD_FOCAL_GAIN);
     }
 
     private static void requireField(String name, int value, int max) {

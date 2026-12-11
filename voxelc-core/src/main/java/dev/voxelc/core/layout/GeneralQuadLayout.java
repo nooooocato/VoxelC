@@ -78,6 +78,8 @@ public final class GeneralQuadLayout {
     public static final int META_IS_TRIANGLE = 1 << 12;
     /** {@code packedMeta} bit 13: Stream 1 quad has a non-empty {@code StaticGeneralLodSidecar} entry. */
     public static final int META_HAS_LOD_SIDECAR = 1 << 13;
+    /** {@code packedMeta} bit 15: Stream 1 Forest Shell-1 promoted quad carries porosity AO (~0.50). */
+    public static final int META_POROSITY_AO = 1 << 15;
 
     /** Bit shift of {@code materialId} (Stream 1) or Tier B {@code bindlessSlot} (Stream 2) in {@code packedMeta[31:16]}. */
     public static final int MATERIAL_OR_TEX_SLOT_SHIFT = 16;
@@ -249,9 +251,18 @@ public final class GeneralQuadLayout {
 
     /** Returns {@code packedMeta} with {@link #META_HAS_LOD_SIDECAR} updated. */
     public static int withHasLodSidecar(int packedMeta, boolean hasLodSidecar) {
-        return hasLodSidecar
-                ? (packedMeta | META_HAS_LOD_SIDECAR)
-                : (packedMeta & ~META_HAS_LOD_SIDECAR);
+        return hasLodSidecar ? (packedMeta | META_HAS_LOD_SIDECAR) : (packedMeta & ~META_HAS_LOD_SIDECAR);
+    }
+
+    /** Returns {@code packedMeta} with {@link #META_POROSITY_AO} ({@code bit 15}) updated. */
+    public static int withShellPorosityAo(int packedMeta, boolean enabled) {
+        return enabled ? (packedMeta | META_POROSITY_AO) : (packedMeta & ~META_POROSITY_AO);
+    }
+
+    /** Returns {@code packedMeta} with {@link #renderLayer} bits {@code [1:0]} replaced. */
+    public static int withRenderLayer(int packedMeta, int renderLayer) {
+        LayoutBuffers.requireRange("renderLayer", renderLayer, 0, 2);
+        return (packedMeta & ~0x3) | renderLayer;
     }
 
     /** Returns {@code packedMeta} with {@code [31:16]} replaced by {@code materialIdOrTexSlot}. */
@@ -308,6 +319,11 @@ public final class GeneralQuadLayout {
     /** @param packedMeta packed word @return {@code true} if parallel {@code StaticGeneralLodSidecar} is present. */
     public static boolean hasLodSidecar(int packedMeta) {
         return !isCameraRelative(packedMeta) && (packedMeta & META_HAS_LOD_SIDECAR) != 0;
+    }
+
+    /** @param packedMeta packed word @return {@code true} if Shell-1 porosity AO flag ({@code bit 15}) is set. */
+    public static boolean hasShellPorosityAo(int packedMeta) {
+        return !isCameraRelative(packedMeta) && (packedMeta & META_POROSITY_AO) != 0;
     }
 
     /** @param packedMeta packed word @return raw 16-bit {@code packedMeta[31:16]} value. */

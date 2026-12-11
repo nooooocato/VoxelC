@@ -437,7 +437,7 @@ public final class RenderpearlCameraExtractor {
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
 
-        float microLodGain = LodParameterSolver.solveMicroLodGain(
+        float microFocalScale = LodParameterSolver.solveMicroFocalScale(
                 config, h, LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
 
         writeFrameUniformsDirect(
@@ -453,7 +453,7 @@ public final class RenderpearlCameraExtractor {
                 config.getFloat(ConfigKey.BOB_MARGIN), maxWorkItemsPerBin,
                 hiZMode, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
-                FrameUniformsLayout.packLodFocalGain(microLodGain),
+                FrameUniformsLayout.packMicroFocalScale(microFocalScale),
                 ConfigResolver.packCutoutLodParams(config),
                 maxResidentSections);
     }
@@ -497,7 +497,7 @@ public final class RenderpearlCameraExtractor {
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
 
-        float microLodGain = LodParameterSolver.solveMicroLodGain(
+        float microFocalScale = LodParameterSolver.solveMicroFocalScale(
                 config, h, LodParameterSolver.absProjM11FromFocalGain(frame.lodFocalGain()));
 
         writeFrameUniformsDirect(
@@ -512,7 +512,7 @@ public final class RenderpearlCameraExtractor {
                 config.getFloat(ConfigKey.BOB_MARGIN), maxWorkItemsPerBin,
                 0, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
-                FrameUniformsLayout.packLodFocalGain(microLodGain),
+                FrameUniformsLayout.packMicroFocalScale(microFocalScale),
                 ConfigResolver.packCutoutLodParams(config),
                 0);
     }

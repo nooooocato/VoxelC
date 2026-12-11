@@ -36,16 +36,24 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CarpetBlock;
+import net.minecraft.world.level.block.ChainBlock;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.HalfTransparentBlock;
+import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
-import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.StainedGlassBlock;
 import net.minecraft.world.level.block.TransparentBlock;
+import net.minecraft.world.level.block.VineBlock;
+import net.minecraft.world.level.block.WallBlock;
+import net.minecraft.world.level.block.WaterloggedTransparentBlock;
+import net.minecraft.world.level.block.WeatheringCopperGrateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BambooLeaves;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -334,7 +342,7 @@ public final class BlockStateDescriptorBaker {
         if ((block instanceof LiquidBlock || isAlwaysSubmergedAquatic) && !state.getFluidState().isEmpty()) {
             flags |= classifyFluidFlags(state.getFluidState());
         }
-        flags |= classifyFoliageAndOverlayFlags(state, block, flags, materials);
+        flags |= classifyFoliageAndOverlayFlags(state, block, blockId, flags, materials);
         flags |= classifyTransparentAndEntityFlags(block, blockId);
         // General mod- & MC-26.3-safe rule: any non-occluding walk-through decoration (flowers, short/tall grass,
         // leaf_litter, wildflowers, crops, ferns, saplings, torches, rails) is SURFACE_FLORA, NEVER a solid cube!
@@ -356,13 +364,16 @@ public final class BlockStateDescriptorBaker {
     }
 
     private static int classifyFoliageAndOverlayFlags(
-            BlockState state, Block block, int currentFlags, BlockMaterialRegistry materials) {
+            BlockState state, Block block, Identifier blockId, int currentFlags, BlockMaterialRegistry materials) {
         int flags = 0;
-        if (block instanceof LeavesBlock || block instanceof VineBlock) {
+        if (isFoliageCanopyBlock(block)) {
             flags |= BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.CUTOUT.mask();
             if (materials == null || materials.isTintedFace(state, QuadDirection.UP)) {
                 flags |= BlockStateFlagBit.BIOME_TINTED.mask();
             }
+        }
+        if (isStructuralLatticeBlock(block, blockId)) {
+            flags |= BlockStateFlagBit.STRUCTURAL_LATTICE.mask();
         }
         if (block instanceof RotatedPillarBlock) {
             flags |= BlockStateFlagBit.VERTICAL_COLUMN.mask();
@@ -394,6 +405,21 @@ public final class BlockStateDescriptorBaker {
 
     static boolean isGlassBlock(Block block) {
         return block instanceof StainedGlassBlock || block instanceof TransparentBlock;
+    }
+
+    static boolean isFoliageCanopyBlock(Block block) {
+        return block instanceof LeavesBlock || block instanceof VineBlock;
+    }
+
+    static boolean isStructuralLatticeBlock(Block block, Identifier blockId) {
+        return block instanceof IronBarsBlock
+                || block instanceof ChainBlock
+                || block instanceof ScaffoldingBlock
+                || block instanceof WeatheringCopperGrateBlock
+                || block instanceof FenceBlock
+                || block instanceof FenceGateBlock
+                || block instanceof WallBlock
+                || (block instanceof WaterloggedTransparentBlock && blockId != null && blockId.getPath().contains("grate"));
     }
 
     private static int classifyTransparentAndEntityFlags(Block block, Identifier blockId) {

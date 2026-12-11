@@ -7,6 +7,8 @@ import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.QuadLodBaker;
 import dev.voxelc.core.lod.Stream1QuadList;
+import dev.voxelc.core.lod.Stream1SectionScratch;
+import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.meshing.SectionExtractScratch;
 import dev.voxelc.core.meshing.VoxelCoords;
 
@@ -32,6 +34,7 @@ final class SubchunkStream1Baker {
     static void bakeStaticCellFromBuffer(
             SubchunkExtractor.SubchunkSource source,
             CompiledLodTable lodTable,
+            Stream1SectionScratch stream1Scratch,
             int cellToken,
             int x,
             int y,
@@ -53,7 +56,9 @@ final class SubchunkStream1Baker {
         if (count == 0) {
             return;
         }
-        if (lodTable.isDisabledBlock(blockId, blockTags)) {
+        boolean disableVolumetric = blockTags != null && blockTags.contains("#voxelc:disable_volumetric_cutout");
+        if (lodTable.isDisabledBlock(blockId, blockTags)
+                || (disableVolumetric && ((cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0))) {
             QuadLodBaker.bakeCellQuadsInto(
                     lodTable,
                     new CompiledLodTable.MatchInput(blockId, blockTags, ModelPrototype.UNKNOWN, "CUTOUT", false, false, 0),
@@ -61,10 +66,14 @@ final class SubchunkStream1Baker {
             return;
         }
 
-        boolean isVolumetric = (cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0;
+        boolean isVolumetric = (cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0 && !disableVolumetric;
         boolean blocksMotion = (cellToken & SectionExtractScratch.FLAG_BLOCKS_MOTION) != 0;
         boolean blockEntity = (cellToken & SectionExtractScratch.FLAG_BLOCK_ENTITY) != 0;
         boolean lightEmitting = (cellToken & SectionExtractScratch.FLAG_LIGHT_EMITTING) != 0;
+
+        if (!lightEmitting && TopologicalQuadClassifier.isSealedCavityCell(stream1Scratch, x, y, z)) {
+            return;
+        }
 
         ModelPrototype proto = source.modelPrototype(x, y, z);
         if (isVolumetric || proto == ModelPrototype.CUBE_VOLUMETRIC) {

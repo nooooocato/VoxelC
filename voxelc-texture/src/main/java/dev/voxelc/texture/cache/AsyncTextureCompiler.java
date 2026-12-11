@@ -278,11 +278,15 @@ public final class AsyncTextureCompiler implements AutoCloseable {
             byte[] frameSlice = (input.animFrames() == 1)
                     ? allPixels
                     : Arrays.copyOfRange(allPixels, f * frameBytes, (f + 1) * frameBytes);
-            MipChain colorChain = CoveragePreservingMipGenerator.generateRgbaMips(
-                    input.width(), input.height(), frameSlice, input.isCutout(), rule.alphaCutoff());
-            colorFrames.add(colorChain);
             if (alphaFrames != null) {
-                alphaFrames.add(CoveragePreservingMipGenerator.extractAlphaMipChain(colorChain));
+                CoveragePreservingMipGenerator.CutoutMipPair pair =
+                        CoveragePreservingMipGenerator.generateCutoutMipsK3a(
+                                input.width(), input.height(), frameSlice, rule.alphaCutoff());
+                colorFrames.add(pair.colorChain());
+                alphaFrames.add(pair.alphaChain());
+            } else {
+                colorFrames.add(CoveragePreservingMipGenerator.generateRgbaMips(
+                        input.width(), input.height(), frameSlice, false, rule.alphaCutoff()));
             }
         }
 

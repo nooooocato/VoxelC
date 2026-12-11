@@ -76,8 +76,10 @@ class RenderpearlCameraAndSectionTest {
         assertEquals(1.0f, su.targetIsReversedZ(), 1e-6f);
 
         // Cutout LOD master toggle flows into FrameUniforms.tuningParams.w and resolution-coupled
-        // focal gain flows into tuningParams.z (1080p 70 deg -> 0.75x of 1440p reference)
+        // physical focal scale S_micro flows into tuningParams.z (1080p 70 deg -> 0.75x of 1440p reference)
         assertEquals(0.75f, FrameUniformsLayout.decodeLodFocalGain(fu.cutoutLodDistances()), 2e-3f);
+        assertEquals(0.75f * FrameUniformsLayout.REFERENCE_MICRO_SCALE,
+                FrameUniformsLayout.decodeMicroFocalScale(fu.cutoutLodDistances()), 1.0f);
         assertEquals(ConfigResolver.packCutoutLodParams(config), fu.cutoutLodParams());
         assertEquals(FrameUniformsLayout.CUTOUT_LOD_FLAG_ENABLE_ALL,
                 (fu.cutoutLodParams() >>> 24) & 0xFF);

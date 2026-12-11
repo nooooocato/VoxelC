@@ -83,6 +83,7 @@ public interface IShadingEnvironment
     float2 sampleLightGridGeneralSmooth(uint lightGridSlot, float3 sectionLocalPos, float3 normal);
     float3 sampleLightmapRgb(float2 uv);
     float3 evalBakedVertexLitRgb(uint auxFlags, uint bakedShadeOrAux, float2 uv, bool isTri);
+    uint loadMaterialPbrClass(uint materialId);
 }
 
 public struct EngineFrameShadingEnv : IShadingEnvironment
@@ -113,6 +114,11 @@ public struct EngineFrameShadingEnv : IShadingEnvironment
     public float3 evalBakedVertexLitRgb(uint auxFlags, uint bakedShadeOrAux, float2 uv, bool isTri)
     {
         return evalBakedVertexLitColor(auxFlags, bakedShadeOrAux, uv, isTri, uLightmap);
+    }
+
+    public uint loadMaterialPbrClass(uint materialId)
+    {
+        return getMaterialPbrClass(uMaterials[materialId]);
     }
 }
 
@@ -153,6 +159,11 @@ public struct ExplicitShadingEnv : IShadingEnvironment
     public float3 evalBakedVertexLitRgb(uint auxFlags, uint bakedShadeOrAux, float2 uv, bool isTri)
     {
         return evalBakedVertexLitColor(auxFlags, bakedShadeOrAux, uv, isTri, lightmapSampler);
+    }
+
+    public uint loadMaterialPbrClass(uint materialId)
+    {
+        return MAT_CLASS_DEFAULT;
     }
 }
 
@@ -404,7 +415,11 @@ public float4 shadeGeneralQuadPixelCore<
         {
             litShadeRgb = env.sampleLightmapRgb(lightCoordsToLightmapUv(blockSkyLight)) * shadeFactor;
         }
-        shadedRgb = albedo.rgb * litShadeRgb;
+        let hasShellPorosity = isGeneralShellPorosityAo(gq);
+        let isSolidifiedFoliage = (env.loadMaterialPbrClass(getGeneralMaterialId(gq)) == MAT_CLASS_FOLIAGE)
+            && (getGeneralRenderLayer(gq) == RENDER_LAYER_OPAQUE);
+        let porosityAo = (hasShellPorosity || isSolidifiedFoliage) ? 0.50 : 1.0;
+        shadedRgb = albedo.rgb * litShadeRgb * porosityAo;
     }
 
     shadedRgb = applyVanillaFog(shadedRgb, camRelPos, env.loadShading());

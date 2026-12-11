@@ -26,7 +26,10 @@ final class LodParameterSolverTest {
         float gain1440 = LodParameterSolver.solveMicroLodGain(cfg, 1440, p11);
         float gain720 = LodParameterSolver.solveMicroLodGain(cfg, 720, p11);
         float gain4k = LodParameterSolver.solveMicroLodGain(cfg, 2160, p11);
+        float sMicro1440 = LodParameterSolver.solveMicroFocalScale(cfg, 1440, p11);
 
+        assertEquals(LodParameterSolver.REFERENCE_MICRO_SCALE, sMicro1440, 0.2f,
+                "Default 1440p 70-deg FOV must yield physical S_micro = fy / (eps_px * k_micro)");
         assertEquals(1.0f, gain1440, 1e-3f, "Default 1440p 70-deg FOV must preserve 1.0x gain");
         assertEquals(0.5f, gain720, 1e-3f, "720p must produce half the focal gain of 1440p");
         assertEquals(1.5f, gain4k, 1e-3f, "4K must produce 1.5x the focal gain of 1440p");

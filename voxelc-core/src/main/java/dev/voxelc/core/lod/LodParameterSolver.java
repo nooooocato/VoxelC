@@ -15,6 +15,8 @@ public final class LodParameterSolver {
     public static final float REFERENCE_FOCAL_PX = 1028.3f;
     /** Reference perceptual error threshold in pixels matching {@link ConfigKey#QUALITY_ERROR_PX} default. */
     public static final float REFERENCE_ERROR_PX = 1.5f;
+    /** Reference physical focal scale {@code S_micro = REFERENCE_FOCAL_PX / REFERENCE_ERROR_PX} (~685.5333). */
+    public static final float REFERENCE_MICRO_SCALE = REFERENCE_FOCAL_PX / REFERENCE_ERROR_PX;
     /** Number of Clipmap Voxel LOD cascades ({@code LOD 0..3}, single source from {@link ConfigKey#CLIPMAP_MAX_LOD}). */
     public static final int CLIPMAP_CASCADE_COUNT = ConfigKey.CLIPMAP_MAX_LOD.maxBits() + 1;
 
@@ -37,15 +39,29 @@ public final class LodParameterSolver {
     }
 
     /**
-     * Computes normalized Micro-LOD distance gain {@code (f_y / 1028.3) / (epsNorm * k_micro)}
-     * written into {@code FrameUniforms.tuningParams.z} during P3 (equals {@code 1.0} at default 1440p 70 deg).
+     * Computes physical Micro-LOD focal scale {@code S_micro = f_y / (eps_px * k_micro)} written into
+     * {@code FrameUniforms.tuningParams.z} (~{@value #REFERENCE_MICRO_SCALE} at 1440p, 70 deg FOV).
+     */
+    public static float solveMicroFocalScale(ConfigTable config, int viewportHeight, float absProjM11) {
+        float fy = focalPixelsY(viewportHeight, absProjM11);
+        float epsPx = Math.max(0.25f, config.getFloat(ConfigKey.QUALITY_ERROR_PX));
+        float kMicro = Math.max(0.25f, config.getFloat(ConfigKey.MICRO_LOD_SCALE));
+        float scale = fy / (epsPx * kMicro);
+        return Math.clamp(
+                scale,
+                FrameUniformsLayout.MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE,
+                FrameUniformsLayout.MAX_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE);
+    }
+
+    /**
+     * Computes normalized Micro-LOD distance gain {@code S_micro / REFERENCE_MICRO_SCALE}
+     * (equals {@code 1.0} at default 1440p 70 deg).
      */
     public static float solveMicroLodGain(ConfigTable config, int viewportHeight, float absProjM11) {
-        float fy = focalPixelsY(viewportHeight, absProjM11);
-        float epsNorm = Math.max(0.25f, config.getFloat(ConfigKey.QUALITY_ERROR_PX)) / REFERENCE_ERROR_PX;
-        float kMicro = Math.max(0.25f, config.getFloat(ConfigKey.MICRO_LOD_SCALE));
-        float gain = (fy / REFERENCE_FOCAL_PX) / (epsNorm * kMicro);
-        return Math.clamp(gain, FrameUniformsLayout.MIN_LOD_FOCAL_GAIN, FrameUniformsLayout.MAX_LOD_FOCAL_GAIN);
+        return Math.clamp(
+                solveMicroFocalScale(config, viewportHeight, absProjM11) / REFERENCE_MICRO_SCALE,
+                FrameUniformsLayout.MIN_LOD_FOCAL_GAIN,
+                FrameUniformsLayout.MAX_LOD_FOCAL_GAIN);
     }
 
     /** Returns clamped Tier A {@code VkSamplerCreateInfo.mipLodBias} from {@code config}. */

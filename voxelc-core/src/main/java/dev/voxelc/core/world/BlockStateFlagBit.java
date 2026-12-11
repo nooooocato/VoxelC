@@ -29,6 +29,8 @@ public enum BlockStateFlagBit {
     CUSTOM_3D_MODEL,
     /** Full-cube non-emissive cutout block with high opaque sprite fill ratio (>= 0.55) eligible for volumetric LOD. */
     VOLUMETRIC_HIGH_FILL_CUTOUT,
+    /** Thin non-opaque structural lattice (iron bars, glass panes, chains, copper grates) exempt from &lt;0.35 px cull. */
+    STRUCTURAL_LATTICE,
     /** Set when reload-time baking evaluated live model flags so hot extractors skip CHM model lookups. */
     MODEL_FLAGS_BAKED;
 

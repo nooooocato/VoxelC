@@ -396,6 +396,12 @@ public uint getMaterialAlphaCutoffMode(MaterialEntry m)
 public static const uint MAT_CLASS_DEFAULT = 0u;
 public static const uint MAT_CLASS_WATER = 1u;
 public static const uint MAT_CLASS_GLASS = 2u;
+public static const uint MAT_CLASS_FOLIAGE = 3u;
+
+public bool isGeneralShellPorosityAo(GeneralQuad q)
+{
+    return !isGeneralCameraRelative(q) && ((q.packedMeta >> 15u) & 0x1u) != 0u;
+}
 
 public uint getMaterialLightEmission(MaterialEntry m)
 {
@@ -745,11 +751,31 @@ public uint decodeCutoutLodFlagsWord(uint tuningParamsW)
     return (tuningParamsW >> 24u) & 0xFFu;
 }
 
+public static const float MICRO_FOCAL_SCALE_REF = 1028.3 / 1.5;
+
+[ForceInline]
+public float decodeMicroFocalScaleWord(uint tuningParamsZ)
+{
+    let raw = asfloat(tuningParamsZ);
+    if (tuningParamsZ == 0u || raw <= 0.0)
+    {
+        return MICRO_FOCAL_SCALE_REF;
+    }
+    return (raw >= 32.0)
+        ? clamp(raw, 0.125 * MICRO_FOCAL_SCALE_REF, 16.0 * MICRO_FOCAL_SCALE_REF)
+        : clamp(raw, 0.125, 16.0) * MICRO_FOCAL_SCALE_REF;
+}
+
 [ForceInline]
 public float decodeLodFocalGainWord(uint tuningParamsZ)
 {
     let raw = asfloat(tuningParamsZ);
-    return (tuningParamsZ != 0u && raw > 0.0) ? clamp(raw, 0.125, 16.0) : 1.0;
+    if (tuningParamsZ == 0u || raw <= 0.0)
+    {
+        return 1.0;
+    }
+    let gain = (raw >= 32.0) ? (raw / MICRO_FOCAL_SCALE_REF) : raw;
+    return clamp(gain, 0.125, 16.0);
 }
 
 // Decodes runtime resident-section slot cap packed into tuningParams.x[31:8] (0 -> Stage-1 default 16384).

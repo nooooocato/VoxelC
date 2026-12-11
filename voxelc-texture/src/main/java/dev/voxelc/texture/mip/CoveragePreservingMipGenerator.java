@@ -18,6 +18,17 @@ public final class CoveragePreservingMipGenerator {
     private static final int COVERAGE_SEARCH_STEPS = 14;
     private static final float[] SRGB_TO_LINEAR = buildSrgbToLinearLut();
 
+    /**
+     * Pair of K3a color RGBA8 mip chain (2-pass 1.0x dilated RGB on {@code alpha == 0} texels)
+     * and R8 alpha mip chain extracted prior to RGB dilation for bit-identical {@code TierA=0} parity.
+     */
+    public record CutoutMipPair(MipChain colorChain, MipChain alphaChain) {
+        public CutoutMipPair {
+            Objects.requireNonNull(colorChain, "colorChain");
+            Objects.requireNonNull(alphaChain, "alphaChain");
+        }
+    }
+
     private CoveragePreservingMipGenerator() {
     }
 
@@ -33,6 +44,38 @@ public final class CoveragePreservingMipGenerator {
      * @return full {@link MipChain} from {@code width x height} down to {@code 1x1}
      */
     public static MipChain generateRgbaMips(
+            int width,
+            int height,
+            byte[] baseRgba8,
+            boolean preserveAlphaCover,
+            float alphaCutoff
+    ) {
+        MipChain rawChain = generateRawRgbaMips(width, height, baseRgba8, preserveAlphaCover, alphaCutoff);
+        if (!preserveAlphaCover) {
+            return rawChain;
+        }
+        return dilateColorChain2Pass(rawChain);
+    }
+
+    /**
+     * Generates a K3a cutout mip pair: builds the coverage-preserved mip chain, extracts the
+     * standalone {@code R8} alpha mip chain first (keeping {@code RGBA8} alpha bit-identical for
+     * {@code TierA=0} parity), and dilates {@code alpha == 0} RGB texels with 2-pass {@code 1.0x}
+     * nearest-opaque RGB without darkening.
+     */
+    public static CutoutMipPair generateCutoutMipsK3a(
+            int width,
+            int height,
+            byte[] baseRgba8,
+            float alphaCutoff
+    ) {
+        MipChain rawChain = generateRawRgbaMips(width, height, baseRgba8, true, alphaCutoff);
+        MipChain alphaChain = extractAlphaMipChain(rawChain);
+        MipChain dilatedColor = dilateColorChain2Pass(rawChain);
+        return new CutoutMipPair(dilatedColor, alphaChain);
+    }
+
+    private static MipChain generateRawRgbaMips(
             int width,
             int height,
             byte[] baseRgba8,
@@ -278,5 +321,95 @@ public final class CoveragePreservingMipGenerator {
             lut[i] = (float) ((s <= 0.04045) ? (s / 12.92) : Math.pow((s + 0.055) / 1.055, 2.4));
         }
         return lut;
+    }
+
+    private static MipChain dilateColorChain2Pass(MipChain rawChain) {
+        List<MipLevel> outLevels = new ArrayList<>(rawChain.levelCount());
+        for (MipLevel level : rawChain.levels()) {
+            byte[] dilated = level.rawData().clone();
+            dilateTransparentRgb2Pass(dilated, level.width(), level.height());
+            outLevels.add(new MipLevel(level.width(), level.height(), 4, dilated));
+        }
+        return new MipChain(rawChain.baseWidth(), rawChain.baseHeight(), 4, outLevels);
+    }
+
+    private static void dilateTransparentRgb2Pass(byte[] rgba, int width, int height) {
+        int pixelCount = width * height;
+        boolean[] validRgb = new boolean[pixelCount];
+        boolean[] nextValidRgb = new boolean[pixelCount];
+        for (int p = 0; p < pixelCount; p++) {
+            boolean hasColor = (rgba[p * 4 + 3] & 0xFF) != 0;
+            validRgb[p] = hasColor;
+            nextValidRgb[p] = hasColor;
+        }
+        byte[] work = rgba.clone();
+        byte[] src = rgba;
+        byte[] dst = work;
+        for (int pass = 0; pass < 2; pass++) {
+            boolean anyChanged = false;
+            for (int y = 0; y < height; y++) {
+                int yMin = Math.max(0, y - 1);
+                int yMax = Math.min(height - 1, y + 1);
+                for (int x = 0; x < width; x++) {
+                    int p = y * width + x;
+                    int idx = p * 4;
+                    if (validRgb[p]) {
+                        dst[idx] = src[idx];
+                        dst[idx + 1] = src[idx + 1];
+                        dst[idx + 2] = src[idx + 2];
+                        dst[idx + 3] = src[idx + 3];
+                        nextValidRgb[p] = true;
+                        continue;
+                    }
+                    int xMin = Math.max(0, x - 1);
+                    int xMax = Math.min(width - 1, x + 1);
+                    int rSum = 0;
+                    int gSum = 0;
+                    int bSum = 0;
+                    int count = 0;
+                    for (int ny = yMin; ny <= yMax; ny++) {
+                        int rowBase = ny * width;
+                        for (int nx = xMin; nx <= xMax; nx++) {
+                            if (nx == x && ny == y) {
+                                continue;
+                            }
+                            int np = rowBase + nx;
+                            if (validRgb[np]) {
+                                int nIdx = np * 4;
+                                rSum += src[nIdx] & 0xFF;
+                                gSum += src[nIdx + 1] & 0xFF;
+                                bSum += src[nIdx + 2] & 0xFF;
+                                count++;
+                            }
+                        }
+                    }
+                    if (count > 0) {
+                        dst[idx] = (byte) ((rSum + (count >>> 1)) / count);
+                        dst[idx + 1] = (byte) ((gSum + (count >>> 1)) / count);
+                        dst[idx + 2] = (byte) ((bSum + (count >>> 1)) / count);
+                        dst[idx + 3] = 0;
+                        nextValidRgb[p] = true;
+                        anyChanged = true;
+                    } else {
+                        dst[idx] = src[idx];
+                        dst[idx + 1] = src[idx + 1];
+                        dst[idx + 2] = src[idx + 2];
+                        dst[idx + 3] = 0;
+                        nextValidRgb[p] = false;
+                    }
+                }
+            }
+            if (pass == 0) {
+                src = work;
+                dst = rgba;
+                System.arraycopy(nextValidRgb, 0, validRgb, 0, pixelCount);
+            }
+            if (!anyChanged) {
+                if (pass == 0) {
+                    System.arraycopy(work, 0, rgba, 0, rgba.length);
+                }
+                return;
+            }
+        }
     }
 }

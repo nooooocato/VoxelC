@@ -643,16 +643,20 @@ public final class ClientFramePipeline implements AutoCloseable {
                 boolean nearRingPending = allowBackfill360
                         ? horizonStreamer.isNearRingScanPending(vclodDiskCache)
                         : horizonStreamer.isForwardNearRingScanPending(vclodDiskCache);
+                int inRangeDirtyNow = streamDriver.scheduler().inRangeDirtyCount();
                 int pendingTotal = terrainCoordinator.queuedCount()
                         + terrainCoordinator.inFlightCount()
                         + terrainCoordinator.pendingUploadCount();
                 int horizonBudget = computeHorizonDispatchBudget(
                         horizonPoolUtil, pendingTotal, horizonStreamer.isForwardNearRingScanPending(vclodDiskCache));
+                if (inRangeDirtyNow > 32) {
+                    horizonBudget = Math.min(horizonBudget, 8);
+                }
                 if (horizonBudget > 0 && shouldPumpHorizon(
                         gpuSession.isHorizonArenaAdmissionPaused(),
                         diffCompare,
                         horizonPoolUtil,
-                        streamDriver.scheduler().inRangeDirtyCount(),
+                        inRangeDirtyNow,
                         nearRingPending,
                         urgentPressureRecovery ? streamDriver.scheduler().residency().pressureEvictedCount() : 0)) {
                     var vel = streamDriver.scheduler().velocityPredictor();

@@ -192,10 +192,16 @@ public final class ClientFrameVramAuditService {
         List<String> details = new ArrayList<>(cap);
         for (int i = 0; i < cap; i++) {
             FrameVramAuditAnalyzer.ColumnDefect d = defects.get(i);
-            long key = NodeKey.packLod0(d.chunkX(), d.topNonAirSy(), d.chunkZ());
-            int arenaSlot = framePipeline.gpuSession().findResidentSectionSlot(d.chunkX(), d.topNonAirSy(), d.chunkZ());
+            int topSy = d.topNonAirSy();
             boolean waitLight = driver.isColumnWaitingForLight(d.chunkX(), d.chunkZ());
             boolean skyZero = CowSectionStreamDriver.isColumnSkyAboveZero(level, d.chunkX(), d.chunkZ());
+            if (topSy < NodeKey.MIN_NY || topSy > NodeKey.MAX_NY) {
+                details.add(String.format(Locale.ROOT,
+                        "topNonAirSy=UNKNOWN waitLight=%s skyZero=%s", waitLight, skyZero));
+                continue;
+            }
+            long key = NodeKey.packLod0(d.chunkX(), topSy, d.chunkZ());
+            int arenaSlot = framePipeline.gpuSession().findResidentSectionSlot(d.chunkX(), topSy, d.chunkZ());
             details.add(String.format(Locale.ROOT,
                     "state=%s flags=0x%X hasGpu=%s gpuSlot=%d lod=%d waitLight=%s skyZero=%s",
                     residency.state(key), residency.dirtyFlagsOf(key), residency.hasGpuSlot(key),

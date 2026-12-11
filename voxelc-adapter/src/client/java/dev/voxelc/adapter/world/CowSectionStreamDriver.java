@@ -44,11 +44,17 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 public final class CowSectionStreamDriver {
 
     /** Maximum COW snapshots captured on the main client thread per frame. */
-    public static final int DEFAULT_MAX_SNAPSHOTS_PER_FRAME = 32;
+    public static final int DEFAULT_MAX_SNAPSHOTS_PER_FRAME = 48;
     /** Minimum COW snapshots guaranteed per frame before enforcing the main-thread capture time budget. */
     private static final int MIN_SNAPSHOTS_PER_FRAME = 1;
-    /** Soft main-thread COW snapshot capture time budget ({@code 0.35 ms}) keeping RT p99 well under 1.5 ms. */
+    /** Minimum COW snapshots guaranteed per frame during heavy live LOD 0 backlog bursts. */
+    private static final int MIN_BURST_SNAPSHOTS_PER_FRAME = 4;
+    /** Soft steady-state main-thread COW snapshot capture time budget ({@code 0.35 ms}). */
     private static final long MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS = 350_000L;
+    /** Burst main-thread COW snapshot capture budget ({@code 0.90 ms}) when live dirty backlog exceeds 48 sections. */
+    private static final long BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS = 900_000L;
+    /** Live in-range dirty backlog threshold activating burst COW snapshot capture. */
+    private static final int BURST_DIRTY_BACKLOG_THRESHOLD = 48;
 
     private static final int[] FACE_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] FACE_DY = {0, 0, 1, -1, 0, 0};
@@ -347,14 +353,19 @@ public final class CowSectionStreamDriver {
         scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
 
-        // Worker-paced queue cap + hysteresis refill prevents scanning dirty lists every frame for 2-3 sections.
+        // Keep worker pool saturated during live LOD 0 streaming while bounding main-thread queue depth.
         int workerPacedCap = Math.min(
                 coordinator.maxQueuedSections(),
-                Math.max(24, coordinator.totalWorkerThreadCount() * 8));
+                Math.max(64, coordinator.totalWorkerThreadCount() * 16));
         int queued = coordinator.queuedCount();
-        if (!scheduler.residency().hasHighPriorityDirty() && queued > workerPacedCap / 3) {
+        if (!scheduler.residency().hasHighPriorityDirty() && queued > (workerPacedCap * 3) / 4) {
             return 0;
         }
+        boolean burstBacklog = scheduler.inRangeDirtyCount() > BURST_DIRTY_BACKLOG_THRESHOLD;
+        int minSnapshots = burstBacklog ? MIN_BURST_SNAPSHOTS_PER_FRAME : MIN_SNAPSHOTS_PER_FRAME;
+        long captureBudgetNanos = burstBacklog
+                ? BURST_SNAPSHOT_CAPTURE_BUDGET_NANOS
+                : MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS;
         int queueHeadroom = Math.max(0, workerPacedCap - queued);
         int pendingHeadroom = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
         int cappedBudget = Math.min(Math.min(maxSnapshotsPerFrame, WorldStreamingScheduler.MAX_POLL_BATCH),
@@ -390,8 +401,8 @@ public final class CowSectionStreamDriver {
             for (int i = 0; i < polled; i++) {
                 int flags = batchFlags[i];
                 boolean highPrio = (flags & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0;
-                if (!highPrio && dispatched >= MIN_SNAPSHOTS_PER_FRAME
-                        && (Util.getNanos() - compileStartNanos) >= MAX_SNAPSHOT_CAPTURE_BUDGET_NANOS) {
+                if (!highPrio && dispatched >= minSnapshots
+                        && (Util.getNanos() - compileStartNanos) >= captureBudgetNanos) {
                     for (int j = i; j < polled; j++) {
                         scheduler.onSectionCancelled(batchKeys[j], epoch, batchGens[j], batchFlags[j]);
                     }

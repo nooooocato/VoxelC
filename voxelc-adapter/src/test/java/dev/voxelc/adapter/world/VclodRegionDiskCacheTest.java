@@ -637,4 +637,45 @@ final class VclodRegionDiskCacheTest {
                     "Evicted worldA dirty region must have been flushed cleanly to disk before RAM release");
         }
     }
+
+    @Test
+    void prefersRequestedLod1OverExtraCanopyLod2SectionAndPreservesSameScopePyramidStore(@TempDir Path tempDir)
+            throws Exception {
+        int[] quads = {0x11223344, 0x55667788};
+        int[] pal = {0xFFFFFFFF};
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.switchWorldScope("sp_forest__minecraft:overworld");
+            // Simulate a forest column where LOD 1 has 9 sections (sy=-4..4) and LOD 2 has 10 (sy=-4..5 due to tau_2 < tau_1).
+            for (int sy = -4; sy <= 4; sy++) {
+                long k = VclodCodec.packV4SectionKey(10, sy, 10);
+                cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+                cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            }
+            long topK = VclodCodec.packV4SectionKey(10, 5, 10);
+            cache.putEntry(new VclodCodec.RegionEntry(topK, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            assertEquals(9, cache.collectLoadedColumnBestLodEntries(10, 10, (byte) 1, 4, out));
+            for (VclodCodec.RegionEntry e : out) {
+                assertEquals(1, e.lodLevel(), "Complete 9/10 LOD 1 column must beat 10/10 LOD 2 when preferredLod==1");
+            }
+
+            // Same-scope switchWorldScope must be a true no-op (never retiring active pyramidStore segments!).
+            VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                    tempDir.resolve("pyr"), 64L * 1024L,
+                    dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L);
+            cache.setPyramidStore(store);
+            cache.switchWorldScope("sp_forest__minecraft:overworld");
+            assertEquals(0, store.pendingRetiredSegmentCount(),
+                    "Redundant same-scope switchWorldScope must not retire active pyramid segments");
+            assertEquals(store, cache.pyramidStore());
+
+            // Cross-scope switch must retire and queue old store for quiescence close (0 handle leak).
+            cache.switchWorldScope("sp_other__minecraft:overworld");
+            assertNull(cache.pyramidStore());
+            for (long f = 1L; f <= 10L; f++) {
+                cache.onRenderFrameEpoch(f);
+            }
+        }
+    }
 }

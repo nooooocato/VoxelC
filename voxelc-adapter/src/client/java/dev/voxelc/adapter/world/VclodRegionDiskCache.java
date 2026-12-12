@@ -96,8 +96,31 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final AtomicLong evictedDirtyRegions = new AtomicLong();
     private final AtomicLong backpressureFlushedRegions = new AtomicLong();
     private volatile VclodPyramidDiskStore pyramidStore;
+    private final java.util.concurrent.ConcurrentLinkedQueue<VclodPyramidDiskStore> retiredPyramidStores =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final ConcurrentHashMap<Long, PendingPyramidPage> pendingPyramidPages = new ConcurrentHashMap<>();
+    private final java.util.Set<Long> dirtyPyramidPageKeys = ConcurrentHashMap.newKeySet();
+    private static final int PYRAMID_PAGE_BATCH_FLUSH_ENTRIES = 24;
+    private static final long PYRAMID_PAGE_FLUSH_AGE_NANOS = 5_000_000_000L;
     private final java.util.concurrent.atomic.AtomicInteger pendingAsyncLoads =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    private static final class PendingPyramidPage {
+        final int pageX;
+        final int pageZ;
+        final VclodRegionScopeState scope;
+        final ConcurrentHashMap<Long, VclodV5Codec.PageNodeEntry> nodes = new ConcurrentHashMap<>();
+        volatile long firstDirtyNanos;
+        volatile boolean dirty;
+
+        PendingPyramidPage(int pageX, int pageZ, VclodRegionScopeState scope, long nowNanos) {
+            this.pageX = pageX;
+            this.pageZ = pageZ;
+            this.scope = scope;
+            this.firstDirtyNanos = nowNanos;
+            this.dirty = true;
+        }
+    }
 
     public VclodRegionDiskCache(Path cacheDir) {
         this(cacheDir, DEFAULT_FLUSH_AGE_NANOS, DEFAULT_FLUSH_THRESHOLD_BYTES, 0L);
@@ -132,18 +155,21 @@ public final class VclodRegionDiskCache implements AutoCloseable {
      */
     public void switchWorldScope(String worldScopeId) {
         String sanitized = sanitizeScopeId(worldScopeId);
-        VclodPyramidDiskStore prevPyramid = this.pyramidStore;
-        if (prevPyramid != null) {
-            prevPyramid.retireActiveSegmentsBehindQuiescenceFence();
-        }
         synchronized (scopeAdminLock) {
             VclodRegionScopeState prev = this.activeScope;
             if (prev != null && sanitized.equals(prev.scopeId)) {
                 return;
             }
+            VclodPyramidDiskStore prevPyramid = this.pyramidStore;
+            if (prevPyramid != null) {
+                prevPyramid.retireActiveSegmentsBehindQuiescenceFence();
+                retiredPyramidStores.add(prevPyramid);
+                this.pyramidStore = null;
+            }
+            pendingPyramidPages.clear();
+            dirtyPyramidPageKeys.clear();
             VclodRegionScopeState next = getOrCreateScope(sanitized);
             this.activeScope = next;
-            this.pyramidStore = null;
             String nextFamily = worldFamilyKey(sanitized);
             for (VclodRegionScopeState candidate : List.copyOf(scopesById.values())) {
                 if (candidate == next) {
@@ -274,43 +300,97 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int sz = VclodCodec.unpackV4Z(sectionKey);
         int pageX = VclodV5Codec.pageCoordFromChunk(sx);
         int pageZ = VclodV5Codec.pageCoordFromChunk(sz);
-        int camCx = this.camChunkX;
-        int camCz = this.camChunkZ;
+        long pageKey = VclodV5Codec.packPageKey(1, pageX, pageZ);
         VclodRegionScopeState scope = this.activeScope;
         int[] voxelCopy = java.util.Arrays.copyOf(section.packedVoxelQuads(), section.packedVoxelQuads().length);
         int[] palCopy = java.util.Arrays.copyOf(section.biomePalette(), section.biomePaletteCount());
-        int[] cardsCopy = new int[0];
         long nodeKey = PackedNodeKey.fromSection(0, sx, sy, sz);
         short minY = (short) (sy << 4);
         short maxY = (short) ((sy << 4) + 15);
         VclodV5Codec.PageNodeEntry entry = new VclodV5Codec.PageNodeEntry(
                 nodeKey, (byte) 1, (byte) 0, uniformLight, visibilityMask, minY, maxY,
-                voxelCopy, cardsCopy, palCopy);
-        ioWorker.submitFlush(() -> {
-            VclodPyramidDiskStore store = ensurePyramidStore(scope);
-            if (store != null && !closing.get()) {
-                try {
-                    store.seedLod1PageAndRollupParents(
-                            pageX, pageZ, camCx, camCz, List.of(entry), scope.keyLookup);
-                } catch (IOException _) {
-                    // Best-effort v5 pyramid seeding; live cache remains unaffected.
-                }
-            }
-        });
+                voxelCopy, new int[0], palCopy);
+        long nowNanos = System.nanoTime();
+        PendingPyramidPage page = pendingPyramidPages.computeIfAbsent(
+                pageKey, _ -> new PendingPyramidPage(pageX, pageZ, scope, nowNanos));
+        page.nodes.put(nodeKey, entry);
+        if (!page.dirty) {
+            page.firstDirtyNanos = nowNanos;
+            page.dirty = true;
+        }
+        dirtyPyramidPageKeys.add(pageKey);
     }
 
-    /** Advances Render-Thread quiescence epoch and reclaims retired FFM segments asynchronously on the IO thread. */
-    public void onRenderFrameEpoch(long frameIndex) {
-        VclodPyramidDiskStore store = this.pyramidStore;
-        if (store == null || closing.get()) {
+    private void flushDuePyramidPages(long nowNanos, int maxPages, boolean forceAll) {
+        if (dirtyPyramidPageKeys.isEmpty() || closing.get()) {
             return;
         }
-        store.advanceRenderEpoch(frameIndex);
-        if (frameIndex >= 3L) {
-            store.acknowledgeRenderEpoch(frameIndex - 3L);
+        int flushed = 0;
+        for (Long pageKey : dirtyPyramidPageKeys) {
+            if (flushed >= maxPages || closing.get()) {
+                break;
+            }
+            PendingPyramidPage page = pendingPyramidPages.get(pageKey);
+            if (page == null || !page.dirty || page.nodes.isEmpty()) {
+                dirtyPyramidPageKeys.remove(pageKey);
+                continue;
+            }
+            boolean due = forceAll
+                    || page.nodes.size() >= PYRAMID_PAGE_BATCH_FLUSH_ENTRIES
+                    || (nowNanos - page.firstDirtyNanos) >= PYRAMID_PAGE_FLUSH_AGE_NANOS;
+            if (!due) {
+                continue;
+            }
+            VclodPyramidDiskStore store = ensurePyramidStore(page.scope);
+            if (store == null) {
+                break;
+            }
+            List<VclodV5Codec.PageNodeEntry> snapshot = new ArrayList<>(page.nodes.values());
+            page.dirty = false;
+            dirtyPyramidPageKeys.remove(pageKey);
+            try {
+                store.seedLod1PageAndRollupParents(
+                        page.pageX, page.pageZ, camChunkX, camChunkZ, snapshot, page.scope.keyLookup);
+                flushed++;
+            } catch (IOException _) {
+                // Best-effort batched v5 pyramid persistence.
+            }
         }
-        if (store.pendingRetiredSegmentCount() > 0) {
-            ioWorker.submitFlush(store::reclaimQuiescedSegmentsOnIoThread);
+    }
+
+    /** Advances Render-Thread quiescence epoch and reclaims retired FFM segments/stores asynchronously on the IO thread. */
+    public void onRenderFrameEpoch(long frameIndex) {
+        if (closing.get()) {
+            return;
+        }
+        VclodPyramidDiskStore store = this.pyramidStore;
+        if (store != null) {
+            store.advanceRenderEpoch(frameIndex);
+            if (frameIndex >= 3L) {
+                store.acknowledgeRenderEpoch(frameIndex - 3L);
+            }
+            if (store.pendingRetiredSegmentCount() > 0) {
+                ioWorker.submitFlush(store::reclaimQuiescedSegmentsOnIoThread);
+            }
+        }
+        if (!retiredPyramidStores.isEmpty()) {
+            for (VclodPyramidDiskStore old : retiredPyramidStores) {
+                old.advanceRenderEpoch(frameIndex);
+                if (frameIndex >= 3L) {
+                    old.acknowledgeRenderEpoch(frameIndex - 3L);
+                }
+            }
+            ioWorker.submitFlush(() -> {
+                Iterator<VclodPyramidDiskStore> it = retiredPyramidStores.iterator();
+                while (it.hasNext()) {
+                    VclodPyramidDiskStore old = it.next();
+                    old.reclaimQuiescedSegmentsOnIoThread();
+                    if (old.pendingRetiredSegmentCount() == 0) {
+                        old.close();
+                        it.remove();
+                    }
+                }
+            });
         }
     }
 
@@ -585,12 +665,14 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Schedules a non-blocking background quiescent-region flush sweep onto {@code QuiescentFlushDeque}. */
     public void scheduleDueFlushesAsync(long nowNanos) {
         VclodRegionScopeState scope = this.activeScope;
-        if (scope.dirtyRegionKeys.isEmpty() || !dueSweepQueued.compareAndSet(false, true)) {
+        if ((scope.dirtyRegionKeys.isEmpty() && dirtyPyramidPageKeys.isEmpty())
+                || !dueSweepQueued.compareAndSet(false, true)) {
             return;
         }
         if (!ioWorker.submitFlush(() -> {
             try {
                 flushDueRegionsInternal(scope, nowNanos, MAX_ASYNC_DUE_FLUSH_PER_SWEEP);
+                flushDuePyramidPages(nowNanos, 4, false);
             } finally {
                 dueSweepQueued.set(false);
             }
@@ -710,7 +792,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         VclodPyramidDiskStore ps = this.pyramidStore;
         if (ps != null) {
             ps.close();
+            this.pyramidStore = null;
         }
+        for (VclodPyramidDiskStore old = retiredPyramidStores.poll(); old != null; old = retiredPyramidStores.poll()) {
+            old.close();
+        }
+        pendingPyramidPages.clear();
+        dirtyPyramidPageKeys.clear();
         double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
         long pid = ProcessHandle.current().pid();
         writeCloseMetricsSidecar(pid, elapsedMs, droppedTail);
@@ -1039,25 +1127,35 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int pref = Math.clamp(preferredLod & 0xFF, 1, cap);
         if (enforceColumnUniformLod) {
             int[] countsByLod = new int[5];
+            int maxCount = 0;
             for (VclodCodec.RegionEntry e : colEntries.values()) {
                 int lod = e.lodLevel() & 0xFF;
                 if (lod >= 1 && lod <= cap) {
-                    countsByLod[lod]++;
+                    int next = ++countsByLod[lod];
+                    if (next > maxCount) {
+                        maxCount = next;
+                    }
                 }
             }
-            int bestLod = -1;
-            int bestCount = 0;
-            int bestScore = Integer.MAX_VALUE;
-            for (int lod = 1; lod <= cap; lod++) {
-                int c = countsByLod[lod];
-                if (c <= 0) {
-                    continue;
-                }
-                int score = lodDistanceScore(lod, pref);
-                if (c > bestCount || (c == bestCount && score < bestScore)) {
-                    bestCount = c;
-                    bestScore = score;
-                    bestLod = lod;
+            // Prefer the requested ring LOD whenever it covers >= 50% of the column's non-empty sections
+            // (so sparse tree-top sections where tau_2 < tau_1 adds 1 extra LOD-2 section never hijack a
+            // complete LOD-1 column into LOD-2 ring mismatches), while still falling back when pref is
+            // genuinely incomplete (e.g. 1/3 sections cached).
+            int bestLod = (countsByLod[pref] > 0 && countsByLod[pref] * 2 >= maxCount) ? pref : -1;
+            if (bestLod < 1) {
+                int bestCount = 0;
+                int bestScore = Integer.MAX_VALUE;
+                for (int lod = 1; lod <= cap; lod++) {
+                    int c = countsByLod[lod];
+                    if (c <= 0) {
+                        continue;
+                    }
+                    int score = lodDistanceScore(lod, pref);
+                    if (c > bestCount || (c == bestCount && score < bestScore)) {
+                        bestCount = c;
+                        bestScore = score;
+                        bestLod = lod;
+                    }
                 }
             }
             if (bestLod < 1) {

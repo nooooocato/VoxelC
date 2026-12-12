@@ -286,7 +286,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
         List<FocalZoomConeScheduler.ZoomRefinementPlan> plans = zoomScheduler.planRefinements(
                 zoomEnvelopeScratch,
-                (pk, desiredLod) -> diskCache.finestAvailablePyramidLod(pk, desiredLod, desiredLod + 1),
+                (pk, desiredLod) -> diskCache.finestAvailablePyramidLod(
+                        pk, desiredLod, Math.max(desiredLod, PackedNodeKey.nodeShift(pk))),
                 maxStage1, maxStage2);
         int committedSwaps = 0;
         for (FocalZoomConeScheduler.ZoomRefinementPlan plan : plans) {

@@ -87,6 +87,8 @@ public final class CowSectionStreamDriver {
     private volatile VclodRegionDiskCache vclodDiskCache;
     private volatile VclodHorizonStreamer.ResidentSectionPredicate residentSectionPredicate;
     private final Set<Long> unlitLoadedColumns = ConcurrentHashMap.newKeySet();
+    private final Set<Long> tierBMacroCardSections = ConcurrentHashMap.newKeySet();
+    private int lastObservedTierAEpoch;
 
     public CowSectionStreamDriver() {
         this(new WorldStreamingScheduler());
@@ -310,7 +312,12 @@ public final class CowSectionStreamDriver {
     }
 
     public void requestFullReseed() { initialWorldSeeded = false; }
-    public void onWorldReset() { initialWorldSeeded = false; unlitLoadedColumns.clear(); scheduler.onWorldReset(); }
+    public void onWorldReset() {
+        initialWorldSeeded = false;
+        unlitLoadedColumns.clear();
+        tierBMacroCardSections.clear();
+        scheduler.onWorldReset();
+    }
     public void onSectionDropped(int sx, int sy, int sz) { scheduler.onSectionDropped(sx, sy, sz); }
     public void onSectionUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
         scheduler.onSectionUploadOutcome(sx, sy, sz, lodLevel, uploaded, empty);
@@ -350,6 +357,18 @@ public final class CowSectionStreamDriver {
             initialWorldSeeded = true;
         }
         drainUnlitLoadedColumns(level, 64);
+        int curTierAEpoch = assetContext.blockMaterials().tierAPromotionEpoch();
+        if (curTierAEpoch != lastObservedTierAEpoch) {
+            lastObservedTierAEpoch = curTierAEpoch;
+            if (!tierBMacroCardSections.isEmpty()) {
+                for (long sk : java.util.List.copyOf(tierBMacroCardSections)) {
+                    tierBMacroCardSections.remove(sk);
+                    scheduler.residency().markDirtyIfTracked(
+                            SectionPos.x(sk), SectionPos.y(sk), SectionPos.z(sk),
+                            WorldSectionResidencyTable.DIRTY_GEO);
+                }
+            }
+        }
         scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
 
@@ -666,6 +685,7 @@ public final class CowSectionStreamDriver {
             ResourcePackAssetContext assetContext
     ) {
         VclodRegionDiskCache diskCache = this.vclodDiskCache;
+        Set<Long> tierBTrack = this.tierBMacroCardSections;
         coordinator.enqueuePackedSection(
                 sx, sy, sz, highPrio, compileStartNanos, SectionSourceKind.LIVE_WORLD,
                 CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
@@ -675,7 +695,8 @@ public final class CowSectionStreamDriver {
                             return BackgroundSectionPacker.packVclodEntry(cached);
                         }
                     }
-                    return buildAndCacheMacroPayload(sectionKey, targetLod, s, assetContext, diskCache);
+                    return buildAndCacheMacroPayload(
+                            sectionKey, targetLod, false, s, assetContext, diskCache, tierBTrack);
                 }));
     }
 
@@ -686,7 +707,7 @@ public final class CowSectionStreamDriver {
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache
     ) {
-        return buildAndCacheMacroPayload(sectionKey, targetLod, false, snapshot, assetContext, diskCache);
+        return buildAndCacheMacroPayload(sectionKey, targetLod, false, snapshot, assetContext, diskCache, null);
     }
 
     static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
@@ -697,6 +718,19 @@ public final class CowSectionStreamDriver {
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache
     ) {
+        return buildAndCacheMacroPayload(
+                sectionKey, targetLod, forceRefreshCache, snapshot, assetContext, diskCache, null);
+    }
+
+    private static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
+            long sectionKey,
+            int targetLod,
+            boolean forceRefreshCache,
+            CowSectionSnapshot snapshot,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache,
+            Set<Long> tierBMacroCardSections
+    ) {
         var centerPos = snapshot.sectionPos().origin().offset(8, 8, 8);
         int grassTintArgb = 0xFF000000
                 | (snapshot.getBlockTint(centerPos, BiomeColors.GRASS_COLOR_RESOLVER) & 0xFFFFFF);
@@ -704,8 +738,14 @@ public final class CowSectionStreamDriver {
                 | (snapshot.getBlockTint(centerPos, BiomeColors.FOLIAGE_COLOR_RESOLVER) & 0xFFFFFF);
         int waterTintArgb = 0xFF000000
                 | (snapshot.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
-        MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) ->
-                resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
+        boolean[] usedTierB = {false};
+        MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) -> {
+            if (assetContext.blockMaterials() != null && matId > 0
+                    && !assetContext.blockMaterials().isTierAMaterial(matId)) {
+                usedTierB[0] = true;
+            }
+            return resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
+        };
         if (targetLod == 1) {
             VclodCodec.RegionEntry existingLod1 = diskCache != null
                     ? diskCache.findSectionInRam(sectionKey, (byte) 1) : null;
@@ -719,6 +759,9 @@ public final class CowSectionStreamDriver {
                     snapshot, assetContext.blockStateDescriptors(),
                     grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
             MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
+            if (usedTierB[0] && tierBMacroCardSections != null && !lod1.generalQuads().isEmpty()) {
+                tierBMacroCardSections.add(sectionKey);
+            }
             if (diskCache != null && (needLod1Archive || needLod2Archive)) {
                 long now = System.nanoTime();
                 if (needLod1Archive && lod1.quadCount() > 0 && lod1.generalQuads().isEmpty()) {
@@ -735,6 +778,9 @@ public final class CowSectionStreamDriver {
                 MacroVoxelDownsampler.downsampleSectionSnapshot(
                         snapshot, targetLod, assetContext.blockStateDescriptors(),
                         grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
+        if (usedTierB[0] && tierBMacroCardSections != null && !downsampled.generalQuads().isEmpty()) {
+            tierBMacroCardSections.add(sectionKey);
+        }
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
         if (diskCache != null && downsampled.quadCount() > 0 && downsampled.generalQuads().isEmpty()) {
@@ -743,8 +789,16 @@ public final class CowSectionStreamDriver {
         return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);
     }
 
-    private static boolean resolveMaterialAtlasUv(BlockMaterialRegistry materials, int materialId, float[] outUv4) {
-        var entry = (materials != null && materialId > 0) ? materials.entry(materialId) : null;
+    static boolean resolveMaterialAtlasUv(BlockMaterialRegistry materials, int materialId, float[] outUv4) {
+        if (materials == null || materialId <= 0) {
+            return false;
+        }
+        if (materials.isTierAMaterial(materialId)) {
+            outUv4[0] = 0.0f; outUv4[1] = 0.0f;
+            outUv4[2] = 1.0f; outUv4[3] = 1.0f;
+            return true;
+        }
+        var entry = materials.entry(materialId);
         var variant = (entry != null && entry.variantCount() > 0) ? materials.variant(entry.variantOffset()) : null;
         if (variant == null) return false;
         outUv4[0] = variant.uvMinU(); outUv4[1] = variant.uvMinV();

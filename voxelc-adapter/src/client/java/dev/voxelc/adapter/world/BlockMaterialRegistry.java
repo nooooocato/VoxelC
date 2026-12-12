@@ -90,6 +90,7 @@ public final class BlockMaterialRegistry {
     private final ConcurrentHashMap<VclodCodec.MaterialKey, Integer> idByStableKey = new ConcurrentHashMap<>();
     private final AtomicInteger version = new AtomicInteger(0);
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
+    private final AtomicInteger tierAPromotionEpoch = new AtomicInteger(0);
     private volatile SpriteIngestionListener spriteIngestionListener;
     private volatile SyntheticSpriteIngestionListener syntheticSpriteIngestionListener;
     private final ConcurrentHashMap<String, FenceLod1SpriteBaker.BakedFencePanel> bakedFencePanels =
@@ -477,6 +478,11 @@ public final class BlockMaterialRegistry {
         return result;
     }
 
+    /** @return monotonic epoch incremented whenever a Tier-B material promotes to Tier-A. */
+    public int tierAPromotionEpoch() {
+        return tierAPromotionEpoch.get();
+    }
+
     /** @return monotonic version incremented whenever a new material is registered. */
     public int version() {
         return version.get();
@@ -539,13 +545,17 @@ public final class BlockMaterialRegistry {
                 }
             }
         }
-        if (includesFirstVariant || existing.colorTexHandle().isTierB()) {
+        boolean promotedFromTierB = existing.colorTexHandle().isTierB();
+        if (includesFirstVariant || promotedFromTierB) {
             int existingAnim = existing.animAndMacroId() & 0xFFFF;
             int existingMacro = existing.animAndMacroId() >>> 16;
             int effectiveAnimSlot = animSlot != 0 ? animSlot : existingAnim;
             int effectiveMacroMaskId = macroMaskId != 0 ? macroMaskId : existingMacro;
             table.updateMaterialHandles(
                     materialId, colorHandle, alphaHandle, effectiveAnimSlot, effectiveMacroMaskId);
+        }
+        if (promotedFromTierB && !colorHandle.isTierB()) {
+            tierAPromotionEpoch.incrementAndGet();
         }
         version.incrementAndGet();
         return true;

@@ -101,6 +101,23 @@ final class FenceAntiShimmerPhysicsTest {
         FenceLod1SpriteBaker.BakedFencePanel baked = assets.blockMaterials().bakedFencePanel(stableKey.spriteKey());
         assertTrue(baked != null && baked.opaqueRatio() == FenceLod1SpriteBaker.FENCE_PANEL_OPAQUE_RATIO);
 
+        // Verify CowSectionStreamDriver.resolveMaterialAtlasUv returns [0..1] once promoted to Tier-A
+        // and advances tierAPromotionEpoch so any Tier-B-meshed MacroCard16 sections refresh cleanly.
+        int epochBefore = assets.blockMaterials().tierAPromotionEpoch();
+        var entry = assets.blockMaterials().entry(sideMatId);
+        assets.blockMaterials().upgradeMaterialToTierA(
+                sideMatId, new int[]{entry.variantOffset()},
+                dev.voxelc.api.contract.PackedTextureHandle.tierA(0, 1),
+                dev.voxelc.api.contract.PackedTextureHandle.alphaNone(), 0, 0);
+        assertEquals(epochBefore + 1, assets.blockMaterials().tierAPromotionEpoch(),
+                "Promoting Tier-B material to Tier-A must increment tierAPromotionEpoch");
+        float[] uv4 = new float[4];
+        assertTrue(CowSectionStreamDriver.resolveMaterialAtlasUv(assets.blockMaterials(), sideMatId, uv4));
+        assertEquals(0.0f, uv4[0], 1e-6f);
+        assertEquals(0.0f, uv4[1], 1e-6f);
+        assertEquals(1.0f, uv4[2], 1e-6f);
+        assertEquals(1.0f, uv4[3], 1e-6f);
+
         int ironBarsId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.IRON_BARS.defaultBlockState());
         assertFalse(table.hasFlag(ironBarsId, BlockStateFlagBit.WOODEN_FENCE),
                 "Iron bars must NOT be tagged as WOODEN_FENCE");

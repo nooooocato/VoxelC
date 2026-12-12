@@ -214,7 +214,7 @@ public final class VclodHorizonStreamer {
         if (diskCache == null || !diskCache.hasAnyKnownRegions() || scanMaxRadius <= 0) {
             return false;
         }
-        int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
+        int nearCap = Math.min(scanMaxRadius, Math.max(64, scanMinRing + 24));
         return scanRing <= nearCap
                 || (hasLastForwardDir && forwardScanRing <= nearCap)
                 || pendingAsyncRetryRing <= nearCap
@@ -226,7 +226,7 @@ public final class VclodHorizonStreamer {
         if (diskCache == null || !diskCache.hasAnyKnownRegions() || scanMaxRadius <= 0) {
             return false;
         }
-        int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
+        int nearCap = Math.min(scanMaxRadius, Math.max(64, scanMinRing + 24));
         return (hasLastForwardDir && forwardScanRing <= nearCap)
                 || pendingAsyncRetryRing <= nearCap
                 || diskCache.hasPendingAsyncLoads();

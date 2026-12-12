@@ -76,6 +76,7 @@ final class VisualOracleProbes {
             warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0, liveW, liveH);
             warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0, liveW, liveH);
             warmWaypoint(http, port, -240.0, 132.0, -380.0, 145.0, liveW, liveH);
+            warmWaypoint(http, port, -280.0, 132.0, -210.0, 145.0, liveW, liveH);
             if (rdChunks >= 12 || liveH > 720) {
                 double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
                 warmWaypoint(http, port, -extDist * 0.5736, 132.0, -extDist * 0.8192, 145.0, liveW, liveH);
@@ -94,7 +95,8 @@ final class VisualOracleProbes {
                         new int[]{316, 400})
                 : List.of(
                         new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
-                        new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336});
+                        new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336},
+                        new int[]{240, 390});
         List<String> xrs = ProbeCommand.inspectPixels(http, port, probePts, liveW, liveH);
         int lod0Hits = 0;
         int macroHits = 0;

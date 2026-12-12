@@ -751,10 +751,14 @@ public final class CowSectionStreamDriver {
                     ? diskCache.findSectionInRam(sectionKey, (byte) 1) : null;
             VclodCodec.RegionEntry existingLod2 = diskCache != null
                     ? diskCache.findSectionInRam(sectionKey, (byte) 2) : null;
+            VclodCodec.RegionEntry existingLod3 = diskCache != null
+                    ? diskCache.findSectionInRam(sectionKey, (byte) 3) : null;
             boolean needLod1Archive = diskCache != null
                     && (forceRefreshCache || existingLod1 == null || existingLod1.uniformLight() == 0);
             boolean needLod2Archive = targetLod == 2 || (diskCache != null
                     && (forceRefreshCache || existingLod2 == null || existingLod2.uniformLight() == 0));
+            boolean needLod3Archive = diskCache != null
+                    && (forceRefreshCache || existingLod3 == null || existingLod3.uniformLight() == 0);
             MacroVoxelDownsampler.Lod1WithLod2Fold folded = MacroVoxelDownsampler.downsampleLod1WithLod2Fold(
                     snapshot, assetContext.blockStateDescriptors(),
                     grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
@@ -764,13 +768,21 @@ public final class CowSectionStreamDriver {
             if (usedTierB[0] && tierBMacroCardSections != null && !returned.generalQuads().isEmpty()) {
                 tierBMacroCardSections.add(sectionKey);
             }
-            if (diskCache != null && (needLod1Archive || needLod2Archive)) {
+            if (diskCache != null && (needLod1Archive || needLod2Archive || needLod3Archive)) {
                 long now = System.nanoTime();
                 if (needLod1Archive && lod1.quadCount() > 0) {
                     diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);
                 }
                 if (needLod2Archive && lod2 != null && lod2.quadCount() > 0) {
                     diskCache.putDownsampledSection(sectionKey, lod2, lod2.visibilityMask(), lod2.uniformLight(), now);
+                }
+                if (needLod3Archive && (lod1.quadCount() > 0 || (lod2 != null && lod2.quadCount() > 0))) {
+                    MacroVoxelDownsampler.DownsampledSection lod3 = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                            snapshot, 3, assetContext.blockStateDescriptors(),
+                            grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
+                    if (lod3.quadCount() > 0) {
+                        diskCache.putDownsampledSection(sectionKey, lod3, lod3.visibilityMask(), lod3.uniformLight(), now);
+                    }
                 }
             }
             return BackgroundSectionPacker.packMacroSection(

@@ -1,0 +1,272 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * L0 tests for Track {@code U3} {@code FR-2b} {@link MacroStream1ProxyExtractor} and {@link MacroCard16}:
+ * verifies {@code P0..P3} proxy extraction anchored to resolved {@link MacroCellAggregator.MacroCellGridSoa},
+ * {@code P0/P1} exemption from {@code < 4}-card dust cull, {@code isGeneralStructuralLattice = false}
+ * on {@code LOD >= 1}, {@code LOD 3..4} Stream-0 handoff, exact integer coplanar span stitching,
+ * and per-node caps ({@code 256} {@code LOD 1} / {@code 192} {@code LOD 2}) trimmed strictly
+ * {@code P3 -> P2 -> P1 -> P0}.
+ */
+final class MacroStream1ProxyExtractorTest {
+
+    private static final int STONE = 1;
+    private static final int GLASS_CUBE = 2;
+    private static final int GLASS_PANE = 3;
+    private static final int PORTAL = 4;
+    private static final int WOOD_FENCE = 5;
+    private static final int IRON_BARS = 6;
+    private static final int BAMBOO = 7;
+    private static final int VINE = 8;
+    private static final int WHEAT = 9;
+
+    private static BlockStateDescriptorTable descriptors() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(16);
+        b.set(STONE, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 0, 0xFF808080, 0f, 0f);
+        b.set(GLASS_CUBE, BlockStateFlagBit.GLASS_SHELL.mask()
+                        | BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BLOCKS_MOTION.mask(),
+                0, 0, 0.30f, 20, 0, 0xFF99CCFF, 0f, 0f);
+        b.set(GLASS_PANE, BlockStateFlagBit.GLASS_SHELL.mask()
+                        | BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.STRUCTURAL_LATTICE.mask(),
+                0, 0, 0.30f, 21, 0, 0xFF99CCFF, 0f, 0f);
+        b.set(PORTAL, BlockStateFlagBit.PORTAL_EMISSIVE.mask() | BlockStateFlagBit.TRANSLUCENT.mask(),
+                11, 0, 0.70f, 22, 0, 0xFFAA33FF, 0f, 0f);
+        b.set(WOOD_FENCE, BlockStateFlagBit.STRUCTURAL_LATTICE.mask()
+                        | BlockStateFlagBit.WOODEN_FENCE.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.53125f, 30, 31, 0, 0xFFA2824E, 0f, 0f);
+        b.set(IRON_BARS, BlockStateFlagBit.STRUCTURAL_LATTICE.mask()
+                        | BlockStateFlagBit.PERFORATED_SOLID.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.28f, 32, 0, 0xFF8A8E90, 0f, 0f);
+        b.set(BAMBOO, BlockStateFlagBit.VERTICAL_COLUMN.mask()
+                        | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.35f, 40, 0, 0xFF5FA028, 0f, 0f);
+        b.set(VINE, BlockStateFlagBit.FOLIAGE_CANOPY.mask()
+                        | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.45f, 41, 0, 0xFF48A030, 0f, 0f);
+        b.set(WHEAT, BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.45f, 50, 0, 0xFFE6C83A, 0.85f, 0.8f);
+        return b.build();
+    }
+
+    private static VoxelSectionSnapshot snapshotFrom(int[] centerBlocks) {
+        int[] blocks = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        int[] biomes = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(light, (byte) 0xF0);
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    blocks[VoxelSectionSnapshot.index(x, y, z)] = centerBlocks[(y << 8) | (z << 4) | x];
+                }
+            }
+        }
+        return new VoxelSectionSnapshot(0, 4, 0, 1L, 1L, false, blocks, light, biomes);
+    }
+
+    @Test
+    void p0GlassAndPortalsEmitSingleSidedOutwardShellsAndHandOffToStream0AtLod3() {
+        BlockStateDescriptorTable desc = descriptors();
+        int[] blocks = new int[4096];
+        // 4x4x4 cube of glass at [4..7] plus a 2x4 Nether Portal pane at x=12, z=6, y=2..5.
+        for (int y = 4; y < 8; y++) {
+            for (int z = 4; z < 8; z++) {
+                for (int x = 4; x < 8; x++) {
+                    blocks[(y << 8) | (z << 4) | x] = GLASS_CUBE;
+                }
+            }
+        }
+        for (int y = 2; y < 6; y++) {
+            blocks[(y << 8) | (6 << 4) | 12] = PORTAL;
+            blocks[(y << 8) | (6 << 4) | 13] = PORTAL;
+        }
+        VoxelSectionSnapshot snap = snapshotFrom(blocks);
+
+        MacroCellAggregator.MacroCellGridSoa hull1 = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult r1 = MacroStream1ProxyExtractor.extract(
+                1, snap, hull1, desc, 0xFF79C05A, 0xFF59AE30);
+        assertTrue(r1.p0Count() > 0, "P0 glass/portal must emit MacroCard16 proxies at LOD 1");
+        boolean sawSingleSidedGlass = false;
+        boolean sawDoubleSidedPortal = false;
+        for (int i = 0; i < r1.cardCount(); i++) {
+            int base = i * MacroCard16.INT_STRIDE;
+            int w1 = r1.cards4()[base + 1];
+            int w3 = r1.cards4()[base + 3];
+            assertEquals(GeneralQuadLayout.LAYER_TRANSLUCENT, MacroCard16.unpackLayer2(w1));
+            assertFalse(MacroCard16.unpackLattice(w3), "LOD >= 1 cards must set isGeneralStructuralLattice = false");
+            int mat = MacroCard16.unpackRegionMatIdx12(w1);
+            if (mat == 20 && !MacroCard16.unpackDoubleSided(w1)) sawSingleSidedGlass = true;
+            if (mat == 22 && MacroCard16.unpackDoubleSided(w1) && MacroCard16.unpackEmissive(w3)) sawDoubleSidedPortal = true;
+        }
+        assertTrue(sawSingleSidedGlass, "Full-cube glass P0 outward shell must be single-sided");
+        assertTrue(sawDoubleSidedPortal, "Portal P0 pane must be double-sided and emissive");
+
+        // Verify LOD 3 hands off cleanly to Stream 0 (0 MacroCard16 emitted).
+        MacroCellAggregator.MacroCellGridSoa hull3 = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 3, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult r3 = MacroStream1ProxyExtractor.extract(
+                3, snap, hull3, desc, 0xFF79C05A, 0xFF59AE30);
+        assertEquals(0, r3.cardCount(), "LOD 3..4 must emit 0 MacroCard16 proxies (100% Stream 0 handoff)");
+    }
+
+    @Test
+    void p1ExemptFromDustCullConnectedFenceOnlyP2BambooPersistsInLod2AndP3StaggersWithLift() {
+        BlockStateDescriptorTable desc = descriptors();
+        int[] blocks = new int[4096];
+        // Ground stone at y=0..1 so resolved LOD 1 hull has solid floor at my=0 (y=0..1, top=1).
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                blocks[(0 << 8) | (z << 4) | x] = STONE;
+                blocks[(1 << 8) | (z << 4) | x] = STONE;
+            }
+        }
+        // Single isolated wood fence post at (2, 2, 2) -> skipped (connected runs only).
+        blocks[(2 << 8) | (2 << 4) | 2] = WOOD_FENCE;
+        // Connected 2-block wood fence run at (4, 2, 2) & (5, 2, 2) -> emitted as 1 stitched P1 card (exempt from <4 dust cull!).
+        blocks[(2 << 8) | (2 << 4) | 4] = WOOD_FENCE;
+        blocks[(2 << 8) | (2 << 4) | 5] = WOOD_FENCE;
+        // Tall 6m bamboo stalk at (8, 2..7, 8) -> persists into LOD 2!
+        for (int y = 2; y <= 7; y++) {
+            blocks[(y << 8) | (8 << 4) | 8] = BAMBOO;
+        }
+        // Short 2m bamboo at (10, 2..3, 8) -> LOD 1 only, dropped at LOD 2!
+        blocks[(2 << 8) | (8 << 4) | 10] = BAMBOO;
+        blocks[(3 << 8) | (8 << 4) | 10] = BAMBOO;
+        // Hanging vine sheet against a stone wall at x=0, y=4..7, z=12..13 -> +1/16m hull outset!
+        for (int y = 4; y <= 7; y++) {
+            blocks[(y << 8) | (12 << 4) | 0] = STONE;
+            blocks[(y << 8) | (12 << 4) | 1] = STONE;
+            blocks[(y << 8) | (12 << 4) | 2] = VINE;
+        }
+        // 6 wheat patches across even row (z=12 -> mz=6) and odd row (z=14 -> mz=7) for staggered 2m/4m pitch.
+        for (int mx = 0; mx < 6; mx++) {
+            blocks[(2 << 8) | (12 << 4) | (mx * 2)] = WHEAT;
+            blocks[(2 << 8) | (14 << 4) | (mx * 2)] = WHEAT;
+        }
+
+        VoxelSectionSnapshot snap = snapshotFrom(blocks);
+        MacroCellAggregator.MacroCellGridSoa hull1 = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult r1 = MacroStream1ProxyExtractor.extract(
+                1, snap, hull1, desc, 0xFF79C05A, 0xFF59AE30);
+
+        assertEquals(1, r1.p1Count(), "2-block connected wood fence must stitch to 1 P1 card and survive <4 dust cull");
+        assertTrue(r1.p2Count() >= 2, "P2 must emit bamboo and vine cards at LOD 1");
+        assertTrue(r1.p3Count() >= 4, "P3 staggered wheat ribbons must survive when >= 4 cards");
+
+        boolean sawOdd380 = false, sawEven650 = false, sawCropLift = false, sawVineOutset = false;
+        for (int i = 0; i < r1.cardCount(); i++) {
+            int base = i * MacroCard16.INT_STRIDE;
+            int w0 = r1.cards4()[base];
+            int w1 = r1.cards4()[base + 1];
+            int w2 = r1.cards4()[base + 2];
+            int w3 = r1.cards4()[base + 3];
+            int prio = MacroCard16.unpackPrio2(w3);
+            if (prio == MacroCard16.PRIO_P1_FENCE_GRATE) {
+                assertEquals(31, MacroCard16.unpackRegionMatIdx12(w1), "Wood fence must bind #fence_lod1 side material");
+                assertEquals(8, MacroCard16.unpackSpanUQ(w1), "Connected 2m fence run must stitch to spanU = 2.0m (8q)");
+            } else if (prio == MacroCard16.PRIO_P2_BAMBOO_VINE && MacroCard16.unpackRegionMatIdx12(w1) == 41) {
+                if (MacroCard16.unpackBiasMode2(w0) == MacroCard16.BIAS_HULL_OUTSET) {
+                    sawVineOutset = true;
+                }
+            } else if (prio == MacroCard16.PRIO_P3_CROP_FLORA) {
+                if (MacroCard16.unpackBiasMode2(w0) == MacroCard16.BIAS_CROP_LIFT) {
+                    sawCropLift = true;
+                }
+                float d = MacroCard16.decodeSurvivalDistMeters(MacroCard16.unpackDSurv8(w2));
+                if (d >= 350f && d <= 410f) sawOdd380 = true;
+                if (d >= 610f && d <= 690f) sawEven650 = true;
+            }
+        }
+        assertTrue(sawVineOutset, "Hanging vines must use BIAS_HULL_OUTSET (+1/16 m)");
+        assertTrue(sawCropLift, "P3 crop ribbons must use BIAS_CROP_LIFT (+0.01 m above resolved hull)");
+        assertTrue(sawOdd380 && sawEven650, "P3 ribbons must stagger odd (~380m) and even (~650m) survival distances");
+
+        // Verify P3 < 4-card dust cull drops isolated 2-card wheat while preserving P1 iron bars.
+        int[] dustBlocks = new int[4096];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                dustBlocks[(0 << 8) | (z << 4) | x] = STONE;
+                dustBlocks[(1 << 8) | (z << 4) | x] = STONE;
+            }
+        }
+        dustBlocks[(2 << 8) | (4 << 4) | 4] = IRON_BARS;
+        dustBlocks[(2 << 8) | (10 << 4) | 2] = WHEAT;
+        dustBlocks[(2 << 8) | (10 << 4) | 6] = WHEAT;
+        VoxelSectionSnapshot dustSnap = snapshotFrom(dustBlocks);
+        MacroCellAggregator.MacroCellGridSoa dustHull = MacroCellAggregator.buildGridSoaIntoScratch(
+                dustSnap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult dustRes = MacroStream1ProxyExtractor.extract(
+                1, dustSnap, dustHull, desc, 0xFF79C05A, 0xFF59AE30);
+        assertEquals(1, dustRes.p1Count(), "P1 iron bars must be exempt from <4-card dust cull");
+        assertEquals(0, dustRes.p3Count(), "P3 isolated 2-card flora dust must be culled (< 4 cards)");
+
+        // Verify LOD 2 keeps tall bamboo (H >= 4m) and drops short 2m bamboo!
+        MacroCellAggregator.MacroCellGridSoa hull2 = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 2, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult r2 = MacroStream1ProxyExtractor.extract(
+                2, snap, hull2, desc, 0xFF79C05A, 0xFF59AE30);
+        assertEquals(1, r2.p2Count(), "LOD 2 must keep only tall bamboo (H >= 4m) and drop short 2m bamboo");
+    }
+
+    @Test
+    void perNodeCapEnforcesPriorityTrimOrderP3ThenP2ThenP1ThenP0AndExpandsTo80BGeneralQuads() {
+        BlockStateDescriptorTable desc = descriptors();
+        int[] blocks = new int[4096];
+        // Pack dense alternating iron bars across almost the entire 16x16x16 section so raw cards > 256!
+        for (int y = 0; y < 8; y += 2) {
+            for (int z = 0; z < 16; z += 2) {
+                for (int x = 0; x < 16; x += 2) {
+                    blocks[(y << 8) | (z << 4) | x] = IRON_BARS;
+                }
+            }
+        }
+        // Add 2x2x2 glass cube at top corner (P0) that must NEVER be trimmed while P1/P2/P3 exist.
+        for (int y = 12; y < 14; y++) {
+            for (int z = 12; z < 14; z++) {
+                for (int x = 12; x < 14; x++) {
+                    blocks[(y << 8) | (z << 4) | x] = GLASS_CUBE;
+                }
+            }
+        }
+        VoxelSectionSnapshot snap = snapshotFrom(blocks);
+        MacroCellAggregator.MacroCellGridSoa hull1 = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult r1 = MacroStream1ProxyExtractor.extract(
+                1, snap, hull1, desc, 0xFF79C05A, 0xFF59AE30);
+
+        assertEquals(MacroStream1ProxyExtractor.CAP_LOD1_NODE, r1.cardCount(),
+                "LOD 1 node must cap strictly at <= 256 MacroCard16");
+        assertTrue(r1.trimmedCount() > 0);
+        assertTrue(r1.p0Count() > 0 && r1.p0Stream0FallbackCount() == 0,
+                "Trimming must shed P3/P2/P1 before touching P0 glass shells");
+
+        // Verify off-heap 16B -> 80B ByteBuffer expansion writes exact GeneralQuadLayout.BYTE_SIZE per card.
+        ByteBuffer dst = ByteBuffer.allocateDirect(r1.cardCount() * GeneralQuadLayout.BYTE_SIZE)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < r1.cardCount(); i++) {
+            int base = i * MacroCard16.INT_STRIDE;
+            MacroCard16.expandCardToGeneralQuadBuffer(
+                    r1.cards4()[base], r1.cards4()[base + 1], r1.cards4()[base + 2], r1.cards4()[base + 3],
+                    MacroCard16.unpackRegionMatIdx12(r1.cards4()[base + 1]), dst);
+        }
+        assertEquals(r1.cardCount() * GeneralQuadLayout.BYTE_SIZE, dst.position());
+        dst.flip();
+        GeneralQuadLayout.GeneralQuad q0 = MacroCard16.readGeneralQuad(dst, 0);
+        assertFalse((q0.packedMeta() & GeneralQuadLayout.META_STRUCTURAL_LATTICE) != 0,
+                "Expanded LOD >= 1 GeneralQuad must keep META_STRUCTURAL_LATTICE = 0");
+    }
+}

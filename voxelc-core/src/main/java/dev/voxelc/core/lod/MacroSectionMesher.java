@@ -81,21 +81,31 @@ public final class MacroSectionMesher {
         interner.reset();
         EmitState state = new EmitState(
                 lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, descriptors, scratch);
+        MacroStream1ProxyExtractor.ExtractionResult proxyCards = MacroStream1ProxyExtractor.ExtractionResult.EMPTY;
+        if ((lodLevel == 1 || lodLevel == 2) && snapshot != null && descriptors != null) {
+            proxyCards = MacroStream1ProxyExtractor.extract(
+                    lodLevel, snapshot, grid, descriptors, 0xFF79C05A, 0xFF59AE30);
+        }
+        boolean offloadP0GlassToStream1 = (lodLevel == 1 || lodLevel == 2)
+                && proxyCards.p0Count() > 0 && proxyCards.p0Stream0FallbackCount() == 0;
         long[] s0Mask = scratch.s0Mask;
         for (int d = 0; d < 6; d++) {
-            emitDirectionSlices(state, grid, d, interner, s0Mask);
+            emitDirectionSlices(state, grid, d, interner, s0Mask, offloadP0GlassToStream1);
         }
 
         byte uniformLight = state.resolveUniformLight(maxEmit);
+        Stream1QuadList generalQuads = proxyCards.cardCount() > 0
+                ? proxyCards.toStream1QuadList()
+                : Stream1QuadList.EMPTY;
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,
                 interner.copyFullPalette(), interner.count(), maxEmit, uniformLight,
-                grid.visibilityMask, Stream1QuadList.EMPTY);
+                grid.visibilityMask, generalQuads);
     }
 
     private static void emitDirectionSlices(
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d,
-            BiomePaletteInterner interner, long[] s0Mask) {
+            BiomePaletteInterner interner, long[] s0Mask, boolean offloadP0GlassToStream1) {
         QuadDirection dir = ALL_DIRS[d];
         boolean isTop = dir == QuadDirection.UP, isBottom = dir == QuadDirection.DOWN;
         boolean isSideFace = d == 0 || d == 1 || d == 4 || d == 5;
@@ -107,7 +117,8 @@ public final class MacroSectionMesher {
                 for (int u = 0; u < dim; u++) {
                     int x = coordX(d, slice, u, v), y = coordY(d, slice, u, v), z = coordZ(d, slice, u, v);
                     int idx = grid.index(x, y, z);
-                    if (!grid.isSolid(idx) || isFaceOccluded(st, grid, idx, d, x, y, z, dx, dy, dz)) {
+                    if (!grid.isSolid(idx) || (offloadP0GlassToStream1 && grid.isGlass(idx))
+                            || isFaceOccluded(st, grid, idx, d, x, y, z, dx, dy, dz)) {
                         continue;
                     }
                     int sampledLight = st.accumulateLight(grid, idx, d, x, y, z, dx, dy, dz, isTop);

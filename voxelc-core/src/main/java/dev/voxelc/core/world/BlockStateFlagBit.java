@@ -46,7 +46,9 @@ public enum BlockStateFlagBit {
     /** Manufactured architectural structure/roof/brick/plank blocks receiving 2.5x vote boost &amp; 0.12 Porter-Duff survival floor. */
     STRUCTURE,
     /** Upper half of a 2-block tall plant ({@code DoubleBlockHalf.UPPER}) deduplicated per XZ column for flora splatting. */
-    DOUBLE_PLANT_UPPER;
+    DOUBLE_PLANT_UPPER,
+    /** Wooden fence block eligible for {@code K3a} {@code #fence_lod1} connected-run cutout proxy panels. */
+    WOODEN_FENCE;
 
     /** Bitmask for this ordinal ({@code 1 << ordinal()}). */
     public int mask() {

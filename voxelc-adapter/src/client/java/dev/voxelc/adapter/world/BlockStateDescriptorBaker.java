@@ -204,6 +204,12 @@ public final class BlockStateDescriptorBaker {
             sideMatId = mats.sideMatId();
             overlayMatId = mats.overlayMatId();
             bakedSpriteArgb = mats.spriteRgb();
+            if ((flags & BlockStateFlagBit.WOODEN_FENCE.mask()) != 0) {
+                int fenceMatId = materials.resolveFenceLod1MaterialId(state, blockId != null ? blockId.toString() : null);
+                if (fenceMatId > 0) {
+                    sideMatId = fenceMatId;
+                }
+            }
             if ((flags & BlockStateFlagBit.FOLIAGE_CANOPY.mask()) != 0 && !mats.topTinted()) {
                 flags &= ~BlockStateFlagBit.BIOME_TINTED.mask();
             }
@@ -224,7 +230,9 @@ public final class BlockStateDescriptorBaker {
                 flags |= BlockStateFlagBit.BIOME_TINTED.mask();
             }
         }
-        float opaqueRatio = resolveOpaqueRatio(state, flags, topMatId, materials, macroMasks);
+        float opaqueRatio = (flags & BlockStateFlagBit.WOODEN_FENCE.mask()) != 0
+                ? FenceLod1SpriteBaker.FENCE_PANEL_OPAQUE_RATIO
+                : resolveOpaqueRatio(state, flags, topMatId, materials, macroMasks);
         if (liveModelSet != null) {
             flags |= BlockStateFlagBit.MODEL_FLAGS_BAKED.mask();
             BlockRenderProfile profile = profiles.resolve(state);
@@ -588,6 +596,9 @@ public final class BlockStateDescriptorBaker {
         }
         if (isStructuralLatticeBlock(block, blockId)) {
             flags |= BlockStateFlagBit.STRUCTURAL_LATTICE.mask();
+        }
+        if (block instanceof FenceBlock && block != Blocks.NETHER_BRICK_FENCE) {
+            flags |= BlockStateFlagBit.WOODEN_FENCE.mask();
         }
         if (isVerticalLogState(state, block, blockId)) {
             flags |= BlockStateFlagBit.VERTICAL_LOG.mask();

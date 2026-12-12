@@ -128,7 +128,7 @@ final class DeferredArenaFreeRing {
         long units = 0L;
         for (RetiredBundle b : pending) {
             units += switch (poolKind) {
-                case SECTION_SLOT -> 1L + b.continuationSlots().length;
+                case SECTION_SLOT -> (b.primarySlot() >= 0 ? 1L : 0L) + b.continuationSlots().length;
                 case VOXEL_QUADS -> b.voxelCount() > 0 ? voxelAlloc.slabSizeFor(b.voxelCount()) : 0L;
                 case GENERAL_QUADS -> b.generalCount() > 0 ? generalAlloc.slabSizeFor(b.generalCount()) : 0L;
                 case LIGHT_GRID_SLOT -> b.lightGridSlot() != noLightGridSlot ? 1L : 0L;

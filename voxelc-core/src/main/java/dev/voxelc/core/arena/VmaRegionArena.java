@@ -51,6 +51,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         final int[] contSlots;
         final int voxelOffset;
         final int generalOffset;
+        final int effectiveGeneralCount;
+        final boolean stream1StrippedOnAdmit;
 
         SwapReservation(
                 int sectionSlot,
@@ -58,13 +60,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 int biomePaletteSlot,
                 int[] contSlots,
                 int voxelOffset,
-                int generalOffset) {
+                int generalOffset,
+                int effectiveGeneralCount,
+                boolean stream1StrippedOnAdmit) {
             this.sectionSlot = sectionSlot;
             this.lightGridSlot = lightGridSlot;
             this.biomePaletteSlot = biomePaletteSlot;
             this.contSlots = contSlots;
             this.voxelOffset = voxelOffset;
             this.generalOffset = generalOffset;
+            this.effectiveGeneralCount = effectiveGeneralCount;
+            this.stream1StrippedOnAdmit = stream1StrippedOnAdmit;
         }
     }
 
@@ -116,6 +122,20 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public static final int LIGHT_GRID_VALVE_DISTANCE_CHUNKS = 16;
     /** {@code LightGrid} occupancy threshold ({@code 85%}) engaging the {@code FLAG_UNIFORM_LIGHT} pressure valve. */
     public static final double LIGHT_GRID_VALVE_OCCUPANCY = 0.85;
+    /** Hard global {@code LOD 1..2} {@code MacroCard16} Stream-1 quad cap ({@code <= 1.50M} quads, {@code ~49 MiB} ceiling). */
+    public static final int LOD12_GENERAL_QUAD_CAP = 1_500_000;
+    /** Fraction of free {@code STATIC_GENERAL_QUAD} capacity above {@code LOD 0} allocated to {@code LOD 1..2} proxies. */
+    public static final double LOD12_GENERAL_QUOTA_FREE_RATIO = 0.70;
+    /** {@code GENERAL_QUADS} occupancy triggering in-place Stream-1-only strip across {@code LOD >= 1} ({@code 72%}). */
+    public static final double STREAM1_STRIP_TRIGGER_UTIL = 0.72;
+    /** {@code GENERAL_QUADS} occupancy switching incoming {@code LOD >= 1} uploads to Stream-0-only admission ({@code 78%}). */
+    public static final double STREAM0_ONLY_ADMISSION_UTIL = 0.78;
+    /** {@code GENERAL_QUADS} low-water mark permitting lazy re-hydration of stripped {@code LOD 1..2} proxies ({@code 62%}). */
+    public static final double STREAM1_REHYDRATE_LOW_WATER = 0.62;
+    /** Default warmup frames before a newly uploaded slot is eligible for GPU-occluded classification. */
+    public static final int GPU_VIS_WARMUP_GRACE_FRAMES = 6;
+    /** Default frames without GPU visibility before a slot is classified GPU-occluded. */
+    public static final int GPU_VIS_OCCLUSION_GRACE_FRAMES = 4;
     private static final int NO_LIGHT_GRID_SLOT = 0xFFFFFFFF;
 
     private final ArenaPoolBackend backend;
@@ -137,6 +157,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private int logicalGeneralQuads;
     private long diagPausedRejects;
     private long diagLod0PressureEvictions;
+    private long diagStream1StrippedSections;
+    private long diagStream1StrippedQuads;
+    private long diagStream0OnlyAdmissions;
+    private boolean gpuVisibilityFeedbackActive;
     private long diagVoxFails;
     private long diagGenFails;
     private long diagAuxFails;
@@ -208,16 +232,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         boolean needsBiomePalette = needsBiomePalette(payload);
 
         int existingSlot = tracker.findNodeSlot(payload.nodeKey());
+        boolean checkGeneralPause = incomingLod == 0 && payload.generalQuadCount() > 0;
         if (existingSlot < 0 && incomingDist > 2
                 && isRequestedPoolAdmissionPaused(
-                        payload.voxelQuadCount() > 0, payload.generalQuadCount() > 0,
+                        payload.voxelQuadCount() > 0, checkGeneralPause,
                         needsLightGrid, needsBiomePalette)
                 && (!incomingInFrustum || incomingLod > 0)) {
             diagPausedRejects++;
             return null;
         }
         if (existingSlot < 0 && !incomingInFrustum && incomingDist > 12
-                && payload.generalQuadCount() > 0
+                && checkGeneralPause
                 && poolUtilization(EvictionPoolKind.GENERAL_QUADS) >= PRESSURE_LOW_WATER) {
             diagPausedRejects++;
             return null;
@@ -366,8 +391,30 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         SectionKey key = payload.key();
         int lod = payload.lodLevel();
         int incomingDist = payload.chebyshevDistFn().applyAsInt(key);
+        int requestedGeneral = payload.generalQuadCount();
+        boolean admitStream0Only = false;
+        if (lod >= 1 && requestedGeneral > 0) {
+            double genUtil = poolUtilization(EvictionPoolKind.GENERAL_QUADS);
+            if (genUtil >= STREAM0_ONLY_ADMISSION_UTIL) {
+                requestedGeneral = 0;
+                admitStream0Only = true;
+            } else {
+                int quota = globalLod12GeneralQuota();
+                if (tracker.lod12GeneralQuads() + requestedGeneral > quota) {
+                    int over = (tracker.lod12GeneralQuads() + requestedGeneral) - quota;
+                    stripLodGeneralQuadsInPlace(
+                            over, true, key, pinnedKeys, pinnedCount,
+                            (sx, sy, sz) -> payload.inFrustumFn().test(new SectionKey(sx, sy, sz)),
+                            (sx, sy, sz) -> payload.chebyshevDistFn().applyAsInt(new SectionKey(sx, sy, sz)));
+                    if (tracker.lod12GeneralQuads() + requestedGeneral > globalLod12GeneralQuota()) {
+                        requestedGeneral = 0;
+                        admitStream0Only = true;
+                    }
+                }
+            }
+        }
         int totalSlices = Math.max(1, Math.max(
-                sliceCountFor(payload.voxelQuadCount()), sliceCountFor(payload.generalQuadCount())));
+                sliceCountFor(payload.voxelQuadCount()), sliceCountFor(requestedGeneral)));
         boolean lightNeeded = needsLightGrid(payload, incomingDist);
         boolean biomeNeeded = needsBiomePalette(payload);
 
@@ -417,21 +464,45 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             sectionSlotAllocator.freeOne(sectionSlot);
             return null;
         }
-        int generalOffset = allocatePoolWithEviction(
-                EvictionPoolKind.GENERAL_QUADS, payload.generalQuadCount(), key, pinnedKeys, pinnedCount, lod,
-                payload.inFrustumFn(), payload.chebyshevDistFn());
-        if (generalOffset < 0) {
-            diagGenFails++;
-            diagLastFailGenSlab = generalQuadAllocator.slabSizeFor(payload.generalQuadCount());
-            diagLastFailInFrustum = payload.inFrustumFn().test(key) ? 1 : 0;
-            diagLastFailLod = lod;
-            voxelQuadAllocator.free(voxelOffset, payload.voxelQuadCount());
-            freeContSlots(contSlots);
-            releaseAllocatedAux(lightGridSlot, biomeSlot);
-            sectionSlotAllocator.freeOne(sectionSlot);
-            return null;
+        int generalOffset = 0;
+        if (requestedGeneral > 0) {
+            if (poolUtilization(EvictionPoolKind.GENERAL_QUADS) >= STREAM1_STRIP_TRIGGER_UTIL) {
+                int stripNeed = Math.max(generalQuadAllocator.slabSizeFor(requestedGeneral),
+                        (int) Math.ceil((poolUtilization(EvictionPoolKind.GENERAL_QUADS) - STREAM1_REHYDRATE_LOW_WATER)
+                                * generalQuadAllocator.capacity()));
+                stripLodGeneralQuadsInPlace(
+                        stripNeed, true, key, pinnedKeys, pinnedCount,
+                        (sx, sy, sz) -> payload.inFrustumFn().test(new SectionKey(sx, sy, sz)),
+                        (sx, sy, sz) -> payload.chebyshevDistFn().applyAsInt(new SectionKey(sx, sy, sz)));
+            }
+            generalOffset = allocatePoolWithEviction(
+                    EvictionPoolKind.GENERAL_QUADS, requestedGeneral, key, pinnedKeys, pinnedCount, lod,
+                    payload.inFrustumFn(), payload.chebyshevDistFn());
+            if (generalOffset < 0) {
+                if (lod >= 1) {
+                    // FR-2b hard invariant: GENERAL_QUADS shortage NEVER rejects Stream-0 LOD >= 1 terrain!
+                    generalOffset = 0;
+                    requestedGeneral = 0;
+                    admitStream0Only = true;
+                } else {
+                    diagGenFails++;
+                    diagLastFailGenSlab = generalQuadAllocator.slabSizeFor(requestedGeneral);
+                    diagLastFailInFrustum = payload.inFrustumFn().test(key) ? 1 : 0;
+                    diagLastFailLod = lod;
+                    voxelQuadAllocator.free(voxelOffset, payload.voxelQuadCount());
+                    freeContSlots(contSlots);
+                    releaseAllocatedAux(lightGridSlot, biomeSlot);
+                    sectionSlotAllocator.freeOne(sectionSlot);
+                    return null;
+                }
+            }
         }
-        return new SwapReservation(sectionSlot, lightGridSlot, biomeSlot, contSlots, voxelOffset, generalOffset);
+        if (admitStream0Only) {
+            diagStream0OnlyAdmissions++;
+        }
+        return new SwapReservation(
+                sectionSlot, lightGridSlot, biomeSlot, contSlots, voxelOffset, generalOffset,
+                requestedGeneral, admitStream0Only);
     }
 
     private int[] reserveContSlots(
@@ -462,7 +533,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 continue;
             }
             voxelQuadAllocator.free(r.voxelOffset, payloads[i].voxelQuadCount());
-            generalQuadAllocator.free(r.generalOffset, payloads[i].generalQuadCount());
+            generalQuadAllocator.free(r.generalOffset, r.effectiveGeneralCount);
             freeContSlots(r.contSlots);
             releaseAllocatedAux(r.lightGridSlot, r.biomePaletteSlot);
             sectionSlotAllocator.freeOne(r.sectionSlot);
@@ -484,17 +555,18 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int prevGeneralOffset = prevSlot >= 0 ? tracker.generalOffsetAt(prevSlot) : 0;
         int prevGeneralCount = prevSlot >= 0 ? tracker.generalCountAt(prevSlot) : 0;
 
+        int effGenCount = res.effectiveGeneralCount;
         poolWriter.writeSectionDataPools(
                 res.lightGridSlot, res.biomePaletteSlot,
                 res.voxelOffset, payload.voxelQuadCount(), payload.voxelQuads(),
-                res.generalOffset, payload.generalQuadCount(), payload.generalQuads(),
+                res.generalOffset, effGenCount, effGenCount > 0 ? payload.generalQuads() : null,
                 payload.lightGrid(), payload.biomePalette());
 
         int voxelSlices = sliceCountFor(payload.voxelQuadCount());
-        int totalSlices = Math.max(1, Math.max(voxelSlices, sliceCountFor(payload.generalQuadCount())));
+        int totalSlices = Math.max(1, Math.max(voxelSlices, sliceCountFor(effGenCount)));
         int packedStamps = SectionMetaLayout.packModifyStamps(worldFrame16, worldFrame16);
         SectionMetaLayout.Stream1Bounds safeBounds =
-                totalSlices == 1 && payload.stream1Bounds() != null
+                totalSlices == 1 && effGenCount > 0 && payload.stream1Bounds() != null
                         ? payload.stream1Bounds()
                         : SectionMetaLayout.Stream1Bounds.EMPTY;
         SectionMetaLayout.Stream0LayoutHints safeHints =
@@ -522,11 +594,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
         ResidentSection updated = new ResidentSection(
                 key, res.sectionSlot, res.voxelOffset, payload.voxelQuadCount(),
-                res.generalOffset, payload.generalQuadCount(), payload.frameIndex());
+                res.generalOffset, effGenCount, payload.frameIndex());
         tracker.recordUpload(
                 key, nodeKey, res.sectionSlot, res.voxelOffset, payload.voxelQuadCount(),
-                res.generalOffset, payload.generalQuadCount(), payload.lodLevel(),
+                res.generalOffset, effGenCount, payload.lodLevel(),
                 primaryMeta, res.contSlots, contMetas, payload.frameIndex(), payload.visibilityMask());
+        if (res.stream1StrippedOnAdmit) {
+            tracker.markStream1Stripped(res.sectionSlot, true);
+        }
         if (prevSlot >= 0) {
             stream1Audit.removeSection(prevSlot);
             logicalVoxelQuads -= prevVoxelCount;
@@ -537,7 +612,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
         stream1Audit.recordSection(res.sectionSlot, payload);
         logicalVoxelQuads += payload.voxelQuadCount();
-        logicalGeneralQuads += payload.generalQuadCount();
+        logicalGeneralQuads += effGenCount;
         return updated;
     }
 
@@ -551,7 +626,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             boolean uniformLight,
             int uniformLightAndBiome) {
         int slice0VoxelCount = Math.min(payload.voxelQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
-        int slice0GeneralCount = Math.min(payload.generalQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
+        int slice0GeneralCount = Math.min(res.effectiveGeneralCount, SectionMetaLayout.MAX_QUADS_PER_SLICE);
         int slice0Flags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), safeBounds.valid(),
                 uniformLight, false, payload.nodeShift());
@@ -868,15 +943,132 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     private void releaseRetiredBundle(DeferredArenaFreeRing.RetiredBundle b) {
-        voxelQuadAllocator.free(b.voxelOffset(), b.voxelCount());
-        generalQuadAllocator.free(b.generalOffset(), b.generalCount());
+        if (b.voxelCount() > 0) {
+            voxelQuadAllocator.free(b.voxelOffset(), b.voxelCount());
+        }
+        if (b.generalCount() > 0) {
+            generalQuadAllocator.free(b.generalOffset(), b.generalCount());
+        }
         releaseAllocatedAux(b.lightGridSlot(), b.biomePaletteSlot());
-        sectionSlotAllocator.freeOne(b.primarySlot());
-        poolWriter.zeroSectionMetaSlot(b.primarySlot());
+        if (b.primarySlot() >= 0) {
+            sectionSlotAllocator.freeOne(b.primarySlot());
+            poolWriter.zeroSectionMetaSlot(b.primarySlot());
+        }
         for (int cs : b.continuationSlots()) {
             sectionSlotAllocator.freeOne(cs);
             poolWriter.zeroSectionMetaSlot(cs);
         }
+    }
+
+    /** Returns the dynamic global {@code LOD 1..2} Stream-1 quad quota: {@code min(1.50M, 0.70 * freeAboveLod0)}. */
+    public int globalLod12GeneralQuota() {
+        int freeAboveLod0 = Math.max(0, generalQuadAllocator.capacity() - tracker.lod0GeneralQuads());
+        int dynamicShare = (int) Math.floor(freeAboveLod0 * LOD12_GENERAL_QUOTA_FREE_RATIO);
+        return Math.min(LOD12_GENERAL_QUAD_CAP, dynamicShare);
+    }
+
+    /** Returns live resident {@code LOD 1..2} Stream-1 general quad count. */
+    public int lod12GeneralQuadCount() {
+        return tracker.lod12GeneralQuads();
+    }
+
+    /** Returns {@code true} when {@code GENERAL_QUADS} utilization is at or below {@code 62%} for lazy re-hydration. */
+    public boolean isStream1RehydrateEligible() {
+        return poolUtilization(EvictionPoolKind.GENERAL_QUADS) <= STREAM1_REHYDRATE_LOW_WATER;
+    }
+
+    /** Collects primary slots whose {@code LOD 1..2} Stream-1 proxies were stripped and await lazy re-hydration. */
+    public int collectRehydratableStrippedSlots(int[] outSlots) {
+        return isStream1RehydrateEligible() ? tracker.collectRehydratableStrippedSlots(outSlots) : 0;
+    }
+
+    /** Returns cumulative count of {@code LOD >= 1} sections stripped in-place (Stream-0 kept intact). */
+    public long stream1StrippedSectionCount() {
+        return diagStream1StrippedSections;
+    }
+
+    /** Returns cumulative count of {@code LOD >= 1} general quads reclaimed via in-place stripping. */
+    public long stream1StrippedQuadCount() {
+        return diagStream1StrippedQuads;
+    }
+
+    /** Returns cumulative {@code LOD >= 1} uploads admitted Stream-0-only under {@code GENERAL_QUADS} pressure. */
+    public long stream0OnlyAdmissionCount() {
+        return diagStream0OnlyAdmissions;
+    }
+
+    /** Enables or disables GPU Hi-Z visibility-feedback classification for occlusion-priority stripping/eviction. */
+    public void setGpuVisibilityFeedbackActive(boolean active) {
+        this.gpuVisibilityFeedbackActive = active;
+    }
+
+    /** Records that {@code slot} (primary or continuation) survived GPU Hi-Z culling on {@code frameIndex}. */
+    public void markGpuSectionVisible(int slot, long frameIndex) {
+        tracker.recordGpuVisibility(slot, frameIndex);
+    }
+
+    /**
+     * Performs in-place Stream-1-only stripping on {@code LOD >= 1} sections in strict 5-tier order
+     * ({@code Out-of-Frustum LOD2 -> Out-of-Frustum LOD1 -> GPU-Occluded -> In-Frustum LOD2 -> In-Frustum LOD1}),
+     * keeping Stream-0 terrain 100% resident and never touching {@code LOD 0}.
+     */
+    public int stripLodGeneralQuadsInPlace(
+            int targetQuads,
+            boolean immediateReclaim,
+            SectionKey protectedKey,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            SectionCoordPredicate inFrustumFn,
+            SectionCoordToInt chebyshevDistFn) {
+        if (targetQuads <= 0 || tracker.lod12GeneralQuads() <= 0) {
+            return 0;
+        }
+        int picked = tracker.selectLodGeneralStripVictims(
+                protectedKey, pinnedNodeKeys, pinnedCount, currentFrameIndex,
+                gpuVisibilityFeedbackActive, GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES,
+                inFrustumFn, chebyshevDistFn, clockVictimScratch);
+        int strippedSections = 0;
+        long reclaimedQuads = 0L;
+        for (int i = 0; i < picked && reclaimedQuads < targetQuads; i++) {
+            int slot = clockVictimScratch[i];
+            int oldGenCount = tracker.generalCountAt(slot);
+            int oldGenOffset = tracker.generalOffsetAt(slot);
+            if (oldGenCount <= 0) {
+                continue;
+            }
+            SectionMetaLayout.SectionMeta oldMeta = tracker.metaAtSlot(slot);
+            SectionMetaLayout.SectionMeta strippedMeta = oldMeta == null ? null : new SectionMetaLayout.SectionMeta(
+                    oldMeta.sectionX(), oldMeta.sectionY(), oldMeta.sectionZ(),
+                    oldMeta.voxelQuadOffset(), oldMeta.voxelQuadCount(),
+                    0, 0,
+                    oldMeta.packedModifyStamps(),
+                    oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
+                    oldMeta.lightGridSlot(),
+                    0, 0,
+                    oldMeta.voxelDirEnd01(), oldMeta.voxelDirEnd23(), oldMeta.voxelDirEnd45(),
+                    oldMeta.uniformLightAndReserved());
+            if (strippedMeta != null) {
+                poolWriter.writeSectionMeta(slot, strippedMeta);
+            }
+            tracker.clearGeneralQuadsInPlace(slot, strippedMeta);
+            logicalGeneralQuads = Math.max(0, logicalGeneralQuads - oldGenCount);
+            if (immediateReclaim) {
+                generalQuadAllocator.free(oldGenOffset, oldGenCount);
+            } else {
+                deferredFreeRing.enqueue(
+                        -1, null, 0, 0, oldGenOffset, oldGenCount,
+                        NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE, currentFrameIndex);
+            }
+            int slabGain = generalQuadAllocator.slabSizeFor(oldGenCount);
+            reclaimedQuads += Math.max(oldGenCount, slabGain);
+            strippedSections++;
+            diagStream1StrippedSections++;
+            diagStream1StrippedQuads += oldGenCount;
+        }
+        if (strippedSections > 0) {
+            updateAdmissionPressureState();
+        }
+        return strippedSections;
     }
 
     /** Records a 0-quad section without consuming any GPU {@code sectionSlot} or PCIe upload bandwidth. */
@@ -923,6 +1115,21 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int poolCap = poolCapacity(poolKind);
         if (offset >= 0 || requestedCount > poolCap) {
             return offset;
+        }
+
+        // FR-2b.3: Strip LOD >= 1 Stream-1 proxies in-place STRICTLY BEFORE any LOD 0 eviction!
+        if (poolKind == EvictionPoolKind.GENERAL_QUADS && tracker.lod12GeneralQuads() > 0) {
+            int neededSlabFirst = neededSlabForPool(poolKind, requestedCount);
+            int stripped = stripLodGeneralQuadsInPlace(
+                    Math.max(neededSlabFirst * 2, requestedCount), true, protectedKey, pinnedNodeKeys, pinnedCount,
+                    inFrustumFn != null ? (sx, sy, sz) -> inFrustumFn.test(new SectionKey(sx, sy, sz)) : null,
+                    chebyshevDistFn != null ? (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new SectionKey(sx, sy, sz)) : null);
+            if (stripped > 0) {
+                offset = tryAllocateFromPool(poolKind, requestedCount);
+                if (offset >= 0) {
+                    return offset;
+                }
+            }
         }
 
         IntUnaryOperator contributionFn = contributionFnForPool(poolKind);
@@ -1059,7 +1266,25 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (frameIndex > currentFrameIndex) {
             currentFrameIndex = frameIndex;
         }
-        if (maxVictimSections <= 0 || !isAdmissionPaused()) {
+        if (maxVictimSections <= 0) {
+            return 0;
+        }
+        SectionCoordPredicate safeFrustum = inFrustumFn != null ? inFrustumFn : (_, _, _) -> false;
+        SectionCoordToInt safeDist = chebyshevDistFn != null ? chebyshevDistFn : (_, _, _) -> 0;
+        // FR-2b.3: At GENERAL_QUADS >= 72%, run in-place Stream-1-only strip across LOD >= 1
+        // strictly BEFORE Tier 2-3 (out-of-frustum LOD 0) eviction and BEFORE admission pauses!
+        if (poolUtilization(EvictionPoolKind.GENERAL_QUADS) >= STREAM1_STRIP_TRIGGER_UTIL
+                && tracker.lod12GeneralQuads() > 0) {
+            int genCap = poolCapacity(EvictionPoolKind.GENERAL_QUADS);
+            int stripTarget = Math.max(1, (int) Math.ceil(
+                    (poolUtilization(EvictionPoolKind.GENERAL_QUADS) - STREAM1_REHYDRATE_LOW_WATER) * genCap));
+            int stripped = stripLodGeneralQuadsInPlace(
+                    stripTarget, false, null, null, 0, safeFrustum, safeDist);
+            if (stripped > 0 && !isAdmissionPaused()) {
+                return stripped;
+            }
+        }
+        if (!isAdmissionPaused()) {
             return 0;
         }
         EvictionPoolKind targetPool = mostPressuredPausedPool();
@@ -1073,8 +1298,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             return 0;
         }
         IntUnaryOperator contrib = contributionFnForPool(targetPool);
-        SectionCoordPredicate safeFrustum = inFrustumFn != null ? inFrustumFn : (_, _, _) -> false;
-        SectionCoordToInt safeDist = chebyshevDistFn != null ? chebyshevDistFn : (_, _, _) -> 0;
         SectionCoordPredicate allowInFrustum = (_, _, _) -> false;
         SectionCoordPredicate nearGuardOrInFrustum = (sx, sy, sz) ->
                 safeFrustum.test(sx, sy, sz) || safeDist.applyAsInt(sx, sy, sz) <= 12;

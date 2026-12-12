@@ -1,0 +1,464 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.Oct16NormalCodec;
+import dev.voxelc.core.layout.QuadDirection;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.function.IntUnaryOperator;
+
+/**
+ * Canonical {@code 16 B} ({@code 4 × uint32}) {@code LOD 1..2} Stream-1 macro proxy card (Track {@code U3} {@code FR-2b}):
+ * <ul>
+ *   <li>{@code w0}: {@code ox9[8:0] | oy9[17:9] | oz9[26:18]} ({@code 0.25 m} grid, {@code 0..127.75 m})
+ *       {@code | orient3[29:27]} ({@code 0..5} cardinal, {@code 6..7} diagonal axis-span) {@code | biasMode2[31:30]}.</li>
+ *   <li>{@code w1}: {@code (spanU-1)[7:0] | (spanV-1)[15:8]} ({@code <= 64 m}) {@code | regionMatIdx12[27:16]}
+ *       {@code | layer2[29:28] | dbl1[30] | noDirShade1[31]}.</li>
+ *   <li>{@code w2}: {@code tintRgb24[23:0]} (direct to {@code GeneralQuad.packedColor.rgb}) {@code | dSurv8[31:24]}.</li>
+ *   <li>{@code w3}: {@code light8[7:0]} ({@code sky4|blk4}) {@code | uvTemplate4[11:8] | tilePitchLog2U[13:12]}
+ *       {@code | tilePitchLog2V[15:14] | prio2[17:16] | depthBias2[19:18] | emit1[20] | lattice1[21] | alphaMode2[23:22] | rsv8[31:24]}.</li>
+ * </ul>
+ *
+ * <p>Stores zero atlas UVs on disk, supports exact integer {@code 2×2×2} coplanar span stitching, and
+ * expands directly into {@code 80 B} {@link GeneralQuadLayout} structs with {@code 0 B} Java heap.
+ */
+public final class MacroCard16 {
+
+    /** Byte size of one canonical {@code MacroCard16} record ({@code 4 × 4 B = 16 B}). */
+    public static final int BYTE_SIZE = 16;
+    /** Number of {@code int} words per {@code MacroCard16}. */
+    public static final int INT_STRIDE = 4;
+    /** Quantization scale: {@code 4} integer units per meter ({@code 0.25 m} step). */
+    public static final int UNITS_PER_METER = 4;
+    /** Quarter-meter scalar ({@code 0.25f}). */
+    public static final float QUARTER_METER = 0.25f;
+    /** Maximum origin coordinate in {@code 0.25 m} units ({@code 511 = 127.75 m}). */
+    public static final int MAX_ORIGIN_Q = 511;
+    /** Maximum span length in {@code 0.25 m} units ({@code 256 = 64.0 m}). */
+    public static final int MAX_SPAN_Q = 256;
+
+    /** Diagonal X+Z cutout orientation A ({@code +X,+Z}, stores axis-aligned span units). */
+    public static final int ORIENT_DIAGONAL_A = 6;
+    /** Diagonal X-Z cutout orientation B ({@code +X,-Z}, stores axis-aligned span units). */
+    public static final int ORIENT_DIAGONAL_B = 7;
+
+    /** {@code biasMode2}: no geometric offset. */
+    public static final int BIAS_NONE = 0;
+    /** {@code biasMode2}: {@code +1/16 m} hull outset along face normal (vines, glass shells). */
+    public static final int BIAS_HULL_OUTSET = 1;
+    /** {@code biasMode2}: {@code +0.01 m} vertical lift above resolved Stream-0 hull (crops/flowers). */
+    public static final int BIAS_CROP_LIFT = 2;
+    /** {@code biasMode2}: {@code -1/16 m} inset along face normal. */
+    public static final int BIAS_INSET = 3;
+
+    /** Priority {@code P0}: clear/stained glass, panes, ice, portals. */
+    public static final int PRIO_P0_GLASS_PORTAL = 0;
+    /** Priority {@code P1}: fences, iron bars, chains, grates, mangrove roots, scaffolding. */
+    public static final int PRIO_P1_FENCE_GRATE = 1;
+    /** Priority {@code P2}: bamboo, sugarcane, hanging vines. */
+    public static final int PRIO_P2_BAMBOO_VINE = 2;
+    /** Priority {@code P3}: crops/wheat, flowers, tall grass staggered ribbons. */
+    public static final int PRIO_P3_CROP_FLORA = 3;
+
+    /** Default {@code 1440p} {@code FOV=70} vertical focal length ({@code 0.5 * 1440 * 1.428148 ≈ 1028.27 px}). */
+    public static final float DEFAULT_FOCAL_LENGTH_Y_1440P = 1028.2666f;
+
+    /** {@code +1/16 m} hull outset distance in meters. */
+    public static final float HULL_OUTSET_METERS = 1.0f / 16.0f;
+    /** {@code +0.01 m} crop ribbon lift above resolved {@code MacroCellGridSoa} surface. */
+    public static final float CROP_LIFT_METERS = 0.01f;
+
+    /** MaterialKey suffix for {@code K3a} reload-baked {@code 1.0 m} wooden fence cutout panels. */
+    public static final String FENCE_LOD1_SUFFIX = "#fence_lod1";
+
+    private MacroCard16() {
+    }
+
+    /** Packs {@code w0}: {@code ox9 | oy9 | oz9 | orient3 | biasMode2}. */
+    public static int packW0(int oxQ, int oyQ, int ozQ, int orient3, int biasMode2) {
+        return (Math.clamp(oxQ, 0, MAX_ORIGIN_Q) & 0x1FF)
+                | ((Math.clamp(oyQ, 0, MAX_ORIGIN_Q) & 0x1FF) << 9)
+                | ((Math.clamp(ozQ, 0, MAX_ORIGIN_Q) & 0x1FF) << 18)
+                | ((orient3 & 0x7) << 27)
+                | ((biasMode2 & 0x3) << 30);
+    }
+
+    /** Packs {@code w1}: {@code (spanU-1)8 | (spanV-1)8 | regionMatIdx12 | layer2 | dbl1 | noDirShade1}. */
+    public static int packW1(
+            int spanUQ, int spanVQ, int regionMatIdx12, int layer2, boolean doubleSided, boolean noDirShade) {
+        int su = Math.clamp(spanUQ, 1, MAX_SPAN_Q) - 1;
+        int sv = Math.clamp(spanVQ, 1, MAX_SPAN_Q) - 1;
+        return (su & 0xFF)
+                | ((sv & 0xFF) << 8)
+                | ((regionMatIdx12 & 0xFFF) << 16)
+                | ((layer2 & 0x3) << 28)
+                | (doubleSided ? (1 << 30) : 0)
+                | (noDirShade ? (1 << 31) : 0);
+    }
+
+    /** Packs {@code w2}: {@code tintRgb24 | dSurv8}. */
+    public static int packW2(int tintRgb24, int dSurv8) {
+        return (tintRgb24 & 0x00FFFFFF) | ((dSurv8 & 0xFF) << 24);
+    }
+
+    /** Packs {@code w3}: {@code light8 | uvTemplate4 | tilePitchLog2U2 | tilePitchLog2V2 | prio2 | depthBias2 | emit1 | lattice1 | alphaMode2}. */
+    public static int packW3(
+            int sky4, int blk4, int uvTemplate4, int tilePitchLog2U, int tilePitchLog2V,
+            int prio2, int depthBias2, boolean emissive, boolean structuralLattice, int alphaMode2) {
+        int light8 = ((sky4 & 0xF) << 4) | (blk4 & 0xF);
+        return light8
+                | ((uvTemplate4 & 0xF) << 8)
+                | ((tilePitchLog2U & 0x3) << 12)
+                | ((tilePitchLog2V & 0x3) << 14)
+                | ((prio2 & 0x3) << 16)
+                | ((depthBias2 & 0x3) << 18)
+                | (emissive ? (1 << 20) : 0)
+                | (structuralLattice ? (1 << 21) : 0)
+                | ((alphaMode2 & 0x3) << 22);
+    }
+
+    public static int unpackOxQ(int w0) { return w0 & 0x1FF; }
+    public static int unpackOyQ(int w0) { return (w0 >>> 9) & 0x1FF; }
+    public static int unpackOzQ(int w0) { return (w0 >>> 18) & 0x1FF; }
+    public static int unpackOrient3(int w0) { return (w0 >>> 27) & 0x7; }
+    public static int unpackBiasMode2(int w0) { return (w0 >>> 30) & 0x3; }
+
+    public static int unpackSpanUQ(int w1) { return (w1 & 0xFF) + 1; }
+    public static int unpackSpanVQ(int w1) { return ((w1 >>> 8) & 0xFF) + 1; }
+    public static int unpackRegionMatIdx12(int w1) { return (w1 >>> 16) & 0xFFF; }
+    public static int unpackLayer2(int w1) { return (w1 >>> 28) & 0x3; }
+    public static boolean unpackDoubleSided(int w1) { return (w1 & (1 << 30)) != 0; }
+    public static boolean unpackNoDirShade(int w1) { return (w1 & (1 << 31)) != 0; }
+
+    public static int unpackTintRgb24(int w2) { return w2 & 0x00FFFFFF; }
+    public static int unpackDSurv8(int w2) { return (w2 >>> 24) & 0xFF; }
+
+    public static int unpackLight8(int w3) { return w3 & 0xFF; }
+    public static int unpackSky4(int w3) { return (w3 >>> 4) & 0xF; }
+    public static int unpackBlk4(int w3) { return w3 & 0xF; }
+    public static int unpackUvTemplate4(int w3) { return (w3 >>> 8) & 0xF; }
+    public static int unpackTilePitchLog2U(int w3) { return (w3 >>> 12) & 0x3; }
+    public static int unpackTilePitchLog2V(int w3) { return (w3 >>> 14) & 0x3; }
+    public static int unpackPrio2(int w3) { return (w3 >>> 16) & 0x3; }
+    public static int unpackDepthBias2(int w3) { return (w3 >>> 18) & 0x3; }
+    public static boolean unpackEmissive(int w3) { return (w3 & (1 << 20)) != 0; }
+    public static boolean unpackLattice(int w3) { return (w3 & (1 << 21)) != 0; }
+    public static int unpackAlphaMode2(int w3) { return (w3 >>> 22) & 0x3; }
+
+    /** Encodes survival distance {@code dMaxMeters} into {@code dSurv8} via {@code exp2(code * 0.0625)} ({@code 0 = always keep}). */
+    public static int encodeSurvivalDistMeters(float dMaxMeters) {
+        if (!Float.isFinite(dMaxMeters) || dMaxMeters <= 0.0f) {
+            return 0;
+        }
+        double code = Math.log(Math.max(1.0, dMaxMeters)) / Math.log(2.0) * 16.0;
+        return Math.clamp((int) Math.round(code), 1, 255);
+    }
+
+    /** Decodes {@code dSurv8} back to meters ({@code Float.POSITIVE_INFINITY} for {@code 0}). */
+    public static float decodeSurvivalDistMeters(int dSurv8) {
+        int c = dSurv8 & 0xFF;
+        if (c == 0) {
+            return Float.POSITIVE_INFINITY;
+        }
+        return (float) Math.pow(2.0, c * 0.0625);
+    }
+
+    /**
+     * Unified anti-shimmer physics law ({@code FR-2b}):
+     * {@code d_max = f_y * H_card * clamp(0.72 * opaqueRatio, 0.18, 0.38)}.
+     *
+     * <p>At {@code 1440p FOV 70} ({@code f_y ≈ 1028.3}) and {@code H_card = 1.0 m}:
+     * wooden fences ({@code opaqueRatio ≈ 0.53}) yield {@code ~390 m} ({@code ~380–400 m}),
+     * while thin iron bars / chains ({@code opaqueRatio ≈ 0.25..0.34}) yield {@code ~185–252 m}.
+     */
+    public static float computeFenceAntiShimmerDMax(float focalLengthY, float cardHeightMeters, float opaqueRatio) {
+        float clampedFill = Math.clamp(0.72f * opaqueRatio, 0.18f, 0.38f);
+        return Math.max(16.0f, focalLengthY * Math.max(0.25f, cardHeightMeters) * clampedFill);
+    }
+
+    /**
+     * Performs exact integer coplanar span stitching on a flat {@code int[cardCount * 4]} card array
+     * (used for greedy {@code LOD 1} emission and {@code 2×2×2} parent rollup without float drift).
+     *
+     * @return stitched card count {@code <= cardCount} (written in-place into {@code cards4})
+     */
+    public static int stitchCoplanarCards(int[] cards4, int cardCount) {
+        if (cards4 == null || cardCount <= 1) {
+            return Math.max(0, cardCount);
+        }
+        boolean[] dead = new boolean[cardCount];
+        boolean mergedAny;
+        do {
+            mergedAny = false;
+            for (int i = 0; i < cardCount; i++) {
+                if (dead[i]) {
+                    continue;
+                }
+                int bi = i * INT_STRIDE;
+                int w0a = cards4[bi], w1a = cards4[bi + 1], w2a = cards4[bi + 2], w3a = cards4[bi + 3];
+                int orient = unpackOrient3(w0a);
+                if (orient >= ORIENT_DIAGONAL_A) {
+                    continue;
+                }
+                for (int j = i + 1; j < cardCount; j++) {
+                    if (dead[j]) {
+                        continue;
+                    }
+                    int bj = j * INT_STRIDE;
+                    if (tryMergeCoplanarPair(cards4, bi, bj, w0a, w1a, w2a, w3a, orient)) {
+                        dead[j] = true;
+                        w0a = cards4[bi];
+                        w1a = cards4[bi + 1];
+                        mergedAny = true;
+                    }
+                }
+            }
+        } while (mergedAny);
+
+        int out = 0;
+        for (int i = 0; i < cardCount; i++) {
+            if (!dead[i]) {
+                if (out != i) {
+                    System.arraycopy(cards4, i * INT_STRIDE, cards4, out * INT_STRIDE, INT_STRIDE);
+                }
+                out++;
+            }
+        }
+        return out;
+    }
+
+    private static boolean tryMergeCoplanarPair(
+            int[] cards4, int bi, int bj, int w0a, int w1a, int w2a, int w3a, int orient) {
+        int w0b = cards4[bj], w1b = cards4[bj + 1], w2b = cards4[bj + 2], w3b = cards4[bj + 3];
+        if (w2a != w2b || w3a != w3b) {
+            return false;
+        }
+        if (unpackOrient3(w0b) != orient || unpackBiasMode2(w0a) != unpackBiasMode2(w0b)) {
+            return false;
+        }
+        if ((w1a & 0xFFFF0000) != (w1b & 0xFFFF0000)) {
+            return false;
+        }
+        int ax = unpackOxQ(w0a), ay = unpackOyQ(w0a), az = unpackOzQ(w0a);
+        int bx = unpackOxQ(w0b), by = unpackOyQ(w0b), bz = unpackOzQ(w0b);
+        int au = unpackSpanUQ(w1a), av = unpackSpanVQ(w1a);
+        int bu = unpackSpanUQ(w1b), bv = unpackSpanVQ(w1b);
+
+        int planeA = planeCoord(orient, ax, ay, az);
+        int planeB = planeCoord(orient, bx, by, bz);
+        if (planeA != planeB) {
+            return false;
+        }
+        int uA = uCoord(orient, ax, ay, az), vA = vCoord(orient, ax, ay, az);
+        int uB = uCoord(orient, bx, by, bz), vB = vCoord(orient, bx, by, bz);
+
+        int newU = uA, newV = vA, newSpanU = au, newSpanV = av;
+        if (vA == vB && av == bv && (uA + au == uB || uB + bu == uA) && au + bu <= MAX_SPAN_Q) {
+            newU = Math.min(uA, uB);
+            newSpanU = au + bu;
+        } else if (uA == uB && au == bu && (vA + av == vB || vB + bv == vA) && av + bv <= MAX_SPAN_Q) {
+            newV = Math.min(vA, vB);
+            newSpanV = av + bv;
+        } else {
+            return false;
+        }
+        int nx = coordXFromUv(orient, planeA, newU, newV);
+        int ny = coordYFromUv(orient, planeA, newU, newV);
+        int nz = coordZFromUv(orient, planeA, newU, newV);
+        cards4[bi] = packW0(nx, ny, nz, orient, unpackBiasMode2(w0a));
+        cards4[bi + 1] = packW1(newSpanU, newSpanV, unpackRegionMatIdx12(w1a),
+                unpackLayer2(w1a), unpackDoubleSided(w1a), unpackNoDirShade(w1a));
+        return true;
+    }
+
+    /**
+     * Expands one {@code MacroCard16} ({@code 16 B}) directly into an {@code 80 B} {@code GeneralQuad}
+     * inside {@code dst} (little-endian) with {@code 0 B} Java heap allocation.
+     *
+     * @param runtimeMatId resolved GPU {@code MaterialTable} ID (remapped from {@code regionMatIdx12})
+     */
+    public static void expandCardToGeneralQuadBuffer(
+            int w0, int w1, int w2, int w3, int runtimeMatId, ByteBuffer dst) {
+        int orient = unpackOrient3(w0);
+        int biasMode = unpackBiasMode2(w0);
+        float ox = unpackOxQ(w0) * QUARTER_METER;
+        float oy = unpackOyQ(w0) * QUARTER_METER;
+        float oz = unpackOzQ(w0) * QUARTER_METER;
+        float spanU = unpackSpanUQ(w1) * QUARTER_METER;
+        float spanV = unpackSpanVQ(w1) * QUARTER_METER;
+
+        float ux, uy, uz, vx, vy, vz, nx, ny, nz;
+        int normalDirHint;
+        switch (orient) {
+            case 0 -> { // EAST (+X)
+                ux = 0f; uy = 0f; uz = spanU; vx = 0f; vy = spanV; vz = 0f;
+                nx = 1f; ny = 0f; nz = 0f; normalDirHint = QuadDirection.EAST.dir();
+            }
+            case 1 -> { // WEST (-X)
+                ux = 0f; uy = 0f; uz = spanU; vx = 0f; vy = spanV; vz = 0f;
+                nx = -1f; ny = 0f; nz = 0f; normalDirHint = QuadDirection.WEST.dir();
+            }
+            case 2 -> { // UP (+Y)
+                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = 0f; vz = spanV;
+                nx = 0f; ny = 1f; nz = 0f; normalDirHint = QuadDirection.UP.dir();
+            }
+            case 3 -> { // DOWN (-Y)
+                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = 0f; vz = spanV;
+                nx = 0f; ny = -1f; nz = 0f; normalDirHint = QuadDirection.DOWN.dir();
+            }
+            case 4 -> { // SOUTH (+Z)
+                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = spanV; vz = 0f;
+                nx = 0f; ny = 0f; nz = 1f; normalDirHint = QuadDirection.SOUTH.dir();
+            }
+            case 5 -> { // NORTH (-Z)
+                ux = spanU; uy = 0f; uz = 0f; vx = 0f; vy = spanV; vz = 0f;
+                nx = 0f; ny = 0f; nz = -1f; normalDirHint = QuadDirection.NORTH.dir();
+            }
+            case ORIENT_DIAGONAL_A -> { // Diagonal (+X,+Z) storing axis-aligned spanU
+                ux = spanU; uy = 0f; uz = spanU; vx = 0f; vy = spanV; vz = 0f;
+                nx = 0f; ny = 0f; nz = 0f; normalDirHint = GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+            }
+            default -> { // ORIENT_DIAGONAL_B (+X,-Z)
+                ux = spanU; uy = 0f; uz = -spanU; vx = 0f; vy = spanV; vz = 0f;
+                nx = 0f; ny = 0f; nz = 0f; normalDirHint = GeneralQuadLayout.NORMAL_DIR_HINT_OCT16;
+            }
+        }
+
+        if (biasMode == BIAS_HULL_OUTSET) {
+            ox += nx * HULL_OUTSET_METERS;
+            oy += ny * HULL_OUTSET_METERS;
+            oz += nz * HULL_OUTSET_METERS;
+        } else if (biasMode == BIAS_CROP_LIFT) {
+            oy += CROP_LIFT_METERS;
+        } else if (biasMode == BIAS_INSET) {
+            ox -= nx * HULL_OUTSET_METERS;
+            oy -= ny * HULL_OUTSET_METERS;
+            oz -= nz * HULL_OUTSET_METERS;
+        }
+
+        int layer2 = unpackLayer2(w1);
+        int alphaMode2 = unpackAlphaMode2(w3);
+        int packedMeta = (layer2 & 0x3)
+                | ((alphaMode2 & 0x3) << 2)
+                | (unpackDoubleSided(w1) ? GeneralQuadLayout.META_DOUBLE_SIDED : 0)
+                | (unpackNoDirShade(w1) ? GeneralQuadLayout.META_DISABLE_DIR_SHADE : 0)
+                | ((normalDirHint & 0x7) << 8)
+                | (unpackLattice(w3) ? GeneralQuadLayout.META_STRUCTURAL_LATTICE : 0)
+                | (unpackEmissive(w3) ? GeneralQuadLayout.META_EMISSIVE_PROTECT : 0)
+                | ((runtimeMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
+
+        int bskKey = unpackDSurv8(w2) == 0
+                ? BskSurvivalCodec.KEY_ALWAYS_KEEP
+                : BskSurvivalCodec.encodeMeters(decodeSurvivalDistMeters(unpackDSurv8(w2)));
+        int tint = unpackTintRgb24(w2);
+        int r = (tint >>> 16) & 0xFF;
+        int g = (tint >>> 8) & 0xFF;
+        int b = tint & 0xFF;
+        int packedColor = 0xFF000000 | (b << 16) | (g << 8) | r; // little-endian RGBA8
+        if (layer2 != GeneralQuadLayout.LAYER_TRANSLUCENT) {
+            packedColor = BskSurvivalCodec.packNonTranslucentColorWithKey(packedColor, bskKey);
+        }
+
+        int sky4 = unpackSky4(w3);
+        int blk4 = unpackBlk4(w3);
+        int lightByte = (sky4 << 4) | blk4;
+        int packedLight = lightByte | (lightByte << 8);
+        if (orient >= ORIENT_DIAGONAL_A) {
+            int oct16 = Oct16NormalCodec.encodeOct16(0.7071f, 0.0f,
+                    orient == ORIENT_DIAGONAL_A ? -0.7071f : 0.7071f);
+            packedLight |= (oct16 << 16);
+        } else if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT) {
+            packedLight = BskSurvivalCodec.packCardinalTranslucentLightWithKey(packedLight, bskKey);
+        }
+
+        float tileScaleU = 1.0f / (float) (1 << unpackTilePitchLog2U(w3));
+        float tileScaleV = 1.0f / (float) (1 << unpackTilePitchLog2V(w3));
+        float uvAxisUx = spanU * tileScaleU;
+        float uvAxisVy = spanV * tileScaleV;
+
+        dst.putFloat(ox).putFloat(oy).putFloat(oz).putInt(packedMeta);
+        dst.putFloat(ux).putFloat(uy).putFloat(uz).putInt(packedColor);
+        dst.putFloat(vx).putFloat(vy).putFloat(vz).putInt(packedLight);
+        dst.putFloat(0.0f).putFloat(0.0f).putFloat(uvAxisUx).putFloat(0.0f);
+        dst.putFloat(0.0f).putFloat(uvAxisVy).putInt(0).putInt(0);
+    }
+
+    /** Reads one 80-byte little-endian {@link GeneralQuadLayout.GeneralQuad} from {@code buf} at {@code offset}. */
+    public static GeneralQuadLayout.GeneralQuad readGeneralQuad(ByteBuffer buf, int offset) {
+        return new GeneralQuadLayout.GeneralQuad(
+                buf.getFloat(offset), buf.getFloat(offset + 4), buf.getFloat(offset + 8),
+                buf.getInt(offset + 12),
+                buf.getFloat(offset + 16), buf.getFloat(offset + 20), buf.getFloat(offset + 24),
+                buf.getInt(offset + 28),
+                buf.getFloat(offset + 32), buf.getFloat(offset + 36), buf.getFloat(offset + 40),
+                buf.getInt(offset + 44),
+                buf.getFloat(offset + 48), buf.getFloat(offset + 52),
+                buf.getFloat(offset + 56), buf.getFloat(offset + 60),
+                buf.getFloat(offset + 64), buf.getFloat(offset + 68),
+                buf.getInt(offset + 72), buf.getInt(offset + 76));
+    }
+
+    /** Expands a packed {@code MacroCard16} array into an immutable {@link Stream1QuadList} sorted in BSK order. */
+    public static Stream1QuadList expandToStream1QuadList(
+            int[] cards4, int cardCount, IntUnaryOperator regionMatToRuntimeMat) {
+        if (cards4 == null || cardCount <= 0) {
+            return Stream1QuadList.EMPTY;
+        }
+        ByteBuffer tmp = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        Stream1QuadList.Builder builder = Stream1QuadList.builder(cardCount);
+        for (int i = 0; i < cardCount; i++) {
+            int base = i * INT_STRIDE;
+            int w0 = cards4[base], w1 = cards4[base + 1], w2 = cards4[base + 2], w3 = cards4[base + 3];
+            int regionMat = unpackRegionMatIdx12(w1);
+            int runtimeMat = regionMatToRuntimeMat != null ? regionMatToRuntimeMat.applyAsInt(regionMat) : regionMat;
+            tmp.clear();
+            expandCardToGeneralQuadBuffer(w0, w1, w2, w3, runtimeMat, tmp);
+            builder.add(readGeneralQuad(tmp, 0));
+        }
+        BskSurvivalCodec.sortDescendingInPlace(builder.mutableQuads());
+        return builder.build();
+    }
+
+    /** Copies the active prefix {@code cardCount * 4} into a trimmed {@code int[]}. */
+    public static int[] trimCopy(int[] cards4, int cardCount) {
+        return cardCount <= 0 ? new int[0] : Arrays.copyOf(cards4, cardCount * INT_STRIDE);
+    }
+
+    private static int planeCoord(int orient, int x, int y, int z) {
+        return switch (orient) {
+            case 0, 1 -> x;
+            case 2, 3 -> y;
+            default -> z;
+        };
+    }
+
+    private static int uCoord(int orient, int x, int y, int z) {
+        return switch (orient) {
+            case 0, 1 -> z;
+            default -> x;
+        };
+    }
+
+    private static int vCoord(int orient, int x, int y, int z) {
+        return switch (orient) {
+            case 2, 3 -> z;
+            default -> y;
+        };
+    }
+
+    private static int coordXFromUv(int orient, int plane, int u, int v) {
+        return (orient == 0 || orient == 1) ? plane : u;
+    }
+
+    private static int coordYFromUv(int orient, int plane, int u, int v) {
+        return (orient == 2 || orient == 3) ? plane : v;
+    }
+
+    private static int coordZFromUv(int orient, int plane, int u, int v) {
+        return switch (orient) {
+            case 0, 1 -> u;
+            case 2, 3 -> v;
+            default -> plane;
+        };
+    }
+}

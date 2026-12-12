@@ -608,6 +608,67 @@ public final class BlockMaterialRegistry {
         return cutoutSpriteMatIdByKey.size();
     }
 
+    /**
+     * Resolves or registers a {@code K3a} {@code 1.0 m} wooden fence panel cutout material keyed by
+     * {@code MaterialKey("<plankSprite>#fence_lod1", ROLE_SIDE)} for {@code LOD 1..2} {@code MacroCard16} proxies.
+     */
+    public int resolveFenceLod1MaterialId(BlockState state, String fallbackBlockId) {
+        if (state == null || state.isAir()) {
+            return 0;
+        }
+        int baseMatId = resolveMaterialId(state, QuadDirection.EAST);
+        VclodCodec.MaterialKey baseKey = stableKeyForMaterialId(baseMatId);
+        String baseSprite = (baseKey != null && !baseKey.spriteKey().isEmpty())
+                ? baseKey.spriteKey()
+                : (fallbackBlockId != null ? fallbackBlockId : "minecraft:block/oak_planks");
+        VclodCodec.MaterialKey fenceKey = FenceLod1SpriteBaker.materialKeyForPlankSprite(baseSprite);
+        Integer existing = idByStableKey.get(fenceKey);
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            existing = idByStableKey.get(fenceKey);
+            if (existing != null) {
+                return existing;
+            }
+            if (table.entryCount() >= MaterialEntryLayout.MAX_ENTRIES - 2) {
+                return baseMatId;
+            }
+            MaterialEntryLayout.MaterialEntry baseEntry = baseMatId > 0 && baseMatId < table.entryCount()
+                    ? table.entry(baseMatId)
+                    : null;
+            float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
+            if (baseEntry != null && baseEntry.variantCount() > 0) {
+                MaterialVariantLayout.MaterialVariant v = table.variant(baseEntry.variantOffset());
+                u0 = v.uvMinU();
+                v0 = v.uvMinV();
+                u1 = v.uvMaxU();
+                v1 = v.uvMaxV();
+            }
+            int flags = MaterialEntryLayout.packFlags(
+                    false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5, MaterialEntryLayout.MAT_CLASS_DEFAULT, 0);
+            int id = table.registerMaterial(
+                    MaterialEntryLayout.TINT_NONE,
+                    flags,
+                    0,
+                    DEFAULT_TIER_B_ATLAS_HANDLE,
+                    0,
+                    0,
+                    List.of(MaterialTable.WeightedVariantInput.blockAtlas(u0, v0, u1, v1, 0, 1)));
+            stableKeyById.put(id, fenceKey);
+            idByStableKey.put(fenceKey, id);
+            cutoutSpriteMatIdByKey.put(fenceKey.spriteKey(), id);
+            VclodCodec.MaterialKey[] skArr = fastStableKeyById;
+            if (id >= skArr.length) {
+                skArr = java.util.Arrays.copyOf(skArr, Math.max(id + 64, skArr.length * 2));
+                fastStableKeyById = skArr;
+            }
+            skArr[id] = fenceKey;
+            version.incrementAndGet();
+            return id;
+        }
+    }
+
     /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */
     public synchronized void reset() {
         resetEpoch.incrementAndGet();

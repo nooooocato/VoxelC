@@ -1007,6 +1007,22 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         tracker.recordGpuVisibility(slot, frameIndex);
     }
 
+    /** Returns {@code true} if GPU Hi-Z visibility feedback is currently enabled for occlusion eviction. */
+    public boolean isGpuVisibilityFeedbackActive() {
+        return gpuVisibilityFeedbackActive;
+    }
+
+    /** Returns the last GPU-visible frame index recorded for {@code primarySlot}, or {@link Integer#MIN_VALUE}. */
+    public int lastGpuVisibleFrameAt(int primarySlot) {
+        return tracker.lastGpuVisibleFrameAt(primarySlot);
+    }
+
+    /** Returns {@code true} if {@code primarySlot} is currently classified GPU-occluded at {@code frameIndex}. */
+    public boolean isGpuOccluded(int primarySlot, long frameIndex) {
+        return gpuVisibilityFeedbackActive
+                && tracker.isGpuOccluded(primarySlot, frameIndex, GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES);
+    }
+
     /**
      * Performs in-place Stream-1-only stripping on {@code LOD >= 1} sections in strict 5-tier order
      * ({@code Out-of-Frustum LOD2 -> Out-of-Frustum LOD1 -> GPU-Occluded -> In-Frustum LOD2 -> In-Frustum LOD1}),
@@ -1309,30 +1325,40 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 safeFrustum.test(sx, sy, sz) || safeDist.applyAsInt(sx, sy, sz) <= 12;
 
         // Progressive multi-tier fill (subtracts pending N+3 deferred units instead of blacking out,
-        // and evicts out-of-frustum far LOD 0 (dist > 12) ahead of in-frustum LOD >= 1 while strictly
-        // preserving the dist <= 12 near rotational guard behind in-frustum LOD >= 1):
+        // prioritizes Out-of-Frustum -> In-Frustum GPU-Occluded -> Visible LOD >= 1, and strictly
+        // protects visible in-frustum LOD 0 sections):
         //   Tier 0: out-of-frustum, LOD >= 1, cold (>= HOT_SECTION_PROTECTION_FRAMES)
         //   Tier 1: out-of-frustum, LOD >= 1, any age
         //   Tier 2: out-of-frustum, far LOD 0 (dist > 12), cold
         //   Tier 3: out-of-frustum, far LOD 0 (dist > 12), any age
-        //   Tier 4: in-frustum,     LOD >= 1, any age
-        //   Tier 5: out-of-frustum, near LOD 0 (dist <= 12), cold
-        //   Tier 6: out-of-frustum, near LOD 0 (dist <= 12), any age
+        //   Tier 4: in-frustum,     GPU-occluded LOD >= 1 (when GPU feedback active)
+        //   Tier 5: in-frustum,     GPU-occluded LOD 0 (dist > 2, when GPU feedback active)
+        //   Tier 6: in-frustum,     visible LOD >= 1, any age
+        //   Tier 7: out-of-frustum, near LOD 0 (dist <= 12), cold
+        //   Tier 8: out-of-frustum, near LOD 0 (dist <= 12), any age
+        SectionCoordPredicate nearChamberGuard = (sx, sy, sz) -> safeDist.applyAsInt(sx, sy, sz) <= 2;
         int evicted = 0;
         long reclaimedUnits = 0L;
-        for (int tier = 0; tier < 7 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
-            int tierLod = (tier <= 1 || tier == 4) ? 1 : 0;
-            long tierMinIdle = (tier == 0 || tier == 2 || tier == 5) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
+        for (int tier = 0; tier < 9 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
+            boolean requireGpuOccluded = (tier == 4 || tier == 5);
+            if (requireGpuOccluded && !gpuVisibilityFeedbackActive) {
+                continue;
+            }
+            int tierLod = (tier <= 1 || tier == 4 || tier == 6) ? 1 : 0;
+            long tierMinIdle = (tier == 0 || tier == 2 || tier == 7) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
             SectionCoordPredicate tierFrustum = switch (tier) {
                 case 2, 3 -> nearGuardOrInFrustum;
-                case 4 -> allowInFrustum;
+                case 4, 6 -> allowInFrustum;
+                case 5 -> nearChamberGuard;
                 default -> safeFrustum;
             };
             while (evicted < maxVictimSections && reclaimedUnits < deficit) {
                 int remainingDeficit = (int) Math.min(Integer.MAX_VALUE, deficit - reclaimedUnits);
                 int picked = tracker.selectClockEvictionSlots(
                         contrib, null, null, 0, tierLod, currentFrameIndex, tierMinIdle,
-                        remainingDeficit, false, tierFrustum, safeDist, clockVictimScratch);
+                        remainingDeficit, false, requireGpuOccluded,
+                        GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES,
+                        tierFrustum, safeDist, clockVictimScratch);
                 if (picked <= 0) {
                     break;
                 }

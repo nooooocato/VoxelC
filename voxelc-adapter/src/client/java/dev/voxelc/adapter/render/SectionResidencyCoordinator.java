@@ -4,6 +4,7 @@ import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PrimId;
@@ -31,6 +32,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private final SectionUploadController sectionUploadController;
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
+    private final GpuVisibilityFeedbackController gpuVisibilityFeedback = new GpuVisibilityFeedbackController();
     private int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private volatile ArenaEvictionListener arenaEvictionListener;
 
@@ -218,6 +220,23 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
+    /** Polls the completed triple-buffered GPU Hi-Z visibility bitset without blocking the Render Thread. */
+    int pollGpuVisibilityFeedback(long frameIndex, VmaVulkanRuntime runtime) {
+        if (arena == null || runtime == null || closed) {
+            return 0;
+        }
+        return gpuVisibilityFeedback.pollCompletedReadback(frameIndex, runtime::mapSectionVisibleReadback, arena);
+    }
+
+    /** Records frame submission metadata for async GPU visibility-feedback warmup/fast-turn guards. */
+    void recordGpuVisibilitySubmission(
+            long frameIndex, int hiZMode, double angularVelocityDegPerSec, boolean activeRenderFrame) {
+        if (!closed) {
+            gpuVisibilityFeedback.recordFrameSubmission(
+                    frameIndex, hiZMode, angularVelocityDegPerSec, activeRenderFrame);
+        }
+    }
+
     boolean drainAndUploadSections(
             VmaVulkanRuntime runtime,
             TerrainCoordinator coordinator,
@@ -377,6 +396,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
         vanillaVisibilityBridge.reset();
         sectionSortOrder.reset();
+        gpuVisibilityFeedback.reset();
         allocatedQuadSlots = 0;
         lastDispatchedSectionSlots = 0;
         sectionUploadController.resetFirstUploadLog();
@@ -388,6 +408,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             return;
         }
         closed = true;
+        gpuVisibilityFeedback.reset();
         if (arena != null) {
             arena.close();
             arena = null;

@@ -78,6 +78,7 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
                 bmin, bmax, frame.timingAndClip.y);
         if (!occluded)
         {
+            InterlockedOr(uSectionVisibleBits[slot >> 5u], 1u << (slot & 31u));
             g_SectionVisible = 1u;
             let lodFocalGain = decodeFrameLodFocalGain(frame);
             let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);

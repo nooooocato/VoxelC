@@ -46,7 +46,7 @@ public final class ProductionRenderGraphBuilder {
         RenderGraph graph = registerEngineResourceSpecs(new RenderGraph(), sizing);
         int hiZMips = sizing.hiZMipCount();
 
-        graph.addPass(preTransferPass("world_pre_transfer", GpuPassId.TRANSFER));
+        graph.addPass(preTransferPass("world_pre_transfer", GpuPassId.TRANSFER, false));
         graph.addPass(fromComputePass("world_clear", RenderStageId.PREPARE, HookPoint.REPLACE, 10, false,
                 new DispatchRule.VisBufferClear(usesStorageImage), ComputePassId.CLEAR,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
@@ -174,7 +174,7 @@ public final class ProductionRenderGraphBuilder {
         ViewportSizing sizing = ViewportSizing.compute(width, height, 4096, 4096);
         RenderGraph graph = registerEngineResourceSpecs(new RenderGraph(), sizing);
 
-        graph.addPass(preTransferPass("hand_pre_transfer", null));
+        graph.addPass(preTransferPass("hand_pre_transfer", null, true));
         graph.addPass(fromComputePass("hand_clear", RenderStageId.PREPARE, HookPoint.REPLACE, 10, false,
                 DispatchRule.HandRoiClear.INSTANCE, ComputePassId.CLEAR,
                 RenderPassSpec.PassCondition.ALWAYS, RenderPassSpec.PushConstantBinding.NONE,
@@ -256,7 +256,7 @@ public final class ProductionRenderGraphBuilder {
         }
     }
 
-    private static RenderPassSpec preTransferPass(String id, GpuPassId tsPass) {
+    private static RenderPassSpec preTransferPass(String id, GpuPassId tsPass, boolean isHand) {
         List<ResourceUsage> usages = new ArrayList<>();
         for (EngineGraphResource res : EngineGraphResource.values()) {
             switch (res.storageClass()) {
@@ -267,6 +267,9 @@ public final class ProductionRenderGraphBuilder {
         }
         usages.add(ResourceUsage.of(EngineGraphResource.DYNAMIC_GENERAL_QUADS, ResourceAccessMode.WRITE_TRANSFER));
         usages.add(ResourceUsage.of(EngineGraphResource.OCCLUDED_LIST, ResourceAccessMode.WRITE_TRANSFER));
+        if (!isHand) {
+            usages.add(ResourceUsage.of(EngineGraphResource.SECTION_VISIBLE_BITS, ResourceAccessMode.WRITE_TRANSFER));
+        }
         return new RenderPassSpec(
                 id,
                 RenderStageId.PREPARE,
@@ -337,10 +340,13 @@ public final class ProductionRenderGraphBuilder {
                 passId != ComputePassId.HIZ_BUILD_PASS_A && passId != ComputePassId.HIZ_BUILD_PASS_B;
         boolean readsSkyCloudUniforms =
                 passId == ComputePassId.BLIT_VOXEL || passId == ComputePassId.ENV_SKY_CLOUDS;
+        boolean writesSectionVisibleBits =
+                passId == ComputePassId.QUAD_SETUP || passId == ComputePassId.QUAD_SETUP_GENERAL;
         List<ResourceUsage> usages = new ArrayList<>(
                 plan.totalBindings() + extraUsages.size()
                         + (readsFrameUniforms ? 1 : 0)
-                        + (readsSkyCloudUniforms ? 1 : 0));
+                        + (readsSkyCloudUniforms ? 1 : 0)
+                        + (writesSectionVisibleBits ? 1 : 0));
         if (readsFrameUniforms) {
             ResourceAccessMode frameReadMode =
                     EngineGraphResource.U_FRAME.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
@@ -354,6 +360,10 @@ public final class ProductionRenderGraphBuilder {
                             ? ResourceAccessMode.READ_UNIFORM
                             : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
             usages.add(ResourceUsage.of(EngineGraphResource.U_SKY_CLOUD, skyReadMode));
+        }
+        if (writesSectionVisibleBits) {
+            usages.add(ResourceUsage.of(
+                    EngineGraphResource.SECTION_VISIBLE_BITS, ResourceAccessMode.CONCURRENT_ATOMIC_WRITE));
         }
         usages.addAll(extraUsages);
         for (DescriptorPlan.DescriptorBinding binding : plan.bindings()) {

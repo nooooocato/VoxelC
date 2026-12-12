@@ -237,7 +237,7 @@ final class ReproBundlePackagerAndScrubberTest {
                     || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.DYNAMIC_ANIM_FRAMES
                     || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D
                     || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.CLIPMAP_VOLUME_3D_MAX
-                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.RESERVED_SLOT_7) {
+                    || res == dev.voxelc.core.rendergraph.resource.EngineGraphResource.SECTION_VISIBLE_BITS) {
                 org.junit.jupiter.api.Assertions.assertNull(
                         entry, "Replay-synthesized Set 0 resource must map to null archive entry: " + res);
             } else {

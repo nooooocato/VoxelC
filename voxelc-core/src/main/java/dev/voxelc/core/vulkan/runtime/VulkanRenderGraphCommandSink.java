@@ -132,6 +132,10 @@ final class VulkanRenderGraphCommandSink implements RenderGraphCommandSink {
                     ctx.cmd(), runtime.activeRingBuffer(EngineGraphResource.U_SKY_CLOUD, false), 0L, skyUpload);
             VK10.vkCmdFillBuffer(
                     ctx.cmd(), ctx.table().bufferHandle(EngineGraphResource.OCCLUDED_LIST.ordinal()), 0L, Integer.BYTES, 0);
+            long visBitsBuf = ctx.table().handle(EngineGraphResource.SECTION_VISIBLE_BITS.ordinal());
+            if (visBitsBuf != 0L) {
+                VK10.vkCmdFillBuffer(ctx.cmd(), visBitsBuf, 0L, VmaVulkanRuntime.SECTION_VISIBLE_BITS_BYTES, 0);
+            }
         } else {
             ByteBuffer patchedHandFrame = patchFrameFlags(
                     frameUniformsBytes, frameUniformsUploadScratch, false, false, handTileRoi);

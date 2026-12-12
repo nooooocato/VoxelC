@@ -16,7 +16,13 @@ import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import java.nio.ByteBuffer;
 import java.util.Objects;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK13;
+import org.lwjgl.vulkan.VkBufferCopy;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier2;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDependencyInfo;
 
 /**
  * Thin production entry point delegating World and First-Person Hand frame recording to the
@@ -163,8 +169,78 @@ public final class VulkanFrameExecutor {
             executeWorldWithSink(executor, new RenderGraphExecutor.ExecutionParams(
                     mode, req.activeSectionSlots(), req.dynamicQuadCount(), 0,
                     activePassMask, runtime.viewportImagesInitialized(), target), sink);
+            recordAsyncSectionVisibilityReadback(req.cmd(), runtime);
         } finally {
             VulkanDebugUtils.endLabel(req.cmd(), labeled);
+        }
+    }
+
+    private static void recordAsyncSectionVisibilityReadback(VkCommandBuffer cmd, VmaVulkanRuntime runtime) {
+        long srcBuf = runtime.sectionVisibleBitsBufferHandle();
+        VmaVulkanRuntime.GpuBuffer dstRing = runtime.sectionVisibleReadbackBuffer(runtime.activeUniformSlot());
+        if (srcBuf == 0L || dstRing == null || dstRing.buffer() == 0L) {
+            return;
+        }
+        long byteSize = VmaVulkanRuntime.SECTION_VISIBLE_BITS_BYTES;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferMemoryBarrier2.Buffer preCopy = VkBufferMemoryBarrier2.calloc(2, stack);
+            preCopy.get(0)
+                    .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                    .srcAccessMask(VK13.VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_READ_BIT)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(srcBuf)
+                    .offset(0L)
+                    .size(byteSize);
+            preCopy.get(1)
+                    .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT | VK13.VK_PIPELINE_STAGE_2_HOST_BIT)
+                    .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT | VK13.VK_ACCESS_2_HOST_READ_BIT)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(dstRing.buffer())
+                    .offset(0L)
+                    .size(byteSize);
+            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pBufferMemoryBarriers(preCopy));
+
+            VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack)
+                    .srcOffset(0L).dstOffset(0L).size(byteSize);
+            VK10.vkCmdCopyBuffer(cmd, srcBuf, dstRing.buffer(), copy);
+            runtime.transferStats().recordReadback(byteSize, 1);
+
+            VkBufferMemoryBarrier2.Buffer postCopy = VkBufferMemoryBarrier2.calloc(2, stack);
+            postCopy.get(0)
+                    .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
+                    .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_READ_BIT)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_CLEAR_BIT | VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(srcBuf)
+                    .offset(0L)
+                    .size(byteSize);
+            postCopy.get(1)
+                    .sType(VK13.VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2)
+                    .srcStageMask(VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
+                    .srcAccessMask(VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(VK13.VK_PIPELINE_STAGE_2_HOST_BIT)
+                    .dstAccessMask(VK13.VK_ACCESS_2_HOST_READ_BIT)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(dstRing.buffer())
+                    .offset(0L)
+                    .size(byteSize);
+            VulkanSync2.cmdPipelineBarrier2(cmd, VkDependencyInfo.calloc(stack)
+                    .sType(VK13.VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
+                    .pBufferMemoryBarriers(postCopy));
         }
     }
 

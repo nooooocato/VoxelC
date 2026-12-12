@@ -659,6 +659,11 @@ public final class ClientFramePipeline implements AutoCloseable {
                         mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
                         liveRdChunks);
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
+                streamDriver.scheduler().updateZoomViewState(
+                        Math.max(1, viewportHeight),
+                        absProjM11,
+                        camFrame.lodFocalGain(),
+                        clipmapRingRadiiScratch[0]);
                 int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
                 int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
                 vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);

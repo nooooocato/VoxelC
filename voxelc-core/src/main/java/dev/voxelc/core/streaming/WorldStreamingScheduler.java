@@ -52,6 +52,7 @@ public final class WorldStreamingScheduler {
 
     private final WorldSectionResidencyTable residency;
     private final VelocityPredictor velocityPredictor;
+    private final FocalZoomConeScheduler focalZoomConeScheduler = new FocalZoomConeScheduler();
     private LodRingSelector lodRingSelector;
     private JobProducerSink jobProducerSink;
     private HorizonTaskSink horizonTaskSink;
@@ -129,6 +130,21 @@ public final class WorldStreamingScheduler {
 
     public VelocityPredictor velocityPredictor() {
         return velocityPredictor;
+    }
+
+    /** Returns the Band-2 Spyglass focal zoom cone scheduler owned by this streaming scheduler. */
+    public FocalZoomConeScheduler focalZoomConeScheduler() {
+        return focalZoomConeScheduler;
+    }
+
+    /** Updates optical Spyglass zoom cone parameters for Band-2 front-to-back refinement. */
+    public void updateZoomViewState(
+            int viewportHeightPx, float absProjM11, float lodFocalGain, double liveLod0RadiusBlocks) {
+        focalZoomConeScheduler.updateZoomView(
+                camX, camY, camZ,
+                camFwdX, camFwdY, camFwdZ,
+                hasFrustumPlanes ? frustumPlanes : null,
+                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks);
     }
 
     /** Binds an optional scalar {@link JobProducerSink} for horizon dispatch. */
@@ -411,6 +427,7 @@ public final class WorldStreamingScheduler {
     /** Resets residency and flight velocity predictor on world/dimension switch. */
     public long onWorldReset() {
         velocityPredictor.reset();
+        focalZoomConeScheduler.reset();
         hasFrustumPlanes = false;
         hasCamForward = false;
         cameraSubterranean = false;

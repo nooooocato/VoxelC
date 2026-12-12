@@ -144,7 +144,15 @@ final class ArenaResidentTracker {
         }
         int primary = slotPrimaryOwner[slot];
         if (primary >= 0 && slotKind[primary] == KIND_PRIMARY) {
-            slotLastGpuVisibleFrame[primary] = (int) frameIndex;
+            int rbFrame = (int) frameIndex;
+            // Recycled-slot safety: ignore delayed readback bits from frames before this primary was uploaded.
+            if (rbFrame - slotUploadFrame[primary] < 0) {
+                return;
+            }
+            int prev = slotLastGpuVisibleFrame[primary];
+            if (prev == Integer.MIN_VALUE || (rbFrame - prev) > 0) {
+                slotLastGpuVisibleFrame[primary] = rbFrame;
+            }
         }
     }
 
@@ -714,6 +722,28 @@ final class ArenaResidentTracker {
             VmaRegionArena.SectionCoordPredicate inFrustumFn,
             VmaRegionArena.SectionCoordToInt chebyshevDistFn,
             int[] outSlots) {
+        return selectClockEvictionSlots(
+                slotContributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLodLevel,
+                currentFrame, minIdleProtectionFrames, neededPoolUnits, requireFullDeficit,
+                false, 0, 0, inFrustumFn, chebyshevDistFn, outSlots);
+    }
+
+    int selectClockEvictionSlots(
+            IntUnaryOperator slotContributionFn,
+            VmaRegionArena.SectionKey protectedKey,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            int incomingLodLevel,
+            long currentFrame,
+            long minIdleProtectionFrames,
+            int neededPoolUnits,
+            boolean requireFullDeficit,
+            boolean requireGpuOccluded,
+            int gpuWarmupGraceFrames,
+            int gpuOcclusionGraceFrames,
+            VmaRegionArena.SectionCoordPredicate inFrustumFn,
+            VmaRegionArena.SectionCoordToInt chebyshevDistFn,
+            int[] outSlots) {
         int n = residentCount;
         if (n <= 0 || outSlots.length == 0) {
             return 0;
@@ -753,6 +783,9 @@ final class ArenaResidentTracker {
                 }
                 int secLod = unpackLod(packed);
                 if (secLod == 0 && incomingLodLevel > 0) {
+                    continue;
+                }
+                if (requireGpuOccluded && !isGpuOccluded(slot, currentFrame, gpuWarmupGraceFrames, gpuOcclusionGraceFrames)) {
                     continue;
                 }
                 int contribution = slotContributionFn.applyAsInt(slot);

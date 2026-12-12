@@ -24,6 +24,10 @@ final class FrameResourceTableFiller {
 
         long fallbackStorageBufferHandle();
 
+        default long sectionVisibleBitsBufferHandle() {
+            return 0L;
+        }
+
         VmaVulkanRuntime.GpuImage fallbackSampledImage();
 
         default VmaVulkanRuntime.GpuImage3D clipmapVolume3D() {
@@ -73,7 +77,7 @@ final class FrameResourceTableFiller {
                         table, source, res, dynamicQuadsBuffer, activeVisBuffer);
                 case QUADS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case STATIC_GENERAL_QUADS -> bindArenaPool(table, source, res, activeVisBuffer);
-                case RESERVED_SLOT_7 -> bindFallbackStorageOnly(table, source, res, activeVisBuffer);
+                case SECTION_VISIBLE_BITS -> bindSectionVisibleBits(table, source, res, activeVisBuffer);
                 case SECTION_METAS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case MACRO_MASK_WORDS -> bindArenaPool(table, source, res, activeVisBuffer);
                 case LIGHT_GRID_WORDS -> bindArenaPool(table, source, res, activeVisBuffer);
@@ -151,6 +155,20 @@ final class FrameResourceTableFiller {
         }
         table.absent(res);
         return false;
+    }
+
+    private static boolean bindSectionVisibleBits(
+            FrameResourceTable table,
+            SlotSource source,
+            EngineGraphResource res,
+            long activeVisBuffer
+    ) {
+        long handle = source.sectionVisibleBitsBufferHandle();
+        if (handle != 0L) {
+            table.bindBuffer(res, handle);
+            return true;
+        }
+        return bindFallbackStorageOnly(table, source, res, activeVisBuffer);
     }
 
     private static boolean bindFallbackStorageOnly(

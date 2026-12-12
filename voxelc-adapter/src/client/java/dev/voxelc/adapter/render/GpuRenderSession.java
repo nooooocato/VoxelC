@@ -545,6 +545,7 @@ public final class GpuRenderSession implements AutoCloseable {
         }
 
         sectionResidency.drainDeferredFrees(frameIndex);
+        sectionResidency.pollGpuVisibilityFeedback(frameIndex, runtime);
         int liveRdChunks = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         sectionResidency.evictRetentionSectionsIfDue(frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ);
         float absProjM11 = LodParameterSolver.absProjM11FromFocalGain(camFrame.lodFocalGain());
@@ -628,6 +629,8 @@ public final class GpuRenderSession implements AutoCloseable {
         resolveWorldOutputToMainTarget(mainTarget, mode, diffCompare, w, h);
         gpuTelemetry.recordPassTimestamp(cmd, frameIndex, GpuPassId.RESOLVE, false);
         gpuTelemetry.recordEndAndCounterCopy(cmd, frameIndex, vr.diagCounters().buffer(), mode);
+        sectionResidency.recordGpuVisibilitySubmission(
+                frameIndex, effectiveHiZMode, ctx.angularVelocityDegPerSec(), mode.isEnabled());
         hiZPyramidPrimed = true;
         prevHiZCamRelViewProj.set(camFrame.camRelViewProj());
         prevHiZCamX = camX;

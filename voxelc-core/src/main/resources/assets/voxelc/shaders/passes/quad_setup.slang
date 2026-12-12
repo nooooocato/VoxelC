@@ -155,6 +155,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
         }
         else
         {
+            InterlockedOr(uSectionVisibleBits[slot >> 5u], 1u << (slot & 31u));
             let vCount = g_VoxelQuadCount;
             g_SectionVisible = vCount > 0u ? 1u : 0u;
             if (vCount > 0u)

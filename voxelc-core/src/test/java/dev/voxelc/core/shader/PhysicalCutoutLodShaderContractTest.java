@@ -181,9 +181,9 @@ final class PhysicalCutoutLodShaderContractTest {
     }
 
     @Test
-    void slot7FallbackReservedAndTranslucentDropsDeadHiZ() throws IOException {
-        assertEquals(7, EngineGraphResource.RESERVED_SLOT_7.set0Binding(),
-                "RESERVED_SLOT_7 must hold Set 0 binding 7 until Track U3.5");
+    void slot7BindsSectionVisibleBitsAndTranslucentDropsDeadHiZ() throws IOException {
+        assertEquals(7, EngineGraphResource.SECTION_VISIBLE_BITS.set0Binding(),
+                "SECTION_VISIBLE_BITS must occupy Set 0 binding 7 without shifting any Set 0 slots");
         assertTrue(ComputePassId.DEBUG_BLIT.descriptorPlan().usesBindless(),
                 "DEBUG_BLIT requires bindless(true) for TEXTURE_MIP_LOD Set 2 GetDimensions queries");
         DescriptorPlan rtPlan = ComputePassId.RASTER_TRANSLUCENT.descriptorPlan();

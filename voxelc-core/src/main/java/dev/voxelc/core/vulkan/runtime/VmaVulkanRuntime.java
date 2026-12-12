@@ -49,6 +49,10 @@ public final class VmaVulkanRuntime
     /** Triple-buffered slot count for persistently mapped ReBAR per-frame buffers. */
     public static final int BAR_RING_SLOTS = 3;
 
+    /** Fixed byte size of the {@code uSectionVisibleBits} GPU Hi-Z visibility bitset SSBO ({@code 262,144} bits = {@code 32 KiB}). */
+    public static final int SECTION_VISIBLE_BITS_BYTES =
+            (dev.voxelc.core.layout.PrimId.ABI_MAX_OWNER_SLOTS >>> 5) * Integer.BYTES;
+
     /** Allocated VMA buffer handle + allocation pair (with optional persistent mapped pointer). */
     public record GpuBuffer(long buffer, long allocation, long byteSize, long mappedPtr) {
         /** Convenience constructor for non-mapped device-local buffers. */
@@ -122,6 +126,8 @@ public final class VmaVulkanRuntime
     private GpuImage3D clipmapVolume3D;
     private boolean clipmapVolume3DInitialized;
     private GpuBuffer fallbackStorageBuffer;
+    private GpuBuffer sectionVisibleBitsBuffer;
+    private GpuBuffer[] sectionVisibleReadbackRing;
     private boolean closed;
 
     /** Creates a {@link VmaVulkanRuntime} backed by the given LWJGL {@link VkDevice}. */
@@ -267,6 +273,56 @@ public final class VmaVulkanRuntime
     @Override
     public long fallbackStorageBufferHandle() {
         return fallbackStorageBuffer().buffer();
+    }
+
+    @Override
+    public long sectionVisibleBitsBufferHandle() {
+        return sectionVisibleBitsBuffer().buffer();
+    }
+
+    /** Lazily allocates the device-local {@code 32 KiB} {@code uSectionVisibleBits} SSBO (Set 0 binding 7). */
+    public GpuBuffer sectionVisibleBitsBuffer() {
+        ensureOpen();
+        if (sectionVisibleBitsBuffer == null) {
+            sectionVisibleBitsBuffer = createDeviceBuffer(
+                    SECTION_VISIBLE_BITS_BYTES,
+                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                            | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                            | VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            VulkanDebugUtils.nameBuffer(device, sectionVisibleBitsBuffer.buffer(), "uSectionVisibleBits");
+        }
+        return sectionVisibleBitsBuffer;
+    }
+
+    /** Lazily allocates the triple-buffered host-visible readback ring for {@code uSectionVisibleBits}. */
+    public GpuBuffer sectionVisibleReadbackBuffer(int ringSlot) {
+        ensureOpen();
+        if (sectionVisibleReadbackRing == null) {
+            sectionVisibleReadbackRing = new GpuBuffer[BAR_RING_SLOTS];
+            for (int i = 0; i < BAR_RING_SLOTS; i++) {
+                sectionVisibleReadbackRing[i] = createHostReadbackBuffer(SECTION_VISIBLE_BITS_BYTES);
+                VulkanDebugUtils.nameBuffer(
+                        device, sectionVisibleReadbackRing[i].buffer(), "sectionVisibleReadback[" + i + "]");
+            }
+        }
+        return sectionVisibleReadbackRing[Math.floorMod(ringSlot, BAR_RING_SLOTS)];
+    }
+
+    /**
+     * Invalidates host caches and returns a little-endian direct {@link ByteBuffer} view over the
+     * host-visible readback ring slot for {@code uSectionVisibleBits}, or {@code null} if unallocated.
+     */
+    public ByteBuffer mapSectionVisibleReadback(int ringSlot) {
+        if (closed || sectionVisibleReadbackRing == null) {
+            return null;
+        }
+        GpuBuffer buf = sectionVisibleReadbackRing[Math.floorMod(ringSlot, BAR_RING_SLOTS)];
+        if (buf == null || buf.mappedPtr() == 0L) {
+            return null;
+        }
+        Vma.vmaInvalidateAllocation(allocator, buf.allocation(), 0L, buf.byteSize());
+        return MemoryUtil.memByteBuffer(buf.mappedPtr(), (int) buf.byteSize())
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
     }
 
     /** @return active {@code sectionOrder} buffer. */
@@ -683,6 +739,28 @@ public final class VmaVulkanRuntime
         }
     }
 
+    GpuBuffer createHostReadbackBuffer(long byteSize) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
+                    .sType(VK10.VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO)
+                    .size(Math.max(4L, byteSize))
+                    .usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            VmaAllocationCreateInfo allocInfo = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_HOST)
+                    .flags(Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                            | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            VmaAllocationInfo outInfo = VmaAllocationInfo.calloc(stack);
+            LongBuffer pBuf = stack.mallocLong(1);
+            PointerBuffer pAlloc = stack.mallocPointer(1);
+            int err = Vma.vmaCreateBuffer(allocator, bufInfo, allocInfo, pBuf, pAlloc, outInfo);
+            if (err != VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vmaCreateBuffer (host readback) failed with VkResult " + err);
+            }
+            return new GpuBuffer(pBuf.get(0), pAlloc.get(0), byteSize, outInfo.pMappedData());
+        }
+    }
+
     GpuBuffer createHostStagingBuffer(long byteSize) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkBufferCreateInfo bufInfo = VkBufferCreateInfo.calloc(stack)
@@ -885,6 +963,16 @@ public final class VmaVulkanRuntime
         if (fallbackStorageBuffer != null) {
             destroyBuffer(fallbackStorageBuffer);
             fallbackStorageBuffer = null;
+        }
+        if (sectionVisibleBitsBuffer != null) {
+            destroyBuffer(sectionVisibleBitsBuffer);
+            sectionVisibleBitsBuffer = null;
+        }
+        if (sectionVisibleReadbackRing != null) {
+            for (GpuBuffer rb : sectionVisibleReadbackRing) {
+                destroyBuffer(rb);
+            }
+            sectionVisibleReadbackRing = null;
         }
     }
 

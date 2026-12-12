@@ -84,9 +84,18 @@ public final class SectionFrustumCuller {
      */
     public static boolean intersectsRelativeBox(
             float[] frustumPlanes, float minX, float minY, float minZ, float extent) {
-        float maxX = minX + extent;
-        float maxY = minY + extent;
-        float maxZ = minZ + extent;
+        return intersectsRelativeAabb(frustumPlanes, minX, minY, minZ,
+                minX + extent, minY + extent, minZ + extent);
+    }
+
+    /**
+     * Evaluates an arbitrary camera-relative axis-aligned bounding box {@code [min, max]} (such as
+     * a CPU/disk pyramid tile Y-envelope) against the 6 frustum planes.
+     */
+    public static boolean intersectsRelativeAabb(
+            float[] frustumPlanes,
+            float minX, float minY, float minZ,
+            float maxX, float maxY, float maxZ) {
         for (int i = 0; i < 6; i++) {
             int base = i << 2;
             float nx = frustumPlanes[base];

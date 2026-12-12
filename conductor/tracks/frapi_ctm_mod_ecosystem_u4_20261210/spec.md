@@ -2,8 +2,8 @@
 
 **Track ID:** `frapi_ctm_mod_ecosystem_u4_20261210`  
 **Track Type:** Feature (Mod Ecosystem Compatibility & Texture Pipeline)  
-**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-04]`, `[DEC-20261210-01]`, `[DEC-20261210-02]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
-**Prerequisite Baseline:** Completed & signed-off `Track U1`, `Track U2` (which already delivered `RASTER_MICRO_CUTOUT`, $O(n)$ `TopologicalQuadClassifier`, and `32 MiB` sidecar retirement), `Track U3`, and `Track U3.5`.  
+**Governing Decisions:** `[DEC-20261207-01]`, `[DEC-20261207-04]`, `[DEC-20261210-01]`, `[DEC-20261210-02]`, `[DEC-20261212-01]` in [ACTIVE.md](../../decisions/ACTIVE.md)  
+**Prerequisite Baseline:** Completed & signed-off `Track U1`, `Track U2` (which already delivered `RASTER_MICRO_CUTOUT`, `BSK-on-80B` + dynamic content-hash LRU `TopologicalQuadClassifier`, and `64 MiB` sidecar retirement), `Track U3`, and `Track U3.5`.  
 **Priority:** **Track U4** — Executes strictly after `Track U3.5` and immediately ahead of `Stage 2` (`stage2_temporal_substrate_and_light_cache_20261206`) and `Stage 3` (`stage3_shader_operator_fusion_20261207`).
 
 ---
@@ -24,10 +24,11 @@ Landing atop the unified `LOD 0..7` terrain backbone (`U1–U3.5`), Track `U4` c
 - Reuse per-worker `MutableMesh` and `SpriteFinder` inside `FrapiBlockModelBridge` (`voxelc-adapter`, wired into `ResourcePackAssetContext`, zero mutable statics):
   - Mark non-affine FRAPI quads `NON_AFFINE` and fall back cleanly to Tier B (`materialId = 0`); preserve unflipped `[0,1]^2` UV + explicit D4 chirality bits for `Stage 3` POM tangent derivation; isolate geometric `EMISSIVE_OVERLAY` from `Stage 3` LabPBR texel emission.
   - On `STREAM0_SOLID` blocks with `requiresFrapiEmit == true`, route single standard unit-face swaps back to **Stream 0** via `BlockMaterialRegistry.resolveDirectSpriteMaterial(...)` (preserving `8 B` greedy merging), and fall back strictly multi-quad (`ctm_compact` / `overlay` / custom 3D / emissive overlay) voxels to **Stream 1** with intact `solidOpaque` / `aoSolid` neighbor culling.
-  - Feed FRAPI emitted quad lists directly into `Track U2`'s content-hash LRU `TopologicalQuadClassifier` (`0` duplicate Micro-LOD work).
+  - Feed FRAPI emitted quad lists directly into `Track U2`'s dynamic emitted-quad content-hash LRU (`TopologicalQuadClassifier.floodFillExteriorAir` on `Stream1SectionScratch`, `0` duplicate Micro-LOD work).
 
-### FR-2: Stream 1 Bake-Time-Only Tier A Promotion & `raster_larrabee` `MacroMask` Decoupling
+### FR-2: Stream 1 Bake-Time-Only Tier A Promotion, Non-Cardinal Winding Canonicalization & `raster_larrabee` `MacroMask` Decoupling
 - Bind `GeneralQuad` to `materialId > 0` (`[0, 1]^2` local sprite UV) **only** when PoT `4..4096`, affine, strictly inside single-sprite UV bounds, AND `promotedSprites.get(key) != null` at bake time (zero in-place Tier B ↔ Tier A UV flip; late-compiled sprites promote via low-priority residency remesh).
+- **Post-`U4` `SQ48` Readiness (`[DEC-20261212-01]` / `U2` Escalation #1)**: Canonicalize non-cardinal `GeneralQuad` vertex winding at Stream-1 extraction time and report remaining Tier-B fallback rate (`NON_AFFINE` / non-PoT) in diagnostics so Post-`U4` `SQ48` (`80 -> 48 B`) can verify whether eligible static Stream-1 quads reach `100%` Tier-A sprite-local UVs (or isolate `< 0.1%` Tier-B non-affine quads cleanly).
 - Decouple `META_HAS_BAKED_VERTEX_LIGHT` from `getMaterialMacroMaskId(mat)` / `maskUsesSpriteUv` in `raster_larrabee.slang:174-184` and hoist `resolveRawGeneralQuadForPrim` per warp on `g_Batch[q]` (`32×` fewer redundant loads).
 
 ### FR-3: `SpriteSourceEnumerator` (`TierATextureCoordinator < 800L`) & Single `.ktx2` JFA Upgrade
@@ -38,7 +39,7 @@ Landing atop the unified `LOD 0..7` terrain backbone (`U1–U3.5`), Track `U4` c
 
 ## 3. Non-Functional Requirements
 - **Strict 8-Module Boundary**: Fabric Rendering API (`net.fabricmc.fabric.api.client.renderer.v1.*`) confined strictly to `voxelc-adapter`; `voxelc-texture` remains Vulkan/MC-free; `voxelc-core` remains MC/Fabric-free; `CowSectionSnapshot < 800L` and `TierATextureCoordinator < 800L`.
-- **Silicon & Performance Budgets**: All compute passes keep `LocalMem == 0 B`, `0/0` spills, `QUAD_SETUP_GENERAL <= 74 ptxas`, `BLIT_VOXEL <= 56` live, `RASTER_TRANSLUCENT <= 64` live; `-Dvoxelc.compatMods=true` vs `false` regression budget `< 10%`; `0 B` steady-state hot-path heap alloc; `jscpd < 3%`, `pmdBlocking` `0` violations.
+- **Silicon & Performance Budgets**: All compute passes keep `LocalMem == 0 B`, `0/0` spills, `QUAD_SETUP_GENERAL <= 72 sm_61/sm_75 / <= 75 sm_70 ptxas` (`<= 48` live), `BLIT_GENERAL <= 56` live, `BLIT_VOXEL <= 56` live, `RASTER_TRANSLUCENT <= 64` live; `-Dvoxelc.compatMods=true` vs `false` regression budget `< 10%`; `0 B` steady-state hot-path heap alloc; `jscpd < 3%`, `pmdBlocking` `0` violations.
 
 ---
 

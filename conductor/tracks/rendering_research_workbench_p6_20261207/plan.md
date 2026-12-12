@@ -1,7 +1,7 @@
-# Implementation Plan: Priority 6 — Scope-Capped Thin Rendering Research Workbench
+# Implementation Plan: Priority 6 (P6) — Scope-Capped Rendering Research Workbench & Secondary-Ray `4×4×4` 64-Tree Brickmap
 
-## Phase 1: 冻结场景多帧 `RGBA32F` 渐进真值累积器与确定性微动轨迹连续采样（`voxelc-debug-*` & `VoxelCDebugCli`，零 `P0.5` 耦合）
-*Goal: 在纯开发态模块 `voxelc-debug-core` 与 `voxelc-debug-fabric` 中落地独立自包含的场景冻结控制器、按需分配的 `RGBA32F` $N$-spp 在线均值渐进累积器（开箱即得 64x–256x SSAA 真值，并支持经 `Stage 3` `VirtualShaderOverlay` 临时挂载 1-spp 参考算子）以及 32 帧确定性相机轨迹连续采样落盘至 `build/reports/ab-experiments/<id>/`，Java 侧零数学/频谱膨胀，正式版 `voxelc.jar` 保持 0 字节污染。*
+## Phase 1: 冻结场景多帧 `RGBA32F` 渐进真值累积器与确定性微动轨迹连续采样（`voxelc-debug-*` & `VoxelCDebugCli`，`FR-1`）
+*Goal: 在纯开发态模块 `voxelc-debug-core` 与 `voxelc-debug-fabric` 中落地独立自包含的场景冻结控制器、按需分配的 `RGBA32F` $N$-spp 在线均值渐进累积器（开箱即得 64x–256x SSAA 真值，并支持经 `Stage 3` `SlangOperatorGlueGenerator.mountReferenceOverlay` 临时挂载 1-spp 参考算子）以及 32 帧确定性相机轨迹连续采样落盘至 `build/reports/ab-experiments/<id>/`，Java 侧零数学/频谱膨胀，正式版 `voxelc.jar` 保持 0 字节污染。*
 
 - [ ] Task: 在 `voxelc-debug-core` 实现 Halton(2,3) 亚像素抖动序列、确定性微动轨迹生成器与 `RGBA32F` 落盘/元数据契约
   - [ ] 编写失败单测（`HaltonJitterSequenceTest`、`TrajectorySplinePresetTest`、`GroundTruthArtifactIoTest`）：验证 Halton(2,3) 序列在 `[-0.5, +0.5)` 像素域的均匀低差异覆盖与确定性可复现；验证 `slow_pan`（纯旋转零视差）、`subpixel_creep`（`0.05` 体素/帧亚像素蠕动）、`strafe_disocclusion`（前景边缘遮挡暴露）三条 32 帧相机轨迹位姿精确可重入；验证 `ground_truth_linear_rgba32f.bin` + `ground_truth_meta.json` 与 `sequence/` 帧快照读写校验
@@ -20,21 +20,27 @@
   - [ ] 创建 `tools/workbench/requirements.txt`、`referee_spatial.py`（`flip-evaluator` 热力图 + 分深度带线性辐射度能量漂移）与 `referee_spectral.py`（Hann 窗 2D FFT 对数功率谱图 + 径向频率能量曲线）
 - [ ] Task: 实现重投影时域稳定性裁判（`referee_temporal.py`）、帕累托消融账本裁判（`referee_pareto.py`）与统一 CLI 入口
   - [ ] 编写失败 `pytest` 单测（`test_temporal_and_pareto.py`）：构造 16 帧合成相机平移序列，验证静态表面奇偶帧闪烁触发 `temporalFlickerRms` 峰值、遮挡暴露区残留旧帧颜色触发 `ghostingResidualMean` 报警；构造多组 `(ms, VGPR, spill, FLIP, Flicker)` 实验点，验证 `spill > 0` 或 VVL 报错硬判 `HARD_REJECT`、全指标劣于基线判 `DOMINATED`、全指标不劣且至少一项严格提升判 `PARETO_DOMINANT`、耗时换画质判 `PARETO_TRADEOFF` 并输出边际交换比与 `ablation_log.jsonl`
-  - [ ] 实现 `referee_temporal.py`、`referee_pareto.py` 与 `tools/workbench/__main__.py`（输出 `research_verdict.json`、`research_verdict.md` 及热力/频谱 PNG），严格坚守四大通用裁判职责边界（零具体渲染算法耦合）
+  - [ ] 实现 `referee_temporal.py`、`referee_pareto.py`、`tools/workbench/cli.py` 与 `tools/workbench/__main__.py`（输出 `research_verdict.json`、`research_verdict.md` 及热力/频谱 PNG），严格坚守四大通用裁判职责边界（零具体渲染算法耦合）
 - [ ] Task: Phase Verification & Checkpoint
   - [ ] 在 PowerShell 7 激活 `.venv`（`$env:PYTHONPATH = "."`）运行 `pytest tools/workbench/tests` 确认 `< 3s` 全绿，核查 `tools/workbench/` 各模块职责单一且无任何具体渲染算法耦合
 
-## Phase 3: 免检一次性草稿区隔离（`research/scratch/`）、三套数学推导模板、毕业纪律与实机端到端验收
-*Goal: 配置 `.gitignore` 与豁免边界，交付 `SymPy` / `SciPy` / `Z3` 三套即拷即用单文件草稿模板，确立“草稿阅后即焚 + 一页式 `ablation.md` 留火种”的毕业纪律，并在实机 `runClientVvl` 上跑通“真值累积 -> 轨迹采样 -> 四大裁判评估”的完整闭环。*
+## Phase 3: 按需激活的次级光线 `4×4×4` 64-Tree Brickmap（零拷贝继承 `U1` `long[64]`，`FR-4`）
+*Goal: 在绝不动摇 `VisBuffer64` 主光栅（Pack-0 维持 `0 B / 0 VGPR`）的前提下，零拷贝复用 `U1` `SectionExtractScratch` 既有的 `long[64]` + `nonEmpty64/fullSolid64` 64-tree 掩码，于 `api/voxelc_api.slang` 暴露无栈位运算次级光线追踪 `voxelcTraceVoxelShadow` / `voxelcTraceVoxelRay`。*
 
-- [ ] Task: 配置 `research/scratch/` Git/CI 豁免隔离并编写 3 个免检数学参考模板与毕业规范
-  - [ ] 更新 `.gitignore`（忽略 `.venv/` 与 `research/scratch/*`，仅保留 `!research/scratch/_recipes/` 与 `!research/scratch/README.md`），并验证在 `research/scratch/` 放入任意临时 `.py`/`.csv` 文件时 `git status`、`./gradlew repoAtlas build` 与 `npx jscpd` 均 100% 零感知
-  - [ ] 在 `research/scratch/_recipes/` 编写并验证 3 个独立可运行单文件模板（精炼自包含、零框架封装）：
-    1. `recipe_sympy_integral_cdf.py`（符号半球积分能量守恒校验、PDF/CDF 求逆与 Horner FMA 化简输出）
-    2. `recipe_scipy_minimax_lut.py`（数值积分真值 -> Minimax 有理多项式 / 小 LUT 拟合 -> 直接打印 `.slang` 代码与 FP32/FP16 最大误差 $L_\infty$）
-    3. `recipe_z3_fp16_bounds.py`（`Z3` / 区间算术证明保守包围盒/步进不等式在 FP16/FP32 定义域内零漏判、零除零 NaN）
-  - [ ] 编写 `research/scratch/README.md`（明确禁止框架化及“一页式 `conductor/tracks/<track>/ablation.md` 最小复现公式 + 证伪死胡同清单”毕业协议），并在 `.agents/skills/voxelc-render-debug/SKILL.md` 增补科研工作台调用章节
-- [ ] Task: Phase Verification & Live GPU End-to-End Sign-Off (Refer to `conductor/workflow.md`)
-  - [ ] 在 `.venv` 下逐一运行 `research/scratch/_recipes/*.py` 验证 `< 2s` 正常输出 Slang 片段与误差证明
-  - [ ] 运行 `./gradlew repoAtlas build gpuSmoke` 与 8 模块 `npx jscpd < 3%` 全绿，确认 `build/reports/atlas/large-files.md` 零新增告警
-  - [ ] 启动实机 `./gradlew :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"`，在 5-station testbench 执行 `accumulate-gt --spp 64` + `capture-sequence --preset subpixel_creep` + `.venv` `python -m tools.workbench evaluate`，核验 `research_verdict.md`、`flip_heatmap.png`、`fft_spectrum_diff.png`、`temporal_flicker_heatmap.png` 与 `ablation_log.jsonl` 完整产出且全程 `0` VVL 错误、`0` VMA 泄漏
+- [ ] Task: 实现 `usesSecondaryBrickmap` 按需显存池与 `U1` `long[64]` 零拷贝上传管线（`voxelc-core`）
+  - [ ] 编写失败 L0/L1/L2 测试（`SecondaryBrickmapPoolContractTest`、`BrickmapZeroCopyUploadTest`）验证：(a) `usesSecondaryBrickmap == false`（Pack-0）时分配 `0 B` 显存、`0` 上传、`+0` VGPR；(b) 开启后直接零拷贝序列化 `SectionExtractScratch` 的 `long[64]` (`512 B`) + `nonEmpty64/fullSolid64` 2 级根掩码，且在区块破坏/卸载时经 `VulkanSync2` 安全更新无残留
+  - [ ] 实现按需 Brickmap 池管理、`kEnableSecondaryBrickmap` 特化常量与上传桥接
+- [ ] Task: 在 `api/voxelc_api.slang` 实现无栈 2 级 `64`-Tree 次级光线求交（`voxelcTraceVoxelShadow` / `voxelcTraceVoxelRay`）并与 `voxelcConeTraceShadow` 无缝交接
+  - [ ] 编写失败 L1 着色器契约与 GPU 冒烟测试（`BrickmapSecondaryRayShaderTest`、`ShaderStaticMetricsReportTest`）断言：无栈 64-bit 位运算遍历保持 `Local Memory == 0 B` 与 `0/0` spill，精确命中 `1 m` 体素接触硬阴影并在超出 `R_brickmap` 后平滑移交 `uClipmapVolume3D` `voxelcConeTraceShadow`
+  - [ ] 实现 `common/brickmap_trace.slang` 并导出窄门面 `voxelcTraceVoxelShadow` / `voxelcTraceVoxelRay`，验证 `./gradlew contractTest gpuSmoke` 通过
+
+## Phase 4: 免检草稿区隔离核验（`research/scratch/`）、技能文档接线与 4-Lane 端到端实机签收（`FR-3`）
+*Goal: 核验仓库已落地的 `research/scratch/` 3 套数学模板与 `tools/workbench/` 的 Git/CI 豁免边界，将科研工作台接入技能文档，并在实机完成“Brickmap 1-spp 参考真值累积 -> 轨迹采样 -> 四大裁判评估”的 4-Lane 闭环签收。*
+
+- [ ] Task: 核验 `research/scratch/` 与 `tools/workbench/` 豁免隔离并更新毕业规范与技能文档
+  - [ ] 核验 `.gitignore`（忽略 `.venv/` 与 `research/scratch/*`，保留 `!research/scratch/_recipes/` 与 `!research/scratch/README.md`），确认向 `research/scratch/` 放入临时文件及新增 `tools/workbench/` 时 `./gradlew repoAtlas build`、PMD 与 8 模块 `npx jscpd` 均 100% 零越界扫描
+  - [ ] 在 `.venv` 下逐一运行仓库已落地的 3 个单文件模板（`recipe_sympy_integral_horner.py`、`recipe_scipy_minimax_lut.py`、`recipe_z3_fp16_bounds.py`）验证 `< 2s` 正常输出 Slang 片段与误差证明
+  - [ ] 在 `research/scratch/README.md` 与 `.agents/skills/voxelc-render-debug/SKILL.md` 增补 `accumulate-gt` / `capture-sequence` / `python -m tools.workbench evaluate` 与 `voxelcTraceVoxel*` 参考算子闭环调用章节
+- [ ] Task: Full 4-Lane Real-GPU End-to-End Verification & Sign-Off (Refer to `conductor/workflow.md`)
+  - [ ] 运行 `./gradlew build`、8 模块 `npx jscpd < 3%`、`./gradlew repoAtlas`、`./gradlew coverageReport`、Lane-1 `./gradlew gpuSmoke` 与 Lane-3 `runClientSyncVal`（`0` `SYNC-*`），确认正式版 `voxelc.jar` `0 B` 调试泄漏且 Pack-0 `0 B` Brickmap 开销
+  - [ ] 启动 Lane-2 `./gradlew :voxelc-adapter:runClientVvl "-Dvoxelc.automation=true"`（及 Lane-4 `e2a-live` 稳态开销核验），在 testbench 挂载 1-spp Brickmap 参考算子执行 `accumulate-gt --spp 64 --ref-overlay ...` + `capture-sequence --preset subpixel_creep` + `.venv` `python -m tools.workbench evaluate`，核验 `research_verdict.md`（4 档判定）、`flip_heatmap.png`、`fft_spectrum_diff.png`、`temporal_flicker_heatmap.png` 与 `ablation_log.jsonl` 完整产出且全程 `0` VVL 错误、`0` VMA 泄漏，提交用户签收

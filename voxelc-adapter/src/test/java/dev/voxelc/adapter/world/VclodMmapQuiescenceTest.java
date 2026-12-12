@@ -1,0 +1,135 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.lod.MacroCard16;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * L2 Windows-11-safe FFM {@code Arena.ofShared()} mmap persistence &amp; quiescence-fence tests for
+ * {@link VclodPyramidDiskStore} ({@code FR-4}).
+ */
+final class VclodMmapQuiescenceTest {
+
+    private static List<VclodV5Codec.PageNodeEntry> samplePageNodes(int pageX, int pageZ) {
+        int sx = pageX * 16;
+        int sz = pageZ * 16;
+        long nk = PackedNodeKey.fromSection(1, sx, 4, sz);
+        int[] vq = {QuadData.packWord0Raw(0, 0, 0, 8, 8, 2, 0xF0, true),
+                QuadData.packWord1Raw(12, false, false, 0, 3, 1)};
+        int[] cards = {
+                MacroCard16.packW0(0, 4, 8, 4, MacroCard16.BIAS_NONE),
+                MacroCard16.packW1(16, 4, 18, GeneralQuadLayout.LAYER_CUTOUT, true, false),
+                MacroCard16.packW2(0xA2824E, MacroCard16.encodeSurvivalDistMeters(390.0f)),
+                MacroCard16.packW3(15, 0, 0, 0, 0, MacroCard16.PRIO_P1_FENCE_GRATE,
+                        0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5)
+        };
+        return List.of(new VclodV5Codec.PageNodeEntry(
+                nk, (byte) 1, (byte) 0x55, (byte) 0xF0, SectionVisibilityBuilder.ALL_VISIBLE,
+                (short) 64, (short) 96, vq, cards, new int[]{0xFFFFFFFF, 0xFF79C05A}));
+    }
+
+    @Test
+    void ffmArenaCloseWaitsStrictlyForRenderEpochAndReaderRefcountQuiescence(@TempDir Path tempDir) throws Exception {
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(tempDir, 256 * 1024L, 1, 0x11223344L)) {
+            store.advanceRenderEpoch(10L);
+            int compBytes = store.writePage(1, 0, 0, 0, 0, samplePageNodes(0, 0), VclodCodec.IDENTITY_KEY_LOOKUP);
+            assertTrue(compBytes > 0);
+
+            // Simulate Render Thread holding an active read guard on the mapped segment at epoch 10.
+            VclodPyramidDiskStore.ReadGuard guard = store.acquirePageReadGuard(1, 0, 0);
+            assertNotNull(guard);
+            assertTrue(guard.segmentView().scope().isAlive());
+
+            // Retire segment behind quiescence fence at renderEpoch = 10 while reader guard is still held.
+            assertEquals(1, store.retireActiveSegmentsBehindQuiescenceFence());
+            assertEquals(1, store.pendingRetiredSegmentCount());
+
+            // Reclaim MUST NOT unmap while reader guard is held (even if epoch were acknowledged)!
+            assertEquals(0, store.reclaimQuiescedSegmentsOnIoThread());
+            assertTrue(guard.segmentView().scope().isAlive(),
+                    "Arena.ofShared() must stay alive while activeReaders > 0");
+
+            // Release reader guard, but Render Thread has NOT yet acknowledged epoch 10 (still at epoch 9):
+            guard.close();
+            store.acknowledgeRenderEpoch(9L);
+            assertEquals(0, store.reclaimQuiescedSegmentsOnIoThread(),
+                    "Arena.ofShared() must wait until acknowledgedRenderEpoch >= retiredAtRenderEpoch");
+
+            // Render Thread acknowledges epoch 10 -> IO thread now safely closes Arena.ofShared()!
+            store.acknowledgeRenderEpoch(10L);
+            assertEquals(1, store.reclaimQuiescedSegmentsOnIoThread());
+            assertEquals(0, store.pendingRetiredSegmentCount());
+            assertEquals(1L, store.totalSegmentsUnmapped());
+            assertFalse(guard.segmentView().scope().isAlive(),
+                    "Arena.ofShared() must be cleanly closed after quiescence fence clears");
+        }
+    }
+
+    @Test
+    void enforcesRadiusBudgetHardDropGeometryEpochAndSoftServeStaleAcrossReopen(@TempDir Path tempDir) throws Exception {
+        // 1. Write valid page at (0,0) and stale-optical page at (1,0), plus verify >256c LOD 1 budget rejection.
+        try (VclodPyramidDiskStore writer = new VclodPyramidDiskStore(tempDir, 256 * 1024L, 1, 0xAAAAL)) {
+            assertEquals(0, writer.writePage(1, 20, 0, 0, 0, samplePageNodes(20, 0), VclodCodec.IDENTITY_KEY_LOOKUP),
+                    "LOD 1 page at chunk 328 (> 256c) must be rejected by disk budget");
+            assertTrue(writer.writePageWithPolicy(1, 0, 0, 0, 0, samplePageNodes(0, 0),
+                    VclodCodec.IDENTITY_KEY_LOOKUP, 1, 0xAAAAL) > 0);
+            assertTrue(writer.writePageWithPolicy(1, 1, 0, 0, 0, samplePageNodes(1, 0),
+                    VclodCodec.IDENTITY_KEY_LOOKUP, 1, 0xBBBBL) > 0);
+            assertTrue(writer.writePageWithPolicy(2, 2, 0, 0, 0, samplePageNodes(2, 0),
+                    VclodCodec.IDENTITY_KEY_LOOKUP, 2, 0xAAAAL) > 0);
+        }
+
+        // 2. Reopen with expectedGeometryEpoch=1, expectedOpticalPolicyHash=0xAAAA:
+        //    - page (0,0): VALID hit -> off-heap scratch populated
+        //    - page (1,0): STALE soft-serve hit (still renders while background rebakes!)
+        //    - page (2,0) LOD 2 (epoch=2 != 1): HARD_DROP_GEOMETRY_EPOCH
+        try (VclodPyramidDiskStore reader = new VclodPyramidDiskStore(tempDir, 256 * 1024L, 1, 0xAAAAL)) {
+            VclodPyramidDiskStore.PageLoadOutcome ok = reader.loadPageIntoOffHeapScratch(
+                    1, 0, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertEquals(VclodV5Codec.HeaderStatus.VALID, ok.status());
+            assertTrue(ok.hit());
+            assertEquals(1, ok.entryCount());
+            assertEquals(GeneralQuadLayout.BYTE_SIZE, ok.generalQuadBytes());
+
+            VclodPyramidDiskStore.PageLoadOutcome stale = reader.loadPageIntoOffHeapScratch(
+                    1, 1, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertEquals(VclodV5Codec.HeaderStatus.STALE_OPTICAL_POLICY, stale.status());
+            assertTrue(stale.hit(), "Optical policy hash mismatch must soft-serve STALE");
+            assertEquals(1L, reader.totalPagesSoftServedStale());
+
+            VclodPyramidDiskStore.PageLoadOutcome dropped = reader.loadPageIntoOffHeapScratch(
+                    2, 2, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, dropped.status());
+            assertFalse(dropped.hit(), "Geometry epoch mismatch must hard-drop");
+            assertEquals(1L, reader.totalPagesHardDropped());
+
+            // 3. Incremental live-worker LOD 1 seeding + bottom-up LOD 2..4 rollup writes all 4 pyramid tiers,
+            //    keeping MacroCard16 at LOD 1..2 and 0 MacroCard16 at LOD 3..4!
+            int levels = reader.seedLod1PageAndRollupParents(
+                    3, 0, 0, 0, samplePageNodes(3, 0), VclodCodec.IDENTITY_KEY_LOOKUP);
+            assertEquals(4, levels, "seedLod1PageAndRollupParents must populate LOD 1, 2, 3, and 4 pages");
+            VclodPyramidDiskStore.PageLoadOutcome l2 = reader.loadPageIntoOffHeapScratch(
+                    2, 3, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertTrue(l2.hit() && l2.generalQuadBytes() > 0, "Rolled-up LOD 2 must retain P1 MacroCard16 proxies");
+            VclodPyramidDiskStore.PageLoadOutcome l3 = reader.loadPageIntoOffHeapScratch(
+                    3, 3, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertTrue(l3.hit() && l3.generalQuadBytes() == 0, "Rolled-up LOD 3 must be 100% Stream 0 (0 MacroCard16)");
+            VclodPyramidDiskStore.PageLoadOutcome l4 = reader.loadPageIntoOffHeapScratch(
+                    4, 3, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertTrue(l4.hit() && l4.generalQuadBytes() == 0, "Rolled-up LOD 4 must be 100% Stream 0 (0 MacroCard16)");
+        }
+    }
+}

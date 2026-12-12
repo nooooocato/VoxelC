@@ -416,7 +416,8 @@ final class VclodRegionDiskCacheTest {
         int[] pal = {0xFFFFFFFF};
 
         VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
-        // Stage 160 distinct dirty regions -> hard cap (128) must evict >= 32 oldest regenerable regions!
+        // Stage 160 distinct dirty regions -> hard cap (128) must trigger forced async backpressure flush
+        // for the 32 oldest regions instead of silently dropping them (Track U3 FR-4)!
         for (int r = 0; r < 160; r++) {
             long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, 1);
             cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal),
@@ -424,12 +425,12 @@ final class VclodRegionDiskCacheTest {
         }
         assertTrue(cache.pendingDirtyRegionCount() <= VclodRegionDiskCache.MAX_DIRTY_RAM_REGIONS,
                 "Dirty RAM region count must never exceed hard cap 128, got " + cache.pendingDirtyRegionCount());
-        assertEquals(32L, cache.evictedDirtyRegions(),
-                "Exceeding 128 dirty regions must evict the 32 oldest regenerable regions");
-        // Oldest region (0, 0) was evicted; newest region (159, 0) remains resident in RAM!
-        assertNull(cache.findSectionInRam(VclodCodec.packV4SectionKey(1, 4, 1), (byte) 2));
-        assertFalse(cache.hasRegionData(0, 0),
-                "Un-flushed evicted region must not remain in knownRegionKeys without a disk file");
+        assertEquals(32L, cache.backpressureFlushedRegions(),
+                "Exceeding 128 dirty regions must queue forced async backpressure flush for the 32 oldest regions");
+        assertEquals(0L, cache.evictedDirtyRegions(),
+                "Backpressure flush must replace silent dirty-region drops");
+        assertTrue(cache.hasRegionData(0, 0),
+                "Backpressure-flushed oldest region (0, 0) must remain tracked instead of silently dropped");
         assertNotNull(cache.findSectionInRam(VclodCodec.packV4SectionKey(159 * 8 + 1, 4, 1), (byte) 2));
 
         // Close with full 128-region dirty backlog MUST complete in <= 250 ms!

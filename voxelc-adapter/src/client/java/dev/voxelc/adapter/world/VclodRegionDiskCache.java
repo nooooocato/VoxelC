@@ -92,6 +92,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final AtomicLong totalBytesGenerated = new AtomicLong();
     private final AtomicLong skippedUnchangedWrites = new AtomicLong();
     private final AtomicLong evictedDirtyRegions = new AtomicLong();
+    private final AtomicLong backpressureFlushedRegions = new AtomicLong();
+    private volatile VclodPyramidDiskStore pyramidStore;
     private final java.util.concurrent.atomic.AtomicInteger pendingAsyncLoads =
             new java.util.concurrent.atomic.AtomicInteger();
 
@@ -312,20 +314,20 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             if (oldestReg == null) {
                 break;
             }
-            synchronized (oldestReg.stateLock) {
-                oldestReg.dirty = false;
-                oldestReg.estimatedDirtyBytes = 0;
-            }
+            // FR-4: Replace silent drop at MAX_DIRTY_RAM_REGIONS with forced async backpressure flush!
             scope.dirtyRegionKeys.remove(oldestKey);
-            scope.regions.remove(oldestKey, oldestReg);
-            try {
-                if (!Files.isRegularFile(scope.regionPath(oldestReg.regionX, oldestReg.regionZ))) {
-                    scope.knownRegionKeys.remove(oldestKey);
+            RegionRamState flushTarget = oldestReg;
+            boolean queued = !closing.get() && ioWorker.submitFlush(() -> flushOneRegion(scope, flushTarget));
+            if (queued) {
+                backpressureFlushedRegions.incrementAndGet();
+            } else {
+                synchronized (oldestReg.stateLock) {
+                    oldestReg.dirty = false;
+                    oldestReg.estimatedDirtyBytes = 0;
                 }
-            } catch (RuntimeException _) {
-                // Ignore invalid scope path checks during eviction
+                scope.regions.remove(oldestKey, oldestReg);
+                evictedDirtyRegions.incrementAndGet();
             }
-            evictedDirtyRegions.incrementAndGet();
         }
     }
 
@@ -566,6 +568,17 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public long totalBytesGenerated() { return totalBytesGenerated.get(); }
     public long skippedUnchangedWrites() { return skippedUnchangedWrites.get(); }
     public long evictedDirtyRegions() { return evictedDirtyRegions.get(); }
+    public long backpressureFlushedRegions() { return backpressureFlushedRegions.get(); }
+
+    /** Attaches or replaces the companion {@code .vclod} v5 FFM mmap pyramid store. */
+    public void setPyramidStore(VclodPyramidDiskStore store) {
+        this.pyramidStore = store;
+    }
+
+    /** Returns the attached {@code .vclod} v5 FFM mmap pyramid store, or {@code null}. */
+    public VclodPyramidDiskStore pyramidStore() {
+        return pyramidStore;
+    }
 
     @Override
     public void close() {
@@ -591,6 +604,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 }
                 flushOneRegion(scope, reg);
             }
+        }
+        VclodPyramidDiskStore ps = this.pyramidStore;
+        if (ps != null) {
+            ps.close();
         }
         double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0;
         long pid = ProcessHandle.current().pid();

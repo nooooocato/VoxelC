@@ -152,11 +152,11 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         float2 duvDx;
         float2 duvDy;
         let rawQuadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pixelCenter, duvDx, duvDy);
-        let chainTileSpan = unpackRasterChainTileSpan(rasterFlags);
-        let isStretched = chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0;
-        let quadUv = isStretched ? frac(rawQuadUv * chainTileSpan) : rawQuadUv;
-        let evalDuvDx = duvDx * chainTileSpan;
-        let evalDuvDy = duvDy * chainTileSpan;
+        let tileSpan = unpackGeneralTileSpan(gq);
+        let hasTileRepeat = tileSpan.x > 1.0 || tileSpan.y > 1.0;
+        let quadUv = hasTileRepeat ? frac(rawQuadUv * tileSpan) : rawQuadUv;
+        let evalDuvDx = duvDx * tileSpan;
+        let evalDuvDy = duvDy * tileSpan;
 
         let isDyn = isGeneralCameraRelative(gq);
         var maskId = 0u;
@@ -216,7 +216,7 @@ public struct CutoutEnabledPolicy : IRasterCutoutPolicy
         float2 dtexDy;
         evalAffineUvAndDerivs(
             gq.uvOrigin, gq.uvAxisU, gq.uvAxisV,
-            quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
+            quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !hasTileRepeat);
         let cutoffMode = getGeneralAlphaCutoffMode(gq);
         let threshold = cutoffMode == ALPHA_CUTOFF_0_1 ? 0.1 : 0.5;
         let useQuadLocal = isTierBHandle(colorTexHandle);

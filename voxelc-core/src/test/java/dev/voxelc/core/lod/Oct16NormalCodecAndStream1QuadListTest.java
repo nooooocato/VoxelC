@@ -50,13 +50,13 @@ final class Oct16NormalCodecAndStream1QuadListTest {
 
     @Test
     void stream1QuadListAndSurvivalOrderIntegrationCleanWithoutSidecars() {
-        GeneralQuadLayout.GeneralQuad protectedQuad = makeQuad(0f, 1.0f, true);
-        GeneralQuadLayout.GeneralQuad clutterQuad = makeQuad(1f, 0.1f, false);
+        GeneralQuadLayout.GeneralQuad protectedQuad = makeQuad(0f, 1.0f, true, 0xFF);
+        GeneralQuadLayout.GeneralQuad clutterQuad = makeQuad(1f, 0.1f, false, 64);
 
         assertSame(Stream1QuadList.EMPTY, Stream1QuadList.of(List.of()));
         assertSame(Stream1QuadList.EMPTY, Stream1QuadList.builder().build());
 
-        // Unsorted (clutter bucket 3 before protected bucket 0) -> computeSortedBounds reports invalid
+        // Unsorted (finite dSurv=64 before always-keep dSurv=255) -> computeSortedBounds reports invalid
         Stream1QuadList unsorted = Stream1QuadList.builder()
                 .add(clutterQuad)
                 .add(protectedQuad)
@@ -74,21 +74,22 @@ final class Oct16NormalCodecAndStream1QuadListTest {
         SectionMetaLayout.Stream1Bounds bounds = sorted.computeSortedBounds();
         assertTrue(bounds.valid());
         assertEquals(1, bounds.boundsLow() & 0xFFFF);
-        assertEquals(1, (bounds.boundsLow() >>> 16) & 0xFFFF);
-        assertEquals(1, bounds.boundsHigh() & 0xFFFF);
-        assertEquals(2, (bounds.boundsHigh() >>> 16) & 0xFFFF);
+        assertEquals(64, (bounds.boundsLow() >>> 16) & 0xFF);
+        assertEquals(0, bounds.boundsHigh());
     }
 
-    private static GeneralQuadLayout.GeneralQuad makeQuad(float originX, float edgeLen, boolean emissiveProtect) {
+    private static GeneralQuadLayout.GeneralQuad makeQuad(
+            float originX, float edgeLen, boolean emissiveProtect, int survivalKey) {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
                 false, false, false, false, 2, false, false, 0);
         if (emissiveProtect) {
             meta = GeneralQuadLayout.withEmissiveProtect(meta, true);
         }
+        int packedColor = ((survivalKey & 0xFF) << 24) | 0x00FFFFFF;
         return new GeneralQuadLayout.GeneralQuad(
                 originX, 0f, 0f, meta,
-                edgeLen, 0f, 0f, -1,
+                edgeLen, 0f, 0f, packedColor,
                 0f, edgeLen, 0f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f,
                 0, 0);

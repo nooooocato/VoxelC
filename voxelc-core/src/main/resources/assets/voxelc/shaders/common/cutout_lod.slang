@@ -2,21 +2,17 @@ module cutout_lod;
 
 import common.v2_types;
 import common.quad_math;
-import common.lod_profile_table;
 __exported import common.chain_lod;
 
-// Sidecar-free U2b Stream-1 optical survival cutoff helper driven by SectionMeta.reserved.xy
-// bucket prefix bounds [p0..p3] and kLodBucketHardMaxDistSq[4].
+// Sidecar-free BSK-on-80B Stream-1 optical survival cutoff helper driven by
+// SectionMeta.reserved.x = alwaysCount[15:0] | (maxFiniteKey[7:0] << 16).
 
-// Conservative active Stream 1 loop upper bound from survival-sorted prefix bounds in SectionMeta.reserved.xy
-// clamped to <= 0.85 * R_live across RD = 2..32 with instant Spyglass focal restoration inside [0..0.85 * R_live].
-public uint resolveActiveGeneralQuadCount(
+// Section-level early truncation in gtid == 0: skips all finite-dSurv tail quads when the
+// closest corner of the section already exceeds decodeBskSurvivalMeters(maxFiniteKey).
+public uint resolveBskActiveQuadCount(
     SectionMeta meta,
     uint lodFlags,
-    float3 bmin,
-    float3 bmax,
-    float lodFocalGain = 1.0,
-    float liveRadiusBlocks = 2048.0)
+    float secMinDistEff)
 {
     if (!sectionHasStream1Bounds(meta) || meta.generalQuadCount == 0u)
     {
@@ -27,27 +23,13 @@ public uint resolveActiveGeneralQuadCount(
     {
         return meta.generalQuadCount;
     }
-
-    let p1 = (meta.reserved.x >> 16u) & 0xFFFFu;
-    let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
-    let rawDistSq = dot(closestToCam, closestToCam);
-    let safeGain = max(lodFocalGain, 1e-2);
-    let secMinDistSq = rawDistSq * rcp(safeGain * safeGain);
-    let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
-    let rClampSq = rClamp * rClamp;
-
-    let p2 = meta.reserved.y & 0xFFFFu;
-
-    var activeCount = p1;
-    if (kLodBucketHardMaxDistSq[2] > 0.0 && secMinDistSq <= min(kLodBucketHardMaxDistSq[2], rClampSq))
+    let alwaysCount = meta.reserved.x & 0xFFFFu;
+    let maxFiniteKey = (meta.reserved.x >> 16u) & 0xFFu;
+    if (maxFiniteKey == 0u || secMinDistEff > decodeBskSurvivalMeters(maxFiniteKey))
     {
-        activeCount = max(activeCount, p2);
+        return min(alwaysCount, meta.generalQuadCount);
     }
-    if (kLodBucketHardMaxDistSq[3] > 0.0 && secMinDistSq <= min(kLodBucketHardMaxDistSq[3], rClampSq))
-    {
-        activeCount = meta.generalQuadCount;
-    }
-    return min(activeCount, meta.generalQuadCount);
+    return meta.generalQuadCount;
 }
 
 // A2 thin filament culling (< 0.35 px) with STRUCTURAL_LATTICE and emissive (light >= 4) protection.

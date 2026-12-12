@@ -37,7 +37,7 @@ final class LightGridValveAndStream1AuditTest {
             int p = lodProfiles[i];
             int layer = p == GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
                     ? GeneralQuadLayout.LAYER_TRANSLUCENT
-                    : (p == GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                    : ((p == GeneralQuadLayout.CUTOUT_LOD_PROTECTED || p == GeneralQuadLayout.CUTOUT_LOD_SHELL_1)
                             ? GeneralQuadLayout.LAYER_OPAQUE
                             : GeneralQuadLayout.LAYER_CUTOUT);
             int meta = GeneralQuadLayout.packMeta(

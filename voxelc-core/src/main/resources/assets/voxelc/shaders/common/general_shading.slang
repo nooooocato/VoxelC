@@ -236,12 +236,12 @@ public float4 shadeGeneralQuadPixelCore<
     var evalUv = uv;
     var evalDuvDx = duvDx;
     var evalDuvDy = duvDy;
-    let hasTileRepeat = !isDynamic && (gq.packedMeta & 0x800u) == 0u && (gq.bakedShadeOrAux & 0xFFFFu) != 0u;
+    let hasTileRepeat = hasGeneralTileRepeat(gq);
     if (hasTileRepeat)
     {
         let tileSpan = float2(
-            float(gq.bakedShadeOrAux & 0xFFu),
-            float((gq.bakedShadeOrAux >> 8u) & 0xFFu));
+            float(max(gq.bakedShadeOrAux & 0xFFu, 1u)),
+            float(max((gq.bakedShadeOrAux >> 8u) & 0xFFu, 1u)));
         evalUv = frac(uv * tileSpan);
         evalDuvDx = duvDx * tileSpan;
         evalDuvDy = duvDy * tileSpan;
@@ -252,22 +252,24 @@ public float4 shadeGeneralQuadPixelCore<
     float2 dtexDy;
     evalAffineUvAndDerivs(
         gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, evalUv, evalDuvDx, evalDuvDy,
-        texUv, dtexDx, dtexDy, true);
+        texUv, dtexDx, dtexDy, !hasTileRepeat);
 
     var texSample = albedoSampler.sampleGrad(
         evalUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy);
-    let vertColor = unpackRgba8(gq.packedColor);
-    var albedo = debugModeId == DEBUG_MODE_WHITE_AO
+    let rawVertColor = unpackRgba8(gq.packedColor);
+    let vertAlpha = (!isDynamic && getGeneralRenderLayer(gq) != RENDER_LAYER_TRANSLUCENT)
+        ? 1.0
+        : rawVertColor.a;
+    let vertColor = float4(rawVertColor.rgb, vertAlpha);
+    // Evaluate Shell-0 filled-hole flag before lighting so float4 texSample dies immediately (0 B local mem).
+    let isShell0FilledHole = TLayerPolicy.kAllowCutoutHoleFillPorosity
+        && !isDynamic
+        && isGeneralShell0Canopy(gq)
+        && (getGeneralAlphaCutoffMode(gq) == ALPHA_CUTOFF_0_5)
+        && (texSample.a < 0.5);
+    let albedo = debugModeId == DEBUG_MODE_WHITE_AO
         ? float4(1.0, 1.0, 1.0, texSample.a * vertColor.a)
         : (texSample * vertColor);
-    if (TLayerPolicy.kAllowCutoutHoleFillPorosity
-        && !isDynamic
-        && (getGeneralRenderLayer(gq) == RENDER_LAYER_CUTOUT)
-        && (getGeneralAlphaCutoffMode(gq) == ALPHA_CUTOFF_0_5)
-        && (texSample.a < 0.5))
-    {
-        albedo.rgb *= 0.50;
-    }
 
     let isTri = isGeneralTriangle(gq);
     var litShadeRgb = float3(1.0, 1.0, 1.0);
@@ -342,15 +344,16 @@ public float4 shadeGeneralQuadPixelCore<
         {
             litShadeRgb = env.sampleLightmapRgb(lightCoordsToLightmapUv(blockSkyLight)) * shadeFactor;
         }
-        var porosityAo = 1.0;
+        // Route canopy hole darkening & Shell-1 backplate AO strictly into CanvasSurface.ao (never albedo.rgb).
+        var surfaceAo = 1.0;
         if (TLayerPolicy.kAllowCutoutHoleFillPorosity)
         {
-            let hasShellPorosity = isGeneralShellPorosityAo(gq);
+            let hasShell1Backplate = isGeneralShell1Backplate(gq);
             let isSolidifiedFoliage = (env.loadMaterialPbrClass(getGeneralMaterialId(gq)) == MAT_CLASS_FOLIAGE)
                 && (getGeneralRenderLayer(gq) == RENDER_LAYER_OPAQUE);
-            porosityAo = (hasShellPorosity || isSolidifiedFoliage) ? 0.50 : 1.0;
+            surfaceAo = (hasShell1Backplate || isShell0FilledHole || isSolidifiedFoliage) ? 0.50 : 1.0;
         }
-        shadedRgb = albedo.rgb * litShadeRgb * porosityAo;
+        shadedRgb = albedo.rgb * litShadeRgb * surfaceAo;
     }
 
     shadedRgb = applyVanillaFog(shadedRgb, camRelPos, env.loadShading());

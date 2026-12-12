@@ -5,24 +5,13 @@ import dev.voxelc.core.layout.Oct16NormalCodec;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Sidecar-free Stream 1 {@link GeneralQuadLayout.GeneralQuad} binary encoder and O(n) bucket
- * survival sorter (Track U2b FR-2).
+ * Sidecar-free Stream 1 {@link GeneralQuadLayout.GeneralQuad} binary encoder and {@code O(n + 256)}
+ * descending {@code BSK-on-80B} survival sorter ({@code [DEC-20261212-01]}).
  */
 public final class Stream1QuadEncoder {
-
-    private static final ThreadLocal<List<GeneralQuadLayout.GeneralQuad>[]> SORT_BUCKETS =
-            ThreadLocal.withInitial(() -> {
-                @SuppressWarnings("unchecked")
-                List<GeneralQuadLayout.GeneralQuad>[] buckets = new List[4];
-                for (int i = 0; i < 4; i++) {
-                    buckets[i] = new ArrayList<>(128);
-                }
-                return buckets;
-            });
 
     private Stream1QuadEncoder() {
     }
@@ -56,8 +45,30 @@ public final class Stream1QuadEncoder {
             int packedColor, int cutoutMaskId,
             float uvOx, float uvOy, float uvUx, float uvUy, float uvVx, float uvVy,
             int bakedShadeWord, int bakedLightWord, int materialId,
-            boolean structuralLattice, boolean emissiveProtect, boolean shellPorosityAo,
+            boolean structuralLattice, boolean emissiveProtect, boolean layerFlag15,
             boolean volumetricOct16
+    ) {
+        return encodeSingleQuad(
+                ox, oy, oz, p1x, p1y, p1z, p3x, p3y, p3z,
+                renderLayer, alphaCutoffMode, emissive, cardinalHint,
+                packedColor, cutoutMaskId,
+                uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
+                bakedShadeWord, bakedLightWord, materialId,
+                structuralLattice, emissiveProtect, layerFlag15, volumetricOct16,
+                BskSurvivalCodec.KEY_ALWAYS_KEEP);
+    }
+
+    /** Encodes one single static quad with explicit {@code BSK-on-80B} {@code u8 dSurv} survival key. */
+    public static GeneralQuadLayout.GeneralQuad encodeSingleQuad(
+            float ox, float oy, float oz,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            int renderLayer, int alphaCutoffMode, boolean emissive, QuadDirection cardinalHint,
+            int packedColor, int cutoutMaskId,
+            float uvOx, float uvOy, float uvUx, float uvUy, float uvVx, float uvVy,
+            int bakedShadeWord, int bakedLightWord, int materialId,
+            boolean structuralLattice, boolean emissiveProtect, boolean layerFlag15,
+            boolean volumetricOct16, int survivalKey
     ) {
         float euX = p1x - ox, euY = p1y - oy, euZ = p1z - oz;
         float evX = p3x - ox, evY = p3y - oy, evZ = p3z - oz;
@@ -84,9 +95,14 @@ public final class Stream1QuadEncoder {
                 bakedLightWord = GeneralQuadLayout.swapCorners1And3(bakedLightWord);
             }
         }
+        int clampedKey = Math.clamp(survivalKey, BskSurvivalCodec.KEY_CULLED, BskSurvivalCodec.KEY_ALWAYS_KEEP);
+        int effectiveColor = (renderLayer != GeneralQuadLayout.LAYER_TRANSLUCENT)
+                ? BskSurvivalCodec.packNonTranslucentColorWithKey(packedColor, clampedKey)
+                : packedColor;
         int packedLight;
         if (dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16) {
-            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, 128, 128);
+            int topByte = (renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT) ? clampedKey : 128;
+            packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(cutoutMaskId, 128, topByte);
         } else {
             int oct16 = Oct16NormalCodec.encodeOct16FromEdges(euX, euY, euZ, evX, evY, evZ);
             packedLight = GeneralQuadLayout.packCutoutMaskAndOct16(
@@ -102,12 +118,12 @@ public final class Stream1QuadEncoder {
         if (emissiveProtect) {
             packedMeta = GeneralQuadLayout.withEmissiveProtect(packedMeta, true);
         }
-        if (shellPorosityAo) {
-            packedMeta = GeneralQuadLayout.withShellPorosityAo(packedMeta, true);
+        if (layerFlag15) {
+            packedMeta = GeneralQuadLayout.withLayerFlag15(packedMeta, true);
         }
         return new GeneralQuadLayout.GeneralQuad(
                 ox, oy, oz, packedMeta,
-                euX, euY, euZ, packedColor,
+                euX, euY, euZ, effectiveColor,
                 evX, evY, evZ, packedLight,
                 uvOx, uvOy, uvUx, uvUy, uvVx, uvVy,
                 bakedShadeWord, bakedLightWord);
@@ -159,11 +175,22 @@ public final class Stream1QuadEncoder {
             QuadDirection hint = buf.cardinalHint[qi];
             boolean porosityAo = isShell1 && hint != null && layer == GeneralQuadLayout.LAYER_CUTOUT;
             int effectiveLayer = porosityAo ? GeneralQuadLayout.LAYER_OPAQUE : layer;
+            boolean shell0Canopy = volumetricCanopy
+                    && shellDepth == 0
+                    && hint != null
+                    && effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT;
             boolean volumetricOct16 = volumetricCanopy
                     && shellDepth == 0
                     && hint == null
                     && effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT;
             boolean protectEmissive = emissiveProtect || buf.emissive[qi];
+            boolean layerFlag15 = porosityAo || shell0Canopy;
+            int survivalKey = BskSurvivalCodec.KEY_ALWAYS_KEEP;
+            if (porosityAo) {
+                survivalKey = BskSurvivalCodec.encodeMeters(160.0f);
+            } else if (shellDepth >= 2 && !protectEmissive && !structuralLattice) {
+                survivalKey = BskSurvivalCodec.encodeMeters(50.0f);
+            }
             out.add(encodeSingleQuad(
                     buf.p0x[qi], buf.p0y[qi], buf.p0z[qi],
                     buf.p1x[qi], buf.p1y[qi], buf.p1z[qi],
@@ -173,7 +200,7 @@ public final class Stream1QuadEncoder {
                     buf.uvOriginU[qi], buf.uvOriginV[qi],
                     buf.uvAxisUU[qi], buf.uvAxisUV[qi], buf.uvAxisVU[qi], buf.uvAxisVV[qi],
                     buf.bakedShadeWord[qi], buf.bakedLightWord[qi], buf.materialId[qi],
-                    structuralLattice, protectEmissive, porosityAo, volumetricOct16));
+                    structuralLattice, protectEmissive, layerFlag15, volumetricOct16, survivalKey));
         }
     }
 
@@ -191,24 +218,8 @@ public final class Stream1QuadEncoder {
         return SectionMetaLayout.stream1SurvivalBucket(q);
     }
 
-    /** O(n) linear bucket sort of Stream 1 quads into monotonic {@code [0..3]} survival order. */
-    public static void sortBySurvivalOrder(List<GeneralQuadLayout.GeneralQuad> quads) {
-        int n = quads != null ? quads.size() : 0;
-        if (n < 2) {
-            return;
-        }
-        List<GeneralQuadLayout.GeneralQuad>[] buckets = SORT_BUCKETS.get();
-        for (int b = 0; b < 4; b++) {
-            buckets[b].clear();
-        }
-        for (int i = 0; i < n; i++) {
-            GeneralQuadLayout.GeneralQuad q = quads.get(i);
-            buckets[survivalBucket(q)].add(q);
-        }
-        quads.clear();
-        for (int b = 0; b < 4; b++) {
-            quads.addAll(buckets[b]);
-            buckets[b].clear();
-        }
+    /** {@code O(n + 256)} zero-allocation descending counting sort on {@code BSK-on-80B} {@code u8 dSurv}. */
+    public static SectionMetaLayout.Stream1Bounds sortBySurvivalOrder(List<GeneralQuadLayout.GeneralQuad> quads) {
+        return BskSurvivalCodec.sortDescendingInPlace(quads);
     }
 }

@@ -115,10 +115,11 @@ final class GeneralQuadCodec {
         return !GeneralQuadLayout.isCameraRelative(meta)
                 && GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_TRANSLUCENT
                 && GeneralQuadLayout.alphaCutoffMode(meta) == GeneralQuadLayout.ALPHA_CUTOFF_NONE
-                && (GeneralQuadLayout.useSmoothLightGrid(meta)
-                        || GeneralQuadLayout.hasBakedVertexLight(meta))
                 && ((quad.packedColor() >>> 24) & 0xFF) != 0
-                && GeneralQuadLayout.packedCutoutMaskId(quad.packedLight()) != 0;
+                && (GeneralQuadLayout.isTranslucentSolidAlpha(meta)
+                        || ((GeneralQuadLayout.useSmoothLightGrid(meta)
+                                || GeneralQuadLayout.hasBakedVertexLight(meta))
+                                && GeneralQuadLayout.packedCutoutMaskId(quad.packedLight()) != 0));
     }
 
     static void writeTo(GeneralQuadLayout.GeneralQuad quad, ByteBuffer buf, int byteOffset) {

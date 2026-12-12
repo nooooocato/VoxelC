@@ -122,12 +122,11 @@ final class MicroLodEndToEndIntegrationTest {
                 "Emissive-protected quads must sort into bucket 0");
 
         SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(stream1);
-        assertTrue(bounds.valid(), "Stream 1 bounds must validate as monotonically sorted");
-        int end0 = bounds.boundsLow() & 0xFFFF;
-        int end1 = (bounds.boundsLow() >>> 16) & 0xFFFF;
-        int end2 = bounds.boundsHigh() & 0xFFFF;
-        int end3 = (bounds.boundsHigh() >>> 16) & 0xFFFF;
-        assertEquals(2, end0);
-        assertTrue(end1 >= end0 && end2 >= end1 && end3 >= end2 && end3 == stream1.size());
+        assertTrue(bounds.valid(), "Stream 1 bounds must validate as monotonically sorted by u8 dSurv");
+        int alwaysCount = bounds.boundsLow() & 0xFFFF;
+        int maxFiniteKey = (bounds.boundsLow() >>> 16) & 0xFF;
+        assertTrue(alwaysCount >= 2 && alwaysCount <= stream1.size());
+        assertTrue(maxFiniteKey <= 254);
+        assertEquals(0, bounds.boundsHigh());
     }
 }

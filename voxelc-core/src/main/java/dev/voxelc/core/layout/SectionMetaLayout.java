@@ -414,9 +414,8 @@ public final class SectionMetaLayout {
     }
 
     /**
-     * Verifies bucket monotonicity and computes 4 {@code uint16} prefix end bounds
-     * {@code [p0=end(bucket0), p1=end(bucket1), p2=end(bucket2), p3=end(bucket3)]} directly from
-     * survival-sorted Stream 1 {@code GeneralQuad}s (sidecar-free U2b path).
+     * Verifies descending {@code BSK-on-80B} {@code u8 dSurv} monotonicity and packs
+     * {@code SectionMeta.reserved.x = alwaysCount[15:0] | (maxFiniteKey[7:0] << 16)}.
      */
     public static Stream1Bounds computeSortedBounds(List<GeneralQuadLayout.GeneralQuad> quads) {
         if (quads == null || quads.isEmpty()) {
@@ -426,23 +425,23 @@ public final class SectionMetaLayout {
         if (count > 0xFFFF) {
             return Stream1Bounds.EMPTY;
         }
-        int prevBucket = 0;
-        int[] ends = new int[5];
+        int prevKey = 0xFF;
+        int alwaysCount = 0;
+        int maxFiniteKey = 0;
         for (int i = 0; i < count; i++) {
-            int bucket = Math.clamp(stream1SurvivalBucket(quads.get(i)), 0, 4);
-            if (bucket < prevBucket) {
+            int key = GeneralQuadLayout.unpackSurvivalKey(quads.get(i));
+            if (key > prevKey) {
                 return Stream1Bounds.EMPTY;
             }
-            while (prevBucket < bucket) {
-                ends[prevBucket++] = i;
+            prevKey = key;
+            if (key == 0xFF) {
+                alwaysCount++;
+            } else if (key > maxFiniteKey) {
+                maxFiniteKey = key;
             }
         }
-        while (prevBucket < 5) {
-            ends[prevBucket++] = count;
-        }
-        int low = (ends[0] & 0xFFFF) | ((ends[1] & 0xFFFF) << 16);
-        int high = (ends[2] & 0xFFFF) | ((ends[3] & 0xFFFF) << 16);
-        return new Stream1Bounds(true, low, high);
+        int low = (alwaysCount & 0xFFFF) | ((maxFiniteKey & 0xFF) << 16);
+        return new Stream1Bounds(true, low, 0);
     }
 
     /** Classifies one {@link GeneralQuadLayout.GeneralQuad} into optical survival bucket {@code 0..3}. */

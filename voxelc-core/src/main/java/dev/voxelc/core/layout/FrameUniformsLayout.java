@@ -82,7 +82,9 @@ public final class FrameUniformsLayout {
     public static final int FRAME_FLAG_VANILLA_SOLID_FALLBACK = FrameFlagBit.VANILLA_SOLID_FALLBACK.mask();
     /** {@code FrameUniforms.flags} ({@code binAndDebug.z}) bit 3: {@code HandTileRoi} active (packed in {@code camSectionAndSlots.xy}). */
     public static final int FRAME_FLAG_TILE_ROI_ACTIVE = FrameFlagBit.TILE_ROI_ACTIVE.mask();
-    /** Default distance dither half-band width in meters. */
+    /** Default canopy solidify far distance (meters) packed into {@code tuningParams.w[23:16]}. */
+    public static final int DEFAULT_SOLIDIFY_FAR_METERS = 150;
+    /** Default distance dither half-band width in meters (retained alias). */
     public static final int DEFAULT_DITHER_HALF_BAND_METERS = 4;
 
     private static final int MATRIX_FLOATS = 16;

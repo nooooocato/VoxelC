@@ -349,11 +349,8 @@ void rasterTranslucentMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                                     g_TransBatch[q].invH_row1,
                                     g_TransBatch[q].invH_row2,
                                     p.xy, duvDx, duvDy);
-                                let alphaSpan = unpackRasterChainTileSpan(g_TransBatch[q].rasterFlags);
-                                let hasAlphaSpan = alphaSpan.x > 1.0 || alphaSpan.y > 1.0;
-                                let alphaUv = hasAlphaSpan ? frac(uv * alphaSpan) : uv;
                                 let alpha = sampleTranslucentAlpha(
-                                    batchPayload40, alphaMeta, alphaUv, duvDx * alphaSpan, duvDy * alphaSpan,
+                                    batchPayload40, alphaMeta, uv, duvDx, duvDy,
                                     BindlessAlbedoSampler<TieredBindlessMode>(alphaMeta.texHandle, alphaMeta.animSlot));
                                 passAlpha = alpha >= alphaMeta.effectiveMinAlpha;
                             }

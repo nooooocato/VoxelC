@@ -29,17 +29,37 @@ final class LodParameterSolverTest {
         float sMicro1440 = LodParameterSolver.solveMicroFocalScale(cfg, 1440, p11);
 
         assertEquals(LodParameterSolver.REFERENCE_MICRO_SCALE, sMicro1440, 0.2f,
-                "Default 1440p 70-deg FOV must yield physical S_micro = fy / (eps_px * k_micro)");
+                "Default 1440p 70-deg FOV must yield physical S_micro = (fy * k_micro) / eps_px");
         assertEquals(1.0f, gain1440, 1e-3f, "Default 1440p 70-deg FOV must preserve 1.0x gain");
         assertEquals(0.5f, gain720, 1e-3f, "720p must produce half the focal gain of 1440p");
         assertEquals(1.5f, gain4k, 1e-3f, "4K must produce 1.5x the focal gain of 1440p");
         assertTrue(gain720 < gain1440 && gain1440 < gain4k);
 
-        // Doubling errorPx or microLod.scale halves the effective LOD distance gain
+        // Doubling errorPx halves gain, while doubling kMicro (MICRO_LOD_SCALE) doubles gain (monotonic)
         cfg.setFloat(ConfigKey.QUALITY_ERROR_PX, 3.0f, ConfigKey.LAYER_SESSION);
         assertEquals(0.5f, LodParameterSolver.solveMicroLodGain(cfg, 1440, p11), 1e-3f);
         cfg.setFloat(ConfigKey.MICRO_LOD_SCALE, 2.0f, ConfigKey.LAYER_PACK);
-        assertEquals(0.25f, LodParameterSolver.solveMicroLodGain(cfg, 1440, p11), 1e-3f);
+        assertEquals(1.0f, LodParameterSolver.solveMicroLodGain(cfg, 1440, p11), 1e-3f);
+
+        // Preset monotonicity: PERFORMANCE (0.5625x) < BALANCED (1.0x) < EPIC (1.50x) < VISTA (1.875x)
+        ConfigTable presetCfg = ConfigTable.defaults();
+        presetCfg.setFloat(ConfigKey.QUALITY_ERROR_PX, 2.0f, ConfigKey.LAYER_SESSION);
+        presetCfg.setInt(ConfigKey.VEGETATION_QUALITY, 0, ConfigKey.LAYER_SESSION);
+        float perfGain = LodParameterSolver.solveMicroLodGain(presetCfg, 1440, p11);
+        presetCfg.setFloat(ConfigKey.QUALITY_ERROR_PX, 1.5f, ConfigKey.LAYER_SESSION);
+        presetCfg.setInt(ConfigKey.VEGETATION_QUALITY, 1, ConfigKey.LAYER_SESSION);
+        float balGain = LodParameterSolver.solveMicroLodGain(presetCfg, 1440, p11);
+        presetCfg.setFloat(ConfigKey.QUALITY_ERROR_PX, 1.25f, ConfigKey.LAYER_SESSION);
+        presetCfg.setInt(ConfigKey.VEGETATION_QUALITY, 2, ConfigKey.LAYER_SESSION);
+        float epicGain = LodParameterSolver.solveMicroLodGain(presetCfg, 1440, p11);
+        presetCfg.setFloat(ConfigKey.QUALITY_ERROR_PX, 1.0f, ConfigKey.LAYER_SESSION);
+        presetCfg.setInt(ConfigKey.VEGETATION_QUALITY, 2, ConfigKey.LAYER_SESSION);
+        float vistaGain = LodParameterSolver.solveMicroLodGain(presetCfg, 1440, p11);
+        assertEquals(0.5625f, perfGain, 1e-3f);
+        assertEquals(1.0f, balGain, 1e-3f);
+        assertEquals(1.5f, epicGain, 1e-3f);
+        assertEquals(1.875f, vistaGain, 1e-3f);
+        assertTrue(perfGain < balGain && balGain < epicGain && epicGain < vistaGain);
 
         // Sampler settings read directly from ConfigTable
         cfg.setFloat(ConfigKey.SAMPLER_MIP_LOD_BIAS, -0.5f, ConfigKey.LAYER_PACK);

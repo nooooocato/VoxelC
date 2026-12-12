@@ -321,7 +321,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         int oct16 = Oct16NormalCodec.encodeOct16FromEdges(euX, euY, euZ, evX, evY, evZ);
         int packedLightOct = GeneralQuadLayout.packCutoutMaskAndOct16(
                 0, Oct16NormalCodec.octX(oct16), Oct16NormalCodec.octY(oct16));
-        if (pendingLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((packedColor >>> 24) & 0xFF) != 0) {
+        boolean solidTranslucent = pendingLayer == GeneralQuadLayout.LAYER_TRANSLUCENT
+                && ((packedColor >>> 24) & 0xFF) != 0;
+        if (solidTranslucent) {
             packedLightOct |= GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG;
         }
 
@@ -354,6 +356,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             int meta = GeneralQuadLayout.packMeta(
                     pendingLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, useSmoothGrid,
                     true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, false, matId);
+            if (solidTranslucent) {
+                meta = GeneralQuadLayout.withTranslucentSolidAlpha(meta, true);
+            }
             emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                     pvx[0], pvy[0], pvz[0], meta,
                     euX, euY, euZ, packedColor,
@@ -368,6 +373,9 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         int triMeta = GeneralQuadLayout.packMeta(
                 pendingLayer, GeneralQuadLayout.ALPHA_CUTOFF_NONE, doubleSided, false, useSmoothGrid,
                 true, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, isEmissiveFluid, true, 0);
+        if (solidTranslucent) {
+            triMeta = GeneralQuadLayout.withTranslucentSolidAlpha(triMeta, true);
+        }
         // Triangle 1: (v0, v1, v2)
         emitFluidQuad(new GeneralQuadLayout.GeneralQuad(
                 pvx[0], pvy[0], pvz[0], triMeta,

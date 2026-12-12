@@ -88,8 +88,9 @@ final class A2CategoryRulesTest {
         String generalShading = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/general_shading.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(generalShading.contains("isGeneralShellPorosityAo(")
+        assertTrue(generalShading.contains("isGeneralShell1Backplate(")
+                        && generalShading.contains("isGeneralShell0Canopy(")
                         && generalShading.contains("MAT_CLASS_FOLIAGE"),
-                "general_shading.slang must apply porosityAo on BOTH Shell 1 and shader-solidified foliage");
+                "general_shading.slang must apply porosityAo on BOTH Shell-1 backplates and Shell-0/solidified foliage");
     }
 }

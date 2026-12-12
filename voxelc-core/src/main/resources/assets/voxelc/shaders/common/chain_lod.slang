@@ -2,9 +2,8 @@ module chain_lod;
 
 import common.v2_types;
 import common.quad_math;
-import common.lod_profile_table;
 
-// Shared Micro-LOD perceptual curves, deterministic hashes, and section elevation gain.
+// Shared BSK-on-80B optical curves and camera-invariant quad-center XZ deterministic hashes.
 
 public float smootherstep01(float t)
 {
@@ -39,34 +38,17 @@ public float cutoutLodHash01(uint key)
     return float(h & 0xFFFFu) * (1.0 / 65536.0);
 }
 
-// World Y-axis elevation gain factor driven by kLodGlobalTuning.
-public float evalCutoutLodVerticalGain(float3 centerCamRel, float distSq)
+// Camera-invariant quad-center XZ hash shared across vertical vine columns and tall flora.
+[ForceInline]
+public float quadCenterXzHash01(float3 localOrigin, float3 edgeU, float3 edgeV)
 {
-    let absSinElev = abs(centerCamRel.y) * rsqrt(max(distSq, 1e-4));
-    let elevT = smootherstep01(absSinElev * kLodGlobalTuning.elevSlope);
-    return lerp(kLodGlobalTuning.elevGainMin, kLodGlobalTuning.elevGainMax, elevT);
+    let centerXZ = localOrigin.xz + 0.5 * (edgeU.xz + edgeV.xz);
+    let qx = uint(int(floor(centerXZ.x * 2.0)));
+    let qz = uint(int(floor(centerXZ.y * 2.0)));
+    return cutoutLodHash01((qx * 73856093u) ^ (qz * 19349663u));
 }
 
-// Section-level elevation gain evaluated once per visible 16^3 section and broadcast in groupshared memory.
-public float evalSectionLodElevGain(float3 secOriginCamRel)
-{
-    let secCenter = secOriginCamRel + float3(8.0, 8.0, 8.0);
-    return evalCutoutLodVerticalGain(secCenter, dot(secCenter, secCenter));
-}
-
-public float evalLodTransitionProb(float distSq, float elevGain, float centerDist, float minHalfBand)
-{
-    let effectiveCenter = centerDist * elevGain;
-    if (minHalfBand <= 0.0)
-    {
-        return distSq > (effectiveCenter * effectiveCenter) ? 1.0 : 0.0;
-    }
-    let d0 = max(1.0, min(effectiveCenter - minHalfBand, effectiveCenter * rcp(kLodGlobalTuning.octaveRatio)));
-    let d1 = max(effectiveCenter + minHalfBand, effectiveCenter * kLodGlobalTuning.octaveRatio);
-    return invDistSCurve(distSq, d0, d1);
-}
-
-// Clamps Band-1 optical curve endpoint strictly inside 0.85 * R_live so M3 converges to LOD 1 across RD = 2..32.
+// Clamps Band-1 optical curve endpoint strictly inside 0.85 * R_live so Band-1 converges to LOD 1 across RD = 2..32.
 [ForceInline]
 public float evalBand1ClampedEnd(float profileDist, float lodFocalGain, float liveRadiusBlocks)
 {
@@ -75,21 +57,28 @@ public float evalBand1ClampedEnd(float profileDist, float lodFocalGain, float li
     return min(profileDist * gain, rClamp);
 }
 
-// Clamped Band-1 Bayer 4x4 cutout holeFill4 [0..15] for volumetric Shell-0 foliage only.
-// Evaluates focal-scaled d_eff = dist / lodFocalGain against the <= 0.85 * R_live curve so
-// Spyglass zoom snaps distant canopies back to sharp M0 (holeFill4 == 0).
-public uint evalBand1HoleFill4(float distSq, float lodFocalGain, float liveRadiusBlocks)
+// Dual-ramp Band-1 Bayer 4x4 cutout holeFill4 [0..15] for volumetric Shell-0 foliage only:
+//   1. Focal-scaled optical ramp (d_eff = dist / lodFocalGain over [d0..min(solidifyFarM, 0.85 * R_live)])
+//      snapping canopies inside < 0.72 * R_live back to crisp cutout (holeFill4 == 0) under Spyglass zoom.
+//   2. Unscaled frontier ramp over [0.72 * R_live .. 0.85 * R_live] strictly before Shell-1 cull (0.88 * R_live)
+//      per K3b so Spyglass zoom near the LOD 0/1 boundary never exposes hollow trees.
+public uint evalBand1HoleFill4(
+    float distSq,
+    float lodFocalGain,
+    float liveRadiusBlocks,
+    float solidifyFarMeters = 150.0)
 {
     let gain = max(lodFocalGain, 1.0e-2);
+    let rLive = max(liveRadiusBlocks, 1.0);
+    let rClamp = 0.85 * rLive;
     let dEffSq = distSq * rcp(gain * gain);
-    let rClamp = 0.85 * max(liveRadiusBlocks, 1.0);
-    let d1 = min(kLodGlobalTuning.foliageHoleBlurFarDist, rClamp);
-    let d0 = min(kLodGlobalTuning.foliageHoleBlurNearDist, 0.55 * rClamp);
-    if (d1 <= d0 + 0.01)
-    {
-        return dEffSq >= d1 * d1 ? 15u : 0u;
-    }
-    let t = invDistSCurve(dEffSq, d0, d1);
+    let d1 = min(max(solidifyFarMeters, 16.0), rClamp);
+    let d0 = min(40.0, 0.55 * d1);
+    let opticalT = (d1 <= d0 + 0.01)
+        ? (dEffSq >= d1 * d1 ? 1.0 : 0.0)
+        : invDistSCurve(dEffSq, d0, d1);
+    let frontierT = invDistSCurve(distSq, 0.72 * rLive, rClamp);
+    let t = max(opticalT, frontierT);
     return min(uint(t * 15.0 + 0.5), 15u);
 }
 

@@ -83,8 +83,14 @@ public final class GeneralQuadLayout {
     public static final int META_STRUCTURAL_LATTICE = 1 << 13;
     /** {@code packedMeta} bit 14: Stream 1 emissive protection ({@code lightEmission >= 4}, never culled). */
     public static final int META_EMISSIVE_PROTECT = 1 << 14;
-    /** {@code packedMeta} bit 15: Stream 1 Forest Shell-1 promoted quad carries porosity AO (~0.50). */
-    public static final int META_POROSITY_AO = 1 << 15;
+    /** {@code packedMeta} bit 15: layer-scoped flag ({@code OPAQUE}=Shell-1 backplate, {@code CUTOUT}=Shell-0 canopy holeFill4, {@code TRANSLUCENT}=Way-A solid-alpha skip). */
+    public static final int META_LAYER_FLAG_15 = 1 << 15;
+    /** {@code packedMeta} bit 15 on {@link #LAYER_OPAQUE}: Stream 1 Forest Shell-1 backplate porosity AO (~0.50). */
+    public static final int META_POROSITY_AO = META_LAYER_FLAG_15;
+    /** {@code packedMeta} bit 15 on {@link #LAYER_CUTOUT}: Stream 1 Forest Shell-0 volumetric canopy eligible for Bayer {@code holeFill4}. */
+    public static final int META_SHELL0_CANOPY = META_LAYER_FLAG_15;
+    /** {@code packedMeta} bit 15 on {@link #LAYER_TRANSLUCENT}: Way-A solid-alpha sprite/fluid skipping Stage-2 texture taps. */
+    public static final int META_TRANSLUCENT_SOLID_ALPHA = META_LAYER_FLAG_15;
 
     /** Bit shift of {@code materialId} (Stream 1) or Tier B {@code bindlessSlot} (Stream 2) in {@code packedMeta[31:16]}. */
     public static final int MATERIAL_OR_TEX_SLOT_SHIFT = 16;
@@ -267,9 +273,24 @@ public final class GeneralQuadLayout {
                 | ((packed4Bytes & 0x0000FF00) << 16);
     }
 
+    /** Returns {@code packedMeta} with layer-scoped {@link #META_LAYER_FLAG_15} ({@code bit 15}) updated. */
+    public static int withLayerFlag15(int packedMeta, boolean enabled) {
+        return enabled ? (packedMeta | META_LAYER_FLAG_15) : (packedMeta & ~META_LAYER_FLAG_15);
+    }
+
     /** Returns {@code packedMeta} with {@link #META_POROSITY_AO} ({@code bit 15}) updated. */
     public static int withShellPorosityAo(int packedMeta, boolean enabled) {
-        return enabled ? (packedMeta | META_POROSITY_AO) : (packedMeta & ~META_POROSITY_AO);
+        return withLayerFlag15(packedMeta, enabled);
+    }
+
+    /** Returns {@code packedMeta} with {@link #META_SHELL0_CANOPY} ({@code bit 15}) updated. */
+    public static int withShell0Canopy(int packedMeta, boolean enabled) {
+        return withLayerFlag15(packedMeta, enabled);
+    }
+
+    /** Returns {@code packedMeta} with {@link #META_TRANSLUCENT_SOLID_ALPHA} ({@code bit 15}) updated. */
+    public static int withTranslucentSolidAlpha(int packedMeta, boolean enabled) {
+        return withLayerFlag15(packedMeta, enabled);
     }
 
     /** Returns {@code packedMeta} with {@link #renderLayer} bits {@code [1:0]} replaced. */
@@ -339,9 +360,50 @@ public final class GeneralQuadLayout {
         return !isCameraRelative(packedMeta) && (packedMeta & META_EMISSIVE_PROTECT) != 0;
     }
 
-    /** @param packedMeta packed word @return {@code true} if Shell-1 porosity AO flag ({@code bit 15}) is set. */
+    /** @param packedMeta packed word @return {@code true} if layer-scoped {@code bit 15} is set on a static quad. */
+    public static boolean hasLayerFlag15(int packedMeta) {
+        return !isCameraRelative(packedMeta) && (packedMeta & META_LAYER_FLAG_15) != 0;
+    }
+
+    /** @param packedMeta packed word @return {@code true} if {@code LAYER_OPAQUE} Shell-1 backplate flag ({@code bit 15}) is set. */
+    public static boolean isShell1Backplate(int packedMeta) {
+        return hasLayerFlag15(packedMeta) && renderLayer(packedMeta) == LAYER_OPAQUE;
+    }
+
+    /** @param packedMeta packed word @return {@code true} if {@code LAYER_CUTOUT} Shell-0 canopy flag ({@code bit 15}) is set. */
+    public static boolean isShell0Canopy(int packedMeta) {
+        return hasLayerFlag15(packedMeta) && renderLayer(packedMeta) == LAYER_CUTOUT;
+    }
+
+    /** @param packedMeta packed word @return {@code true} if {@code LAYER_TRANSLUCENT} Way-A solid-alpha flag ({@code bit 15}) is set. */
+    public static boolean isTranslucentSolidAlpha(int packedMeta) {
+        return hasLayerFlag15(packedMeta) && renderLayer(packedMeta) == LAYER_TRANSLUCENT;
+    }
+
+    /** @param packedMeta packed word @return {@code true} if Shell-1 porosity AO flag ({@code bit 15} on {@code OPAQUE}) is set. */
     public static boolean hasShellPorosityAo(int packedMeta) {
-        return !isCameraRelative(packedMeta) && (packedMeta & META_POROSITY_AO) != 0;
+        return isShell1Backplate(packedMeta);
+    }
+
+    /** Extracts the {@code BSK-on-80B} {@code u8 dSurv} survival key from a {@link GeneralQuad}. */
+    public static int unpackSurvivalKey(GeneralQuad q) {
+        return unpackSurvivalKey(q.packedMeta(), q.packedColor(), q.packedLight());
+    }
+
+    /** Extracts the {@code BSK-on-80B} {@code u8 dSurv} survival key from raw quad words. */
+    public static int unpackSurvivalKey(int packedMeta, int packedColor, int packedLight) {
+        if (isCameraRelative(packedMeta)) {
+            return 0xFF;
+        }
+        if (renderLayer(packedMeta) != LAYER_TRANSLUCENT) {
+            return (packedColor >>> 24) & 0xFF;
+        }
+        return normalDirHint(packedMeta) < NORMAL_DIR_HINT_OCT16 ? ((packedLight >>> 24) & 0xFF) : 0xFF;
+    }
+
+    /** Guarded {@code depthBiasTier} returning {@code 0} whenever {@code hasBakedVertexLight(packedMeta)} is set. */
+    public static int depthBiasTier(int packedMeta, int auxFlags) {
+        return hasBakedVertexLight(packedMeta) ? 0 : depthBiasTier(auxFlags);
     }
 
     /** @param packedMeta packed word @return raw 16-bit {@code packedMeta[31:16]} value. */

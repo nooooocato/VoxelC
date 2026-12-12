@@ -31,9 +31,11 @@ groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
 groupshared uint g_GeneralQuadOffset;
 groupshared uint g_ActiveGeneralQuadCount;
-groupshared float g_SectionElevGain;
+// Sign-bit zero-reg LOD >= 1 gate ([DEC-20261212-01]):
+//   >= 0.0 -> LOD 0 live section (value = secMinDistEff for monotonic BSK early-break)
+//    < 0.0 -> LOD >= 1 macro section (abs(val) = secMinDistEff; bypasses Band-1 R_live clamp)
+groupshared float g_SecMinDistEff;
 groupshared float3 g_SectionOriginCamRel;
-groupshared uint g_SectionBucket01;
 
 void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
 {
@@ -77,10 +79,13 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
         {
             g_SectionVisible = 1u;
             let lodFocalGain = decodeFrameLodFocalGain(frame);
-            g_SectionElevGain = evalSectionLodElevGain(originCamRel) * lodFocalGain;
-            g_ActiveGeneralQuadCount = resolveActiveGeneralQuadCount(
-                meta, decodeFrameCutoutLodFlags(frame), bmin, bmax, lodFocalGain, decodeFrameLiveLod0Radius(frame));
-            g_SectionBucket01 = sectionHasStream1Bounds(meta) ? meta.reserved.x : 0u;
+            let closestToCam = clamp(float3(0.0, 0.0, 0.0), bmin, bmax);
+            let secMinDistEff = length(closestToCam) * rcp(max(lodFocalGain, 1.0e-2));
+            let isMacroLod = getSectionLod(meta) > 0u;
+            g_SecMinDistEff = isMacroLod ? -max(secMinDistEff, 1.0e-4) : secMinDistEff;
+            g_ActiveGeneralQuadCount = isMacroLod
+                ? meta.generalQuadCount
+                : resolveBskActiveQuadCount(meta, decodeFrameCutoutLodFlags(frame), secMinDistEff);
         }
     }
 }
@@ -90,8 +95,7 @@ void enqueueMicroCutoutQuad(
     uint hiZMode,
     RasterQuad rq,
     int4 pixelRect,
-    uint globalIdx,
-    bool canStretch)
+    uint globalIdx)
 {
     let maxSetupQuads = min(maxSetupQuadsRaw, kMaxRasterQuads);
     let laneCount = WaveActiveCountBits(true);
@@ -109,7 +113,7 @@ void enqueueMicroCutoutQuad(
         uRasterQuads[queueSlot] = rq;
         let pxMin = uint(pixelRect.x) | (uint(pixelRect.y) << 16u);
         let pxMax = uint(pixelRect.z) | (uint(pixelRect.w) << 16u);
-        uQuadTileRects[queueSlot] = uint4(pxMin, pxMax, globalIdx, canStretch ? 1u : 0u);
+        uQuadTileRects[queueSlot] = uint4(pxMin, pxMax, globalIdx, 0u);
     }
     let ovCount = laneCount - WaveActiveCountBits(validLane);
     if (ovCount > 0u && WaveIsFirstLane())
@@ -122,33 +126,86 @@ void enqueueMicroCutoutQuad(
     }
 }
 
-void processStream1Quad(
-    uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin, float sectionElevGain, uint bucket01)
+// Returns false ONLY on monotonic BSK early-break so caller breaks the section tail loop cleanly.
+bool processStream1Quad(
+    uint slot, uint generalQuadOffset, uint localIdx, float3 secOrigin, bool isPhase2Quad, bool occIsMacro)
 {
     let globalIdx = generalQuadOffset + localIdx;
     let gq = uStaticGeneralQuads[globalIdx];
     let renderLayer = getGeneralRenderLayer(gq);
     let baseOriginCamRel = secOrigin + gq.origin;
-    var quadOriginCamRel = baseOriginCamRel;
-    var quadEdgeU = gq.edgeU;
-    var quadEdgeV = gq.edgeV;
     let dirHint = getGeneralNormalDirHint(gq);
     let doubleSided = isGeneralDoubleSided(gq);
     if (!doubleSided
         && dirHint < 6u
         && !isAxialFrontFacing(dirHint, baseOriginCamRel, uFrame.timingAndClip.z))
     {
-        return;
+        return true;
     }
 
-    let isTriangle = isGeneralTriangle(gq);
-    let materialId = getGeneralMaterialId(gq);
-    let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
+    // Load g_SecMinDistEff lazily so secMinDistEff dies immediately at the BSK early-break
+    // before preSetupClipQuad/finalizeClipQuadHomography (0 extra live VGPRs).
+    let rawSecDist = isPhase2Quad ? (occIsMacro ? -1.0 : 0.0) : g_SecMinDistEff;
+    let isLod0 = rawSecDist >= 0.0;
+    let lodFlags = decodeFrameCutoutLodFlags(uFrame);
+    let dSurv = unpackGeneralSurvivalKey(gq);
+    if (isLod0
+        && dSurv < BSK_KEY_ALWAYS_KEEP
+        && ((lodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL))
+            == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL)))
+    {
+        if (dSurv == 0u)
+        {
+            return !isPhase2Quad ? false : true;
+        }
+        let dBase = decodeBskSurvivalMeters(dSurv);
+        if (!isPhase2Quad && rawSecDist > dBase)
+        {
+            return false;
+        }
+        let centerCamRel = baseOriginCamRel + 0.5 * (gq.edgeU + gq.edgeV);
+        let quadDist = length(centerCamRel);
+        let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
+        let dEff = quadDist * rcp(max(decodeFrameLodFocalGain(uFrame), 1.0e-2));
+        if (isGeneralShell1Backplate(gq))
+        {
+            // K3b: Shell-1 backplate culls strictly after unscaled holeFill4 (0.85 * R_live) at 0.88 * R_live.
+            if (quadDist > 0.88 * rLive || dEff > dBase)
+            {
+                return true;
+            }
+        }
+        else
+        {
+            let isProminentBridge = (dSurv == BSK_KEY_PROMINENT_BRIDGE);
+            let dMax = min(dBase, isProminentBridge ? rLive : (0.85 * rLive));
+            let fadeStart = (isProminentBridge ? 0.45 : 0.65) * dMax;
+            let h = quadCenterXzHash01(gq.origin, gq.edgeU, gq.edgeV);
+            if (dEff > lerp(fadeStart, dMax, h))
+            {
+                return true;
+            }
+        }
+    }
 
+    // Compute holeFill4 BEFORE preSetupClipQuad so baseOriginCamRel, isLod0, lodFlags, dirHint
+    // all die before peak register pressure in preSetupClipQuad/finalizeClipQuadHomography.
+    let enableHoleFill = isLod0
+        && isGeneralShell0Canopy(gq)
+        && ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) != 0u);
+    let holeFill4 = enableHoleFill
+        ? evalBand1HoleFill4(
+            dot(baseOriginCamRel, baseOriginCamRel),
+            decodeFrameLodFocalGain(uFrame),
+            decodeFrameLiveLod0Radius(uFrame),
+            decodeFrameSolidifyFarMeters(uFrame))
+        : 0u;
+
+    let isTriangle = isGeneralTriangle(gq);
     let pre = preSetupClipQuad(
-        quadOriginCamRel,
-        quadEdgeU,
-        quadEdgeV,
+        baseOriginCamRel,
+        gq.edgeU,
+        gq.edgeV,
         uFrame,
         uFrame.viewportAndTiles.xy,
         uFrame.timingAndClip.y,
@@ -156,71 +213,54 @@ void processStream1Quad(
 
     if (!pre.valid || shouldCullSubpixelFilament(gq, pre.twiceArea))
     {
-        return;
+        return true;
     }
 
-    let totalSpan = uint2(1u, 1u);
-    let canStretch = false;
+    let payload40 = packStaticPayload40(PRIM_STREAM_STATIC_GENERAL, slot, localIdx);
     let hiZMode = uFrame.hiZParams.x;
-    let bucket0End = bucket01 & 0xFFFFu;
-    let bucket1End = (bucket01 >> 16u) & 0xFFFFu;
-    // Restrict Bayer holeFill4 strictly to volumetric Shell-0 tree leaves (Bucket 1, cardinal cube faces);
-    // ground flora (flowers, wildflowers, grass, seagrass, firefly_bush) never solidify into solid cards.
-    let enableHoleFill = (renderLayer == RENDER_LAYER_CUTOUT)
-        && (dirHint < 6u)
-        && (localIdx >= bucket0End)
-        && (localIdx < bucket1End)
-        && !isGeneralStructuralLattice(gq)
-        && !isGeneralEmissiveProtect(gq)
-        && ((decodeFrameCutoutLodFlags(uFrame) & CUTOUT_LOD_FLAG_ENABLED) != 0u);
-    let holeFill4 = enableHoleFill
-        ? evalBand1HoleFill4(
-            dot(baseOriginCamRel, baseOriginCamRel),
-            decodeFrameLodFocalGain(uFrame),
-            decodeFrameLiveLod0Radius(uFrame))
-        : 0u;
-
     if (tryCullQuadByHiZ(
             uFrame.hiZParams, uHiZSampler, uOccludedQuads, pre.pixelRect, pre.maxNdcZ, payload40,
             hiZMode == 2u, false))
     {
-        return;
+        return true;
     }
 
+    let effectiveLayer = (holeFill4 >= 15u) ? RENDER_LAYER_OPAQUE : getGeneralRenderLayer(gq);
     var setup = finalizeClipQuadHomography(
         pre,
         uFrame.viewportAndTiles.xy,
-        doubleSided,
+        isGeneralDoubleSided(gq),
         isTriangle,
         payload40,
-        renderLayer,
-        materialId,
-        totalSpan,
+        effectiveLayer,
+        getGeneralMaterialId(gq),
+        uint2(1u, 1u),
         holeFill4);
 
     if (!setup.valid)
     {
-        return;
+        return true;
     }
 
-    if (renderLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame)))
+    if (effectiveLayer == RENDER_LAYER_OPAQUE && shouldMicroRasterize(setup, decodeMicroMaxPixels(uFrame)))
     {
         rasterizeMicroQuadOpaqueHomography(setup, uFrame.viewportAndTiles, uVisBuffer, uTileTotalCounts);
         addMicroQuadDiagWaveWithPhase2(hiZMode, uSetupCountBuf, uDiagCounters);
     }
-    else if (renderLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
+    else if (effectiveLayer == RENDER_LAYER_CUTOUT && shouldMicroRasterize(setup, decodeMicroCutoutMaxPixels(uFrame)))
     {
         enqueueMicroCutoutQuad(
-            uFrame.binAndDebug.w, hiZMode, buildRasterQuadFromHomography(setup), setup.pixelRect, globalIdx, canStretch);
+            uFrame.binAndDebug.w, hiZMode, buildRasterQuadFromHomography(setup), setup.pixelRect, globalIdx);
     }
     else
     {
-        let binLayer = renderLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
+        let binLayer = effectiveLayer == RENDER_LAYER_TRANSLUCENT ? 1u : 0u;
         emitHomographyQuadToBin(
             uFrame.binAndDebug.w, uFrame.viewportAndTiles, hiZMode,
             setup, binLayer,
             uRasterQuads, uQuadTileRects, uSetupCountBuf, uTileCounts, uTileTotalCounts, uDiagCounters);
     }
+    return true;
 }
 
 [shader("compute")]
@@ -250,8 +290,7 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var slot = g_SectionSlot;
     var generalOffset = g_GeneralQuadOffset;
     var secOrigin = g_SectionOriginCamRel;
-    var sectionElevGain = g_SectionElevGain;
-    var bucket01 = g_SectionBucket01;
+    var occIsMacro = false;
 
     if (isPhase2QuadDispatch)
     {
@@ -272,8 +311,7 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                     slot = occSlot;
                     generalOffset = occMeta.generalQuadOffset;
                     secOrigin = float3(secDelta) * 16.0 - uFrame.camFracAndMaxDist.xyz;
-                    sectionElevGain = evalSectionLodElevGain(secOrigin) * decodeFrameLodFocalGain(uFrame);
-                    bucket01 = sectionHasStream1Bounds(occMeta) ? occMeta.reserved.x : 0u;
+                    occIsMacro = getSectionLod(occMeta) > 0u;
                     loopStart = unpackPayloadLocalIndex(payload.x);
                     loopEnd = loopStart + 1u;
                 }
@@ -283,7 +321,10 @@ void quadSetupGeneralMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     for (uint i = loopStart; i < loopEnd; i += kCullLocalX)
     {
-        processStream1Quad(slot, generalOffset, i, secOrigin, sectionElevGain, bucket01);
+        if (!processStream1Quad(slot, generalOffset, i, secOrigin, isPhase2QuadDispatch, occIsMacro))
+        {
+            break;
+        }
     }
 }
 
@@ -314,16 +355,56 @@ void rasterMicroCutoutMain(uint3 tid : SV_DispatchThreadID)
         int(packedMeta.x >> 16u),
         int(packedMeta.y & 0xFFFFu),
         int(packedMeta.y >> 16u));
-    let gq = uStaticGeneralQuads[packedMeta.z];
-    let mat = uMaterials[getGeneralMaterialId(gq)];
-    let canStretch = (packedMeta.w & 1u) != 0u;
-    let maskId = canStretch ? 0u : (hasBakedVertexLight(gq) ? (gq.packedLight & 0xFFFFu) : getMaterialMacroMaskId(mat));
-    let cutoff = alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq));
-    rasterizeMicroQuadCutout(
-        rq, pixelRect, frame.viewportAndTiles,
-        gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, maskId, cutoff,
-        uMacroMaskHeaders, uMacroMaskWords,
-        StaticCutoutAlphaSampler(mat),
-        uVisBuffer, uTileTotalCounts, uDiagCounters, AllowMicroHoleFillPolicy());
+    let gqIdx = packedMeta.z;
+    let width = frame.viewportAndTiles.x;
+    let holeFill4 = unpackRasterCutoutHoleFill4(rq.rasterFlags);
+    var wroteAny = false;
+    var maskHits = 0u;
+
+    for (int py = pixelRect.y; py <= pixelRect.w; ++py)
+    {
+        for (int px = pixelRect.x; px <= pixelRect.z; ++px)
+        {
+            uint64_t packed;
+            if (!evalMicroQuadPixel(rq, px, py, packed))
+            {
+                continue;
+            }
+            let coord = uint2(uint(px), uint(py));
+            if (packed <= readVisPixelRW(uVisBuffer, coord, width))
+            {
+                continue;
+            }
+            var passed = holeFill4 > 0u && (holeFill4 >= 15u || bayer4x4Index(coord) < holeFill4);
+            if (!passed)
+            {
+                let gq = uStaticGeneralQuads[gqIdx];
+                let mat = uMaterials[getGeneralMaterialId(gq)];
+                let bakedLight = hasBakedVertexLight(gq);
+                let rawMaskId = (bakedLight ? (gq.packedLight & 0xFFFFu) : getMaterialMacroMaskId(mat)) & 0xFFFFu;
+                let maskUsesSpriteUv = !bakedLight && !isTierBHandle(mat.colorTexHandle);
+                let tileBits = hasGeneralTileRepeat(gq) ? gq.bakedShadeOrAux : 0u;
+                let spanUOff = tileBits != 0u ? (clamp(tileBits & 0xFFu, 1u, 16u) - 1u) : 0u;
+                let spanVOff = tileBits != 0u ? (clamp((tileBits >> 8u) & 0xFFu, 1u, 16u) - 1u) : 0u;
+                let packedMaskId = rawMaskId | (spanUOff << 16u) | (spanVOff << 20u) | (maskUsesSpriteUv ? 0x01000000u : 0u);
+                uint maskInc = 0u;
+                passed = testMicroQuadCutoutAlpha(
+                    rq.invH_row0, rq.invH_row1, rq.invH_row2, float2(float(px) + 0.5, float(py) + 0.5),
+                    gq.uvOrigin, gq.uvAxisU, gq.uvAxisV, packedMaskId,
+                    alphaCutoffFromMode(getGeneralAlphaCutoffMode(gq)),
+                    uMacroMaskHeaders, uMacroMaskWords, StaticCutoutAlphaSampler(mat), maskInc);
+                maskHits += maskInc;
+            }
+            if (passed && commitMicroQuadPixel(coord, width, packed, uVisBuffer))
+            {
+                wroteAny = true;
+            }
+        }
+    }
+    if (wroteAny)
+    {
+        recordMicroQuadTiles(pixelRect, frame.viewportAndTiles.z, true, uTileTotalCounts);
+    }
+    flushMicroCutoutMaskHits(maskHits, uDiagCounters);
     addMicroQuadDiagWave(uDiagCounters);
 }

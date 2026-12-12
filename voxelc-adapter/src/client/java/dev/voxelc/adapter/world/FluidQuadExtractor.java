@@ -273,10 +273,13 @@ public final class FluidQuadExtractor {
         }
 
         int opaqueAlphaTag = (!isLava && ((color >>> 24) & 0xFF) != 0)
-                ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG
-                : 0;
+                ? (GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG | (0xFF << 24))
+                : (0xFF << 24);
         if (visibility.shouldRenderFace(x, y, z, QuadDirection.DOWN) && out.size() < maxQuads) {
             int meta = packFluidMeta(renderLayer, false, disableDirShade, QuadDirection.DOWN.dir(), false);
+            if (!isLava && ((color >>> 24) & 0xFF) != 0) {
+                meta = GeneralQuadLayout.withTranslucentSolidAlpha(meta, true);
+            }
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + FACE_INSET, z, meta,
                     1f, 0f, 0f, color,
@@ -353,15 +356,17 @@ public final class FluidQuadExtractor {
             dvX = 0f;
         }
 
-        int opaqueAlphaTag = (renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((color >>> 24) & 0xFF) != 0)
-                ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG
-                : 0;
+        boolean solidTranslucent = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((color >>> 24) & 0xFF) != 0;
+        int opaqueAlphaTag = (solidTranslucent ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG : 0) | (0xFF << 24);
         if (!nonCoplanar) {
             if (out.size() >= maxQuads) {
                 return;
             }
             int meta = packFluidMeta(
                     renderLayer, doubleSided, disableDirShade, QuadDirection.UP.dir(), false);
+            if (solidTranslucent) {
+                meta = GeneralQuadLayout.withTranslucentSolidAlpha(meta, true);
+            }
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, meta,
                     0f, h01 - h00, 1f, color,
@@ -373,6 +378,9 @@ public final class FluidQuadExtractor {
 
         int triMeta = packFluidMeta(
                 renderLayer, doubleSided, disableDirShade, QuadDirection.UP.dir(), true);
+        if (solidTranslucent) {
+            triMeta = GeneralQuadLayout.withTranslucentSolidAlpha(triMeta, true);
+        }
         if (out.size() < maxQuads) {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     x, y + h00, z, triMeta,
@@ -407,9 +415,8 @@ public final class FluidQuadExtractor {
         }
 
         float bottomV = uvMinV + uvSizeV;
-        int opaqueAlphaTag = (renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((color >>> 24) & 0xFF) != 0)
-                ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG
-                : 0;
+        boolean solidTranslucent = renderLayer == GeneralQuadLayout.LAYER_TRANSLUCENT && ((color >>> 24) & 0xFF) != 0;
+        int opaqueAlphaTag = (solidTranslucent ? GeneralQuadLayout.TRANSLUCENT_NO_ZERO_ALPHA_TAG : 0) | (0xFF << 24);
         boolean isTrapezoid = Math.abs(hA - hB) >= SPLIT_EPSILON;
         if (!isTrapezoid) {
             if (out.size() >= maxQuads) {
@@ -417,6 +424,9 @@ public final class FluidQuadExtractor {
             }
             int meta = packFluidMeta(
                     renderLayer, doubleSided, disableDirShade, dir.dir(), false);
+            if (solidTranslucent) {
+                meta = GeneralQuadLayout.withTranslucentSolidAlpha(meta, true);
+            }
             out.add(new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, meta,
                     dx, 0f, dz, color,
@@ -428,6 +438,9 @@ public final class FluidQuadExtractor {
 
         int triMeta = packFluidMeta(
                 renderLayer, doubleSided, disableDirShade, dir.dir(), true);
+        if (solidTranslucent) {
+            triMeta = GeneralQuadLayout.withTranslucentSolidAlpha(triMeta, true);
+        }
         if (out.size() < maxQuads && hA > 0f) {
             out.add(new GeneralQuadLayout.GeneralQuad(
                     baseX, y, baseZ, triMeta,

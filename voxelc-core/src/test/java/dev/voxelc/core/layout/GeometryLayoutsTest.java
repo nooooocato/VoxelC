@@ -89,24 +89,24 @@ class GeometryLayoutsTest {
             assertEquals(0, buf.getInt(i));
         }
 
-        // Stream 1 survival-sorted prefix bounds packed into SectionMeta.reserved.xy
+        // Stream 1 BSK-on-80B descending u8 dSurv prefix bounds packed into SectionMeta.reserved.x
         int boundsFlags = SectionMetaLayout.packLodAndFlags(1, true, false, true);
         assertTrue(SectionMetaLayout.hasStream1Bounds(boundsFlags));
         List<GeneralQuadLayout.GeneralQuad> sorted = List.of(
-                dummyQuadWithBucket(true, 0, 1.0f),
-                dummyQuadWithBucket(false, 0, 1.0f),
-                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.8f),
-                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.2f),
-                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.2f)
+                dummyQuadWithSurvivalKey(0xFF),
+                dummyQuadWithSurvivalKey(0xFF),
+                dummyQuadWithSurvivalKey(180),
+                dummyQuadWithSurvivalKey(96),
+                dummyQuadWithSurvivalKey(40)
         );
         SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(sorted);
         assertTrue(bounds.valid());
-        assertEquals(1 | (2 << 16), bounds.boundsLow());
-        assertEquals(3 | (5 << 16), bounds.boundsHigh());
+        assertEquals(2 | (180 << 16), bounds.boundsLow());
+        assertEquals(0, bounds.boundsHigh());
 
         List<GeneralQuadLayout.GeneralQuad> unsorted = List.of(
-                dummyQuadWithBucket(false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, 0.2f),
-                dummyQuadWithBucket(true, 0, 1.0f)
+                dummyQuadWithSurvivalKey(40),
+                dummyQuadWithSurvivalKey(0xFF)
         );
         assertFalse(SectionMetaLayout.computeSortedBounds(unsorted).valid());
 
@@ -117,18 +117,15 @@ class GeometryLayoutsTest {
         assertEquals(withBounds, SectionMetaLayout.readFrom(buf, 0));
     }
 
-    private static GeneralQuadLayout.GeneralQuad dummyQuadWithBucket(
-            boolean protectedBucket, int dirHint, float edge) {
+    private static GeneralQuadLayout.GeneralQuad dummyQuadWithSurvivalKey(int survivalKey) {
         int meta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, dirHint, true, false, 0);
-        if (protectedBucket) {
-            meta = GeneralQuadLayout.withEmissiveProtect(meta, true);
-        }
+                false, false, false, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, false, 0);
+        int packedColor = ((survivalKey & 0xFF) << 24) | 0x00FFFFFF;
         return new GeneralQuadLayout.GeneralQuad(
                 0f, 0f, 0f, meta,
-                edge, 0f, 0f, 0xFFFFFFFF,
-                0f, edge, 0f, 0,
+                1f, 0f, 0f, packedColor,
+                0f, 1f, 0f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f,
                 0xFFFFFFFF, 0xF0F0F0F0);
     }
@@ -242,6 +239,9 @@ class GeometryLayoutsTest {
                 GeneralQuadLayout.overlayFlags(auxFlags));
         assertEquals(9, GeneralQuadLayout.whiteFlashIntensity(auxFlags));
         assertEquals(5, GeneralQuadLayout.depthBiasTier(auxFlags));
+        assertEquals(5, GeneralQuadLayout.depthBiasTier(stream2Meta, auxFlags));
+        assertEquals(0, GeneralQuadLayout.depthBiasTier(bakedMeta, auxFlags),
+                "hasBakedVertexLight quads store 4-corner light in auxFlags and must report depthBiasTier=0");
 
         ByteBuffer buf = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         GeneralQuadLayout.writeTo(bakedQuad, buf, 0);
@@ -352,7 +352,17 @@ class GeometryLayoutsTest {
                 0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
         assertTrue(GeneralQuadLayout.isTranslucentOpaqueAlpha(opaqueWater));
 
-        // Zero packedLight[15:0] disables opaque-alpha fast skip (sprite may have alpha==0 texels)
+        // Way-A layer-scoped packedMeta[15] marks solid-alpha translucent quads
+        int solidAlphaMeta = GeneralQuadLayout.withTranslucentSolidAlpha(taggedMeta, true);
+        GeneralQuadLayout.GeneralQuad wayAWater = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, solidAlphaMeta,
+                1f, 0f, 0f, 0xFF3F76E4,
+                0f, 0f, 1f, GeneralQuadLayout.packCutoutMaskAndOct16(0, 128, 255),
+                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
+        assertTrue(GeneralQuadLayout.isTranslucentOpaqueAlpha(wayAWater));
+        assertTrue(GeneralQuadLayout.isTranslucentSolidAlpha(solidAlphaMeta));
+
+        // Zero packedLight[15:0] and no bit 15 disables opaque-alpha fast skip (sprite may have alpha==0 texels)
         GeneralQuadLayout.GeneralQuad zeroTagQuad = new GeneralQuadLayout.GeneralQuad(
                 0f, 0f, 0f, taggedMeta,
                 1f, 0f, 0f, 0xFF3F76E4,

@@ -102,64 +102,55 @@ final class Band1OpticalConvergenceContractTest {
         String cutoutLod = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/cutout_lod.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(cutoutLod.contains("liveRadiusBlocks")
-                        && cutoutLod.contains("0.85"),
-                "cutout_lod.slang must clamp survival buckets p3..p0 to <= 0.85 * R_live");
+        assertTrue(cutoutLod.contains("resolveBskActiveQuadCount(")
+                        && cutoutLod.contains("decodeBskSurvivalMeters("),
+                "cutout_lod.slang must truncate BSK-on-80B finite survival tail via SectionMeta.reserved.x");
 
         String setupGeneral = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup_general.slang"),
                 StandardCharsets.UTF_8);
         assertTrue(setupGeneral.contains("evalBand1HoleFill4(")
                         && setupGeneral.contains("decodeFrameLiveLod0Radius(")
-                        && setupGeneral.contains("dirHint < 6u")
-                        && setupGeneral.contains("localIdx >= bucket0End"),
-                "quad_setup_general.slang must restrict holeFill4 strictly to volumetric Bucket-1 cardinal leaves");
+                        && setupGeneral.contains("isGeneralShell0Canopy(gq)")
+                        && setupGeneral.contains("isGeneralShell1Backplate(gq)")
+                        && setupGeneral.contains("0.88 * rLive")
+                        && setupGeneral.contains("(holeFill4 >= 15u) ? RENDER_LAYER_OPAQUE"),
+                "quad_setup_general.slang must enforce K3b Shell-0 holeFill4, 0.88*R_live Shell-1 cull, and holeFill4==15 opaque flip");
 
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(setupSpirv.bytecode());
 
+        // BSK-on-80B survival key unpacking: non-translucent packedColor[31:24], cardinal translucent packedLight[31:24]
         int opaqueMeta = GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
                 false, false, false, false, 0, false, false, 1);
         GeneralQuadLayout.GeneralQuad opaqueQuad = new GeneralQuadLayout.GeneralQuad(
                 0f, 0f, 0f, opaqueMeta, 0.2f, 0f, 0f, -1, 0f, 0.2f, 0f, 0,
                 0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-        assertEquals(0, SectionMetaLayout.stream1SurvivalBucket(opaqueQuad),
-                "LAYER_OPAQUE Stream-1 geometry must always remain in protected bucket 0");
+        assertEquals(0xFF, GeneralQuadLayout.unpackSurvivalKey(opaqueQuad),
+                "LAYER_OPAQUE default Stream-1 geometry must carry KEY_ALWAYS_KEEP (255)");
 
-        int leafMeta = GeneralQuadLayout.packMeta(
+        int shell0Meta = GeneralQuadLayout.withShell0Canopy(GeneralQuadLayout.packMeta(
                 GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, 0, true, false, 0);
-        GeneralQuadLayout.GeneralQuad leafQuad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, leafMeta, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-        assertEquals(1, SectionMetaLayout.stream1SurvivalBucket(leafQuad),
-                "Cardinal volumetric Shell-0 foliage must map to survival bucket 1");
+                false, false, false, false, 0, true, false, 0), true);
+        assertTrue(GeneralQuadLayout.isShell0Canopy(shell0Meta));
+        assertFalse(GeneralQuadLayout.isShell1Backplate(shell0Meta));
 
-        int bushyLeafMeta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, GeneralQuadLayout.NORMAL_DIR_HINT_VOLUMETRIC_OCT16, true, false, 0);
-        GeneralQuadLayout.GeneralQuad bushyLeafQuad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, bushyLeafMeta, 1.1f, 0f, 0f, -1, 0f, 1.1f, 0f, 0,
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-        assertEquals(1, SectionMetaLayout.stream1SurvivalBucket(bushyLeafQuad),
-                "Non-cullface 3D bushy volumetric Shell-0 foliage must stay in survival bucket 1");
+        int shell1Meta = GeneralQuadLayout.withShellPorosityAo(GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                false, false, false, false, 0, true, false, 0), true);
+        assertTrue(GeneralQuadLayout.isShell1Backplate(shell1Meta));
+        assertFalse(GeneralQuadLayout.isShell0Canopy(shell1Meta));
 
-        int crossFloraMeta = GeneralQuadLayout.packMeta(
-                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5,
-                false, false, false, false, GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, true, false, 0);
-        GeneralQuadLayout.GeneralQuad flowerQuad = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, crossFloraMeta, 0.9f, 0f, 0f, -1, 0f, 1f, 0f, 0,
+        int translucentCardinalMeta = GeneralQuadLayout.packMeta(
+                GeneralQuadLayout.LAYER_TRANSLUCENT, GeneralQuadLayout.ALPHA_CUTOFF_NONE,
+                true, false, true, false, 2, false, false, 0);
+        GeneralQuadLayout.GeneralQuad innerGlassQuad = new GeneralQuadLayout.GeneralQuad(
+                0f, 0f, 0f, translucentCardinalMeta, 1f, 0f, 0f, 0x80FFFFFF, 0f, 1f, 0f, (112 << 24),
                 0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-        assertEquals(2, SectionMetaLayout.stream1SurvivalBucket(flowerQuad),
-                "Cross ground flora (flowers/grass/seagrass/firefly_bush) must map to bucket 2, never bucket 1");
-
-        GeneralQuadLayout.GeneralQuad smallClutter = new GeneralQuadLayout.GeneralQuad(
-                0f, 0f, 0f, crossFloraMeta, 0.3f, 0f, 0f, -1, 0f, 0.3f, 0f, 0,
-                0f, 0f, 1f, 0f, 0f, 1f, 0, 0);
-        assertEquals(3, SectionMetaLayout.stream1SurvivalBucket(smallClutter),
-                "Tiny ground flora/wildflowers must map to bucket 3");
+        assertEquals(112, GeneralQuadLayout.unpackSurvivalKey(innerGlassQuad),
+                "Cardinal translucent inner glass must read u8 dSurv from packedLight[31:24]");
     }
 
     @Test

@@ -139,9 +139,13 @@ public struct StaticCutoutAlphaSampler : ITranslucentAlphaSampler
         float2 quadLocalUv, float2 quadLocalDx, float2 quadLocalDy,
         float2 texUv, float2 dtexDx, float2 dtexDy)
     {
+        let useQuadLocal = isTierBHandle(colorTexHandle);
+        let localUv = useQuadLocal ? quadLocalUv : texUv;
+        let localDx = useQuadLocal ? quadLocalDx : dtexDx;
+        let localDy = useQuadLocal ? quadLocalDy : dtexDy;
         return sampleTieredAlphaGrad(
             alphaTexHandle, colorTexHandle, animSlot, uDynamicAnimFrames,
             uBlockAtlas, g_Textures, g_ColorArrays, g_AlphaArrays,
-            quadLocalUv, quadLocalDx, quadLocalDy, texUv, dtexDx, dtexDy);
+            localUv, localDx, localDy, texUv, dtexDx, dtexDy);
     }
 }

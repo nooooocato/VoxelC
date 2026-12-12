@@ -40,14 +40,20 @@ public final class LodParameterSolver {
     }
 
     /**
-     * Computes physical Micro-LOD focal scale {@code S_micro = f_y / (eps_px * k_micro)} written into
+     * Computes physical Micro-LOD focal scale {@code S_micro = (f_y * k_micro) / eps_px} written into
      * {@code FrameUniforms.tuningParams.z} (~{@value #REFERENCE_MICRO_SCALE} at 1440p, 70 deg FOV).
+     * Strictly monotonic across presets: {@code Perf (0.5625x) < Bal (1.0x) < Epic (1.50x) < Vista (1.875x)}.
      */
     public static float solveMicroFocalScale(ConfigTable config, int viewportHeight, float absProjM11) {
         float fy = focalPixelsY(viewportHeight, absProjM11);
         float epsPx = Math.max(0.25f, config.getFloat(ConfigKey.QUALITY_ERROR_PX));
-        float kMicro = Math.max(0.25f, config.getFloat(ConfigKey.MICRO_LOD_SCALE));
-        float scale = fy / (epsPx * kMicro);
+        int microLayer = config.sourceLayer(ConfigKey.MICRO_LOD_SCALE);
+        int vegLayer = config.sourceLayer(ConfigKey.VEGETATION_QUALITY);
+        float kMicroRaw = (microLayer > ConfigKey.LAYER_BUILTIN && microLayer >= vegLayer)
+                ? config.getFloat(ConfigKey.MICRO_LOD_SCALE)
+                : LodPresetSolver.microLodScaleForVegetationQuality(config.getInt(ConfigKey.VEGETATION_QUALITY));
+        float kMicro = Math.max(0.25f, kMicroRaw);
+        float scale = (fy * kMicro) / epsPx;
         return Math.clamp(
                 scale,
                 FrameUniformsLayout.MIN_LOD_FOCAL_GAIN * REFERENCE_MICRO_SCALE,

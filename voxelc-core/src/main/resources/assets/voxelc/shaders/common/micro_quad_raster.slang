@@ -66,14 +66,13 @@ bool evalMicroQuadHomographyPixel(
     return true;
 }
 
-bool evalMicroQuadPixel(
+public bool evalMicroQuadPixel(
     RasterQuad rq,
     int px,
     int py,
-    out float3 p,
     out uint64_t packed)
 {
-    p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
+    let p = float3(float(px) + 0.5, float(py) + 0.5, 1.0);
     packed = EMPTY_VIS_ENTRY;
     if (!testFiveEdges(rq, p))
     {
@@ -89,7 +88,7 @@ bool evalMicroQuadPixel(
     return true;
 }
 
-bool commitMicroQuadPixel(
+public bool commitMicroQuadPixel(
     uint2 coord,
     uint width,
     uint64_t packed,
@@ -117,7 +116,7 @@ bool commitMicroQuadPixel(
     return true;
 }
 
-void recordMicroQuadTiles(
+public void recordMicroQuadTiles(
     int4 pixelRect,
     uint numTilesX,
     bool markGeneral,
@@ -205,9 +204,8 @@ public bool rasterizeMicroQuadOpaque(
     {
         for (int px = pixelRect.x; px <= pixelRect.z; ++px)
         {
-            float3 p;
             uint64_t packed;
-            if (!evalMicroQuadPixel(rq, px, py, p, packed))
+            if (!evalMicroQuadPixel(rq, px, py, packed))
             {
                 continue;
             }
@@ -241,7 +239,8 @@ public float alphaCutoffFromMode(uint mode)
     return 0.0;
 }
 
-bool testMicroQuadCutoutAlpha<TSampler : ITranslucentAlphaSampler>(
+// packedMaskId layout: [15:0]=macroMaskId, [19:16]=spanU-1, [23:20]=spanV-1, [24]=maskUsesSpriteUv.
+public bool testMicroQuadCutoutAlpha<TSampler : ITranslucentAlphaSampler>(
     float3 invH0,
     float3 invH1,
     float3 invH2,
@@ -249,8 +248,7 @@ bool testMicroQuadCutoutAlpha<TSampler : ITranslucentAlphaSampler>(
     float2 uvOrigin,
     float2 uvAxisU,
     float2 uvAxisV,
-    float2 chainTileSpan,
-    uint cutoutMaskId,
+    uint packedMaskId,
     float alphaThreshold,
     StructuredBuffer<MacroMaskHeader> macroMaskHeaders,
     StructuredBuffer<uint> macroMaskWords,
@@ -261,32 +259,50 @@ bool testMicroQuadCutoutAlpha<TSampler : ITranslucentAlphaSampler>(
     float2 duvDx;
     float2 duvDy;
     let rawQuadUv = solveScreenToPlaneUv(invH0, invH1, invH2, pXY, duvDx, duvDy);
-    let isStretched = chainTileSpan.x > 1.0 || chainTileSpan.y > 1.0;
-    let quadUv = isStretched ? frac(rawQuadUv * chainTileSpan) : rawQuadUv;
-    let evalDuvDx = duvDx * chainTileSpan;
-    let evalDuvDy = duvDy * chainTileSpan;
+    let hasTileRepeat = (packedMaskId & 0x00FF0000u) != 0u;
+    let tileSpan = hasTileRepeat
+        ? float2(float(((packedMaskId >> 16u) & 0xFu) + 1u), float(((packedMaskId >> 20u) & 0xFu) + 1u))
+        : float2(1.0, 1.0);
+    let quadUv = hasTileRepeat ? frac(rawQuadUv * tileSpan) : rawQuadUv;
+    let evalDuvDx = duvDx * tileSpan;
+    let evalDuvDy = duvDy * tileSpan;
 
-    let maskResult = testMacroBlockMask(
-        macroMaskHeaders, macroMaskWords, cutoutMaskId, quadUv, evalDuvDx, evalDuvDy);
-    if (maskResult == CUTOUT_MASK_EMPTY)
+    let maskId = packedMaskId & 0xFFFFu;
+    if (maskId != 0u)
     {
-        maskHitInc = 1u;
-        return false;
-    }
-    if (maskResult == CUTOUT_MASK_OPAQUE)
-    {
-        maskHitInc = 1u;
-        return true;
+        let maskUsesSpriteUv = (packedMaskId & 0x01000000u) != 0u;
+        let maskUv = maskUsesSpriteUv
+            ? (uvOrigin + uvAxisU * quadUv.x + uvAxisV * quadUv.y)
+            : quadUv;
+        let maskDx = maskUsesSpriteUv
+            ? (uvAxisU * evalDuvDx.x + uvAxisV * evalDuvDx.y)
+            : evalDuvDx;
+        let maskDy = maskUsesSpriteUv
+            ? (uvAxisU * evalDuvDy.x + uvAxisV * evalDuvDy.y)
+            : evalDuvDy;
+
+        let maskResult = testMacroBlockMask(
+            macroMaskHeaders, macroMaskWords, maskId, maskUv, maskDx, maskDy);
+        if (maskResult == CUTOUT_MASK_EMPTY)
+        {
+            maskHitInc = 1u;
+            return false;
+        }
+        if (maskResult == CUTOUT_MASK_OPAQUE)
+        {
+            maskHitInc = 1u;
+            return true;
+        }
     }
     float2 texUv;
     float2 dtexDx;
     float2 dtexDy;
     evalAffineUvAndDerivs(
-        uvOrigin, uvAxisU, uvAxisV, quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !isStretched);
+        uvOrigin, uvAxisU, uvAxisV, quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy, !hasTileRepeat);
     return albedoSampler.sampleAlphaGrad(quadUv, evalDuvDx, evalDuvDy, texUv, dtexDx, dtexDy) >= alphaThreshold;
 }
 
-void flushMicroCutoutMaskHits(uint maskHits, RWStructuredBuffer<uint> diagCounters)
+public void flushMicroCutoutMaskHits(uint maskHits, RWStructuredBuffer<uint> diagCounters)
 {
     let waveMaskHits = WaveActiveSum(maskHits);
     if (waveMaskHits > 0u && WaveIsFirstLane())
@@ -328,7 +344,6 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : ITranslucentAlphaSampl
 {
     let width = viewportAndTiles.x;
     let numTilesX = viewportAndTiles.z;
-    let chainTileSpan = unpackRasterChainTileSpan(h.rasterFlags);
     let holeFill4 = TFill.kAllowHoleFill ? unpackRasterCutoutHoleFill4(h.rasterFlags) : 0u;
     var wroteAny = false;
     var maskHits = 0u;
@@ -352,7 +367,7 @@ public bool rasterizeMicroQuadCutoutHomography<TSampler : ITranslucentAlphaSampl
             let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && (holeFill4 >= 15u || bayer4x4Index(coord) < holeFill4);
             let passed = bayerFill || testMicroQuadCutoutAlpha(
                 h.invH0, h.invH1, h.invH2, p.xy,
-                uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
+                uvOrigin, uvAxisU, uvAxisV, cutoutMaskId, alphaThreshold,
                 macroMaskHeaders, macroMaskWords, albedoSampler, maskInc);
             maskHits += maskInc;
             if (passed && commitMicroQuadPixel(coord, width, packed, visBuffer))
@@ -414,7 +429,6 @@ public bool rasterizeMicroQuadCutout<TSampler : ITranslucentAlphaSampler, TFill 
 {
     let width = viewportAndTiles.x;
     let numTilesX = viewportAndTiles.z;
-    let chainTileSpan = unpackRasterChainTileSpan(rq.rasterFlags);
     let holeFill4 = TFill.kAllowHoleFill ? unpackRasterCutoutHoleFill4(rq.rasterFlags) : 0u;
     var wroteAny = false;
     var maskHits = 0u;
@@ -423,9 +437,8 @@ public bool rasterizeMicroQuadCutout<TSampler : ITranslucentAlphaSampler, TFill 
     {
         for (int px = pixelRect.x; px <= pixelRect.z; ++px)
         {
-            float3 p;
             uint64_t packed;
-            if (!evalMicroQuadPixel(rq, px, py, p, packed))
+            if (!evalMicroQuadPixel(rq, px, py, packed))
             {
                 continue;
             }
@@ -438,8 +451,8 @@ public bool rasterizeMicroQuadCutout<TSampler : ITranslucentAlphaSampler, TFill 
             uint maskInc = 0u;
             let bayerFill = TFill.kAllowHoleFill && holeFill4 > 0u && (holeFill4 >= 15u || bayer4x4Index(coord) < holeFill4);
             let passed = bayerFill || testMicroQuadCutoutAlpha(
-                rq.invH_row0, rq.invH_row1, rq.invH_row2, p.xy,
-                uvOrigin, uvAxisU, uvAxisV, chainTileSpan, cutoutMaskId, alphaThreshold,
+                rq.invH_row0, rq.invH_row1, rq.invH_row2, float2(float(px) + 0.5, float(py) + 0.5),
+                uvOrigin, uvAxisU, uvAxisV, cutoutMaskId, alphaThreshold,
                 macroMaskHeaders, macroMaskWords, albedoSampler, maskInc);
             maskHits += maskInc;
             if (passed && commitMicroQuadPixel(coord, width, packed, visBuffer))

@@ -398,9 +398,40 @@ public static const uint MAT_CLASS_WATER = 1u;
 public static const uint MAT_CLASS_GLASS = 2u;
 public static const uint MAT_CLASS_FOLIAGE = 3u;
 
+// BSK-on-80B logarithmic survival key constants ([DEC-20261212-01]).
+public static const uint BSK_KEY_PROMINENT_BRIDGE = 254u;
+public static const uint BSK_KEY_ALWAYS_KEEP = 0xFFu;
+public static const float BSK_KEY_TO_LOG2_SCALE = 9.0 / 254.0;
+
+[ForceInline]
+public float decodeBskSurvivalMeters(uint key)
+{
+    return exp2(float(key) * BSK_KEY_TO_LOG2_SCALE);
+}
+
+// Layer-scoped packedMeta[15] decoders:
+//   RENDER_LAYER_OPAQUE      -> Shell-1 canopy backplate (porosity AO + 0.88 * R_live cull)
+//   RENDER_LAYER_CUTOUT      -> Shell-0 volumetric canopy (Bayer holeFill4 + AO on holes)
+//   RENDER_LAYER_TRANSLUCENT -> Way-A solid-alpha sprite/fluid (skip Stage-2 texture tap)
+[ForceInline]
+public bool isGeneralShell1Backplate(GeneralQuad q)
+{
+    return !isGeneralCameraRelative(q)
+        && getGeneralRenderLayer(q) == RENDER_LAYER_OPAQUE
+        && ((q.packedMeta >> 15u) & 0x1u) != 0u;
+}
+
+[ForceInline]
+public bool isGeneralShell0Canopy(GeneralQuad q)
+{
+    return !isGeneralCameraRelative(q)
+        && getGeneralRenderLayer(q) == RENDER_LAYER_CUTOUT
+        && ((q.packedMeta >> 15u) & 0x1u) != 0u;
+}
+
 public bool isGeneralShellPorosityAo(GeneralQuad q)
 {
-    return !isGeneralCameraRelative(q) && ((q.packedMeta >> 15u) & 0x1u) != 0u;
+    return isGeneralShell1Backplate(q);
 }
 
 public uint getMaterialLightEmission(MaterialEntry m)
@@ -578,18 +609,49 @@ public uint getGeneralMaterialId(GeneralQuad q) { return !isGeneralCameraRelativ
 public uint getGeneralTextureSlot(GeneralQuad q) { return isGeneralCameraRelative(q) ? ((q.packedMeta >> 16u) & 0xFFFFu) : 0u; }
 public uint getGeneralOverlayFlags(GeneralQuad q) { return (q.auxFlags >> 16u) & 0xFu; }
 public uint getGeneralWhiteFlashIntensity(GeneralQuad q) { return (q.auxFlags >> 20u) & 0xFu; }
-public uint getGeneralDepthBiasTier(GeneralQuad q) { return (q.auxFlags >> 24u) & 0xFu; }
+public uint getGeneralDepthBiasTier(GeneralQuad q) { return hasBakedVertexLight(q) ? 0u : ((q.auxFlags >> 24u) & 0xFu); }
 
-// Translucent sprites with strictly non-zero alpha carry TRANSLUCENT_NO_ZERO_ALPHA_TAG (1u)
-// in packedLight[15:0] on Stream 1 so raster_translucent Stage 2 can skip UV + texture alpha tests.
+// BSK-on-80B u8 dSurv survival key decoder:
+//   Non-translucent static quads -> packedColor[31:24]
+//   Cardinal translucent quads (dirHint < 6) -> packedLight[31:24]
+//   Non-cardinal translucent / dynamic quads -> 0xFF (always-keep)
+[ForceInline]
+public uint unpackGeneralSurvivalKey(GeneralQuad q)
+{
+    let layer = getGeneralRenderLayer(q);
+    if (layer != RENDER_LAYER_TRANSLUCENT)
+    {
+        return (q.packedColor >> 24u) & 0xFFu;
+    }
+    return (getGeneralNormalDirHint(q) < 6u) ? ((q.packedLight >> 24u) & 0xFFu) : BSK_KEY_ALWAYS_KEEP;
+}
+
+// Cross-band u8 x u8 tileSpan stored in bakedShadeOrAux when !hasBakedVertexLight (Stream 1 & U3 MacroCard16).
+[ForceInline]
+public bool hasGeneralTileRepeat(GeneralQuad q)
+{
+    return !isGeneralCameraRelative(q)
+        && !hasBakedVertexLight(q)
+        && (q.bakedShadeOrAux & 0xFFFFu) != 0u;
+}
+
+[ForceInline]
+public float2 unpackGeneralTileSpan(GeneralQuad q)
+{
+    return hasGeneralTileRepeat(q)
+        ? float2(float(max(q.bakedShadeOrAux & 0xFFu, 1u)), float(max((q.bakedShadeOrAux >> 8u) & 0xFFu, 1u)))
+        : float2(1.0, 1.0);
+}
+
+// Way-A layer-scoped packedMeta[15] on RENDER_LAYER_TRANSLUCENT marks solid-alpha stained glass,
+// ice, portals, and fluids so raster_translucent Stage 2 skips redundant UV + texture alpha taps.
 public bool isGeneralTranslucentOpaqueAlpha(GeneralQuad q)
 {
     return !isGeneralCameraRelative(q)
         && getGeneralRenderLayer(q) == RENDER_LAYER_TRANSLUCENT
         && getGeneralAlphaCutoffMode(q) == ALPHA_CUTOFF_NONE
-        && (hasBakedVertexLight(q) || useGeneralSmoothLightGrid(q))
         && ((q.packedColor >> 24u) & 0xFFu) != 0u
-        && ((q.packedLight & 0xFFFFu) != 0u);
+        && (((q.packedMeta >> 15u) & 0x1u) != 0u);
 }
 
 // --- 2.7 ShadingUniforms (80 Bytes = 5 x vec4, std430 ArrayStride = 80) ---
@@ -724,6 +786,14 @@ public uint decodeCutoutLodFlagsWord(uint tuningParamsW)
     return (tuningParamsW >> 24u) & 0xFFu;
 }
 
+// Decodes canopy solidify far distance (meters) from tuningParams.w[23:16]; falls back to 150 m when < 16.
+[ForceInline]
+public float decodeSolidifyFarMetersWord(uint tuningParamsW)
+{
+    let raw = (tuningParamsW >> 16u) & 0xFFu;
+    return raw >= 16u ? float(raw) : 150.0;
+}
+
 // Decodes live LOD 0 radius R_live (blocks) from tuningParams.w[15:0]; falls back to maxFrustumDist when 0.
 [ForceInline]
 public float decodeLiveLod0RadiusWord(uint tuningParamsW, float fallbackMaxDistBlocks)
@@ -776,6 +846,12 @@ public uint decodeActiveSectionSlotCap(FrameUniforms frame)
 public uint decodeFrameCutoutLodFlags(FrameUniforms frame)
 {
     return decodeCutoutLodFlagsWord(frame.tuningParams.w);
+}
+
+// Canonical FrameUniforms.tuningParams.w canopy solidify far distance (meters) decoder.
+public float decodeFrameSolidifyFarMeters(FrameUniforms frame)
+{
+    return decodeSolidifyFarMetersWord(frame.tuningParams.w);
 }
 
 // Canonical FrameUniforms.tuningParams.w live LOD 0 radius R_live (blocks) decoder.

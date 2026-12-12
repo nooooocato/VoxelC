@@ -100,10 +100,10 @@ final class PhysicalCutoutLodShaderContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(cutoutLod.contains("__exported import common.chain_lod;"),
                 "cutout_lod.slang must re-export common/chain_lod");
-        assertTrue(chainLod.contains("evalSectionLodElevGain(")
+        assertTrue(chainLod.contains("quadCenterXzHash01(")
                         && cutoutLod.contains("shouldCullSubpixelFilament(")
-                        && cutoutLod.contains("resolveActiveGeneralQuadCount("),
-                "chain_lod.slang & cutout_lod.slang must expose U2 filament cull and prefix count helpers");
+                        && cutoutLod.contains("resolveBskActiveQuadCount("),
+                "chain_lod.slang & cutout_lod.slang must expose BSK-on-80B filament cull and prefix count helpers");
         assertFalse(cutoutLod.contains("evalLodProfilePreClip")
                         || cutoutLod.contains("evalLodProfilePostClip")
                         || chainLod.contains("evalChain1dLodStretch"),
@@ -121,8 +121,9 @@ final class PhysicalCutoutLodShaderContractTest {
         assertFalse(quadSetupGeneral.contains("uLodProfiles") || quadSetupGeneral.contains("uStaticGeneralLodSidecars"),
                 "quad_setup_general.slang must NOT bind uLodProfiles or uStaticGeneralLodSidecars");
         assertTrue(quadSetupGeneral.contains("shouldCullSubpixelFilament(")
-                        && quadSetupGeneral.contains("resolveActiveGeneralQuadCount("),
-                "quad_setup_general.slang must invoke shouldCullSubpixelFilament and resolveActiveGeneralQuadCount");
+                        && quadSetupGeneral.contains("resolveBskActiveQuadCount(")
+                        && quadSetupGeneral.contains("unpackGeneralSurvivalKey("),
+                "quad_setup_general.slang must invoke shouldCullSubpixelFilament, resolveBskActiveQuadCount, and BSK survival");
 
         CompiledArtifact debugSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/debug_blit", "debugBlitMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
@@ -217,24 +218,26 @@ final class PhysicalCutoutLodShaderContractTest {
         String v2Types = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(v2Types.contains("public float2 unpackRasterChainTileSpan("),
-                "v2_types.slang must decode 4-bit chain span from RasterQuad.rasterFlags[22:19]");
+        assertTrue(v2Types.contains("public float2 unpackGeneralTileSpan(")
+                        && v2Types.contains("public bool isGeneralTranslucentOpaqueAlpha(")
+                        && v2Types.contains("!hasBakedVertexLight(q)"),
+                "v2_types.slang must decode tileSpan from bakedShadeOrAux, Way-A bit15 translucent, and guard depthBiasTier");
         assertFalse(v2Types.contains("getRasterMaterialId("),
                 "v2_types.slang must retire 0-caller getRasterMaterialId");
 
         String microQuadRaster = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/micro_quad_raster.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(microQuadRaster.contains("unpackRasterChainTileSpan(")
-                        && microQuadRaster.contains("frac(rawQuadUv * chainTileSpan)"),
-                "micro_quad_raster.slang micro-quad cutout must apply frac(rawQuadUv * chainTileSpan) and scaled derivatives");
+        assertTrue(microQuadRaster.contains("frac(rawQuadUv * tileSpan)")
+                        && microQuadRaster.contains("maskUsesSpriteUv"),
+                "micro_quad_raster.slang micro-quad cutout must apply frac(rawQuadUv * tileSpan) and Tier-A maskUsesSpriteUv");
 
         String rasterLarrabee = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_larrabee.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(rasterLarrabee.contains("unpackRasterChainTileSpan(")
-                        && rasterLarrabee.contains("frac(rawQuadUv * chainTileSpan)"),
-                "raster_larrabee.slang must decode chainTileSpan from LDS g_Batch[q].rasterFlags");
+        assertTrue(rasterLarrabee.contains("unpackGeneralTileSpan(")
+                        && rasterLarrabee.contains("frac(rawQuadUv * tileSpan)"),
+                "raster_larrabee.slang must decode tileSpan from GeneralQuad.bakedShadeOrAux");
         assertFalse(rasterLarrabee.contains("inUnitUv")
                         || rasterLarrabee.contains("uStaticGeneralLodSidecars"),
                 "raster_larrabee.slang must drop dead !inUnitUv branch and bind zero extra sidecar SSBO");

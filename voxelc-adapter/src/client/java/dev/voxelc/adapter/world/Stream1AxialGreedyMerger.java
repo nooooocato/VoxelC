@@ -25,6 +25,8 @@ final class Stream1AxialGreedyMerger {
     private static final int CHAIN_CELLS = 16;
     /** Hard per-segment span cap bounding oblique screen AABB bloat (O(L^2)) and Hi-Z occlusion granularity. */
     static final int MAX_CHAIN_SPAN = 4;
+    /** Per-axis span cap for 2D greedy-merged canopy Shell-0/Shell-1 quads to bound holeFill4/Hi-Z granularity. */
+    static final int MAX_CANOPY_MERGE_SPAN = 4;
 
     /**
      * Primitive zero-allocation open-addressed 1D chain grouping table reused via {@link ThreadLocal}.
@@ -173,12 +175,20 @@ final class Stream1AxialGreedyMerger {
             int[] qw = activeSrc.quadWords();
             int qa = seedIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
             int qb = candIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
-            return qw[qa + Stream1SoaBuilder.W_PACKED_META] == qw[qb + Stream1SoaBuilder.W_PACKED_META]
-                    && qw[qa + Stream1SoaBuilder.W_PACKED_COLOR] == qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
-                    && qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT] == qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
-                    && qw[qa + Stream1SoaBuilder.W_BAKED_SHADE] == qw[qb + Stream1SoaBuilder.W_BAKED_SHADE]
-                    && qw[qa + Stream1SoaBuilder.W_AUX_FLAGS] == qw[qb + Stream1SoaBuilder.W_AUX_FLAGS]
-                    && sameUvWords(qw, qa, qb);
+            int metaA = qw[qa + Stream1SoaBuilder.W_PACKED_META];
+            if (metaA != qw[qb + Stream1SoaBuilder.W_PACKED_META]
+                    || qw[qa + Stream1SoaBuilder.W_PACKED_COLOR] != qw[qb + Stream1SoaBuilder.W_PACKED_COLOR]
+                    || qw[qa + Stream1SoaBuilder.W_PACKED_LIGHT] != qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT]
+                    || !sameUvWords(qw, qa, qb)) {
+                return false;
+            }
+            if (!GeneralQuadLayout.hasBakedVertexLight(metaA)) {
+                return qw[qa + Stream1SoaBuilder.W_BAKED_SHADE] == qw[qb + Stream1SoaBuilder.W_BAKED_SHADE]
+                        && qw[qa + Stream1SoaBuilder.W_AUX_FLAGS] == qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
+            }
+            // Baked uniform-shade quads convert to smooth 3x3 LightGrid on merge, so per-cell auxFlags need not match.
+            return GeneralQuadLayout.isShell1Backplate(metaA)
+                    || qw[qa + Stream1SoaBuilder.W_BAKED_SHADE] == qw[qb + Stream1SoaBuilder.W_BAKED_SHADE];
         }
 
         private void acceptAxialRect(int seedIdx, int gu, int gv, int w, int h) {
@@ -186,6 +196,21 @@ final class Stream1AxialGreedyMerger {
                 outSoa.copyEntryFrom(activeSrc, seedIdx);
                 return;
             }
+            int[] qw = activeSrc.quadWords();
+            int qb = seedIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
+            int srcMeta = qw[qb + Stream1SoaBuilder.W_PACKED_META];
+            int maxSpan = GeneralQuadLayout.hasLayerFlag15(srcMeta) ? MAX_CANOPY_MERGE_SPAN : 16;
+            for (int dv = 0; dv < h; dv += maxSpan) {
+                int subH = Math.min(maxSpan, h - dv);
+                for (int du = 0; du < w; du += maxSpan) {
+                    int subW = Math.min(maxSpan, w - du);
+                    emitAxialSubRect(qw, qb, srcMeta, gu + du, gv + dv, subW, subH);
+                }
+            }
+        }
+
+        private void emitAxialSubRect(
+                int[] qw, int qb, int srcMeta, int gu, int gv, int w, int h) {
             int uAxis = (activePlaneKey >>> 13) & 0x3;
             int vAxis = (activePlaneKey >>> 15) & 0x3;
             boolean uPos = (activePlaneKey & (1 << 17)) != 0;
@@ -193,16 +218,19 @@ final class Stream1AxialGreedyMerger {
             float origU = uPos ? gu : (gu + w);
             float origV = vPos ? gv : (gv + h);
 
-            int[] qw = activeSrc.quadWords();
-            int qb = seedIdx * Stream1SoaBuilder.WORDS_PER_QUAD;
-
             float ox = uAxis == 0 ? origU : (vAxis == 0 ? origV : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OX]));
             float oy = uAxis == 1 ? origU : (vAxis == 1 ? origV : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OY]));
             float oz = uAxis == 2 ? origU : (vAxis == 2 ? origV : Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_OZ]));
 
-            int packedMeta = qw[qb + Stream1SoaBuilder.W_PACKED_META];
+            int packedMeta = srcMeta;
             int bakedShadeOrAux = qw[qb + Stream1SoaBuilder.W_BAKED_SHADE];
-            if (!GeneralQuadLayout.hasBakedVertexLight(packedMeta) && bakedShadeOrAux == 0) {
+            int auxFlags = qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
+            if (GeneralQuadLayout.hasBakedVertexLight(packedMeta)) {
+                packedMeta = (packedMeta & ~GeneralQuadLayout.META_HAS_BAKED_VERTEX_LIGHT)
+                        | GeneralQuadLayout.META_USE_SMOOTH_LIGHT_GRID;
+                bakedShadeOrAux = (w & 0xFF) | ((h & 0xFF) << 8);
+                auxFlags = 0;
+            } else if (bakedShadeOrAux == 0) {
                 bakedShadeOrAux = (w & 0xFF) | ((h & 0xFF) << 8);
             }
 
@@ -223,7 +251,7 @@ final class Stream1AxialGreedyMerger {
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VU]),
                     Float.intBitsToFloat(qw[qb + Stream1SoaBuilder.W_UV_AXIS_VV]),
                     bakedShadeOrAux,
-                    qw[qb + Stream1SoaBuilder.W_AUX_FLAGS]);
+                    auxFlags);
         }
     }
 
@@ -722,12 +750,49 @@ final class Stream1AxialGreedyMerger {
                 || GeneralQuadLayout.isCameraRelative(meta)
                 || GeneralQuadLayout.disableDirShade(meta)
                 || GeneralQuadLayout.isStructuralLattice(meta)
-                || GeneralQuadLayout.isEmissiveProtect(meta)
-                || GeneralQuadLayout.hasShellPorosityAo(meta)
-                || GeneralQuadLayout.hasBakedVertexLight(meta)) {
+                || GeneralQuadLayout.isEmissiveProtect(meta)) {
             return false;
         }
-        return qw[qb + Stream1SoaBuilder.W_BAKED_SHADE] == 0;
+        int bakedShade = qw[qb + Stream1SoaBuilder.W_BAKED_SHADE];
+        if (!GeneralQuadLayout.hasBakedVertexLight(meta)) {
+            return bakedShade == 0;
+        }
+        int layer = GeneralQuadLayout.renderLayer(meta);
+        // Restrict baked -> smooth-LightGrid 2D merge strictly to canopy leaves (Shell 0 / Shell 1)
+        // so 1D chains (rails/redstone/vines) stay on mergeChains1D with MAX_CHAIN_SPAN=4, and baked
+        // LAYER_TRANSLUCENT glass never enters raster_translucent's smooth-LightGrid water path.
+        if (layer == GeneralQuadLayout.LAYER_TRANSLUCENT || !GeneralQuadLayout.hasLayerFlag15(meta)) {
+            return false;
+        }
+        int aux = qw[qb + Stream1SoaBuilder.W_AUX_FLAGS];
+        if (aux == 0xFFFFFFFF || (aux & 0x0F0F0F0F) == 0x0F0F0F0F) {
+            return false;
+        }
+        if (!isUniformShadeBytes(bakedShade)) {
+            return false;
+        }
+        if (GeneralQuadLayout.isShell1Backplate(meta)) {
+            return true;
+        }
+        // Preserve Tier-B macro-masks: only clear hasBakedVertexLight on cutout quads when Tier-A materialId > 0
+        // (getMaterialMacroMaskId(mat)) or when no per-quad cutoutMaskId was bound.
+        if (layer == GeneralQuadLayout.LAYER_CUTOUT
+                && GeneralQuadLayout.materialIdOrTexSlot(meta) == 0
+                && (qw[qb + Stream1SoaBuilder.W_PACKED_LIGHT] & 0xFFFF) != 0) {
+            return false;
+        }
+        return matchesUnoccludedCardinalShade(GeneralQuadLayout.normalDirHint(meta), bakedShade & 0xFF);
+    }
+
+    private static boolean matchesUnoccludedCardinalShade(int dirHint, int shadeByte) {
+        int expected = switch (dirHint) {
+            case 2 -> 255;       // UP (+Y): 1.0
+            case 3 -> 128;       // DOWN (-Y): 0.5
+            case 4, 5 -> 204;    // SOUTH/NORTH (+/-Z): 0.8
+            case 0, 1 -> 153;    // EAST/WEST (+/-X): 0.6
+            default -> -1;
+        };
+        return expected >= 0 && Math.abs(shadeByte - expected) <= 2;
     }
 
     private static int unitAxisCode(float x, float y, float z) {

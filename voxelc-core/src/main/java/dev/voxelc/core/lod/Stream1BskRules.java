@@ -18,8 +18,32 @@ import dev.voxelc.core.layout.QuadDirection;
  */
 public final class Stream1BskRules {
 
-    /** Default distinct-color glass inner interface survival distance (50 m; ~48-52 m). */
-    public static final float DEFAULT_DISTINCT_GLASS_INNER_METERS = 50.0f;
+    /** Default distinct-color glass inner interface survival distance (48 m, matching pre-terrain-LOD default.json). */
+    public static final float DEFAULT_DISTINCT_GLASS_INNER_METERS = 48.0f;
+    /** Default BSK survival distance (44 m, matching {@code leaves_shell_2}) for tilted/interior bushy leaf cards. */
+    public static final float DEFAULT_BUSHY_INTERIOR_CARD_METERS = 44.0f;
+
+    private static final float IN_CELL_TOLERANCE = 0.02f;
+    private static final float OUTER_FACE_MIN_POS = 0.80f;
+    private static final float OUTER_FACE_MAX_NEG = 0.20f;
+
+    /**
+     * Resource-pack-agnostic 3D geometric classification of a volumetric canopy quad:
+     * <ul>
+     *   <li>{@link #IN_CELL_CUBE_FACE}: axial face near the unit-cube boundary with all 4 vertices
+     *       inside {@code [0, 1]^3} (safe for {@code Shell 0/1} split and far {@code holeFill4}
+     *       solidification, regardless of whether the pack authored {@code cullface}).</li>
+     *   <li>{@link #PROTRUDING_AXIAL_CARD}: axial outer fringe card extending outside {@code [0, 1]^3}
+     *       (never solidified; finite BSK cull when facing solid/canopy, {@code 0xFF} when facing air).</li>
+     *   <li>{@link #TILTED_OR_INTERIOR_CARD}: non-axial tilted card or mid-cell interior plane
+     *       (never solidified; finite {@code 44 m} BSK distance decimation).</li>
+     * </ul>
+     */
+    public enum CanopyQuadKind {
+        IN_CELL_CUBE_FACE,
+        PROTRUDING_AXIAL_CARD,
+        TILTED_OR_INTERIOR_CARD
+    }
 
     /** Result of strict {@code CUBE_GLASS} face evaluation. */
     public enum GlassFaceDecision {
@@ -277,6 +301,83 @@ public final class Stream1BskRules {
         int nz = z + dir.normalZ();
         boolean crossesBorder = nx < 0 || nx > 15 || ny < 0 || ny > 15 || nz < 0 || nz > 15;
         return crossesBorder && ((residentNeighborMask & (1 << dir.dir())) == 0);
+    }
+
+    /**
+     * Resolves an axial cardinal direction from explicit {@code cardinalHint} or, when omitted
+     * ({@code null}, e.g. non-cullface 3D resource-pack models), directly from the quad's geometric
+     * outward normal {@code (p1 - p0) x (p3 - p0)}.
+     */
+    public static QuadDirection resolveGeometricAxialDirection(
+            QuadDirection cardinalHint,
+            float p0x, float p0y, float p0z,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z) {
+        if (cardinalHint != null) {
+            return cardinalHint;
+        }
+        float euX = p1x - p0x, euY = p1y - p0y, euZ = p1z - p0z;
+        float evX = p3x - p0x, evY = p3y - p0y, evZ = p3z - p0z;
+        float nx = euY * evZ - euZ * evY;
+        float ny = euZ * evX - euX * evZ;
+        float nz = euX * evY - euY * evX;
+        float lenSq = nx * nx + ny * ny + nz * nz;
+        if (lenSq <= 1e-10f) {
+            return null;
+        }
+        float thresh = 0.98f * lenSq;
+        if (nx * nx > thresh) {
+            return nx > 0.0f ? QuadDirection.EAST : QuadDirection.WEST;
+        }
+        if (ny * ny > thresh) {
+            return ny > 0.0f ? QuadDirection.UP : QuadDirection.DOWN;
+        }
+        if (nz * nz > thresh) {
+            return nz > 0.0f ? QuadDirection.SOUTH : QuadDirection.NORTH;
+        }
+        return null;
+    }
+
+    /**
+     * Classifies a volumetric canopy quad purely from its 4 local vertices relative to
+     * {@code (cellX, cellY, cellZ)} and its {@code axialDir} ({@code 0 B} allocation).
+     */
+    public static CanopyQuadKind classifyCanopyQuadKind(
+            int cellX, int cellY, int cellZ,
+            float p0x, float p0y, float p0z,
+            float p1x, float p1y, float p1z,
+            float p3x, float p3y, float p3z,
+            QuadDirection axialDir) {
+        if (axialDir == null) {
+            return CanopyQuadKind.TILTED_OR_INTERIOR_CARD;
+        }
+        float x0 = p0x - cellX, y0 = p0y - cellY, z0 = p0z - cellZ;
+        float x1 = p1x - cellX, y1 = p1y - cellY, z1 = p1z - cellZ;
+        float x3 = p3x - cellX, y3 = p3y - cellY, z3 = p3z - cellZ;
+        float x2 = x1 + x3 - x0, y2 = y1 + y3 - y0, z2 = z1 + z3 - z0;
+
+        float faceCoord = switch (axialDir) {
+            case EAST, WEST -> 0.25f * (x0 + x1 + x2 + x3);
+            case UP, DOWN -> 0.25f * (y0 + y1 + y2 + y3);
+            case SOUTH, NORTH -> 0.25f * (z0 + z1 + z2 + z3);
+        };
+        boolean positiveFace = axialDir == QuadDirection.EAST
+                || axialDir == QuadDirection.UP
+                || axialDir == QuadDirection.SOUTH;
+        boolean nearOuterFace = positiveFace
+                ? (faceCoord >= OUTER_FACE_MIN_POS)
+                : (faceCoord <= OUTER_FACE_MAX_NEG);
+        if (!nearOuterFace) {
+            return CanopyQuadKind.TILTED_OR_INTERIOR_CARD;
+        }
+        boolean inCell = inUnitRange(x0) && inUnitRange(x1) && inUnitRange(x2) && inUnitRange(x3)
+                && inUnitRange(y0) && inUnitRange(y1) && inUnitRange(y2) && inUnitRange(y3)
+                && inUnitRange(z0) && inUnitRange(z1) && inUnitRange(z2) && inUnitRange(z3);
+        return inCell ? CanopyQuadKind.IN_CELL_CUBE_FACE : CanopyQuadKind.PROTRUDING_AXIAL_CARD;
+    }
+
+    private static boolean inUnitRange(float v) {
+        return v >= -IN_CELL_TOLERANCE && v <= (1.0f + IN_CELL_TOLERANCE);
     }
 
     /** Returns {@code true} when a translucent quad should set Way-A {@code packedMeta[15]} solid-alpha skip. */

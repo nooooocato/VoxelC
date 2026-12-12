@@ -73,6 +73,26 @@ final class BlockStateDescriptorBakerTest {
         int leavesId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.OAK_LEAVES.defaultBlockState());
         assertTrue(table.hasFlag(leavesId, BlockStateFlagBit.FOLIAGE_CANOPY));
         assertTrue(table.hasFlag(leavesId, BlockStateFlagBit.CUTOUT));
+        var leavesProfile = assets.blockProfiles().resolve(Blocks.OAK_LEAVES.defaultBlockState());
+        assertEquals(dev.voxelc.adapter.registry.BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL,
+                leavesProfile.streamRoute(), "OAK_LEAVES must route to STREAM1_STATIC_MODEL");
+        assertEquals(dev.voxelc.core.layout.GeneralQuadLayout.LAYER_CUTOUT,
+                leavesProfile.renderLayer(),
+                "OAK_LEAVES BlockRenderProfile must resolve to LAYER_CUTOUT (canOcclude="
+                        + Blocks.OAK_LEAVES.defaultBlockState().canOcclude() + ")");
+        assertTrue(Blocks.OAK_LEAVES.defaultBlockState().isCollisionShapeFullBlock(
+                        net.minecraft.world.level.EmptyBlockGetter.INSTANCE,
+                        net.minecraft.core.BlockPos.ZERO),
+                "OAK_LEAVES must have full collision cube");
+        assertTrue(Blocks.SPRUCE_LEAVES.defaultBlockState().isCollisionShapeFullBlock(
+                        net.minecraft.world.level.EmptyBlockGetter.INSTANCE,
+                        net.minecraft.core.BlockPos.ZERO),
+                "SPRUCE_LEAVES must have full collision cube");
+        assertTrue(Block.shouldRenderFace(
+                        Blocks.OAK_LEAVES.defaultBlockState(),
+                        Blocks.OAK_LEAVES.defaultBlockState(),
+                        net.minecraft.core.Direction.EAST),
+                "OAK_LEAVES -> OAK_LEAVES shouldRenderFace");
 
         int portalId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.NETHER_PORTAL.defaultBlockState());
         assertTrue(table.hasFlag(portalId, BlockStateFlagBit.PORTAL_EMISSIVE));

@@ -21,8 +21,8 @@ public final class CompiledLodPolicyTable {
     public static final float DEFAULT_HOLE_FILL_END_FRACTION = 0.85f;
     /** Default Phase 4b K3b Shell-1 backplate cull fraction ({@code 0.88 * R_live}, strictly after holeFill4). */
     public static final float DEFAULT_SHELL1_CULL_FRACTION = 0.88f;
-    /** Default Phase 4b canopy solidify far distance in meters ({@code tuningParams.w[23:16]}). */
-    public static final float DEFAULT_SOLIDIFY_FAR_METERS = 150.0f;
+    /** Default Phase 4b canopy solidify far distance in meters ({@code tuningParams.w[23:16]}, matching {@code 84c26fc8}). */
+    public static final float DEFAULT_SOLIDIFY_FAR_METERS = 84.0f;
     /** Default live {@code LOD 0} max radius in chunks when opt-in cap is enabled. */
     public static final int DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS = 16;
 

@@ -776,12 +776,12 @@ public uint decodeCutoutLodFlagsWord(uint tuningParamsW)
     return (tuningParamsW >> 24u) & 0xFFu;
 }
 
-// Decodes canopy solidify far distance (meters) from tuningParams.w[23:16]; falls back to 150 m when < 16.
+// Decodes canopy solidify far distance (meters) from tuningParams.w[23:16]; falls back to 84 m when < 16.
 [ForceInline]
 public float decodeSolidifyFarMetersWord(uint tuningParamsW)
 {
     let raw = (tuningParamsW >> 16u) & 0xFFu;
-    return raw >= 16u ? float(raw) : 150.0;
+    return raw >= 16u ? float(raw) : 84.0;
 }
 
 // Decodes live LOD 0 radius R_live (blocks) from tuningParams.w[15:0]; falls back to maxFrustumDist when 0.

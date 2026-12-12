@@ -224,6 +224,66 @@ public final class Stream1QuadEncoder {
     }
 
     /**
+     * Encodes a single volumetric canopy quad directly from {@link Stream1InputQuadBuffer} with
+     * pure-geometry {@code inCellCubeFace} distinction:
+     * <ul>
+     *   <li>{@code inCellCubeFace == true}: assigns cardinal {@code effectiveDir}, enabling
+     *       {@code Shell 0} {@code holeFill4} solidification or {@code Shell 1} {@code LAYER_OPAQUE}
+     *       Early-Z backplate promotion even when the resource pack omitted {@code cullface}.</li>
+     *   <li>{@code inCellCubeFace == false}: preserves {@code LAYER_CUTOUT}, disables
+     *       {@code holeFill4}, tags {@link GeneralQuadLayout#NORMAL_DIR_HINT_VOLUMETRIC_OCT16}, and
+     *       attaches explicit {@code survivalKey} so protruding/tilted bushy leaf cards never turn
+     *       into opaque black boards.</li>
+     * </ul>
+     */
+    public static void encodeCanopyQuadInto(
+            Stream1InputQuadBuffer buf,
+            int qi,
+            QuadDirection effectiveDir,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            int shellDepth,
+            boolean inCellCubeFace,
+            int survivalKey,
+            Stream1QuadList.Builder out,
+            int maxQuads
+    ) {
+        if (out.size() >= maxQuads) {
+            return;
+        }
+        int layer = buf.renderLayer[qi];
+        boolean protectEmissive = emissiveProtect || buf.emissive[qi];
+        int effectiveLayer;
+        QuadDirection encodedHint;
+        boolean layerFlag15;
+        boolean volumetricOct16;
+        if (inCellCubeFace && effectiveDir != null) {
+            boolean porosityAo = (shellDepth == 1) && layer == GeneralQuadLayout.LAYER_CUTOUT;
+            effectiveLayer = porosityAo ? GeneralQuadLayout.LAYER_OPAQUE : layer;
+            boolean shell0Canopy = (shellDepth == 0) && effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT;
+            encodedHint = effectiveDir;
+            layerFlag15 = porosityAo || shell0Canopy;
+            volumetricOct16 = false;
+        } else {
+            effectiveLayer = layer;
+            encodedHint = null;
+            layerFlag15 = false;
+            volumetricOct16 = (effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT);
+        }
+        int effectiveKey = protectEmissive ? BskSurvivalCodec.KEY_ALWAYS_KEEP : survivalKey;
+        out.add(encodeSingleQuad(
+                buf.p0x[qi], buf.p0y[qi], buf.p0z[qi],
+                buf.p1x[qi], buf.p1y[qi], buf.p1z[qi],
+                buf.p3x[qi], buf.p3y[qi], buf.p3z[qi],
+                effectiveLayer, buf.alphaCutoffMode[qi], buf.emissive[qi], encodedHint,
+                buf.packedColor[qi], buf.cutoutMaskId[qi],
+                buf.uvOriginU[qi], buf.uvOriginV[qi],
+                buf.uvAxisUU[qi], buf.uvAxisUV[qi], buf.uvAxisVU[qi], buf.uvAxisVV[qi],
+                buf.bakedShadeWord[qi], buf.bakedLightWord[qi], buf.materialId[qi],
+                structuralLattice, protectEmissive, layerFlag15, volumetricOct16, effectiveKey));
+    }
+
+    /**
      * Encodes selected quads with explicit per-quad {@code BSK-on-80B} {@code u8 dSurv} survival
      * keys and optional Way-A translucent solid-alpha tagging ({@code [DEC-20261212-01]}).
      */

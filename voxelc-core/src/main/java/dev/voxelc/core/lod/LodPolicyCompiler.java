@@ -143,7 +143,7 @@ public final class LodPolicyCompiler {
         }
         float solidifyFarM = spec.solidifyFarMeters();
         if (!Float.isFinite(solidifyFarM) || solidifyFarM < 16.0f || solidifyFarM > 255.0f) {
-            warn(warnings, rejected, "Invalid solidifyFarMeters=" + solidifyFarM + "; reset to 150.0m");
+            warn(warnings, rejected, "Invalid solidifyFarMeters=" + solidifyFarM + "; reset to 84.0m");
             solidifyFarM = CompiledLodPolicyTable.DEFAULT_SOLIDIFY_FAR_METERS;
         }
 

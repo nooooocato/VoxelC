@@ -146,13 +146,13 @@ public final class Stream1LodConfig {
     public static final class Builder {
         private VineRetractionMode vineRetractionMode = VineRetractionMode.PHASE4C_MERGE_TILING;
         private float vineChainMeters = 96.0f;
-        private float crossSecondaryMeters = 44.0f;
-        private float cropPrimaryMeters = 96.0f;
-        private float cropSecondaryMeters = 44.0f;
-        private float fireOuterMeters = 64.0f;
-        private float distinctGlassInnerMeters = 50.0f;
-        private float shell1BackplateMeters = 160.0f;
-        private float solidifyFarMeters = 150.0f;
+        private float crossSecondaryMeters = 52.0f;
+        private float cropPrimaryMeters = 88.0f;
+        private float cropSecondaryMeters = 52.0f;
+        private float fireOuterMeters = 68.0f;
+        private float distinctGlassInnerMeters = 48.0f;
+        private float shell1BackplateMeters = 112.0f;
+        private float solidifyFarMeters = 84.0f;
         private float holeFillStartFraction = 0.72f;
         private float holeFillEndFraction = 0.85f;
         private float shell1CullFraction = 0.88f;

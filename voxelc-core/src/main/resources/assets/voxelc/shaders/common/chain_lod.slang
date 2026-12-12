@@ -66,14 +66,14 @@ public uint evalBand1HoleFill4(
     float distSq,
     float lodFocalGain,
     float liveRadiusBlocks,
-    float solidifyFarMeters = 150.0)
+    float solidifyFarMeters = 84.0)
 {
     let gain = max(lodFocalGain, 1.0e-2);
     let rLive = max(liveRadiusBlocks, 1.0);
     let rClamp = 0.85 * rLive;
     let dEffSq = distSq * rcp(gain * gain);
     let d1 = min(max(solidifyFarMeters, 16.0), rClamp);
-    let d0 = min(40.0, 0.55 * d1);
+    let d0 = min(40.0, 0.45 * d1);
     let opticalT = (d1 <= d0 + 0.01)
         ? (dEffSq >= d1 * d1 ? 1.0 : 0.0)
         : invDistSCurve(dEffSq, d0, d1);

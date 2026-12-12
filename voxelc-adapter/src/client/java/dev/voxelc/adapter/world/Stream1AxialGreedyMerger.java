@@ -23,6 +23,8 @@ final class Stream1AxialGreedyMerger {
     private static final float EPS = 1e-4f;
     private static final float SLICE_EPS = 1e-2f;
     private static final int CHAIN_CELLS = 16;
+    /** Hard per-segment span cap bounding oblique screen AABB bloat (O(L^2)) and Hi-Z occlusion granularity. */
+    static final int MAX_CHAIN_SPAN = 4;
 
     /**
      * Primitive zero-allocation open-addressed 1D chain grouping table reused via {@link ThreadLocal}.
@@ -377,11 +379,16 @@ final class Stream1AxialGreedyMerger {
             while (end < CHAIN_CELLS && groupCells[base + end] >= 0) {
                 end++;
             }
-            int len = end - start;
-            if (len == 1) {
-                out.copyEntryFrom(src, seedIdx);
-            } else {
-                emitMergedChainQuad(qw, seedIdx, start, len, stepAxis, stepOnU, stepPos, out);
+            int segStart = start;
+            while (segStart < end) {
+                int segLen = Math.min(MAX_CHAIN_SPAN, end - segStart);
+                int segSeedIdx = groupCells[base + segStart];
+                if (segLen == 1) {
+                    out.copyEntryFrom(src, segSeedIdx);
+                } else {
+                    emitMergedChainQuad(qw, segSeedIdx, segStart, segLen, stepAxis, stepOnU, stepPos, out);
+                }
+                segStart += segLen;
             }
             c = end;
         }

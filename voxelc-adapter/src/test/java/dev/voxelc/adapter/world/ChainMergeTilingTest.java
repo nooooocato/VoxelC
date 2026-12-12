@@ -111,8 +111,18 @@ final class ChainMergeTilingTest {
 
         assertEquals(10 + 16 + 6 + 8 + 5, quads.size());
         Stream1QuadList merged = Stream1AxialGreedyMerger.merge(Stream1QuadList.of(quads));
-        // 45 input quads collapse into 1 vine + 2 sugarcane planes + 1 bamboo + 1 Z-rail + 1 X-redstone = 6 quads!
-        assertEquals(6, merged.size(), "Expected 45 chain quads to merge into 6 tiled quads");
+        // MAX_CHAIN_SPAN=4 bounds oblique screen AABB & Hi-Z granularity:
+        // 10 vine -> 3 (4+4+2), 16 sugarcane -> 4 (4+4 x 2 planes), 6 bamboo -> 2 (4+2),
+        // 8 Z-rail -> 2 (4+4), 5 X-redstone -> 2 (4 merged + 1 untouched tail) = 13 quads!
+        assertEquals(13, merged.size(), "Expected 45 chain quads to merge into 13 span-capped (<=4) quads");
+
+        for (GeneralQuadLayout.GeneralQuad q : merged.quads()) {
+            if (!GeneralQuadLayout.hasBakedVertexLight(q.packedMeta())) {
+                int span = Math.max(q.bakedShadeOrAux() & 0xFF, (q.bakedShadeOrAux() >>> 8) & 0xFF);
+                assertTrue(span >= 2 && span <= Stream1AxialGreedyMerger.MAX_CHAIN_SPAN,
+                        "Merged 1D chain span must stay within [2.." + Stream1AxialGreedyMerger.MAX_CHAIN_SPAN + "], got " + span);
+            }
+        }
 
         GeneralQuadLayout.GeneralQuad vine = findByOriginX(merged.quads(), 0.0625f);
         assertFalse(GeneralQuadLayout.hasBakedVertexLight(vine.packedMeta()), "Merged chain must clear packedMeta[11]");
@@ -121,7 +131,7 @@ final class ChainMergeTilingTest {
         assertEquals(TIER_A_CUTOUT_MAT_ID, GeneralQuadLayout.materialIdOrTexSlot(vine.packedMeta()),
                 "MaterialId must stay intact for Tier-A getMaterialMacroMaskId(mat)");
         assertEquals(0, vine.auxFlags());
-        assertEquals(10, Math.max(vine.bakedShadeOrAux() & 0xFF, (vine.bakedShadeOrAux() >>> 8) & 0xFF));
+        assertEquals(4, Math.max(vine.bakedShadeOrAux() & 0xFF, (vine.bakedShadeOrAux() >>> 8) & 0xFF));
         assertEquals(1, Math.min(vine.bakedShadeOrAux() & 0xFF, (vine.bakedShadeOrAux() >>> 8) & 0xFF));
 
         GeneralQuadLayout.GeneralQuad sugarA = findByOriginX(merged.quads(), 6.15f);
@@ -131,18 +141,18 @@ final class ChainMergeTilingTest {
                 "45-degree diagonal chain must preserve exact oct16 normal in packedLight[31:16]");
         assertFalse(GeneralQuadLayout.hasBakedVertexLight(sugarA.packedMeta()));
         assertTrue(GeneralQuadLayout.useSmoothLightGrid(sugarA.packedMeta()));
-        assertEquals((1) | (8 << 8), sugarA.bakedShadeOrAux());
-        assertEquals(8.0f, sugarA.edgeVY(), 1e-4f);
+        assertEquals((1) | (4 << 8), sugarA.bakedShadeOrAux());
+        assertEquals(4.0f, sugarA.edgeVY(), 1e-4f);
 
         GeneralQuadLayout.GeneralQuad bamboo = findByOriginX(merged.quads(), 10.25f);
         assertFalse(GeneralQuadLayout.disableDirShade(bamboo.packedMeta()),
                 "Directionally shaded bamboo stalk must keep directional shading enabled");
-        assertEquals(6, Math.max(bamboo.bakedShadeOrAux() & 0xFF, (bamboo.bakedShadeOrAux() >>> 8) & 0xFF));
+        assertEquals(4, Math.max(bamboo.bakedShadeOrAux() & 0xFF, (bamboo.bakedShadeOrAux() >>> 8) & 0xFF));
 
         GeneralQuadLayout.GeneralQuad railZ = findByOriginX(merged.quads(), 12.0f);
-        assertEquals(8, Math.max(railZ.bakedShadeOrAux() & 0xFF, (railZ.bakedShadeOrAux() >>> 8) & 0xFF));
+        assertEquals(4, Math.max(railZ.bakedShadeOrAux() & 0xFF, (railZ.bakedShadeOrAux() >>> 8) & 0xFF));
         GeneralQuadLayout.GeneralQuad redstoneX = findByOriginX(merged.quads(), 1.0f);
-        assertEquals(5, Math.max(redstoneX.bakedShadeOrAux() & 0xFF, (redstoneX.bakedShadeOrAux() >>> 8) & 0xFF));
+        assertEquals(4, Math.max(redstoneX.bakedShadeOrAux() & 0xFF, (redstoneX.bakedShadeOrAux() >>> 8) & 0xFF));
     }
 
     @Test
@@ -150,32 +160,36 @@ final class ChainMergeTilingTest {
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
 
-        // Default Phase 4c mode: 12-block weeping_vines_plant column merges into 2 diagonal 1x12 quads at KEY_ALWAYS_KEEP
+        // Default Phase 4c mode (MAX_CHAIN_SPAN=4): 12-block weeping_vines_plant column merges into 6 diagonal 1x4 quads at KEY_ALWAYS_KEEP
         SubchunkExtractor.ExtractedSection full = SubchunkExtractor.extract(
                 vineColumnSource(12, Stream1LodConfig.DEFAULTS), palette);
-        assertEquals(2, full.stream1Quads().size(),
-                "12-block 2-plane weeping_vines_plant column must merge from 24 quads -> 2 tiled 1x12 quads");
+        assertEquals(6, full.stream1Quads().size(),
+                "12-block 2-plane weeping_vines_plant column must merge from 24 quads -> 6 tiled 1x4 quads (MAX_CHAIN_SPAN=4)");
         for (GeneralQuadLayout.GeneralQuad q : full.stream1Quads()) {
             assertEquals(BskSurvivalCodec.KEY_ALWAYS_KEEP, BskSurvivalCodec.unpackKey(q),
                     "Phase 4c default must preserve 100% full silhouette (0 cell-by-cell shortening) up to 1.0*R_live");
-            assertEquals(12.0f, Math.abs(q.edgeVY()), 1e-4f);
-            assertEquals(1 | (12 << 8), q.bakedShadeOrAux());
+            assertEquals(4.0f, Math.abs(q.edgeVY()), 1e-4f);
+            assertEquals(1 | (4 << 8), q.bakedShadeOrAux());
             assertTrue(GeneralQuadLayout.useSmoothLightGrid(q.packedMeta()));
             assertFalse(GeneralQuadLayout.hasBakedVertexLight(q.packedMeta()));
         }
 
-        // Optional V2_WHOLE_STRAND config: still merges 24 -> 2 quads with uniform finite whole-strand dSurv!
+        // Optional V2_WHOLE_STRAND config: still merges 24 -> 6 quads with uniform finite whole-strand dSurv & shared XZ center!
         Stream1LodConfig wholeStrandCfg = Stream1LodConfig.builder()
                 .vineRetractionMode(Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND)
                 .vineChainMeters(88.0f)
                 .build();
         SubchunkExtractor.ExtractedSection sparse = SubchunkExtractor.extract(
                 vineColumnSource(12, wholeStrandCfg), palette);
-        assertEquals(2, sparse.stream1Quads().size(),
-                "V2_WHOLE_STRAND dense inner strand must still merge cleanly into 2 tiled quads");
+        assertEquals(6, sparse.stream1Quads().size(),
+                "V2_WHOLE_STRAND dense inner strand must merge cleanly into 6 tiled 1x4 quads");
         int expectedKey = BskSurvivalCodec.encodeMeters(88.0f);
         for (GeneralQuadLayout.GeneralQuad q : sparse.stream1Quads()) {
             assertEquals(expectedKey, BskSurvivalCodec.unpackKey(q));
+            assertEquals(4.5f, q.originX() + 0.5f * (q.edgeUX() + q.edgeVX()), 1e-3f,
+                    "All vertical segments must share identical column center X for synchronized XZ hash fade");
+            assertEquals(4.5f, q.originZ() + 0.5f * (q.edgeUZ() + q.edgeVZ()), 1e-3f,
+                    "All vertical segments must share identical column center Z for synchronized XZ hash fade");
         }
     }
 
@@ -226,8 +240,8 @@ final class ChainMergeTilingTest {
         }
 
         Stream1QuadList merged = Stream1AxialGreedyMerger.merge(Stream1QuadList.of(quads));
-        // 4 jittered + (1 merged body + 1 tip) + 3 translucent + 2 AO = 11 quads
-        assertEquals(11, merged.size());
+        // 4 jittered + (2 merged body segments [4+3] + 1 tip) + 3 translucent + 2 AO = 12 quads
+        assertEquals(12, merged.size());
         long translucentSmoothCount = merged.quads().stream()
                 .filter(q -> GeneralQuadLayout.renderLayer(q.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT
                         && GeneralQuadLayout.useSmoothLightGrid(q.packedMeta())
@@ -260,7 +274,7 @@ final class ChainMergeTilingTest {
         Stream1SoaBuilder work = new Stream1SoaBuilder(128);
         work.replaceFrom(template);
         Stream1AxialGreedyMerger.mergeSoa(work);
-        assertEquals(8, work.size(), "8 columns x 12 height must merge 96 -> 8 quads");
+        assertEquals(24, work.size(), "8 columns x 12 height with MAX_CHAIN_SPAN=4 must merge 96 -> 24 quads");
 
         AllocationAssertions.assertZeroAllocations(
                 2_000,

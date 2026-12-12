@@ -20,12 +20,17 @@ public final class Stream1BskRules {
 
     /** Default distinct-color glass inner interface survival distance (48 m, matching pre-terrain-LOD default.json). */
     public static final float DEFAULT_DISTINCT_GLASS_INNER_METERS = 48.0f;
-    /** Default BSK survival distance (44 m, matching {@code leaves_shell_2}) for tilted/interior bushy leaf cards. */
+    /** Default BSK survival distance (44 m, matching {@code leaves_shell_2}) for Shell-2 faces & tilted bushy cards. */
     public static final float DEFAULT_BUSHY_INTERIOR_CARD_METERS = 44.0f;
+    /** Default BSK survival distance (44 m, matching {@code leaves_shell_2.stage1Dist}). */
+    public static final float DEFAULT_SHELL2_METERS = 44.0f;
+    /** Default BSK survival distance (24 m, matching {@code leaves_shell_3.stage1Dist}). */
+    public static final float DEFAULT_SHELL3_METERS = 24.0f;
 
     private static final float IN_CELL_TOLERANCE = 0.02f;
-    private static final float OUTER_FACE_MIN_POS = 0.80f;
-    private static final float OUTER_FACE_MAX_NEG = 0.20f;
+    private static final float AXIAL_SHELL_OVERHANG_TOLERANCE = 0.20f;
+    private static final float OUTER_FACE_MIN_POS = 0.78f;
+    private static final float OUTER_FACE_MAX_NEG = 0.22f;
 
     /**
      * Resource-pack-agnostic 3D geometric classification of a volumetric canopy quad:
@@ -370,14 +375,41 @@ public final class Stream1BskRules {
         if (!nearOuterFace) {
             return CanopyQuadKind.TILTED_OR_INTERIOR_CARD;
         }
-        boolean inCell = inUnitRange(x0) && inUnitRange(x1) && inUnitRange(x2) && inUnitRange(x3)
-                && inUnitRange(y0) && inUnitRange(y1) && inUnitRange(y2) && inUnitRange(y3)
-                && inUnitRange(z0) && inUnitRange(z1) && inUnitRange(z2) && inUnitRange(z3);
-        return inCell ? CanopyQuadKind.IN_CELL_CUBE_FACE : CanopyQuadKind.PROTRUDING_AXIAL_CARD;
+        boolean inCell = inRange(x0, IN_CELL_TOLERANCE) && inRange(x1, IN_CELL_TOLERANCE)
+                && inRange(x2, IN_CELL_TOLERANCE) && inRange(x3, IN_CELL_TOLERANCE)
+                && inRange(y0, IN_CELL_TOLERANCE) && inRange(y1, IN_CELL_TOLERANCE)
+                && inRange(y2, IN_CELL_TOLERANCE) && inRange(y3, IN_CELL_TOLERANCE)
+                && inRange(z0, IN_CELL_TOLERANCE) && inRange(z1, IN_CELL_TOLERANCE)
+                && inRange(z2, IN_CELL_TOLERANCE) && inRange(z3, IN_CELL_TOLERANCE);
+        if (inCell) {
+            return CanopyQuadKind.IN_CELL_CUBE_FACE;
+        }
+        boolean inAxialShellBox = inRange(x0, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(x1, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(x2, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(x3, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(y0, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(y1, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(y2, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(y3, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(z0, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(z1, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(z2, AXIAL_SHELL_OVERHANG_TOLERANCE)
+                && inRange(z3, AXIAL_SHELL_OVERHANG_TOLERANCE);
+        return inAxialShellBox ? CanopyQuadKind.PROTRUDING_AXIAL_CARD : CanopyQuadKind.TILTED_OR_INTERIOR_CARD;
     }
 
-    private static boolean inUnitRange(float v) {
-        return v >= -IN_CELL_TOLERANCE && v <= (1.0f + IN_CELL_TOLERANCE);
+    /**
+     * Returns {@code true} if {@code kind} is one of the 6 axial canopy shell box faces (flush
+     * vanilla cube face, inset face, or slight-overhang {@code [-0.20..1.20]^3} bushy side wall)
+     * that must participate symmetrically across X/Y/Z in the 4-shell inside-out hierarchy.
+     */
+    public static boolean isAxialCanopyShellFace(CanopyQuadKind kind) {
+        return kind == CanopyQuadKind.IN_CELL_CUBE_FACE || kind == CanopyQuadKind.PROTRUDING_AXIAL_CARD;
+    }
+
+    private static boolean inRange(float v, float tol) {
+        return v >= -tol && v <= (1.0f + tol);
     }
 
     /** Returns {@code true} when a translucent quad should set Way-A {@code packedMeta[15]} solid-alpha skip. */

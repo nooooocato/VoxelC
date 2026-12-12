@@ -94,8 +94,10 @@ final class Band1OpticalConvergenceContractTest {
                 StandardCharsets.UTF_8);
         assertTrue(chainLod.contains("evalBand1ClampedEnd(")
                         && chainLod.contains("evalBand1HoleFill4(")
-                        && chainLod.contains("evalLiveDetailFactor("),
-                "chain_lod.slang must expose <= 0.85 * R_live clamped Band-1 transition curves");
+                        && chainLod.contains("evalLiveDetailFactor(")
+                        && chainLod.contains("evalCoherentBlockCell(")
+                        && chainLod.contains("quadBlockHash01("),
+                "chain_lod.slang must expose <= 0.85 * R_live curves, block-coherent cell coord, and 3D block hash");
         assertTrue(chainLod.contains("0.85"),
                 "chain_lod.slang must enforce 0.85 * R_live clamp");
 
@@ -113,9 +115,11 @@ final class Band1OpticalConvergenceContractTest {
                         && setupGeneral.contains("decodeFrameLiveLod0Radius(")
                         && setupGeneral.contains("isGeneralShell0Canopy(gq)")
                         && setupGeneral.contains("isGeneralShell1Backplate(gq)")
+                        && setupGeneral.contains("quadBlockHash01(")
+                        && setupGeneral.contains("invDistSCurve(")
                         && setupGeneral.contains("0.88 * rLive")
                         && setupGeneral.contains("(holeFill4 >= 15u) ? RENDER_LAYER_OPAQUE"),
-                "quad_setup_general.slang must enforce K3b Shell-0 holeFill4, 0.88*R_live Shell-1 cull, and holeFill4==15 opaque flip");
+                "quad_setup_general.slang must enforce K3b inside-out holeFill4, 3D block hash + invDistSCurve culling, 0.88*R_live Shell-1 cull, and holeFill4==15 opaque flip");
 
         CompiledArtifact setupSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/quad_setup_general", "quadSetupGeneralMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

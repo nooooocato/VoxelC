@@ -88,17 +88,21 @@ public final class Stream1LodClassAudit {
                 break;
             }
             int packedMeta = gqBuf.getInt(gqOff + GeneralQuadLayout.OFFSET_PACKED_META);
-            int lodClass = classifyPackedMeta(packedMeta);
+            int packedColor = gqBuf.getInt(gqOff + GeneralQuadLayout.OFFSET_PACKED_COLOR);
+            int lodClass = classifyPackedMeta(packedMeta, packedColor);
             counts[base + lodClass]++;
         }
     }
 
-    private static int classifyPackedMeta(int packedMeta) {
+    private static int classifyPackedMeta(int packedMeta, int packedColor) {
         if (GeneralQuadLayout.hasShellPorosityAo(packedMeta)) {
             return GeneralQuadLayout.CUTOUT_LOD_SHELL_1;
         }
         int layer = GeneralQuadLayout.renderLayer(packedMeta);
         if (layer == GeneralQuadLayout.LAYER_CUTOUT) {
+            if (GeneralQuadLayout.isShell0Canopy(packedMeta) && ((packedColor >>> 24) & 0xFF) < 0xFF) {
+                return GeneralQuadLayout.CUTOUT_LOD_SHELL_1;
+            }
             return GeneralQuadLayout.CUTOUT_LOD_SHELL_0;
         }
         if (layer == GeneralQuadLayout.LAYER_TRANSLUCENT) {

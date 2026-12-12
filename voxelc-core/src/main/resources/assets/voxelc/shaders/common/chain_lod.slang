@@ -38,6 +38,27 @@ public float cutoutLodHash01(uint key)
     return float(h & 0xFFFFu) * (1.0 / 65536.0);
 }
 
+// Coherent 1x1x1 block coordinate inside a 16^3 section so all 6 faces of one block share
+// identical distance and hash during culling, solidification, and zoom restoration.
+[ForceInline]
+public int3 evalCoherentBlockCell(float3 localOrigin, float3 edgeU, float3 edgeV, uint dirHint)
+{
+    let nrm = dirHint < 6u ? buildPlaneBasis(dirHint).normal : float3(0.0, 0.0, 0.0);
+    let innerPos = localOrigin + 0.5 * (edgeU + edgeV) - nrm * 0.25;
+    return clamp(int3(floor(innerPos)), int3(0, 0, 0), int3(15, 15, 15));
+}
+
+// 3D section+block coherent hash eliminating vertical-column striping across Y levels.
+[ForceInline]
+public float quadBlockHash01(uint slot, int3 cell)
+{
+    let key = (slot * 73856093u)
+        ^ (uint(cell.x) * 19349663u)
+        ^ (uint(cell.y) * 83492791u)
+        ^ (uint(cell.z) * 0x9E3779B1u);
+    return cutoutLodHash01(key);
+}
+
 // Camera-invariant quad-center XZ hash shared across vertical vine columns and tall flora.
 [ForceInline]
 public float quadCenterXzHash01(float3 localOrigin, float3 edgeU, float3 edgeV)

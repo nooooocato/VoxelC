@@ -253,19 +253,20 @@ public final class Stream1QuadEncoder {
         }
         int layer = buf.renderLayer[qi];
         boolean protectEmissive = emissiveProtect || buf.emissive[qi];
-        int effectiveLayer;
+        int effectiveLayer = layer;
         QuadDirection encodedHint;
         boolean layerFlag15;
         boolean volumetricOct16;
         if (inCellCubeFace && effectiveDir != null) {
-            boolean porosityAo = (shellDepth == 1) && layer == GeneralQuadLayout.LAYER_CUTOUT;
-            effectiveLayer = porosityAo ? GeneralQuadLayout.LAYER_OPAQUE : layer;
-            boolean shell0Canopy = (shellDepth == 0) && effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT;
+            // Dynamic inside-out 4-shell canopy (matching 在LOD里打转):
+            //   Shell 0 (depth 0, dSurv=0xFF): LAYER_CUTOUT + layerFlag15=1 -> solidifies LAST [38..84m]
+            //   Shell 1 (depth 1, dSurv=112m): LAYER_CUTOUT + layerFlag15=1 -> solidifies FIRST [20..44m],
+            //       un-solidifies cleanly back to crisp cutout up close or under Spyglass zoom!
+            //   Shell 2/3 (depth 2..3): LAYER_CUTOUT + layerFlag15=0 -> crisp interior volume (44m / 24m).
             encodedHint = effectiveDir;
-            layerFlag15 = porosityAo || shell0Canopy;
+            layerFlag15 = (shellDepth <= 1) && (effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT);
             volumetricOct16 = false;
         } else {
-            effectiveLayer = layer;
             encodedHint = null;
             layerFlag15 = false;
             volumetricOct16 = (effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT);

@@ -754,7 +754,7 @@ public final class SubchunkExtractor {
         scratch.coreScratch.computeSwarAndBricks();
         source.onOctantFullOpaque8Computed(scratch.coreScratch.octantFullOpaque8);
         TopologicalQuadClassifier.floodFillExteriorAir(scratch.stream1Scratch);
-        TopologicalQuadClassifier.erodeCanopyTwoShells(scratch.stream1Scratch);
+        TopologicalQuadClassifier.erodeCanopyFourShells(scratch.stream1Scratch);
         PhysicalCutoutLodClassifier.computeVineChainMetrics(
                 vineCore, scratch.vineRankFromTop, scratch.vineBelowCount);
         return solidVoxelCount;

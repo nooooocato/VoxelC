@@ -42,6 +42,8 @@ public final class Stream1SectionScratch {
     final long[] swarNext = new long[SWAR_WORDS];
     final long[] shell0Bits = new long[SWAR_WORDS];
     final long[] shell1Bits = new long[SWAR_WORDS];
+    final long[] shell2Bits = new long[SWAR_WORDS];
+    final long[] shell3Bits = new long[SWAR_WORDS];
 
     /** Creates a reusable {@link Stream1SectionScratch} workspace. */
     public Stream1SectionScratch() {
@@ -59,6 +61,8 @@ public final class Stream1SectionScratch {
         Arrays.fill(exteriorAirBits, 0L);
         Arrays.fill(shell0Bits, 0L);
         Arrays.fill(shell1Bits, 0L);
+        Arrays.fill(shell2Bits, 0L);
+        Arrays.fill(shell3Bits, 0L);
     }
 
     /** Marks cell {@code (x, y, z)} in {@code [-1..16]} as solid/occluding. */

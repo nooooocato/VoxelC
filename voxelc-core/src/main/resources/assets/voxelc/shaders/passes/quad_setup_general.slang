@@ -149,59 +149,68 @@ bool processStream1Quad(
     let isLod0 = rawSecDist >= 0.0;
     let lodFlags = decodeFrameCutoutLodFlags(uFrame);
     let dSurv = unpackGeneralSurvivalKey(gq);
-    if (isLod0
-        && dSurv < BSK_KEY_ALWAYS_KEEP
-        && ((lodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL))
-            == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL)))
+    var holeFill4 = 0u;
+    if (isLod0 && ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) != 0u))
     {
-        if (dSurv == 0u)
-        {
-            return !isPhase2Quad ? false : true;
-        }
-        let dBase = decodeBskSurvivalMeters(dSurv);
-        if (!isPhase2Quad && rawSecDist > dBase)
-        {
-            return false;
-        }
-        let centerCamRel = baseOriginCamRel + 0.5 * (gq.edgeU + gq.edgeV);
-        let quadDist = length(centerCamRel);
+        let blockCell = evalCoherentBlockCell(gq.origin, gq.edgeU, gq.edgeV, dirHint);
+        let blockCenterCamRel = secOrigin + float3(blockCell) + float3(0.5, 0.5, 0.5);
+        let blockDistSq = dot(blockCenterCamRel, blockCenterCamRel);
+        let gain = max(decodeFrameLodFocalGain(uFrame), 1.0e-2);
         let rLive = max(decodeFrameLiveLod0Radius(uFrame), 1.0);
-        let dEff = quadDist * rcp(max(decodeFrameLodFocalGain(uFrame), 1.0e-2));
-        if (isGeneralShell1Backplate(gq))
+        if (dSurv < BSK_KEY_ALWAYS_KEEP
+            && ((lodFlags & CUTOUT_LOD_FLAG_DISTANCE_CULL) != 0u))
         {
-            // K3b: Shell-1 backplate culls strictly after unscaled holeFill4 (0.85 * R_live) at 0.88 * R_live.
-            if (quadDist > 0.88 * rLive || dEff > dBase)
+            if (dSurv == 0u)
             {
-                return true;
+                return !isPhase2Quad ? false : true;
+            }
+            let dBase = decodeBskSurvivalMeters(dSurv);
+            if (!isPhase2Quad && rawSecDist > dBase)
+            {
+                return false;
+            }
+            let dEffSq = blockDistSq * rcp(gain * gain);
+            let isShell1 = isGeneralShell1Backplate(gq) || isGeneralShell0Canopy(gq);
+            let h = quadBlockHash01(slot, blockCell);
+            if (isShell1)
+            {
+                // K3b: Shell-1 culls strictly after unscaled holeFill4 (0.85 * R_live) at 0.88 * R_live,
+                // with perceptual 1/d fade over [0.78 * dMax .. dMax].
+                let rShell1 = 0.88 * rLive;
+                if (blockDistSq > rShell1 * rShell1)
+                {
+                    return true;
+                }
+                let dMax = min(dBase, rShell1);
+                if (h < invDistSCurve(dEffSq, 0.78 * dMax, dMax))
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                let isProminentBridge = (dSurv == BSK_KEY_PROMINENT_BRIDGE);
+                let dMax = min(dBase, isProminentBridge ? rLive : (0.85 * rLive));
+                let fadeStart = (isProminentBridge ? 0.50 : 0.72) * dMax;
+                if (h < invDistSCurve(dEffSq, fadeStart, dMax))
+                {
+                    return true;
+                }
             }
         }
-        else
+
+        // Compute holeFill4 BEFORE preSetupClipQuad so blockDistSq, isLod0, lodFlags, dirHint, dSurv
+        // all die before peak register pressure in preSetupClipQuad/finalizeClipQuadHomography.
+        // Inside-out solidification (matching 在LOD里打转):
+        //   Shell 1 (isGeneralShell0Canopy && dSurv < 0xFF) solidifies FIRST at 0.524 * solidifyFarM (~44m),
+        //   while outermost Shell 0 (dSurv == 0xFF) keeps its fluffy cutout silhouette until solidifyFarM (84m).
+        if ((kEnableTierATextures != 0u) && isGeneralShell0Canopy(gq))
         {
-            let isProminentBridge = (dSurv == BSK_KEY_PROMINENT_BRIDGE);
-            let dMax = min(dBase, isProminentBridge ? rLive : (0.85 * rLive));
-            let fadeStart = (isProminentBridge ? 0.45 : 0.65) * dMax;
-            let h = quadCenterXzHash01(gq.origin, gq.edgeU, gq.edgeV);
-            if (dEff > lerp(fadeStart, dMax, h))
-            {
-                return true;
-            }
+            let baseSolidifyM = decodeFrameSolidifyFarMeters(uFrame);
+            let quadSolidifyM = (dSurv < BSK_KEY_ALWAYS_KEEP) ? (baseSolidifyM * 0.524) : baseSolidifyM;
+            holeFill4 = evalBand1HoleFill4(blockDistSq, gain, rLive, quadSolidifyM);
         }
     }
-
-    // Compute holeFill4 BEFORE preSetupClipQuad so baseOriginCamRel, isLod0, lodFlags, dirHint
-    // all die before peak register pressure in preSetupClipQuad/finalizeClipQuadHomography.
-    // K3a fallback: holeFill4 == 0 whenever Tier-A dilated textures are disabled.
-    let enableHoleFill = (kEnableTierATextures != 0u)
-        && isLod0
-        && isGeneralShell0Canopy(gq)
-        && ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) != 0u);
-    let holeFill4 = enableHoleFill
-        ? evalBand1HoleFill4(
-            dot(baseOriginCamRel, baseOriginCamRel),
-            decodeFrameLodFocalGain(uFrame),
-            decodeFrameLiveLod0Radius(uFrame),
-            decodeFrameSolidifyFarMeters(uFrame))
-        : 0u;
 
     let isTriangle = isGeneralTriangle(gq);
     let pre = preSetupClipQuad(

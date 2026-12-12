@@ -94,7 +94,7 @@ final class SubchunkStream1Baker {
         boolean isVolumetric = hasVolumetricFlag && !disableVolumetric;
         ModelPrototype proto = source.modelPrototype(x, y, z);
         if (isVolumetric || proto == ModelPrototype.CUBE_VOLUMETRIC) {
-            bakeConservativeTwoShellCanopy(
+            bakeFourShellCanopy(
                     stream1Scratch, cfg, x, y, z, cellBuf,
                     structuralLattice, cellEmissivePaired, stream1Builder);
             return;
@@ -161,7 +161,7 @@ final class SubchunkStream1Baker {
                 stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
     }
 
-    private static void bakeConservativeTwoShellCanopy(
+    private static void bakeFourShellCanopy(
             Stream1SectionScratch stream1Scratch,
             Stream1LodConfig cfg,
             int x, int y, int z,
@@ -169,13 +169,14 @@ final class SubchunkStream1Baker {
             boolean structuralLattice,
             boolean emissiveProtect,
             Stream1QuadList.Builder stream1Builder) {
-        int shell = TopologicalQuadClassifier.canopyShellDepth(stream1Scratch, x, y, z);
-        if (shell >= 2) {
+        int cellShell = TopologicalQuadClassifier.canopyFourShellDepth(stream1Scratch, x, y, z);
+        if (cellShell >= 4) {
             return;
         }
         int count = cellBuf.size();
         int shell1Key = BskSurvivalCodec.encodeMeters(cfg.shell1BackplateMeters());
-        int bushyInteriorKey = BskSurvivalCodec.encodeMeters(Stream1BskRules.DEFAULT_BUSHY_INTERIOR_CARD_METERS);
+        int shell2Key = BskSurvivalCodec.encodeMeters(Stream1BskRules.DEFAULT_SHELL2_METERS);
+        int shell3Key = BskSurvivalCodec.encodeMeters(Stream1BskRules.DEFAULT_SHELL3_METERS);
         for (int i = 0; i < count; i++) {
             QuadDirection geoDir = Stream1BskRules.resolveGeometricAxialDirection(
                     cellBuf.cardinalHint(i),
@@ -188,59 +189,62 @@ final class SubchunkStream1Baker {
                     cellBuf.p1x(i), cellBuf.p1y(i), cellBuf.p1z(i),
                     cellBuf.p3x(i), cellBuf.p3y(i), cellBuf.p3z(i),
                     geoDir);
-            if (shell == 0) {
-                if (kind == Stream1BskRules.CanopyQuadKind.IN_CELL_CUBE_FACE) {
-                    int nx = x + geoDir.normalX();
-                    int ny = y + geoDir.normalY();
-                    int nz = z + geoDir.normalZ();
-                    if (TopologicalQuadClassifier.isSolidCell(stream1Scratch, nx, ny, nz)) {
-                        continue;
-                    }
-                    if (TopologicalQuadClassifier.isCanopyCell(stream1Scratch, nx, ny, nz)) {
-                        Stream1QuadEncoder.encodeCanopyQuadInto(
-                                cellBuf, i, geoDir, structuralLattice, emissiveProtect, 1,
-                                true, shell1Key, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                    } else {
-                        Stream1QuadEncoder.encodeCanopyQuadInto(
-                                cellBuf, i, geoDir, structuralLattice, emissiveProtect, 0,
-                                true, BskSurvivalCodec.KEY_ALWAYS_KEEP, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                    }
-                } else if (kind == Stream1BskRules.CanopyQuadKind.PROTRUDING_AXIAL_CARD) {
-                    int nx = x + geoDir.normalX();
-                    int ny = y + geoDir.normalY();
-                    int nz = z + geoDir.normalZ();
-                    int key;
-                    if (TopologicalQuadClassifier.isSolidCell(stream1Scratch, nx, ny, nz)) {
-                        key = bushyInteriorKey;
-                    } else if (TopologicalQuadClassifier.isCanopyCell(stream1Scratch, nx, ny, nz)) {
-                        key = shell1Key;
-                    } else {
-                        key = BskSurvivalCodec.KEY_ALWAYS_KEEP;
-                    }
-                    Stream1QuadEncoder.encodeCanopyQuadInto(
-                            cellBuf, i, null, structuralLattice, emissiveProtect, 0,
-                            false, key, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                } else {
-                    Stream1QuadEncoder.encodeCanopyQuadInto(
-                            cellBuf, i, null, structuralLattice, emissiveProtect, 0,
-                            false, bushyInteriorKey, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                }
-            } else if (kind == Stream1BskRules.CanopyQuadKind.IN_CELL_CUBE_FACE) {
-                // Shell 1: emit only in-cell cube-body backplates facing Shell 0 or rim canopy (VoidHoles == 0).
-                int nx = x + geoDir.normalX();
-                int ny = y + geoDir.normalY();
-                int nz = z + geoDir.normalZ();
-                if (TopologicalQuadClassifier.isSolidCell(stream1Scratch, nx, ny, nz)) {
-                    continue;
-                }
-                if (TopologicalQuadClassifier.isCanopyShell0(stream1Scratch, nx, ny, nz)
-                        || TopologicalQuadClassifier.isRimCanopy(stream1Scratch, nx, ny, nz)) {
-                    Stream1QuadEncoder.encodeCanopyQuadInto(
-                            cellBuf, i, geoDir, structuralLattice, emissiveProtect, 1,
-                            true, shell1Key, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                }
+            if (Stream1BskRules.isAxialCanopyShellFace(kind)) {
+                encodeAxialCanopyFace(
+                        stream1Scratch, cellShell, x, y, z, cellBuf, i, geoDir,
+                        structuralLattice, emissiveProtect,
+                        shell1Key, shell2Key, shell3Key, stream1Builder);
+            } else {
+                // Tilted / mid-cell interior filler cards (e.g. 22.5-deg rotated inside_ns/inside_we):
+                // NEVER solidify; follow 4-shell volume distances (44m on Shell 0..2, 24m on Shell 3).
+                int cardKey = cellShell >= 3 ? shell3Key : shell2Key;
+                Stream1QuadEncoder.encodeCanopyQuadInto(
+                        cellBuf, i, null, structuralLattice, emissiveProtect, cellShell,
+                        false, cardKey, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
             }
         }
+    }
+
+    private static void encodeAxialCanopyFace(
+            Stream1SectionScratch stream1Scratch,
+            int cellShell,
+            int x, int y, int z,
+            Stream1InputQuadBuffer cellBuf,
+            int quadIndex,
+            QuadDirection geoDir,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            int shell1Key,
+            int shell2Key,
+            int shell3Key,
+            Stream1QuadList.Builder stream1Builder) {
+        int nx = x + geoDir.normalX();
+        int ny = y + geoDir.normalY();
+        int nz = z + geoDir.normalZ();
+        if (TopologicalQuadClassifier.isSolidCell(stream1Scratch, nx, ny, nz)) {
+            return;
+        }
+        int faceDepth;
+        if (!TopologicalQuadClassifier.isCanopyCell(stream1Scratch, nx, ny, nz)) {
+            faceDepth = 0;
+        } else {
+            int neighborShell = TopologicalQuadClassifier.isRimCanopy(stream1Scratch, nx, ny, nz)
+                    ? 0
+                    : TopologicalQuadClassifier.canopyFourShellDepth(stream1Scratch, nx, ny, nz);
+            faceDepth = Math.min(cellShell, neighborShell) + 1;
+        }
+        if (faceDepth >= 4) {
+            return;
+        }
+        int survivalKey = switch (faceDepth) {
+            case 0 -> BskSurvivalCodec.KEY_ALWAYS_KEEP;
+            case 1 -> shell1Key;
+            case 2 -> shell2Key;
+            default -> shell3Key;
+        };
+        Stream1QuadEncoder.encodeCanopyQuadInto(
+                cellBuf, quadIndex, geoDir, structuralLattice, emissiveProtect, faceDepth,
+                true, survivalKey, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
     }
 
     private static void bakeStrictCubeGlass(

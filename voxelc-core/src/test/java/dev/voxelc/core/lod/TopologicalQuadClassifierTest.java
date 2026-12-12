@@ -85,4 +85,27 @@ final class TopologicalQuadClassifierTest {
         long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
         assertTrue(elapsedMs < 2_000L, "1500x SWAR flood+erode should finish well under 2s, took " + elapsedMs + "ms");
     }
+
+    @Test
+    void fourShellCanopyErosionAssignsDepthsZeroThroughFourWithStaticCullAtDepthFourPlus() {
+        Stream1SectionScratch scratch = new Stream1SectionScratch();
+        scratch.clear();
+        for (int y = 2; y <= 10; y++) {
+            for (int z = 2; z <= 10; z++) {
+                for (int x = 2; x <= 10; x++) {
+                    scratch.setVolumetricCanopy(x, y, z, false);
+                }
+            }
+        }
+        TopologicalQuadClassifier.erodeCanopyFourShells(scratch);
+        assertEquals(0, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 2, 6, 6));
+        assertEquals(1, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 3, 6, 6));
+        assertEquals(2, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 4, 6, 6));
+        assertEquals(3, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 5, 6, 6));
+        assertEquals(4, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 6, 6, 6));
+        assertEquals(3, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 7, 6, 6));
+        assertEquals(2, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 8, 6, 6));
+        assertEquals(1, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 9, 6, 6));
+        assertEquals(0, TopologicalQuadClassifier.canopyFourShellDepth(scratch, 10, 6, 6));
+    }
 }

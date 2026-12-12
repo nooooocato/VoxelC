@@ -124,6 +124,28 @@ public final class TopologicalQuadClassifier {
         dilateStep(shell1Seeds, invertMask, scratch.shell1Bits);
     }
 
+    /**
+     * Runs conservative 4-shell {@code 18^3} SWAR canopy erosion ({@code Shell 0..3}, static cull
+     * strictly at {@code depth >= 4}) enabling inside-out solidification ({@code Shell 1} at
+     * {@code 44 m} before {@code Shell 0} at {@code 84 m}) while preserving 4-layer close-up volume.
+     */
+    public static void erodeCanopyFourShells(Stream1SectionScratch scratch) {
+        erodeCanopyTwoShells(scratch);
+        long[] canopy = scratch.canopyBits;
+        long[] invertMask = scratch.swarBlocked;
+        for (int w = 0; w < Stream1SectionScratch.SWAR_WORDS; w++) {
+            invertMask[w] = ~canopy[w] | scratch.shell0Bits[w] | scratch.shell1Bits[w]
+                    | RIM_MASK[w] | ~VALID_MASK[w];
+        }
+        dilateStep(scratch.shell1Bits, invertMask, scratch.shell2Bits);
+
+        for (int w = 0; w < Stream1SectionScratch.SWAR_WORDS; w++) {
+            invertMask[w] = ~canopy[w] | scratch.shell0Bits[w] | scratch.shell1Bits[w]
+                    | scratch.shell2Bits[w] | RIM_MASK[w] | ~VALID_MASK[w];
+        }
+        dilateStep(scratch.shell2Bits, invertMask, scratch.shell3Bits);
+    }
+
     /** Returns SWAR conservative 2-shell canopy depth: {@code 0} (Shell 0), {@code 1} (Shell 1), or {@code 2} (culled core). */
     public static int canopyShellDepth(Stream1SectionScratch scratch, int x, int y, int z) {
         int idx = Stream1SectionScratch.paddedIndex(x, y, z);
@@ -137,6 +159,30 @@ public final class TopologicalQuadClassifier {
             return 1;
         }
         return Stream1SectionScratch.isBitSet(scratch.canopyBits, idx) ? 2 : 0;
+    }
+
+    /**
+     * Returns SWAR conservative 4-shell canopy depth: {@code 0..3} (active shells) or {@code 4}
+     * (deep interior core statically culled at {@code 0 m}).
+     */
+    public static int canopyFourShellDepth(Stream1SectionScratch scratch, int x, int y, int z) {
+        int idx = Stream1SectionScratch.paddedIndex(x, y, z);
+        if (idx < 0) {
+            return 0;
+        }
+        if (Stream1SectionScratch.isBitSet(scratch.shell0Bits, idx)) {
+            return 0;
+        }
+        if (Stream1SectionScratch.isBitSet(scratch.shell1Bits, idx)) {
+            return 1;
+        }
+        if (Stream1SectionScratch.isBitSet(scratch.shell2Bits, idx)) {
+            return 2;
+        }
+        if (Stream1SectionScratch.isBitSet(scratch.shell3Bits, idx)) {
+            return 3;
+        }
+        return Stream1SectionScratch.isBitSet(scratch.canopyBits, idx) ? 4 : 0;
     }
 
     /** Returns {@code true} if cell {@code (x, y, z)} is on the {@code 18^3} halo rim and holds canopy. */

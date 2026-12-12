@@ -63,6 +63,42 @@ public final class VclodV5Codec {
         INVALID_HEADER
     }
 
+    /** Reusable mutable header view avoiding per-page {@link PageHeader} allocations on hot IO decode. */
+    public static final class MutablePageHeader {
+        private HeaderStatus status = HeaderStatus.INVALID_HEADER;
+        private int formatVersion;
+        private int geometryEpoch;
+        private long opticalPolicyHash;
+        private int entryCount;
+        private int rawLen;
+        private int crc32;
+
+        public HeaderStatus status() { return status; }
+        public int formatVersion() { return formatVersion; }
+        public int geometryEpoch() { return geometryEpoch; }
+        public long opticalPolicyHash() { return opticalPolicyHash; }
+        public int entryCount() { return entryCount; }
+        public int rawLen() { return rawLen; }
+        public int crc32() { return crc32; }
+        public boolean isUsable() { return status == HeaderStatus.VALID || status == HeaderStatus.STALE_OPTICAL_POLICY; }
+        public boolean isStale() { return status == HeaderStatus.STALE_OPTICAL_POLICY; }
+
+        void set(HeaderStatus status, int formatVersion, int geometryEpoch,
+                long opticalPolicyHash, int entryCount, int rawLen, int crc32) {
+            this.status = status;
+            this.formatVersion = formatVersion;
+            this.geometryEpoch = geometryEpoch;
+            this.opticalPolicyHash = opticalPolicyHash;
+            this.entryCount = entryCount;
+            this.rawLen = rawLen;
+            this.crc32 = crc32;
+        }
+    }
+
+    /** Result of folding 8 child octants' Stream-0 {@code QuadData} into a parent super-node. */
+    public record RolledUpStream0(int[] packedVoxelQuads, int[] biomePalette, short visibilityMask) {
+    }
+
     /** Parsed 28-byte {@code .vclod} v5 page header plus validation status. */
     public record PageHeader(
             HeaderStatus status,
@@ -129,6 +165,15 @@ public final class VclodV5Codec {
         private ByteBuffer biomePaletteDst;
         private int[] liveMatIds = new int[256];
         private final float[] uvScratch = new float[4];
+        private final CRC32 reusableCrc32 = new CRC32();
+        private final MutablePageHeader reusableHeader = new MutablePageHeader();
+        private byte[] utf8Scratch = new byte[256];
+        private static final int MAT_CACHE_CAP = 2048;
+        private static final int MAT_CACHE_MASK = MAT_CACHE_CAP - 1;
+        private final long[] matCacheHash = new long[MAT_CACHE_CAP];
+        private final int[] matCacheMeta = new int[MAT_CACHE_CAP];
+        private final int[] matCacheId = new int[MAT_CACHE_CAP];
+        private VclodCodec.MaterialIdResolver lastMatResolver;
 
         // Parallel metadata arrays for decoded entries in this page (reused across pages, 0 per-tile alloc).
         private long[] entryNodeKeys = new long[256];
@@ -170,6 +215,55 @@ public final class VclodV5Codec {
         public int entryVoxelQuadCount(int i) { return entryVoxelQuadCounts[i]; }
         public int entryGeneralByteOffset(int i) { return entryGeneralByteOffsets[i]; }
         public int entryGeneralQuadCount(int i) { return entryGeneralQuadCounts[i]; }
+        public CRC32 reusableCrc32() { return reusableCrc32; }
+        public MutablePageHeader reusableHeader() { return reusableHeader; }
+
+        int resolveMaterialZeroAlloc(
+                ByteBuffer rawBuf, int strStart, int strLen, byte role, VclodCodec.MaterialIdResolver resolver) {
+            if (resolver != lastMatResolver) {
+                Arrays.fill(matCacheMeta, 0);
+                lastMatResolver = resolver;
+            }
+            long h = 0xcbf29ce484222325L;
+            for (int i = 0; i < strLen; i++) {
+                h ^= (rawBuf.get(strStart + i) & 0xFFL);
+                h *= 0x100000001b3L;
+            }
+            h ^= (role & 0xFFL);
+            h *= 0x100000001b3L;
+            h ^= (h >>> 33);
+            int meta = ((strLen + 1) << 8) | (role & 0xFF);
+            int slot = (int) h & MAT_CACHE_MASK;
+            for (int probe = 0; probe < 16; probe++) {
+                int m = matCacheMeta[slot];
+                if (m == 0) {
+                    if (utf8Scratch.length < strLen) {
+                        utf8Scratch = new byte[Math.max(strLen, utf8Scratch.length * 2)];
+                    }
+                    for (int i = 0; i < strLen; i++) {
+                        utf8Scratch[i] = rawBuf.get(strStart + i);
+                    }
+                    int resolved = Math.max(0, resolver.resolveMaterialId(new VclodCodec.MaterialKey(
+                            new String(utf8Scratch, 0, strLen, StandardCharsets.UTF_8), role)) & 0xFFFF);
+                    matCacheHash[slot] = h;
+                    matCacheMeta[slot] = meta;
+                    matCacheId[slot] = resolved;
+                    return resolved;
+                }
+                if (m == meta && matCacheHash[slot] == h) {
+                    return matCacheId[slot];
+                }
+                slot = (slot + 1) & MAT_CACHE_MASK;
+            }
+            if (utf8Scratch.length < strLen) {
+                utf8Scratch = new byte[Math.max(strLen, utf8Scratch.length * 2)];
+            }
+            for (int i = 0; i < strLen; i++) {
+                utf8Scratch[i] = rawBuf.get(strStart + i);
+            }
+            return Math.max(0, resolver.resolveMaterialId(new VclodCodec.MaterialKey(
+                    new String(utf8Scratch, 0, strLen, StandardCharsets.UTF_8), role)) & 0xFFFF);
+        }
 
         void reset(int entryCount) {
             this.decodedEntryCount = 0;
@@ -259,11 +353,13 @@ public final class VclodV5Codec {
         dst.putInt(offset + 24, crc32);
     }
 
-    /** Parses and validates a 28-byte {@code .vclod} v5 header (hard-dropping {@code geometryEpoch}, soft-serving {@code STALE} on {@code opticalPolicyHash}). */
-    public static PageHeader parseAndValidateHeader(
-            ByteBuffer src, int offset, int expectedGeometryEpoch, long expectedOpticalPolicyHash) {
-        if (src == null || src.limit() - offset < HEADER_BYTES) {
-            return new PageHeader(HeaderStatus.INVALID_HEADER, 0, 0, 0L, 0, 0, 0);
+    /** Parses and validates a 28-byte {@code .vclod} v5 header into {@code out} with zero heap allocations. */
+    public static void parseAndValidateHeaderInto(
+            ByteBuffer src, int offset, int expectedGeometryEpoch, long expectedOpticalPolicyHash,
+            MutablePageHeader out) {
+        if (src == null || src.capacity() - offset < HEADER_BYTES) {
+            out.set(HeaderStatus.INVALID_HEADER, 0, 0, 0L, 0, 0, 0);
+            return;
         }
         ByteOrder prev = src.order();
         src.order(ByteOrder.LITTLE_ENDIAN);
@@ -277,26 +373,48 @@ public final class VclodV5Codec {
             int crc32 = src.getInt(offset + 24);
             if (magic != MAGIC || version != FORMAT_VERSION
                     || entryCount < 0 || rawLen < 8 || rawLen > MAX_RAW_PAGE_BYTES) {
-                return new PageHeader(HeaderStatus.INVALID_HEADER, version, geomEpoch, optHash, entryCount, rawLen, crc32);
+                out.set(HeaderStatus.INVALID_HEADER, version, geomEpoch, optHash, entryCount, rawLen, crc32);
+                return;
             }
             if (geomEpoch != expectedGeometryEpoch) {
-                return new PageHeader(HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, version, geomEpoch, optHash, entryCount, rawLen, crc32);
+                out.set(HeaderStatus.HARD_DROP_GEOMETRY_EPOCH, version, geomEpoch, optHash, entryCount, rawLen, crc32);
+                return;
             }
             HeaderStatus status = (expectedOpticalPolicyHash != 0L && optHash != expectedOpticalPolicyHash)
                     ? HeaderStatus.STALE_OPTICAL_POLICY
                     : HeaderStatus.VALID;
-            return new PageHeader(status, version, geomEpoch, optHash, entryCount, rawLen, crc32);
+            out.set(status, version, geomEpoch, optHash, entryCount, rawLen, crc32);
         } finally {
             src.order(prev);
         }
     }
 
+    /** Parses and validates a 28-byte {@code .vclod} v5 header (hard-dropping {@code geometryEpoch}, soft-serving {@code STALE} on {@code opticalPolicyHash}). */
+    public static PageHeader parseAndValidateHeader(
+            ByteBuffer src, int offset, int expectedGeometryEpoch, long expectedOpticalPolicyHash) {
+        MutablePageHeader tmp = new MutablePageHeader();
+        parseAndValidateHeaderInto(src, offset, expectedGeometryEpoch, expectedOpticalPolicyHash, tmp);
+        return new PageHeader(tmp.status(), tmp.formatVersion(), tmp.geometryEpoch(),
+                tmp.opticalPolicyHash(), tmp.entryCount(), tmp.rawLen(), tmp.crc32());
+    }
+
+    /** Computes standard CRC32 over {@code buf[offset .. offset + len)} with zero heap allocation using {@code crc}. */
+    public static int computeCrc32(ByteBuffer buf, int offset, int len, CRC32 crc) {
+        crc.reset();
+        int prevPos = buf.position();
+        int prevLim = buf.limit();
+        buf.limit(offset + len).position(offset);
+        try {
+            crc.update(buf);
+            return (int) crc.getValue();
+        } finally {
+            buf.limit(prevLim).position(prevPos);
+        }
+    }
+
     /** Computes standard CRC32 over {@code buf[offset .. offset + len)}. */
     public static int computeCrc32(ByteBuffer buf, int offset, int len) {
-        CRC32 crc = new CRC32();
-        ByteBuffer slice = buf.slice(offset, len);
-        crc.update(slice);
-        return (int) crc.getValue();
+        return computeCrc32(buf, offset, len, new CRC32());
     }
 
     /**
@@ -400,8 +518,14 @@ public final class VclodV5Codec {
             raw.putShort(n.visibilityMask());
             raw.putShort(n.minWorldY());
             raw.putShort(n.maxWorldY());
-            raw.putShort((short) (vq.length >>> 1));
-            raw.putShort((short) (mc.length / MacroCard16.INT_STRIDE));
+            int vqCount = vq.length >>> 1;
+            int mcCount = mc.length / MacroCard16.INT_STRIDE;
+            if (vqCount > 0xFFFF || mcCount > 0xFFFF) {
+                throw new IllegalArgumentException(
+                        ".vclod v5 node quad/card count exceeds u16 limit: vq=" + vqCount + ", mc=" + mcCount);
+            }
+            raw.putShort((short) vqCount);
+            raw.putShort((short) mcCount);
             raw.putShort((short) 0); // alignment pad -> exact 24B node header
             for (int w : vq) {
                 raw.putInt(w);
@@ -478,90 +602,219 @@ public final class VclodV5Codec {
             OffHeapPageDecodeScratch dst) {
         Objects.requireNonNull(dst, "dst");
         VclodCodec.MaterialIdResolver resolver = idResolver != null ? idResolver : VclodCodec.IDENTITY_ID_RESOLVER;
-        ByteBuffer buf = rawBuf.slice(rawOffset, rawLen).order(ByteOrder.LITTLE_ENDIAN);
-        dst.reset(entryCount);
+        ByteOrder prevOrder = rawBuf.order();
+        rawBuf.order(ByteOrder.LITTLE_ENDIAN);
+        try {
+            int pos = rawOffset;
+            int end = rawOffset + rawLen;
+            dst.reset(entryCount);
 
-        int palCount = buf.getInt();
-        if (palCount <= 0 || palCount > MAX_PAGE_PALETTE_ENTRIES) {
-            throw new IllegalArgumentException("Invalid .vclod v5 material palette count: " + palCount);
-        }
-        dst.ensureMatCapacity(palCount);
-        for (int p = 0; p < palCount; p++) {
-            int strLen = buf.getShort() & 0xFFFF;
-            byte[] strBytes = new byte[strLen];
-            buf.get(strBytes);
-            byte role = buf.get();
-            if (p == 0 && strLen == 0) {
-                dst.liveMatIds[0] = 0;
-            } else {
-                int resolved = resolver.resolveMaterialId(new VclodCodec.MaterialKey(
-                        new String(strBytes, StandardCharsets.UTF_8), role));
-                dst.liveMatIds[p] = Math.max(0, resolved & 0xFFFF);
+            int palCount = rawBuf.getInt(pos);
+            pos += 4;
+            if (palCount <= 0 || palCount > MAX_PAGE_PALETTE_ENTRIES) {
+                throw new IllegalArgumentException("Invalid .vclod v5 material palette count: " + palCount);
             }
-        }
-
-        int biomeCount = buf.getInt();
-        if (biomeCount <= 0 || biomeCount > BiomePaletteInterner.MAX_ENTRIES) {
-            throw new IllegalArgumentException("Invalid .vclod v5 biomePalette count: " + biomeCount);
-        }
-        dst.biomePaletteCount = biomeCount;
-        for (int b = 0; b < biomeCount; b++) {
-            dst.biomePaletteDst.putInt(buf.getInt());
-        }
-        dst.biomePaletteDst.flip();
-
-        for (int i = 0; i < entryCount; i++) {
-            long nk = buf.getLong();
-            byte lod = buf.get();
-            byte fullOp8 = buf.get();
-            byte uniLight = buf.get();
-            buf.get(); // flags
-            short visMask = buf.getShort();
-            short minY = buf.getShort();
-            short maxY = buf.getShort();
-            int vqCount = buf.getShort() & 0xFFFF;
-            int mcCount = buf.getShort() & 0xFFFF;
-            buf.getShort(); // pad
-
-            int vByteOff = dst.voxelQuadDst.position();
-            dst.ensureVoxelCapacity(vByteOff + vqCount * QuadData.BYTE_SIZE);
-            for (int q = 0; q < vqCount; q++) {
-                dst.voxelQuadDst.putInt(buf.getInt());
-                int w1 = buf.getInt();
-                int palIdx = w1 & 0xFFFF;
-                int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
-                dst.voxelQuadDst.putInt((w1 & 0xFFFF0000) | (liveMat & 0xFFFF));
+            dst.ensureMatCapacity(palCount);
+            for (int p = 0; p < palCount; p++) {
+                int strLen = rawBuf.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int strStart = pos;
+                pos += strLen;
+                byte role = rawBuf.get(pos++);
+                if (p == 0 && strLen == 0) {
+                    dst.liveMatIds[0] = 0;
+                } else {
+                    dst.liveMatIds[p] = dst.resolveMaterialZeroAlloc(rawBuf, strStart, strLen, role, resolver);
+                }
             }
 
-            int gByteOff = dst.generalQuadDst.position();
-            dst.ensureGeneralCapacity(gByteOff + mcCount * GeneralQuadLayout.BYTE_SIZE);
-            for (int c = 0; c < mcCount; c++) {
-                int w0 = buf.getInt();
-                int w1 = buf.getInt();
-                int w2 = buf.getInt();
-                int w3 = buf.getInt();
-                int palIdx = MacroCard16.unpackRegionMatIdx12(w1);
-                int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
-                MacroCard16.expandCardToGeneralQuadBuffer(
-                        w0, w1, w2, w3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
+            int biomeCount = rawBuf.getInt(pos);
+            pos += 4;
+            if (biomeCount <= 0 || biomeCount > BiomePaletteInterner.MAX_ENTRIES) {
+                throw new IllegalArgumentException("Invalid .vclod v5 biomePalette count: " + biomeCount);
             }
+            dst.biomePaletteCount = biomeCount;
+            for (int b = 0; b < biomeCount; b++) {
+                dst.biomePaletteDst.putInt(rawBuf.getInt(pos));
+                pos += 4;
+            }
+            dst.biomePaletteDst.flip();
 
-            dst.entryNodeKeys[i] = nk;
-            dst.entryLods[i] = lod;
-            dst.entryFullOpaque8[i] = fullOp8;
-            dst.entryUniformLight[i] = uniLight;
-            dst.entryVisMasks[i] = visMask;
-            dst.entryMinY[i] = minY;
-            dst.entryMaxY[i] = maxY;
-            dst.entryVoxelByteOffsets[i] = vByteOff;
-            dst.entryVoxelQuadCounts[i] = vqCount;
-            dst.entryGeneralByteOffsets[i] = gByteOff;
-            dst.entryGeneralQuadCounts[i] = mcCount;
-            dst.decodedEntryCount = i + 1;
+            for (int i = 0; i < entryCount; i++) {
+                if (pos + NODE_HEADER_BYTES > end) {
+                    throw new IllegalArgumentException("Truncated .vclod v5 node header at entry " + i);
+                }
+                long nk = rawBuf.getLong(pos);
+                byte lod = rawBuf.get(pos + 8);
+                byte fullOp8 = rawBuf.get(pos + 9);
+                byte uniLight = rawBuf.get(pos + 10);
+                short visMask = rawBuf.getShort(pos + 12);
+                short minY = rawBuf.getShort(pos + 14);
+                short maxY = rawBuf.getShort(pos + 16);
+                int vqCount = rawBuf.getShort(pos + 18) & 0xFFFF;
+                int mcCount = rawBuf.getShort(pos + 20) & 0xFFFF;
+                pos += NODE_HEADER_BYTES;
+
+                int vByteOff = dst.voxelQuadDst.position();
+                dst.ensureVoxelCapacity(vByteOff + vqCount * QuadData.BYTE_SIZE);
+                for (int q = 0; q < vqCount; q++) {
+                    dst.voxelQuadDst.putInt(rawBuf.getInt(pos));
+                    int w1 = rawBuf.getInt(pos + 4);
+                    pos += 8;
+                    int palIdx = w1 & 0xFFFF;
+                    int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
+                    dst.voxelQuadDst.putInt((w1 & 0xFFFF0000) | (liveMat & 0xFFFF));
+                }
+
+                int gByteOff = dst.generalQuadDst.position();
+                dst.ensureGeneralCapacity(gByteOff + mcCount * GeneralQuadLayout.BYTE_SIZE);
+                for (int c = 0; c < mcCount; c++) {
+                    int w0 = rawBuf.getInt(pos);
+                    int w1 = rawBuf.getInt(pos + 4);
+                    int w2 = rawBuf.getInt(pos + 8);
+                    int w3 = rawBuf.getInt(pos + 12);
+                    pos += 16;
+                    int palIdx = MacroCard16.unpackRegionMatIdx12(w1);
+                    int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
+                    MacroCard16.expandCardToGeneralQuadBuffer(
+                            w0, w1, w2, w3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
+                }
+
+                dst.entryNodeKeys[i] = nk;
+                dst.entryLods[i] = lod;
+                dst.entryFullOpaque8[i] = fullOp8;
+                dst.entryUniformLight[i] = uniLight;
+                dst.entryVisMasks[i] = visMask;
+                dst.entryMinY[i] = minY;
+                dst.entryMaxY[i] = maxY;
+                dst.entryVoxelByteOffsets[i] = vByteOff;
+                dst.entryVoxelQuadCounts[i] = vqCount;
+                dst.entryGeneralByteOffsets[i] = gByteOff;
+                dst.entryGeneralQuadCounts[i] = mcCount;
+                dst.decodedEntryCount = i + 1;
+            }
+            dst.voxelQuadDst.flip();
+            dst.generalQuadDst.flip();
+            return entryCount;
+        } finally {
+            rawBuf.order(prevOrder);
         }
-        dst.voxelQuadDst.flip();
-        dst.generalQuadDst.flip();
-        return entryCount;
+    }
+
+    /**
+     * Real {@code 2×2×2} Stream-0 voxel rollup across up to 8 child octants ({@code oct = (oy<<2)|(oz<<1)|ox})
+     * into a parent {@code LOD 2..4} {@code 16×16×16} super-node via {@link MacroSectionMesher}:
+     * projects every child octant's Stream-0 quads (plus fully-opaque collapsed child octants) into the
+     * parent {@code 8×8×8} octant, preserves skyline {@code topDrop4}, {@code MAX} emissive light, and
+     * re-interns a unified quantized {@code BiomePalette}.
+     */
+    public static RolledUpStream0 rollupStream0Quads2x2x2(PageNodeEntry[] childOctants8, int parentLod) {
+        if (childOctants8 == null || childOctants8.length != 8) {
+            return new RolledUpStream0(new int[0], new int[]{0xFFFFFFFF}, (short) 0);
+        }
+        int clampedLod = Math.clamp(parentLod, 2, 4);
+        MacroCellAggregator.MacroCellGridSoa parentGrid = new MacroCellAggregator.MacroCellGridSoa(4096);
+        parentGrid.reset(clampedLod, 16, 1 << clampedLod);
+        int fallbackSolidMat = 1;
+        for (PageNodeEntry child : childOctants8) {
+            if (child != null && child.packedVoxelQuads().length >= 2) {
+                int m = child.packedVoxelQuads()[1] & 0xFFFF;
+                if (m > 0) {
+                    fallbackSolidMat = m;
+                    break;
+                }
+            }
+        }
+        for (int oct = 0; oct < 8; oct++) {
+            PageNodeEntry child = childOctants8[oct];
+            if (child == null) {
+                continue;
+            }
+            int ox = (oct & 1) << 3;
+            int oz = ((oct >>> 1) & 1) << 3;
+            int oy = ((oct >>> 2) & 1) << 3;
+            int[] vq = child.packedVoxelQuads();
+            int[] pal = child.localBiomePalette();
+            if (vq.length < 2 && (child.nodeFullOpaque8() & 0xFF) == 0xFF) {
+                for (int ly = 0; ly < 8; ly++) {
+                    for (int lz = 0; lz < 8; lz++) {
+                        for (int lx = 0; lx < 8; lx++) {
+                            int idx = parentGrid.index(ox + lx, oy + ly, oz + lz);
+                            parentGrid.setCell(idx, MacroCellAggregator.FLAG_SOLID,
+                                    fallbackSolidMat, fallbackSolidMat, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+                                    0, 0, 0, 0, 1.0f, 0.0f, 1.0f, 1.0f);
+                        }
+                    }
+                }
+                continue;
+            }
+            int childLight = child.uniformLight() & 0xFF;
+            int childEmit = childLight & 0xF;
+            float childSkyVis = ((childLight >>> 4) & 0xF) / 15.0f;
+            for (int q = 0; q + 1 < vq.length; q += 2) {
+                int w0 = vq[q];
+                int w1 = vq[q + 1];
+                int cx0 = w0 & 0xF;
+                int cy0 = (w0 >>> 4) & 0xF;
+                int cz0 = (w0 >>> 8) & 0xF;
+                int w = ((w0 >>> 12) & 0xF) + 1;
+                int h = ((w0 >>> 16) & 0xF) + 1;
+                int dir = (w0 >>> 20) & 0x7;
+                boolean biomeTint = (w0 & QuadData.FLAG_BIOME_TINT) != 0;
+                int matId = w1 & 0xFFFF;
+                boolean floraSplat = (w1 & QuadData.FLAG_FLORA_SPLAT) != 0 && dir == 2;
+                int topDrop4 = (w1 >>> QuadData.TOP_DROP4_SHIFT) & QuadData.TOP_DROP4_MASK;
+                int porosityAo = (w1 >>> QuadData.POROSITY_AO2_SHIFT) & QuadData.POROSITY_AO2_MASK;
+                int biomeIdx = (w1 >>> 24) & 0xFF;
+                int argb = (biomeIdx > 0 && biomeIdx < pal.length) ? pal[biomeIdx] : 0xFFFFFFFF;
+                boolean isFluid = (w1 & QuadData.FLAG_FLUID_INSET) != 0;
+
+                int spanX = (dir == 0 || dir == 1) ? 1 : w;
+                int spanY = (dir == 2 || dir == 3) ? 1 : h;
+                int spanZ = (dir == 0 || dir == 1) ? w : ((dir == 2 || dir == 3) ? h : 1);
+                int maxX = Math.min(16, cx0 + spanX);
+                int maxY = Math.min(16, cy0 + spanY);
+                int maxZ = Math.min(16, cz0 + spanZ);
+                for (int cy = cy0; cy < maxY; cy++) {
+                    int py = oy + (cy >>> 1);
+                    // Preserve upper-half skyline height: child in top half keeps topDrop4/2, lower half shifts down.
+                    int scaledDrop = ((cy & 1) == 1) ? (topDrop4 >>> 1) : Math.min(15, 8 + (topDrop4 >>> 1));
+                    for (int cz = cz0; cz < maxZ; cz++) {
+                        int pz = oz + (cz >>> 1);
+                        for (int cx = cx0; cx < maxX; cx++) {
+                            int px = ox + (cx >>> 1);
+                            int idx = parentGrid.index(px, py, pz);
+                            int prevFlags = parentGrid.flags[idx];
+                            int flags = prevFlags | MacroCellAggregator.FLAG_SOLID
+                                    | (biomeTint ? (dir == 2 ? MacroCellAggregator.FLAG_TOP_TINTED : MacroCellAggregator.FLAG_SIDE_TINTED) : 0)
+                                    | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0)
+                                    | (isFluid ? MacroCellAggregator.FLAG_FLUID : 0);
+                            if (prevFlags == 0) {
+                                parentGrid.setCell(idx, flags, matId, matId, argb, argb, argb,
+                                        porosityAo, childEmit, scaledDrop, 0, 1.0f, childSkyVis, 1.0f, 1.0f);
+                            } else {
+                                parentGrid.flags[idx] = (short) flags;
+                                if (dir == 2) {
+                                    parentGrid.topMat[idx] = matId;
+                                    parentGrid.topArgb[idx] = argb;
+                                } else {
+                                    parentGrid.sideMat[idx] = matId;
+                                    parentGrid.sideArgb[idx] = argb;
+                                }
+                                parentGrid.topDrop4[idx] = (byte) Math.min(parentGrid.topDrop4[idx] & 0xFF, scaledDrop);
+                                parentGrid.emittedLight[idx] = (byte) Math.max(parentGrid.emittedLight[idx] & 0xFF, childEmit);
+                                parentGrid.porosityAo[idx] = (byte) Math.max(parentGrid.porosityAo[idx] & 0xFF, porosityAo);
+                                parentGrid.skyVis[idx] = Math.max(parentGrid.skyVis[idx], childSkyVis);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        MacroVoxelDownsampler.DownsampledSection meshed =
+                MacroSectionMesher.emitMacroSectionSoa(clampedLod, parentGrid, null, null, null);
+        int[] trimmedPalette = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
+        return new RolledUpStream0(meshed.packedVoxelQuads(), trimmedPalette, meshed.visibilityMask());
     }
 
     /**

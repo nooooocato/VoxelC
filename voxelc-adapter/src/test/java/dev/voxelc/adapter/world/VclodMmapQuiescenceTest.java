@@ -130,6 +130,44 @@ final class VclodMmapQuiescenceTest {
             VclodPyramidDiskStore.PageLoadOutcome l4 = reader.loadPageIntoOffHeapScratch(
                     4, 3, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
             assertTrue(l4.hit() && l4.generalQuadBytes() == 0, "Rolled-up LOD 4 must be 100% Stream 0 (0 MacroCard16)");
+
+            // 4. Zero-Java-heap steady-state FFM off-heap load verification via MutablePageLoadOutcome.
+            VclodPyramidDiskStore.MutablePageLoadOutcome reusableOut = new VclodPyramidDiskStore.MutablePageLoadOutcome();
+            for (int w = 0; w < 6; w++) {
+                assertTrue(reader.loadPageIntoOffHeapScratch(
+                        2, 3, 0, VclodCodec.IDENTITY_ID_RESOLVER, null, reusableOut));
+            }
+            com.sun.management.ThreadMXBean tmx =
+                    (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+            if (tmx.isThreadAllocatedMemorySupported() && tmx.isThreadAllocatedMemoryEnabled()) {
+                long tid = Thread.currentThread().threadId();
+                long before = tmx.getThreadAllocatedBytes(tid);
+                for (int r = 0; r < 10; r++) {
+                    assertTrue(reader.loadPageIntoOffHeapScratch(
+                            2, 3, 0, VclodCodec.IDENTITY_ID_RESOLVER, null, reusableOut));
+                }
+                long after = tmx.getThreadAllocatedBytes(tid);
+                assertEquals(0L, after - before,
+                        "Steady-state FFM off-heap page load must allocate strictly 0 B on Java heap");
+            }
+        }
+
+        // 5. Segment remount with a truncated/skipped lower-ID file must not overwrite higher-ID segment or OOB.
+        Path remountDir = tempDir.resolve("remount_safe");
+        java.nio.file.Files.createDirectories(remountDir);
+        java.nio.file.Files.write(remountDir.resolve("pack_0000.vclod5"), new byte[8]); // skipped (< header)
+        try (VclodPyramidDiskStore s1 = new VclodPyramidDiskStore(
+                remountDir, 64L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 777L)) {
+            assertTrue(s1.writePage(1, 0, 0, 0, 0, samplePageNodes(0, 0), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
+        }
+        // Reopen with larger segmentSizeBytes (128 KiB > 64 KiB existing file) and write until rollover.
+        try (VclodPyramidDiskStore s2 = new VclodPyramidDiskStore(
+                remountDir, 128L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 777L)) {
+            assertTrue(s2.hasPage(1, 0, 0), "Existing pack_0001.vclod5 page must survive remount");
+            for (int i = 1; i <= 120; i++) {
+                assertTrue(s2.writePage(1, i, 0, i * 16, 0, samplePageNodes(i, 0), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
+            }
+            assertTrue(s2.hasPage(1, 0, 0), "Higher segment rollover must never overwrite pack_0001.vclod5");
         }
     }
 }

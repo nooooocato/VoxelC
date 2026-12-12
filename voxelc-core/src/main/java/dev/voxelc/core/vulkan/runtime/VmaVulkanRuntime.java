@@ -128,6 +128,7 @@ public final class VmaVulkanRuntime
     private GpuBuffer fallbackStorageBuffer;
     private GpuBuffer sectionVisibleBitsBuffer;
     private GpuBuffer[] sectionVisibleReadbackRing;
+    private ByteBuffer[] sectionVisibleReadbackViews;
     private boolean closed;
 
     /** Creates a {@link VmaVulkanRuntime} backed by the given LWJGL {@link VkDevice}. */
@@ -299,30 +300,38 @@ public final class VmaVulkanRuntime
         ensureOpen();
         if (sectionVisibleReadbackRing == null) {
             sectionVisibleReadbackRing = new GpuBuffer[BAR_RING_SLOTS];
+            sectionVisibleReadbackViews = new ByteBuffer[BAR_RING_SLOTS];
             for (int i = 0; i < BAR_RING_SLOTS; i++) {
                 sectionVisibleReadbackRing[i] = createHostReadbackBuffer(SECTION_VISIBLE_BITS_BYTES);
                 VulkanDebugUtils.nameBuffer(
                         device, sectionVisibleReadbackRing[i].buffer(), "sectionVisibleReadback[" + i + "]");
+                if (sectionVisibleReadbackRing[i].mappedPtr() != 0L) {
+                    sectionVisibleReadbackViews[i] = MemoryUtil.memByteBuffer(
+                                    sectionVisibleReadbackRing[i].mappedPtr(), SECTION_VISIBLE_BITS_BYTES)
+                            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                }
             }
         }
         return sectionVisibleReadbackRing[Math.floorMod(ringSlot, BAR_RING_SLOTS)];
     }
 
     /**
-     * Invalidates host caches and returns a little-endian direct {@link ByteBuffer} view over the
-     * host-visible readback ring slot for {@code uSectionVisibleBits}, or {@code null} if unallocated.
+     * Invalidates host caches and returns a cached little-endian direct {@link ByteBuffer} view over the
+     * host-visible readback ring slot for {@code uSectionVisibleBits} (zero per-frame heap allocation).
      */
     public ByteBuffer mapSectionVisibleReadback(int ringSlot) {
         if (closed || sectionVisibleReadbackRing == null) {
             return null;
         }
-        GpuBuffer buf = sectionVisibleReadbackRing[Math.floorMod(ringSlot, BAR_RING_SLOTS)];
-        if (buf == null || buf.mappedPtr() == 0L) {
+        int idx = Math.floorMod(ringSlot, BAR_RING_SLOTS);
+        GpuBuffer buf = sectionVisibleReadbackRing[idx];
+        ByteBuffer view = sectionVisibleReadbackViews != null ? sectionVisibleReadbackViews[idx] : null;
+        if (buf == null || view == null) {
             return null;
         }
         Vma.vmaInvalidateAllocation(allocator, buf.allocation(), 0L, buf.byteSize());
-        return MemoryUtil.memByteBuffer(buf.mappedPtr(), (int) buf.byteSize())
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        view.position(0).limit((int) buf.byteSize());
+        return view;
     }
 
     /** @return active {@code sectionOrder} buffer. */
@@ -973,6 +982,7 @@ public final class VmaVulkanRuntime
                 destroyBuffer(rb);
             }
             sectionVisibleReadbackRing = null;
+            sectionVisibleReadbackViews = null;
         }
     }
 

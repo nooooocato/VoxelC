@@ -764,11 +764,11 @@ public final class CowSectionStreamDriver {
             }
             if (diskCache != null && (needLod1Archive || needLod2Archive)) {
                 long now = System.nanoTime();
-                if (needLod1Archive && lod1.quadCount() > 0 && lod1.generalQuads().isEmpty()) {
+                if (needLod1Archive && lod1.quadCount() > 0) {
                     diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);
                 }
                 MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
-                if (needLod2Archive && lod2 != null && lod2.quadCount() > 0 && lod2.generalQuads().isEmpty()) {
+                if (needLod2Archive && lod2 != null && lod2.quadCount() > 0) {
                     diskCache.putDownsampledSection(sectionKey, lod2, lod2.visibilityMask(), lod2.uniformLight(), now);
                 }
             }
@@ -783,7 +783,7 @@ public final class CowSectionStreamDriver {
         }
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
-        if (diskCache != null && downsampled.quadCount() > 0 && downsampled.generalQuads().isEmpty()) {
+        if (diskCache != null && downsampled.quadCount() > 0) {
             diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
         }
         return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);

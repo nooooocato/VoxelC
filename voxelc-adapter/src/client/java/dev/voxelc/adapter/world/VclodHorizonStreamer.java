@@ -383,6 +383,15 @@ public final class VclodHorizonStreamer {
         byte targetLod = (byte) Math.clamp(
                 clipmapLodManager.selectSectionLod(cx, colTopSy, cz, -1),
                 1, clampedMaxLod);
+        // Pick ONE uniform fallback LOD for the entire column when budget is exhausted and targetLod misses,
+        // preventing mixed-LOD patchwork within the same (cx, cz) column.
+        byte columnLookupLod = targetLod;
+        if (!hasUnloadCaptureBudgetRemaining() && clampedMaxLod > 1) {
+            int ramCount = diskCache.collectLoadedColumnBestLodEntries(cx, cz, targetLod, clampedMaxLod, columnScratch);
+            if (ramCount > 0) {
+                columnLookupLod = columnScratch.getFirst().lodLevel();
+            }
+        }
         for (int i = sectionCount - 1; i >= 0; i--) {
             int sy = levelMinSecY + i;
             boolean hasExistingSlot = residentPredicate.isResident(cx, sy, cz);
@@ -403,10 +412,8 @@ public final class VclodHorizonStreamer {
                 preservedResidentMask |= sectionBit(sy);
                 continue;
             }
-            VclodCodec.RegionEntry ramCached = diskCache.findSectionInRam(vclodKey, targetLod);
-            if (ramCached == null && clampedMaxLod > 1) {
-                ramCached = diskCache.findNearestLodSection(vclodKey, targetLod, clampedMaxLod);
-            }
+            // Enforce strict column-uniform LOD on unload (never mix per-section fallback LODs in one column).
+            VclodCodec.RegionEntry ramCached = diskCache.findSectionInRam(vclodKey, columnLookupLod);
             if (ramCached != null) {
                 if (terrainCoordinator.queuedCount() >= terrainCoordinator.maxQueuedSections() - 8) {
                     if (hasExistingSlot) {

@@ -158,15 +158,16 @@ final class LodIntegrityAuditor {
             return false;
         }
         double dx = (sx * 16.0 + 8.0) - camX;
-        double dy = (sy * 16.0 + 8.0) - camY;
         double dz = (sz * 16.0 + 8.0) - camZ;
-        double dist3d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        // Match ClipmapLodManager.selectLodWithHysteresis 2D XZ cylindrical ring selection so high-altitude
+        // flight (Y=400) does not falsely flag valid LOD 1 ground columns beneath the camera as ring mismatches.
+        double ringDist = Math.hypot(dx, dz);
 
         // If actualLod >= 2, its inner boundary is ringRadii[actualLod - 1].
         // Being strictly inside (innerRadius - margin) proves it failed to upgrade when flying closer.
         if (actualLod >= 2 && (actualLod - 1) < ringRadii.length) {
             double innerBound = ringRadii[actualLod - 1] - RING_HYSTERESIS_MARGIN_BLOCKS;
-            if (innerBound > 0.0 && dist3d < innerBound) {
+            if (innerBound > 0.0 && ringDist < innerBound) {
                 return true;
             }
         }
@@ -174,7 +175,7 @@ final class LodIntegrityAuditor {
         // Being strictly beyond (outerRadius + margin) proves it failed to downgrade when flying farther.
         if (actualLod < capLod && actualLod < ringRadii.length) {
             double outerBound = ringRadii[actualLod] + RING_HYSTERESIS_MARGIN_BLOCKS;
-            if (dist3d > outerBound) {
+            if (ringDist > outerBound) {
                 return true;
             }
         }

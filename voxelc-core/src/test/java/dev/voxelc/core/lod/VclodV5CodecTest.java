@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -108,5 +109,56 @@ final class VclodV5CodecTest {
         GeneralQuadLayout.GeneralQuad expanded = MacroCard16.readGeneralQuad(scratch.generalQuadBuffer(), 0);
         assertEquals(22, GeneralQuadLayout.materialId(expanded.packedMeta()));
         assertEquals(1, (expanded.auxFlags() >>> 24) & 0xF);
+
+        // 3. Steady-state zero-Java-heap off-heap decode verification via ThreadMXBean.
+        com.sun.management.ThreadMXBean tmx =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        if (tmx.isThreadAllocatedMemorySupported() && tmx.isThreadAllocatedMemoryEnabled()) {
+            // Warm up cache + JIT.
+            for (int w = 0; w < 8; w++) {
+                VclodV5Codec.decodeRawPageIntoOffHeap(
+                        rawDirect, 0, rawLen, 2, VclodCodec.IDENTITY_ID_RESOLVER, null, scratch);
+                VclodV5Codec.computeCrc32(rawDirect, 0, rawLen, scratch.reusableCrc32());
+            }
+            long tid = Thread.currentThread().threadId();
+            long before = tmx.getThreadAllocatedBytes(tid);
+            for (int r = 0; r < 10; r++) {
+                VclodV5Codec.computeCrc32(rawDirect, 0, rawLen, scratch.reusableCrc32());
+                VclodV5Codec.decodeRawPageIntoOffHeap(
+                        rawDirect, 0, rawLen, 2, VclodCodec.IDENTITY_ID_RESOLVER, null, scratch);
+            }
+            long after = tmx.getThreadAllocatedBytes(tid);
+            assertEquals(0L, after - before,
+                    "Steady-state off-heap .vclod v5 decode + CRC32 must allocate strictly 0 B on Java heap");
+        }
+    }
+
+    @Test
+    void rollupStream0Quads2x2x2FoldsAllEightChildOctantsNotJustRepresentative() {
+        VclodV5Codec.PageNodeEntry[] kids = new VclodV5Codec.PageNodeEntry[8];
+        // Place distinct solid top quads in octant 0 (ox=0,oy=0,oz=0) and octant 7 (ox=1,oy=1,oz=1).
+        QuadData q0 = new QuadData(2, 2, 2, 2, 2, QuadDirection.UP, 3, 3, 3, 3, false, 11, false, 0, false, 0);
+        QuadData q7 = new QuadData(4, 4, 4, 2, 2, QuadDirection.UP, 3, 3, 3, 3, false, 22, false, 0, false, 0);
+        kids[0] = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(1, 0, 0, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 0, (short) 31,
+                new int[]{q0.packWord0(), q0.packWord1()}, new int[0], new int[]{0xFFFFFFFF});
+        kids[7] = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(1, 2, 2, 2), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 32, (short) 63,
+                new int[]{q7.packWord0(), q7.packWord1()}, new int[0], new int[]{0xFFFFFFFF});
+
+        VclodV5Codec.RolledUpStream0 rolled = VclodV5Codec.rollupStream0Quads2x2x2(kids, 2);
+        int[] vq = rolled.packedVoxelQuads();
+        boolean sawMat11 = false;
+        boolean sawMat22 = false;
+        for (int i = 0; i + 1 < vq.length; i += 2) {
+            int mat = vq[i + 1] & 0xFFFF;
+            if (mat == 11) sawMat11 = true;
+            if (mat == 22) sawMat22 = true;
+        }
+        assertTrue(sawMat11 && sawMat22,
+                "2x2x2 Stream-0 rollup must preserve geometry from all occupied child octants (saw 11="
+                        + sawMat11 + ", 22=" + sawMat22 + ")");
     }
 }

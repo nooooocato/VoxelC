@@ -545,22 +545,23 @@ public final class WorldStreamingScheduler {
         return selectTargetLod(dist3dBlocks, dist3dBlocks, currentLod);
     }
 
-    /** Selects target Clipmap LOD {@code [0..3]} from horizontal XZ distance and 3D distance in blocks. */
+    /** Selects target Clipmap LOD {@code [0..4]} from horizontal XZ distance and 3D distance in blocks. */
     public byte selectTargetLod(double horizDistBlocks, double dist3dBlocks, int currentLod) {
         LodRingSelector selector = lodRingSelector;
         if (selector != null) {
             return (byte) Math.clamp(
-                    selector.selectLodWithHysteresis(horizDistBlocks, dist3dBlocks, currentLod), 0, 3);
+                    selector.selectLodWithHysteresis(horizDistBlocks, dist3dBlocks, currentLod), 0, 4);
         }
         if (horizDistBlocks <= lodRingRadiiBlocks[0]) {
             return 0;
         }
-        for (int lod = 1; lod < 3; lod++) {
+        int maxFallback = Math.min(4, lodRingRadiiBlocks.length - 1);
+        for (int lod = 1; lod < maxFallback; lod++) {
             if (horizDistBlocks <= lodRingRadiiBlocks[lod]) {
                 return (byte) lod;
             }
         }
-        return 3;
+        return (byte) maxFallback;
     }
 
     private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {

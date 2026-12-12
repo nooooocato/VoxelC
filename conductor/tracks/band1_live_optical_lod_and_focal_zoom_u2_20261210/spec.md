@@ -32,7 +32,7 @@ With `Track U1` guaranteeing a watertight `1 m` live terrain floor (`[0..RD]`) a
      - **`K3b` (`LodPolicyCompiler` Invariant)**: Enforce `holeFill4` (`0.72..0.85 × R_live`) strictly before Shell-1 `solidify` (`0.88 × R_live`) in `LodPolicyCompiler`.
    - **Glass, Vines, Plants, Fire & Water**:
      - **`CUBE_GLASS` (FM-1a)**: Strict full-cube same-class glass/ice/slime/honey performs `0 m` static culling on same-`BlockState` inner walls, and `~48–52 m` cardinal inner-wall culling between distinct-color blocks.
-     - **Vines (V1 Default / V2 Config)**: Rainforest vines default to anchor-retracting V1 from bottom to top (`key_k = D_chain * (1 - 0.6 * k / N)` on `d_xz` + shared column hash); V2 whole-strand retraction remains available via config.
+     - **Vines & 1D Chains (Phase 4c CPU Static Merge-Tiling — Superseding Phase 4b Cell-by-Cell V1 Retraction)**: Replace cell-by-cell shortening (`key_k`) in **Phase 4c** by merging vertical/horizontal `L >= 2` 1D chains (hanging vines, weeping/twisting vines, sugarcane, coplanar bamboo, and straight rails/redstone) on CPU using `!hasBakedVertexLight + useSmoothLightGrid + u8×u8 tileSpan` (preserving full silhouette length, smooth `3×3` B-spline `LightGrid` lighting, native `1 m` sprite tiling, and whole-strand sparse fade on dense inner jungle strands at `+0` VGPR / `+0 B` VRAM).
      - **Progressive Plane Ranks & Cell-Level Emissive Pairing**: Cross planes (`2 -> 1 -> 0`), crops (`4 -> 2 -> 0`), and fire (`5 -> 2`). Cell-level emissive lifetime pairing (`firefly_bush` / lantern / torch) is decoupled from `!q.shade` and `ALPHA_CUTOFF_0_1` so emissive silhouettes never vanish prematurely.
      - **`FLUID_TRANSLUCENT` & `STRUCTURAL_LATTICE`**: `FLUID_TRANSLUCENT` (cardinal `dirHint < 6` encodes `u8 dSurv` in `packedLight[31:24]`), `STRUCTURAL_LATTICE` exempt from micro-culling.
 3. **Physical V3 Heuristic & `64 MiB` Sidecar Retirement (`Law 5` Zero Bonsai)**:
@@ -62,7 +62,7 @@ With `Track U1` guaranteeing a watertight `1 m` live terrain floor (`[0..RD]`) a
 
 ---
 
-## 3. Phase 4b: `BSK-on-80B` Unified Stream-1 Optical/Topological LOD Redesign
+## 3. Phase 4b & Phase 4c: `BSK-on-80B` Unified Stream-1 Optical/Topological LOD & 1D Chain Merge-Tiling
 1. **Binary Encoding (`+0 B` VRAM on `80 B GeneralQuad`, Zero ShaderPack ABI Break)**:
    - **Survival Key (`u8 dSurv`, 255-level logarithmic)**: Non-translucent static quads store `u8 dSurv` in `packedColor.A` (`0xFF` = infinite / always-keep); cardinal translucent quads (`TRANSLUCENT && dirHint < 6`) store `u8 dSurv` in `packedLight[31:24]`.
    - **Layer-Scoped Flag (`packedMeta[15]`)**: Isolated by render layer — `RENDER_LAYER_OPAQUE` interprets bit 15 as Shell-1 backplate; `RENDER_LAYER_CUTOUT` interprets bit 15 as Shell-0 canopy `holeFill4`; `RENDER_LAYER_TRANSLUCENT` (`Way A`, CPU-set from `MaterialEntry.hasNoZeroAlpha` in `v2_types:585`) marks solid-alpha stained glass/ice/portals to skip Stage-2 texture taps (`RT 88/95 +0`).
@@ -73,7 +73,10 @@ With `Track U1` guaranteeing a watertight `1 m` live terrain floor (`[0..RD]`) a
    - **Register-Lifetime & Sign-Bit Zero-Reg Gate**: Keep `secMinDistEff` dead at the `QUAD_SETUP_GENERAL` early-break (avoiding the `+5` register lifetime trap) and encode `LOD >= 1` in the sign bit (`g_SecMinDistEff < 0`, `abs()` = effDist) gating both `gtid == 0` and per-quad clamp -> verified `72 sm_75 (+0) / 75 sm_70 (-2 vs HEAD)` in 4-pass `spirv-val + ptxas`, with `+0` registers across all other 3 passes.
    - **Smooth Fade & Layer Flip**: Quad-center XZ hash (`origin + 0.5 * (eU + eV)`) drives dithered fade-out; `holeFill4 == 15 -> effectiveLayer = RENDER_LAYER_OPAQUE`.
    - **Spyglass & Monotonic `kMicro`**: Unscaled Spyglass frontier clamps `holeFill4` to `0.72..0.85 × R_live` strictly before Shell-1 (`0.88 × R_live`); `S_micro = (f_y * kMicro) / epsPx` preserves strict monotonicity.
-3. **Provisional Performance Baselines (`Lane-4` 1440p GTX 1070)**:
+3. **Phase 4c: CPU Static 1D-Chain Merge-Tiling (`+0 B` VRAM, `+0` VGPRs)**:
+   - **Why CPU Static vs Old GPU Dynamic Stretch**: Reclaiming the retired `64 MiB` sidecar and keeping `QUAD_SETUP_GENERAL <= 48` live VGPRs forbids GPU dynamic `stride=2/4` stretching (`evalChain1dLodStretch`, which also blurred stretched textures); instead, reuse the pipeline's existing `!hasBakedVertexLight && useSmoothLightGrid` (`packedMeta[6]=1, packedMeta[11]=0`) path + Phase 4b's `u8 × u8 tileSpan` (`bakedShadeOrAux[15:0]`) in `general_shading` / `RMC` / `RLC`.
+   - **Scope & Optical Guarantees**: Merge coplanar axial and 45° diagonal `L >= 2` chains (hanging vines, weeping/twisting vines, sugarcane, coplanar bamboo columns, and straight horizontal rails/redstone) into single `1 × H` / `W × 1` quads with `3×3` B-spline smooth `LightGrid` illumination (`0` `raster_translucent` water-detection collision since `CUTOUT` never enters Bin 1), sprite-keyed `MacroMask` lookup (`getMaterialMacroMaskId(mat)`), and whole-strand `dSurv` survival (`0` cell-by-cell shortening, `5×–16×` quad reduction).
+4. **Provisional Performance Baselines (`Lane-4` 1440p GTX 1070)**:
    - `[PROVISIONAL]` `QUAD_SETUP_GENERAL <= 48` live VGPRs (`<= 72 sm_61/sm_75 / <= 75 sm_70 ptxas`), `BLIT_GENERAL <= 56` live (`<= 64 sm_61 / 62 sm_75 / 61 sm_70 ptxas`), `RASTER_TRANSLUCENT <= 64` live (`<= 94 sm_61 / 88 sm_75 / 95 sm_70 ptxas`), `BLIT_VOXEL <= 56` live (`<= 76 ptxas`), `0 B LocalMem`, `0/0` spills; forest/plains `1% low` within `<= 3%` regression floor vs `U2a` (target positive FPS gain), `rtVoxelCP99Ms <= 1.5 ms`, `0 B` steady-state heap allocation in `Stream1SectionScratch` + counting sort.
 
 ---

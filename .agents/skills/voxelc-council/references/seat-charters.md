@@ -10,7 +10,7 @@ Call `swarm(action="models", all=True)` first and match against the live catalog
 | **`solver-pragmatic`** | Whole-Brain (Default) | `Neon` — **Extra** *(or `High`)* | `Carbon High` -> `Claude Opus High` | Grounded cross-layer builder: cleanest design reusing existing codebase/libs with verified byte/ISA/complexity bounds. |
 | **`solver-ambitious`** | Whole-Brain (Default) | `Claude Opus` — **High** | `Neon Extra` -> `Carbon High` | Cross-family 10× premise-challenger: looks for whole layers to delete, fuse, or co-design across Java + Slang + I/O. |
 | **`red-team`** | Whole-Brain (Default) | `Carbon` — **High** | `Neon High` -> `Claude Opus High` | Empirical falsifier: writes counterexample scripts and probes scheduling/eviction failures, silicon/cross-vendor cliffs, pacing/GC/PCIe spikes, lifecycle chaos, and Player UX / ShaderPack lock-in. |
-| **`scribe`** | All (Phase 5) | `Hydrogen` — **High** *(or `Medium`)* | `Hydrogen` (any) -> `Neon Low` | Fast, quota-efficient executor for `conductor/decisions/**` archival, `ACTIVE.md` updates, and confirmed track handoffs. |
+| **`scribe`** | All (Phase 5) | `Hydrogen` — **High** *(or `Medium`)* | `Hydrogen` (any) -> `Neon Low` | Fast, quota-efficient executor for `conductor/decisions/**` archival, `ACTIVE.md` updates, and confirmed track `spec.md` writes (paired with `plan.md`). |
 
 *Optional Specialist Gear Profiles (`Focused` / `Deep-5`):* `arch-agent` (`Carbon High`), `ds-algo` (`Neon High/Extra`), `gpu-math` (`Neon Extra/High`), `host-perf` (`Claude Opus High/Med`), `product-dx` (`Claude Opus Med/High`).
 
@@ -198,5 +198,6 @@ Use `<COMMON_WORKER_RULES>` + `<VOXELC_FULLSTACK_CHECKLIST>` (passing `<SCRATCH_
   Permitted Write Paths ONLY: `./conductor/decisions/**`, user-approved 1-line promotions in `./conductor/architecture-paradigms.md`, and (only if explicitly listed below) `./conductor/tracks/<TRACK_ID>/**`. Touch zero other files.
   Read and follow `<METABOLISM_PROTOCOL_PATH>` (default: `.agents/skills/voxelc-council/references/metabolism-protocol.md`) to execute ONLY these user-confirmed actions in a single pass:
   <APPROVED_LEDGER_AND_TRACK_ACTIONS>
-  Report exact files created/updated in `<= 15` lines, then stop.
+  Track Parity Rule: Only when writing a track's `spec.md`, update its paired `plan.md` in the same pass if revised `FR-*`, budgets, or gates affect tasks/verification (and sync `metadata.json` if `governing_decisions` changed); never rewrite `[x]` milestones or `[checkpoint: <sha>]` phase history.
+  Report exact files created/updated (and `spec.md` <-> `plan.md` parity if a track was written) in `<= 15` lines, then stop.
   ~~~

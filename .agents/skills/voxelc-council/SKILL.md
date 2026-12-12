@@ -106,6 +106,6 @@ Answer simple terminology/restatement questions directly. Route **new derivation
 
 ### Phase 5 — 3-Tier Decision Metabolism, Integrity Check & Clean Shutdown
 
-1. **One-Pass Pre-Scribe Confirmation**: Confirm flagged `[DEC-*]` archival/merges and any target `spec.md` and `plan.md` sync in one concise question before spawning `scribe`.
-2. **Lazy-Load & Execute**: Read [references/metabolism-protocol.md](references/metabolism-protocol.md) now, then spawn `scribe` (`Hydrogen High`/`Medium`) with `<METABOLISM_PROTOCOL_PATH>` to execute ONLY user-confirmed writes (Tier 1 CI-graduated 1-liners, Tier 2 `ACTIVE.md <= 15` entries, Tier 3 confirmed track `spec.md` and `plan.md`).
+1. **One-Pass Pre-Scribe Confirmation**: Confirm flagged `[DEC-*]` archival/merges and any target `spec.md` writes (paired with `plan.md` updates when tasks/gates change, plus `metadata.json` `governing_decisions` if altered) in one concise question before spawning `scribe`.
+2. **Lazy-Load & Execute**: Read [references/metabolism-protocol.md](references/metabolism-protocol.md) now, then spawn `scribe` (`Hydrogen High`/`Medium`) with `<METABOLISM_PROTOCOL_PATH>` to execute ONLY user-confirmed writes (Tier 1 CI-graduated 1-liners, Tier 2 `ACTIVE.md <= 15` entries, Tier 3 confirmed track `spec.md` writes paired with `plan.md` tasks/gates without rewriting `[x]`/`[checkpoint]` history).
 3. **Integrity & Shutdown**: Run read-only `git status --short` to verify zero stray edits outside approved `./conductor/**` paths, then `kill` ALL swarm workers so zero members remain active or parked.

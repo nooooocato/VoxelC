@@ -111,17 +111,66 @@ final class VineRetractionAndEmissivePairingTest {
     }
 
     @Test
-    void cellEmissivePairingProtectsWholeCellAndDecouplesFromUnshadedAndAlphaCutoff() {
-        // Firefly bush: 1 non-emissive foliage cross quad (ALPHA_CUTOFF_0_5) + 1 glowing firefly quad
+    void cellEmissivePairingProtectsTrueLightSourcesAndRoutesFireflyBushToGrassCrossLod() {
+        // Firefly bush (cross_emissive): 4 foliage cross quads + 4 coplanar emissive firefly quads (stateLight=2 < 4).
         Stream1InputQuadBuffer fireflyBush = new Stream1InputQuadBuffer(16);
-        fireflyBush.addWithCutoff(0f, 0f, 0f, 1f, 0f, 1f, 0f, 1f, 0f,
-                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_5, false, null,
-                0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
-        fireflyBush.addWithCutoff(0.2f, 0.2f, 0.2f, 0.8f, 0.2f, 0.8f, 0.2f, 0.8f, 0.2f,
-                GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.ALPHA_CUTOFF_0_1, true, null,
-                0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
-        assertTrue(Stream1BskRules.resolveCellEmissivePaired(false, 2, fireflyBush),
-                "Any intrinsically emissive quad in the cell must pair the entire cell");
+        // Plane 0 foliage front/back + Plane 1 foliage front/back
+        fireflyBush.add(0.05f, 0f, 0.05f, 0.95f, 0f, 0.95f, 0.05f, 1f, 0.05f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
+        fireflyBush.add(0.95f, 0f, 0.95f, 0.05f, 0f, 0.05f, 0.95f, 1f, 0.95f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
+        fireflyBush.add(0.95f, 0f, 0.05f, 0.05f, 0f, 0.95f, 0.95f, 1f, 0.05f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
+        fireflyBush.add(0.05f, 0f, 0.95f, 0.95f, 0f, 0.05f, 0.05f, 1f, 0.95f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
+        // Coplanar animated emissive firefly overlay quads (quad light_emission=15, emissive=true)
+        fireflyBush.add(0.05f, 0f, 0.05f, 0.95f, 0f, 0.95f, 0.05f, 1f, 0.05f,
+                GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xFFFFFFFF, 0);
+        fireflyBush.add(0.95f, 0f, 0.95f, 0.05f, 0f, 0.05f, 0.95f, 1f, 0.95f,
+                GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xFFFFFFFF, 0);
+        fireflyBush.add(0.95f, 0f, 0.05f, 0.05f, 0f, 0.95f, 0.95f, 1f, 0.05f,
+                GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xFFFFFFFF, 0);
+        fireflyBush.add(0.05f, 0f, 0.95f, 0.95f, 0f, 0.05f, 0.05f, 1f, 0.95f,
+                GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0, 0f, 0f, 1f, 0f, 0f, 1f, -1, 0xFFFFFFFF, 0);
+
+        assertFalse(Stream1BskRules.resolveCellEmissivePaired(false, 2, fireflyBush),
+                "Low-emission cross_emissive flora like firefly_bush (light=2 < 4) must NOT trigger emissive protection");
+        DynamicModelTopologyCache.Entry topo = new DynamicModelTopologyCache()
+                .classifyOrGet(fireflyBush, 0, 0, 0, false, Stream1LodConfig.DEFAULTS);
+        assertEquals(ModelPrototype.CROSS, topo.prototype(),
+                "8-quad cross_emissive flora (firefly_bush / open_eyeblossom) must classify as ModelPrototype.CROSS");
+
+        int[] ranks = new int[8];
+        Stream1BskRules.assignPlaneRanks(fireflyBush, ranks);
+        assertEquals(0, ranks[0]);
+        assertEquals(0, ranks[1]);
+        assertEquals(1, ranks[2]);
+        assertEquals(1, ranks[3]);
+        assertEquals(0, ranks[4], "Coplanar firefly emissive plane 0 must share rank 0 with foliage plane 0");
+        assertEquals(0, ranks[5]);
+        assertEquals(1, ranks[6], "Coplanar firefly emissive plane 1 must share rank 1 with foliage plane 1");
+        assertEquals(1, ranks[7]);
+
+        int[] keys = new int[8];
+        for (int i = 0; i < 8; i++) {
+            keys[i] = Stream1BskRules.computeCrossPlaneSurvivalKey(ranks[i], true, Stream1LodConfig.DEFAULTS);
+        }
+        Stream1QuadList.Builder encoded = Stream1QuadList.builder(16);
+        Stream1QuadEncoder.encodeCellQuadsWithKeysInto(
+                fireflyBush, null, keys, 8, false, false, false, encoded, 64);
+        Stream1QuadList encodedList = encoded.build();
+        assertEquals(8, encodedList.size());
+        for (int i = 0; i < 8; i++) {
+            GeneralQuadLayout.GeneralQuad q = encodedList.quad(i);
+            assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(q.packedMeta()),
+                    "Static terrain cutout quads (including firefly_bush_emissive) must use MC 26.3 0.5 cutoff");
+            assertFalse(GeneralQuadLayout.isEmissiveProtect(q.packedMeta()),
+                    "firefly_bush quads must not set emissiveProtect when routed through grass CROSS LOD");
+            assertEquals(keys[i], BskSurvivalCodec.unpackKey(q),
+                    "Emissive overlay quads must keep identical CROSS survival key as their paired foliage plane");
+            assertEquals(i >= 4, GeneralQuadLayout.disableDirShade(q.packedMeta()),
+                    "Emissive overlay quads must still retain fullbright shading (disableDirShade=true)");
+        }
 
         // Torch/lantern with stateLightEmission >= 4 even if quad emissive flags are false
         Stream1InputQuadBuffer lantern = new Stream1InputQuadBuffer(16);

@@ -204,7 +204,7 @@ public final class DynamicModelTopologyCache {
         if (strictGlassCandidate && translucentCount == n && cardinalCount == n && n <= 6) {
             return new Entry(ModelPrototype.CUBE_GLASS, BskSurvivalCodec.KEY_ALWAYS_KEEP, true, false);
         }
-        if (cutoutCount == n && diagonalCount >= 2 && n <= 4) {
+        if (cutoutCount == n && diagonalCount >= 2 && (n <= 4 || (diagonalCount == n && n <= 8))) {
             int key = Stream1BskRules.computeCrossPlaneSurvivalKey(0, maxSpan >= 0.75f, config);
             return new Entry(ModelPrototype.CROSS, key, false, true);
         }

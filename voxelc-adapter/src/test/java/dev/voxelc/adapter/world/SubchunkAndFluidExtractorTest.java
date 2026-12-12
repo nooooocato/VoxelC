@@ -478,6 +478,116 @@ final class SubchunkAndFluidExtractorTest {
         assertEquals(12, spawnerCount);
     }
 
+    @Test
+    void fireflyBushFollowsGrassCrossLodWithHalfCutoffAndNoEmissiveProtect() {
+        SubchunkExtractor.BlockClassification fireflyBc = new SubchunkExtractor.BlockClassification(
+                false, false, FluidQuadExtractor.FluidKind.NONE, 0f, 1.0f, true, true,
+                0xFFFFFFFF, 0f, 0f, false, 2, false, false, -1, false);
+        List<SubchunkExtractor.StaticModelQuad> bushQuads = List.of(
+                // 4 foliage cross quads (non-emissive)
+                new SubchunkExtractor.StaticModelQuad(
+                        4.05f, 2f, 4.05f, 4.95f, 2f, 4.95f, 4.05f, 3f, 4.05f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0),
+                new SubchunkExtractor.StaticModelQuad(
+                        4.95f, 2f, 4.95f, 4.05f, 2f, 4.05f, 4.95f, 3f, 4.95f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0),
+                new SubchunkExtractor.StaticModelQuad(
+                        4.95f, 2f, 4.05f, 4.05f, 2f, 4.95f, 4.95f, 3f, 4.05f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0),
+                new SubchunkExtractor.StaticModelQuad(
+                        4.05f, 2f, 4.95f, 4.95f, 2f, 4.05f, 4.05f, 3f, 4.95f,
+                        GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0),
+                // 4 coplanar animated emissive firefly overlay quads (quadEmission=15 -> emissive=true)
+                new SubchunkExtractor.StaticModelQuad(
+                        4.05f, 2f, 4.05f, 4.95f, 2f, 4.95f, 4.05f, 3f, 4.05f,
+                        GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xFFFFFFFF),
+                new SubchunkExtractor.StaticModelQuad(
+                        4.95f, 2f, 4.95f, 4.05f, 2f, 4.05f, 4.95f, 3f, 4.95f,
+                        GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xFFFFFFFF),
+                new SubchunkExtractor.StaticModelQuad(
+                        4.95f, 2f, 4.05f, 4.05f, 2f, 4.95f, 4.95f, 3f, 4.05f,
+                        GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xFFFFFFFF),
+                new SubchunkExtractor.StaticModelQuad(
+                        4.05f, 2f, 4.95f, 4.95f, 2f, 4.05f, 4.05f, 3f, 4.95f,
+                        GeneralQuadLayout.LAYER_CUTOUT, true, null, 0xFFFFFFFF, 0,
+                        0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xFFFFFFFF));
+
+        dev.voxelc.core.lod.DynamicModelTopologyCache topoCache = new dev.voxelc.core.lod.DynamicModelTopologyCache();
+        SubchunkExtractor.SubchunkSource source = new SubchunkExtractor.SubchunkSource() {
+            @Override
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+                return (x == 4 && y == 2 && z == 4) ? fireflyBc : SubchunkExtractor.BlockClassification.AIR;
+            }
+
+            @Override
+            public int samplePackedLight(int x, int y, int z) {
+                return 0xF2;
+            }
+
+            @Override
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(int x, int y, int z, QuadDirection dir) {
+                return new SectionSnapshot.FaceMaterial(0, 0, false);
+            }
+
+            @Override
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
+                return (x == 4 && y == 2 && z == 4) ? bushQuads : List.of();
+            }
+
+            @Override
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
+                return false;
+            }
+
+            @Override
+            public int stateLightEmission(int x, int y, int z) {
+                return (x == 4 && y == 2 && z == 4) ? 2 : 0;
+            }
+
+            @Override
+            public dev.voxelc.core.lod.DynamicModelTopologyCache dynamicTopologyCache() {
+                return topoCache;
+            }
+
+            @Override
+            public String blockId(int x, int y, int z) {
+                return (x == 4 && y == 2 && z == 4) ? "minecraft:firefly_bush" : "minecraft:air";
+            }
+        };
+
+        SubchunkExtractor.ExtractedSection extracted = SubchunkExtractor.extract(source, new int[256]);
+        assertEquals(8, extracted.stream1().size());
+        int primaryCount = 0;
+        int secondaryCount = 0;
+        int primaryKey = dev.voxelc.core.lod.BskSurvivalCodec.KEY_PROMINENT_BRIDGE;
+        int secondaryKey = dev.voxelc.core.lod.BskSurvivalCodec.encodeMeters(
+                dev.voxelc.core.lod.Stream1LodConfig.DEFAULTS.crossSecondaryMeters());
+        for (int i = 0; i < extracted.stream1().size(); i++) {
+            GeneralQuadLayout.GeneralQuad q = extracted.stream1().quad(i);
+            assertEquals(GeneralQuadLayout.ALPHA_CUTOFF_0_5, GeneralQuadLayout.alphaCutoffMode(q.packedMeta()),
+                    "firefly_bush quads must use ALPHA_CUTOFF_0_5 so animated mipmaps do not turn opaque");
+            assertFalse(GeneralQuadLayout.isEmissiveProtect(q.packedMeta()),
+                    "firefly_bush must not set emissiveProtect");
+            int key = dev.voxelc.core.lod.BskSurvivalCodec.unpackKey(q);
+            assertTrue(key < dev.voxelc.core.lod.BskSurvivalCodec.KEY_ALWAYS_KEEP,
+                    "firefly_bush must receive finite grass CROSS survival keys, got " + key);
+            if (key == primaryKey) {
+                primaryCount++;
+            } else if (key == secondaryKey) {
+                secondaryCount++;
+            }
+        }
+        assertEquals(4, primaryCount, "Plane 0 (2 foliage + 2 firefly) must share primary CROSS key");
+        assertEquals(4, secondaryCount, "Plane 1 (2 foliage + 2 firefly) must share secondary CROSS key");
+    }
+
     private static SubchunkExtractor.StaticModelQuad unitFaceQuad(
             int bx, int by, int bz, QuadDirection posFace, QuadDirection normalDir) {
         return switch (posFace) {

@@ -207,28 +207,19 @@ public final class Stream1BskRules {
     }
 
     /**
-     * Determines cell-level emissive lifetime pairing decoupled strictly from {@code !q.shade} and
-     * {@code ALPHA_CUTOFF_0_1}: if the block state emits light ({@code >= 4}), is marked
-     * {@code emissiveProtect}, OR any emitted quad in the cell carries intrinsic emission, EVERY
-     * quad in that cell (e.g., {@code firefly_bush} foliage, lantern cage, torch shaft) inherits
-     * paired emissive protection so glowing silhouettes never detach prematurely.
+     * Determines cell-level emissive lifetime pairing decoupled strictly from {@code !q.shade},
+     * {@code ALPHA_CUTOFF_0_1}, and per-quad {@code light_emission} on low-emission flora:
+     * only true light-source blocks ({@code stateLightEmission >= 4} or explicit
+     * {@code cellEmissiveProtect}, e.g., lanterns, torches, fire, campfires) protect every quad in
+     * the cell, while low-emission {@code cross_emissive} plants ({@code firefly_bush} light=2,
+     * {@code open_eyeblossom} light=0) enter normal grass {@code CROSS} LOD with coplanar plane pairing.
      */
     public static boolean resolveCellEmissivePaired(
             boolean cellEmissiveProtect,
             int stateLightEmission,
             Stream1InputQuadBuffer cellBuf) {
-        if (cellEmissiveProtect || stateLightEmission >= TopologicalQuadClassifier.EMISSIVE_PROTECT_MIN_LIGHT) {
-            return true;
-        }
-        if (cellBuf != null) {
-            int n = cellBuf.size();
-            for (int i = 0; i < n; i++) {
-                if (cellBuf.emissive(i)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return cellEmissiveProtect
+                || stateLightEmission >= TopologicalQuadClassifier.EMISSIVE_PROTECT_MIN_LIGHT;
     }
 
     /**

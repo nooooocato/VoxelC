@@ -116,7 +116,7 @@ final class SubchunkStream1Baker {
         }
 
         if (cellEmissivePaired) {
-            // Cell-level emissive lifetime pairing: every quad in firefly_bush/lantern/torch inherits full survival.
+            // Cell-level emissive lifetime pairing: every quad in lantern/torch/fire (light >= 4) inherits full survival.
             Stream1QuadEncoder.encodeCellQuadsInto(
                     cellBuf, null, count, structuralLattice, true, 0, false,
                     stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
@@ -312,7 +312,7 @@ final class SubchunkStream1Baker {
 
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(SubchunkExtractor.StaticModelQuad mq) {
         int cutoffMode = mq.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT
-                ? (mq.emissive() ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5)
+                ? GeneralQuadLayout.ALPHA_CUTOFF_0_5
                 : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
         return Stream1QuadEncoder.encodeSingleQuad(
                 mq.p0x(), mq.p0y(), mq.p0z(),

@@ -202,7 +202,7 @@ public final class Stream1QuadEncoder {
                     && shellDepth == 0
                     && hint == null
                     && effectiveLayer == GeneralQuadLayout.LAYER_CUTOUT;
-            boolean protectEmissive = emissiveProtect || buf.emissive[qi];
+            boolean protectEmissive = emissiveProtect;
             boolean layerFlag15 = porosityAo || shell0Canopy;
             int survivalKey = BskSurvivalCodec.KEY_ALWAYS_KEEP;
             if (porosityAo) {
@@ -252,7 +252,7 @@ public final class Stream1QuadEncoder {
             return;
         }
         int layer = buf.renderLayer[qi];
-        boolean protectEmissive = emissiveProtect || buf.emissive[qi];
+        boolean protectEmissive = emissiveProtect;
         int effectiveLayer = layer;
         QuadDirection encodedHint;
         boolean layerFlag15;
@@ -307,7 +307,7 @@ public final class Stream1QuadEncoder {
             int layer = buf.renderLayer[qi];
             int cutoffMode = buf.alphaCutoffMode[qi];
             QuadDirection hint = buf.cardinalHint[qi];
-            boolean protectEmissive = emissiveProtect || buf.emissive[qi];
+            boolean protectEmissive = emissiveProtect;
             boolean layerFlag15 = Stream1BskRules.isWayASolidAlphaTranslucent(
                     layer, cutoffMode, wayATranslucentSolidAlpha);
             int key = survivalKeys != null ? survivalKeys[i] : BskSurvivalCodec.KEY_ALWAYS_KEEP;

@@ -318,9 +318,7 @@ public final class BlockStateDescriptorBaker {
                 : ((flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0
                         ? MaterialEntryLayout.MAT_CLASS_GLASS
                         : MaterialEntryLayout.MAT_CLASS_DEFAULT);
-        int cutoffMode = emission >= 4
-                ? GeneralQuadLayout.ALPHA_CUTOFF_0_1
-                : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
+        int cutoffMode = GeneralQuadLayout.ALPHA_CUTOFF_0_5;
 
         for (int p = 0; p < scratchParts.size(); p++) {
             BlockStateModelPart part = scratchParts.get(p);

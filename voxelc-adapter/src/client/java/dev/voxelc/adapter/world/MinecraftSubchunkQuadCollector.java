@@ -354,17 +354,15 @@ final class MinecraftSubchunkQuadCollector {
             return 0;
         }
         boolean transposed = orientation == CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED;
-        int mode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
         int id = transposed
-                ? registry.findOrCreateTransposedMaskId(spriteKey, mode)
-                : registry.findMaskId(spriteKey, mode);
+                ? registry.findOrCreateTransposedMaskId(spriteKey, GeneralQuadLayout.ALPHA_CUTOFF_0_5)
+                : registry.findMaskId(spriteKey, GeneralQuadLayout.ALPHA_CUTOFF_0_5);
         if (id > 0) {
             return id;
         }
-        int altMode = fullBright ? GeneralQuadLayout.ALPHA_CUTOFF_0_5 : GeneralQuadLayout.ALPHA_CUTOFF_0_1;
         return transposed
-                ? registry.findOrCreateTransposedMaskId(spriteKey, altMode)
-                : registry.findMaskId(spriteKey, altMode);
+                ? registry.findOrCreateTransposedMaskId(spriteKey, GeneralQuadLayout.ALPHA_CUTOFF_0_1)
+                : registry.findMaskId(spriteKey, GeneralQuadLayout.ALPHA_CUTOFF_0_1);
     }
 
     private static SubchunkExtractor.StaticModelQuad toStaticModelQuad(Stream1InputQuadBuffer b, int i) {

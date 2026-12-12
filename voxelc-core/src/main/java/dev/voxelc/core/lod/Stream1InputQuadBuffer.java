@@ -68,7 +68,7 @@ public final class Stream1InputQuadBuffer {
     public float p3y(int i) { return p3y[i]; }
     public float p3z(int i) { return p3z[i]; }
 
-    /** Appends one Stream 1 input quad deriving default alpha-cutoff mode from layer/emissive. */
+    /** Appends one Stream 1 input quad deriving default alpha-cutoff mode matching MC 26.3 CUTOUT_TERRAIN (0.5). */
     public void add(
             float p0x, float p0y, float p0z,
             float p1x, float p1y, float p1z,
@@ -80,7 +80,7 @@ public final class Stream1InputQuadBuffer {
             int bakedShadeWord, int bakedLightWord, int materialId
     ) {
         int cutoff = renderLayer == GeneralQuadLayout.LAYER_CUTOUT
-                ? (emissive ? GeneralQuadLayout.ALPHA_CUTOFF_0_1 : GeneralQuadLayout.ALPHA_CUTOFF_0_5)
+                ? GeneralQuadLayout.ALPHA_CUTOFF_0_5
                 : GeneralQuadLayout.ALPHA_CUTOFF_NONE;
         addWithCutoff(p0x, p0y, p0z, p1x, p1y, p1z, p3x, p3y, p3z,
                 renderLayer, cutoff, emissive, cardinalHint, packedColor, cutoutMaskId,

@@ -254,19 +254,47 @@ final class MacroStream1ProxyExtractorTest {
         assertTrue(r1.p0Count() > 0 && r1.p0Stream0FallbackCount() == 0,
                 "Trimming must shed P3/P2/P1 before touching P0 glass shells");
 
-        // Verify off-heap 16B -> 80B ByteBuffer expansion writes exact GeneralQuadLayout.BYTE_SIZE per card.
+        // Verify off-heap 16B -> 80B ByteBuffer expansion populates atlas UV sub-rect, tileSpan, depthBias2,
+        // and preserves full-range dSurv8 (> 512 m) without 512 m truncation!
+        MacroVoxelDownsampler.MaterialUvLookup stubUvLookup = (matId, out4) -> {
+            out4[0] = 0.25f; out4[1] = 0.50f; out4[2] = 0.3125f; out4[3] = 0.5625f;
+            return true;
+        };
         ByteBuffer dst = ByteBuffer.allocateDirect(r1.cardCount() * GeneralQuadLayout.BYTE_SIZE)
                 .order(ByteOrder.LITTLE_ENDIAN);
+        float[] uvScratch = new float[4];
         for (int i = 0; i < r1.cardCount(); i++) {
             int base = i * MacroCard16.INT_STRIDE;
             MacroCard16.expandCardToGeneralQuadBuffer(
                     r1.cards4()[base], r1.cards4()[base + 1], r1.cards4()[base + 2], r1.cards4()[base + 3],
-                    MacroCard16.unpackRegionMatIdx12(r1.cards4()[base + 1]), dst);
+                    MacroCard16.unpackRegionMatIdx12(r1.cards4()[base + 1]), stubUvLookup, uvScratch, dst);
         }
         assertEquals(r1.cardCount() * GeneralQuadLayout.BYTE_SIZE, dst.position());
         dst.flip();
         GeneralQuadLayout.GeneralQuad q0 = MacroCard16.readGeneralQuad(dst, 0);
         assertFalse((q0.packedMeta() & GeneralQuadLayout.META_STRUCTURAL_LATTICE) != 0,
                 "Expanded LOD >= 1 GeneralQuad must keep META_STRUCTURAL_LATTICE = 0");
+        assertEquals(0.25f, q0.uvOriginU(), 1e-6f, "Expanded GeneralQuad must preserve sprite atlas u0");
+        assertEquals(0.0625f, q0.uvAxisUU(), 1e-6f, "Expanded GeneralQuad must preserve sprite atlas (u1-u0)");
+        assertTrue((q0.bakedShadeOrAux() & 0xFFFF) != 0,
+                "Expanded GeneralQuad must populate u8x8 tileSpan so hasGeneralTileRepeat is true");
+        assertEquals(1, (q0.auxFlags() >>> 24) & 0xF,
+                "P0 card depthBias2=1 must populate auxFlags[27:24]");
+
+        // Verify 650 m P3 even survival distance survives 16B -> 80B expansion without 512 m clamping.
+        int evenCode = MacroCard16.encodeSurvivalDistMeters(MacroStream1ProxyExtractor.P3_EVEN_SURVIVAL_METERS);
+        int w0 = MacroCard16.packW0(0, 8, 0, 4, MacroCard16.BIAS_CROP_LIFT);
+        int w1 = MacroCard16.packW1(8, 4, 50, GeneralQuadLayout.LAYER_CUTOUT, true, true);
+        int w2 = MacroCard16.packW2(0xE6C83A, evenCode);
+        int w3 = MacroCard16.packW3(15, 0, 0, 0, 0, MacroCard16.PRIO_P3_CROP_FLORA,
+                0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5);
+        ByteBuffer p3Buf = ByteBuffer.allocateDirect(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        MacroCard16.expandCardToGeneralQuadBuffer(w0, w1, w2, w3, 50, stubUvLookup, uvScratch, p3Buf);
+        p3Buf.flip();
+        GeneralQuadLayout.GeneralQuad p3Quad = MacroCard16.readGeneralQuad(p3Buf, 0);
+        int unpackedKey = BskSurvivalCodec.unpackKey(p3Quad);
+        float decodedDist = MacroCard16.decodeSurvivalDistMeters(unpackedKey);
+        assertTrue(decodedDist >= 620.0f && decodedDist <= 680.0f,
+                "P3 even 650 m survival distance must not clamp at 512 m, got " + decodedDist);
     }
 }

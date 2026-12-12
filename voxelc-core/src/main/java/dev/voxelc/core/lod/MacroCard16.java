@@ -274,11 +274,21 @@ public final class MacroCard16 {
     /**
      * Expands one {@code MacroCard16} ({@code 16 B}) directly into an {@code 80 B} {@code GeneralQuad}
      * inside {@code dst} (little-endian) with {@code 0 B} Java heap allocation.
-     *
-     * @param runtimeMatId resolved GPU {@code MaterialTable} ID (remapped from {@code regionMatIdx12})
      */
     public static void expandCardToGeneralQuadBuffer(
             int w0, int w1, int w2, int w3, int runtimeMatId, ByteBuffer dst) {
+        expandCardToGeneralQuadBuffer(w0, w1, w2, w3, runtimeMatId, null, null, dst);
+    }
+
+    /**
+     * Expands one {@code MacroCard16} ({@code 16 B}) directly into an {@code 80 B} {@code GeneralQuad}
+     * resolving optional Tier-B atlas UV bounds via {@code uvLookup}, populating {@code u8 × u8 tileSpan}
+     * in {@code bakedShadeOrAux}, {@code depthBias2} in {@code auxFlags[27:24]}, and full-range
+     * {@code dSurv8} ({@code exp2(code * 0.0625)}, {@code 0 -> 0xFF} always-keep) without {@code 512 m} truncation.
+     */
+    public static void expandCardToGeneralQuadBuffer(
+            int w0, int w1, int w2, int w3, int runtimeMatId,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup, float[] uvScratch4, ByteBuffer dst) {
         int orient = unpackOrient3(w0);
         int biasMode = unpackBiasMode2(w0);
         float ox = unpackOxQ(w0) * QUARTER_METER;
@@ -347,16 +357,17 @@ public final class MacroCard16 {
                 | (unpackEmissive(w3) ? GeneralQuadLayout.META_EMISSIVE_PROTECT : 0)
                 | ((runtimeMatId & 0xFFFF) << GeneralQuadLayout.MATERIAL_OR_TEX_SLOT_SHIFT);
 
-        int bskKey = unpackDSurv8(w2) == 0
-                ? BskSurvivalCodec.KEY_ALWAYS_KEEP
-                : BskSurvivalCodec.encodeMeters(decodeSurvivalDistMeters(unpackDSurv8(w2)));
+        // Preserve full-range MacroCard16 dSurv8 (exp2(code * 0.0625), 0 -> 0xFF always-keep, 1..254 up to ~62 km)
+        // directly in the GPU survival slot so P2 (520 m) and P3 even (650 m) are never truncated at 512 m.
+        int rawSurv8 = unpackDSurv8(w2);
+        int gpuSurvKey = rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
         int tint = unpackTintRgb24(w2);
         int r = (tint >>> 16) & 0xFF;
         int g = (tint >>> 8) & 0xFF;
         int b = tint & 0xFF;
         int packedColor = 0xFF000000 | (b << 16) | (g << 8) | r; // little-endian RGBA8
         if (layer2 != GeneralQuadLayout.LAYER_TRANSLUCENT) {
-            packedColor = BskSurvivalCodec.packNonTranslucentColorWithKey(packedColor, bskKey);
+            packedColor = BskSurvivalCodec.packNonTranslucentColorWithKey(packedColor, gpuSurvKey);
         }
 
         int sky4 = unpackSky4(w3);
@@ -368,19 +379,31 @@ public final class MacroCard16 {
                     orient == ORIENT_DIAGONAL_A ? -0.7071f : 0.7071f);
             packedLight |= (oct16 << 16);
         } else if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT) {
-            packedLight = BskSurvivalCodec.packCardinalTranslucentLightWithKey(packedLight, bskKey);
+            packedLight = BskSurvivalCodec.packCardinalTranslucentLightWithKey(packedLight, gpuSurvKey);
         }
 
+        float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
+        if (uvLookup != null && runtimeMatId > 0) {
+            float[] uv = uvScratch4 != null && uvScratch4.length >= 4 ? uvScratch4 : new float[4];
+            if (uvLookup.resolveAtlasUv(runtimeMatId, uv)) {
+                u0 = uv[0];
+                v0 = uv[1];
+                u1 = uv[2];
+                v1 = uv[3];
+            }
+        }
         float tileScaleU = 1.0f / (float) (1 << unpackTilePitchLog2U(w3));
         float tileScaleV = 1.0f / (float) (1 << unpackTilePitchLog2V(w3));
-        float uvAxisUx = spanU * tileScaleU;
-        float uvAxisVy = spanV * tileScaleV;
+        int tileSpanU = Math.clamp(Math.round(spanU * tileScaleU), 1, 255);
+        int tileSpanV = Math.clamp(Math.round(spanV * tileScaleV), 1, 255);
+        int bakedShadeOrAux = (tileSpanU & 0xFF) | ((tileSpanV & 0xFF) << 8);
+        int auxFlags = (unpackDepthBias2(w3) & 0xF) << 24;
 
         dst.putFloat(ox).putFloat(oy).putFloat(oz).putInt(packedMeta);
         dst.putFloat(ux).putFloat(uy).putFloat(uz).putInt(packedColor);
         dst.putFloat(vx).putFloat(vy).putFloat(vz).putInt(packedLight);
-        dst.putFloat(0.0f).putFloat(0.0f).putFloat(uvAxisUx).putFloat(0.0f);
-        dst.putFloat(0.0f).putFloat(uvAxisVy).putInt(0).putInt(0);
+        dst.putFloat(u0).putFloat(v0).putFloat(u1 - u0).putFloat(0.0f);
+        dst.putFloat(0.0f).putFloat(v1 - v0).putInt(bakedShadeOrAux).putInt(auxFlags);
     }
 
     /** Reads one 80-byte little-endian {@link GeneralQuadLayout.GeneralQuad} from {@code buf} at {@code offset}. */
@@ -401,10 +424,18 @@ public final class MacroCard16 {
     /** Expands a packed {@code MacroCard16} array into an immutable {@link Stream1QuadList} sorted in BSK order. */
     public static Stream1QuadList expandToStream1QuadList(
             int[] cards4, int cardCount, IntUnaryOperator regionMatToRuntimeMat) {
+        return expandToStream1QuadList(cards4, cardCount, regionMatToRuntimeMat, null);
+    }
+
+    /** Expands a packed {@code MacroCard16} array into an immutable {@link Stream1QuadList} with atlas UV resolution. */
+    public static Stream1QuadList expandToStream1QuadList(
+            int[] cards4, int cardCount, IntUnaryOperator regionMatToRuntimeMat,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         if (cards4 == null || cardCount <= 0) {
             return Stream1QuadList.EMPTY;
         }
         ByteBuffer tmp = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        float[] uvScratch = new float[4];
         Stream1QuadList.Builder builder = Stream1QuadList.builder(cardCount);
         for (int i = 0; i < cardCount; i++) {
             int base = i * INT_STRIDE;
@@ -412,7 +443,7 @@ public final class MacroCard16 {
             int regionMat = unpackRegionMatIdx12(w1);
             int runtimeMat = regionMatToRuntimeMat != null ? regionMatToRuntimeMat.applyAsInt(regionMat) : regionMat;
             tmp.clear();
-            expandCardToGeneralQuadBuffer(w0, w1, w2, w3, runtimeMat, tmp);
+            expandCardToGeneralQuadBuffer(w0, w1, w2, w3, runtimeMat, uvLookup, uvScratch, tmp);
             builder.add(readGeneralQuad(tmp, 0));
         }
         BskSurvivalCodec.sortDescendingInPlace(builder.mutableQuads());

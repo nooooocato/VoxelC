@@ -155,6 +155,11 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
                 (sprite, matId, varIndices, isCutout) -> this.tierATextureCoordinator.ingestAtlasSprite(
                         sprite, matId, varIndices, isCutout, this.resourcePackAssets.blockMaterials()));
+        this.resourcePackAssets.blockMaterials().setSyntheticSpriteIngestionListener(
+                (spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices) ->
+                        this.tierATextureCoordinator.ingestSyntheticCutoutSprite(
+                                spriteKey, srcSprite, fallbackArgb, w, h, rgba, matId, varIndices,
+                                this.resourcePackAssets.blockMaterials()));
 
         this.gpuSession.onConfigChanged(this.config);
 

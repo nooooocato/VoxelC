@@ -664,7 +664,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int vStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;
             int vCount = Math.max(0, Math.min(payload.voxelQuadCount() - vStart, SectionMetaLayout.MAX_QUADS_PER_SLICE));
             int gStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;
-            int gCount = Math.max(0, Math.min(payload.generalQuadCount() - gStart, SectionMetaLayout.MAX_QUADS_PER_SLICE));
+            int gCount = Math.max(0, Math.min(res.effectiveGeneralCount - gStart, SectionMetaLayout.MAX_QUADS_PER_SLICE));
             SectionMetaLayout.SectionMeta cm = new SectionMetaLayout.SectionMeta(
                     ox, oy, oz,
                     vCount > 0 ? res.voxelOffset + vStart : 0, vCount,
@@ -1052,7 +1052,13 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
             tracker.clearGeneralQuadsInPlace(slot, strippedMeta);
             logicalGeneralQuads = Math.max(0, logicalGeneralQuads - oldGenCount);
-            if (immediateReclaim) {
+            int sx = tracker.sectionX(slot);
+            int sy = tracker.sectionY(slot);
+            int sz = tracker.sectionZ(slot);
+            boolean inFrustum = inFrustumFn != null && inFrustumFn.test(sx, sy, sz);
+            boolean coldOutOfFrustum = !inFrustum
+                    && (currentFrameIndex - tracker.slotLastUsedFrame(slot)) >= HOT_SECTION_PROTECTION_FRAMES;
+            if (immediateReclaim && coldOutOfFrustum) {
                 generalQuadAllocator.free(oldGenOffset, oldGenCount);
             } else {
                 deferredFreeRing.enqueue(

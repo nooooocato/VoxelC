@@ -131,7 +131,8 @@ public final class MacroVoxelDownsampler {
         MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
                 snapshot, lod, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
                 submergedCarrier, sectionY);
-        return MacroSectionMesher.emitMacroSectionSoa(lod, grid, snapshot, descriptors, uvLookup);
+        return MacroSectionMesher.emitMacroSectionSoa(
+                lod, grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb);
     }
 
     /**
@@ -158,12 +159,13 @@ public final class MacroVoxelDownsampler {
         MacroCellAggregator.MacroCellGridSoa lod1Grid = MacroCellAggregator.buildGridSoaIntoScratch(
                 snapshot, 1, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
         DownsampledSection lod1 = MacroSectionMesher.emitMacroSectionSoa(
-                1, lod1Grid, snapshot, descriptors, uvLookup);
+                1, lod1Grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb);
         DownsampledSection lod2 = null;
         if (alsoBuildLod2) {
             MacroCellAggregator.MacroCellGridSoa lod2Grid = MacroCellAggregator.buildGridSoaIntoScratch(
                     snapshot, 2, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
-            lod2 = MacroSectionMesher.emitMacroSectionSoa(2, lod2Grid, snapshot, descriptors, uvLookup);
+            lod2 = MacroSectionMesher.emitMacroSectionSoa(
+                    2, lod2Grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb);
         }
         return new Lod1WithLod2Fold(lod1, lod2);
     }

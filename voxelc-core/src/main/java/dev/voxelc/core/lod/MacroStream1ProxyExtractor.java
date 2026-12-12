@@ -61,7 +61,11 @@ public final class MacroStream1ProxyExtractor {
         public static final ExtractionResult EMPTY = new ExtractionResult(new int[0], 0, 0, 0, 0, 0, 0, 0);
 
         public Stream1QuadList toStream1QuadList() {
-            return MacroCard16.expandToStream1QuadList(cards4, cardCount, id -> id);
+            return toStream1QuadList(null);
+        }
+
+        public Stream1QuadList toStream1QuadList(MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+            return MacroCard16.expandToStream1QuadList(cards4, cardCount, id -> id, uvLookup);
         }
     }
 

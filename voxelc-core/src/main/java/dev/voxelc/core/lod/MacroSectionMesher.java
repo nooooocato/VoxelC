@@ -73,6 +73,14 @@ public final class MacroSectionMesher {
             int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
             VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+        return emitMacroSectionSoa(lodLevel, grid, snapshot, descriptors, uvLookup, 0xFF79C05A, 0xFF59AE30);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int grassTintArgb, int foliageTintArgb) {
         Objects.requireNonNull(grid, "grid");
         int maxEmit = grid.maxEmittedLight;
 
@@ -84,7 +92,7 @@ public final class MacroSectionMesher {
         MacroStream1ProxyExtractor.ExtractionResult proxyCards = MacroStream1ProxyExtractor.ExtractionResult.EMPTY;
         if ((lodLevel == 1 || lodLevel == 2) && snapshot != null && descriptors != null) {
             proxyCards = MacroStream1ProxyExtractor.extract(
-                    lodLevel, snapshot, grid, descriptors, 0xFF79C05A, 0xFF59AE30);
+                    lodLevel, snapshot, grid, descriptors, grassTintArgb, foliageTintArgb);
         }
         boolean offloadP0GlassToStream1 = (lodLevel == 1 || lodLevel == 2)
                 && proxyCards.p0Count() > 0 && proxyCards.p0Stream0FallbackCount() == 0;
@@ -95,7 +103,7 @@ public final class MacroSectionMesher {
 
         byte uniformLight = state.resolveUniformLight(maxEmit);
         Stream1QuadList generalQuads = proxyCards.cardCount() > 0
-                ? proxyCards.toStream1QuadList()
+                ? proxyCards.toStream1QuadList(uvLookup)
                 : Stream1QuadList.EMPTY;
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,

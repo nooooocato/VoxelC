@@ -212,6 +212,23 @@ bool processStream1Quad(
             holeFill4 = evalBand1HoleFill4(blockDistSq, gain, rLive, quadSolidifyM);
         }
     }
+    else if (!isLod0 && dSurv < BSK_KEY_ALWAYS_KEEP
+        && ((lodFlags & (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL))
+            == (CUTOUT_LOD_FLAG_ENABLED | CUTOUT_LOD_FLAG_DISTANCE_CULL)))
+    {
+        // Track U3 FR-2b: MacroCard16 LOD 1..2 physics d_max (exp2(dSurv * 0.0625), scales with Spyglass focal gain).
+        let dMaxMacro = exp2(float(dSurv) * 0.0625);
+        if (dSurv == 0u || (!isPhase2Quad && abs(rawSecDist) > dMaxMacro))
+        {
+            return true;
+        }
+        let qCenter = baseOriginCamRel + 0.5 * (gq.edgeU + gq.edgeV);
+        let dLimit = dMaxMacro * max(decodeFrameLodFocalGain(uFrame), 1.0e-2);
+        if (dot(qCenter, qCenter) > dLimit * dLimit)
+        {
+            return true;
+        }
+    }
 
     let isTriangle = isGeneralTriangle(gq);
     let pre = preSetupClipQuad(

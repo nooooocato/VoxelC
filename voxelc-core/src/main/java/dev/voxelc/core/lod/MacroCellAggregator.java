@@ -873,10 +873,12 @@ public final class MacroCellAggregator {
         int cellFlags = FLAG_SOLID | FLAG_CANOPY | (tinted ? (FLAG_TOP_TINTED | FLAG_SIDE_TINTED) : 0)
                 | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
         float volFill = (float) (acc.canopy.samples + acc.verticalLogCount) / (float) acc.vol;
+        // Store per-column normalized optical depth (effectiveSigma / slice) so 2x2x2 rollup (sum/4) is scale-invariant.
+        float perColumnSigma = (float) (effectiveSigma / (double) Math.max(1, acc.slice));
         out.setCellFull(idx, cellFlags, w >= 0 ? acc.canopy.topMats[w] : 0, w >= 0 ? acc.canopy.sideMats[w] : 0,
                 faceTint, faceTint, acc.canopy.avgArgb(), ao, acc.maxEmit,
                 packCellDrop4(acc.n, effectiveMaxY, false), 0, canopySurvival, 1.0f - canopySurvival * 0.7f, 0f, 0f,
-                alphaX, alphaY, alphaZ, volFill, effectiveSigma);
+                alphaX, alphaY, alphaZ, volFill, perColumnSigma);
     }
 
     private static void writeFluidCell(

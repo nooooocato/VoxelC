@@ -78,6 +78,12 @@ final class FenceAntiShimmerPhysicsTest {
     @Test
     void blockStateDescriptorBakerWiresWoodenFenceFlagAndFenceLod1MaterialKey() {
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        java.util.concurrent.atomic.AtomicInteger synthCount = new java.util.concurrent.atomic.AtomicInteger();
+        assets.blockMaterials().setSyntheticSpriteIngestionListener((key, srcSprite, fallbackArgb, w, h, rgba, matId, vars) -> {
+            if (key.endsWith(MacroCard16.FENCE_LOD1_SUFFIX) && w == 16 && h == 16 && rgba.length == 1024) {
+                synthCount.incrementAndGet();
+            }
+        });
         BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
                 assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
 
@@ -90,6 +96,10 @@ final class FenceAntiShimmerPhysicsTest {
         VclodCodec.MaterialKey stableKey = assets.blockMaterials().stableKeyForMaterialId(sideMatId);
         assertTrue(stableKey.spriteKey().endsWith(MacroCard16.FENCE_LOD1_SUFFIX),
                 "Oak fence side proxy MaterialKey must end with #fence_lod1, got " + stableKey.spriteKey());
+        assertTrue(synthCount.get() >= 1,
+                "Wooden fence baking must emit synthesized 16x16 K3a cutout pixels to Tier-A ingestion listener");
+        FenceLod1SpriteBaker.BakedFencePanel baked = assets.blockMaterials().bakedFencePanel(stableKey.spriteKey());
+        assertTrue(baked != null && baked.opaqueRatio() == FenceLod1SpriteBaker.FENCE_PANEL_OPAQUE_RATIO);
 
         int ironBarsId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.IRON_BARS.defaultBlockState());
         assertFalse(table.hasFlag(ironBarsId, BlockStateFlagBit.WOODEN_FENCE),

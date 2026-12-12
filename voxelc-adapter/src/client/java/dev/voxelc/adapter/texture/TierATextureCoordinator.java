@@ -757,6 +757,56 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
     }
 
     /**
+     * Ingests a reload-baked synthetic cutout sprite (e.g., {@code K3a} {@code #fence_lod1} wooden
+     * fence panels from {@link dev.voxelc.adapter.world.FenceLod1SpriteBaker}) for Tier-A pooling
+     * and atomic Stage-0 material promotion.
+     */
+    public void ingestSyntheticCutoutSprite(
+            String key,
+            TextureAtlasSprite sourcePlankSprite,
+            int fallbackArgb,
+            int width,
+            int height,
+            byte[] fallbackRgba8Pixels,
+            int materialId,
+            int[] variantIndices,
+            BlockMaterialRegistry blockMaterials) {
+        if (closed || key == null || key.isEmpty() || fallbackRgba8Pixels == null || materialId <= 0
+                || !isTierAEligibleDimensions(width, height)) {
+            return;
+        }
+        bindMaterialToSprite(key, materialId, variantIndices);
+        PromotedSprite existing = promotedSprites.get(key);
+        if (existing != null) {
+            if (blockMaterials != null) {
+                blockMaterials.upgradeMaterialToTierA(
+                        materialId, variantIndices,
+                        existing.colorHandle(), existing.alphaHandle(),
+                        existing.animSlot(), existing.macroMaskId());
+            }
+            return;
+        }
+        long gen = reloadGeneration.get();
+        Long submitted = submittedGenerationByKey.get(key);
+        if (submitted != null && submitted == gen) {
+            return;
+        }
+        submittedGenerationByKey.put(key, gen);
+        byte[] finalRgba = fallbackRgba8Pixels;
+        if (sourcePlankSprite != null && sourcePlankSprite.contents() != null) {
+            int sw = sourcePlankSprite.contents().width();
+            int sh = sourcePlankSprite.contents().height();
+            byte[] plankRgba = ResourcePackSpriteDecoder.extractSpriteRgba8(sourcePlankSprite.contents(), sw, sh);
+            if (plankRgba != null) {
+                finalRgba = dev.voxelc.adapter.world.FenceLod1SpriteBaker.bakePanel(
+                        key, plankRgba, sw, sh, fallbackArgb).rgbaBase();
+            }
+        }
+        submitSpriteForTierA(new SpriteCompileInput(
+                key, width, height, 1, finalRgba, null, true, null));
+    }
+
+    /**
      * Ingests a live Minecraft {@link TextureAtlasSprite} non-blockingly for Tier A pooling and
      * binds {@code (materialId, variantIndices)} for atomic Stage-0 promotion (or immediate
      * promotion if already resident in Tier A). Ineligible/non-PoT sprites safely remain on Tier B.

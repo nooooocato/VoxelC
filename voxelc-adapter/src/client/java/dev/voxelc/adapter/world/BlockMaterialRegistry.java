@@ -73,6 +73,14 @@ public final class BlockMaterialRegistry {
         void onMaterialSpriteResolved(TextureAtlasSprite sprite, int materialId, int[] variantIndices, boolean isCutout);
     }
 
+    /** Callback notified when a reload-baked synthetic cutout sprite (e.g. {@code #fence_lod1}) is generated. */
+    @FunctionalInterface
+    public interface SyntheticSpriteIngestionListener {
+        void onSyntheticCutoutSpriteResolved(
+                String spriteKey, TextureAtlasSprite sourcePlankSprite, int fallbackArgb,
+                int width, int height, byte[] fallbackRgba8Pixels, int materialId, int[] variantIndices);
+    }
+
     private final BlockProfileRegistry blockProfiles;
     private final MaterialTable table = new MaterialTable();
     private final ConcurrentHashMap<Key, Integer> idByKey = new ConcurrentHashMap<>();
@@ -83,6 +91,9 @@ public final class BlockMaterialRegistry {
     private final AtomicInteger version = new AtomicInteger(0);
     private final AtomicInteger resetEpoch = new AtomicInteger(0);
     private volatile SpriteIngestionListener spriteIngestionListener;
+    private volatile SyntheticSpriteIngestionListener syntheticSpriteIngestionListener;
+    private final ConcurrentHashMap<String, FenceLod1SpriteBaker.BakedFencePanel> bakedFencePanels =
+            new ConcurrentHashMap<>();
     private volatile int[] fastMatIdByStateDir = newFilledArray(4096 * 6, -1);
     private volatile int[] fastTintByStateDir = newFilledArray(4096 * 6, Integer.MIN_VALUE);
     private volatile VclodCodec.MaterialKey[] fastStableKeyById = new VclodCodec.MaterialKey[1024];
@@ -129,6 +140,16 @@ public final class BlockMaterialRegistry {
     /** Installs an optional listener receiving resolved {@link TextureAtlasSprite}s for Tier A ingestion. */
     public void setSpriteIngestionListener(SpriteIngestionListener listener) {
         this.spriteIngestionListener = listener;
+    }
+
+    /** Installs an optional listener receiving reload-baked synthetic cutout sprites ({@code #fence_lod1}) for Tier A. */
+    public void setSyntheticSpriteIngestionListener(SyntheticSpriteIngestionListener listener) {
+        this.syntheticSpriteIngestionListener = listener;
+    }
+
+    /** Returns the baked {@code K3a} {@code #fence_lod1} panel for {@code spriteKey}, or {@code null}. */
+    public FenceLod1SpriteBaker.BakedFencePanel bakedFencePanel(String spriteKey) {
+        return spriteKey != null ? bakedFencePanels.get(spriteKey) : null;
     }
 
     private void registerDefaultSentinelEntry() {
@@ -626,6 +647,11 @@ public final class BlockMaterialRegistry {
         if (existing != null) {
             return existing;
         }
+        int id;
+        int varOffset;
+        int fallbackRgb = 0xFF000000 | state.getBlock().defaultMapColor().col;
+        TextureAtlasSprite sourcePlankSprite = null;
+        FenceLod1SpriteBaker.BakedFencePanel bakedPanel;
         synchronized (this) {
             existing = idByStableKey.get(fenceKey);
             if (existing != null) {
@@ -645,9 +671,19 @@ public final class BlockMaterialRegistry {
                 u1 = v.uvMaxU();
                 v1 = v.uvMaxV();
             }
+            try {
+                ResolvedFaceMaterial resolvedBase = resolveFaceMaterial(state, QuadDirection.EAST);
+                if (resolvedBase.variantSprites() != null && !resolvedBase.variantSprites().isEmpty()) {
+                    sourcePlankSprite = resolvedBase.variantSprites().getFirst();
+                }
+            } catch (Throwable _) {
+                // Headless test without active Minecraft texture atlas: use MapColor fallback.
+            }
+            bakedPanel = FenceLod1SpriteBaker.bakePanel(baseSprite, null, 0, 0, fallbackRgb);
+            bakedFencePanels.put(fenceKey.spriteKey(), bakedPanel);
             int flags = MaterialEntryLayout.packFlags(
                     false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5, MaterialEntryLayout.MAT_CLASS_DEFAULT, 0);
-            int id = table.registerMaterial(
+            id = table.registerMaterial(
                     MaterialEntryLayout.TINT_NONE,
                     flags,
                     0,
@@ -655,6 +691,7 @@ public final class BlockMaterialRegistry {
                     0,
                     0,
                     List.of(MaterialTable.WeightedVariantInput.blockAtlas(u0, v0, u1, v1, 0, 1)));
+            varOffset = table.entry(id).variantOffset();
             stableKeyById.put(id, fenceKey);
             idByStableKey.put(fenceKey, id);
             cutoutSpriteMatIdByKey.put(fenceKey.spriteKey(), id);
@@ -665,8 +702,14 @@ public final class BlockMaterialRegistry {
             }
             skArr[id] = fenceKey;
             version.incrementAndGet();
-            return id;
         }
+        SyntheticSpriteIngestionListener synthListener = this.syntheticSpriteIngestionListener;
+        if (synthListener != null) {
+            synthListener.onSyntheticCutoutSpriteResolved(
+                    fenceKey.spriteKey(), sourcePlankSprite, fallbackRgb,
+                    bakedPanel.width(), bakedPanel.height(), bakedPanel.rgbaBase(), id, new int[]{varOffset});
+        }
+        return id;
     }
 
     /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */

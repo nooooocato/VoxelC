@@ -117,6 +117,13 @@ final class StripBeforeEvictGovernanceTest {
                     "LOD 0 section must NEVER be touched by LOD >= 1 strip-before-evict");
             assertEquals(0L, arena.lod0PressureEvictionCount());
 
+            // Hot/in-frustum stripped slabs must remain COW-deferred in N+3 ring until frame 23 (zero GPU data race)!
+            assertTrue(arena.deferredFreePendingCount() >= 3,
+                    "Hot/in-frustum stripped LOD 1..2 slabs must retire via N+3 deferredFreeRing instead of immediate free");
+            arena.drainDeferredFrees(23L);
+            assertEquals(0, arena.deferredFreePendingCount(),
+                    "N+3 fence expiration must reclaim all stripped general-quad slabs cleanly");
+
             // Now GENERAL_QUADS utilization is 40% (<= 62%): lazy re-hydration MUST be eligible and report all 5 stripped slots!
             assertTrue(arena.isStream1RehydrateEligible(), "At 40% (<= 62%) lazy re-hydration must be enabled");
             int[] rehydrate = new int[16];

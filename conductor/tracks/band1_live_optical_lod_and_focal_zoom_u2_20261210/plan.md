@@ -56,7 +56,7 @@
 
 ---
 
-## Phase 4b (`[DEC-20261212-01]`): `BSK-on-80B` Unified Optical/Topological LOD, Cross-Band Foundation & Law-5 Deletions (`FR-2`, `FR-3`, `FR-4`, `§3`)
+## Phase 4b (`[DEC-20261212-01]`): `BSK-on-80B` Unified Optical/Topological LOD, Cross-Band Foundation & Law-5 Deletions (`FR-2`, `FR-3`, `FR-4`, `§3`) [checkpoint: a4147fc]
 
 *Goal: Replace the legacy 4-bucket hard-cut system with continuous 255-level `BSK-on-80B`, fix all optical/preset/glass/vine/emissive defects, wire the zero-reg `U3` cross-band foundation hooks (`0` `.vclod` v4 churn), and physically delete all Law-5 dead bonsai before final 4-lane sign-off.*
 

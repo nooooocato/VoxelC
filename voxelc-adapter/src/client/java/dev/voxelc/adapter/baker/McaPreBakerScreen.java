@@ -16,6 +16,7 @@ public final class McaPreBakerScreen extends Screen {
 
     private final Screen parent;
     private final ChildJvmMcaBakerLauncher launcher;
+    private final String targetWorldLabel;
     private final Supplier<String> startAction;
     private Button startResumeButton;
     private Button cancelButton;
@@ -25,10 +26,12 @@ public final class McaPreBakerScreen extends Screen {
     public McaPreBakerScreen(
             Screen parent,
             ChildJvmMcaBakerLauncher launcher,
+            String targetWorldLabel,
             Supplier<String> startAction) {
         super(Component.literal("VoxelC Offline .mca Pre-Baker"));
         this.parent = parent;
         this.launcher = Objects.requireNonNull(launcher, "launcher");
+        this.targetWorldLabel = targetWorldLabel != null ? targetWorldLabel : "";
         this.startAction = Objects.requireNonNull(startAction, "startAction");
     }
 
@@ -104,17 +107,20 @@ public final class McaPreBakerScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
-        int top = this.height / 2 - 86;
+        int top = this.height / 2 - 92;
         graphics.centeredText(this.font, this.title, cx, top, 0xFFFFFFFF);
+        if (!targetWorldLabel.isEmpty()) {
+            graphics.centeredText(this.font, targetWorldLabel, cx, top + 12, 0xFF90CAF9);
+        }
 
         ChildJvmMcaBakerLauncher.LauncherStatus st = launcher.pollStatus();
         String modeLine = String.format(Locale.ROOT, "Mode: %s | State: %s", st.mode(), st.state());
-        graphics.centeredText(this.font, modeLine, cx, top + 18, 0xFFCCCCCC);
+        graphics.centeredText(this.font, modeLine, cx, top + 24, 0xFFCCCCCC);
 
         int barW = 220;
         int barH = 12;
         int barX = cx - barW / 2;
-        int barY = top + 34;
+        int barY = top + 40;
         graphics.fill(barX - 1, barY - 1, barX + barW + 1, barY + barH + 1, 0xFF666666);
         graphics.fill(barX, barY, barX + barW, barY + barH, 0xFF1A1A1A);
         int fillW = Math.round(barW * st.progressFraction());

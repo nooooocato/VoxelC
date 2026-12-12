@@ -135,6 +135,7 @@ public final class VclodHorizonStreamer {
     private long unloadCaptureUsedNanos;
     private int lastPrefetchCx = Integer.MIN_VALUE;
     private int lastPrefetchCz = Integer.MIN_VALUE;
+    private long lastObservedPyramidGeneration = -1L;
 
     /** Resets the per-frame {@code <= 0.3 ms/f} fallback {@code captureForLod} unload budget. */
     public void beginFrame(long frameIndex) {
@@ -619,9 +620,14 @@ public final class VclodHorizonStreamer {
         double leadCamX = hasVelLead ? (camX + velX * leadScale) : camX;
         double leadCamZ = hasVelLead ? (camZ + velZ * leadScale) : camZ;
 
+        long pyramidGen = diskCache.pyramidDataGeneration();
+        boolean pyramidRefreshed = lastObservedPyramidGeneration >= 0L && pyramidGen != lastObservedPyramidGeneration;
+        lastObservedPyramidGeneration = pyramidGen;
+
         boolean firstOrConfigChanged = scanOriginCx == Integer.MIN_VALUE
                 || maxFrustumDistance != scanMaxRadius
-                || desiredMinRing != scanMinRing;
+                || desiredMinRing != scanMinRing
+                || pyramidRefreshed;
         int moveDelta = firstOrConfigChanged ? Integer.MAX_VALUE
                 : Math.max(Math.abs(camCx - scanOriginCx), Math.abs(camCz - scanOriginCz));
         boolean teleported = firstOrConfigChanged || moveDelta >= TELEPORT_RESET_CHUNKS;

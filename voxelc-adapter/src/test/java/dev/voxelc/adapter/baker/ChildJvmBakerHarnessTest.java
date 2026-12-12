@@ -201,6 +201,82 @@ final class ChildJvmBakerHarnessTest {
                 "Expected clean or watchdog exit code, got " + p.exitValue());
     }
 
+    @Test
+    void coldWorldAdoptsInboxWhenIdleAndStreamsPreBakedHorizonWithoutV3Files(@TempDir Path tempDir) throws Exception {
+        Path regionDir = tempDir.resolve("cold_saves/my_world/region");
+        Path cacheRoot = tempDir.resolve("cold_cache");
+        Files.createDirectories(regionDir);
+        Files.write(regionDir.resolve("r.1.0.mca"), buildSingleChunkMca(1, 0, 2, 3));
+
+        long packHash = 0x55AA_1234_9988L;
+        String rawScope = "sp_my_world__minecraft:overworld";
+
+        // 1. Pre-bake into the exact canonical scope directory while world is NOT loaded (SelectWorldScreen flow).
+        try (dev.voxelc.adapter.world.VclodRegionDiskCache scopeHelper =
+                     new dev.voxelc.adapter.world.VclodRegionDiskCache(cacheRoot)) {
+            Path scopeDir = scopeHelper.scopeCacheDir(rawScope);
+            Path inboxDir = scopeDir.resolve("inbox");
+            Path workDir = scopeDir.resolve("baker_state");
+            Path dictFile = workDir.resolve("BakeDictionary.bin");
+            Files.createDirectories(workDir);
+            // opticalHash matches packHash identically so adopted pages are VALID (not STALE).
+            Files.write(dictFile, BakeDictionaryCodec.encode(sampleDictionary(packHash, packHash)));
+
+            HeadlessMcaBakerMain.BakeJobConfig cfg = new HeadlessMcaBakerMain.BakeJobConfig(
+                    regionDir, dictFile, inboxDir, workDir.resolve("progress.json"),
+                    workDir.resolve("checkpoint.txt"), workDir.resolve("cancel.flag"),
+                    0L, 1, 0, 0, 128, 0, true, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, packHash);
+            HeadlessMcaBakerMain.BakeProgressSnapshot snap = HeadlessMcaBakerMain.bakeRegions(
+                    cfg, () -> false, null);
+            assertEquals("COMPLETED", snap.state());
+            assertEquals(1, snap.writtenInboxFiles());
+        }
+
+        // 2. Open a completely cold VclodRegionDiskCache (ZERO v3 .vclod files, ZERO dirty live regions).
+        try (dev.voxelc.adapter.world.VclodRegionDiskCache coldCache =
+                     new dev.voxelc.adapter.world.VclodRegionDiskCache(cacheRoot)) {
+            coldCache.setMaterialPaletteAdapter(
+                    packHash,
+                    VclodCodec.IDENTITY_KEY_LOOKUP,
+                    key -> "minecraft:block/stone".equals(key.spriteKey()) ? 7 : 8);
+            coldCache.switchWorldScope(rawScope);
+            assertEquals(0, coldCache.pendingDirtyRegionCount());
+            long genBefore = coldCache.pyramidDataGeneration();
+
+            // 3. Standing idle: scheduleDueFlushesAsync MUST still poll and adopt .vclod-inbox!
+            coldCache.scheduleDueFlushesAsync(System.nanoTime());
+            long deadline = System.nanoTime() + 10_000_000_000L;
+            while (coldCache.pyramidDataGeneration() == genBefore && System.nanoTime() < deadline) {
+                Thread.sleep(20L);
+            }
+            assertTrue(coldCache.pyramidDataGeneration() > genBefore,
+                    "Idle world must adopt .vclod-inbox and bump pyramidDataGeneration");
+
+            // Chunk (34, 3) lives in region (4, 0) (34 >> 3 = 4, 3 >> 3 = 0).
+            assertTrue(coldCache.hasRegionData(4, 0),
+                    "Adopted v5 pyramid page must register its covered 8x8 regions in knownRegionKeys");
+            assertFalse(Files.exists(coldCache.regionPath(4, 0)),
+                    "No v3 .vclod file exists on disk — data must come strictly from VclodPyramidDiskStore");
+
+            // 4. Async region load reads from VclodPyramidDiskStore via loadPageIntoOffHeapScratch (0 STALE).
+            coldCache.requestAsyncRegionLoad(4, 0);
+            long loadDeadline = System.nanoTime() + 10_000_000_000L;
+            while (!coldCache.isRegionLoadedInRam(4, 0) && System.nanoTime() < loadDeadline) {
+                Thread.sleep(15L);
+            }
+            assertTrue(coldCache.isRegionLoadedInRam(4, 0));
+            assertTrue(coldCache.hasLoadedColumnData(34, 3),
+                    "Cold pre-baked chunk column (34, 3) must populate RAM from pyramid_v5");
+            List<VclodCodec.RegionEntry> entries = new java.util.ArrayList<>();
+            int count = coldCache.collectLoadedColumnBestLodEntries(34, 3, (byte) 1, 4, entries);
+            assertTrue(count > 0, "Horizon streamer must receive non-empty pre-baked entries");
+            assertTrue(entries.get(0).packedVoxelQuads().length >= 2,
+                    "Pre-baked entry must carry real Stream-0 voxel quads");
+            assertEquals(0L, coldCache.pyramidStore().totalPagesSoftServedStale(),
+                    "Matching opticalPolicyHash must serve VALID pages, never STALE");
+        }
+    }
+
     private static String readLogQuietly(Path log) {
         try {
             return Files.isRegularFile(log) ? Files.readString(log, StandardCharsets.UTF_8) : "(no log)";

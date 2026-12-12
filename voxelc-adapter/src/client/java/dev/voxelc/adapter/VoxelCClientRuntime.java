@@ -863,25 +863,43 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     /**
-     * Exports {@code BakeDictionary.bin} for the active singleplayer world and starts (or resumes)
-     * the isolated child-JVM {@code .mca} pre-baker (with automatic 1-thread pause-only fallback).
+     * Exports {@code BakeDictionary.bin} for the active or selected singleplayer world and starts
+     * (or resumes) the isolated child-JVM {@code .mca} pre-baker (with automatic 1-thread pause-only
+     * fallback).
+     *
+     * @param selectedWorldFolderId non-null save folder ID when invoked from {@code SelectWorldScreen},
+     *                              or {@code null} when invoked from in-world {@code PauseScreen}
      */
-    public String startOfflineMcaPreBake() {
+    public String startOfflineMcaPreBake(String selectedWorldFolderId) {
         Minecraft mc = safeMinecraft();
         if (mc == null) {
             return "Minecraft client unavailable.";
         }
         Path gameDir = mc.gameDirectory != null ? mc.gameDirectory.toPath() : Path.of(".");
-        Path regionDir = resolveSingleplayerRegionDir(mc, gameDir);
-        if (regionDir == null || !java.nio.file.Files.isDirectory(regionDir)) {
-            return "Load a singleplayer world first to locate .mca regions.";
+        Path regionDir;
+        Path scopeCacheDir;
+        if (mc.getSingleplayerServer() != null) {
+            regionDir = resolveActiveSingleplayerRegionDir(mc);
+            scopeCacheDir = framePipeline.vclodDiskCache().activeCacheDir();
+        } else {
+            if (selectedWorldFolderId == null || selectedWorldFolderId.isBlank()) {
+                return "Select a singleplayer world in the list first.";
+            }
+            regionDir = gameDir.resolve("saves").resolve(selectedWorldFolderId).resolve("region");
+            String overworldDim = net.minecraft.world.level.Level.OVERWORLD.identifier().toString();
+            String rawScope = "sp_" + selectedWorldFolderId + "__" + overworldDim;
+            scopeCacheDir = framePipeline.vclodDiskCache().scopeCacheDir(rawScope);
         }
-        Path inboxDir = framePipeline.vclodDiskCache().activeInboxDir();
-        Path workDir = framePipeline.vclodDiskCache().activeCacheDir().resolve("baker_state");
+        if (regionDir == null || !java.nio.file.Files.isDirectory(regionDir)) {
+            return "Could not find .mca region directory for target world.";
+        }
+        Path inboxDir = scopeCacheDir.resolve("inbox");
+        Path workDir = scopeCacheDir.resolve("baker_state");
         Path dictFile = workDir.resolve("BakeDictionary.bin");
         long packHash = resourcePackAssets.blockMaterials().computeResourcePackHash()
                 ^ dev.voxelc.core.lod.VclodCodec.MACRO_GEOMETRY_ABI_SALT;
-        long opticalHash = dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH ^ packHash;
+        // Must match VclodRegionDiskCache.ensurePyramidStore -> scope.resourcePackHash exactly (VALID, not STALE).
+        long opticalHash = packHash;
         try {
             BakeDictionaryExporter.exportToFile(dictFile, mc.level, resourcePackAssets, packHash, opticalHash);
         } catch (java.io.IOException ex) {
@@ -902,33 +920,21 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return "Pre-baker started (" + st.mode() + ", " + st.state() + ").";
     }
 
-    private static Path resolveSingleplayerRegionDir(Minecraft mc, Path gameDir) {
-        if (mc.getSingleplayerServer() != null) {
-            Path worldRoot = mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
-            if (mc.level != null && mc.level.dimension() != null) {
-                String dimPath = mc.level.dimension().identifier().getPath();
-                if ("the_nether".equals(dimPath)) {
-                    return worldRoot.resolve("DIM-1").resolve("region");
-                }
-                if ("the_end".equals(dimPath)) {
-                    return worldRoot.resolve("DIM1").resolve("region");
-                }
-            }
-            return worldRoot.resolve("region");
+    private static Path resolveActiveSingleplayerRegionDir(Minecraft mc) {
+        if (mc.getSingleplayerServer() == null) {
+            return null;
         }
-        Path saves = gameDir.resolve("saves");
-        if (java.nio.file.Files.isDirectory(saves)) {
-            try (var stream = java.nio.file.Files.list(saves)) {
-                return stream.filter(java.nio.file.Files::isDirectory)
-                        .map(p -> p.resolve("region"))
-                        .filter(java.nio.file.Files::isDirectory)
-                        .findFirst()
-                        .orElse(null);
-            } catch (java.io.IOException _) {
-                return null;
+        Path worldRoot = mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+        if (mc.level != null && mc.level.dimension() != null) {
+            String dimPath = mc.level.dimension().identifier().getPath();
+            if ("the_nether".equals(dimPath)) {
+                return worldRoot.resolve("DIM-1").resolve("region");
+            }
+            if ("the_end".equals(dimPath)) {
+                return worldRoot.resolve("DIM1").resolve("region");
             }
         }
-        return null;
+        return worldRoot.resolve("region");
     }
 
     @Override

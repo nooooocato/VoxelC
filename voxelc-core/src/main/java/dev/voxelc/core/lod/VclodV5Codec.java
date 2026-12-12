@@ -350,24 +350,70 @@ public final class VclodV5Codec {
         return (int) ((pageKey << 36) >> 36);
     }
 
+    /** Unpacks {@code lodLevel} ({@code 1..4}) from a packed {@link #packPageKey} value. */
+    public static int unpackLodLevel(long pageKey) {
+        return (int) ((pageKey >>> 56) & 0xFL);
+    }
+
     /**
      * Rolls up a list of child {@link PageNodeEntry} nodes by {@code 2×2×2} into {@code parentLod ∈ [2..4]}
      * combining {@code nodeFullOpaque8} ({@link SuperNodeCollapse#fold2x2x2OpaqueMask}), Stream-0
      * {@link #rollupStream0Quads2x2x2}, and {@code MacroCard16} {@link #rollupMacroCards2x2x2}.
+     *
+     * <p>When {@code parentLod == 2} and inputs include {@code nodeShift = 0} ({@code 16 m}) {@code LOD 1}
+     * sections, those sections are first merged losslessly {@code 2×2×2} into {@code nodeShift = 1}
+     * ({@code 32 m}, {@code 16×16×16} of {@code 2 m} cells) so all 8 octants per {@code 32 m} tile are
+     * preserved with zero overwrites or spatial gaps before folding into {@code nodeShift = 2} ({@code 64 m}).
      */
     public static List<PageNodeEntry> rollupLodLevel(List<PageNodeEntry> childNodes, int parentLod) {
         if (childNodes == null || childNodes.isEmpty()) {
             return List.of();
         }
-        Map<Long, PageNodeEntry[]> groups = new LinkedHashMap<>();
         int parentShift = Math.clamp(parentLod, 1, PackedNodeKey.MAX_NODE_SHIFT);
-        int childExtentMeters = 16 << Math.max(0, parentShift - 1);
+        List<PageNodeEntry> inputs = childNodes;
+        if (parentShift == 2) {
+            List<PageNodeEntry> shift0 = null;
+            List<PageNodeEntry> ready = null;
+            for (PageNodeEntry c : childNodes) {
+                if (PackedNodeKey.nodeShift(c.nodeKey()) == 0) {
+                    if (shift0 == null) {
+                        shift0 = new ArrayList<>();
+                    }
+                    shift0.add(c);
+                } else {
+                    if (ready == null) {
+                        ready = new ArrayList<>();
+                    }
+                    ready.add(c);
+                }
+            }
+            if (shift0 != null) {
+                List<PageNodeEntry> mergedShift1 = fold2x2x2Level(shift0, 1, 1, false);
+                if (ready == null || ready.isEmpty()) {
+                    inputs = mergedShift1;
+                } else {
+                    inputs = new ArrayList<>(mergedShift1.size() + ready.size());
+                    inputs.addAll(mergedShift1);
+                    inputs.addAll(ready);
+                }
+            }
+        }
+        return fold2x2x2Level(inputs, parentShift, parentLod, true);
+    }
+
+    private static List<PageNodeEntry> fold2x2x2Level(
+            List<PageNodeEntry> childNodes, int targetShift, int targetLod, boolean downsample2x) {
+        if (childNodes == null || childNodes.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, PageNodeEntry[]> groups = new LinkedHashMap<>();
+        int childExtentMeters = 16 << Math.max(0, targetShift - 1);
+        int childStep = 1 << Math.max(0, targetShift - 1);
         for (PageNodeEntry c : childNodes) {
             int cx = PackedNodeKey.originSectionX(c.nodeKey());
             int cy = PackedNodeKey.originSectionY(c.nodeKey());
             int cz = PackedNodeKey.originSectionZ(c.nodeKey());
-            long parentKey = PackedNodeKey.fromSection(parentShift, cx, cy, cz);
-            int childStep = 1 << Math.max(0, parentShift - 1);
+            long parentKey = PackedNodeKey.fromSection(targetShift, cx, cy, cz);
             int ox = ((cx - PackedNodeKey.originSectionX(parentKey)) / childStep) & 1;
             int oy = ((cy - PackedNodeKey.originSectionY(parentKey)) / childStep) & 1;
             int oz = ((cz - PackedNodeKey.originSectionZ(parentKey)) / childStep) & 1;
@@ -405,7 +451,7 @@ public final class VclodV5Codec {
                 continue;
             }
             int parentFullOp8 = SuperNodeCollapse.fold2x2x2OpaqueMask(childFullOp);
-            int[] parentCards = rollupMacroCards2x2x2(childCards, childExtentMeters, parentLod);
+            int[] parentCards = rollupMacroCards2x2x2(childCards, childExtentMeters, targetLod);
             int[] rolledQuads;
             int[] rolledPalette;
             short rolledVisMask;
@@ -414,13 +460,13 @@ public final class VclodV5Codec {
                 rolledPalette = new int[]{0xFFFFFFFF};
                 rolledVisMask = 0;
             } else {
-                RolledUpStream0 foldedS0 = rollupStream0Quads2x2x2(kids, parentLod);
+                RolledUpStream0 foldedS0 = foldStream0Octants2x2x2(kids, targetLod, downsample2x);
                 rolledQuads = foldedS0.packedVoxelQuads();
                 rolledPalette = foldedS0.biomePalette();
                 rolledVisMask = (short) (visMask | foldedS0.visibilityMask());
             }
             out.add(new PageNodeEntry(
-                    g.getKey(), (byte) parentLod, (byte) parentFullOp8,
+                    g.getKey(), (byte) targetLod, (byte) parentFullOp8,
                     (byte) ((maxSky << 4) | maxBlk), rolledVisMask,
                     (short) minY, (short) maxY,
                     rolledQuads, parentCards, rolledPalette));
@@ -798,10 +844,16 @@ public final class VclodV5Codec {
      * re-interns a unified quantized {@code BiomePalette}.
      */
     public static RolledUpStream0 rollupStream0Quads2x2x2(PageNodeEntry[] childOctants8, int parentLod) {
+        return foldStream0Octants2x2x2(childOctants8, Math.clamp(parentLod, 2, 4), true);
+    }
+
+    private static RolledUpStream0 foldStream0Octants2x2x2(
+            PageNodeEntry[] childOctants8, int targetLod, boolean downsample2x) {
         if (childOctants8 == null || childOctants8.length != 8) {
             return new RolledUpStream0(new int[0], new int[]{0xFFFFFFFF}, (short) 0);
         }
-        int clampedLod = Math.clamp(parentLod, 2, 4);
+        int clampedLod = Math.clamp(targetLod, 1, 4);
+        int childDimLimit = downsample2x ? 16 : 8;
         MacroCellAggregator.MacroCellGridSoa parentGrid = new MacroCellAggregator.MacroCellGridSoa(4096);
         parentGrid.reset(clampedLod, 16, 1 << clampedLod);
         int fallbackSolidMat = 1;
@@ -861,17 +913,18 @@ public final class VclodV5Codec {
                 int spanX = (dir == 0 || dir == 1) ? 1 : w;
                 int spanY = (dir == 2 || dir == 3) ? 1 : h;
                 int spanZ = (dir == 0 || dir == 1) ? w : ((dir == 2 || dir == 3) ? h : 1);
-                int maxX = Math.min(16, cx0 + spanX);
-                int maxY = Math.min(16, cy0 + spanY);
-                int maxZ = Math.min(16, cz0 + spanZ);
+                int maxX = Math.min(childDimLimit, cx0 + spanX);
+                int maxY = Math.min(childDimLimit, cy0 + spanY);
+                int maxZ = Math.min(childDimLimit, cz0 + spanZ);
                 for (int cy = cy0; cy < maxY; cy++) {
-                    int py = oy + (cy >>> 1);
-                    // Preserve upper-half skyline height: child in top half keeps topDrop4/2, lower half shifts down.
-                    int scaledDrop = ((cy & 1) == 1) ? (topDrop4 >>> 1) : Math.min(15, 8 + (topDrop4 >>> 1));
+                    int py = oy + (downsample2x ? (cy >>> 1) : cy);
+                    int scaledDrop = downsample2x
+                            ? (((cy & 1) == 1) ? (topDrop4 >>> 1) : Math.min(15, 8 + (topDrop4 >>> 1)))
+                            : topDrop4;
                     for (int cz = cz0; cz < maxZ; cz++) {
-                        int pz = oz + (cz >>> 1);
+                        int pz = oz + (downsample2x ? (cz >>> 1) : cz);
                         for (int cx = cx0; cx < maxX; cx++) {
-                            int px = ox + (cx >>> 1);
+                            int px = ox + (downsample2x ? (cx >>> 1) : cx);
                             int idx = parentGrid.index(px, py, pz);
                             int prevFlags = parentGrid.flags[idx];
                             int flags = prevFlags | MacroCellAggregator.FLAG_SOLID

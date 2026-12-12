@@ -114,6 +114,20 @@ public final class HeadlessMcaBakerMain {
     }
 
     public static void main(String[] args) {
+        if (args != null) {
+            for (String a : args) {
+                if ("--help".equals(a) || "-h".equals(a)) {
+                    System.out.println("VoxelC Headless Pure-JDK .mca Pre-Baker");
+                    System.out.println("Usage: java -Xmx2G -XX:+UseParallelGC -cp <jars> "
+                            + HeadlessMcaBakerMain.class.getName()
+                            + " --region-dir <dir> --dict <BakeDictionary.bin> --inbox-dir <dir>"
+                            + " [--progress-file <f>] [--checkpoint-file <f>] [--cancel-file <f>]"
+                            + " [--parent-pid <pid>] [--threads 1..4] [--center-cx N] [--center-cz N]"
+                            + " [--max-radius-chunks N] [--active-skip-radius N] [--has-sky true|false]");
+                    return;
+                }
+            }
+        }
         try {
             BakeJobConfig cfg = parseArgs(args);
             AtomicBoolean parentDead = new AtomicBoolean(false);

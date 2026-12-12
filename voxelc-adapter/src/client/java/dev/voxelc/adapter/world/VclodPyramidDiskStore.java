@@ -236,6 +236,17 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             return size;
         }
 
+        long[] copyKeys() {
+            long[] out = new long[size];
+            int w = 0;
+            for (int i = 0; i < keys.length && w < out.length; i++) {
+                if (keys[i] != EMPTY_KEY && values[i] != null) {
+                    out[w++] = keys[i];
+                }
+            }
+            return w == out.length ? out : java.util.Arrays.copyOf(out, w);
+        }
+
         private void rehash(int newCap) {
             long[] oldK = keys;
             PageLocation[] oldV = values;
@@ -441,6 +452,13 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     /** Returns the expected binary {@code geometryEpoch} enforced by this pyramid store. */
     public int expectedGeometryEpoch() {
         return expectedGeometryEpoch;
+    }
+
+    /** Returns a snapshot of all indexed {@code (lod, pageX, pageZ)} packed page keys in this store. */
+    public long[] knownPageKeysSnapshot() {
+        synchronized (ioOwnerLock) {
+            return directory.copyKeys();
+        }
     }
 
     /**

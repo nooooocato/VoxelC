@@ -1,0 +1,7 @@
+AMENDED_BY: DEC-20261210-01 (2026-12-12 Cross-Band MacroCard16 revision) & DEC-20261212-01
+
+### [DEC-20261210-01] `U3 / U3.5` 统一 `LOD 1..7` 骨架演进与 `8 GB` Arena V3 前瞻契约
+- **定案结论 (Decision)**: 推进 `U3` 与 `U3.5` 下游前瞻契约：**`U3`** 落地 `LOD 1..4` `100% Stream 0` 水密+Porter-Duff 防秃体素至 `512c`（`#minecraft:logs` 保留于统一 `P_solid`）、`[10:8]=nodeShift`、`commitNodeSwap`、Windows 11 单写者 `.vclod` v5（`256m` 打包页、`formatVersion|geometryEpoch|opticalPolicyHash`、IO 线程可缓存堆外 LZ4 解压、静默栅栏 `Arena.close`）+ 独立 Jar-in-Jar 纯 JDK 子 JVM `.mca` 收件箱烘焙器；**`U3.5`** 落地 `Stream 3` 2.5D 平滑高度场（`H0/H1 2048²` + 4角扩张 `MaxMip` + `12 B` 4平面 SoA + 原位 `uHorizonCsg` `R32_UINT`/`+0 B` 至 `2048c`），`BLIT_HORIZON` 执行无状态几何/CSG 重求交。全程死守 `BLIT_VOXEL <= 56` 活 VGPR/`<=162` 分支（`+0` VGPR）、`RASTER_TRANSLUCENT <= 64` 活 VGPR、`LocalMem == 0 B` 与 `0/0` Spill。
+- **核心取舍 (Why & Rejected Alternatives)**: 守住单画布与 1 套光影包，严厉否决主光栅 3D 盒合并 / 64-tree、3D Voxel SDF、`1m` 持久盘缓存层、GPU 实时列位图、DH 式双着色器、统一别名 `VkBuffer`、默认 `R_live=16c`，以及永久否决 `K2`（`CANOPY_RISE`/`PILLAR` GPU 几何体）与 `K4` `2×2` 树冠合并上限。
+- **成立前提 (Assumptions)**: 1440p 下 GTX 1070 8 GB Arena V3 基线为 `VOXEL_QUADS=192 MiB`、`STATIC_GENERAL_QUAD=640 MiB`、`BIOME_PALETTE=64 MiB`，总计 `1.101 GiB`（`< 1.80 GiB` 上限），并为 `U3.5` 预留 `>= 64 MiB` 显存裕度。
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: 任一热路径 `LocalMem > 0 B` 或 Spill、`BLIT_VOXEL > 56` VGPR（`+0` VGPR 违规）或 `> 162` 分支、`RASTER_TRANSLUCENT > 64` 活 VGPR、跨线程 FFM/盘缓存竞争，或 `8 GB` 总 Arena+Volume 逼近 `1.80 GiB` 上限时立即重审。

@@ -7,7 +7,7 @@
 
 ---
 
-## Active Decisions (`5 / 15`)
+## Active Decisions (`6 / 15`)
 
 ### [DEC-20261207-01] 坚守统一 `VisBuffer64` 计算软光栅画布与未完硅片前瞻契约
 - **定案结论 (Decision)**: 留守统一 `VisBuffer64` 计算软光栅画布（Stage-1 定律见 `architecture-paradigms.md §3` + `gpuSmoke`）；生产配置 **`kEnableTierATextures=1`** 下死守全仓 **`Local Memory == 0 B`** 硬门禁，`Stage 2` 落地 `4B/px uLightHistory`。`uClipmapVolume3D` 保持门控于 `1×1×1` 占位符直至 Stage 2/3 光影包显式声明 `usesClipmapConeTrace`；维持批处理 `RingStagingBelt`（`3×8 MiB`），仅当 PCIe staging `> 0.3 ms` p99 时方升级专用异步 DMA。
@@ -27,16 +27,22 @@
 - **成立前提 (Assumptions)**: Slang SSA/DCE 可在 `<= 2` 套拓扑内裁剪未用字段；3D TMU 锥追在 12–16 步内满足远山软阴影与水面反射需求。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: 单光影包冷编译 `> 3.0 s`、有效 `VkPipeline` 变体 `> 16`、或 `DIRECT_FUSED` 越过架构 `64/96` VGPR 悬崖未自动回退 `SPLIT_GBUFFER` 时触发重审。
 
-### [DEC-20261210-01] 统一 `LOD 0..7` 骨架演进与 `U2 / U3 / U3.5` 硅片及 I/O 前瞻契约
-- **定案结论 (Decision)**: 在 `U1` 已落地的四 SSOT 骨架（`NodeKey`、`WorldSectionResidencyTable`、`26.8 KB` 64叉树 IR、`CompiledLodPolicyTable`、`PlanarGreedyMergeKernel`）上推进下游前瞻契约：**`U2`** 落地 `Band 1` GPU 焦段 `M0..M3` 夹紧 `<=0.85*R_live`、`RASTER_MICRO_CUTOUT`（`QUAD_SETUP_GENERAL <= 74 ptxas`）与退役 `64 MiB` sidecar；**`U3`** 落地 `LOD 1..4` `100% Stream 0` 水密+Porter-Duff 防秃体素至 `512c`（`#minecraft:logs` 保留于统一 `P_solid`）、`[10:8]=nodeShift`、`commitNodeSwap` + 每池 `TLSF(16, SL=8)`、Windows 11 单写者 `.vclod` v5（`256m` 打包页、`formatVersion|geometryEpoch|opticalPolicyHash`、IO 线程可缓存堆外 LZ4 解压、静默栅栏 `Arena.close`）+ 独立 Jar-in-Jar 纯 JDK 子 JVM `.mca` 收件箱烘焙器；**`U3.5`** 落地 `Stream 3` 2.5D 平滑高度场（`H0/H1 2048²` + 4角扩张 `MaxMip` + `12 B` 4平面 SoA + 原位 `uHorizonCsg` `R32_UINT`/`+0 B` 至 `2048c`，下界回落 Stream 0）。全程死守 `BLIT_VOXEL <= 56` 活 VGPR/`<=162` 分支（`+0` VGPR）、`RASTER_TRANSLUCENT <= 64` 活 VGPR、`LocalMem == 0 B` 与 `0/0` Spill。
-- **核心取舍 (Why & Rejected Alternatives)**: 守住单画布与 1 套光影包，严厉否决主光栅 3D 盒合并 / 64-tree（多出 `2.1–4.0×` 前向面）、3D Voxel SDF（`6–8×` 显存与 `93–104` warp 步）、`1m` 持久盘缓存层、GPU 实时列位图、DH 式双着色器、统一别名 `VkBuffer`、默认 `R_live=16c`，以及永久否决 `K2`（`CANOPY_RISE`/`PILLAR` GPU 几何体）与 `K4` `2×2` 树冠合并上限。
-- **成立前提 (Assumptions)**: 1440p 下 GTX 1070 8 GB 当前 `U1` 基线配置 `VOXEL_QUADS = 32M (256 MiB)`（总 Arena V3 + ClipmapVolume3D `~1.34 GiB << 1.8 GiB` 上限）；`U2` 退役 `64 MiB` sidecar 与 `BIOME_PALETTE 128->64 MiB` 重平衡为 `U3`（每池 `TLSF(16, SL=8)`）与 `U3.5`（`Stream 3` + `uHorizonCsg` `+0 B`）预留充足显存裕度。
-- **失效与重审触发器 (Kill-Switch / Revisit When)**: 任一热路径 `LocalMem > 0 B` 或 Spill、`BLIT_VOXEL > 56` VGPR 或 `> 162` 分支、`QUAD_SETUP_GENERAL` 未锁回 `<= 74 ptxas`、`RASTER_TRANSLUCENT > 64` 活 VGPR、跨线程 FFM/盘缓存竞争，或 `8 GB` 总 Arena+Volume 逼近 `1.8 GiB` 上限时立即重审。
+### [DEC-20261210-01] `U3 / U3.5` 统一 `LOD 1..7` 骨架演进（`LOD 1..2` `MacroCard16`）与 `8 GB` Arena V3 前瞻契约
+- **定案结论 (Decision)**: **`U3`** 落地 `LOD 1..4` Stream-0 骨架 + **`LOD 1..2` 剥离优先 `MacroCard16` Stream-1 代理**（`.vclod` v5 `16 B` 盘记录、零 MC 子 JVM `.mca` 烘焙与整数 `2×2×2` 缝合，`<= 49 MiB` 最坏 / `8.9–23.8 MiB` 典型占用于 `640 MiB` `STATIC_GENERAL_QUAD`，`>= 72%` 原位仅剥离 `LOD >= 1` Stream-1 严格先于 `LOD 0` 驱逐且永不阻塞 Stream-0 地形；覆盖 `P0` 透明/染色玻璃/冰/传送门、`P1` 格栅/红树根与 `K3a` 栅栏板及统一物理抗闪烁 `d_max`、`P2` 竹/甘蔗/藤蔓、`P3` 交错 `2m/4m` 作物花草带，外加 `2.5 KB` 自底向上海带/海底传递与真实 `bakedSpriteArgb` 植被泼溅；`LOD 3..4` 维持 `100% Stream 0`）；保留 `U3.5`（`Stream 3`、`BLIT_HORIZON`）与硬件天花板（`BLIT_VOXEL <= 56` `+0` VGPR/`<= 162` 分支、`QUAD_SETUP_GENERAL <= 48`、`RASTER_TRANSLUCENT <= 64`、`LocalMem == 0 B`、`0/0` Spill）。
+- **核心取舍 (Why & Rejected Alternatives)**: 守住单画布与 1 套光影包，严厉否决主光栅 3D 盒合并 / 64-tree、3D Voxel SDF、`1m` 持久盘缓存层、GPU 实时列位图、DH 式双着色器、统一别名 `VkBuffer`、默认 `R_live=16c`，以及永久否决 `K2`（`CANOPY_RISE`/`PILLAR` GPU 几何体）与 `K4` `2×2` 树冠合并上限。
+- **成立前提 (Assumptions)**: 1440p 下 GTX 1070 8 GB Arena V3 基线为 `VOXEL_QUADS=192 MiB`、`STATIC_GENERAL_QUAD=640 MiB`、`BIOME_PALETTE=64 MiB`，总计 `1.101 GiB`（`< 1.80 GiB` 上限），并为 `U3.5` 预留 `>= 64 MiB` 显存裕度；`.vclod` v5 仅需 `BakeDictionary.bin` 合成 UV，无盘上 Atlas UV 膨胀。
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: 任一热路径 `LocalMem > 0 B` 或 Spill、`BLIT_VOXEL > 56` VGPR（`+0` VGPR 违规）或 `> 162` 分支、`QUAD_SETUP_GENERAL > 48`、`RASTER_TRANSLUCENT > 64` 活 VGPR、Stream-1 剥离阻断 Stream-0 或驱逐 `LOD 0`、跨线程 FFM 竞争，或 `8 GB` 总 Arena+Volume 逼近 `1.80 GiB` 上限时立即重审。
+
+### [DEC-20261212-01] LOD 0 Stream-1 BSK-on-80B 与跨频段基础钩子 (Track U2 Phase 4b)
+- **定案结论 (Decision)**: 在 `80 B GeneralQuad`（`+0 B` VRAM、`Set 0 [7]` 64 B fallback）上落地 **BSK-on-80B + 跨频段基础**：`packedColor.A` / 基轴半透明 `packedLight[31:24]` 存 `u8 dSurv` 并按降序 `O(n+256)` 零分配计数排序（`SectionMeta.reserved.x` 单调早退 + XZ 哈希平滑退场）；`g_SecMinDistEff` 符号位零寄存器 `LOD >= 1` 门控（`72 sm_75 / 75 sm_70`，`+0` 寄存器）+ `1.0 * R_live` 显眼 `rank 0` 植被桥接；`RMC`/`RLC` 读取 `bakedShadeOrAux` `u8 × u8 tileSpan` + Tier-A `MacroMask` UV 修复 + `general_shading` `capAniso = !hasTileRepeat`；`packedMeta[15]` 按层隔离 `OPAQUE` Shell-1、`CUTOUT` Shell-0 `holeFill4`（`CanvasSurface.ao` 暗化、`K3a` Tier-A）及 `RENDER_LAYER_TRANSLUCENT` 实心 Alpha 跳过 Stage-2 纹理采样（`RT 88/95 +0`）；落地真实 `bakedSpriteArgb`、浅水海带/植被泼溅修复与 3 个 `BlockStateFlagBit`（`SUBMERGED_FLORA`、`MACRO_VERTICAL_RIBBON`、`PERFORATED_SOLID`）；`SQ48` 延至 Post-U4。
+- **核心取舍 (Why & Rejected Alternatives)**: 否决 5 桶前缀与立即 `SQ48`，以零寄存器增量和零 ShaderPack ABI 破坏同时封堵 `41–74 m` 植被秃带、木栅栏/网格体素膨胀与 `LOD 1..2` 跨频段重复平铺/半透明开销。
+- **成立前提 (Assumptions)**: `QUAD_SETUP_GENERAL` 保持 `secMinDistEff` 早退死亡、`blit_general:139` 补齐 `!hasBakedVertexLight` 守卫，且 `gpuSmoke` 实测 `QSG <= 48`、`RT <= 64` 活 VGPR 与 `0 B` LocalMem。
+- **失效与重审触发器 (Kill-Switch / Revisit When)**: `gpuSmoke` 实测 `QUAD_SETUP_GENERAL > 48` 活 VGPR / 任何 Spill，或 Lane-4 森林/平原 `1% low` 相对 U2a 退化 `> 3%`，或出现 `RD` 内硬切环/秃带/材质包黑洞；`Track U4` 完成全量 Stream-1 Tier-A 后重审启动 `SQ48`（Escalation #1）。
 
 ### [DEC-20261210-02] 单轨整合路线（`U1 [已完成] -> U2 -> U3 -> U3.5 -> U4 -> Stage 2 -> Stage 3 -> P6`）与诚实四轨门禁
-- **定案结论 (Decision)**: 坚持严格单轨推进（同一时刻仅允许 `1` 条活跃 Track）：`U1` 地板优先门禁已完成并归档，正式解锁 **`U2`（当前 Priority 1）** 交付 `Band 1` `M0..M3` 提帧 + `0 ms` 变焦 + 4 档预设；随后依次推进 `U3`（`LOD 1..4` `<=512c` + 防秃算子 + `<=4,096` 槽变焦 + 子 JVM `.mca` 烘焙）、`U3.5`（`Stream 3` `512..2048c` + Pack-0 空气透视）、`U4`（FRAPI/CTM）、`Stage 2`、`Stage 3` 与 `P6`（二次光追 `4×4×4` Brickmap 零拷贝继承 `U1` 的 `long[64]`）。
-- **核心取舍 (Why & Rejected Alternatives)**: 以 `256c` 为 8 GB 默认甜点（`1024c/2048c` 为显式选开且诚实声明仅覆盖已生成 `.mca` 区域，未生成区呈空气透视雾）；延续 `Lane-4` GC 停顿归因口径与 `-Xms8G`/`UseCompactObjectHeaders`，**所有易变数值门槛严格唯一驻留于各活跃 Track 的 `spec.md` 与执行评估器中，严禁跨文档复制**。
-- **成立前提 (Assumptions)**: 4 轨物理隔离（`gpuSmoke` / `runClientVvl` / `runClientSyncVal` / 无 VVL `runClientWithAgent` `e2a-live`）与 `voxelc-render-debug` 自动化预言机持续拦截视觉退化与性能回退，且发布 JAR 维持 `0 B` 调试泄漏。
+- **定案结论 (Decision)**: 坚持严格单轨推进（同一时刻仅允许 `1` 条活跃 Track）：`U1` 已归档，当前解锁 **`U2`** 交付 `Band 1` `BSK-on-80B` + 跨频段基础、`0 ms` 变焦与 4 档预设；随后依次推进 `U3`（`LOD 1..4` Stream-0 + `LOD 1..2` `MacroCard16` `<= 512c` + `<= 4,096` 槽变焦 + 子 JVM `.mca` 烘焙）、`U3.5`（`Stream 3` `512..2048c` + Pack-0 空气透视）、`U4`（FRAPI/CTM）、`Stage 2`、`Stage 3` 与 `P6`（`4×4×4` Brickmap 零拷贝继承 `U1` `long[64]`）。
+- **核心取舍 (Why & Rejected Alternatives)**: 以 `256c` 为 8 GB 默认甜点（`1024c/2048c` 为显式选开且仅覆盖已生成 `.mca` 区域）；延续 `Lane-4` GC 停顿归因口径与 `-Xms8G`/`UseCompactObjectHeaders`，**所有易变数值门槛严格唯一驻留于各活跃 Track 的 `spec.md` 与执行评估器中，严禁跨文档复制**。
+- **成立前提 (Assumptions)**: 4 轨物理隔离（`gpuSmoke` / `runClientVvl` / `runClientSyncVal` / 无 VVL `runClientWithAgent` `e2a-live`）与 `voxelc-render-debug` 持续拦截视觉与性能回退，发布 JAR 维持 `0 B` 调试泄漏。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: `U2` 未实现 `0 ms` 变焦或 `RD` 内可见分级环、`U3` `512c` 出现轮廓秃化/黑洞或主线程 GC 卡顿、或各 Track 触发其 `spec.md` 专属 Kill-Switch 时触发重审。
 
 <!-- Entry Schema (managed by voxelc-council scribe — <= 6 lines, forward-looking constraints only):

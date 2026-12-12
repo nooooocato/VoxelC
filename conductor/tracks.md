@@ -18,23 +18,10 @@ Development track registry for VoxelC (governed by `[DEC-20261210-01]`, `[DEC-20
 |---|---|---|---|
 | `rendering_research_workbench_p6_20261207` | **P6:** Rendering Research Workbench & Secondary-Ray `4×4×4` 64-Tree Brickmap (On-Demand After `Stage 3`, inheriting `U1`'s `long[64]` verbatim) | [ ] Deferred | [index](./tracks/rendering_research_workbench_p6_20261207/index.md) |
 
-## Completed (Archived)
-
-| Track ID | Title | Status | Link |
-|---|---|---|---|
-| `band1_live_optical_lod_and_focal_zoom_u2_20261210` | **Track U2:** Band-1 Live Optical/Topological `LOD 0` (`BSK-on-80B` + Cross-Band Foundation), `RASTER_MICRO_CUTOUT`, `0 ms` Focal Zoom, `64 MiB` Sidecar Retirement & 4-Preset UI (`[DEC-20261210-01]`, `[DEC-20261210-02]`, `[DEC-20261212-01]`) | [x] Completed & Archived (4-Lane + 7-scene sign-off on `a85acde8`; post-review & hotfixes sealed on `31ca319b`) | [archive](./archive/band1_live_optical_lod_and_focal_zoom_u2_20261210/index.md) |
-| `unified_lod_backbone_and_watertight_floor_u1_20261210` | **Track U1:** Unified LOD Backbone, Four-SSOT Consolidation (`NodeKey`, Single-Thread Residency + Seqlock `octantFullOpaque8`, `26.8 KB` 64-Tree IR, `PlanarGreedyMergeKernel`, `commitNodeSwap`) & Watertight `LOD 0..1` Floor (`[DEC-20261210-01]`, `[DEC-20261210-02]`) | [x] Completed & Archived (4-Lane + 5-scene human sign-off on `143b2d21`) | [archive](./archive/unified_lod_backbone_and_watertight_floor_u1_20261210/index.md) |
-
-## Superseded (Archived)
+## Superseded
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
 | `lod_visual_rescue_and_zero_moat_handoff_20261210` | **P3.3:** LOD Visual Rescue & Zero-Moat Handoff *(Phases 1–3 landed; Phase 4 exit gate hit kill-switch and carried forward into `Track U1` per `[DEC-20261210-02]`)* | [-] Superseded -> `U1` | [archive](./archive/lod_visual_rescue_and_zero_moat_handoff_20261210/index.md) |
 | `sp_local_mca_prebake_20261210` | **P3.4:** Singleplayer Local `.mca` Offline Pre-Encoding *(Consolidated into `Track U3` isolated child-JVM baker per `[DEC-20261210-02]`)* | [-] Superseded -> `U3` | [archive](./archive/sp_local_mca_prebake_20261210/index.md) |
 | `frapi_ctm_hybrid_and_stream1_tier_a_20261208` | **P3.5:** COW-Snapshot FRAPI/CTM & Topological Micro-LOD *(Unbundled cleanly into `Track U2` + `Track U4` per `[DEC-20261210-02]`)* | [-] Superseded -> `U2` + `U4` | [archive](./archive/frapi_ctm_hybrid_and_stream1_tier_a_20261208/index.md) |
-
-## Dropped / Cancelled
-
-| Track ID | Title | Status | Link |
-|---|---|---|---|
-| `human_ai_copilot_ab_hotswap_20261207` | Human-AI Co-Pilot Protocol, A/B UI & DCEVM Hot-Swap | [x] Dropped | — (Removed) |

@@ -95,7 +95,7 @@
 
 All active tracks share a single gap-free `Set 0` binding layout (preventing cross-track binding shifts; currently `SET0_BINDING_COUNT = 20`, expanding to `21` in `Stage 2`) paired with `Set 1` Push Descriptors (`PushDescriptorWriter[16]`) and `Set 2` Bindless Textures:
 - **`0..2`**: `uFrame (272B)`, `uShading (80B)`, `uSkyCloud (320B)` (`ConstantBuffer<T>` `UNIFORM_BUFFER` via `EngineGlobalDescriptorSet`).
-- **`3..8`**: `uSectionOrder` (`3`), `uDynamicGeneralQuads` (`4`), `uQuads` (`5`, Stream 0), `uStaticGeneralQuads` (`6`, Stream 1), `uStaticGeneralLodSidecars` (`7`), `uSectionMetas` (`8`).
+- **`3..8`**: `uSectionOrder` (`3`), `uDynamicGeneralQuads` (`4`), `uQuads` (`5`, Stream 0), `uStaticGeneralQuads` (`6`, Stream 1), `uStaticGeneralLodSidecars` (`7`, retired `64 MiB` SSBO -> `64 B fallbackStorageBuffer` since `Track U2`), `uSectionMetas` (`8`).
 - **`9..15`**: `uMacroMaskWords` (`9`), `uLightGridWords` (`10`, `NonWritable` `LDG.E.CI`), `uBiomePalettes` (`11`), `uMaterials` (`12`), `uMaterialVariants` (`13`), `uMacroMaskHeaders` (`14`), `uDynamicAnimFrames` (`15`).
 - **`16..19`**: `uBlockAtlas` (`16`), `uLightmap` (`17`), `uClipmapVolume3D` (`18`, `LINEAR` `Sampler3D`, `1×1×1` dummy until pack-declared cone tracing), `uClipmapVolume3DMax` (`19`, `MAX` reduction sampler sharing the same `VkImageView`).
 - **`20` (`Stage 2` Planned, `COUNT = 21`)**: `uTemporal` (`176B` `ConstantBuffer<TemporalUniforms>` `UNIFORM_BUFFER`).
@@ -106,4 +106,4 @@ All active tracks share a single gap-free `Set 0` binding layout (preventing cro
 
 - **Shader Pack Custom-Target & History Slots**: `RenderResourceRegistry`, `VmaGraphResourceAllocator`, and `VmaVulkanRuntime.customTargetRegistry(...)` (`custom_colortex0..7` with 3-frame `DeferredCloseQueue` retirement) are intentionally preserved for the `Stage 2` `prev_` temporal history allocator and `Stage 3` `CanvasSurface` LayerStack.
 - **Clipmap Volume Bindings (`Set 0 [18..19]`)**: Slot indices stay reserved and bound to a `1×1×1` dummy `Sampler3D` until `Stage 2/3` shader packs explicitly declare `usesClipmapConeTrace`.
-- **Unified LOD Backbone Staging Slots (`Track U2` / `U3`)**: `VmaRegionArena.commitNodeSwap` (atomic multi-node swap API for `nodeShift >= 1` parent/child splits and merges in `Track U3`) and policy config keys `ConfigKey.LOD_PRESET`, `ConfigKey.HORIZON_BACKEND_MODE`, and `ReloadImpact.POLICY` (consumed by `Track U2`'s 4-preset UI and `Track U3`/`U3.5` backend toggles) are intentionally staged and unit-tested ahead of their downstream track wiring.
+- **Unified LOD Backbone Staging Slots (`Track U3`)**: `VmaRegionArena.commitNodeSwap` (atomic multi-node swap API for `nodeShift >= 1` parent/child splits and merges in `Track U3`) and `ConfigKey.HORIZON_BACKEND_MODE` backend toggles (for `Track U3`/`U3.5`) remain staged and unit-tested ahead of downstream wiring (`ConfigKey.LOD_PRESET` & `ReloadImpact.POLICY` landed in archived `Track U2`).

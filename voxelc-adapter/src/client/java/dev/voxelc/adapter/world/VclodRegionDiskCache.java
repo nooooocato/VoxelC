@@ -100,8 +100,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<Long, PendingPyramidPage> pendingPyramidPages = new ConcurrentHashMap<>();
     private final java.util.Set<Long> dirtyPyramidPageKeys = ConcurrentHashMap.newKeySet();
-    private static final int PYRAMID_PAGE_BATCH_FLUSH_ENTRIES = 24;
-    private static final long PYRAMID_PAGE_FLUSH_AGE_NANOS = 5_000_000_000L;
+    private static final int PYRAMID_PAGE_BATCH_FLUSH_ENTRIES = 96;
+    private static final long PYRAMID_PAGE_FLUSH_AGE_NANOS = 15_000_000_000L;
     private final java.util.concurrent.atomic.AtomicInteger pendingAsyncLoads =
             new java.util.concurrent.atomic.AtomicInteger();
 
@@ -110,6 +110,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         final int pageZ;
         final VclodRegionScopeState scope;
         final ConcurrentHashMap<Long, VclodV5Codec.PageNodeEntry> nodes = new ConcurrentHashMap<>();
+        final java.util.concurrent.atomic.AtomicInteger dirtyDeltaSinceFlush =
+                new java.util.concurrent.atomic.AtomicInteger();
         volatile long firstDirtyNanos;
         volatile boolean dirty;
 
@@ -314,6 +316,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         PendingPyramidPage page = pendingPyramidPages.computeIfAbsent(
                 pageKey, _ -> new PendingPyramidPage(pageX, pageZ, scope, nowNanos));
         page.nodes.put(nodeKey, entry);
+        page.dirtyDeltaSinceFlush.incrementAndGet();
         if (!page.dirty) {
             page.firstDirtyNanos = nowNanos;
             page.dirty = true;
@@ -335,9 +338,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 dirtyPyramidPageKeys.remove(pageKey);
                 continue;
             }
+            int delta = page.dirtyDeltaSinceFlush.get();
             boolean due = forceAll
-                    || page.nodes.size() >= PYRAMID_PAGE_BATCH_FLUSH_ENTRIES
-                    || (nowNanos - page.firstDirtyNanos) >= PYRAMID_PAGE_FLUSH_AGE_NANOS;
+                    || delta >= PYRAMID_PAGE_BATCH_FLUSH_ENTRIES
+                    || (delta > 0 && (nowNanos - page.firstDirtyNanos) >= PYRAMID_PAGE_FLUSH_AGE_NANOS);
             if (!due) {
                 continue;
             }
@@ -347,6 +351,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
             List<VclodV5Codec.PageNodeEntry> snapshot = new ArrayList<>(page.nodes.values());
             page.dirty = false;
+            page.dirtyDeltaSinceFlush.set(0);
+            page.firstDirtyNanos = nowNanos;
             dirtyPyramidPageKeys.remove(pageKey);
             try {
                 store.seedLod1PageAndRollupParents(

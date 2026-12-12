@@ -746,20 +746,22 @@ public final class CowSectionStreamDriver {
             }
             return resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
         };
-        if (targetLod == 1) {
+        if (targetLod == 1 || (targetLod == 2 && diskCache != null)) {
             VclodCodec.RegionEntry existingLod1 = diskCache != null
                     ? diskCache.findSectionInRam(sectionKey, (byte) 1) : null;
             VclodCodec.RegionEntry existingLod2 = diskCache != null
                     ? diskCache.findSectionInRam(sectionKey, (byte) 2) : null;
             boolean needLod1Archive = diskCache != null
                     && (forceRefreshCache || existingLod1 == null || existingLod1.uniformLight() == 0);
-            boolean needLod2Archive = diskCache != null
-                    && (forceRefreshCache || existingLod2 == null || existingLod2.uniformLight() == 0);
+            boolean needLod2Archive = targetLod == 2 || (diskCache != null
+                    && (forceRefreshCache || existingLod2 == null || existingLod2.uniformLight() == 0));
             MacroVoxelDownsampler.Lod1WithLod2Fold folded = MacroVoxelDownsampler.downsampleLod1WithLod2Fold(
                     snapshot, assetContext.blockStateDescriptors(),
                     grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
             MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
-            if (usedTierB[0] && tierBMacroCardSections != null && !lod1.generalQuads().isEmpty()) {
+            MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
+            MacroVoxelDownsampler.DownsampledSection returned = (targetLod == 2 && lod2 != null) ? lod2 : lod1;
+            if (usedTierB[0] && tierBMacroCardSections != null && !returned.generalQuads().isEmpty()) {
                 tierBMacroCardSections.add(sectionKey);
             }
             if (diskCache != null && (needLod1Archive || needLod2Archive)) {
@@ -767,12 +769,12 @@ public final class CowSectionStreamDriver {
                 if (needLod1Archive && lod1.quadCount() > 0) {
                     diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);
                 }
-                MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
                 if (needLod2Archive && lod2 != null && lod2.quadCount() > 0) {
                     diskCache.putDownsampledSection(sectionKey, lod2, lod2.visibilityMask(), lod2.uniformLight(), now);
                 }
             }
-            return BackgroundSectionPacker.packMacroSection(lod1, lod1.visibilityMask(), lod1.uniformLight());
+            return BackgroundSectionPacker.packMacroSection(
+                    returned, returned.visibilityMask(), returned.uniformLight());
         }
         MacroVoxelDownsampler.DownsampledSection downsampled =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(

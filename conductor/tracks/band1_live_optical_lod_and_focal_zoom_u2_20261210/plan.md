@@ -69,7 +69,7 @@
 
 ---
 
-## Phase 4c (`[DEC-20261212-01]`): CPU Static 1D-Chain Merge-Tiling (`+0 B` VRAM, `+0` VGPRs) (`FR-2`, `§3.3`)
+## Phase 4c (`[DEC-20261212-01]`): CPU Static 1D-Chain Merge-Tiling (`+0 B` VRAM, `+0` VGPRs) (`FR-2`, `§3.3`) [checkpoint: 1c21c31]
 
 *Goal: Supersede Phase 4b's cell-by-cell distant vine shortening and shrink `LOD 0` Stream-1 quad counts (`5×–16×`) by CPU-merging vertical and horizontal `L >= 2` 1D chains (hanging vines, weeping/twisting vines, sugarcane, coplanar bamboo, straight rails/redstone) via `!hasBakedVertexLight + useSmoothLightGrid + u8×u8 tileSpan`.*
 

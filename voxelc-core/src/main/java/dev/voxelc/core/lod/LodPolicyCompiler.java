@@ -64,13 +64,13 @@ public final class LodPolicyCompiler {
                     CompiledLodPolicyTable.DEFAULT_HOLE_FILL_END_FRACTION,
                     CompiledLodPolicyTable.DEFAULT_SHELL1_CULL_FRACTION,
                     CompiledLodPolicyTable.DEFAULT_SOLIDIFY_FAR_METERS,
-                    Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT);
+                    Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING);
         }
 
         public PolicySpec {
             tierOverrides = tierOverrides != null ? List.copyOf(tierOverrides) : List.of();
             vineRetractionMode = vineRetractionMode != null
-                    ? vineRetractionMode : Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT;
+                    ? vineRetractionMode : Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING;
         }
     }
 

@@ -123,8 +123,11 @@ final class SubchunkStream1Baker {
             return;
         }
 
-        if (isVineCell && (proto == ModelPrototype.FLAT_SHEET || proto == ModelPrototype.UNKNOWN)) {
-            int strandLen = vineRankFromTop + vineBelowCount + 1;
+        int strandLen = vineRankFromTop + vineBelowCount + 1;
+        boolean verticalChain = isVineCell && (proto == ModelPrototype.FLAT_SHEET
+                || proto == ModelPrototype.UNKNOWN
+                || (proto == ModelPrototype.CROSS && strandLen >= 2));
+        if (verticalChain) {
             int vineKey = Stream1BskRules.computeVineSurvivalKey(
                     vineRankFromTop, strandLen, cfg.vineChainMeters(), cfg.vineRetractionMode());
             for (int i = 0; i < count; i++) {

@@ -209,11 +209,13 @@ public final class GsonConfigStore {
         float shell1Cull = readFloat(root, "shell1CullFraction", CompiledLodPolicyTable.DEFAULT_SHELL1_CULL_FRACTION);
         float solidifyFar = readFloat(root, "solidifyFarMeters", CompiledLodPolicyTable.DEFAULT_SOLIDIFY_FAR_METERS);
         dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode vineMode =
-                dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT;
+                dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING;
         if (root.has("vineMode") && root.get("vineMode").isJsonPrimitive()) {
             String rawMode = root.get("vineMode").getAsString().trim().toUpperCase(java.util.Locale.ROOT);
             if ("V2".equals(rawMode) || "V2_WHOLE_STRAND".equals(rawMode) || "WHOLE_STRAND".equals(rawMode)) {
                 vineMode = dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND;
+            } else if ("V1".equals(rawMode) || "V1_ANCHOR_RETRACT".equals(rawMode) || "ANCHOR_RETRACT".equals(rawMode)) {
+                vineMode = dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT;
             }
         }
         int liveMaxRd = readInt(root, "liveLod0MaxRadiusChunks", CompiledLodPolicyTable.DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS);

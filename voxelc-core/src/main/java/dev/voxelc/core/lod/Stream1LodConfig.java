@@ -19,11 +19,16 @@ public final class Stream1LodConfig {
     /** Canonical tag marking blocks exempt from Stream-1 BSK distance culling (always-keep). */
     public static final String TAG_DISABLE_BSK_CULL = "#voxelc:disable_stream1_lod";
 
-    /** Vine/hanging-strand distance retraction policy. */
+    /** Vine/hanging-strand distance survival & merge-tiling policy. */
     public enum VineRetractionMode {
-        /** Default: bottom-to-top anchor retraction {@code key_k = D_chain * (1 - 0.6 * k / N)}. */
+        /**
+         * Phase 4c default: CPU static 1D-chain merge-tiling preserving {@code 100%} full hanging
+         * silhouette up to {@code 1.0 * R_live} ({@code 0} cell-by-cell shortening).
+         */
+        PHASE4C_MERGE_TILING,
+        /** Legacy opt-in: bottom-to-top anchor retraction {@code key_k = D_chain * (1 - 0.6 * k / N)}. */
         V1_ANCHOR_RETRACT,
-        /** Optional config override: whole vertical strand shares {@code D_chain}. */
+        /** Optional config override: whole vertical strand shares finite {@code D_chain}. */
         V2_WHOLE_STRAND
     }
 
@@ -139,7 +144,7 @@ public final class Stream1LodConfig {
 
     /** Mutable builder enforcing safe numeric bounds and {@code K3b} frontier ordering. */
     public static final class Builder {
-        private VineRetractionMode vineRetractionMode = VineRetractionMode.V1_ANCHOR_RETRACT;
+        private VineRetractionMode vineRetractionMode = VineRetractionMode.PHASE4C_MERGE_TILING;
         private float vineChainMeters = 96.0f;
         private float crossSecondaryMeters = 44.0f;
         private float cropPrimaryMeters = 96.0f;

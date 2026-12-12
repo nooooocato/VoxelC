@@ -112,6 +112,8 @@ public final class LodConfigLoader {
                 builder.vineRetractionMode(Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND);
             } else if ("V1".equals(rawMode) || "V1_ANCHOR_RETRACT".equals(rawMode) || "ANCHOR_RETRACT".equals(rawMode)) {
                 builder.vineRetractionMode(Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT);
+            } else if ("MERGE".equals(rawMode) || "MERGE_TILING".equals(rawMode) || "PHASE4C_MERGE_TILING".equals(rawMode)) {
+                builder.vineRetractionMode(Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING);
             }
         }
         readOptionalFloat(root, "vineChainMeters", builder::vineChainMeters);

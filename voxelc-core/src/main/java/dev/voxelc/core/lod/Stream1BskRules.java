@@ -100,6 +100,9 @@ public final class Stream1BskRules {
             int strandLength,
             float dChainMeters,
             Stream1LodConfig.VineRetractionMode mode) {
+        if (mode == null || mode == Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING) {
+            return BskSurvivalCodec.KEY_ALWAYS_KEEP;
+        }
         float base = Math.max(4.0f, dChainMeters);
         if (mode == Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND) {
             return BskSurvivalCodec.encodeMeters(base);

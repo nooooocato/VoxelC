@@ -195,7 +195,7 @@ public final class CompiledLodPolicyTable {
                 tiers, tierMaxRadiiBlocks, solidifyDistMeters, innerCullDistMeters,
                 DEFAULT_HOLE_FILL_START_FRACTION, DEFAULT_HOLE_FILL_END_FRACTION,
                 DEFAULT_SHELL1_CULL_FRACTION, DEFAULT_SOLIDIFY_FAR_METERS,
-                Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT,
+                Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING,
                 liveLod0MaxRadiusChunks, netherHeightfieldEnabled, watertightEnforced, atomicSwapEnforced);
     }
 
@@ -264,7 +264,7 @@ public final class CompiledLodPolicyTable {
                 DEFAULT_HOLE_FILL_END_FRACTION,
                 DEFAULT_SHELL1_CULL_FRACTION,
                 DEFAULT_SOLIDIFY_FAR_METERS,
-                Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT,
+                Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING,
                 DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS,
                 false,
                 true,

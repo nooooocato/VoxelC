@@ -114,16 +114,14 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
         return;
     }
 
-    let dirEnd01 = meta.voxelDirEnd01;
-    let dirEnd23 = meta.voxelDirEnd23;
-    let dirEnd45 = meta.voxelDirEnd45;
     let camSectionAndSlots = uFrame.camSectionAndSlots;
     let camFracAndMaxDist = uFrame.camFracAndMaxDist;
     let secDelta = meta.sectionCoord - camSectionAndSlots.xyz;
     let originCamRel = float3(secDelta) * 16.0 - camFracAndMaxDist.xyz;
     let sectionLod = getSectionLod(meta);
     let lodScale = float(1u << sectionLod);
-    let sectionExtent = 16.0;
+    let nodeShift = getSectionNodeShift(meta);
+    let sectionExtent = float(16u << nodeShift);
     g_LodScale = lodScale;
     g_SectionOriginCamRel = originCamRel;
     g_VoxelQuadOffset = meta.voxelQuadOffset;
@@ -167,7 +165,10 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
                     g_SectionClipOrigin = mul(uFrame.camRelViewProj, float4(secOrg, 1.0));
                     storeFrameStepBasis();
                 }
-                loadSectionDirRanges(dirEnd01, dirEnd23, dirEnd45, vCount, secOrg, lodScale, sectionExtent);
+                let mReload = uSectionMetas[slot];
+                loadSectionDirRanges(
+                    mReload.voxelDirEnd01, mReload.voxelDirEnd23, mReload.voxelDirEnd45,
+                    vCount, secOrg, g_LodScale, float(16u << getSectionNodeShift(mReload)));
             }
             InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u);
             if (hiZMode == 2u)

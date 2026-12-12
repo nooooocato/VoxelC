@@ -1,6 +1,7 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
@@ -553,9 +554,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int slice0GeneralCount = Math.min(payload.generalQuadCount(), SectionMetaLayout.MAX_QUADS_PER_SLICE);
         int slice0Flags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), safeBounds.valid(),
-                uniformLight, false);
+                uniformLight, false, payload.nodeShift());
+        long nk = payload.nodeKey();
         return new SectionMetaLayout.SectionMeta(
-                key.sx(), key.sy(), key.sz(),
+                PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk), PackedNodeKey.originSectionZ(nk),
                 res.voxelOffset, slice0VoxelCount,
                 res.generalOffset, slice0GeneralCount,
                 packedStamps, slice0Flags, res.lightGridSlot,
@@ -577,7 +579,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         SectionMetaLayout.SectionMeta[] contMetas = new SectionMetaLayout.SectionMeta[res.contSlots.length];
         int contFlags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), false,
-                uniformLight, true);
+                uniformLight, true, payload.nodeShift());
+        long nk = payload.nodeKey();
+        int ox = PackedNodeKey.originSectionX(nk);
+        int oy = PackedNodeKey.originSectionY(nk);
+        int oz = PackedNodeKey.originSectionZ(nk);
         for (int s = 0; s < res.contSlots.length; s++) {
             int sliceIdx = s + 1;
             int vStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;
@@ -585,7 +591,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int gStart = sliceIdx * SectionMetaLayout.MAX_QUADS_PER_SLICE;
             int gCount = Math.max(0, Math.min(payload.generalQuadCount() - gStart, SectionMetaLayout.MAX_QUADS_PER_SLICE));
             SectionMetaLayout.SectionMeta cm = new SectionMetaLayout.SectionMeta(
-                    key.sx(), key.sy(), key.sz(),
+                    ox, oy, oz,
                     vCount > 0 ? res.voxelOffset + vStart : 0, vCount,
                     gCount > 0 ? res.generalOffset + gStart : 0, gCount,
                     packedStamps, contFlags, res.lightGridSlot,

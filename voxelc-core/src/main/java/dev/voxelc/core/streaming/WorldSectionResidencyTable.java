@@ -1,5 +1,6 @@
 package dev.voxelc.core.streaming;
 
+import dev.voxelc.core.layout.SuperNodeCollapse;
 import java.util.Arrays;
 import java.util.function.LongConsumer;
 import java.util.function.LongPredicate;
@@ -237,9 +238,26 @@ public final class WorldSectionResidencyTable {
         return (byte) (octantOpaqueTable.get(neighborNodeKey) & 0xFF);
     }
 
+    /** Generalized {@code nodeFullOpaque8} alias for {@link #readNeighborOctantFullOpaque8(long)} ({@code nodeShift 0..4}). */
+    public byte readNeighborNodeFullOpaque8(long neighborNodeKey) {
+        return readNeighborOctantFullOpaque8(neighborNodeKey);
+    }
+
+    /** Returns the Render-Thread recorded {@code nodeFullOpaque8} byte for {@code nodeKey} ({@code 0} if absent). */
+    public byte readNodeFullOpaque8(long nodeKey) {
+        drainPendingWorkerEvents();
+        int idx = findSlot(nodeKey);
+        return idx >= 0 ? octantFullOpaque8[idx] : 0;
+    }
+
     /** Lock-free MPSC worker publication of {@code octantFullOpaque8} fenced by {@code (epoch, generation)}. */
     public boolean publishOctantFullOpaque8(long nodeKey, long epoch, long generation, byte octantMask8) {
         return workerRing.offerOctantOpaque(nodeKey, epoch, generation, octantMask8);
+    }
+
+    /** Generalized {@code nodeFullOpaque8} alias for {@link #publishOctantFullOpaque8}. */
+    public boolean publishNodeFullOpaque8(long nodeKey, long epoch, long generation, byte nodeOpaqueMask8) {
+        return publishOctantFullOpaque8(nodeKey, epoch, generation, nodeOpaqueMask8);
     }
 
     /** Marks a {@code LOD 0} section dirty with {@code flags}, advancing its monotonic generation. */
@@ -297,7 +315,9 @@ public final class WorldSectionResidencyTable {
             return false;
         }
         byte st = states[idx];
-        if (st != STATE_RESIDENT && st != STATE_IN_FLIGHT && st != STATE_PRESSURE_EVICTED && gpuPresence[idx] == 0) {
+        boolean buriedSolidTombstone = st == STATE_EMPTY && octantFullOpaque8[idx] != 0;
+        if (st != STATE_RESIDENT && st != STATE_IN_FLIGHT && st != STATE_PRESSURE_EVICTED
+                && gpuPresence[idx] == 0 && !buriedSolidTombstone) {
             return false;
         }
         int cleanFlags = (flags & 0xFF) == 0 ? DIRTY_GEO : (flags & 0xFF);
@@ -451,6 +471,137 @@ public final class WorldSectionResidencyTable {
         }
         updateOctantMaskAndDirtyNeighbors(idx, nodeKey, prevOctant, octantOpaque8);
         return true;
+    }
+
+    /**
+     * Atomically applies a Restricted Octree parent&harr;child swap paired with
+     * {@code VmaRegionArena.commitNodeSwap}: retires {@code retiredNodeKeys} and commits
+     * {@code installedNodeKeys} (including zero-slot {@code EMPTY_TOMBSTONE} buried-solid or
+     * empty-sky super-nodes retaining {@code nodeFullOpaque8}) with zero parent/child GPU overlap.
+     */
+    public void applyNodeSwapCommit(
+            long[] retiredNodeKeys,
+            long[] installedNodeKeys,
+            byte[] installedLods,
+            SectionSourceKind[] installedSources,
+            byte[] installedVisMasks,
+            byte[] installedNodeOpaque8,
+            int[] installedGpuMasks) {
+        drainPendingWorkerEvents();
+        if (retiredNodeKeys != null) {
+            for (long rk : retiredNodeKeys) {
+                removeSectionInternal(rk);
+            }
+        }
+        if (installedNodeKeys == null || installedNodeKeys.length == 0) {
+            return;
+        }
+        for (int i = 0; i < installedNodeKeys.length; i++) {
+            long nk = installedNodeKeys[i];
+            int idx = findOrInsertSlot(nk);
+            byte prevOpaque = octantFullOpaque8[idx];
+            SectionSourceKind src = installedSources[i];
+            boolean empty = src == SectionSourceKind.EMPTY_TOMBSTONE;
+            sourceAuthorities[idx] = src.code();
+            visMasks[idx] = installedVisMasks != null ? installedVisMasks[i] : 0;
+            applyCompletionAt(idx, installedLods[i], empty);
+            if (!empty) {
+                gpuPresence[idx] = (byte) (installedGpuMasks != null
+                        ? installedGpuMasks[i]
+                        : (installedLods[i] == 0 ? GPU_LIVE_SLOTS : GPU_HORIZON_SLOTS));
+            }
+            if (generations[idx] == 0L) {
+                generations[idx] = ++nextGeneration;
+            }
+            byte nextOpaque = installedNodeOpaque8 != null ? installedNodeOpaque8[i] : 0;
+            updateOctantMaskAndDirtyNeighbors(idx, nk, prevOpaque, nextOpaque);
+        }
+    }
+
+    /**
+     * Returns {@code true} if any strict ancestor ({@code nodeShift + 1..4}) or immediate child
+     * ({@code nodeShift - 1}) of {@code nodeKey} currently owns a GPU slot, guarding against
+     * overlapping parent+child Z-fighting.
+     */
+    public boolean hasResidentAncestorOrDescendant(long nodeKey) {
+        drainPendingWorkerEvents();
+        int shift = NodeKey.nodeShift(nodeKey);
+        long cur = nodeKey;
+        for (int s = shift; s < NodeKey.MAX_NODE_SHIFT; s++) {
+            cur = NodeKey.parent(cur);
+            int pIdx = findSlot(cur);
+            if (pIdx >= 0 && gpuPresence[pIdx] != 0) {
+                return true;
+            }
+        }
+        if (shift > 0) {
+            for (int oct = 0; oct < 8; oct++) {
+                long ck = NodeKey.child(nodeKey, oct);
+                int cIdx = findSlot(ck);
+                if (cIdx >= 0 && gpuPresence[cIdx] != 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks Restricted Octree {@code 2:1} balance around {@code nodeKey}: verifies no face-adjacent
+     * active node differs by more than {@code 1} {@code nodeShift} level.
+     */
+    public boolean isRestrictedOctreeBalanced(long nodeKey) {
+        drainPendingWorkerEvents();
+        int shift = NodeKey.nodeShift(nodeKey);
+        int nx = NodeKey.nx(nodeKey);
+        int ny = NodeKey.ny(nodeKey);
+        int nz = NodeKey.nz(nodeKey);
+        for (int d = 0; d < 6; d++) {
+            int qx = nx + FACE_DX[d];
+            int qy = ny + FACE_DY[d];
+            int qz = nz + FACE_DZ[d];
+            if (qx < NodeKey.MIN_NXZ || qx > NodeKey.MAX_NXZ
+                    || qz < NodeKey.MIN_NXZ || qz > NodeKey.MAX_NXZ
+                    || qy < NodeKey.MIN_NY || qy > NodeKey.MAX_NY) {
+                continue;
+            }
+            long sameShiftNb = NodeKey.pack(shift, qx, qz, qy);
+            // Check coarser ancestors differing by >= 2 shifts
+            long anc = sameShiftNb;
+            for (int s = shift; s < NodeKey.MAX_NODE_SHIFT; s++) {
+                anc = NodeKey.parent(anc);
+                if (!SuperNodeCollapse.isRestrictedOctreeShiftDeltaValid(shift, s + 1)) {
+                    int aIdx = findSlot(anc);
+                    if (aIdx >= 0 && gpuPresence[aIdx] != 0) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Classifies a {@code 4×4×4} super-node at {@code nodeKey} against its 6 tracked cardinal neighbors. */
+    public SuperNodeCollapse.CollapseKind classifySuperNode4x4x4(
+            long nodeKey, long nonEmptyChildren64, long fullOpaqueChildren64, byte[] neighborMasks6Scratch) {
+        drainPendingWorkerEvents();
+        byte[] nb = (neighborMasks6Scratch != null && neighborMasks6Scratch.length >= 6)
+                ? neighborMasks6Scratch : new byte[6];
+        int shift = NodeKey.nodeShift(nodeKey);
+        int nx = NodeKey.nx(nodeKey);
+        int ny = NodeKey.ny(nodeKey);
+        int nz = NodeKey.nz(nodeKey);
+        for (int d = 0; d < 6; d++) {
+            int qx = nx + FACE_DX[d];
+            int qy = ny + FACE_DY[d];
+            int qz = nz + FACE_DZ[d];
+            nb[d] = (qx >= NodeKey.MIN_NXZ && qx <= NodeKey.MAX_NXZ
+                    && qz >= NodeKey.MIN_NXZ && qz <= NodeKey.MAX_NXZ
+                    && qy >= NodeKey.MIN_NY && qy <= NodeKey.MAX_NY)
+                    ? readNeighborNodeFullOpaque8(NodeKey.pack(shift, qx, qz, qy))
+                    : 0;
+        }
+        return SuperNodeCollapse.classify4x4x4Collapse(nonEmptyChildren64, fullOpaqueChildren64, nb);
     }
 
     /** Synchronizes GPU arena eviction on a mask bit without stranding live chunks. */

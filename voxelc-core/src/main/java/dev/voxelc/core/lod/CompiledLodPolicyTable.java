@@ -127,6 +127,7 @@ public final class CompiledLodPolicyTable {
     }
 
     private static final CompiledLodPolicyTable U1_DEFAULT = createU1Default();
+    private static final CompiledLodPolicyTable U3_DEFAULT = createU3Default();
 
     private final TierPolicy[] tiers;
     private final float[] tierMaxRadiiBlocks;
@@ -271,9 +272,49 @@ public final class CompiledLodPolicyTable {
                 true);
     }
 
+    private static CompiledLodPolicyTable createU3Default() {
+        TierPolicy[] rows = new TierPolicy[TIER_COUNT];
+        rows[0] = new TierPolicy(LodTier.LOD0, true, GeomLevel.G0_1M, OpticalTier.O0_LIVE,
+                Representation.LIVE_HYBRID, 0, 16, 1);
+        rows[1] = new TierPolicy(LodTier.LOD1, true, GeomLevel.G1_2M, OpticalTier.O1_BAKED,
+                Representation.BAKED_VOXEL, 1, 16, 2);
+        rows[2] = new TierPolicy(LodTier.LOD2, true, GeomLevel.G2_4M, OpticalTier.O1_BAKED,
+                Representation.SUPER_NODE, 2, 16, 4);
+        rows[3] = new TierPolicy(LodTier.LOD3, true, GeomLevel.G3_8M, OpticalTier.O1_BAKED,
+                Representation.SUPER_NODE, 3, 16, 8);
+        rows[4] = new TierPolicy(LodTier.LOD4, true, GeomLevel.G4_16M, OpticalTier.O1_BAKED,
+                Representation.SUPER_NODE, 4, 16, 16);
+        rows[5] = new TierPolicy(LodTier.LOD5, false, GeomLevel.G4_16M, OpticalTier.O2_UNIFIED_TERRAIN,
+                Representation.INACTIVE, 4, 16, 16);
+        rows[6] = new TierPolicy(LodTier.LOD6, false, GeomLevel.G5_32M, OpticalTier.O2_UNIFIED_TERRAIN,
+                Representation.INACTIVE, 4, 8, 32);
+        rows[7] = new TierPolicy(LodTier.LOD7, false, GeomLevel.G5_32M, OpticalTier.O2_UNIFIED_TERRAIN,
+                Representation.INACTIVE, 4, 8, 32);
+        float[] radii = {192.0f, 686.0f, 1372.0f, 2744.0f, 8192.0f, 16384.0f, 32768.0f, 32768.0f};
+        return new CompiledLodPolicyTable(
+                rows,
+                radii,
+                DEFAULT_SOLIDIFY_DIST_METERS,
+                DEFAULT_INNER_CULL_DIST_METERS,
+                DEFAULT_HOLE_FILL_START_FRACTION,
+                DEFAULT_HOLE_FILL_END_FRACTION,
+                DEFAULT_SHELL1_CULL_FRACTION,
+                DEFAULT_SOLIDIFY_FAR_METERS,
+                Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING,
+                DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS,
+                false,
+                true,
+                true);
+    }
+
     /** Returns the canonical Track {@code U1} 8-row policy table ({@code LOD 0..1} active). */
     public static CompiledLodPolicyTable u1Default() {
         return U1_DEFAULT;
+    }
+
+    /** Returns the canonical Track {@code U3} 8-row policy table ({@code LOD 0..4} active, {@code nodeShift 0..4} up to {@code 512c}). */
+    public static CompiledLodPolicyTable u3Default() {
+        return U3_DEFAULT;
     }
 
     public int tierCount() {

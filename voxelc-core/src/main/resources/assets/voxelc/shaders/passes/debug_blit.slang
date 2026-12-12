@@ -22,11 +22,12 @@ import common.bindless_bindings;
 [[vk::binding(3, 1)]] RWTexture2D<float4> uOutColor;
 [[vk::binding(4, 1)]] RWTexture2D<float> uOutDepth;
 
-static const uint kClipmapRingRgba[4] = {
+static const uint kClipmapRingRgba[5] = {
     0xFF8CC726u, // LOD 0: cyan-green (1m)
     0xFF38DB6Bu, // LOD 1: lime-green (2m)
     0xFF29D1F2u, // LOD 2: gold (4m)
-    0xFF1F7AF5u  // LOD 3: orange (8m)
+    0xFF1F7AF5u, // LOD 3: orange (8m)
+    0xFF9C4DF5u  // LOD 4: violet (16m / 256m super-node)
 };
 
 void queryTextureDims(
@@ -243,7 +244,7 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
             let slot = unpackPayloadOwnerSlot(payload40.x, payload40.y);
             let meta = uSectionMetas[slot];
             let localIdx = unpackPayloadLocalIndex(payload40.x);
-            var ringCol = unpackRgba8(kClipmapRingRgba[min(getSectionLod(meta), 3u)]).rgb;
+            var ringCol = unpackRgba8(kClipmapRingRgba[min(getSectionLod(meta), 4u)]).rgb;
             var dirHint = 2u;
             if (streamType == PRIM_STREAM_STATIC_VOXEL)
             {

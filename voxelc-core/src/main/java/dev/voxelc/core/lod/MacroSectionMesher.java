@@ -42,7 +42,7 @@ public final class MacroSectionMesher {
         if (cells16x16x16.length != 4096) {
             throw new IllegalArgumentException("Expected 4096 macro cells, got " + cells16x16x16.length);
         }
-        int lod = Math.clamp(lodLevel, 1, 3);
+        int lod = Math.clamp(lodLevel, 1, 4);
         MacroCellAggregator.MacroCellGridSoa soa = new MacroCellAggregator.MacroCellGridSoa(4096);
         soa.reset(lod, 16, 1 << lod);
         for (int y = 0; y < 16; y++) {

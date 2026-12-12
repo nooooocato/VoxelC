@@ -82,10 +82,11 @@ public final class MacroVoxelDownsampler {
      * survive at {@code LOD k-1}.
      */
     public static float canopyThresholdForLod(int lodLevel) {
-        return switch (Math.clamp(lodLevel, 1, 3)) {
-            case 1 -> 0.15f;
-            case 2 -> 0.28f;
-            default -> 0.49f;
+        return switch (Math.clamp(lodLevel, 1, 4)) {
+            case 1 -> 0.22f;
+            case 2 -> 0.18f;
+            case 3 -> 0.14f;
+            default -> 0.10f;
         };
     }
 
@@ -110,7 +111,7 @@ public final class MacroVoxelDownsampler {
             int grassTintArgb, int foliageTintArgb, int waterTintArgb, MaterialUvLookup uvLookup) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
-        int lod = Math.clamp(lodLevel, 1, 3);
+        int lod = Math.clamp(lodLevel, 1, 4);
         MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
                 snapshot, lod, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
         return MacroSectionMesher.emitMacroSectionSoa(lod, grid, snapshot, descriptors, uvLookup);

@@ -19,22 +19,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class ClipmapAndVclodT0InvariantTest {
 
     @Test
-    void t0ClipmapMaxLodSingleSourceOfTruthIsLockedToThree() {
-        assertEquals(3, ConfigKey.CLIPMAP_MAX_LOD.defaultInt(),
-                "ConfigKey.CLIPMAP_MAX_LOD default must be single-source 3 (LOD 0..3)");
-        assertEquals(3, ConfigKey.CLIPMAP_MAX_LOD.maxBits(),
-                "ConfigKey.CLIPMAP_MAX_LOD max bound must be 3 (LOD 4/5 removed)");
-        assertEquals(4, LodParameterSolver.CLIPMAP_CASCADE_COUNT,
-                "LodParameterSolver must model exactly 4 Clipmap cascades (LOD 0..3)");
-        assertEquals(4, ClipmapLodManager.CASCADE_COUNT,
-                "ClipmapLodManager must match single-source 4 Clipmap cascades (LOD 0..3)");
+    void t0ClipmapMaxLodSingleSourceOfTruthIsLockedToFour() {
+        assertEquals(4, ConfigKey.CLIPMAP_MAX_LOD.defaultInt(),
+                "ConfigKey.CLIPMAP_MAX_LOD default must be single-source 4 (LOD 0..4)");
+        assertEquals(4, ConfigKey.CLIPMAP_MAX_LOD.maxBits(),
+                "ConfigKey.CLIPMAP_MAX_LOD max bound must be 4 (LOD 0..4 super-node pyramid)");
+        assertEquals(5, LodParameterSolver.CLIPMAP_CASCADE_COUNT,
+                "LodParameterSolver must model exactly 5 Clipmap cascades (LOD 0..4)");
+        assertEquals(5, ClipmapLodManager.CASCADE_COUNT,
+                "ClipmapLodManager must match single-source 5 Clipmap cascades (LOD 0..4)");
 
         ClipmapLodManager mgr = new ClipmapLodManager();
         ConfigTable cfg = ConfigTable.defaults();
         mgr.updateFrame(cfg, 1440, 1.428148f, 0.0, 64.0, 0.0, -64, 320);
-        assertEquals(3, mgr.maxLod(), "ClipmapLodManager.maxLod() must default to 3");
-        assertTrue(mgr.selectLodWithHysteresis(10_000.0, -1) <= 3,
-                "Far horizon selection must never exceed LOD 3");
+        assertEquals(4, mgr.maxLod(), "ClipmapLodManager.maxLod() must default to 4");
+        assertTrue(mgr.selectLodWithHysteresis(10_000.0, -1) <= 4,
+                "Far horizon selection must never exceed LOD 4");
     }
 
     @Test

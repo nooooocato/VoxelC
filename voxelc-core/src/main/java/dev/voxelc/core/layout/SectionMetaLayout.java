@@ -27,7 +27,7 @@ public final class SectionMetaLayout {
     public static final int OFFSET_GENERAL_QUAD_COUNT = 24;
     /** Offset of {@code uint packedModifyStamps} (4B: {@code geoFrame16 | (lightFrame16 << 16)}). */
     public static final int OFFSET_PACKED_MODIFY_STAMPS = 28;
-    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..7]} flags, {@code [31:8]} free / {@code [10:8]} reserved nodeShift). */
+    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..7]} flags, {@code [10:8]} {@code nodeShift (0..4)}, {@code [31:11]} free). */
     public static final int OFFSET_LOD_AND_FLAGS = 32;
     /** Offset of {@code uint lightGridSlot} (4B). */
     public static final int OFFSET_LIGHT_GRID_SLOT = 36;
@@ -63,6 +63,14 @@ public final class SectionMetaLayout {
     public static final int FLAG_UNIFORM_LIGHT = 1 << 6;
     /** Flag bit 7: CPU error-partitioned continuation {@code ownerSlot} slice ({@code Slice >= 1}, {@code voxelQuadCount == 0}). */
     public static final int FLAG_CONTINUATION_SLICE = 1 << 7;
+    /** Bit offset of 3-bit octree super-node shift {@code nodeShift ∈ [0..4]} inside {@code lodAndFlags[10:8]}. */
+    public static final int NODE_SHIFT_BIT_OFFSET = 8;
+    /** 3-bit mask for {@code nodeShift} ({@code 0..4} valid; {@code sectionExtent = 16 << nodeShift}). */
+    public static final int NODE_SHIFT_MASK = 0x7;
+    /** Shifted bitmask covering {@code lodAndFlags[10:8]}. */
+    public static final int NODE_SHIFT_BITS = NODE_SHIFT_MASK << NODE_SHIFT_BIT_OFFSET;
+    /** Maximum valid octree {@code nodeShift} ({@code 16 << 4 = 256 m}). */
+    public static final int MAX_NODE_SHIFT = PackedNodeKey.MAX_NODE_SHIFT;
 
     /**
      * Strict 18x18x18 LightGrid uniformity check result.
@@ -283,7 +291,7 @@ public final class SectionMetaLayout {
         return packLodAndFlags(lod, active, hasTranslucent, hasStream1Bounds, uniformLight, false);
     }
 
-    /** Packs {@code lodAndFlags} with V4 LOD and continuation-slice fields ({@code [31:8]} free). */
+    /** Packs {@code lodAndFlags} with V4 LOD and continuation-slice fields ({@code nodeShift = 0}). */
     public static int packLodAndFlags(
             int lod,
             boolean active,
@@ -292,13 +300,39 @@ public final class SectionMetaLayout {
             boolean uniformLight,
             boolean continuationSlice
     ) {
+        return packLodAndFlags(
+                lod, active, hasTranslucent, hasStream1Bounds, uniformLight, continuationSlice, 0);
+    }
+
+    /** Packs {@code lodAndFlags} including octree super-node {@code nodeShift ∈ [0..4]} in bits {@code [10:8]}. */
+    public static int packLodAndFlags(
+            int lod,
+            boolean active,
+            boolean hasTranslucent,
+            boolean hasStream1Bounds,
+            boolean uniformLight,
+            boolean continuationSlice,
+            int nodeShift
+    ) {
         LayoutBuffers.requireRange("lod", lod, 0, LOD_MASK);
+        LayoutBuffers.requireRange("nodeShift", nodeShift, 0, MAX_NODE_SHIFT);
         return lod
                 | (active ? FLAG_ACTIVE : 0)
                 | (hasTranslucent ? FLAG_HAS_TRANSLUCENT : 0)
                 | (hasStream1Bounds ? FLAG_HAS_STREAM1_BOUNDS : 0)
                 | (uniformLight ? FLAG_UNIFORM_LIGHT : 0)
-                | (continuationSlice ? FLAG_CONTINUATION_SLICE : 0);
+                | (continuationSlice ? FLAG_CONTINUATION_SLICE : 0)
+                | ((nodeShift & NODE_SHIFT_MASK) << NODE_SHIFT_BIT_OFFSET);
+    }
+
+    /** @param lodAndFlags packed word @return octree super-node shift {@code [0..7]} from bits {@code [10:8]}. */
+    public static int unpackNodeShift(int lodAndFlags) {
+        return (lodAndFlags >>> NODE_SHIFT_BIT_OFFSET) & NODE_SHIFT_MASK;
+    }
+
+    /** @param lodAndFlags packed word @return super-node world extent in meters ({@code 16 << nodeShift}). */
+    public static int sectionExtentMeters(int lodAndFlags) {
+        return 16 << unpackNodeShift(lodAndFlags);
     }
 
     /** @param lodAndFlags packed word @return {@code true} if {@link #FLAG_CONTINUATION_SLICE} is set. */

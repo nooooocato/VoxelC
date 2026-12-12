@@ -22,7 +22,7 @@ public final class ClipmapLodManager {
     /** Minimum hysteresis band in blocks ({@code 2} chunks = {@code 32} blocks) preventing ring thrashing. */
     public static final float HYSTERESIS_BLOCKS = 32.0f;
 
-    private final CompiledLodPolicyTable policyTable = CompiledLodPolicyTable.u1Default();
+    private final CompiledLodPolicyTable policyTable = CompiledLodPolicyTable.u3Default();
     private final float[] ringRadiiBlocks = new float[CASCADE_COUNT];
     private double camX;
     private double camY;

@@ -175,6 +175,8 @@ public final class LodParameterSolver {
                         minStep = Math.max(64.0f, Math.min(256.0f, vanillaRdBlocks * 0.5f));
                     } else if (l == 2) {
                         minStep = Math.max(128.0f, Math.min(512.0f, vanillaRdBlocks));
+                    } else if (l == 3) {
+                        minStep = Math.max(256.0f, Math.min(1024.0f, vanillaRdBlocks * 2.0f));
                     }
                 }
                 float minR = Math.min(rMax, outRadii6[l - 1] + minStep);

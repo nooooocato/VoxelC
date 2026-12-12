@@ -92,14 +92,15 @@ public float2 voxelcSampleSmoothLight(
 }
 
 /// Evaluates the clamped Band-1 live detail factor {@code [0..1]} for wind/POM effects
-/// using {@code min(fadeEndMeters * lodFocalGain, 0.85 * R_live)}.
-public float voxelcEvalLiveDetailFactor(float dist, float fadeEndMeters = 96.0)
+/// using {@code min(fadeEndMeters * lodFocalGain, 0.85 * R_live)}; strictly {@code 0.0} for {@code LOD >= 1}.
+public float voxelcEvalLiveDetailFactor(float dist, float fadeEndMeters = 96.0, uint sectionLod = 0u)
 {
     return evalLiveDetailFactor(
         dist,
         decodeFrameLodFocalGain(uFrame),
         decodeFrameLiveLod0Radius(uFrame),
-        fadeEndMeters);
+        fadeEndMeters,
+        sectionLod);
 }
 
 // ----------------------------------------------------------------------------

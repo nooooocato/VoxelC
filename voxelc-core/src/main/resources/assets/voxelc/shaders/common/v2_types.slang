@@ -173,7 +173,8 @@ public uint unpackQuadTopDrop4(QuadData q)
 public float evalQuadTopDropMeters(QuadData q, uint cellShift)
 {
     let d = unpackQuadTopDrop4(q);
-    let meters = select(cellShift >= 4u, float(d), float(d & 7u) + float(d >> 3u) * 0.125);
+    let hiDrop = float(d << (max(cellShift, 4u) - 4u));
+    let meters = select(cellShift >= 4u, hiDrop, float(d & 7u) + float(d >> 3u) * 0.125);
     return select(cellShift != 0u, meters, 0.0);
 }
 
@@ -529,6 +530,16 @@ public bool sectionHasUniformLight(SectionMeta meta)
 public bool isSectionContinuationSlice(SectionMeta meta)
 {
     return ((meta.lodAndFlags >> 7u) & 0x1u) != 0u;
+}
+
+public uint getSectionNodeShift(SectionMeta meta)
+{
+    return (meta.lodAndFlags >> 8u) & 0x7u;
+}
+
+public float getSectionExtentMeters(SectionMeta meta)
+{
+    return float(16u << getSectionNodeShift(meta));
 }
 
 public uint getSectionUniformBlockLight(SectionMeta meta)

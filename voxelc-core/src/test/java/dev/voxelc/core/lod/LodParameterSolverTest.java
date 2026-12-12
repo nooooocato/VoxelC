@@ -119,8 +119,9 @@ final class LodParameterSolverTest {
                 assertTrue(radii[2] >= radii[1] + 64.0f - 1e-3f,
                         "R2 must keep >= 64m hysteresis above R1");
                 assertTrue(radii[2] < 2048.0f,
-                        "R2 at 128-chunk horizon must leave room for LOD 3, got " + radii[2]);
-                assertEquals(2048.0f, radii[3], 1e-3f, "R3 must reach R_max");
+                        "R2 at 128-chunk horizon must leave room for LOD 3/4, got " + radii[2]);
+                assertEquals(2048.0f, radii[LodParameterSolver.CLIPMAP_CASCADE_COUNT - 1], 1e-3f,
+                        "Max LOD ring (LOD 4) must reach R_max");
             }
         }
     }
@@ -164,7 +165,7 @@ final class LodParameterSolverTest {
         ClipmapLodManager mgr = new ClipmapLodManager();
         mgr.updateFrame(cfg, 1440, FrameUniformsLayout.REFERENCE_FOCAL_P11, 0.0, 96.0, 0.0, -64, 320, 12);
         assertEquals(512.0f * 16.0f, mgr.maxHorizontalRadiusBlocks(), 1e-3f);
-        assertEquals(512.0f * 16.0f, mgr.ringOuterRadiusBlocks(3), 1e-3f);
+        assertEquals(512.0f * 16.0f, mgr.ringOuterRadiusBlocks(4), 1e-3f);
     }
 
     @Test

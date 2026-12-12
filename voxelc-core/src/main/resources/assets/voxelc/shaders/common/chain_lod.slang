@@ -104,12 +104,18 @@ public uint evalBand1HoleFill4(
 }
 
 // Clamped Band-1 optical detail attenuation factor in [0, 1] for wind / POM Shader Packs.
+// Strictly 0.0 for baked LOD >= 1 sections so Stage-3 vertex wind never tears LOD 0/1 seams.
 public float evalLiveDetailFactor(
     float dist,
     float lodFocalGain,
     float liveRadiusBlocks,
-    float fadeEndMeters = 96.0)
+    float fadeEndMeters = 96.0,
+    uint sectionLod = 0u)
 {
+    if (sectionLod > 0u)
+    {
+        return 0.0;
+    }
     let d1 = evalBand1ClampedEnd(max(fadeEndMeters, 2.0), lodFocalGain, liveRadiusBlocks);
     let d0 = min(0.55 * d1, d1 - 1.0);
     return 1.0 - smootherstep01((dist - d0) * rcp(max(d1 - d0, 1.0)));

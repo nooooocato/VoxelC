@@ -1,6 +1,7 @@
 package dev.voxelc.core.meshing;
 
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.layout.SuperNodeCollapse;
 import java.util.Arrays;
 
 /**
@@ -41,20 +42,6 @@ public final class SectionExtractScratch {
     public static final int FLUID_KIND_SHIFT     = 3;
     public static final int FLUID_KIND_MASK      = 0x3 << FLUID_KIND_SHIFT;
     public static final int CUTOUT_OVR_MASK      = 0x7;
-
-    /** Eight constant 64-bit masks selecting the {@code 2×2×2} {@code 4×4×4} bricks of each {@code 8×8×8} octant. */
-    private static final long[] OCTANT_BRICK_MASKS = new long[8];
-
-    static {
-        for (int oy = 0; oy < 2; oy++) {
-            for (int oz = 0; oz < 2; oz++) {
-                for (int ox = 0; ox < 2; ox++) {
-                    int oct = (oy << 2) | (oz << 1) | ox;
-                    OCTANT_BRICK_MASKS[oct] = 0x0000_0000_0033_0033L << ((oy << 5) | (oz << 3) | (ox << 1));
-                }
-            }
-        }
-    }
 
     /** 11.7 KB: packed per-cell classification flags/tokens over {@code [-1..16]^3}. */
     public final short[] cellTokens = new short[HALO_VOLUME];
@@ -204,14 +191,7 @@ public final class SectionExtractScratch {
 
     /** Derives the 8-bit {@code octantFullOpaque8} certificate in 8 constant masks from {@link #fullSolidBricks64}. */
     public static byte deriveOctantFullOpaque8(long fullSolidBricks64) {
-        int mask = 0;
-        for (int oct = 0; oct < 8; oct++) {
-            long om = OCTANT_BRICK_MASKS[oct];
-            if ((fullSolidBricks64 & om) == om) {
-                mask |= (1 << oct);
-            }
-        }
-        return (byte) mask;
+        return SuperNodeCollapse.fold4x4x4OpaqueMask(fullSolidBricks64);
     }
 
     /** Returns {@code true} iff core voxel {@code (x, y, z)} has an exposed solid face toward {@code dir ∈ [0..5]}. */

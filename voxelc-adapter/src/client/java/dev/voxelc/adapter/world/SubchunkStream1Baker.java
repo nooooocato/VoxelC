@@ -67,7 +67,7 @@ final class SubchunkStream1Baker {
         if (cfg.isDisabledBlock(blockId, blockTags) || (disableVolumetric && hasVolumetricFlag)) {
             Stream1QuadEncoder.encodeCellQuadsInto(
                     cellBuf, null, count, structuralLattice, cellEmissivePaired, 0,
-                    hasVolumetricFlag, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+                    false, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
             return;
         }
 
@@ -95,7 +95,7 @@ final class SubchunkStream1Baker {
         ModelPrototype proto = source.modelPrototype(x, y, z);
         if (isVolumetric || proto == ModelPrototype.CUBE_VOLUMETRIC) {
             bakeConservativeTwoShellCanopy(
-                    stream1Scratch, x, y, z, cellBuf, idxScratch,
+                    stream1Scratch, cfg, x, y, z, cellBuf, idxScratch,
                     structuralLattice, cellEmissivePaired, stream1Builder);
             return;
         }
@@ -160,6 +160,7 @@ final class SubchunkStream1Baker {
 
     private static void bakeConservativeTwoShellCanopy(
             Stream1SectionScratch stream1Scratch,
+            Stream1LodConfig cfg,
             int x, int y, int z,
             Stream1InputQuadBuffer cellBuf,
             int[] idxScratch,
@@ -209,7 +210,7 @@ final class SubchunkStream1Baker {
         if (selCount > 0) {
             Stream1QuadEncoder.encodeCellQuadsInto(
                     cellBuf, idxScratch, selCount, structuralLattice, emissiveProtect, 1,
-                    true, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+                    true, cfg.shell1BackplateMeters(), stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
         }
     }
 

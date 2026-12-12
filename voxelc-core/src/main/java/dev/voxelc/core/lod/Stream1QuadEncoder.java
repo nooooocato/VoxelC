@@ -165,10 +165,29 @@ public final class Stream1QuadEncoder {
             Stream1QuadList.Builder out,
             int maxQuads
     ) {
+        encodeCellQuadsInto(
+                buf, selectedIndices, n, structuralLattice, emissiveProtect, shellDepth,
+                volumetricCanopy, Stream1LodConfig.DEFAULTS.shell1BackplateMeters(), out, maxQuads);
+    }
+
+    /** Encodes selected entries with explicit Shell-1 backplate survival distance in meters. */
+    public static void encodeCellQuadsInto(
+            Stream1InputQuadBuffer buf,
+            int[] selectedIndices,
+            int n,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            int shellDepth,
+            boolean volumetricCanopy,
+            float shell1BackplateMeters,
+            Stream1QuadList.Builder out,
+            int maxQuads
+    ) {
         if (n <= 0 || out.size() >= maxQuads) {
             return;
         }
         boolean isShell1 = shellDepth == 1;
+        int shell1Key = BskSurvivalCodec.encodeMeters(shell1BackplateMeters);
         for (int i = 0; i < n && out.size() < maxQuads; i++) {
             int qi = selectedIndices != null ? selectedIndices[i] : i;
             int layer = buf.renderLayer[qi];
@@ -187,7 +206,7 @@ public final class Stream1QuadEncoder {
             boolean layerFlag15 = porosityAo || shell0Canopy;
             int survivalKey = BskSurvivalCodec.KEY_ALWAYS_KEEP;
             if (porosityAo) {
-                survivalKey = BskSurvivalCodec.encodeMeters(160.0f);
+                survivalKey = shell1Key;
             } else if (shellDepth >= 2 && !protectEmissive && !structuralLattice) {
                 survivalKey = BskSurvivalCodec.encodeMeters(50.0f);
             }

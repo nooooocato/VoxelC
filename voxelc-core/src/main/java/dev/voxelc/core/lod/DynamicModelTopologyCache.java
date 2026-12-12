@@ -208,7 +208,7 @@ public final class DynamicModelTopologyCache {
             int key = Stream1BskRules.computeCrossPlaneSurvivalKey(0, maxSpan >= 0.75f, config);
             return new Entry(ModelPrototype.CROSS, key, false, true);
         }
-        if (cutoutCount == n && diagonalCount == 0 && n == 4 || n == 8) {
+        if (cutoutCount == n && diagonalCount == 0 && (n == 4 || n == 8)) {
             boolean allCutoutNonCardinal = cutoutCount == n && cardinalCount == 0;
             if (allCutoutNonCardinal) {
                 int key = Stream1BskRules.computeCropPlaneSurvivalKey(0, config);

@@ -285,9 +285,19 @@ final class MinecraftSubchunkQuadCollector {
                     if (promotedId > 0) {
                         float su0 = sprite.getU0();
                         float sv0 = sprite.getV0();
-                        float suSpan = sprite.getU1() - su0;
-                        float svSpan = sprite.getV1() - sv0;
-                        if (suSpan > 1e-6f && svSpan > 1e-6f) {
+                        float su1 = sprite.getU1();
+                        float sv1 = sprite.getV1();
+                        float suSpan = su1 - su0;
+                        float svSpan = sv1 - sv0;
+                        float u2 = u0 + duU + duV;
+                        float v2 = v0 + dvU + dvV;
+                        float minU = Math.min(Math.min(u0, u0 + duU), Math.min(u0 + duV, u2));
+                        float maxU = Math.max(Math.max(u0, u0 + duU), Math.max(u0 + duV, u2));
+                        float minV = Math.min(Math.min(v0, v0 + dvU), Math.min(v0 + dvV, v2));
+                        float maxV = Math.max(Math.max(v0, v0 + dvU), Math.max(v0 + dvV, v2));
+                        if (suSpan > 1e-6f && svSpan > 1e-6f
+                                && minU >= su0 - 1e-3f && maxU <= su1 + 1e-3f
+                                && minV >= sv0 - 1e-3f && maxV <= sv1 + 1e-3f) {
                             float invU = 1.0f / suSpan;
                             float invV = 1.0f / svSpan;
                             u0 = (u0 - su0) * invU;

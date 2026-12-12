@@ -140,8 +140,7 @@ final class ConservativeTwoShellCanopyTest {
     }
 
     @Test
-    @Tag("integration")
-    void dynamicModelTopologyCacheClassifiesDeduplicatesEvictsAndHitsWithZeroAllocation() {
+    void dynamicModelTopologyCacheClassifiesDeduplicatesEvictsAndStream1LodConfigClampsBounds() {
         DynamicModelTopologyCache cache = new DynamicModelTopologyCache(32);
 
         // Diagonal cross flora (2 intersecting non-cardinal cutout planes)
@@ -185,12 +184,23 @@ final class ConservativeTwoShellCanopyTest {
         assertTrue(glassEntry.hasSolidAlphaTranslucent());
         assertNotEquals(h1, DynamicModelTopologyCache.computeContentHash(glassBuf, 0, 0, 0));
 
-        // Verify zero heap allocations on steady-state fast-table hits
-        AllocationAssertions.assertZeroAllocations(
-                500,
-                2_000,
-                () -> cache.classifyOrGet(crossBuf, 4, 4, 4, false, Stream1LodConfig.DEFAULTS),
-                "DynamicModelTopologyCache.fastHit");
+        // 4-plane non-diagonal crop grid vs flat sheet
+        Stream1InputQuadBuffer cropBuf = new Stream1InputQuadBuffer(16);
+        for (int p = 0; p < 4; p++) {
+            float pos = 0.25f + (p & 1) * 0.5f;
+            cropBuf.add(pos, 0f, 0f, pos, 0f, 1f, pos, 1f, 0f,
+                    GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                    0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
+        }
+        assertEquals(ModelPrototype.CROP_GRID,
+                cache.classifyOrGet(cropBuf, 0, 0, 0, false, Stream1LodConfig.DEFAULTS).prototype());
+
+        Stream1InputQuadBuffer sheetBuf = new Stream1InputQuadBuffer(16);
+        sheetBuf.add(0f, 0f, 0.0625f, 1f, 0f, 0.0625f, 0f, 1f, 0.0625f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                0f, 0f, 1f, 0f, 0f, 1f, -1, 0xF0F0F0F0, 0);
+        assertEquals(ModelPrototype.FLAT_SHEET,
+                cache.classifyOrGet(sheetBuf, 0, 0, 0, false, Stream1LodConfig.DEFAULTS).prototype());
 
         // Verify LRU respects bounded maxEntries capacity
         Stream1InputQuadBuffer probe = new Stream1InputQuadBuffer(16);
@@ -204,6 +214,55 @@ final class ConservativeTwoShellCanopyTest {
             cache.classifyOrGet(probe, 0, 0, 0, false, Stream1LodConfig.DEFAULTS);
         }
         assertTrue(cache.size() <= 32, "LRU cache must stay bounded <= maxEntries (32), got " + cache.size());
+        cache.clear();
+        assertEquals(0, cache.size());
+
+        // Exercise Stream1LodConfig builder validation & clamping
+        Stream1LodConfig cfg = Stream1LodConfig.builder()
+                .vineRetractionMode(Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND)
+                .vineChainMeters(110f)
+                .crossSecondaryMeters(48f)
+                .cropMeters(100f, 40f)
+                .fireOuterMeters(70f)
+                .distinctGlassInnerMeters(52f)
+                .solidifyFarMeters(160f)
+                .shell1BackplateMeters(120f) // clamped up to solidifyFarMeters (160f)
+                .frontierFractions(0.86f, 0.90f, 0.88f) // clamped strictly below shell1CullFraction
+                .addDisabledBlock("mod:custom_block")
+                .addDisabledTag("mod:keep_tag")
+                .addDisableVolumetricTag("mod:custom_no_vol")
+                .putBlockSurvivalOverride("mod:lantern_post", 140f)
+                .putTagSurvivalOverride("mod:reeds", 90f)
+                .build();
+        assertEquals(Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND, cfg.vineRetractionMode());
+        assertTrue(cfg.shell1BackplateMeters() >= cfg.solidifyFarMeters());
+        assertTrue(cfg.holeFillStartFraction() < cfg.holeFillEndFraction());
+        assertTrue(cfg.holeFillEndFraction() < cfg.shell1CullFraction());
+        assertTrue(cfg.isDisabledBlock("mod:custom_block", java.util.Set.of()));
+        assertTrue(cfg.isDisabledBlock("other", java.util.Set.of("#mod:keep_tag")));
+        assertTrue(cfg.isVolumetricDisabled(java.util.Set.of("#mod:custom_no_vol")));
+        assertEquals(140f, cfg.resolveSurvivalOverrideMeters("mod:lantern_post", java.util.Set.of()), 1e-4f);
+        assertEquals(90f, cfg.resolveSurvivalOverrideMeters("other", java.util.Set.of("#mod:reeds")), 1e-4f);
+        assertEquals(-1f, cfg.resolveSurvivalOverrideMeters("other", java.util.Set.of()), 1e-4f);
+    }
+
+    @Test
+    @Tag("integration")
+    void dynamicModelTopologyCacheFastHitAllocatesZeroBytes() {
+        DynamicModelTopologyCache cache = new DynamicModelTopologyCache(32);
+        Stream1InputQuadBuffer crossBuf = new Stream1InputQuadBuffer(16);
+        crossBuf.add(4.15f, 4.0f, 4.15f, 4.85f, 4.0f, 4.85f, 4.15f, 4.9f, 4.15f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0, 0);
+        crossBuf.add(4.85f, 4.0f, 4.15f, 4.15f, 4.0f, 4.85f, 4.85f, 4.9f, 4.15f,
+                GeneralQuadLayout.LAYER_CUTOUT, false, null, 0xFFFFFFFF, 1,
+                0f, 0f, 1f, 0f, 0f, 1f, 0xFFFFFFFF, 0xF0F0F0F0, 0);
+        cache.classifyOrGet(crossBuf, 4, 4, 4, false, Stream1LodConfig.DEFAULTS);
+        AllocationAssertions.assertZeroAllocations(
+                500,
+                2_000,
+                () -> cache.classifyOrGet(crossBuf, 4, 4, 4, false, Stream1LodConfig.DEFAULTS),
+                "DynamicModelTopologyCache.fastHit");
     }
 
     @Test

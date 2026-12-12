@@ -1138,6 +1138,15 @@ public final class WorldSectionResidencyTable {
         return columnHorizon.residentLod[slot] & 0xFF;
     }
 
+    /** Returns the 64-bit section-Y bitmask of tracked horizon sections in {@code (cx, cz)}. */
+    public long horizonResidentMask(int cx, int cz) {
+        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
+        if (slot < 0 || (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0) {
+            return 0L;
+        }
+        return columnHorizon.residentMask[slot];
+    }
+
     public boolean isHorizonColumnReadyOrInFlight(int cx, int cz) {
         return isHorizonColumnReadyOrInFlight(cx, cz, true, 0);
     }

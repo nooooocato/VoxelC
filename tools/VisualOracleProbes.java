@@ -66,6 +66,7 @@ final class VisualOracleProbes {
         if (!forestWarm) {
             warmWaypoint(http, port, -40.0, 132.0, 160.0, 15.0, liveW, liveH);
             warmWaypoint(http, port, -70.0, 132.0, 310.0, 15.0, liveW, liveH);
+            warmWaypoint(http, port, 96.0, 132.0, 310.0, 15.0, liveW, liveH);
             if (rdChunks >= 12 || liveH > 720) {
                 double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
                 warmWaypoint(http, port, -extDist * 0.2588, 132.0, extDist * 0.9659, 15.0, liveW, liveH);
@@ -74,6 +75,7 @@ final class VisualOracleProbes {
         if (!oceanWarm) {
             warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0, liveW, liveH);
             warmWaypoint(http, port, -180.0, 132.0, -250.0, 145.0, liveW, liveH);
+            warmWaypoint(http, port, -240.0, 132.0, -380.0, 145.0, liveW, liveH);
             if (rdChunks >= 12 || liveH > 720) {
                 double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
                 warmWaypoint(http, port, -extDist * 0.5736, 132.0, -extDist * 0.8192, 145.0, liveW, liveH);
@@ -85,14 +87,24 @@ final class VisualOracleProbes {
             HttpClient http, int port, int liveW, int liveH, double y, double yaw) throws Exception {
         ProbeCommand.setPoseOnly(http, port, 0.5, y, 0.5, yaw, 8.0, true);
         ProbeCommand.waitForPendingZero(http, port, 4_000L);
-        List<int[]> probePts = List.of(
-                new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
-                new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336});
+        List<int[]> probePts = Math.abs(yaw - 15.0) < 1.0
+                ? List.of(
+                        new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
+                        new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336},
+                        new int[]{316, 400})
+                : List.of(
+                        new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
+                        new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336});
         List<String> xrs = ProbeCommand.inspectPixels(http, port, probePts, liveW, liveH);
         int lod0Hits = 0;
         int macroHits = 0;
-        for (String xr : xrs) {
-            if (xr != null && xr.contains("\"isSky\":false")) {
+        for (int i = 0; i < xrs.size(); i++) {
+            String xr = xrs.get(i);
+            boolean sky = xr == null || !xr.contains("\"isSky\":false");
+            if (i == 6 && sky) {
+                return false;
+            }
+            if (!sky) {
                 int lod = VoxelCDebugCli.extractInt(xr, "clipmapLod", -1);
                 if (lod == 0) {
                     lod0Hits++;

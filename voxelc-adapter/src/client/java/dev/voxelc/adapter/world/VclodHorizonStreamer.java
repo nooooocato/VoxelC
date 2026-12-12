@@ -217,7 +217,8 @@ public final class VclodHorizonStreamer {
         int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
         return scanRing <= nearCap
                 || (hasLastForwardDir && forwardScanRing <= nearCap)
-                || pendingAsyncRetryRing <= nearCap;
+                || pendingAsyncRetryRing <= nearCap
+                || diskCache.hasPendingAsyncLoads();
     }
 
     public boolean isForwardNearRingScanPending(VclodRegionDiskCache diskCache) {
@@ -227,7 +228,8 @@ public final class VclodHorizonStreamer {
         }
         int nearCap = Math.min(scanMaxRadius, Math.max(48, scanMinRing + 24));
         return (hasLastForwardDir && forwardScanRing <= nearCap)
-                || pendingAsyncRetryRing <= nearCap;
+                || pendingAsyncRetryRing <= nearCap
+                || diskCache.hasPendingAsyncLoads();
     }
 
     /** Records that Vanilla loaded live chunk {@code (chunkX, chunkZ)}. */
@@ -677,7 +679,8 @@ public final class VclodHorizonStreamer {
         }
         int furthestScanRing = Math.max(scanRing, Math.max(forwardScanRing, forwardNearRing));
         if (pendingAsyncRetryRing <= furthestScanRing
-                && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)) {
+                && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)
+                && !diskCache.hasPendingAsyncLoads()) {
             int retryTarget = Math.max(scanMinRing, pendingAsyncRetryRing);
             if (retryTarget <= scanRing) {
                 scanRing = retryTarget;
@@ -909,6 +912,24 @@ public final class VclodHorizonStreamer {
                 enqueued++;
                 enqueuedMask |= sectionBit(sy);
                 dispatched++;
+            }
+            if (!liveLoaded && prevHorizonLod >= 1) {
+                long staleMask = residency.horizonResidentMask(cx, cz) & ~(enqueuedMask | residentMask);
+                while (staleMask != 0L) {
+                    int bit = Long.numberOfTrailingZeros(staleMask);
+                    staleMask &= (staleMask - 1L);
+                    int sy = bit - 16;
+                    if (residentPredicate.residentLod(cx, sy, cz) >= 0) {
+                        java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> emptySup =
+                                () -> EMPTY_HORIZON_PAYLOAD;
+                        boundScheduler.submitHorizonJob(
+                                NodeKey.packLod0(cx, sy, cz), preferredLod,
+                                SectionSourceKind.EMPTY_TOMBSTONE, 0L, emptySup);
+                        enqueued++;
+                        enqueuedMask |= (1L << bit);
+                        dispatched++;
+                    }
+                }
             }
             if (enqueued > 0) {
                 residency.setHorizonColumnInFlight(

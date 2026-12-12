@@ -349,7 +349,9 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             return new PreparedReload(
                     0L, null, null, Map.of(), Map.of(), new PrewarmSummary(0, 0, 0, 0, 0, 0, 0L));
         }
-        long myPrepareGen = prepareGeneration.incrementAndGet();
+        // Only real ResourceManager reloads advance prepareGeneration; Stage-0 atlas-diff fallbacks
+        // (resourceManager == null) must never invalidate an in-flight PreparableReloadListener prepare.
+        long myPrepareGen = resourceManager != null ? prepareGeneration.incrementAndGet() : 0L;
         TextureRuleConfig rules = ResourcePackSpriteDecoder.loadRulesConfig(resourceManager, userRulesPath);
         PackTextureDiskCache preparedCache = createDiskCache(DEFAULT_PACK_SCOPE);
         AsyncTextureCompiler preparedCompiler = new AsyncTextureCompiler(
@@ -390,15 +392,17 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
      * Atomically applies an off-thread {@link PreparedReload} on {@code gameExecutor}, retiring old
      * Tier A GPU pools, swapping prepared artifacts/animation specs, and re-submitting mod sprites.
      * Stale or cancelled {@link PreparedReload} instances are closed and ignored safely.
+     *
+     * @return {@code true} if applied, {@code false} if skipped as closed/stale/duplicate
      */
-    public synchronized void applyPreparedResourceReload(long frameIndex, PreparedReload prepared) {
+    public synchronized boolean applyPreparedResourceReload(long frameIndex, PreparedReload prepared) {
         if (prepared == null) {
-            return;
+            return false;
         }
         boolean stale = prepared.prepareGen > 0L && prepared.prepareGen != prepareGeneration.get();
         if (closed || stale || prepared.compiler == null || !prepared.claimOwnership()) {
             prepared.close();
-            return;
+            return false;
         }
         long gen = reloadGeneration.incrementAndGet();
         promotedSprites.clear();
@@ -432,6 +436,34 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         for (SpriteRegistration reg : modRegistrations.values()) {
             boolean isCutout = ResourcePackSpriteDecoder.isCutoutAlphaProfile(reg.rgba8Pixels());
             submitSpriteForTierA(SpriteCompileInput.fromRegistration(reg, isCutout, null));
+        }
+        return true;
+    }
+
+    /**
+     * Clears GPU-bound promoted sprite handles, animation slot bindings, and Tier-A pools while
+     * preserving active prewarmed artifacts/compiler. Must be called whenever
+     * {@code VoxelCRegistrySync.clearOnResourceReload} wipes {@link DynamicAnimRegistry} without a
+     * full {@link #applyPreparedResourceReload} swap (e.g., stale prepared reload or fallback reset).
+     */
+    public synchronized void resetGpuStateForRegistryClear(long frameIndex) {
+        if (closed) {
+            return;
+        }
+        long gen = reloadGeneration.incrementAndGet();
+        promotedSprites.clear();
+        queuedPrewarmKeys.clear();
+        readyPrewarmQueue.clear();
+        materialBindingsByKey.clear();
+        animatedSprites.clear();
+        pendingFutures.clear();
+        submittedGenerationByKey.clear();
+        for (String key : prewarmedArtifacts.keySet()) {
+            submittedGenerationByKey.put(key, gen);
+        }
+        TierATextureArrayPoolManager activePools = this.poolManager;
+        if (activePools != null) {
+            activePools.resetOnResourceReload(frameIndex);
         }
     }
 

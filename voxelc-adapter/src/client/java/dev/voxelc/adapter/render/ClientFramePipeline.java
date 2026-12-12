@@ -1371,6 +1371,10 @@ public final class ClientFramePipeline implements AutoCloseable {
         dynamicCaptureSession.endFrameOrAbort();
         dynamicCaptureSession.invalidateCache();
         gpuSession.registrySync().resetDynamicQuadRing();
+        TierATextureCoordinator tierACoord = this.tierATextureCoordinator;
+        if (tierACoord != null) {
+            tierACoord.resetGpuStateForRegistryClear(frameIndex);
+        }
         gpuSession.registrySync().clearOnResourceReload(frameIndex, atlasViewHandle, atlasSamplerHandle);
         assetContext.reload(null, gpuSession.registrySync().macroMaskRegistry());
         skyAndCloudExtractor.invalidateTextureSlots();

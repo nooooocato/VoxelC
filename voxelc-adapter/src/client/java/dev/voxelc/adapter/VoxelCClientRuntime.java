@@ -327,7 +327,9 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                             public void onResourceReload(ReloadContext ctx) {
                                 Object preparedObj = ctx.preparedData(this);
                                 if (preparedObj instanceof TierATextureCoordinator.PreparedReload prepared) {
-                                    tierATextureCoordinator.applyPreparedResourceReload(ctx.frameIndex(), prepared);
+                                    if (!tierATextureCoordinator.applyPreparedResourceReload(ctx.frameIndex(), prepared)) {
+                                        tierATextureCoordinator.resetGpuStateForRegistryClear(ctx.frameIndex());
+                                    }
                                 } else {
                                     tierATextureCoordinator.onResourceReload(
                                             ctx.frameIndex(), ctx.resourceManager(), userTextureRules);

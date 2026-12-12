@@ -544,10 +544,94 @@ final class TierATextureCoordinatorTest {
             assertFalse(coordinator.isRegistered("minecraft:block/old_block"));
 
             // Attempting to apply an out-of-order stale PreparedReload must close it without clobbering newer state.
-            coordinator.applyPreparedResourceReload(2L, stalePrepared);
+            assertFalse(coordinator.applyPreparedResourceReload(2L, stalePrepared));
             assertTrue(coordinator.isRegistered("minecraft:block/new_block"),
                     "Stale PreparedReload must NOT overwrite newer applied reload");
             assertFalse(coordinator.isRegistered("minecraft:block/old_block"));
+        }
+    }
+
+    @Test
+    void fallbackNullResourceReloadDoesNotInvalidateInFlightRealReloadOrDesyncAnimSlots() throws Exception {
+        Path cacheDir = tempDir.resolve("fallback-anim-race");
+        byte[] animStrip = new byte[16 * 32 * 4];
+        for (int i = 0; i < animStrip.length; i += 4) {
+            animStrip[i] = (byte) 64;
+            animStrip[i + 1] = (byte) 180;
+            animStrip[i + 2] = (byte) 240;
+            animStrip[i + 3] = (byte) 255;
+        }
+        Map<Identifier, byte[]> realPack = Map.of(
+                Identifier.fromNamespaceAndPath("minecraft", "textures/block/water_flow.png"),
+                encodePng(16, 32, animStrip),
+                Identifier.fromNamespaceAndPath("minecraft", "textures/block/water_flow.png.mcmeta"),
+                "{\"animation\":{\"frametime\":2}}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                Identifier.fromNamespaceAndPath("minecraft", "textures/block/stone.png"),
+                encodePng(16, 16, solidRgba(16, 16, 128, 128, 128, 255)));
+
+        try (TierATextureCoordinator coordinator = new TierATextureCoordinator(cacheDir, 1)) {
+            RecordingPoolBackend poolBackend = new RecordingPoolBackend();
+            BindlessTextureRegistry bindlessRegistry = new BindlessTextureRegistry((slot, view, sampler) -> { });
+            TierATextureArrayPoolManager pools = new TierATextureArrayPoolManager(bindlessRegistry, poolBackend);
+            coordinator.attachGpuBackend(
+                    pools,
+                    (imageHandle, baseLayer, mipLevel, width, height, data) -> { },
+                    DESKTOP_BC_NEGOTIATOR);
+
+            DynamicAnimRegistry animRegistry = new DynamicAnimRegistry();
+            MacroMaskRegistry maskRegistry = new MacroMaskRegistry();
+            BlockMaterialRegistry blockMaterials = new BlockMaterialRegistry();
+
+            // 1. Real PreparableReloadListener prepares off-thread.
+            TierATextureCoordinator.PreparedReload realPrepared =
+                    coordinator.prepareResourceReload(inMemoryResourceManager(realPack), null);
+
+            // 2. Before real apply runs, Stage-0 atlas diff fires fallback prepareResourceReload(null) + apply.
+            TierATextureCoordinator.PreparedReload fallbackPrepared =
+                    coordinator.prepareResourceReload(null, null);
+            assertTrue(coordinator.applyPreparedResourceReload(1L, fallbackPrepared));
+            animRegistry.clear();
+
+            // 3. One animated sprite promotes and registers animSlot=1 before the real apply arrives.
+            coordinator.submitSpriteForTierA(new SpriteCompileInput(
+                    "minecraft:block/water_flow", 16, 16, 2, animStrip,
+                    "{\"animation\":{\"frametime\":2}}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    false, null));
+            coordinator.awaitPendingForTest(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(1, coordinator.drainAndPromoteAtStage0(
+                    2L, 8, blockMaterials, maskRegistry, animRegistry));
+            assertEquals(1, animRegistry.activeCount());
+
+            // 4. Queued real PreparedReload applies: must NOT be rejected as stale, and clearing animRegistry
+            //    afterward must never leave stale animSlot=1 in coordinator.advanceAnimations!
+            assertTrue(coordinator.applyPreparedResourceReload(3L, realPrepared),
+                    "Null-ResourceManager fallback must not invalidate an in-flight real PreparedReload");
+            animRegistry.clear();
+            coordinator.advanceAnimations(0.5f, animRegistry);
+            assertTrue(coordinator.isRegistered("minecraft:block/water_flow"),
+                    "Real PreparedReload prewarmed sprites must remain registered");
+
+            // 5. Even when a genuinely stale real reload is rejected, resetGpuStateForRegistryClear keeps
+            //    animatedSprites in lockstep with DynamicAnimRegistry.clear() while preserving prewarmed sprites.
+            TierATextureCoordinator.PreparedReload olderReal =
+                    coordinator.prepareResourceReload(inMemoryResourceManager(realPack), null);
+            TierATextureCoordinator.PreparedReload newerReal =
+                    coordinator.prepareResourceReload(inMemoryResourceManager(realPack), null);
+            assertTrue(coordinator.applyPreparedResourceReload(4L, newerReal));
+            animRegistry.clear();
+            coordinator.queuePrewarmedForPromotionForTest("minecraft:block/water_flow");
+            assertEquals(1, coordinator.drainAndPromoteAtStage0(
+                    5L, 8, blockMaterials, maskRegistry, animRegistry));
+            assertEquals(1, animRegistry.activeCount());
+
+            assertFalse(coordinator.applyPreparedResourceReload(6L, olderReal));
+            coordinator.resetGpuStateForRegistryClear(6L);
+            animRegistry.clear();
+            coordinator.advanceAnimations(1.0f, animRegistry);
+            assertTrue(coordinator.isRegistered("minecraft:block/stone"),
+                    "resetGpuStateForRegistryClear must preserve unpromoted newer prewarmed sprites");
+            org.junit.jupiter.api.Assertions.assertNull(coordinator.promotedSprite("minecraft:block/water_flow"),
+                    "resetGpuStateForRegistryClear must clear stale promoted GPU/anim handles");
         }
     }
 

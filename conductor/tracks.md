@@ -22,7 +22,7 @@ Development track registry for VoxelC (governed by `[DEC-20261210-01]`, `[DEC-20
 
 | Track ID | Title | Status | Link |
 |---|---|---|---|
-| `band1_live_optical_lod_and_focal_zoom_u2_20261210` | **Track U2:** Band-1 Live Optical/Topological `LOD 0` (`BSK-on-80B` + Cross-Band Foundation), `RASTER_MICRO_CUTOUT`, `0 ms` Focal Zoom, `64 MiB` Sidecar Retirement & 4-Preset UI (`[DEC-20261210-01]`, `[DEC-20261210-02]`, `[DEC-20261212-01]`) | [x] Completed & Archived (4-Lane + 7-scene human sign-off on `a85acde8`) | [archive](./archive/band1_live_optical_lod_and_focal_zoom_u2_20261210/index.md) |
+| `band1_live_optical_lod_and_focal_zoom_u2_20261210` | **Track U2:** Band-1 Live Optical/Topological `LOD 0` (`BSK-on-80B` + Cross-Band Foundation), `RASTER_MICRO_CUTOUT`, `0 ms` Focal Zoom, `64 MiB` Sidecar Retirement & 4-Preset UI (`[DEC-20261210-01]`, `[DEC-20261210-02]`, `[DEC-20261212-01]`) | [x] Completed & Archived (4-Lane + 7-scene sign-off on `a85acde8`; post-review & hotfixes sealed on `31ca319b`) | [archive](./archive/band1_live_optical_lod_and_focal_zoom_u2_20261210/index.md) |
 | `unified_lod_backbone_and_watertight_floor_u1_20261210` | **Track U1:** Unified LOD Backbone, Four-SSOT Consolidation (`NodeKey`, Single-Thread Residency + Seqlock `octantFullOpaque8`, `26.8 KB` 64-Tree IR, `PlanarGreedyMergeKernel`, `commitNodeSwap`) & Watertight `LOD 0..1` Floor (`[DEC-20261210-01]`, `[DEC-20261210-02]`) | [x] Completed & Archived (4-Lane + 5-scene human sign-off on `143b2d21`) | [archive](./archive/unified_lod_backbone_and_watertight_floor_u1_20261210/index.md) |
 
 ## Superseded (Archived)

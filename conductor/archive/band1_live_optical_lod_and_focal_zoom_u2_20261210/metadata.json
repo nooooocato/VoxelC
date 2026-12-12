@@ -3,6 +3,6 @@
   "type": "feature",
   "status": "completed",
   "created_at": "2026-12-10T20:38:00+08:00",
-  "updated_at": "2026-12-12T20:28:00+08:00",
+  "updated_at": "2026-12-12T22:07:00+08:00",
   "description": "Track U2 ([DEC-20261210-01], [DEC-20261210-02], [DEC-20261212-01]): Active Priority 1 after Track U1 sign-off. Delivers Band-1 live optical/topological LOD 0 via continuous 255-level BSK-on-80B (u8 dSurv + O(n+256) zero-alloc counting sort + cross-band tileSpan/translucent foundation) across [0..RD] for forest/ocean/plains FPS gains with imperceptible transitions and 0 ms Spyglass zoom-to-HD: per-pool TLSF(16, SL=8) + >16c/85% LightGrid valve + +0 B net VRAM rebalance (BIOME_PALETTE 128->64 MiB + retired 64 MiB uStaticGeneralLodSidecars -> VOXEL_QUADS 192 MiB + >=64 MiB U3.5 reserve), 3-file RASTER_MICRO_CUTOUT split (locking QUAD_SETUP_GENERAL <= 72 sm_61/sm_75 / <= 75 sm_70 ptxas, <= 48 live), 2-shell conservative 18^3 SWAR canopy erosion + dynamic content-hash LRU + sprite-keyed K3a Tier-A + strict CUBE_GLASS + V1/V2 vines + emissive pairing, Law-5 physical V3 retirement, <=0.85*R_live optical/same-pixel water convergence (1.0*R_live prominent flora bridge, 0 SyncVal hazards), and 4-preset + 3-knob UI with 2-tier data-driven LodConfigLoader/LodPolicyCompiler."
 }

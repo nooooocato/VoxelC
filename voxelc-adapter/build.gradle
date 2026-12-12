@@ -197,8 +197,9 @@ loom {
     splitEnvironmentSourceSets()
 
     runs {
+        def clientXmsArg = automationEnabled ? '-Xms8G' : '-Xms1G'
         def baseClientVmArgs = [
-                '-Xms8G', '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions',
+                clientXmsArg, '-Xmx8G', '-XX:+IgnoreUnrecognizedVMOptions',
                 '-XX:+UseCompactObjectHeaders', '-XX:+AllowEnhancedClassRedefinition',
                 '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
         ]

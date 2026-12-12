@@ -120,7 +120,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /**
      * Switches the active world/dimension storage subdirectory, queuing an asynchronous background
-     * flush of the previous scope so world/portal transitions never stall the Render Thread.
+     * flush of previous scopes so world/portal transitions never stall the Render Thread.
+     *
+     * <p>Dimensions within the same world family (matching prefix before {@code "__"}) stay warm
+     * in RAM for fast portal round-trips, whereas scopes belonging to other worlds are flushed to
+     * disk and evicted from {@link #scopesById} so switching across many saves never leaks Java heap.
      */
     public void switchWorldScope(String worldScopeId) {
         String sanitized = sanitizeScopeId(worldScopeId);
@@ -129,11 +133,50 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             if (prev != null && sanitized.equals(prev.scopeId)) {
                 return;
             }
-            if (prev != null && !prev.dirtyRegionKeys.isEmpty()) {
-                ioWorker.submitFlush(() -> flushScopeAll(prev));
+            VclodRegionScopeState next = getOrCreateScope(sanitized);
+            this.activeScope = next;
+            String nextFamily = worldFamilyKey(sanitized);
+            for (VclodRegionScopeState candidate : List.copyOf(scopesById.values())) {
+                if (candidate == next) {
+                    continue;
+                }
+                boolean sameWorld = !nextFamily.isEmpty() && nextFamily.equals(worldFamilyKey(candidate.scopeId));
+                if (sameWorld) {
+                    if (!candidate.dirtyRegionKeys.isEmpty()) {
+                        ioWorker.submitFlush(() -> flushScopeAll(candidate));
+                    }
+                } else if (candidate.dirtyRegionKeys.isEmpty()) {
+                    candidate.regions.clear();
+                    scopesById.remove(candidate.scopeId, candidate);
+                } else {
+                    ioWorker.submitFlush(() -> flushAndEvictInactiveScope(candidate));
+                }
             }
-            this.activeScope = getOrCreateScope(sanitized);
         }
+    }
+
+    private void flushAndEvictInactiveScope(VclodRegionScopeState scope) {
+        flushScopeAll(scope);
+        synchronized (scopeAdminLock) {
+            VclodRegionScopeState current = this.activeScope;
+            if (scope == current) {
+                return;
+            }
+            String activeFamily = current != null ? worldFamilyKey(current.scopeId) : "";
+            boolean sameWorld = !activeFamily.isEmpty() && activeFamily.equals(worldFamilyKey(scope.scopeId));
+            if (!sameWorld && scope.dirtyRegionKeys.isEmpty()) {
+                scope.regions.clear();
+                scopesById.remove(scope.scopeId, scope);
+            }
+        }
+    }
+
+    private static String worldFamilyKey(String sanitizedScopeId) {
+        if (sanitizedScopeId == null || sanitizedScopeId.isEmpty()) {
+            return "";
+        }
+        int sep = sanitizedScopeId.lastIndexOf("__");
+        return sep >= 0 ? sanitizedScopeId.substring(0, sep) : sanitizedScopeId;
     }
 
     /** Installs the active resource-pack hash and stable {@code (spriteKey, faceRole)} palette adapter. */
@@ -502,6 +545,20 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     public int pendingDirtyRegionCount() {
         return activeScope.dirtyRegionKeys.size();
+    }
+
+    /** Returns the number of world/dimension scopes currently retained in RAM. */
+    public int retainedScopeCount() {
+        return scopesById.size();
+    }
+
+    /** Returns the total number of {@code 8×8} regions currently resident in RAM across all retained scopes. */
+    public int retainedRamRegionCount() {
+        int total = 0;
+        for (VclodRegionScopeState scope : scopesById.values()) {
+            total += scope.regions.size();
+        }
+        return total;
     }
 
     public long totalDiskWrites() { return totalDiskWrites.get(); }

@@ -394,6 +394,8 @@ final class E2aLiveEvaluatorTest {
         assertTrue(gradle.contains("'voxelc.perfCompat'") && gradle.contains("'false'"));
         assertTrue(gradle.contains("'-Xms8G'") && gradle.contains("'-XX:+UseCompactObjectHeaders'"),
                 "Lane-4 client VM args must standardize -Xms8G and -XX:+UseCompactObjectHeaders (JEP 519)");
+        assertTrue(gradle.contains("automationEnabled ? '-Xms8G' : '-Xms1G'"),
+                "Interactive client runs must default to -Xms1G while Lane-4 automation retains -Xms8G");
         assertFalse(gradle.contains("(!automationEnabled).toString()"));
 
         String cli = Files.readString(repoRoot.resolve("tools/E2aLiveCommand.java"));

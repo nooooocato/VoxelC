@@ -108,4 +108,24 @@ final class DualTierBindlessDescriptorTest {
         assertEquals(0, registry.activeColorPoolCount());
         assertEquals(0, registry.activeAlphaPoolCount());
     }
+
+    @Test
+    void worldUnloadRetiresDynamicSlotsWithoutClearingTierAPools() {
+        RecordingBindlessBackend backend = new RecordingBindlessBackend();
+        BindlessTextureRegistry registry = new BindlessTextureRegistry(backend);
+
+        assertTrue(registry.registerOrUpdateColorArrayPool(0, 0x1001L, 0x2001L));
+        assertTrue(registry.registerOrUpdateAlphaArrayPool(0, 0x3001L, 0x4001L));
+        int dynSlot = registry.registerOrUpdate("minecraft:dynamic/sky", 0x5001L, 0x6001L);
+        assertTrue(dynSlot >= 1);
+        assertEquals(1, registry.activeDynamicCount());
+
+        registry.beginWorldUnload(10L, 0x100L, 0x200L);
+        assertEquals(0, registry.activeDynamicCount(),
+                "beginWorldUnload must retire world-scoped Tier-B dynamic slots");
+        assertEquals(1, registry.activeColorPoolCount(),
+                "beginWorldUnload must preserve resource-pack-scoped Tier-A color pools");
+        assertEquals(1, registry.activeAlphaPoolCount(),
+                "beginWorldUnload must preserve resource-pack-scoped Tier-A alpha pools");
+    }
 }

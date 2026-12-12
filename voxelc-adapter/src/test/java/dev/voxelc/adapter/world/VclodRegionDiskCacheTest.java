@@ -595,4 +595,45 @@ final class VclodRegionDiskCacheTest {
             assertFalse(Files.exists(subDir), "Closed .vclod cache must leave zero active writers in " + subDir);
         }
     }
+
+    @Test
+    void evictsInactiveWorldScopeRamOnCrossWorldSwitchWhilePreservingSameWorldDimensionsAndDiskData(
+            @TempDir Path tempDir) throws Exception {
+        int[] quads = new int[512];
+        for (int i = 0; i < quads.length; i++) {
+            quads[i] = 0x55000000 | i;
+        }
+        int[] pal = {0xFFFFFFFF};
+        long t0 = 1_000_000_000L;
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, 0L, 1, 0L)) {
+            cache.switchWorldScope("sp_worldA__minecraft:overworld");
+            long keyAOverworld = VclodCodec.packV4SectionKey(1, 4, 1);
+            cache.putEntry(new VclodCodec.RegionEntry(keyAOverworld, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
+
+            // Dimension switch within the SAME world must keep Overworld RAM warm for fast portal returns.
+            cache.switchWorldScope("sp_worldA__minecraft:the_nether");
+            long keyANether = VclodCodec.packV4SectionKey(9, 4, 1);
+            cache.putEntry(new VclodCodec.RegionEntry(keyANether, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
+            assertEquals(2, cache.retainedScopeCount(),
+                    "Same-world dimensions should remain retained in RAM");
+            assertEquals(2, cache.retainedRamRegionCount(),
+                    "Both Overworld and Nether regions should remain resident within the same world");
+
+            // Switching to a DIFFERENT world must flush all previous-world scopes and evict their RAM regions!
+            cache.switchWorldScope("sp_worldB__minecraft:overworld");
+            cache.flushAllSync();
+            assertEquals(1, cache.retainedScopeCount(),
+                    "Cross-world switch must evict inactive world scopes from scopesById");
+            assertEquals(0, cache.retainedRamRegionCount(),
+                    "Cross-world switch must release previous world's clean/dirty RAM regions");
+
+            // Switching back to worldA must still discover and load persisted .vclod files from disk!
+            cache.switchWorldScope("sp_worldA__minecraft:overworld");
+            assertTrue(cache.hasRegionData(0, 0),
+                    "Evicted worldA region must remain discoverable on disk after cross-world switch");
+            assertEquals(1, cache.loadRegion(0, 0).size(),
+                    "Evicted worldA dirty region must have been flushed cleanly to disk before RAM release");
+        }
+    }
 }

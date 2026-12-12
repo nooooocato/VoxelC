@@ -297,6 +297,10 @@ final class ClientLifecycleBusTest {
             assertEquals(1, sync.dynamicQuadRing().quadCount());
             assertEquals(1, sync.lastDynamicQuadCount());
 
+            // Seed a Tier-A color & alpha pool to verify world unload preserves resource-pack Tier-A bindings
+            assertTrue(sync.bindlessTextureRegistry().registerOrUpdateColorArrayPool(0, 0xA001L, 0xB001L));
+            assertTrue(sync.bindlessTextureRegistry().registerOrUpdateAlphaArrayPool(0, 0xC001L, 0xD001L));
+
             // 3. Calling runtime.onWorldUnload() 3x back-to-back must coalesce to EXACTLY ONE teardown!
             long epochBeforeTriple = runtime.terrainCoordinator().worldEpoch();
             long genBeforeTriple = sync.bindlessGeneration();
@@ -322,6 +326,10 @@ final class ClientLifecycleBusTest {
             assertEquals(0, sync.lastDynamicQuadCount());
             assertEquals(0, sync.bindlessTextureRegistry().activeDynamicCount(),
                     "onWorldUnload must retire world-scoped dynamic bindless slots");
+            assertEquals(1, sync.bindlessTextureRegistry().activeColorPoolCount(),
+                    "onWorldUnload must preserve resource-pack-scoped Tier-A color pool tracking");
+            assertEquals(1, sync.bindlessTextureRegistry().activeAlphaPoolCount(),
+                    "onWorldUnload must preserve resource-pack-scoped Tier-A alpha pool tracking");
 
             // Next frame syncBlockAtlasPin must NOT trigger a spurious fallback resource reload
             int pinsBeforeNextFrame = slot0Pins.get();
@@ -342,6 +350,10 @@ final class ClientLifecycleBusTest {
             runtime.lifecycleBus().onResourceManagerReload(null);
             assertEquals(0, sync.macroMaskRegistry().size(),
                     "onResourceReload must clear CutoutAlphaMaskRegistry");
+            assertEquals(0, sync.bindlessTextureRegistry().activeColorPoolCount(),
+                    "onResourceReload must clear Tier-A color pool tracking");
+            assertEquals(0, sync.bindlessTextureRegistry().activeAlphaPoolCount(),
+                    "onResourceReload must clear Tier-A alpha pool tracking");
         }
     }
 

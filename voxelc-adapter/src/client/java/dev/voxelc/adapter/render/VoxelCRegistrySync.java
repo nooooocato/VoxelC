@@ -396,7 +396,7 @@ public final class VoxelCRegistrySync implements DynamicCaptureRegistry {
             long fallbackAtlasView,
             long fallbackAtlasSampler) {
         resetDynamicQuadRing();
-        bindlessTextureRegistry.beginResourceReload(
+        bindlessTextureRegistry.beginWorldUnload(
                 Math.max(0L, currentFrame), fallbackAtlasView, fallbackAtlasSampler);
         bindlessGeneration++;
         pinnedAtlasView = 0L;

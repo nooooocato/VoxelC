@@ -148,6 +148,25 @@ public final class BindlessTextureRegistry {
     }
 
     /**
+     * Retires all active world-scoped dynamic slots ({@code 1..4_095}) on world unload / dimension
+     * switch while preserving resource-pack-scoped Tier A {@code Sampler2DArray} pool bindings.
+     *
+     * @param currentFrame current frame index
+     */
+    public void beginWorldUnload(long currentFrame) {
+        beginWorldUnload(currentFrame, 0L, 0L);
+    }
+
+    /**
+     * Retires all active world-scoped dynamic slots ({@code 1..4_095}) on world unload / dimension
+     * switch, optionally overwriting retired descriptors with a safe fallback atlas handle, while
+     * preserving resource-pack-scoped Tier A {@code Sampler2DArray} pool bindings.
+     */
+    public void beginWorldUnload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
+        retireDynamicSlots(currentFrame, fallbackAtlasView, fallbackAtlasSampler);
+    }
+
+    /**
      * Retires all active dynamic slots ({@code 1..4_095}) for deferred reclamation after
      * {@link #FRAMES_IN_FLIGHT} frames on resource-pack reload.
      *
@@ -163,6 +182,13 @@ public final class BindlessTextureRegistry {
      * descriptors with a safe fallback atlas handle so no destroyed {@code VkImageView} remains bound.
      */
     public void beginResourceReload(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
+        retireDynamicSlots(currentFrame, fallbackAtlasView, fallbackAtlasSampler);
+        activeColorPools.clear();
+        activeAlphaPools.clear();
+        backend.clearTierAPools();
+    }
+
+    private void retireDynamicSlots(long currentFrame, long fallbackAtlasView, long fallbackAtlasSampler) {
         long reclaimAt = currentFrame + FRAMES_IN_FLIGHT;
         boolean hasFallback = fallbackAtlasView != 0L && fallbackAtlasSampler != 0L;
         for (BindingEntry entry : activeByKey.values()) {
@@ -172,9 +198,6 @@ public final class BindlessTextureRegistry {
             retiredSlots.addLast(new RetiredSlot(entry.slot(), reclaimAt));
         }
         activeByKey.clear();
-        activeColorPools.clear();
-        activeAlphaPools.clear();
-        backend.clearTierAPools();
     }
 
     /**

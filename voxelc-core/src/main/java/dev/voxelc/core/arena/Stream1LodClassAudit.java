@@ -100,10 +100,15 @@ public final class Stream1LodClassAudit {
         }
         int layer = GeneralQuadLayout.renderLayer(packedMeta);
         if (layer == GeneralQuadLayout.LAYER_CUTOUT) {
-            if (GeneralQuadLayout.isShell0Canopy(packedMeta) && ((packedColor >>> 24) & 0xFF) < 0xFF) {
-                return GeneralQuadLayout.CUTOUT_LOD_SHELL_1;
+            if (GeneralQuadLayout.isShell0Canopy(packedMeta)) {
+                return ((packedColor >>> 24) & 0xFF) < 0xFF
+                        ? GeneralQuadLayout.CUTOUT_LOD_SHELL_1
+                        : GeneralQuadLayout.CUTOUT_LOD_SHELL_0;
             }
-            return GeneralQuadLayout.CUTOUT_LOD_SHELL_0;
+            return (GeneralQuadLayout.isStructuralLattice(packedMeta)
+                    || GeneralQuadLayout.isEmissiveProtect(packedMeta))
+                    ? GeneralQuadLayout.CUTOUT_LOD_PROTECTED
+                    : GeneralQuadLayout.CUTOUT_LOD_CLUTTER;
         }
         if (layer == GeneralQuadLayout.LAYER_TRANSLUCENT) {
             return GeneralQuadLayout.LOD_PROFILE_FLUID_WATER;

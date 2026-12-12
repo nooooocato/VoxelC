@@ -88,3 +88,16 @@
   - [x] **Escalation #2 (Primary Forest FPS Lever — skipped per measurement gate)**: Lane-4 forest canopy `QUAD_SETUP_GENERAL` measured `0.232 ms` (`0.272 ms` P1+P2) / overlook `0.535 ms` (`0.633 ms` P1+P2), well below the `> 1.5 ms` trigger threshold
   - [x] *(Explicitly Deferred to Post-`U4` per `[DEC-20261212-01]`)* **Escalation #1 (`SQ48` `80 -> 48 B`, `-256 MiB` VRAM)**: Deferred strictly until after `Track U4` delivers 100% Stream-1 Tier-A sprite-local UVs
 - [x] Task: Phase Verification & Checkpoint (Refer to `conductor/workflow.md` Final Phase Step 5 — 4-Lane real-GPU gates, 4-shell canopy & `maxChainSpan=4` follow-up fixes, commit-charge/world-unload memory fixes, and 7-scene live RDP human visual sign-off passed; verification git note attached on `a85acde8` and archived to unlock `Track U3`) [checkpoint: a85acde]
+
+---
+
+## Phase: Review Fixes (`conductor-review` Full-Span Audit)
+
+- [x] Task: Resolve all 7 verified findings from the `conductor-review` full-span audit of Track U2
+  - [x] Guard `emitQuadToBin` / `emitHomographyQuadToBin` (`quad_setup_common.slang`) with `maxSetupQuads - min(setupCountBuf[4], maxSetupQuads)` so binned writes cannot clobber `RASTER_MICRO_CUTOUT` tail slots or desync `tileCounts`/`tile_scatter`
+  - [x] Route `RenderpearlCameraExtractor.writeWorldFrameUniforms`, `SectionResidencyCoordinator` (retention & visibility dispatch), and `ClientFramePipeline` snapshot pumping through `LodParameterSolver.effectiveHorizonDistanceChunks(config)` so `HORIZON_MAX_DISTANCE` / 4-preset horizon changes propagate end-to-end
+  - [x] Fix `Stream1LodClassAudit.classifyPackedMeta` to gate `CUTOUT_LOD_SHELL_0` strictly on `isShell0Canopy(packedMeta)` (preventing non-canopy clutter/vines/Shell-2/3 from inflating `leaves_shell_0` telemetry)
+  - [x] Propagate reloaded `activePolicyTable` into `ResourcePackAssetContext` before `reload(...)` in `VoxelCClientRuntime`, and wire `activeStream1LodConfig().solidifyFarMeters()` through `GpuRenderSession` -> `RenderpearlCameraExtractor` -> `ConfigResolver.packCutoutLodParams`
+  - [x] Make `decodeLodFocalGainWord` / `decodeLiveLod0RadiusWord` branchless (`select`) in `v2_types.slang` and drop the redundant `select(sectionLod > 0u, ...)` in `blit_voxel.slang`, lowering `BLIT_VOXEL` from `164` -> `159` branches (`<= 162` `[DEC-20261210-01]` ceiling) at `+0` VGPRs
+  - [x] Forward probed `HardwareSnapshot` into `VoxelCControlController` so `LodPresetSolver.applyPreset` enforces VRAM/TBDR horizon safety caps
+  - [x] Delete 0-caller Law-5 helpers (`PhysicalCutoutLodClassifier.glassFaceDepth`/`isInteriorGlassCell`, `TopologicalQuadClassifier.canopyShellDepth`), document compile-time-locked K3b shader constants on `CompiledLodPolicyTable`/`Stream1LodConfig`, and verify `./gradlew build gpuSmoke repoAtlas` + 8-module `npx jscpd < 3%` pass

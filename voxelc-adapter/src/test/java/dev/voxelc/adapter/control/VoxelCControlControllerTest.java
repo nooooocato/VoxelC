@@ -205,6 +205,16 @@ class VoxelCControlControllerTest {
         controller.applyConfigRawPatch(knobBits, ConfigKey.HORIZON_MAX_DISTANCE.bit());
         assertEquals(LodPreset.CUSTOM.configOrdinal(), config.getInt(ConfigKey.LOD_PRESET));
         assertEquals(640, config.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
+
+        // Hardware-aware VRAM safety cap on preset selection (TBDR / <4 GB caps horizon at 256c)
+        controller.setHardwareSnapshot(new dev.voxelc.api.HardwareSnapshot(
+                "ARM Mali-G78", 0x13B5, "TBDR", "1.2.0", 16, 16, 32768, 3L << 30,
+                true, false, true, false, false, false, 16, 8, 256, 8, 4));
+        int[] vistaBits = new int[ConfigKey.COUNT];
+        vistaBits[ConfigKey.LOD_PRESET.ordinal()] = LodPreset.VISTA_2048.configOrdinal();
+        controller.applyConfigRawPatch(vistaBits, ConfigKey.LOD_PRESET.bit());
+        assertEquals(256, config.getInt(ConfigKey.HORIZON_MAX_DISTANCE),
+                "TBDR hardware snapshot must clamp VISTA_2048 horizon to 256c safety ceiling");
     }
 
     private static final class RecordingHooks implements VoxelCControlController.ClientRuntimeHooks {

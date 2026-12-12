@@ -143,7 +143,8 @@ public void emitQuadToBin(
 {
     let maxSetupQuads = min(maxSetupQuadsRaw, kMaxRasterQuads);
     let setupIdx = allocateBinSetupSlot(maxSetupQuads, setupCountBuf);
-    let validLane = setupIdx < maxSetupQuads;
+    let microReserved = min(setupCountBuf[4], maxSetupQuads);
+    let validLane = setupIdx < (maxSetupQuads - microReserved);
 
     uint tileRefs = 0u;
     if (validLane)
@@ -173,7 +174,8 @@ public void emitHomographyQuadToBin(
 {
     let maxSetupQuads = min(maxSetupQuadsRaw, kMaxRasterQuads);
     let setupIdx = allocateBinSetupSlot(maxSetupQuads, setupCountBuf);
-    let validLane = setupIdx < maxSetupQuads;
+    let microReserved = min(setupCountBuf[4], maxSetupQuads);
+    let validLane = setupIdx < (maxSetupQuads - microReserved);
 
     uint tileRefs = 0u;
     if (validLane)

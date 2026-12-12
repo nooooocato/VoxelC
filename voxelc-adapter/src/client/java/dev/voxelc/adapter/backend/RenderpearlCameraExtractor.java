@@ -439,6 +439,30 @@ public final class RenderpearlCameraExtractor {
             ByteBuffer dst,
             int byteOffset
     ) {
+        writeWorldFrameUniforms(
+                frame, prevCamRelViewProj, config, activeSectionSlots, debugModeId, flags,
+                elapsedSeconds, maxWorkItemsPerBin, hiZMode, microMaxPixels, microCutoutMaxPixels,
+                liveRdChunks, FrameUniformsLayout.DEFAULT_SOLIDIFY_FAR_METERS, dst, byteOffset);
+    }
+
+    /** Zero-allocation World {@code FrameUniforms} serializer with explicit live {@code RD} and {@code solidifyFarMeters}. */
+    public static void writeWorldFrameUniforms(
+            CapturedCameraFrame frame,
+            Matrix4f prevCamRelViewProj,
+            ConfigTable config,
+            int activeSectionSlots,
+            int debugModeId,
+            int flags,
+            float elapsedSeconds,
+            float maxWorkItemsPerBin,
+            int hiZMode,
+            int microMaxPixels,
+            int microCutoutMaxPixels,
+            int liveRdChunks,
+            int solidifyFarMeters,
+            ByteBuffer dst,
+            int byteOffset
+    ) {
         Objects.requireNonNull(frame, "frame");
         Objects.requireNonNull(config, "config");
 
@@ -455,7 +479,7 @@ public final class RenderpearlCameraExtractor {
         int tilesX = FrameUniformsLayout.tileCount(w);
         int tilesY = FrameUniformsLayout.tileCount(h);
         int hiZMipCount = Math.max(1, 32 - Integer.numberOfLeadingZeros(Math.max(w, h)));
-        float maxDistBlocks = Math.max(16.0f, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE) * 16.0f);
+        float maxDistBlocks = Math.max(16.0f, LodParameterSolver.effectiveHorizonDistanceChunks(config) * 16.0f);
         int maxResidentSections = config.getInt(ConfigKey.MAX_RESIDENT_SECTIONS);
         int effectiveFlags = FrameFlagBit.NETHER_ENTITY_LIGHT.set(
                 flags, frame.netherEntityLight() || FrameFlagBit.NETHER_ENTITY_LIGHT.isSet(flags));
@@ -477,7 +501,7 @@ public final class RenderpearlCameraExtractor {
                 hiZMode, hiZMipCount,
                 microMaxPixels, microCutoutMaxPixels,
                 FrameUniformsLayout.packMicroFocalScale(microFocalScale),
-                ConfigResolver.packCutoutLodParams(config, liveRdChunks),
+                ConfigResolver.packCutoutLodParams(config, liveRdChunks, solidifyFarMeters),
                 maxResidentSections);
     }
 

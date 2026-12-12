@@ -86,8 +86,11 @@ public final class Stream1LodConfig {
     public float distinctGlassInnerMeters() { return distinctGlassInnerMeters; }
     public float shell1BackplateMeters() { return shell1BackplateMeters; }
     public float solidifyFarMeters() { return solidifyFarMeters; }
+    /** Validated K3b frontier start fraction (GPU shader enforces compile-time-locked {@code 0.72 * R_live}). */
     public float holeFillStartFraction() { return holeFillStartFraction; }
+    /** Validated K3b frontier end fraction (GPU shader enforces compile-time-locked {@code 0.85 * R_live}). */
     public float holeFillEndFraction() { return holeFillEndFraction; }
+    /** Validated K3b Shell-1 cull fraction (GPU shader enforces compile-time-locked {@code 0.88 * R_live}). */
     public float shell1CullFraction() { return shell1CullFraction; }
     public Set<String> disabledBlocks() { return disabledBlocks; }
     public Set<String> disabledTags() { return disabledTags; }

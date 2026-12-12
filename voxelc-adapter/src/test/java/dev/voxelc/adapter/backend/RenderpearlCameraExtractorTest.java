@@ -184,4 +184,25 @@ class RenderpearlCameraExtractorTest {
         RenderpearlCameraExtractor.extendReversedZFarPlaneInPlace(ortho, 4096.0f);
         assertEquals(orthoCopy, ortho);
     }
+
+    @Test
+    void worldFrameUniformsHonorHorizonMaxDistanceAndSolidifyFarMeters() {
+        Matrix4f id = new Matrix4f();
+        var frame = new RenderpearlCameraExtractor.CapturedCameraFrame(
+                id, 0.0, 64.0, 0.0, 1920, 1080,
+                0.5f, 0.6f, 0.7f, 1.0f, 16.0f, 192.0f, 128.0f, 224.0f, 256.0f, 384.0f, 256.0f,
+                0.0f, 0.0f, -1.0f, id, 1.0f, false);
+        ConfigTable config = ConfigTable.defaults();
+        config.setInt(dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE, 128, dev.voxelc.api.ConfigKey.LAYER_SOLVER);
+        config.setInt(dev.voxelc.api.ConfigKey.HORIZON_MAX_DISTANCE, 1024, dev.voxelc.api.ConfigKey.LAYER_SESSION);
+
+        ByteBuffer dst = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        RenderpearlCameraExtractor.writeWorldFrameUniforms(
+                frame, id, config, 16, 5, 0, 1.0f, 4096.0f, 0, 16, 8, 12, 132, dst, 0);
+        FrameUniformsLayout.FrameUniforms decoded = FrameUniformsLayout.readFrom(dst, 0);
+        assertEquals(1024.0f * 16.0f, decoded.maxFrustumDistBlocks(), 1e-3f,
+                "GPU maxDistBlocks must honor HORIZON_MAX_DISTANCE even when MAX_FRUSTUM_DISTANCE stays at 128c");
+        assertEquals(132, (decoded.cutoutLodParams() >>> 16) & 0xFF,
+                "tuningParams.w[23:16] must carry configured solidifyFarMeters to GPU");
+    }
 }

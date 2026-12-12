@@ -357,6 +357,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                                     int rd = lastSyncedRenderDistance > 0 ? lastSyncedRenderDistance : 12;
                                     activePolicyTable = GsonConfigStore.loadLodPolicy(
                                             gameDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH), rd, false).table();
+                                    resourcePackAssets.setActivePolicyTable(activePolicyTable);
                                 }
                                 resourcePackAssets.reload(ctx.resourceManager(), gpuSession.registrySync().macroMaskRegistry());
                             }
@@ -433,6 +434,17 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier
     ) {
+        return createForTesting(config, graphicsPort, compilerFactory, nanoTimeSupplier, null);
+    }
+
+    /** Creates an isolated headless {@link VoxelCClientRuntime} backed by an explicit test {@code gameDir}. */
+    static VoxelCClientRuntime createForTesting(
+            ConfigTable config,
+            HostGraphicsPort graphicsPort,
+            Supplier<ShaderCompilerBackend> compilerFactory,
+            LongSupplier nanoTimeSupplier,
+            Path gameDir
+    ) {
         RenderpearlResolveBridge sharedBridge = graphicsPort instanceof RenderpearlVulkanBackendPort rp
                 ? rp.resolveBridge()
                 : new RenderpearlResolveBridge();
@@ -444,7 +456,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 ResourcePackAssetContext.createDefault(),
                 compilerFactory,
                 nanoTimeSupplier,
-                null,
+                gameDir,
                 false);
     }
 

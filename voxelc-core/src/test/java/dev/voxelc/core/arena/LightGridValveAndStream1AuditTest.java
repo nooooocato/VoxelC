@@ -53,6 +53,8 @@ final class LightGridValveAndStream1AuditTest {
                     1);
             if (p == GeneralQuadLayout.CUTOUT_LOD_SHELL_1) {
                 meta = GeneralQuadLayout.withShellPorosityAo(meta, true);
+            } else if (p == GeneralQuadLayout.CUTOUT_LOD_SHELL_0) {
+                meta = GeneralQuadLayout.withShell0Canopy(meta, true);
             }
             GeneralQuadLayout.writeTo(new GeneralQuadLayout.GeneralQuad(
                     0f, 0f, 0f, meta, 1f, 0f, 0f, -1, 0f, 1f, 0f, 0,
@@ -120,6 +122,7 @@ final class LightGridValveAndStream1AuditTest {
                     GeneralQuadLayout.CUTOUT_LOD_SHELL_0,
                     GeneralQuadLayout.CUTOUT_LOD_SHELL_0,
                     GeneralQuadLayout.CUTOUT_LOD_SHELL_1,
+                    GeneralQuadLayout.CUTOUT_LOD_CLUTTER,
                     GeneralQuadLayout.LOD_PROFILE_FLUID_WATER
             };
             var nearKey = new VmaRegionArena.SectionKey(2, 0, 0);
@@ -144,12 +147,14 @@ final class LightGridValveAndStream1AuditTest {
                     .build()));
 
             Stream1LodClassAudit.Snapshot snap = arena.snapshotStream1Audit(8.0, 8.0, 8.0);
-            assertEquals(2, snap.leavesShell0Near(), "Expected 2 leaves_shell_0 quads < 109m");
+            assertEquals(2, snap.leavesShell0Near(), "Expected 2 leaves_shell_0 quads < 109m (excluding non-canopy clutter)");
             assertEquals(3, snap.leavesShell0Far(), "Expected 3 leaves_shell_0 quads >= 109m");
             assertEquals(1, snap.nearQuadsByClass()[GeneralQuadLayout.CUTOUT_LOD_SHELL_1]);
+            assertEquals(1, snap.nearQuadsByClass()[GeneralQuadLayout.CUTOUT_LOD_CLUTTER],
+                    "Non-canopy cutout clutter (grass/vines/Shell-2/3) must not inflate leaves_shell_0");
             assertEquals(1, snap.nearQuadsByClass()[GeneralQuadLayout.LOD_PROFILE_FLUID_WATER]);
             assertEquals(1, snap.farQuadsByClass()[GeneralQuadLayout.CUTOUT_LOD_PROTECTED]);
-            assertEquals(8, snap.nearTotalQuads() + snap.farTotalQuads());
+            assertEquals(9, snap.nearTotalQuads() + snap.farTotalQuads());
 
             // COW re-upload of nearKey replaces old counts without double-counting
             int[] updatedNear = {GeneralQuadLayout.CUTOUT_LOD_SHELL_0};

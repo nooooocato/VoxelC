@@ -461,6 +461,30 @@ final class ClientLifecycleBusTest {
         }
     }
 
+    @Test
+    void resourceReloadPropagatesUpdatedLodPolicyFileIntoResourcePackAssets(@TempDir Path tempDir) throws Exception {
+        Path policyPath = tempDir.resolve(dev.voxelc.adapter.config.GsonConfigStore.POLICY_RELATIVE_PATH);
+        java.nio.file.Files.createDirectories(policyPath.getParent());
+        java.nio.file.Files.writeString(policyPath, "{\"solidifyFarMeters\": 96}\n");
+
+        ConfigTable config = ConfigTable.defaults();
+        try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
+                config,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                StubShaderCompilerBackend::new,
+                System::nanoTime,
+                tempDir)) {
+            assertEquals(96.0f, runtime.activePolicyTable().solidifyFarMeters(), 1e-4f);
+
+            // Mutate lod_policy.json on disk and trigger resource reload -> must propagate into activeStream1LodConfig
+            java.nio.file.Files.writeString(policyPath, "{\"solidifyFarMeters\": 132}\n");
+            runtime.lifecycleBus().onResourceManagerReload(null);
+            assertEquals(132.0f, runtime.activePolicyTable().solidifyFarMeters(), 1e-4f);
+            assertEquals(132.0f, runtime.resourcePackAssets().activeStream1LodConfig().solidifyFarMeters(), 1e-4f,
+                    "onResourceReload must forward updated activePolicyTable to ResourcePackAssetContext before reload");
+        }
+    }
+
     private static ClientLifecycleParticipant participant(
             String name,
             List<String> log,

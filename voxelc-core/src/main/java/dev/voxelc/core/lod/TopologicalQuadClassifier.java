@@ -146,21 +146,6 @@ public final class TopologicalQuadClassifier {
         dilateStep(scratch.shell2Bits, invertMask, scratch.shell3Bits);
     }
 
-    /** Returns SWAR conservative 2-shell canopy depth: {@code 0} (Shell 0), {@code 1} (Shell 1), or {@code 2} (culled core). */
-    public static int canopyShellDepth(Stream1SectionScratch scratch, int x, int y, int z) {
-        int idx = Stream1SectionScratch.paddedIndex(x, y, z);
-        if (idx < 0) {
-            return 0;
-        }
-        if (Stream1SectionScratch.isBitSet(scratch.shell0Bits, idx)) {
-            return 0;
-        }
-        if (Stream1SectionScratch.isBitSet(scratch.shell1Bits, idx)) {
-            return 1;
-        }
-        return Stream1SectionScratch.isBitSet(scratch.canopyBits, idx) ? 2 : 0;
-    }
-
     /**
      * Returns SWAR conservative 4-shell canopy depth: {@code 0..3} (active shells) or {@code 4}
      * (deep interior core statically culled at {@code 0 m}).

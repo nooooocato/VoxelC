@@ -92,5 +92,12 @@ final class RasterMicroCutoutContractTest {
                 "QUAD_SETUP_GENERAL setup path must not inline rasterizeMicroQuadCutoutHomography");
         assertFalse(setupSection.contains("BindlessAlbedoSampler"),
                 "QUAD_SETUP_GENERAL setup path must not reference BindlessAlbedoSampler");
+
+        String setupCommon = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/quad_setup_common.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(setupCommon.contains("min(setupCountBuf[4], maxSetupQuads)")
+                        && setupCommon.contains("setupIdx < (maxSetupQuads - microReserved)"),
+                "quad_setup_common.slang must subtract setupCountBuf[4] so binned quads cannot clobber micro-cutout slots");
     }
 }

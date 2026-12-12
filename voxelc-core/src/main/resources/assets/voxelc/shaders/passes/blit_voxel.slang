@@ -353,7 +353,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let wDistEnd = max(min(96.0, rClamp), wDistStart + 1.0);
             let wDist = smoothstep(wDistStart, wDistEnd, dEff);
             let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist)
-                * select(sectionLod > 0u, smoothstep(24.0, 64.0, dEff), 0.0);
+                * smoothstep(24.0, 64.0, dEff);
             let texLuma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
             let microContrast = clamp(0.70 + 0.55 * texLuma, 0.75, 1.25);
             let baseTinted = select(matTintType != TINT_NONE, albedo * biomeRgba.rgb, albedo);

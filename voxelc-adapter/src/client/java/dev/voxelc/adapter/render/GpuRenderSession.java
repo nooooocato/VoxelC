@@ -89,6 +89,7 @@ public final class GpuRenderSession implements AutoCloseable {
     private boolean hasPrevHiZCamera;
 
     private final SectionResidencyCoordinator sectionResidency;
+    private final ResourcePackAssetContext assetContext;
     private final GpuBindlessMaterialState bindlessMaterials;
     private final SkyAndCloudExtractor skyAndCloudExtractor;
     private final RenderpearlResolveBridge resolveBridge;
@@ -126,7 +127,8 @@ public final class GpuRenderSession implements AutoCloseable {
             ResourcePackAssetContext assetContext,
             RenderpearlResolveBridge resolveBridge) {
         this.sectionResidency = new SectionResidencyCoordinator(sectionCompileHooks);
-        this.bindlessMaterials = new GpuBindlessMaterialState(assetContext);
+        this.assetContext = Objects.requireNonNull(assetContext, "assetContext");
+        this.bindlessMaterials = new GpuBindlessMaterialState(this.assetContext);
         this.skyAndCloudExtractor = Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
         this.resolveBridge = Objects.requireNonNull(resolveBridge, "resolveBridge");
     }
@@ -680,10 +682,11 @@ public final class GpuRenderSession implements AutoCloseable {
         ShadingUniformsLayout.ShadingUniforms shadingUniforms =
                 RenderpearlCameraExtractor.buildShadingUniforms(camFrame, disableVanillaRenderFog);
         frameUniformsBuf.clear();
+        int solidifyFarMeters = Math.round(assetContext.activeStream1LodConfig().solidifyFarMeters());
         RenderpearlCameraExtractor.writeWorldFrameUniforms(
                 camFrame, prevCamRelViewProj, config, dispatchedSections, effectiveShaderModeId, frameFlags,
                 elapsedSeconds, maxWorkItems, effectiveHiZMode, microMaxPixels, microCutoutMaxPixels,
-                liveRdChunks, frameUniformsBuf, 0);
+                liveRdChunks, solidifyFarMeters, frameUniformsBuf, 0);
         frameUniformsBuf.position(0).limit(FrameUniformsLayout.BYTE_SIZE);
 
         shadingUniformsBuf.clear();

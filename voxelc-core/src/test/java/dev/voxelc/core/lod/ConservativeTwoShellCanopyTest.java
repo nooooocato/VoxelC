@@ -70,7 +70,9 @@ final class ConservativeTwoShellCanopyTest {
                                     depthGrid[wx][wy][wz] = -1;
                                     continue;
                                 }
-                                int d = TopologicalQuadClassifier.canopyShellDepth(scratch, lx, ly, lz);
+                                int d = TopologicalQuadClassifier.isCanopyShell0(scratch, lx, ly, lz)
+                                        ? 0
+                                        : (TopologicalQuadClassifier.isCanopyShell1(scratch, lx, ly, lz) ? 1 : 2);
                                 depthGrid[wx][wy][wz] = d;
                                 totalCanopy++;
                                 totalInputQuads += 6;

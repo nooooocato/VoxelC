@@ -69,9 +69,10 @@ final class TopologicalQuadClassifierTest {
         }
         TopologicalQuadClassifier.floodFillExteriorAir(scratch);
         TopologicalQuadClassifier.erodeCanopyTwoShells(scratch);
-        assertEquals(0, TopologicalQuadClassifier.canopyShellDepth(scratch, 2, 6, 6));
-        assertEquals(1, TopologicalQuadClassifier.canopyShellDepth(scratch, 3, 6, 6));
-        assertEquals(2, TopologicalQuadClassifier.canopyShellDepth(scratch, 6, 6, 6));
+        assertTrue(TopologicalQuadClassifier.isCanopyShell0(scratch, 2, 6, 6));
+        assertTrue(TopologicalQuadClassifier.isCanopyShell1(scratch, 3, 6, 6));
+        assertFalse(TopologicalQuadClassifier.isCanopyShell0(scratch, 6, 6, 6));
+        assertFalse(TopologicalQuadClassifier.isCanopyShell1(scratch, 6, 6, 6));
 
         long t0 = System.nanoTime();
         AllocationAssertions.assertZeroAllocations(

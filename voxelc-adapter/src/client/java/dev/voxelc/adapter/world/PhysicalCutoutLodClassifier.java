@@ -1,19 +1,15 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.Stream1BskRules;
 import dev.voxelc.core.meshing.VoxelCoords;
 
 /**
- * Spatial {@code 18^3} neighborhood helper computing vertical hanging chain metrics and strict
- * interior glass enclosure ({@code [DEC-20261212-01]}).
+ * Spatial {@code 16^3} neighborhood helper computing vertical hanging chain metrics and volumetric
+ * canopy fill thresholds ({@code [DEC-20261212-01]}).
  */
 public final class PhysicalCutoutLodClassifier {
 
     /** Minimum {@code CutoutAlphaMask} opaque cell ratio required for volumetric canopy classification. */
     public static final float VOLUMETRIC_OPAQUE_RATIO_THRESHOLD = 0.55f;
-
-    private static final QuadDirection[] DIRECTIONS = QuadDirection.values();
 
     private PhysicalCutoutLodClassifier() {
     }
@@ -55,57 +51,5 @@ public final class PhysicalCutoutLodClassifier {
                 }
             }
         }
-    }
-
-    /**
-     * Resolves per-face glass shell depth assuming all 6 cardinal neighbor chunks are resident.
-     */
-    public static int glassFaceDepth(
-            QuadDirection dir,
-            int x,
-            int y,
-            int z,
-            boolean[] glassFullCube,
-            boolean[] solidOpaque
-    ) {
-        return glassFaceDepth(dir, x, y, z, glassFullCube, solidOpaque, 0x3F);
-    }
-
-    /**
-     * Resolves per-face glass shell depth with neighbor residency deferral: any face on a section
-     * border whose adjacent chunk is not yet resident stays outer ({@code 0}, never culled) until
-     * the neighbor chunk loads and re-dirties this section.
-     */
-    public static int glassFaceDepth(
-            QuadDirection dir,
-            int x,
-            int y,
-            int z,
-            boolean[] glassFullCube,
-            boolean[] solidOpaque,
-            int residentNeighborMask
-    ) {
-        if (Stream1BskRules.isBorderFacingUnloadedNeighbor(dir, x, y, z, residentNeighborMask)) {
-            return 0;
-        }
-        if (dir == null) {
-            return isInteriorGlassCell(x, y, z, glassFullCube, solidOpaque) ? 1 : 0;
-        }
-        int nIdx = VoxelCoords.paddedIndex(x + dir.normalX(), y + dir.normalY(), z + dir.normalZ());
-        return (glassFullCube[nIdx] || solidOpaque[nIdx]) ? 1 : 0;
-    }
-
-    /** Returns {@code true} when a full-cube glass block at {@code (x, y, z)} has {@code >= 4} glass/solid neighbors. */
-    public static boolean isInteriorGlassCell(
-            int x, int y, int z, boolean[] glassFullCube, boolean[] solidOpaque
-    ) {
-        int enclosedNeighbors = 0;
-        for (QuadDirection dir : DIRECTIONS) {
-            int nIdx = VoxelCoords.paddedIndex(x + dir.normalX(), y + dir.normalY(), z + dir.normalZ());
-            if (glassFullCube[nIdx] || solidOpaque[nIdx]) {
-                enclosedNeighbors++;
-            }
-        }
-        return enclosedNeighbors >= 4;
     }
 }

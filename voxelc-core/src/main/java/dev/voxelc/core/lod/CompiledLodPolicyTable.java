@@ -300,14 +300,17 @@ public final class CompiledLodPolicyTable {
         return innerCullDistMeters;
     }
 
+    /** Validated K3b unscaled Spyglass frontier holeFill4 start fraction (GPU shader enforces compile-time-locked {@code 0.72}). */
     public float holeFillStartFraction() {
         return holeFillStartFraction;
     }
 
+    /** Validated K3b unscaled Spyglass frontier holeFill4 end fraction (GPU shader enforces compile-time-locked {@code 0.85}). */
     public float holeFillEndFraction() {
         return holeFillEndFraction;
     }
 
+    /** Validated K3b Shell-1 cull fraction (GPU shader enforces compile-time-locked {@code 0.88}). */
     public float shell1CullFraction() {
         return shell1CullFraction;
     }

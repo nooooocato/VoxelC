@@ -266,9 +266,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
         lastRetentionCamSecX = camSecX;
         lastRetentionCamSecZ = camSecZ;
-        // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, maxFrustumDist) + 2], while
+        // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2], while
         // reclaiming stale out-of-frustum / idle LOD 0 islands once past liveRdChunks + 2.
-        int retentionDist = Math.max(liveRdChunks, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE)) + 2;
+        int horizonDist = dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config);
+        int retentionDist = Math.max(liveRdChunks, horizonDist) + 2;
         int maxLod0Dist = liveRdChunks > 0
                 ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
                 : retentionDist;
@@ -307,7 +308,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         boolean bypassCaveCulling = shouldBypassCaveCulling(mc, camX, camY, camZ);
         int liveRd = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         int bfsCap = Math.clamp(liveRd, 6, 8);
-        int effectiveMaxFrustumDist = Math.max(liveRd, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
+        int effectiveMaxFrustumDist = Math.max(
+                liveRd, dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config));
         int dispatchedSections = vanillaVisibilityBridge.preparePrimaryCameraDispatch(
                 arena, bfsCap, effectiveMaxFrustumDist, frustumPlanes, camX, camY, camZ,
                 compactDispatchSlots, bypassCaveCulling, maskFarLodRings, angularVelocityDegPerSec);

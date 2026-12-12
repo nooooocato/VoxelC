@@ -663,7 +663,6 @@ public final class ClientFramePipeline implements AutoCloseable {
                 int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
                 vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
                 horizonStreamer.beginFrame(frameIndex);
-                int maxFrustumDist = Math.max(liveRdChunks, controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
                 int horizonMaxDist = Math.max(
                         liveRdChunks,
                         dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
@@ -671,7 +670,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
                     streamDriver.pumpMainThreadSnapshots(
                             mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
-                            maxFrustumDist,
+                            horizonMaxDist,
                             clipmapRingRadiiScratch, terrainCoordinator,
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
@@ -1140,6 +1139,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         lastCapabilityDecision = decision;
         controller.setBackendStatus(decision.status(), decision.reason());
         if (decision.isActive()) {
+            controller.setHardwareSnapshot(lastHardwareSnapshot);
             applyProbedHardwareLimits();
             if (solvedBaseline != null) {
                 controller.applyAutoBaseline(solvedBaseline);

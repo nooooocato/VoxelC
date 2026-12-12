@@ -789,7 +789,7 @@ public float decodeSolidifyFarMetersWord(uint tuningParamsW)
 public float decodeLiveLod0RadiusWord(uint tuningParamsW, float fallbackMaxDistBlocks)
 {
     let raw = tuningParamsW & 0xFFFFu;
-    return raw > 0u ? float(raw) : fallbackMaxDistBlocks;
+    return select(raw > 0u, float(raw), fallbackMaxDistBlocks);
 }
 
 public static const float MICRO_FOCAL_SCALE_REF = 1028.3 / 1.5;
@@ -811,12 +811,9 @@ public float decodeMicroFocalScaleWord(uint tuningParamsZ)
 public float decodeLodFocalGainWord(uint tuningParamsZ)
 {
     let raw = asfloat(tuningParamsZ);
-    if (tuningParamsZ == 0u || raw <= 0.0)
-    {
-        return 1.0;
-    }
-    let gain = (raw >= 32.0) ? (raw / MICRO_FOCAL_SCALE_REF) : raw;
-    return clamp(gain, 0.125, 16.0);
+    let gain = select(raw >= 32.0, raw * (1.0 / MICRO_FOCAL_SCALE_REF), raw);
+    let clamped = clamp(gain, 0.125, 16.0);
+    return select((tuningParamsZ == 0u) | (raw <= 0.0), 1.0, clamped);
 }
 
 // Decodes runtime resident-section slot cap packed into tuningParams.x[31:8] (0 -> Stage-1 default 16384).

@@ -5,6 +5,7 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.LodPreset;
 import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.config.VulkanCapabilityClamp;
@@ -50,6 +51,7 @@ public final class VoxelCControlController implements ControlHostBridge {
     private final ConfigTable activeConfig;
     private final ClientRuntimeHooks hooks;
     private VulkanCapabilityClamp.HardwareLimits hardwareLimits;
+    private HardwareSnapshot hardwareSnapshot;
     private AdaptiveParameterSolver.SolvedParameters lastSolvedBaseline;
     private int lastClientRenderDistance;
     private volatile CapabilityEvaluator.BackendStatus backendStatus = CapabilityEvaluator.BackendStatus.ACTIVE;
@@ -99,6 +101,11 @@ public final class VoxelCControlController implements ControlHostBridge {
 
     /** Returns the resolved active {@link ConfigTable}. */
     public ConfigTable config() { return activeConfig; }
+
+    /** Records the probed {@link HardwareSnapshot} for VRAM-safe UI preset horizon capping. */
+    public void setHardwareSnapshot(HardwareSnapshot snapshot) {
+        this.hardwareSnapshot = snapshot;
+    }
 
     /** Updates active hardware limits and re-resolves {@link #config()}. */
     public void setHardwareLimits(VulkanCapabilityClamp.HardwareLimits limits) {
@@ -300,7 +307,7 @@ public final class VoxelCControlController implements ControlHostBridge {
             LodPreset chosen = LodPreset.fromOrdinal(session.getInt(ConfigKey.LOD_PRESET));
             if (chosen != LodPreset.CUSTOM) {
                 int rd = lastClientRenderDistance > 0 ? lastClientRenderDistance : 12;
-                LodPresetSolver.applyPreset(session, chosen, null, rd, ConfigKey.LAYER_SESSION);
+                LodPresetSolver.applyPreset(session, chosen, hardwareSnapshot, rd, ConfigKey.LAYER_SESSION);
             }
         } else if (knobsTouched) {
             if ((presentMask & ConfigKey.VEGETATION_QUALITY.bit()) != 0L

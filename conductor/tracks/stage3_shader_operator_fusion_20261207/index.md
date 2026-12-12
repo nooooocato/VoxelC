@@ -2,7 +2,7 @@
 
 - **Track ID**: `stage3_shader_operator_fusion_20261207`
 - **Type**: Feature (Photoshop-Style Composable Compute Architecture, Non-DDA 3D TMU Cone Tracing & Deterministic Fusion)
-- **Status**: New (**Priority 5** — Executes after `stage1`, `dual_tier_texture_contract_p0` Phase 3/4, `world_streaming_lod_v4`, and `stage2` once the 128–256 chunk canvas & `ClipmapVolume3D` are solid per `[DEC-20261207-03]` & `[DEC-20261207-04]`)
+- **Status**: Frozen (**Stage 3 / P5** — Queued strictly after `Track U1..U4` and `Stage 2` `stage2_temporal_substrate_and_light_cache_20261206` per `[DEC-20261207-04]` & `[DEC-20261210-02]`, unifying `LOD 0..7` including `U3.5` `Stream 3` `BLIT_HORIZON`, lazy LabPBR 1.3, and `ClipmapVolume3D` cone tracing)
 
 ## Artifacts
 - [Specification](./spec.md)

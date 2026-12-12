@@ -1,7 +1,5 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.SuperNodeCollapse;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
@@ -394,6 +392,58 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     }
 
     /**
+     * Appends a pre-encoded {@code 28 B v5 header + LZ4 compressed payload} produced by the
+     * isolated child-JVM {@code .mca} baker directly into the active single-writer mapped segment
+     * (zero re-compression, zero Windows {@code ERROR_USER_MAPPED_FILE}).
+     *
+     * @return compressed payload bytes appended, or {@code 0} if rejected by geometry epoch / store closed
+     */
+    public int appendPreEncodedPage(
+            int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) throws IOException {
+        Objects.requireNonNull(v5HeaderAndCompressedPayload, "v5HeaderAndCompressedPayload");
+        if (lodLevel < 1 || lodLevel > 4 || v5HeaderAndCompressedPayload.length <= VclodV5Codec.HEADER_BYTES) {
+            return 0;
+        }
+        VclodV5Codec.PageHeader hdr = VclodV5Codec.parseAndValidateHeader(
+                ByteBuffer.wrap(v5HeaderAndCompressedPayload, 0, VclodV5Codec.HEADER_BYTES)
+                        .order(ByteOrder.LITTLE_ENDIAN),
+                0, expectedGeometryEpoch, expectedOpticalPolicyHash);
+        if (!hdr.isUsable()) {
+            return 0;
+        }
+        int compLen = v5HeaderAndCompressedPayload.length - VclodV5Codec.HEADER_BYTES;
+        synchronized (ioOwnerLock) {
+            if (closed) {
+                return 0;
+            }
+            long totalRecordBytes = RECORD_PREFIX_BYTES + (long) v5HeaderAndCompressedPayload.length;
+            if (activeWriteSegment == null
+                    || activeWriteSegment.writeCursor + totalRecordBytes > activeWriteSegment.segment.byteSize()) {
+                openFreshSegment(Math.max(segmentSizeBytes, totalRecordBytes + 4096L));
+            }
+            MappedSegment seg = activeWriteSegment;
+            long recOff = seg.writeCursor;
+            long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+            ByteBuffer segView = seg.segment.asSlice(recOff, totalRecordBytes).asByteBuffer()
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            segView.putInt(0, RECORD_MAGIC);
+            segView.putLong(4, pageKey);
+            segView.putInt(12, compLen);
+            segView.position(RECORD_PREFIX_BYTES);
+            segView.put(v5HeaderAndCompressedPayload);
+            seg.writeCursor = recOff + totalRecordBytes;
+            directory.put(pageKey, new PageLocation(seg, recOff, compLen));
+            totalPagesWritten.incrementAndGet();
+            return compLen;
+        }
+    }
+
+    /** Returns the expected binary {@code geometryEpoch} enforced by this pyramid store. */
+    public int expectedGeometryEpoch() {
+        return expectedGeometryEpoch;
+    }
+
+    /**
      * Loads and decodes a {@code 256 m} v5 page directly into the IO-thread's reusable off-heap
      * {@link VclodV5Codec.OffHeapPageDecodeScratch} and writes metadata into {@code out} with
      * strictly {@code 0 B} steady-state Java heap allocations per tile.
@@ -527,7 +577,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
         List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
         for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
-            List<VclodV5Codec.PageNodeEntry> parentNodes = rollupNodeEntries2x2x2(currentNodes, parentLod);
+            List<VclodV5Codec.PageNodeEntry> parentNodes = VclodV5Codec.rollupLodLevel(currentNodes, parentLod);
             if (parentNodes.isEmpty()) {
                 break;
             }
@@ -537,78 +587,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             currentNodes = parentNodes;
         }
         return levelsWritten;
-    }
-
-    private static List<VclodV5Codec.PageNodeEntry> rollupNodeEntries2x2x2(
-            List<VclodV5Codec.PageNodeEntry> childNodes, int parentLod) {
-        Map<Long, VclodV5Codec.PageNodeEntry[]> groups = new java.util.LinkedHashMap<>();
-        int parentShift = Math.clamp(parentLod, 1, PackedNodeKey.MAX_NODE_SHIFT);
-        int childExtentMeters = 16 << Math.max(0, parentShift - 1);
-        for (VclodV5Codec.PageNodeEntry c : childNodes) {
-            int cx = PackedNodeKey.originSectionX(c.nodeKey());
-            int cy = PackedNodeKey.originSectionY(c.nodeKey());
-            int cz = PackedNodeKey.originSectionZ(c.nodeKey());
-            long parentKey = PackedNodeKey.fromSection(parentShift, cx, cy, cz);
-            int childStep = 1 << Math.max(0, parentShift - 1);
-            int ox = ((cx - PackedNodeKey.originSectionX(parentKey)) / childStep) & 1;
-            int oy = ((cy - PackedNodeKey.originSectionY(parentKey)) / childStep) & 1;
-            int oz = ((cz - PackedNodeKey.originSectionZ(parentKey)) / childStep) & 1;
-            int oct = (oy << 2) | (oz << 1) | ox;
-            groups.computeIfAbsent(parentKey, _ -> new VclodV5Codec.PageNodeEntry[8])[oct] = c;
-        }
-        List<VclodV5Codec.PageNodeEntry> out = new ArrayList<>(groups.size());
-        for (Map.Entry<Long, VclodV5Codec.PageNodeEntry[]> g : groups.entrySet()) {
-            VclodV5Codec.PageNodeEntry[] kids = g.getValue();
-            byte[] childFullOp = new byte[8];
-            int[][] childCards = new int[8][];
-            int minY = Short.MAX_VALUE;
-            int maxY = Short.MIN_VALUE;
-            int maxSky = 0;
-            int maxBlk = 0;
-            short visMask = 0;
-            VclodV5Codec.PageNodeEntry rep = null;
-            for (int oct = 0; oct < 8; oct++) {
-                VclodV5Codec.PageNodeEntry k = kids[oct];
-                if (k == null) {
-                    continue;
-                }
-                if (rep == null) {
-                    rep = k;
-                }
-                childFullOp[oct] = k.nodeFullOpaque8();
-                childCards[oct] = k.macroCards16();
-                minY = Math.min(minY, k.minWorldY());
-                maxY = Math.max(maxY, k.maxWorldY());
-                maxSky = Math.max(maxSky, (k.uniformLight() >>> 4) & 0xF);
-                maxBlk = Math.max(maxBlk, k.uniformLight() & 0xF);
-                visMask |= k.visibilityMask();
-            }
-            if (rep == null) {
-                continue;
-            }
-            int parentFullOp8 = SuperNodeCollapse.fold2x2x2OpaqueMask(childFullOp);
-            int[] parentCards = VclodV5Codec.rollupMacroCards2x2x2(childCards, childExtentMeters, parentLod);
-            int[] rolledQuads;
-            int[] rolledPalette;
-            short rolledVisMask;
-            if (parentFullOp8 == 0xFF) {
-                // FR-1 64-tree buried solid collapse: 0 Stream-0 quads & 0 GPU slots.
-                rolledQuads = new int[0];
-                rolledPalette = new int[]{0xFFFFFFFF};
-                rolledVisMask = 0;
-            } else {
-                VclodV5Codec.RolledUpStream0 foldedS0 = VclodV5Codec.rollupStream0Quads2x2x2(kids, parentLod);
-                rolledQuads = foldedS0.packedVoxelQuads();
-                rolledPalette = foldedS0.biomePalette();
-                rolledVisMask = (short) (visMask | foldedS0.visibilityMask());
-            }
-            out.add(new VclodV5Codec.PageNodeEntry(
-                    g.getKey(), (byte) parentLod, (byte) parentFullOp8,
-                    (byte) ((maxSky << 4) | maxBlk), rolledVisMask,
-                    (short) minY, (short) maxY,
-                    rolledQuads, parentCards, rolledPalette));
-        }
-        return out;
     }
 
     /** Returns the IO-thread's reusable off-heap decoded page view (valid until the next load call). */

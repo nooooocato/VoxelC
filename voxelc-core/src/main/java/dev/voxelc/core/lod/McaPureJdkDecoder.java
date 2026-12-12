@@ -1,0 +1,629 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.streaming.VoxelSectionView;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.InflaterInputStream;
+
+/**
+ * Pure-JDK Anvil {@code .mca} region &amp; binary NBT decoder synthesizing {@code LOD 1..4}
+ * {@link VclodV5Codec.PageNodeEntry} batches (including {@code LOD 1..2} {@link MacroCard16}
+ * proxies directly from {@link BakeDictionaryCodec.BakedDictionary}, zero {@code net.minecraft.*},
+ * zero {@code java.nio.file} disk I/O in {@code voxelc-core} — Track {@code U3} {@code FR-5}).
+ *
+ * <p>Torn-read safety guarantees:
+ * <ul>
+ *   <li>Verifies chunk {@code xPos} / {@code zPos} against expected {@code (regionX * 32 + lx, regionZ * 32 + lz)};</li>
+ *   <li>Survives truncated/overlapping sectors, invalid compression types, corrupt zlib/gzip streams,
+ *       and malformed NBT payloads cleanly without throwing or aborting the region;</li>
+ *   <li>Filters {@code DataVersion < minDataVersion} (default {@value #DEFAULT_MIN_DATA_VERSION}, MC 1.18+
+ *       modern {@code sections[]} schema) so un-upgraded legacy chunks are skipped for live backfill.</li>
+ * </ul>
+ */
+public final class McaPureJdkDecoder {
+
+    /** Number of chunks per {@code .mca} region axis ({@code 32×32 = 1024} chunks = {@code 512 m}). */
+    public static final int REGION_CHUNKS_PER_AXIS = 32;
+    /** Sector size in bytes ({@code 4 KiB}). */
+    public static final int SECTOR_BYTES = 4096;
+    /** Minimum {@code .mca} header size ({@code 8 KiB}: 4 KiB locations + 4 KiB timestamps). */
+    public static final int HEADER_BYTES = SECTOR_BYTES * 2;
+    /** Default minimum supported Minecraft {@code DataVersion} (1.18+ modern 3D {@code sections[]}). */
+    public static final int DEFAULT_MIN_DATA_VERSION = 2860;
+
+    private static final int TAG_END = 0;
+    private static final int TAG_BYTE = 1;
+    private static final int TAG_SHORT = 2;
+    private static final int TAG_INT = 3;
+    private static final int TAG_LONG = 4;
+    private static final int TAG_FLOAT = 5;
+    private static final int TAG_DOUBLE = 6;
+    private static final int TAG_BYTE_ARRAY = 7;
+    private static final int TAG_STRING = 8;
+    private static final int TAG_LIST = 9;
+    private static final int TAG_COMPOUND = 10;
+    private static final int TAG_INT_ARRAY = 11;
+    private static final int TAG_LONG_ARRAY = 12;
+
+    private static final int MAX_DECOMPRESSED_CHUNK_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_NBT_DEPTH = 32;
+
+    private McaPureJdkDecoder() {
+    }
+
+    /** Per-region decode telemetry returned alongside baked {@code 256 m} page node lists. */
+    public record RegionDecodeStats(
+            int decodedChunks,
+            int skippedEmptyChunks,
+            int skippedLegacyChunks,
+            int skippedCorruptChunks,
+            int emittedLod1Sections
+    ) {
+    }
+
+    /** Complete result of decoding one {@code 512 m} {@code .mca} region into {@code 256 m} {@code LOD 1} pages. */
+    public record RegionBakeResult(
+            int regionX,
+            int regionZ,
+            Map<Long, List<VclodV5Codec.PageNodeEntry>> lod1PagesByPageKey,
+            RegionDecodeStats stats
+    ) {
+    }
+
+    /**
+     * Decodes a raw {@code .mca} region byte array into {@code 256 m} {@code LOD 1}
+     * {@link VclodV5Codec.PageNodeEntry} lists (including {@link MacroCard16} proxies) using
+     * {@link #DEFAULT_MIN_DATA_VERSION}.
+     */
+    public static RegionBakeResult decodeRegionToLod1Pages(
+            int regionX,
+            int regionZ,
+            byte[] mcaBytes,
+            BakeDictionaryCodec.BakedDictionary dictionary,
+            boolean hasSkyLight) {
+        return decodeRegionToLod1Pages(
+                regionX, regionZ, mcaBytes, dictionary, hasSkyLight, DEFAULT_MIN_DATA_VERSION);
+    }
+
+    /** Decodes a raw {@code .mca} byte array with an explicit {@code minDataVersion} filter. */
+    public static RegionBakeResult decodeRegionToLod1Pages(
+            int regionX,
+            int regionZ,
+            byte[] mcaBytes,
+            BakeDictionaryCodec.BakedDictionary dictionary,
+            boolean hasSkyLight,
+            int minDataVersion) {
+        Objects.requireNonNull(dictionary, "dictionary");
+        if (mcaBytes == null || mcaBytes.length < HEADER_BYTES) {
+            return new RegionBakeResult(regionX, regionZ, Map.of(),
+                    new RegionDecodeStats(0, 0, 0, mcaBytes == null || mcaBytes.length == 0 ? 0 : 1, 0));
+        }
+
+        ByteBuffer hdr = ByteBuffer.wrap(mcaBytes, 0, HEADER_BYTES).order(ByteOrder.BIG_ENDIAN);
+        Map<Long, List<VclodV5Codec.PageNodeEntry>> pages = new LinkedHashMap<>();
+        SubmergedColumnCarrier carrier = new SubmergedColumnCarrier();
+        BlockStateDescriptorTable descriptors = dictionary.toDescriptorTable();
+        int[] biomeTint3 = new int[3];
+
+        int decodedChunks = 0;
+        int skippedEmpty = 0;
+        int skippedLegacy = 0;
+        int skippedCorrupt = 0;
+        int emittedLod1 = 0;
+
+        for (int lz = 0; lz < REGION_CHUNKS_PER_AXIS; lz++) {
+            for (int lx = 0; lx < REGION_CHUNKS_PER_AXIS; lx++) {
+                int loc = hdr.getInt(((lz << 5) | lx) << 2);
+                int sectorOffset = (loc >>> 8) & 0x00FF_FFFF;
+                int sectorCount = loc & 0xFF;
+                if (sectorOffset == 0 || sectorCount == 0) {
+                    skippedEmpty++;
+                    continue;
+                }
+                if (sectorOffset < 2) {
+                    skippedCorrupt++;
+                    continue;
+                }
+                long byteOff = (long) sectorOffset * SECTOR_BYTES;
+                long maxBytes = (long) sectorCount * SECTOR_BYTES;
+                if (byteOff + 5L > mcaBytes.length || byteOff + maxBytes > mcaBytes.length) {
+                    skippedCorrupt++;
+                    continue;
+                }
+                int expectedCx = (regionX << 5) + lx;
+                int expectedCz = (regionZ << 5) + lz;
+                try {
+                    byte[] nbtBytes = decompressChunkRecord(mcaBytes, (int) byteOff, (int) maxBytes);
+                    if (nbtBytes == null) {
+                        skippedCorrupt++;
+                        continue;
+                    }
+                    Map<String, Object> root = readRootCompound(nbtBytes);
+                    int dataVersion = asInt(root.get("DataVersion"), -1);
+                    if (dataVersion < minDataVersion) {
+                        skippedLegacy++;
+                        continue;
+                    }
+                    int xPos = asInt(root.get("xPos"), Integer.MIN_VALUE);
+                    int zPos = asInt(root.get("zPos"), Integer.MIN_VALUE);
+                    if (xPos != expectedCx || zPos != expectedCz) {
+                        skippedCorrupt++;
+                        continue;
+                    }
+                    int emitted = bakeChunkSections(
+                            expectedCx, expectedCz, root, dictionary, descriptors,
+                            carrier, biomeTint3, hasSkyLight, pages);
+                    decodedChunks++;
+                    emittedLod1 += emitted;
+                } catch (IOException | IllegalArgumentException ex) {
+                    skippedCorrupt++;
+                }
+            }
+        }
+        return new RegionBakeResult(regionX, regionZ, pages,
+                new RegionDecodeStats(decodedChunks, skippedEmpty, skippedLegacy, skippedCorrupt, emittedLod1));
+    }
+
+    /** Returns {@code true} if {@code .mca} region {@code (regionX, regionZ)} overlaps the live server's active open radius. */
+    public static boolean intersectsActiveRegionRadius(
+            int regionX, int regionZ, int camChunkX, int camChunkZ, int activeSkipRadiusChunks) {
+        if (activeSkipRadiusChunks < 0) {
+            return false;
+        }
+        int minCx = regionX << 5;
+        int maxCx = minCx + REGION_CHUNKS_PER_AXIS - 1;
+        int minCz = regionZ << 5;
+        int maxCz = minCz + REGION_CHUNKS_PER_AXIS - 1;
+        int dx = camChunkX < minCx ? (minCx - camChunkX) : (camChunkX > maxCx ? (camChunkX - maxCx) : 0);
+        int dz = camChunkZ < minCz ? (minCz - camChunkZ) : (camChunkZ > maxCz ? (camChunkZ - maxCz) : 0);
+        return Math.max(dx, dz) <= activeSkipRadiusChunks;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int bakeChunkSections(
+            int cx,
+            int cz,
+            Map<String, Object> root,
+            BakeDictionaryCodec.BakedDictionary dictionary,
+            BlockStateDescriptorTable descriptors,
+            SubmergedColumnCarrier carrier,
+            int[] biomeTint3,
+            boolean hasSkyLight,
+            Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut) {
+        Object rawSections = root.get("sections");
+        if (!(rawSections instanceof List<?> secList) || secList.isEmpty()) {
+            return 0;
+        }
+        List<DecodedSection> decoded = new ArrayList<>(secList.size());
+        for (Object item : secList) {
+            if (!(item instanceof Map<?, ?> secMapObj)) {
+                continue;
+            }
+            Map<String, Object> secMap = (Map<String, Object>) secMapObj;
+            int sy = asInt(secMap.get("Y"), Integer.MIN_VALUE);
+            if (sy == Integer.MIN_VALUE || sy < -16 || sy > 47) {
+                continue;
+            }
+            int[] blockStates = decodeBlockStates(secMap.get("block_states"), dictionary);
+            if (blockStates == null) {
+                continue;
+            }
+            String primaryBiome = decodePrimaryBiome(secMap.get("biomes"));
+            byte[] skyLight = asByteArray(secMap.get("SkyLight"));
+            byte[] blockLight = asByteArray(secMap.get("BlockLight"));
+            decoded.add(new DecodedSection(sy, blockStates, skyLight, blockLight, primaryBiome));
+        }
+        if (decoded.isEmpty()) {
+            return 0;
+        }
+        decoded.sort(Comparator.comparingInt(DecodedSection::sy));
+
+        // Carry bottom-up submerged seabed & kelp/seagrass/coral optics across stacked 16 m sections.
+        carrier.reset();
+        int pageX = VclodV5Codec.pageCoordFromChunk(cx);
+        int pageZ = VclodV5Codec.pageCoordFromChunk(cz);
+        long pageKey = VclodV5Codec.packPageKey(1, pageX, pageZ);
+        List<VclodV5Codec.PageNodeEntry> pageEntries = null;
+        int emitted = 0;
+
+        for (int i = 0; i < decoded.size(); i++) {
+            DecodedSection cur = decoded.get(i);
+            DecodedSection below = (i > 0 && decoded.get(i - 1).sy() == cur.sy() - 1) ? decoded.get(i - 1) : null;
+            DecodedSection above = (i + 1 < decoded.size() && decoded.get(i + 1).sy() == cur.sy() + 1)
+                    ? decoded.get(i + 1) : null;
+            SectionViewAdapter view = new SectionViewAdapter(cur, below, above, hasSkyLight);
+            carrier.scanSectionBottomUp(view, cur.sy(), descriptors);
+
+            dictionary.resolveBiomeColors(cur.primaryBiome(), (cx << 4) + 8, (cz << 4) + 8, biomeTint3);
+            int grassTint = biomeTint3[0];
+            int foliageTint = biomeTint3[1];
+            int waterTint = biomeTint3[2];
+
+            MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                    view, 1, descriptors, grassTint, foliageTint, waterTint, carrier, cur.sy());
+            MacroVoxelDownsampler.DownsampledSection lod1 = MacroSectionMesher.emitMacroSectionSoa(
+                    1, grid, view, descriptors, null, grassTint, foliageTint);
+            MacroStream1ProxyExtractor.ExtractionResult proxies = MacroStream1ProxyExtractor.extract(
+                    1, view, grid, descriptors, grassTint, foliageTint);
+
+            if (lod1.quadCount() <= 0 && proxies.cardCount() <= 0) {
+                continue;
+            }
+            if (pageEntries == null) {
+                pageEntries = pagesOut.computeIfAbsent(pageKey, _ -> new ArrayList<>(64));
+            }
+            long nodeKey = PackedNodeKey.fromSection(0, cx, cur.sy(), cz);
+            int[] pal = Arrays.copyOf(lod1.biomePalette(), lod1.biomePaletteCount());
+            int[] cards4 = proxies.cardCount() > 0
+                    ? Arrays.copyOf(proxies.cards4(), proxies.cardCount() * 4)
+                    : new int[0];
+            short minY = (short) (cur.sy() << 4);
+            short maxY = (short) ((cur.sy() << 4) + 15);
+            byte octOpaque = computeSectionOctantOpaque8(cur.states(), descriptors);
+            pageEntries.add(new VclodV5Codec.PageNodeEntry(
+                    nodeKey, (byte) 1, octOpaque, lod1.uniformLight(), lod1.visibilityMask(),
+                    minY, maxY, lod1.packedVoxelQuads(), cards4, pal));
+            emitted++;
+        }
+        return emitted;
+    }
+
+    private static byte computeSectionOctantOpaque8(int[] states4096, BlockStateDescriptorTable descriptors) {
+        int mask = 0;
+        for (int oy = 0; oy < 2; oy++) {
+            for (int oz = 0; oz < 2; oz++) {
+                for (int ox = 0; ox < 2; ox++) {
+                    boolean full = true;
+                    outer:
+                    for (int dy = 0; dy < 8; dy++) {
+                        int yOff = ((oy << 3) + dy) << 8;
+                        for (int dz = 0; dz < 8; dz++) {
+                            int zOff = yOff | (((oz << 3) + dz) << 4);
+                            for (int dx = 0; dx < 8; dx++) {
+                                int sid = states4096[zOff | ((ox << 3) + dx)];
+                                if (sid <= 0 || !descriptors.hasFlag(sid,
+                                        dev.voxelc.core.world.BlockStateFlagBit.FULL_OPAQUE_CUBE)) {
+                                    full = false;
+                                    break outer;
+                                }
+                            }
+                        }
+                    }
+                    if (full) {
+                        mask |= (1 << ((oy << 2) | (oz << 1) | ox));
+                    }
+                }
+            }
+        }
+        return (byte) mask;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int[] decodeBlockStates(Object rawBlockStates, BakeDictionaryCodec.BakedDictionary dict) {
+        if (!(rawBlockStates instanceof Map<?, ?> bsObj)) {
+            return null;
+        }
+        Map<String, Object> bs = (Map<String, Object>) bsObj;
+        Object rawPal = bs.get("palette");
+        if (!(rawPal instanceof List<?> palList) || palList.isEmpty()) {
+            return null;
+        }
+        int palSize = palList.size();
+        int[] mappedPalette = new int[palSize];
+        boolean anyNonAir = false;
+        for (int i = 0; i < palSize; i++) {
+            Object item = palList.get(i);
+            if (!(item instanceof Map<?, ?> entryObj)) {
+                continue;
+            }
+            Map<String, Object> entry = (Map<String, Object>) entryObj;
+            String name = entry.get("Name") instanceof String s ? s : "";
+            Map<String, String> props = null;
+            if (entry.get("Properties") instanceof Map<?, ?> rawProps && !rawProps.isEmpty()) {
+                props = new HashMap<>(rawProps.size() * 2);
+                for (Map.Entry<?, ?> pe : rawProps.entrySet()) {
+                    if (pe.getKey() != null && pe.getValue() != null) {
+                        props.put(pe.getKey().toString(), pe.getValue().toString());
+                    }
+                }
+            }
+            int denseId = dict.resolveStateId(name, props);
+            mappedPalette[i] = denseId;
+            if (denseId > 0) {
+                anyNonAir = true;
+            }
+        }
+        if (!anyNonAir) {
+            return null;
+        }
+        int[] out = new int[4096];
+        if (palSize == 1) {
+            Arrays.fill(out, mappedPalette[0]);
+            return out;
+        }
+        Object rawData = bs.get("data");
+        if (!(rawData instanceof long[] packed) || packed.length == 0) {
+            return null;
+        }
+        int bitsPerEntry = Math.max(4, 32 - Integer.numberOfLeadingZeros(palSize - 1));
+        int entriesPerLong = 64 / bitsPerEntry;
+        long entryMask = (1L << bitsPerEntry) - 1L;
+        for (int idx = 0; idx < 4096; idx++) {
+            int longIdx = idx / entriesPerLong;
+            if (longIdx >= packed.length) {
+                break;
+            }
+            int bitOffset = (idx % entriesPerLong) * bitsPerEntry;
+            int palIdx = (int) ((packed[longIdx] >>> bitOffset) & entryMask);
+            if (palIdx >= 0 && palIdx < palSize) {
+                out[idx] = mappedPalette[palIdx];
+            }
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String decodePrimaryBiome(Object rawBiomes) {
+        if (!(rawBiomes instanceof Map<?, ?> bObj)) {
+            return "minecraft:plains";
+        }
+        Map<String, Object> bm = (Map<String, Object>) bObj;
+        if (bm.get("palette") instanceof List<?> pal && !pal.isEmpty() && pal.getFirst() instanceof String s) {
+            return s;
+        }
+        return "minecraft:plains";
+    }
+
+    private static byte[] decompressChunkRecord(byte[] mcaBytes, int byteOff, int maxRecordBytes) throws IOException {
+        ByteBuffer rec = ByteBuffer.wrap(mcaBytes, byteOff, Math.min(5, mcaBytes.length - byteOff))
+                .order(ByteOrder.BIG_ENDIAN);
+        int length = rec.getInt();
+        int compressionType = rec.get() & 0xFF;
+        if (length <= 1 || length > maxRecordBytes - 4 || byteOff + 4 + length > mcaBytes.length) {
+            return null;
+        }
+        int compStart = byteOff + 5;
+        int compLen = length - 1;
+        ByteArrayInputStream bais = new ByteArrayInputStream(mcaBytes, compStart, compLen);
+        InputStream stream = switch (compressionType) {
+            case 1 -> new GZIPInputStream(bais);
+            case 2 -> new InflaterInputStream(bais);
+            case 3 -> bais;
+            default -> null;
+        };
+        if (stream == null) {
+            return null;
+        }
+        try (InputStream in = stream) {
+            byte[] buf = new byte[Math.min(65_536, Math.max(4096, compLen * 4))];
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(buf.length);
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > MAX_DECOMPRESSED_CHUNK_BYTES) {
+                    return null;
+                }
+                baos.write(buf, 0, n);
+            }
+            return baos.toByteArray();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> readRootCompound(byte[] nbtBytes) throws IOException {
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(nbtBytes))) {
+            int rootType = in.readUnsignedByte();
+            if (rootType != TAG_COMPOUND) {
+                throw new IOException("Expected TAG_Compound root, got " + rootType);
+            }
+            in.readUTF(); // root name
+            return (Map<String, Object>) readTagPayload(in, TAG_COMPOUND, 0);
+        }
+    }
+
+    private static Object readTagPayload(DataInputStream in, int tagType, int depth) throws IOException {
+        if (depth > MAX_NBT_DEPTH) {
+            throw new IOException("NBT nesting depth exceeded");
+        }
+        return switch (tagType) {
+            case TAG_BYTE -> in.readByte();
+            case TAG_SHORT -> in.readShort();
+            case TAG_INT -> in.readInt();
+            case TAG_LONG -> in.readLong();
+            case TAG_FLOAT -> in.readFloat();
+            case TAG_DOUBLE -> in.readDouble();
+            case TAG_BYTE_ARRAY -> {
+                int len = in.readInt();
+                if (len < 0 || len > MAX_DECOMPRESSED_CHUNK_BYTES) {
+                    throw new IOException("Invalid TAG_Byte_Array length: " + len);
+                }
+                byte[] arr = new byte[len];
+                in.readFully(arr);
+                yield arr;
+            }
+            case TAG_STRING -> in.readUTF();
+            case TAG_LIST -> {
+                int elemType = in.readUnsignedByte();
+                int len = in.readInt();
+                if (len < 0 || len > 1_048_576) {
+                    throw new IOException("Invalid TAG_List length: " + len);
+                }
+                List<Object> list = new ArrayList<>(Math.min(len, 64));
+                for (int i = 0; i < len; i++) {
+                    list.add(readTagPayload(in, elemType, depth + 1));
+                }
+                yield list;
+            }
+            case TAG_COMPOUND -> {
+                Map<String, Object> map = new HashMap<>();
+                while (true) {
+                    int childType;
+                    try {
+                        childType = in.readUnsignedByte();
+                    } catch (EOFException eof) {
+                        throw new IOException("Truncated NBT compound", eof);
+                    }
+                    if (childType == TAG_END) {
+                        break;
+                    }
+                    String name = in.readUTF();
+                    Object val = readTagPayload(in, childType, depth + 1);
+                    map.put(name, val);
+                }
+                yield map;
+            }
+            case TAG_INT_ARRAY -> {
+                int len = in.readInt();
+                if (len < 0 || len > 1_048_576) {
+                    throw new IOException("Invalid TAG_Int_Array length: " + len);
+                }
+                int[] arr = new int[len];
+                for (int i = 0; i < len; i++) {
+                    arr[i] = in.readInt();
+                }
+                yield arr;
+            }
+            case TAG_LONG_ARRAY -> {
+                int len = in.readInt();
+                if (len < 0 || len > 1_048_576) {
+                    throw new IOException("Invalid TAG_Long_Array length: " + len);
+                }
+                long[] arr = new long[len];
+                for (int i = 0; i < len; i++) {
+                    arr[i] = in.readLong();
+                }
+                yield arr;
+            }
+            default -> throw new IOException("Unknown NBT tag type: " + tagType);
+        };
+    }
+
+    private static int asInt(Object val, int fallback) {
+        return val instanceof Number n ? n.intValue() : fallback;
+    }
+
+    private static byte[] asByteArray(Object val) {
+        return val instanceof byte[] arr && arr.length == 2048 ? arr : null;
+    }
+
+    private record DecodedSection(
+            int sy,
+            int[] states,
+            byte[] skyLight,
+            byte[] blockLight,
+            String primaryBiome
+    ) {
+    }
+
+    /** Zero-allocation {@link VoxelSectionView} adapter over decoded {@code 16×16×16} Anvil sections. */
+    private static final class SectionViewAdapter implements VoxelSectionView {
+        private final DecodedSection cur;
+        private final DecodedSection below;
+        private final DecodedSection above;
+        private final boolean hasSkyLight;
+        private final int maxSky;
+
+        SectionViewAdapter(DecodedSection cur, DecodedSection below, DecodedSection above, boolean hasSkyLight) {
+            this.cur = cur;
+            this.below = below;
+            this.above = above;
+            this.hasSkyLight = hasSkyLight;
+            int ms = 0;
+            if (hasSkyLight) {
+                if (cur.skyLight() != null) {
+                    for (byte b : cur.skyLight()) {
+                        ms = Math.max(ms, Math.max(b & 0xF, (b >>> 4) & 0xF));
+                    }
+                } else {
+                    ms = 15;
+                }
+            }
+            this.maxSky = ms;
+        }
+
+        @Override
+        public int blockStateId(int lx, int ly, int lz) {
+            if (lx < 0 || lx > 15 || lz < 0 || lz > 15) {
+                return 0;
+            }
+            if (ly >= 0 && ly <= 15) {
+                return cur.states()[(ly << 8) | (lz << 4) | lx];
+            }
+            if (ly == -1 && below != null) {
+                return below.states()[(15 << 8) | (lz << 4) | lx];
+            }
+            if (ly == 16 && above != null) {
+                return above.states()[(lz << 4) | lx];
+            }
+            return 0;
+        }
+
+        @Override
+        public int packedLight(int lx, int ly, int lz) {
+            int cx = Math.clamp(lx, 0, 15);
+            int cz = Math.clamp(lz, 0, 15);
+            DecodedSection target = cur;
+            int cy = ly;
+            if (ly < 0 && below != null) {
+                target = below;
+                cy = 15;
+            } else if (ly > 15 && above != null) {
+                target = above;
+                cy = 0;
+            } else {
+                cy = Math.clamp(ly, 0, 15);
+            }
+            int idx = (cy << 8) | (cz << 4) | cx;
+            int sky = hasSkyLight ? readNibble(target.skyLight(), idx, 15) : 0;
+            int blk = readNibble(target.blockLight(), idx, 0);
+            return ((sky & 0xF) << 4) | (blk & 0xF);
+        }
+
+        @Override
+        public int residentCardinalMask() {
+            int mask = 0;
+            if (above != null) {
+                mask |= (1 << 2);
+            }
+            if (below != null) {
+                mask |= (1 << 3);
+            }
+            return mask;
+        }
+
+        @Override
+        public boolean hasAuthoritativeSkyLight() {
+            return hasSkyLight;
+        }
+
+        @Override
+        public int maxSkyLightWithTopHalo() {
+            return maxSky;
+        }
+
+        private static int readNibble(byte[] nibble2048, int idx, int defaultVal) {
+            if (nibble2048 == null) {
+                return defaultVal;
+            }
+            int b = nibble2048[idx >>> 1] & 0xFF;
+            return (idx & 1) == 0 ? (b & 0xF) : ((b >>> 4) & 0xF);
+        }
+    }
+}

@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SuperNodeCollapse;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -337,6 +338,94 @@ public final class VclodV5Codec {
         return (((long) (lodLevel & 0xF)) << 56)
                 | (((long) pageX & 0xFFFFFFFL) << 28)
                 | ((long) pageZ & 0xFFFFFFFL);
+    }
+
+    /** Unpacks signed 28-bit {@code pageX} from a packed {@link #packPageKey} value. */
+    public static int unpackPageX(long pageKey) {
+        return (int) ((pageKey << 8) >> 36);
+    }
+
+    /** Unpacks signed 28-bit {@code pageZ} from a packed {@link #packPageKey} value. */
+    public static int unpackPageZ(long pageKey) {
+        return (int) ((pageKey << 36) >> 36);
+    }
+
+    /**
+     * Rolls up a list of child {@link PageNodeEntry} nodes by {@code 2×2×2} into {@code parentLod ∈ [2..4]}
+     * combining {@code nodeFullOpaque8} ({@link SuperNodeCollapse#fold2x2x2OpaqueMask}), Stream-0
+     * {@link #rollupStream0Quads2x2x2}, and {@code MacroCard16} {@link #rollupMacroCards2x2x2}.
+     */
+    public static List<PageNodeEntry> rollupLodLevel(List<PageNodeEntry> childNodes, int parentLod) {
+        if (childNodes == null || childNodes.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, PageNodeEntry[]> groups = new LinkedHashMap<>();
+        int parentShift = Math.clamp(parentLod, 1, PackedNodeKey.MAX_NODE_SHIFT);
+        int childExtentMeters = 16 << Math.max(0, parentShift - 1);
+        for (PageNodeEntry c : childNodes) {
+            int cx = PackedNodeKey.originSectionX(c.nodeKey());
+            int cy = PackedNodeKey.originSectionY(c.nodeKey());
+            int cz = PackedNodeKey.originSectionZ(c.nodeKey());
+            long parentKey = PackedNodeKey.fromSection(parentShift, cx, cy, cz);
+            int childStep = 1 << Math.max(0, parentShift - 1);
+            int ox = ((cx - PackedNodeKey.originSectionX(parentKey)) / childStep) & 1;
+            int oy = ((cy - PackedNodeKey.originSectionY(parentKey)) / childStep) & 1;
+            int oz = ((cz - PackedNodeKey.originSectionZ(parentKey)) / childStep) & 1;
+            int oct = (oy << 2) | (oz << 1) | ox;
+            groups.computeIfAbsent(parentKey, _ -> new PageNodeEntry[8])[oct] = c;
+        }
+        List<PageNodeEntry> out = new ArrayList<>(groups.size());
+        for (Map.Entry<Long, PageNodeEntry[]> g : groups.entrySet()) {
+            PageNodeEntry[] kids = g.getValue();
+            byte[] childFullOp = new byte[8];
+            int[][] childCards = new int[8][];
+            int minY = Short.MAX_VALUE;
+            int maxY = Short.MIN_VALUE;
+            int maxSky = 0;
+            int maxBlk = 0;
+            short visMask = 0;
+            PageNodeEntry rep = null;
+            for (int oct = 0; oct < 8; oct++) {
+                PageNodeEntry k = kids[oct];
+                if (k == null) {
+                    continue;
+                }
+                if (rep == null) {
+                    rep = k;
+                }
+                childFullOp[oct] = k.nodeFullOpaque8();
+                childCards[oct] = k.macroCards16();
+                minY = Math.min(minY, k.minWorldY());
+                maxY = Math.max(maxY, k.maxWorldY());
+                maxSky = Math.max(maxSky, (k.uniformLight() >>> 4) & 0xF);
+                maxBlk = Math.max(maxBlk, k.uniformLight() & 0xF);
+                visMask |= k.visibilityMask();
+            }
+            if (rep == null) {
+                continue;
+            }
+            int parentFullOp8 = SuperNodeCollapse.fold2x2x2OpaqueMask(childFullOp);
+            int[] parentCards = rollupMacroCards2x2x2(childCards, childExtentMeters, parentLod);
+            int[] rolledQuads;
+            int[] rolledPalette;
+            short rolledVisMask;
+            if (parentFullOp8 == 0xFF) {
+                rolledQuads = new int[0];
+                rolledPalette = new int[]{0xFFFFFFFF};
+                rolledVisMask = 0;
+            } else {
+                RolledUpStream0 foldedS0 = rollupStream0Quads2x2x2(kids, parentLod);
+                rolledQuads = foldedS0.packedVoxelQuads();
+                rolledPalette = foldedS0.biomePalette();
+                rolledVisMask = (short) (visMask | foldedS0.visibilityMask());
+            }
+            out.add(new PageNodeEntry(
+                    g.getKey(), (byte) parentLod, (byte) parentFullOp8,
+                    (byte) ((maxSky << 4) | maxBlk), rolledVisMask,
+                    (short) minY, (short) maxY,
+                    rolledQuads, parentCards, rolledPalette));
+        }
+        return out;
     }
 
     /** Writes the 28-byte {@code .vclod} v5 header into {@code dst} (little-endian). */

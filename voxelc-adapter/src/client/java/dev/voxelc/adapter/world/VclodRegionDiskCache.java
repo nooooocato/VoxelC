@@ -245,6 +245,32 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return activeScope.cacheDir;
     }
 
+    /** Returns the active scope's {@code .vclod-inbox} directory for child-JVM baker batches. */
+    public Path activeInboxDir() {
+        return activeScope.cacheDir.resolve("inbox");
+    }
+
+    /** Queues an asynchronous Game-JVM IO-thread adoption of pending {@code .vclod-inbox} batches. */
+    public void adoptInboxBatchesAsync() {
+        if (closing.get() || pendingAsyncLoads.get() > 0) {
+            return;
+        }
+        VclodRegionScopeState scope = this.activeScope;
+        Path inboxDir = scope.cacheDir.resolve("inbox");
+        if (!Files.isDirectory(inboxDir)) {
+            return;
+        }
+        ioWorker.submitFlush(() -> {
+            if (closing.get() || pendingAsyncLoads.get() > 0) {
+                return;
+            }
+            VclodPyramidDiskStore store = ensurePyramidStore(scope);
+            if (store != null) {
+                VclodInboxAdopter.adoptPendingBatches(inboxDir, store, 4);
+            }
+        });
+    }
+
     /** Sanitizes a world/server/dimension identifier into a portable subdirectory name. */
     public static String sanitizeScopeId(String rawScope) {
         if (rawScope == null || rawScope.isBlank()) {
@@ -676,6 +702,15 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             try {
                 flushDueRegionsInternal(scope, nowNanos, MAX_ASYNC_DUE_FLUSH_PER_SWEEP);
                 flushDuePyramidPages(nowNanos, 1, false);
+                if (!closing.get() && pendingAsyncLoads.get() == 0) {
+                    Path inboxDir = scope.cacheDir.resolve("inbox");
+                    if (Files.isDirectory(inboxDir)) {
+                        VclodPyramidDiskStore store = ensurePyramidStore(scope);
+                        if (store != null) {
+                            VclodInboxAdopter.adoptPendingBatches(inboxDir, store, 4);
+                        }
+                    }
+                }
             } finally {
                 dueSweepQueued.set(false);
             }

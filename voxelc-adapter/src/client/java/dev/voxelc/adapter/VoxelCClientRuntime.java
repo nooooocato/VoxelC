@@ -8,6 +8,8 @@ import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.config.GsonConfigStore;
 import dev.voxelc.adapter.control.VoxelCControlController;
+import dev.voxelc.adapter.baker.BakeDictionaryExporter;
+import dev.voxelc.adapter.baker.ChildJvmMcaBakerLauncher;
 import dev.voxelc.adapter.control.VoxelCKeybinds;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.debug.VoxelCDebugExtension;
@@ -97,6 +99,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     private final TierATextureCoordinator tierATextureCoordinator;
     private final VoxelCControlController controller;
     private final ClientFramePipeline framePipeline;
+    private final ChildJvmMcaBakerLauncher mcaBakerLauncher = new ChildJvmMcaBakerLauncher();
     private final ClientLifecycleBus lifecycleBus;
     private final VoxelCDebugExtension debugExtension;
     private final VoxelCKeybinds keybinds;
@@ -855,8 +858,82 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         return debugExtension.isPoseLockActive();
     }
 
+    public ChildJvmMcaBakerLauncher mcaBakerLauncher() {
+        return mcaBakerLauncher;
+    }
+
+    /**
+     * Exports {@code BakeDictionary.bin} for the active singleplayer world and starts (or resumes)
+     * the isolated child-JVM {@code .mca} pre-baker (with automatic 1-thread pause-only fallback).
+     */
+    public String startOfflineMcaPreBake() {
+        Minecraft mc = safeMinecraft();
+        if (mc == null) {
+            return "Minecraft client unavailable.";
+        }
+        Path gameDir = mc.gameDirectory != null ? mc.gameDirectory.toPath() : Path.of(".");
+        Path regionDir = resolveSingleplayerRegionDir(mc, gameDir);
+        if (regionDir == null || !java.nio.file.Files.isDirectory(regionDir)) {
+            return "Load a singleplayer world first to locate .mca regions.";
+        }
+        Path inboxDir = framePipeline.vclodDiskCache().activeInboxDir();
+        Path workDir = framePipeline.vclodDiskCache().activeCacheDir().resolve("baker_state");
+        Path dictFile = workDir.resolve("BakeDictionary.bin");
+        long packHash = resourcePackAssets.blockMaterials().computeResourcePackHash()
+                ^ dev.voxelc.core.lod.VclodCodec.MACRO_GEOMETRY_ABI_SALT;
+        long opticalHash = dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH ^ packHash;
+        try {
+            BakeDictionaryExporter.exportToFile(dictFile, mc.level, resourcePackAssets, packHash, opticalHash);
+        } catch (java.io.IOException ex) {
+            return "Failed to export BakeDictionary.bin: " + ex.getMessage();
+        }
+        int camCx = mc.player != null ? (mc.player.blockPosition().getX() >> 4) : 0;
+        int camCz = mc.player != null ? (mc.player.blockPosition().getZ() >> 4) : 0;
+        int serverRd = mc.getSingleplayerServer() != null
+                ? mc.getSingleplayerServer().getPlayerList().getViewDistance()
+                : 0;
+        boolean hasSky = mc.level == null || mc.level.dimensionType().hasSkyLight();
+        ChildJvmMcaBakerLauncher.LaunchRequest req = new ChildJvmMcaBakerLauncher.LaunchRequest(
+                gameDir, regionDir, dictFile, inboxDir, workDir,
+                mcaBakerLauncher.configuredThreads(), camCx, camCz,
+                dev.voxelc.core.lod.VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS,
+                serverRd, hasSky, packHash, false);
+        ChildJvmMcaBakerLauncher.LauncherStatus st = mcaBakerLauncher.startOrResume(req, mc::isPaused);
+        return "Pre-baker started (" + st.mode() + ", " + st.state() + ").";
+    }
+
+    private static Path resolveSingleplayerRegionDir(Minecraft mc, Path gameDir) {
+        if (mc.getSingleplayerServer() != null) {
+            Path worldRoot = mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+            if (mc.level != null && mc.level.dimension() != null) {
+                String dimPath = mc.level.dimension().identifier().getPath();
+                if ("the_nether".equals(dimPath)) {
+                    return worldRoot.resolve("DIM-1").resolve("region");
+                }
+                if ("the_end".equals(dimPath)) {
+                    return worldRoot.resolve("DIM1").resolve("region");
+                }
+            }
+            return worldRoot.resolve("region");
+        }
+        Path saves = gameDir.resolve("saves");
+        if (java.nio.file.Files.isDirectory(saves)) {
+            try (var stream = java.nio.file.Files.list(saves)) {
+                return stream.filter(java.nio.file.Files::isDirectory)
+                        .map(p -> p.resolve("region"))
+                        .filter(java.nio.file.Files::isDirectory)
+                        .findFirst()
+                        .orElse(null);
+            } catch (java.io.IOException _) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     @Override
     public void close() {
+        mcaBakerLauncher.close();
         if (!closed) {
             closed = true;
             if (VoxelCApi.textureRegistry() == tierATextureCoordinator) {

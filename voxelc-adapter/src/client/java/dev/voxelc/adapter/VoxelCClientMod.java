@@ -1,5 +1,6 @@
 package dev.voxelc.adapter;
 
+import dev.voxelc.adapter.baker.McaPreBakerScreenHooks;
 import dev.voxelc.core.VoxelCCore;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
@@ -20,6 +21,7 @@ public final class VoxelCClientMod implements ClientModInitializer {
     public void onInitializeClient() {
         VoxelCClientRuntime runtime = VoxelCClientRuntime.createLive();
         ClientFrameLifecycleBridge.bind(runtime);
+        McaPreBakerScreenHooks.register(runtime.mcaBakerLauncher(), runtime::startOfflineMcaPreBake);
         ClientTickEvents.END_CLIENT_TICK.register(runtime::onClientTick);
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register(
                 (_, level) -> ClientFrameLifecycleBridge.onClientLevelChanged(level));

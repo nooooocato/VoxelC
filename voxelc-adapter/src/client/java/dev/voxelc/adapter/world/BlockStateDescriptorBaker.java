@@ -28,6 +28,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -36,6 +37,7 @@ import net.minecraft.world.level.block.BambooStalkBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.CactusBlock;
 import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.ChainBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
@@ -49,9 +51,11 @@ import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.SpawnerBlock;
 import net.minecraft.world.level.block.StainedGlassBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.SugarCaneBlock;
 import net.minecraft.world.level.block.TallGrassBlock;
 import net.minecraft.world.level.block.TransparentBlock;
@@ -62,6 +66,7 @@ import net.minecraft.world.level.block.WeatheringCopperGrateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BambooLeaves;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
@@ -572,6 +577,11 @@ public final class BlockStateDescriptorBaker {
         int flags = 0;
         if (isFoliageCanopyBlock(block)) {
             flags |= BlockStateFlagBit.FOLIAGE_CANOPY.mask() | BlockStateFlagBit.CUTOUT.mask();
+            if (block instanceof LeavesBlock
+                    && (!state.hasProperty(LeavesBlock.PERSISTENT)
+                            || !Boolean.TRUE.equals(state.getValue(LeavesBlock.PERSISTENT)))) {
+                flags |= BlockStateFlagBit.NATURAL_LEAVES.mask();
+            }
             if (materials == null || materials.isTintedFace(state, QuadDirection.UP)) {
                 flags |= BlockStateFlagBit.BIOME_TINTED.mask();
             }
@@ -579,15 +589,23 @@ public final class BlockStateDescriptorBaker {
         if (isStructuralLatticeBlock(block, blockId)) {
             flags |= BlockStateFlagBit.STRUCTURAL_LATTICE.mask();
         }
-        if (block instanceof RotatedPillarBlock) {
-            flags |= BlockStateFlagBit.VERTICAL_COLUMN.mask();
+        if (isVerticalLogState(state, block, blockId)) {
+            flags |= BlockStateFlagBit.VERTICAL_LOG.mask();
         }
-        if (block instanceof BambooStalkBlock) {
+        if (isArchitecturalStructureBlock(block, blockId)) {
+            flags |= BlockStateFlagBit.STRUCTURE.mask();
+        }
+        if (block instanceof BambooStalkBlock || block instanceof CactusBlock || block instanceof SugarCaneBlock) {
             flags |= BlockStateFlagBit.VERTICAL_COLUMN.mask() | BlockStateFlagBit.CUTOUT.mask();
-            if (state.hasProperty(BambooStalkBlock.LEAVES)
+            if (block instanceof BambooStalkBlock
+                    && state.hasProperty(BambooStalkBlock.LEAVES)
                     && state.getValue(BambooStalkBlock.LEAVES) != BambooLeaves.NONE) {
                 flags |= BlockStateFlagBit.FOLIAGE_CANOPY.mask();
             }
+        }
+        if (state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) {
+            flags |= BlockStateFlagBit.DOUBLE_PLANT_UPPER.mask();
         }
         if (block instanceof BambooSaplingBlock) {
             flags |= BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask();
@@ -661,6 +679,43 @@ public final class BlockStateDescriptorBaker {
                 || block instanceof IronBarsBlock
                 || block instanceof ChainBlock
                 || (block instanceof WaterloggedTransparentBlock && blockId != null && blockId.getPath().contains("grate"));
+    }
+
+    static boolean isVerticalLogState(BlockState state, Block block, Identifier blockId) {
+        if (!(block instanceof RotatedPillarBlock) || !state.hasProperty(RotatedPillarBlock.AXIS)
+                || state.getValue(RotatedPillarBlock.AXIS) != Direction.Axis.Y) {
+            return false;
+        }
+        try {
+            if (state.is(BlockTags.LOGS)) {
+                return true;
+            }
+        } catch (IllegalStateException _) {
+            // Headless registry bootstrap before datapack tags bind: fall back to canonical path suffix.
+        }
+        if (blockId == null) {
+            return false;
+        }
+        String p = blockId.getPath();
+        return p.endsWith("_log") || p.endsWith("_wood") || p.endsWith("_stem")
+                || p.endsWith("_hyphae") || p.equals("bamboo_block") || p.equals("stripped_bamboo_block");
+    }
+
+    static boolean isArchitecturalStructureBlock(Block block, Identifier blockId) {
+        if (block instanceof StairBlock || block instanceof SlabBlock || block instanceof WallBlock
+                || block instanceof FenceBlock || block instanceof FenceGateBlock
+                || block instanceof StainedGlassBlock || block instanceof TransparentBlock) {
+            return true;
+        }
+        if (blockId == null) {
+            return false;
+        }
+        String p = blockId.getPath();
+        return p.contains("brick") || p.contains("planks") || p.contains("terracotta")
+                || p.contains("concrete") || p.contains("wool") || p.contains("quartz")
+                || p.contains("purpur") || p.contains("copper") || p.contains("prismarine")
+                || p.contains("cobblestone") || p.contains("polished_") || p.contains("chiseled_")
+                || p.contains("cut_") || p.contains("smooth_");
     }
 
     static boolean isFoliageCanopyBlock(Block block) {

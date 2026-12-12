@@ -13,11 +13,14 @@ import java.util.Objects;
  */
 public final class MacroVoxelDownsampler {
 
-    /** Exponential top-splat optical extinction constant {@code kappa} for crops/flowers/tall-grass. */
-    public static final float FLORA_SPLAT_KAPPA = 2.4f;
+    /** Exponential top-splat optical extinction constant {@code kappa} for crops/flowers/tall-grass (Revised K4). */
+    public static final float FLORA_SPLAT_KAPPA = 1.45f;
 
-    /** Minimum block light emission preserved into far-field night village glow ({@code FR-5}). */
+    /** Minimum block light emission preserved into near-field night village glow. */
     public static final int NIGHT_VILLAGE_EMISSION_THRESHOLD = 4;
+
+    /** Minimum block light emission propagated via pure {@code MAX} across {@code LOD 1..4} rollup ({@code FR-2}). */
+    public static final int NIGHT_EMISSIVE_MAX_THRESHOLD = 8;
 
     /** Default Overworld ocean blue fallback tint when callers omit an explicit water tint. */
     public static final int DEFAULT_WATER_TINT_ARGB = 0xFF3F76E4;
@@ -105,16 +108,41 @@ public final class MacroVoxelDownsampler {
                 snapshot, lodLevel, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, null);
     }
 
-    /** Downsamples a {@code 18×18×18} {@link VoxelSectionSnapshot} into Clipmap {@code LOD 1..3} with atlas UV lookup. */
+    /** Downsamples a {@code 18×18×18} {@link VoxelSectionSnapshot} into Clipmap {@code LOD 1..4} with atlas UV lookup. */
     public static DownsampledSection downsampleSectionSnapshot(
             VoxelSectionView snapshot, int lodLevel, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb, MaterialUvLookup uvLookup) {
+        return downsampleSectionSnapshot(
+                snapshot, lodLevel, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                uvLookup, null, 0);
+    }
+
+    /**
+     * Downsamples a {@code 18×18×18} {@link VoxelSectionView} into Clipmap {@code LOD 1..4} using an
+     * optional {@code 2.5 KB} bottom-up {@link SubmergedColumnCarrier} for cross-section kelp/seabed optics.
+     */
+    public static DownsampledSection downsampleSectionSnapshot(
+            VoxelSectionView snapshot, int lodLevel, BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb, MaterialUvLookup uvLookup,
+            SubmergedColumnCarrier submergedCarrier, int sectionY) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
         int lod = Math.clamp(lodLevel, 1, 4);
         MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
-                snapshot, lod, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
+                snapshot, lod, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                submergedCarrier, sectionY);
         return MacroSectionMesher.emitMacroSectionSoa(lod, grid, snapshot, descriptors, uvLookup);
+    }
+
+    /**
+     * Rolls up a {@code LOD (targetLod - 1)} macro grid by {@code 2×2×2} into {@code targetLod ∈ [2..4]}
+     * using Porter-Duff directional opacity, skyline {@code h_max}, {@code 2.5×} structure vote boost,
+     * canopy floors, night {@code MAX(emit >= 8)}, and dust-speck suppression.
+     */
+    public static DownsampledSection rollupGrid2x2x2(
+            MacroCellAggregator.MacroCellGridSoa childGrid, int targetLod) {
+        MacroCellAggregator.MacroCellGridSoa parent = PorterDuffPyramidRollup.rollup2x2x2(childGrid, targetLod);
+        return MacroSectionMesher.emitMacroSectionSoa(Math.clamp(targetLod, 2, 4), parent, null, null, null);
     }
 
     /**

@@ -1,0 +1,349 @@
+package dev.voxelc.core.lod;
+
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import java.util.Objects;
+
+/**
+ * Porter-Duff feature-preserving {@code 2×2×2} pyramid rollup operator ({@code LOD 1 -> 2 -> 3 -> 4})
+ * eliminating distant baldness while staying strictly within the 8-byte {@code QuadData} ABI
+ * (Track {@code U3} {@code FR-2}):
+ * <ul>
+ *   <li>Skyline max-envelope {@code h_max = max(child h_max)} into {@code topDrop4} ({@code 0..15 m} exact at {@code LOD 4}).</li>
+ *   <li>Directional projected-area opacity {@code (alphaXZ, alphaY)} stacked via Porter-Duff Over
+ *       {@code a_front + (1 - a_front) * a_back} averaged over perpendicular rays.</li>
+ *   <li>Semantic survival floors: structures/glass/roofs {@code >= 0.12} with {@code 2.5×} vote boost,
+ *       canopies {@code 1 - exp(-sigma / slice) >= tau_L}, night lights {@code MAX(emit >= 8)},
+ *       and dust-speck suppression ({@code fill < 0.06}).</li>
+ * </ul>
+ */
+public final class PorterDuffPyramidRollup {
+
+    /** Minimum directional projected-area opacity for {@code STRUCTURE / GLASS / ROOF} survival. */
+    public static final float STRUCTURE_SURVIVAL_FLOOR = 0.12f;
+    /** Minimum isolated non-structure/non-boundary/non-emissive dust-speck volume fill floor. */
+    public static final float DUST_SPECK_FLOOR = 0.06f;
+
+    private static final int VOTE_NORMAL = 2;
+    private static final int VOTE_STRUCTURE = 5; // exact 2.5x boost over normal terrain
+
+    private PorterDuffPyramidRollup() {
+    }
+
+    /**
+     * Rolls up an {@code N^3} child {@link MacroCellAggregator.MacroCellGridSoa} ({@code N >= 2}, even)
+     * into an {@code (N/2)^3} parent grid at {@code targetLod ∈ [2..4]}.
+     */
+    public static MacroCellAggregator.MacroCellGridSoa rollup2x2x2(
+            MacroCellAggregator.MacroCellGridSoa child, int targetLod) {
+        Objects.requireNonNull(child, "child");
+        int cn = child.cellsPerAxis;
+        if (cn < 2 || (cn & 1) != 0) {
+            throw new IllegalArgumentException("Child grid cellsPerAxis must be even >= 2, got " + cn);
+        }
+        int pn = cn >>> 1;
+        int clampedLod = Math.clamp(targetLod, 2, 4);
+        int parentCellDim = Math.max(2, child.cellDim << 1);
+        MacroCellAggregator.MacroCellGridSoa out = new MacroCellAggregator.MacroCellGridSoa(pn * pn * pn);
+        out.reset(clampedLod, pn, parentCellDim);
+        boolean[] opaqueCells = new boolean[pn * pn * pn];
+        int[] childIndices = new int[8];
+
+        for (int py = 0; py < pn; py++) {
+            for (int pz = 0; pz < pn; pz++) {
+                for (int px = 0; px < pn; px++) {
+                    for (int oct = 0; oct < 8; oct++) {
+                        int cx = (px << 1) | (oct & 1);
+                        int cz = (pz << 1) | ((oct >>> 1) & 1);
+                        int cy = (py << 1) | ((oct >>> 2) & 1);
+                        childIndices[oct] = child.index(cx, cy, cz);
+                    }
+                    int dstIdx = out.index(px, py, pz);
+                    foldOctantChildren(child, childIndices, clampedLod, parentCellDim, out, dstIdx);
+                    if (out.isSolid(dstIdx) && !out.isFluid(dstIdx) && !out.isGlass(dstIdx)
+                            && out.opacity[dstIdx] >= 0.99f && out.topDrop4(dstIdx) == 0) {
+                        opaqueCells[dstIdx] = true;
+                    }
+                }
+            }
+        }
+        out.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(pn, opaqueCells);
+        return out;
+    }
+
+    /**
+     * Rolls up 8 octant-ordered child grids ({@code oct = (oy << 2) | (oz << 1) | ox}) of identical
+     * dimension {@code N^3} into a single {@code N^3} parent super-node grid at {@code targetLod ∈ [2..4]}.
+     */
+    public static MacroCellAggregator.MacroCellGridSoa rollupSuperNodeOctants(
+            MacroCellAggregator.MacroCellGridSoa[] octantChildren8, int targetLod) {
+        if (octantChildren8 == null || octantChildren8.length != 8) {
+            throw new IllegalArgumentException("Expected 8 octant child grids");
+        }
+        int n = 0;
+        int childCellDim = 0;
+        for (MacroCellAggregator.MacroCellGridSoa g : octantChildren8) {
+            if (g != null) {
+                n = g.cellsPerAxis;
+                childCellDim = g.cellDim;
+                break;
+            }
+        }
+        if (n < 2 || (n & 1) != 0) {
+            throw new IllegalArgumentException("Super-node child grids must have even cellsPerAxis >= 2, got " + n);
+        }
+        int half = n >>> 1;
+        int clampedLod = Math.clamp(targetLod, 2, 4);
+        int parentCellDim = Math.max(2, childCellDim << 1);
+        MacroCellAggregator.MacroCellGridSoa out = new MacroCellAggregator.MacroCellGridSoa(n * n * n);
+        out.reset(clampedLod, n, parentCellDim);
+        boolean[] opaqueCells = new boolean[n * n * n];
+        int[] idx8 = new int[8];
+
+        for (int oct = 0; oct < 8; oct++) {
+            MacroCellAggregator.MacroCellGridSoa src = octantChildren8[oct];
+            if (src == null) {
+                continue;
+            }
+            int baseX = (oct & 1) * half;
+            int baseZ = ((oct >>> 1) & 1) * half;
+            int baseY = ((oct >>> 2) & 1) * half;
+            for (int ly = 0; ly < half; ly++) {
+                for (int lz = 0; lz < half; lz++) {
+                    for (int lx = 0; lx < half; lx++) {
+                        for (int c = 0; c < 8; c++) {
+                            idx8[c] = src.index((lx << 1) | (c & 1), (ly << 1) | ((c >>> 2) & 1), (lz << 1) | ((c >>> 1) & 1));
+                        }
+                        int dstIdx = out.index(baseX + lx, baseY + ly, baseZ + lz);
+                        foldOctantChildren(src, idx8, clampedLod, parentCellDim, out, dstIdx);
+                        if (out.isSolid(dstIdx) && !out.isFluid(dstIdx) && !out.isGlass(dstIdx)
+                                && out.opacity[dstIdx] >= 0.99f && out.topDrop4(dstIdx) == 0) {
+                            opaqueCells[dstIdx] = true;
+                        }
+                    }
+                }
+            }
+        }
+        out.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(n, opaqueCells);
+        return out;
+    }
+
+    /** Porter-Duff Over operator stacking {@code front} over {@code back}: {@code front + (1 - front) * back}. */
+    public static float porterDuffOver(float front, float back) {
+        float f = Math.clamp(front, 0.0f, 1.0f);
+        float b = Math.clamp(back, 0.0f, 1.0f);
+        return f + (1.0f - f) * b;
+    }
+
+    private static void foldOctantChildren(
+            MacroCellAggregator.MacroCellGridSoa src,
+            int[] idx8,
+            int targetLod,
+            int parentCellDim,
+            MacroCellAggregator.MacroCellGridSoa out,
+            int dstIdx) {
+        int childDim = src.cellDim;
+        float alphaX = computeAxisPorterDuff(src, idx8, 0);
+        float alphaY = computeAxisPorterDuff(src, idx8, 1);
+        float alphaZ = computeAxisPorterDuff(src, idx8, 2);
+        float alphaXZ = Math.max(alphaX, alphaZ);
+        float maxDirAlpha = Math.max(alphaXZ, alphaY);
+
+        int maxEmit = 0;
+        int maxSkylineY = -1;
+        int solidChildren = 0;
+        int structureChildren = 0;
+        int glassChildren = 0;
+        int canopyChildren = 0;
+        int fluidChildren = 0;
+        int boundaryAnchored = 0;
+        int maxWaterTopSky = 0;
+        float volFillSum = 0.0f;
+        double canopySigmaSum = 0.0;
+
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            int emit = src.emittedLight(ci);
+            if (emit >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD && emit > maxEmit) {
+                maxEmit = emit;
+            }
+            if (!src.isSolid(ci)) {
+                continue;
+            }
+            solidChildren++;
+            volFillSum += Math.max(0.0f, src.volumeFill[ci]);
+            int cy = (oct >>> 2) & 1;
+            int childDrop = childDim >= 16 ? (src.topDrop4(ci) & 0xF) : (src.topDrop4(ci) & 7);
+            int childTopY = cy * childDim + Math.max(0, childDim - 1 - childDrop);
+            if (childTopY > maxSkylineY) {
+                maxSkylineY = childTopY;
+            }
+            if (src.isStructure(ci)) {
+                structureChildren++;
+            }
+            if (src.isGlass(ci)) {
+                glassChildren++;
+            }
+            if (src.isCanopy(ci)) {
+                canopyChildren++;
+                canopySigmaSum += Math.max(0.0, src.sigmaTotal[ci]);
+            }
+            if (src.isFluid(ci)) {
+                fluidChildren++;
+                maxWaterTopSky = Math.max(maxWaterTopSky, src.exposedWaterTopSky(ci));
+            }
+            if (src.hasBoundarySolidAnchor(ci)) {
+                boundaryAnchored++;
+            }
+        }
+
+        float avgVolFill = volFillSum * 0.125f;
+        float canopySurvival = canopyChildren > 0
+                ? (float) (1.0 - Math.exp(-canopySigmaSum / 4.0))
+                : 0.0f;
+        float tau = MacroVoxelDownsampler.canopyThresholdForLod(targetLod);
+
+        boolean hasStructure = (structureChildren > 0 || glassChildren > 0) && maxDirAlpha >= STRUCTURE_SURVIVAL_FLOOR;
+        boolean hasCanopy = canopyChildren > 0 && canopySurvival >= tau;
+        boolean hasFluid = fluidChildren > 0 && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f);
+        boolean hasTerrain = solidChildren > 0 && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f || boundaryAnchored > 0);
+        boolean isEmissiveOnly = maxEmit >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD;
+
+        // Dust-speck suppression: prune isolated non-boundary/non-structure/non-emissive specks (fill < 0.06).
+        if (!hasStructure && !hasCanopy && !hasFluid && !isEmissiveOnly
+                && boundaryAnchored == 0 && avgVolFill < DUST_SPECK_FLOOR && maxDirAlpha < STRUCTURE_SURVIVAL_FLOOR) {
+            return;
+        }
+        if (!hasStructure && !hasCanopy && !hasFluid && !hasTerrain) {
+            if (isEmissiveOnly) {
+                int bestEmissiveIdx = pickBestChild(src, idx8, false, false, false, true);
+                if (bestEmissiveIdx >= 0) {
+                    writeRolledCell(src, bestEmissiveIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
+                            alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
+                            false, false, false, boundaryAnchored > 0, out, dstIdx);
+                }
+            }
+            return;
+        }
+
+        int winnerIdx = pickBestChild(src, idx8, hasStructure, hasCanopy && !hasStructure && !hasTerrain,
+                hasFluid && fluidChildren >= solidChildren - fluidChildren, false);
+        if (winnerIdx < 0) {
+            return;
+        }
+        boolean winnerCanopy = src.isCanopy(winnerIdx);
+        boolean winnerStructure = src.isStructure(winnerIdx) || src.isGlass(winnerIdx);
+        boolean winnerGlass = src.isGlass(winnerIdx);
+        writeRolledCell(src, winnerIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
+                alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
+                winnerCanopy, winnerStructure, winnerGlass, boundaryAnchored > 0, out, dstIdx);
+    }
+
+    private static float computeAxisPorterDuff(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, int axis) {
+        float sum = 0.0f;
+        for (int b = 0; b < 2; b++) {
+            for (int a = 0; a < 2; a++) {
+                int oct0;
+                int oct1;
+                if (axis == 0) { // X rays: pair (ox=0, ox=1) for each (oy=b, oz=a)
+                    oct0 = (b << 2) | (a << 1);
+                    oct1 = oct0 | 1;
+                    sum += porterDuffOver(src.alphaX[idx8[oct0]], src.alphaX[idx8[oct1]]);
+                } else if (axis == 1) { // Y rays: pair (oy=0, oy=1) for each (oz=b, ox=a)
+                    oct0 = (b << 1) | a;
+                    oct1 = oct0 | 4;
+                    sum += porterDuffOver(src.alphaY[idx8[oct0]], src.alphaY[idx8[oct1]]);
+                } else { // Z rays: pair (oz=0, oz=1) for each (oy=b, ox=a)
+                    oct0 = (b << 2) | a;
+                    oct1 = oct0 | 2;
+                    sum += porterDuffOver(src.alphaZ[idx8[oct0]], src.alphaZ[idx8[oct1]]);
+                }
+            }
+        }
+        return sum * 0.25f;
+    }
+
+    private static int pickBestChild(
+            MacroCellAggregator.MacroCellGridSoa src,
+            int[] idx8,
+            boolean boostStructures,
+            boolean preferCanopy,
+            boolean preferFluid,
+            boolean emissiveFallback) {
+        int bestIdx = -1;
+        int bestScore = -1;
+        for (int oct = 0; oct < 8; oct++) {
+            int ci = idx8[oct];
+            if (!src.isSolid(ci) && !(emissiveFallback && src.emittedLight(ci) >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD)) {
+                continue;
+            }
+            int score = 0;
+            int mat = src.topMat[ci];
+            for (int other = 0; other < 8; other++) {
+                int oj = idx8[other];
+                if (!src.isSolid(oj) || src.topMat[oj] != mat) {
+                    continue;
+                }
+                boolean isStruct = src.isStructure(oj) || src.isGlass(oj);
+                int w = (boostStructures && isStruct) ? VOTE_STRUCTURE : VOTE_NORMAL;
+                if (preferCanopy && src.isCanopy(oj)) {
+                    w += 3;
+                }
+                if (preferFluid && src.isFluid(oj)) {
+                    w += 2;
+                }
+                score += w;
+            }
+            if (emissiveFallback) {
+                score += src.emittedLight(ci) * 4;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestIdx = ci;
+            }
+        }
+        return bestIdx;
+    }
+
+    private static void writeRolledCell(
+            MacroCellAggregator.MacroCellGridSoa src,
+            int winnerIdx,
+            int parentCellDim,
+            int maxSkylineY,
+            int maxEmit,
+            int maxWaterTopSky,
+            float alphaX,
+            float alphaY,
+            float alphaZ,
+            float avgVolFill,
+            float rolledSigma,
+            boolean isCanopy,
+            boolean isStructure,
+            boolean isGlass,
+            boolean boundaryAnchored,
+            MacroCellAggregator.MacroCellGridSoa out,
+            int dstIdx) {
+        int baseFlags = src.flags[winnerIdx] & 0xFFFF;
+        int flags = baseFlags | MacroCellAggregator.FLAG_SOLID
+                | (isCanopy ? MacroCellAggregator.FLAG_CANOPY : 0)
+                | (isStructure ? MacroCellAggregator.FLAG_STRUCTURE : 0)
+                | (isGlass ? MacroCellAggregator.FLAG_GLASS : 0)
+                | (boundaryAnchored ? MacroCellAggregator.FLAG_BOUNDARY_SOLID_ANCHOR : 0);
+        int clampedMax = maxSkylineY >= 0 ? Math.min(maxSkylineY, parentCellDim - 1) : (parentCellDim - 1);
+        int dropBlocks = (parentCellDim - 1) - clampedMax;
+        boolean fluidInset = src.isFluid(winnerIdx) && src.hasExposedWaterTop(winnerIdx) && parentCellDim < 16;
+        int drop4 = parentCellDim >= 16
+                ? Math.clamp(dropBlocks, 0, 15)
+                : QuadData.packTopDrop4(Math.clamp(dropBlocks, 0, 7), fluidInset);
+        float op = Math.clamp(Math.max(Math.max(alphaX, alphaZ), alphaY), 0.15f, 1.0f);
+        out.setCellFull(
+                dstIdx, flags,
+                src.topMat[winnerIdx], src.sideMat[winnerIdx],
+                src.topArgb[winnerIdx], src.sideArgb[winnerIdx], src.volumeAlbedo[winnerIdx],
+                src.porosityAo(winnerIdx), Math.max(maxEmit, src.emittedLight(winnerIdx)),
+                drop4, maxWaterTopSky, op, src.skyVis[winnerIdx],
+                src.fluidAlphaNorm[winnerIdx], src.fluidLumaNorm[winnerIdx],
+                alphaX, alphaY, alphaZ, avgVolFill, rolledSigma);
+    }
+}

@@ -38,7 +38,15 @@ public enum BlockStateFlagBit {
     /** Tall vertical ribbon/flora (2-block grass/flowers, bamboo, vines, sugarcane) carrying cross-cell height. */
     MACRO_VERTICAL_RIBBON,
     /** Perforated solid/semi-solid blocks (grates, leaves, scaffolding, spawners) preserving optical porosity. */
-    PERFORATED_SOLID;
+    PERFORATED_SOLID,
+    /** Natural non-persistent tree leaves ({@code LeavesBlock.PERSISTENT == false}) eligible for Revised K1 canopy dominance. */
+    NATURAL_LEAVES,
+    /** Vertical full-cube log ({@code #minecraft:logs && AXIS == Y}) kept inside unified {@code P_solid} &amp; {@code hasBoundarySolid}. */
+    VERTICAL_LOG,
+    /** Manufactured architectural structure/roof/brick/plank blocks receiving 2.5x vote boost &amp; 0.12 Porter-Duff survival floor. */
+    STRUCTURE,
+    /** Upper half of a 2-block tall plant ({@code DoubleBlockHalf.UPPER}) deduplicated per XZ column for flora splatting. */
+    DOUBLE_PLANT_UPPER;
 
     /** Bitmask for this ordinal ({@code 1 << ordinal()}). */
     public int mask() {

@@ -29,6 +29,7 @@ public final class MacroSectionMesher {
 
     private static final class MesherScratch {
         final long[] s0Mask = new long[256];
+        final BiomePaletteInterner paletteInterner = new BiomePaletteInterner();
         int[] quads = new int[512];
     }
 
@@ -73,28 +74,28 @@ public final class MacroSectionMesher {
             VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         Objects.requireNonNull(grid, "grid");
-        int[] palette = new int[256];
-        Arrays.fill(palette, 0xFFFFFFFF);
-        int[] paletteCount = {1};
         int maxEmit = grid.maxEmittedLight;
 
         MesherScratch scratch = SCRATCH.get();
+        BiomePaletteInterner interner = scratch.paletteInterner;
+        interner.reset();
         EmitState state = new EmitState(
                 lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, descriptors, scratch);
         long[] s0Mask = scratch.s0Mask;
         for (int d = 0; d < 6; d++) {
-            emitDirectionSlices(state, grid, d, palette, paletteCount, s0Mask);
+            emitDirectionSlices(state, grid, d, interner, s0Mask);
         }
 
         byte uniformLight = state.resolveUniformLight(maxEmit);
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,
-                palette, paletteCount[0], maxEmit, uniformLight, grid.visibilityMask, Stream1QuadList.EMPTY);
+                interner.copyFullPalette(), interner.count(), maxEmit, uniformLight,
+                grid.visibilityMask, Stream1QuadList.EMPTY);
     }
 
     private static void emitDirectionSlices(
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d,
-            int[] palette, int[] paletteCount, long[] s0Mask) {
+            BiomePaletteInterner interner, long[] s0Mask) {
         QuadDirection dir = ALL_DIRS[d];
         boolean isTop = dir == QuadDirection.UP, isBottom = dir == QuadDirection.DOWN;
         boolean isSideFace = d == 0 || d == 1 || d == 4 || d == 5;
@@ -114,8 +115,10 @@ public final class MacroSectionMesher {
                     int faceArgb = isTop ? grid.topArgb[idx] : grid.sideArgb[idx];
                     int drop4 = grid.topDrop4(idx);
                     boolean biomeTint = isTop ? grid.isTopTinted(idx) : (!isBottom && grid.isSideTinted(idx));
-                    int biomeIdx = biomeTint ? internColor(palette, paletteCount, faceArgb) : 0;
-                    s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, grid.porosityAo(idx),
+                    boolean isWater = grid.isFluid(idx) && grid.isTranslucentFluid(idx);
+                    int biomeIdx = biomeTint ? interner.intern(faceArgb, isWater) : 0;
+                    int facePorosityAo = resolveFacePorosityAo(grid, idx, d, x, y, z, dim);
+                    s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, facePorosityAo,
                             biomeTint, isTop && grid.isFloraSplatted(idx), drop4, sampledLight);
                     anyS0 = true;
                 }
@@ -129,6 +132,22 @@ public final class MacroSectionMesher {
         }
     }
 
+    private static int resolveFacePorosityAo(
+            MacroCellAggregator.MacroCellGridSoa grid, int idx, int dir, int x, int y, int z, int dim) {
+        if (!grid.isCanopy(idx)) {
+            return grid.porosityAo(idx);
+        }
+        if (dir == QuadDirection.DOWN.dir()) {
+            return 0; // Dark underside
+        }
+        if (dir == QuadDirection.UP.dir()) {
+            return 3; // Sunlit crown top
+        }
+        // Horizontal sides: shaded lower crown if canopy extends above, lit upper crown otherwise.
+        boolean hasCanopyAbove = (y + 1 < dim) && grid.isCanopy(grid.index(x, y + 1, z));
+        return hasCanopyAbove ? 1 : 2;
+    }
+
     private static void greedyEmitStream0(
             EmitState st, QuadDirection dir, int d, int slice, boolean isSideFace, long[] mask) {
         st.activeEmitDir = dir;
@@ -140,6 +159,9 @@ public final class MacroSectionMesher {
 
     private static int integerDropBlocks(MacroCellAggregator.MacroCellGridSoa grid, int idx) {
         int raw = grid.topDrop4(idx);
+        if (grid.cellDim >= 16) {
+            return raw & 0xF;
+        }
         return grid.isFluid(idx) ? (raw & 7) : raw;
     }
 
@@ -500,20 +522,5 @@ public final class MacroSectionMesher {
         return (1L << 40) | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
                 | (tint ? (1L << 26) : 0L) | (flora ? (1L << 27) : 0L) | ((drop4 & 0xFL) << 28)
                 | ((sampledLight & 0xFFL) << 32);
-    }
-
-    private static int internColor(int[] palette, int[] countBox, int argb) {
-        int count = countBox[0];
-        for (int i = 0; i < count; i++) {
-            if (palette[i] == argb) {
-                return i;
-            }
-        }
-        if (count < palette.length) {
-            palette[count] = argb;
-            countBox[0] = count + 1;
-            return count;
-        }
-        return count - 1;
     }
 }

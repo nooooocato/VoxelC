@@ -118,5 +118,44 @@ final class BlockStateDescriptorBakerTest {
         assertTrue(table.hasFlag(vineId, BlockStateFlagBit.FOLIAGE_CANOPY),
                 "Hanging VineBlock curtains must contribute to FOLIAGE_CANOPY at LOD 1..2");
         assertTrue(table.hasFlag(vineId, BlockStateFlagBit.CUTOUT));
+
+        // Track U3 FR-2 (Revised K1): NATURAL_LEAVES distinguishes persistent=false vs persistent=true,
+        // VERTICAL_LOG marks axis=Y logs, and VERTICAL_COLUMN is restricted to non-cube stalks.
+        int naturalOakLeavesId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.OAK_LEAVES.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.LeavesBlock.PERSISTENT, false));
+        int persistentOakLeavesId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.OAK_LEAVES.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.LeavesBlock.PERSISTENT, true));
+        assertTrue(table.hasFlag(naturalOakLeavesId, BlockStateFlagBit.NATURAL_LEAVES),
+                "Natural (persistent=false) leaves must set NATURAL_LEAVES");
+        assertFalse(table.hasFlag(persistentOakLeavesId, BlockStateFlagBit.NATURAL_LEAVES),
+                "Player-placed (persistent=true) leaves must NOT set NATURAL_LEAVES");
+
+        int verticalOakLogId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.OAK_LOG.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.RotatedPillarBlock.AXIS,
+                        net.minecraft.core.Direction.Axis.Y));
+        int horizontalOakLogId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.OAK_LOG.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.RotatedPillarBlock.AXIS,
+                        net.minecraft.core.Direction.Axis.X));
+        assertTrue(table.hasFlag(verticalOakLogId, BlockStateFlagBit.VERTICAL_LOG),
+                "Vertical (axis=Y) log must set VERTICAL_LOG");
+        assertFalse(table.hasFlag(verticalOakLogId, BlockStateFlagBit.VERTICAL_COLUMN),
+                "Full-cube logs must NOT set non-cube VERTICAL_COLUMN");
+        assertFalse(table.hasFlag(horizontalOakLogId, BlockStateFlagBit.VERTICAL_LOG),
+                "Horizontal (axis=X) log must NOT set VERTICAL_LOG");
+
+        int stoneBrickId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.STONE_BRICKS.defaultBlockState());
+        assertTrue(table.hasFlag(stoneBrickId, BlockStateFlagBit.STRUCTURE),
+                "Stone bricks must carry STRUCTURE flag for 2.5x anti-baldness vote boost");
+
+        int tallGrassUpperId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.TALL_GRASS.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.DoublePlantBlock.HALF,
+                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        assertTrue(table.hasFlag(tallGrassUpperId, BlockStateFlagBit.DOUBLE_PLANT_UPPER),
+                "Upper half of DoublePlantBlock must carry DOUBLE_PLANT_UPPER for single-column dedup");
     }
 }

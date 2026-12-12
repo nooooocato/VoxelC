@@ -1,7 +1,6 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.LodProfileLayout;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -19,7 +18,7 @@ public final class Stream1LodClassAudit {
     public static final double FAR_DISTANCE_METERS = 109.0;
     private static final double FAR_DISTANCE_SQ = FAR_DISTANCE_METERS * FAR_DISTANCE_METERS;
     /** Number of tracked Stream-1 {@code lodClass} buckets ({@code 0..15}). */
-    public static final int CLASS_COUNT = LodProfileLayout.MAX_PROFILES;
+    public static final int CLASS_COUNT = 16;
 
     private static final int NO_AUDIT_SLOT = -1;
 

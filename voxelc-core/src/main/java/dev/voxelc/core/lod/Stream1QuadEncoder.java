@@ -204,18 +204,47 @@ public final class Stream1QuadEncoder {
         }
     }
 
-    /** Infers {@link ModelPrototype#CUBE_GLASS} for full-collision blocks with outer-only faces. */
-    public static ModelPrototype inferBlockPrototype(Stream1InputQuadBuffer buf, boolean blocksMotion) {
-        int count = buf != null ? buf.size() : 0;
-        if (!blocksMotion || count <= 6) {
-            return blocksMotion && count > 0 ? ModelPrototype.CUBE_GLASS : ModelPrototype.UNKNOWN;
+    /**
+     * Encodes selected quads with explicit per-quad {@code BSK-on-80B} {@code u8 dSurv} survival
+     * keys and optional Way-A translucent solid-alpha tagging ({@code [DEC-20261212-01]}).
+     */
+    public static void encodeCellQuadsWithKeysInto(
+            Stream1InputQuadBuffer buf,
+            int[] selectedIndices,
+            int[] survivalKeys,
+            int n,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            boolean wayATranslucentSolidAlpha,
+            Stream1QuadList.Builder out,
+            int maxQuads
+    ) {
+        if (n <= 0 || out.size() >= maxQuads) {
+            return;
         }
-        return ModelPrototype.UNKNOWN;
-    }
-
-    /** Classifies one {@link GeneralQuadLayout.GeneralQuad} into optical survival bucket {@code 0..3}. */
-    public static int survivalBucket(GeneralQuadLayout.GeneralQuad q) {
-        return SectionMetaLayout.stream1SurvivalBucket(q);
+        for (int i = 0; i < n && out.size() < maxQuads; i++) {
+            int qi = selectedIndices != null ? selectedIndices[i] : i;
+            int layer = buf.renderLayer[qi];
+            int cutoffMode = buf.alphaCutoffMode[qi];
+            QuadDirection hint = buf.cardinalHint[qi];
+            boolean protectEmissive = emissiveProtect || buf.emissive[qi];
+            boolean layerFlag15 = Stream1BskRules.isWayASolidAlphaTranslucent(
+                    layer, cutoffMode, wayATranslucentSolidAlpha);
+            int key = survivalKeys != null ? survivalKeys[i] : BskSurvivalCodec.KEY_ALWAYS_KEEP;
+            if (protectEmissive) {
+                key = BskSurvivalCodec.KEY_ALWAYS_KEEP;
+            }
+            out.add(encodeSingleQuad(
+                    buf.p0x[qi], buf.p0y[qi], buf.p0z[qi],
+                    buf.p1x[qi], buf.p1y[qi], buf.p1z[qi],
+                    buf.p3x[qi], buf.p3y[qi], buf.p3z[qi],
+                    layer, cutoffMode, buf.emissive[qi], hint,
+                    buf.packedColor[qi], buf.cutoutMaskId[qi],
+                    buf.uvOriginU[qi], buf.uvOriginV[qi],
+                    buf.uvAxisUU[qi], buf.uvAxisUV[qi], buf.uvAxisVU[qi], buf.uvAxisVV[qi],
+                    buf.bakedShadeWord[qi], buf.bakedLightWord[qi], buf.materialId[qi],
+                    structuralLattice, protectEmissive, layerFlag15, false, key));
+        }
     }
 
     /** {@code O(n + 256)} zero-allocation descending counting sort on {@code BSK-on-80B} {@code u8 dSurv}. */

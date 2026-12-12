@@ -1,16 +1,15 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.config.LodConfigLoader;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.VoxelCRenderModule;
-import dev.voxelc.core.lod.CompiledLodTable;
-import dev.voxelc.core.lod.LodGlobalTuning;
-import dev.voxelc.core.lod.LodRuleCompiler;
+import dev.voxelc.core.lod.CompiledLodPolicyTable;
+import dev.voxelc.core.lod.DynamicModelTopologyCache;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.server.packs.resources.ResourceManager;
 
@@ -23,14 +22,14 @@ import net.minecraft.server.packs.resources.ResourceManager;
  */
 public final class ResourcePackAssetContext {
 
-    private static final CompiledLodTable FALLBACK_LOD_TABLE =
-            LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), List.of());
-
     private final BlockProfileRegistry blockProfiles;
     private final BlockMaterialRegistry blockMaterials;
     private final BlockStateLookupCache blockStateLookups;
     private final Custom3DModelCache custom3DModels = new Custom3DModelCache();
+    private final DynamicModelTopologyCache dynamicTopologyCache = new DynamicModelTopologyCache();
     private final AtomicLong reloadGeneration = new AtomicLong(0L);
+    private volatile Stream1LodConfig activeStream1LodConfig = Stream1LodConfig.DEFAULTS;
+    private volatile CompiledLodPolicyTable activePolicyTable = CompiledLodPolicyTable.u1Default();
     private volatile BlockStateDescriptorTable blockStateDescriptors = BlockStateDescriptorTable.EMPTY;
     private volatile boolean blockStateDescriptorsHasMaterials = true;
     private volatile MacroMaskRegistry lastMacroMasks;
@@ -70,9 +69,14 @@ public final class ResourcePackAssetContext {
 
     public BlockProfileRegistry blockProfiles() { return blockProfiles; }
     public BlockMaterialRegistry blockMaterials() { return blockMaterials; }
-    public CompiledLodTable activeLodTable() { return FALLBACK_LOD_TABLE; }
+    public Stream1LodConfig activeStream1LodConfig() { return activeStream1LodConfig; }
+    public DynamicModelTopologyCache dynamicTopologyCache() { return dynamicTopologyCache; }
     public BlockStateLookupCache blockStateLookups() { return blockStateLookups; }
     public Custom3DModelCache custom3DModels() { return custom3DModels; }
+
+    public void setActivePolicyTable(CompiledLodPolicyTable policyTable) {
+        this.activePolicyTable = policyTable != null ? policyTable : CompiledLodPolicyTable.u1Default();
+    }
 
     /** Returns the reload-baked flat primitive {@link BlockStateDescriptorTable} (FR-2). */
     public BlockStateDescriptorTable blockStateDescriptors() {
@@ -80,7 +84,7 @@ public final class ResourcePackAssetContext {
             synchronized (this) {
                 if (!blockStateDescriptorsHasMaterials && BlockStateDescriptorBaker.isClientModelSetReady()) {
                     setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
-                            blockMaterials, lastMacroMasks, activeLodTable(), blockStateLookups,
+                            blockMaterials, lastMacroMasks, activeStream1LodConfig, blockStateLookups,
                             blockProfiles, custom3DModels));
                     blockStateDescriptorsHasMaterials = true;
                 }
@@ -101,7 +105,7 @@ public final class ResourcePackAssetContext {
     public void loadInitialFromClient() {
         boolean ready = BlockStateDescriptorBaker.isClientModelSetReady();
         setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
-                blockMaterials, lastMacroMasks, activeLodTable(), blockStateLookups,
+                blockMaterials, lastMacroMasks, activeStream1LodConfig, blockStateLookups,
                 blockProfiles, custom3DModels));
         blockStateDescriptorsHasMaterials = ready;
     }
@@ -117,11 +121,13 @@ public final class ResourcePackAssetContext {
         blockProfiles.clearCache();
         blockStateLookups.clearCache();
         custom3DModels.clearCache();
+        dynamicTopologyCache.clear();
         blockMaterials.reset();
+        this.activeStream1LodConfig = LodConfigLoader.loadStream1Config(resourceManager, activePolicyTable);
 
         boolean ready = BlockStateDescriptorBaker.isClientModelSetReady();
         setBlockStateDescriptors(BlockStateDescriptorBaker.bakeFromRegistry(
-                blockMaterials, macroMasks, activeLodTable(), blockStateLookups,
+                blockMaterials, macroMasks, activeStream1LodConfig, blockStateLookups,
                 blockProfiles, custom3DModels));
         blockStateDescriptorsHasMaterials = ready;
         reloadGeneration.incrementAndGet();

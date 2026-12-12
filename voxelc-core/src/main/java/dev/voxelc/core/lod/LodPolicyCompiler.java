@@ -41,10 +41,36 @@ public final class LodPolicyCompiler {
             boolean allowNetherHeightfield,
             boolean disableWatertight,
             boolean disableAtomicSwap,
-            List<TierOverride> tierOverrides
+            List<TierOverride> tierOverrides,
+            float holeFillStartFraction,
+            float holeFillEndFraction,
+            float shell1CullFraction,
+            float solidifyFarMeters,
+            Stream1LodConfig.VineRetractionMode vineRetractionMode
     ) {
+        /** Backward-compatible constructor defaulting Phase 4b {@code K3b} frontier fractions. */
+        public PolicySpec(
+                float solidifyDistMeters,
+                float innerCullDistMeters,
+                int liveLod0MaxRadiusChunks,
+                boolean allowNetherHeightfield,
+                boolean disableWatertight,
+                boolean disableAtomicSwap,
+                List<TierOverride> tierOverrides
+        ) {
+            this(solidifyDistMeters, innerCullDistMeters, liveLod0MaxRadiusChunks,
+                    allowNetherHeightfield, disableWatertight, disableAtomicSwap, tierOverrides,
+                    CompiledLodPolicyTable.DEFAULT_HOLE_FILL_START_FRACTION,
+                    CompiledLodPolicyTable.DEFAULT_HOLE_FILL_END_FRACTION,
+                    CompiledLodPolicyTable.DEFAULT_SHELL1_CULL_FRACTION,
+                    CompiledLodPolicyTable.DEFAULT_SOLIDIFY_FAR_METERS,
+                    Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT);
+        }
+
         public PolicySpec {
             tierOverrides = tierOverrides != null ? List.copyOf(tierOverrides) : List.of();
+            vineRetractionMode = vineRetractionMode != null
+                    ? vineRetractionMode : Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT;
         }
     }
 
@@ -88,6 +114,37 @@ public final class LodPolicyCompiler {
                     "K3b violation: solidifyDistMeters (" + solidify + "m) > innerCullDistMeters ("
                             + innerCull + "m); clamped to " + innerCull + "m");
             solidify = innerCull;
+        }
+
+        float shell1CullFrac = spec.shell1CullFraction();
+        if (!Float.isFinite(shell1CullFrac) || shell1CullFrac < 0.50f || shell1CullFrac > 0.98f) {
+            warn(warnings, rejected, "Invalid shell1CullFraction=" + shell1CullFrac + "; reset to 0.88");
+            shell1CullFrac = CompiledLodPolicyTable.DEFAULT_SHELL1_CULL_FRACTION;
+        }
+        float holeFillEndFrac = spec.holeFillEndFraction();
+        if (!Float.isFinite(holeFillEndFrac) || holeFillEndFrac <= 0.10f) {
+            warn(warnings, rejected, "Invalid holeFillEndFraction=" + holeFillEndFrac + "; reset to 0.85");
+            holeFillEndFrac = Math.min(CompiledLodPolicyTable.DEFAULT_HOLE_FILL_END_FRACTION, shell1CullFrac - 0.03f);
+        }
+        if (holeFillEndFrac >= shell1CullFrac) {
+            float clampedEnd = Math.max(0.30f, shell1CullFrac - 0.03f);
+            warn(warnings, rejected,
+                    "K3b violation: holeFillEndFraction (" + holeFillEndFrac + ") >= shell1CullFraction ("
+                            + shell1CullFrac + "); clamped strictly before Shell-1 cull to " + clampedEnd);
+            holeFillEndFrac = clampedEnd;
+        }
+        float holeFillStartFrac = spec.holeFillStartFraction();
+        if (!Float.isFinite(holeFillStartFrac) || holeFillStartFrac < 0.10f || holeFillStartFrac >= holeFillEndFrac) {
+            float clampedStart = Math.max(0.10f, Math.min(CompiledLodPolicyTable.DEFAULT_HOLE_FILL_START_FRACTION, holeFillEndFrac - 0.05f));
+            warn(warnings, rejected,
+                    "K3b violation: holeFillStartFraction (" + holeFillStartFrac + ") >= holeFillEndFraction ("
+                            + holeFillEndFrac + "); clamped to " + clampedStart);
+            holeFillStartFrac = clampedStart;
+        }
+        float solidifyFarM = spec.solidifyFarMeters();
+        if (!Float.isFinite(solidifyFarM) || solidifyFarM < 16.0f || solidifyFarM > 255.0f) {
+            warn(warnings, rejected, "Invalid solidifyFarMeters=" + solidifyFarM + "; reset to 150.0m");
+            solidifyFarM = CompiledLodPolicyTable.DEFAULT_SOLIDIFY_FAR_METERS;
         }
 
         int liveRadius = spec.liveLod0MaxRadiusChunks();
@@ -205,7 +262,10 @@ public final class LodPolicyCompiler {
         }
 
         CompiledLodPolicyTable compiled = CompiledLodPolicyTable.of(
-                rows, radii, solidify, innerCull, liveRadius, false, true, true);
+                rows, radii, solidify, innerCull,
+                holeFillStartFrac, holeFillEndFrac, shell1CullFrac, solidifyFarM,
+                spec.vineRetractionMode(),
+                liveRadius, false, true, true);
         return new CompileResult(compiled, warnings, rejected[0]);
     }
 

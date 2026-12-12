@@ -6,9 +6,6 @@ import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.CompiledLodTable;
-import dev.voxelc.core.lod.LodGlobalTuning;
-import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
@@ -33,16 +30,12 @@ final class MicroLodEndToEndIntegrationTest {
 
     @Test
     void shaderCompilationAndSidecarFreeStream1ExtractionProduceValidSortedBounds() {
-        CompiledLodTable table = LodRuleCompiler.compile(
-                LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), List.of());
-
         CompiledPipelineBundle bundle = ShaderPipelineManager.compileAllShaders(
                 SharedTestShaderCompiler::backend,
                 System::nanoTime,
                 HardwareSnapshot.UNKNOWN,
                 true,
-                BackendProfile.BASELINE_SSBO,
-                table);
+                BackendProfile.BASELINE_SSBO);
         try {
             assertTrue(bundle.isCompiled());
             for (ComputePassId pass : ComputePassId.values()) {

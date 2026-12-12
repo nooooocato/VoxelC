@@ -369,6 +369,8 @@ public final class MacroCellAggregator {
         return false;
     }
 
+    private static final int SHALLOW_SUBMERGED_FLORA_MAX_DEPTH = 16;
+
     private static long probeWaterColumn(
             VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             int baseX, int baseY, int baseZ, int cellDim) {
@@ -376,13 +378,25 @@ public final class MacroCellAggregator {
         int sz = Math.clamp(baseZ + (cellDim >> 1), 0, 15);
         int depth = 0, seabed = DEEP_SEABED_FALLBACK_ARGB;
         boolean hitFloor = false;
+        int floraDepth = -1;
+        int floraR = 0, floraG = 0, floraB = 0, floraCount = 0;
         for (int y = Math.min(15, baseY + cellDim - 1); y >= -1; y--) {
             int sid = snapshot.blockStateId(sx, y, sz);
             if (sid <= 0) {
                 continue;
             }
             int flags = descriptors.flags(sid);
-            if (BlockStateFlagBit.FLUID.isSet(flags)) {
+            if (BlockStateFlagBit.SUBMERGED_FLORA.isSet(flags) && depth <= SHALLOW_SUBMERGED_FLORA_MAX_DEPTH) {
+                int fArgb = descriptors.proxyArgb(sid);
+                floraR += (fArgb >>> 16) & 0xFF;
+                floraG += (fArgb >>> 8) & 0xFF;
+                floraB += fArgb & 0xFF;
+                floraCount++;
+                if (floraDepth < 0) {
+                    floraDepth = Math.max(1, depth);
+                }
+                depth++;
+            } else if (BlockStateFlagBit.FLUID.isSet(flags)) {
                 depth++;
             } else if (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f) {
                 seabed = descriptors.proxyArgb(sid);
@@ -390,7 +404,14 @@ public final class MacroCellAggregator {
                 break;
             }
         }
-        return (((long) Math.max(1, hitFloor ? depth : depth + 8)) << 32) | (seabed & 0xFFFFFFFFL);
+        int effDepth = Math.max(1, hitFloor ? depth : depth + 8);
+        if (floraCount > 0 && floraDepth <= SHALLOW_SUBMERGED_FLORA_MAX_DEPTH) {
+            int avgFloraArgb = packRgb(floraR / floraCount, floraG / floraCount, floraB / floraCount);
+            float blend = Math.clamp(0.45f + 0.15f * floraCount, 0.45f, 0.85f);
+            seabed = MacroVoxelDownsampler.lerpArgb(seabed, avgFloraArgb, blend);
+            effDepth = Math.max(1, Math.min(effDepth, floraDepth + 1));
+        }
+        return (((long) effDepth) << 32) | (seabed & 0xFFFFFFFFL);
     }
 
     private static final class VoteChannel {
@@ -547,9 +568,15 @@ public final class MacroCellAggregator {
             acc.fluid.record(topMat, sideMat, tinted, false, translucent, topLayer ? 2 : 1,
                     tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, waterTintArgb) : rawArgb,
                     rawArgb, y, topLayer);
-        } else if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags) || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)) {
+        } else if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
+                || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)
+                || BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)) {
+            float avgH = descriptors.floraAvgHeightBlocks(sid);
+            if (BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)) {
+                avgH = Math.max(avgH, 1.0f);
+            }
             acc.addFlora(tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, grassTintArgb) : rawArgb,
-                    descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
+                    descriptors.floraTopCoverage(sid), avgH);
         } else if (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f) {
             acc.solidFillCount++;
             if (y > acc.maxSolidY) {
@@ -615,11 +642,17 @@ public final class MacroCellAggregator {
                 acc.maxEmit = emit;
             }
             anyFluidAbove |= BlockStateFlagBit.FLUID.isSet(flags);
-            if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags) || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)) {
+            if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
+                    || BlockStateFlagBit.THIN_OVERLAY.isSet(flags)
+                    || BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)) {
                 int argb = descriptors.proxyArgb(sid);
+                // 2-block tall flora carry: upper half sitting on the cell top carries full ribbon height.
+                float carryH = BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags)
+                        ? Math.max(1.5f, descriptors.floraAvgHeightBlocks(sid) * 2.0f)
+                        : descriptors.floraAvgHeightBlocks(sid);
                 acc.addFlora(BlockStateFlagBit.BIOME_TINTED.isSet(flags)
                         ? MacroVoxelDownsampler.multiplyArgb(argb, grassTintArgb) : argb,
-                        descriptors.floraTopCoverage(sid), descriptors.floraAvgHeightBlocks(sid));
+                        descriptors.floraTopCoverage(sid), carryH);
             }
         }
         return anyFluidAbove;

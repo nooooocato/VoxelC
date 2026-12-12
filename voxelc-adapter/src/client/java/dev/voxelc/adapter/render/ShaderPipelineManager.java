@@ -13,9 +13,6 @@ import dev.voxelc.compiler.cache.GlslPostProcessor;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
-import dev.voxelc.core.lod.CompiledLodTable;
-import dev.voxelc.core.lod.LodGlobalTuning;
-import dev.voxelc.core.lod.LodRuleCompiler;
 import dev.voxelc.core.shader.ShaderPackHotReloadBridge;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.ComputePipelineCompilePlan;
@@ -71,7 +68,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
     private final Supplier<ShaderCompilerBackend> compilerFactory;
     private final LongSupplier nanoTimeSupplier;
     private final ShaderArtifactCache artifactCache;
-    private final Supplier<CompiledLodTable> lodTableSupplier;
     private final ShaderPackHotReloadBridge<CompiledPipelineBundle> hotReloadBridge;
     private final ShaderHotReloadTracker reloadTracker = new ShaderHotReloadTracker();
 
@@ -85,25 +81,13 @@ public final class ShaderPipelineManager implements AutoCloseable {
     private final AtomicInteger reloadAttemptCount = new AtomicInteger();
     private volatile boolean closed;
 
-    private static final CompiledLodTable FALLBACK_EMPTY_LOD_TABLE =
-            LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, java.util.Set.of(), java.util.Map.of(), java.util.List.of());
-
     public ShaderPipelineManager(
             Supplier<ShaderCompilerBackend> compilerFactory,
             LongSupplier nanoTimeSupplier,
             ShaderArtifactCache artifactCache) {
-        this(compilerFactory, nanoTimeSupplier, artifactCache, () -> FALLBACK_EMPTY_LOD_TABLE);
-    }
-
-    public ShaderPipelineManager(
-            Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier,
-            ShaderArtifactCache artifactCache,
-            Supplier<CompiledLodTable> lodTableSupplier) {
         this.compilerFactory = Objects.requireNonNull(compilerFactory, "compilerFactory");
         this.nanoTimeSupplier = Objects.requireNonNull(nanoTimeSupplier, "nanoTimeSupplier");
         this.artifactCache = artifactCache;
-        this.lodTableSupplier = Objects.requireNonNull(lodTableSupplier, "lodTableSupplier");
         this.hotReloadBridge = new ShaderPackHotReloadBridge<>(
                 CompiledPipelineBundle.EMPTY, () -> CompiledPipelineBundle.EMPTY);
     }
@@ -194,24 +178,8 @@ public final class ShaderPipelineManager implements AutoCloseable {
             boolean enableCutoutAlphaMask,
             BackendProfile requestedProfile) {
         return compileAllShaders(
-                compilerFactory,
-                nanoTimeSupplier,
-                hardwareSnapshot,
-                enableCutoutAlphaMask,
-                requestedProfile,
-                FALLBACK_EMPTY_LOD_TABLE);
-    }
-
-    static CompiledPipelineBundle compileAllShaders(
-            Supplier<ShaderCompilerBackend> compilerFactory,
-            LongSupplier nanoTimeSupplier,
-            HardwareSnapshot hardwareSnapshot,
-            boolean enableCutoutAlphaMask,
-            BackendProfile requestedProfile,
-            CompiledLodTable lodTable) {
-        return compileAllShaders(
                 compilerFactory, nanoTimeSupplier, hardwareSnapshot,
-                enableCutoutAlphaMask, requestedProfile, lodTable, false);
+                enableCutoutAlphaMask, requestedProfile, false);
     }
 
     static CompiledPipelineBundle compileAllShaders(
@@ -220,7 +188,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
             HardwareSnapshot hardwareSnapshot,
             boolean enableCutoutAlphaMask,
             BackendProfile requestedProfile,
-            CompiledLodTable lodTable,
             boolean enableTierATextures) {
         long startNanos = nanoTimeSupplier.getAsLong();
         ComputePipelineCompilePlan plan = ComputePipelineCompilePlan.resolve(
@@ -447,7 +414,6 @@ public final class ShaderPipelineManager implements AutoCloseable {
                 ctx.hardwareSnapshot(),
                 true,
                 ctx.backendProfile(),
-                lodTableSupplier.get(),
                 ctx.bindlessTextures());
         return prebuildComputePipelinesIfDeviceReady(bundle, ctx);
     }

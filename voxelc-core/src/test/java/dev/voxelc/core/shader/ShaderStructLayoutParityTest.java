@@ -11,7 +11,6 @@ import dev.voxelc.compiler.inspect.SpirvInspector;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.LodProfileLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
@@ -38,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Contract test verifying byte-for-byte field {@code Offset} and {@code ArrayStride} parity
  * between Slang GPU structs (via SPIR-V {@code OpMemberDecorate Offset}) and Java {@code *Layout}
- * classes across all 15 shared CPU/GPU structs.
+ * classes across all 14 shared CPU/GPU structs.
  */
 @Tag("contract")
 final class ShaderStructLayoutParityTest {
@@ -67,24 +66,6 @@ final class ShaderStructLayoutParityTest {
                     mod, pass.entryPoint(), ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
             collectStructs(SpirvInspector.inspect(artifact.bytecode()));
         }
-
-        // Probe staged v2_types structs not yet bound by active compute passes.
-        String stagedProbe = """
-                import common.v2_types;
-                [[vk::binding(0, 0)]] StructuredBuffer<LodProfileGpu> g_LodProfiles;
-                [[vk::binding(1, 0)]] RWStructuredBuffer<uint> g_Sink;
-                [shader("compute")]
-                [numthreads(1, 1, 1)]
-                void probeMain(uint3 tid : SV_DispatchThreadID)
-                {
-                    g_Sink[0] = g_LodProfiles[0].actionAndDist.x
-                              + g_LodProfiles[0].extraParams.x;
-                }
-                """;
-        CompiledArtifact probeArtifact = compiler.compile(CompileRequest.inline(
-                "staged_struct_probe", stagedProbe, "probeMain",
-                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
-        collectStructs(SpirvInspector.inspect(probeArtifact.bytecode()));
     }
 
     @AfterAll
@@ -137,7 +118,7 @@ final class ShaderStructLayoutParityTest {
     }
 
     @Test
-    void verifyAllFifteenSharedGpuStructsMatchJavaOffsetsAndStrides() {
+    void verifyAllFourteenSharedGpuStructsMatchJavaOffsetsAndStrides() {
         assertLayout("QuadData", QuadData.BYTE_SIZE, Map.of(
                 "word0", QuadData.OFFSET_WORD0,
                 "word1", QuadData.OFFSET_WORD1
@@ -279,11 +260,6 @@ final class ShaderStructLayoutParityTest {
         ));
 
         assertStd140Ubo("SkyAndCloudUniforms", SkyAndCloudUniformsLayout.BYTE_SIZE, "invCamRelViewProj", ShaderReflection.MatrixOrder.ROW_MAJOR);
-
-        assertLayout("LodProfileGpu", LodProfileLayout.BYTE_SIZE, Map.of(
-                "actionAndDist", 0,
-                "extraParams", 16
-        ));
     }
 
     private static void assertStd140Ubo(

@@ -35,6 +35,7 @@ final class MinecraftSubchunkQuadCollector {
     private SectionPos sectionPos;
     private BlockAndTintGetter region;
     private MacroMaskRegistry cutoutAlphaMaskRegistry;
+    private BlockMaterialRegistry blockMaterials;
     private final BlockModelLighter modelLighter = new BlockModelLighter();
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
@@ -44,16 +45,33 @@ final class MinecraftSubchunkQuadCollector {
             SectionPos sectionPos,
             BlockAndTintGetter region,
             MacroMaskRegistry cutoutAlphaMaskRegistry) {
-        rebind(sectionPos, region, cutoutAlphaMaskRegistry);
+        this(sectionPos, region, cutoutAlphaMaskRegistry, null);
+    }
+
+    MinecraftSubchunkQuadCollector(
+            SectionPos sectionPos,
+            BlockAndTintGetter region,
+            MacroMaskRegistry cutoutAlphaMaskRegistry,
+            BlockMaterialRegistry blockMaterials) {
+        rebind(sectionPos, region, cutoutAlphaMaskRegistry, blockMaterials);
     }
 
     void rebind(
             SectionPos sectionPos,
             BlockAndTintGetter region,
             MacroMaskRegistry cutoutAlphaMaskRegistry) {
+        rebind(sectionPos, region, cutoutAlphaMaskRegistry, null);
+    }
+
+    void rebind(
+            SectionPos sectionPos,
+            BlockAndTintGetter region,
+            MacroMaskRegistry cutoutAlphaMaskRegistry,
+            BlockMaterialRegistry blockMaterials) {
         this.sectionPos = sectionPos;
         this.region = region;
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
+        this.blockMaterials = blockMaterials;
         this.columnTintCache.reset();
     }
 
@@ -61,6 +79,7 @@ final class MinecraftSubchunkQuadCollector {
         this.sectionPos = null;
         this.region = null;
         this.cutoutAlphaMaskRegistry = null;
+        this.blockMaterials = null;
         this.smoothLighter.clearLevelRef();
         this.columnTintCache.reset();
     }
@@ -258,13 +277,37 @@ final class MinecraftSubchunkQuadCollector {
             }
             int quadLayer = resolveQuadRenderLayer(q, layer);
             int cutoutMaskId = resolveCutoutMaskId(q, quadLayer, fullBright, u0, v0, duU, dvU, duV, dvV);
+            int materialId = 0;
+            if (quadLayer == GeneralQuadLayout.LAYER_CUTOUT && blockMaterials != null) {
+                TextureAtlasSprite sprite = q.materialInfo().sprite();
+                if (sprite != null && sprite.contents() != null && !sprite.contents().isAnimated()) {
+                    int promotedId = blockMaterials.resolvePromotedTierACutoutMaterialId(sprite);
+                    if (promotedId > 0) {
+                        float su0 = sprite.getU0();
+                        float sv0 = sprite.getV0();
+                        float suSpan = sprite.getU1() - su0;
+                        float svSpan = sprite.getV1() - sv0;
+                        if (suSpan > 1e-6f && svSpan > 1e-6f) {
+                            float invU = 1.0f / suSpan;
+                            float invV = 1.0f / svSpan;
+                            u0 = (u0 - su0) * invU;
+                            v0 = (v0 - sv0) * invV;
+                            duU *= invU;
+                            dvU *= invV;
+                            duV *= invU;
+                            dvV *= invV;
+                            materialId = promotedId;
+                        }
+                    }
+                }
+            }
             out.add(
                     baseX + p0x, baseY + p0y, baseZ + p0z,
                     baseX + p1x, baseY + p1y, baseZ + p1z,
                     baseX + p3x, baseY + p3y, baseZ + p3z,
                     quadLayer, useBakedEmissive, effectiveDirHint, packedColor, cutoutMaskId,
                     u0, v0, duU, dvU, duV, dvV,
-                    shadeWord, lightWord, 0);
+                    shadeWord, lightWord, materialId);
         }
     }
 

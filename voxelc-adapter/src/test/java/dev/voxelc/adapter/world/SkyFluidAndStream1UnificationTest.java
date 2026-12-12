@@ -4,8 +4,7 @@ import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
-import dev.voxelc.core.lod.LodGlobalTuning;
-import dev.voxelc.core.lod.LodRuleCompiler;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.List;
@@ -86,7 +85,7 @@ final class SkyFluidAndStream1UnificationTest {
                 0, 0, 0,
                 0f, 0f, 1f, 1f,
                 0f, 0f, 1f, 1f,
-                LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), List.of()),
+                Stream1LodConfig.DEFAULTS,
                 "minecraft:water", Set.of("#minecraft:water"),
                 builder, 64);
 

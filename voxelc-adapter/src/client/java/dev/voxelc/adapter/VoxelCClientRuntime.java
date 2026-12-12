@@ -136,11 +136,12 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         this.activePolicyTable = gameDir != null
                 ? GsonConfigStore.loadLodPolicy(gameDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH), 12, false).table()
                 : CompiledLodPolicyTable.u1Default();
+        this.resourcePackAssets.setActivePolicyTable(this.activePolicyTable);
 
         this.terrainCoordinator = new TerrainCoordinator(this.config);
 
         this.shaderManager = compilerFactory != null
-                ? new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null, this.resourcePackAssets::activeLodTable)
+                ? new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null)
                 : ClientFramePipeline.createDiskBackedShaderManager(gameDir, nanoTimeSupplier, this.resourcePackAssets);
 
         this.gpuSession = new GpuRenderSession(
@@ -152,8 +153,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 this.config.getBool(ConfigKey.ENABLE_STREAMING_TEXTURE_COMPILE));
         this.gpuSession.setTierATextureCoordinator(this.tierATextureCoordinator);
         this.resourcePackAssets.blockMaterials().setSpriteIngestionListener(
-                (sprite, matId, varIndices) -> this.tierATextureCoordinator.ingestAtlasSprite(
-                        sprite, matId, varIndices, false, this.resourcePackAssets.blockMaterials()));
+                (sprite, matId, varIndices, isCutout) -> this.tierATextureCoordinator.ingestAtlasSprite(
+                        sprite, matId, varIndices, isCutout, this.resourcePackAssets.blockMaterials()));
 
         this.gpuSession.onConfigChanged(this.config);
 

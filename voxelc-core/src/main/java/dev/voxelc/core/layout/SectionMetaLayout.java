@@ -399,21 +399,6 @@ public final class SectionMetaLayout {
     }
 
     /**
-     * Maps a {@code cutoutLodTag} ({@code 0..7}) to its survival-order Stream 1 bucket ({@code 0..4}).
-     * Longest-living quads come first so GPU {@code quad_setup} can truncate the tail without
-     * loading culled 80-byte {@code GeneralQuad} structs.
-     */
-    public static int stream1SurvivalBucket(int cutoutLodTag) {
-        return switch (cutoutLodTag) {
-            case GeneralQuadLayout.CUTOUT_LOD_CLUTTER -> 1;
-            case GeneralQuadLayout.CUTOUT_LOD_SHELL_1 -> 2;
-            case GeneralQuadLayout.CUTOUT_LOD_SHELL_2 -> 3;
-            case GeneralQuadLayout.CUTOUT_LOD_SHELL_3 -> 4;
-            default -> 0;
-        };
-    }
-
-    /**
      * Verifies descending {@code BSK-on-80B} {@code u8 dSurv} monotonicity and packs
      * {@code SectionMeta.reserved.x = alwaysCount[15:0] | (maxFiniteKey[7:0] << 16)}.
      */
@@ -442,32 +427,6 @@ public final class SectionMetaLayout {
         }
         int low = (alwaysCount & 0xFFFF) | ((maxFiniteKey & 0xFF) << 16);
         return new Stream1Bounds(true, low, 0);
-    }
-
-    /** Classifies one {@link GeneralQuadLayout.GeneralQuad} into optical survival bucket {@code 0..3}. */
-    public static int stream1SurvivalBucket(GeneralQuadLayout.GeneralQuad q) {
-        int meta = q.packedMeta();
-        if (GeneralQuadLayout.isEmissiveProtect(meta)
-                || GeneralQuadLayout.hasShellPorosityAo(meta)
-                || GeneralQuadLayout.isStructuralLattice(meta)
-                || GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_OPAQUE
-                || GeneralQuadLayout.renderLayer(meta) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
-            return 0;
-        }
-        int dirHint = GeneralQuadLayout.normalDirHint(meta);
-        float cx = q.edgeUY() * q.edgeVZ() - q.edgeUZ() * q.edgeVY();
-        float cy = q.edgeUZ() * q.edgeVX() - q.edgeUX() * q.edgeVZ();
-        float cz = q.edgeUX() * q.edgeVY() - q.edgeUY() * q.edgeVX();
-        float areaSq = cx * cx + cy * cy + cz * cz;
-        boolean volumetricLeaf = dirHint < GeneralQuadLayout.NORMAL_DIR_HINT_OCT16
-                || dirHint == GeneralQuadLayout.NORMAL_DIR_HINT_VOLUMETRIC_OCT16;
-        if (volumetricLeaf && areaSq >= 0.45f * 0.45f) {
-            return 1;
-        }
-        if (areaSq >= 0.45f * 0.45f) {
-            return 2;
-        }
-        return 3;
     }
 
     /** @param lodAndFlags packed word @return LOD level in {@code [0, 7]}. */

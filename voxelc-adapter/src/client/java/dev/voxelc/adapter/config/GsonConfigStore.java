@@ -204,6 +204,18 @@ public final class GsonConfigStore {
         JsonObject root = el.getAsJsonObject();
         float solidifyDist = readFloat(root, "solidifyDistMeters", CompiledLodPolicyTable.DEFAULT_SOLIDIFY_DIST_METERS);
         float innerCullDist = readFloat(root, "innerCullDistMeters", CompiledLodPolicyTable.DEFAULT_INNER_CULL_DIST_METERS);
+        float holeFillStart = readFloat(root, "holeFillStartFraction", CompiledLodPolicyTable.DEFAULT_HOLE_FILL_START_FRACTION);
+        float holeFillEnd = readFloat(root, "holeFillEndFraction", CompiledLodPolicyTable.DEFAULT_HOLE_FILL_END_FRACTION);
+        float shell1Cull = readFloat(root, "shell1CullFraction", CompiledLodPolicyTable.DEFAULT_SHELL1_CULL_FRACTION);
+        float solidifyFar = readFloat(root, "solidifyFarMeters", CompiledLodPolicyTable.DEFAULT_SOLIDIFY_FAR_METERS);
+        dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode vineMode =
+                dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT;
+        if (root.has("vineMode") && root.get("vineMode").isJsonPrimitive()) {
+            String rawMode = root.get("vineMode").getAsString().trim().toUpperCase(java.util.Locale.ROOT);
+            if ("V2".equals(rawMode) || "V2_WHOLE_STRAND".equals(rawMode) || "WHOLE_STRAND".equals(rawMode)) {
+                vineMode = dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND;
+            }
+        }
         int liveMaxRd = readInt(root, "liveLod0MaxRadiusChunks", CompiledLodPolicyTable.DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS);
         boolean allowNetherHf = readBool(root, "allowNetherHeightfield", false);
         boolean disableWatertight = readBool(root, "disableWatertight", false);
@@ -234,7 +246,8 @@ public final class GsonConfigStore {
             }
         }
         LodPolicyCompiler.PolicySpec spec = new LodPolicyCompiler.PolicySpec(
-                solidifyDist, innerCullDist, liveMaxRd, allowNetherHf, disableWatertight, disableAtomicSwap, overrides);
+                solidifyDist, innerCullDist, liveMaxRd, allowNetherHf, disableWatertight, disableAtomicSwap, overrides,
+                holeFillStart, holeFillEnd, shell1Cull, solidifyFar, vineMode);
         LodPolicyCompiler.CompileResult result = LodPolicyCompiler.compile(spec, vanillaRdChunks, isCeilingDimension);
         for (String w : result.warnings()) {
             LOGGER.warn("[lod_policy.json] {}", w);

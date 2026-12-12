@@ -2,12 +2,9 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.CompiledLodTable;
-import dev.voxelc.core.lod.LodGlobalTuning;
-import dev.voxelc.core.lod.LodRuleCompiler;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -73,9 +70,6 @@ public final class FluidQuadExtractor {
     public interface FaceVisibilityPredicate {
         boolean shouldRenderFace(int x, int y, int z, QuadDirection dir);
     }
-
-    private static final CompiledLodTable DEFAULT_TABLE =
-            LodRuleCompiler.compile(LodGlobalTuning.DEFAULTS, Set.of(), Map.of(), List.of());
 
     private FluidQuadExtractor() {
     }
@@ -201,7 +195,7 @@ public final class FluidQuadExtractor {
                 source, visibility, x, y, z,
                 stillU0, stillV0, stillSizeU, stillSizeV,
                 flowU0, flowV0, flowSizeU, flowSizeV,
-                DEFAULT_TABLE, "", Set.of(),
+                Stream1LodConfig.DEFAULTS, "", Set.of(),
                 out, maxQuads);
     }
 
@@ -214,7 +208,7 @@ public final class FluidQuadExtractor {
             int x, int y, int z,
             float stillU0, float stillV0, float stillSizeU, float stillSizeV,
             float flowU0, float flowV0, float flowSizeU, float flowSizeV,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             String blockId,
             Set<String> blockTags,
             List<GeneralQuadLayout.GeneralQuad> out,
@@ -227,7 +221,7 @@ public final class FluidQuadExtractor {
                 source, visibility, x, y, z,
                 stillU0, stillV0, stillSizeU, stillSizeV,
                 flowU0, flowV0, flowSizeU, flowSizeV,
-                lodTable, blockId, blockTags, builder, maxQuads - out.size());
+                lodConfig, blockId, blockTags, builder, maxQuads - out.size());
         out.addAll(builder.build().quads());
     }
 
@@ -241,7 +235,7 @@ public final class FluidQuadExtractor {
             int x, int y, int z,
             float stillU0, float stillV0, float stillSizeU, float stillSizeV,
             float flowU0, float flowV0, float flowSizeU, float flowSizeV,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             String blockId,
             Set<String> blockTags,
             Stream1QuadList.Builder out,

@@ -174,7 +174,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             Supplier<ShaderCompilerBackend> compilerFactory, LongSupplier nanoTimeSupplier) {
         this(controller, backendPort, terrainCoordinator, cameraExtractor, skyAndCloudExtractor,
                 sectionCompileHooks, dynamicCaptureSession, assetContext,
-                new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null, assetContext::activeLodTable),
+                new ShaderPipelineManager(compilerFactory, nanoTimeSupplier, null),
                 new GpuRenderSession(sectionCompileHooks, skyAndCloudExtractor, assetContext,
                         backendPort instanceof RenderpearlVulkanBackendPort rp
                                 ? rp.resolveBridge() : new RenderpearlResolveBridge()),
@@ -247,8 +247,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         return new ShaderPipelineManager(
                 ShaderPipelineManager.diskCachingCompilerFactory(cache),
                 nanoTimeSupplier,
-                cache,
-                assetContext::activeLodTable);
+                cache);
     }
 
     /** Returns the reusable per-frame {@link FrameContext}. */

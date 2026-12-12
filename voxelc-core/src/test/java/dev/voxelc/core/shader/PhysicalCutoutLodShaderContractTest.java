@@ -70,8 +70,8 @@ final class PhysicalCutoutLodShaderContractTest {
                         || v2Types.contains("LOD_PROFILE_FLUID_WATER")
                         || v2Types.contains("LOD_PROFILE_EMISSIVE_MULTIPLANE"),
                 "v2_types.slang must contain zero hardcoded block-semantic profile IDs");
-        assertTrue(v2Types.contains("public struct LodProfileGpu"),
-                "v2_types.slang must preserve 32-byte LodProfileGpu struct");
+        assertFalse(v2Types.contains("public struct LodProfileGpu"),
+                "v2_types.slang must physically delete dead LodProfileGpu struct (Law 5)");
 
         String microQuadRaster = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/common/micro_quad_raster.slang"),

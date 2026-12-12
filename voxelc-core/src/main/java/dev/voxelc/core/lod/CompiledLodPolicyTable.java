@@ -15,6 +15,14 @@ public final class CompiledLodPolicyTable {
     public static final float DEFAULT_SOLIDIFY_DIST_METERS = 36.0f;
     /** Default K3b foliage inner shell cull distance in meters ({@code solidifyDist <= innerCullDist}). */
     public static final float DEFAULT_INNER_CULL_DIST_METERS = 44.0f;
+    /** Default Phase 4b K3b unscaled Spyglass frontier holeFill4 start fraction ({@code 0.72 * R_live}). */
+    public static final float DEFAULT_HOLE_FILL_START_FRACTION = 0.72f;
+    /** Default Phase 4b K3b unscaled Spyglass frontier holeFill4 end fraction ({@code 0.85 * R_live}). */
+    public static final float DEFAULT_HOLE_FILL_END_FRACTION = 0.85f;
+    /** Default Phase 4b K3b Shell-1 backplate cull fraction ({@code 0.88 * R_live}, strictly after holeFill4). */
+    public static final float DEFAULT_SHELL1_CULL_FRACTION = 0.88f;
+    /** Default Phase 4b canopy solidify far distance in meters ({@code tuningParams.w[23:16]}). */
+    public static final float DEFAULT_SOLIDIFY_FAR_METERS = 150.0f;
     /** Default live {@code LOD 0} max radius in chunks when opt-in cap is enabled. */
     public static final int DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS = 16;
 
@@ -124,6 +132,11 @@ public final class CompiledLodPolicyTable {
     private final float[] tierMaxRadiiBlocks;
     private final float solidifyDistMeters;
     private final float innerCullDistMeters;
+    private final float holeFillStartFraction;
+    private final float holeFillEndFraction;
+    private final float shell1CullFraction;
+    private final float solidifyFarMeters;
+    private final Stream1LodConfig.VineRetractionMode vineRetractionMode;
     private final int liveLod0MaxRadiusChunks;
     private final boolean netherHeightfieldEnabled;
     private final boolean watertightEnforced;
@@ -135,6 +148,11 @@ public final class CompiledLodPolicyTable {
             float[] tierMaxRadiiBlocks,
             float solidifyDistMeters,
             float innerCullDistMeters,
+            float holeFillStartFraction,
+            float holeFillEndFraction,
+            float shell1CullFraction,
+            float solidifyFarMeters,
+            Stream1LodConfig.VineRetractionMode vineRetractionMode,
             int liveLod0MaxRadiusChunks,
             boolean netherHeightfieldEnabled,
             boolean watertightEnforced,
@@ -144,6 +162,11 @@ public final class CompiledLodPolicyTable {
         this.tierMaxRadiiBlocks = tierMaxRadiiBlocks.clone();
         this.solidifyDistMeters = solidifyDistMeters;
         this.innerCullDistMeters = innerCullDistMeters;
+        this.holeFillStartFraction = holeFillStartFraction;
+        this.holeFillEndFraction = holeFillEndFraction;
+        this.shell1CullFraction = shell1CullFraction;
+        this.solidifyFarMeters = solidifyFarMeters;
+        this.vineRetractionMode = Objects.requireNonNull(vineRetractionMode, "vineRetractionMode");
         this.liveLod0MaxRadiusChunks = liveLod0MaxRadiusChunks;
         this.netherHeightfieldEnabled = netherHeightfieldEnabled;
         this.watertightEnforced = watertightEnforced;
@@ -168,6 +191,30 @@ public final class CompiledLodPolicyTable {
             boolean watertightEnforced,
             boolean atomicSwapEnforced
     ) {
+        return of(
+                tiers, tierMaxRadiiBlocks, solidifyDistMeters, innerCullDistMeters,
+                DEFAULT_HOLE_FILL_START_FRACTION, DEFAULT_HOLE_FILL_END_FRACTION,
+                DEFAULT_SHELL1_CULL_FRACTION, DEFAULT_SOLIDIFY_FAR_METERS,
+                Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT,
+                liveLod0MaxRadiusChunks, netherHeightfieldEnabled, watertightEnforced, atomicSwapEnforced);
+    }
+
+    /** Creates an immutable compiled policy table with explicit Phase 4b {@code K3b} frontier fields. */
+    public static CompiledLodPolicyTable of(
+            TierPolicy[] tiers,
+            float[] tierMaxRadiiBlocks,
+            float solidifyDistMeters,
+            float innerCullDistMeters,
+            float holeFillStartFraction,
+            float holeFillEndFraction,
+            float shell1CullFraction,
+            float solidifyFarMeters,
+            Stream1LodConfig.VineRetractionMode vineRetractionMode,
+            int liveLod0MaxRadiusChunks,
+            boolean netherHeightfieldEnabled,
+            boolean watertightEnforced,
+            boolean atomicSwapEnforced
+    ) {
         Objects.requireNonNull(tiers, "tiers");
         Objects.requireNonNull(tierMaxRadiiBlocks, "tierMaxRadiiBlocks");
         if (tiers.length != TIER_COUNT || tierMaxRadiiBlocks.length != TIER_COUNT) {
@@ -178,6 +225,11 @@ public final class CompiledLodPolicyTable {
                 tierMaxRadiiBlocks,
                 solidifyDistMeters,
                 innerCullDistMeters,
+                holeFillStartFraction,
+                holeFillEndFraction,
+                shell1CullFraction,
+                solidifyFarMeters,
+                vineRetractionMode,
                 liveLod0MaxRadiusChunks,
                 netherHeightfieldEnabled,
                 watertightEnforced,
@@ -208,6 +260,11 @@ public final class CompiledLodPolicyTable {
                 radii,
                 DEFAULT_SOLIDIFY_DIST_METERS,
                 DEFAULT_INNER_CULL_DIST_METERS,
+                DEFAULT_HOLE_FILL_START_FRACTION,
+                DEFAULT_HOLE_FILL_END_FRACTION,
+                DEFAULT_SHELL1_CULL_FRACTION,
+                DEFAULT_SOLIDIFY_FAR_METERS,
+                Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT,
                 DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS,
                 false,
                 true,
@@ -241,6 +298,26 @@ public final class CompiledLodPolicyTable {
 
     public float innerCullDistMeters() {
         return innerCullDistMeters;
+    }
+
+    public float holeFillStartFraction() {
+        return holeFillStartFraction;
+    }
+
+    public float holeFillEndFraction() {
+        return holeFillEndFraction;
+    }
+
+    public float shell1CullFraction() {
+        return shell1CullFraction;
+    }
+
+    public float solidifyFarMeters() {
+        return solidifyFarMeters;
+    }
+
+    public Stream1LodConfig.VineRetractionMode vineRetractionMode() {
+        return vineRetractionMode;
     }
 
     public int liveLod0MaxRadiusChunks() {

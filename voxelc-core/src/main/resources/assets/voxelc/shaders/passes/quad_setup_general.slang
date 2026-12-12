@@ -190,7 +190,9 @@ bool processStream1Quad(
 
     // Compute holeFill4 BEFORE preSetupClipQuad so baseOriginCamRel, isLod0, lodFlags, dirHint
     // all die before peak register pressure in preSetupClipQuad/finalizeClipQuadHomography.
-    let enableHoleFill = isLod0
+    // K3a fallback: holeFill4 == 0 whenever Tier-A dilated textures are disabled.
+    let enableHoleFill = (kEnableTierATextures != 0u)
+        && isLod0
         && isGeneralShell0Canopy(gq)
         && ((lodFlags & CUTOUT_LOD_FLAG_ENABLED) != 0u);
     let holeFill4 = enableHoleFill

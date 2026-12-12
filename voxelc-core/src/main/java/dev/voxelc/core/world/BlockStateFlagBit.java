@@ -32,7 +32,13 @@ public enum BlockStateFlagBit {
     /** Thin non-opaque structural lattice (iron bars, glass panes, chains, copper grates) exempt from &lt;0.35 px cull. */
     STRUCTURAL_LATTICE,
     /** Set when reload-time baking evaluated live model flags so hot extractors skip CHM model lookups. */
-    MODEL_FLAGS_BAKED;
+    MODEL_FLAGS_BAKED,
+    /** Shallow submerged aquatic flora (kelp, seagrass, coral, sea pickle) baked optically into Stream-0 water. */
+    SUBMERGED_FLORA,
+    /** Tall vertical ribbon/flora (2-block grass/flowers, bamboo, vines, sugarcane) carrying cross-cell height. */
+    MACRO_VERTICAL_RIBBON,
+    /** Perforated solid/semi-solid blocks (grates, leaves, scaffolding, spawners) preserving optical porosity. */
+    PERFORATED_SOLID;
 
     /** Bitmask for this ordinal ({@code 1 << ordinal()}). */
     public int mask() {

@@ -58,8 +58,7 @@ final class RenderGraphAtlasExporterTest {
             Map.entry("ShadingUniforms", "ShadingUniformsLayout"),
             Map.entry("RasterQuad", "RasterQuadLayout"),
             Map.entry("FrameUniforms", "FrameUniformsLayout"),
-            Map.entry("SkyAndCloudUniforms", "SkyAndCloudUniformsLayout"),
-            Map.entry("LodProfileGpu", "LodProfileLayout")
+            Map.entry("SkyAndCloudUniforms", "SkyAndCloudUniformsLayout")
     );
 
     @Test
@@ -174,10 +173,9 @@ final class RenderGraphAtlasExporterTest {
             String staged = """
                     import common.v2_types;
                     [[vk::binding(0, 0)]] StructuredBuffer<MacroMaskHeader> g_M;
-                    [[vk::binding(1, 0)]] StructuredBuffer<LodProfileGpu> g_L;
-                    [[vk::binding(2, 0)]] RWStructuredBuffer<uint> g_O;
+                    [[vk::binding(1, 0)]] RWStructuredBuffer<uint> g_O;
                     [shader("compute")][numthreads(1,1,1)]
-                    void main(uint3 t : SV_DispatchThreadID) { g_O[0] = g_M[0].wordOffset + g_L[0].actionAndDist.x; }
+                    void main(uint3 t : SV_DispatchThreadID) { g_O[0] = g_M[0].wordOffset; }
                     """;
             CompiledArtifact stagedArt = compiler.compile(CompileRequest.inline(
                     "atlas_staged_probe", staged, "main", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

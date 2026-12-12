@@ -67,15 +67,16 @@ public final class BlockMaterialRegistry {
     private record Key(BlockState state, int dir) {
     }
 
-    /** Callback notified when a live face material registers against a Minecraft {@link TextureAtlasSprite}. */
+    /** Callback notified when a live face or cutout sprite material registers against a Minecraft {@link TextureAtlasSprite}. */
     @FunctionalInterface
     public interface SpriteIngestionListener {
-        void onMaterialSpriteResolved(TextureAtlasSprite sprite, int materialId, int[] variantIndices);
+        void onMaterialSpriteResolved(TextureAtlasSprite sprite, int materialId, int[] variantIndices, boolean isCutout);
     }
 
     private final BlockProfileRegistry blockProfiles;
     private final MaterialTable table = new MaterialTable();
     private final ConcurrentHashMap<Key, Integer> idByKey = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Integer> cutoutSpriteMatIdByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Key, Integer> tintIndexByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, VclodCodec.MaterialKey> stableKeyById = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<VclodCodec.MaterialKey, Integer> idByStableKey = new ConcurrentHashMap<>();
@@ -419,7 +420,7 @@ public final class BlockMaterialRegistry {
         Map<String, int[]> grouped = groupExpandedVariantIndices(
                 entry.variantOffset(), entry.variantCount(), expandedCounts, spriteNames);
         for (Map.Entry<String, int[]> group : grouped.entrySet()) {
-            listener.onMaterialSpriteResolved(spriteByName.get(group.getKey()), materialId, group.getValue());
+            listener.onMaterialSpriteResolved(spriteByName.get(group.getKey()), materialId, group.getValue(), false);
         }
     }
 
@@ -537,12 +538,83 @@ public final class BlockMaterialRegistry {
         return !table.entry(materialId).colorTexHandle().isTierB();
     }
 
+    /**
+     * Registers or looks up a sprite-keyed {@code K3a} static cutout material entry (vanilla or custom
+     * resource pack) and triggers Tier-A {@code K3a} cutout mip dilation ingestion.
+     */
+    public int resolveCutoutSpriteMaterialId(
+            TextureAtlasSprite sprite, int matClass, int lightEmission, int cutoffMode) {
+        if (sprite == null || sprite.contents() == null) {
+            return 0;
+        }
+        String spriteKey = sprite.contents().name().toString();
+        if (spriteKey.isEmpty()) {
+            return 0;
+        }
+        Integer existing = cutoutSpriteMatIdByKey.get(spriteKey);
+        if (existing != null) {
+            return existing;
+        }
+        int id;
+        int varOffset;
+        synchronized (this) {
+            existing = cutoutSpriteMatIdByKey.get(spriteKey);
+            if (existing != null) {
+                return existing;
+            }
+            if (table.entryCount() >= MaterialEntryLayout.MAX_ENTRIES - 2) {
+                return 0;
+            }
+            int clampedEmit = Math.clamp(lightEmission, 0, 15);
+            int flags = MaterialEntryLayout.packFlags(
+                    clampedEmit >= 15, false, cutoffMode, matClass, clampedEmit);
+            id = table.registerMaterial(
+                    MaterialEntryLayout.TINT_NONE,
+                    flags,
+                    0,
+                    DEFAULT_TIER_B_ATLAS_HANDLE,
+                    0,
+                    0,
+                    List.of(MaterialTable.WeightedVariantInput.blockAtlas(
+                            sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), 0, 1)));
+            varOffset = table.entry(id).variantOffset();
+            cutoutSpriteMatIdByKey.put(spriteKey, id);
+            version.incrementAndGet();
+        }
+        SpriteIngestionListener listener = this.spriteIngestionListener;
+        if (listener != null) {
+            listener.onMaterialSpriteResolved(sprite, id, new int[]{varOffset}, true);
+        }
+        return id;
+    }
+
+    /**
+     * Returns the promoted Tier-A material ID for a static cutout sprite, or {@code 0} while the
+     * sprite remains on Tier-B (preventing atlas vs sprite-local UV mismatches).
+     */
+    public int resolvePromotedTierACutoutMaterialId(TextureAtlasSprite sprite) {
+        if (sprite == null || sprite.contents() == null) {
+            return 0;
+        }
+        Integer id = cutoutSpriteMatIdByKey.get(sprite.contents().name().toString());
+        if (id == null || id <= 0) {
+            return 0;
+        }
+        return isTierAMaterial(id) ? id : 0;
+    }
+
+    /** Returns the number of registered sprite-keyed {@code K3a} static cutout entries. */
+    public int cutoutSpriteMaterialCount() {
+        return cutoutSpriteMatIdByKey.size();
+    }
+
     /** Clears all cached material mappings on resource-pack reload and bumps {@link #version()}. */
     public synchronized void reset() {
         resetEpoch.incrementAndGet();
         table.reset();
         registerDefaultSentinelEntry();
         idByKey.clear();
+        cutoutSpriteMatIdByKey.clear();
         tintIndexByKey.clear();
         fastMatIdByStateDir = newFilledArray(fastMatIdByStateDir.length, -1);
         fastTintByStateDir = newFilledArray(fastTintByStateDir.length, Integer.MIN_VALUE);

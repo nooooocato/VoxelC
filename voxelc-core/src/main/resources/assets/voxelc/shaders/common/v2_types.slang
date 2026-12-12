@@ -22,9 +22,7 @@ public static const uint ALPHA_CUTOFF_0_1 = 1u;
 public static const uint ALPHA_CUTOFF_0_5 = 2u;
 public static const uint ALPHA_CUTOFF_DITHER = 3u;
 
-// --- Micro-LOD Profile, Action & Pre-Baked Topology Constants ---
-// Profile slot 0 is permanently reserved as Protected (no-op); slots 1..15 are dynamically
-// assigned by LodRuleCompiler and injected via common/lod_profile_table.slang.
+// --- Stream 1 Topology & Protected Bit Constants ---
 public static const uint CUTOUT_LOD_PROTECTED = 0u;
 
 public static const uint LOD_FACING_DIAG_A = 6u;
@@ -728,16 +726,8 @@ public struct FrameUniforms
     public uint4 binAndDebug;
     public float4 timingAndClip;
     public uint4 hiZParams;
-    public uint4 tuningParams;   // x = microMaxPixels | (activeSectionSlotCap << 8), y = microCutoutMaxPixels, z = lodFocalGain, w = liveLod0RadiusBlocks[15:0] | ditherHalfBand[23:16] | cutoutLodFlags[31:24]
+    public uint4 tuningParams;   // x = microMaxPixels | (activeSectionSlotCap << 8), y = microCutoutMaxPixels, z = lodFocalGain, w = liveLod0RadiusBlocks[15:0] | solidifyFarM[23:16] | cutoutLodFlags[31:24]
     public float4x4 prevCamRelViewProj;
-};
-
-// --- 2.8 LodProfileGpu (32 Bytes = 2 x uint4, std430 ArrayStride = 32) ---
-// 16-entry data-driven Micro-LOD profile table indexed by 4-bit getGeneralLodProfileId(gq).
-public struct LodProfileGpu
-{
-    public uint4 actionAndDist; // x=actionFlags, y=stageDistances, z=promoteAndCull, w=chainDistances
-    public uint4 extraParams;   // x=planeCollapseMode, y=extraFlags, z/w=reserved
 };
 
 // Canonical FrameUniforms.flags (binAndDebug.z) bitfield flags.

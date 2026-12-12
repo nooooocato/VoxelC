@@ -30,7 +30,7 @@ final class BlockStateDescriptorBakerTest {
     void bakesEntireMinecraftBlockStateRegistryIncludingDynamicShapeBlocksWithoutNpe() {
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
         BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
-                assets.blockMaterials(), null, assets.activeLodTable(), assets.blockStateLookups());
+                assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
         assertTrue(table.size() > 1000,
                 "Expected full bootstrapped BlockState registry, got " + table.size());
 

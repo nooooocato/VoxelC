@@ -61,7 +61,7 @@ final class WaterloggedLeafAndReloadDagT0Test {
     void t0WaterloggedLeavesPreserveFoliageBiomeTintAndNeverReceiveFluidOrTranslucentFlags() {
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
         BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
-                assets.blockMaterials(), null, assets.activeLodTable(), assets.blockStateLookups());
+                assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
 
         BlockState waterloggedOak = Blocks.OAK_LEAVES.defaultBlockState()
                 .setValue(LeavesBlock.WATERLOGGED, Boolean.TRUE);

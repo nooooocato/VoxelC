@@ -4,9 +4,10 @@ import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.DynamicModelTopologyCache;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionExtractScratch;
@@ -105,7 +106,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.blockDescriptors = assetContext.blockStateDescriptors();
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector = new MinecraftSubchunkQuadCollector(
-                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry);
+                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.blockMaterials());
         Minecraft mc = Minecraft.getInstance();
         this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         Arrays.fill(this.biomePalette, 0xFFFFFFFF);
@@ -144,7 +145,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         this.blockDescriptors = assetContext.blockStateDescriptors();
         this.cutoutAlphaMaskRegistry = cutoutAlphaMaskRegistry;
         this.quadCollector.rebind(
-                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry);
+                this.sectionPos, this.region, this.cutoutAlphaMaskRegistry, this.assetContext.blockMaterials());
         Minecraft mc = Minecraft.getInstance();
         this.nativeFluidsActive = mc != null && mc.getModelManager() != null;
         if (this.biomePaletteCount > 1) {
@@ -631,7 +632,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
         return fluidQuadBridge.extractFluidQuads(
                 region, mutablePos, blockState, fluidState,
-                assetContext.activeLodTable(),
+                assetContext.activeStream1LodConfig(),
                 blockId(x, y, z), blockTags(x, y, z),
                 assetContext.blockMaterials(),
                 out, maxQuads);
@@ -674,15 +675,20 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
     }
 
     @Override
-    public CompiledLodTable compiledLodTable() {
-        return assetContext.activeLodTable();
+    public Stream1LodConfig stream1LodConfig() {
+        return assetContext.activeStream1LodConfig();
+    }
+
+    @Override
+    public DynamicModelTopologyCache dynamicTopologyCache() {
+        return assetContext.dynamicTopologyCache();
     }
 
     @Override
     public ModelPrototype modelPrototype(int x, int y, int z) {
         mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
         BlockState state = region.getBlockState(mutablePos);
-        if (BlockStateDescriptorBaker.isGlassBlock(state.getBlock())) {
+        if (BlockStateDescriptorBaker.isStrictFullCubeGlass(state)) {
             return ModelPrototype.CUBE_GLASS;
         }
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
@@ -708,13 +714,17 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
     @Override
     public boolean isEmissiveProtect(int x, int y, int z) {
+        return stateLightEmission(x, y, z) >= TopologicalQuadClassifier.EMISSIVE_PROTECT_MIN_LIGHT;
+    }
+
+    @Override
+    public int stateLightEmission(int x, int y, int z) {
         mutablePos.set(sectionPos.minBlockX() + x, sectionPos.minBlockY() + y, sectionPos.minBlockZ() + z);
         BlockState state = region.getBlockState(mutablePos);
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
-        int emission = (stateId >= 0 && stateId < blockDescriptors.size())
+        return (stateId >= 0 && stateId < blockDescriptors.size())
                 ? blockDescriptors.lightEmission(stateId)
                 : (state.getLightEmission() & 0xF);
-        return emission >= TopologicalQuadClassifier.EMISSIVE_PROTECT_MIN_LIGHT;
     }
 
     @Override

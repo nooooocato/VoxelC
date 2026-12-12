@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.BskSurvivalCodec;
 import dev.voxelc.core.lod.ModelPrototype;
 import java.util.Arrays;
 import java.util.List;
@@ -77,11 +78,12 @@ final class PhysicalCutoutLodClassifierTest {
 
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
-        // Depth 0..2 survive (x=3,4,5,8,9,10,11 -> 5..7 depending on faceDepth = min(self, neighbor) + 1; depth >= 3 culled)
-        assertTrue(quads.size() >= 4 && quads.size() <= 7,
-                "Expected outer shells [0..2] retained and interior culled, got " + quads.size());
-        GeneralQuadLayout.GeneralQuad shell1East = quadNearX(quads, 3.0f);
-        assertNotNull(shell1East, "Shell 1 face must survive");
+        // Conservative 2-shell canopy: x=2 (Shell 0, originX=3), x=9 (Shell 1 outward facing Shell 0 x=10, originX=10),
+        // and x=10 (Shell 0, originX=11) survive; x=3..8 inward/core faces are culled.
+        assertEquals(3, quads.size(),
+                "Expected Shell 0 (x=2,10) + outward Shell 1 (x=9) retained and interior culled, got " + quads.size());
+        GeneralQuadLayout.GeneralQuad shell1East = quadNearX(quads, 10.0f);
+        assertNotNull(shell1East, "Outward Shell 1 face (x=9 -> originX=10) must survive");
         assertTrue(GeneralQuadLayout.hasShellPorosityAo(shell1East.packedMeta()),
                 "Shell 1 volumetric leaf must enable packedMeta[15] porosity AO");
         assertEquals(GeneralQuadLayout.LAYER_OPAQUE, GeneralQuadLayout.renderLayer(shell1East.packedMeta()),
@@ -249,25 +251,20 @@ final class PhysicalCutoutLodClassifierTest {
 
         SubchunkExtractor.ExtractedSection res = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> quads = res.stream1Quads();
-        assertEquals(2, quads.size());
+        // Under conservative 2-shell canopy erosion, Shell 0 keeps non-cullface bushy leaf cards,
+        // while Shell 1 only emits cardinal opaque backplates (non-cullface cards are cleanly skipped,
+        // never promoted to opaque black boards).
+        assertEquals(1, quads.size());
 
         GeneralQuadLayout.GeneralQuad shell0 = quadNearX(quads, 3.0f);
-        GeneralQuadLayout.GeneralQuad shell1 = quadNearX(quads, 4.0f);
         assertNotNull(shell0);
-        assertNotNull(shell1);
 
         assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(shell0.packedMeta()));
         assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_VOLUMETRIC_OCT16,
                 GeneralQuadLayout.normalDirHint(shell0.packedMeta()),
                 "Shell-0 non-cullface bushy leaves must use NORMAL_DIR_HINT_VOLUMETRIC_OCT16");
-        assertEquals(1, SectionMetaLayout.stream1SurvivalBucket(shell0),
-                "Shell-0 non-cullface bushy leaves must survive in Bucket 1 across [0..R_live]");
-
-        assertEquals(GeneralQuadLayout.LAYER_CUTOUT, GeneralQuadLayout.renderLayer(shell1.packedMeta()),
-                "Non-cullface bushy Shell-1 leaves must stay LAYER_CUTOUT (never solid black opaque cards)");
-        assertFalse(GeneralQuadLayout.hasShellPorosityAo(shell1.packedMeta()));
-        assertEquals(GeneralQuadLayout.NORMAL_DIR_HINT_OCT16, GeneralQuadLayout.normalDirHint(shell1.packedMeta()));
-        assertEquals(2, SectionMetaLayout.stream1SurvivalBucket(shell1));
+        assertEquals(BskSurvivalCodec.KEY_ALWAYS_KEEP, BskSurvivalCodec.unpackKey(shell0),
+                "Shell-0 non-cullface bushy leaves must survive across [0..R_live]");
         assertTrue(SectionMetaLayout.computeSortedBounds(quads).valid());
     }
 

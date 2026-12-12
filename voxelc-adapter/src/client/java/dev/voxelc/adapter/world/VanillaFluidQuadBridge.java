@@ -4,7 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.Oct16NormalCodec;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadList;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
@@ -53,7 +53,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
     private boolean activeBlockEmissive;
     private Stream1QuadList.Builder targetOut;
     private int targetMaxQuads;
-    private CompiledLodTable activeLodTable;
+    private Stream1LodConfig activeLodConfig = Stream1LodConfig.DEFAULTS;
     private String activeBlockId = "";
     private Set<String> activeBlockTags = Set.of();
     private int activeTierAStillMatId;
@@ -72,7 +72,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(lightEmission);
-        this.activeLodTable = null;
+        this.activeLodConfig = Stream1LodConfig.DEFAULTS;
         this.activeBlockId = "minecraft:water";
         this.activeBlockTags = Set.of("#minecraft:water");
         this.activeLayer = GeneralQuadLayout.LAYER_TRANSLUCENT;
@@ -98,14 +98,14 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             BlockPos pos,
             BlockState blockState,
             FluidState fluidState,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             String blockId,
             Set<String> blockTags,
             Stream1QuadList.Builder out,
             int maxQuads
     ) {
         return extractFluidQuads(
-                region, pos, blockState, fluidState, lodTable, blockId, blockTags, null, out, maxQuads);
+                region, pos, blockState, fluidState, lodConfig, blockId, blockTags, null, out, maxQuads);
     }
 
     boolean extractFluidQuads(
@@ -113,7 +113,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
             BlockPos pos,
             BlockState blockState,
             FluidState fluidState,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             String blockId,
             Set<String> blockTags,
             BlockMaterialRegistry blockMaterials,
@@ -127,7 +127,7 @@ final class VanillaFluidQuadBridge implements FluidRenderer.Output, VertexConsum
         this.targetOut = out;
         this.targetMaxQuads = maxQuads;
         this.activeBlockEmissive = isFluidBlockEmissive(blockState != null ? blockState.getLightEmission() : 0);
-        this.activeLodTable = lodTable;
+        this.activeLodConfig = lodConfig != null ? lodConfig : Stream1LodConfig.DEFAULTS;
         this.activeBlockId = blockId != null ? blockId : "";
         this.activeBlockTags = blockTags != null ? blockTags : Set.of();
         resolveActiveTierAStillSprite(fluidState, blockMaterials);

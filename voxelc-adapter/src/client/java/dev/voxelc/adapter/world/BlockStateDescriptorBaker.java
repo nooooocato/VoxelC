@@ -1,13 +1,16 @@
 package dev.voxelc.adapter.world;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
+import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.lod.CompiledLodTable;
-import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -35,6 +38,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.ChainBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
@@ -46,7 +50,10 @@ import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.SpawnerBlock;
 import net.minecraft.world.level.block.StainedGlassBlock;
+import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.TallGrassBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.WallBlock;
@@ -80,20 +87,20 @@ public final class BlockStateDescriptorBaker {
     public static BlockStateDescriptorTable bakeFromRegistry(
             BlockMaterialRegistry materials,
             MacroMaskRegistry macroMasks,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             BlockStateLookupCache lookups) {
-        return bakeFromRegistry(materials, macroMasks, lodTable, lookups, null, null);
+        return bakeFromRegistry(materials, macroMasks, lodConfig, lookups, null, null);
     }
 
     /**
      * Bakes descriptors for all registered {@link BlockState}s, including reload-time
-     * {@link BlockStateFlagBit#CUSTOM_3D_MODEL} and {@link BlockStateFlagBit#VOLUMETRIC_HIGH_FILL_CUTOUT}
-     * via {@link MacroMaskRegistry}.
+     * {@link BlockStateFlagBit#CUSTOM_3D_MODEL}, {@link BlockStateFlagBit#VOLUMETRIC_HIGH_FILL_CUTOUT},
+     * true alpha-weighted {@code bakedSpriteArgb}, and sprite-keyed {@code K3a} Tier-A cutout registration.
      */
     public static BlockStateDescriptorTable bakeFromRegistry(
             BlockMaterialRegistry materials,
             MacroMaskRegistry macroMasks,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             BlockStateLookupCache lookups,
             BlockProfileRegistry profiles,
             Custom3DModelCache custom3DModels) {
@@ -107,6 +114,7 @@ public final class BlockStateDescriptorBaker {
                 && custom3DModels != null) ? resolveLiveModelSet() : null;
         RandomSource scratchRandom = liveModelSet != null ? RandomSource.create(42L) : null;
         List<BlockStateModelPart> scratchParts = liveModelSet != null ? new ArrayList<>(4) : null;
+        Map<String, Integer> spriteArgbCache = liveModelSet != null ? new HashMap<>(1024) : null;
         // Deduplicate proxy material resolution per (Block, pillarAxis, snowy) so 30k+ BlockStates
         // register only ~2k MaterialTable entries instead of overflowing MAX_ENTRIES (65,536)!
         Map<ProxyMatKey, ResolvedProxyMats> proxyMatCache = activeMaterials != null ? new HashMap<>(2048) : null;
@@ -116,8 +124,8 @@ public final class BlockStateDescriptorBaker {
             if (state == null) {
                 continue;
             }
-            bakeSingleState(builder, stateId, state, activeMaterials, macroMasks, lodTable, lookups,
-                    proxyMatCache, liveModelSet, profiles, custom3DModels, scratchRandom, scratchParts);
+            bakeSingleState(builder, stateId, state, activeMaterials, macroMasks, lodConfig, lookups,
+                    proxyMatCache, spriteArgbCache, liveModelSet, profiles, custom3DModels, scratchRandom, scratchParts);
         }
         return builder.build();
     }
@@ -149,10 +157,10 @@ public final class BlockStateDescriptorBaker {
             BlockState state,
             BlockMaterialRegistry materials,
             MacroMaskRegistry macroMasks,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             BlockStateLookupCache lookups) {
-        bakeSingleState(builder, stateId, state, materials, macroMasks, lodTable, lookups,
-                null, null, null, null, null, null);
+        bakeSingleState(builder, stateId, state, materials, macroMasks, lodConfig, lookups,
+                null, null, null, null, null, null, null);
     }
 
     private static void bakeSingleState(
@@ -161,9 +169,10 @@ public final class BlockStateDescriptorBaker {
             BlockState state,
             BlockMaterialRegistry materials,
             MacroMaskRegistry macroMasks,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
             BlockStateLookupCache lookups,
             Map<ProxyMatKey, ResolvedProxyMats> proxyMatCache,
+            Map<String, Integer> spriteArgbCache,
             BlockStateModelSet liveModelSet,
             BlockProfileRegistry profiles,
             Custom3DModelCache custom3DModels,
@@ -182,12 +191,14 @@ public final class BlockStateDescriptorBaker {
         int topMatId = 0;
         int sideMatId = 0;
         int overlayMatId = 0;
+        int bakedSpriteArgb = 0;
         if (materials != null && (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) == 0) {
             ResolvedProxyMats mats = resolveCachedProxyMats(
                     state, block, flags, materials, proxyMatCache);
             topMatId = mats.topMatId();
             sideMatId = mats.sideMatId();
             overlayMatId = mats.overlayMatId();
+            bakedSpriteArgb = mats.spriteRgb();
             if ((flags & BlockStateFlagBit.FOLIAGE_CANOPY.mask()) != 0 && !mats.topTinted()) {
                 flags &= ~BlockStateFlagBit.BIOME_TINTED.mask();
             }
@@ -217,15 +228,209 @@ public final class BlockStateDescriptorBaker {
                 flags |= BlockStateFlagBit.CUSTOM_3D_MODEL.mask();
             }
             if (isVolumetricHighFillCutout(state, profile, flags, opaqueRatio)) {
-                flags |= BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.mask();
+                flags |= BlockStateFlagBit.VOLUMETRIC_HIGH_FILL_CUTOUT.mask()
+                        | BlockStateFlagBit.PERFORATED_SOLID.mask();
+            }
+            int modelSpriteArgb = registerCutoutSpritesAndSampleArgb(
+                    state, profile, flags, emission, materials, liveModelSet,
+                    scratchRandom, scratchParts, spriteArgbCache);
+            if (modelSpriteArgb != 0) {
+                bakedSpriteArgb = modelSpriteArgb;
             }
         }
-        int lodProfile = resolveLodProfile(state, blockId, flags, emission, lodTable, lookups);
-        int fallbackArgb = resolveFallbackArgb(block, flags, 0);
+        int fallbackArgb = resolveFallbackArgb(block, flags, bakedSpriteArgb);
         float avgH = resolveAverageHeight(flags);
 
-        builder.set(stateId, flags, emission, lodProfile, opaqueRatio,
+        builder.set(stateId, flags, emission, 0, opaqueRatio,
                 topMatId, sideMatId, overlayMatId, fallbackArgb, avgH, 0.7f);
+    }
+
+    /**
+     * Computes true alpha-weighted average {@code ARGB8} color across non-transparent texels
+     * ({@code alpha > 0}) of an {@code RGBA8} sprite buffer, eliminating coarse {@code MapColor}
+     * / grey splats on flowers, grass, kelp, stained glass, and custom resource packs.
+     */
+    public static int computeAlphaWeightedSpriteArgb(byte[] rgba) {
+        if (rgba == null || rgba.length < 4) {
+            return 0;
+        }
+        long rSum = 0L;
+        long gSum = 0L;
+        long bSum = 0L;
+        long aSum = 0L;
+        long totalAlpha = 0L;
+        int pixelCount = rgba.length / 4;
+        for (int p = 0; p < pixelCount; p++) {
+            int off = p * 4;
+            int r = rgba[off] & 0xFF;
+            int g = rgba[off + 1] & 0xFF;
+            int b = rgba[off + 2] & 0xFF;
+            int a = rgba[off + 3] & 0xFF;
+            totalAlpha += a;
+            if (a > 0) {
+                rSum += (long) r * a;
+                gSum += (long) g * a;
+                bSum += (long) b * a;
+                aSum += a;
+            }
+        }
+        if (aSum <= 0L) {
+            return 0;
+        }
+        int avgA = (int) Math.clamp(Math.round((double) totalAlpha / (double) pixelCount), 1L, 255L);
+        int avgR = (int) Math.clamp(Math.round((double) rSum / (double) aSum), 0L, 255L);
+        int avgG = (int) Math.clamp(Math.round((double) gSum / (double) aSum), 0L, 255L);
+        int avgB = (int) Math.clamp(Math.round((double) bSum / (double) aSum), 0L, 255L);
+        return (avgA << 24) | (avgR << 16) | (avgG << 8) | avgB;
+    }
+
+    private static int registerCutoutSpritesAndSampleArgb(
+            BlockState state,
+            BlockRenderProfile profile,
+            int flags,
+            int emission,
+            BlockMaterialRegistry materials,
+            BlockStateModelSet liveModelSet,
+            RandomSource random,
+            List<BlockStateModelPart> scratchParts,
+            Map<String, Integer> spriteArgbCache) {
+        boolean isStaticCutout = (flags & BlockStateFlagBit.CUTOUT.mask()) != 0
+                || (profile != null && profile.renderLayer() == GeneralQuadLayout.LAYER_CUTOUT);
+        boolean needsSpriteArgb = isStaticCutout
+                || (flags & (BlockStateFlagBit.SURFACE_FLORA.mask()
+                        | BlockStateFlagBit.SUBMERGED_FLORA.mask()
+                        | BlockStateFlagBit.FOLIAGE_CANOPY.mask()
+                        | BlockStateFlagBit.GLASS_SHELL.mask()
+                        | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask())) != 0;
+        if (!needsSpriteArgb) {
+            return 0;
+        }
+        BlockStateModel model = liveModelSet.get(state);
+        if (model == null) {
+            return 0;
+        }
+        scratchParts.clear();
+        random.setSeed(42L);
+        model.collectParts(random, scratchParts);
+        int sampledArgb = 0;
+        int matClass = (flags & BlockStateFlagBit.FOLIAGE_CANOPY.mask()) != 0
+                ? MaterialEntryLayout.MAT_CLASS_FOLIAGE
+                : ((flags & BlockStateFlagBit.GLASS_SHELL.mask()) != 0
+                        ? MaterialEntryLayout.MAT_CLASS_GLASS
+                        : MaterialEntryLayout.MAT_CLASS_DEFAULT);
+        int cutoffMode = emission >= 4
+                ? GeneralQuadLayout.ALPHA_CUTOFF_0_1
+                : GeneralQuadLayout.ALPHA_CUTOFF_0_5;
+
+        for (int p = 0; p < scratchParts.size(); p++) {
+            BlockStateModelPart part = scratchParts.get(p);
+            sampledArgb = inspectPartQuadsForSprite(
+                    part.getQuads(null), isStaticCutout, matClass, emission, cutoffMode,
+                    materials, spriteArgbCache, sampledArgb);
+            for (Direction dir : Direction.values()) {
+                sampledArgb = inspectPartQuadsForSprite(
+                        part.getQuads(dir), isStaticCutout, matClass, emission, cutoffMode,
+                        materials, spriteArgbCache, sampledArgb);
+            }
+        }
+        return sampledArgb;
+    }
+
+    private static int inspectPartQuadsForSprite(
+            List<BakedQuad> quads,
+            boolean isStaticCutout,
+            int matClass,
+            int emission,
+            int cutoffMode,
+            BlockMaterialRegistry materials,
+            Map<String, Integer> spriteArgbCache,
+            int currentArgb) {
+        if (quads == null || quads.isEmpty()) {
+            return currentArgb;
+        }
+        int argb = currentArgb;
+        for (int i = 0; i < quads.size(); i++) {
+            BakedQuad q = quads.get(i);
+            TextureAtlasSprite sprite = q != null && q.materialInfo() != null ? q.materialInfo().sprite() : null;
+            if (sprite == null || sprite.contents() == null) {
+                continue;
+            }
+            if (isStaticCutout && materials != null && !sprite.contents().isAnimated()) {
+                materials.resolveCutoutSpriteMaterialId(sprite, matClass, emission, cutoffMode);
+            }
+            if (argb == 0) {
+                argb = resolveCachedSpriteArgb(sprite.contents(), spriteArgbCache);
+            }
+        }
+        return argb;
+    }
+
+    private static final Field SPRITE_ORIGINAL_IMAGE_FIELD = findSpriteOriginalImageField();
+
+    private static Field findSpriteOriginalImageField() {
+        try {
+            Field f = SpriteContents.class.getDeclaredField("originalImage");
+            f.setAccessible(true);
+            return f;
+        } catch (ReflectiveOperationException _) {
+            return null;
+        }
+    }
+
+    private static int resolveCachedSpriteArgb(SpriteContents contents, Map<String, Integer> cache) {
+        String key = contents.name().toString();
+        if (cache != null) {
+            Integer hit = cache.get(key);
+            if (hit != null) {
+                return hit;
+            }
+        }
+        int argb = computeAlphaWeightedSpriteArgbFromContents(contents);
+        if (cache != null) {
+            cache.put(key, argb);
+        }
+        return argb;
+    }
+
+    private static int computeAlphaWeightedSpriteArgbFromContents(SpriteContents contents) {
+        if (SPRITE_ORIGINAL_IMAGE_FIELD == null || contents == null) {
+            return 0;
+        }
+        try {
+            if (!(SPRITE_ORIGINAL_IMAGE_FIELD.get(contents) instanceof NativeImage img)) {
+                return 0;
+            }
+            int w = Math.min(contents.width(), img.getWidth());
+            int h = Math.min(contents.height(), img.getHeight());
+            if (w <= 0 || h <= 0) {
+                return 0;
+            }
+            long rSum = 0L, gSum = 0L, bSum = 0L, aSum = 0L, totalAlpha = 0L;
+            int pixelCount = w * h;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int px = img.getPixel(x, y);
+                    int a = (px >>> 24) & 0xFF;
+                    totalAlpha += a;
+                    if (a > 0) {
+                        rSum += (long) ((px >>> 16) & 0xFF) * a;
+                        gSum += (long) ((px >>> 8) & 0xFF) * a;
+                        bSum += (long) (px & 0xFF) * a;
+                        aSum += a;
+                    }
+                }
+            }
+            if (aSum <= 0L) {
+                return 0;
+            }
+            int avgA = (int) Math.clamp(Math.round((double) totalAlpha / (double) pixelCount), 1L, 255L);
+            int avgR = (int) Math.clamp(Math.round((double) rSum / (double) aSum), 0L, 255L);
+            int avgG = (int) Math.clamp(Math.round((double) gSum / (double) aSum), 0L, 255L);
+            int avgB = (int) Math.clamp(Math.round((double) bSum / (double) aSum), 0L, 255L);
+            return (avgA << 24) | (avgR << 16) | (avgG << 8) | avgB;
+        } catch (ReflectiveOperationException | RuntimeException _) {
+            return 0;
+        }
     }
 
     private static boolean isVolumetricHighFillCutout(
@@ -334,6 +539,15 @@ public final class BlockStateDescriptorBaker {
         if ((block instanceof LiquidBlock || isAlwaysSubmergedAquatic) && !state.getFluidState().isEmpty()) {
             flags |= classifyFluidFlags(state.getFluidState());
         }
+        if (isAlwaysSubmergedAquatic || isSubmergedFloraBlock(blockId)) {
+            flags |= BlockStateFlagBit.SUBMERGED_FLORA.mask();
+        }
+        if (isMacroVerticalRibbonBlock(state, block, blockId)) {
+            flags |= BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask();
+        }
+        if (isPerforatedSolidBlock(block, blockId)) {
+            flags |= BlockStateFlagBit.PERFORATED_SOLID.mask();
+        }
         flags |= classifyFoliageAndOverlayFlags(state, block, blockId, flags, materials);
         flags |= classifyTransparentAndEntityFlags(block, blockId);
         // General mod- & MC-26.3-safe rule: any non-occluding walk-through decoration (flowers, short/tall grass,
@@ -399,6 +613,58 @@ public final class BlockStateDescriptorBaker {
         return block instanceof StainedGlassBlock || block instanceof TransparentBlock;
     }
 
+    /** Strict FM-1a predicate: only full-cube glass/ice/slime/honey blocks qualify as {@code CUBE_GLASS}. */
+    static boolean isStrictFullCubeGlass(BlockState state) {
+        if (state == null) {
+            return false;
+        }
+        Block block = state.getBlock();
+        boolean glassFamily = block instanceof StainedGlassBlock
+                || block instanceof TransparentBlock
+                || block instanceof HalfTransparentBlock;
+        if (!glassFamily) {
+            return false;
+        }
+        return state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+    }
+
+    static boolean isSubmergedFloraBlock(Identifier blockId) {
+        if (blockId == null) {
+            return false;
+        }
+        String p = blockId.getPath();
+        return p.contains("kelp")
+                || p.contains("seagrass")
+                || (p.contains("coral") && !p.contains("coral_block"))
+                || p.equals("sea_pickle");
+    }
+
+    static boolean isMacroVerticalRibbonBlock(BlockState state, Block block, Identifier blockId) {
+        if (block instanceof DoublePlantBlock
+                || block instanceof TallGrassBlock
+                || block instanceof VineBlock
+                || block instanceof BambooStalkBlock
+                || block instanceof SugarCaneBlock
+                || state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+            return true;
+        }
+        if (blockId == null) {
+            return false;
+        }
+        String p = blockId.getPath();
+        return p.contains("vines") || p.contains("hanging_roots") || p.contains("pitcher_plant");
+    }
+
+    static boolean isPerforatedSolidBlock(Block block, Identifier blockId) {
+        return block instanceof LeavesBlock
+                || block instanceof WeatheringCopperGrateBlock
+                || block instanceof ScaffoldingBlock
+                || block instanceof SpawnerBlock
+                || block instanceof IronBarsBlock
+                || block instanceof ChainBlock
+                || (block instanceof WaterloggedTransparentBlock && blockId != null && blockId.getPath().contains("grate"));
+    }
+
     static boolean isFoliageCanopyBlock(Block block) {
         return block instanceof LeavesBlock || block instanceof VineBlock;
     }
@@ -439,19 +705,6 @@ public final class BlockStateDescriptorBaker {
         int sideMatId = materials.resolveMaterialId(state, QuadDirection.EAST);
         var sideEntry = materials.entry(sideMatId);
         return sideEntry != null && sideEntry.overlayMatId() > 0 ? sideEntry.overlayMatId() : sideMatId;
-    }
-
-    private static int resolveLodProfile(
-            BlockState state, Identifier blockId, int flags, int emission,
-            CompiledLodTable lodTable, BlockStateLookupCache lookups) {
-        if (lodTable == null || lookups == null || blockId == null) {
-            return 0;
-        }
-        String layer = (flags & BlockStateFlagBit.TRANSLUCENT.mask()) != 0 ? "TRANSLUCENT"
-                : (flags & BlockStateFlagBit.CUTOUT.mask()) != 0 ? "CUTOUT" : "OPAQUE";
-        return lodTable.resolveSlot(new CompiledLodTable.MatchInput(
-                blockId.toString(), lookups.resolveBlockTags(state),
-                ModelPrototype.UNKNOWN, layer, emission > 0, false, 0)) & 0xF;
     }
 
     private static float resolveOpaqueRatio(
@@ -524,7 +777,7 @@ public final class BlockStateDescriptorBaker {
         }
     }
 
-    private static int resolveFallbackArgb(Block block, int flags, int bakedSpriteArgb) {
+    static int resolveFallbackArgb(Block block, int flags, int bakedSpriteArgb) {
         if (bakedSpriteArgb != 0
                 && BlockStateFlagBit.FLUID.isSet(flags)
                 && BlockStateFlagBit.TRANSLUCENT.isSet(flags)) {

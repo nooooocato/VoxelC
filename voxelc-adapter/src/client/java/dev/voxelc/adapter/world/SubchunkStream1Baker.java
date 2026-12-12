@@ -1,22 +1,27 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.lod.CompiledLodTable;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.lod.BskSurvivalCodec;
+import dev.voxelc.core.lod.DynamicModelTopologyCache;
 import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.Stream1BskRules;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadEncoder;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.Stream1SectionScratch;
 import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.meshing.SectionExtractScratch;
+import dev.voxelc.core.meshing.VoxelCoords;
 
 import java.util.Set;
 
 /**
- * Package-private Stream 1 static model baking helper for {@link SubchunkExtractor}.
- *
- * <p>Resolves prototypes, volumetric shell depths, cavity culling, and layer/emissive groups
- * before invoking {@link Stream1QuadEncoder}.
+ * Package-private Stream 1 static model baking helper for {@link SubchunkExtractor} implementing
+ * Phase 4b {@code BSK-on-80B} rules ({@code [DEC-20261212-01]}): conservative 2-shell {@code 18^3}
+ * SWAR canopy erosion, strict {@code CUBE_GLASS} inner-wall culling, V1/V2 vine retraction,
+ * progressive plane ranks, cell-level emissive pairing, and dynamic content-hash LRU classification.
  */
 final class SubchunkStream1Baker {
 
@@ -25,114 +30,250 @@ final class SubchunkStream1Baker {
 
     static void bakeStaticCellFromBuffer(
             SubchunkExtractor.SubchunkSource source,
-            CompiledLodTable lodTable,
+            Stream1LodConfig lodConfig,
+            DynamicModelTopologyCache topologyCache,
             Stream1SectionScratch stream1Scratch,
             int cellToken,
             int x,
             int y,
             int z,
             int pIdx,
+            int coreIdx,
             String blockId,
             Set<String> blockTags,
             Stream1InputQuadBuffer cellBuf,
             int[] idxScratch,
-            boolean[] volumetricCutout,
+            int[] keyScratch,
             boolean[] glassFullCube,
-            byte[] shellDepth,
+            int[] glassStateHash,
             boolean[] solidOpaque,
+            boolean isVineCell,
+            int vineRankFromTop,
+            int vineBelowCount,
             Stream1QuadList.Builder stream1Builder
     ) {
         int count = cellBuf.size();
         if (count == 0) {
             return;
         }
+        Stream1LodConfig cfg = lodConfig != null ? lodConfig : Stream1LodConfig.DEFAULTS;
         boolean structuralLattice = source.isStructuralLattice(x, y, z);
-        boolean emissiveProtect = source.isEmissiveProtect(x, y, z);
-        boolean disableVolumetric = blockTags != null && blockTags.contains("#voxelc:disable_volumetric_cutout");
+        int stateEmission = source.stateLightEmission(x, y, z);
+        boolean cellEmissivePaired = Stream1BskRules.resolveCellEmissivePaired(
+                source.isEmissiveProtect(x, y, z), stateEmission, cellBuf);
+        boolean disableVolumetric = cfg.isVolumetricDisabled(blockTags);
         boolean hasVolumetricFlag = (cellToken & SectionExtractScratch.FLAG_VOLUMETRIC) != 0;
-        if ((lodTable != null && lodTable.isDisabledBlock(blockId, blockTags))
-                || (disableVolumetric && hasVolumetricFlag)) {
+
+        if (cfg.isDisabledBlock(blockId, blockTags) || (disableVolumetric && hasVolumetricFlag)) {
             Stream1QuadEncoder.encodeCellQuadsInto(
-                    cellBuf, null, count, structuralLattice, emissiveProtect, 0,
+                    cellBuf, null, count, structuralLattice, cellEmissivePaired, 0,
                     hasVolumetricFlag, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
             return;
         }
 
-        boolean isVolumetric = hasVolumetricFlag && !disableVolumetric;
-        boolean blocksMotion = (cellToken & SectionExtractScratch.FLAG_BLOCKS_MOTION) != 0;
-        boolean blockEntity = (cellToken & SectionExtractScratch.FLAG_BLOCK_ENTITY) != 0;
-        boolean lightEmitting = (cellToken & SectionExtractScratch.FLAG_LIGHT_EMITTING) != 0;
-
+        boolean lightEmitting = cellEmissivePaired || (cellToken & SectionExtractScratch.FLAG_LIGHT_EMITTING) != 0;
         if (!lightEmitting && TopologicalQuadClassifier.isSealedCavityCell(stream1Scratch, x, y, z)) {
             return;
         }
 
-        ModelPrototype proto = source.modelPrototype(x, y, z);
-        if (isVolumetric || proto == ModelPrototype.CUBE_VOLUMETRIC) {
-            for (int depth = 0; depth < 3; depth++) {
-                int selCount = 0;
-                for (int i = 0; i < count; i++) {
-                    int faceDepth = PhysicalCutoutLodClassifier.volumetricFaceDepth(
-                            cellBuf.cardinalHint(i), x, y, z, pIdx, volumetricCutout, shellDepth, solidOpaque);
-                    if (faceDepth == depth) {
-                        idxScratch[selCount++] = i;
-                    }
-                }
-                if (selCount > 0) {
-                    Stream1QuadEncoder.encodeCellQuadsInto(
-                            cellBuf, idxScratch, selCount, structuralLattice, emissiveProtect, depth,
-                            true, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                }
+        float overrideMeters = cfg.resolveSurvivalOverrideMeters(blockId, blockTags);
+        if (overrideMeters >= 0.0f && !cellEmissivePaired) {
+            int overrideKey = BskSurvivalCodec.encodeMeters(overrideMeters);
+            if (overrideKey == BskSurvivalCodec.KEY_CULLED) {
+                return;
             }
+            for (int i = 0; i < count; i++) {
+                keyScratch[i] = overrideKey;
+            }
+            Stream1QuadEncoder.encodeCellQuadsWithKeysInto(
+                    cellBuf, null, keyScratch, count, structuralLattice, false, false,
+                    stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
             return;
         }
 
-        if (blocksMotion
-                && !blockEntity
-                && proto != ModelPrototype.CROSS
-                && proto != ModelPrototype.CROP_GRID
-                && proto != ModelPrototype.FLAT_SHEET
-                && proto != ModelPrototype.FIRE_MULTIPLANE) {
-            ModelPrototype fallback = proto == ModelPrototype.UNKNOWN
-                    ? Stream1QuadEncoder.inferBlockPrototype(cellBuf, true)
-                    : proto;
-            if (fallback == ModelPrototype.CUBE_GLASS) {
-                int residentMask = source.residentNeighborMask();
-                int outerCount = 0;
-                for (int i = 0; i < count; i++) {
-                    int faceDepth = PhysicalCutoutLodClassifier.glassFaceDepth(
-                            cellBuf.cardinalHint(i), x, y, z, glassFullCube, solidOpaque, residentMask);
-                    if (faceDepth == 0) {
-                        idxScratch[outerCount++] = i;
-                    }
-                }
-                if (outerCount > 0) {
-                    Stream1QuadEncoder.encodeCellQuadsInto(
-                            cellBuf, idxScratch, outerCount, true, emissiveProtect, 0,
-                            stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                }
-                if (outerCount < count) {
-                    int innerCount = 0;
-                    for (int i = 0; i < count; i++) {
-                        int faceDepth = PhysicalCutoutLodClassifier.glassFaceDepth(
-                                cellBuf.cardinalHint(i), x, y, z, glassFullCube, solidOpaque, residentMask);
-                        if (faceDepth != 0) {
-                            idxScratch[innerCount++] = i;
-                        }
-                    }
-                    if (innerCount > 0) {
-                        Stream1QuadEncoder.encodeCellQuadsInto(
-                                cellBuf, idxScratch, innerCount, structuralLattice, emissiveProtect, 2,
-                                stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
-                    }
-                }
-                return;
+        boolean isVolumetric = hasVolumetricFlag && !disableVolumetric;
+        ModelPrototype proto = source.modelPrototype(x, y, z);
+        if (isVolumetric || proto == ModelPrototype.CUBE_VOLUMETRIC) {
+            bakeConservativeTwoShellCanopy(
+                    stream1Scratch, x, y, z, cellBuf, idxScratch,
+                    structuralLattice, cellEmissivePaired, stream1Builder);
+            return;
+        }
+
+        boolean strictGlass = glassFullCube[pIdx] && proto == ModelPrototype.CUBE_GLASS;
+        if (strictGlass) {
+            bakeStrictCubeGlass(
+                    source, cfg, x, y, z, pIdx, cellBuf, idxScratch, keyScratch,
+                    glassFullCube, glassStateHash, solidOpaque,
+                    structuralLattice, cellEmissivePaired, stream1Builder);
+            return;
+        }
+
+        if (proto == ModelPrototype.UNKNOWN && topologyCache != null) {
+            DynamicModelTopologyCache.Entry cached = topologyCache.classifyOrGet(
+                    cellBuf, x, y, z, false, cfg);
+            proto = cached.prototype();
+        }
+
+        if (cellEmissivePaired) {
+            // Cell-level emissive lifetime pairing: every quad in firefly_bush/lantern/torch inherits full survival.
+            Stream1QuadEncoder.encodeCellQuadsInto(
+                    cellBuf, null, count, structuralLattice, true, 0, false,
+                    stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+            return;
+        }
+
+        if (isVineCell && (proto == ModelPrototype.FLAT_SHEET || proto == ModelPrototype.UNKNOWN)) {
+            int strandLen = vineRankFromTop + vineBelowCount + 1;
+            int vineKey = Stream1BskRules.computeVineSurvivalKey(
+                    vineRankFromTop, strandLen, cfg.vineChainMeters(), cfg.vineRetractionMode());
+            for (int i = 0; i < count; i++) {
+                keyScratch[i] = vineKey;
             }
+            Stream1QuadEncoder.encodeCellQuadsWithKeysInto(
+                    cellBuf, null, keyScratch, count, structuralLattice, false, false,
+                    stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+            return;
+        }
+
+        if (proto == ModelPrototype.CROSS || proto == ModelPrototype.CROP_GRID || proto == ModelPrototype.FIRE_MULTIPLANE) {
+            Stream1BskRules.assignPlaneRanks(cellBuf, idxScratch);
+            boolean prominentCross = proto == ModelPrototype.CROSS && hasTallCrossQuad(cellBuf);
+            for (int i = 0; i < count; i++) {
+                int rank = idxScratch[i];
+                keyScratch[i] = switch (proto) {
+                    case CROSS -> Stream1BskRules.computeCrossPlaneSurvivalKey(rank, prominentCross, cfg);
+                    case CROP_GRID -> Stream1BskRules.computeCropPlaneSurvivalKey(rank, cfg);
+                    default -> Stream1BskRules.computeFirePlaneSurvivalKey(rank, cfg);
+                };
+            }
+            Stream1QuadEncoder.encodeCellQuadsWithKeysInto(
+                    cellBuf, null, keyScratch, count, structuralLattice, false, false,
+                    stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+            return;
         }
 
         Stream1QuadEncoder.encodeCellQuadsInto(
-                cellBuf, null, count, structuralLattice, emissiveProtect, 0,
+                cellBuf, null, count, structuralLattice, false, 0,
                 stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+    }
+
+    private static void bakeConservativeTwoShellCanopy(
+            Stream1SectionScratch stream1Scratch,
+            int x, int y, int z,
+            Stream1InputQuadBuffer cellBuf,
+            int[] idxScratch,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            Stream1QuadList.Builder stream1Builder) {
+        int shell = TopologicalQuadClassifier.canopyShellDepth(stream1Scratch, x, y, z);
+        if (shell >= 2) {
+            return;
+        }
+        int count = cellBuf.size();
+        if (shell == 0) {
+            int selCount = 0;
+            for (int i = 0; i < count; i++) {
+                QuadDirection dir = cellBuf.cardinalHint(i);
+                if (dir != null && TopologicalQuadClassifier.isSolidCell(
+                        stream1Scratch, x + dir.normalX(), y + dir.normalY(), z + dir.normalZ())) {
+                    continue;
+                }
+                idxScratch[selCount++] = i;
+            }
+            if (selCount > 0) {
+                Stream1QuadEncoder.encodeCellQuadsInto(
+                        cellBuf, idxScratch, selCount, structuralLattice, emissiveProtect, 0,
+                        true, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+            }
+            return;
+        }
+        // Shell 1: emit cardinal opaque backplate faces facing Shell 0 or conservative rim canopy (VoidHoles == 0).
+        int selCount = 0;
+        for (int i = 0; i < count; i++) {
+            QuadDirection dir = cellBuf.cardinalHint(i);
+            if (dir == null) {
+                continue;
+            }
+            int nx = x + dir.normalX();
+            int ny = y + dir.normalY();
+            int nz = z + dir.normalZ();
+            if (TopologicalQuadClassifier.isSolidCell(stream1Scratch, nx, ny, nz)) {
+                continue;
+            }
+            if (TopologicalQuadClassifier.isCanopyShell0(stream1Scratch, nx, ny, nz)
+                    || TopologicalQuadClassifier.isRimCanopy(stream1Scratch, nx, ny, nz)) {
+                idxScratch[selCount++] = i;
+            }
+        }
+        if (selCount > 0) {
+            Stream1QuadEncoder.encodeCellQuadsInto(
+                    cellBuf, idxScratch, selCount, structuralLattice, emissiveProtect, 1,
+                    true, stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+        }
+    }
+
+    private static void bakeStrictCubeGlass(
+            SubchunkExtractor.SubchunkSource source,
+            Stream1LodConfig cfg,
+            int x, int y, int z, int pIdx,
+            Stream1InputQuadBuffer cellBuf,
+            int[] idxScratch,
+            int[] keyScratch,
+            boolean[] glassFullCube,
+            int[] glassStateHash,
+            boolean[] solidOpaque,
+            boolean structuralLattice,
+            boolean emissiveProtect,
+            Stream1QuadList.Builder stream1Builder) {
+        int count = cellBuf.size();
+        int residentMask = source.residentNeighborMask();
+        int selfHash = glassStateHash[pIdx];
+        int distinctKey = BskSurvivalCodec.encodeMeters(cfg.distinctGlassInnerMeters());
+        int emitCount = 0;
+        for (int i = 0; i < count; i++) {
+            QuadDirection dir = cellBuf.cardinalHint(i);
+            if (dir == null) {
+                idxScratch[emitCount] = i;
+                keyScratch[emitCount] = BskSurvivalCodec.KEY_ALWAYS_KEEP;
+                emitCount++;
+                continue;
+            }
+            boolean unloaded = Stream1BskRules.isBorderFacingUnloadedNeighbor(dir, x, y, z, residentMask);
+            int nIdx = VoxelCoords.paddedIndex(x + dir.normalX(), y + dir.normalY(), z + dir.normalZ());
+            Stream1BskRules.GlassFaceDecision decision = Stream1BskRules.classifyStrictGlassFace(
+                    selfHash,
+                    glassStateHash[nIdx],
+                    glassFullCube[nIdx],
+                    solidOpaque[nIdx],
+                    unloaded);
+            if (decision == Stream1BskRules.GlassFaceDecision.SAME_STATE_STATIC_CULL) {
+                continue;
+            }
+            idxScratch[emitCount] = i;
+            keyScratch[emitCount] = decision == Stream1BskRules.GlassFaceDecision.DISTINCT_INNER_FINITE
+                    ? distinctKey
+                    : BskSurvivalCodec.KEY_ALWAYS_KEEP;
+            emitCount++;
+        }
+        if (emitCount > 0) {
+            Stream1QuadEncoder.encodeCellQuadsWithKeysInto(
+                    cellBuf, idxScratch, keyScratch, emitCount,
+                    structuralLattice, emissiveProtect, true,
+                    stream1Builder, SubchunkExtractor.MAX_STREAM1_QUADS);
+        }
+    }
+
+    private static boolean hasTallCrossQuad(Stream1InputQuadBuffer buf) {
+        int n = buf.size();
+        for (int i = 0; i < n; i++) {
+            float dyU = Math.abs(buf.p1y(i) - buf.p0y(i));
+            float dyV = Math.abs(buf.p3y(i) - buf.p0y(i));
+            if (Math.max(dyU, dyV) >= 0.75f) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static GeneralQuadLayout.GeneralQuad encodeStaticModelQuad(SubchunkExtractor.StaticModelQuad mq) {

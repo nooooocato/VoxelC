@@ -134,7 +134,7 @@ final class ClientFramePipelineAndContextTest {
         SectionCompileHooks hooks = new SectionCompileHooks();
         SkyAndCloudExtractor skyExtractor = new SkyAndCloudExtractor();
         ShaderPipelineManager shaderMgr = new ShaderPipelineManager(
-                StubShaderCompilerBackend::new, System::nanoTime, null, assets::activeLodTable);
+                StubShaderCompilerBackend::new, System::nanoTime, null);
         GpuRenderSession gpuSession = new GpuRenderSession(
                 hooks, skyExtractor, assets, new RenderpearlResolveBridge());
 
@@ -317,7 +317,7 @@ final class ClientFramePipelineAndContextTest {
         SkyAndCloudExtractor skyExtractor = new SkyAndCloudExtractor();
         DynamicFrameCaptureSession capture = new DynamicFrameCaptureSession();
         ShaderPipelineManager shaderMgr = new ShaderPipelineManager(
-                StubShaderCompilerBackend::new, System::nanoTime, null, assets::activeLodTable);
+                StubShaderCompilerBackend::new, System::nanoTime, null);
         GpuRenderSession gpuSession = new GpuRenderSession(
                 hooks, skyExtractor, assets, new RenderpearlResolveBridge());
         gpuSession.registrySync().attachBindlessBackend(noopBindlessBackend());
@@ -394,7 +394,7 @@ final class ClientFramePipelineAndContextTest {
         SkyAndCloudExtractor skyExtractor = new SkyAndCloudExtractor();
         DynamicFrameCaptureSession capture = new DynamicFrameCaptureSession();
         ShaderPipelineManager shaderMgr = new ShaderPipelineManager(
-                StubShaderCompilerBackend::new, System::nanoTime, null, assets::activeLodTable);
+                StubShaderCompilerBackend::new, System::nanoTime, null);
         GpuRenderSession gpuSession = new GpuRenderSession(
                 hooks, skyExtractor, assets, new RenderpearlResolveBridge());
         gpuSession.registrySync().attachBindlessBackend(noopBindlessBackend());
@@ -441,7 +441,7 @@ final class ClientFramePipelineAndContextTest {
         SkyAndCloudExtractor skyExtractor = new SkyAndCloudExtractor();
         DynamicFrameCaptureSession capture = new DynamicFrameCaptureSession();
         ShaderPipelineManager shaderMgr = new ShaderPipelineManager(
-                StubShaderCompilerBackend::new, System::nanoTime, null, assets::activeLodTable);
+                StubShaderCompilerBackend::new, System::nanoTime, null);
         GpuRenderSession gpuSession = new GpuRenderSession(
                 hooks, skyExtractor, assets, new RenderpearlResolveBridge());
 

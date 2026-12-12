@@ -100,8 +100,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<Long, PendingPyramidPage> pendingPyramidPages = new ConcurrentHashMap<>();
     private final java.util.Set<Long> dirtyPyramidPageKeys = ConcurrentHashMap.newKeySet();
-    private static final int PYRAMID_PAGE_BATCH_FLUSH_ENTRIES = 96;
-    private static final long PYRAMID_PAGE_FLUSH_AGE_NANOS = 15_000_000_000L;
+    private static final long PYRAMID_PAGE_QUIESCENT_NANOS = 8_000_000_000L;
     private final java.util.concurrent.atomic.AtomicInteger pendingAsyncLoads =
             new java.util.concurrent.atomic.AtomicInteger();
 
@@ -112,14 +111,14 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         final ConcurrentHashMap<Long, VclodV5Codec.PageNodeEntry> nodes = new ConcurrentHashMap<>();
         final java.util.concurrent.atomic.AtomicInteger dirtyDeltaSinceFlush =
                 new java.util.concurrent.atomic.AtomicInteger();
-        volatile long firstDirtyNanos;
+        volatile long lastMutatedNanos;
         volatile boolean dirty;
 
         PendingPyramidPage(int pageX, int pageZ, VclodRegionScopeState scope, long nowNanos) {
             this.pageX = pageX;
             this.pageZ = pageZ;
             this.scope = scope;
-            this.firstDirtyNanos = nowNanos;
+            this.lastMutatedNanos = nowNanos;
             this.dirty = true;
         }
     }
@@ -316,21 +315,20 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         PendingPyramidPage page = pendingPyramidPages.computeIfAbsent(
                 pageKey, _ -> new PendingPyramidPage(pageX, pageZ, scope, nowNanos));
         page.nodes.put(nodeKey, entry);
+        page.lastMutatedNanos = nowNanos;
         page.dirtyDeltaSinceFlush.incrementAndGet();
-        if (!page.dirty) {
-            page.firstDirtyNanos = nowNanos;
-            page.dirty = true;
-        }
+        page.dirty = true;
         dirtyPyramidPageKeys.add(pageKey);
     }
 
     private void flushDuePyramidPages(long nowNanos, int maxPages, boolean forceAll) {
-        if (dirtyPyramidPageKeys.isEmpty() || closing.get()) {
+        if (dirtyPyramidPageKeys.isEmpty() || closing.get()
+                || (!forceAll && pendingAsyncLoads.get() > 0)) {
             return;
         }
         int flushed = 0;
         for (Long pageKey : dirtyPyramidPageKeys) {
-            if (flushed >= maxPages || closing.get()) {
+            if (flushed >= maxPages || closing.get() || (!forceAll && pendingAsyncLoads.get() > 0)) {
                 break;
             }
             PendingPyramidPage page = pendingPyramidPages.get(pageKey);
@@ -340,8 +338,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
             int delta = page.dirtyDeltaSinceFlush.get();
             boolean due = forceAll
-                    || delta >= PYRAMID_PAGE_BATCH_FLUSH_ENTRIES
-                    || (delta > 0 && (nowNanos - page.firstDirtyNanos) >= PYRAMID_PAGE_FLUSH_AGE_NANOS);
+                    || (delta > 0 && (nowNanos - page.lastMutatedNanos) >= PYRAMID_PAGE_QUIESCENT_NANOS);
             if (!due) {
                 continue;
             }
@@ -350,10 +347,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 break;
             }
             List<VclodV5Codec.PageNodeEntry> snapshot = new ArrayList<>(page.nodes.values());
-            page.dirty = false;
-            page.dirtyDeltaSinceFlush.set(0);
-            page.firstDirtyNanos = nowNanos;
-            dirtyPyramidPageKeys.remove(pageKey);
+            if (page.dirtyDeltaSinceFlush.addAndGet(-delta) <= 0) {
+                page.dirty = false;
+                dirtyPyramidPageKeys.remove(pageKey);
+            }
             try {
                 store.seedLod1PageAndRollupParents(
                         page.pageX, page.pageZ, camChunkX, camChunkZ, snapshot, page.scope.keyLookup);
@@ -678,7 +675,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!ioWorker.submitFlush(() -> {
             try {
                 flushDueRegionsInternal(scope, nowNanos, MAX_ASYNC_DUE_FLUSH_PER_SWEEP);
-                flushDuePyramidPages(nowNanos, 4, false);
+                flushDuePyramidPages(nowNanos, 1, false);
             } finally {
                 dueSweepQueued.set(false);
             }

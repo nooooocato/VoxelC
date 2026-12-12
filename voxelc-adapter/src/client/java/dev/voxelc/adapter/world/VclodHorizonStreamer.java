@@ -645,17 +645,20 @@ public final class VclodHorizonStreamer {
             residency.pruneHorizonColumnsOutsideChebyshev(camCx, camCz, maxFrustumDistance + 2);
             scanOriginCx = camCx;
             scanOriginCz = camCz;
-            // Only reset fast near pointers on continuous flight; keep outer forwardScanRing & scanRing
-            // marching continuously to R_max so far LOD 2 populates and behind-you LOD 1 tails downgrade!
+            boolean turned = hasFwd && (!hasLastForwardDir
+                    || (ufX * lastForwardUnitX + ufZ * lastForwardUnitZ) < FORWARD_TURN_RESET_COS);
+            // Reset near pointers on continuous flight; also reset outer scan pointers when the camera
+            // turns >25 deg or performs a mid-range teleport (>= 6 chunks) so newly faced cached regions
+            // stream immediately instead of waiting for a full radius sweep.
             interiorPreSeedRing = 0;
             interiorPreSeedPerimIdx = 0;
             forwardNearRing = desiredMinRing;
             forwardNearPerimIdx = 0;
-            if (forwardScanRing > maxFrustumDistance) {
+            if (turned || moveDelta >= 6 || forwardScanRing > maxFrustumDistance) {
                 forwardScanRing = desiredMinRing;
                 forwardScanPerimeterIdx = 0;
             }
-            if (scanRing > maxFrustumDistance) {
+            if (moveDelta >= 6 || scanRing > maxFrustumDistance) {
                 scanRing = desiredMinRing;
                 scanPerimeterIdx = 0;
             }
@@ -672,12 +675,20 @@ public final class VclodHorizonStreamer {
             lastForwardUnitX = ufX;
             lastForwardUnitZ = ufZ;
         }
-        if (pendingAsyncRetryRing <= scanRing
+        int furthestScanRing = Math.max(scanRing, Math.max(forwardScanRing, forwardNearRing));
+        if (pendingAsyncRetryRing <= furthestScanRing
                 && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)) {
-            scanRing = Math.max(scanMinRing, pendingAsyncRetryRing);
-            scanPerimeterIdx = 0;
-            if (pendingAsyncRetryRing < forwardScanRing) {
-                forwardScanRing = Math.max(scanMinRing, pendingAsyncRetryRing);
+            int retryTarget = Math.max(scanMinRing, pendingAsyncRetryRing);
+            if (retryTarget <= scanRing) {
+                scanRing = retryTarget;
+                scanPerimeterIdx = 0;
+            }
+            if (retryTarget <= forwardNearRing) {
+                forwardNearRing = retryTarget;
+                forwardNearPerimIdx = 0;
+            }
+            if (retryTarget <= forwardScanRing) {
+                forwardScanRing = retryTarget;
                 forwardScanPerimeterIdx = 0;
             }
             if (pendingAsyncRetryRing < scanMinRing && pendingAsyncRetryRing < interiorPreSeedRing) {

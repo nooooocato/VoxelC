@@ -49,3 +49,4 @@ build/reports/agent-captures/
 build/repro-bundles/
 voxelc-adapter/run/voxelc-automation/
 
+*/.lwjgl/

@@ -1180,7 +1180,7 @@ public final class WorldSectionResidencyTable {
         if (!liveLoaded && targetLod > 0) {
             int curTarget = columnHorizon.reconciledTargetLod[slot] & 0xFF;
             int curLod = columnHorizon.residentLod[slot] & 0xFF;
-            if (curTarget != targetLod && curLod != targetLod) {
+            if (curLod == 0 || (curTarget != targetLod && curLod != targetLod)) {
                 return false;
             }
         }

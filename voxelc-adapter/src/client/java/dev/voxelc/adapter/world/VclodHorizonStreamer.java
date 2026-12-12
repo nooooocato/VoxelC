@@ -836,14 +836,15 @@ public final class VclodHorizonStreamer {
             boolean liveLoaded = liveChunkPredicate.isLiveChunkLoaded(cx, cz);
             int prevHorizonLod = liveLoaded ? 0 : residency.horizonResidentLod(cx, cz);
             byte preferredLod = 0;
-            if (prevHorizonLod >= 1) {
+            if (!liveLoaded) {
                 preferredLod = selectHorizonTargetLod(
-                        cx, cz, prevHorizonLod, clipmapLodManager, clampedMaxLod,
+                        cx, cz, prevHorizonLod >= 1 ? prevHorizonLod : -1,
+                        clipmapLodManager, clampedMaxLod,
                         camX, camZ, leadCamX, leadCamZ, hasVelLead);
                 if (residency.isHorizonColumnReadyOrInFlight(cx, cz, false, preferredLod)) {
                     continue;
                 }
-            } else if (residency.isHorizonColumnReadyOrInFlight(cx, cz, liveLoaded, 0)) {
+            } else if (residency.isHorizonColumnReadyOrInFlight(cx, cz, true, 0)) {
                 continue;
             }
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
@@ -913,7 +914,7 @@ public final class VclodHorizonStreamer {
                 enqueuedMask |= sectionBit(sy);
                 dispatched++;
             }
-            if (!liveLoaded && prevHorizonLod >= 1) {
+            if (!liveLoaded) {
                 long staleMask = residency.horizonResidentMask(cx, cz) & ~(enqueuedMask | residentMask);
                 while (staleMask != 0L) {
                     int bit = Long.numberOfTrailingZeros(staleMask);

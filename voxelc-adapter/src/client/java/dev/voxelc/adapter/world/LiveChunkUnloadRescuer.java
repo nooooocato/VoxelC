@@ -17,8 +17,12 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  */
 public final class LiveChunkUnloadRescuer {
 
-    /** Maximum Render-Thread capture time per frame ({@code 0.30 ms/f}) for unload archive rescue. */
-    public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 300_000L;
+    /**
+     * Maximum Render-Thread capture time per frame ({@code 1.50 ms/f}) for unload archive rescue.
+     * Consumes {@code 0 us} during normal play or pre-baked fly-bys, while giving Spectator-speed
+     * flight enough headroom to rescue 15-25 unarchived chunks/frame without leaving holes.
+     */
+    public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 1_500_000L;
 
     @FunctionalInterface
     interface SectionAirPredicate {
@@ -71,10 +75,10 @@ public final class LiveChunkUnloadRescuer {
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
                 return false;
             }
-            return !diskCache.hasLoadedColumnData(chunkX, chunkZ);
+            return !diskCache.hasLoadedColumnLod1Data(chunkX, chunkZ);
         }
         if (diskCache.hasRegionData(rx, rz) && diskCache.isRegionLoadedInRam(rx, rz)
-                && diskCache.hasLoadedColumnData(chunkX, chunkZ)) {
+                && diskCache.hasLoadedColumnLod1Data(chunkX, chunkZ)) {
             return false;
         }
         return true;
@@ -97,7 +101,15 @@ public final class LiveChunkUnloadRescuer {
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
-        if (!needsArchiveRescue(diskCache, cx, cz) || !hasBudgetRemaining()) {
+        if (!needsArchiveRescue(diskCache, cx, cz)) {
+            int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+            int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+            if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                diskCache.requestAsyncLod1RegionLoad(rx, rz);
+            }
+            return 0;
+        }
+        if (!hasBudgetRemaining() || coordinator.queuedCodecTaskCount() >= TerrainCoordinator.MAX_QUEUED_CODEC_TASKS) {
             return 0;
         }
         if (!CowSectionStreamDriver.isColumnLightReady(level, cx, cz)) {

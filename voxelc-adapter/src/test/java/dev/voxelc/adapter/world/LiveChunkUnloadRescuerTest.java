@@ -82,4 +82,24 @@ final class LiveChunkUnloadRescuerTest {
             assertTrue(rescuer.hasBudgetRemaining());
         }
     }
+
+    @Test
+    void needsArchiveRescueRequiresCanonicalLod1NotHigherLodOnly(@TempDir Path tempDir) {
+        assertTrue(LiveChunkUnloadRescuer.UNLOAD_CAPTURE_BUDGET_NANOS >= 1_500_000L,
+                "Unload rescue budget must provide Spectator fast-flight headroom (>= 1.5 ms/f)");
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            int[] quads = {1, 2};
+            // Store ONLY a non-LOD1 (LOD 2) entry in RAM -> must NOT satisfy canonical LOD 1 rescue check!
+            cache.putEntry(new VclodCodec.RegionEntry(
+                    VclodCodec.packV4SectionKey(2, 4, 2), (byte) 2, (short) 0x7FFF, (byte) 0xF0,
+                    quads, new int[]{0xFFFFFFFF}), 1_000L);
+            assertFalse(cache.hasLoadedColumnLod1Data(2, 2));
+            assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 2, 2),
+                    "Column lacking canonical LOD 1 must still trigger unload archive rescue");
+
+            cache.putEntry(lod1Entry(2, 4, 2), 2_000L);
+            assertTrue(cache.hasLoadedColumnLod1Data(2, 2));
+            assertFalse(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 2, 2));
+        }
+    }
 }

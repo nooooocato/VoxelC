@@ -576,14 +576,14 @@ public final class CowSectionStreamDriver {
                     if (diskCache != null && !s.centerOnlyAir()) {
                         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-                        boolean regionExistsOnDisk = diskCache.hasRegionData(rx, rz);
-                        if (!bypassDiskCache && regionExistsOnDisk && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                        boolean persistedOnDisk = diskCache.hasPersistedRegion(rx, rz);
+                        if (!bypassDiskCache && persistedOnDisk && !diskCache.isRegionLoadedInRam(rx, rz)) {
                             // Never re-bake and dirty an already-persisted region on a read-only fly-by;
                             // load LOD 1 only (never slice L2..L4 super-nodes into RegionRamState!).
                             diskCache.requestAsyncLod1RegionLoad(rx, rz);
                         } else {
                             VclodCodec.RegionEntry existingLod1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
-                            if (bypassDiskCache || !regionExistsOnDisk || existingLod1 == null) {
+                            if (bypassDiskCache || existingLod1 == null) {
                                 scheduleLiveLod1Archive(
                                         coordinator, coordinator.worldEpoch(), vclodKey, bypassDiskCache,
                                         s, assetContext.blockStateDescriptors(), diskCache);
@@ -811,7 +811,7 @@ public final class CowSectionStreamDriver {
                 tierBMacroCardSections.add(sectionKey);
             }
             // Archive canonical 16 m LOD 1 only; LOD 2..4 super-nodes are rolled up automatically on flush.
-            if (needLod1Archive && lod1.quadCount() > 0) {
+            if (needLod1Archive && (lod1.quadCount() > 0 || lod1.macroCards16().length > 0)) {
                 diskCache.putDownsampledSection(
                         sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), System.nanoTime());
             }
@@ -824,6 +824,17 @@ public final class CowSectionStreamDriver {
                         grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
         if (usedTierB[0] && tierBMacroCardSections != null && !downsampled.generalQuads().isEmpty()) {
             tierBMacroCardSections.add(sectionKey);
+        }
+        // Fast-flight Coarse-Before-Fine (targetLod >= 3) must still archive canonical LOD 1 so newly
+        // traversed terrain never turns into permanent holes when the player flies out of live RD.
+        if (diskCache != null && (forceRefreshCache || diskCache.findSectionInRam(sectionKey, (byte) 1) == null)) {
+            MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleLod1ForArchive(
+                    snapshot, assetContext.blockStateDescriptors(),
+                    grassTintArgb, foliageTintArgb, waterTintArgb);
+            if (lod1.quadCount() > 0 || lod1.macroCards16().length > 0) {
+                diskCache.putDownsampledSection(
+                        sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), System.nanoTime());
+            }
         }
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();

@@ -105,10 +105,13 @@ public final class MacroSectionMesher {
         Stream1QuadList generalQuads = proxyCards.cardCount() > 0
                 ? proxyCards.toStream1QuadList(uvLookup)
                 : Stream1QuadList.EMPTY;
+        int[] cardsCopy = proxyCards.cardCount() > 0
+                ? Arrays.copyOf(proxyCards.cards4(), proxyCards.cardCount() * MacroCard16.INT_STRIDE)
+                : new int[0];
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,
                 interner.copyFullPalette(), interner.count(), maxEmit, uniformLight,
-                grid.visibilityMask, generalQuads);
+                grid.visibilityMask, generalQuads, cardsCopy);
     }
 
     private static void emitDirectionSlices(

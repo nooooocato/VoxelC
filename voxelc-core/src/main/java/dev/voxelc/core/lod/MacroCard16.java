@@ -372,8 +372,8 @@ public final class MacroCard16 {
 
         int sky4 = unpackSky4(w3);
         int blk4 = unpackBlk4(w3);
-        int lightByte = (sky4 << 4) | blk4;
-        int packedLight = lightByte | (lightByte << 8);
+        // GeneralQuad packedLight format: low byte = block light [0..240], high byte = sky light [0..240].
+        int packedLight = ((blk4 & 0xF) << 4) | (((sky4 & 0xF) << 4) << 8);
         if (orient >= ORIENT_DIAGONAL_A) {
             int oct16 = Oct16NormalCodec.encodeOct16(0.7071f, 0.0f,
                     orient == ORIENT_DIAGONAL_A ? -0.7071f : 0.7071f);
@@ -392,6 +392,10 @@ public final class MacroCard16 {
                 v1 = uv[3];
             }
         }
+        // Vertical cards have edgeV pointing UP (+Y), whereas Vulkan/MC sprite V=v0 is TOP and V=v1 is BOTTOM.
+        boolean isHorizontalCard = (orient == 2 || orient == 3);
+        float uvOriginV = isHorizontalCard ? v0 : v1;
+        float uvAxisVV = isHorizontalCard ? (v1 - v0) : (v0 - v1);
         float tileScaleU = 1.0f / (float) (1 << unpackTilePitchLog2U(w3));
         float tileScaleV = 1.0f / (float) (1 << unpackTilePitchLog2V(w3));
         int tileSpanU = Math.clamp(Math.round(spanU * tileScaleU), 1, 255);
@@ -402,8 +406,8 @@ public final class MacroCard16 {
         dst.putFloat(ox).putFloat(oy).putFloat(oz).putInt(packedMeta);
         dst.putFloat(ux).putFloat(uy).putFloat(uz).putInt(packedColor);
         dst.putFloat(vx).putFloat(vy).putFloat(vz).putInt(packedLight);
-        dst.putFloat(u0).putFloat(v0).putFloat(u1 - u0).putFloat(0.0f);
-        dst.putFloat(0.0f).putFloat(v1 - v0).putInt(bakedShadeOrAux).putInt(auxFlags);
+        dst.putFloat(u0).putFloat(uvOriginV).putFloat(u1 - u0).putFloat(0.0f);
+        dst.putFloat(0.0f).putFloat(uvAxisVV).putInt(bakedShadeOrAux).putInt(auxFlags);
     }
 
     /** Reads one 80-byte little-endian {@link GeneralQuadLayout.GeneralQuad} from {@code buf} at {@code offset}. */

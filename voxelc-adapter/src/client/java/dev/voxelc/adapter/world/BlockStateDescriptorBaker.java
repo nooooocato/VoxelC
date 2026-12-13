@@ -82,7 +82,8 @@ public final class BlockStateDescriptorBaker {
 
     private BlockStateDescriptorBaker() { }
 
-    private record ProxyMatKey(Block block, Direction.Axis axis, boolean snowy, boolean waterlogged) {
+    private record ProxyMatKey(
+            Block block, Direction.Axis axis, boolean snowy, boolean waterlogged, boolean upperHalf) {
     }
 
     private record ResolvedProxyMats(int topMatId, int sideMatId, int overlayMatId, boolean topTinted, int spriteRgb) {
@@ -469,7 +470,9 @@ public final class BlockStateDescriptorBaker {
                 && Boolean.TRUE.equals(state.getValue(BlockStateProperties.SNOWY));
         boolean waterlogged = state.hasProperty(BlockStateProperties.WATERLOGGED)
                 && Boolean.TRUE.equals(state.getValue(BlockStateProperties.WATERLOGGED));
-        return new ProxyMatKey(block, axis, snowy, waterlogged);
+        boolean upperHalf = state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER;
+        return new ProxyMatKey(block, axis, snowy, waterlogged, upperHalf);
     }
 
     private static BlockState normalizeNonFluidQueryState(BlockState state, Block block) {

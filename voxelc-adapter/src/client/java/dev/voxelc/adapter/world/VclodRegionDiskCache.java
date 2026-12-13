@@ -79,6 +79,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private volatile long resourcePackHash;
     private volatile VclodCodec.MaterialKeyLookup materialKeyLookup = VclodCodec.IDENTITY_KEY_LOOKUP;
     private volatile VclodCodec.MaterialIdResolver materialIdResolver = VclodCodec.IDENTITY_ID_RESOLVER;
+    private volatile MacroVoxelDownsampler.MaterialUvLookup materialUvLookup;
 
     private volatile int camChunkX;
     private volatile int camChunkZ;
@@ -378,6 +379,16 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return (((long) regionX) << 32) | (regionZ & 0xFFFFFFFFL);
     }
 
+    /** Installs the live Tier-A/Tier-B UV lookup used when expanding cached {@code MacroCard16} proxies. */
+    public void setMaterialUvLookup(MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+        this.materialUvLookup = uvLookup;
+    }
+
+    /** Returns the live Tier-A/Tier-B UV lookup, or {@code null} in headless tests. */
+    public MacroVoxelDownsampler.MaterialUvLookup materialUvLookup() {
+        return this.materialUvLookup;
+    }
+
     /** Stages a downsampled macro-section into write-behind coalescing RAM (0 disk I/O). */
     public void putDownsampledSection(
             long sectionKey,
@@ -387,21 +398,26 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             long nowNanos
     ) {
         Objects.requireNonNull(section, "section");
+        int[] cardsCopy = section.macroCards16().length > 0
+                ? java.util.Arrays.copyOf(section.macroCards16(), section.macroCards16().length)
+                : new int[0];
         putEntry(new VclodCodec.RegionEntry(
                 sectionKey,
                 (byte) section.lodLevel(),
                 visibilityMask,
                 uniformLight,
                 section.packedVoxelQuads(),
-                java.util.Arrays.copyOf(section.biomePalette(), section.biomePaletteCount())), nowNanos);
-        if (section.lodLevel() == 1 && section.quadCount() > 0 && !closing.get()) {
-            schedulePyramidLod1SeedAsync(sectionKey, section, visibilityMask, uniformLight);
+                java.util.Arrays.copyOf(section.biomePalette(), section.biomePaletteCount()),
+                cardsCopy), nowNanos);
+        if (section.lodLevel() == 1 && (section.quadCount() > 0 || cardsCopy.length > 0) && !closing.get()) {
+            schedulePyramidLod1SeedAsync(sectionKey, section, cardsCopy, visibilityMask, uniformLight);
         }
     }
 
     private void schedulePyramidLod1SeedAsync(
             long sectionKey,
             MacroVoxelDownsampler.DownsampledSection section,
+            int[] macroCards16,
             short visibilityMask,
             byte uniformLight) {
         int sx = VclodCodec.unpackV4X(sectionKey);
@@ -418,7 +434,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         short maxY = (short) ((sy << 4) + 15);
         VclodV5Codec.PageNodeEntry entry = new VclodV5Codec.PageNodeEntry(
                 nodeKey, (byte) 1, (byte) 0, uniformLight, visibilityMask, minY, maxY,
-                voxelCopy, new int[0], palCopy);
+                voxelCopy, macroCards16, palCopy);
         long nowNanos = System.nanoTime();
         PendingPyramidPage page = pendingPyramidPages.computeIfAbsent(
                 pageKey, _ -> new PendingPyramidPage(pageX, pageZ, scope, nowNanos));
@@ -1105,7 +1121,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int pageX = reg.regionX >> 1;
         int pageZ = reg.regionZ >> 1;
         if (store.hasPage(1, pageX, pageZ)
-                && store.loadPageIntoOffHeapScratch(1, pageX, pageZ, scope.idResolver, null, reusablePyramidOutcome)
+                && store.loadPageIntoOffHeapScratch(
+                        1, pageX, pageZ, scope.idResolver, this.materialUvLookup, reusablePyramidOutcome)
                 && reusablePyramidOutcome.hit()) {
             importShift0PyramidScratchIntoRegion(reg, store.offHeapScratch());
             return;

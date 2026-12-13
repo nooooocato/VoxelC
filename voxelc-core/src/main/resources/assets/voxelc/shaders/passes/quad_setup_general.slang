@@ -36,6 +36,7 @@ groupshared uint g_ActiveGeneralQuadCount;
 //    < 0.0 -> LOD >= 1 macro section (abs(val) = secMinDistEff; bypasses Band-1 R_live clamp)
 groupshared float g_SecMinDistEff;
 groupshared float3 g_SectionOriginCamRel;
+groupshared int2 g_SectionCoordXZ;
 
 void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
 {
@@ -61,6 +62,7 @@ void cullSectionReadOnly(uint groupIdX, uint hiZMode, uint slotCap)
     let nodeShift = getSectionNodeShift(meta);
     let sectionExtent = float(16u << nodeShift);
     g_SectionOriginCamRel = originCamRel;
+    g_SectionCoordXZ = meta.sectionCoord.xz;
     g_GeneralQuadOffset = meta.generalQuadOffset;
 
     let bmin = originCamRel;
@@ -171,9 +173,8 @@ bool processStream1Quad(
             {
                 return false;
             }
-            let dEffSq = blockDistSq * rcp(gain * gain);
             let isShell1 = isGeneralShell1Backplate(gq) || isGeneralShell0Canopy(gq);
-            let h = quadBlockHash01(slot, blockCell);
+            let invGainSq = rcp(gain * gain);
             if (isShell1)
             {
                 // K3b: Shell-1 culls strictly after unscaled holeFill4 (0.85 * R_live) at 0.88 * R_live,
@@ -184,7 +185,7 @@ bool processStream1Quad(
                     return true;
                 }
                 let dMax = min(dBase, rShell1);
-                if (h < invDistSCurve(dEffSq, 0.78 * dMax, dMax))
+                if (quadBlockHash01(slot, blockCell) < invDistSCurve(blockDistSq * invGainSq, 0.78 * dMax, dMax))
                 {
                     return true;
                 }
@@ -194,7 +195,14 @@ bool processStream1Quad(
                 let isProminentBridge = (dSurv == BSK_KEY_PROMINENT_BRIDGE);
                 let dMax = min(dBase, isProminentBridge ? rLive : (0.85 * rLive));
                 let fadeStart = (isProminentBridge ? 0.50 : 0.72) * dMax;
-                if (h < invDistSCurve(dEffSq, fadeStart, dMax))
+                let isCrossFlora = dirHint >= 6u;
+                let evalDistSq = isCrossFlora ? dot(blockCenterCamRel.xz, blockCenterCamRel.xz) : blockDistSq;
+                let h = isCrossFlora
+                    ? cutoutLodHash01(
+                        (uint((g_SectionCoordXZ.x << 4) + blockCell.x) * 73856093u)
+                        ^ (uint((g_SectionCoordXZ.y << 4) + blockCell.z) * 19349663u))
+                    : quadBlockHash01(slot, blockCell);
+                if (h < invDistSCurve(evalDistSq * invGainSq, fadeStart, dMax))
                 {
                     return true;
                 }

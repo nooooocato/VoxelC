@@ -1375,6 +1375,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                 mats.computeResourcePackHash() ^ dev.voxelc.core.lod.VclodCodec.MACRO_GEOMETRY_ABI_SALT,
                 mats::stableKeyForMaterialId,
                 mats::resolveMaterialIdByStableKey);
+        vclodDiskCache.setMaterialUvLookup(
+                (matId, outUv4) -> dev.voxelc.adapter.world.CowSectionStreamDriver.resolveMaterialAtlasUv(
+                        mats, matId, outUv4));
     }
 
     private void onResourceReloadFallback(long atlasViewHandle, long atlasSamplerHandle) {

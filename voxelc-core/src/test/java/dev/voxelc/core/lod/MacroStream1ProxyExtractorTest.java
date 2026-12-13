@@ -296,5 +296,72 @@ final class MacroStream1ProxyExtractorTest {
         float decodedDist = MacroCard16.decodeSurvivalDistMeters(unpackedKey);
         assertTrue(decodedDist >= 620.0f && decodedDist <= 680.0f,
                 "P3 even 650 m survival distance must not clamp at 512 m, got " + decodedDist);
+        // Verify vertical V-flip (uvOriginV=v1, uvAxisVV=v0-v1) and block/sky light packing (sky=15, blk=0).
+        assertEquals(0.5625f, p3Quad.uvOriginV(), 1e-6f, "Vertical MacroCard16 must anchor bottom to v1");
+        assertEquals(-0.0625f, p3Quad.uvAxisVV(), 1e-6f, "Vertical MacroCard16 must sweep V upward from v1 to v0");
+        assertEquals(0, p3Quad.packedLight() & 0xFF, "Daylight MacroCard16 must not bleed skyLight into blockLight");
+        assertEquals(0xF0, (p3Quad.packedLight() >>> 8) & 0xFF, "Daylight skyLight=15 must pack as 0xF0 in high byte");
+    }
+
+    @Test
+    void p3EmitsCrossed1mPairsFull2mTallGrassAndSectionFloorY0MeadowsWithPureTint() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(16);
+        int stone = 1, shortGrass = 2, tallLower = 3, tallUpper = 4;
+        b.set(stone, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 0, 0xFF808080, 0f, 0f);
+        b.set(shortGrass, BlockStateFlagBit.SURFACE_FLORA.mask()
+                        | BlockStateFlagBit.CUTOUT.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.35f, 60, 0, 0xFF334433, 0.7f, 0.5f);
+        b.set(tallLower, BlockStateFlagBit.SURFACE_FLORA.mask()
+                        | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask()
+                        | BlockStateFlagBit.CUTOUT.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.45f, 61, 0, 0xFF334433, 1.0f, 0.5f);
+        b.set(tallUpper, BlockStateFlagBit.SURFACE_FLORA.mask()
+                        | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask()
+                        | BlockStateFlagBit.DOUBLE_PLANT_UPPER.mask()
+                        | BlockStateFlagBit.CUTOUT.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.35f, 62, 0, 0xFF334433, 1.0f, 0.5f);
+        BlockStateDescriptorTable desc = b.build();
+
+        int[] blocks = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        int[] biomes = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(light, (byte) 0xF0);
+        // Solid ground at y = -1 (section below, e.g. Y = 63) so flora sits at section floor y = 0 (Y = 64)!
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                blocks[VoxelSectionSnapshot.index(x, -1, z)] = stone;
+            }
+        }
+        // Place 2-block tall grass at (2, 0..1, 2) and short grass across (4,0,2), (6,0,2), (8,0,2).
+        blocks[VoxelSectionSnapshot.index(2, 0, 2)] = tallLower;
+        blocks[VoxelSectionSnapshot.index(2, 1, 2)] = tallUpper;
+        blocks[VoxelSectionSnapshot.index(4, 0, 2)] = shortGrass;
+        blocks[VoxelSectionSnapshot.index(6, 0, 2)] = shortGrass;
+        blocks[VoxelSectionSnapshot.index(8, 0, 2)] = shortGrass;
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(0, 4, 0, 1L, 1L, false, blocks, light, biomes);
+
+        MacroCellAggregator.MacroCellGridSoa hull1 = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult r1 = MacroStream1ProxyExtractor.extract(
+                1, snap, hull1, desc, 0xFF79C05A, 0xFF59AE30);
+
+        boolean sawDiagA = false, sawDiagB = false, sawTallLower = false, sawTallUpperAtY1 = false;
+        for (int i = 0; i < r1.cardCount(); i++) {
+            int base = i * MacroCard16.INT_STRIDE;
+            int w0 = r1.cards4()[base];
+            int w1 = r1.cards4()[base + 1];
+            int w2 = r1.cards4()[base + 2];
+            int orient = MacroCard16.unpackOrient3(w0);
+            int mat = MacroCard16.unpackRegionMatIdx12(w1);
+            assertEquals(MacroCard16.UNITS_PER_METER, MacroCard16.unpackSpanUQ(w1), "P3 flora must be 1.0 m wide");
+            assertEquals(0x79C05A, MacroCard16.unpackTintRgb24(w2), "Biome-tinted flora must use pure grassTint (no proxyArgb double-mul)");
+            if (orient == MacroCard16.ORIENT_DIAGONAL_A) sawDiagA = true;
+            if (orient == MacroCard16.ORIENT_DIAGONAL_B) sawDiagB = true;
+            if (mat == 61 && MacroCard16.unpackOyQ(w0) == 0) sawTallLower = true;
+            if (mat == 62 && MacroCard16.unpackOyQ(w0) == 4) sawTallUpperAtY1 = true;
+        }
+        assertTrue(sawDiagA && sawDiagB, "P3 flora must emit authentic crossed diagonal A+B pairs");
+        assertTrue(sawTallLower && sawTallUpperAtY1,
+                "2-block tall grass on section floor y=0 must emit both lower (y=0) and upper (y=1) sprites");
     }
 }

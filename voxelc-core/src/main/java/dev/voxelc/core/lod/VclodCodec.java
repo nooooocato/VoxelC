@@ -122,15 +122,27 @@ public final class VclodCodec {
             short visibilityMask,
             byte uniformLight,
             int[] packedVoxelQuads,
-            int[] biomePalette
+            int[] biomePalette,
+            int[] macroCards16
     ) {
         public RegionEntry {
             packedVoxelQuads = packedVoxelQuads != null ? packedVoxelQuads : new int[0];
             biomePalette = biomePalette != null ? biomePalette : new int[0];
+            macroCards16 = macroCards16 != null ? macroCards16 : new int[0];
+        }
+
+        public RegionEntry(
+                long sectionKey,
+                byte lodLevel,
+                short visibilityMask,
+                byte uniformLight,
+                int[] packedVoxelQuads,
+                int[] biomePalette) {
+            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads, biomePalette, new int[0]);
         }
 
         public int rawByteEstimate() {
-            return ENTRY_HEADER_BYTES + packedVoxelQuads.length * 4 + biomePalette.length * 4;
+            return ENTRY_HEADER_BYTES + packedVoxelQuads.length * 4 + biomePalette.length * 4 + macroCards16.length * 4;
         }
     }
 

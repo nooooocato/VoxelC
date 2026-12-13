@@ -68,10 +68,12 @@ public final class MacroVoxelDownsampler {
             int maxEmittedLight,
             byte uniformLight,
             short visibilityMask,
-            Stream1QuadList generalQuads
+            Stream1QuadList generalQuads,
+            int[] macroCards16
     ) {
         public DownsampledSection {
             generalQuads = generalQuads != null ? generalQuads : Stream1QuadList.EMPTY;
+            macroCards16 = macroCards16 != null ? macroCards16 : new int[0];
         }
     }
 

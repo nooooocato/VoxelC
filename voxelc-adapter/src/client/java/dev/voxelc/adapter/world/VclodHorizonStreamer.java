@@ -428,7 +428,7 @@ public final class VclodHorizonStreamer {
                 }
                 VclodCodec.RegionEntry entryToPack = ramCached;
                 java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> packSup =
-                        () -> BackgroundSectionPacker.packVclodEntry(entryToPack);
+                        () -> BackgroundSectionPacker.packVclodEntry(entryToPack, diskCache.materialUvLookup());
                 boundScheduler.submitHorizonJob(
                         nodeKey, entryToPack.lodLevel(), SectionSourceKind.VCLOD_CACHE, 0L, packSup);
                 enqueuedMask |= sectionBit(sy);
@@ -453,7 +453,7 @@ public final class VclodHorizonStreamer {
                 java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> macroSup =
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     VclodCodec.RegionEntry diskHit = diskCache.findSection(vclodKey, targetLod);
-                    return diskHit != null ? BackgroundSectionPacker.packVclodEntry(diskHit)
+                    return diskHit != null ? BackgroundSectionPacker.packVclodEntry(diskHit, diskCache.materialUvLookup())
                             : CowSectionStreamDriver.buildAndCacheMacroPayload(
                                     vclodKey, targetLod, s, assetContext, diskCache);
                 });
@@ -913,7 +913,7 @@ public final class VclodHorizonStreamer {
                     replacedStaleLod0 = true;
                 }
                 java.util.function.Supplier<BackgroundSectionPacker.PackedSectionPayload> packSup =
-                        () -> BackgroundSectionPacker.packVclodEntry(entry);
+                        () -> BackgroundSectionPacker.packVclodEntry(entry, diskCache.materialUvLookup());
                 boundScheduler.submitHorizonJob(
                         liveKey, entry.lodLevel(), sourceKind, 0L, packSup);
                 enqueued++;

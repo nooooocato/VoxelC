@@ -235,12 +235,27 @@ public final class BackgroundSectionPacker {
 
     /** Packs a warm {@code .vclod} region-cache entry into a ready-to-upload {@code LOD >= 1} payload. */
     public static PackedSectionPayload packVclodEntry(VclodCodec.RegionEntry entry) {
+        return packVclodEntry(entry, null);
+    }
+
+    /**
+     * Packs a warm {@code .vclod} region-cache entry into a ready-to-upload {@code LOD >= 1} payload,
+     * expanding any retained {@code MacroCard16} Stream-1 proxies using fresh live Tier-A/Tier-B UVs.
+     */
+    public static PackedSectionPayload packVclodEntry(
+            VclodCodec.RegionEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         Objects.requireNonNull(entry, "entry");
         int[] palette = entry.biomePalette();
+        int[] cards = entry.macroCards16();
+        Stream1QuadList generalQuads = (cards != null && cards.length >= dev.voxelc.core.lod.MacroCard16.INT_STRIDE)
+                ? dev.voxelc.core.lod.MacroCard16.expandToStream1QuadList(
+                        cards, cards.length / dev.voxelc.core.lod.MacroCard16.INT_STRIDE, id -> id, uvLookup)
+                : Stream1QuadList.EMPTY;
         return packMacroWords(
                 entry.lodLevel() & 0xFF,
                 entry.packedVoxelQuads(),
-                Stream1QuadList.EMPTY,
+                generalQuads,
                 palette,
                 palette.length,
                 entry.visibilityMask(),

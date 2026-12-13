@@ -35,7 +35,7 @@ public final class MacroStream1ProxyExtractor {
     /** Maximum {@code MacroCard16} proxies per {@code LOD 2} ({@code n=2}) node. */
     public static final int CAP_LOD2_NODE = 192;
     /** Minimum {@code P3} card count below which isolated clutter specks are dust-culled ({@code P0/P1} exempt). */
-    public static final int P3_DUST_CULL_MIN_CARDS = 4;
+    public static final int P3_DUST_CULL_MIN_CARDS = 6;
     /** Survival distance for odd-pitch {@code P3} crop/flower ribbons ({@code ~380 m}). */
     public static final float P3_ODD_SURVIVAL_METERS = 380.0f;
     /** Survival distance for even-pitch {@code P3} crop/flower ribbons ({@code ~650 m}). */
@@ -140,10 +140,8 @@ public final class MacroStream1ProxyExtractor {
                     boolean isThinPane = isPortal || !BlockStateFlagBit.BLOCKS_MOTION.isSet(flags)
                             || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags);
                     int matId = desc.lodProxyMaterialId(repSid);
-                    int tint = desc.proxyArgb(repSid) & 0x00FFFFFF;
-                    if (tint == 0) {
-                        tint = 0xFFFFFF;
-                    }
+                    // Texture already carries glass/portal color; never double-multiply proxyArgb.
+                    int tint = 0xFFFFFF;
                     int packedL = snapshot.packedLight(x, y, z);
                     int sky = (packedL >>> 4) & 0xF;
                     int blk = Math.max(packedL & 0xF, desc.lightEmission(repSid));
@@ -219,10 +217,8 @@ public final class MacroStream1ProxyExtractor {
                     int matId = desc.sideProxyMaterialId(sid) != 0
                             ? desc.sideProxyMaterialId(sid)
                             : desc.lodProxyMaterialId(sid);
-                    int tint = desc.proxyArgb(sid) & 0x00FFFFFF;
-                    if (tint == 0) {
-                        tint = 0xFFFFFF;
-                    }
+                    // Texture already carries plank/grate color; never double-multiply proxyArgb.
+                    int tint = 0xFFFFFF;
                     int packedL = snapshot.packedLight(x, y, z);
                     int sky = (packedL >>> 4) & 0xF;
                     int blk = packedL & 0xF;
@@ -289,10 +285,10 @@ public final class MacroStream1ProxyExtractor {
                         continue;
                     }
                     int matId = desc.lodProxyMaterialId(sid);
-                    int rawArgb = desc.proxyArgb(sid);
+                    // Multiply only biome foliage tint for tinted stalks/vines; untinted sprites stay 0xFFFFFF.
                     int tint = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
-                            ? MacroVoxelDownsampler.multiplyArgb(rawArgb, foliageTintArgb) & 0x00FFFFFF
-                            : (rawArgb & 0x00FFFFFF);
+                            ? (foliageTintArgb & 0x00FFFFFF)
+                            : 0xFFFFFF;
                     if (tint == 0) {
                         tint = 0xFFFFFF;
                     }
@@ -324,7 +320,12 @@ public final class MacroStream1ProxyExtractor {
         int cellDim = hull.cellDim;  // 2 for LOD 1
         for (int mz = 0; mz < dim; mz++) {
             for (int mx = 0; mx < dim; mx++) {
-                // Find highest resolved Stream-0 hull cell in this 2m column and check for flora above it.
+                boolean evenPitch = ((mx & 1) == 0) && ((mz & 1) == 0);
+                int dSurv8 = evenPitch ? evenDSurv8 : oddDSurv8;
+                int bx = mx * cellDim;
+                int bz = mz * cellDim;
+                // Also inspect y = 0 (e.g., Y = 64 plains resting on Y = 63 ground in section below).
+                emitFloraCrossesAtLevel(snapshot, bx, 0, bz, cellDim, desc, grassTintArgb, dSurv8, true, out);
                 for (int my = 0; my < dim; my++) {
                     int idx = hull.index(mx, my, mz);
                     if (!hull.isSolid(idx) || hull.isFluid(idx) || hull.isCanopy(idx)) {
@@ -336,41 +337,110 @@ public final class MacroStream1ProxyExtractor {
                     if (floraY >= 16) {
                         continue;
                     }
-                    int repSid = findFloraAboveCell(snapshot, mx * cellDim, floraY, mz * cellDim, cellDim, desc);
-                    if (repSid <= 0) {
-                        continue;
-                    }
-                    int flags = desc.flags(repSid);
-                    int matId = desc.lodProxyMaterialId(repSid);
-                    int rawArgb = desc.proxyArgb(repSid);
-                    int tint = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
-                            ? MacroVoxelDownsampler.multiplyArgb(rawArgb, grassTintArgb) & 0x00FFFFFF
-                            : (rawArgb & 0x00FFFFFF);
-                    if (tint == 0) {
-                        tint = 0xFFFFFF;
-                    }
-                    int bx = mx * cellDim;
-                    int bz = mz * cellDim;
-                    int packedL = snapshot.packedLight(bx, floraY, bz);
-                    int sky = (packedL >>> 4) & 0xF;
-                    int blk = packedL & 0xF;
-                    int surfaceOyQ = (hullTopBlockY + 1) * MacroCard16.UNITS_PER_METER;
-                    int spanUQ = cellDim * MacroCard16.UNITS_PER_METER;
-                    int heightQ = BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags) ? 6 : 4;
-                    boolean evenPitch = ((mx & 1) == 0) && ((mz & 1) == 0);
-                    int dSurv8 = evenPitch ? evenDSurv8 : oddDSurv8;
-                    int orient = ((mx + mz) & 1) == 0 ? QuadDirection.SOUTH.dir() : QuadDirection.EAST.dir();
-                    int oxQ = bx * MacroCard16.UNITS_PER_METER + (orient == QuadDirection.EAST.dir() ? cellDim * 2 : 0);
-                    int ozQ = bz * MacroCard16.UNITS_PER_METER + (orient == QuadDirection.SOUTH.dir() ? cellDim * 2 : 0);
-                    int w0 = MacroCard16.packW0(oxQ, surfaceOyQ, ozQ, orient, MacroCard16.BIAS_CROP_LIFT);
-                    int w1 = MacroCard16.packW1(spanUQ, heightQ, matId, GeneralQuadLayout.LAYER_CUTOUT, true, true);
-                    int w2 = MacroCard16.packW2(tint, dSurv8);
-                    int w3 = MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P3_CROP_FLORA,
-                            0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5);
-                    out.add(w0, w1, w2, w3);
+                    emitFloraCrossesAtLevel(snapshot, bx, floraY, bz, cellDim, desc, grassTintArgb, dSurv8, false, out);
                 }
             }
         }
+    }
+
+    private static void emitFloraCrossesAtLevel(
+            VoxelSectionView snapshot, int bx, int floraY, int bz, int cellDim,
+            BlockStateDescriptorTable desc, int grassTintArgb, int dSurv8, boolean requireSolidBelow,
+            CardCollector out) {
+        int found = 0;
+        int firstDx = 0, firstDz = 0, firstSid = 0;
+        int secondDx = 0, secondDz = 0, secondSid = 0;
+        for (int dz = 0; dz < cellDim; dz++) {
+            for (int dx = 0; dx < cellDim; dx++) {
+                int fx = bx + dx;
+                int fz = bz + dz;
+                int sid = snapshot.blockStateId(fx, floraY, fz);
+                if (sid <= 0) {
+                    continue;
+                }
+                int f = desc.flags(sid);
+                if (!BlockStateFlagBit.SURFACE_FLORA.isSet(f) || BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(f)) {
+                    continue;
+                }
+                if (requireSolidBelow) {
+                    int belowSid = snapshot.blockStateId(fx, floraY - 1, fz);
+                    if (belowSid <= 0) {
+                        continue;
+                    }
+                    int bf = desc.flags(belowSid);
+                    if (!BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(bf) || BlockStateFlagBit.FLUID.isSet(bf)) {
+                        continue;
+                    }
+                }
+                found++;
+                if (found == 1) {
+                    firstDx = dx; firstDz = dz; firstSid = sid;
+                } else if (found == 3) {
+                    // Dense 2x2 patch (>= 3 plants): emit a second representative cross so meadows stay lush.
+                    secondDx = dx; secondDz = dz; secondSid = sid;
+                }
+            }
+        }
+        if (found >= 1) {
+            emitSingleFloraCrossPlant(snapshot, bx + firstDx, floraY, bz + firstDz, firstSid,
+                    desc, grassTintArgb, dSurv8, out);
+        }
+        if (found >= 3) {
+            emitSingleFloraCrossPlant(snapshot, bx + secondDx, floraY, bz + secondDz, secondSid,
+                    desc, grassTintArgb, dSurv8, out);
+        }
+    }
+
+    private static void emitSingleFloraCrossPlant(
+            VoxelSectionView snapshot, int fx, int floraY, int fz, int lowerSid,
+            BlockStateDescriptorTable desc, int grassTintArgb, int dSurv8, CardCollector out) {
+        emitCrossCardPair(snapshot, fx, floraY, fz, lowerSid, desc, grassTintArgb, dSurv8, out);
+        // Preserve full 2-block Y height for tall_grass / large_fern / double flowers using the real upper sprite.
+        if (floraY + 1 < 16) {
+            int upperSid = snapshot.blockStateId(fx, floraY + 1, fz);
+            if (upperSid > 0) {
+                int uf = desc.flags(upperSid);
+                if (BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(uf)
+                        || (BlockStateFlagBit.SURFACE_FLORA.isSet(uf)
+                                && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(uf))) {
+                    emitCrossCardPair(snapshot, fx, floraY + 1, fz, upperSid, desc, grassTintArgb, dSurv8, out);
+                }
+            }
+        }
+    }
+
+    private static void emitCrossCardPair(
+            VoxelSectionView snapshot, int fx, int fy, int fz, int sid,
+            BlockStateDescriptorTable desc, int grassTintArgb, int dSurv8, CardCollector out) {
+        int flags = desc.flags(sid);
+        int matId = desc.lodProxyMaterialId(sid);
+        if (matId <= 0) {
+            return;
+        }
+        // Pure biome tint (or 0xFFFFFF for untinted flowers/crops) — never double-multiply proxyArgb!
+        int tint = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
+                ? (grassTintArgb & 0x00FFFFFF)
+                : 0xFFFFFF;
+        if (tint == 0) {
+            tint = 0xFFFFFF;
+        }
+        int packedL = snapshot.packedLight(fx, fy, fz);
+        int sky = (packedL >>> 4) & 0xF;
+        int blk = packedL & 0xF;
+        int oxQ = fx * MacroCard16.UNITS_PER_METER;
+        int oyQ = fy * MacroCard16.UNITS_PER_METER;
+        int ozQ = fz * MacroCard16.UNITS_PER_METER;
+        int spanQ = MacroCard16.UNITS_PER_METER; // Authentic 1.0 m x 1.0 m cross per block!
+        int w1 = MacroCard16.packW1(spanQ, spanQ, matId, GeneralQuadLayout.LAYER_CUTOUT, true, true);
+        int w2 = MacroCard16.packW2(tint, dSurv8);
+        int w3 = MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P3_CROP_FLORA,
+                0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5);
+        // Diagonal A: (fx, fy, fz) -> (fx+1, fy+1, fz+1)
+        out.add(MacroCard16.packW0(oxQ, oyQ, ozQ, MacroCard16.ORIENT_DIAGONAL_A, MacroCard16.BIAS_CROP_LIFT),
+                w1, w2, w3);
+        // Diagonal B: (fx, fy, fz+1) -> (fx+1, fy+1, fz) — crosses Diagonal A at exact block center!
+        out.add(MacroCard16.packW0(oxQ, oyQ, ozQ + spanQ, MacroCard16.ORIENT_DIAGONAL_B, MacroCard16.BIAS_CROP_LIFT),
+                w1, w2, w3);
     }
 
     private static void applyP3DustCullOnly(CardCollector col) {
@@ -533,23 +603,6 @@ public final class MacroStream1ProxyExtractor {
         if (mx + 1 < dim && hull.isSolid(hull.index(mx + 1, my, mz))) return QuadDirection.WEST.dir();
         if (mz > 0 && hull.isSolid(hull.index(mx, my, mz - 1))) return QuadDirection.SOUTH.dir();
         return QuadDirection.NORTH.dir();
-    }
-
-    private static int findFloraAboveCell(
-            VoxelSectionView snapshot, int bx, int y, int bz, int cellDim, BlockStateDescriptorTable desc) {
-        for (int dz = 0; dz < cellDim; dz++) {
-            for (int dx = 0; dx < cellDim; dx++) {
-                int sid = snapshot.blockStateId(bx + dx, y, bz + dz);
-                if (sid <= 0) {
-                    continue;
-                }
-                int f = desc.flags(sid);
-                if (BlockStateFlagBit.SURFACE_FLORA.isSet(f) && !BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(f)) {
-                    return sid;
-                }
-            }
-        }
-        return 0;
     }
 
     private static final class CardCollector {

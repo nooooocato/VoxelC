@@ -401,4 +401,49 @@ final class VclodV5CodecTest {
         }
         assertTrue(sawCleanSolidShore, "Expected rolled-up shoreline grass UP quad at (0, 3, 0)");
     }
+
+    @Test
+    void encodeRawPageKeepsFloraSplatInTerrainQuantDomainAndDecodeDropsZeroMatCards() {
+        // Two flora-splat colors with covAlpha=0x80 that differ in 5-5-5 terrain RGB (r5=15 vs 14)
+        // but COLLIDE in 4-4-4 water quantization (r4=7 vs 7).
+        int floraArgbA = 0x8078C058;
+        int floraArgbB = 0x8070C058;
+        QuadData floraA = new QuadData(0, 0, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 12, false, 1, true, 0);
+        QuadData floraB = new QuadData(1, 0, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 12, false, 2, true, 0);
+        // Include one MacroCard16 whose MaterialKey will resolve to 0 (missing in switched resource pack).
+        int cardW0 = MacroCard16.packW0(4, 4, 4, MacroCard16.ORIENT_DIAGONAL_A, MacroCard16.BIAS_NONE);
+        int cardW1 = MacroCard16.packW1(4, 16, 99, dev.voxelc.core.layout.GeneralQuadLayout.LAYER_CUTOUT, true, true);
+        int cardW2 = MacroCard16.packW2(0xFFFFFF, 0xFF);
+        int cardW3 = MacroCard16.packW3(15, 0, 0, 0, 0, MacroCard16.PRIO_P2_BAMBOO_VINE, 0, false, false, 1);
+
+        VclodV5Codec.PageNodeEntry node = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 4, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
+                new int[]{floraA.packWord0(), floraA.packWord1(), floraB.packWord0(), floraB.packWord1()},
+                new int[]{cardW0, cardW1, cardW2, cardW3},
+                new int[]{0xFFFFFFFF, floraArgbA, floraArgbB});
+
+        VclodCodec.ReusableByteBuffer buf = new VclodCodec.ReusableByteBuffer(4096);
+        int rawLen = VclodV5Codec.encodeRawPage(List.of(node), VclodCodec.IDENTITY_KEY_LOOKUP, buf);
+
+        ByteBuffer rawDirect = ByteBuffer.allocateDirect(rawLen).order(ByteOrder.LITTLE_ENDIAN);
+        rawDirect.put(buf.array(), 0, rawLen).flip();
+
+        VclodV5Codec.DecodedPage decoded = VclodV5Codec.decodeRawPage(
+                rawDirect, 0, rawLen, 1, VclodCodec.IDENTITY_ID_RESOLVER);
+        VclodV5Codec.PageNodeEntry out = decoded.nodes().get(0);
+        QuadData outA = QuadData.unpack(out.packedVoxelQuads()[0], out.packedVoxelQuads()[1]);
+        QuadData outB = QuadData.unpack(out.packedVoxelQuads()[2], out.packedVoxelQuads()[3]);
+        assertTrue(outA.biomeColorIdx() != outB.biomeColorIdx(),
+                "FLAG_FLORA_SPLAT entries must use 5-5-5 terrain quantization, NOT 4-4-4 water quantization");
+
+        // Off-heap decode where mat 99 resolves to 0 must cleanly drop the sentinel card (0 GeneralQuads).
+        VclodV5Codec.OffHeapPageDecodeScratch scratch = new VclodV5Codec.OffHeapPageDecodeScratch(4096, 4096);
+        VclodV5Codec.decodeRawPageIntoOffHeap(
+                rawDirect, 0, rawLen, 1,
+                key -> "mat:99".equals(key.spriteKey()) ? 0 : VclodCodec.IDENTITY_ID_RESOLVER.resolveMaterialId(key),
+                null, scratch);
+        assertEquals(0, scratch.entryGeneralQuadCount(0),
+                "Decoded MacroCard16 whose MaterialKey resolves to 0 must be dropped instead of emitting missingno");
+    }
 }

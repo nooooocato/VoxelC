@@ -549,11 +549,14 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         TierATextureCoordinator tierACoord = this.tierATextureCoordinator;
         if (tierACoord != null) {
-            tierACoord.drainAndPromoteAtStage0(
+            int promoted = tierACoord.drainAndPromoteAtStage0(
                     frameIndex, 64,
                     assetContext.blockMaterials(),
                     gpuSession.registrySync().macroMaskRegistry(),
                     gpuSession.registrySync().dynamicAnimRegistry());
+            if (promoted > 0) {
+                gpuSession.onTierAMaterialsPromoted();
+            }
             tierACoord.advanceAnimations(elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());
         }
 

@@ -187,6 +187,10 @@ final class Band1OpticalConvergenceContractTest {
         assertTrue(blitVoxel.contains("smoothstep(24.0, 64.0,")
                         && blitVoxel.contains("decodeFrameLodFocalGain("),
                 "K3c: blit_voxel wTop must be gated by (sectionLod > 0u) & smoothstep(24, 64, dist / lodFocalGain)");
+        assertFalse(blitVoxel.contains("biomeRgba.rgb * microContrast"),
+                "blit_voxel isFloraSplat must preserve underlying ground texture detail instead of flat solid-color overwrite");
+        assertTrue(blitVoxel.contains("texDetail"),
+                "blit_voxel isFloraSplat must compute texture-preserving texDetail modulation");
 
         CompiledArtifact blitVoxelSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

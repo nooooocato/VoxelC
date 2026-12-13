@@ -446,6 +446,9 @@ public final class MacroCard16 {
             int w0 = cards4[base], w1 = cards4[base + 1], w2 = cards4[base + 2], w3 = cards4[base + 3];
             int regionMat = unpackRegionMatIdx12(w1);
             int runtimeMat = regionMatToRuntimeMat != null ? regionMatToRuntimeMat.applyAsInt(regionMat) : regionMat;
+            if (runtimeMat <= 0) {
+                continue;
+            }
             tmp.clear();
             expandCardToGeneralQuadBuffer(w0, w1, w2, w3, runtimeMat, uvLookup, uvScratch, tmp);
             builder.add(readGeneralQuad(tmp, 0));

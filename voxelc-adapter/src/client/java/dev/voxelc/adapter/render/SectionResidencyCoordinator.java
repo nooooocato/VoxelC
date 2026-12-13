@@ -407,6 +407,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         radialHorizonStreamer.onLiveChunkUnloaded(chunkX, chunkZ);
     }
 
+    void onTierAMaterialsPromoted() {
+        radialHorizonStreamer.onTierAMaterialsPromoted();
+    }
+
     boolean drainAndUploadSections(
             VmaVulkanRuntime runtime,
             TerrainCoordinator coordinator,

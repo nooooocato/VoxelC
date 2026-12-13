@@ -484,4 +484,64 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Post-eviction self-healed coverage");
         }
     }
+
+    @Test
+    void tierAPromotionRefreshesResidentTierBMacroCardTiles(@TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_radial_tiera__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, 0, 0);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        boolean[] promotedToTierA = {false};
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            cache.setMaterialUvLookup((matId, outUv4) -> {
+                if (promotedToTierA[0]) {
+                    outUv4[0] = 0.0f; outUv4[1] = 0.0f; outUv4[2] = 1.0f; outUv4[3] = 1.0f;
+                } else {
+                    outUv4[0] = 0.25f; outUv4[1] = 0.50f; outUv4[2] = 0.3125f; outUv4[3] = 0.5625f;
+                }
+                return true;
+            });
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 128.0f, 256.0f, 384.0f, 960.0f};
+            long frame = 1L;
+            for (int step = 0; step < 40; step++) {
+                int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 24, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                    break;
+                }
+            }
+            // Locate the resident LOD 1 section at (0, 4, 0) carrying SAMPLE_CARDS.
+            int slotBefore = arena.findSectionSlot(0, 4, 0);
+            assertTrue(slotBefore >= 0, "Expected resident LOD 1 section (0, 4, 0)");
+            var metaBefore = arena.sectionMetaAtSlot(slotBefore);
+            assertTrue(metaBefore.generalQuadCount() > 0, "Expected MacroCard16 GeneralQuad in LOD 1 section");
+            ByteBuffer gqPool = backend.poolBuffer(dev.voxelc.core.arena.ArenaPoolId.STATIC_GENERAL_QUAD);
+            var qBefore = MacroCard16.readGeneralQuad(
+                    gqPool, metaBefore.generalQuadOffset() * dev.voxelc.core.layout.GeneralQuadLayout.BYTE_SIZE);
+            assertEquals(0.25f, qBefore.uvOriginU(), 1e-6f, "Initial Tier-B card must use atlas sub-rect u0=0.25");
+
+            // Promote materials to Tier-A and notify the streamer.
+            promotedToTierA[0] = true;
+            streamer.onTierAMaterialsPromoted();
+            for (int step = 0; step < 10; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 24, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            int slotAfter = arena.findSectionSlot(0, 4, 0);
+            assertTrue(slotAfter >= 0);
+            var metaAfter = arena.sectionMetaAtSlot(slotAfter);
+            assertTrue(metaAfter.generalQuadCount() > 0);
+            var qAfter = MacroCard16.readGeneralQuad(
+                    gqPool, metaAfter.generalQuadOffset() * dev.voxelc.core.layout.GeneralQuadLayout.BYTE_SIZE);
+            assertEquals(0.0f, qAfter.uvOriginU(), 1e-6f,
+                    "After Tier-A promotion, resident LOD 1/2 MacroCard16 tiles must refresh to sprite-local u0=0.0");
+            assertEquals(1.0f, qAfter.uvAxisUU(), 1e-6f,
+                    "After Tier-A promotion, resident LOD 1/2 MacroCard16 tiles must refresh to sprite-local span 1.0");
+        }
+    }
 }

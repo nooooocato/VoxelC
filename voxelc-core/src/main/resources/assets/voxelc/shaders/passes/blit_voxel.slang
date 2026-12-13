@@ -343,8 +343,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         }
         if (isFloraSplat)
         {
-            // Detail-preserving micro-contrast flora/overlay top-splat blend (K3c):
-            // biomeRgba.rgb carries real meanLuma-baked surface/flora albedo; biomeRgba.a holds coverage w in [0, 0.75].
+            // Texture-preserving flora/overlay top-splat modulation (K3c):
+            // Keep full underlying ground texture detail at all view angles (no flat solid-color
+            // overwrite from sky views) while subtly shifting tint/contrast toward biomeRgba.rgb.
             let distSq = dot(camRelPos, camRelPos);
             let invDist = rsqrt(max(distSq, 1.0e-6));
             let dEff = (distSq * invDist) * rcp(max(decodeFrameLodFocalGain(uFrame), 1.0e-2));
@@ -354,11 +355,12 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let wDist = smoothstep(wDistStart, wDistEnd, dEff);
             let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist)
                 * smoothstep(24.0, 64.0, dEff);
-            let texLuma = dot(albedo, float3(0.2126, 0.7152, 0.0722));
-            let microContrast = clamp(0.70 + 0.55 * texLuma, 0.75, 1.25);
+            let texLuma = max(dot(albedo, float3(0.2126, 0.7152, 0.0722)), 0.08);
+            let texDetail = clamp(albedo * rcp(texLuma), 0.65, 1.35) * clamp(texLuma * 1.45, 0.35, 1.15);
             let baseTinted = select(matTintType != TINT_NONE, albedo * biomeRgba.rgb, albedo);
-            let blendW = max(wDist, wTop) * biomeRgba.a;
-            albedo = lerp(baseTinted, biomeRgba.rgb * microContrast, blendW);
+            let texturedFlora = biomeRgba.rgb * texDetail;
+            let blendW = max(wDist, wTop) * biomeRgba.a * select(matTintType != TINT_NONE, 0.25, 0.55);
+            albedo = lerp(baseTinted, texturedFlora, blendW);
         }
         else if ((matTintType == TINT_GRASS_SIDE) & (matOverlayMatId != 0u))
         {

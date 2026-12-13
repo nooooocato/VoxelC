@@ -669,7 +669,7 @@ public final class MacroCellAggregator {
                 avgH = Math.max(avgH, 1.0f);
             }
             acc.addFlora(colIdx, BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(flags),
-                    tinted ? MacroVoxelDownsampler.multiplyArgb(rawArgb, grassTintArgb) : rawArgb,
+                    tinted ? normalizeTintedFloraRgb(rawArgb, grassTintArgb) : rawArgb,
                     descriptors.floraTopCoverage(sid), avgH);
         } else if (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f) {
             boolean isStructure = BlockStateFlagBit.STRUCTURE.isSet(flags);
@@ -757,7 +757,7 @@ public final class MacroCellAggregator {
                         : descriptors.floraAvgHeightBlocks(sid);
                 acc.addFlora(i, BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(flags),
                         BlockStateFlagBit.BIOME_TINTED.isSet(flags)
-                                ? MacroVoxelDownsampler.multiplyArgb(argb, grassTintArgb) : argb,
+                                ? normalizeTintedFloraRgb(argb, grassTintArgb) : argb,
                         descriptors.floraTopCoverage(sid), carryH);
             }
         }
@@ -961,6 +961,24 @@ public final class MacroCellAggregator {
             return Math.clamp(dropBlocks, 0, 15);
         }
         return QuadData.packTopDrop4(Math.clamp(dropBlocks, 0, 7), fluidInset);
+    }
+
+    /**
+     * Converts a biome-tinted greyscale flora sprite mean ({@code ~0x93} luma) into tint space
+     * relative to {@code grassTintArgb} so GPU multiplication by {@code grass_block_top} texture
+     * ({@code ~0.58} luma) never double-darkens splatted meadows into dark blotches.
+     */
+    static int normalizeTintedFloraRgb(int rawSpriteArgb, int grassTintArgb) {
+        int r = (rawSpriteArgb >>> 16) & 0xFF;
+        int g = (rawSpriteArgb >>> 8) & 0xFF;
+        int b = rawSpriteArgb & 0xFF;
+        double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        double scale = Math.clamp(242.0 / Math.max(38.0, luma), 0.90, 1.75);
+        int normSprite = packRgb(
+                (int) Math.round(r * scale),
+                (int) Math.round(g * scale),
+                (int) Math.round(b * scale));
+        return MacroVoxelDownsampler.multiplyArgb(normSprite, grassTintArgb);
     }
 
     static int packRgb(int r, int g, int b) {

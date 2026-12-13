@@ -1175,6 +1175,34 @@ final class ClipmapLodAndDownsamplerTest {
                 "LOD 2 submerged seafloor section must retain UP seafloor quads beneath water (got quadCount=" + lod2.quadCount() + ")");
     }
 
+    @Test
+    void tintedShortGrassOnGrassBlockDoesNotDoubleDarkenTopColor() {
+        int grassId = 1;
+        int shortGrassId = 2;
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(4);
+        b.set(grassId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()
+                        | BlockStateFlagBit.BIOME_TINTED.mask() | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask(),
+                0, 0, 1.0f, 15, 16, 0xFF939293, 0f, 0f);
+        // Matches real BakeDictionary.bin greyscale short_grass sprite luminance (0xcc939293, ~57% luma).
+        b.set(shortGrassId, BlockStateFlagBit.SURFACE_FLORA.mask()
+                        | BlockStateFlagBit.CUTOUT.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.35f, 60, 60, 0xCC939293, 0.50f, 0.70f);
+        BlockStateDescriptorTable table = b.build();
+
+        int grassTint = 0xFF79C05A; // R=121, G=192, B=90
+        int[] grassCell = {grassId, grassId, grassId, grassId, shortGrassId, shortGrassId, shortGrassId, shortGrassId};
+        MacroVoxelDownsampler.MacroCell floraCell = MacroCellAggregator.downsampleCell(
+                grassCell, null, 2, 1, table, grassTint, 0xFF59AE30, 0xFF3F76E4);
+        assertTrue(floraCell.floraSplatted());
+        int alpha = (floraCell.topArgb() >>> 24) & 0xFF;
+        assertTrue(alpha >= 20 && alpha <= 191, "Flora coverage alpha must stay in [20..191], got " + alpha);
+        int topG = (floraCell.topArgb() >>> 8) & 0xFF;
+        int tintG = (grassTint >>> 8) & 0xFF;
+        assertTrue(topG >= Math.round(tintG * 0.85f),
+                "Biome-tinted short_grass on grass_block must stay in tint space without 0.57x double-darkening (topG="
+                        + topG + ", tintG=" + tintG + ")");
+    }
+
     private static byte[] wrapRawAsValidArchive(byte[] raw) {
         byte[] out = new byte[VclodCodec.HEADER_BYTES + raw.length];
         VclodCodec.writeHeader(out, 0, 0L, 1, raw.length, VclodCodec.contentCrc32(raw));

@@ -345,8 +345,9 @@ public final class BlockMaterialRegistry {
             }
             skArr[id] = stableKey;
         }
+        boolean isCutout = blockProfiles.resolve(key.state()).renderLayer() == GeneralQuadLayout.LAYER_CUTOUT;
         notifyVariantSpritesIngestion(
-                id, MaterialTable.expandedVariantCounts(resolved.variants()), resolved.variantSprites());
+                id, MaterialTable.expandedVariantCounts(resolved.variants()), resolved.variantSprites(), isCutout);
         return id;
     }
 
@@ -423,6 +424,11 @@ public final class BlockMaterialRegistry {
 
     void notifyVariantSpritesIngestion(
             int materialId, int[] expandedCounts, List<TextureAtlasSprite> variantSprites) {
+        notifyVariantSpritesIngestion(materialId, expandedCounts, variantSprites, false);
+    }
+
+    void notifyVariantSpritesIngestion(
+            int materialId, int[] expandedCounts, List<TextureAtlasSprite> variantSprites, boolean isCutout) {
         SpriteIngestionListener listener = this.spriteIngestionListener;
         if (listener == null || variantSprites == null || variantSprites.isEmpty() || materialId <= 0) {
             return;
@@ -442,7 +448,7 @@ public final class BlockMaterialRegistry {
         Map<String, int[]> grouped = groupExpandedVariantIndices(
                 entry.variantOffset(), entry.variantCount(), expandedCounts, spriteNames);
         for (Map.Entry<String, int[]> group : grouped.entrySet()) {
-            listener.onMaterialSpriteResolved(spriteByName.get(group.getKey()), materialId, group.getValue(), false);
+            listener.onMaterialSpriteResolved(spriteByName.get(group.getKey()), materialId, group.getValue(), isCutout);
         }
     }
 
@@ -928,6 +934,27 @@ public final class BlockMaterialRegistry {
                 }
             }
         }
+        if (firstTinted == null && firstUntinted == null) {
+            for (Direction fallbackDir : Direction.values()) {
+                if (fallbackDir == mcDir) {
+                    continue;
+                }
+                for (BlockStateModelPart part : parts) {
+                    for (BakedQuad q : part.getQuads(fallbackDir)) {
+                        if (q.materialInfo().isTinted()) {
+                            if (firstTinted == null && isValidTint.test(q.materialInfo().tintIndex())) {
+                                firstTinted = q;
+                            }
+                        } else if (firstUntinted == null) {
+                            firstUntinted = q;
+                        }
+                    }
+                }
+                if (firstTinted != null || firstUntinted != null) {
+                    break;
+                }
+            }
+        }
         if (firstTinted == null) {
             return DetectedFaceTint.NONE;
         }
@@ -1000,6 +1027,24 @@ public final class BlockMaterialRegistry {
                 }
                 if (fallback == null) {
                     fallback = q;
+                }
+            }
+        }
+        if (fallback != null) {
+            return fallback;
+        }
+        for (Direction fallbackDir : Direction.values()) {
+            if (fallbackDir == mcDir) {
+                continue;
+            }
+            for (BlockStateModelPart part : parts) {
+                for (BakedQuad q : part.getQuads(fallbackDir)) {
+                    if (!preferUntinted || !q.materialInfo().isTinted()) {
+                        return q;
+                    }
+                    if (fallback == null) {
+                        fallback = q;
+                    }
                 }
             }
         }

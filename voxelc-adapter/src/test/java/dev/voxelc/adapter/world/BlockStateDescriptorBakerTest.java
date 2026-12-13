@@ -158,4 +158,51 @@ final class BlockStateDescriptorBakerTest {
         assertTrue(table.hasFlag(tallGrassUpperId, BlockStateFlagBit.DOUBLE_PLANT_UPPER),
                 "Upper half of DoublePlantBlock must carry DOUBLE_PLANT_UPPER for single-column dedup");
     }
+
+    @Test
+    void surfaceFloraAndVerticalColumnSugarCaneResolveNonZeroProxyMaterials() {
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        BlockStateDescriptorTable table = BlockStateDescriptorBaker.bakeFromRegistry(
+                assets.blockMaterials(), null, assets.activeStream1LodConfig(), assets.blockStateLookups());
+
+        int shortGrassId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SHORT_GRASS.defaultBlockState());
+        assertTrue(table.hasFlag(shortGrassId, BlockStateFlagBit.SURFACE_FLORA));
+        assertTrue(table.lodProxyMaterialId(shortGrassId) > 0,
+                "SHORT_GRASS must resolve a non-zero proxy material ID so LOD 1 P3 flora cards emit");
+        assertEquals(table.lodProxyMaterialId(shortGrassId), table.sideProxyMaterialId(shortGrassId),
+                "Pure SURFACE_FLORA should reuse topMatId for sideMatId to keep MaterialTable compact");
+
+        int tallLowerId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.TALL_GRASS.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.DoublePlantBlock.HALF,
+                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER));
+        int tallUpperId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.TALL_GRASS.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.DoublePlantBlock.HALF,
+                        net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        assertTrue(table.lodProxyMaterialId(tallLowerId) > 0, "TALL_GRASS[lower] must have non-zero matId");
+        assertTrue(table.lodProxyMaterialId(tallUpperId) > 0, "TALL_GRASS[upper] must have non-zero matId");
+        assertTrue(table.lodProxyMaterialId(tallLowerId) != table.lodProxyMaterialId(tallUpperId),
+                "TALL_GRASS lower and upper halves must resolve distinct proxy material entries");
+
+        int poppyId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.POPPY.defaultBlockState());
+        assertTrue(table.lodProxyMaterialId(poppyId) > 0, "POPPY must resolve a non-zero proxy material ID");
+
+        int wheatAge0Id = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE, 0));
+        int wheatAge7Id = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE, 7));
+        assertTrue(table.lodProxyMaterialId(wheatAge0Id) > 0 && table.lodProxyMaterialId(wheatAge7Id) > 0,
+                "WHEAT stages must resolve non-zero proxy material IDs");
+        assertTrue(table.lodProxyMaterialId(wheatAge0Id) != table.lodProxyMaterialId(wheatAge7Id),
+                "Mature WHEAT[age=7] must resolve its own proxy material distinct from seedling age=0");
+
+        int sugarCaneId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SUGAR_CANE.defaultBlockState());
+        assertTrue(table.hasFlag(sugarCaneId, BlockStateFlagBit.VERTICAL_COLUMN),
+                "SUGAR_CANE must be classified as VERTICAL_COLUMN");
+        assertFalse(table.hasFlag(sugarCaneId, BlockStateFlagBit.SURFACE_FLORA),
+                "VERTICAL_COLUMN SUGAR_CANE must not fall into the SURFACE_FLORA catch-all");
+        assertTrue(table.lodProxyMaterialId(sugarCaneId) > 0,
+                "SUGAR_CANE must resolve a non-zero proxy material ID so LOD 1/2 P2 cards never emit missingno");
+    }
 }

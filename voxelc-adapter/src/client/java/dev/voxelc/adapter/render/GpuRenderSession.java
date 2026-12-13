@@ -498,6 +498,10 @@ public final class GpuRenderSession implements AutoCloseable {
         sectionResidency.onRadialLiveChunkUnloaded(chunkX, chunkZ);
     }
 
+    void onTierAMaterialsPromoted() {
+        sectionResidency.onTierAMaterialsPromoted();
+    }
+
     /**
      * Executes the full 11-pass compute pipeline, copies {@code overlayColor}/{@code overlayDepth}
      * into Renderpearl's resolve targets if needed, and draws the fullscreen resolve pass onto

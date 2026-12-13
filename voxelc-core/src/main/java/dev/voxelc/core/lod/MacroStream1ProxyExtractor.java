@@ -140,6 +140,9 @@ public final class MacroStream1ProxyExtractor {
                     boolean isThinPane = isPortal || !BlockStateFlagBit.BLOCKS_MOTION.isSet(flags)
                             || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags);
                     int matId = desc.lodProxyMaterialId(repSid);
+                    if (matId <= 0) {
+                        continue;
+                    }
                     // Texture already carries glass/portal color; never double-multiply proxyArgb.
                     int tint = 0xFFFFFF;
                     int packedL = snapshot.packedLight(x, y, z);
@@ -217,6 +220,9 @@ public final class MacroStream1ProxyExtractor {
                     int matId = desc.sideProxyMaterialId(sid) != 0
                             ? desc.sideProxyMaterialId(sid)
                             : desc.lodProxyMaterialId(sid);
+                    if (matId <= 0) {
+                        continue;
+                    }
                     // Texture already carries plank/grate color; never double-multiply proxyArgb.
                     int tint = 0xFFFFFF;
                     int packedL = snapshot.packedLight(x, y, z);
@@ -284,7 +290,12 @@ public final class MacroStream1ProxyExtractor {
                     if (isBuriedInsideResolvedSolidHull(hull, x, runStart, z)) {
                         continue;
                     }
-                    int matId = desc.lodProxyMaterialId(sid);
+                    int matId = desc.sideProxyMaterialId(sid) != 0
+                            ? desc.sideProxyMaterialId(sid)
+                            : desc.lodProxyMaterialId(sid);
+                    if (matId <= 0) {
+                        continue;
+                    }
                     // Multiply only biome foliage tint for tinted stalks/vines; untinted sprites stay 0xFFFFFF.
                     int tint = BlockStateFlagBit.BIOME_TINTED.isSet(flags)
                             ? (foliageTintArgb & 0x00FFFFFF)

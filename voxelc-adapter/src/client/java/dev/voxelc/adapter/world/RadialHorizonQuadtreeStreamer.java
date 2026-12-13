@@ -70,6 +70,8 @@ public final class RadialHorizonQuadtreeStreamer {
         long[] residentNodeKeys = EMPTY_LONGS;
         TileNode[] children;
         boolean needsLod1Reconcile;
+        boolean usedTierBCardUv;
+        boolean needsTierBCardRefresh;
         boolean zoomBoosted;
         short minWorldY = -64;
         short maxWorldY = 320;
@@ -156,6 +158,29 @@ public final class RadialHorizonQuadtreeStreamer {
     /** Returns the number of active {@code 256 m} quadtree roots currently tracked within the horizon. */
     public int activeRootCount() {
         return activeRoots.size();
+    }
+
+    /** Marks resident {@code LOD 1..2} tiles that expanded Tier-B card UVs for Tier-A re-expansion. */
+    public void onTierAMaterialsPromoted() {
+        for (TileNode root : activeRoots.values()) {
+            markTierBCardTilesRecursive(root);
+        }
+    }
+
+    private static void markTierBCardTilesRecursive(TileNode tile) {
+        if (tile == null) {
+            return;
+        }
+        if (tile.state == TileState.SPLIT && tile.children != null) {
+            for (TileNode c : tile.children) {
+                markTierBCardTilesRecursive(c);
+            }
+            return;
+        }
+        if (tile.usedTierBCardUv && (tile.state == TileState.RESIDENT_LOD1
+                || (tile.state == TileState.RESIDENT_SUPER && tile.level <= 2))) {
+            tile.needsTierBCardRefresh = true;
+        }
     }
 
     /**
@@ -713,7 +738,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return;
         }
         if (tile.state == TileState.RESIDENT_LOD1) {
-            if (tile.needsLod1Reconcile) {
+            if (tile.needsLod1Reconcile || tile.needsTierBCardRefresh) {
                 out.add(new TileCandidate(tile, distSq, lod0Overlap));
             }
             return;
@@ -733,6 +758,9 @@ public final class RadialHorizonQuadtreeStreamer {
                     || (tile.level == 3 && diskCache.hasRegionData(tile.tx, tile.tz))) {
                 out.add(new TileCandidate(tile, distSq, lod0Overlap));
             }
+        } else if (tile.needsTierBCardRefresh && tile.level <= 2
+                && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
+            out.add(new TileCandidate(tile, distSq, lod0Overlap));
         }
     }
 
@@ -760,10 +788,11 @@ public final class RadialHorizonQuadtreeStreamer {
         int desired = Math.min(radialDesired, zoomDesired);
         boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
 
-        if (tile.state == TileState.RESIDENT_LOD1 && tile.needsLod1Reconcile) {
+        if (tile.state == TileState.RESIDENT_LOD1 && (tile.needsLod1Reconcile || tile.needsTierBCardRefresh)) {
             return tryInstallOrReconcileLod1(
                     arena, diskCache, tile, camCx, camCz, frameIndex,
-                    remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS, tile.zoomBoosted);
+                    remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,
+                    tile.zoomBoosted, tile.needsTierBCardRefresh);
         }
 
         if (tile.state == TileState.UNLOADED) {
@@ -779,7 +808,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     return tryInstallOrReconcileLod1(
                             arena, diskCache, tile, camCx, camCz, frameIndex,
                             remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,
-                            tile.zoomBoosted || zoomDriven);
+                            tile.zoomBoosted || zoomDriven, false);
                 }
             }
             return tryInstallSuperNodeLeaf(
@@ -787,11 +816,16 @@ public final class RadialHorizonQuadtreeStreamer {
         }
 
         // tile.state == RESIDENT_SUPER
+        if (tile.needsTierBCardRefresh && tile.level <= desired) {
+            return tryRefreshSuperNodeTierBCards(
+                    arena, diskCache, tile, camCx, camCz, frameIndex,
+                    remainingStagingBytes, firstSwapOfFrame, canQueueAsync);
+        }
         if (tile.level == 2) {
             return tryInstallOrReconcileLod1(
                     arena, diskCache, tile, camCx, camCz, frameIndex,
                     remainingStagingBytes, firstSwapOfFrame, canQueueAsync, tile.residentNodeKeys,
-                    tile.zoomBoosted || zoomDriven);
+                    tile.zoomBoosted || zoomDriven, false);
         }
 
         // Atomic super-node split: 4 -> 3 or 3 -> 2
@@ -900,6 +934,42 @@ public final class RadialHorizonQuadtreeStreamer {
         return res.stagingBytesUsed();
     }
 
+    private long tryRefreshSuperNodeTierBCards(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            TileNode tile,
+            int camCx,
+            int camCz,
+            long frameIndex,
+            long remainingStagingBytes,
+            boolean firstSwapOfFrame,
+            boolean canQueueAsync) {
+        if (!diskCache.isSuperNodePageLoaded(tile.level, tile.pageX, tile.pageZ)) {
+            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ)) {
+                return -2L;
+            }
+            return -1L;
+        }
+        List<VclodV5Codec.PageNodeEntry> pageEntries =
+                diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
+        List<SectionUploadPayload> payloads = buildSuperNodePayloads(
+                pageEntries, tile, diskCache, camCx, camCz, frameIndex);
+        if (payloads.isEmpty()) {
+            tile.needsTierBCardRefresh = false;
+            return 0L;
+        }
+        SectionUploadPayload[] installArr = payloads.toArray(SectionUploadPayload[]::new);
+        long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
+        VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(Math.max(64, installArr.length), budgetBytes);
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, EMPTY_LONGS, installArr, budget);
+        if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            return -1L;
+        }
+        tile.residentNodeKeys = extractNodeKeys(installArr);
+        tile.needsTierBCardRefresh = false;
+        return res.stagingBytesUsed();
+    }
+
     private long tryInstallOrReconcileLod1(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
@@ -911,7 +981,8 @@ public final class RadialHorizonQuadtreeStreamer {
             boolean firstSwapOfFrame,
             boolean canQueueAsync,
             long[] retireSuperKeys,
-            boolean zoomBoosted) {
+            boolean zoomBoosted,
+            boolean forceRefreshTierBCards) {
         int rx = tile.tx >> 1;
         int rz = tile.tz >> 1;
         if (!diskCache.hasRegionData(rx, rz)) {
@@ -925,6 +996,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     tile.residentNodeKeys = EMPTY_LONGS;
                     tile.state = TileState.RESIDENT_LOD1;
                     tile.needsLod1Reconcile = false;
+                    tile.needsTierBCardRefresh = false;
                     tile.zoomBoosted = zoomBoosted;
                     return 0L;
                 }
@@ -932,6 +1004,7 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             tile.state = TileState.EMPTY;
             tile.needsLod1Reconcile = false;
+            tile.needsTierBCardRefresh = false;
             return 0L;
         }
         if (!diskCache.isRegionLoadedInRam(rx, rz)) {
@@ -941,6 +1014,9 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             return -1L;
         }
+        boolean[] usedTierB = {false};
+        dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup uvLookup =
+                trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
         List<SectionUploadPayload> lod1Payloads = new ArrayList<>(64);
         int baseCx = tile.tx << 2;
         int baseCz = tile.tz << 2;
@@ -957,10 +1033,12 @@ public final class RadialHorizonQuadtreeStreamer {
                         continue; // Never overwrite live Vanilla LOD 0!
                     }
                     if (tile.state == TileState.RESIDENT_LOD1 && existingSlot >= 0) {
-                        continue; // Already resident during reconcile pass.
+                        if (!forceRefreshTierBCards || entry.macroCards16().length == 0) {
+                            continue; // Already resident during reconcile pass (or no cards to refresh).
+                        }
                     }
                     BackgroundSectionPacker.PackedSectionPayload packed =
-                            BackgroundSectionPacker.packVclodEntry(entry, diskCache.materialUvLookup());
+                            BackgroundSectionPacker.packVclodEntry(entry, uvLookup);
                     if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                         continue;
                     }
@@ -981,8 +1059,24 @@ public final class RadialHorizonQuadtreeStreamer {
         tile.residentNodeKeys = EMPTY_LONGS;
         tile.state = TileState.RESIDENT_LOD1;
         tile.needsLod1Reconcile = false;
+        tile.usedTierBCardUv = usedTierB[0];
+        tile.needsTierBCardRefresh = false;
         tile.zoomBoosted = zoomBoosted;
         return res.stagingBytesUsed();
+    }
+
+    private static dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup trackingUvLookup(
+            dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup raw, boolean[] usedTierBFlag) {
+        if (raw == null) {
+            return null;
+        }
+        return (matId, outUv4) -> {
+            boolean ok = raw.resolveAtlasUv(matId, outUv4);
+            if (ok && (outUv4[0] != 0.0f || outUv4[1] != 0.0f || outUv4[2] != 1.0f || outUv4[3] != 1.0f)) {
+                usedTierBFlag[0] = true;
+            }
+            return ok;
+        };
     }
 
     private static List<SectionUploadPayload> buildSuperNodePayloads(
@@ -993,8 +1087,12 @@ public final class RadialHorizonQuadtreeStreamer {
             int camCz,
             long frameIndex) {
         if (pageEntries == null || pageEntries.isEmpty()) {
+            tile.usedTierBCardUv = false;
             return List.of();
         }
+        boolean[] usedTierB = {false};
+        dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup uvLookup =
+                trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
         List<SectionUploadPayload> out = new ArrayList<>(4);
         int minY = Short.MAX_VALUE;
         int maxY = Short.MIN_VALUE;
@@ -1010,7 +1108,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 continue;
             }
             BackgroundSectionPacker.PackedSectionPayload packed =
-                    BackgroundSectionPacker.packSuperNodeEntry(entry, diskCache.materialUvLookup());
+                    BackgroundSectionPacker.packSuperNodeEntry(entry, uvLookup);
             if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                 continue;
             }
@@ -1019,6 +1117,7 @@ public final class RadialHorizonQuadtreeStreamer {
             out.add(toUploadPayload(
                     ox, PackedNodeKey.originSectionY(nk), oz, shift, tile.level, packed, camCx, camCz, frameIndex));
         }
+        tile.usedTierBCardUv = usedTierB[0];
         if (minY <= maxY) {
             tile.minWorldY = (short) minY;
             tile.maxWorldY = (short) maxY;

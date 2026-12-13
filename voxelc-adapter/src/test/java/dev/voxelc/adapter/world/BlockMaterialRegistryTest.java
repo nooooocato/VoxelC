@@ -108,6 +108,24 @@ final class BlockMaterialRegistryTest {
     }
 
     @Test
+    void findFirstQuadAndDetectFaceTintFallbackToSideDirectionsForCustom3DModels() {
+        BakedQuad eastTintedQuad = makeQuad(0);
+        // Custom 3D resource-pack model whose quads are strictly culled on EAST (zero on UP and zero on null).
+        List<BlockStateModelPart> parts = List.of(partWithQuads(Direction.EAST, List.of(eastTintedQuad)));
+
+        BakedQuad primary = BlockMaterialRegistry.findFirstQuad(
+                parts, Direction.UP, MaterialEntryLayout.TINT_NONE);
+        assertSame(eastTintedQuad, primary,
+                "findFirstQuad must fall back to populated cardinal side quads when requested face and null are empty");
+
+        BlockMaterialRegistry.DetectedFaceTint detected = BlockMaterialRegistry.detectFaceTint(
+                parts, Direction.UP, _ -> true);
+        assertEquals(MaterialEntryLayout.TINT_GRASS, detected.tintType(),
+                "detectFaceTint must inspect fallback side quads when requested face and null are empty");
+        assertEquals(0, detected.tintIndex());
+    }
+
+    @Test
     void resetPreservesDefaultSentinelEntrySoFirstOverlayNeverGetsZeroId() {
         BlockMaterialRegistry registry = new BlockMaterialRegistry();
         int initialCount = registry.entryCount();

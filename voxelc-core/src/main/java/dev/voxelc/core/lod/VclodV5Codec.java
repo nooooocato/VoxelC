@@ -39,7 +39,7 @@ public final class VclodV5Codec {
     /** Binary v5 schema version. */
     public static final int FORMAT_VERSION = 5;
     /** Current topology / binary geometry epoch (bump only on breaking geometry layout changes). */
-    public static final int CURRENT_GEOMETRY_EPOCH = 2;
+    public static final int CURRENT_GEOMETRY_EPOCH = 3;
     /** Fixed 28-byte v5 page header size. */
     public static final int HEADER_BYTES = 28;
     /** Batched pyramid page footprint in chunks ({@code 16 × 16} chunks = {@code 256 m × 256 m}). */
@@ -596,15 +596,27 @@ public final class VclodV5Codec {
 
         for (PageNodeEntry node : nodes) {
             int[] localPal = node.localBiomePalette();
+            int[] srcV = node.packedVoxelQuads();
+            boolean[] floraSplatSlot = new boolean[Math.max(1, localPal.length)];
+            for (int i = 0; i + 1 < srcV.length; i += 2) {
+                int w1 = srcV[i + 1];
+                if ((w1 & QuadData.FLAG_FLORA_SPLAT) != 0) {
+                    int localBiome = (w1 >>> 24) & 0xFF;
+                    if (localBiome < floraSplatSlot.length) {
+                        floraSplatSlot[localBiome] = true;
+                    }
+                }
+            }
             int[] localToSharedBiome = new int[Math.max(1, localPal.length)];
             for (int i = 1; i < localPal.length; i++) {
                 int argb = localPal[i];
-                // Preserve water vs terrain quantization separation cleanly.
-                boolean isWater = ((argb >>> 24) & 0xFF) < 0xFF && ((argb >>> 24) & 0xFF) > 0;
+                int alpha = (argb >>> 24) & 0xFF;
+                // Preserve water vs terrain quantization separation cleanly: FLAG_FLORA_SPLAT encodes
+                // coverage alpha in [1..191] and must remain in the 5-5-5 terrain/flora domain.
+                boolean isWater = !floraSplatSlot[i] && alpha > 0 && alpha < 0xFF;
                 localToSharedBiome[i] = sharedBiome.intern(argb, isWater);
             }
 
-            int[] srcV = node.packedVoxelQuads();
             int[] dstV = new int[srcV.length];
             for (int i = 0; i + 1 < srcV.length; i += 2) {
                 dstV[i] = srcV[i];
@@ -825,6 +837,7 @@ public final class VclodV5Codec {
                 int mcByteOff = dst.macroCardDst.position();
                 dst.ensureGeneralCapacity(gByteOff + mcCount * GeneralQuadLayout.BYTE_SIZE);
                 dst.ensureMacroCardCapacity(mcByteOff + mcCount * MacroCard16.BYTE_SIZE);
+                int emittedCards = 0;
                 for (int c = 0; c < mcCount; c++) {
                     int w0 = rawBuf.getInt(pos);
                     int w1 = rawBuf.getInt(pos + 4);
@@ -833,6 +846,9 @@ public final class VclodV5Codec {
                     pos += 16;
                     int palIdx = MacroCard16.unpackRegionMatIdx12(w1);
                     int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
+                    if (liveMat <= 0) {
+                        continue; // Never emit sentinel material 0 (missingno) cards across pack changes.
+                    }
                     int liveW1 = (w1 & 0xF000_FFFF) | ((liveMat & 0xFFF) << 16);
                     dst.macroCardDst.putInt(w0);
                     dst.macroCardDst.putInt(liveW1);
@@ -840,6 +856,7 @@ public final class VclodV5Codec {
                     dst.macroCardDst.putInt(w3);
                     MacroCard16.expandCardToGeneralQuadBuffer(
                             w0, w1, w2, w3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
+                    emittedCards++;
                 }
 
                 dst.entryNodeKeys[i] = nk;
@@ -852,7 +869,7 @@ public final class VclodV5Codec {
                 dst.entryVoxelByteOffsets[i] = vByteOff;
                 dst.entryVoxelQuadCounts[i] = vqCount;
                 dst.entryGeneralByteOffsets[i] = gByteOff;
-                dst.entryGeneralQuadCounts[i] = mcCount;
+                dst.entryGeneralQuadCounts[i] = emittedCards;
                 dst.entryMacroCardByteOffsets[i] = mcByteOff;
                 dst.decodedEntryCount = i + 1;
             }

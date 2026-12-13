@@ -364,4 +364,73 @@ final class MacroStream1ProxyExtractorTest {
         assertTrue(sawTallLower && sawTallUpperAtY1,
                 "2-block tall grass on section floor y=0 must emit both lower (y=0) and upper (y=1) sprites");
     }
+
+    @Test
+    void zeroMaterialIdNeverEmitsMissingnoCardsAcrossAllPrioritiesAndSugarCaneUsesSideMaterial() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(16);
+        int stone = 1, glassZero = 2, barsZero = 3, caneZero = 4, wheatZero = 5, caneReal = 6;
+        b.set(stone, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 0, 0xFF808080, 0f, 0f);
+        b.set(glassZero, BlockStateFlagBit.GLASS_SHELL.mask()
+                        | BlockStateFlagBit.TRANSLUCENT.mask() | BlockStateFlagBit.BLOCKS_MOTION.mask(),
+                0, 0, 0.30f, 0, 0, 0xFF99CCFF, 0f, 0f);
+        b.set(barsZero, BlockStateFlagBit.STRUCTURAL_LATTICE.mask()
+                        | BlockStateFlagBit.PERFORATED_SOLID.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.28f, 0, 0, 0xFF8A8E90, 0f, 0f);
+        b.set(caneZero, BlockStateFlagBit.VERTICAL_COLUMN.mask()
+                        | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.35f, 0, 0, 0xCC94C064, 0f, 0f);
+        b.set(wheatZero, BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.45f, 0, 0, 0xFFE6C83A, 0.85f, 0.8f);
+        b.set(caneReal, BlockStateFlagBit.VERTICAL_COLUMN.mask()
+                        | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.35f, 42, 43, 0, 0xCC94C064, 0f, 0f);
+        BlockStateDescriptorTable desc = b.build();
+
+        int[] zeroBlocks = new int[4096];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                zeroBlocks[(0 << 8) | (z << 4) | x] = stone;
+                zeroBlocks[(1 << 8) | (z << 4) | x] = stone;
+            }
+        }
+        for (int y = 4; y < 8; y++) {
+            for (int z = 4; z < 8; z++) {
+                for (int x = 4; x < 8; x++) {
+                    zeroBlocks[(y << 8) | (z << 4) | x] = glassZero;
+                }
+            }
+        }
+        zeroBlocks[(2 << 8) | (2 << 4) | 2] = barsZero;
+        for (int y = 2; y <= 6; y++) {
+            zeroBlocks[(y << 8) | (10 << 4) | 10] = caneZero;
+        }
+        for (int mx = 0; mx < 6; mx++) {
+            zeroBlocks[(2 << 8) | (14 << 4) | (mx * 2)] = wheatZero;
+        }
+        VoxelSectionSnapshot zeroSnap = snapshotFrom(zeroBlocks);
+        for (int lod : new int[]{1, 2}) {
+            MacroCellAggregator.MacroCellGridSoa hull = MacroCellAggregator.buildGridSoaIntoScratch(
+                    zeroSnap, lod, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+            MacroStream1ProxyExtractor.ExtractionResult res = MacroStream1ProxyExtractor.extract(
+                    lod, zeroSnap, hull, desc, 0xFF79C05A, 0xFF59AE30);
+            assertEquals(0, res.cardCount(),
+                    "matId == 0 must NEVER emit missingno MacroCard16 at LOD " + lod);
+        }
+
+        // Real 5m sugar_cane resolves sideProxyMaterialId (43) cleanly in both LOD 1 and LOD 2.
+        int[] caneBlocks = new int[4096];
+        for (int y = 2; y <= 6; y++) {
+            caneBlocks[(y << 8) | (8 << 4) | 8] = caneReal;
+        }
+        VoxelSectionSnapshot caneSnap = snapshotFrom(caneBlocks);
+        for (int lod : new int[]{1, 2}) {
+            MacroCellAggregator.MacroCellGridSoa hull = MacroCellAggregator.buildGridSoaIntoScratch(
+                    caneSnap, lod, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+            MacroStream1ProxyExtractor.ExtractionResult res = MacroStream1ProxyExtractor.extract(
+                    lod, caneSnap, hull, desc, 0xFF79C05A, 0xFF59AE30);
+            assertEquals(1, res.p2Count(), "5m sugar cane must emit 1 P2 card at LOD " + lod);
+            assertEquals(43, MacroCard16.unpackRegionMatIdx12(res.cards4()[1]),
+                    "Vertical stalk P2 card must bind sideProxyMaterialId when present");
+        }
+    }
 }

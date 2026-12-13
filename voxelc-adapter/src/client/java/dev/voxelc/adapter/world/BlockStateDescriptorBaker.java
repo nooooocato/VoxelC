@@ -40,6 +40,7 @@ import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CactusBlock;
 import net.minecraft.world.level.block.CarpetBlock;
 import net.minecraft.world.level.block.ChainBlock;
+import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.FenceBlock;
@@ -83,7 +84,7 @@ public final class BlockStateDescriptorBaker {
     private BlockStateDescriptorBaker() { }
 
     private record ProxyMatKey(
-            Block block, Direction.Axis axis, boolean snowy, boolean waterlogged, boolean upperHalf) {
+            Block block, Direction.Axis axis, boolean snowy, boolean waterlogged, boolean upperHalf, int cropAge) {
     }
 
     private record ResolvedProxyMats(int topMatId, int sideMatId, int overlayMatId, boolean topTinted, int spriteRgb) {
@@ -198,7 +199,7 @@ public final class BlockStateDescriptorBaker {
         int sideMatId = 0;
         int overlayMatId = 0;
         int bakedSpriteArgb = 0;
-        if (materials != null && (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) == 0) {
+        if (materials != null) {
             ResolvedProxyMats mats = resolveCachedProxyMats(
                     state, block, flags, materials, proxyMatCache);
             topMatId = mats.topMatId();
@@ -214,20 +215,8 @@ public final class BlockStateDescriptorBaker {
             if ((flags & BlockStateFlagBit.FOLIAGE_CANOPY.mask()) != 0 && !mats.topTinted()) {
                 flags &= ~BlockStateFlagBit.BIOME_TINTED.mask();
             }
-        } else if (materials != null && (flags & BlockStateFlagBit.SURFACE_FLORA.mask()) != 0) {
-            ProxyMatKey key = proxyKeyFor(state, block);
-            ResolvedProxyMats cached = proxyMatCache != null ? proxyMatCache.get(key) : null;
-            if (cached == null) {
-                BlockState queryState = BlockStateFlagBit.FLUID.isSet(flags) && !(block instanceof LiquidBlock)
-                        ? state.getFluidState().createLegacyBlock()
-                        : normalizeNonFluidQueryState(state, block);
-                boolean tinted = materials.isTintedFace(queryState, QuadDirection.UP);
-                cached = new ResolvedProxyMats(0, 0, 0, tinted, 0);
-                if (proxyMatCache != null) {
-                    proxyMatCache.put(key, cached);
-                }
-            }
-            if (cached.topTinted()) {
+            if ((flags & (BlockStateFlagBit.SURFACE_FLORA.mask() | BlockStateFlagBit.VERTICAL_COLUMN.mask())) != 0
+                    && mats.topTinted()) {
                 flags |= BlockStateFlagBit.BIOME_TINTED.mask();
             }
         }
@@ -472,7 +461,8 @@ public final class BlockStateDescriptorBaker {
                 && Boolean.TRUE.equals(state.getValue(BlockStateProperties.WATERLOGGED));
         boolean upperHalf = state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
                 && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER;
-        return new ProxyMatKey(block, axis, snowy, waterlogged, upperHalf);
+        int cropAge = (block instanceof CropBlock cropBlock) ? cropBlock.getAge(state) : -1;
+        return new ProxyMatKey(block, axis, snowy, waterlogged, upperHalf, cropAge);
     }
 
     private static BlockState normalizeNonFluidQueryState(BlockState state, Block block) {
@@ -497,9 +487,10 @@ public final class BlockStateDescriptorBaker {
         BlockState queryState = BlockStateFlagBit.FLUID.isSet(flags) && !(block instanceof LiquidBlock)
                 ? state.getFluidState().createLegacyBlock()
                 : normalizeNonFluidQueryState(state, block);
+        boolean singleFaceProxy = BlockStateFlagBit.SURFACE_FLORA.isSet(flags);
         int topMatId = materials.resolveMaterialId(queryState, QuadDirection.UP);
-        int sideMatId = resolveSideProxyMatId(queryState, block, materials, topMatId);
-        int overlayMatId = resolveOverlayMatId(queryState, flags, materials);
+        int sideMatId = singleFaceProxy ? topMatId : resolveSideProxyMatId(queryState, block, materials, topMatId);
+        int overlayMatId = singleFaceProxy ? 0 : resolveOverlayMatId(queryState, flags, materials);
         boolean topTinted = materials.isTintedFace(queryState, QuadDirection.UP);
         ResolvedProxyMats resolved = new ResolvedProxyMats(topMatId, sideMatId, overlayMatId, topTinted, 0);
         if (cache != null) {
@@ -570,6 +561,7 @@ public final class BlockStateDescriptorBaker {
                 | BlockStateFlagBit.BLOCKS_MOTION.mask()
                 | BlockStateFlagBit.FLUID.mask()
                 | BlockStateFlagBit.FOLIAGE_CANOPY.mask()
+                | BlockStateFlagBit.VERTICAL_COLUMN.mask()
                 | BlockStateFlagBit.GLASS_SHELL.mask()
                 | BlockStateFlagBit.PORTAL_EMISSIVE.mask()
                 | BlockStateFlagBit.THIN_OVERLAY.mask()

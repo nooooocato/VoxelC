@@ -1,16 +1,14 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.world.QuadtreeTileNode.TileCandidate;
+import dev.voxelc.adapter.world.QuadtreeTileNode.TileState;
 import dev.voxelc.core.arena.ArenaRegionBuckets;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -54,157 +52,14 @@ public final class RadialHorizonQuadtreeStreamer {
     private static final long SOFT_TIME_BUDGET_NANOS = 500_000L;
     /** Maximum concurrent cold disk loads queued per frame so {@code LoadDeque} stays responsive. */
     private static final int MAX_ASYNC_LOADS_PER_FRAME = 16;
-    private static final long[] EMPTY_LONGS = new long[0];
+    private static final long[] EMPTY_LONGS = QuadtreeTileNode.EMPTY_LONGS;
     private static final SectionUploadPayload[] EMPTY_PAYLOADS = new SectionUploadPayload[0];
 
-    private enum TileState {
-        UNLOADED,
-        RESIDENT_SUPER,
-        RESIDENT_LOD1,
-        EMPTY,
-        SPLIT
-    }
-
-    private static final class TileNode {
-        final int pageX;
-        final int pageZ;
-        final int level; // 4, 3, or 2 (level 2 transitions between RESIDENT_SUPER and RESIDENT_LOD1)
-        final int tx;
-        final int tz;
-        TileState state = TileState.UNLOADED;
-        long[] residentNodeKeys = EMPTY_LONGS;
-        TileNode[] children;
-        boolean needsLod1Reconcile;
-        boolean usedTierBCardUv;
-        boolean needsTierBCardRefresh;
-        boolean needsSuperNodeRefresh;
-        boolean zoomBoosted;
-        short minWorldY = -64;
-        short maxWorldY = 320;
-
-        TileNode(int pageX, int pageZ, int level, int tx, int tz) {
-            this.pageX = pageX;
-            this.pageZ = pageZ;
-            this.level = level;
-            this.tx = tx;
-            this.tz = tz;
-        }
-
-        double minWorldX() { return (double) ((tx << level) << 4); }
-        double maxWorldX() { return minWorldX() + (double) (16 << level); }
-        double minWorldZ() { return (double) ((tz << level) << 4); }
-        double maxWorldZ() { return minWorldZ() + (double) (16 << level); }
-
-        double nearestDistSqMeters(double camX, double camZ) {
-            double minX = minWorldX();
-            double maxX = maxWorldX();
-            double minZ = minWorldZ();
-            double maxZ = maxWorldZ();
-            double dx = camX < minX ? (minX - camX) : (camX > maxX ? (camX - maxX) : 0.0);
-            double dz = camZ < minZ ? (minZ - camZ) : (camZ > maxZ ? (camZ - maxZ) : 0.0);
-            return dx * dx + dz * dz;
-        }
-    }
-
-    private record TileCandidate(TileNode tile, double distSq, boolean urgentLod0Overlap, boolean zoomDriven) {
-        TileCandidate(TileNode tile, double distSq, boolean urgentLod0Overlap) {
-            this(tile, distSq, urgentLod0Overlap, false);
-        }
-    }
-
-    /** Zero-allocation primitive open-addressed {@code long} set replacing boxed {@code HashSet<Long>}. */
-    private static final class LongCoordSet {
-        private static final long EMPTY = Long.MIN_VALUE;
-        private long[] keys;
-        private int mask;
-        private int size;
-        private int resizeThreshold;
-
-        LongCoordSet(int initialCapacityPow2) {
-            int cap = Math.max(16, Integer.highestOneBit(initialCapacityPow2 - 1) << 1);
-            this.keys = new long[cap];
-            Arrays.fill(this.keys, EMPTY);
-            this.mask = cap - 1;
-            this.resizeThreshold = (cap * 3) / 4;
-        }
-
-        void clear() {
-            if (size > 0) {
-                Arrays.fill(keys, EMPTY);
-                size = 0;
-            }
-        }
-
-        void add(long rawKey) {
-            long k = rawKey == EMPTY ? EMPTY + 1L : rawKey;
-            if (size >= resizeThreshold) {
-                rehash(keys.length << 1);
-            }
-            int idx = mix(k) & mask;
-            while (true) {
-                long cur = keys[idx];
-                if (cur == k) {
-                    return;
-                }
-                if (cur == EMPTY) {
-                    keys[idx] = k;
-                    size++;
-                    return;
-                }
-                idx = (idx + 1) & mask;
-            }
-        }
-
-        boolean contains(long rawKey) {
-            if (size == 0) {
-                return false;
-            }
-            long k = rawKey == EMPTY ? EMPTY + 1L : rawKey;
-            int idx = mix(k) & mask;
-            while (true) {
-                long cur = keys[idx];
-                if (cur == k) {
-                    return true;
-                }
-                if (cur == EMPTY) {
-                    return false;
-                }
-                idx = (idx + 1) & mask;
-            }
-        }
-
-        private void rehash(int newCap) {
-            long[] old = keys;
-            keys = new long[newCap];
-            Arrays.fill(keys, EMPTY);
-            mask = newCap - 1;
-            resizeThreshold = (newCap * 3) / 4;
-            size = 0;
-            for (long k : old) {
-                if (k != EMPTY) {
-                    int idx = mix(k) & mask;
-                    while (keys[idx] != EMPTY) {
-                        idx = (idx + 1) & mask;
-                    }
-                    keys[idx] = k;
-                    size++;
-                }
-            }
-        }
-
-        private static int mix(long x) {
-            x ^= (x >>> 33);
-            x *= 0xff51afd7ed558ccdL;
-            x ^= (x >>> 33);
-            return (int) x;
-        }
-    }
-
-    private final Map<Long, TileNode> activeRoots = new HashMap<>();
+    private final Map<Long, QuadtreeTileNode> activeRoots = new HashMap<>();
     private final LongCoordSet lod0Page16Set = new LongCoordSet(64);
     private final LongCoordSet lod0Block8Set = new LongCoordSet(256);
     private final LongCoordSet lod0Block4Set = new LongCoordSet(1024);
-    private final List<VclodCodec.RegionEntry> columnScratch = new ArrayList<>(24);
+    private final QuadtreeSectionPayloadBuilder payloadBuilder = new QuadtreeSectionPayloadBuilder();
     private final List<TileCandidate> phaseACandidates = new ArrayList<>(128);
     private final List<TileCandidate> phaseBCandidates = new ArrayList<>(256);
     private final List<TileCandidate> phaseCCandidates = new ArrayList<>(128);
@@ -246,11 +101,11 @@ public final class RadialHorizonQuadtreeStreamer {
     public void onLiveChunkUnloaded(int chunkX, int chunkZ) {
         int px = VclodV5Codec.pageCoordFromChunk(chunkX);
         int pz = VclodV5Codec.pageCoordFromChunk(chunkZ);
-        TileNode root = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
+        QuadtreeTileNode root = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
         if (root == null) {
             return;
         }
-        TileNode cur = root;
+        QuadtreeTileNode cur = root;
         while (cur.state == TileState.SPLIT && cur.children != null) {
             int childLevel = cur.level - 1;
             int qx = ((chunkX >> childLevel) - (cur.tx << 1)) & 1;
@@ -280,19 +135,19 @@ public final class RadialHorizonQuadtreeStreamer {
     /** Returns the total number of currently resident leaf tiles (super-nodes + {@code LOD 1} blocks). */
     public int activeResidentTileCount() {
         int count = 0;
-        for (TileNode root : activeRoots.values()) {
+        for (QuadtreeTileNode root : activeRoots.values()) {
             count += countResidentLeaves(root);
         }
         return count;
     }
 
-    private static int countResidentLeaves(TileNode tile) {
+    private static int countResidentLeaves(QuadtreeTileNode tile) {
         if (tile == null) {
             return 0;
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
             int sum = 0;
-            for (TileNode c : tile.children) {
+            for (QuadtreeTileNode c : tile.children) {
                 sum += countResidentLeaves(c);
             }
             return sum;
@@ -302,17 +157,17 @@ public final class RadialHorizonQuadtreeStreamer {
 
     /** Marks resident {@code LOD 1..2} tiles that expanded Tier-B card UVs for Tier-A re-expansion. */
     public void onTierAMaterialsPromoted() {
-        for (TileNode root : activeRoots.values()) {
+        for (QuadtreeTileNode root : activeRoots.values()) {
             markTierBCardTilesRecursive(root);
         }
     }
 
-    private static void markTierBCardTilesRecursive(TileNode tile) {
+    private static void markTierBCardTilesRecursive(QuadtreeTileNode tile) {
         if (tile == null) {
             return;
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (TileNode c : tile.children) {
+            for (QuadtreeTileNode c : tile.children) {
                 markTierBCardTilesRecursive(c);
             }
             return;
@@ -431,7 +286,7 @@ public final class RadialHorizonQuadtreeStreamer {
         // (and 0 m exact snap-back for zoom-boosted or window-shrink tiles).
         if (maxSwapsPerFrame > 0 && clampedMaxLod >= 2) {
             phaseCCandidates.clear();
-            for (TileNode root : activeRoots.values()) {
+            for (QuadtreeTileNode root : activeRoots.values()) {
                 collectCoarsenCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
                         liveChunkPredicate, diskCache, activeZoom, phaseCCandidates);
             }
@@ -471,13 +326,13 @@ public final class RadialHorizonQuadtreeStreamer {
         for (long coord : cachedKnownPageCoords) {
             int px = (int) (coord >> 32);
             int pz = (int) coord;
-            double distSq = pageNearestDistSqMeters(px, pz, camX, camZ);
+            double distSq = QuadtreeTileNode.pageNearestDistSqMeters(px, pz, camX, camZ);
             if (distSq > maxRadiusSq) {
                 continue;
             }
-            TileNode root = activeRoots.get(coord);
+            QuadtreeTileNode root = activeRoots.get(coord);
             if (root == null) {
-                root = new TileNode(px, pz, 4, px, pz);
+                root = new QuadtreeTileNode(px, pz, 4, px, pz);
                 activeRoots.put(coord, root);
             }
             if (root.state == TileState.UNLOADED) {
@@ -495,7 +350,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 if (transitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
                     break;
                 }
-                TileNode root = cand.tile();
+                QuadtreeTileNode root = cand.tile();
                 if (cand.urgentLod0Overlap() || clampedMaxLod < 4
                         || !diskCache.hasPyramidPage(4, root.pageX, root.pageZ)) {
                     subdivideNode(root, false);
@@ -521,7 +376,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 && countZoomBoostedResidentSlots() < FocalZoomConeScheduler.MAX_EXTRA_ZOOM_SLOTS;
 
         phaseBCandidates.clear();
-        for (TileNode root : activeRoots.values()) {
+        for (QuadtreeTileNode root : activeRoots.values()) {
             collectRefineCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
                     diskCache, restrictToLiveLod0Only, zoomBudgetAvailable ? activeZoom : null, phaseBCandidates);
         }
@@ -569,7 +424,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private int countPendingNearTiles(
             double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
         int pending = 0;
-        for (TileNode root : activeRoots.values()) {
+        for (QuadtreeTileNode root : activeRoots.values()) {
             if (root.nearestDistSqMeters(camX, camZ) <= r1Sq) {
                 pending += countPendingNearSubtree(root, camX, camZ, r1Sq, maxActiveLod, diskCache);
             }
@@ -578,7 +433,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private int countPendingNearSubtree(
-            TileNode tile, double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
+            QuadtreeTileNode tile, double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
         if (tile == null || tile.state == TileState.EMPTY) {
             return 0;
         }
@@ -587,7 +442,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
             int sum = 0;
-            for (TileNode c : tile.children) {
+            for (QuadtreeTileNode c : tile.children) {
                 sum += countPendingNearSubtree(c, camX, camZ, r1Sq, maxActiveLod, diskCache);
             }
             return sum;
@@ -624,18 +479,18 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private void markPageTilesForDataRefresh(long pageCoord) {
-        TileNode root = activeRoots.get(pageCoord);
+        QuadtreeTileNode root = activeRoots.get(pageCoord);
         if (root != null) {
             markSubtreeForDataRefresh(root);
         }
     }
 
-    private static void markSubtreeForDataRefresh(TileNode tile) {
+    private static void markSubtreeForDataRefresh(QuadtreeTileNode tile) {
         if (tile == null) {
             return;
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (TileNode c : tile.children) {
+            for (QuadtreeTileNode c : tile.children) {
                 markSubtreeForDataRefresh(c);
             }
             return;
@@ -666,13 +521,13 @@ public final class RadialHorizonQuadtreeStreamer {
     private void markBlock4TileForLod1Refresh(long tile4Key) {
         int tx4 = VclodRegionDiskCache.unpackRegionX(tile4Key);
         int tz4 = VclodRegionDiskCache.unpackRegionZ(tile4Key);
-        TileNode root = activeRoots.get(VclodRegionDiskCache.packRegionKey(tx4 >> 2, tz4 >> 2));
+        QuadtreeTileNode root = activeRoots.get(VclodRegionDiskCache.packRegionKey(tx4 >> 2, tz4 >> 2));
         if (root == null) {
             return;
         }
         int chunkX = tx4 << 2;
         int chunkZ = tz4 << 2;
-        TileNode cur = root;
+        QuadtreeTileNode cur = root;
         while (cur.state == TileState.SPLIT && cur.children != null) {
             int childLevel = cur.level - 1;
             int qx = ((chunkX >> childLevel) - (cur.tx << 1)) & 1;
@@ -691,7 +546,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private boolean hasAnyUncoveredNonOverlappingRoot() {
-        for (TileNode root : activeRoots.values()) {
+        for (QuadtreeTileNode root : activeRoots.values()) {
             if (root.state == TileState.UNLOADED && !overlapsLod0(root)) {
                 return true;
             }
@@ -725,7 +580,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
     }
 
-    private boolean overlapsLod0(TileNode tile) {
+    private boolean overlapsLod0(QuadtreeTileNode tile) {
         long key = VclodRegionDiskCache.packRegionKey(tile.tx, tile.tz);
         return switch (tile.level) {
             case 4 -> lod0Page16Set.contains(key);
@@ -745,9 +600,9 @@ public final class RadialHorizonQuadtreeStreamer {
 
     private int unloadOutsideCircle(VmaRegionArena arena, double camX, double camZ, double unloadRadiusSq) {
         int evictedRoots = 0;
-        Iterator<Map.Entry<Long, TileNode>> it = activeRoots.entrySet().iterator();
+        Iterator<Map.Entry<Long, QuadtreeTileNode>> it = activeRoots.entrySet().iterator();
         while (it.hasNext()) {
-            TileNode root = it.next().getValue();
+            QuadtreeTileNode root = it.next().getValue();
             if (root.nearestDistSqMeters(camX, camZ) > unloadRadiusSq) {
                 evictSubtree(arena, root);
                 it.remove();
@@ -757,7 +612,7 @@ public final class RadialHorizonQuadtreeStreamer {
         return evictedRoots;
     }
 
-    private void evictSubtree(VmaRegionArena arena, TileNode tile) {
+    private void evictSubtree(VmaRegionArena arena, QuadtreeTileNode tile) {
         if (tile.state == TileState.RESIDENT_SUPER) {
             for (long nk : tile.residentNodeKeys) {
                 arena.evictNode(nk);
@@ -766,7 +621,7 @@ public final class RadialHorizonQuadtreeStreamer {
         } else if (tile.state == TileState.RESIDENT_LOD1) {
             evictNonLod0InBlock4(arena, tile.tx, tile.tz);
         } else if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (TileNode child : tile.children) {
+            for (QuadtreeTileNode child : tile.children) {
                 if (child != null) {
                     evictSubtree(arena, child);
                 }
@@ -799,12 +654,12 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private void reconcileExternalEvictions(VmaRegionArena arena) {
-        for (TileNode root : activeRoots.values()) {
+        for (QuadtreeTileNode root : activeRoots.values()) {
             reconcileSubtreeLiveness(arena, root);
         }
     }
 
-    private static void reconcileSubtreeLiveness(VmaRegionArena arena, TileNode tile) {
+    private static void reconcileSubtreeLiveness(VmaRegionArena arena, QuadtreeTileNode tile) {
         if (tile.state == TileState.RESIDENT_SUPER) {
             boolean missingAny = false;
             for (long nk : tile.residentNodeKeys) {
@@ -822,7 +677,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 tile.zoomBoosted = false;
             }
         } else if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (TileNode c : tile.children) {
+            for (QuadtreeTileNode c : tile.children) {
                 if (c != null) {
                     reconcileSubtreeLiveness(arena, c);
                 }
@@ -832,13 +687,13 @@ public final class RadialHorizonQuadtreeStreamer {
 
     private int countZoomBoostedResidentSlots() {
         int total = 0;
-        for (TileNode root : activeRoots.values()) {
+        for (QuadtreeTileNode root : activeRoots.values()) {
             total += countZoomBoostedSubtree(root);
         }
         return total;
     }
 
-    private static int countZoomBoostedSubtree(TileNode tile) {
+    private static int countZoomBoostedSubtree(QuadtreeTileNode tile) {
         if (tile.state == TileState.RESIDENT_SUPER) {
             return tile.zoomBoosted ? tile.residentNodeKeys.length : 0;
         }
@@ -847,7 +702,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
             int sum = 0;
-            for (TileNode c : tile.children) {
+            for (QuadtreeTileNode c : tile.children) {
                 if (c != null) {
                     sum += countZoomBoostedSubtree(c);
                 }
@@ -858,7 +713,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private static int computeZoomDesired(
-            FocalZoomConeScheduler activeZoom, TileNode tile, int maxActiveLod) {
+            FocalZoomConeScheduler activeZoom, QuadtreeTileNode tile, int maxActiveLod) {
         if (activeZoom == null) {
             return maxActiveLod;
         }
@@ -869,7 +724,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private void collectCoarsenCandidates(
-            TileNode tile,
+            QuadtreeTileNode tile,
             double camX,
             double camZ,
             double r1,
@@ -891,7 +746,7 @@ public final class RadialHorizonQuadtreeStreamer {
             if (distSq > thresh * thresh
                     && maxActiveLod >= 2
                     && !overlapsLod0(tile)
-                    && !hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)
+                    && !QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)
                     && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
                 out.add(new TileCandidate(tile, distSq, false));
             }
@@ -901,7 +756,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return;
         }
         boolean allChildrenMergeableLeaves = true;
-        for (TileNode c : tile.children) {
+        for (QuadtreeTileNode c : tile.children) {
             if (c == null || c.state == TileState.SPLIT || c.state == TileState.RESIDENT_LOD1) {
                 allChildrenMergeableLeaves = false;
                 break;
@@ -920,7 +775,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 return;
             }
         }
-        for (TileNode c : tile.children) {
+        for (QuadtreeTileNode c : tile.children) {
             if (c != null) {
                 collectCoarsenCandidates(c, camX, camZ, r1, r2, r3, maxActiveLod,
                         liveChunkPredicate, diskCache, activeZoom, out);
@@ -931,7 +786,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private long tryCoarsenTile(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
-            TileNode tile,
+            QuadtreeTileNode tile,
             int camCx,
             int camCz,
             long frameIndex,
@@ -947,20 +802,20 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         List<VclodV5Codec.PageNodeEntry> pageEntries =
                 diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
-        List<SectionUploadPayload> parentPayloads = buildSuperNodePayloads(
+        List<SectionUploadPayload> parentPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                 pageEntries, tile, diskCache, camCx, camCz, frameIndex);
 
         long[] retireKeys;
         if (tile.state == TileState.RESIDENT_LOD1) {
-            if (overlapsLod0(tile) || hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)) {
+            if (overlapsLod0(tile) || QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)) {
                 return -1L;
             }
-            retireKeys = collectNonLod0KeysInBlock4(arena, tile.tx, tile.tz);
+            retireKeys = QuadtreeSectionPayloadBuilder.collectNonLod0KeysInBlock4(arena, tile.tx, tile.tz);
             if (retireKeys == null) {
                 return -1L; // Live LOD 0 found during scan -> abort coarsen cleanly!
             }
         } else {
-            retireKeys = collectDirectChildResidentKeys(tile);
+            retireKeys = QuadtreeTileNode.collectDirectChildResidentKeys(tile);
         }
 
         SectionUploadPayload[] installArr = parentPayloads.isEmpty()
@@ -978,7 +833,7 @@ public final class RadialHorizonQuadtreeStreamer {
         tile.zoomBoosted = false;
         if (installArr.length > 0) {
             tile.state = TileState.RESIDENT_SUPER;
-            tile.residentNodeKeys = extractNodeKeys(installArr);
+            tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
         } else {
             tile.state = TileState.EMPTY;
             tile.residentNodeKeys = EMPTY_LONGS;
@@ -987,7 +842,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private void collectRefineCandidates(
-            TileNode tile,
+            QuadtreeTileNode tile,
             double camX,
             double camZ,
             double r1,
@@ -1002,7 +857,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return;
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (TileNode child : tile.children) {
+            for (QuadtreeTileNode child : tile.children) {
                 if (child != null) {
                     collectRefineCandidates(child, camX, camZ, r1, r2, r3, maxActiveLod,
                             diskCache, restrictToLiveLod0Only, activeZoom, out);
@@ -1028,7 +883,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return;
         }
         // tile.state == RESIDENT_SUPER
-        int radialDesired = desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
+        int radialDesired = QuadtreeTileNode.desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);
         boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
@@ -1052,7 +907,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private long tryRefineTile(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
-            TileNode tile,
+            QuadtreeTileNode tile,
             double camX,
             double camZ,
             int camCx,
@@ -1069,7 +924,7 @@ public final class RadialHorizonQuadtreeStreamer {
             boolean canQueueAsync) {
         boolean lod0Overlap = overlapsLod0(tile);
         double distSq = tile.nearestDistSqMeters(camX, camZ);
-        int radialDesired = desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
+        int radialDesired = QuadtreeTileNode.desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);
         boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
@@ -1136,7 +991,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         List<VclodV5Codec.PageNodeEntry> childPageEntries =
                 diskCache.getSuperNodePageEntries(childLevel, tile.pageX, tile.pageZ);
-        TileNode[] children = new TileNode[4];
+        QuadtreeTileNode[] children = new QuadtreeTileNode[4];
         List<SectionUploadPayload> allInstalls = new ArrayList<>(16);
         long[][] childKeys = new long[4][];
         TileState[] childStates = new TileState[4];
@@ -1146,12 +1001,12 @@ public final class RadialHorizonQuadtreeStreamer {
                 int idx = (qz << 1) | qx;
                 int ctx = (tile.tx << 1) + qx;
                 int ctz = (tile.tz << 1) + qz;
-                TileNode childNode = new TileNode(tile.pageX, tile.pageZ, childLevel, ctx, ctz);
+                QuadtreeTileNode childNode = new QuadtreeTileNode(tile.pageX, tile.pageZ, childLevel, ctx, ctz);
                 childNode.minWorldY = tile.minWorldY;
                 childNode.maxWorldY = tile.maxWorldY;
                 childNode.zoomBoosted = childZoomBoosted;
                 children[idx] = childNode;
-                List<SectionUploadPayload> cPayloads = buildSuperNodePayloads(
+                List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                         childPageEntries, childNode, diskCache, camCx, camCz, frameIndex);
                 if (cPayloads.isEmpty()) {
                     childStates[idx] = TileState.EMPTY;
@@ -1190,7 +1045,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private long tryAtomicSplitOverlappingSuperNode(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
-            TileNode tile,
+            QuadtreeTileNode tile,
             int camCx,
             int camCz,
             long frameIndex,
@@ -1208,7 +1063,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         // Phase 2: Build the full replacement child subtree + ALL sibling super-node and LOD 1 payloads.
         List<SectionUploadPayload> allInstalls = new ArrayList<>(128);
-        TileNode[] builtChildren = buildOverlappingChildrenRecursive(
+        QuadtreeTileNode[] builtChildren = buildOverlappingChildrenRecursive(
                 arena, diskCache, tile.pageX, tile.pageZ, tile.level, tile.tx, tile.tz,
                 tile.minWorldY, tile.maxWorldY, childZoomBoosted,
                 camCx, camCz, frameIndex, liveChunkPredicate, allInstalls);
@@ -1282,7 +1137,7 @@ public final class RadialHorizonQuadtreeStreamer {
         return missingNonQueueable ? -1 : 0;
     }
 
-    private TileNode[] buildOverlappingChildrenRecursive(
+    private QuadtreeTileNode[] buildOverlappingChildrenRecursive(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
             int pageX,
@@ -1301,20 +1156,20 @@ public final class RadialHorizonQuadtreeStreamer {
         int childLevel = parentLevel - 1;
         List<VclodV5Codec.PageNodeEntry> childPageEntries = diskCache.hasPyramidPage(childLevel, pageX, pageZ)
                 ? diskCache.getSuperNodePageEntries(childLevel, pageX, pageZ) : null;
-        TileNode[] children = new TileNode[4];
+        QuadtreeTileNode[] children = new QuadtreeTileNode[4];
         for (int qz = 0; qz < 2; qz++) {
             for (int qx = 0; qx < 2; qx++) {
                 int idx = (qz << 1) | qx;
                 int ctx = (parentTx << 1) + qx;
                 int ctz = (parentTz << 1) + qz;
-                TileNode childNode = new TileNode(pageX, pageZ, childLevel, ctx, ctz);
+                QuadtreeTileNode childNode = new QuadtreeTileNode(pageX, pageZ, childLevel, ctx, ctz);
                 childNode.minWorldY = minWorldY;
                 childNode.maxWorldY = maxWorldY;
                 childNode.zoomBoosted = childZoomBoosted;
                 children[idx] = childNode;
                 boolean childOverlaps = overlapsLod0(childLevel, ctx, ctz);
                 if (!childOverlaps) {
-                    List<SectionUploadPayload> cPayloads = buildSuperNodePayloads(
+                    List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                             childPageEntries, childNode, diskCache, camCx, camCz, frameIndex);
                     if (cPayloads.isEmpty()) {
                         childNode.state = TileState.EMPTY;
@@ -1330,7 +1185,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     }
                 } else if (childLevel == 2) {
                     boolean[] usedTierB = {false};
-                    collectLod1PayloadsForTile(
+                    payloadBuilder.collectLod1PayloadsForTile(
                             arena, diskCache, childNode, camCx, camCz, frameIndex,
                             false, false, liveChunkPredicate, usedTierB, allInstalls, null);
                     childNode.usedTierBCardUv = usedTierB[0];
@@ -1352,7 +1207,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private long tryInstallSuperNodeLeaf(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
-            TileNode tile,
+            QuadtreeTileNode tile,
             int camCx,
             int camCz,
             long frameIndex,
@@ -1366,7 +1221,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         List<VclodV5Codec.PageNodeEntry> pageEntries =
                 diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
-        List<SectionUploadPayload> payloads = buildSuperNodePayloads(
+        List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                 pageEntries, tile, diskCache, camCx, camCz, frameIndex);
         if (payloads.isEmpty()) {
             tile.state = TileState.EMPTY;
@@ -1381,14 +1236,14 @@ public final class RadialHorizonQuadtreeStreamer {
             return -1L;
         }
         tile.state = TileState.RESIDENT_SUPER;
-        tile.residentNodeKeys = extractNodeKeys(installArr);
+        tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
         return res.stagingBytesUsed();
     }
 
     private long tryRefreshSuperNodeLeaf(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
-            TileNode tile,
+            QuadtreeTileNode tile,
             int camCx,
             int camCz,
             long frameIndex,
@@ -1404,7 +1259,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         List<VclodV5Codec.PageNodeEntry> pageEntries =
                 diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
-        List<SectionUploadPayload> payloads = buildSuperNodePayloads(
+        List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                 pageEntries, tile, diskCache, camCx, camCz, frameIndex);
         long[] retireKeys = replaceExistingNodes ? tile.residentNodeKeys : EMPTY_LONGS;
         if (payloads.isEmpty()) {
@@ -1428,7 +1283,7 @@ public final class RadialHorizonQuadtreeStreamer {
         if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
             return -1L;
         }
-        tile.residentNodeKeys = extractNodeKeys(installArr);
+        tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
         tile.needsTierBCardRefresh = false;
         tile.needsSuperNodeRefresh = false;
         return res.stagingBytesUsed();
@@ -1437,7 +1292,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private long tryInstallOrReconcileLod1(
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
-            TileNode tile,
+            QuadtreeTileNode tile,
             int camCx,
             int camCz,
             long frameIndex,
@@ -1483,7 +1338,7 @@ public final class RadialHorizonQuadtreeStreamer {
         List<SectionUploadPayload> lod1Payloads = new ArrayList<>(64);
         boolean isReconcile = tile.state == TileState.RESIDENT_LOD1;
         List<Long> staleUnloadedLod0Keys = (isReconcile && tile.needsLod1Reconcile) ? new ArrayList<>(16) : null;
-        collectLod1PayloadsForTile(
+        payloadBuilder.collectLod1PayloadsForTile(
                 arena, diskCache, tile, camCx, camCz, frameIndex,
                 isReconcile, forceRefreshTierBCards, liveChunkPredicate, usedTierB,
                 lod1Payloads, staleUnloadedLod0Keys);
@@ -1514,287 +1369,7 @@ public final class RadialHorizonQuadtreeStreamer {
         return res.stagingBytesUsed();
     }
 
-    private void collectLod1PayloadsForTile(
-            VmaRegionArena arena,
-            VclodRegionDiskCache diskCache,
-            TileNode tile,
-            int camCx,
-            int camCz,
-            long frameIndex,
-            boolean isReconcile,
-            boolean forceRefreshTierBCards,
-            LiveChunkLoadedPredicate liveChunkPredicate,
-            boolean[] usedTierB,
-            List<SectionUploadPayload> outPayloads,
-            List<Long> outStaleUnloadedLod0Keys) {
-        dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup uvLookup =
-                trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
-        int baseCx = tile.tx << 2;
-        int baseCz = tile.tz << 2;
-        int minY = arena.minResidentY();
-        int maxY = arena.maxResidentY();
-        for (int dz = 0; dz < 4; dz++) {
-            for (int dx = 0; dx < 4; dx++) {
-                int cx = baseCx + dx;
-                int cz = baseCz + dz;
-                boolean liveChunk = liveChunkPredicate != null && liveChunkPredicate.isLiveChunkLoaded(cx, cz);
-                int count = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 1, 1, columnScratch);
-                long replacedSyMask = 0L;
-                for (int i = 0; i < count; i++) {
-                    VclodCodec.RegionEntry entry = columnScratch.get(i);
-                    int sy = VclodCodec.unpackV4Y(entry.sectionKey());
-                    int existingSlot = arena.findSectionSlot(cx, sy, cz);
-                    if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0 && liveChunk) {
-                        continue; // Never overwrite a currently live-loaded Vanilla LOD 0 section!
-                    }
-                    if (isReconcile && existingSlot >= 0) {
-                        boolean downgradeUnloadedLod0 = !liveChunk && arena.sectionLodAtSlot(existingSlot) == 0;
-                        boolean refreshTierB = forceRefreshTierBCards && entry.macroCards16().length > 0;
-                        if (!downgradeUnloadedLod0 && !refreshTierB) {
-                            continue;
-                        }
-                    }
-                    BackgroundSectionPacker.PackedSectionPayload packed =
-                            BackgroundSectionPacker.packVclodEntry(entry, uvLookup);
-                    if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
-                        continue;
-                    }
-                    outPayloads.add(toUploadPayload(
-                            cx, sy, cz, 0, 1, packed, camCx, camCz, frameIndex));
-                    if (sy >= -32 && sy < 32) {
-                        replacedSyMask |= (1L << (sy + 32));
-                    }
-                }
-                if (count > 0 && outStaleUnloadedLod0Keys != null && !liveChunk && maxY >= minY) {
-                    for (int sy = minY; sy <= maxY; sy++) {
-                        if (sy >= -32 && sy < 32 && ((replacedSyMask >>> (sy + 32)) & 1L) != 0L) {
-                            continue;
-                        }
-                        int slot = arena.findSectionSlot(cx, sy, cz);
-                        if (slot >= 0 && arena.sectionLodAtSlot(slot) == 0) {
-                            outStaleUnloadedLod0Keys.add(PackedNodeKey.packLod0(cx, sy, cz));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private static dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup trackingUvLookup(
-            dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup raw, boolean[] usedTierBFlag) {
-        if (raw == null) {
-            return null;
-        }
-        return (matId, outUv4) -> {
-            boolean ok = raw.resolveAtlasUv(matId, outUv4);
-            if (ok && (outUv4[0] != 0.0f || outUv4[1] != 0.0f || outUv4[2] != 1.0f || outUv4[3] != 1.0f)) {
-                usedTierBFlag[0] = true;
-            }
-            return ok;
-        };
-    }
-
-    private static List<SectionUploadPayload> buildSuperNodePayloads(
-            List<VclodV5Codec.PageNodeEntry> pageEntries,
-            TileNode tile,
-            VclodRegionDiskCache diskCache,
-            int camCx,
-            int camCz,
-            long frameIndex) {
-        if (pageEntries == null || pageEntries.isEmpty()) {
-            tile.usedTierBCardUv = false;
-            return List.of();
-        }
-        boolean[] usedTierB = {false};
-        dev.voxelc.core.lod.MacroVoxelDownsampler.MaterialUvLookup uvLookup =
-                trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
-        List<SectionUploadPayload> out = new ArrayList<>(4);
-        int minY = Short.MAX_VALUE;
-        int maxY = Short.MIN_VALUE;
-        for (VclodV5Codec.PageNodeEntry entry : pageEntries) {
-            long nk = entry.nodeKey();
-            int shift = PackedNodeKey.nodeShift(nk);
-            if (shift != tile.level) {
-                continue;
-            }
-            int ox = PackedNodeKey.originSectionX(nk);
-            int oz = PackedNodeKey.originSectionZ(nk);
-            if ((ox >> tile.level) != tile.tx || (oz >> tile.level) != tile.tz) {
-                continue;
-            }
-            BackgroundSectionPacker.PackedSectionPayload packed =
-                    BackgroundSectionPacker.packSuperNodeEntry(entry, uvLookup);
-            if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
-                continue;
-            }
-            minY = Math.min(minY, entry.minWorldY());
-            maxY = Math.max(maxY, entry.maxWorldY());
-            out.add(toUploadPayload(
-                    ox, PackedNodeKey.originSectionY(nk), oz, shift, tile.level, packed, camCx, camCz, frameIndex));
-        }
-        tile.usedTierBCardUv = usedTierB[0];
-        if (minY <= maxY) {
-            tile.minWorldY = (short) minY;
-            tile.maxWorldY = (short) maxY;
-        }
-        return out;
-    }
-
-    private static SectionUploadPayload toUploadPayload(
-            int sx,
-            int sy,
-            int sz,
-            int nodeShift,
-            int lodLevel,
-            BackgroundSectionPacker.PackedSectionPayload packed,
-            int camCx,
-            int camCz,
-            long frameIndex) {
-        ByteBuffer vqBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer gqBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
-        ByteBuffer bpBuf = packed.biomePaletteBytes() > 0
-                ? ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes()).order(ByteOrder.LITTLE_ENDIAN)
-                : null;
-        return SectionUploadPayload.builder(
-                        new VmaRegionArena.SectionKey(sx, sy, sz),
-                        frameIndex,
-                        _ -> true,
-                        k -> Math.max(Math.abs(k.sx() - camCx), Math.abs(k.sz() - camCz)))
-                .nodeShift(nodeShift)
-                .lodLevel(lodLevel)
-                .voxelQuads(vqBuf, packed.voxelQuadCount())
-                .generalQuads(gqBuf, packed.generalQuadCount())
-                .biomePalette(bpBuf)
-                .hasTranslucent(packed.hasTranslucent())
-                .visibilityMask(packed.visibilityMask())
-                .stream1Bounds(packed.stream1Bounds())
-                .stream0Hints(packed.stream0Hints())
-                .build();
-    }
-
-    private static void subdivideNode(TileNode tile, boolean zoomBoosted) {
-        int childLevel = tile.level - 1;
-        TileNode[] kids = new TileNode[4];
-        for (int qz = 0; qz < 2; qz++) {
-            for (int qx = 0; qx < 2; qx++) {
-                TileNode c = new TileNode(
-                        tile.pageX, tile.pageZ, childLevel, (tile.tx << 1) + qx, (tile.tz << 1) + qz);
-                c.minWorldY = tile.minWorldY;
-                c.maxWorldY = tile.maxWorldY;
-                c.zoomBoosted = zoomBoosted;
-                kids[(qz << 1) | qx] = c;
-            }
-        }
-        tile.children = kids;
-        tile.residentNodeKeys = EMPTY_LONGS;
-        tile.state = TileState.SPLIT;
-        tile.zoomBoosted = zoomBoosted;
-    }
-
-    private static int desiredRefineLevel(
-            double distSq, double r1, double r2, double r3, int maxActiveLod, boolean lod0Overlap) {
-        if (lod0Overlap) {
-            return 1;
-        }
-        if (distSq <= r1 * r1) {
-            return 1;
-        }
-        if (distSq <= r2 * r2) {
-            return Math.min(2, maxActiveLod);
-        }
-        if (distSq <= r3 * r3) {
-            return Math.min(3, maxActiveLod);
-        }
-        return maxActiveLod;
-    }
-
-    private static boolean hasAnyLiveChunkInBlock4(
-            int tx4, int tz4, LiveChunkLoadedPredicate predicate) {
-        if (predicate == null) {
-            return false;
-        }
-        int baseCx = tx4 << 2;
-        int baseCz = tz4 << 2;
-        for (int dz = 0; dz < 4; dz++) {
-            for (int dx = 0; dx < 4; dx++) {
-                if (predicate.isLiveChunkLoaded(baseCx + dx, baseCz + dz)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static long[] collectNonLod0KeysInBlock4(VmaRegionArena arena, int tx4, int tz4) {
-        int minY = arena.minResidentY();
-        int maxY = arena.maxResidentY();
-        if (maxY < minY) {
-            return EMPTY_LONGS;
-        }
-        List<Long> keys = new ArrayList<>(32);
-        int baseCx = tx4 << 2;
-        int baseCz = tz4 << 2;
-        for (int dz = 0; dz < 4; dz++) {
-            for (int dx = 0; dx < 4; dx++) {
-                int cx = baseCx + dx;
-                int cz = baseCz + dz;
-                for (int sy = minY; sy <= maxY; sy++) {
-                    int slot = arena.findSectionSlot(cx, sy, cz);
-                    if (slot >= 0) {
-                        if (arena.sectionLodAtSlot(slot) == 0) {
-                            return null; // Live LOD 0 present -> abort coarsening!
-                        }
-                        keys.add(PackedNodeKey.packLod0(cx, sy, cz));
-                    }
-                }
-            }
-        }
-        long[] arr = new long[keys.size()];
-        for (int i = 0; i < keys.size(); i++) {
-            arr[i] = keys.get(i);
-        }
-        return arr;
-    }
-
-    private static long[] collectDirectChildResidentKeys(TileNode tile) {
-        if (tile.children == null) {
-            return EMPTY_LONGS;
-        }
-        int total = 0;
-        for (TileNode c : tile.children) {
-            if (c != null && c.state == TileState.RESIDENT_SUPER) {
-                total += c.residentNodeKeys.length;
-            }
-        }
-        if (total == 0) {
-            return EMPTY_LONGS;
-        }
-        long[] out = new long[total];
-        int w = 0;
-        for (TileNode c : tile.children) {
-            if (c != null && c.state == TileState.RESIDENT_SUPER && c.residentNodeKeys.length > 0) {
-                System.arraycopy(c.residentNodeKeys, 0, out, w, c.residentNodeKeys.length);
-                w += c.residentNodeKeys.length;
-            }
-        }
-        return out;
-    }
-
-    private static long[] extractNodeKeys(SectionUploadPayload[] payloads) {
-        long[] out = new long[payloads.length];
-        for (int i = 0; i < payloads.length; i++) {
-            out[i] = payloads[i].nodeKey();
-        }
-        return out;
-    }
-
-    private static double pageNearestDistSqMeters(int px, int pz, double camX, double camZ) {
-        double minX = (double) (px << 8);
-        double maxX = minX + 256.0;
-        double minZ = (double) (pz << 8);
-        double maxZ = minZ + 256.0;
-        double dx = camX < minX ? (minX - camX) : (camX > maxX ? (camX - maxX) : 0.0);
-        double dz = camZ < minZ ? (minZ - camZ) : (camZ > maxZ ? (camZ - maxZ) : 0.0);
-        return dx * dx + dz * dz;
+    private static void subdivideNode(QuadtreeTileNode tile, boolean zoomBoosted) {
+        tile.subdivide(zoomBoosted);
     }
 }

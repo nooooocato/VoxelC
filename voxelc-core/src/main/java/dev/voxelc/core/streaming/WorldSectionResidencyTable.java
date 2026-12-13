@@ -1155,6 +1155,16 @@ public final class WorldSectionResidencyTable {
         return isHorizonColumnReadyOrInFlight(cx, cz, liveLoaded, 0);
     }
 
+    /** Returns {@code true} if column {@code (cx, cz)} already has a horizon proxy resident or in flight. */
+    public boolean isHorizonColumnInFlightOrResident(int cx, int cz) {
+        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
+        if (slot < 0) {
+            return false;
+        }
+        return columnHorizon.inFlightMask[slot] != 0L
+                || (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) != 0;
+    }
+
     public boolean isHorizonColumnReadyOrInFlight(int cx, int cz, boolean liveLoaded, int targetLod) {
         int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
         if (slot < 0) {

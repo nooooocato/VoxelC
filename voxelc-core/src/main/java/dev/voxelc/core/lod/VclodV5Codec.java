@@ -163,6 +163,7 @@ public final class VclodV5Codec {
     public static final class OffHeapPageDecodeScratch {
         private ByteBuffer voxelQuadDst;
         private ByteBuffer generalQuadDst;
+        private ByteBuffer macroCardDst;
         private ByteBuffer biomePaletteDst;
         private int[] liveMatIds = new int[256];
         private final float[] uvScratch = new float[4];
@@ -188,6 +189,7 @@ public final class VclodV5Codec {
         private int[] entryVoxelQuadCounts = new int[256];
         private int[] entryGeneralByteOffsets = new int[256];
         private int[] entryGeneralQuadCounts = new int[256];
+        private int[] entryMacroCardByteOffsets = new int[256];
         private int decodedEntryCount;
         private int biomePaletteCount;
 
@@ -195,6 +197,8 @@ public final class VclodV5Codec {
             this.voxelQuadDst = ByteBuffer.allocateDirect(Math.max(4096, initialVoxelBytes))
                     .order(ByteOrder.LITTLE_ENDIAN);
             this.generalQuadDst = ByteBuffer.allocateDirect(Math.max(4096, initialGeneralBytes))
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            this.macroCardDst = ByteBuffer.allocateDirect(Math.max(4096, initialGeneralBytes / 4))
                     .order(ByteOrder.LITTLE_ENDIAN);
             this.biomePaletteDst = ByteBuffer.allocateDirect(BiomePaletteInterner.MAX_ENTRIES * Integer.BYTES)
                     .order(ByteOrder.LITTLE_ENDIAN);
@@ -204,6 +208,7 @@ public final class VclodV5Codec {
         public int biomePaletteCount() { return biomePaletteCount; }
         public ByteBuffer voxelQuadBuffer() { return voxelQuadDst; }
         public ByteBuffer generalQuadBuffer() { return generalQuadDst; }
+        public ByteBuffer macroCardBuffer() { return macroCardDst; }
         public ByteBuffer biomePaletteBuffer() { return biomePaletteDst; }
         public long entryNodeKey(int i) { return entryNodeKeys[i]; }
         public int entryLod(int i) { return entryLods[i] & 0xFF; }
@@ -216,6 +221,7 @@ public final class VclodV5Codec {
         public int entryVoxelQuadCount(int i) { return entryVoxelQuadCounts[i]; }
         public int entryGeneralByteOffset(int i) { return entryGeneralByteOffsets[i]; }
         public int entryGeneralQuadCount(int i) { return entryGeneralQuadCounts[i]; }
+        public int entryMacroCardByteOffset(int i) { return entryMacroCardByteOffsets[i]; }
         public CRC32 reusableCrc32() { return reusableCrc32; }
         public MutablePageHeader reusableHeader() { return reusableHeader; }
 
@@ -271,6 +277,7 @@ public final class VclodV5Codec {
             this.biomePaletteCount = 0;
             voxelQuadDst.clear();
             generalQuadDst.clear();
+            macroCardDst.clear();
             biomePaletteDst.clear();
             if (entryNodeKeys.length < entryCount) {
                 int next = Math.max(entryCount, entryNodeKeys.length * 2);
@@ -285,6 +292,7 @@ public final class VclodV5Codec {
                 entryVoxelQuadCounts = new int[next];
                 entryGeneralByteOffsets = new int[next];
                 entryGeneralQuadCounts = new int[next];
+                entryMacroCardByteOffsets = new int[next];
             }
         }
 
@@ -315,6 +323,18 @@ public final class VclodV5Codec {
                 next.put(generalQuadDst);
                 next.position(pos);
                 generalQuadDst = next;
+            }
+        }
+
+        void ensureMacroCardCapacity(int neededBytes) {
+            if (macroCardDst.capacity() < neededBytes) {
+                int pos = macroCardDst.position();
+                ByteBuffer next = ByteBuffer.allocateDirect(Math.max(neededBytes, macroCardDst.capacity() * 2))
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                macroCardDst.flip();
+                next.put(macroCardDst);
+                next.position(pos);
+                macroCardDst = next;
             }
         }
     }
@@ -802,7 +822,9 @@ public final class VclodV5Codec {
                 }
 
                 int gByteOff = dst.generalQuadDst.position();
+                int mcByteOff = dst.macroCardDst.position();
                 dst.ensureGeneralCapacity(gByteOff + mcCount * GeneralQuadLayout.BYTE_SIZE);
+                dst.ensureMacroCardCapacity(mcByteOff + mcCount * MacroCard16.BYTE_SIZE);
                 for (int c = 0; c < mcCount; c++) {
                     int w0 = rawBuf.getInt(pos);
                     int w1 = rawBuf.getInt(pos + 4);
@@ -811,6 +833,11 @@ public final class VclodV5Codec {
                     pos += 16;
                     int palIdx = MacroCard16.unpackRegionMatIdx12(w1);
                     int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
+                    int liveW1 = (w1 & 0xF000_FFFF) | ((liveMat & 0xFFF) << 16);
+                    dst.macroCardDst.putInt(w0);
+                    dst.macroCardDst.putInt(liveW1);
+                    dst.macroCardDst.putInt(w2);
+                    dst.macroCardDst.putInt(w3);
                     MacroCard16.expandCardToGeneralQuadBuffer(
                             w0, w1, w2, w3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
                 }
@@ -826,10 +853,12 @@ public final class VclodV5Codec {
                 dst.entryVoxelQuadCounts[i] = vqCount;
                 dst.entryGeneralByteOffsets[i] = gByteOff;
                 dst.entryGeneralQuadCounts[i] = mcCount;
+                dst.entryMacroCardByteOffsets[i] = mcByteOff;
                 dst.decodedEntryCount = i + 1;
             }
             dst.voxelQuadDst.flip();
             dst.generalQuadDst.flip();
+            dst.macroCardDst.flip();
             return entryCount;
         } finally {
             rawBuf.order(prevOrder);

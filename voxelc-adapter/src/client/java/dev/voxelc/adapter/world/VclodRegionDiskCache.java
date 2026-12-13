@@ -3,6 +3,7 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.world.VclodRegionScopeState.RegionRamState;
 import dev.voxelc.adapter.world.VclodRegionScopeState.SectionLodKey;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -105,6 +107,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private static final long INBOX_POLL_INTERVAL_NANOS = 1_000_000_000L;
     private volatile long lastInboxPollNanos;
     private final AtomicLong pyramidDataGeneration = new AtomicLong();
+    private final Object pyramidScratchLock = new Object();
     private final VclodPyramidDiskStore.MutablePageLoadOutcome reusablePyramidOutcome =
             new VclodPyramidDiskStore.MutablePageLoadOutcome();
     private final java.util.concurrent.atomic.AtomicInteger pendingAsyncLoads =
@@ -179,6 +182,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             VclodRegionScopeState next = getOrCreateScope(sanitized);
             this.activeScope = next;
             discoverExistingPyramidStore(next);
+            scheduleColdInboxAdoptionBurst(next);
             String nextFamily = worldFamilyKey(sanitized);
             for (VclodRegionScopeState candidate : List.copyOf(scopesById.values())) {
                 if (candidate == next) {
@@ -311,6 +315,25 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return res;
     }
 
+    private void scheduleColdInboxAdoptionBurst(VclodRegionScopeState scope) {
+        if (closing.get() || scope == null) {
+            return;
+        }
+        Path inboxDir = scope.cacheDir.resolve("inbox");
+        if (!Files.isDirectory(inboxDir)) {
+            return;
+        }
+        ioWorker.submitLoad(() -> {
+            if (closing.get() || this.activeScope != scope) {
+                return;
+            }
+            VclodInboxAdopter.AdoptResult res = adoptInboxForScopeOnIoThread(scope, 64);
+            if (res.adoptedFiles() >= 64 && !closing.get() && this.activeScope == scope) {
+                scheduleColdInboxAdoptionBurst(scope);
+            }
+        });
+    }
+
     private void discoverExistingPyramidStore(VclodRegionScopeState scope) {
         if (closing.get() || !Files.isDirectory(scope.cacheDir.resolve("pyramid_v5"))) {
             return;
@@ -322,7 +345,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     private void registerPyramidStoreRegions(
-            VclodRegionScopeState scope, VclodPyramidDiskStore store, boolean invalidateLoadedEmptyRegions) {
+            VclodRegionScopeState scope, VclodPyramidDiskStore store, boolean mergeIntoLoadedRegions) {
         long[] pageKeys = store.knownPageKeysSnapshot();
         if (pageKeys.length == 0) {
             return;
@@ -339,17 +362,19 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     if (scope.knownRegionKeys.add(rKey)) {
                         anyChanged = true;
                     }
-                    if (invalidateLoadedEmptyRegions) {
+                    if (mergeIntoLoadedRegions) {
                         RegionRamState existing = scope.regions.get(rKey);
-                        if (existing != null && existing.loadedFromDisk && !existing.dirty && existing.byKey.isEmpty()) {
-                            existing.loadedFromDisk = false;
+                        if (existing != null && existing.loadedFromDisk) {
+                            synchronized (existing.ioMonitor) {
+                                loadPyramidPagesIntoRegionRam(scope, existing);
+                            }
                             anyChanged = true;
                         }
                     }
                 }
             }
         }
-        if (anyChanged || invalidateLoadedEmptyRegions) {
+        if (anyChanged || mergeIntoLoadedRegions) {
             pyramidDataGeneration.incrementAndGet();
         }
     }
@@ -476,8 +501,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 dirtyPyramidPageKeys.remove(pageKey);
             }
             try {
+                // Read-modify-write merge with existing on-disk LOD 1 page so live partial unloads
+                // never wipe out pre-baked or previously unloaded sibling chunks in the same 256 m page.
+                List<VclodV5Codec.PageNodeEntry> mergedNodes = mergeWithExistingOnDiskLod1Page(
+                        store, page.scope, page.pageX, page.pageZ, snapshot);
                 store.seedLod1PageAndRollupParents(
-                        page.pageX, page.pageZ, camChunkX, camChunkZ, snapshot, page.scope.keyLookup);
+                        page.pageX, page.pageZ, camChunkX, camChunkZ, mergedNodes, page.scope.keyLookup);
                 flushed++;
             } catch (IOException _) {
                 // Best-effort batched v5 pyramid persistence.
@@ -806,7 +835,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 }
                 if (inboxPollDue && !closing.get() && pendingAsyncLoads.get() == 0) {
                     lastInboxPollNanos = nowNanos;
-                    adoptInboxForScopeOnIoThread(scope, 4);
+                    adoptInboxForScopeOnIoThread(scope, 16);
                 }
             } finally {
                 dueSweepQueued.set(false);
@@ -1107,6 +1136,68 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
     }
 
+    private List<VclodV5Codec.PageNodeEntry> mergeWithExistingOnDiskLod1Page(
+            VclodPyramidDiskStore store,
+            VclodRegionScopeState scope,
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> deltaNodes) {
+        if (!store.hasPage(1, pageX, pageZ)) {
+            return deltaNodes;
+        }
+        Map<Long, VclodV5Codec.PageNodeEntry> merged = new LinkedHashMap<>(Math.max(64, deltaNodes.size() * 2));
+        synchronized (pyramidScratchLock) {
+            if (store.loadPageIntoOffHeapScratch(
+                    1, pageX, pageZ, scope.idResolver, null, reusablePyramidOutcome)
+                    && reusablePyramidOutcome.hit()) {
+                extractExistingPageNodesFromScratch(store.offHeapScratch(), merged);
+            }
+        }
+        for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
+            merged.put(delta.nodeKey(), delta);
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private static void extractExistingPageNodesFromScratch(
+            VclodV5Codec.OffHeapPageDecodeScratch scratch,
+            Map<Long, VclodV5Codec.PageNodeEntry> outByNodeKey) {
+        int entryCount = scratch.decodedEntryCount();
+        if (entryCount <= 0) {
+            return;
+        }
+        int[] sharedPalette = copySharedBiomePalette(scratch);
+        java.nio.ByteBuffer vqBuf = scratch.voxelQuadBuffer();
+        java.nio.ByteBuffer mcBuf = scratch.macroCardBuffer();
+        for (int i = 0; i < entryCount; i++) {
+            int vqCount = scratch.entryVoxelQuadCount(i);
+            int mcCount = scratch.entryGeneralQuadCount(i);
+            if (vqCount <= 0 && mcCount <= 0) {
+                continue;
+            }
+            int[] vq = new int[vqCount * 2];
+            int vOff = scratch.entryVoxelByteOffset(i);
+            for (int q = 0; q < vq.length; q++) {
+                vq[q] = vqBuf.getInt(vOff + q * Integer.BYTES);
+            }
+            int[] mc4 = new int[mcCount * MacroCard16.INT_STRIDE];
+            int mcOff = scratch.entryMacroCardByteOffset(i);
+            for (int c = 0; c < mc4.length; c++) {
+                mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
+            }
+            long nk = scratch.entryNodeKey(i);
+            outByNodeKey.put(nk, new VclodV5Codec.PageNodeEntry(
+                    nk,
+                    (byte) scratch.entryLod(i),
+                    (byte) scratch.entryFullOpaque8(i),
+                    scratch.entryUniformLight(i),
+                    scratch.entryVisibilityMask(i),
+                    (short) scratch.entryMinY(i),
+                    (short) scratch.entryMaxY(i),
+                    vq, mc4, sharedPalette));
+        }
+    }
+
     private void loadPyramidPagesIntoRegionRam(VclodRegionScopeState scope, RegionRamState reg) {
         if (closing.get()) {
             return;
@@ -1120,20 +1211,21 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         int pageX = reg.regionX >> 1;
         int pageZ = reg.regionZ >> 1;
-        if (store.hasPage(1, pageX, pageZ)
-                && store.loadPageIntoOffHeapScratch(
-                        1, pageX, pageZ, scope.idResolver, this.materialUvLookup, reusablePyramidOutcome)
-                && reusablePyramidOutcome.hit()) {
-            importShift0PyramidScratchIntoRegion(reg, store.offHeapScratch());
-            return;
-        }
-        // Beyond 256c (where LOD 1 is omitted by disk budget), fall back to the finest available LOD 2..4 page.
-        for (int lod = 2; lod <= 4; lod++) {
-            if (store.hasPage(lod, pageX, pageZ)
-                    && store.loadPageIntoOffHeapScratch(lod, pageX, pageZ, scope.idResolver, null, reusablePyramidOutcome)
+        synchronized (pyramidScratchLock) {
+            if (store.hasPage(1, pageX, pageZ)
+                    && store.loadPageIntoOffHeapScratch(
+                            1, pageX, pageZ, scope.idResolver, this.materialUvLookup, reusablePyramidOutcome)
                     && reusablePyramidOutcome.hit()) {
-                importSuperNodePyramidScratchIntoRegion(reg, store.offHeapScratch(), lod);
-                return;
+                importShift0PyramidScratchIntoRegion(reg, store.offHeapScratch());
+            }
+            // Also load rolled-up LOD 2..4 super-node pages so concentric outer rings render true LOD 2/3/4
+            // instead of falling back to LOD 1 across the entire 256-chunk disk radius.
+            for (int lod = 2; lod <= 4; lod++) {
+                if (store.hasPage(lod, pageX, pageZ)
+                        && store.loadPageIntoOffHeapScratch(lod, pageX, pageZ, scope.idResolver, null, reusablePyramidOutcome)
+                        && reusablePyramidOutcome.hit()) {
+                    importSuperNodePyramidScratchIntoRegion(reg, store.offHeapScratch(), lod);
+                }
             }
         }
     }
@@ -1159,6 +1251,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         int[] sharedPalette = copySharedBiomePalette(scratch);
         java.nio.ByteBuffer vqBuf = scratch.voxelQuadBuffer();
+        java.nio.ByteBuffer mcBuf = scratch.macroCardBuffer();
         synchronized (reg.stateLock) {
             for (int i = 0; i < entryCount; i++) {
                 long nk = scratch.entryNodeKey(i);
@@ -1172,7 +1265,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     continue;
                 }
                 int vqCount = scratch.entryVoxelQuadCount(i);
-                if (vqCount <= 0) {
+                int mcCount = scratch.entryGeneralQuadCount(i);
+                if (vqCount <= 0 && mcCount <= 0) {
                     continue;
                 }
                 int byteOff = scratch.entryVoxelByteOffset(i);
@@ -1180,11 +1274,18 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 for (int q = 0; q < vq.length; q++) {
                     vq[q] = vqBuf.getInt(byteOff + q * Integer.BYTES);
                 }
+                int[] mc4 = new int[mcCount * MacroCard16.INT_STRIDE];
+                if (mcCount > 0) {
+                    int mcOff = scratch.entryMacroCardByteOffset(i);
+                    for (int c = 0; c < mc4.length; c++) {
+                        mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
+                    }
+                }
                 long secKey = VclodCodec.packV4SectionKey(sx, sy, sz);
                 byte lod = (byte) scratch.entryLod(i);
                 VclodCodec.RegionEntry entry = new VclodCodec.RegionEntry(
                         secKey, lod, scratch.entryVisibilityMask(i), scratch.entryUniformLight(i),
-                        vq, sharedPalette);
+                        vq, sharedPalette, mc4);
                 insertRegionEntryIfAbsent(reg, secKey, sx, sz, lod, entry);
             }
         }

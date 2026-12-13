@@ -744,12 +744,11 @@ public final class VclodHorizonStreamer {
         int backfillReserve = allowBackfill360 ? Math.min(Math.max(2, effectiveBudget / 4), effectiveBudget) : 0;
 
         // Pass 0: Near interior [0 .. scanMinRing - 1] .vclod pre-seed for world join / teleport / fast flight.
+        // Give Pass 0 the full effectiveBudget so cached LOD placeholders inside live RD paint immediately
+        // before outer horizon rings and get seamlessly replaced as LOD 0 sections finish compiling.
         if (scanMinRing > 1 && interiorPreSeedRing < scanMinRing && diskCache.hasAnyKnownRegions()) {
-            int interiorBudget = Math.max(
-                    Math.min(8, effectiveBudget),
-                    ((effectiveBudget - backfillReserve) * 3) / 4);
             dispatched += scanHorizonRings(
-                    LANE_INTERIOR, ufX, ufZ, interiorBudget, scanMinRing - 1, startNanos,
+                    LANE_INTERIOR, ufX, ufZ, effectiveBudget, scanMinRing - 1, startNanos,
                     camX, camZ, leadCamX, leadCamZ, hasVelLead,
                     liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
                     terrainCoordinator, residentPredicate, diskCache, residency);
@@ -892,7 +891,9 @@ public final class VclodHorizonStreamer {
                 if (residency.isHorizonColumnReadyOrInFlight(cx, cz, false, preferredLod)) {
                     continue;
                 }
-            } else if (residency.isHorizonColumnReadyOrInFlight(cx, cz, true, 0)) {
+            } else if (lane == LANE_INTERIOR
+                    ? residency.isHorizonColumnInFlightOrResident(cx, cz)
+                    : residency.isHorizonColumnReadyOrInFlight(cx, cz, true, 0)) {
                 continue;
             }
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {

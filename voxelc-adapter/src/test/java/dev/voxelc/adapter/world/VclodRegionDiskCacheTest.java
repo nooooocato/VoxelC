@@ -678,4 +678,77 @@ final class VclodRegionDiskCacheTest {
             }
         }
     }
+
+    @Test
+    void livePartialUnloadMergesInsteadOfOverwritingPreBakedPyramidPageAndLoadsLod1ThroughLod4(
+            @TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_rmw_pyramid__minecraft:overworld";
+        Path scopeDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId));
+        Path pyramidDir = scopeDir.resolve("pyramid_v5");
+
+        // Top (+Y, dir=2) 4x4 macro quad at (0, 0, 0), materialId = 1.
+        int[] sampleQuads = {
+                (2 << 20) | (3 << 16) | (3 << 12),
+                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+        };
+        int[] sampleCards = {
+                dev.voxelc.core.lod.MacroCard16.packW0(4, 4, 4, 0, 0),
+                dev.voxelc.core.lod.MacroCard16.packW1(4, 4, 2, 1, true, false),
+                dev.voxelc.core.lod.MacroCard16.packW2(0xFFFFFF, 0xFF),
+                dev.voxelc.core.lod.MacroCard16.packW3(15, 0, 0, 0, 0, 3, 0, false, false, 1)
+        };
+        int[] pal = {0xFFFFFFFF};
+
+        // 1. Seed a pre-baked 256 m page (0, 0) containing 4 chunks (0..3, 0) + rolled-up LOD 2..4.
+        try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
+                pyramidDir, 128L * 1024L,
+                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            java.util.List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> nodes = new java.util.ArrayList<>();
+            for (int cx = 0; cx < 4; cx++) {
+                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, 0);
+                int[] cards = (cx == 0) ? sampleCards : new int[0];
+                nodes.add(new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                        nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                        (short) 64, (short) 79, sampleQuads, cards, pal));
+            }
+            assertEquals(4, seedStore.seedLod1PageAndRollupParents(
+                    0, 0, 0, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP));
+        }
+
+        // 2. Open cache, stage a SINGLE partial live-unloaded chunk (4, 0) into the same page (0, 0), and close.
+        try (VclodRegionDiskCache live = new VclodRegionDiskCache(tempDir)) {
+            live.switchWorldScope(scopeId);
+            live.updateCameraBounds(0, 0, 12);
+            dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection deltaSec =
+                    new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
+                            1, sampleQuads, 1, pal, 1, 0, (byte) 0xF0, (short) 0x7FFF,
+                            dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0]);
+            live.putDownsampledSection(VclodCodec.packV4SectionKey(4, 4, 0), deltaSec, (short) 0x7FFF, (byte) 0xF0, 10L);
+            live.scheduleDueFlushesAsync(System.nanoTime() + 10_000_000_000L);
+            live.flushAllSync();
+        }
+
+        // 3. Reopen cold cache WITHOUT v3 file to verify pyramid_v5 kept all 4 pre-baked chunks + live chunk + MacroCard16 + LOD 2..4!
+        Files.deleteIfExists(scopeDir.resolve("r.0.0.vclod"));
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            reopened.switchWorldScope(scopeId);
+            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            for (int cx = 0; cx <= 4; cx++) {
+                assertTrue(reopened.collectColumnBestLodEntries(cx, 0, (byte) 1, out) > 0,
+                        "Chunk (" + cx + ", 0) must survive live partial unload RMW merge in pyramid_v5");
+                assertEquals(1, out.getFirst().lodLevel());
+                if (cx == 0) {
+                    assertEquals(4, out.getFirst().macroCards16().length,
+                            "Pre-baked MacroCard16 proxies must survive pyramid_v5 RMW merge and RAM import");
+                }
+            }
+            // Verify rolled-up LOD 2, LOD 3, and LOD 4 pages are ALSO loaded alongside LOD 1 (never shadowed by early return).
+            assertTrue(reopened.collectColumnBestLodEntries(0, 0, (byte) 2, out) > 0);
+            assertEquals(2, out.getFirst().lodLevel(), "Pyramid LOD 2 must load alongside LOD 1");
+            assertTrue(reopened.collectColumnBestLodEntries(0, 0, (byte) 3, out) > 0);
+            assertEquals(3, out.getFirst().lodLevel(), "Pyramid LOD 3 must load alongside LOD 1");
+            assertTrue(reopened.collectColumnBestLodEntries(0, 0, (byte) 4, out) > 0);
+            assertEquals(4, out.getFirst().lodLevel(), "Pyramid LOD 4 must load alongside LOD 1");
+        }
+    }
 }

@@ -1147,6 +1147,44 @@ final class VclodHorizonStreamerCallbackTest {
         }
     }
 
+    @Test
+    void interiorPreSeedStillSeedsUncompiledSurfaceSectionsAfterOneUndergroundLod0Commits() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        CowSectionStreamDriver driver = new CowSectionStreamDriver();
+        streamer.bindScheduler(driver.scheduler());
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1080, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 12);
+
+        long bedrockKey = VclodCodec.packV4SectionKey(2, 0, 0);
+        long surfaceKey = VclodCodec.packV4SectionKey(2, 4, 0);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(bedrockKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(surfaceKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            // Underground sy=0 has already committed LOD 0 (setting FLAG_LIVE_COMMITTED on the column),
+            // while surface sy=4 is still STATE_DIRTY and has no GPU slot yet.
+            driver.scheduler().onSectionDirty(2, 0, 0, WorldSectionResidencyTable.DIRTY_GEO);
+            driver.scheduler().onSectionDirty(2, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
+            driver.onSectionUploadOutcome(2, 0, 0, (byte) 0, true, false);
+            streamer.onSectionUploadOutcome(2, 0, 0, (byte) 0, true, false);
+
+            VclodHorizonStreamer.ResidentSectionPredicate onlyBedrockResident = new VclodHorizonStreamer.ResidentSectionPredicate() {
+                @Override public boolean isResident(int sx, int sy, int sz) { return sx == 2 && sy == 0 && sz == 0; }
+                @Override public int residentLod(int sx, int sy, int sz) { return isResident(sx, sy, sz) ? 0 : -1; }
+            };
+
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (cx, cz) -> cx == 2 && cz == 0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 12,
+                    64, 3, clipmap, coordinator, onlyBedrockResident, diskCache);
+            assertEquals(1, dispatched,
+                    "Pass 0 interior pre-seed must still seed uncompiled surface sy=4 even after underground sy=0 set FLAG_LIVE_COMMITTED");
+        }
+    }
+
     private static void drainUploadedHorizon(
             TerrainCoordinator coordinator,
             VclodHorizonStreamer streamer,

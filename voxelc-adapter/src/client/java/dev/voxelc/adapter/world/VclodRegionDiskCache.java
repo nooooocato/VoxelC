@@ -108,6 +108,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final java.util.concurrent.ConcurrentLinkedQueue<Long> recentlyLoadedSuperNodePageKeys =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Long> recentlyUpdatedPyramidPageKeys =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.Set<Long> recentlyUpdatedPyramidPageSet = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Long> recentlyArchivedLod1TileKeys =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.Set<Long> recentlyArchivedLod1TileSet = ConcurrentHashMap.newKeySet();
 
     public VclodRegionDiskCache(Path cacheDir) {
         this(cacheDir, DEFAULT_FLUSH_AGE_NANOS, DEFAULT_FLUSH_THRESHOLD_BYTES, 0L);
@@ -445,6 +451,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     }
                 }
                 pyramidDataGeneration.incrementAndGet();
+                recordPyramidPageUpdatedNotification(packRegionKey(pageX, pageZ));
             }
             return !loadPreemptCheck.getAsBoolean();
         } catch (IOException ex) {
@@ -482,7 +489,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
             int px = VclodV5Codec.unpackPageX(pk);
             int pz = VclodV5Codec.unpackPageZ(pk);
-            scope.knownPyramidPageCoords.add(packRegionKey(px, pz));
+            long pageCoord = packRegionKey(px, pz);
+            scope.knownPyramidPageCoords.add(pageCoord);
+            if (mergeIntoLoadedRegions) {
+                recordPyramidPageUpdatedNotification(pageCoord);
+            }
             if (mergeIntoLoadedRegions && VclodV5Codec.unpackLodLevel(pk) >= 2) {
                 scope.superNodePages.remove(pk);
             }
@@ -691,6 +702,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             scope.dirtyRegionKeys.add(rKey);
         }
         scope.knownRegionKeys.add(rKey);
+        if ((entry.lodLevel() & 0xFF) == 1) {
+            recordLod1TileArchivedNotification(packRegionKey(sx >> 2, sz >> 2));
+        }
         enforceDirtyRegionCap(scope, rKey);
     }
 
@@ -988,6 +1002,50 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private void recordRegionLoadedNotification(long regionKey) {
         if (recentlyLoadedRegionKeys.size() < MAX_RECENT_LOADED_QUEUE) {
             recentlyLoadedRegionKeys.add(regionKey);
+        }
+    }
+
+    /** Drains packed {@code (pageX, pageZ)} keys of pyramid pages whose persisted data changed since last drain. */
+    public int drainRecentlyUpdatedPyramidPages(java.util.function.LongConsumer consumer) {
+        if (consumer == null) {
+            return 0;
+        }
+        int drained = 0;
+        Long key;
+        while ((key = recentlyUpdatedPyramidPageKeys.poll()) != null) {
+            recentlyUpdatedPyramidPageSet.remove(key);
+            consumer.accept(key);
+            drained++;
+        }
+        return drained;
+    }
+
+    private void recordPyramidPageUpdatedNotification(long pageCoordKey) {
+        if (recentlyUpdatedPyramidPageKeys.size() < MAX_RECENT_LOADED_QUEUE
+                && recentlyUpdatedPyramidPageSet.add(pageCoordKey)) {
+            recentlyUpdatedPyramidPageKeys.add(pageCoordKey);
+        }
+    }
+
+    /** Drains packed {@code (tx4, tz4)} keys of {@code 4×4}-chunk tiles that received new live {@code LOD 1} entries. */
+    public int drainRecentlyArchivedLod1Tiles(java.util.function.LongConsumer consumer) {
+        if (consumer == null) {
+            return 0;
+        }
+        int drained = 0;
+        Long key;
+        while ((key = recentlyArchivedLod1TileKeys.poll()) != null) {
+            recentlyArchivedLod1TileSet.remove(key);
+            consumer.accept(key);
+            drained++;
+        }
+        return drained;
+    }
+
+    private void recordLod1TileArchivedNotification(long tile4Key) {
+        if (recentlyArchivedLod1TileKeys.size() < MAX_RECENT_LOADED_QUEUE
+                && recentlyArchivedLod1TileSet.add(tile4Key)) {
+            recentlyArchivedLod1TileKeys.add(tile4Key);
         }
     }
 
@@ -1993,6 +2051,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 }
             }
             pyramidDataGeneration.incrementAndGet();
+            recordPyramidPageUpdatedNotification(packRegionKey(pageX, pageZ));
         } else if (skippedDelta > 0L) {
             skippedUnchangedWrites.incrementAndGet();
         }

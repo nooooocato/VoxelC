@@ -95,7 +95,7 @@ final class RadialHorizonQuadtreeStreamerTest {
             int span = 1 << shift;
             for (int dz = 0; dz < span; dz++) {
                 int cz = oz + dz;
-                if (cz < minCx || cz > maxCx) continue;
+                if (cz < minCz || cz > maxCz) continue;
                 for (int dx = 0; dx < span; dx++) {
                     int cx = ox + dx;
                     if (cx < minCx || cx > maxCx) continue;
@@ -400,11 +400,12 @@ final class RadialHorizonQuadtreeStreamerTest {
             float[] radii1440p = {64.0f, 224.0f, 448.0f, 800.0f, 960.0f};
             long frame = 1L;
 
-            for (int step = 0; step < 60; step++) {
+            for (int step = 0; step < 160; step++) {
                 int swaps = streamer.pump(arena, cache, radii480p, (_, _) -> false,
                         8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                boolean queuedLoads = cache.hasPendingAsyncLoads();
                 waitForAsyncLoads(cache);
-                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                if (swaps == 0 && !queuedLoads && step > 10) {
                     break;
                 }
             }
@@ -426,12 +427,13 @@ final class RadialHorizonQuadtreeStreamerTest {
                 }
             }
 
-            for (int step = 0; step < 80; step++) {
+            for (int step = 0; step < 160; step++) {
                 int swaps = streamer.pump(arena, cache, radii480p, (_, _) -> false,
                         8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                boolean queuedLoads = cache.hasPendingAsyncLoads();
                 waitForAsyncLoads(cache);
                 assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Settle 480p step " + step);
-                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                if (swaps == 0 && !queuedLoads && step > 10) {
                     break;
                 }
             }
@@ -616,6 +618,115 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertTrue(downgradedSlot >= 0, "Unloaded chunk (0,4,0) must stay covered by LOD 1");
             assertEquals(1, arena.sectionLodAtSlot(downgradedSlot),
                     "Unloaded live chunk (0,4,0) must downgrade from LOD 0 to LOD 1 without leaving stale LOD 0");
+        }
+    }
+
+    private static VclodCodec.RegionEntry simpleLod1Entry(int cx, int sy, int cz) {
+        return new VclodCodec.RegionEntry(
+                VclodCodec.packV4SectionKey(cx, sy, cz),
+                (byte) 1,
+                SectionVisibilityBuilder.ALL_VISIBLE,
+                (byte) 0xF0,
+                SAMPLE_QUADS,
+                WHITE_PAL);
+    }
+
+    @Test
+    void partialPageGrowthAndDelayedLod1ArchiveHealsEmptyAndPartialResidentTiles(@TempDir Path tempDir)
+            throws Exception {
+        // Reproduces r.1.1.mca live-flight gap: page (0,0) initially has only quadrant (0,0) (chunks 0..7, 0..7)
+        // plus 1 single column (8, 8) in quadrant (1,1). Tiles in quadrant (1,1) become EMPTY or partial RESIDENT_LOD1.
+        // Later, delayed LANE_CODEC putEntry() + page flush populate all 256 columns -> streamer must heal ALL holes!
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), 1L);
+                }
+            }
+            cache.putEntry(simpleLod1Entry(8, 4, 8), 1L); // single hanging column in tile (2,2)
+            cache.flushAllSync();
+
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 512.0f, 1024.0f, 2048.0f, 4096.0f};
+            long frame = 1L;
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        128.0, 128.0, 4, 32, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            // Quadrant (0,0) and hanging column (8,8) are resident, while (10,10) and (14,14) are currently empty holes.
+            assertTrue(arena.findSectionSlot(2, 4, 2) >= 0);
+            assertTrue(arena.findSectionSlot(8, 4, 8) >= 0);
+            assertEquals(-1, arena.findSectionSlot(10, 4, 10));
+            assertEquals(-1, arena.findSectionSlot(14, 4, 14));
+
+            // 1) Delayed LANE_CODEC archive populates column (10,10) in RAM inside already-RESIDENT_LOD1 tile (2,2)!
+            cache.putEntry(simpleLod1Entry(10, 4, 10), 2L);
+            for (int step = 0; step < 10; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        128.0, 128.0, 4, 32, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(arena.findSectionSlot(10, 4, 10) >= 0,
+                    "Delayed putEntry() into an already RESIDENT_LOD1 tile must reconcile and fill the missing column");
+
+            // 2) Remaining columns of page (0,0) finish baking & flush to disk -> previously EMPTY tile (3,3) must revive!
+            for (int cz = 0; cz < 16; cz++) {
+                for (int cx = 0; cx < 16; cx++) {
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), 3L);
+                }
+            }
+            cache.flushAllSync();
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        128.0, 128.0, 4, 32, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 0, 15, 0, 15, 16, "Healed page (0,0) after partial -> full growth");
+        }
+    }
+
+    @Test
+    void partialSuperNodePageGrowthAtomicallyRefreshesResidentLod2Tiles(@TempDir Path tempDir) throws Exception {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            // Seed page (3,0) [cx=48..63, cz=0..15] with only its west half (cx=48..55), leaving east half empty.
+            for (int cz = 0; cz < 16; cz++) {
+                for (int cx = 48; cx < 56; cx++) {
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), 1L);
+                }
+            }
+            cache.flushAllSync();
+
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            // Camera at (0,0) with R1=256m, R2=1500m -> page (3,0) at x=768..1024m settles at LOD 2 super-nodes!
+            float[] radii = {64.0f, 256.0f, 1500.0f, 3000.0f, 4096.0f};
+            long frame = 1L;
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            Map<Long, Integer> covBefore = collectChunkCoverageCounts(arena, 48, 63, 0, 15);
+            assertTrue(covBefore.getOrDefault(VclodRegionDiskCache.packRegionKey(48, 4), 0) >= 1);
+            assertEquals(0, covBefore.getOrDefault(VclodRegionDiskCache.packRegionKey(60, 12), 0));
+
+            // Now complete the east half (cx=56..63) and flush -> previously EMPTY LOD 2 tiles must revive & populate!
+            for (int cz = 0; cz < 16; cz++) {
+                for (int cx = 56; cx < 64; cx++) {
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), 2L);
+                }
+            }
+            cache.flushAllSync();
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 48, 63, 0, 15, 16, "Page (3,0) LOD 2 after east-half growth");
         }
     }
 }

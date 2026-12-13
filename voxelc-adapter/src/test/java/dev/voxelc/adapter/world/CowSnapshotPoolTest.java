@@ -198,4 +198,60 @@ final class CowSnapshotPoolTest {
                     "Async high-priority packed task must release snapshot right after packing");
         }
     }
+
+    @Test
+    @Tag("integration")
+    void concurrentSupplierCloseDuringWorkerExecutionNeverThrowsOrFreesEarly() throws Exception {
+        Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        PalettedContainer<BlockState>[] states = new PalettedContainer[27];
+        states[CowSectionSnapshot.neighborIndex(0, 0, 0)] =
+                new PalettedContainer<>(Blocks.STONE.defaultBlockState(), strategy);
+        PalettedContainerRO[] biomes = new PalettedContainerRO[27];
+        DataLayer[] sky = new DataLayer[27];
+        DataLayer[] block = new DataLayer[27];
+
+        CowSectionSnapshot snap = CowSectionSnapshot.fromContainers(
+                4, 4, 4, -64, 384, 1L, 10L, false, 0, states, biomes, sky, block);
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        CountDownLatch cancelDone = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean retainSucceeded = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<Throwable> workerError =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        var supplier = CowSectionSnapshot.wrapReleaseTask(snap, s -> {
+            workerEntered.countDown();
+            try {
+                assertTrue(cancelDone.await(3, TimeUnit.SECONDS));
+                // Simulates CowSectionStreamDriver.scheduleLiveLod1Archive calling retain() after main-thread cancel!
+                s.retain();
+                retainSucceeded.set(true);
+                s.release();
+                return "ok";
+            } catch (Throwable t) {
+                workerError.set(t);
+                return null;
+            }
+        });
+
+        Thread worker = new Thread(supplier::get, "test-cow-concurrent-worker");
+        worker.start();
+        assertTrue(workerEntered.await(3, TimeUnit.SECONDS));
+        // Main thread cancels/supersedes the task while worker is mid-execution!
+        CowSectionSnapshot.releaseIfAutoCloseable(supplier);
+        cancelDone.countDown();
+        worker.join(3000);
+
+        org.junit.jupiter.api.Assertions.assertNull(workerError.get(),
+                "Concurrent cancel must never cause IllegalStateException on snapshot.retain()");
+        assertTrue(retainSucceeded.get(), "Snapshot must stay retainable while worker executes");
+        assertTrue(snap.isReleased(), "Snapshot must release cleanly once worker exits");
+
+        // Invoking supplier.get() AFTER cancellation must return null cleanly without throwing.
+        CowSectionSnapshot cancelledSnap = CowSectionSnapshot.fromContainers(
+                5, 4, 5, -64, 384, 1L, 11L, false, 0, states, biomes, sky, block);
+        var cancelledSupplier = CowSectionSnapshot.wrapReleaseTask(cancelledSnap, _ -> "should-not-run");
+        CowSectionSnapshot.releaseIfAutoCloseable(cancelledSupplier);
+        org.junit.jupiter.api.Assertions.assertNull(cancelledSupplier.get(),
+                "Cancelled supplier must return null without executing on a released snapshot");
+    }
 }

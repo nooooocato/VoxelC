@@ -74,9 +74,18 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
 
         @Override
         public R get() {
+            if (snapshot == null) {
+                return work.apply(null);
+            }
+            // Acquire an execution ref so concurrent task cancellation/close() on the main thread
+            // cannot return pooled halo/border buffers or break retain() while the worker is running.
+            if (!snapshot.tryRetain()) {
+                return null;
+            }
             try {
                 return work.apply(snapshot);
             } finally {
+                snapshot.release();
                 close();
             }
         }
@@ -247,13 +256,21 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
 
     /** Increments reference count so shared snapshot buffers remain valid across concurrent consumers. */
     public CowSectionSnapshot retain() {
+        if (!tryRetain()) {
+            throw new IllegalStateException("Cannot retain already-released CowSectionSnapshot");
+        }
+        return this;
+    }
+
+    /** Atomically increments reference count if still alive, returning {@code false} if already released. */
+    public boolean tryRetain() {
         while (true) {
             int cur = refCount.get();
             if (cur <= 0) {
-                throw new IllegalStateException("Cannot retain already-released CowSectionSnapshot");
+                return false;
             }
             if (refCount.compareAndSet(cur, cur + 1)) {
-                return this;
+                return true;
             }
         }
     }

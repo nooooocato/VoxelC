@@ -722,7 +722,9 @@ public final class CowSectionStreamDriver {
         if (coordinator == null || snapshot == null || descriptors == null || diskCache == null) {
             return;
         }
-        snapshot.retain();
+        if (!snapshot.tryRetain()) {
+            return;
+        }
         coordinator.trySubmitCodecTask(
                 coordinatorEpoch,
                 () -> {

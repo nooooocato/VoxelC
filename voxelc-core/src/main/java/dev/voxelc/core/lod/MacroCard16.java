@@ -457,6 +457,118 @@ public final class MacroCard16 {
         return builder.build();
     }
 
+    /** Pre-expanded BSK-sorted {@code 80 B} {@code GeneralQuad} bytes produced with zero {@code GeneralQuad} records. */
+    public record ExpandedGeneralBytes(byte[] generalQuads, int generalQuadCount, boolean hasTranslucent) {
+        public static final ExpandedGeneralBytes EMPTY = new ExpandedGeneralBytes(new byte[0], 0, false);
+    }
+
+    private static final class DirectPackScratch {
+        final int[] counts = new int[256];
+        final int[] offsets = new int[256];
+        final float[] uvScratch = new float[4];
+        int[] cardIndices = new int[256];
+        int[] keys = new int[256];
+        int[] orderedIndices = new int[256];
+
+        void ensureCapacity(int n) {
+            if (cardIndices.length < n) {
+                int cap = Math.max(n, cardIndices.length << 1);
+                cardIndices = new int[cap];
+                keys = new int[cap];
+                orderedIndices = new int[cap];
+            }
+        }
+    }
+
+    private static final ThreadLocal<DirectPackScratch> DIRECT_PACK_SCRATCH =
+            ThreadLocal.withInitial(DirectPackScratch::new);
+
+    /**
+     * Expands packed {@code MacroCard16} records directly into BSK-sorted little-endian {@code 80 B}
+     * {@code GeneralQuad} bytes with zero intermediate {@link GeneralQuadLayout.GeneralQuad} record
+     * allocations or {@link Stream1QuadList} copies.
+     */
+    public static ExpandedGeneralBytes expandToPackedGeneralBytes(
+            int[] cards4, int cardCount, MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+        if (cards4 == null || cardCount <= 0) {
+            return ExpandedGeneralBytes.EMPTY;
+        }
+        int clampedCount = Math.min(cardCount, cards4.length / INT_STRIDE);
+        if (clampedCount <= 0) {
+            return ExpandedGeneralBytes.EMPTY;
+        }
+        DirectPackScratch sc = DIRECT_PACK_SCRATCH.get();
+        sc.ensureCapacity(clampedCount);
+        int[] counts = sc.counts;
+        Arrays.fill(counts, 0);
+        int[] validIdx = sc.cardIndices;
+        int[] keys = sc.keys;
+        int validCount = 0;
+        boolean hasTranslucent = false;
+        boolean alreadySorted = true;
+        int prevKey = BskSurvivalCodec.KEY_ALWAYS_KEEP;
+
+        for (int i = 0; i < clampedCount; i++) {
+            int base = i * INT_STRIDE;
+            int w0 = cards4[base];
+            int w1 = cards4[base + 1];
+            int w2 = cards4[base + 2];
+            int runtimeMat = unpackRegionMatIdx12(w1);
+            if (runtimeMat <= 0) {
+                continue;
+            }
+            int layer2 = unpackLayer2(w1);
+            if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT) {
+                hasTranslucent = true;
+            }
+            int orient = unpackOrient3(w0);
+            int key;
+            if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT && orient >= ORIENT_DIAGONAL_A) {
+                key = BskSurvivalCodec.KEY_ALWAYS_KEEP;
+            } else {
+                int rawSurv8 = unpackDSurv8(w2);
+                key = rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
+            }
+            validIdx[validCount] = i;
+            keys[validCount] = key;
+            counts[key]++;
+            if (key > prevKey) {
+                alreadySorted = false;
+            }
+            prevKey = key;
+            validCount++;
+        }
+        if (validCount == 0) {
+            return ExpandedGeneralBytes.EMPTY;
+        }
+        int[] emitOrder = validIdx;
+        if (!alreadySorted && validCount > 1) {
+            int[] offsets = sc.offsets;
+            int pos = 0;
+            for (int k = 255; k >= 0; k--) {
+                offsets[k] = pos;
+                pos += counts[k];
+            }
+            int[] ordered = sc.orderedIndices;
+            for (int i = 0; i < validCount; i++) {
+                ordered[offsets[keys[i]]++] = validIdx[i];
+            }
+            emitOrder = ordered;
+        }
+        byte[] outBytes = new byte[validCount * GeneralQuadLayout.BYTE_SIZE];
+        ByteBuffer dst = ByteBuffer.wrap(outBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        float[] uvScratch = sc.uvScratch;
+        for (int i = 0; i < validCount; i++) {
+            int base = emitOrder[i] * INT_STRIDE;
+            int w0 = cards4[base];
+            int w1 = cards4[base + 1];
+            int w2 = cards4[base + 2];
+            int w3 = cards4[base + 3];
+            expandCardToGeneralQuadBuffer(w0, w1, w2, w3, unpackRegionMatIdx12(w1), uvLookup, uvScratch, dst);
+        }
+        return new ExpandedGeneralBytes(outBytes, validCount, hasTranslucent);
+    }
+
     /** Copies the active prefix {@code cardCount * 4} into a trimmed {@code int[]}. */
     public static int[] trimCopy(int[] cards4, int cardCount) {
         return cardCount <= 0 ? new int[0] : Arrays.copyOf(cards4, cardCount * INT_STRIDE);

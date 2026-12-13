@@ -861,17 +861,7 @@ public final class CowSectionStreamDriver {
         if (materials == null || materialId <= 0) {
             return false;
         }
-        if (materials.isTierAMaterial(materialId)) {
-            outUv4[0] = 0.0f; outUv4[1] = 0.0f;
-            outUv4[2] = 1.0f; outUv4[3] = 1.0f;
-            return true;
-        }
-        var entry = materials.entry(materialId);
-        var variant = (entry != null && entry.variantCount() > 0) ? materials.variant(entry.variantOffset()) : null;
-        if (variant == null) return false;
-        outUv4[0] = variant.uvMinU(); outUv4[1] = variant.uvMinV();
-        outUv4[2] = variant.uvMaxU(); outUv4[3] = variant.uvMaxV();
-        return true;
+        return materials.resolveFirstVariantAtlasUv(materialId, outUv4);
     }
 
     private void dirtyNeighborsWithSharedBoundaryDelta(

@@ -248,14 +248,17 @@ public final class BackgroundSectionPacker {
         Objects.requireNonNull(entry, "entry");
         int[] palette = entry.biomePalette();
         int[] cards = entry.macroCards16();
-        Stream1QuadList generalQuads = (cards != null && cards.length >= dev.voxelc.core.lod.MacroCard16.INT_STRIDE)
-                ? dev.voxelc.core.lod.MacroCard16.expandToStream1QuadList(
-                        cards, cards.length / dev.voxelc.core.lod.MacroCard16.INT_STRIDE, id -> id, uvLookup)
-                : Stream1QuadList.EMPTY;
-        return packMacroWords(
+        dev.voxelc.core.lod.MacroCard16.ExpandedGeneralBytes expanded =
+                (cards != null && cards.length >= dev.voxelc.core.lod.MacroCard16.INT_STRIDE)
+                        ? dev.voxelc.core.lod.MacroCard16.expandToPackedGeneralBytes(
+                                cards, cards.length / dev.voxelc.core.lod.MacroCard16.INT_STRIDE, uvLookup)
+                        : dev.voxelc.core.lod.MacroCard16.ExpandedGeneralBytes.EMPTY;
+        return packMacroWordsPreExpanded(
                 entry.lodLevel() & 0xFF,
                 entry.packedVoxelQuads(),
-                generalQuads,
+                expanded.generalQuads(),
+                expanded.generalQuadCount(),
+                expanded.hasTranslucent(),
                 palette,
                 palette.length,
                 entry.visibilityMask(),
@@ -264,7 +267,7 @@ public final class BackgroundSectionPacker {
 
     /**
      * Packs a canonical {@code nodeShift = 2..4} super-node {@link dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry}
-     * directly for GPU upload (expanding {@code LOD 2 MacroCard16} proxies when present).
+     * directly for GPU upload (expanding {@code LOD 2 MacroCard16} proxies directly to bytes).
      */
     public static PackedSectionPayload packSuperNodeEntry(
             dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry entry,
@@ -272,14 +275,17 @@ public final class BackgroundSectionPacker {
         Objects.requireNonNull(entry, "entry");
         int[] palette = entry.localBiomePalette();
         int[] cards = entry.macroCards16();
-        Stream1QuadList generalQuads = (cards != null && cards.length >= dev.voxelc.core.lod.MacroCard16.INT_STRIDE)
-                ? dev.voxelc.core.lod.MacroCard16.expandToStream1QuadList(
-                        cards, cards.length / dev.voxelc.core.lod.MacroCard16.INT_STRIDE, id -> id, uvLookup)
-                : Stream1QuadList.EMPTY;
-        return packMacroWords(
+        dev.voxelc.core.lod.MacroCard16.ExpandedGeneralBytes expanded =
+                (cards != null && cards.length >= dev.voxelc.core.lod.MacroCard16.INT_STRIDE)
+                        ? dev.voxelc.core.lod.MacroCard16.expandToPackedGeneralBytes(
+                                cards, cards.length / dev.voxelc.core.lod.MacroCard16.INT_STRIDE, uvLookup)
+                        : dev.voxelc.core.lod.MacroCard16.ExpandedGeneralBytes.EMPTY;
+        return packMacroWordsPreExpanded(
                 entry.lodLevel() & 0xFF,
                 entry.packedVoxelQuads(),
-                generalQuads,
+                expanded.generalQuads(),
+                expanded.generalQuadCount(),
+                expanded.hasTranslucent(),
                 palette,
                 palette.length,
                 entry.visibilityMask(),
@@ -290,6 +296,38 @@ public final class BackgroundSectionPacker {
             int lodLevel,
             int[] packedVoxelQuads,
             Stream1QuadList generalList,
+            int[] rawPalette,
+            int paletteLen,
+            short visibilityMask,
+            byte uniformLight
+    ) {
+        int generalCount = generalList != null ? generalList.size() : 0;
+        byte[] generalBytes = EMPTY_BYTES;
+        boolean hasTranslucent = false;
+        if (generalCount > 0) {
+            generalBytes = new byte[generalCount * GeneralQuadLayout.BYTE_SIZE];
+            ByteBuffer gBuf = ByteBuffer.wrap(generalBytes).order(ByteOrder.LITTLE_ENDIAN);
+            List<GeneralQuadLayout.GeneralQuad> gQuads = generalList.quads();
+            for (int i = 0; i < generalCount; i++) {
+                GeneralQuadLayout.GeneralQuad gq = gQuads.get(i);
+                GeneralQuadLayout.writeTo(gq, gBuf, i * GeneralQuadLayout.BYTE_SIZE);
+                if (!hasTranslucent
+                        && GeneralQuadLayout.renderLayer(gq.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
+                    hasTranslucent = true;
+                }
+            }
+        }
+        return packMacroWordsPreExpanded(
+                lodLevel, packedVoxelQuads, generalBytes, generalCount, hasTranslucent,
+                rawPalette, paletteLen, visibilityMask, uniformLight);
+    }
+
+    private static PackedSectionPayload packMacroWordsPreExpanded(
+            int lodLevel,
+            int[] packedVoxelQuads,
+            byte[] generalBytes,
+            int generalCount,
+            boolean hasTranslucent,
             int[] rawPalette,
             int paletteLen,
             short visibilityMask,
@@ -331,23 +369,6 @@ public final class BackgroundSectionPacker {
             }
         }
 
-        int generalCount = generalList != null ? generalList.size() : 0;
-        byte[] generalBytes = EMPTY_BYTES;
-        boolean hasTranslucent = false;
-        if (generalCount > 0) {
-            generalBytes = new byte[generalCount * GeneralQuadLayout.BYTE_SIZE];
-            ByteBuffer gBuf = ByteBuffer.wrap(generalBytes).order(ByteOrder.LITTLE_ENDIAN);
-            List<GeneralQuadLayout.GeneralQuad> gQuads = generalList.quads();
-            for (int i = 0; i < generalCount; i++) {
-                GeneralQuadLayout.GeneralQuad gq = gQuads.get(i);
-                GeneralQuadLayout.writeTo(gq, gBuf, i * GeneralQuadLayout.BYTE_SIZE);
-                if (!hasTranslucent
-                        && GeneralQuadLayout.renderLayer(gq.packedMeta()) == GeneralQuadLayout.LAYER_TRANSLUCENT) {
-                    hasTranslucent = true;
-                }
-            }
-        }
-
         int boundedLen = Math.min(Math.max(0, paletteLen), rawPalette != null ? rawPalette.length : 0);
         int effectivePalCount = (anyVoxelBiomeTint || generalCount > 0)
                 ? effectiveBiomePaletteCount(rawPalette, boundedLen)
@@ -366,7 +387,7 @@ public final class BackgroundSectionPacker {
                 new SectionMetaLayout.LightUniformity(true, uniformLight & 0xFF));
         return new PackedSectionPayload(
                 voxelBytes, quadCount,
-                generalBytes, generalCount,
+                generalBytes != null ? generalBytes : EMPTY_BYTES, generalCount,
                 EMPTY_BYTES,
                 paletteBytes, paletteByteLen,
                 hasTranslucent,

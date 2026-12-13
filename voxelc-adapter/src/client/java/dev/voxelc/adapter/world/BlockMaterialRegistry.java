@@ -11,6 +11,8 @@ import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.material.MaterialTable;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -49,6 +51,10 @@ import org.joml.Vector3fc;
 public final class BlockMaterialRegistry {
 
     private static final PackedTextureHandle DEFAULT_TIER_B_ATLAS_HANDLE = PackedTextureHandle.blockAtlas();
+    private static final VarHandle BYTE_ARRAY_VH = MethodHandles.arrayElementVarHandle(byte[].class);
+    private static final byte FAST_MAT_ABSENT = 0;
+    private static final byte FAST_MAT_TIER_B = 1;
+    private static final byte FAST_MAT_TIER_A = 2;
     private static final Field WEIGHTED_LIST_FIELD = findWeightedListField();
 
     private static Field findWeightedListField() {
@@ -98,6 +104,43 @@ public final class BlockMaterialRegistry {
     private volatile int[] fastMatIdByStateDir = newFilledArray(4096 * 6, -1);
     private volatile int[] fastTintByStateDir = newFilledArray(4096 * 6, Integer.MIN_VALUE);
     private volatile VclodCodec.MaterialKey[] fastStableKeyById = new VclodCodec.MaterialKey[1024];
+    private volatile float[] fastFirstVariantUv4ById = new float[1024 * 4];
+    private volatile byte[] fastTierStateById = new byte[1024];
+
+    private void recordFastMaterialUv(int id, float u0, float v0, float u1, float v1, boolean isTierA) {
+        if (id < 0) {
+            return;
+        }
+        float[] uvs = fastFirstVariantUv4ById;
+        int uvNeed = (id + 1) * 4;
+        if (uvNeed > uvs.length) {
+            uvs = java.util.Arrays.copyOf(uvs, Math.max(uvNeed, uvs.length * 2));
+            fastFirstVariantUv4ById = uvs;
+        }
+        int base = id * 4;
+        uvs[base] = u0;
+        uvs[base + 1] = v0;
+        uvs[base + 2] = u1;
+        uvs[base + 3] = v1;
+
+        byte[] states = fastTierStateById;
+        if (id >= states.length) {
+            states = java.util.Arrays.copyOf(states, Math.max(id + 64, states.length * 2));
+            fastTierStateById = states;
+        }
+        BYTE_ARRAY_VH.setRelease(states, id, isTierA ? FAST_MAT_TIER_A : FAST_MAT_TIER_B);
+    }
+
+    private void recordFastMaterialFromTable(int id, boolean isTierA) {
+        if (id < 0 || id >= table.entryCount()) {
+            return;
+        }
+        MaterialEntryLayout.MaterialEntry e = table.entry(id);
+        if (e != null && e.variantCount() > 0 && e.variantOffset() < table.variantCount()) {
+            MaterialVariantLayout.MaterialVariant v = table.variant(e.variantOffset());
+            recordFastMaterialUv(id, v.uvMinU(), v.uvMinV(), v.uvMaxU(), v.uvMaxV(), isTierA);
+        }
+    }
 
     private static int[] newFilledArray(int len, int fill) {
         int[] arr = new int[len];
@@ -155,11 +198,12 @@ public final class BlockMaterialRegistry {
 
     private void registerDefaultSentinelEntry() {
         int defaultFlags = MaterialEntryLayout.packFlags(false, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, 0);
-        table.registerMaterial(
+        int id = table.registerMaterial(
                 MaterialEntryLayout.TINT_NONE,
                 defaultFlags,
                 0, DEFAULT_TIER_B_ATLAS_HANDLE, 0, 0,
                 List.of(MaterialTable.WeightedVariantInput.blockAtlas(0.0f, 0.0f, 1.0f, 1.0f, 0, 1)));
+        recordFastMaterialUv(id, 0.0f, 0.0f, 1.0f, 1.0f, false);
     }
 
     /**
@@ -301,6 +345,7 @@ public final class BlockMaterialRegistry {
                 emissive, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE, matClass, clampedEmit);
         int id = table.registerMaterial(
                 tintType, flags, overlayMatId, DEFAULT_TIER_B_ATLAS_HANDLE, 0, 0, variants);
+        recordFastMaterialFromTable(id, false);
         version.incrementAndGet();
         return id;
     }
@@ -559,6 +604,14 @@ public final class BlockMaterialRegistry {
             int effectiveMacroMaskId = macroMaskId != 0 ? macroMaskId : existingMacro;
             table.updateMaterialHandles(
                     materialId, colorHandle, alphaHandle, effectiveAnimSlot, effectiveMacroMaskId);
+            if (!colorHandle.isTierB()) {
+                byte[] states = fastTierStateById;
+                if (materialId < states.length) {
+                    BYTE_ARRAY_VH.setRelease(states, materialId, FAST_MAT_TIER_A);
+                } else {
+                    recordFastMaterialFromTable(materialId, true);
+                }
+            }
         }
         if (promotedFromTierB && !colorHandle.isTierB()) {
             tierAPromotionEpoch.incrementAndGet();
@@ -567,12 +620,49 @@ public final class BlockMaterialRegistry {
         return true;
     }
 
-    /** Returns {@code true} when {@code materialId} is already promoted to a Tier-A color texture array handle. */
-    public synchronized boolean isTierAMaterial(int materialId) {
-        if (materialId <= 0 || materialId >= table.entryCount()) {
+    /** Wait-free check whether {@code materialId} is already promoted to a Tier-A color texture array handle. */
+    public boolean isTierAMaterial(int materialId) {
+        if (materialId <= 0) {
             return false;
         }
-        return !table.entry(materialId).colorTexHandle().isTierB();
+        byte[] states = fastTierStateById;
+        return materialId < states.length
+                && ((byte) BYTE_ARRAY_VH.getAcquire(states, materialId)) == FAST_MAT_TIER_A;
+    }
+
+    /**
+     * Wait-free first-variant atlas UV lookup for hot Render-Thread / background {@code MacroCard16}
+     * expansion ({@code 0} monitor acquisitions): returns {@code [0, 0, 1, 1]} for Tier-A materials and
+     * the registered Tier-B atlas rect for unpromoted materials.
+     */
+    public boolean resolveFirstVariantAtlasUv(int materialId, float[] outUv4) {
+        if (materialId <= 0 || outUv4 == null || outUv4.length < 4) {
+            return false;
+        }
+        byte[] states = fastTierStateById;
+        if (materialId >= states.length) {
+            return false;
+        }
+        byte state = (byte) BYTE_ARRAY_VH.getAcquire(states, materialId);
+        if (state == FAST_MAT_TIER_A) {
+            outUv4[0] = 0.0f;
+            outUv4[1] = 0.0f;
+            outUv4[2] = 1.0f;
+            outUv4[3] = 1.0f;
+            return true;
+        }
+        if (state == FAST_MAT_TIER_B) {
+            float[] uvs = fastFirstVariantUv4ById;
+            int base = materialId * 4;
+            if (base + 3 < uvs.length) {
+                outUv4[0] = uvs[base];
+                outUv4[1] = uvs[base + 1];
+                outUv4[2] = uvs[base + 2];
+                outUv4[3] = uvs[base + 3];
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -615,6 +705,7 @@ public final class BlockMaterialRegistry {
                     List.of(MaterialTable.WeightedVariantInput.blockAtlas(
                             sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), 0, 1)));
             varOffset = table.entry(id).variantOffset();
+            recordFastMaterialUv(id, sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), false);
             cutoutSpriteMatIdByKey.put(spriteKey, id);
             version.incrementAndGet();
         }
@@ -708,6 +799,7 @@ public final class BlockMaterialRegistry {
                     0,
                     List.of(MaterialTable.WeightedVariantInput.blockAtlas(u0, v0, u1, v1, 0, 1)));
             varOffset = table.entry(id).variantOffset();
+            recordFastMaterialUv(id, u0, v0, u1, v1, false);
             stableKeyById.put(id, fenceKey);
             idByStableKey.put(fenceKey, id);
             cutoutSpriteMatIdByKey.put(fenceKey.spriteKey(), id);
@@ -732,6 +824,8 @@ public final class BlockMaterialRegistry {
     public synchronized void reset() {
         resetEpoch.incrementAndGet();
         table.reset();
+        fastFirstVariantUv4ById = new float[fastFirstVariantUv4ById.length];
+        fastTierStateById = new byte[fastTierStateById.length];
         registerDefaultSentinelEntry();
         idByKey.clear();
         cutoutSpriteMatIdByKey.clear();

@@ -53,6 +53,11 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         return submitFlush(task);
     }
 
+    /** Wait-free check whether any high-priority load tasks are queued ahead of flushes. */
+    boolean hasQueuedLoads() {
+        return !loadDeque.isEmpty();
+    }
+
     private boolean enqueue(ConcurrentLinkedDeque<Runnable> deque, Runnable task) {
         Objects.requireNonNull(task, "task");
         if (closed.get()) {

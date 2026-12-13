@@ -32,6 +32,7 @@ final class VclodRegionScopeState {
         volatile boolean dirty;
         int dirtyLodMask;
         long firstDirtyNanos;
+        long lastDirtyNanos;
         int estimatedDirtyBytes;
         long writeVersion;
         volatile long lastFlushedDiskBytes;
@@ -50,12 +51,15 @@ final class VclodRegionScopeState {
     volatile VclodCodec.MaterialIdResolver idResolver;
     volatile VclodPyramidDiskStore pyramidStore;
     final Set<Long> knownRegionKeys = ConcurrentHashMap.newKeySet();
+    final Set<Long> knownPersistedRegionKeys = ConcurrentHashMap.newKeySet();
     final Set<Long> knownPageKeys = ConcurrentHashMap.newKeySet();
     final Set<Long> knownPyramidPageCoords = ConcurrentHashMap.newKeySet();
     final ConcurrentHashMap<Long, RegionRamState> regions = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Long, List<VclodV5Codec.PageNodeEntry>> superNodePages = new ConcurrentHashMap<>();
     final Set<Long> superNodeLoadsInFlight = ConcurrentHashMap.newKeySet();
     final Set<Long> dirtyRegionKeys = ConcurrentHashMap.newKeySet();
+    final Set<Long> backpressurePagesInFlight = ConcurrentHashMap.newKeySet();
+    final Set<Long> rollupBackfillAttemptedPages = ConcurrentHashMap.newKeySet();
 
     VclodRegionScopeState(
             String scopeId,

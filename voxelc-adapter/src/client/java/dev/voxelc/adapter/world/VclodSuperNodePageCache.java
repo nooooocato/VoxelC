@@ -44,7 +44,7 @@ final class VclodSuperNodePageCache {
         if (store.hasPage(lodLevel, pageX, pageZ)) {
             synchronized (pyramidScratchLock) {
                 if (store.loadPageIntoOffHeapScratch(
-                        lodLevel, pageX, pageZ, scope.idResolver, null, reusableOutcome)
+                        lodLevel, pageX, pageZ, scope.idResolver, null, false, reusableOutcome)
                         && reusableOutcome.hit()) {
                     decoded = extractCanonicalSuperNodes(store.offHeapScratch(), lodLevel);
                 }

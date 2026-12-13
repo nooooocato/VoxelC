@@ -274,6 +274,7 @@ public final class BackgroundSectionPacker {
         int quadCount = packedVoxelQuads != null ? (packedVoxelQuads.length / 2) : 0;
         byte[] voxelBytes = EMPTY_BYTES;
         int[] dirEnds = null;
+        boolean anyVoxelBiomeTint = false;
         if (quadCount > 0) {
             voxelBytes = new byte[quadCount * QuadData.BYTE_SIZE];
             ByteBuffer view = ByteBuffer.wrap(voxelBytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -285,6 +286,10 @@ public final class BackgroundSectionPacker {
                 int w1 = packedVoxelQuads[i * 2 + 1];
                 view.putInt(i * QuadData.BYTE_SIZE, w0);
                 view.putInt(i * QuadData.BYTE_SIZE + Integer.BYTES, w1);
+                if (!anyVoxelBiomeTint
+                        && ((w0 & QuadData.FLAG_BIOME_TINT) != 0 || ((w1 >>> 24) & 0xFF) != 0)) {
+                    anyVoxelBiomeTint = true;
+                }
                 int dir = QuadData.unpackDirectionDir(w0);
                 if (dir < prevDir) {
                     sortedByDir = false;
@@ -320,7 +325,9 @@ public final class BackgroundSectionPacker {
         }
 
         int boundedLen = Math.min(Math.max(0, paletteLen), rawPalette != null ? rawPalette.length : 0);
-        int effectivePalCount = effectiveBiomePaletteCount(rawPalette, boundedLen);
+        int effectivePalCount = (anyVoxelBiomeTint || generalCount > 0)
+                ? effectiveBiomePaletteCount(rawPalette, boundedLen)
+                : 0;
         int paletteByteLen = effectivePalCount * Integer.BYTES;
         byte[] paletteBytes = paletteByteLen > 0 ? new byte[paletteByteLen] : EMPTY_BYTES;
         if (effectivePalCount > 0) {

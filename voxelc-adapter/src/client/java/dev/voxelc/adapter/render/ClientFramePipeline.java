@@ -670,11 +670,15 @@ public final class ClientFramePipeline implements AutoCloseable {
                         omegaDegPerSec);
                 float absProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
                         camFrame.lodFocalGain());
+                // Keep 360-deg Clipmap rings immune to Spyglass 10x zoom (Band-2 FocalZoomConeScheduler
+                // handles forward-cone zoom refinement without blowing up R_1..R_3 across the world).
+                float ringAbsProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
+                        Math.min(1.5f, camFrame.lodFocalGain()));
                 int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
                 gpuSession.clipmapLodManager().updateFrame(
                         controller.config(),
                         Math.max(1, viewportHeight),
-                        absProjM11,
+                        ringAbsProjM11,
                         camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
                         mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
                         liveRdChunks);

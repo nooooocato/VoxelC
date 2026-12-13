@@ -743,6 +743,50 @@ final class VclodRegionDiskCacheTest {
             assertEquals(3, out.getFirst().lodLevel(), "Pyramid LOD 3 must load alongside LOD 1");
             assertTrue(reopened.collectColumnBestLodEntries(0, 0, (byte) 4, out) > 0);
             assertEquals(4, out.getFirst().lodLevel(), "Pyramid LOD 4 must load alongside LOD 1");
+
+            // Confirm flushing dirty LOD 1 NEVER polluted LOD 2..4 pages on disk with shift=0 sliced nodes!
+            VclodPyramidDiskStore verifyStore = reopened.pyramidStore();
+            VclodPyramidDiskStore.MutablePageLoadOutcome outcome = new VclodPyramidDiskStore.MutablePageLoadOutcome();
+            for (int lod = 2; lod <= 4; lod++) {
+                assertTrue(verifyStore.loadPageIntoOffHeapScratch(
+                        lod, 0, 0, VclodCodec.IDENTITY_ID_RESOLVER, null, outcome) && outcome.hit());
+                var sc = verifyStore.offHeapScratch();
+                assertTrue(sc.decodedEntryCount() > 0);
+                for (int i = 0; i < sc.decodedEntryCount(); i++) {
+                    assertTrue(dev.voxelc.core.layout.PackedNodeKey.nodeShift(sc.entryNodeKey(i)) > 0,
+                            "LOD " + lod + " page must contain strictly canonical shift>0 super-nodes after live LOD 1 flush");
+                }
+            }
+        }
+    }
+
+    @Test
+    void untintedMacroSectionSkipsBiomePaletteAndCoarsePreferredLodIsNeverHijacked(@TempDir Path tempDir) {
+        // Untinted stone quad (FLAG_BIOME_TINT == 0, biomeIdx == 0) with non-white page palette must allocate 0 biome bytes!
+        int[] untintedQuads = {(2 << 20), 1};
+        int[] tintedQuads = {(2 << 20) | dev.voxelc.core.layout.QuadData.FLAG_BIOME_TINT, (1 << 24) | 1};
+        int[] nonWhitePagePal = {0xFFFFFFFF, 0xFF79C05A, 0xFF3F76E4};
+
+        var untintedEntry = new VclodCodec.RegionEntry(
+                VclodCodec.packV4SectionKey(2, 1, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal);
+        var tintedEntry = new VclodCodec.RegionEntry(
+                VclodCodec.packV4SectionKey(2, 4, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, tintedQuads, nonWhitePagePal);
+        assertEquals(0, BackgroundSectionPacker.packVclodEntry(untintedEntry).biomePaletteBytes(),
+                "Untinted macro section must NOT burn a BIOME_PALETTE VRAM slot");
+        assertTrue(BackgroundSectionPacker.packVclodEntry(tintedEntry).biomePaletteBytes() > 0,
+                "Tinted macro section must retain its biome palette bytes");
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            for (int sy = 0; sy < 6; sy++) {
+                cache.putEntry(new VclodCodec.RegionEntry(
+                        VclodCodec.packV4SectionKey(4, sy, 4), (byte) 2, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal), 1L);
+            }
+            cache.putEntry(new VclodCodec.RegionEntry(
+                    VclodCodec.packV4SectionKey(4, 5, 4), (byte) 4, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal), 1L);
+            java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
+            assertEquals(1, cache.collectLoadedColumnBestLodEntries(4, 4, (byte) 4, 4, out));
+            assertEquals(4, out.getFirst().lodLevel(),
+                    "Requested coarse LOD 4 must NOT be hijacked to LOD 2 just because LOD 2 has more vertical sy slices");
         }
     }
 }

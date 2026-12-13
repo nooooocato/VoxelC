@@ -557,10 +557,11 @@ public final class GpuRenderSession implements AutoCloseable {
         sectionResidency.pollGpuVisibilityFeedback(frameIndex, runtime);
         int liveRdChunks = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         sectionResidency.evictRetentionSectionsIfDue(frameIndex, config, liveRdChunks, frustumPlanes, camX, camY, camZ);
-        float absProjM11 = LodParameterSolver.absProjM11FromFocalGain(camFrame.lodFocalGain());
+        float ringAbsProjM11 = LodParameterSolver.absProjM11FromFocalGain(
+                Math.min(1.5f, camFrame.lodFocalGain()));
         int minY = (mc != null && mc.level != null) ? mc.level.getMinY() : -64;
         int maxY = (mc != null && mc.level != null) ? (mc.level.getMinY() + mc.level.getHeight()) : 320;
-        clipmapLodManager.updateFrame(config, h, absProjM11, camX, camY, camZ, minY, maxY, liveRdChunks);
+        clipmapLodManager.updateFrame(config, h, ringAbsProjM11, camX, camY, camZ, minY, maxY, liveRdChunks);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare,
                 ctx.angularVelocityDegPerSec());

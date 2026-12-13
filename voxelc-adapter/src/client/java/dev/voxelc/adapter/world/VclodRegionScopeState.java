@@ -28,6 +28,7 @@ final class VclodRegionScopeState {
         volatile boolean loadedFromDisk;
         volatile boolean hasPreExistingDiskData;
         volatile boolean dirty;
+        int dirtyLodMask;
         long firstDirtyNanos;
         int estimatedDirtyBytes;
         long writeVersion;

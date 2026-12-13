@@ -1185,6 +1185,45 @@ final class VclodHorizonStreamerCallbackTest {
         }
     }
 
+    @Test
+    void upgradingColumnAfterPartialEvictionTombstonesOrphanCoarseSectionsAtHigherSy() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 1080, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+
+        int cx = 12;
+        int cz = 0;
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            // LOD 1 covers sy=4 only; GPU still holds an orphan LOD 4 cap at sy=10 after horizonResidentMask was cleared.
+            diskCache.putEntry(new VclodCodec.RegionEntry(
+                    VclodCodec.packV4SectionKey(cx, 4, cz), (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            VclodHorizonStreamer.ResidentSectionPredicate staleLod4Cap = new VclodHorizonStreamer.ResidentSectionPredicate() {
+                @Override
+                public boolean isResident(int sx, int sy, int sz) {
+                    return sx == cx && sz == cz && (sy == 4 || sy == 10);
+                }
+
+                @Override
+                public int residentLod(int sx, int sy, int sz) {
+                    return isResident(sx, sy, sz) ? 4 : -1;
+                }
+            };
+
+            // Simulate prior partial arena eviction wiping ColumnHorizonIndex.residentMask to 0L.
+            streamer.onArenaSectionEvicted(cx, cz);
+
+            int dispatched = streamer.pumpOutOfRdHorizon(
+                    true, (x, z) -> false, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 8,
+                    64, 4, clipmap, coordinator, staleLod4Cap, diskCache);
+            assertEquals(2, dispatched,
+                    "Must enqueue LOD 1 replacement for sy=4 AND EMPTY_TOMBSTONE for orphan LOD 4 cap at sy=10");
+        }
+    }
+
     private static void drainUploadedHorizon(
             TerrainCoordinator coordinator,
             VclodHorizonStreamer streamer,

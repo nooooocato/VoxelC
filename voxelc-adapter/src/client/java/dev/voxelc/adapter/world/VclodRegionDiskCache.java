@@ -58,8 +58,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Bounded exit flush budget ({@code 200 ms}, leaving margin inside the {@code 250 ms} FR-3 gate). */
     public static final long MAX_CLOSE_FLUSH_NANOS = 200_000_000L;
 
-    private static final int MAX_CLEAN_RAM_REGIONS = 256;
+    private static final int MAX_CLEAN_RAM_REGIONS = 1024;
     private static final int MAX_ASYNC_DUE_FLUSH_PER_SWEEP = 8;
+    private static final int MAX_RECENT_LOADED_QUEUE = 1024;
     private static final int WARM_QUIESCENT_MIN_DIRTY_BYTES = 128 * 1024;
 
     private static final Comparator<VclodCodec.RegionEntry> DETERMINISTIC_ENTRY_ORDER =
@@ -100,6 +101,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             new VclodPyramidDiskStore.MutablePageLoadOutcome();
     private final java.util.concurrent.atomic.AtomicInteger pendingAsyncLoads =
             new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Long> recentlyLoadedRegionKeys =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     public VclodRegionDiskCache(Path cacheDir) {
         this(cacheDir, DEFAULT_FLUSH_AGE_NANOS, DEFAULT_FLUSH_THRESHOLD_BYTES, 0L);
@@ -551,6 +554,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 reg.firstDirtyNanos = nowNanos;
                 reg.dirty = true;
             }
+            reg.dirtyLodMask |= 1 << Math.clamp(entry.lodLevel() & 0xFF, 1, 4);
             scope.dirtyRegionKeys.add(rKey);
         }
         scope.knownRegionKeys.add(rKey);
@@ -647,6 +651,26 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Returns {@code true} while one or more asynchronous cold-region disk loads are queued or executing. */
     public boolean hasPendingAsyncLoads() {
         return pendingAsyncLoads.get() > 0;
+    }
+
+    /** Drains packed {@code (rx, rz)} keys of regions newly populated in RAM since the last drain. */
+    public int drainRecentlyLoadedRegions(java.util.function.LongConsumer consumer) {
+        if (consumer == null) {
+            return 0;
+        }
+        int drained = 0;
+        Long key;
+        while ((key = recentlyLoadedRegionKeys.poll()) != null) {
+            consumer.accept(key);
+            drained++;
+        }
+        return drained;
+    }
+
+    private void recordRegionLoadedNotification(long regionKey) {
+        if (recentlyLoadedRegionKeys.size() < MAX_RECENT_LOADED_QUEUE) {
+            recentlyLoadedRegionKeys.add(regionKey);
+        }
     }
 
     /** Strictly RAM-only wait-free lookup (0 locks, 0 disk I/O). */
@@ -801,7 +825,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public List<VclodCodec.RegionEntry> loadRegion(int regionX, int regionZ) {
         VclodRegionScopeState scope = this.activeScope;
         RegionRamState temp = new RegionRamState(regionX, regionZ, packRegionKey(regionX, regionZ));
-        loadPyramidPagesIntoRegionRam(scope, temp);
+        loadPyramidPagesIntoRegionRam(scope, temp, false);
         if (temp.byKey.isEmpty()) {
             return List.of();
         }
@@ -1012,7 +1036,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 return;
             }
             try {
-                loadPyramidPagesIntoRegionRam(scope, reg);
+                loadPyramidPagesIntoRegionRam(scope, reg, true);
                 synchronized (reg.stateLock) {
                     if (!reg.dirty && reg.byKey.isEmpty()) {
                         scope.knownRegionKeys.remove(reg.regionKey);
@@ -1021,6 +1045,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             } finally {
                 reg.loadedFromDisk = true;
                 reg.loadQueued.set(false);
+                recordRegionLoadedNotification(reg.regionKey);
             }
             trimCleanRegionsIfNeeded(scope, reg);
         }
@@ -1091,6 +1116,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     private void loadPyramidPagesIntoRegionRam(VclodRegionScopeState scope, RegionRamState reg) {
+        loadPyramidPagesIntoRegionRam(scope, reg, false);
+    }
+
+    private void loadPyramidPagesIntoRegionRam(
+            VclodRegionScopeState scope, RegionRamState reg, boolean populateSiblings) {
         if (closing.get()) {
             return;
         }
@@ -1103,12 +1133,42 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         int pageX = reg.regionX >> 1;
         int pageZ = reg.regionZ >> 1;
+        // Populate all 4 sibling 8x8 sub-regions sharing this 256 m page in ONE decode pass (4x IO reduction).
+        RegionRamState[] targets;
+        if (populateSiblings) {
+            int baseRx = pageX << 1;
+            int baseRz = pageZ << 1;
+            List<RegionRamState> list = new ArrayList<>(4);
+            list.add(reg);
+            for (int dz = 0; dz < 2; dz++) {
+                for (int dx = 0; dx < 2; dx++) {
+                    int srx = baseRx + dx;
+                    int srz = baseRz + dz;
+                    if (srx == reg.regionX && srz == reg.regionZ) {
+                        continue;
+                    }
+                    long sKey = packRegionKey(srx, srz);
+                    if (!scope.knownRegionKeys.contains(sKey)) {
+                        continue;
+                    }
+                    RegionRamState sib = scope.getOrCreateRegion(srx, srz, sKey);
+                    if (!sib.loadedFromDisk) {
+                        list.add(sib);
+                    }
+                }
+            }
+            targets = list.toArray(RegionRamState[]::new);
+        } else {
+            targets = new RegionRamState[]{reg};
+        }
         synchronized (pyramidScratchLock) {
             if (store.hasPage(1, pageX, pageZ)
                     && store.loadPageIntoOffHeapScratch(
                             1, pageX, pageZ, scope.idResolver, this.materialUvLookup, reusablePyramidOutcome)
                     && reusablePyramidOutcome.hit()) {
-                importShift0PyramidScratchIntoRegion(reg, store.offHeapScratch(), 1);
+                for (RegionRamState t : targets) {
+                    importShift0PyramidScratchIntoRegion(t, store.offHeapScratch(), 1);
+                }
             }
             // Also load rolled-up or direct LOD 2..4 pages so concentric outer rings render true LOD 2/3/4
             // instead of falling back to LOD 1 across the entire 256-chunk disk radius.
@@ -1116,8 +1176,23 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 if (store.hasPage(lod, pageX, pageZ)
                         && store.loadPageIntoOffHeapScratch(lod, pageX, pageZ, scope.idResolver, null, reusablePyramidOutcome)
                         && reusablePyramidOutcome.hit()) {
-                    importSuperNodePyramidScratchIntoRegion(reg, store.offHeapScratch(), lod);
+                    for (RegionRamState t : targets) {
+                        importSuperNodePyramidScratchIntoRegion(t, store.offHeapScratch(), lod);
+                    }
                 }
+            }
+        }
+        if (populateSiblings && targets.length > 1) {
+            for (int i = 1; i < targets.length; i++) {
+                RegionRamState sib = targets[i];
+                synchronized (sib.stateLock) {
+                    if (!sib.dirty && sib.byKey.isEmpty()) {
+                        scope.knownRegionKeys.remove(sib.regionKey);
+                    }
+                }
+                sib.loadedFromDisk = true;
+                sib.loadQueued.set(false);
+                recordRegionLoadedNotification(sib.regionKey);
             }
         }
     }
@@ -1189,8 +1264,19 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (entryCount <= 0) {
             return;
         }
-        // First import any direct shift=0 (16 m) nodes verbatim (100% bit-exact for direct LOD 2..4 entries).
-        importShift0PyramidScratchIntoRegion(reg, scratch, lodLevel);
+        // Prefer canonical shift > 0 super-nodes when present (self-heals mixed pages); fall back
+        // to direct shift=0 entries only when the page contains no super-nodes at all.
+        boolean hasSuperNodes = false;
+        for (int i = 0; i < entryCount; i++) {
+            if (PackedNodeKey.nodeShift(scratch.entryNodeKey(i)) > 0) {
+                hasSuperNodes = true;
+                break;
+            }
+        }
+        if (!hasSuperNodes) {
+            importShift0PyramidScratchIntoRegion(reg, scratch, lodLevel);
+            return;
+        }
         int[] sharedPalette = copySharedBiomePalette(scratch);
         java.nio.ByteBuffer vqBuf = scratch.voxelQuadBuffer();
         int cellsPerSec = Math.max(1, 16 >> lodLevel);
@@ -1308,6 +1394,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 loadRegionIntoRam(scope, reg);
             }
             final long snapshotVer;
+            final int snapshotDirtyMask;
             final List<VclodCodec.RegionEntry> snapshot;
             synchronized (reg.stateLock) {
                 if (!reg.dirty) {
@@ -1315,6 +1402,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     return -1L;
                 }
                 snapshotVer = reg.writeVersion;
+                snapshotDirtyMask = reg.dirtyLodMask;
                 snapshot = new ArrayList<>(reg.byKey.values());
             }
             if (snapshot.isEmpty()) {
@@ -1357,19 +1445,26 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             long skippedBefore = store.totalPagesSkippedUnchanged();
             long bytesBefore = store.totalBytesWritten();
             try {
-                if (byLod[1] != null && !byLod[1].isEmpty()) {
+                boolean flushedLod1 = (snapshotDirtyMask & (1 << 1)) != 0
+                        && byLod[1] != null && !byLod[1].isEmpty();
+                if (flushedLod1) {
                     List<VclodV5Codec.PageNodeEntry> mergedLod1 =
                             mergeWithExistingOnDiskPage(store, scope, 1, pageX, pageZ, byLod[1]);
                     store.seedLod1PageAndRollupParents(
                             pageX, pageZ, effCamCx, effCamCz, mergedLod1, scope.keyLookup);
                 }
-                for (int lod = 2; lod <= 4; lod++) {
-                    if (byLod[lod] == null || byLod[lod].isEmpty()) {
-                        continue;
+                // Only write direct shift=0 LOD 2..4 entries when explicitly authored via putEntry
+                // without a LOD 1 rollup — NEVER overwrite rolled-up super-nodes with sliced RAM imports!
+                if (!flushedLod1) {
+                    for (int lod = 2; lod <= 4; lod++) {
+                        if ((snapshotDirtyMask & (1 << lod)) == 0
+                                || byLod[lod] == null || byLod[lod].isEmpty()) {
+                            continue;
+                        }
+                        List<VclodV5Codec.PageNodeEntry> merged =
+                                mergeWithExistingOnDiskPage(store, scope, lod, pageX, pageZ, byLod[lod]);
+                        store.writePage(lod, pageX, pageZ, effCamCx, effCamCz, merged, scope.keyLookup);
                     }
-                    List<VclodV5Codec.PageNodeEntry> merged =
-                            mergeWithExistingOnDiskPage(store, scope, lod, pageX, pageZ, byLod[lod]);
-                    store.writePage(lod, pageX, pageZ, effCamCx, effCamCz, merged, scope.keyLookup);
                 }
             } catch (IOException ex) {
                 if (ex instanceof java.nio.channels.ClosedByInterruptException) {
@@ -1401,21 +1496,40 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         synchronized (reg.stateLock) {
             if (reg.writeVersion == snapshotVer) {
                 reg.dirty = false;
+                reg.dirtyLodMask = 0;
                 reg.estimatedDirtyBytes = 0;
                 scope.dirtyRegionKeys.remove(reg.regionKey);
             }
         }
     }
 
-    private static void trimCleanRegionsIfNeeded(VclodRegionScopeState scope, RegionRamState keep) {
-        if (scope.regions.size() <= MAX_CLEAN_RAM_REGIONS) {
+    private void trimCleanRegionsIfNeeded(VclodRegionScopeState scope, RegionRamState keep) {
+        int excess = scope.regions.size() - MAX_CLEAN_RAM_REGIONS;
+        if (excess <= 0) {
             return;
         }
-        Iterator<Map.Entry<Long, RegionRamState>> it = scope.regions.entrySet().iterator();
-        while (scope.regions.size() > MAX_CLEAN_RAM_REGIONS && it.hasNext()) {
-            RegionRamState candidate = it.next().getValue();
+        int camRx = this.camChunkX >> REGION_SHIFT;
+        int camRz = this.camChunkZ >> REGION_SHIFT;
+        List<RegionRamState> candidates = new ArrayList<>();
+        for (RegionRamState candidate : scope.regions.values()) {
             if (candidate != keep && !candidate.dirty && candidate.loadedFromDisk && !candidate.loadQueued.get()) {
-                it.remove();
+                candidates.add(candidate);
+            }
+        }
+        if (candidates.isEmpty()) {
+            return;
+        }
+        // Evict clean regions farthest from the live camera first so near-ring regions never thrash.
+        candidates.sort((a, b) -> {
+            int da = Math.max(Math.abs(a.regionX - camRx), Math.abs(a.regionZ - camRz));
+            int db = Math.max(Math.abs(b.regionX - camRx), Math.abs(b.regionZ - camRz));
+            return Integer.compare(db, da);
+        });
+        int toEvict = Math.min(candidates.size(), Math.max(excess, 32));
+        for (int i = 0; i < toEvict && scope.regions.size() > MAX_CLEAN_RAM_REGIONS; i++) {
+            RegionRamState victim = candidates.get(i);
+            if (!victim.dirty && victim.loadedFromDisk && !victim.loadQueued.get()) {
+                scope.regions.remove(victim.regionKey, victim);
             }
         }
     }
@@ -1442,11 +1556,10 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     }
                 }
             }
-            // Prefer the requested ring LOD whenever it covers >= 50% of the column's non-empty sections
-            // (so sparse tree-top sections where tau_2 < tau_1 adds 1 extra LOD-2 section never hijack a
-            // complete LOD-1 column into LOD-2 ring mismatches), while still falling back when pref is
-            // genuinely incomplete (e.g. 1/3 sections cached).
-            int bestLod = (countsByLod[pref] > 0 && countsByLod[pref] * 2 >= maxCount) ? pref : -1;
+            // Always honor coarse super-node ring LODs (pref >= 2) whenever present (coarse super-nodes
+            // legitimately span fewer vertical slices than finer tiers), while still protecting LOD 1
+            // against incomplete live partial columns (e.g. 1/3 sections cached vs complete LOD 2).
+            int bestLod = (countsByLod[pref] > 0 && (pref >= 2 || countsByLod[pref] * 2 >= maxCount)) ? pref : -1;
             if (bestLod < 1) {
                 int bestCount = 0;
                 int bestScore = Integer.MAX_VALUE;

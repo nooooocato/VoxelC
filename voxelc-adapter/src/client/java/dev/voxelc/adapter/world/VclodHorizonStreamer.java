@@ -98,6 +98,7 @@ public final class VclodHorizonStreamer {
     private final List<VclodCodec.RegionEntry> columnScratch = new ArrayList<>(24);
     private ResidentSectionPredicate lastResidentPredicate;
     private WorldSectionResidencyTable.HorizonSectionPresencePredicate cachedPresencePredicate;
+    private final java.util.function.LongConsumer loadedRegionRewinder = this::rewindScanForLoadedRegion;
 
     public VclodHorizonStreamer() {
         this(new WorldStreamingScheduler());
@@ -679,8 +680,10 @@ public final class VclodHorizonStreamer {
             interiorPreSeedPerimIdx = 0;
             forwardNearRing = desiredMinRing;
             forwardNearPerimIdx = 0;
-            near360Ring = desiredMinRing;
-            near360PerimIdx = 0;
+            if (turned || moveDelta >= 4 || near360Ring > scanMaxRadius) {
+                near360Ring = desiredMinRing;
+                near360PerimIdx = 0;
+            }
             if (turned || moveDelta >= 6 || forwardScanRing > maxFrustumDistance) {
                 forwardScanRing = desiredMinRing;
                 forwardScanPerimeterIdx = 0;
@@ -707,6 +710,9 @@ public final class VclodHorizonStreamer {
             lastForwardUnitX = ufX;
             lastForwardUnitZ = ufZ;
         }
+        // Drain ALL regions that completed async IO (including 4-way sibling page loads) and rewind
+        // every lane whose ring pointer already passed them — prevents stranded 8x8 gaps during fast flight.
+        diskCache.drainRecentlyLoadedRegions(loadedRegionRewinder);
         int furthestScanRing = Math.max(scanRing, Math.max(forwardScanRing, forwardNearRing));
         if (pendingAsyncRetryRing <= Math.max(furthestScanRing, interiorPreSeedRing)
                 && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)) {
@@ -964,7 +970,23 @@ public final class VclodHorizonStreamer {
                 dispatched++;
             }
             if (!liveLoaded) {
-                long staleMask = residency.horizonResidentMask(cx, cz) & ~(enqueuedMask | residentMask);
+                long keepMask = enqueuedMask | residentMask;
+                long staleMask = residency.horizonResidentMask(cx, cz) & ~keepMask;
+                // When transitioning LODs or replacing a column whose horizon mask was cleared by
+                // partial eviction, also sweep [-4..20] for any mismatching GPU LOD >= 1 sections so
+                // zero orphan LOD 3/4 caps can survive above finer LOD 1/2 terrain.
+                if (enqueued > 0) {
+                    int targetEntryLod = columnScratch.getFirst().lodLevel() & 0xFF;
+                    for (int sy = -4; sy <= 20; sy++) {
+                        long bit = sectionBit(sy);
+                        if ((keepMask & bit) == 0L) {
+                            int curGpuLod = residentPredicate.residentLod(cx, sy, cz);
+                            if (curGpuLod >= 0 && curGpuLod != targetEntryLod) {
+                                staleMask |= bit;
+                            }
+                        }
+                    }
+                }
                 while (staleMask != 0L) {
                     int bit = Long.numberOfTrailingZeros(staleMask);
                     staleMask &= (staleMask - 1L);
@@ -1034,6 +1056,44 @@ public final class VclodHorizonStreamer {
         return (byte) Math.clamp(
                 clipmapLodManager.selectLodWithHysteresis(effHoriz, effHoriz, currentForHysteresis),
                 1, clampedMaxLod);
+    }
+
+    private void rewindScanForLoadedRegion(long rKey) {
+        if (scanOriginCx == Integer.MIN_VALUE || scanMaxRadius <= 0) {
+            return;
+        }
+        int rx = (int) (rKey >> 32);
+        int rz = (int) rKey;
+        int minCx = rx << VclodRegionDiskCache.REGION_SHIFT;
+        int maxCx = minCx + VclodRegionDiskCache.REGION_SIZE_CHUNKS - 1;
+        int minCz = rz << VclodRegionDiskCache.REGION_SHIFT;
+        int maxCz = minCz + VclodRegionDiskCache.REGION_SIZE_CHUNKS - 1;
+        int dx = scanOriginCx < minCx ? (minCx - scanOriginCx) : (scanOriginCx > maxCx ? (scanOriginCx - maxCx) : 0);
+        int dz = scanOriginCz < minCz ? (minCz - scanOriginCz) : (scanOriginCz > maxCz ? (scanOriginCz - maxCz) : 0);
+        int regionMinRing = Math.max(dx, dz);
+        if (regionMinRing <= scanMaxRadius) {
+            int retryTarget = Math.max(scanMinRing, regionMinRing);
+            if (retryTarget <= scanRing) {
+                scanRing = retryTarget;
+                scanPerimeterIdx = 0;
+            }
+            if (retryTarget <= forwardNearRing) {
+                forwardNearRing = retryTarget;
+                forwardNearPerimIdx = 0;
+            }
+            if (retryTarget <= near360Ring) {
+                near360Ring = retryTarget;
+                near360PerimIdx = 0;
+            }
+            if (retryTarget <= forwardScanRing) {
+                forwardScanRing = retryTarget;
+                forwardScanPerimeterIdx = 0;
+            }
+            if (regionMinRing < scanMinRing && regionMinRing <= interiorPreSeedRing) {
+                interiorPreSeedRing = regionMinRing;
+                interiorPreSeedPerimIdx = 0;
+            }
+        }
     }
 
     private void rewindScanForColumn(int cx, int cz) {

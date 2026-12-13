@@ -647,4 +647,55 @@ final class HighRdPressureEvictionAndLightGridTest {
                     .build()));
         }
     }
+
+    @Test
+    void horizonLodBiomePalettesDeduplicateSharedPageSlotAndReclaimOnlyAfterLastSharerRetires() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cap = new VmaBufferFactory.ArenaCapacityConfig(
+                131_072, 16_384, 2_048, 256, 64);
+        try (VmaRegionArena arena = new VmaRegionArena(backend, cap)) {
+            ByteBuffer vq = ByteBuffer.allocate(4 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer sharedPal = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
+            sharedPal.putInt(0, 0xFFFFFFFF);
+            sharedPal.putInt(4, 0xFF79C05A);
+            sharedPal.putInt(8, 0xFF3F76E4);
+
+            // Upload 500 LOD 1 sections sharing the exact same 256 m page palette into a 64-slot BIOME_PALETTE pool!
+            int sharedSlot = -1;
+            for (int i = 0; i < 500; i++) {
+                var key = new VmaRegionArena.SectionKey(i % 25, 4, i / 25);
+                var res = arena.uploadSection(SectionUploadPayload.builder(key, 1L, _ -> true, _ -> 20)
+                        .voxelQuads(vq.duplicate(), 4)
+                        .biomePalette(sharedPal.duplicate())
+                        .lodLevel(1)
+                        .build());
+                assertNotNull(res, "Deduplicated LOD >= 1 biome palette must never exhaust 64-slot pool");
+                int bSlot = SectionMetaLayout.unpackBiomePaletteSlot(
+                        arena.sectionMetaAtSlot(res.sectionSlot()).uniformLightAndReserved());
+                if (sharedSlot < 0) {
+                    sharedSlot = bSlot;
+                } else {
+                    assertEquals(sharedSlot, bSlot, "Identical LOD >= 1 palettes must share one VRAM slot");
+                }
+            }
+            assertFalse(arena.isHorizonAdmissionPaused(), "500 shared horizon sections must use only 1/64 biome slots");
+            assertTrue(arena.maxHorizonPoolUtilization() < 0.30,
+                    "Horizon pool util should stay low, got " + arena.poolUtilizationSummary());
+
+            // Evict 499/500 sharers and drain N+3 frees -> shared slot must remain live for the last surviving sharer.
+            for (int i = 0; i < 499; i++) {
+                assertTrue(arena.evictSection(new VmaRegionArena.SectionKey(i % 25, 4, i / 25)));
+            }
+            arena.drainDeferredFrees(10L);
+            var lastMeta = arena.sectionMetaAtSlot(arena.findSectionSlot(24, 4, 19));
+            assertEquals(sharedSlot, SectionMetaLayout.unpackBiomePaletteSlot(lastMeta.uniformLightAndReserved()));
+
+            // Evict the final sharer and drain N+3 frees -> shared slot is cleanly returned to the pool.
+            assertTrue(arena.evictSection(new VmaRegionArena.SectionKey(24, 4, 19)));
+            arena.drainDeferredFrees(20L);
+            assertEquals(0, arena.residentCount());
+            assertTrue(arena.poolUtilizationSummary().contains("bio=0.000"),
+                    "All biome slots must be reclaimed after final sharer retires: " + arena.poolUtilizationSummary());
+        }
+    }
 }

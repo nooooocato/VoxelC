@@ -448,6 +448,14 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return (((long) regionX) << 32) | (regionZ & 0xFFFFFFFFL);
     }
 
+    public static int unpackRegionX(long packed) {
+        return (int) (packed >>> 32);
+    }
+
+    public static int unpackRegionZ(long packed) {
+        return (int) packed;
+    }
+
     /** Installs the live Tier-A/Tier-B UV lookup used when expanding cached {@code MacroCard16} proxies. */
     public void setMaterialUvLookup(MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         this.materialUvLookup = uvLookup;
@@ -620,22 +628,51 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             if (oldestReg == null) {
                 break;
             }
-            // FR-4: Replace silent drop at MAX_DIRTY_RAM_REGIONS with forced async backpressure flush!
-            scope.dirtyRegionKeys.remove(oldestKey);
-            RegionRamState flushTarget = oldestReg;
+            int oldestPx = oldestReg.regionX >> 1;
+            int oldestPz = oldestReg.regionZ >> 1;
+            List<RegionRamState> pageSiblings = collectDirtyPageSiblings(scope, oldestPx, oldestPz, keepRegionKey);
+            if (pageSiblings.isEmpty()) {
+                pageSiblings.add(oldestReg);
+            }
+            for (RegionRamState sib : pageSiblings) {
+                scope.dirtyRegionKeys.remove(sib.regionKey);
+            }
+            // FR-4: Replace silent drop at MAX_DIRTY_RAM_REGIONS with forced coalesced 16x16 page flush!
             boolean queued = !closing.get()
-                    && ioWorker.submitFlush(() -> flushOneRegionToPyramid(scope, flushTarget, false));
+                    && ioWorker.submitFlush(() -> flushPageGroupToPyramid(scope, oldestPx, oldestPz, pageSiblings, false));
             if (queued) {
-                backpressureFlushedRegions.incrementAndGet();
+                backpressureFlushedRegions.addAndGet(pageSiblings.size());
             } else {
-                synchronized (oldestReg.stateLock) {
-                    oldestReg.dirty = false;
-                    oldestReg.estimatedDirtyBytes = 0;
+                for (RegionRamState sib : pageSiblings) {
+                    synchronized (sib.stateLock) {
+                        sib.dirty = false;
+                        sib.estimatedDirtyBytes = 0;
+                    }
+                    scope.regions.remove(sib.regionKey, sib);
                 }
-                scope.regions.remove(oldestKey, oldestReg);
-                evictedDirtyRegions.incrementAndGet();
+                evictedDirtyRegions.addAndGet(pageSiblings.size());
             }
         }
+    }
+
+    private static List<RegionRamState> collectDirtyPageSiblings(
+            VclodRegionScopeState scope, int pageX, int pageZ, long excludeRegionKey) {
+        List<RegionRamState> out = new ArrayList<>(4);
+        int baseRx = pageX << 1;
+        int baseRz = pageZ << 1;
+        for (int dz = 0; dz < 2; dz++) {
+            for (int dx = 0; dx < 2; dx++) {
+                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
+                if (rKey == excludeRegionKey || !scope.dirtyRegionKeys.contains(rKey)) {
+                    continue;
+                }
+                RegionRamState reg = scope.regions.get(rKey);
+                if (reg != null && reg.dirty) {
+                    out.add(reg);
+                }
+            }
+        }
+        return out;
     }
 
     public int loadedRamRegionCount() {
@@ -655,6 +692,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Wait-free check whether the active scope has any indexed {@code pyramid_v5} pages on disk. */
     public boolean hasAnyKnownPyramidPages() {
         return !activeScope.knownPyramidPageCoords.isEmpty();
+    }
+
+    /** Wait-free O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} is persisted in {@code pyramid_v5}. */
+    public boolean hasPersistedPyramidPage(int pageX, int pageZ) {
+        return activeScope.knownPyramidPageCoords.contains(packRegionKey(pageX, pageZ));
     }
 
     public boolean hasRegionData(int regionX, int regionZ) {
@@ -1059,17 +1101,16 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
-            for (Long rKey : scope.dirtyRegionKeys) {
+            Map<Long, List<RegionRamState>> byPage = groupDirtyRegionsByPage(scope);
+            for (Map.Entry<Long, List<RegionRamState>> e : byPage.entrySet()) {
+                List<RegionRamState> siblings = e.getValue();
                 if (System.nanoTime() >= flushDeadlineNs) {
-                    droppedTail++;
+                    droppedTail += siblings.size();
                     continue;
                 }
-                RegionRamState reg = scope.regions.get(rKey);
-                if (reg == null || !reg.dirty) {
-                    scope.dirtyRegionKeys.remove(rKey);
-                    continue;
-                }
-                flushOneRegionToPyramid(scope, reg, true);
+                int pageX = unpackRegionX(e.getKey());
+                int pageZ = unpackRegionZ(e.getKey());
+                flushPageGroupToPyramid(scope, pageX, pageZ, siblings, true);
             }
             VclodPyramidDiskStore ps = scope.pyramidStore;
             if (ps != null) {
@@ -1115,65 +1156,101 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         });
     }
 
-    private boolean isRegionQuiescentOutsideRdPlus2(int regionX, int regionZ) {
+    private boolean isPageQuiescentOutsideRdPlus2(int pageX, int pageZ) {
         int liveRd = this.liveRenderDistanceChunks;
         if (liveRd < 0) {
             return false;
         }
         int camCx = this.camChunkX;
         int camCz = this.camChunkZ;
-        int minCx = regionX << REGION_SHIFT;
-        int maxCx = minCx + REGION_SIZE_CHUNKS - 1;
-        int minCz = regionZ << REGION_SHIFT;
-        int maxCz = minCz + REGION_SIZE_CHUNKS - 1;
+        int minCx = pageX << 4;
+        int maxCx = minCx + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
+        int minCz = pageZ << 4;
+        int maxCz = minCz + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
         int dx = camCx < minCx ? (minCx - camCx) : (camCx > maxCx ? (camCx - maxCx) : 0);
         int dz = camCz < minCz ? (minCz - camCz) : (camCz > maxCz ? (camCz - maxCz) : 0);
         return Math.max(dx, dz) > (liveRd + 2);
+    }
+
+    private static Map<Long, List<RegionRamState>> groupDirtyRegionsByPage(VclodRegionScopeState scope) {
+        Map<Long, List<RegionRamState>> byPage = new LinkedHashMap<>();
+        for (Long rKey : scope.dirtyRegionKeys) {
+            RegionRamState reg = scope.regions.get(rKey);
+            if (reg == null || !reg.dirty) {
+                scope.dirtyRegionKeys.remove(rKey);
+                continue;
+            }
+            long pageCoordKey = packRegionKey(reg.regionX >> 1, reg.regionZ >> 1);
+            byPage.computeIfAbsent(pageCoordKey, _ -> new ArrayList<>(4)).add(reg);
+        }
+        for (List<RegionRamState> list : byPage.values()) {
+            if (list.size() > 1) {
+                list.sort(Comparator.comparingInt((RegionRamState r) -> r.regionX)
+                        .thenComparingInt(r -> r.regionZ));
+            }
+        }
+        return byPage;
+    }
+
+    private boolean isPageGroupDue(
+            VclodRegionScopeState scope, int pageX, int pageZ, List<RegionRamState> siblings, long nowNanos) {
+        boolean anyPreExisting = false;
+        long maxPrevDiskBytes = 0L;
+        long totalDirtyBytes = 0L;
+        long earliestDirtyNanos = Long.MAX_VALUE;
+        for (RegionRamState reg : siblings) {
+            if (reg.hasPreExistingDiskData) {
+                anyPreExisting = true;
+                maxPrevDiskBytes = Math.max(maxPrevDiskBytes, reg.lastFlushedDiskBytes);
+            }
+            synchronized (reg.stateLock) {
+                totalDirtyBytes += reg.estimatedDirtyBytes;
+                earliestDirtyNanos = Math.min(earliestDirtyNanos, reg.firstDirtyNanos);
+            }
+        }
+        long minWarmDirty = WARM_QUIESCENT_MIN_DIRTY_BYTES;
+        if (anyPreExisting) {
+            if (maxPrevDiskBytes <= 0L) {
+                VclodPyramidDiskStore store = scope.pyramidStore;
+                if (store != null) {
+                    maxPrevDiskBytes = Math.max(
+                            store.pageCompressedBytes(1, pageX, pageZ),
+                            store.pageCompressedBytes(2, pageX, pageZ));
+                    for (RegionRamState reg : siblings) {
+                        if (reg.hasPreExistingDiskData) {
+                            reg.lastFlushedDiskBytes = maxPrevDiskBytes;
+                        }
+                    }
+                }
+            }
+            minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes);
+        }
+        boolean quiescentOutsideRd = isPageQuiescentOutsideRdPlus2(pageX, pageZ)
+                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty);
+        boolean ageDue = earliestDirtyNanos != Long.MAX_VALUE && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
+        boolean sizeDue = liveRenderDistanceChunks < 0 && totalDirtyBytes >= flushThresholdBytes;
+        return quiescentOutsideRd || ageDue || sizeDue;
     }
 
     private int flushDueRegionsInternal(VclodRegionScopeState scope, long nowNanos, int maxRegions) {
         if (scope.dirtyRegionKeys.isEmpty()) {
             return 0;
         }
+        Map<Long, List<RegionRamState>> byPage = groupDirtyRegionsByPage(scope);
         int flushed = 0;
-        for (Long rKey : scope.dirtyRegionKeys) {
+        for (Map.Entry<Long, List<RegionRamState>> e : byPage.entrySet()) {
             if (flushed >= maxRegions || closing.get() || Thread.currentThread().isInterrupted()) {
                 break;
             }
-            RegionRamState reg = scope.regions.get(rKey);
-            if (reg == null || !reg.dirty) {
-                scope.dirtyRegionKeys.remove(rKey);
+            int pageX = unpackRegionX(e.getKey());
+            int pageZ = unpackRegionZ(e.getKey());
+            List<RegionRamState> siblings = e.getValue();
+            if (!isPageGroupDue(scope, pageX, pageZ, siblings, nowNanos)) {
                 continue;
             }
-            long minWarmDirty = WARM_QUIESCENT_MIN_DIRTY_BYTES;
-            if (reg.hasPreExistingDiskData) {
-                long prevDiskBytes = reg.lastFlushedDiskBytes;
-                if (prevDiskBytes <= 0L) {
-                    VclodPyramidDiskStore store = scope.pyramidStore;
-                    if (store != null) {
-                        int px = reg.regionX >> 1;
-                        int pz = reg.regionZ >> 1;
-                        prevDiskBytes = Math.max(
-                                store.pageCompressedBytes(1, px, pz),
-                                store.pageCompressedBytes(2, px, pz));
-                        reg.lastFlushedDiskBytes = prevDiskBytes;
-                    }
-                }
-                minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, prevDiskBytes);
-            }
-            boolean quiescentOutsideRd = isRegionQuiescentOutsideRdPlus2(reg.regionX, reg.regionZ)
-                    && (!reg.hasPreExistingDiskData || reg.estimatedDirtyBytes >= minWarmDirty);
-            boolean ageDue;
-            boolean sizeDue;
-            synchronized (reg.stateLock) {
-                ageDue = (nowNanos - reg.firstDirtyNanos) >= flushAgeNanos;
-                sizeDue = liveRenderDistanceChunks < 0 && reg.estimatedDirtyBytes >= flushThresholdBytes;
-            }
-            if (!quiescentOutsideRd && !ageDue && !sizeDue) {
-                continue;
-            }
-            if (flushOneRegionToPyramid(scope, reg, false) >= 0L) {
-                flushed++;
+            int count = flushPageGroupToPyramid(scope, pageX, pageZ, siblings, false);
+            if (count > 0) {
+                flushed += count;
             }
         }
         return flushed;
@@ -1183,18 +1260,17 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (scope.dirtyRegionKeys.isEmpty()) {
             return 0;
         }
+        Map<Long, List<RegionRamState>> byPage = groupDirtyRegionsByPage(scope);
         int flushed = 0;
-        for (Long rKey : scope.dirtyRegionKeys) {
+        for (Map.Entry<Long, List<RegionRamState>> e : byPage.entrySet()) {
             if ((!allowWhileClosing && closing.get()) || Thread.currentThread().isInterrupted()) {
                 break;
             }
-            RegionRamState reg = scope.regions.get(rKey);
-            if (reg == null || !reg.dirty) {
-                scope.dirtyRegionKeys.remove(rKey);
-                continue;
-            }
-            if (flushOneRegionToPyramid(scope, reg, allowWhileClosing) >= 0L) {
-                flushed++;
+            int pageX = unpackRegionX(e.getKey());
+            int pageZ = unpackRegionZ(e.getKey());
+            int count = flushPageGroupToPyramid(scope, pageX, pageZ, e.getValue(), allowWhileClosing);
+            if (count > 0) {
+                flushed += count;
             }
         }
         return flushed;
@@ -1570,119 +1646,159 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
     }
 
-    private long flushOneRegionToPyramid(
-            VclodRegionScopeState scope, RegionRamState reg, boolean allowWhileClosing) {
-        synchronized (reg.ioMonitor) {
+    private int flushPageGroupToPyramid(
+            VclodRegionScopeState scope, int pageX, int pageZ,
+            List<RegionRamState> siblings, boolean allowWhileClosing) {
+        if (siblings == null || siblings.isEmpty()) {
+            return 0;
+        }
+        return withOrderedIoMonitors(siblings, 0,
+                () -> flushPageGroupLocked(scope, pageX, pageZ, siblings, allowWhileClosing));
+    }
+
+    private int withOrderedIoMonitors(
+            List<RegionRamState> siblings, int idx, java.util.function.IntSupplier body) {
+        if (idx >= siblings.size()) {
+            return body.getAsInt();
+        }
+        synchronized (siblings.get(idx).ioMonitor) {
+            return withOrderedIoMonitors(siblings, idx + 1, body);
+        }
+    }
+
+    private int flushPageGroupLocked(
+            VclodRegionScopeState scope, int pageX, int pageZ,
+            List<RegionRamState> siblings, boolean allowWhileClosing) {
+        List<RegionRamState> activeSiblings = new ArrayList<>(siblings.size());
+        long[] activeVersions = new long[siblings.size()];
+        int combinedDirtyMask = 0;
+        List<VclodCodec.RegionEntry> combinedSnapshot = new ArrayList<>();
+        for (RegionRamState reg : siblings) {
             if (!reg.loadedFromDisk && !allowWhileClosing) {
                 loadRegionIntoRam(scope, reg);
             }
-            final long snapshotVer;
-            final int snapshotDirtyMask;
-            final List<VclodCodec.RegionEntry> snapshot;
             synchronized (reg.stateLock) {
                 if (!reg.dirty) {
                     scope.dirtyRegionKeys.remove(reg.regionKey);
-                    return -1L;
+                    continue;
                 }
-                snapshotVer = reg.writeVersion;
-                snapshotDirtyMask = reg.dirtyLodMask;
-                snapshot = new ArrayList<>(reg.byKey.values());
+                activeVersions[activeSiblings.size()] = reg.writeVersion;
+                activeSiblings.add(reg);
+                combinedDirtyMask |= reg.dirtyLodMask;
+                combinedSnapshot.addAll(reg.byKey.values());
             }
-            if (snapshot.isEmpty()) {
-                markFlushedIfVersionMatches(scope, reg, snapshotVer);
-                return 0L;
+        }
+        if (activeSiblings.isEmpty()) {
+            return 0;
+        }
+        if (combinedSnapshot.isEmpty()) {
+            for (int i = 0; i < activeSiblings.size(); i++) {
+                markFlushedIfVersionMatches(scope, activeSiblings.get(i), activeVersions[i]);
             }
-            snapshot.sort(DETERMINISTIC_ENTRY_ORDER);
+            return activeSiblings.size();
+        }
+        combinedSnapshot.sort(DETERMINISTIC_ENTRY_ORDER);
 
-            VclodPyramidDiskStore store = ensurePyramidStore(scope, allowWhileClosing);
-            if (store == null) {
-                return -1L;
-            }
-            int pageX = reg.regionX >> 1;
-            int pageZ = reg.regionZ >> 1;
-            int effCamCx = liveRenderDistanceChunks >= 0
-                    ? camChunkX
-                    : (pageX * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1));
-            int effCamCz = liveRenderDistanceChunks >= 0
-                    ? camChunkZ
-                    : (pageZ * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1));
+        VclodPyramidDiskStore store = ensurePyramidStore(scope, allowWhileClosing);
+        if (store == null) {
+            return 0;
+        }
+        long writesBefore = store.totalPagesWritten();
+        long skippedBefore = store.totalPagesSkippedUnchanged();
+        long bytesBefore = store.totalBytesWritten();
+        if (!writeGroupedEntriesToPyramidStore(scope, store, pageX, pageZ, combinedDirtyMask, combinedSnapshot)) {
+            return 0;
+        }
+        recordPageFlushMetadata(scope, store, pageX, pageZ, activeSiblings, activeVersions,
+                store.totalPagesWritten() - writesBefore,
+                store.totalPagesSkippedUnchanged() - skippedBefore,
+                store.totalBytesWritten() - bytesBefore);
+        return activeSiblings.size();
+    }
 
-            @SuppressWarnings("unchecked")
-            List<VclodV5Codec.PageNodeEntry>[] byLod = new List[5];
-            for (VclodCodec.RegionEntry e : snapshot) {
-                int lod = Math.clamp(e.lodLevel() & 0xFF, 1, 4);
-                if (byLod[lod] == null) {
-                    byLod[lod] = new ArrayList<>();
-                }
-                int sx = VclodCodec.unpackV4X(e.sectionKey());
-                int sy = VclodCodec.unpackV4Y(e.sectionKey());
-                int sz = VclodCodec.unpackV4Z(e.sectionKey());
-                long nk = PackedNodeKey.fromSection(0, sx, sy, sz);
-                byLod[lod].add(new VclodV5Codec.PageNodeEntry(
-                        nk, (byte) lod, (byte) 0, e.uniformLight(), e.visibilityMask(),
-                        (short) (sy << 4), (short) ((sy << 4) + 15),
-                        e.packedVoxelQuads(), e.macroCards16(), e.biomePalette()));
+    private boolean writeGroupedEntriesToPyramidStore(
+            VclodRegionScopeState scope, VclodPyramidDiskStore store, int pageX, int pageZ,
+            int snapshotDirtyMask, List<VclodCodec.RegionEntry> snapshot) {
+        int effCamCx = liveRenderDistanceChunks >= 0
+                ? camChunkX
+                : (pageX * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1));
+        int effCamCz = liveRenderDistanceChunks >= 0
+                ? camChunkZ
+                : (pageZ * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1));
+        @SuppressWarnings("unchecked")
+        List<VclodV5Codec.PageNodeEntry>[] byLod = new List[5];
+        for (VclodCodec.RegionEntry e : snapshot) {
+            int lod = Math.clamp(e.lodLevel() & 0xFF, 1, 4);
+            if (byLod[lod] == null) {
+                byLod[lod] = new ArrayList<>();
             }
-
-            long writesBefore = store.totalPagesWritten();
-            long skippedBefore = store.totalPagesSkippedUnchanged();
-            long bytesBefore = store.totalBytesWritten();
-            try {
-                boolean flushedLod1 = (snapshotDirtyMask & (1 << 1)) != 0
-                        && byLod[1] != null && !byLod[1].isEmpty();
-                if (flushedLod1) {
-                    List<VclodV5Codec.PageNodeEntry> mergedLod1 =
-                            mergeWithExistingOnDiskPage(store, scope, 1, pageX, pageZ, byLod[1]);
-                    store.seedLod1PageAndRollupParents(
-                            pageX, pageZ, effCamCx, effCamCz, mergedLod1, scope.keyLookup);
-                }
-                // Only write direct shift=0 LOD 2..4 entries when explicitly authored via putEntry
-                // without a LOD 1 rollup — NEVER overwrite rolled-up super-nodes with sliced RAM imports!
-                if (!flushedLod1) {
-                    for (int lod = 2; lod <= 4; lod++) {
-                        if ((snapshotDirtyMask & (1 << lod)) == 0
-                                || byLod[lod] == null || byLod[lod].isEmpty()) {
-                            continue;
-                        }
-                        List<VclodV5Codec.PageNodeEntry> merged =
-                                mergeWithExistingOnDiskPage(store, scope, lod, pageX, pageZ, byLod[lod]);
-                        store.writePage(lod, pageX, pageZ, effCamCx, effCamCz, merged, scope.keyLookup);
+            int sx = VclodCodec.unpackV4X(e.sectionKey());
+            int sy = VclodCodec.unpackV4Y(e.sectionKey());
+            int sz = VclodCodec.unpackV4Z(e.sectionKey());
+            long nk = PackedNodeKey.fromSection(0, sx, sy, sz);
+            byLod[lod].add(new VclodV5Codec.PageNodeEntry(
+                    nk, (byte) lod, (byte) 0, e.uniformLight(), e.visibilityMask(),
+                    (short) (sy << 4), (short) ((sy << 4) + 15),
+                    e.packedVoxelQuads(), e.macroCards16(), e.biomePalette()));
+        }
+        try {
+            boolean flushedLod1 = (snapshotDirtyMask & (1 << 1)) != 0
+                    && byLod[1] != null && !byLod[1].isEmpty();
+            if (flushedLod1) {
+                List<VclodV5Codec.PageNodeEntry> mergedLod1 =
+                        mergeWithExistingOnDiskPage(store, scope, 1, pageX, pageZ, byLod[1]);
+                store.seedLod1PageAndRollupParents(
+                        pageX, pageZ, effCamCx, effCamCz, mergedLod1, scope.keyLookup);
+            } else {
+                for (int lod = 2; lod <= 4; lod++) {
+                    if ((snapshotDirtyMask & (1 << lod)) == 0
+                            || byLod[lod] == null || byLod[lod].isEmpty()) {
+                        continue;
                     }
+                    List<VclodV5Codec.PageNodeEntry> merged =
+                            mergeWithExistingOnDiskPage(store, scope, lod, pageX, pageZ, byLod[lod]);
+                    store.writePage(lod, pageX, pageZ, effCamCx, effCamCz, merged, scope.keyLookup);
                 }
-            } catch (IOException ex) {
-                if (ex instanceof java.nio.channels.ClosedByInterruptException) {
-                    Thread.currentThread().interrupt();
-                }
-                LOGGER.warn("VoxelC failed to flush pyramid_v5 region ({}, {}): {}",
-                        reg.regionX, reg.regionZ, ex.getMessage());
-                return -1L;
             }
+            return true;
+        } catch (IOException ex) {
+            if (ex instanceof java.nio.channels.ClosedByInterruptException) {
+                Thread.currentThread().interrupt();
+            }
+            LOGGER.warn("VoxelC failed to flush pyramid_v5 page ({}, {}): {}", pageX, pageZ, ex.getMessage());
+            return false;
+        }
+    }
 
-            long writesDelta = store.totalPagesWritten() - writesBefore;
-            long skippedDelta = store.totalPagesSkippedUnchanged() - skippedBefore;
-            long bytesDelta = store.totalBytesWritten() - bytesBefore;
+    private void recordPageFlushMetadata(
+            VclodRegionScopeState scope, VclodPyramidDiskStore store, int pageX, int pageZ,
+            List<RegionRamState> activeSiblings, long[] activeVersions,
+            long writesDelta, long skippedDelta, long bytesDelta) {
+        if (writesDelta > 0L) {
+            totalDiskWrites.incrementAndGet();
+            totalBytesWritten.addAndGet(bytesDelta);
+            scope.knownPyramidPageCoords.add(packRegionKey(pageX, pageZ));
+            for (int lod = 1; lod <= 4; lod++) {
+                long pk = VclodV5Codec.packPageKey(lod, pageX, pageZ);
+                if (store.hasPage(lod, pageX, pageZ)) {
+                    scope.knownPageKeys.add(pk);
+                }
+                if (lod >= 2) {
+                    scope.superNodePages.remove(pk);
+                }
+            }
+            pyramidDataGeneration.incrementAndGet();
+        } else if (skippedDelta > 0L) {
+            skippedUnchangedWrites.incrementAndGet();
+        }
+        for (int i = 0; i < activeSiblings.size(); i++) {
+            RegionRamState reg = activeSiblings.get(i);
             if (writesDelta > 0L) {
-                totalDiskWrites.incrementAndGet();
-                totalBytesWritten.addAndGet(bytesDelta);
                 reg.lastFlushedDiskBytes = Math.max(reg.lastFlushedDiskBytes, bytesDelta);
-                scope.knownPyramidPageCoords.add(packRegionKey(pageX, pageZ));
-                for (int lod = 1; lod <= 4; lod++) {
-                    long pk = VclodV5Codec.packPageKey(lod, pageX, pageZ);
-                    if (store.hasPage(lod, pageX, pageZ)) {
-                        scope.knownPageKeys.add(pk);
-                    }
-                    if (lod >= 2) {
-                        scope.superNodePages.remove(pk);
-                    }
-                }
-                pyramidDataGeneration.incrementAndGet();
-            } else if (skippedDelta > 0L) {
-                skippedUnchangedWrites.incrementAndGet();
             }
             reg.hasPreExistingDiskData = true;
             scope.knownRegionKeys.add(reg.regionKey);
-            markFlushedIfVersionMatches(scope, reg, snapshotVer);
-            return bytesDelta;
+            markFlushedIfVersionMatches(scope, reg, activeVersions[i]);
         }
     }
 

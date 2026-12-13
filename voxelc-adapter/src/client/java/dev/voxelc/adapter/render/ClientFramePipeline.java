@@ -1470,15 +1470,15 @@ public final class ClientFramePipeline implements AutoCloseable {
                 : (cam != null ? cam.camPosZ() : (chunk.getPos().z() * 16.0));
         boolean horizonEnabled = controller.viewMode().isEnabled()
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
-        // When RadialHorizonQuadtreeStreamer owns a pre-baked pyramid_v5 region, skip redundant
-        // legacy snapshot capture + MacroVoxelDownsampler + LZ4-HC disk re-compression on unload;
-        // the quadtree atomically downgrades unloaded LOD 0 slots directly from the warm pyramid!
+        // When RadialHorizonQuadtreeStreamer owns a PERSISTED pyramid_v5 256m page, skip redundant
+        // legacy snapshot capture + MacroVoxelDownsampler on unload; unpersisted RAM-only live-staged
+        // pages fall through to VclodHorizonStreamer so newly explored chunks hand over seamlessly!
         if (horizonEnabled && chunk != null && vclodDiskCache.hasAnyKnownPyramidPages()) {
             int cx = chunk.getPos().x();
             int cz = chunk.getPos().z();
-            int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
-            int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-            if (vclodDiskCache.hasRegionData(rx, rz)) {
+            int px = dev.voxelc.core.lod.VclodV5Codec.pageCoordFromChunk(cx);
+            int pz = dev.voxelc.core.lod.VclodV5Codec.pageCoordFromChunk(cz);
+            if (vclodDiskCache.hasPersistedPyramidPage(px, pz)) {
                 terrainCoordinator.onChunkUnload(cx, cz);
                 sectionCompileHooks.onChunkColumnUnload(cx, cz);
                 streamDriver.onChunkUnload(cx, cz);

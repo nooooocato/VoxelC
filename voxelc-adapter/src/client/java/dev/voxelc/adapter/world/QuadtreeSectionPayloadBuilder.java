@@ -85,6 +85,51 @@ final class QuadtreeSectionPayloadBuilder {
     }
 
     static List<SectionUploadPayload> buildSuperNodePayloads(
+            VclodSuperNodePageCache.CachedSuperNodePage cachedPage,
+            QuadtreeTileNode tile,
+            VclodRegionDiskCache diskCache,
+            int camCx,
+            int camCz,
+            long frameIndex) {
+        if (cachedPage == null || cachedPage.entries().isEmpty()) {
+            tile.usedTierBCardUv = false;
+            return List.of();
+        }
+        if (cachedPage.uvEpoch() == diskCache.materialUvEpoch() && !tile.needsTierBCardRefresh) {
+            List<SectionUploadPayload> out = new ArrayList<>(4);
+            boolean usedTierB = false;
+            int minY = Short.MAX_VALUE;
+            int maxY = Short.MIN_VALUE;
+            for (VclodSuperNodePageCache.PrepackedSuperNode pre : cachedPage.prepacked()) {
+                VclodV5Codec.PageNodeEntry entry = pre.entry();
+                long nk = entry.nodeKey();
+                int shift = PackedNodeKey.nodeShift(nk);
+                if (shift != tile.level) {
+                    continue;
+                }
+                int ox = PackedNodeKey.originSectionX(nk);
+                int oz = PackedNodeKey.originSectionZ(nk);
+                if ((ox >> tile.level) != tile.tx || (oz >> tile.level) != tile.tz) {
+                    continue;
+                }
+                usedTierB |= pre.usedTierBCardUv();
+                minY = Math.min(minY, entry.minWorldY());
+                maxY = Math.max(maxY, entry.maxWorldY());
+                out.add(toUploadPayload(
+                        ox, PackedNodeKey.originSectionY(nk), oz, shift, tile.level, pre.packed(),
+                        camCx, camCz, frameIndex));
+            }
+            tile.usedTierBCardUv = usedTierB;
+            if (minY <= maxY) {
+                tile.minWorldY = (short) minY;
+                tile.maxWorldY = (short) maxY;
+            }
+            return out;
+        }
+        return buildSuperNodePayloads(cachedPage.entries(), tile, diskCache, camCx, camCz, frameIndex);
+    }
+
+    static List<SectionUploadPayload> buildSuperNodePayloads(
             List<VclodV5Codec.PageNodeEntry> pageEntries,
             QuadtreeTileNode tile,
             VclodRegionDiskCache diskCache,

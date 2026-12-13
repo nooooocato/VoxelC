@@ -446,6 +446,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                     gpuSession.registrySync().macroMaskRegistry(),
                     gpuSession.registrySync().dynamicAnimRegistry());
             if (promoted > 0) {
+                vclodDiskCache.invalidateMaterialUvEpoch();
                 gpuSession.onTierAMaterialsPromoted();
             }
             tierACoord.advanceAnimations(elapsedSeconds, gpuSession.registrySync().dynamicAnimRegistry());

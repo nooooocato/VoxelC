@@ -1014,4 +1014,109 @@ final class VclodRegionDiskCacheTest {
                     "Compaction retry in loadPageConcurrent must prevent spurious cache misses");
         }
     }
+
+    @Test
+    void priorityReadQueueOrdersByTierAndLiveAnchorAndDropsStaleBehindCameraReads() throws Exception {
+        try (VclodAsyncIoWorker worker = new VclodAsyncIoWorker(1)) {
+            CountDownLatch gateEntered = new CountDownLatch(1);
+            CountDownLatch releaseGate = new CountDownLatch(1);
+            List<String> executed = new CopyOnWriteArrayList<>();
+            List<String> expired = new CopyOnWriteArrayList<>();
+
+            // Hold the single reader thread while we queue mixed priorities & distances.
+            worker.submitLoad(() -> {
+                gateEntered.countDown();
+                try {
+                    releaseGate.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(gateEntered.await(2, TimeUnit.SECONDS));
+
+            // Initial anchor at (0, 0), radius cap = 40 chunks.
+            worker.updateReadAnchor(0, 0, 0, 0, 40);
+            worker.submitPrioritizedLoad(4, 4, 0, null, () -> executed.add("lod1-near"), () -> expired.add("lod1-near"));
+            worker.submitPrioritizedLoad(1, 30, 0, null, () -> executed.add("lod4-east"), () -> expired.add("lod4-east"));
+            worker.submitPrioritizedLoad(1, -30, 0, null, () -> executed.add("lod4-west"), () -> expired.add("lod4-west"));
+            worker.submitPrioritizedLoad(2, 10, 0, null, () -> executed.add("lod3-mid"), () -> expired.add("lod3-mid"));
+            worker.submitPrioritizedLoad(1, -120, 0, null, () -> executed.add("lod4-stale"), () -> expired.add("lod4-stale"));
+
+            // Shift live look-ahead anchor east to (+32, 0) BEFORE releasing the gate!
+            // lod4-east (dist=2) must jump ahead of lod4-west (dist=62), and lod4-stale (dist>40 from both cam & anchor) must expire!
+            worker.updateReadAnchor(0, 0, 32, 0, 40);
+            releaseGate.countDown();
+            assertTrue(worker.drainPendingSync(TimeUnit.SECONDS.toNanos(3)));
+
+            assertEquals(List.of("lod4-east", "lod4-west", "lod3-mid", "lod1-near"), executed,
+                    "Reader queue must prioritize LOD 4 > 3 > 1 and re-order by live anchor distance");
+            assertEquals(List.of("lod4-stale"), expired,
+                    "Stale reads beyond maxReadRadiusChunks from both camera and anchor must expire and run cleanup");
+            assertTrue(worker.droppedStaleReads() >= 1L);
+        }
+    }
+
+    @Test
+    void superNodeBackgroundPrepackingReusesPayloadOnMatchingUvEpochAndRepacksOnInvalidation(@TempDir Path tempDir)
+            throws Exception {
+        String scopeId = "sp_prepack_test__minecraft:overworld";
+        Path pyramidDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId)).resolve("pyramid_v5");
+        int[] sampleQuads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
+        int[] sampleCards = {
+                dev.voxelc.core.lod.MacroCard16.packW0(4, 4, 4, 0, 0),
+                dev.voxelc.core.lod.MacroCard16.packW1(8, 8, 2, 1, true, false),
+                dev.voxelc.core.lod.MacroCard16.packW2(0xFFFFFF, 0xFF),
+                dev.voxelc.core.lod.MacroCard16.packW3(15, 0, 0, 0, 0,
+                        dev.voxelc.core.lod.MacroCard16.PRIO_P1_FENCE_GRATE, 0, false, false, 1)
+        };
+        int[] pal = {0xFFFFFFFF};
+        try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L,
+                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, 0, 4, 0);
+            var entry = new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                    nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                    (short) 64, (short) 79, sampleQuads, sampleCards, pal);
+            seedStore.seedLod1PageAndRollupParentsUnbounded(
+                    0, 0, List.of(entry), VclodCodec.IDENTITY_KEY_LOOKUP, () -> false);
+        }
+
+        java.util.concurrent.atomic.AtomicInteger uvCalls = new java.util.concurrent.atomic.AtomicInteger(0);
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.switchWorldScope(scopeId);
+            cache.setMaterialUvLookup((matId, outUv4) -> {
+                uvCalls.incrementAndGet();
+                outUv4[0] = 0.25f;
+                outUv4[1] = 0.25f;
+                outUv4[2] = 0.5f;
+                outUv4[3] = 0.5f;
+                return true;
+            });
+            assertTrue(cache.requestAsyncSuperNodePageLoad(2, 0, 0));
+            long deadline = System.nanoTime() + 2_000_000_000L;
+            while (!cache.isSuperNodePageLoaded(2, 0, 0) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            VclodSuperNodePageCache.CachedSuperNodePage cached = cache.getCachedSuperNodePage(2, 0, 0);
+            assertNotNull(cached);
+            assertFalse(cached.prepacked().isEmpty(), "Reader thread must pre-pack LOD 2 super-nodes");
+            int uvCallsAfterBgLoad = uvCalls.get();
+            assertTrue(uvCallsAfterBgLoad > 0, "Background pre-pack must resolve MacroCard16 UVs off the Render Thread");
+
+            // Render Thread consumption at matching uvEpoch must reuse pre-packed payloads with ZERO UV calls!
+            QuadtreeTileNode tile = new QuadtreeTileNode(0, 0, 2, 0, 0);
+            var payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(cached, tile, cache, 0, 0, 1L);
+            assertFalse(payloads.isEmpty());
+            assertEquals(uvCallsAfterBgLoad, uvCalls.get(),
+                    "Matching uvEpoch must reuse background pre-packed super-node payloads with 0 RT re-packing");
+            assertTrue(tile.usedTierBCardUv, "Pre-packed Tier-B UV flag must propagate to QuadtreeTileNode");
+
+            // Invalidating uvEpoch (e.g. after Tier-A promotion) must transparently re-pack on next build!
+            cache.invalidateMaterialUvEpoch();
+            var repackedPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(cached, tile, cache, 0, 0, 2L);
+            assertFalse(repackedPayloads.isEmpty());
+            assertTrue(uvCalls.get() > uvCallsAfterBgLoad,
+                    "Advancing uvEpoch must trigger fresh re-packing with the updated material UV lookup");
+        }
+    }
 }

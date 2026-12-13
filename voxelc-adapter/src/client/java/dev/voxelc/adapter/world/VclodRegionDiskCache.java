@@ -70,6 +70,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private final AtomicBoolean closing = new AtomicBoolean(false);
     private final AtomicBoolean dueSweepQueued = new AtomicBoolean(false);
     private final AtomicLong pyramidDataGeneration = new AtomicLong();
+    private final AtomicLong materialUvEpoch = new AtomicLong(1L);
     private final AtomicInteger pendingAsyncLoads = new AtomicInteger();
 
     private final AtomicLong totalDiskWrites = new AtomicLong();
@@ -119,6 +120,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Updates live camera chunk coordinates and render distance for quiescent {@code RD + 2} flushing. */
     public void updateCameraBounds(int camChunkX, int camChunkZ, int liveRenderDistanceChunks) {
         pageFlusher.updateCameraBounds(camChunkX, camChunkZ, liveRenderDistanceChunks);
+    }
+
+    /** Updates the dynamic read-priority anchor and horizon cutoff used by the concurrent read pool. */
+    public void updateReadPriorityAnchor(
+            int camChunkX, int camChunkZ, int anchorChunkX, int anchorChunkZ, int maxReadRadiusChunks) {
+        ioWorker.updateReadAnchor(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks);
     }
 
     /**
@@ -359,6 +366,17 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Installs the live Tier-A/Tier-B UV lookup used when expanding cached {@code MacroCard16} proxies. */
     public void setMaterialUvLookup(MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         this.materialUvLookup = uvLookup;
+        this.materialUvEpoch.incrementAndGet();
+    }
+
+    /** Advances the UV epoch so pre-packed super-node payloads re-pack cleanly after Tier-A sprite promotion. */
+    public void invalidateMaterialUvEpoch() {
+        this.materialUvEpoch.incrementAndGet();
+    }
+
+    /** Monotonic UV lookup epoch used to validate background pre-packed super-node payloads in O(1). */
+    public long materialUvEpoch() {
+        return this.materialUvEpoch.get();
     }
 
     /** Returns the live Tier-A/Tier-B UV lookup, or {@code null} in headless tests. */
@@ -685,15 +703,26 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return;
         }
         pendingAsyncLoads.incrementAndGet();
-        if (!ioWorker.submitLoad(() -> {
-            try {
-                if (!closing.get()) {
-                    loadRegionIntoRam(scope, reg, lod1Only);
-                }
-            } finally {
-                pendingAsyncLoads.decrementAndGet();
-            }
-        })) {
+        int targetChunkX = (regionX << REGION_SHIFT) + (REGION_SIZE_CHUNKS >>> 1);
+        int targetChunkZ = (regionZ << REGION_SHIFT) + (REGION_SIZE_CHUNKS >>> 1);
+        if (!ioWorker.submitPrioritizedLoad(
+                4,
+                targetChunkX,
+                targetChunkZ,
+                () -> closing.get() || this.activeScope != scope || reg.loadedFromDisk,
+                () -> {
+                    try {
+                        if (!closing.get()) {
+                            loadRegionIntoRam(scope, reg, lod1Only);
+                        }
+                    } finally {
+                        pendingAsyncLoads.decrementAndGet();
+                    }
+                },
+                () -> {
+                    reg.loadQueued.set(false);
+                    pendingAsyncLoads.decrementAndGet();
+                })) {
             pendingAsyncLoads.decrementAndGet();
             reg.loadQueued.set(false);
         }
@@ -748,13 +777,18 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     public List<VclodV5Codec.PageNodeEntry> getSuperNodePageEntries(int lodLevel, int pageX, int pageZ) {
+        VclodSuperNodePageCache.CachedSuperNodePage cached = getCachedSuperNodePage(lodLevel, pageX, pageZ);
+        return cached != null ? cached.entries() : null;
+    }
+
+    VclodSuperNodePageCache.CachedSuperNodePage getCachedSuperNodePage(int lodLevel, int pageX, int pageZ) {
         if (lodLevel < 2 || lodLevel > 4) {
             return null;
         }
         return activeScope.superNodePages.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
     }
 
-    /** Queues a single-page {@code LOD 2..4} super-node decode onto {@code LoadDeque} (zero {@code LOD 1} decode). */
+    /** Queues a prioritized single-page {@code LOD 2..4} super-node decode & pre-pack onto the reader pool. */
     public boolean requestAsyncSuperNodePageLoad(int lodLevel, int pageX, int pageZ) {
         if (closing.get() || lodLevel < 2 || lodLevel > 4) {
             return false;
@@ -766,17 +800,32 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return false;
         }
         pendingAsyncLoads.incrementAndGet();
-        if (!ioWorker.submitLoad(() -> {
-            try {
-                if (!closing.get()) {
-                    pageDecoder.loadSuperNodePage(
-                            scope, lodLevel, pageX, pageZ, pageFlusher.camChunkX(), pageFlusher.camChunkZ());
-                }
-            } finally {
-                scope.superNodeLoadsInFlight.remove(pk);
-                pendingAsyncLoads.decrementAndGet();
-            }
-        })) {
+        int priorityTier = Math.clamp(5 - lodLevel, 1, 3); // LOD 4 -> 1, LOD 3 -> 2, LOD 2 -> 3
+        int targetChunkX = (pageX << 4) + 8;
+        int targetChunkZ = (pageZ << 4) + 8;
+        if (!ioWorker.submitPrioritizedLoad(
+                priorityTier,
+                targetChunkX,
+                targetChunkZ,
+                () -> closing.get() || this.activeScope != scope || scope.superNodePages.containsKey(pk),
+                () -> {
+                    try {
+                        if (!closing.get()) {
+                            long uvEpoch = this.materialUvEpoch.get();
+                            pageDecoder.loadSuperNodePage(
+                                    scope, lodLevel, pageX, pageZ,
+                                    this.materialUvLookup, uvEpoch,
+                                    pageFlusher.camChunkX(), pageFlusher.camChunkZ());
+                        }
+                    } finally {
+                        scope.superNodeLoadsInFlight.remove(pk);
+                        pendingAsyncLoads.decrementAndGet();
+                    }
+                },
+                () -> {
+                    scope.superNodeLoadsInFlight.remove(pk);
+                    pendingAsyncLoads.decrementAndGet();
+                })) {
             scope.superNodeLoadsInFlight.remove(pk);
             pendingAsyncLoads.decrementAndGet();
             return false;
@@ -785,8 +834,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     public List<VclodV5Codec.PageNodeEntry> loadSuperNodePageSync(int lodLevel, int pageX, int pageZ) {
+        long uvEpoch = this.materialUvEpoch.get();
         return pageDecoder.loadSuperNodePage(
-                this.activeScope, lodLevel, pageX, pageZ, pageFlusher.camChunkX(), pageFlusher.camChunkZ());
+                this.activeScope, lodLevel, pageX, pageZ,
+                this.materialUvLookup, uvEpoch,
+                pageFlusher.camChunkX(), pageFlusher.camChunkZ()).entries();
     }
 
     public int drainRecentlyLoadedSuperNodePages(LongConsumer consumer) {

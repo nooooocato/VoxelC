@@ -4,6 +4,7 @@ import dev.voxelc.adapter.world.VclodRegionScopeState.RegionRamState;
 import dev.voxelc.adapter.world.VclodRegionScopeState.SectionLodKey;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroCard16;
+import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.ByteBuffer;
@@ -119,23 +120,30 @@ final class VclodPyramidPageDecoder {
         }
     }
 
-    /** Decodes and caches canonical {@code LOD 2..4} super-node entries for {@code (pageX, pageZ)}. */
-    List<VclodV5Codec.PageNodeEntry> loadSuperNodePage(
-            VclodRegionScopeState scope, int lodLevel, int pageX, int pageZ, int camChunkX, int camChunkZ) {
+    /** Decodes, pre-packs, and caches canonical {@code LOD 2..4} super-node entries for {@code (pageX, pageZ)}. */
+    VclodSuperNodePageCache.CachedSuperNodePage loadSuperNodePage(
+            VclodRegionScopeState scope,
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            long uvEpoch,
+            int camChunkX,
+            int camChunkZ) {
         if (closing.get() || scope == null || lodLevel < 2 || lodLevel > 4) {
-            return List.of();
+            return VclodSuperNodePageCache.CachedSuperNodePage.EMPTY;
         }
         VclodPyramidDiskStore store = scope.pyramidStore;
         if (store == null && Files.isDirectory(scope.pyramidDir())) {
             store = storeProvider.ensureStore(scope, false);
         }
         if (store == null) {
-            return List.of();
+            return VclodSuperNodePageCache.CachedSuperNodePage.EMPTY;
         }
-        List<VclodV5Codec.PageNodeEntry> entries = VclodSuperNodePageCache.loadPage(
-                scope, store, lodLevel, pageX, pageZ, readerScratch.get(), camChunkX, camChunkZ);
+        VclodSuperNodePageCache.CachedSuperNodePage page = VclodSuperNodePageCache.loadPage(
+                scope, store, lodLevel, pageX, pageZ, readerScratch.get(), uvLookup, uvEpoch, camChunkX, camChunkZ);
         eventQueue.recordSuperNodePageLoaded(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
-        return entries;
+        return page;
     }
 
     /** Reads an existing on-disk page into a map keyed by packed node key for RMW merging or parent rollup. */

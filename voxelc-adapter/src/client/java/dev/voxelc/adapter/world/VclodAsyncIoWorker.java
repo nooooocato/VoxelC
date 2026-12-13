@@ -1,13 +1,17 @@
 package dev.voxelc.adapter.world;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,8 +20,10 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li><b>1 single writer thread</b> ({@code FlushDeque}): owns all FFM append writes, {@code LOD 2..4}
  *       parent rollups, inbox adoption, segment compaction, and quiesced segment unmapping.</li>
- *   <li><b>1..2 lock-free read-only decoder threads</b> ({@code LoadDeque}): concurrently decompress
- *       and decode immutable appended FFM slices without ever blocking or being blocked by writes.</li>
+ *   <li><b>1..2 lock-free read-only decoder threads</b> (bounded dynamic-priority read queue):
+ *       re-evaluates priority against the live camera/look-ahead anchor at dequeue time
+ *       ({@code priorityTier} ascending, then Euclidean distance to anchor ascending) and drops
+ *       stale/out-of-horizon requests immediately on sharp turns or high-speed flight.</li>
  * </ul>
  */
 final class VclodAsyncIoWorker implements AutoCloseable {
@@ -25,7 +31,40 @@ final class VclodAsyncIoWorker implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
     private static final AtomicInteger WORKER_COUNTER = new AtomicInteger();
 
-    private final ConcurrentLinkedDeque<Runnable> loadDeque = new ConcurrentLinkedDeque<>();
+    /** Hard cap on queued async read tasks (~512 pages/regions) to bound memory under flight bursts. */
+    static final int MAX_QUEUED_READS = 512;
+
+    private static final class PrioritizedReadTask {
+        final int priorityTier;
+        final boolean hasSpatialCoord;
+        final int targetChunkX;
+        final int targetChunkZ;
+        final long seq;
+        final BooleanSupplier staleCheck;
+        final Runnable task;
+        final Runnable onDroppedOrExpired;
+
+        PrioritizedReadTask(
+                int priorityTier,
+                boolean hasSpatialCoord,
+                int targetChunkX,
+                int targetChunkZ,
+                long seq,
+                BooleanSupplier staleCheck,
+                Runnable task,
+                Runnable onDroppedOrExpired) {
+            this.priorityTier = priorityTier;
+            this.hasSpatialCoord = hasSpatialCoord;
+            this.targetChunkX = targetChunkX;
+            this.targetChunkZ = targetChunkZ;
+            this.seq = seq;
+            this.staleCheck = staleCheck;
+            this.task = task;
+            this.onDroppedOrExpired = onDroppedOrExpired;
+        }
+    }
+
+    private final ArrayList<PrioritizedReadTask> readQueue = new ArrayList<>(64);
     private final ConcurrentLinkedDeque<Runnable> flushDeque = new ConcurrentLinkedDeque<>();
     private final ReentrantLock readSignalLock = new ReentrantLock();
     private final Condition hasReadWork = readSignalLock.newCondition();
@@ -33,9 +72,17 @@ final class VclodAsyncIoWorker implements AutoCloseable {
     private final Condition hasWriteWork = writeSignalLock.newCondition();
     private final Object readDrainMonitor = new Object();
     private final AtomicInteger pendingReadTasks = new AtomicInteger(0);
+    private final AtomicLong readSeqGen = new AtomicLong(0L);
+    private final AtomicLong droppedStaleReads = new AtomicLong(0L);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Thread writerThread;
     private final Thread[] readerThreads;
+
+    private volatile int camChunkX;
+    private volatile int camChunkZ;
+    private volatile int anchorChunkX;
+    private volatile int anchorChunkZ;
+    private volatile int maxReadRadiusChunks;
 
     VclodAsyncIoWorker() {
         this(defaultReaderThreadCount());
@@ -69,15 +116,90 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         return readerThreads.length;
     }
 
-    /** Submits a read-only disk decode task onto the concurrent reader pool. */
+    long droppedStaleReads() {
+        return droppedStaleReads.get();
+    }
+
+    /** Updates the live camera and velocity look-ahead anchor used to prioritize & expire queued reads. */
+    void updateReadAnchor(
+            int camChunkX, int camChunkZ, int anchorChunkX, int anchorChunkZ, int maxReadRadiusChunks) {
+        this.camChunkX = camChunkX;
+        this.camChunkZ = camChunkZ;
+        this.anchorChunkX = anchorChunkX;
+        this.anchorChunkZ = anchorChunkZ;
+        this.maxReadRadiusChunks = Math.max(0, maxReadRadiusChunks);
+    }
+
+    /** Submits a top-priority non-expiring read task onto the concurrent reader pool. */
     boolean submitLoad(Runnable task) {
         Objects.requireNonNull(task, "task");
+        return submitReadInternal(0, false, 0, 0, null, task, null);
+    }
+
+    /**
+     * Submits a spatially prioritized read task onto the concurrent reader pool.
+     *
+     * @param priorityTier lower executes first ({@code 1=LOD4, 2=LOD3, 3=LOD2, 4=LOD1})
+     * @param targetChunkX target page/region center chunk X
+     * @param targetChunkZ target page/region center chunk Z
+     * @param staleCheck optional fast predicate returning {@code true} if the task is no longer needed
+     * @param task read-only decode task
+     * @param onDroppedOrExpired cleanup callback invoked if evicted/expired/closed before running
+     */
+    boolean submitPrioritizedLoad(
+            int priorityTier,
+            int targetChunkX,
+            int targetChunkZ,
+            BooleanSupplier staleCheck,
+            Runnable task,
+            Runnable onDroppedOrExpired) {
+        Objects.requireNonNull(task, "task");
+        return submitReadInternal(
+                priorityTier, true, targetChunkX, targetChunkZ, staleCheck, task, onDroppedOrExpired);
+    }
+
+    private boolean submitReadInternal(
+            int priorityTier,
+            boolean hasSpatialCoord,
+            int targetChunkX,
+            int targetChunkZ,
+            BooleanSupplier staleCheck,
+            Runnable task,
+            Runnable onDroppedOrExpired) {
         if (closed.get()) {
             return false;
         }
-        pendingReadTasks.incrementAndGet();
-        loadDeque.addLast(task);
-        signalReaders();
+        PrioritizedReadTask entry = new PrioritizedReadTask(
+                priorityTier, hasSpatialCoord, targetChunkX, targetChunkZ,
+                readSeqGen.incrementAndGet(), staleCheck, task, onDroppedOrExpired);
+        PrioritizedReadTask evicted = null;
+        readSignalLock.lock();
+        try {
+            if (closed.get()) {
+                return false;
+            }
+            if (readQueue.size() >= MAX_QUEUED_READS) {
+                int worstIdx = findWorstQueuedIndex(anchorChunkX, anchorChunkZ);
+                if (worstIdx >= 0 && isHigherPriority(entry, readQueue.get(worstIdx), anchorChunkX, anchorChunkZ)) {
+                    evicted = readQueue.set(worstIdx, entry);
+                    pendingReadTasks.incrementAndGet();
+                    hasReadWork.signal();
+                } else {
+                    droppedStaleReads.incrementAndGet();
+                    return false;
+                }
+            } else {
+                pendingReadTasks.incrementAndGet();
+                readQueue.add(entry);
+                hasReadWork.signal();
+            }
+        } finally {
+            readSignalLock.unlock();
+        }
+        if (evicted != null) {
+            droppedStaleReads.incrementAndGet();
+            completeDroppedRead(evicted);
+        }
         return true;
     }
 
@@ -99,16 +221,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
 
     /** Wait-free check whether any read tasks are queued or actively decoding. */
     boolean hasQueuedLoads() {
-        return !loadDeque.isEmpty() || pendingReadTasks.get() > 0;
-    }
-
-    private void signalReaders() {
-        readSignalLock.lock();
-        try {
-            hasReadWork.signal();
-        } finally {
-            readSignalLock.unlock();
-        }
+        return pendingReadTasks.get() > 0;
     }
 
     private void signalAllReaders() {
@@ -198,8 +311,21 @@ final class VclodAsyncIoWorker implements AutoCloseable {
             return;
         }
         flushDeque.clear();
-        while (loadDeque.pollFirst() != null) {
-            pendingReadTasks.decrementAndGet();
+        List<PrioritizedReadTask> dropped = null;
+        readSignalLock.lock();
+        try {
+            if (!readQueue.isEmpty()) {
+                dropped = new ArrayList<>(readQueue);
+                readQueue.clear();
+            }
+            hasReadWork.signalAll();
+        } finally {
+            readSignalLock.unlock();
+        }
+        if (dropped != null) {
+            for (PrioritizedReadTask item : dropped) {
+                completeDroppedRead(item);
+            }
         }
         long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
         signalWriter();
@@ -210,6 +336,26 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         joinThreadWithin(writerThread, deadline);
         for (Thread r : readerThreads) {
             joinThreadWithin(r, deadline);
+        }
+    }
+
+    private void completeDroppedRead(PrioritizedReadTask item) {
+        try {
+            if (item.onDroppedOrExpired != null) {
+                item.onDroppedOrExpired.run();
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("VoxelC async .vclod read drop cleanup failed: {}", t.toString());
+        } finally {
+            decrementPendingReads();
+        }
+    }
+
+    private void decrementPendingReads() {
+        if (pendingReadTasks.decrementAndGet() <= 0) {
+            synchronized (readDrainMonitor) {
+                readDrainMonitor.notifyAll();
+            }
         }
     }
 
@@ -235,37 +381,131 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         closeWithin(TimeUnit.SECONDS.toNanos(5));
     }
 
+    private PrioritizedReadTask pollNextReadTask() throws InterruptedException {
+        List<PrioritizedReadTask> expired = null;
+        PrioritizedReadTask best = null;
+        readSignalLock.lock();
+        try {
+            while (!closed.get()) {
+                if (readQueue.isEmpty()) {
+                    hasReadWork.await(50L, TimeUnit.MILLISECONDS);
+                    continue;
+                }
+                int cx = this.camChunkX;
+                int cz = this.camChunkZ;
+                int ax = this.anchorChunkX;
+                int az = this.anchorChunkZ;
+                int maxR = this.maxReadRadiusChunks;
+
+                int bestIdx = -1;
+                PrioritizedReadTask bestCand = null;
+                int i = 0;
+                while (i < readQueue.size()) {
+                    PrioritizedReadTask cand = readQueue.get(i);
+                    if (isExpired(cand, cx, cz, ax, az, maxR)) {
+                        if (expired == null) {
+                            expired = new ArrayList<>(4);
+                        }
+                        expired.add(swapRemove(readQueue, i));
+                        continue;
+                    }
+                    if (bestCand == null || isHigherPriority(cand, bestCand, ax, az)) {
+                        bestCand = cand;
+                        bestIdx = i;
+                    }
+                    i++;
+                }
+                if (bestIdx >= 0) {
+                    best = swapRemove(readQueue, bestIdx);
+                }
+                break;
+            }
+        } finally {
+            readSignalLock.unlock();
+        }
+        if (expired != null) {
+            droppedStaleReads.addAndGet(expired.size());
+            for (PrioritizedReadTask exp : expired) {
+                completeDroppedRead(exp);
+            }
+        }
+        return best;
+    }
+
+    private int findWorstQueuedIndex(int ax, int az) {
+        int worstIdx = -1;
+        PrioritizedReadTask worst = null;
+        for (int i = 0; i < readQueue.size(); i++) {
+            PrioritizedReadTask cand = readQueue.get(i);
+            if (worst == null || isHigherPriority(worst, cand, ax, az)) {
+                worst = cand;
+                worstIdx = i;
+            }
+        }
+        return worstIdx;
+    }
+
+    private static boolean isExpired(
+            PrioritizedReadTask cand, int camCx, int camCz, int anchorCx, int anchorCz, int maxRadiusChunks) {
+        if (cand.staleCheck != null && cand.staleCheck.getAsBoolean()) {
+            return true;
+        }
+        if (!cand.hasSpatialCoord || maxRadiusChunks <= 0) {
+            return false;
+        }
+        int distCam = Math.max(Math.abs(cand.targetChunkX - camCx), Math.abs(cand.targetChunkZ - camCz));
+        int distAnchor = Math.max(Math.abs(cand.targetChunkX - anchorCx), Math.abs(cand.targetChunkZ - anchorCz));
+        return Math.min(distCam, distAnchor) > maxRadiusChunks;
+    }
+
+    private static boolean isHigherPriority(PrioritizedReadTask a, PrioritizedReadTask b, int ax, int az) {
+        if (a.priorityTier != b.priorityTier) {
+            return a.priorityTier < b.priorityTier;
+        }
+        if (a.hasSpatialCoord && b.hasSpatialCoord) {
+            long dxA = (long) a.targetChunkX - ax;
+            long dzA = (long) a.targetChunkZ - az;
+            long dxB = (long) b.targetChunkX - ax;
+            long dzB = (long) b.targetChunkZ - az;
+            long distSqA = dxA * dxA + dzA * dzA;
+            long distSqB = dxB * dxB + dzB * dzB;
+            if (distSqA != distSqB) {
+                return distSqA < distSqB;
+            }
+        }
+        return a.seq < b.seq;
+    }
+
+    private static PrioritizedReadTask swapRemove(ArrayList<PrioritizedReadTask> list, int index) {
+        int last = list.size() - 1;
+        PrioritizedReadTask removed = list.get(index);
+        if (index != last) {
+            list.set(index, list.get(last));
+        }
+        list.remove(last);
+        return removed;
+    }
+
     private void runReaderLoop() {
         while (!closed.get()) {
-            Runnable next = loadDeque.pollFirst();
-            if (next != null) {
-                try {
-                    next.run();
-                } catch (Throwable t) {
-                    LOGGER.warn("VoxelC async .vclod read task failed: {}", t.toString());
-                } finally {
-                    if (pendingReadTasks.decrementAndGet() <= 0) {
-                        synchronized (readDrainMonitor) {
-                            readDrainMonitor.notifyAll();
-                        }
-                    }
-                }
-                continue;
-            }
-            if (closed.get()) {
-                return;
-            }
-            readSignalLock.lock();
+            PrioritizedReadTask next;
             try {
-                if (loadDeque.isEmpty() && !closed.get()) {
-                    hasReadWork.await(50L, TimeUnit.MILLISECONDS);
-                }
+                next = pollNextReadTask();
             } catch (InterruptedException _) {
                 if (closed.get()) {
                     return;
                 }
+                continue;
+            }
+            if (next == null) {
+                continue;
+            }
+            try {
+                next.task.run();
+            } catch (Throwable t) {
+                LOGGER.warn("VoxelC async .vclod read task failed: {}", t.toString());
             } finally {
-                readSignalLock.unlock();
+                decrementPendingReads();
             }
         }
     }

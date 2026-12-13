@@ -1,9 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -55,7 +53,8 @@ final class VclodRegionScopeState {
     final Set<Long> knownPageKeys = ConcurrentHashMap.newKeySet();
     final Set<Long> knownPyramidPageCoords = ConcurrentHashMap.newKeySet();
     final ConcurrentHashMap<Long, RegionRamState> regions = new ConcurrentHashMap<>();
-    final ConcurrentHashMap<Long, List<VclodV5Codec.PageNodeEntry>> superNodePages = new ConcurrentHashMap<>();
+    final ConcurrentHashMap<Long, VclodSuperNodePageCache.CachedSuperNodePage> superNodePages =
+            new ConcurrentHashMap<>();
     final Set<Long> superNodeLoadsInFlight = ConcurrentHashMap.newKeySet();
     final Set<Long> dirtyRegionKeys = ConcurrentHashMap.newKeySet();
     final Set<Long> backpressurePagesInFlight = ConcurrentHashMap.newKeySet();

@@ -812,10 +812,10 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             return -1L;
         }
-        List<VclodV5Codec.PageNodeEntry> pageEntries =
-                diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
+        VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
+                diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> parentPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                pageEntries, tile, diskCache, camCx, camCz, frameIndex);
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
 
         long[] retireKeys;
         if (tile.state == TileState.RESIDENT_LOD1) {
@@ -1017,8 +1017,8 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             return -1L;
         }
-        List<VclodV5Codec.PageNodeEntry> childPageEntries =
-                diskCache.getSuperNodePageEntries(childLevel, tile.pageX, tile.pageZ);
+        VclodSuperNodePageCache.CachedSuperNodePage childPage =
+                diskCache.getCachedSuperNodePage(childLevel, tile.pageX, tile.pageZ);
         QuadtreeTileNode[] children = new QuadtreeTileNode[4];
         List<SectionUploadPayload> allInstalls = new ArrayList<>(16);
         long[][] childKeys = new long[4][];
@@ -1035,7 +1035,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 childNode.zoomBoosted = childZoomBoosted;
                 children[idx] = childNode;
                 List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                        childPageEntries, childNode, diskCache, camCx, camCz, frameIndex);
+                        childPage, childNode, diskCache, camCx, camCz, frameIndex);
                 if (cPayloads.isEmpty()) {
                     // Never lock a child into EMPTY when stale on-disk super-nodes are missing a newly
                     // archived pure-RAM LOD 1 region beneath it — keep UNLOADED so Phase B descends to LOD 1!
@@ -1190,8 +1190,8 @@ public final class RadialHorizonQuadtreeStreamer {
             LiveChunkLoadedPredicate liveChunkPredicate,
             List<SectionUploadPayload> allInstalls) {
         int childLevel = parentLevel - 1;
-        List<VclodV5Codec.PageNodeEntry> childPageEntries = diskCache.hasPyramidPage(childLevel, pageX, pageZ)
-                ? diskCache.getSuperNodePageEntries(childLevel, pageX, pageZ) : null;
+        VclodSuperNodePageCache.CachedSuperNodePage childPage = diskCache.hasPyramidPage(childLevel, pageX, pageZ)
+                ? diskCache.getCachedSuperNodePage(childLevel, pageX, pageZ) : null;
         QuadtreeTileNode[] children = new QuadtreeTileNode[4];
         for (int qz = 0; qz < 2; qz++) {
             for (int qx = 0; qx < 2; qx++) {
@@ -1206,7 +1206,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 boolean childOverlaps = overlapsLod0(childLevel, ctx, ctz);
                 if (!childOverlaps) {
                     List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                            childPageEntries, childNode, diskCache, camCx, camCz, frameIndex);
+                            childPage, childNode, diskCache, camCx, camCz, frameIndex);
                     if (cPayloads.isEmpty()) {
                         childNode.state = hasUnderlyingLod1Data(childLevel, ctx, ctz, diskCache)
                                 ? TileState.UNLOADED : TileState.EMPTY;
@@ -1256,10 +1256,10 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             return -1L;
         }
-        List<VclodV5Codec.PageNodeEntry> pageEntries =
-                diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
+        VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
+                diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                pageEntries, tile, diskCache, camCx, camCz, frameIndex);
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
         if (payloads.isEmpty()) {
             if (hasUnderlyingLod1Data(tile.level, tile.tx, tile.tz, diskCache)) {
                 if (tile.level > 2) {
@@ -1301,10 +1301,10 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             return -1L;
         }
-        List<VclodV5Codec.PageNodeEntry> pageEntries =
-                diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
+        VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
+                diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                pageEntries, tile, diskCache, camCx, camCz, frameIndex);
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
         long[] retireKeys = replaceExistingNodes ? tile.residentNodeKeys : EMPTY_LONGS;
         if (payloads.isEmpty()) {
             // Coverage Conservation Invariant: never wipe a resident super-node to EMPTY on refresh.

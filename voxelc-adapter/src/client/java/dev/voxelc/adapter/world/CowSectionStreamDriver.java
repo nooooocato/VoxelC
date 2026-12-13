@@ -513,7 +513,11 @@ public final class CowSectionStreamDriver {
                 int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                 int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                 if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                    diskCache.requestAsyncRegionLoad(rx, rz);
+                    if (targetLod == 1) {
+                        diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                    } else {
+                        diskCache.requestAsyncRegionLoad(rx, rz);
+                    }
                 }
             }
 
@@ -593,8 +597,9 @@ public final class CowSectionStreamDriver {
                         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                         boolean regionExistsOnDisk = diskCache.hasRegionData(rx, rz);
                         if (!bypassDiskCache && regionExistsOnDisk && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                            // Never re-bake and dirty an already-persisted region on a read-only fly-by.
-                            diskCache.requestAsyncRegionLoad(rx, rz);
+                            // Never re-bake and dirty an already-persisted region on a read-only fly-by;
+                            // load LOD 1 only (never slice L2..L4 super-nodes into RegionRamState!).
+                            diskCache.requestAsyncLod1RegionLoad(rx, rz);
                         } else {
                             VclodCodec.RegionEntry existingLod1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
                             if (bypassDiskCache || !regionExistsOnDisk || existingLod1 == null) {

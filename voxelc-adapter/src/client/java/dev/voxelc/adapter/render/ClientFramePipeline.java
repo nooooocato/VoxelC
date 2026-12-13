@@ -1470,22 +1470,19 @@ public final class ClientFramePipeline implements AutoCloseable {
                 : (cam != null ? cam.camPosZ() : (chunk.getPos().z() * 16.0));
         boolean horizonEnabled = controller.viewMode().isEnabled()
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
-        // When RadialHorizonQuadtreeStreamer owns a PERSISTED pyramid_v5 256m page, skip redundant
-        // legacy snapshot capture + MacroVoxelDownsampler on unload; unpersisted RAM-only live-staged
-        // pages fall through to VclodHorizonStreamer so newly explored chunks hand over seamlessly!
-        if (horizonEnabled && chunk != null && vclodDiskCache.hasAnyKnownPyramidPages()) {
+        // When RadialHorizonQuadtreeStreamer owns a PERSISTED pyramid_v5 region AND this column is
+        // either cold-persisted or already cached in RAM, skip redundant legacy snapshot capture on unload;
+        // unpersisted sibling quadrants or columns shed by LANE_CODEC fall through for seamless rescue!
+        if (horizonEnabled && chunk != null
+                && shouldSkipLegacyUnloadCapture(vclodDiskCache, chunk.getPos().x(), chunk.getPos().z())) {
             int cx = chunk.getPos().x();
             int cz = chunk.getPos().z();
-            int px = dev.voxelc.core.lod.VclodV5Codec.pageCoordFromChunk(cx);
-            int pz = dev.voxelc.core.lod.VclodV5Codec.pageCoordFromChunk(cz);
-            if (vclodDiskCache.hasPersistedPyramidPage(px, pz)) {
-                terrainCoordinator.onChunkUnload(cx, cz);
-                sectionCompileHooks.onChunkColumnUnload(cx, cz);
-                streamDriver.onChunkUnload(cx, cz);
-                gpuSession.onRadialLiveChunkUnloaded(cx, cz);
-                residentSections = gpuSession.residentSections();
-                return;
-            }
+            terrainCoordinator.onChunkUnload(cx, cz);
+            sectionCompileHooks.onChunkColumnUnload(cx, cz);
+            streamDriver.onChunkUnload(cx, cz);
+            gpuSession.onRadialLiveChunkUnloaded(cx, cz);
+            residentSections = gpuSession.residentSections();
+            return;
         }
         int activeMaxLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
                 controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
@@ -1507,6 +1504,28 @@ public final class ClientFramePipeline implements AutoCloseable {
             gpuSession.onRadialLiveChunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
         }
         residentSections = gpuSession.residentSections();
+    }
+
+    /**
+     * Returns {@code true} iff {@code (chunkX, chunkZ)} is safely backed by a persisted {@code pyramid_v5}
+     * region (cold on disk, or warm in RAM with this exact column already cached), allowing unload to
+     * skip legacy snapshot capture without stranding partial-page or {@code LANE_CODEC}-shed columns.
+     */
+    static boolean shouldSkipLegacyUnloadCapture(VclodRegionDiskCache diskCache, int chunkX, int chunkZ) {
+        if (diskCache == null || !diskCache.hasAnyKnownPyramidPages()) {
+            return false;
+        }
+        int px = dev.voxelc.core.lod.VclodV5Codec.pageCoordFromChunk(chunkX);
+        int pz = dev.voxelc.core.lod.VclodV5Codec.pageCoordFromChunk(chunkZ);
+        if (!diskCache.hasPersistedPyramidPage(px, pz)) {
+            return false;
+        }
+        int rx = chunkX >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = chunkZ >> VclodRegionDiskCache.REGION_SHIFT;
+        if (!diskCache.hasPersistedRegion(rx, rz)) {
+            return false;
+        }
+        return !diskCache.isRegionLoadedInRam(rx, rz) || diskCache.hasLoadedColumnData(chunkX, chunkZ);
     }
 
     /**

@@ -1663,6 +1663,30 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
     }
 
+    private static final class SlicedSectionAcc {
+        int[] words = new int[32];
+        int size;
+        final byte uniLight;
+        final short visMask;
+
+        SlicedSectionAcc(byte uniLight, short visMask) {
+            this.uniLight = uniLight;
+            this.visMask = visMask;
+        }
+
+        void addQuad(int w0, int w1) {
+            if (size + 2 > words.length) {
+                words = java.util.Arrays.copyOf(words, words.length << 1);
+            }
+            words[size++] = w0;
+            words[size++] = w1;
+        }
+
+        int[] toTrimmedArray() {
+            return size == words.length ? words : java.util.Arrays.copyOf(words, size);
+        }
+    }
+
     private static void importSuperNodePyramidScratchIntoRegion(
             RegionRamState reg, VclodV5Codec.OffHeapPageDecodeScratch scratch, int lodLevel) {
         int entryCount = scratch.decodedEntryCount();
@@ -1689,9 +1713,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int maxSecX = minSecX + REGION_SIZE_CHUNKS - 1;
         int minSecZ = reg.regionZ << REGION_SHIFT;
         int maxSecZ = minSecZ + REGION_SIZE_CHUNKS - 1;
-        Map<Long, List<Integer>> slicedBySec = new HashMap<>();
-        Map<Long, Byte> lightBySec = new HashMap<>();
-        Map<Long, Short> visBySec = new HashMap<>();
+        Map<Long, SlicedSectionAcc> slicedBySec = new HashMap<>();
         for (int i = 0; i < entryCount; i++) {
             long nk = scratch.entryNodeKey(i);
             int shift = PackedNodeKey.nodeShift(nk);
@@ -1751,11 +1773,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                                     | (((lw - 1) & 0xF) << 12)
                                     | (((lh - 1) & 0xF) << 16);
                             long secKey = VclodCodec.packV4SectionKey(sx, sy, sz);
-                            List<Integer> list = slicedBySec.computeIfAbsent(secKey, _ -> new ArrayList<>(16));
-                            list.add(clippedW0);
-                            list.add(w1);
-                            lightBySec.putIfAbsent(secKey, uniLight);
-                            visBySec.putIfAbsent(secKey, visMask);
+                            SlicedSectionAcc acc = slicedBySec.get(secKey);
+                            if (acc == null) {
+                                acc = new SlicedSectionAcc(uniLight, visMask);
+                                slicedBySec.put(secKey, acc);
+                            }
+                            acc.addQuad(clippedW0, w1);
                         }
                     }
                 }
@@ -1766,18 +1789,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         byte lodByte = (byte) lodLevel;
         synchronized (reg.stateLock) {
-            for (Map.Entry<Long, List<Integer>> e : slicedBySec.entrySet()) {
+            for (Map.Entry<Long, SlicedSectionAcc> e : slicedBySec.entrySet()) {
                 long secKey = e.getKey();
-                List<Integer> words = e.getValue();
-                int[] vq = new int[words.size()];
-                for (int k = 0; k < words.size(); k++) {
-                    vq[k] = words.get(k);
-                }
+                SlicedSectionAcc acc = e.getValue();
                 int sx = VclodCodec.unpackV4X(secKey);
                 int sz = VclodCodec.unpackV4Z(secKey);
                 VclodCodec.RegionEntry entry = new VclodCodec.RegionEntry(
-                        secKey, lodByte, visBySec.getOrDefault(secKey, (short) 0),
-                        lightBySec.getOrDefault(secKey, (byte) 0xF0), vq, sharedPalette);
+                        secKey, lodByte, acc.visMask, acc.uniLight, acc.toTrimmedArray(), sharedPalette);
                 insertRegionEntryIfAbsent(reg, secKey, sx, sz, lodByte, entry);
             }
         }

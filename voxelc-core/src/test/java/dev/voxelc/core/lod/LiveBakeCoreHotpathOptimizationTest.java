@@ -2,6 +2,8 @@ package dev.voxelc.core.lod;
 
 import com.sun.management.ThreadMXBean;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
@@ -36,6 +38,7 @@ final class LiveBakeCoreHotpathOptimizationTest {
     private static final int SHORT_GRASS = 5;
     private static final int GLOWSTONE = 6;
     private static final int WATER = 7;
+    private static final int DEEPSLATE = 8;
 
     private static BlockStateDescriptorTable descriptors() {
         BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(10);
@@ -43,6 +46,8 @@ final class LiveBakeCoreHotpathOptimizationTest {
                 0, 0, 0.0f, 0, 0, 0, 0, 0.0f, 0.0f);
         b.set(STONE, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
                 0, 0, 1.0f, 10, 10, 0, 0xFF7A7A7A, 1.0f, 0.0f);
+        b.set(DEEPSLATE, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, 11, 11, 0, 0xFF4A4A52, 1.0f, 0.0f);
         b.set(GLASS, BlockStateFlagBit.GLASS_SHELL.mask() | BlockStateFlagBit.TRANSLUCENT.mask()
                         | BlockStateFlagBit.BLOCKS_MOTION.mask(),
                 0, 0, 0.30f, 20, 20, 0, 0x99DDEEFF, 1.0f, 0.0f);
@@ -271,5 +276,54 @@ final class LiveBakeCoreHotpathOptimizationTest {
         // With ThreadLocal scratch reuse, steady-state allocation must stay well below 128 KB/call.
         assertTrue(bytesPerCall < 128 * 1024L,
                 "Expected < 128 KiB/rollup call with ThreadLocal scratch reuse, got " + (bytesPerCall / 1024) + " KiB");
+    }
+
+    @Test
+    void solidCaveCeilingMixedRockCellNeverDropsTopUnderBuriedUpperLayer() {
+        BlockStateDescriptorTable desc = descriptors();
+        // Build a solid rock section with an open cavern at y=0..5, a mixed DEEPSLATE(y=6)+STONE(y=7)
+        // ceiling cell (cell my=3: y=6 exposed to cave below, y=7 buried under STONE at y=8..16).
+        // Previously writeSolidCell picked acc.solid.maxY (0) over acc.maxSolidY (1), assigning topDrop4=1
+        // to a 100%-filled 2x2x2 solid cell and punching phantom internal UP/DOWN rock seams.
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        int[] biomes = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(states, STONE);
+        for (int y = 2; y <= 5; y++) {
+            for (int z = 2; z <= 13; z++) {
+                for (int x = 2; x <= 13; x++) {
+                    states[VoxelSectionSnapshot.index(x, y, z)] = AIR;
+                    light[VoxelSectionSnapshot.index(x, y, z)] = (byte) 0x0A;
+                }
+            }
+        }
+        for (int z = 2; z <= 13; z++) {
+            for (int x = 2; x <= 13; x++) {
+                states[VoxelSectionSnapshot.index(x, 6, z)] = DEEPSLATE;
+            }
+        }
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(
+                0, -2, 0, 1L, 1L, false, 0x3F, true, states, light, biomes);
+
+        MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        for (int mz = 2; mz <= 5; mz++) {
+            for (int mx = 2; mx <= 5; mx++) {
+                int idx = grid.index(mx, 3, mz);
+                assertEquals(0, grid.topDrop4(idx),
+                        "Full 2x2x2 mixed cave-ceiling cell (" + mx + ",3," + mz
+                                + ") buried under stone at y=8 must keep topDrop4 == 0");
+            }
+        }
+
+        MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.downsampleLod1ForArchive(
+                snap, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        int[] quads = sec.packedVoxelQuads();
+        for (int q = 0; q < sec.quadCount(); q++) {
+            QuadData qd = QuadData.unpack(quads[q * 2], quads[q * 2 + 1]);
+            if (qd.direction() == QuadDirection.UP) {
+                assertTrue(qd.y() < 3, "Must NOT emit phantom UP face inside solid rock ceiling at cell y=" + qd.y());
+            }
+        }
     }
 }

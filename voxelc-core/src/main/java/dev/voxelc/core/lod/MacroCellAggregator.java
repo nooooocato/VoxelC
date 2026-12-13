@@ -1126,7 +1126,10 @@ public final class MacroCellAggregator {
                 | (topTinted ? FLAG_TOP_TINTED : 0) | (tinted ? FLAG_SIDE_TINTED : 0)
                 | (splatted ? FLAG_FLORA_SPLATTED : 0)
                 | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
-        int maxY = Math.max(hasExposed ? acc.solid.maxY : acc.maxSolidY, acc.maxBoundarySolidY);
+        // Use acc.maxSolidY (not acc.solid.maxY): an unexposed solid block above exposed lower rock
+        // is provably buried beneath solid terrain above, so dropping topDrop4 below acc.maxSolidY
+        // would punch a fake 1-block internal slit and emit phantom rock faces inside cave ceilings.
+        int maxY = Math.max(acc.maxSolidY, acc.maxBoundarySolidY);
         out.setCellFull(idx, cellFlags, topMat, sideMat,
                 topColor, sideColor, volumeAlbedo, 3, acc.maxEmit,
                 packCellDrop4(acc.n, maxY, false), 0, op, 1.0f - op * 0.8f, 0f, 0f,

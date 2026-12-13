@@ -15,11 +15,13 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -701,7 +703,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             reg.dirtyLodMask |= 1 << Math.clamp(entry.lodLevel() & 0xFF, 1, 4);
             scope.dirtyRegionKeys.add(rKey);
         }
-        scope.knownRegionKeys.add(rKey);
+        boolean addedRegion = scope.knownRegionKeys.add(rKey);
+        if (addedRegion) {
+            long pageCoord = packRegionKey(rx >> 1, rz >> 1);
+            if (!scope.knownPyramidPageCoords.contains(pageCoord)) {
+                pyramidDataGeneration.incrementAndGet();
+            }
+        }
         if ((entry.lodLevel() & 0xFF) == 1) {
             recordLod1TileArchivedNotification(packRegionKey(sx >> 2, sz >> 2));
         }
@@ -809,6 +817,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return !activeScope.knownPyramidPageCoords.isEmpty();
     }
 
+    /** Wait-free check whether the active scope has any persisted pyramid page or pure-RAM {@code LOD 1} region. */
+    public boolean hasAnyKnownHorizonData() {
+        VclodRegionScopeState scope = this.activeScope;
+        return !scope.knownPyramidPageCoords.isEmpty() || !scope.knownRegionKeys.isEmpty();
+    }
+
     /** Wait-free O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} is persisted in {@code pyramid_v5}. */
     public boolean hasPersistedPyramidPage(int pageX, int pageZ) {
         return activeScope.knownPyramidPageCoords.contains(packRegionKey(pageX, pageZ));
@@ -879,6 +893,29 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         long[] out = new long[copy.size()];
         for (int i = 0; i < copy.size(); i++) {
             out[i] = copy.get(i);
+        }
+        return out;
+    }
+
+    /**
+     * Returns a unified snapshot of packed {@code (pageX, pageZ)} coordinates for all {@code 256 m}
+     * pages that have either persisted {@code pyramid_v5} data OR unpersisted pure-RAM {@code LOD 1} regions.
+     */
+    public long[] knownHorizonPageCoordsSnapshot() {
+        VclodRegionScopeState scope = this.activeScope;
+        if (scope.knownPyramidPageCoords.isEmpty() && scope.knownRegionKeys.isEmpty()) {
+            return new long[0];
+        }
+        Set<Long> merged = new HashSet<>(scope.knownPyramidPageCoords);
+        for (Long rKey : scope.knownRegionKeys) {
+            int rx = unpackRegionX(rKey);
+            int rz = unpackRegionZ(rKey);
+            merged.add(packRegionKey(rx >> 1, rz >> 1));
+        }
+        long[] out = new long[merged.size()];
+        int i = 0;
+        for (Long coord : merged) {
+            out[i++] = coord;
         }
         return out;
     }

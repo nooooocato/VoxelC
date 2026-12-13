@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.adapter.world.LiveChunkUnloadRescuer;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.core.lod.VclodCodec;
@@ -12,13 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TDD tests for Task 3:
- * <ul>
- *   <li>{@link TerrainCoordinator#MAX_QUEUED_CODEC_TASKS} expanded to {@code 512} for fast-flight headroom;</li>
- *   <li>{@link ClientFramePipeline#shouldSkipLegacyUnloadCapture} checks region-level persistence and
- *       per-column RAM presence so partial persisted pages and shed columns still trigger unload rescue;</li>
- *   <li>Primitive super-node slicing parity when legacy multi-tier RAM import is explicitly requested.</li>
- * </ul>
+ * TDD tests for live-flight codec headroom and {@link LiveChunkUnloadRescuer#needsArchiveRescue}.
  */
 final class VclodLiveFlightCodecAndUnloadRescueTest {
 
@@ -50,26 +45,26 @@ final class VclodLiveFlightCodecAndUnloadRescueTest {
             assertFalse(cache.hasPersistedRegion(1, 0),
                     "Unflushed sibling quadrant (1, 0) must NOT report persisted");
 
-            // 1. Persisted quadrant (0, 0) warm in RAM WITH column (2, 2) present -> skip legacy unload capture!
-            assertTrue(ClientFramePipeline.shouldSkipLegacyUnloadCapture(cache, 2, 2),
+            // 1. Persisted quadrant (0, 0) warm in RAM WITH column (2, 2) present -> no rescue needed!
+            assertFalse(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 2, 2),
                     "Column already present in warm persisted region must skip redundant unload capture");
 
             // 2. Persisted quadrant (0, 0) warm in RAM WITHOUT column (3, 2) (e.g. dropped by LANE_CODEC!) -> RESCUE!
-            assertFalse(ClientFramePipeline.shouldSkipLegacyUnloadCapture(cache, 3, 2),
-                    "Missing column in warm persisted region must NOT skip unload rescue");
+            assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 3, 2),
+                    "Missing column in warm persisted region must trigger unload rescue");
 
             // 3. Unpersisted sibling quadrant (1, 0) in the SAME partially persisted page (0, 0) -> RESCUE!
-            assertFalse(ClientFramePipeline.shouldSkipLegacyUnloadCapture(cache, 10, 2),
-                    "Unpersisted sibling quadrant of partially persisted page must NOT skip unload rescue");
+            assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 10, 2),
+                    "Unpersisted sibling quadrant of partially persisted page must trigger unload rescue");
         }
 
-        // 4. Cold reopened persisted region (not yet loaded in RAM) -> skip legacy unload capture (fast pre-baked fly-by)!
+        // 4. Cold reopened persisted region (not yet loaded in RAM) -> skip unload capture (fast pre-baked fly-by)!
         try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
             assertTrue(reopened.hasPersistedPyramidPage(0, 0));
             assertTrue(reopened.hasPersistedRegion(0, 0));
             assertFalse(reopened.isRegionLoadedInRam(0, 0));
-            assertTrue(ClientFramePipeline.shouldSkipLegacyUnloadCapture(reopened, 2, 2),
-                    "Cold persisted pre-baked region must skip legacy unload capture cleanly");
+            assertFalse(LiveChunkUnloadRescuer.needsArchiveRescue(reopened, 2, 2),
+                    "Cold persisted pre-baked region must skip unload rescue cleanly");
         }
     }
 }

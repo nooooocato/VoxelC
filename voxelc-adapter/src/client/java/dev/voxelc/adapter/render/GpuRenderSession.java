@@ -464,19 +464,10 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.drainAndUploadSections(runtime, coordinator, maxUploads, ctx);
     }
 
-    int pumpFocalZoomRefinements(
-            dev.voxelc.core.streaming.FocalZoomConeScheduler zoomScheduler,
-            dev.voxelc.adapter.world.VclodRegionDiskCache diskCache,
-            long frameIndex,
-            int maxStage1,
-            int maxStage2) {
-        return closed ? 0 : sectionResidency.pumpFocalZoomRefinements(zoomScheduler, diskCache, frameIndex, maxStage1, maxStage2);
-    }
-
     int pumpRadialHorizon(
             dev.voxelc.adapter.world.VclodRegionDiskCache diskCache,
             float[] clipmapRingRadiiBlocks,
-            dev.voxelc.adapter.world.VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            dev.voxelc.adapter.world.RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
             double camX,
             double camZ,
             int liveRdChunks,
@@ -500,6 +491,18 @@ public final class GpuRenderSession implements AutoCloseable {
 
     void onTierAMaterialsPromoted() {
         sectionResidency.onTierAMaterialsPromoted();
+    }
+
+    public boolean isRadialHorizonNearPending() {
+        return !closed && sectionResidency.isRadialHorizonNearPending();
+    }
+
+    public int radialHorizonResidentTileCount() {
+        return closed ? 0 : sectionResidency.radialHorizonResidentTileCount();
+    }
+
+    public int radialHorizonPendingNearTileCount() {
+        return closed ? 0 : sectionResidency.radialHorizonPendingNearTileCount();
     }
 
     /**

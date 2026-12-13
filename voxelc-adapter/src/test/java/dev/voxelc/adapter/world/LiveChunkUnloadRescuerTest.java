@@ -1,0 +1,85 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.lod.VclodCodec;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * TDD tests for {@link LiveChunkUnloadRescuer}: verifies persisted/pure-RAM skip rules,
+ * per-frame {@code 0.30 ms} Render-Thread budget cap, and pure-archive {@code LOD 1} rescue
+ * without bypassing {@link RadialHorizonQuadtreeStreamer}.
+ */
+final class LiveChunkUnloadRescuerTest {
+
+    private static VclodCodec.RegionEntry lod1Entry(int sx, int sy, int sz) {
+        int[] quads = {
+                (2 << 20) | (3 << 16) | (3 << 12) | (sx & 7),
+                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+        };
+        return new VclodCodec.RegionEntry(
+                VclodCodec.packV4SectionKey(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                quads, new int[]{0xFFFFFFFF, 0xFF79C05A});
+    }
+
+    @Test
+    void needsArchiveRescueCoversPureRamPersistedAndShedColumns(@TempDir Path tempDir) {
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            // Pure-RAM unpersisted region (0, 0) has column (2, 2) archived, but NOT (3, 2).
+            cache.putEntry(lod1Entry(2, 4, 2), 1_000L);
+            assertFalse(cache.hasAnyKnownPyramidPages());
+            assertFalse(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 2, 2),
+                    "Column already archived in pure RAM must skip redundant unload capture");
+            assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 3, 2),
+                    "Missing column in pure-RAM region must trigger unload archive rescue");
+            assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 10, 2),
+                    "Completely uncached sibling region must trigger unload archive rescue");
+
+            // Flush quadrant (0, 0) to disk and verify persisted rules.
+            cache.flushAllSync();
+            assertFalse(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 2, 2));
+            assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 3, 2));
+            assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 10, 2));
+        }
+
+        // Cold reopened persisted region -> skip unload capture for fast pre-baked fly-by!
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            assertTrue(reopened.hasPersistedRegion(0, 0));
+            assertFalse(reopened.isRegionLoadedInRam(0, 0));
+            assertFalse(LiveChunkUnloadRescuer.needsArchiveRescue(reopened, 2, 2),
+                    "Cold persisted pre-baked region must skip unload rescue cleanly");
+        }
+    }
+
+    @Test
+    void rescuerEnforcesPerFrameBudgetAndResetsOnNextFrame(@TempDir Path tempDir) {
+        LiveChunkUnloadRescuer rescuer = new LiveChunkUnloadRescuer();
+        rescuer.beginFrame(1L);
+        assertTrue(rescuer.hasBudgetRemaining());
+        rescuer.recordCaptureNanos(LiveChunkUnloadRescuer.UNLOAD_CAPTURE_BUDGET_NANOS);
+        assertFalse(rescuer.hasBudgetRemaining(),
+                "Exhausted 0.30 ms unload capture budget must halt further captures this frame");
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            List<Long> submitted = new ArrayList<>();
+            int blocked = rescuer.rescueUnloadingChunk(
+                    3, 2, -4, 8,
+                    _ -> false,
+                    _ -> null,
+                    (k, _) -> submitted.add(k),
+                    cache);
+            assertEquals(0, blocked);
+            assertTrue(submitted.isEmpty());
+
+            // Next frame resets budget cleanly.
+            rescuer.beginFrame(2L);
+            assertTrue(rescuer.hasBudgetRemaining());
+        }
+    }
+}

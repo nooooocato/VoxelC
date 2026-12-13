@@ -655,7 +655,6 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     public void onChunkLoaded(net.minecraft.client.multiplayer.ClientLevel level, int chunkX, int chunkZ) {
         if (!closed) {
             lifecycleBus.markWorldActive();
-            framePipeline.horizonStreamer().onLiveChunkLoaded(chunkX, chunkZ);
             framePipeline.streamDriver().onChunkLoaded(level, chunkX, chunkZ);
         }
     }

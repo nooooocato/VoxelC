@@ -255,7 +255,7 @@ final class RadialHorizonQuadtreeStreamerTest {
             RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
             float[] radii = {64.0f, 96.0f, 192.0f, 320.0f, 512.0f};
             long frame = 2L;
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveAtOrigin = (cx, cz) -> cx == 0 && cz == 0;
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveAtOrigin = (cx, cz) -> cx == 0 && cz == 0;
 
             for (int step = 0; step < 30; step++) {
                 streamer.pump(arena, cache, radii, liveAtOrigin,
@@ -597,7 +597,7 @@ final class RadialHorizonQuadtreeStreamerTest {
 
             // 3. Pump streamer through cold LOD 1 load + atomic handover: surrounding sibling chunks in page (0,0)
             //    must NEVER drop to blank (0 coverage) on ANY intermediate frame!
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveAtOrigin = (cx, cz) -> cx == 0 && cz == 0;
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveAtOrigin = (cx, cz) -> cx == 0 && cz == 0;
             for (int step = 0; step < 30; step++) {
                 streamer.pump(arena, cache, radii, liveAtOrigin,
                         8.0, 8.0, 4, 32, 4, frame++, 8, 4L * 1024L * 1024L);
@@ -736,6 +736,82 @@ final class RadialHorizonQuadtreeStreamerTest {
                 waitForAsyncLoads(cache);
             }
             assertExactSingleCoverage(arena, 48, 63, 0, 15, 16, "Page (3,0) LOD 2 after east-half growth");
+        }
+    }
+
+    @Test
+    void pureRamUnpersistedLod1RegionsStreamAndSurviveDelayedUnloadRescueWithoutPersistedPages(
+            @TempDir Path tempDir) throws Exception {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            // Archive pure-RAM LOD 1 entries ONLY for region (0, 0) [cx=0..7, cz=0..7] excluding (0, 0)
+            // (simulating chunk (0, 0) still live at LOD 0 and shed by LANE_CODEC). NEVER call flushAllSync()!
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    if (cx == 0 && cz == 0) {
+                        continue;
+                    }
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), 1L);
+                }
+            }
+            assertFalse(cache.hasAnyKnownPyramidPages(),
+                    "Test precondition: zero pyramid_v5 pages persisted to disk yet");
+            assertTrue(cache.hasAnyKnownHorizonData(),
+                    "Pure-RAM LOD 1 region must report known horizon data");
+            assertEquals(1, cache.knownHorizonPageCoordsSnapshot().length,
+                    "Pure-RAM region (0,0) must surface page (0,0) in knownHorizonPageCoordsSnapshot");
+
+            // Install live LOD 0 section at (0, 4, 0)
+            SectionUploadPayload lod0Origin = SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(0, 4, 0), 1L, _ -> true, _ -> 0)
+                    .nodeShift(0).lodLevel(0)
+                    .voxelQuads(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN), 1)
+                    .build();
+            arena.uploadSection(lod0Origin);
+
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 320.0f, 700.0f, 1200.0f, 2048.0f};
+            boolean[] originLive = {true};
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate livePred =
+                    (cx, cz) -> originLive[0] && cx == 0 && cz == 0;
+
+            long frame = 2L;
+            // First pump with tiny swap budget should report nearPendingWork == true before settling.
+            streamer.pump(arena, cache, radii, livePred, 64.0, 64.0, 4, 32, 4, frame++, 1, 4L * 1024L * 1024L);
+            assertTrue(streamer.hasNearPendingWork(),
+                    "Unsettled pure-RAM near-ring tiles must report hasNearPendingWork == true");
+
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, livePred, 64.0, 64.0, 4, 32, 4, frame++, 16, 4L * 1024L * 1024L);
+            }
+            assertFalse(streamer.hasNearPendingWork(),
+                    "Settled pure-RAM near-ring tiles must clear hasNearPendingWork");
+            assertTrue(streamer.activeResidentTileCount() >= 4,
+                    "Settled pure-RAM quadrant must report resident tiles");
+            assertExactSingleCoverage(arena, 0, 7, 0, 7, 4, "Pure-RAM LOD 1 + live LOD 0 at origin");
+            assertEquals(64, arena.residentCount(), "All 64 columns in pure-RAM region (0,0) must be resident");
+            int originSlot = arena.findSectionSlot(0, 4, 0);
+            assertTrue(originSlot >= 0 && arena.sectionLodAtSlot(originSlot) == 0,
+                    "Live chunk (0,0) must remain at LOD 0");
+
+            // Now simulate live chunk (0,0) unloading BEFORE async LANE_CODEC unload rescue finishes:
+            // Existing LOD 0 slot must NOT be wiped to an empty flash hole while LOD 1 is still missing!
+            originLive[0] = false;
+            streamer.onLiveChunkUnloaded(0, 0);
+            streamer.pump(arena, cache, radii, livePred, 64.0, 64.0, 4, 32, 4, frame++, 16, 4L * 1024L * 1024L);
+            int slotWhileRescuing = arena.findSectionSlot(0, 4, 0);
+            assertTrue(slotWhileRescuing >= 0 && arena.sectionLodAtSlot(slotWhileRescuing) == 0,
+                    "Unloaded chunk awaiting async LOD 1 rescue must keep LOD 0 placeholder with zero flash hole");
+
+            // Async LANE_CODEC rescue completes and archives LOD 1 for (0,4,0) -> next pump swaps atomically to LOD 1!
+            cache.putEntry(simpleLod1Entry(0, 4, 0), 2L);
+            streamer.pump(arena, cache, radii, livePred, 64.0, 64.0, 4, 32, 4, frame++, 16, 4L * 1024L * 1024L);
+            int slotAfterRescue = arena.findSectionSlot(0, 4, 0);
+            assertTrue(slotAfterRescue >= 0 && arena.sectionLodAtSlot(slotAfterRescue) == 1,
+                    "Once async unload rescue archives LOD 1, quadtree must atomically replace unloaded LOD 0 with LOD 1");
+            assertExactSingleCoverage(arena, 0, 7, 0, 7, 4, "Pure-RAM LOD 1 after delayed unload rescue");
+            assertEquals(64, arena.residentCount(), "All 64 columns must stay resident at LOD 1 after rescue");
         }
     }
 }

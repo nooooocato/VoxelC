@@ -541,21 +541,7 @@ final class ClientFramePipelineAndContextTest {
     }
 
     @Test
-    void shouldPumpHorizonDoesNotDeadlockNearRingBetweenLowWaterAndHighWater() {
-        assertTrue(ClientFramePipeline.shouldPumpHorizon(false, false, 0.817, 0, true),
-                "Near-ring horizon must still run in [0.75..0.85) so post-eviction holes recover");
-        assertTrue(ClientFramePipeline.shouldPumpHorizon(false, false, 0.817, 0, false),
-                "Moderate pool utilization < 0.83 must allow far-ring streaming");
-        assertFalse(ClientFramePipeline.shouldPumpHorizon(false, false, 0.835, 0, false),
-                "Speculative far-ring streaming must pause cleanly before 0.85 high-water");
-        assertTrue(ClientFramePipeline.shouldPumpHorizon(false, false, 0.835, 0, true),
-                "Near-ring must still run up to PRESSURE_HIGH_WATER when admission is unpaused");
-        assertFalse(ClientFramePipeline.shouldPumpHorizon(true, false, 0.817, 0, true),
-                "Admission pause must halt horizon pumping cleanly");
-    }
-
-    @Test
-    void outOfRangeDirtySectionsDoNotBlockHorizonPumping() {
+    void pressureReadmissionThresholdsAndNearColumnChecksHold() {
         var sched = new dev.voxelc.core.streaming.WorldStreamingScheduler();
         sched.setMaxStreamingDistanceSections(6);
         sched.updateCamera(0.0, 64.0, 0.0, 0.016, new float[]{96f, 200f, 400f, 800f, 1024f, 1024f});
@@ -565,12 +551,6 @@ final class ClientFramePipelineAndContextTest {
         }
         assertEquals(600, sched.residency().dirtyCount());
         assertEquals(0, sched.inRangeDirtyCount());
-        assertTrue(ClientFramePipeline.shouldPumpHorizon(
-                        false, false, 0.1, sched.inRangeDirtyCount(), true),
-                "Out-of-range dirty backlog (>512) must not starve out-of-RD horizon streaming");
-        assertFalse(ClientFramePipeline.shouldPumpHorizon(
-                        false, false, 0.78, 0, true, 12),
-                "Horizon pumping must pause while pressure-evicted LOD 0 sections await readmission");
         long nearKey = dev.voxelc.core.streaming.NodeKey.packLod0(10, 4, -10);
         long farKey = dev.voxelc.core.streaming.NodeKey.packLod0(40, 4, 0);
         assertTrue(ClientFramePipeline.isNearLiveColumnKey(nearKey, 0, 0, 12));
@@ -581,22 +561,6 @@ final class ClientFramePipelineAndContextTest {
                 "Visible in-frustum live evicted columns must recover anywhere below PRESSURE_HIGH_WATER (0.85)");
         assertFalse(ClientFramePipeline.allowNearPressureReadmission(0.78, 200));
         assertFalse(ClientFramePipeline.allowNearPressureReadmission(0.855, 0));
-        // Anti-thrash hysteresis deadband: 360 backfill stops below PRESSURE_LOW_WATER (0.75),
-        // forward cone throttles in [0.72..0.82), and all horizon pumping halts >= 0.82.
-        assertTrue(ClientFramePipeline.allowHorizonBackfill360(0.71));
-        assertFalse(ClientFramePipeline.allowHorizonBackfill360(0.72));
-        assertEquals(96, ClientFramePipeline.computeHorizonDispatchBudget(0.50, 0, true));
-        assertEquals(0, ClientFramePipeline.computeHorizonDispatchBudget(0.50, 96, true));
-        assertEquals(32, ClientFramePipeline.computeHorizonDispatchBudget(0.75, 0, true));
-        assertEquals(8, ClientFramePipeline.computeHorizonDispatchBudget(0.80, 0, true));
-        assertEquals(0, ClientFramePipeline.computeHorizonDispatchBudget(0.80, 0, false));
-        assertEquals(0, ClientFramePipeline.computeHorizonDispatchBudget(0.82, 0, true));
-        assertTrue(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.15, 3000, 0, true),
-                "Cold join with >512 dirty LOD 0 sections and known .vclod cache must bootstrap LOD placeholders immediately");
-        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.15, 3000, 0, false));
-        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.72, 3000, 0, true));
-        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.15, 3000, 4, true));
-        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(true, false, 0.15, 3000, 0, true));
     }
 
     @Test

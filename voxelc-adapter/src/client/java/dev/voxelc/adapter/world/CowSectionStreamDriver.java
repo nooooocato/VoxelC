@@ -84,8 +84,14 @@ public final class CowSectionStreamDriver {
     private int minSecY = -4;
     private int maxSecY = 20;
     private boolean initialWorldSeeded;
+    /** Zero-allocation predicate querying whether {@code (sx, sy, sz)} already owns a GPU section slot. */
+    @FunctionalInterface
+    public interface ResidentSectionPredicate {
+        boolean isResident(int sx, int sy, int sz);
+    }
+
     private volatile VclodRegionDiskCache vclodDiskCache;
-    private volatile VclodHorizonStreamer.ResidentSectionPredicate residentSectionPredicate;
+    private volatile ResidentSectionPredicate residentSectionPredicate;
     private final Set<Long> unlitLoadedColumns = ConcurrentHashMap.newKeySet();
     private final Set<Long> tierBMacroCardSections = ConcurrentHashMap.newKeySet();
     private int lastObservedTierAEpoch;
@@ -104,37 +110,12 @@ public final class CowSectionStreamDriver {
     }
 
     /** Attaches a GPU-residency predicate so air sections can evict prior {@code .vclod} proxy slots. */
-    public void setResidentSectionPredicate(VclodHorizonStreamer.ResidentSectionPredicate predicate) {
+    public void setResidentSectionPredicate(ResidentSectionPredicate predicate) {
         this.residentSectionPredicate = predicate;
     }
 
     public WorldStreamingScheduler scheduler() {
         return scheduler;
-    }
-
-    /** Binds {@link WorldStreamingScheduler} as the sole producer into {@code coordinator} for horizon tasks. */
-    public static void bindHorizonCoordinator(
-            WorldStreamingScheduler scheduler, TerrainCoordinator coordinator) {
-        if (scheduler == null || coordinator == null || scheduler.isHorizonCoordinatorBound(coordinator)) {
-            return;
-        }
-        scheduler.setHorizonTaskSink((nodeKey, lodLevel, sourceKind, compileStartNanos, payloadTask) -> {
-            if (!(payloadTask instanceof Supplier<?> rawSupplier)) {
-                return false;
-            }
-            @SuppressWarnings("unchecked")
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> supplier =
-                    (Supplier<BackgroundSectionPacker.PackedSectionPayload>) rawSupplier;
-            coordinator.enqueuePackedSection(
-                    NodeKey.originSectionX(nodeKey),
-                    NodeKey.originSectionY(nodeKey),
-                    NodeKey.originSectionZ(nodeKey),
-                    false,
-                    compileStartNanos,
-                    sourceKind,
-                    supplier);
-            return true;
-        }, coordinator);
     }
 
     /**
@@ -711,7 +692,7 @@ public final class CowSectionStreamDriver {
                 }));
     }
 
-    private static void scheduleLiveLod1Archive(
+    static void scheduleLiveLod1Archive(
             TerrainCoordinator coordinator,
             long coordinatorEpoch,
             long sectionKey,

@@ -480,10 +480,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         long fi = framePipeline.frameIndex();
         if (loaded && (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L)) {
             lastHorizonHoleScanFrame = fi;
-            cachedHorizonHoleCount = framePipeline.horizonStreamer().countEmptyTrackedHorizonColumns(
-                    (sx, sy, sz) -> framePipeline.gpuSession().findResidentSectionSlot(sx, sy, sz) >= 0,
-                    mc.level.getMinSectionY(),
-                    mc.level.getMaxSectionY());
+            cachedHorizonHoleCount = framePipeline.gpuSession().radialHorizonPendingNearTileCount();
             VmaVulkanRuntime rt = framePipeline.gpuSession().runtime();
             if (rt != null && rt.allocatorHandle() != 0L) {
                 try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -683,8 +680,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         host.addProperty("vclodBytesGenerated", disk.totalBytesGenerated());
         host.addProperty("vclodDiskWrites", disk.totalDiskWrites());
         host.addProperty("vclodDirtyRegions", disk.pendingDirtyRegionCount());
-        var horizon = framePipeline.horizonStreamer();
-        host.addProperty("horizonColumnCount", horizon.trackedHorizonColumnCount());
+        host.addProperty("horizonColumnCount", framePipeline.gpuSession().radialHorizonResidentTileCount());
         host.addProperty("horizonHoleCount", cachedHorizonHoleCount);
         host.addProperty("residentSections", framePipeline.residentSections());
         return host;

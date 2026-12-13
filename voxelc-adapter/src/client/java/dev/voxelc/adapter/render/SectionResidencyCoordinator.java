@@ -1,29 +1,19 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.adapter.world.BackgroundSectionPacker;
 import dev.voxelc.adapter.world.RadialHorizonQuadtreeStreamer;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.adapter.world.VclodHorizonStreamer;
 import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
-import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.lod.VclodCodec;
-import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;
@@ -48,7 +38,6 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
     private final GpuVisibilityFeedbackController gpuVisibilityFeedback = new GpuVisibilityFeedbackController();
     private final RadialHorizonQuadtreeStreamer radialHorizonStreamer = new RadialHorizonQuadtreeStreamer();
-    private final List<FocalZoomConeScheduler.CoarseTileEnvelope> zoomEnvelopeScratch = new ArrayList<>(64);
     private int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private volatile ArenaEvictionListener arenaEvictionListener;
 
@@ -253,130 +242,12 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
-    /**
-     * Executes front-to-back Band-2 Spyglass focal zoom cone planning ({@link FocalZoomConeScheduler#planRefinements})
-     * and atomic parent-to-children swaps ({@link FocalZoomConeScheduler#commitRefinementSwap}) strictly
-     * when Spyglass zoom is active and replacement children are ready in RAM/v5 cache.
-     */
-    int pumpFocalZoomRefinements(
-            FocalZoomConeScheduler zoomScheduler,
-            VclodRegionDiskCache diskCache,
-            long frameIndex,
-            int maxStage1,
-            int maxStage2) {
-        if (arena == null || closed || zoomScheduler == null || diskCache == null || !zoomScheduler.isZoomActive()) {
-            return 0;
-        }
-        zoomEnvelopeScratch.clear();
-        int primaryCount = arena.activePrimaryCount();
-        int[] activeSlots = arena.activePrimarySlotsArray();
-        for (int i = 0; i < primaryCount; i++) {
-            int slot = activeSlots[i];
-            SectionMetaLayout.SectionMeta meta = arena.sectionMetaAtSlot(slot);
-            if (meta == null) {
-                continue;
-            }
-            int lod = SectionMetaLayout.unpackLod(meta.lodAndFlags());
-            int shift = SectionMetaLayout.unpackNodeShift(meta.lodAndFlags());
-            if (lod < 2 || shift < 1) {
-                continue;
-            }
-            long nodeKey = PackedNodeKey.fromSection(shift, meta.sectionX(), meta.sectionY(), meta.sectionZ());
-            int minY = meta.sectionY() << 4;
-            int maxY = minY + (16 << shift) - 1;
-            zoomEnvelopeScratch.add(new FocalZoomConeScheduler.CoarseTileEnvelope(nodeKey, lod, minY, maxY));
-        }
-        if (zoomEnvelopeScratch.isEmpty()) {
-            return 0;
-        }
-        List<FocalZoomConeScheduler.ZoomRefinementPlan> plans = zoomScheduler.planRefinements(
-                zoomEnvelopeScratch,
-                (pk, desiredLod) -> diskCache.finestAvailablePyramidLod(
-                        pk, desiredLod, Math.max(desiredLod, PackedNodeKey.nodeShift(pk))),
-                maxStage1, maxStage2);
-        int committedSwaps = 0;
-        for (FocalZoomConeScheduler.ZoomRefinementPlan plan : plans) {
-            long[] childKeys = plan.childNodeKeys();
-            List<SectionUploadPayload> readyChildren = new ArrayList<>(childKeys.length);
-            boolean allChildrenAvailable = true;
-            for (long ck : childKeys) {
-                int cx = PackedNodeKey.originSectionX(ck);
-                int cy = PackedNodeKey.originSectionY(ck);
-                int cz = PackedNodeKey.originSectionZ(ck);
-                BackgroundSectionPacker.PackedSectionPayload packed = null;
-                if (plan.targetLod() >= 2) {
-                    int px = VclodV5Codec.pageCoordFromChunk(cx);
-                    int pz = VclodV5Codec.pageCoordFromChunk(cz);
-                    if (!diskCache.isSuperNodePageLoaded(plan.targetLod(), px, pz)) {
-                        diskCache.requestAsyncSuperNodePageLoad(plan.targetLod(), px, pz);
-                        allChildrenAvailable = false;
-                        break;
-                    }
-                    List<VclodV5Codec.PageNodeEntry> pageEntries =
-                            diskCache.getSuperNodePageEntries(plan.targetLod(), px, pz);
-                    if (pageEntries != null) {
-                        for (VclodV5Codec.PageNodeEntry pe : pageEntries) {
-                            if (pe.nodeKey() == ck) {
-                                packed = BackgroundSectionPacker.packSuperNodeEntry(pe, diskCache.materialUvLookup());
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    VclodCodec.RegionEntry ramEntry = diskCache.findSectionInRam(
-                            VclodCodec.packV4SectionKey(cx, cy, cz), (byte) plan.targetLod());
-                    if (ramEntry == null) {
-                        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
-                        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-                        if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                            diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                        }
-                        allChildrenAvailable = false;
-                        break;
-                    }
-                    packed = BackgroundSectionPacker.packVclodEntry(ramEntry, diskCache.materialUvLookup());
-                }
-                if (packed == null || (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0)) {
-                    continue;
-                }
-                ByteBuffer vqBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
-                ByteBuffer gqBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
-                ByteBuffer bpBuf = packed.biomePaletteBytes() > 0
-                        ? ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes()).order(ByteOrder.LITTLE_ENDIAN)
-                        : null;
-                readyChildren.add(SectionUploadPayload.builder(
-                                new VmaRegionArena.SectionKey(cx, cy, cz),
-                                frameIndex, _ -> true, _ -> 0)
-                        .nodeShift(PackedNodeKey.nodeShift(ck))
-                        .lodLevel(plan.targetLod())
-                        .voxelQuads(vqBuf, packed.voxelQuadCount())
-                        .generalQuads(gqBuf, packed.generalQuadCount())
-                        .biomePalette(bpBuf)
-                        .hasTranslucent(packed.hasTranslucent())
-                        .visibilityMask(packed.visibilityMask())
-                        .stream1Bounds(packed.stream1Bounds())
-                        .stream0Hints(packed.stream0Hints())
-                        .build());
-            }
-            if (allChildrenAvailable && !readyChildren.isEmpty()) {
-                VmaRegionArena.SwapResult res = zoomScheduler.commitRefinementSwap(
-                        arena, plan, readyChildren.toArray(SectionUploadPayload[]::new), frameIndex);
-                if (res.status() == VmaRegionArena.SwapStatus.COMMITTED) {
-                    committedSwaps++;
-                    allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-                    sectionSortDirty = true;
-                }
-            }
-        }
-        return committedSwaps;
-    }
-
     /** Executes one bounded 360-degree radial super-node quadtree streaming step. */
     int pumpRadialHorizon(
             VmaVulkanRuntime runtime,
             VclodRegionDiskCache diskCache,
             float[] clipmapRingRadiiBlocks,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
             double camX,
             double camZ,
             int liveRdChunks,
@@ -409,6 +280,18 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     void onTierAMaterialsPromoted() {
         radialHorizonStreamer.onTierAMaterialsPromoted();
+    }
+
+    boolean isRadialHorizonNearPending() {
+        return radialHorizonStreamer.hasNearPendingWork();
+    }
+
+    int radialHorizonResidentTileCount() {
+        return radialHorizonStreamer.activeResidentTileCount();
+    }
+
+    int radialHorizonPendingNearTileCount() {
+        return radialHorizonStreamer.pendingNearTileCount();
     }
 
     boolean drainAndUploadSections(

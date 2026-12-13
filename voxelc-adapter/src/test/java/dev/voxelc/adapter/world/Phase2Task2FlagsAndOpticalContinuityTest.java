@@ -110,37 +110,27 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
         int lod1Cx = Math.max(2, (int) Math.floor((r0 + 24.0) / 16.0));
         assertEquals(1, clipmap.selectSectionLod(lod1Cx, 4, 0, -1));
 
-        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+        dev.voxelc.testutil.RecordingArenaPoolBackend backend = new dev.voxelc.testutil.RecordingArenaPoolBackend();
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
-             TerrainCoordinator coordinator = new TerrainCoordinator(1, 16L * 1024 * 1024, 32)) {
+             dev.voxelc.core.arena.VmaRegionArena arena =
+                     new dev.voxelc.core.arena.VmaRegionArena(backend, 16_384, 1024)) {
             long landKey = VclodCodec.packV4SectionKey(lod1Cx, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
-            // Store BOTH LOD 1 (pure Stream-0 land) and LOD 2 in .vclod cache.
             diskCache.putEntry(new VclodCodec.RegionEntry(landKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
-            diskCache.putEntry(new VclodCodec.RegionEntry(landKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 2L);
-
-            int dispatched = 0;
-            for (int f = 0; f < 8 && dispatched == 0; f++) {
-                dispatched += streamer.pumpOutOfRdHorizon(
-                        true, (cx, cz) -> false, 0.0, 0.0, lod1Cx + 4, 3, clipmap, coordinator,
-                        (sx, sy, sz) -> false, diskCache);
+            float[] radii = {
+                    r0, r1, clipmap.ringOuterRadiusBlocks(2), clipmap.ringOuterRadiusBlocks(3),
+                    clipmap.ringOuterRadiusBlocks(4)
+            };
+            for (int f = 1; f <= 12; f++) {
+                streamer.pump(arena, diskCache, radii, (_, _) -> false,
+                        0.0, 0.0, 4, lod1Cx + 16, 4, f, 16, 4L * 1024L * 1024L);
             }
-            assertEquals(1, dispatched);
-
-            TerrainCoordinator.CompletedSection uploaded = null;
-            long deadline = System.currentTimeMillis() + 3000L;
-            while (uploaded == null && System.currentTimeMillis() < deadline) {
-                var batch = coordinator.drainPendingUploads(4);
-                if (!batch.isEmpty()) {
-                    uploaded = batch.getFirst();
-                } else {
-                    Thread.sleep(2L);
-                }
-            }
-            assertTrue(uploaded != null && uploaded.packed() != null);
-            assertEquals(1, uploaded.packed().lodLevel(),
-                    "Horizon streamer inside R_1 must serve .vclod LOD 1 for pure Stream-0 land instead of forcing LOD 2");
+            int slot = arena.findSectionSlot(lod1Cx, 4, 0);
+            assertTrue(slot >= 0, "Quadtree streamer must install pure-RAM .vclod LOD 1 inside R_1");
+            assertEquals(1, arena.sectionLodAtSlot(slot),
+                    "Quadtree streamer inside R_1 must serve .vclod LOD 1 for pure Stream-0 land instead of forcing LOD 2");
         }
     }
 }

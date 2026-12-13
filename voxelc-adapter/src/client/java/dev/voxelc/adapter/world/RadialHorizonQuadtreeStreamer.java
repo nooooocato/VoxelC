@@ -40,6 +40,12 @@ import java.util.Map;
  */
 public final class RadialHorizonQuadtreeStreamer {
 
+    /** Predicate checking whether Vanilla currently has {@code (chunkX, chunkZ)} loaded as a live chunk. */
+    @FunctionalInterface
+    public interface LiveChunkLoadedPredicate {
+        boolean isLiveChunkLoaded(int chunkX, int chunkZ);
+    }
+
     /** Symmetric ring coarsening hysteresis ({@code 32 m = 2} chunks) preventing boundary ping-pong. */
     public static final double COARSEN_HYSTERESIS_METERS = 32.0;
     /** Extra circular unload margin beyond {@code maxHorizonRadiusChunks} ({@code 3} chunks = {@code 48 m}). */
@@ -213,6 +219,8 @@ public final class RadialHorizonQuadtreeStreamer {
     private double lastRingR2 = -1.0;
     private double lastRingR3 = -1.0;
     private boolean resizeCoarsenActive;
+    private boolean nearPendingWork;
+    private int lastPendingNearTileCount;
 
     /** Clears all quadtree tracking on world unload / dimension switch / arena reset. */
     public void onWorldReset() {
@@ -230,6 +238,8 @@ public final class RadialHorizonQuadtreeStreamer {
         lastRingR2 = -1.0;
         lastRingR3 = -1.0;
         resizeCoarsenActive = false;
+        nearPendingWork = false;
+        lastPendingNearTileCount = 0;
     }
 
     /** Marks the owning {@code 4×4} tile for {@code LOD 1} reconciliation when a live chunk unloads. */
@@ -255,6 +265,39 @@ public final class RadialHorizonQuadtreeStreamer {
     /** Returns the number of active {@code 256 m} quadtree roots currently tracked within the horizon. */
     public int activeRootCount() {
         return activeRoots.size();
+    }
+
+    /** Returns whether the quadtree still has unsettled near-ring ({@code <= R_1}) horizon work. */
+    public boolean hasNearPendingWork() {
+        return nearPendingWork;
+    }
+
+    /** Returns the number of unsettled near-ring tiles observed on the most recent {@link #pump} step. */
+    public int pendingNearTileCount() {
+        return lastPendingNearTileCount;
+    }
+
+    /** Returns the total number of currently resident leaf tiles (super-nodes + {@code LOD 1} blocks). */
+    public int activeResidentTileCount() {
+        int count = 0;
+        for (TileNode root : activeRoots.values()) {
+            count += countResidentLeaves(root);
+        }
+        return count;
+    }
+
+    private static int countResidentLeaves(TileNode tile) {
+        if (tile == null) {
+            return 0;
+        }
+        if (tile.state == TileState.SPLIT && tile.children != null) {
+            int sum = 0;
+            for (TileNode c : tile.children) {
+                sum += countResidentLeaves(c);
+            }
+            return sum;
+        }
+        return (tile.state == TileState.RESIDENT_SUPER || tile.state == TileState.RESIDENT_LOD1) ? 1 : 0;
     }
 
     /** Marks resident {@code LOD 1..2} tiles that expanded Tier-B card UVs for Tier-A re-expansion. */
@@ -290,7 +333,7 @@ public final class RadialHorizonQuadtreeStreamer {
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
             float[] clipmapRingRadiiBlocks,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            LiveChunkLoadedPredicate liveChunkPredicate,
             double camX,
             double camZ,
             int liveRdChunks,
@@ -313,7 +356,7 @@ public final class RadialHorizonQuadtreeStreamer {
             VmaRegionArena arena,
             VclodRegionDiskCache diskCache,
             float[] clipmapRingRadiiBlocks,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            LiveChunkLoadedPredicate liveChunkPredicate,
             double camX,
             double camZ,
             int liveRdChunks,
@@ -517,15 +560,62 @@ public final class RadialHorizonQuadtreeStreamer {
                 }
             }
         }
+        lastPendingNearTileCount = countPendingNearTiles(camX, camZ, r1 * r1, clampedMaxLod, diskCache);
+        nearPendingWork = lastPendingNearTileCount > 0 || hasAnyUncoveredNonOverlappingRoot();
         lastObservedSuperNodeEvictionVersion = arena.superNodeEvictionVersion();
         return transitions;
+    }
+
+    private int countPendingNearTiles(
+            double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
+        int pending = 0;
+        for (TileNode root : activeRoots.values()) {
+            if (root.nearestDistSqMeters(camX, camZ) <= r1Sq) {
+                pending += countPendingNearSubtree(root, camX, camZ, r1Sq, maxActiveLod, diskCache);
+            }
+        }
+        return pending;
+    }
+
+    private int countPendingNearSubtree(
+            TileNode tile, double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
+        if (tile == null || tile.state == TileState.EMPTY) {
+            return 0;
+        }
+        if (tile.nearestDistSqMeters(camX, camZ) > r1Sq) {
+            return 0;
+        }
+        if (tile.state == TileState.SPLIT && tile.children != null) {
+            int sum = 0;
+            for (TileNode c : tile.children) {
+                sum += countPendingNearSubtree(c, camX, camZ, r1Sq, maxActiveLod, diskCache);
+            }
+            return sum;
+        }
+        if (tile.state == TileState.UNLOADED) {
+            return 1;
+        }
+        if (tile.state == TileState.RESIDENT_LOD1) {
+            return (tile.needsLod1Reconcile || tile.needsTierBCardRefresh) ? 1 : 0;
+        }
+        // RESIDENT_SUPER inside R_1: pending if finer LOD 1 or super-node data is available
+        if (tile.level > 1 && maxActiveLod >= 1) {
+            if (tile.level == 2) {
+                return diskCache.hasRegionData(tile.tx >> 1, tile.tz >> 1) ? 1 : 0;
+            }
+            if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
+                    || (tile.level == 3 && diskCache.hasRegionData(tile.tx, tile.tz))) {
+                return 1;
+            }
+        }
+        return (tile.needsSuperNodeRefresh || (tile.needsTierBCardRefresh && tile.level <= 2)) ? 1 : 0;
     }
 
     private void syncKnownPages(VclodRegionDiskCache diskCache) {
         long gen = diskCache.pyramidDataGeneration();
         if (gen != lastObservedPyramidGen) {
             lastObservedPyramidGen = gen;
-            cachedKnownPageCoords = diskCache.knownPyramidPageCoordsSnapshot();
+            cachedKnownPageCoords = diskCache.knownHorizonPageCoordsSnapshot();
         }
         diskCache.drainRecentlyUpdatedPyramidPages(this::markPageTilesForDataRefresh);
         diskCache.drainRecentlyArchivedLod1Tiles(this::markBlock4TileForLod1Refresh);
@@ -786,7 +876,7 @@ public final class RadialHorizonQuadtreeStreamer {
             double r2,
             double r3,
             int maxActiveLod,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            LiveChunkLoadedPredicate liveChunkPredicate,
             VclodRegionDiskCache diskCache,
             FocalZoomConeScheduler activeZoom,
             List<TileCandidate> out) {
@@ -848,7 +938,7 @@ public final class RadialHorizonQuadtreeStreamer {
             long remainingStagingBytes,
             boolean firstSwapOfFrame,
             boolean canQueueAsync,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate) {
+            LiveChunkLoadedPredicate liveChunkPredicate) {
         if (!diskCache.isSuperNodePageLoaded(tile.level, tile.pageX, tile.pageZ)) {
             if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ)) {
                 return -2L;
@@ -972,7 +1062,7 @@ public final class RadialHorizonQuadtreeStreamer {
             double r3,
             int maxActiveLod,
             FocalZoomConeScheduler activeZoom,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            LiveChunkLoadedPredicate liveChunkPredicate,
             long frameIndex,
             long remainingStagingBytes,
             boolean firstSwapOfFrame,
@@ -1108,7 +1198,7 @@ public final class RadialHorizonQuadtreeStreamer {
             boolean firstSwapOfFrame,
             boolean canQueueAsync,
             boolean childZoomBoosted,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate) {
+            LiveChunkLoadedPredicate liveChunkPredicate) {
         // Phase 1: Verify every required sibling super-node page AND overlapping LOD 1 region is warm
         // in RAM BEFORE retiring the parent super-node (prevents blank holes on world join!).
         int readyCheck = ensureOverlappingSubtreeReadyInRam(
@@ -1206,7 +1296,7 @@ public final class RadialHorizonQuadtreeStreamer {
             int camCx,
             int camCz,
             long frameIndex,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            LiveChunkLoadedPredicate liveChunkPredicate,
             List<SectionUploadPayload> allInstalls) {
         int childLevel = parentLevel - 1;
         List<VclodV5Codec.PageNodeEntry> childPageEntries = diskCache.hasPyramidPage(childLevel, pageX, pageZ)
@@ -1357,7 +1447,7 @@ public final class RadialHorizonQuadtreeStreamer {
             long[] retireSuperKeys,
             boolean zoomBoosted,
             boolean forceRefreshTierBCards,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate) {
+            LiveChunkLoadedPredicate liveChunkPredicate) {
         int rx = tile.tx >> 1;
         int rz = tile.tz >> 1;
         if (!diskCache.hasRegionData(rx, rz)) {
@@ -1433,7 +1523,7 @@ public final class RadialHorizonQuadtreeStreamer {
             long frameIndex,
             boolean isReconcile,
             boolean forceRefreshTierBCards,
-            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            LiveChunkLoadedPredicate liveChunkPredicate,
             boolean[] usedTierB,
             List<SectionUploadPayload> outPayloads,
             List<Long> outStaleUnloadedLod0Keys) {
@@ -1475,7 +1565,7 @@ public final class RadialHorizonQuadtreeStreamer {
                         replacedSyMask |= (1L << (sy + 32));
                     }
                 }
-                if (outStaleUnloadedLod0Keys != null && !liveChunk && maxY >= minY) {
+                if (count > 0 && outStaleUnloadedLod0Keys != null && !liveChunk && maxY >= minY) {
                     for (int sy = minY; sy <= maxY; sy++) {
                         if (sy >= -32 && sy < 32 && ((replacedSyMask >>> (sy + 32)) & 1L) != 0L) {
                             continue;
@@ -1619,7 +1709,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private static boolean hasAnyLiveChunkInBlock4(
-            int tx4, int tz4, VclodHorizonStreamer.LiveChunkLoadedPredicate predicate) {
+            int tx4, int tz4, LiveChunkLoadedPredicate predicate) {
         if (predicate == null) {
             return false;
         }

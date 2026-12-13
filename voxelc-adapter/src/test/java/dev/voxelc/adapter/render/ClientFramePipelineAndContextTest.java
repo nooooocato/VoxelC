@@ -616,4 +616,28 @@ final class ClientFramePipelineAndContextTest {
         assertTrue(ClientFramePipeline.allowFarOutOfFrustumReadmit(0.60));
         assertFalse(ClientFramePipeline.allowFarOutOfFrustumReadmit(0.70));
     }
+
+    @Test
+    void stabilizeClipmapViewportHeightDebouncesDragResizeAndCommitsAfterSettle() {
+        VoxelCControlController ctrl = new VoxelCControlController(
+                ConfigTable.defaults(), TestHostPorts.noopHooks());
+        try (ClientFramePipeline pipeline = new ClientFramePipeline(
+                ctrl,
+                TestHostPorts.fakeGraphicsPort(true, true, 0x100L, 0x200L),
+                new TerrainCoordinator(),
+                StubShaderCompilerBackend::new,
+                System::nanoTime)) {
+            long t0 = 1_000_000_000L;
+            // First positive height initializes immediately.
+            assertEquals(480, pipeline.stabilizeClipmapViewportHeight(480, t0));
+            // Continuous window-drag frames every 50 ms must hold steady at 480 (zero mid-drag ring thrash).
+            assertEquals(480, pipeline.stabilizeClipmapViewportHeight(600, t0 + 50_000_000L));
+            assertEquals(480, pipeline.stabilizeClipmapViewportHeight(720, t0 + 100_000_000L));
+            assertEquals(480, pipeline.stabilizeClipmapViewportHeight(1080, t0 + 150_000_000L));
+            // Still within 300 ms debounce window at 1080 -> keeps 480.
+            assertEquals(480, pipeline.stabilizeClipmapViewportHeight(1080, t0 + 400_000_000L));
+            // Once settled at 1080 for >= 300 ms -> commits 1080 cleanly in one transition!
+            assertEquals(1080, pipeline.stabilizeClipmapViewportHeight(1080, t0 + 460_000_000L));
+        }
+    }
 }

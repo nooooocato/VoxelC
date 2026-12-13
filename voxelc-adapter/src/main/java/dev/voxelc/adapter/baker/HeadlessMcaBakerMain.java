@@ -186,7 +186,7 @@ public final class HeadlessMcaBakerMain {
                 skippedActive++;
                 continue;
             }
-            if (alreadyBaked.contains(ref.regionKey())) {
+            if (alreadyBaked.contains(checkpointKey(effectiveEpoch, ref.regionKey()))) {
                 skippedResumed++;
                 continue;
             }
@@ -307,7 +307,7 @@ public final class HeadlessMcaBakerMain {
 
         int doneNow = completed.incrementAndGet();
         synchronized (ioLock) {
-            appendCheckpoint(cfg.checkpointFile(), ref.regionKey());
+            appendCheckpoint(cfg.checkpointFile(), checkpointKey(geometryEpoch, ref.regionKey()));
             BakeProgressSnapshot snap = new BakeProgressSnapshot(
                     "RUNNING", totalRegions, doneNow, skippedActive, skippedResumed,
                     decodedChunks.get(), skippedLegacy.get(), skippedCorrupt.get(), writtenInbox.get());
@@ -435,6 +435,10 @@ public final class HeadlessMcaBakerMain {
             return dx * dx + dz * dz;
         }));
         return list;
+    }
+
+    private static String checkpointKey(int geometryEpoch, String regionKey) {
+        return "e" + geometryEpoch + ":" + regionKey;
     }
 
     private static Set<String> loadCheckpoint(Path checkpointFile) {

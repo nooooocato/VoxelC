@@ -132,6 +132,10 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile long lastVanillaRedrawFrameIndex = -100L;
     private volatile int lastViewportWidth;
     private volatile int lastViewportHeight;
+    private static final long CLIPMAP_RESIZE_DEBOUNCE_NANOS = 300_000_000L;
+    private int stableClipmapViewportHeight;
+    private int pendingClipmapViewportHeight;
+    private long pendingClipmapResizeSinceNanos;
 
     private long frameIndex;
     private long lastObservedUploadFailCount;
@@ -675,9 +679,12 @@ public final class ClientFramePipeline implements AutoCloseable {
                 float ringAbsProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
                         Math.min(1.5f, camFrame.lodFocalGain()));
                 int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
+                int stableClipmapH = stabilizeClipmapViewportHeight(
+                        Math.max(1, viewportHeight), nanoTimeSupplier.getAsLong());
+                frameContext.setClipmapViewportHeight(stableClipmapH);
                 gpuSession.clipmapLodManager().updateFrame(
                         controller.config(),
-                        Math.max(1, viewportHeight),
+                        stableClipmapH,
                         ringAbsProjM11,
                         camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
                         mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
@@ -689,7 +696,12 @@ public final class ClientFramePipeline implements AutoCloseable {
                         camFrame.lodFocalGain(),
                         clipmapRingRadiiScratch[0]);
                 vclodDiskCache.onRenderFrameEpoch(frameIndex);
-                if (streamDriver.scheduler().focalZoomConeScheduler().isZoomActive() && gpuSession.isArenaReady()) {
+                boolean useRadialQuadtree = gpuSession.isArenaReady()
+                        && !diffCompare
+                        && vclodDiskCache.hasAnyKnownPyramidPages();
+                if (!useRadialQuadtree
+                        && streamDriver.scheduler().focalZoomConeScheduler().isZoomActive()
+                        && gpuSession.isArenaReady()) {
                     gpuSession.pumpFocalZoomRefinements(
                             streamDriver.scheduler().focalZoomConeScheduler(),
                             vclodDiskCache, frameIndex, 8, 8);
@@ -744,9 +756,6 @@ public final class ClientFramePipeline implements AutoCloseable {
                         inRangeDirtyNow,
                         nearRingPending,
                         pressureEvictedNow));
-                boolean useRadialQuadtree = gpuSession.isArenaReady()
-                        && !diffCompare
-                        && vclodDiskCache.hasAnyKnownPyramidPages();
                 int radialTransitions = 0;
                 if (useRadialQuadtree) {
                     int maxActiveLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
@@ -760,7 +769,8 @@ public final class ClientFramePipeline implements AutoCloseable {
                             (cx, cz) -> mc.level.getChunkSource().getChunk(
                                     cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) != null,
                             camFrame.camPosX(), camFrame.camPosZ(),
-                            liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps);
+                            liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps,
+                            streamDriver.scheduler().focalZoomConeScheduler());
                 }
                 // During cold world join, pre-seed cached LOD placeholders inside live RD BEFORE pumping
                 // slow LOD 0 snapshots so cached terrain paints immediately like a placeholder payload.
@@ -812,6 +822,34 @@ public final class ClientFramePipeline implements AutoCloseable {
         dynamicCaptureSession.beginWorld3D(
                 gpuSession.registrySync(), frameIndex, suppressVanilla,
                 takeoverReady, modeEnabled, windowIconified);
+    }
+
+    /**
+     * Debounces continuous window-drag viewport-height jitter ({@code 300 ms}) strictly for
+     * 360-degree Clipmap ring radii so dragging a window border does not trigger destructive
+     * mid-drag LOD churn while rendering still resizes immediately on frame 0.
+     */
+    int stabilizeClipmapViewportHeight(int rawViewportHeight, long nowNanos) {
+        int clamped = Math.max(1, rawViewportHeight);
+        if (stableClipmapViewportHeight <= 0) {
+            stableClipmapViewportHeight = clamped;
+            pendingClipmapViewportHeight = clamped;
+            pendingClipmapResizeSinceNanos = nowNanos;
+            return clamped;
+        }
+        if (clamped == stableClipmapViewportHeight) {
+            pendingClipmapViewportHeight = clamped;
+            return stableClipmapViewportHeight;
+        }
+        if (clamped != pendingClipmapViewportHeight) {
+            pendingClipmapViewportHeight = clamped;
+            pendingClipmapResizeSinceNanos = nowNanos;
+            return stableClipmapViewportHeight;
+        }
+        if ((nowNanos - pendingClipmapResizeSinceNanos) >= CLIPMAP_RESIZE_DEBOUNCE_NANOS) {
+            stableClipmapViewportHeight = clamped;
+        }
+        return stableClipmapViewportHeight;
     }
 
     private void pumpHorizonStreamingStep(

@@ -483,13 +483,15 @@ public final class GpuRenderSession implements AutoCloseable {
             int maxHorizonRadiusChunks,
             int maxActiveLod,
             long frameIndex,
-            int maxSwapsPerFrame) {
+            int maxSwapsPerFrame,
+            dev.voxelc.core.streaming.FocalZoomConeScheduler zoomScheduler) {
         if (runtime == null || closed) {
             return 0;
         }
         return sectionResidency.pumpRadialHorizon(
                 runtime, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
-                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod, frameIndex, maxSwapsPerFrame);
+                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
+                frameIndex, maxSwapsPerFrame, zoomScheduler);
     }
 
     void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {
@@ -584,7 +586,8 @@ public final class GpuRenderSession implements AutoCloseable {
                 Math.min(1.5f, camFrame.lodFocalGain()));
         int minY = (mc != null && mc.level != null) ? mc.level.getMinY() : -64;
         int maxY = (mc != null && mc.level != null) ? (mc.level.getMinY() + mc.level.getHeight()) : 320;
-        clipmapLodManager.updateFrame(config, h, ringAbsProjM11, camX, camY, camZ, minY, maxY, liveRdChunks);
+        clipmapLodManager.updateFrame(
+                config, ctx.clipmapViewportHeight(), ringAbsProjM11, camX, camY, camZ, minY, maxY, liveRdChunks);
         final int dispatchedSections = sectionResidency.prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex, diffCompare,
                 ctx.angularVelocityDegPerSec());

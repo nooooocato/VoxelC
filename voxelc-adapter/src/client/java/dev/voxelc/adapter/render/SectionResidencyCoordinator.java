@@ -383,7 +383,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             int maxHorizonRadiusChunks,
             int maxActiveLod,
             long frameIndex,
-            int maxSwapsPerFrame) {
+            int maxSwapsPerFrame,
+            FocalZoomConeScheduler zoomScheduler) {
         if (arena == null || runtime == null || closed || diskCache == null) {
             return 0;
         }
@@ -394,7 +395,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int transitions = radialHorizonStreamer.pump(
                 arena, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
                 camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
-                frameIndex, maxSwapsPerFrame, stagingBudget);
+                frameIndex, maxSwapsPerFrame, stagingBudget, zoomScheduler);
         if (transitions > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;
@@ -457,7 +458,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2], while
         // reclaiming stale out-of-frustum / idle LOD 0 islands once past liveRdChunks + 2.
         int horizonDist = dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config);
-        int retentionDist = Math.max(liveRdChunks, horizonDist) + 2;
+        int retentionDist = Math.max(liveRdChunks, horizonDist)
+                + RadialHorizonQuadtreeStreamer.UNLOAD_MARGIN_CHUNKS + 1;
         int maxLod0Dist = liveRdChunks > 0
                 ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
                 : retentionDist;

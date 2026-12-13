@@ -7,6 +7,7 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
@@ -14,8 +15,10 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -292,6 +295,193 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertTrue(slot0After >= 0 && arena.sectionLodAtSlot(slot0After) == 0);
             assertEquals(-1, arena.findNodeSlot(PackedNodeKey.fromSection(2, 0, 4, 0)),
                     "LOD 2 super-node must never coarsen over a tile containing a live LOD 0 chunk");
+        }
+    }
+
+    private static Set<Long> snapshotResidentNodeKeys(VmaRegionArena arena) {
+        Set<Long> set = new HashSet<>();
+        int n = arena.activePrimaryCount();
+        long[] keys = arena.activePrimaryNodeKeysArray();
+        for (int i = 0; i < n; i++) {
+            set.add(keys[i]);
+        }
+        return set;
+    }
+
+    private static void assertExactSingleCoverage(VmaRegionArena arena, int minCx, int maxCx, int minCz, int maxCz,
+                                                  int expectedCells, String context) {
+        Map<Long, Integer> cov = collectChunkCoverageCounts(arena, minCx, maxCx, minCz, maxCz);
+        assertEquals(expectedCells, cov.size(), context + ": missing cells (holes)");
+        for (Map.Entry<Long, Integer> e : cov.entrySet()) {
+            assertEquals(1, e.getValue(), context + ": double coverage / Z-fighting at cell " + e.getKey());
+        }
+    }
+
+    @Test
+    void rapidSpyglassZoomTogglesRefineForwardConeAndRestoreCleanConcentricRingsOnRelease(@TempDir Path tempDir)
+            throws Exception {
+        String scopeId = "sp_radial_spyglass__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, -2, 2); // 5x5 = 25 pages
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            FocalZoomConeScheduler zoom = new FocalZoomConeScheduler();
+            float[] radii = {64.0f, 96.0f, 192.0f, 320.0f, 960.0f};
+            long frame = 1L;
+
+            zoom.updateZoomView(8.0, 64.0, 8.0, 1.0f, 0.0f, 0.0f, null, 480, 1.428148f, 1.0f, 64.0);
+            for (int step = 0; step < 60; step++) {
+                int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L, zoom);
+                waitForAsyncLoads(cache);
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                    break;
+                }
+            }
+            Set<Long> baselineKeys = snapshotResidentNodeKeys(arena);
+            int baselineLod4 = countNodesAtShift(arena, 4);
+            assertTrue(baselineLod4 > 0, "Expected outer LOD 4 ring before zoom");
+            assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Baseline concentric rings");
+
+            float[][] dirs = {{1.0f, 0.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}};
+            boolean sawZoomRefinement = false;
+            for (int cycle = 0; cycle < dirs.length; cycle++) {
+                zoom.updateZoomView(8.0, 64.0, 8.0, dirs[cycle][0], 0.0f, dirs[cycle][1],
+                        null, 480, 14.28148f, 10.0f, 64.0);
+                for (int step = 0; step < (cycle == 2 ? 20 : 4); step++) {
+                    streamer.pump(arena, cache, radii, (_, _) -> false,
+                            8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L, zoom);
+                    waitForAsyncLoads(cache);
+                    assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Mid-zoom cycle " + cycle);
+                }
+                if (countNodesAtShift(arena, 4) < baselineLod4) {
+                    sawZoomRefinement = true;
+                }
+                zoom.updateZoomView(8.0, 64.0, 8.0, dirs[cycle][0], 0.0f, dirs[cycle][1],
+                        null, 480, 1.428148f, 1.0f, 64.0);
+                for (int step = 0; step < 2; step++) {
+                    streamer.pump(arena, cache, radii, (_, _) -> false,
+                            8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L, zoom);
+                    waitForAsyncLoads(cache);
+                    assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Mid-release cycle " + cycle);
+                }
+            }
+            assertTrue(sawZoomRefinement, "Spyglass zoom must refine forward outer tiles through the quadtree");
+
+            for (int step = 0; step < 60; step++) {
+                int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L, zoom);
+                waitForAsyncLoads(cache);
+                assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Post-zoom convergence step " + step);
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                    break;
+                }
+            }
+            assertEquals(baselineKeys, snapshotResidentNodeKeys(arena),
+                    "Releasing Spyglass must restore exact original concentric rings with 0 orphaned patches");
+        }
+    }
+
+    @Test
+    void abruptWindowResizeRadiiOscillationRestoresCleanConcentricRingsWithoutFracture(@TempDir Path tempDir)
+            throws Exception {
+        String scopeId = "sp_radial_resize__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, -2, 2);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii480p = {64.0f, 96.0f, 192.0f, 320.0f, 960.0f};
+            float[] radii1440p = {64.0f, 224.0f, 448.0f, 800.0f, 960.0f};
+            long frame = 1L;
+
+            for (int step = 0; step < 60; step++) {
+                int swaps = streamer.pump(arena, cache, radii480p, (_, _) -> false,
+                        8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                    break;
+                }
+            }
+            Set<Long> baseline480p = snapshotResidentNodeKeys(arena);
+            assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Baseline 480p rings");
+
+            for (int cycle = 0; cycle < 2; cycle++) {
+                for (int step = 0; step < 6; step++) {
+                    streamer.pump(arena, cache, radii1440p, (_, _) -> false,
+                            8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                    waitForAsyncLoads(cache);
+                    assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Resize up cycle " + cycle);
+                }
+                for (int step = 0; step < 3; step++) {
+                    streamer.pump(arena, cache, radii480p, (_, _) -> false,
+                            8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                    waitForAsyncLoads(cache);
+                    assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Resize down partial cycle " + cycle);
+                }
+            }
+
+            for (int step = 0; step < 80; step++) {
+                int swaps = streamer.pump(arena, cache, radii480p, (_, _) -> false,
+                        8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+                assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Settle 480p step " + step);
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                    break;
+                }
+            }
+            assertEquals(baseline480p, snapshotResidentNodeKeys(arena),
+                    "Window resize back to 480p must converge to exact pristine concentric rings");
+        }
+    }
+
+    @Test
+    void externalArenaPressureEvictionSelfHealsWithoutPermanentHoles(@TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_radial_heal__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, -2, 2);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 96.0f, 192.0f, 320.0f, 960.0f};
+            long frame = 1L;
+
+            for (int step = 0; step < 60; step++) {
+                int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                    break;
+                }
+            }
+            assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Pre-eviction baseline");
+
+            long evictedLod4 = Long.MIN_VALUE;
+            long evictedLod2 = Long.MIN_VALUE;
+            int n = arena.activePrimaryCount();
+            long[] keys = arena.activePrimaryNodeKeysArray();
+            for (int i = 0; i < n; i++) {
+                int sh = PackedNodeKey.nodeShift(keys[i]);
+                if (sh == 4 && evictedLod4 == Long.MIN_VALUE) evictedLod4 = keys[i];
+                if (sh == 2 && evictedLod2 == Long.MIN_VALUE) evictedLod2 = keys[i];
+            }
+            assertTrue(evictedLod4 != Long.MIN_VALUE && evictedLod2 != Long.MIN_VALUE);
+            assertTrue(arena.evictNode(evictedLod4));
+            assertTrue(arena.evictNode(evictedLod2));
+
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Post-eviction self-healed coverage");
         }
     }
 }

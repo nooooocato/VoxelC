@@ -169,6 +169,73 @@ public final class FocalZoomConeScheduler {
     }
 
     /**
+     * Zero-allocation Band-2 focal zoom target LOD query for a horizontal quadtree tile footprint
+     * {@code [minX, maxX] × [minZ, maxZ]} and vertical envelope {@code [minWorldY, maxWorldY]}.
+     *
+     * <p>Returns {@code 1} (Stage-2 crosshair), {@code 2} (Stage-1 zoomed cone), or {@code 4}
+     * (outside zoom cone / zoom inactive / already within {@value #MAX_PX_PER_CELL} px/cell).
+     */
+    public int desiredZoomLodForTile(
+            double minX, double minZ, double maxX, double maxZ,
+            int minWorldY, int maxWorldY, int currentLevel) {
+        if (!isZoomActive()) {
+            return 4;
+        }
+        double minY = minWorldY;
+        double maxY = Math.max(maxWorldY, minWorldY + 1);
+        if (hasFrustum && !SectionFrustumCuller.intersectsRelativeAabb(
+                frustumPlanes,
+                (float) (minX - camX), (float) (minY - camY), (float) (minZ - camZ),
+                (float) (maxX - camX), (float) (maxY - camY), (float) (maxZ - camZ))) {
+            return 4;
+        }
+        double closestX = Math.clamp(camX, minX, maxX) - camX;
+        double closestY = Math.clamp(camY, minY, maxY) - camY;
+        double closestZ = Math.clamp(camZ, minZ, maxZ) - camZ;
+        double dist = Math.sqrt(closestX * closestX + closestY * closestY + closestZ * closestZ);
+        if (dist <= liveLod0RadiusBlocks) {
+            return 4;
+        }
+        double cosCrosshair = computeCosCrosshair(minX, minY, minZ, maxX, maxY, maxZ, closestX, closestY, closestZ);
+        if (cosCrosshair <= 0.0) {
+            return 4;
+        }
+        if (cosCrosshair >= CROSSHAIR_COS_THRESHOLD
+                && projectedPixelsPerCell(STAGE1_TARGET_LOD, dist) > MAX_PX_PER_CELL) {
+            return STAGE2_TARGET_LOD;
+        }
+        int clampedLevel = Math.clamp(currentLevel, 1, 4);
+        if (clampedLevel > STAGE1_TARGET_LOD
+                && projectedPixelsPerCell(clampedLevel, dist) > MAX_PX_PER_CELL) {
+            return STAGE1_TARGET_LOD;
+        }
+        return 4;
+    }
+
+    private double computeCosCrosshair(
+            double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+            double closestX, double closestY, double closestZ) {
+        if (!hasForward) {
+            return 1.0;
+        }
+        double centerX = (minX + maxX) * 0.5 - camX;
+        double centerY = (minY + maxY) * 0.5 - camY;
+        double centerZ = (minZ + maxZ) * 0.5 - camZ;
+        double rayT = centerX * fwdX + centerY * fwdY + centerZ * fwdZ;
+        if (rayT <= 0.0 && (closestX * fwdX + closestY * fwdY + closestZ * fwdZ) <= 0.0) {
+            return -1.0;
+        }
+        double clampedT = Math.max(1.0, rayT);
+        double nearRayX = Math.clamp(camX + fwdX * clampedT, minX, maxX) - camX;
+        double nearRayY = Math.clamp(camY + fwdY * clampedT, minY, maxY) - camY;
+        double nearRayZ = Math.clamp(camZ + fwdZ * clampedT, minZ, maxZ) - camZ;
+        double nearRayLen = Math.sqrt(nearRayX * nearRayX + nearRayY * nearRayY + nearRayZ * nearRayZ);
+        return nearRayLen > 1e-4
+                ? ((nearRayX * fwdX + nearRayY * fwdY + nearRayZ * fwdZ) / nearRayLen)
+                : 1.0;
+    }
+
+    /**
      * Plans front-to-back Stage-1 ({@code LOD 2}) and Stage-2 ({@code LOD 1} crosshair) refinements
      * strictly within {@link #MAX_EXTRA_ZOOM_SLOTS} using CPU/disk Y-envelopes and non-blocking
      * {@code diskAvailability}.
@@ -218,26 +285,10 @@ public final class FocalZoomConeScheduler {
                 continue;
             }
 
-            double centerX = (minX + maxX) * 0.5 - camX;
-            double centerY = (minY + maxY) * 0.5 - camY;
-            double centerZ = (minZ + maxZ) * 0.5 - camZ;
-            double cosCrosshair = 1.0;
-            if (hasForward) {
-                double rayT = centerX * fwdX + centerY * fwdY + centerZ * fwdZ;
-                if (rayT <= 0.0 && (closestX * fwdX + closestY * fwdY + closestZ * fwdZ) <= 0.0) {
-                    continue;
-                }
-                double clampedT = Math.max(1.0, rayT);
-                double nearRayX = Math.clamp(camX + fwdX * clampedT, minX, maxX) - camX;
-                double nearRayY = Math.clamp(camY + fwdY * clampedT, minY, maxY) - camY;
-                double nearRayZ = Math.clamp(camZ + fwdZ * clampedT, minZ, maxZ) - camZ;
-                double nearRayLen = Math.sqrt(nearRayX * nearRayX + nearRayY * nearRayY + nearRayZ * nearRayZ);
-                cosCrosshair = nearRayLen > 1e-4
-                        ? ((nearRayX * fwdX + nearRayY * fwdY + nearRayZ * fwdZ) / nearRayLen)
-                        : 1.0;
-                if (cosCrosshair <= 0.0) {
-                    continue;
-                }
+            double cosCrosshair = computeCosCrosshair(
+                    minX, minY, minZ, maxX, maxY, maxZ, closestX, closestY, closestZ);
+            if (cosCrosshair <= 0.0) {
+                continue;
             }
 
             if (curLod > STAGE1_TARGET_LOD && projectedPixelsPerCell(curLod, dist) > MAX_PX_PER_CELL) {

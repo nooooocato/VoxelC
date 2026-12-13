@@ -206,7 +206,7 @@ public final class MacroSectionMesher {
             }
             int nbDrop4 = grid.topDrop4(nbIdx);
             int nbDrop = integerDropBlocks(grid, nbIdx);
-            if (dy == 0 && (nbDrop > selfDrop || (!selfFluid && (nbDrop4 & 8) != 0))) {
+            if (dy == 0 && (nbDrop > selfDrop || (grid.cellDim < 16 && !selfFluid && (nbDrop4 & 8) != 0))) {
                 return false;
             }
             if (dy < 0 && nbDrop > 0) {

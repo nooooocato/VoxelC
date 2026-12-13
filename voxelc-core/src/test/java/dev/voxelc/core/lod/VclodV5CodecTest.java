@@ -4,9 +4,13 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -228,5 +232,173 @@ final class VclodV5CodecTest {
         assertEquals(1, lod4.size());
         assertEquals(4, PackedNodeKey.nodeShift(lod4.get(0).nodeKey()));
         assertTrue(lod4.get(0).packedVoxelQuads().length >= 2, "LOD 4 must preserve Stream-0 geometry");
+    }
+
+    private static float evalGpuTopDropMeters(int topDrop4, int cellShift) {
+        if (cellShift == 0) {
+            return 0.0f;
+        }
+        if (cellShift >= 4) {
+            return (float) ((topDrop4 & 0xF) << (cellShift - 4));
+        }
+        return (float) (topDrop4 & 7) + ((topDrop4 >>> 3) & 1) * 0.125f;
+    }
+
+    private static BlockStateDescriptorTable terrainAndWaterDescriptors() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(8);
+        b.set(1, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 10, 0, 0xFF888888, 0f, 0f);
+        b.set(2, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask()
+                | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask(), 0, 0, 1.0f, 12, 13, 0, 0xFF909090, 0f, 0f);
+        b.set(3, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 0.74f, 11, 11, 0, 0xFFB8B8B8, 0f, 0f);
+        return b.build();
+    }
+
+    private static List<VclodV5Codec.PageNodeEntry> buildFlatLod1TileNxN(
+            BlockStateDescriptorTable table, int sectionY, int localMaxBlockY,
+            int surfaceStateId, int baseStateId, int sideChunks) {
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = -1; z <= 16; z++) {
+            for (int x = -1; x <= 16; x++) {
+                for (int y = -1; y <= localMaxBlockY; y++) {
+                    states[VoxelSectionSnapshot.index(x, y, z)] = (y == localMaxBlockY) ? surfaceStateId : baseStateId;
+                }
+            }
+        }
+        VoxelSectionSnapshot snap = VoxelSectionSnapshot.withNeighborOctants(
+                0, sectionY, 0, 1L, 1L, false, 0x3F, true, states, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+        MacroVoxelDownsampler.DownsampledSection ds =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 1, table, 0xFF45B040);
+        int[] trimmedPal = Arrays.copyOf(ds.biomePalette(), ds.biomePaletteCount());
+        List<VclodV5Codec.PageNodeEntry> out = new java.util.ArrayList<>(sideChunks * sideChunks);
+        for (int sz = 0; sz < sideChunks; sz++) {
+            for (int sx = 0; sx < sideChunks; sx++) {
+                out.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, sectionY, sz),
+                        (byte) 1, (byte) 0, ds.uniformLight(), ds.visibilityMask(),
+                        (short) (sectionY << 4), (short) ((sectionY << 4) + 15),
+                        ds.packedVoxelQuads(), ds.macroCards16(), trimmedPal));
+            }
+        }
+        return out;
+    }
+
+    private static List<VclodV5Codec.PageNodeEntry> buildFlatLod1Tile4x4(
+            BlockStateDescriptorTable table, int sectionY, int localMaxBlockY, int surfaceStateId, int baseStateId) {
+        return buildFlatLod1TileNxN(table, sectionY, localMaxBlockY, surfaceStateId, baseStateId, 4);
+    }
+
+    private static float maxUpWorldY(VclodV5Codec.PageNodeEntry node, int lod) {
+        int originY = PackedNodeKey.originSectionY(node.nodeKey()) << 4;
+        float lodScale = (float) (1 << lod);
+        float maxY = Float.NEGATIVE_INFINITY;
+        int[] vq = node.packedVoxelQuads();
+        for (int i = 0; i + 1 < vq.length; i += 2) {
+            QuadData q = QuadData.unpack(vq[i], vq[i + 1]);
+            if (q.direction() == QuadDirection.UP) {
+                float topY = originY + (q.y() + 1) * lodScale - evalGpuTopDropMeters(q.topDrop4(), lod);
+                if (topY > maxY) {
+                    maxY = topY;
+                }
+            }
+        }
+        return maxY;
+    }
+
+    @Test
+    void lod1ToLod4RollupPreservesExactSolidElevationAndWaterSurfaceLevelWithoutCliffsOrGaps() {
+        BlockStateDescriptorTable table = terrainAndWaterDescriptors();
+
+        // 1. Solid flat terrain at every height modulo 8 inside sy=4 (Y=64..71) MUST keep exact top Y (Y+1.0 m)
+        // across LOD 1 -> LOD 2 -> LOD 3 -> LOD 4 with 0.0 m cliff step!
+        for (int ly = 0; ly < 8; ly++) {
+            float expectedTopY = 64.0f + ly + 1.0f;
+            List<VclodV5Codec.PageNodeEntry> lod1 = buildFlatLod1Tile4x4(table, 4, ly, 2, 1);
+            assertEquals(expectedTopY, maxUpWorldY(lod1.get(0), 1), 1e-4f, "LOD 1 solid topY mismatch at ly=" + ly);
+
+            List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(lod1, 2);
+            assertEquals(1, lod2.size());
+            assertEquals(expectedTopY, maxUpWorldY(lod2.get(0), 2), 1e-4f,
+                    "LOD 1->2 rollup introduced steep solid cliff step at Y=" + (64 + ly));
+
+            List<VclodV5Codec.PageNodeEntry> lod3 = VclodV5Codec.rollupLodLevel(lod2, 3);
+            assertEquals(1, lod3.size());
+            assertEquals(expectedTopY, maxUpWorldY(lod3.get(0), 3), 1e-4f,
+                    "LOD 2->3 rollup introduced solid cliff step at Y=" + (64 + ly));
+
+            List<VclodV5Codec.PageNodeEntry> lod4 = VclodV5Codec.rollupLodLevel(lod3, 4);
+            assertEquals(1, lod4.size());
+            assertEquals(expectedTopY, maxUpWorldY(lod4.get(0), 4), 1e-4f,
+                    "LOD 3->4 rollup introduced solid cliff step at Y=" + (64 + ly));
+        }
+
+        // 2. Full 8x8 chunk (128 m) ocean water at sea level Y=62 (sy=3, ly=14 -> odd cy=7)
+        // AND mountain lake Y=128 (sy=8, ly=0 -> even cy=0) MUST stay at exact Vanilla water level
+        // (Y + 0.875 m) across LOD 1 -> LOD 2 -> LOD 3 (0.0 m gap!) and cull horizontal water side faces!
+        int[][] waterCases = {{3, 14}, {8, 0}};
+        for (int[] wc : waterCases) {
+            int sy = wc[0];
+            int ly = wc[1];
+            float expectedWaterTopY = (sy << 4) + ly + 0.875f;
+            List<VclodV5Codec.PageNodeEntry> lod1 = buildFlatLod1TileNxN(table, sy, ly, 3, 3, 8);
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod1.get(0), 1), 1e-4f, "LOD 1 water topY mismatch");
+
+            List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(lod1, 2);
+            assertEquals(4, lod2.size());
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod2.get(0), 2), 1e-4f,
+                    "LOD 1->2 water surface dropped / broke parity at Y=" + ((sy << 4) + ly));
+
+            List<VclodV5Codec.PageNodeEntry> lod3 = VclodV5Codec.rollupLodLevel(lod2, 3);
+            assertEquals(1, lod3.size());
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod3.get(0), 3), 1e-4f,
+                    "LOD 2->3 water surface gap detected at Y=" + ((sy << 4) + ly));
+
+            for (VclodV5Codec.PageNodeEntry waterNode : List.of(lod2.get(0), lod3.get(0))) {
+                int[] vq = waterNode.packedVoxelQuads();
+                boolean sawUpWater = false;
+                for (int i = 0; i + 1 < vq.length; i += 2) {
+                    QuadData q = QuadData.unpack(vq[i], vq[i + 1]);
+                    assertFalse(q.direction() != QuadDirection.UP && q.direction() != QuadDirection.DOWN,
+                            "Rolled-up full ocean tile must cull horizontal side faces, saw " + q.direction());
+                    if (q.direction() == QuadDirection.UP) {
+                        sawUpWater = true;
+                        assertTrue((q.topDrop4() & 8) != 0, "LOD 2/3 water UP quad must preserve fluidInset bit");
+                    }
+                }
+                assertTrue(sawUpWater, "Expected water UP quad at LOD " + waterNode.lodLevel());
+            }
+
+            List<VclodV5Codec.PageNodeEntry> lod4 = VclodV5Codec.rollupLodLevel(lod3, 4);
+            assertEquals(1, lod4.size());
+            assertEquals((sy << 4) + ly + 1.0f, maxUpWorldY(lod4.get(0), 4), 1e-4f,
+                    "LOD 4 water surface must sit at exact 1 m integer level Y+1.0");
+        }
+
+        // 3. Mixed shoreline inside same 4 m LOD 2 cell: higher solid grass (Y=63, top=64.0) next to water (Y=62, top=62.875)
+        // must keep solid elevation (64.0 m) without fluidInset contamination.
+        VclodV5Codec.PageNodeEntry[] mixed = new VclodV5Codec.PageNodeEntry[8];
+        QuadData grassQ = new QuadData(0, 7, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 12, false, 1, false, 0);
+        QuadData waterQ = new QuadData(1, 7, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 11, false, 2, false,
+                QuadData.packTopDrop4(1, true));
+        mixed[0] = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(1, 0, 2, 0), (byte) 1, (byte) 0x0F, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,
+                new int[]{waterQ.packWord0(), waterQ.packWord1(), grassQ.packWord0(), grassQ.packWord1()},
+                new int[0], new int[]{0xFFFFFFFF, 0xFF45B040, 0x643F76E4});
+        VclodV5Codec.RolledUpStream0 mixedRolled = VclodV5Codec.rollupStream0Quads2x2x2(mixed, 2);
+        boolean sawCleanSolidShore = false;
+        int[] mvq = mixedRolled.packedVoxelQuads();
+        for (int i = 0; i + 1 < mvq.length; i += 2) {
+            QuadData q = QuadData.unpack(mvq[i], mvq[i + 1]);
+            if (q.direction() == QuadDirection.UP && q.x() == 0 && q.y() == 3 && q.z() == 0) {
+                assertEquals(12, q.materialId(), "Higher solid shore must beat lower water in same 4 m cell");
+                assertEquals(0, q.topDrop4(), "Solid shore at Y=63 must keep exact topDrop4=0 without fluidInset");
+                sawCleanSolidShore = true;
+            }
+        }
+        assertTrue(sawCleanSolidShore, "Expected rolled-up shoreline grass UP quad at (0, 3, 0)");
     }
 }

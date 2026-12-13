@@ -39,7 +39,7 @@ public final class VclodV5Codec {
     /** Binary v5 schema version. */
     public static final int FORMAT_VERSION = 5;
     /** Current topology / binary geometry epoch (bump only on breaking geometry layout changes). */
-    public static final int CURRENT_GEOMETRY_EPOCH = 1;
+    public static final int CURRENT_GEOMETRY_EPOCH = 2;
     /** Fixed 28-byte v5 page header size. */
     public static final int HEADER_BYTES = 28;
     /** Batched pyramid page footprint in chunks ({@code 16 × 16} chunks = {@code 256 m × 256 m}). */
@@ -883,8 +883,13 @@ public final class VclodV5Codec {
         }
         int clampedLod = Math.clamp(targetLod, 1, 4);
         int childDimLimit = downsample2x ? 16 : 8;
+        int childCellDim = downsample2x ? (1 << Math.max(1, clampedLod - 1)) : (1 << clampedLod);
         MacroCellAggregator.MacroCellGridSoa parentGrid = new MacroCellAggregator.MacroCellGridSoa(4096);
         parentGrid.reset(clampedLod, 16, 1 << clampedLod);
+        int[] bestDropEighths = new int[4096];
+        Arrays.fill(bestDropEighths, Integer.MAX_VALUE);
+        boolean[] hasAuthoritativeTop = new boolean[4096];
+        boolean[] fromOpaqueFill = new boolean[4096];
         int fallbackSolidMat = 1;
         for (PageNodeEntry child : childOctants8) {
             if (child != null && child.packedVoxelQuads().length >= 2) {
@@ -905,18 +910,19 @@ public final class VclodV5Codec {
             int oy = ((oct >>> 2) & 1) << 3;
             int[] vq = child.packedVoxelQuads();
             int[] pal = child.localBiomePalette();
-            if (vq.length < 2 && (child.nodeFullOpaque8() & 0xFF) == 0xFF) {
-                for (int ly = 0; ly < 8; ly++) {
-                    for (int lz = 0; lz < 8; lz++) {
-                        for (int lx = 0; lx < 8; lx++) {
-                            int idx = parentGrid.index(ox + lx, oy + ly, oz + lz);
-                            parentGrid.setCell(idx, MacroCellAggregator.FLAG_SOLID,
-                                    fallbackSolidMat, fallbackSolidMat, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
-                                    0, 0, 0, 0, 1.0f, 0.0f, 1.0f, 1.0f);
-                        }
-                    }
+            int childFallbackMat = fallbackSolidMat;
+            if (vq.length >= 2) {
+                int firstMat = vq[1] & 0xFFFF;
+                if (firstMat > 0) {
+                    childFallbackMat = firstMat;
                 }
-                continue;
+            }
+            int fullOp = child.nodeFullOpaque8() & 0xFF;
+            if (fullOp != 0) {
+                fillOpaqueSubOctants(parentGrid, bestDropEighths, fromOpaqueFill, ox, oy, oz, fullOp, childFallbackMat);
+                if (vq.length < 2 && fullOp == 0xFF) {
+                    continue;
+                }
             }
             int childLight = child.uniformLight() & 0xFF;
             int childEmit = childLight & 0xF;
@@ -934,10 +940,12 @@ public final class VclodV5Codec {
                 int matId = w1 & 0xFFFF;
                 boolean floraSplat = (w1 & QuadData.FLAG_FLORA_SPLAT) != 0 && dir == 2;
                 int topDrop4 = (w1 >>> QuadData.TOP_DROP4_SHIFT) & QuadData.TOP_DROP4_MASK;
+                int childDropBlocks = topDrop4 & 7;
+                boolean childFluidInset = (topDrop4 & 8) != 0;
                 int porosityAo = (w1 >>> QuadData.POROSITY_AO2_SHIFT) & QuadData.POROSITY_AO2_MASK;
                 int biomeIdx = (w1 >>> 24) & 0xFF;
                 int argb = (biomeIdx > 0 && biomeIdx < pal.length) ? pal[biomeIdx] : 0xFFFFFFFF;
-                boolean isFluid = (w1 & QuadData.FLAG_FLUID_INSET) != 0;
+                boolean isFluid = childFluidInset;
 
                 int spanX = (dir == 0 || dir == 1) ? 1 : w;
                 int spanY = (dir == 2 || dir == 3) ? 1 : h;
@@ -947,36 +955,22 @@ public final class VclodV5Codec {
                 int maxZ = Math.min(childDimLimit, cz0 + spanZ);
                 for (int cy = cy0; cy < maxY; cy++) {
                     int py = oy + (downsample2x ? (cy >>> 1) : cy);
-                    int scaledDrop = downsample2x
-                            ? (((cy & 1) == 1) ? (topDrop4 >>> 1) : Math.min(15, 8 + (topDrop4 >>> 1)))
-                            : topDrop4;
+                    int parentDropBlocks = downsample2x
+                            ? (((cy & 1) == 1) ? childDropBlocks : (childCellDim + childDropBlocks))
+                            : childDropBlocks;
+                    int scaledDrop = (clampedLod >= 4)
+                            ? Math.clamp(parentDropBlocks, 0, 15)
+                            : QuadData.packTopDrop4(Math.clamp(parentDropBlocks, 0, 7), childFluidInset);
+                    int dropEighths = (Math.clamp(parentDropBlocks, 0, 15) << 3)
+                            + ((clampedLod < 4 && childFluidInset) ? 1 : 0);
                     for (int cz = cz0; cz < maxZ; cz++) {
                         int pz = oz + (downsample2x ? (cz >>> 1) : cz);
                         for (int cx = cx0; cx < maxX; cx++) {
                             int px = ox + (downsample2x ? (cx >>> 1) : cx);
-                            int idx = parentGrid.index(px, py, pz);
-                            int prevFlags = parentGrid.flags[idx];
-                            int flags = prevFlags | MacroCellAggregator.FLAG_SOLID
-                                    | (biomeTint ? (dir == 2 ? MacroCellAggregator.FLAG_TOP_TINTED : MacroCellAggregator.FLAG_SIDE_TINTED) : 0)
-                                    | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0)
-                                    | (isFluid ? MacroCellAggregator.FLAG_FLUID : 0);
-                            if (prevFlags == 0) {
-                                parentGrid.setCell(idx, flags, matId, matId, argb, argb, argb,
-                                        porosityAo, childEmit, scaledDrop, 0, 1.0f, childSkyVis, 1.0f, 1.0f);
-                            } else {
-                                parentGrid.flags[idx] = (short) flags;
-                                if (dir == 2) {
-                                    parentGrid.topMat[idx] = matId;
-                                    parentGrid.topArgb[idx] = argb;
-                                } else {
-                                    parentGrid.sideMat[idx] = matId;
-                                    parentGrid.sideArgb[idx] = argb;
-                                }
-                                parentGrid.topDrop4[idx] = (byte) Math.min(parentGrid.topDrop4[idx] & 0xFF, scaledDrop);
-                                parentGrid.emittedLight[idx] = (byte) Math.max(parentGrid.emittedLight[idx] & 0xFF, childEmit);
-                                parentGrid.porosityAo[idx] = (byte) Math.max(parentGrid.porosityAo[idx] & 0xFF, porosityAo);
-                                parentGrid.skyVis[idx] = Math.max(parentGrid.skyVis[idx], childSkyVis);
-                            }
+                            mergeRolledQuadIntoCell(
+                                    parentGrid, bestDropEighths, hasAuthoritativeTop, fromOpaqueFill,
+                                    parentGrid.index(px, py, pz), dir, matId, argb, biomeTint, floraSplat,
+                                    isFluid, scaledDrop, dropEighths, porosityAo, childEmit, childSkyVis);
                         }
                     }
                 }
@@ -986,6 +980,105 @@ public final class VclodV5Codec {
                 MacroSectionMesher.emitMacroSectionSoa(clampedLod, parentGrid, null, null, null);
         int[] trimmedPalette = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
         return new RolledUpStream0(meshed.packedVoxelQuads(), trimmedPalette, meshed.visibilityMask());
+    }
+
+    private static void fillOpaqueSubOctants(
+            MacroCellAggregator.MacroCellGridSoa parentGrid,
+            int[] bestDropEighths,
+            boolean[] fromOpaqueFill,
+            int ox, int oy, int oz, int fullOpMask, int fallbackSolidMat) {
+        int baseFlags = MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_TERRAIN_SOLID;
+        for (int b = 0; b < 8; b++) {
+            if ((fullOpMask & (1 << b)) == 0) {
+                continue;
+            }
+            int sx0 = ox + ((b & 1) << 2);
+            int sz0 = oz + (((b >>> 1) & 1) << 2);
+            int sy0 = oy + (((b >>> 2) & 1) << 2);
+            for (int ly = 0; ly < 4; ly++) {
+                for (int lz = 0; lz < 4; lz++) {
+                    for (int lx = 0; lx < 4; lx++) {
+                        int idx = parentGrid.index(sx0 + lx, sy0 + ly, sz0 + lz);
+                        if (parentGrid.flags[idx] == 0) {
+                            parentGrid.setCell(idx, baseFlags,
+                                    fallbackSolidMat, fallbackSolidMat, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+                                    3, 0, 0, 0, 1.0f, 0.0f, 1.0f, 1.0f);
+                            bestDropEighths[idx] = 0;
+                            fromOpaqueFill[idx] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void mergeRolledQuadIntoCell(
+            MacroCellAggregator.MacroCellGridSoa parentGrid,
+            int[] bestDropEighths,
+            boolean[] hasAuthoritativeTop,
+            boolean[] fromOpaqueFill,
+            int idx, int dir, int matId, int argb, boolean biomeTint, boolean floraSplat,
+            boolean isFluid, int scaledDrop, int dropEighths, int porosityAo, int childEmit, float childSkyVis) {
+        int surfaceRoleFlags = isFluid
+                ? (MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID)
+                : MacroCellAggregator.FLAG_TERRAIN_SOLID;
+        int prevFlags = parentGrid.flags[idx];
+        if (prevFlags == 0 || fromOpaqueFill[idx]) {
+            int flags = MacroCellAggregator.FLAG_SOLID | surfaceRoleFlags
+                    | (biomeTint ? (dir == 2 ? MacroCellAggregator.FLAG_TOP_TINTED : MacroCellAggregator.FLAG_SIDE_TINTED) : 0)
+                    | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0);
+            parentGrid.setCell(idx, flags, matId, matId, argb, argb, argb,
+                    porosityAo, childEmit, scaledDrop, 0, 1.0f, childSkyVis, 1.0f, 1.0f);
+            bestDropEighths[idx] = dropEighths;
+            hasAuthoritativeTop[idx] = (dir == 2);
+            fromOpaqueFill[idx] = false;
+            return;
+        }
+        boolean prevIsFluid = (prevFlags & MacroCellAggregator.FLAG_FLUID) != 0;
+        if (dir == 2) {
+            boolean replaceTop = !hasAuthoritativeTop[idx]
+                    || dropEighths < bestDropEighths[idx]
+                    || (dropEighths == bestDropEighths[idx] && prevIsFluid && !isFluid);
+            if (replaceTop) {
+                int cleared = prevFlags & ~(MacroCellAggregator.FLAG_FLUID
+                        | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                        | MacroCellAggregator.FLAG_TERRAIN_SOLID
+                        | MacroCellAggregator.FLAG_TOP_TINTED
+                        | MacroCellAggregator.FLAG_FLORA_SPLATTED);
+                int nextFlags = cleared | surfaceRoleFlags
+                        | (biomeTint ? MacroCellAggregator.FLAG_TOP_TINTED : 0)
+                        | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0);
+                if (isFluid && biomeTint) {
+                    nextFlags |= MacroCellAggregator.FLAG_SIDE_TINTED;
+                    parentGrid.sideMat[idx] = matId;
+                    parentGrid.sideArgb[idx] = argb;
+                }
+                parentGrid.flags[idx] = (short) nextFlags;
+                parentGrid.topMat[idx] = matId;
+                parentGrid.topArgb[idx] = argb;
+                parentGrid.topDrop4[idx] = (byte) (scaledDrop & 0xF);
+                bestDropEighths[idx] = dropEighths;
+                hasAuthoritativeTop[idx] = true;
+            }
+        } else {
+            if (!isFluid || prevIsFluid) {
+                int nextFlags = prevFlags | (biomeTint ? MacroCellAggregator.FLAG_SIDE_TINTED : 0);
+                parentGrid.flags[idx] = (short) nextFlags;
+                parentGrid.sideMat[idx] = matId;
+                parentGrid.sideArgb[idx] = argb;
+            }
+            if (!hasAuthoritativeTop[idx] && dropEighths < bestDropEighths[idx]) {
+                int cleared = (parentGrid.flags[idx] & 0xFFFF) & ~(MacroCellAggregator.FLAG_FLUID
+                        | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                        | MacroCellAggregator.FLAG_TERRAIN_SOLID);
+                parentGrid.flags[idx] = (short) (cleared | surfaceRoleFlags);
+                parentGrid.topDrop4[idx] = (byte) (scaledDrop & 0xF);
+                bestDropEighths[idx] = dropEighths;
+            }
+        }
+        parentGrid.emittedLight[idx] = (byte) Math.max(parentGrid.emittedLight[idx] & 0xFF, childEmit);
+        parentGrid.porosityAo[idx] = (byte) Math.max(parentGrid.porosityAo[idx] & 0xFF, porosityAo);
+        parentGrid.skyVis[idx] = Math.max(parentGrid.skyVis[idx], childSkyVis);
     }
 
     /**

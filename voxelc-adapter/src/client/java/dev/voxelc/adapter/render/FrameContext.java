@@ -31,6 +31,7 @@ public final class FrameContext {
 
     private int viewportWidth;
     private int viewportHeight;
+    private int clipmapViewportHeight;
     private boolean windowIconified;
     private long frameIndex;
     private float elapsedSeconds;
@@ -125,6 +126,7 @@ public final class FrameContext {
         this.frameIndex = frameIndex;
         this.viewportWidth = Math.max(0, viewportWidth);
         this.viewportHeight = Math.max(0, viewportHeight);
+        this.clipmapViewportHeight = Math.max(1, viewportHeight);
         this.windowIconified = windowIconified;
         this.activeMode = activeMode != null ? activeMode : DebugViewMode.OFF;
         this.diffCompare = diffCompare;
@@ -313,6 +315,16 @@ public final class FrameContext {
 
     /** Returns the authoritative viewport width in pixels. */
     public int viewportWidth() { return viewportWidth; }
+
+    /** Records the resize-debounced viewport height used strictly for 360-degree Clipmap ring radii. */
+    public void setClipmapViewportHeight(int clipmapViewportHeight) {
+        this.clipmapViewportHeight = Math.max(1, clipmapViewportHeight);
+    }
+
+    /** Returns the resize-debounced viewport height used for Clipmap ring radii. */
+    public int clipmapViewportHeight() {
+        return clipmapViewportHeight > 0 ? clipmapViewportHeight : Math.max(1, viewportHeight);
+    }
 
     /** Returns the authoritative viewport height in pixels. */
     public int viewportHeight() { return viewportHeight; }

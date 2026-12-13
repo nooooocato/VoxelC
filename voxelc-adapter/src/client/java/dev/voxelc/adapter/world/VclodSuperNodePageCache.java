@@ -16,8 +16,8 @@ import java.util.List;
  */
 final class VclodSuperNodePageCache {
 
-    /** Maximum cached {@code LOD 2..4} super-node pages per scope (~30-40 MiB at 512c horizon). */
-    static final int MAX_CACHED_PAGES = 2048;
+    /** Maximum cached {@code LOD 2..4} super-node pages per scope (~20-35 MiB cap during long flight). */
+    static final int MAX_CACHED_PAGES = 512;
 
     private VclodSuperNodePageCache() {
     }

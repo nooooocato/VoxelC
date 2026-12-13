@@ -871,4 +871,56 @@ final class VclodRegionDiskCacheTest {
             assertTrue(anyLod2CardPacked, "LOD 2 super-node entry must retain & pack MacroCard16 Stream-1 proxies");
         }
     }
+
+    @Test
+    void sustainedLongFlightBoundsCleanLod1RamRegionsAndReloadsEvictedRegion(@TempDir Path tempDir) throws Exception {
+        assertTrue(VclodRegionDiskCache.MAX_CLEAN_RAM_REGIONS <= 128,
+                "Clean LOD 1 RAM region cap must stay bounded (<= 128) so long flight never leaks GBs of heap");
+        String scopeId = "sp_long_flight__minecraft:overworld";
+        Path pyramidDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId)).resolve("pyramid_v5");
+        int[] sampleQuads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
+        int[] pal = {0xFFFFFFFF};
+        int totalPages = (VclodRegionDiskCache.MAX_CLEAN_RAM_REGIONS / 2) + 20;
+        try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L,
+                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            for (int px = 0; px < totalPages; px++) {
+                List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> nodes = new java.util.ArrayList<>();
+                // Populate all 4 sibling 8x8 regions inside each 16x16 page (rx = 2*px, 2*px+1; rz = 0, 1).
+                for (int dz = 0; dz < 16; dz += 8) {
+                    for (int dx = 0; dx < 16; dx += 8) {
+                        int cx = (px << 4) + dx;
+                        long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, dz);
+                        nodes.add(new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                                nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                                (short) 64, (short) 79, sampleQuads, new int[0], pal));
+                    }
+                }
+                seedStore.seedLod1PageAndRollupParents(px, 0, px << 4, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+            }
+        }
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.switchWorldScope(scopeId);
+            for (int px = 0; px < totalPages; px++) {
+                cache.updateCameraBounds(px << 4, 0, 12);
+                cache.requestAsyncLod1RegionLoad(px << 1, 0);
+                long deadline = System.nanoTime() + 2_000_000_000L;
+                while (cache.hasPendingAsyncLoads() && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+            }
+            assertTrue(cache.loadedRamRegionCount() <= VclodRegionDiskCache.MAX_CLEAN_RAM_REGIONS + 4,
+                    "Sustained flight must trim clean LOD 1 regions in RAM, got " + cache.loadedRamRegionCount());
+            assertTrue(cache.hasRegionData(0, 0),
+                    "Evicted far region must remain indexed on disk for clean reload on revisit");
+            cache.updateCameraBounds(0, 0, 12);
+            cache.requestAsyncLod1RegionLoad(0, 0);
+            long deadline = System.nanoTime() + 2_000_000_000L;
+            while (!cache.isRegionLoadedInRam(0, 0) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertTrue(cache.isRegionLoadedInRam(0, 0), "Evicted far region must reload cleanly from disk");
+        }
+    }
 }

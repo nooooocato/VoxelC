@@ -211,6 +211,20 @@ final class Band1OpticalConvergenceContractTest {
         // Verify zero off-pixel RWTexture2D reads (only uOutDepth[uint2(px, py)], uOutColor[pixelCoord], uOutDepth[pixelCoord])
         assertFalse(rt.contains("+ 1") && rt.contains("uOutDepth["),
                 "raster_translucent must never issue off-pixel RWTexture2D reads");
+        assertTrue(rt.contains("smoothstep(0.52 * rLive, 0.74 * rLive, waterDist)"),
+                "raster_translucent frontierClamp must complete water convergence well before the L0->L1 chunk seam");
+
+        String v2Types = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(v2Types.contains("FLUID_INSET_METERS") && v2Types.contains("(1.0 / 9.0) + 0.001"),
+                "v2_types.slang fluidInset must match exact MC 26.3 FluidRenderer (8/9 - 0.001 = 0.8878889m) with 0.0m L0-L1 seam");
+
+        String blitVoxel = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(blitVoxel.contains("rayDepth") && blitVoxel.contains("exp(-0.14 * effDepth)"),
+                "blit_voxel macro water must apply slant rayDepth and underwater seabed light attenuation to match L0");
 
         CompiledArtifact rtSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));

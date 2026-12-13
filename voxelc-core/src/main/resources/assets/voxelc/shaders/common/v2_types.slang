@@ -169,12 +169,15 @@ public uint unpackQuadTopDrop4(QuadData q)
     return (q.word1 >> 18u) & 0xFu;
 }
 
+// Exact Vanilla MC 26.3 FluidRenderer still water top inset: 1.0 - (8/9 - 0.001) = 1/9 + 0.001 = 0.1121111 m.
+public static const float FLUID_INSET_METERS = (1.0 / 9.0) + 0.001;
+
 [ForceInline]
 public float evalQuadTopDropMeters(QuadData q, uint cellShift)
 {
     let d = unpackQuadTopDrop4(q);
     let hiDrop = float(d << (max(cellShift, 4u) - 4u));
-    let meters = select(cellShift >= 4u, hiDrop, float(d & 7u) + float(d >> 3u) * 0.125);
+    let meters = select(cellShift >= 4u, hiDrop, float(d & 7u) + float(d >> 3u) * FLUID_INSET_METERS);
     return select(cellShift != 0u, meters, 0.0);
 }
 

@@ -181,4 +181,38 @@ class VmaRegionArenaGraceEvictionTest {
                     "Evicting nodeShift>0 super-nodes must not emit LOD 0 evictionListener callbacks");
         }
     }
+
+    @Test
+    void superNodeEvictionVersionIgnoresLod0ChurnAndRetentionPrunesDistantOpaqueEmptyMasks() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            long v0 = arena.superNodeEvictionVersion();
+            uploadDummySection(arena, new SectionKey(0, 4, 0), 1L);
+            arena.evictSection(new SectionKey(0, 4, 0));
+            assertEquals(v0, arena.superNodeEvictionVersion(),
+                    "Pure LOD 0 uploads/evictions must NOT advance superNodeEvictionVersion");
+
+            long superKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, 0, 4, 0);
+            arena.uploadSection(SectionUploadPayload.builder(new SectionKey(0, 4, 0), 2L, _ -> true, _ -> 0)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0).build());
+            assertTrue(arena.evictNode(superKey));
+            assertTrue(arena.superNodeEvictionVersion() > v0,
+                    "Evicting a nodeShift>0 super-node must advance superNodeEvictionVersion");
+
+            // Record distant solid underground opaque-empty masks (e.g. from flying 200 chunks away).
+            for (int cx = 100; cx < 140; cx++) {
+                arena.recordEmptySection(new SectionKey(cx, 0, 0), (short) 0);
+            }
+            arena.recordEmptySection(new SectionKey(1, 0, 0), (short) 0);
+            assertEquals(41, arena.opaqueEmptyCount());
+
+            arena.evictOutOfRetentionWithGrace(
+                    32, 32, 32, 16, 100L, 60L,
+                    _ -> true,
+                    k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())));
+            assertEquals(1, arena.opaqueEmptyCount(),
+                    "Retention sweep must prune distant opaqueEmptyIndex entries so flight never leaks RAM/CPU");
+        }
+    }
 }

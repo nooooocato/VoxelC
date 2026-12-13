@@ -544,4 +544,78 @@ final class RadialHorizonQuadtreeStreamerTest {
                     "After Tier-A promotion, resident LOD 1/2 MacroCard16 tiles must refresh to sprite-local span 1.0");
         }
     }
+
+    @Test
+    void lod4PayloadSplitsAtomicallyOverFirstLod0ChunkWithZeroBlankFrames(@TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_radial_zero_hole__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, 0, 0);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 96.0f, 192.0f, 320.0f, 512.0f};
+            long frame = 1L;
+
+            // 1. Cold world join while camera is far enough (camRx=3) that LOD 1 region (0,0) stays cold on disk,
+            //    yet page (0,0) is within horizon so LOD 4 payload populates first.
+            for (int step = 0; step < 15; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        400.0, 400.0, 0, 40, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+                if (arena.findNodeSlot(PackedNodeKey.fromSection(4, 0, 4, 0)) >= 0) {
+                    break;
+                }
+            }
+            assertTrue(arena.findNodeSlot(PackedNodeKey.fromSection(4, 0, 4, 0)) >= 0,
+                    "Expected initial LOD 4 payload covering page (0,0)");
+            assertFalse(cache.isRegionLoadedInRam(0, 0),
+                    "LOD 1 region (0,0) must still be cold on disk before LOD 0 arrives");
+
+            // 2. First single LOD 0 section uploads at (0, 4, 0) while camera stands near spawn (8, 8).
+            byte[] quadBytes = new byte[8];
+            ByteBuffer.wrap(quadBytes).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(SAMPLE_QUADS[0]).putInt(SAMPLE_QUADS[1]);
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(0, 4, 0), frame++, _ -> true, _ -> 0)
+                    .lodLevel(0)
+                    .voxelQuads(ByteBuffer.wrap(quadBytes).order(ByteOrder.LITTLE_ENDIAN), 1)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
+                    .build());
+
+            // 3. Pump streamer through cold LOD 1 load + atomic handover: surrounding sibling chunks in page (0,0)
+            //    must NEVER drop to blank (0 coverage) on ANY intermediate frame!
+            VclodHorizonStreamer.LiveChunkLoadedPredicate liveAtOrigin = (cx, cz) -> cx == 0 && cz == 0;
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, liveAtOrigin,
+                        8.0, 8.0, 4, 32, 4, frame++, 8, 4L * 1024L * 1024L);
+                Map<Long, Integer> cov = collectChunkCoverageCounts(arena, 0, 15, 0, 15);
+                for (int cz = 0; cz < 16; cz += 4) {
+                    for (int cx = 0; cx < 16; cx += 4) {
+                        int c = cov.getOrDefault(VclodRegionDiskCache.packRegionKey(cx, cz), 0);
+                        assertTrue(c >= 1,
+                                "Step " + step + ": chunk (" + cx + "," + cz
+                                        + ") dropped to blank hole during LOD 4 -> LOD 1 payload handover!");
+                    }
+                }
+                waitForAsyncLoads(cache);
+            }
+            // Once settled, zero super-node overlaps (0,0), (0,4,0) stays LOD 0, and exact 1x coverage holds.
+            assertExactSingleCoverage(arena, 0, 15, 0, 15, 16, "Post-handover page (0,0)");
+            assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(0, 4, 0)));
+
+            // 4. Unloading live chunk (0,0) downgrades stale LOD 0 slot (0,4,0) cleanly to LOD 1!
+            streamer.onLiveChunkUnloaded(0, 0);
+            for (int step = 0; step < 10; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 4, 32, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            int downgradedSlot = arena.findSectionSlot(0, 4, 0);
+            assertTrue(downgradedSlot >= 0, "Unloaded chunk (0,4,0) must stay covered by LOD 1");
+            assertEquals(1, arena.sectionLodAtSlot(downgradedSlot),
+                    "Unloaded live chunk (0,4,0) must downgrade from LOD 0 to LOD 1 without leaving stale LOD 0");
+        }
+    }
 }

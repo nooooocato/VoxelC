@@ -108,6 +108,34 @@ final class SectionSlotIndex {
         size = 0;
     }
 
+    /** Removes entries farther than {@code maxDist} and shrinks backing arrays to prevent long-flight leaks. */
+    int pruneOutsideChebyshev(VmaRegionArena.SectionCoordToInt distFn, int maxDist) {
+        if (size == 0) {
+            return 0;
+        }
+        int removed = 0;
+        int i = 0;
+        while (i < keys.length) {
+            long k = keys[i];
+            if (k != EMPTY && PackedNodeKey.nodeShift(k) == 0
+                    && distFn.applyAsInt(PackedNodeKey.nx(k), PackedNodeKey.ny(k), PackedNodeKey.nz(k)) > maxDist) {
+                shiftDelete(i);
+                size--;
+                removed++;
+                continue; // Re-inspect slot i since shiftDelete may have moved a successor into i.
+            }
+            i++;
+        }
+        if (keys.length > 8192 && size < (keys.length >>> 3)) {
+            int targetCap = 4096;
+            while (targetCap < size * 4) {
+                targetCap <<= 1;
+            }
+            rehash(targetCap);
+        }
+        return removed;
+    }
+
     void stampValuesIntoWindow(
             int winMinX, int winMinY, int winMinZ, int dimXz, int dimY,
             int targetValueMatch, int[] outWindow, int stampValue) {

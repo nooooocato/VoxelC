@@ -58,7 +58,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Bounded exit flush budget ({@code 200 ms}, leaving margin inside the {@code 250 ms} FR-3 gate). */
     public static final long MAX_CLOSE_FLUSH_NANOS = 200_000_000L;
 
-    private static final int MAX_CLEAN_RAM_REGIONS = 1024;
+    /** Bounded clean {@code 8×8} LOD 1 region RAM cache (~100–150 MiB max during infinite flight). */
+    static final int MAX_CLEAN_RAM_REGIONS = 96;
     private static final int MAX_ASYNC_DUE_FLUSH_PER_SWEEP = 8;
     private static final int MAX_RECENT_LOADED_QUEUE = 1024;
     private static final int WARM_QUIESCENT_MIN_DIRTY_BYTES = 128 * 1024;
@@ -635,6 +636,16 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 evictedDirtyRegions.incrementAndGet();
             }
         }
+    }
+
+    public int loadedRamRegionCount() {
+        int count = 0;
+        for (RegionRamState reg : activeScope.regions.values()) {
+            if (reg.loadedFromDisk) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public boolean hasAnyKnownRegions() {
@@ -1708,7 +1719,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             int db = Math.max(Math.abs(b.regionX - camRx), Math.abs(b.regionZ - camRz));
             return Integer.compare(db, da);
         });
-        int toEvict = Math.min(candidates.size(), Math.max(excess, 32));
+        int toEvict = Math.min(candidates.size(), Math.max(excess, 16));
         for (int i = 0; i < toEvict && scope.regions.size() > MAX_CLEAN_RAM_REGIONS; i++) {
             RegionRamState victim = candidates.get(i);
             if (!victim.dirty && victim.loadedFromDisk && !victim.loadQueued.get()) {

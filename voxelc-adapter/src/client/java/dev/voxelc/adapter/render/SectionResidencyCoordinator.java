@@ -453,7 +453,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         boolean teleported = lastRetentionCamSecX == Integer.MIN_VALUE
-                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 4;
+                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 16;
         if (!teleported && (frameIndex % 30L) != 0L) {
             return;
         }
@@ -474,9 +474,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 maxLod0Dist,
                 frameIndex,
                 VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                key -> SectionFrustumCuller.intersectsSection(
-                        frustumPlanes, key.sx(), key.sy(), key.sz(), camX, camY, camZ),
-                key -> SectionUploadController.chebyshevDistXz(key, camSecX, camSecZ));
+                (sx, sy, sz) -> SectionFrustumCuller.intersectsSection(
+                        frustumPlanes, sx, sy, sz, camX, camY, camZ),
+                (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
         if (evicted > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;

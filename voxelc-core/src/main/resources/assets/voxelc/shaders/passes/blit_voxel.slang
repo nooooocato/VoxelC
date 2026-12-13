@@ -378,16 +378,19 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
             let byteA = uint(biomeRgba.a * 255.0 + 0.5);
             let d4 = float(byteA >> 4u);
             let effDepth = d4 + d4 * d4 * 0.0625;
-            let seabedAtten = exp(-0.22 * effDepth);
+            let distSqW = dot(camRelPos, camRelPos);
+            let invSinElev = rcp(clamp(abs(camRelPos.y) * rsqrt(max(distSqW, 1.0e-6)), 0.24, 1.0));
+            let rayDepth = effDepth * invSinElev;
+            let seabedAtten = exp(-0.22 * rayDepth) * exp(-0.14 * effDepth);
             let seabedLuma = float(byteA & 0xFu) * (1.0 / 15.0);
             let hue2 = unpackQuadMacroPorosityAo2(q);
             let hueRgb = select(
                 hue2 == 0u,
-                float3(1.0, 0.96, 0.86),
-                select(hue2 == 1u, float3(0.84, 0.94, 0.78), select(hue2 == 2u, float3(0.86, 0.88, 0.92), float3(0.76, 0.78, 0.84))));
+                float3(0.96, 0.94, 0.88),
+                select(hue2 == 1u, float3(0.86, 0.93, 0.84), select(hue2 == 2u, float3(0.86, 0.89, 0.93), float3(0.80, 0.83, 0.88))));
             let texLuma = max(dot(albedo, float3(0.2126, 0.7152, 0.0722)), 0.20);
             let tinted = albedo * biomeRgba.rgb;
-            let beerLambert = 0.74 * tinted + (0.26 * seabedAtten) * seabedLuma * hueRgb * (texLuma * 1.38);
+            let beerLambert = 0.74 * tinted + (0.26 * seabedAtten) * seabedLuma * hueRgb * (texLuma * 0.92);
             albedo = select(isMacroWater, beerLambert, tinted);
         }
     }

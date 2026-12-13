@@ -1063,6 +1063,8 @@ final class ArenaResidentTracker {
             int outOfFrustumRetentionDist,
             Predicate<VmaRegionArena.SectionKey> inFrustumFn,
             ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
+        VmaRegionArena.SectionCoordToInt primDist =
+                (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(sx, sy, sz));
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
             long packed = activePackedPosLod[i];
@@ -1070,7 +1072,7 @@ final class ArenaResidentTracker {
             int oy = unpackY(packed);
             int oz = unpackZ(packed);
             VmaRegionArena.SectionKey key = new VmaRegionArena.SectionKey(ox, oy, oz);
-            int dist = computeNodeChebyshevDist(activeNodeKeys[i], ox, oy, oz, key, chebyshevDistFn);
+            int dist = computeNodeChebyshevDist(activeNodeKeys[i], ox, oy, oz, primDist);
             if (!ArenaEvictionHelper.shouldRetain(
                     inFrustumFn.test(key), dist, maxFrustumDist, outOfFrustumRetentionDist)) {
                 count = appendEvictionSlot(count, activeSlots[i]);
@@ -1101,10 +1103,28 @@ final class ArenaResidentTracker {
             long outOfFrustumGraceFrames,
             Predicate<VmaRegionArena.SectionKey> inFrustumFn,
             ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
+        return collectOutOfRetentionWithGraceSlots(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
+                currentFrame, outOfFrustumGraceFrames,
+                (sx, sy, sz) -> inFrustumFn.test(new VmaRegionArena.SectionKey(sx, sy, sz)),
+                (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(sx, sy, sz)));
+    }
+
+    /** Zero-allocation primitive retention sweep plus distant {@code opaqueEmptyIndex} pruning. */
+    int collectOutOfRetentionWithGraceSlots(
+            int maxFrustumDist,
+            int outOfFrustumRetentionDist,
+            int minRetentionFloorDist,
+            int maxLod0Dist,
+            long currentFrame,
+            long outOfFrustumGraceFrames,
+            VmaRegionArena.SectionCoordPredicate inFrustumFn,
+            VmaRegionArena.SectionCoordToInt chebyshevDistFn) {
         int effectiveRetentionDist = Math.min(
                 maxFrustumDist,
                 Math.max(outOfFrustumRetentionDist, Math.max(0, minRetentionFloorDist)));
         int effectiveMaxLod0Dist = maxLod0Dist > 0 ? Math.min(maxFrustumDist, maxLod0Dist) : maxFrustumDist;
+        opaqueEmptyIndex.pruneOutsideChebyshev(chebyshevDistFn, effectiveMaxLod0Dist + 4);
         int curFrame32 = (int) currentFrame;
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
@@ -1112,22 +1132,21 @@ final class ArenaResidentTracker {
             int ox = unpackX(packed);
             int oy = unpackY(packed);
             int oz = unpackZ(packed);
-            VmaRegionArena.SectionKey key = new VmaRegionArena.SectionKey(ox, oy, oz);
-            int dist = computeNodeChebyshevDist(activeNodeKeys[i], ox, oy, oz, key, chebyshevDistFn);
+            int dist = computeNodeChebyshevDist(activeNodeKeys[i], ox, oy, oz, chebyshevDistFn);
             if (dist > maxFrustumDist) {
                 count = appendEvictionSlot(count, activeSlots[i]);
                 continue;
             }
             long idleFrames = Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[i]);
             if (unpackLod(packed) == 0 && dist > effectiveMaxLod0Dist
-                    && (!inFrustumFn.test(key) || idleFrames >= outOfFrustumGraceFrames)) {
+                    && (!inFrustumFn.test(ox, oy, oz) || idleFrames >= outOfFrustumGraceFrames)) {
                 count = appendEvictionSlot(count, activeSlots[i]);
                 continue;
             }
             if (dist <= effectiveRetentionDist) {
                 continue;
             }
-            if (!inFrustumFn.test(key) && idleFrames >= outOfFrustumGraceFrames) {
+            if (!inFrustumFn.test(ox, oy, oz) && idleFrames >= outOfFrustumGraceFrames) {
                 count = appendEvictionSlot(count, activeSlots[i]);
             }
         }
@@ -1136,17 +1155,16 @@ final class ArenaResidentTracker {
 
     private static int computeNodeChebyshevDist(
             long nodeKey, int ox, int oy, int oz,
-            VmaRegionArena.SectionKey originKey,
-            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
-        int dist = chebyshevDistFn.applyAsInt(originKey);
+            VmaRegionArena.SectionCoordToInt chebyshevDistFn) {
+        int dist = chebyshevDistFn.applyAsInt(ox, oy, oz);
         int nodeShift = PackedNodeKey.nodeShift(nodeKey);
         if (nodeShift <= 0) {
             return dist;
         }
         int e = (1 << nodeShift) - 1;
-        int d10 = chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(ox + e, oy, oz));
-        int d01 = chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(ox, oy, oz + e));
-        int d11 = chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(ox + e, oy, oz + e));
+        int d10 = chebyshevDistFn.applyAsInt(ox + e, oy, oz);
+        int d01 = chebyshevDistFn.applyAsInt(ox, oy, oz + e);
+        int d11 = chebyshevDistFn.applyAsInt(ox + e, oy, oz + e);
         return Math.min(Math.min(dist, d10), Math.min(d01, d11));
     }
 

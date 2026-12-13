@@ -835,9 +835,11 @@ final class ClipmapLodAndDownsamplerTest {
             assertEquals(QuadDirection.UP, q.direction());
             assertEquals(16 >> lod, q.width());
             assertEquals(16 >> lod, q.height());
-            assertEquals(QuadData.packTopDrop4(1, true), q.topDrop4(), "LOD " + lod + " water topDrop4 must drop 1.125m");
-            double worldY = 48.0 + (q.y() + 1) * (1 << lod) - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? 0.125 : 0.0));
-            assertEquals(62.875, worldY, 1e-6, "LOD " + lod + " water surface must equal exact 62.875m");
+            assertEquals(QuadData.packTopDrop4(1, true), q.topDrop4(), "LOD " + lod + " water topDrop4 must drop 1 + fluidInset");
+            double worldY = 48.0 + (q.y() + 1) * (1 << lod)
+                    - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0));
+            assertEquals(62.0 + (1.0 - QuadData.FLUID_SURFACE_INSET_METERS), worldY, 1e-5,
+                    "LOD " + lod + " water surface must match Vanilla MC 26.3 water level 62.887889m");
             int hue2 = QuadData.unpackMacroPorosityAo2(sec.packedVoxelQuads()[waterQuadIdx * 2 + 1]);
             assertTrue(hue2 >= 0 && hue2 <= 3, "LOD " + lod + " ocean packs 2-bit seabed hue in [0..3]");
             assertEquals(15, QuadData.unpackMacroSky4(sec.packedVoxelQuads()[waterQuadIdx * 2]));

@@ -156,6 +156,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final int[] clockVictimScratch = new int[MAX_EVICTIONS_PER_ALLOC];
     private java.util.function.Consumer<SectionKey> evictionListener;
     private long currentFrameIndex;
+    private long superNodeEvictionVersion;
     private int pausedPoolsMask;
     private int logicalVoxelQuads;
     private int logicalGeneralQuads;
@@ -1621,6 +1622,9 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     lightGridSlot, retireBiomeSlot,
                     currentFrameIndex);
         }
+        if (PackedNodeKey.nodeShift(evictedNodeKey) > 0) {
+            superNodeEvictionVersion++;
+        }
         java.util.function.Consumer<SectionKey> listener = evictionListener;
         if (listener != null && PackedNodeKey.nodeShift(evictedNodeKey) == 0) {
             listener.accept(new SectionKey(sx, sy, sz));
@@ -1640,6 +1644,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public void touchSectionSlots(int[] slots, int count, long frameIndex) { tracker.touchSectionSlots(slots, count, frameIndex); }
     public long slotLastUsedFrame(int slot) { return tracker.slotLastUsedFrame(slot); }
     public long mutationVersion() { return tracker.mutationVersion(); }
+    /** Monotonic counter incremented ONLY when a {@code nodeShift > 0} super-node is evicted. */
+    public long superNodeEvictionVersion() { return superNodeEvictionVersion; }
 
     public boolean applyMutationDeltasToWindow(
             long fromVersionExclusive, int winMinX, int winMinY, int winMinZ,
@@ -1661,6 +1667,16 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist, int maxLod0Dist,
             long currentFrame, long outOfFrustumGraceFrames,
             Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn) {
+        return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
+                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
+    }
+
+    /** Zero-allocation primitive retention eviction sweep (avoids per-section {@link SectionKey} boxing). */
+    public int evictOutOfRetentionWithGrace(
+            int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist, int maxLod0Dist,
+            long currentFrame, long outOfFrustumGraceFrames,
+            SectionCoordPredicate inFrustumFn, SectionCoordToInt chebyshevDistFn) {
         return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
                 maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
                 currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
@@ -1781,6 +1797,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         logicalVoxelQuads = 0;
         logicalGeneralQuads = 0;
         pausedPoolsMask = 0;
+        superNodeEvictionVersion = 0L;
     }
 
     @Override

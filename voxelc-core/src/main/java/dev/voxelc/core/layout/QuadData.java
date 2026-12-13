@@ -67,8 +67,10 @@ public record QuadData(
     public static final int TOP_DROP4_SHIFT = 18;
     /** 4-bit mask for {@code topDrop4}. */
     public static final int TOP_DROP4_MASK = 0xF;
-    /** {@code word1} bit 21: fluid surface inset flag ({@code -0.125m} aligning sea level to {@code 62.875m}). */
+    /** {@code word1} bit 21: fluid surface inset flag (matches Vanilla MC 26.3 {@code FluidRenderer} {@code 8/9 - 0.001 = 0.8878889 m}). */
     public static final int FLAG_FLUID_INSET = 1 << 21;
+    /** Exact vertical inset from block top for still water surfaces ({@code 1/9 + 0.001 = 0.1121111 m}). */
+    public static final float FLUID_SURFACE_INSET_METERS = (1.0f / 9.0f) + 0.001f;
     /** {@code word1[23:22]} shift for 2-bit macro canopy porosity AO ({@code LOD >= 1}). */
     public static final int POROSITY_AO2_SHIFT = 22;
     /** 2-bit mask for macro canopy {@code porosityAo2}. */

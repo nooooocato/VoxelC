@@ -241,7 +241,7 @@ final class VclodV5CodecTest {
         if (cellShift >= 4) {
             return (float) ((topDrop4 & 0xF) << (cellShift - 4));
         }
-        return (float) (topDrop4 & 7) + ((topDrop4 >>> 3) & 1) * 0.125f;
+        return (float) (topDrop4 & 7) + ((topDrop4 >>> 3) & 1) * QuadData.FLUID_SURFACE_INSET_METERS;
     }
 
     private static BlockStateDescriptorTable terrainAndWaterDescriptors() {
@@ -336,13 +336,13 @@ final class VclodV5CodecTest {
         }
 
         // 2. Full 8x8 chunk (128 m) ocean water at sea level Y=62 (sy=3, ly=14 -> odd cy=7)
-        // AND mountain lake Y=128 (sy=8, ly=0 -> even cy=0) MUST stay at exact Vanilla water level
-        // (Y + 0.875 m) across LOD 1 -> LOD 2 -> LOD 3 (0.0 m gap!) and cull horizontal water side faces!
+        // AND mountain lake Y=128 (sy=8, ly=0 -> even cy=0) MUST stay at exact Vanilla MC 26.3 water level
+        // (Y + 8/9 - 0.001 = Y + 0.8878889 m) across LOD 1 -> LOD 2 -> LOD 3 (0.0 m gap!) and cull horizontal water side faces!
         int[][] waterCases = {{3, 14}, {8, 0}};
         for (int[] wc : waterCases) {
             int sy = wc[0];
             int ly = wc[1];
-            float expectedWaterTopY = (sy << 4) + ly + 0.875f;
+            float expectedWaterTopY = (sy << 4) + ly + (1.0f - QuadData.FLUID_SURFACE_INSET_METERS);
             List<VclodV5Codec.PageNodeEntry> lod1 = buildFlatLod1TileNxN(table, sy, ly, 3, 3, 8);
             assertEquals(expectedWaterTopY, maxUpWorldY(lod1.get(0), 1), 1e-4f, "LOD 1 water topY mismatch");
 

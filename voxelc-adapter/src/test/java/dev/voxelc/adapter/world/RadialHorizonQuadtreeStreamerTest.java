@@ -889,4 +889,57 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertTrue(countNodesAtShift(arena, 2) > 0, "East quadrant must coarsen to LOD 2 super-nodes after flush");
         }
     }
+
+    @Test
+    void pendingParentRollupFenceBlocksCoarseningIntoStaleSuperNodeUntilRollupCompletes(@TempDir Path tempDir)
+            throws Exception {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            for (int cz = 0; cz < 16; cz++) {
+                for (int cx = 0; cx < 16; cx++) {
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), 1L);
+                }
+            }
+            cache.flushAllSync();
+            assertFalse(cache.isPageRollupPending(0, 0),
+                    "Completed flushAllSync must clear pendingParentRollupPages fence");
+
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 160.0f, 400.0f, 800.0f, 2048.0f};
+            long frame = 1L;
+            // Start at page center (128, 128) so all 16 tiles in page (0,0) are inside R_1=160m and refine to LOD 1.
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        128.0, 128.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 0, 15, 0, 15, 16, "Page (0,0) resident at LOD 1");
+            assertEquals(0, countNodesAtShift(arena, 2), "All tiles inside R_1 must be LOD 1");
+
+            // Simulate an incomplete LOD 2..4 parent rollup fence on page (0,0) and fly past R_1 + 32 m.
+            cache.setPageRollupPendingForTest(0, 0, true);
+            for (int step = 0; step < 20; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        512.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertEquals(0, countNodesAtShift(arena, 2),
+                    "Pending parent rollup fence must block LOD 1 -> LOD 2 coarsening into stale super-nodes");
+            assertExactSingleCoverage(arena, 0, 15, 0, 15, 16,
+                    "Resident LOD 1 must remain intact while parent rollup is pending");
+
+            // Clear fence once rollup completes -> coarsening proceeds cleanly to LOD 2/3 with zero holes!
+            cache.setPageRollupPendingForTest(0, 0, false);
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        512.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(countNodesAtShift(arena, 2) > 0 || countNodesAtShift(arena, 3) > 0,
+                    "Clearing rollup fence must immediately allow clean super-node coarsening");
+            assertExactSingleCoverage(arena, 0, 15, 0, 15, 16,
+                    "Post-rollup coarsening must preserve 100% single coverage");
+        }
+    }
 }

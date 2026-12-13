@@ -344,32 +344,36 @@ final class VclodRegionDiskCacheTest {
                     "Pure-Java LZ4 byte loops must be removed from voxelc-core VclodCodec: " + m.getName());
         }
 
-        // (b) 2-deque VclodAsyncIoWorker: LoadDeque must strictly preempt QuiescentFlushDeque!
-        try (VclodAsyncIoWorker worker = new VclodAsyncIoWorker()) {
-            CountDownLatch gateEntered = new CountDownLatch(1);
-            CountDownLatch releaseGate = new CountDownLatch(1);
-            List<String> order = new CopyOnWriteArrayList<>();
-            CountDownLatch allDone = new CountDownLatch(4);
+        // (b) Dual-pool VclodAsyncIoWorker: concurrent reads must NOT be blocked by a slow writer flush!
+        try (VclodAsyncIoWorker worker = new VclodAsyncIoWorker(2)) {
+            CountDownLatch flushStarted = new CountDownLatch(1);
+            CountDownLatch releaseFlush = new CountDownLatch(1);
+            CountDownLatch readsDone = new CountDownLatch(2);
+            List<String> events = new CopyOnWriteArrayList<>();
 
-            worker.submitLoad(() -> {
-                gateEntered.countDown();
+            worker.submitFlush(() -> {
+                flushStarted.countDown();
                 try {
-                    releaseGate.await(3, TimeUnit.SECONDS);
+                    releaseFlush.await(3, TimeUnit.SECONDS);
                 } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                 }
+                events.add("flush-done");
             });
-            assertTrue(gateEntered.await(2, TimeUnit.SECONDS));
+            assertTrue(flushStarted.await(2, TimeUnit.SECONDS));
 
-            worker.submitFlush(() -> { order.add("flush-1"); allDone.countDown(); });
-            worker.submitFlush(() -> { order.add("flush-2"); allDone.countDown(); });
-            worker.submitLoad(() -> { order.add("load-1"); allDone.countDown(); });
-            worker.submitLoad(() -> { order.add("load-2"); allDone.countDown(); });
+            // While the writer thread is stalled inside a flush, both read tasks must finish immediately!
+            worker.submitLoad(() -> { events.add("load-1"); readsDone.countDown(); });
+            worker.submitLoad(() -> { events.add("load-2"); readsDone.countDown(); });
+            assertTrue(readsDone.await(2, TimeUnit.SECONDS),
+                    "Read pool must execute concurrently without being blocked by an active writer flush");
+            assertFalse(events.contains("flush-done"),
+                    "Reads must finish while the writer flush is still blocked");
 
-            releaseGate.countDown();
-            assertTrue(allDone.await(3, TimeUnit.SECONDS));
-            assertEquals(List.of("load-1", "load-2", "flush-1", "flush-2"), order,
-                    "LoadDeque must strictly preempt pending QuiescentFlushDeque tasks");
+            releaseFlush.countDown();
+            assertTrue(worker.drainPendingSync(TimeUnit.SECONDS.toNanos(3)),
+                    "drainPendingSync must wait for both reader and writer pools");
+            assertTrue(events.contains("flush-done"));
         }
 
         // (c) Quiescent RD+2 flush + MC lz4-java compression (>50% shrink on repetitive quads) + no 8 MiB/min throttle!
@@ -921,6 +925,93 @@ final class VclodRegionDiskCacheTest {
                 Thread.onSpinWait();
             }
             assertTrue(cache.isRegionLoadedInRam(0, 0), "Evicted far region must reload cleanly from disk");
+        }
+    }
+
+    @Test
+    void concurrentReadersSurviveSingleWriterOverwritesAndLiveSegmentCompaction(@TempDir Path tempDir)
+            throws Exception {
+        Path pyramidDir = tempDir.resolve("pyramid_v5");
+        int[] pal = {0xFFFFFFFF};
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                pyramidDir, 64L * 1024L,
+                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            int pageCount = 8;
+            for (int px = 0; px < pageCount; px++) {
+                int[] quads = {(2 << 20) | (3 << 16) | (3 << 12), 1 + px};
+                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, px << 4, 4, 0);
+                var entry = new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                        nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                        (short) 64, (short) 79, quads, new int[0], pal);
+                assertTrue(store.seedLod1PageAndRollupParentsUnbounded(
+                        px, 0, List.of(entry), VclodCodec.IDENTITY_KEY_LOOKUP, () -> false) >= 1);
+            }
+
+            java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicInteger totalReads = new java.util.concurrent.atomic.AtomicInteger(0);
+            java.util.concurrent.atomic.AtomicInteger successfulHits = new java.util.concurrent.atomic.AtomicInteger(0);
+
+            Thread[] readers = new Thread[2];
+            for (int r = 0; r < readers.length; r++) {
+                final int readerIdx = r;
+                readers[r] = new Thread(() -> {
+                    VclodPyramidDiskStore.ReaderScratch scratch = new VclodPyramidDiskStore.ReaderScratch();
+                    int iter = 0;
+                    while (running.get() && failure.get() == null) {
+                        int px = (iter + readerIdx) % pageCount;
+                        int lod = 1 + (iter % 4);
+                        try {
+                            boolean ok = store.loadPageConcurrent(
+                                    lod, px, 0, VclodCodec.IDENTITY_ID_RESOLVER, null, false, scratch);
+                            totalReads.incrementAndGet();
+                            if (ok) {
+                                if (!scratch.outcome().hit() || scratch.decoded().decodedEntryCount() <= 0) {
+                                    failure.compareAndSet(null, new AssertionError(
+                                            "Corrupt concurrent read outcome at lod=" + lod + " px=" + px));
+                                    return;
+                                }
+                                successfulHits.incrementAndGet();
+                            }
+                        } catch (Throwable t) {
+                            failure.compareAndSet(null, t);
+                            return;
+                        }
+                        iter++;
+                    }
+                }, "test-pyramid-reader-" + r);
+                readers[r].start();
+            }
+
+            // Single writer overwrites pages with new quads and repeatedly compacts & reclaims quiesced segments.
+            long epoch = 1L;
+            for (int round = 0; round < 16 && failure.get() == null; round++) {
+                int px = round % pageCount;
+                int[] updatedQuads = {(2 << 20) | (3 << 16) | (3 << 12), 100 + round};
+                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, px << 4, 4, 0);
+                var entry = new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                        nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                        (short) 64, (short) 79, updatedQuads, new int[0], pal);
+                store.seedLod1PageAndRollupParentsUnbounded(
+                        px, 0, List.of(entry), VclodCodec.IDENTITY_KEY_LOOKUP, () -> false);
+                store.advanceRenderEpoch(epoch);
+                if (round % 3 == 2) {
+                    store.compactIfFragmented(true);
+                }
+                store.acknowledgeRenderEpoch(epoch);
+                store.reclaimQuiescedSegmentsOnIoThread();
+                epoch++;
+            }
+
+            running.set(false);
+            for (Thread reader : readers) {
+                reader.join(3000L);
+                assertFalse(reader.isAlive(), "Concurrent reader thread must terminate cleanly");
+            }
+            assertNull(failure.get(), () -> "Concurrent read failure: " + failure.get());
+            assertTrue(totalReads.get() > 50, "Expected concurrent reads to execute during writes/compaction");
+            assertEquals(totalReads.get(), successfulHits.get(),
+                    "Compaction retry in loadPageConcurrent must prevent spurious cache misses");
         }
     }
 }

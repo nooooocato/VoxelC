@@ -6,6 +6,8 @@ import dev.voxelc.core.lod.VclodV5Codec;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -53,6 +55,31 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private static final LZ4Compressor LIVE_FAST_COMPRESSOR = LZ4.fastCompressor();
     private static final long COMPACT_MIN_DEAD_BYTES = 8L * 1024L * 1024L;
     private static final long COMPACT_DEAD_PERCENT_THRESHOLD = 35L;
+
+    /** Per-thread reusable off-heap scratch buffers enabling lock-free concurrent page reads. */
+    public static final class ReaderScratch {
+        private ByteBuffer decompressedRaw = ByteBuffer.allocateDirect(131_072).order(ByteOrder.LITTLE_ENDIAN);
+        private final VclodV5Codec.OffHeapPageDecodeScratch decoded =
+                new VclodV5Codec.OffHeapPageDecodeScratch(131_072, 131_072);
+        private final MutablePageLoadOutcome outcome = new MutablePageLoadOutcome();
+
+        public VclodV5Codec.OffHeapPageDecodeScratch decoded() {
+            return decoded;
+        }
+
+        public MutablePageLoadOutcome outcome() {
+            return outcome;
+        }
+
+        ByteBuffer ensureDecompressedCapacity(int needed) {
+            if (decompressedRaw.capacity() < needed) {
+                decompressedRaw = ByteBuffer.allocateDirect(Math.max(needed, decompressedRaw.capacity() * 2))
+                        .order(ByteOrder.LITTLE_ENDIAN);
+            }
+            decompressedRaw.clear();
+            return decompressedRaw;
+        }
+    }
 
     /** Reusable mutable load outcome avoiding per-tile record allocations on hot Band-2 IO reads. */
     public static final class MutablePageLoadOutcome {
@@ -164,37 +191,55 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final long expectedOpticalPolicyHash;
     private final Object ioOwnerLock = new Object();
 
-    // Reusable off-heap cached IO scratch buffers (owned by single IO thread; 0 B Java heap per tile load).
+    // Reusable off-heap cached IO scratch buffers (writer + legacy single-thread load API).
     private final VclodCodec.ReusableByteBuffer encodeRawScratch = new VclodCodec.ReusableByteBuffer(65_536);
     private ByteBuffer compressedScratch = ByteBuffer.allocateDirect(65_536).order(ByteOrder.LITTLE_ENDIAN);
     private ByteBuffer decompressedRawScratch = ByteBuffer.allocateDirect(131_072).order(ByteOrder.LITTLE_ENDIAN);
     private final VclodV5Codec.OffHeapPageDecodeScratch decodedOffHeapScratch =
             new VclodV5Codec.OffHeapPageDecodeScratch(131_072, 131_072);
 
+    /**
+     * Wait-free single-writer multi-reader primitive long-to-PageLocation hash table (0 B heap allocation
+     * on concurrent lookups). Mutations occur strictly under {@code ioOwnerLock}; rehashes and clears
+     * publish a fresh immutable {@link Table} reference atomically without mutating in-flight reader tables.
+     */
     private static final class PrimitivePageDirectory {
         private static final long EMPTY_KEY = Long.MIN_VALUE;
-        private long[] keys;
-        private PageLocation[] values;
-        private int mask;
-        private int size;
+        private static final VarHandle LONG_ARRAY_VH = MethodHandles.arrayElementVarHandle(long[].class);
+        private static final VarHandle OBJ_ARRAY_VH = MethodHandles.arrayElementVarHandle(PageLocation[].class);
+
+        private static final class Table {
+            final long[] keys;
+            final PageLocation[] values;
+            final int mask;
+
+            Table(int capPow2) {
+                this.keys = new long[capPow2];
+                java.util.Arrays.fill(this.keys, EMPTY_KEY);
+                this.values = new PageLocation[capPow2];
+                this.mask = capPow2 - 1;
+            }
+        }
+
+        private volatile Table table;
+        private volatile int size;
+        private int usedSlots;
 
         PrimitivePageDirectory(int initialCapPow2) {
             int cap = Integer.highestOneBit(Math.max(16, initialCapPow2 - 1)) << 1;
-            this.keys = new long[cap];
-            java.util.Arrays.fill(this.keys, EMPTY_KEY);
-            this.values = new PageLocation[cap];
-            this.mask = cap - 1;
+            this.table = new Table(cap);
         }
 
         PageLocation get(long key) {
-            long[] ks = this.keys;
-            PageLocation[] vs = this.values;
-            int m = this.mask;
+            Table t = this.table;
+            long[] ks = t.keys;
+            PageLocation[] vs = t.values;
+            int m = t.mask;
             int idx = mix(key) & m;
             while (true) {
-                long k = ks[idx];
+                long k = (long) LONG_ARRAY_VH.getAcquire(ks, idx);
                 if (k == key) {
-                    return vs[idx];
+                    return (PageLocation) OBJ_ARRAY_VH.getAcquire(vs, idx);
                 }
                 if (k == EMPTY_KEY) {
                     return null;
@@ -204,55 +249,71 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
 
         PageLocation put(long key, PageLocation val) {
-            if ((size + 1) * 2 >= keys.length) {
-                rehash(keys.length << 1);
+            Table t = this.table;
+            if ((usedSlots + 1) * 2 >= t.keys.length) {
+                int targetCap = (size + 1) * 4 >= t.keys.length ? (t.keys.length << 1) : t.keys.length;
+                rehash(targetCap);
+                t = this.table;
             }
-            int idx = mix(key) & mask;
+            long[] ks = t.keys;
+            PageLocation[] vs = t.values;
+            int m = t.mask;
+            int idx = mix(key) & m;
             while (true) {
-                long k = keys[idx];
+                long k = ks[idx];
                 if (k == EMPTY_KEY) {
-                    keys[idx] = key;
-                    values[idx] = val;
+                    OBJ_ARRAY_VH.setRelease(vs, idx, val);
+                    LONG_ARRAY_VH.setRelease(ks, idx, key);
+                    usedSlots++;
                     size++;
                     return null;
                 }
                 if (k == key) {
-                    PageLocation prev = values[idx];
-                    values[idx] = val;
+                    PageLocation prev = vs[idx];
+                    OBJ_ARRAY_VH.setRelease(vs, idx, val);
                     if (prev == null && val != null) {
                         size++;
                     }
                     return prev;
                 }
-                idx = (idx + 1) & mask;
+                idx = (idx + 1) & m;
             }
         }
 
         boolean removeIfMatch(long key, PageLocation expected) {
-            int idx = mix(key) & mask;
+            Table t = this.table;
+            long[] ks = t.keys;
+            PageLocation[] vs = t.values;
+            int m = t.mask;
+            int idx = mix(key) & m;
             while (true) {
-                long k = keys[idx];
+                long k = ks[idx];
                 if (k == EMPTY_KEY) {
                     return false;
                 }
                 if (k == key) {
-                    if (values[idx] == expected) {
-                        values[idx] = null;
+                    if (vs[idx] == expected) {
+                        OBJ_ARRAY_VH.setRelease(vs, idx, null);
                         size = Math.max(0, size - 1);
                         return true;
                     }
                     return false;
                 }
-                idx = (idx + 1) & mask;
+                idx = (idx + 1) & m;
             }
         }
 
         void forEachLive(EntryVisitor visitor) {
-            for (int i = 0; i < keys.length; i++) {
-                long k = keys[i];
-                PageLocation v = values[i];
-                if (k != EMPTY_KEY && v != null) {
-                    visitor.accept(k, v);
+            Table t = this.table;
+            long[] ks = t.keys;
+            PageLocation[] vs = t.values;
+            for (int i = 0; i < ks.length; i++) {
+                long k = (long) LONG_ARRAY_VH.getAcquire(ks, i);
+                if (k != EMPTY_KEY) {
+                    PageLocation v = (PageLocation) OBJ_ARRAY_VH.getAcquire(vs, i);
+                    if (v != null) {
+                        visitor.accept(k, v);
+                    }
                 }
             }
         }
@@ -263,9 +324,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
 
         void clear() {
-            java.util.Arrays.fill(keys, EMPTY_KEY);
-            java.util.Arrays.fill(values, null);
-            size = 0;
+            this.table = new Table(16);
+            this.size = 0;
+            this.usedSlots = 0;
         }
 
         int size() {
@@ -273,23 +334,31 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
 
         long[] copyKeys() {
-            long[] out = new long[size];
+            Table t = this.table;
+            long[] ks = t.keys;
+            PageLocation[] vs = t.values;
+            long[] out = new long[Math.max(0, size)];
             int w = 0;
-            for (int i = 0; i < keys.length && w < out.length; i++) {
-                if (keys[i] != EMPTY_KEY && values[i] != null) {
-                    out[w++] = keys[i];
+            for (int i = 0; i < ks.length; i++) {
+                long k = (long) LONG_ARRAY_VH.getAcquire(ks, i);
+                if (k != EMPTY_KEY && OBJ_ARRAY_VH.getAcquire(vs, i) != null) {
+                    if (w == out.length) {
+                        out = java.util.Arrays.copyOf(out, Math.max(16, out.length << 1));
+                    }
+                    out[w++] = k;
                 }
             }
             return w == out.length ? out : java.util.Arrays.copyOf(out, w);
         }
 
         private void rehash(int newCap) {
-            long[] oldK = keys;
-            PageLocation[] oldV = values;
-            long[] nk = new long[newCap];
-            java.util.Arrays.fill(nk, EMPTY_KEY);
-            PageLocation[] nv = new PageLocation[newCap];
-            int nm = newCap - 1;
+            Table old = this.table;
+            long[] oldK = old.keys;
+            PageLocation[] oldV = old.values;
+            Table next = new Table(newCap);
+            long[] nk = next.keys;
+            PageLocation[] nv = next.values;
+            int nm = next.mask;
             int count = 0;
             for (int i = 0; i < oldK.length; i++) {
                 long k = oldK[i];
@@ -304,9 +373,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     count++;
                 }
             }
-            this.keys = nk;
-            this.values = nv;
-            this.mask = nm;
+            this.table = next;
+            this.usedSlots = count;
             this.size = count;
         }
 
@@ -568,9 +636,117 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
     /** Returns a snapshot of all indexed {@code (lod, pageX, pageZ)} packed page keys in this store. */
     public long[] knownPageKeysSnapshot() {
-        synchronized (ioOwnerLock) {
-            return directory.copyKeys();
+        return directory.copyKeys();
+    }
+
+    /**
+     * Lock-free concurrent page load into a caller-owned {@link ReaderScratch}. Reads directly from
+     * immutable appended bytes in the FFM {@code MemorySegment} guarded by per-segment {@code activeReaders}
+     * refcount (zero contention against writer compression, flushing, or segment compaction).
+     */
+    public boolean loadPageConcurrent(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            VclodCodec.MaterialIdResolver idResolver,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean expandGeneralQuads,
+            ReaderScratch scratch) {
+        Objects.requireNonNull(scratch, "scratch");
+        MutablePageLoadOutcome out = scratch.outcome();
+        if (closed) {
+            out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+            return false;
         }
+        long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+        // Retry once if a concurrent compaction retired the old segment right after our directory lookup.
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (closed) {
+                out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+                return false;
+            }
+            PageLocation loc = directory.get(pageKey);
+            if (loc == null) {
+                out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+                return false;
+            }
+            MappedSegment seg = loc.segment;
+            if (seg == null || seg.retired.get()) {
+                continue;
+            }
+            seg.activeReaders.incrementAndGet();
+            if (closed || seg.retired.get() || !seg.arena.scope().isAlive()) {
+                seg.activeReaders.decrementAndGet();
+                continue;
+            }
+            try {
+                return decodePinnedRecordConcurrent(
+                        pageKey, loc, seg, idResolver, uvLookup, expandGeneralQuads, scratch, out);
+            } finally {
+                seg.activeReaders.decrementAndGet();
+            }
+        }
+        out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+        return false;
+    }
+
+    private boolean decodePinnedRecordConcurrent(
+            long pageKey,
+            PageLocation loc,
+            MappedSegment seg,
+            VclodCodec.MaterialIdResolver idResolver,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean expandGeneralQuads,
+            ReaderScratch scratch,
+            MutablePageLoadOutcome out) {
+        long hdrOff = loc.recordOffset + RECORD_PREFIX_BYTES;
+        long sliceBytes = (long) VclodV5Codec.HEADER_BYTES + loc.compressedLen;
+        ByteBuffer recordSlice = seg.segment.asSlice(hdrOff, sliceBytes).asByteBuffer()
+                .order(ByteOrder.LITTLE_ENDIAN);
+        VclodV5Codec.OffHeapPageDecodeScratch decoded = scratch.decoded();
+        VclodV5Codec.MutablePageHeader header = decoded.reusableHeader();
+        VclodV5Codec.parseAndValidateHeaderInto(
+                recordSlice, 0, expectedGeometryEpoch, expectedOpticalPolicyHash, header);
+        if (header.status() == VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH) {
+            synchronized (ioOwnerLock) {
+                indexRemoveIfMatch(pageKey, loc);
+            }
+            totalPagesHardDropped.incrementAndGet();
+            out.set(header.status(), 0, 0, 0, 0);
+            return false;
+        }
+        if (!header.isUsable()) {
+            out.set(header.status(), 0, 0, 0, 0);
+            return false;
+        }
+        if (header.isStale()) {
+            totalPagesSoftServedStale.incrementAndGet();
+        }
+        ByteBuffer decompBuf = scratch.ensureDecompressedCapacity(header.rawLen());
+        LZ4SafeDecompressor decomp = LZ4.safeDecompressor();
+        int actualRaw = decomp.decompress(
+                recordSlice, VclodV5Codec.HEADER_BYTES, loc.compressedLen, decompBuf, 0, header.rawLen());
+        if (actualRaw != header.rawLen()) {
+            out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+            return false;
+        }
+        int actualCrc = VclodV5Codec.computeCrc32(decompBuf, 0, actualRaw, decoded.reusableCrc32());
+        if (actualCrc != header.crc32()) {
+            synchronized (ioOwnerLock) {
+                indexRemoveIfMatch(pageKey, loc);
+            }
+            out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
+            return false;
+        }
+        VclodV5Codec.decodeRawPageIntoOffHeap(
+                decompBuf, 0, actualRaw, header.entryCount(),
+                idResolver, uvLookup, decoded, expandGeneralQuads);
+        out.set(header.status(),
+                decoded.decodedEntryCount(),
+                decoded.voxelQuadBuffer().remaining(),
+                expandGeneralQuads ? decoded.generalQuadBuffer().remaining() : 0,
+                loc.compressedLen);
+        return true;
     }
 
     /**
@@ -821,10 +997,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
     /** Acquires an external Render-Thread read guard on the segment backing {@code (lod, pageX, pageZ)} (or {@code null}). */
     public ReadGuard acquirePageReadGuard(int lodLevel, int pageX, int pageZ) {
-        PageLocation loc;
-        synchronized (ioOwnerLock) {
-            loc = directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
-        }
+        PageLocation loc = directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
         return loc != null ? acquireReadGuard(loc.segment) : null;
     }
 
@@ -1055,19 +1228,15 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
     }
 
-    /** Returns the compressed payload byte size of indexed page {@code (lodLevel, pageX, pageZ)}, or {@code 0}. */
+    /** Wait-free query returning the compressed payload byte size of indexed page {@code (lodLevel, pageX, pageZ)}, or {@code 0}. */
     public int pageCompressedBytes(int lodLevel, int pageX, int pageZ) {
-        synchronized (ioOwnerLock) {
-            PageLocation loc = directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
-            return loc != null ? loc.compressedLen : 0;
-        }
+        PageLocation loc = directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
+        return loc != null ? loc.compressedLen : 0;
     }
 
     /** Wait-free check whether {@code (lodLevel, pageX, pageZ)} is indexed in any live mapped segment. */
     public boolean hasPage(int lodLevel, int pageX, int pageZ) {
-        synchronized (ioOwnerLock) {
-            return directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ)) != null;
-        }
+        return directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ)) != null;
     }
 
     @Override

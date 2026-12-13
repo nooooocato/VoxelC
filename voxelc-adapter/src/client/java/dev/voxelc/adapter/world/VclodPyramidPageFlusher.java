@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,6 +106,9 @@ final class VclodPyramidPageFlusher {
         if (missingPages.length == 0) {
             return;
         }
+        for (long coord : missingPages) {
+            scope.pendingParentRollupPages.add(coord);
+        }
         enqueueNextParentRollupBackfill(scope, store, missingPages, 0);
     }
 
@@ -117,10 +119,6 @@ final class VclodPyramidPageFlusher {
         }
         ioWorker.submitFlush(() -> {
             if (closing.get() || scope.pyramidStore != store) {
-                return;
-            }
-            if (ioWorker.hasQueuedLoads() || pendingAsyncLoads.get() > 0) {
-                enqueueNextParentRollupBackfill(scope, store, missingPages, index);
                 return;
             }
             long coord = missingPages[index];
@@ -135,6 +133,9 @@ final class VclodPyramidPageFlusher {
                     return;
                 }
                 scope.rollupBackfillAttemptedPages.add(coord);
+                scope.pendingParentRollupPages.remove(coord);
+            } else {
+                scope.pendingParentRollupPages.remove(coord);
             }
             enqueueNextParentRollupBackfill(scope, store, missingPages, index + 1);
         });
@@ -145,10 +146,6 @@ final class VclodPyramidPageFlusher {
         if (closing.get() || !store.hasPage(1, pageX, pageZ)) {
             return true;
         }
-        BooleanSupplier loadPreemptCheck = () -> closing.get() || ioWorker.hasQueuedLoads() || pendingAsyncLoads.get() > 0;
-        if (loadPreemptCheck.getAsBoolean()) {
-            return false;
-        }
         Map<Long, VclodV5Codec.PageNodeEntry> existingMap =
                 pageDecoder.readExistingPageNodesMap(store, scope, 1, pageX, pageZ, 64);
         if (existingMap.isEmpty()) {
@@ -158,7 +155,7 @@ final class VclodPyramidPageFlusher {
         lod1Nodes.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         try {
             int levelsWritten = store.rollupParentsFromLod1Unbounded(
-                    pageX, pageZ, lod1Nodes, scope.keyLookup, loadPreemptCheck);
+                    pageX, pageZ, lod1Nodes, scope.keyLookup, closing::get);
             if (levelsWritten > 0) {
                 for (int lod = 2; lod <= 4; lod++) {
                     if (store.hasPage(lod, pageX, pageZ)) {
@@ -170,7 +167,7 @@ final class VclodPyramidPageFlusher {
                 pyramidDataGeneration.incrementAndGet();
                 eventQueue.recordPyramidPageUpdated(VclodRegionDiskCache.packRegionKey(pageX, pageZ));
             }
-            return !loadPreemptCheck.getAsBoolean();
+            return !closing.get();
         } catch (IOException ex) {
             LOGGER.warn("VoxelC failed background LOD 2..4 parent rollup for page ({}, {}): {}",
                     pageX, pageZ, ex.getMessage());
@@ -245,16 +242,13 @@ final class VclodPyramidPageFlusher {
             if (flushedPages >= maxPages || closing.get() || Thread.currentThread().isInterrupted()) {
                 break;
             }
-            if (yieldToLoads && ioWorker.hasQueuedLoads()) {
-                break;
-            }
             int pageX = VclodRegionDiskCache.unpackRegionX(e.getKey());
             int pageZ = VclodRegionDiskCache.unpackRegionZ(e.getKey());
             List<RegionRamState> siblings = e.getValue();
             if (!isPageGroupDue(scope, pageX, pageZ, siblings, nowNanos, asyncPartialQuietSettleNanos)) {
                 continue;
             }
-            int count = flushPageGroupToPyramid(scope, pageX, pageZ, siblings, false, false, yieldToLoads);
+            int count = flushPageGroupToPyramid(scope, pageX, pageZ, siblings, false, false);
             if (count > 0) {
                 flushedRegions += count;
                 flushedPages++;
@@ -420,14 +414,15 @@ final class VclodPyramidPageFlusher {
         long skippedBefore = store.totalPagesSkippedUnchanged();
         long bytesBefore = store.totalBytesWritten();
         if (!writeGroupedEntriesToPyramidStore(
-                scope, store, pageX, pageZ, combinedDirtyMask, combinedSnapshot,
-                lod1OnlyExitMode, yieldRollupToLoads)) {
+                scope, store, pageX, pageZ, combinedDirtyMask, combinedSnapshot, lod1OnlyExitMode)) {
             return 0;
         }
+        boolean clearPendingRollup = !lod1OnlyExitMode && !closing.get();
         recordPageFlushMetadata(scope, store, pageX, pageZ, activeSiblings, activeVersions,
                 store.totalPagesWritten() - writesBefore,
                 store.totalPagesSkippedUnchanged() - skippedBefore,
-                store.totalBytesWritten() - bytesBefore);
+                store.totalBytesWritten() - bytesBefore,
+                clearPendingRollup);
         if (!allowWhileClosing) {
             trimCallback.trimClean(scope, null);
         }
@@ -436,8 +431,7 @@ final class VclodPyramidPageFlusher {
 
     private boolean writeGroupedEntriesToPyramidStore(
             VclodRegionScopeState scope, VclodPyramidDiskStore store, int pageX, int pageZ,
-            int snapshotDirtyMask, List<VclodCodec.RegionEntry> snapshot, boolean lod1OnlyExitMode,
-            boolean yieldRollupToLoads) {
+            int snapshotDirtyMask, List<VclodCodec.RegionEntry> snapshot, boolean lod1OnlyExitMode) {
         @SuppressWarnings("unchecked")
         List<VclodV5Codec.PageNodeEntry>[] byLod = new List[5];
         for (VclodCodec.RegionEntry e : snapshot) {
@@ -458,21 +452,17 @@ final class VclodPyramidPageFlusher {
             boolean flushedLod1 = (snapshotDirtyMask & (1 << 1)) != 0
                     && byLod[1] != null && !byLod[1].isEmpty();
             if (flushedLod1) {
+                long pageCoord = VclodRegionDiskCache.packRegionKey(pageX, pageZ);
+                scope.pendingParentRollupPages.add(pageCoord);
                 List<VclodV5Codec.PageNodeEntry> mergedLod1 =
                         mergeWithExistingOnDiskPage(store, scope, 1, pageX, pageZ, byLod[1]);
                 if (lod1OnlyExitMode) {
                     store.writeLod1OnlyUnbounded(pageX, pageZ, mergedLod1, scope.keyLookup);
                 } else {
-                    BooleanSupplier abortRollup = yieldRollupToLoads
-                            ? () -> closing.get() || ioWorker.hasQueuedLoads()
-                            : closing::get;
+                    // Readers run lock-free on dedicated decoder threads; never abort parent rollup
+                    // mid-page on normal flight loads (eliminates stale LOD 2..4 vs fresh LOD 1 holes).
                     store.seedLod1PageAndRollupParentsUnbounded(
-                            pageX, pageZ, mergedLod1, scope.keyLookup, abortRollup);
-                    if (yieldRollupToLoads && !closing.get() && abortRollup.getAsBoolean()) {
-                        long coord = VclodRegionDiskCache.packRegionKey(pageX, pageZ);
-                        scope.rollupBackfillAttemptedPages.remove(coord);
-                        enqueueNextParentRollupBackfill(scope, store, new long[]{coord}, 0);
-                    }
+                            pageX, pageZ, mergedLod1, scope.keyLookup, closing::get);
                 }
             } else {
                 for (int lod = 2; lod <= 4; lod++) {
@@ -516,11 +506,12 @@ final class VclodPyramidPageFlusher {
     private void recordPageFlushMetadata(
             VclodRegionScopeState scope, VclodPyramidDiskStore store, int pageX, int pageZ,
             List<RegionRamState> activeSiblings, long[] activeVersions,
-            long writesDelta, long skippedDelta, long bytesDelta) {
+            long writesDelta, long skippedDelta, long bytesDelta, boolean clearPendingRollup) {
+        long pageCoord = VclodRegionDiskCache.packRegionKey(pageX, pageZ);
         if (writesDelta > 0L) {
             totalDiskWrites.incrementAndGet();
             totalBytesWritten.addAndGet(bytesDelta);
-            scope.knownPyramidPageCoords.add(VclodRegionDiskCache.packRegionKey(pageX, pageZ));
+            scope.knownPyramidPageCoords.add(pageCoord);
             for (int lod = 1; lod <= 4; lod++) {
                 long pk = VclodV5Codec.packPageKey(lod, pageX, pageZ);
                 if (store.hasPage(lod, pageX, pageZ)) {
@@ -531,9 +522,12 @@ final class VclodPyramidPageFlusher {
                 }
             }
             pyramidDataGeneration.incrementAndGet();
-            eventQueue.recordPyramidPageUpdated(VclodRegionDiskCache.packRegionKey(pageX, pageZ));
+            eventQueue.recordPyramidPageUpdated(pageCoord);
         } else if (skippedDelta > 0L) {
             skippedUnchangedWrites.incrementAndGet();
+        }
+        if (clearPendingRollup) {
+            scope.pendingParentRollupPages.remove(pageCoord);
         }
         for (int i = 0; i < activeSiblings.size(); i++) {
             RegionRamState reg = activeSiblings.get(i);

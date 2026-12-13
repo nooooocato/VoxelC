@@ -60,6 +60,7 @@ final class VclodRegionScopeState {
     final Set<Long> dirtyRegionKeys = ConcurrentHashMap.newKeySet();
     final Set<Long> backpressurePagesInFlight = ConcurrentHashMap.newKeySet();
     final Set<Long> rollupBackfillAttemptedPages = ConcurrentHashMap.newKeySet();
+    final Set<Long> pendingParentRollupPages = ConcurrentHashMap.newKeySet();
 
     VclodRegionScopeState(
             String scopeId,

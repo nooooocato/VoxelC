@@ -755,6 +755,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     && !overlapsLod0(tile)
                     && !QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)
                     && !diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1)
+                    && !diskCache.isPageRollupPending(tile.pageX, tile.pageZ)
                     && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
                 out.add(new TileCandidate(tile, distSq, false));
             }
@@ -765,7 +766,8 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         boolean allChildrenMergeableLeaves = true;
         for (QuadtreeTileNode c : tile.children) {
-            if (c == null || c.state == TileState.SPLIT || c.state == TileState.RESIDENT_LOD1) {
+            if (c == null || c.state == TileState.SPLIT || c.state == TileState.RESIDENT_LOD1
+                    || c.state == TileState.UNLOADED) {
                 allChildrenMergeableLeaves = false;
                 break;
             }
@@ -774,6 +776,7 @@ public final class RadialHorizonQuadtreeStreamer {
         if (allChildrenMergeableLeaves && tile.level <= maxActiveLod && zoomDesired >= tile.level
                 && !overlapsLod0(tile)
                 && !diskCache.hasDirtyRegionInPage(tile.pageX, tile.pageZ)
+                && !diskCache.isPageRollupPending(tile.pageX, tile.pageZ)
                 && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
             double baseR = tile.level == 4 ? r3 : r2;
             double hyst = (resizeCoarsenActive || tile.zoomBoosted) ? 0.0 : COARSEN_HYSTERESIS_METERS;
@@ -961,7 +964,9 @@ public final class RadialHorizonQuadtreeStreamer {
                 boolean hasLod1Disk = diskCache.hasRegionData(tile.tx >> 1, tile.tz >> 1);
                 boolean hasLod2Disk = diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ);
                 boolean dirtyLod1 = diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1);
-                if (lod0Overlap || !hasLod2Disk || dirtyLod1 || ((desired <= 1 || maxActiveLod <= 1) && hasLod1Disk)) {
+                boolean rollupPending = diskCache.isPageRollupPending(tile.pageX, tile.pageZ);
+                if (lod0Overlap || !hasLod2Disk || dirtyLod1 || rollupPending
+                        || ((desired <= 1 || maxActiveLod <= 1) && hasLod1Disk)) {
                     return tryInstallOrReconcileLod1(
                             arena, diskCache, tile, camCx, camCz, frameIndex,
                             remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,

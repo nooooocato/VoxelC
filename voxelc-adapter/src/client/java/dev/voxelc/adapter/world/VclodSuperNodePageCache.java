@@ -28,11 +28,10 @@ final class VclodSuperNodePageCache {
             int lodLevel,
             int pageX,
             int pageZ,
-            Object pyramidScratchLock,
-            VclodPyramidDiskStore.MutablePageLoadOutcome reusableOutcome,
+            VclodPyramidDiskStore.ReaderScratch scratch,
             int camChunkX,
             int camChunkZ) {
-        if (scope == null || store == null || lodLevel < 2 || lodLevel > 4) {
+        if (scope == null || store == null || scratch == null || lodLevel < 2 || lodLevel > 4) {
             return List.of();
         }
         long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
@@ -41,14 +40,10 @@ final class VclodSuperNodePageCache {
             return existing;
         }
         List<VclodV5Codec.PageNodeEntry> decoded = List.of();
-        if (store.hasPage(lodLevel, pageX, pageZ)) {
-            synchronized (pyramidScratchLock) {
-                if (store.loadPageIntoOffHeapScratch(
-                        lodLevel, pageX, pageZ, scope.idResolver, null, false, reusableOutcome)
-                        && reusableOutcome.hit()) {
-                    decoded = extractCanonicalSuperNodes(store.offHeapScratch(), lodLevel);
-                }
-            }
+        if (store.hasPage(lodLevel, pageX, pageZ)
+                && store.loadPageConcurrent(lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
+                && scratch.outcome().hit()) {
+            decoded = extractCanonicalSuperNodes(scratch.decoded(), lodLevel);
         }
         List<VclodV5Codec.PageNodeEntry> published = decoded.isEmpty() ? List.of() : List.copyOf(decoded);
         scope.superNodePages.put(pageKey, published);

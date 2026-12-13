@@ -298,7 +298,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!Files.isDirectory(inboxDir)) {
             return;
         }
-        ioWorker.submitLoad(() -> {
+        ioWorker.submitFlush(() -> {
             if (closing.get() || this.activeScope != scope) {
                 return;
             }
@@ -638,6 +638,21 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 || scope.dirtyRegionKeys.contains(packRegionKey(baseRx + 1, baseRz + 1));
     }
 
+    /** Wait-free O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} has an incomplete {@code LOD 2..4} parent rollup. */
+    public boolean isPageRollupPending(int pageX, int pageZ) {
+        return activeScope.pendingParentRollupPages.contains(packRegionKey(pageX, pageZ));
+    }
+
+    /** Package-private test hook for simulating an in-flight/incomplete {@code LOD 2..4} rollup fence. */
+    void setPageRollupPendingForTest(int pageX, int pageZ, boolean pending) {
+        long coord = packRegionKey(pageX, pageZ);
+        if (pending) {
+            activeScope.pendingParentRollupPages.add(coord);
+        } else {
+            activeScope.pendingParentRollupPages.remove(coord);
+        }
+    }
+
     /** Returns {@code true} in O(1) (0 locks, 0 disk I/O) if region {@code (regionX, regionZ)} is warm in RAM. */
     public boolean isRegionLoadedInRam(int regionX, int regionZ) {
         long rKey = packRegionKey(regionX, regionZ);
@@ -911,27 +926,22 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!ioWorker.submitFlush(() -> {
             boolean rescheduleContinuation = false;
             try {
-                if (ioWorker.hasQueuedLoads()) {
-                    rescheduleContinuation = !closing.get() && (!scope.dirtyRegionKeys.isEmpty() || inboxPollDue);
-                } else {
-                    if (hasDirty) {
-                        int flushed = pageFlusher.flushDueRegionsInternal(
-                                scope, nowNanos, 1, true, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
-                        if (!closing.get() && (ioWorker.hasQueuedLoads()
-                                || (flushed > 0 && pageFlusher.hasAnyDuePage(
-                                        scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)))) {
-                            rescheduleContinuation = true;
-                            if (flushed > 0 && scope.pyramidStore != null && scope.pyramidStore.isCompactionDue()) {
-                                pageFlusher.tryCompactStoreOnIoThread(scope.pyramidStore);
-                            }
-                        } else if (flushed > 0) {
+                if (hasDirty) {
+                    int flushed = pageFlusher.flushDueRegionsInternal(
+                            scope, nowNanos, 1, false, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
+                    if (!closing.get() && flushed > 0 && pageFlusher.hasAnyDuePage(
+                            scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)) {
+                        rescheduleContinuation = true;
+                        if (scope.pyramidStore != null && scope.pyramidStore.isCompactionDue()) {
                             pageFlusher.tryCompactStoreOnIoThread(scope.pyramidStore);
                         }
+                    } else if (flushed > 0) {
+                        pageFlusher.tryCompactStoreOnIoThread(scope.pyramidStore);
                     }
-                    if (inboxPollDue && !closing.get() && !ioWorker.hasQueuedLoads() && pendingAsyncLoads.get() == 0) {
-                        lastInboxPollNanos = nowNanos;
-                        adoptInboxForScopeOnIoThread(scope, 16);
-                    }
+                }
+                if (inboxPollDue && !closing.get() && pendingAsyncLoads.get() == 0) {
+                    lastInboxPollNanos = nowNanos;
+                    adoptInboxForScopeOnIoThread(scope, 16);
                 }
             } finally {
                 dueSweepQueued.set(false);

@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Single owner of off-heap {@link VclodV5Codec.OffHeapPageDecodeScratch} synchronization and
- * {@code pyramid_v5} page decoding into {@link RegionRamState} / {@link VclodSuperNodePageCache}.
+ * Lock-free concurrent decoder for {@code pyramid_v5} pages into {@link RegionRamState} and
+ * {@link VclodSuperNodePageCache}, backed by per-thread off-heap {@link VclodPyramidDiskStore.ReaderScratch}.
  */
 final class VclodPyramidPageDecoder {
 
@@ -53,9 +53,8 @@ final class VclodPyramidPageDecoder {
         }
     }
 
-    private final Object pyramidScratchLock = new Object();
-    private final VclodPyramidDiskStore.MutablePageLoadOutcome reusablePyramidOutcome =
-            new VclodPyramidDiskStore.MutablePageLoadOutcome();
+    private final ThreadLocal<VclodPyramidDiskStore.ReaderScratch> readerScratch =
+            ThreadLocal.withInitial(VclodPyramidDiskStore.ReaderScratch::new);
     private final AtomicBoolean closing;
     private final AtomicLong pyramidDataGeneration;
     private final VclodEventQueue eventQueue;
@@ -134,8 +133,7 @@ final class VclodPyramidPageDecoder {
             return List.of();
         }
         List<VclodV5Codec.PageNodeEntry> entries = VclodSuperNodePageCache.loadPage(
-                scope, store, lodLevel, pageX, pageZ, pyramidScratchLock, reusablePyramidOutcome,
-                camChunkX, camChunkZ);
+                scope, store, lodLevel, pageX, pageZ, readerScratch.get(), camChunkX, camChunkZ);
         eventQueue.recordSuperNodePageLoaded(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
         return entries;
     }
@@ -145,12 +143,11 @@ final class VclodPyramidPageDecoder {
             VclodPyramidDiskStore store, VclodRegionScopeState scope,
             int lodLevel, int pageX, int pageZ, int initialCapacity) {
         Map<Long, VclodV5Codec.PageNodeEntry> out = new LinkedHashMap<>(initialCapacity);
-        synchronized (pyramidScratchLock) {
-            if (store.loadPageIntoOffHeapScratch(
-                    lodLevel, pageX, pageZ, scope.idResolver, null, false, reusablePyramidOutcome)
-                    && reusablePyramidOutcome.hit()) {
-                extractExistingPageNodesFromScratch(store.offHeapScratch(), out);
-            }
+        VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
+        if (store.loadPageConcurrent(
+                lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
+                && scratch.outcome().hit()) {
+            extractExistingPageNodesFromScratch(scratch.decoded(), out);
         }
         return out;
     }
@@ -197,25 +194,22 @@ final class VclodPyramidPageDecoder {
         } else {
             targets = new RegionRamState[]{reg};
         }
-        synchronized (pyramidScratchLock) {
-            if (store.hasPage(1, pageX, pageZ)
-                    && store.loadPageIntoOffHeapScratch(
-                            1, pageX, pageZ, scope.idResolver, null, false, reusablePyramidOutcome)
-                    && reusablePyramidOutcome.hit()) {
-                for (RegionRamState t : targets) {
-                    importShift0PyramidScratchIntoRegion(t, store.offHeapScratch(), 1);
-                }
+        VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
+        if (store.hasPage(1, pageX, pageZ)
+                && store.loadPageConcurrent(1, pageX, pageZ, scope.idResolver, null, false, scratch)
+                && scratch.outcome().hit()) {
+            for (RegionRamState t : targets) {
+                importShift0PyramidScratchIntoRegion(t, scratch.decoded(), 1);
             }
-            // Also load rolled-up or direct LOD 2..4 pages only when callers request full multi-tier RAM import.
-            if (!lod1Only) {
-                for (int lod = 2; lod <= 4; lod++) {
-                    if (store.hasPage(lod, pageX, pageZ)
-                            && store.loadPageIntoOffHeapScratch(
-                                    lod, pageX, pageZ, scope.idResolver, null, false, reusablePyramidOutcome)
-                            && reusablePyramidOutcome.hit()) {
-                        for (RegionRamState t : targets) {
-                            importSuperNodePyramidScratchIntoRegion(t, store.offHeapScratch(), lod);
-                        }
+        }
+        // Also load rolled-up or direct LOD 2..4 pages only when callers request full multi-tier RAM import.
+        if (!lod1Only) {
+            for (int lod = 2; lod <= 4; lod++) {
+                if (store.hasPage(lod, pageX, pageZ)
+                        && store.loadPageConcurrent(lod, pageX, pageZ, scope.idResolver, null, false, scratch)
+                        && scratch.outcome().hit()) {
+                    for (RegionRamState t : targets) {
+                        importSuperNodePyramidScratchIntoRegion(t, scratch.decoded(), lod);
                     }
                 }
             }

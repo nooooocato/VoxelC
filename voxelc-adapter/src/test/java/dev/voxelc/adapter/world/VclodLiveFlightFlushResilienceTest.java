@@ -187,4 +187,25 @@ final class VclodLiveFlightFlushResilienceTest {
                     "Continuation flush tasks must drain all 6 dirty pages after yielding to loads");
         }
     }
+
+    @Test
+    void rollupLodLevelCooperativelyAbortsWhenPreempted() {
+        List<VclodV5Codec.PageNodeEntry> children = new java.util.ArrayList<>();
+        int[] quads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
+        int[] pal = {0xFFFFFFFF};
+        for (int cx = 0; cx < 8; cx++) {
+            for (int cz = 0; cz < 8; cz++) {
+                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, cz);
+                children.add(new VclodV5Codec.PageNodeEntry(
+                        nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                        (short) 64, (short) 79, quads, new int[0], pal));
+            }
+        }
+        java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
+        List<VclodV5Codec.PageNodeEntry> aborted = VclodV5Codec.rollupLodLevel(
+                children, 2, () -> polls.incrementAndGet() >= 3);
+        assertTrue(aborted.isEmpty(), "Cooperative abortCheck must stop rollup promptly");
+        List<VclodV5Codec.PageNodeEntry> full = VclodV5Codec.rollupLodLevel(children, 2, () -> false);
+        assertFalse(full.isEmpty(), "Non-aborted rollup must produce LOD 2 parent super-nodes");
+    }
 }

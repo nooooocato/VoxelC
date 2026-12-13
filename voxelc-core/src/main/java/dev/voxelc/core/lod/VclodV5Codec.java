@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.zip.CRC32;
 
 /**
@@ -386,7 +387,17 @@ public final class VclodV5Codec {
      * preserved with zero overwrites or spatial gaps before folding into {@code nodeShift = 2} ({@code 64 m}).
      */
     public static List<PageNodeEntry> rollupLodLevel(List<PageNodeEntry> childNodes, int parentLod) {
-        if (childNodes == null || childNodes.isEmpty()) {
+        return rollupLodLevel(childNodes, parentLod, null);
+    }
+
+    /**
+     * Rolls up a {@code 256 m} page from child nodes to {@code parentLod} ({@code 2..4}),
+     * cooperatively aborting with an empty list between parent node groups if {@code abortCheck}
+     * turns {@code true} (for sub-millisecond preemption by world exit or high-priority horizon loads).
+     */
+    public static List<PageNodeEntry> rollupLodLevel(
+            List<PageNodeEntry> childNodes, int parentLod, BooleanSupplier abortCheck) {
+        if (childNodes == null || childNodes.isEmpty() || (abortCheck != null && abortCheck.getAsBoolean())) {
             return List.of();
         }
         int parentShift = Math.clamp(parentLod, 1, PackedNodeKey.MAX_NODE_SHIFT);
@@ -408,7 +419,10 @@ public final class VclodV5Codec {
                 }
             }
             if (shift0 != null) {
-                List<PageNodeEntry> mergedShift1 = fold2x2x2Level(shift0, 1, 1, false);
+                List<PageNodeEntry> mergedShift1 = fold2x2x2Level(shift0, 1, 1, false, abortCheck);
+                if (abortCheck != null && abortCheck.getAsBoolean()) {
+                    return List.of();
+                }
                 if (ready == null || ready.isEmpty()) {
                     inputs = mergedShift1;
                 } else {
@@ -418,12 +432,16 @@ public final class VclodV5Codec {
                 }
             }
         }
-        return fold2x2x2Level(inputs, parentShift, parentLod, true);
+        return fold2x2x2Level(inputs, parentShift, parentLod, true, abortCheck);
     }
 
     private static List<PageNodeEntry> fold2x2x2Level(
-            List<PageNodeEntry> childNodes, int targetShift, int targetLod, boolean downsample2x) {
-        if (childNodes == null || childNodes.isEmpty()) {
+            List<PageNodeEntry> childNodes,
+            int targetShift,
+            int targetLod,
+            boolean downsample2x,
+            BooleanSupplier abortCheck) {
+        if (childNodes == null || childNodes.isEmpty() || (abortCheck != null && abortCheck.getAsBoolean())) {
             return List.of();
         }
         Map<Long, PageNodeEntry[]> groups = new LinkedHashMap<>();
@@ -442,6 +460,9 @@ public final class VclodV5Codec {
         }
         List<PageNodeEntry> out = new ArrayList<>(groups.size());
         for (Map.Entry<Long, PageNodeEntry[]> g : groups.entrySet()) {
+            if (abortCheck != null && abortCheck.getAsBoolean()) {
+                return List.of();
+            }
             PageNodeEntry[] kids = g.getValue();
             byte[] childFullOp = new byte[8];
             int[][] childCards = new int[8][];

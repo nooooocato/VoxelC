@@ -771,7 +771,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             if (abortRollup != null && abortRollup.getAsBoolean()) {
                 break;
             }
-            List<VclodV5Codec.PageNodeEntry> parentNodes = VclodV5Codec.rollupLodLevel(currentNodes, parentLod);
+            List<VclodV5Codec.PageNodeEntry> parentNodes = VclodV5Codec.rollupLodLevel(
+                    currentNodes, parentLod, abortRollup);
             if (parentNodes.isEmpty()) {
                 break;
             }
@@ -880,6 +881,25 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
      *
      * @return number of superseded segments retired for deletion
      */
+    /** Fast policy check indicating whether dead-byte or segment-count thresholds warrant compaction. */
+    public boolean isCompactionDue() {
+        synchronized (ioOwnerLock) {
+            if (closed || liveSegments.isEmpty()) {
+                return false;
+            }
+            long totalWritten = 0L;
+            for (MappedSegment seg : liveSegments) {
+                totalWritten += seg.writeCursor;
+            }
+            long deadBytes = Math.max(0L, totalWritten - liveIndexedRecordBytes);
+            boolean highDead = deadBytes >= COMPACT_MIN_DEAD_BYTES
+                    && deadBytes * 100L >= Math.max(1L, totalWritten) * COMPACT_DEAD_PERCENT_THRESHOLD;
+            boolean manySmall = liveSegments.size() >= 8
+                    && totalWritten < (long) (liveSegments.size() - 2) * (segmentSizeBytes >>> 1);
+            return highDead || manySmall;
+        }
+    }
+
     public int compactIfFragmented() throws IOException {
         return compactIfFragmented(false);
     }

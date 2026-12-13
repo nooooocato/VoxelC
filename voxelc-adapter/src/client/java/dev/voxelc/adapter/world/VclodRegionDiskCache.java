@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,8 +56,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Hard cap on dirty {@code 8×8} regions retained in RAM before evicting the oldest regenerable region. */
     public static final int MAX_DIRTY_RAM_REGIONS = 128;
 
-    /** Bounded exit flush budget ({@code 200 ms}, leaving margin inside the {@code 250 ms} FR-3 gate). */
-    public static final long MAX_CLOSE_FLUSH_NANOS = 200_000_000L;
+    /** Bounded exit flush budget ({@code 240 ms}, leaving safety margin inside the {@code 250 ms} FR-3 gate). */
+    public static final long MAX_CLOSE_FLUSH_NANOS = 240_000_000L;
 
     /** Bounded clean {@code 8×8} LOD 1 region RAM cache (~100–150 MiB max during infinite flight). */
     static final int MAX_CLEAN_RAM_REGIONS = 96;
@@ -388,24 +389,35 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             if (closing.get() || scope.pyramidStore != store) {
                 return;
             }
-            if (ioWorker.hasQueuedLoads()) {
+            if (ioWorker.hasQueuedLoads() || pendingAsyncLoads.get() > 0) {
                 enqueueNextParentRollupBackfill(scope, store, missingPages, index);
                 return;
             }
             long coord = missingPages[index];
-            if (scope.rollupBackfillAttemptedPages.add(coord)) {
+            if (!scope.rollupBackfillAttemptedPages.contains(coord)) {
                 int px = unpackRegionX(coord);
                 int pz = unpackRegionZ(coord);
-                rollupMissingParentsForPageOnIoThread(scope, store, px, pz);
+                boolean completed = rollupMissingParentsForPageOnIoThread(scope, store, px, pz);
+                if (!completed) {
+                    if (!closing.get() && scope.pyramidStore == store) {
+                        enqueueNextParentRollupBackfill(scope, store, missingPages, index);
+                    }
+                    return;
+                }
+                scope.rollupBackfillAttemptedPages.add(coord);
             }
             enqueueNextParentRollupBackfill(scope, store, missingPages, index + 1);
         });
     }
 
-    private void rollupMissingParentsForPageOnIoThread(
+    private boolean rollupMissingParentsForPageOnIoThread(
             VclodRegionScopeState scope, VclodPyramidDiskStore store, int pageX, int pageZ) {
         if (closing.get() || !store.hasPage(1, pageX, pageZ)) {
-            return;
+            return true;
+        }
+        BooleanSupplier loadPreemptCheck = () -> closing.get() || ioWorker.hasQueuedLoads() || pendingAsyncLoads.get() > 0;
+        if (loadPreemptCheck.getAsBoolean()) {
+            return false;
         }
         List<VclodV5Codec.PageNodeEntry> lod1Nodes = new ArrayList<>();
         synchronized (pyramidScratchLock) {
@@ -418,12 +430,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
         }
         if (lod1Nodes.isEmpty()) {
-            return;
+            return true;
         }
         lod1Nodes.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         try {
             int levelsWritten = store.rollupParentsFromLod1Unbounded(
-                    pageX, pageZ, lod1Nodes, scope.keyLookup, closing::get);
+                    pageX, pageZ, lod1Nodes, scope.keyLookup, loadPreemptCheck);
             if (levelsWritten > 0) {
                 for (int lod = 2; lod <= 4; lod++) {
                     if (store.hasPage(lod, pageX, pageZ)) {
@@ -434,9 +446,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 }
                 pyramidDataGeneration.incrementAndGet();
             }
+            return !loadPreemptCheck.getAsBoolean();
         } catch (IOException ex) {
             LOGGER.warn("VoxelC failed background LOD 2..4 parent rollup for page ({}, {}): {}",
                     pageX, pageZ, ex.getMessage());
+            return true;
         }
     }
 
@@ -1090,23 +1104,26 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             try {
                 if (ioWorker.hasQueuedLoads()) {
                     rescheduleContinuation = !closing.get() && (!scope.dirtyRegionKeys.isEmpty() || inboxPollDue);
-                    return;
-                }
-                if (hasDirty) {
-                    int flushed = flushDueRegionsInternal(
-                            scope, nowNanos, 1, true, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
-                    if (!closing.get() && (ioWorker.hasQueuedLoads()
-                            || (flushed > 0 && hasAnyDuePage(
-                                    scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)))) {
-                        // Yield back to VclodAsyncIoWorker between pages so LoadDeque strictly preempts!
-                        rescheduleContinuation = true;
-                    } else if (flushed > 0) {
-                        tryCompactStoreOnIoThread(scope.pyramidStore);
+                } else {
+                    if (hasDirty) {
+                        int flushed = flushDueRegionsInternal(
+                                scope, nowNanos, 1, true, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
+                        if (!closing.get() && (ioWorker.hasQueuedLoads()
+                                || (flushed > 0 && hasAnyDuePage(
+                                        scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)))) {
+                            // Yield back to VclodAsyncIoWorker between pages so LoadDeque strictly preempts!
+                            rescheduleContinuation = true;
+                            if (flushed > 0 && scope.pyramidStore != null && scope.pyramidStore.isCompactionDue()) {
+                                tryCompactStoreOnIoThread(scope.pyramidStore);
+                            }
+                        } else if (flushed > 0) {
+                            tryCompactStoreOnIoThread(scope.pyramidStore);
+                        }
                     }
-                }
-                if (inboxPollDue && !closing.get() && !ioWorker.hasQueuedLoads() && pendingAsyncLoads.get() == 0) {
-                    lastInboxPollNanos = nowNanos;
-                    adoptInboxForScopeOnIoThread(scope, 16);
+                    if (inboxPollDue && !closing.get() && !ioWorker.hasQueuedLoads() && pendingAsyncLoads.get() == 0) {
+                        lastInboxPollNanos = nowNanos;
+                        adoptInboxForScopeOnIoThread(scope, 16);
+                    }
                 }
             } finally {
                 dueSweepQueued.set(false);
@@ -1392,7 +1409,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             if (!isPageGroupDue(scope, pageX, pageZ, siblings, nowNanos, asyncPartialQuietSettleNanos)) {
                 continue;
             }
-            int count = flushPageGroupToPyramid(scope, pageX, pageZ, siblings, false, false);
+            int count = flushPageGroupToPyramid(scope, pageX, pageZ, siblings, false, false, yieldToLoads);
             if (count > 0) {
                 flushedRegions += count;
                 flushedPages++;
@@ -1413,10 +1430,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
             int pageX = unpackRegionX(e.getKey());
             int pageZ = unpackRegionZ(e.getKey());
-            int count = flushPageGroupToPyramid(scope, pageX, pageZ, e.getValue(), allowWhileClosing, false);
+            int count = flushPageGroupToPyramid(scope, pageX, pageZ, e.getValue(), allowWhileClosing, false, false);
             if (count > 0) {
                 flushed += count;
             }
+        }
+        if (!allowWhileClosing && flushed > 0) {
+            tryCompactStoreOnIoThread(scope.pyramidStore);
         }
         return flushed;
     }
@@ -1456,14 +1476,17 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             int pageX,
             int pageZ,
             List<VclodV5Codec.PageNodeEntry> deltaNodes) {
+        if (!store.hasPage(lodLevel, pageX, pageZ)) {
+            List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(deltaNodes);
+            sorted.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
+            return sorted;
+        }
         Map<Long, VclodV5Codec.PageNodeEntry> merged = new LinkedHashMap<>(Math.max(64, deltaNodes.size() * 2));
-        if (store.hasPage(lodLevel, pageX, pageZ)) {
-            synchronized (pyramidScratchLock) {
-                if (store.loadPageIntoOffHeapScratch(
-                        lodLevel, pageX, pageZ, scope.idResolver, null, false, reusablePyramidOutcome)
-                        && reusablePyramidOutcome.hit()) {
-                    extractExistingPageNodesFromScratch(store.offHeapScratch(), merged);
-                }
+        synchronized (pyramidScratchLock) {
+            if (store.loadPageIntoOffHeapScratch(
+                    lodLevel, pageX, pageZ, scope.idResolver, null, false, reusablePyramidOutcome)
+                    && reusablePyramidOutcome.hit()) {
+                extractExistingPageNodesFromScratch(store.offHeapScratch(), merged);
             }
         }
         for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
@@ -1813,11 +1836,19 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private int flushPageGroupToPyramid(
             VclodRegionScopeState scope, int pageX, int pageZ,
             List<RegionRamState> siblings, boolean allowWhileClosing, boolean lod1OnlyExitMode) {
+        return flushPageGroupToPyramid(scope, pageX, pageZ, siblings, allowWhileClosing, lod1OnlyExitMode, false);
+    }
+
+    private int flushPageGroupToPyramid(
+            VclodRegionScopeState scope, int pageX, int pageZ,
+            List<RegionRamState> siblings, boolean allowWhileClosing, boolean lod1OnlyExitMode,
+            boolean yieldRollupToLoads) {
         if (siblings == null || siblings.isEmpty()) {
             return 0;
         }
         return withOrderedIoMonitors(siblings, 0,
-                () -> flushPageGroupLocked(scope, pageX, pageZ, siblings, allowWhileClosing, lod1OnlyExitMode));
+                () -> flushPageGroupLocked(
+                        scope, pageX, pageZ, siblings, allowWhileClosing, lod1OnlyExitMode, yieldRollupToLoads));
     }
 
     private int withOrderedIoMonitors(
@@ -1832,7 +1863,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     private int flushPageGroupLocked(
             VclodRegionScopeState scope, int pageX, int pageZ,
-            List<RegionRamState> siblings, boolean allowWhileClosing, boolean lod1OnlyExitMode) {
+            List<RegionRamState> siblings, boolean allowWhileClosing, boolean lod1OnlyExitMode,
+            boolean yieldRollupToLoads) {
         List<RegionRamState> activeSiblings = new ArrayList<>(siblings.size());
         long[] activeVersions = new long[siblings.size()];
         int combinedDirtyMask = 0;
@@ -1868,7 +1900,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         long skippedBefore = store.totalPagesSkippedUnchanged();
         long bytesBefore = store.totalBytesWritten();
         if (!writeGroupedEntriesToPyramidStore(
-                scope, store, pageX, pageZ, combinedDirtyMask, combinedSnapshot, lod1OnlyExitMode)) {
+                scope, store, pageX, pageZ, combinedDirtyMask, combinedSnapshot,
+                lod1OnlyExitMode, yieldRollupToLoads)) {
             return 0;
         }
         recordPageFlushMetadata(scope, store, pageX, pageZ, activeSiblings, activeVersions,
@@ -1883,7 +1916,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     private boolean writeGroupedEntriesToPyramidStore(
             VclodRegionScopeState scope, VclodPyramidDiskStore store, int pageX, int pageZ,
-            int snapshotDirtyMask, List<VclodCodec.RegionEntry> snapshot, boolean lod1OnlyExitMode) {
+            int snapshotDirtyMask, List<VclodCodec.RegionEntry> snapshot, boolean lod1OnlyExitMode,
+            boolean yieldRollupToLoads) {
         @SuppressWarnings("unchecked")
         List<VclodV5Codec.PageNodeEntry>[] byLod = new List[5];
         for (VclodCodec.RegionEntry e : snapshot) {
@@ -1909,8 +1943,16 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 if (lod1OnlyExitMode) {
                     store.writeLod1OnlyUnbounded(pageX, pageZ, mergedLod1, scope.keyLookup);
                 } else {
+                    BooleanSupplier abortRollup = yieldRollupToLoads
+                            ? () -> closing.get() || ioWorker.hasQueuedLoads()
+                            : closing::get;
                     store.seedLod1PageAndRollupParentsUnbounded(
-                            pageX, pageZ, mergedLod1, scope.keyLookup, closing::get);
+                            pageX, pageZ, mergedLod1, scope.keyLookup, abortRollup);
+                    if (yieldRollupToLoads && !closing.get() && abortRollup.getAsBoolean()) {
+                        long coord = packRegionKey(pageX, pageZ);
+                        scope.rollupBackfillAttemptedPages.remove(coord);
+                        enqueueNextParentRollupBackfill(scope, store, new long[]{coord}, 0);
+                    }
                 }
             } else {
                 for (int lod = 2; lod <= 4; lod++) {

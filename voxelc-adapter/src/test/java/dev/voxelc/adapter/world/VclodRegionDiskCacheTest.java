@@ -64,10 +64,12 @@ final class VclodRegionDiskCacheTest {
             assertEquals(0, cache.flushDueRegions(t0 + 10_000_000_000L));
             assertEquals(0, cache.totalDiskWrites());
 
-            // After 30s -> Layer 2 triggers flush -> 1 atomic disk write, zero lingering .tmp files!
+            // After 30s -> Layer 2 triggers flush -> 1 pyramid_v5 write, zero legacy r.*.vclod files!
             assertEquals(1, cache.flushDueRegions(t0 + ageThreshold + 1L));
             assertEquals(1, cache.totalDiskWrites());
-            assertTrue(Files.isRegularFile(cache.regionPath(0, 0)));
+            assertTrue(Files.isDirectory(cache.pyramidDir()));
+            assertTrue(cache.pyramidStore().hasPage(2, 0, 0));
+            assertFalse(Files.exists(tempDir.resolve("r.0.0.vclod")));
             assertFalse(Files.exists(tempDir.resolve("r.0.0.vclod.tmp")));
 
             // Layer 4: Re-putting identical content and flushing skips physical SSD write via CRC32 match!
@@ -387,13 +389,15 @@ final class VclodRegionDiskCacheTest {
 
             // Immediate due flush with camera at (0,0), RD=12: ONLY quiescent region (15,0) outside RD+2 flushes!
             assertEquals(1, writer.flushDueRegions(101L));
-            assertTrue(Files.isRegularFile(writer.regionPath(15, 0)),
-                    "Quiescent region outside RD+2 must flush without waiting 30s");
-            assertFalse(Files.isRegularFile(writer.regionPath(0, 0)),
+            assertTrue(writer.pyramidStore().hasPage(2, 15 >> 1, 0),
+                    "Quiescent region outside RD+2 must flush into pyramid_v5 without waiting 30s");
+            assertFalse(writer.pyramidStore().hasPage(2, 0, 0),
                     "Active region inside RD+2 must remain coalesced in RAM");
-            long compressedFileBytes = Files.size(writer.regionPath(15, 0));
-            assertTrue(compressedFileBytes < repeatedQuads.length * 4 / 2,
-                    "Adapter-edge lz4-java must compress repetitive quads by >50%, got " + compressedFileBytes);
+            assertFalse(Files.exists(tempDir.resolve("r.15.0.vclod")),
+                    "Pure-v5 cache must never write legacy r.*.vclod files");
+            long compressedPageBytes = writer.pyramidStore().pageCompressedBytes(2, 15 >> 1, 0);
+            assertTrue(compressedPageBytes > 0 && compressedPageBytes < repeatedQuads.length * 4 / 2,
+                    "Adapter-edge lz4-java must compress repetitive quads by >50%, got " + compressedPageBytes);
         }
 
         // (a) Worker findSection must be strictly RAM-only (NEVER loads cold region from disk or waits on ioMonitor)!
@@ -443,32 +447,20 @@ final class VclodRegionDiskCacheTest {
     }
 
     @Test
-    void staleVersion3DiskArchiveIsRejectedAndPurgedOnLoad(@TempDir Path tempDir) throws Exception {
-        long key = VclodCodec.packV4SectionKey(1, 4, 2);
-        int[] quads = {0x11223344, 0x55667788};
-        int[] pal = {0xFFFFFFFF};
-
-        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
-            writer.putEntry(new VclodCodec.RegionEntry(key, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 10L);
-            assertEquals(1, writer.flushAllSync());
-            Path regionFile = writer.regionPath(0, 0);
-            assertTrue(Files.isRegularFile(regionFile));
-            byte[] rawFile = Files.readAllBytes(regionFile);
-            ByteBuffer.wrap(rawFile).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 3); // Downgrade header version -> v3
-            Files.write(regionFile, rawFile);
-        }
+    void legacyV4RegionFilesAreIgnoredAndAutoPurgedOnOpen(@TempDir Path tempDir) throws Exception {
+        Path legacyFile = tempDir.resolve("r.0.0.vclod");
+        Path legacyTmp = tempDir.resolve("r.0.0.vclod.tmp");
+        Files.write(legacyFile, new byte[]{1, 2, 3, 4, 5, 6, 7, 8});
+        Files.write(legacyTmp, new byte[]{9, 10, 11, 12});
 
         try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
-            Path regionFile = reopened.regionPath(0, 0);
-            assertTrue(reopened.hasRegionData(0, 0));
-            List<VclodCodec.RegionEntry> loaded = reopened.loadRegion(0, 0);
-            assertTrue(loaded.isEmpty(), "Stale v3 .vclod disk archive must load 0 entries");
-            java.util.List<VclodCodec.RegionEntry> colEntries = new java.util.ArrayList<>();
-            assertEquals(0, reopened.collectColumnBestLodEntries(1, 2, (byte) 2, colEntries),
-                    "Stale v3 .vclod region must return 0 column entries on RAM load");
             assertFalse(reopened.hasRegionData(0, 0),
-                    "Stale v3 .vclod region key must be evicted from knownRegionKeys on purge");
-            assertFalse(Files.exists(regionFile), "Stale v3 .vclod disk archive must be auto-purged on RAM load");
+                    "Pure-v5 cache must ignore legacy r.*.vclod files when indexing known regions");
+            assertTrue(reopened.loadRegion(0, 0).isEmpty(),
+                    "Pure-v5 loadRegion must never decode legacy r.*.vclod files");
+            reopened.flushAllSync();
+            assertFalse(Files.exists(legacyFile), "Retired legacy r.*.vclod must be auto-purged on scope activation");
+            assertFalse(Files.exists(legacyTmp), "Retired legacy r.*.vclod.tmp must be auto-purged on scope activation");
         }
     }
 
@@ -517,7 +509,7 @@ final class VclodRegionDiskCacheTest {
                 writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
             }
             assertEquals(1, writer.flushAllSync());
-            assertTrue(Files.size(writer.regionPath(0, 0)) > 200_000L);
+            assertTrue(writer.pyramidStore().pageCompressedBytes(2, 0, 0) > 200_000L);
         }
 
         // Reopen warm cache, add ~135 KiB (> 128 KiB legacy threshold, but < pre-existing disk bytes) outside RD+2:
@@ -633,8 +625,9 @@ final class VclodRegionDiskCacheTest {
             cache.switchWorldScope("sp_worldA__minecraft:overworld");
             assertTrue(cache.hasRegionData(0, 0),
                     "Evicted worldA region must remain discoverable on disk after cross-world switch");
-            assertEquals(1, cache.loadRegion(0, 0).size(),
-                    "Evicted worldA dirty region must have been flushed cleanly to disk before RAM release");
+            List<VclodCodec.RegionEntry> reloadedA = cache.loadRegion(0, 0);
+            assertTrue(reloadedA.stream().anyMatch(e -> e.sectionKey() == keyAOverworld && e.lodLevel() == 1),
+                    "Evicted worldA dirty LOD 1 region must have been flushed cleanly to pyramid_v5 before RAM release");
         }
     }
 
@@ -728,8 +721,9 @@ final class VclodRegionDiskCacheTest {
             live.flushAllSync();
         }
 
-        // 3. Reopen cold cache WITHOUT v3 file to verify pyramid_v5 kept all 4 pre-baked chunks + live chunk + MacroCard16 + LOD 2..4!
-        Files.deleteIfExists(scopeDir.resolve("r.0.0.vclod"));
+        // 3. Reopen cold cache and confirm zero legacy r.*.vclod exists while pyramid_v5 kept all 5 chunks + MacroCard16 + LOD 2..4!
+        assertFalse(Files.exists(scopeDir.resolve("r.0.0.vclod")),
+                "Pure-v5 cache must never create legacy r.*.vclod files");
         try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
             reopened.switchWorldScope(scopeId);
             java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();

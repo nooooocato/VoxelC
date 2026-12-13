@@ -262,11 +262,11 @@ final class ChildJvmBakerHarnessTest {
                     packHash,
                     VclodCodec.IDENTITY_KEY_LOOKUP,
                     key -> "minecraft:block/stone".equals(key.spriteKey()) ? 7 : 8);
+            long genBefore = coldCache.pyramidDataGeneration();
             coldCache.switchWorldScope(rawScope);
             assertEquals(0, coldCache.pendingDirtyRegionCount());
-            long genBefore = coldCache.pyramidDataGeneration();
 
-            // 3. Standing idle: scheduleDueFlushesAsync MUST still poll and adopt .vclod-inbox!
+            // 3. Standing idle: cold switchWorldScope burst + scheduleDueFlushesAsync MUST adopt .vclod-inbox!
             coldCache.scheduleDueFlushesAsync(System.nanoTime());
             long deadline = System.nanoTime() + 10_000_000_000L;
             while (coldCache.pyramidDataGeneration() == genBefore && System.nanoTime() < deadline) {
@@ -278,8 +278,8 @@ final class ChildJvmBakerHarnessTest {
             // Chunk (34, 3) lives in region (4, 0) (34 >> 3 = 4, 3 >> 3 = 0).
             assertTrue(coldCache.hasRegionData(4, 0),
                     "Adopted v5 pyramid page must register its covered 8x8 regions in knownRegionKeys");
-            assertFalse(Files.exists(coldCache.regionPath(4, 0)),
-                    "No v3 .vclod file exists on disk — data must come strictly from VclodPyramidDiskStore");
+            assertFalse(Files.exists(coldCache.activeCacheDir().resolve("r.4.0.vclod")),
+                    "No legacy v4 .vclod file exists on disk — data must come strictly from VclodPyramidDiskStore");
 
             // 4. Async region load reads from VclodPyramidDiskStore via loadPageIntoOffHeapScratch (0 STALE).
             coldCache.requestAsyncRegionLoad(4, 0);

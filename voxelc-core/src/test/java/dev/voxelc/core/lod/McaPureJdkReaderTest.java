@@ -171,6 +171,73 @@ final class McaPureJdkReaderTest {
         return baos.toByteArray();
     }
 
+    @Test
+    void decodesMc263HeterogeneousWrappedStringsAndLowercaseIdProperties() throws Exception {
+        BakeDictionaryCodec.BakedDictionary dict = sampleDictionary();
+        // Build an MC 26.3+ (DataVersion 5023) chunk with heterogeneous palette:
+        //   0: {"": "minecraft:air"}
+        //   1: {"": "minecraft:stone"}
+        //   2: {"id": "minecraft:oak_fence", "properties": {"east": "true", "west": "true"}}
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        out.writeByte(10);
+        out.writeUTF("");
+        writeIntTag(out, "DataVersion", 5023);
+        writeIntTag(out, "xPos", 3);
+        writeIntTag(out, "zPos", 4);
+        out.writeByte(9);
+        out.writeUTF("sections");
+        out.writeByte(10);
+        out.writeInt(1);
+        out.writeByte(1);
+        out.writeUTF("Y");
+        out.writeByte(4);
+        out.writeByte(10);
+        out.writeUTF("block_states");
+        out.writeByte(9);
+        out.writeUTF("palette");
+        out.writeByte(10);
+        out.writeInt(3);
+        // Entry 0: {"": "minecraft:air"}
+        out.writeByte(8); out.writeUTF(""); out.writeUTF("minecraft:air"); out.writeByte(0);
+        // Entry 1: {"": "minecraft:stone"}
+        out.writeByte(8); out.writeUTF(""); out.writeUTF("minecraft:stone"); out.writeByte(0);
+        // Entry 2: {"id": "minecraft:oak_fence", "properties": {"east": "true", "west": "true"}}
+        out.writeByte(8); out.writeUTF("id"); out.writeUTF("minecraft:oak_fence");
+        out.writeByte(10); out.writeUTF("properties");
+        out.writeByte(8); out.writeUTF("east"); out.writeUTF("true");
+        out.writeByte(8); out.writeUTF("west"); out.writeUTF("true");
+        out.writeByte(0); // end properties
+        out.writeByte(0); // end entry 2
+        long[] data = new long[256];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                set4Bit(data, (z << 4) | x, 1);
+                set4Bit(data, (1 << 8) | (z << 4) | x, 1);
+            }
+        }
+        for (int x = 2; x <= 11; x++) {
+            set4Bit(data, (2 << 8) | (8 << 4) | x, 2);
+        }
+        out.writeByte(12); out.writeUTF("data"); out.writeInt(data.length);
+        for (long l : data) {
+            out.writeLong(l);
+        }
+        out.writeByte(0); // end block_states
+        out.writeByte(0); // end section
+        out.writeByte(0); // end root
+        out.flush();
+
+        byte[] mca = assembleMca(new int[]{3}, new int[]{4}, new byte[][]{zlibCompress(baos.toByteArray())});
+        McaPureJdkDecoder.RegionBakeResult res = McaPureJdkDecoder.decodeRegionToLod1Pages(0, 0, mca, dict, true);
+        assertEquals(1, res.stats().decodedChunks());
+        assertEquals(1, res.stats().emittedLod1Sections(),
+                "MC 26.3+ wrapped string and lowercase id/properties palette must emit LOD 1 geometry");
+        VclodV5Codec.PageNodeEntry node = res.lod1PagesByPageKey().values().iterator().next().get(0);
+        assertTrue(node.packedVoxelQuads().length >= 2);
+        assertTrue(node.macroCards16().length >= 4, "MC 26.3+ oak_fence entry must emit MacroCard16 proxies");
+    }
+
     private static void set4Bit(long[] data, int idx, int val) {
         int longIdx = idx >>> 4;
         int bitOff = (idx & 15) << 2;

@@ -34,20 +34,32 @@ public final class McaPreBakerScreenHooks {
                                 Component.literal("VoxelC Pre-Bake"),
                                 _ -> client.gui.setScreen(new McaPreBakerScreen(
                                         screen, launcher, "Active Singleplayer World",
-                                        () -> startAction.apply(null))))
+                                        () -> startAction.apply(null),
+                                        () -> client.gui.setScreen(screen))))
                         .bounds(8, Math.max(8, scaledHeight - 28), 112, 20)
                         .build());
             } else if (screen instanceof SelectWorldScreen selectScreen && client != null) {
                 Screens.getWidgets(screen).add(Button.builder(
                                 Component.literal("VoxelC Pre-Bake"),
                                 _ -> {
-                                    String selectedWorldId = resolveSelectedWorldFolderId(selectScreen);
+                                    WorldSelectionList list = findWorldSelectionList(selectScreen);
+                                    String selectedWorldId = list != null
+                                            ? list.getSelectedOpt()
+                                                    .map(entry -> entry.getLevelSummary().getLevelId())
+                                                    .orElse(null)
+                                            : null;
                                     String targetLabel = (selectedWorldId != null && !selectedWorldId.isBlank())
                                             ? "World: " + selectedWorldId
                                             : "No World Selected";
+                                    // SelectWorldScreen.removed() closes FaviconTextures on every entry;
+                                    // returning via list.returnToScreen() reloads world icons cleanly (Vanilla pattern).
+                                    Runnable returnAction = list != null
+                                            ? list::returnToScreen
+                                            : () -> client.gui.setScreen(selectScreen);
                                     client.gui.setScreen(new McaPreBakerScreen(
                                             screen, launcher, targetLabel,
-                                            () -> startAction.apply(selectedWorldId)));
+                                            () -> startAction.apply(selectedWorldId),
+                                            returnAction));
                                 })
                         .bounds(8, 8, 112, 20)
                         .build());
@@ -55,12 +67,10 @@ public final class McaPreBakerScreenHooks {
         });
     }
 
-    private static String resolveSelectedWorldFolderId(SelectWorldScreen screen) {
+    private static WorldSelectionList findWorldSelectionList(SelectWorldScreen screen) {
         for (var child : screen.children()) {
             if (child instanceof WorldSelectionList list) {
-                return list.getSelectedOpt()
-                        .map(entry -> entry.getLevelSummary().getLevelId())
-                        .orElse(null);
+                return list;
             }
         }
         return null;

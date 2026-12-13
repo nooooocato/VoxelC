@@ -18,6 +18,7 @@ public final class McaPreBakerScreen extends Screen {
     private final ChildJvmMcaBakerLauncher launcher;
     private final String targetWorldLabel;
     private final Supplier<String> startAction;
+    private final Runnable returnToParentAction;
     private Button startResumeButton;
     private Button cancelButton;
     private Button threadsButton;
@@ -27,12 +28,14 @@ public final class McaPreBakerScreen extends Screen {
             Screen parent,
             ChildJvmMcaBakerLauncher launcher,
             String targetWorldLabel,
-            Supplier<String> startAction) {
+            Supplier<String> startAction,
+            Runnable returnToParentAction) {
         super(Component.literal("VoxelC Offline .mca Pre-Baker"));
         this.parent = parent;
         this.launcher = Objects.requireNonNull(launcher, "launcher");
         this.targetWorldLabel = targetWorldLabel != null ? targetWorldLabel : "";
         this.startAction = Objects.requireNonNull(startAction, "startAction");
+        this.returnToParentAction = returnToParentAction;
     }
 
     @Override
@@ -147,7 +150,9 @@ public final class McaPreBakerScreen extends Screen {
 
     @Override
     public void onClose() {
-        if (this.minecraft != null) {
+        if (this.returnToParentAction != null) {
+            this.returnToParentAction.run();
+        } else if (this.minecraft != null) {
             this.minecraft.gui.setScreen(this.parent);
         }
     }

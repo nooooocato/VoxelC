@@ -885,7 +885,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             if (selectedWorldFolderId == null || selectedWorldFolderId.isBlank()) {
                 return "Select a singleplayer world in the list first.";
             }
-            regionDir = gameDir.resolve("saves").resolve(selectedWorldFolderId).resolve("region");
+            Path worldRoot = gameDir.resolve("saves").resolve(selectedWorldFolderId);
+            regionDir = resolveDimensionRegionDir(worldRoot, "minecraft", "overworld");
             String overworldDim = net.minecraft.world.level.Level.OVERWORLD.identifier().toString();
             String rawScope = "sp_" + selectedWorldFolderId + "__" + overworldDim;
             scopeCacheDir = framePipeline.vclodDiskCache().scopeCacheDir(rawScope);
@@ -925,16 +926,50 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             return null;
         }
         Path worldRoot = mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
-        if (mc.level != null && mc.level.dimension() != null) {
-            String dimPath = mc.level.dimension().identifier().getPath();
-            if ("the_nether".equals(dimPath)) {
-                return worldRoot.resolve("DIM-1").resolve("region");
-            }
-            if ("the_end".equals(dimPath)) {
-                return worldRoot.resolve("DIM1").resolve("region");
+        String dimNamespace = "minecraft";
+        String dimPath = "overworld";
+        if (mc.level != null && mc.level.dimension() != null && mc.level.dimension().identifier() != null) {
+            dimNamespace = mc.level.dimension().identifier().getNamespace();
+            dimPath = mc.level.dimension().identifier().getPath();
+        }
+        return resolveDimensionRegionDir(worldRoot, dimNamespace, dimPath);
+    }
+
+    /**
+     * Resolves a dimension's {@code .mca} {@code region/} directory across both MC 26.3+ unified
+     * dimension storage ({@code dimensions/<namespace>/<path>/region}) and legacy pre-26.x layouts
+     * ({@code region}, {@code DIM-1/region}, {@code DIM1/region}).
+     */
+    public static Path resolveDimensionRegionDir(Path worldRoot, String dimNamespace, String dimPath) {
+        if (worldRoot == null) {
+            return null;
+        }
+        Path root = worldRoot.toAbsolutePath().normalize();
+        String ns = (dimNamespace != null && !dimNamespace.isBlank()) ? dimNamespace : "minecraft";
+        String path = (dimPath != null && !dimPath.isBlank()) ? dimPath : "overworld";
+        Path modern = root.resolve("dimensions").resolve(ns).resolve(path).resolve("region");
+        if (java.nio.file.Files.isDirectory(modern)) {
+            return modern;
+        }
+        if ("minecraft".equals(ns)) {
+            if ("the_nether".equals(path)) {
+                Path legacyNether = root.resolve("DIM-1").resolve("region");
+                if (java.nio.file.Files.isDirectory(legacyNether)) {
+                    return legacyNether;
+                }
+            } else if ("the_end".equals(path)) {
+                Path legacyEnd = root.resolve("DIM1").resolve("region");
+                if (java.nio.file.Files.isDirectory(legacyEnd)) {
+                    return legacyEnd;
+                }
+            } else if ("overworld".equals(path)) {
+                Path legacyOverworld = root.resolve("region");
+                if (java.nio.file.Files.isDirectory(legacyOverworld)) {
+                    return legacyOverworld;
+                }
             }
         }
-        return worldRoot.resolve("region");
+        return modern;
     }
 
     @Override

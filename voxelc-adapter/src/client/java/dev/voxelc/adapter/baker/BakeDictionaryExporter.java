@@ -80,30 +80,39 @@ public final class BakeDictionaryExporter {
 
         int totalStates = Block.BLOCK_STATE_REGISTRY.size();
         List<BakeDictionaryCodec.StateEntry> states = new ArrayList<>(totalStates);
-        for (int sid = 0; sid < totalStates; sid++) {
-            BlockState bs = Block.BLOCK_STATE_REGISTRY.byId(sid);
-            if (bs == null || bs.isAir()) {
-                continue;
-            }
-            String canonical = formatBlockStateKey(bs);
-            int flags = descriptors != null ? descriptors.flags(sid) : 0;
-            int emit = descriptors != null ? descriptors.lightEmission(sid) : 0;
-            int profile = descriptors != null ? descriptors.lodProfileId(sid) : 0;
-            int opU8 = descriptors != null ? Math.clamp(Math.round(descriptors.opaqueRatio(sid) * 255.0f), 0, 255) : 255;
-            int topMat = internMaterial(materials, descriptors != null ? descriptors.lodProxyMaterialId(sid) : 0,
-                    matKeys, matIndex);
-            int sideMat = internMaterial(materials, descriptors != null ? descriptors.sideProxyMaterialId(sid) : 0,
-                    matKeys, matIndex);
-            int ovlMat = internMaterial(materials, descriptors != null ? descriptors.overlayMaterialId(sid) : 0,
-                    matKeys, matIndex);
-            int proxyArgb = descriptors != null ? descriptors.proxyArgb(sid) : 0xFFFFFFFF;
-            int floraH4 = descriptors != null ? Math.clamp(Math.round(descriptors.floraAvgHeightBlocks(sid) * 15.0f), 0, 15) : 0;
-            int floraR4 = descriptors != null ? Math.clamp(Math.round(descriptors.floraRoughness(sid) * 15.0f), 0, 15) : 0;
-            int floraHr = (floraR4 << 4) | floraH4;
-            long cardSpec = buildMacroCardSpec(flags, topMat, sideMat, floraH4, bs);
+        // Pass 1: emit each block's defaultBlockState() first so propertyless MC 26.3+ palette entries
+        // (e.g. {"": "minecraft:grass_block"}) fall back to the canonical default state (snowy=false).
+        for (int pass = 0; pass < 2; pass++) {
+            boolean wantDefault = (pass == 0);
+            for (int sid = 0; sid < totalStates; sid++) {
+                BlockState bs = Block.BLOCK_STATE_REGISTRY.byId(sid);
+                if (bs == null || bs.isAir()) {
+                    continue;
+                }
+                boolean isDefault = bs == bs.getBlock().defaultBlockState();
+                if (isDefault != wantDefault) {
+                    continue;
+                }
+                String canonical = formatBlockStateKey(bs);
+                int flags = descriptors != null ? descriptors.flags(sid) : 0;
+                int emit = descriptors != null ? descriptors.lightEmission(sid) : 0;
+                int profile = descriptors != null ? descriptors.lodProfileId(sid) : 0;
+                int opU8 = descriptors != null ? Math.clamp(Math.round(descriptors.opaqueRatio(sid) * 255.0f), 0, 255) : 255;
+                int topMat = internMaterial(materials, descriptors != null ? descriptors.lodProxyMaterialId(sid) : 0,
+                        matKeys, matIndex);
+                int sideMat = internMaterial(materials, descriptors != null ? descriptors.sideProxyMaterialId(sid) : 0,
+                        matKeys, matIndex);
+                int ovlMat = internMaterial(materials, descriptors != null ? descriptors.overlayMaterialId(sid) : 0,
+                        matKeys, matIndex);
+                int proxyArgb = descriptors != null ? descriptors.proxyArgb(sid) : 0xFFFFFFFF;
+                int floraH4 = descriptors != null ? Math.clamp(Math.round(descriptors.floraAvgHeightBlocks(sid) * 15.0f), 0, 15) : 0;
+                int floraR4 = descriptors != null ? Math.clamp(Math.round(descriptors.floraRoughness(sid) * 15.0f), 0, 15) : 0;
+                int floraHr = (floraR4 << 4) | floraH4;
+                long cardSpec = buildMacroCardSpec(flags, topMat, sideMat, floraH4, bs);
 
-            states.add(new BakeDictionaryCodec.StateEntry(
-                    canonical, flags, emit, profile, opU8, topMat, sideMat, ovlMat, proxyArgb, floraHr, cardSpec));
+                states.add(new BakeDictionaryCodec.StateEntry(
+                        canonical, flags, emit, profile, opU8, topMat, sideMat, ovlMat, proxyArgb, floraHr, cardSpec));
+            }
         }
 
         List<BakeDictionaryCodec.BiomeColorEntry> biomes = extractBiomeColormaps(level);

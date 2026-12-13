@@ -277,6 +277,41 @@ final class ChildJvmBakerHarnessTest {
         }
     }
 
+    @Test
+    void resolvesMc263UnifiedDimensionRegionDirsAndLegacyFallback(@TempDir Path tempDir) throws Exception {
+        // MC 26.3+ unified dimension storage layout.
+        Path modernWorld = tempDir.resolve("modern_world");
+        Path modernOw = modernWorld.resolve("dimensions/minecraft/overworld/region");
+        Path modernNether = modernWorld.resolve("dimensions/minecraft/the_nether/region");
+        Path modernEnd = modernWorld.resolve("dimensions/minecraft/the_end/region");
+        Files.createDirectories(modernOw);
+        Files.createDirectories(modernNether);
+        Files.createDirectories(modernEnd);
+
+        assertEquals(modernOw.toAbsolutePath().normalize(),
+                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "overworld"));
+        assertEquals(modernNether.toAbsolutePath().normalize(),
+                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "the_nether"));
+        assertEquals(modernEnd.toAbsolutePath().normalize(),
+                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "the_end"));
+
+        // Legacy pre-26.x layout fallback.
+        Path legacyWorld = tempDir.resolve("legacy_world");
+        Path legacyOw = legacyWorld.resolve("region");
+        Path legacyNether = legacyWorld.resolve("DIM-1/region");
+        Path legacyEnd = legacyWorld.resolve("DIM1/region");
+        Files.createDirectories(legacyOw);
+        Files.createDirectories(legacyNether);
+        Files.createDirectories(legacyEnd);
+
+        assertEquals(legacyOw.toAbsolutePath().normalize(),
+                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "overworld"));
+        assertEquals(legacyNether.toAbsolutePath().normalize(),
+                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_nether"));
+        assertEquals(legacyEnd.toAbsolutePath().normalize(),
+                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_end"));
+    }
+
     private static String readLogQuietly(Path log) {
         try {
             return Files.isRegularFile(log) ? Files.readString(log, StandardCharsets.UTF_8) : "(no log)";

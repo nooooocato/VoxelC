@@ -329,18 +329,24 @@ public final class McaPureJdkDecoder {
         boolean anyNonAir = false;
         for (int i = 0; i < palSize; i++) {
             Object item = palList.get(i);
-            if (!(item instanceof Map<?, ?> entryObj)) {
-                continue;
-            }
-            Map<String, Object> entry = (Map<String, Object>) entryObj;
-            String name = entry.get("Name") instanceof String s ? s : "";
+            String name = "";
             Map<String, String> props = null;
-            if (entry.get("Properties") instanceof Map<?, ?> rawProps && !rawProps.isEmpty()) {
-                props = new HashMap<>(rawProps.size() * 2);
-                for (Map.Entry<?, ?> pe : rawProps.entrySet()) {
-                    if (pe.getKey() != null && pe.getValue() != null) {
-                        props.put(pe.getKey().toString(), pe.getValue().toString());
-                    }
+            if (item instanceof String directName) {
+                // MC 26.3+ TAG_List<TAG_String> palette when all entries are default block states.
+                name = directName;
+            } else if (item instanceof Map<?, ?> entryObj) {
+                Map<String, Object> entry = (Map<String, Object>) entryObj;
+                if (entry.get("") instanceof String wrappedName) {
+                    // MC 26.3+ heterogeneous list wrapper: {"": "minecraft:grass_block"}.
+                    name = wrappedName;
+                } else if (entry.get("id") instanceof String modernId) {
+                    // MC 26.3+ stateful palette entry: {"id": "...", "properties": {...}}.
+                    name = modernId;
+                    props = extractStringProps(entry.get("properties"));
+                } else if (entry.get("Name") instanceof String legacyName) {
+                    // Pre-26.3 Anvil palette entry: {"Name": "...", "Properties": {...}}.
+                    name = legacyName;
+                    props = extractStringProps(entry.get("Properties"));
                 }
             }
             int denseId = dict.resolveStateId(name, props);
@@ -378,14 +384,33 @@ public final class McaPureJdkDecoder {
         return out;
     }
 
+    private static Map<String, String> extractStringProps(Object raw) {
+        if (!(raw instanceof Map<?, ?> rawProps) || rawProps.isEmpty()) {
+            return null;
+        }
+        Map<String, String> props = new HashMap<>(rawProps.size() * 2);
+        for (Map.Entry<?, ?> pe : rawProps.entrySet()) {
+            if (pe.getKey() != null && pe.getValue() != null) {
+                props.put(pe.getKey().toString(), pe.getValue().toString());
+            }
+        }
+        return props;
+    }
+
     @SuppressWarnings("unchecked")
     private static String decodePrimaryBiome(Object rawBiomes) {
         if (!(rawBiomes instanceof Map<?, ?> bObj)) {
             return "minecraft:plains";
         }
         Map<String, Object> bm = (Map<String, Object>) bObj;
-        if (bm.get("palette") instanceof List<?> pal && !pal.isEmpty() && pal.getFirst() instanceof String s) {
-            return s;
+        if (bm.get("palette") instanceof List<?> pal && !pal.isEmpty()) {
+            Object first = pal.getFirst();
+            if (first instanceof String s) {
+                return s;
+            }
+            if (first instanceof Map<?, ?> m && m.get("") instanceof String wrapped) {
+                return wrapped;
+            }
         }
         return "minecraft:plains";
     }

@@ -226,6 +226,7 @@ final class VclodPyramidPageDecoder {
                 synchronized (sib.stateLock) {
                     if (!sib.dirty && sib.byKey.isEmpty()) {
                         scope.knownRegionKeys.remove(sib.regionKey);
+                        scope.knownPersistedRegionKeys.remove(sib.regionKey);
                     }
                 }
                 sib.loadedFromDisk = true;

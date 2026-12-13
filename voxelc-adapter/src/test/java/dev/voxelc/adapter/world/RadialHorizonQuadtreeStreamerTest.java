@@ -814,4 +814,79 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertEquals(64, arena.residentCount(), "All 64 columns must stay resident at LOD 1 after rescue");
         }
     }
+
+    @Test
+    void coarseningPartialBoundaryPagePreservesDirtyLod1AndClearsPhantomPersistedQuadrant(@TempDir Path tempDir)
+            throws Exception {
+        // 1) Pre-bake ONLY west half (cx=0..7, cz=0..15) of boundary page (0,0), leaving east half (cx=8..15) unbaked.
+        try (VclodRegionDiskCache prebaker = new VclodRegionDiskCache(tempDir)) {
+            for (int cz = 0; cz < 16; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    prebaker.putEntry(simpleLod1Entry(cx, 4, cz), 1L);
+                }
+            }
+            prebaker.flushAllSync();
+        }
+
+        // 2) Reopen cache: registerPyramidStoreRegions initially indexes page (0,0); once west quadrant loads
+        //    (populating siblings), empty east quadrants (1,0) and (1,1) MUST clear BOTH knownRegionKeys AND
+        //    knownPersistedRegionKeys so newly flown terrain there is NOT blocked by warm-page 60s flush throttle!
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            assertTrue(cache.hasPyramidPage(2, 0, 0), "Pre-baked west half creates partial on-disk LOD 2 page");
+            cache.requestAsyncLod1RegionLoad(0, 0);
+            waitForAsyncLoads(cache);
+            assertFalse(cache.hasRegionData(1, 0), "Empty unbaked east quadrant must clear knownRegionKeys");
+            assertFalse(cache.hasPersistedRegion(1, 0),
+                    "Empty unbaked east quadrant must ALSO clear knownPersistedRegionKeys");
+
+            // 3) Simulate fast flight across boundary into east quadrant (1,0) [cx=8..15, cz=0..7]:
+            //    archive pure-RAM LOD 1 WITHOUT flushing to disk yet (on-disk LOD 2 page is still stale/west-only!).
+            long t0 = 1_000_000_000L;
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 8; cx < 16; cx++) {
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), t0);
+                }
+            }
+            assertTrue(cache.isRegionDirty(1, 0));
+
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 160.0f, 400.0f, 800.0f, 2048.0f};
+            long frame = 1L;
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        192.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 8, 15, 0, 7, 4, "Newly flown east quadrant resident at LOD 1");
+
+            // 4) Fly far past R_1 + 32 m (camX=480, camZ=64 -> dist to east quadrant is 224m > 192m) while east
+            //    quadrant is STILL dirty in RAM and on-disk LOD 2 page is missing east quadrant:
+            //    Coverage Conservation Invariant MUST preserve resident LOD 1 instead of wiping to EMPTY hole!
+            for (int step = 0; step < 20; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        480.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 8, 15, 0, 7, 4,
+                    "Dirty east quadrant MUST NOT be wiped to EMPTY during LOD 1 -> LOD 2 transition");
+
+            // 5) Camera leaves RD+2: because knownPersistedRegionKeys was properly cleared, flushDueRegions
+            //    flushes the newly flown east quadrant immediately (NOT stalled for 60s!) and rolls up LOD 2.
+            cache.updateCameraBounds(40, 4, 8);
+            int flushed = cache.flushDueRegions(t0 + 1_000_000_000L);
+            assertTrue(flushed >= 1, "Unbaked boundary quadrant must flush immediately once outside RD+2");
+            assertFalse(cache.isRegionDirty(1, 0));
+
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        480.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 8, 15, 0, 7, 4,
+                    "Once flushed & rolled up, east quadrant must seamlessly coarsen to LOD 2 with zero holes");
+            assertTrue(countNodesAtShift(arena, 2) > 0, "East quadrant must coarsen to LOD 2 super-nodes after flush");
+        }
+    }
 }

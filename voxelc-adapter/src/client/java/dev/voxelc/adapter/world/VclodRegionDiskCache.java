@@ -619,6 +619,25 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return activeScope.knownRegionKeys.contains(packRegionKey(regionX, regionZ));
     }
 
+    /** Wait-free O(1) check whether {@code 8×8} region {@code (regionX, regionZ)} has unflushed dirty data in RAM. */
+    public boolean isRegionDirty(int regionX, int regionZ) {
+        return activeScope.dirtyRegionKeys.contains(packRegionKey(regionX, regionZ));
+    }
+
+    /** Wait-free O(1) check whether any {@code 8×8} quadrant inside {@code 256 m} page {@code (pageX, pageZ)} is dirty in RAM. */
+    public boolean hasDirtyRegionInPage(int pageX, int pageZ) {
+        VclodRegionScopeState scope = this.activeScope;
+        if (scope.dirtyRegionKeys.isEmpty()) {
+            return false;
+        }
+        int baseRx = pageX << 1;
+        int baseRz = pageZ << 1;
+        return scope.dirtyRegionKeys.contains(packRegionKey(baseRx, baseRz))
+                || scope.dirtyRegionKeys.contains(packRegionKey(baseRx + 1, baseRz))
+                || scope.dirtyRegionKeys.contains(packRegionKey(baseRx, baseRz + 1))
+                || scope.dirtyRegionKeys.contains(packRegionKey(baseRx + 1, baseRz + 1));
+    }
+
     /** Returns {@code true} in O(1) (0 locks, 0 disk I/O) if region {@code (regionX, regionZ)} is warm in RAM. */
     public boolean isRegionLoadedInRam(int regionX, int regionZ) {
         long rKey = packRegionKey(regionX, regionZ);
@@ -790,6 +809,25 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
                 reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
         return col != null && !col.isEmpty();
+    }
+
+    /** Wait-free check whether column {@code (chunkX, chunkZ)} specifically has cached canonical {@code LOD 1} entries in RAM. */
+    public boolean hasLoadedColumnLod1Data(int chunkX, int chunkZ) {
+        RegionRamState reg = activeScope.regions.get(packRegionKey(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
+        if (reg == null) {
+            return false;
+        }
+        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
+                reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+        if (col == null || col.isEmpty()) {
+            return false;
+        }
+        for (VclodCodec.RegionEntry e : col.values()) {
+            if ((e.lodLevel() & 0xFF) == 1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public int collectLoadedColumnBestLodEntries(
@@ -1022,6 +1060,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 synchronized (reg.stateLock) {
                     if (!reg.dirty && reg.byKey.isEmpty()) {
                         scope.knownRegionKeys.remove(reg.regionKey);
+                        scope.knownPersistedRegionKeys.remove(reg.regionKey);
                     }
                 }
             } finally {

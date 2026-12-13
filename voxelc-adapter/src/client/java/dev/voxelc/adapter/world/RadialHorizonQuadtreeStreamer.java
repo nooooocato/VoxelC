@@ -261,19 +261,26 @@ public final class RadialHorizonQuadtreeStreamer {
         long stagingUsed = 0L;
         int asyncLoadsQueued = 0;
 
-        // Proactively warm the 3x3 LOD 1 region ring around camera so spawn/flight handovers stay zero-hole.
+        // Proactively warm LOD 1 regions up to live RD (3x3 for RD<=8, 5x5 for RD>=9, closest ring first)
+        // so fast flight across pre-baked boundaries probes & clears empty quadrants before entering live RD.
         int camRx = camCx >> VclodRegionDiskCache.REGION_SHIFT;
         int camRz = camCz >> VclodRegionDiskCache.REGION_SHIFT;
+        int prefetchRing = Math.clamp((liveRdChunks + 7) >> 3, 1, 2);
         if (camRx != lastPrefetchCamRx || camRz != lastPrefetchCamRz) {
             lastPrefetchCamRx = camRx;
             lastPrefetchCamRz = camRz;
-            for (int drz = -1; drz <= 1 && asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME; drz++) {
-                for (int drx = -1; drx <= 1 && asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME; drx++) {
-                    int rx = camRx + drx;
-                    int rz = camRz + drz;
-                    if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                        diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                        asyncLoadsQueued++;
+            for (int ring = 0; ring <= prefetchRing && asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME; ring++) {
+                for (int drz = -ring; drz <= ring && asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME; drz++) {
+                    for (int drx = -ring; drx <= ring && asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME; drx++) {
+                        if (Math.max(Math.abs(drx), Math.abs(drz)) != ring) {
+                            continue;
+                        }
+                        int rx = camRx + drx;
+                        int rz = camRz + drz;
+                        if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                            diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                            asyncLoadsQueued++;
+                        }
                     }
                 }
             }
@@ -747,6 +754,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     && maxActiveLod >= 2
                     && !overlapsLod0(tile)
                     && !QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)
+                    && !diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1)
                     && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
                 out.add(new TileCandidate(tile, distSq, false));
             }
@@ -765,6 +773,7 @@ public final class RadialHorizonQuadtreeStreamer {
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         if (allChildrenMergeableLeaves && tile.level <= maxActiveLod && zoomDesired >= tile.level
                 && !overlapsLod0(tile)
+                && !diskCache.hasDirtyRegionInPage(tile.pageX, tile.pageZ)
                 && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
             double baseR = tile.level == 4 ? r3 : r2;
             double hyst = (resizeCoarsenActive || tile.zoomBoosted) ? 0.0 : COARSEN_HYSTERESIS_METERS;
@@ -816,6 +825,12 @@ public final class RadialHorizonQuadtreeStreamer {
             }
         } else {
             retireKeys = QuadtreeTileNode.collectDirectChildResidentKeys(tile);
+        }
+
+        // Coverage Conservation Invariant: never wipe resident finer terrain into an empty hole when the
+        // on-disk parent super-node page is stale/partial and lacks this tile's rolled-up geometry.
+        if (retireKeys.length > 0 && parentPayloads.isEmpty()) {
+            return -1L;
         }
 
         SectionUploadPayload[] installArr = parentPayloads.isEmpty()
@@ -945,15 +960,23 @@ public final class RadialHorizonQuadtreeStreamer {
             if (tile.level == 2) {
                 boolean hasLod1Disk = diskCache.hasRegionData(tile.tx >> 1, tile.tz >> 1);
                 boolean hasLod2Disk = diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ);
-                if (lod0Overlap || !hasLod2Disk || ((desired <= 1 || maxActiveLod <= 1) && hasLod1Disk)) {
+                boolean dirtyLod1 = diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1);
+                if (lod0Overlap || !hasLod2Disk || dirtyLod1 || ((desired <= 1 || maxActiveLod <= 1) && hasLod1Disk)) {
                     return tryInstallOrReconcileLod1(
                             arena, diskCache, tile, camCx, camCz, frameIndex,
                             remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,
                             tile.zoomBoosted || zoomDriven, false, liveChunkPredicate);
                 }
             }
-            return tryInstallSuperNodeLeaf(
+            long leafRes = tryInstallSuperNodeLeaf(
                     arena, diskCache, tile, camCx, camCz, frameIndex, remainingStagingBytes, canQueueAsync);
+            if (leafRes == -3L && tile.level == 2) {
+                return tryInstallOrReconcileLod1(
+                        arena, diskCache, tile, camCx, camCz, frameIndex,
+                        remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,
+                        tile.zoomBoosted || zoomDriven, false, liveChunkPredicate);
+            }
+            return leafRes;
         }
 
         // tile.state == RESIDENT_SUPER
@@ -1009,7 +1032,10 @@ public final class RadialHorizonQuadtreeStreamer {
                 List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                         childPageEntries, childNode, diskCache, camCx, camCz, frameIndex);
                 if (cPayloads.isEmpty()) {
-                    childStates[idx] = TileState.EMPTY;
+                    // Never lock a child into EMPTY when stale on-disk super-nodes are missing a newly
+                    // archived pure-RAM LOD 1 region beneath it — keep UNLOADED so Phase B descends to LOD 1!
+                    childStates[idx] = hasUnderlyingLod1Data(childLevel, ctx, ctz, diskCache)
+                            ? TileState.UNLOADED : TileState.EMPTY;
                     childKeys[idx] = EMPTY_LONGS;
                 } else {
                     childStates[idx] = TileState.RESIDENT_SUPER;
@@ -1021,6 +1047,11 @@ public final class RadialHorizonQuadtreeStreamer {
                     childKeys[idx] = ks;
                 }
             }
+        }
+
+        // Coverage Conservation Invariant: never retire a resident super-node into an empty non-overlapping split.
+        if (tile.residentNodeKeys.length > 0 && allInstalls.isEmpty()) {
+            return -1L;
         }
 
         SectionUploadPayload[] installArr = allInstalls.isEmpty()
@@ -1172,7 +1203,8 @@ public final class RadialHorizonQuadtreeStreamer {
                     List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                             childPageEntries, childNode, diskCache, camCx, camCz, frameIndex);
                     if (cPayloads.isEmpty()) {
-                        childNode.state = TileState.EMPTY;
+                        childNode.state = hasUnderlyingLod1Data(childLevel, ctx, ctz, diskCache)
+                                ? TileState.UNLOADED : TileState.EMPTY;
                         childNode.residentNodeKeys = EMPTY_LONGS;
                     } else {
                         childNode.state = TileState.RESIDENT_SUPER;
@@ -1224,6 +1256,13 @@ public final class RadialHorizonQuadtreeStreamer {
         List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                 pageEntries, tile, diskCache, camCx, camCz, frameIndex);
         if (payloads.isEmpty()) {
+            if (hasUnderlyingLod1Data(tile.level, tile.tx, tile.tz, diskCache)) {
+                if (tile.level > 2) {
+                    subdivideNode(tile, tile.zoomBoosted);
+                    return 0L;
+                }
+                return -3L; // Signal caller to fall back directly to underlying LOD 1 (zero UNLOADED spin).
+            }
             tile.state = TileState.EMPTY;
             tile.residentNodeKeys = EMPTY_LONGS;
             return 0L;
@@ -1263,15 +1302,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 pageEntries, tile, diskCache, camCx, camCz, frameIndex);
         long[] retireKeys = replaceExistingNodes ? tile.residentNodeKeys : EMPTY_LONGS;
         if (payloads.isEmpty()) {
-            if (replaceExistingNodes && retireKeys.length > 0) {
-                VmaRegionArena.SwapResult res = arena.commitNodeSwap(
-                        frameIndex, retireKeys, EMPTY_PAYLOADS, VmaRegionArena.SwapBudget.UNLIMITED);
-                if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
-                    return -1L;
-                }
-                tile.residentNodeKeys = EMPTY_LONGS;
-                tile.state = TileState.EMPTY;
-            }
+            // Coverage Conservation Invariant: never wipe a resident super-node to EMPTY on refresh.
             tile.needsTierBCardRefresh = false;
             tile.needsSuperNodeRefresh = false;
             return 0L;
@@ -1351,6 +1382,12 @@ public final class RadialHorizonQuadtreeStreamer {
                 retireArr[retireSuperKeys.length + i] = staleUnloadedLod0Keys.get(i);
             }
         }
+        // Coverage Conservation Invariant: never retire a resident LOD 2 super-node into EMPTY when no
+        // LOD 1 replacement payloads exist and no live LOD 0 overlaps this tile.
+        if (retireSuperKeys.length > 0 && lod1Payloads.isEmpty() && !overlapsLod0(tile)) {
+            return -1L;
+        }
+
         SectionUploadPayload[] installArr = lod1Payloads.isEmpty()
                 ? EMPTY_PAYLOADS : lod1Payloads.toArray(SectionUploadPayload[]::new);
         long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
@@ -1367,6 +1404,21 @@ public final class RadialHorizonQuadtreeStreamer {
         tile.needsTierBCardRefresh = false;
         tile.zoomBoosted = zoomBoosted;
         return res.stagingBytesUsed();
+    }
+
+    private static boolean hasUnderlyingLod1Data(int level, int tx, int tz, VclodRegionDiskCache diskCache) {
+        if (level == 2) {
+            return diskCache.hasRegionData(tx >> 1, tz >> 1);
+        }
+        if (level == 3) {
+            return diskCache.hasRegionData(tx, tz);
+        }
+        int baseRx = tx << 1;
+        int baseRz = tz << 1;
+        return diskCache.hasRegionData(baseRx, baseRz)
+                || diskCache.hasRegionData(baseRx + 1, baseRz)
+                || diskCache.hasRegionData(baseRx, baseRz + 1)
+                || diskCache.hasRegionData(baseRx + 1, baseRz + 1);
     }
 
     private static void subdivideNode(QuadtreeTileNode tile, boolean zoomBoosted) {

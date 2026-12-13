@@ -142,6 +142,29 @@ final class ChildJvmBakerHarnessTest {
     }
 
     @Test
+    void pollStatusForWorkDirIsolatesProgressBetweenWorlds(@TempDir Path tempDir) throws Exception {
+        Path worldAWork = tempDir.resolve("world_a").resolve("baker_state");
+        Path worldBWork = tempDir.resolve("world_b").resolve("baker_state");
+        Files.createDirectories(worldAWork);
+        Files.createDirectories(worldBWork);
+        Files.writeString(
+                worldAWork.resolve("progress.json"),
+                new HeadlessMcaBakerMain.BakeProgressSnapshot("CANCELLED", 50, 12, 1, 0, 400, 0, 0, 12).toJson());
+
+        try (ChildJvmMcaBakerLauncher launcher = new ChildJvmMcaBakerLauncher()) {
+            ChildJvmMcaBakerLauncher.LauncherStatus statusA = launcher.pollStatusForWorkDir(worldAWork);
+            ChildJvmMcaBakerLauncher.LauncherStatus statusB = launcher.pollStatusForWorkDir(worldBWork);
+            assertEquals("CANCELLED", statusA.state());
+            assertEquals(50, statusA.totalRegions());
+            assertEquals(12, statusA.completedRegions());
+            assertEquals("IDLE", statusB.state(), "Unbaked world B must never inherit world A's progress bar");
+            assertEquals(0, statusB.totalRegions());
+            assertEquals(0, statusB.completedRegions());
+            assertFalse(launcher.isAnotherWorldRunning(worldBWork));
+        }
+    }
+
+    @Test
     void pauseOnlyFallbackHonorsOneThreadAndPauseState(@TempDir Path tempDir) throws Exception {
         Path gameDir = tempDir.resolve("game_fb");
         Path regionDir = tempDir.resolve("world_fb").resolve("region");

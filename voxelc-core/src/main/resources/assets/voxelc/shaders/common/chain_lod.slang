@@ -98,7 +98,10 @@ public uint evalBand1HoleFill4(
     let opticalT = (d1 <= d0 + 0.01)
         ? (dEffSq >= d1 * d1 ? 1.0 : 0.0)
         : invDistSCurve(dEffSq, d0, d1);
-    let frontierT = invDistSCurve(distSq, 0.72 * rLive, rClamp);
+    // K3b normal-FOV frontier ramp over [0.72 * R_live .. 0.85 * R_live] converges Shell-0 before Shell-1 cull (0.88 * R_live);
+    // under active Spyglass/optical zoom (gain > 1.5), release the unscaled clamp alongside Shell-1 so distant LOD 0 canopies
+    // restore crisp cutout detail smoothly instead of staying solidified.
+    let frontierT = (gain > 1.5) ? 0.0 : invDistSCurve(distSq, 0.72 * rLive, rClamp);
     let t = max(opticalT, frontierT);
     return min(uint(t * 15.0 + 0.5), 15u);
 }

@@ -177,9 +177,10 @@ bool processStream1Quad(
             let invGainSq = rcp(gain * gain);
             if (isShell1)
             {
-                // K3b: Shell-1 culls strictly after unscaled holeFill4 (0.85 * R_live) at 0.88 * R_live,
-                // with perceptual 1/d fade over [0.78 * dMax .. dMax].
-                let rShell1 = 0.88 * rLive;
+                // K3b: Shell-1 culls strictly after unscaled holeFill4 (0.85 * R_live) at 0.88 * R_live;
+                // under Spyglass/optical zoom (gain > 1.5), expand rShell1 to full rLive so interior leaves
+                // restore together with Shell-0 crisp cutout (zero hollow trees).
+                let rShell1 = (gain > 1.5) ? rLive : (0.88 * rLive);
                 if (blockDistSq > rShell1 * rShell1)
                 {
                     return true;

@@ -591,6 +591,12 @@ final class ClientFramePipelineAndContextTest {
         assertEquals(8, ClientFramePipeline.computeHorizonDispatchBudget(0.80, 0, true));
         assertEquals(0, ClientFramePipeline.computeHorizonDispatchBudget(0.80, 0, false));
         assertEquals(0, ClientFramePipeline.computeHorizonDispatchBudget(0.82, 0, true));
+        assertTrue(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.15, 3000, 0, true),
+                "Cold join with >512 dirty LOD 0 sections and known .vclod cache must bootstrap LOD placeholders immediately");
+        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.15, 3000, 0, false));
+        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.72, 3000, 0, true));
+        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(false, false, 0.15, 3000, 4, true));
+        assertFalse(ClientFramePipeline.shouldBootstrapColdLodPlaceholders(true, false, 0.15, 3000, 0, true));
     }
 
     @Test

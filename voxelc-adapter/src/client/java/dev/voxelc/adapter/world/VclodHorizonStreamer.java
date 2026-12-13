@@ -43,6 +43,7 @@ public final class VclodHorizonStreamer {
     private static final int LANE_FORWARD_NEAR = 1;
     private static final int LANE_FORWARD_OUTER = 2;
     private static final int LANE_BACKFILL_360 = 3;
+    private static final int LANE_NEAR_360 = 4;
     /** Maximum Render-Thread fallback {@code captureForLod} budget per frame on unload cache misses ({@code 0.3 ms/f}). */
     public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 300_000L;
 
@@ -115,6 +116,8 @@ public final class VclodHorizonStreamer {
 
     private int scanOriginCx = Integer.MIN_VALUE;
     private int scanOriginCz = Integer.MIN_VALUE;
+    private int scan360OriginCx = Integer.MIN_VALUE;
+    private int scan360OriginCz = Integer.MIN_VALUE;
     private int scanMaxRadius;
     private int scanMinRing = 1;
     private int scanRing = 1;
@@ -123,6 +126,8 @@ public final class VclodHorizonStreamer {
     private int interiorPreSeedPerimIdx;
     private int forwardNearRing = 1;
     private int forwardNearPerimIdx;
+    private int near360Ring = 1;
+    private int near360PerimIdx;
     private int forwardScanRing = 1;
     private int forwardScanPerimeterIdx;
     private double lastForwardUnitX;
@@ -200,10 +205,10 @@ public final class VclodHorizonStreamer {
     public void onWorldReset() {
         boundScheduler.residency().drainPendingWorkerEvents();
         columnScratch.clear();
-        scanOriginCx = scanOriginCz = lastPrefetchCx = lastPrefetchCz = Integer.MIN_VALUE;
-        scanMaxRadius = scanPerimeterIdx = interiorPreSeedPerimIdx = forwardNearPerimIdx = forwardScanPerimeterIdx = 0;
+        scanOriginCx = scanOriginCz = scan360OriginCx = scan360OriginCz = lastPrefetchCx = lastPrefetchCz = Integer.MIN_VALUE;
+        scanMaxRadius = scanPerimeterIdx = interiorPreSeedPerimIdx = forwardNearPerimIdx = near360PerimIdx = forwardScanPerimeterIdx = 0;
         interiorPreSeedRing = 0;
-        scanMinRing = scanRing = forwardNearRing = forwardScanRing = 1;
+        scanMinRing = scanRing = forwardNearRing = near360Ring = forwardScanRing = 1;
         hasLastForwardDir = false;
         pendingAsyncRetryRing = Integer.MAX_VALUE;
         lastBudgetFrameIndex = Long.MIN_VALUE;
@@ -231,6 +236,14 @@ public final class VclodHorizonStreamer {
         return (hasLastForwardDir && forwardScanRing <= nearCap)
                 || pendingAsyncRetryRing <= nearCap
                 || diskCache.hasPendingAsyncLoads();
+    }
+
+    /** Returns {@code true} while Pass 0 ({@code [0 .. scanMinRing - 1]}) still has unseeded cached interior rings. */
+    public boolean isInteriorPreSeedPending(VclodRegionDiskCache diskCache) {
+        if (diskCache == null || !diskCache.hasAnyKnownRegions()) {
+            return false;
+        }
+        return scanOriginCx == Integer.MIN_VALUE || (scanMinRing > 1 && interiorPreSeedRing < scanMinRing);
     }
 
     /** Records that Vanilla loaded live chunk {@code (chunkX, chunkZ)}. */
@@ -483,8 +496,8 @@ public final class VclodHorizonStreamer {
             }
         }
         residency.setHorizonColumnInFlight(
-                cx, cz, enqueuedMask, needsMacroReconcile, preservedResidentMask, targetLod);
-        if (needScanRewind) {
+                cx, cz, enqueuedMask, needsMacroReconcile, preservedResidentMask, columnLookupLod);
+        if (needScanRewind || columnLookupLod != targetLod) {
             rewindScanForColumn(cx, cz);
         }
         streamDriver.onChunkUnload(cx, cz);
@@ -635,12 +648,16 @@ public final class VclodHorizonStreamer {
             residency.pruneHorizonColumnsOutsideChebyshev(camCx, camCz, maxFrustumDistance + 2);
             scanOriginCx = camCx;
             scanOriginCz = camCz;
+            scan360OriginCx = camCx;
+            scan360OriginCz = camCz;
             scanMaxRadius = maxFrustumDistance;
             scanMinRing = desiredMinRing;
             interiorPreSeedRing = 0;
             interiorPreSeedPerimIdx = 0;
             forwardNearRing = desiredMinRing;
             forwardNearPerimIdx = 0;
+            near360Ring = desiredMinRing;
+            near360PerimIdx = 0;
             forwardScanRing = desiredMinRing;
             forwardScanPerimeterIdx = 0;
             scanRing = desiredMinRing;
@@ -662,13 +679,20 @@ public final class VclodHorizonStreamer {
             interiorPreSeedPerimIdx = 0;
             forwardNearRing = desiredMinRing;
             forwardNearPerimIdx = 0;
+            near360Ring = desiredMinRing;
+            near360PerimIdx = 0;
             if (turned || moveDelta >= 6 || forwardScanRing > maxFrustumDistance) {
                 forwardScanRing = desiredMinRing;
                 forwardScanPerimeterIdx = 0;
             }
-            if (moveDelta >= 6 || scanRing > maxFrustumDistance) {
+            int drift360 = (scan360OriginCx == Integer.MIN_VALUE)
+                    ? Integer.MAX_VALUE
+                    : Math.max(Math.abs(camCx - scan360OriginCx), Math.abs(camCz - scan360OriginCz));
+            if (drift360 >= 6 || scanRing > maxFrustumDistance) {
                 scanRing = desiredMinRing;
                 scanPerimeterIdx = 0;
+                scan360OriginCx = camCx;
+                scan360OriginCz = camCz;
             }
             hasLastForwardDir = hasFwd;
             lastForwardUnitX = ufX;
@@ -684,9 +708,8 @@ public final class VclodHorizonStreamer {
             lastForwardUnitZ = ufZ;
         }
         int furthestScanRing = Math.max(scanRing, Math.max(forwardScanRing, forwardNearRing));
-        if (pendingAsyncRetryRing <= furthestScanRing
-                && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)
-                && !diskCache.hasPendingAsyncLoads()) {
+        if (pendingAsyncRetryRing <= Math.max(furthestScanRing, interiorPreSeedRing)
+                && diskCache.isRegionLoadedInRam(pendingAsyncRetryRx, pendingAsyncRetryRz)) {
             int retryTarget = Math.max(scanMinRing, pendingAsyncRetryRing);
             if (retryTarget <= scanRing) {
                 scanRing = retryTarget;
@@ -695,6 +718,10 @@ public final class VclodHorizonStreamer {
             if (retryTarget <= forwardNearRing) {
                 forwardNearRing = retryTarget;
                 forwardNearPerimIdx = 0;
+            }
+            if (retryTarget <= near360Ring) {
+                near360Ring = retryTarget;
+                near360PerimIdx = 0;
             }
             if (retryTarget <= forwardScanRing) {
                 forwardScanRing = retryTarget;
@@ -718,7 +745,9 @@ public final class VclodHorizonStreamer {
 
         // Pass 0: Near interior [0 .. scanMinRing - 1] .vclod pre-seed for world join / teleport / fast flight.
         if (scanMinRing > 1 && interiorPreSeedRing < scanMinRing && diskCache.hasAnyKnownRegions()) {
-            int interiorBudget = Math.max(1, (effectiveBudget - backfillReserve) / 2);
+            int interiorBudget = Math.max(
+                    Math.min(8, effectiveBudget),
+                    ((effectiveBudget - backfillReserve) * 3) / 4);
             dispatched += scanHorizonRings(
                     LANE_INTERIOR, ufX, ufZ, interiorBudget, scanMinRing - 1, startNanos,
                     camX, camZ, leadCamX, leadCamZ, hasVelLead,
@@ -745,8 +774,19 @@ public final class VclodHorizonStreamer {
                     liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
                     terrainCoordinator, residentPredicate, diskCache, residency);
         }
-        // Pass 3: 360-deg backfill & behind-you LOD 1 -> LOD 2 tail downgrade (continuous march during flight).
+        // Pass 2.5: Concentric 360-deg near transition [scanMinRing .. R1 + velLead + 6] so side/rear
+        // LOD 2 <-> LOD 1 columns form strictly concentric rings during smooth travel.
         int remainingDispatch = effectiveBudget - dispatched;
+        if (allowBackfill360 && remainingDispatch > 0 && near360Ring <= nearTransitionCap
+                && (dispatched == 0 || (System.nanoTime() - startNanos) < PUMP_TIME_BUDGET_NANOS)) {
+            dispatched += scanHorizonRings(
+                    LANE_NEAR_360, ufX, ufZ, remainingDispatch, nearTransitionCap, startNanos,
+                    camX, camZ, leadCamX, leadCamZ, hasVelLead,
+                    liveChunkPredicate, clipmapMaxLod, clipmapLodManager,
+                    terrainCoordinator, residentPredicate, diskCache, residency);
+        }
+        // Pass 3: 360-deg backfill & behind-you LOD 1 -> LOD 2 tail downgrade (continuous march during flight).
+        remainingDispatch = effectiveBudget - dispatched;
         if (allowBackfill360 && remainingDispatch > 0 && scanRing <= scanMaxRadius
                 && (dispatched == 0 || (System.nanoTime() - startNanos) < PUMP_TIME_BUDGET_NANOS)) {
             dispatched += scanHorizonRings(
@@ -788,12 +828,14 @@ public final class VclodHorizonStreamer {
         int ring = switch (lane) {
             case LANE_INTERIOR -> interiorPreSeedRing;
             case LANE_FORWARD_NEAR -> forwardNearRing;
+            case LANE_NEAR_360 -> near360Ring;
             case LANE_FORWARD_OUTER -> forwardScanRing;
             default -> scanRing;
         };
         int perimIdx = switch (lane) {
             case LANE_INTERIOR -> interiorPreSeedPerimIdx;
             case LANE_FORWARD_NEAR -> forwardNearPerimIdx;
+            case LANE_NEAR_360 -> near360PerimIdx;
             case LANE_FORWARD_OUTER -> forwardScanPerimeterIdx;
             default -> scanPerimeterIdx;
         };
@@ -956,6 +998,10 @@ public final class VclodHorizonStreamer {
             case LANE_FORWARD_NEAR -> {
                 forwardNearRing = ring;
                 forwardNearPerimIdx = perimIdx;
+            }
+            case LANE_NEAR_360 -> {
+                near360Ring = ring;
+                near360PerimIdx = perimIdx;
             }
             case LANE_FORWARD_OUTER -> {
                 forwardScanRing = ring;

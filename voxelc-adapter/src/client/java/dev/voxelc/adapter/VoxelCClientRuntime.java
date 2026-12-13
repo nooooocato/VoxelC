@@ -863,6 +863,30 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     /**
+     * Resolves the canonical {@code baker_state} directory for the active singleplayer world
+     * ({@code selectedWorldFolderId == null}) or a selected save folder ID on {@code SelectWorldScreen},
+     * ensuring each world's pre-bake progress bar stays strictly isolated.
+     */
+    public Path resolveOfflinePreBakeWorkDir(String selectedWorldFolderId) {
+        Minecraft mc = safeMinecraft();
+        if (mc == null) {
+            return null;
+        }
+        Path scopeCacheDir;
+        if (mc.getSingleplayerServer() != null) {
+            scopeCacheDir = framePipeline.vclodDiskCache().activeCacheDir();
+        } else {
+            if (selectedWorldFolderId == null || selectedWorldFolderId.isBlank()) {
+                return null;
+            }
+            String overworldDim = net.minecraft.world.level.Level.OVERWORLD.identifier().toString();
+            String rawScope = "sp_" + selectedWorldFolderId + "__" + overworldDim;
+            scopeCacheDir = framePipeline.vclodDiskCache().scopeCacheDir(rawScope);
+        }
+        return scopeCacheDir != null ? scopeCacheDir.resolve("baker_state") : null;
+    }
+
+    /**
      * Exports {@code BakeDictionary.bin} for the active or selected singleplayer world and starts
      * (or resumes) the isolated child-JVM {@code .mca} pre-baker (with automatic 1-thread pause-only
      * fallback).

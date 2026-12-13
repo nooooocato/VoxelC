@@ -220,7 +220,10 @@ public final class MacroSectionMesher {
                     : !nbTrans;
         }
         if (st.snapshot == null) {
-            return false;
+            return selfFluid && dy == 0;
+        }
+        if (selfFluid && dy == 0 && !st.isNeighborResident(dir)) {
+            return true;
         }
         int nbOct = st.snapshot.neighborOctantFullOpaque8(dir);
         if (nbOct >= 0) {
@@ -331,24 +334,31 @@ public final class MacroSectionMesher {
         int y0 = dy > 0 ? 16 : (dy < 0 ? -1 : my * cellDim);
         int y1 = dy != 0 ? y0 : Math.max(y0, my * cellDim + cellDim - 1 - topDrop3);
         int z0 = dz > 0 ? 16 : (dz < 0 ? -1 : mz * cellDim), z1 = dz != 0 ? z0 : mz * cellDim + cellDim - 1;
+        boolean sawFluid = false;
+        boolean allOpaqueOrMatch = true;
         for (int ly = y0; ly <= y1; ly++) {
             for (int lz = z0; lz <= z1; lz++) {
                 for (int lx = x0; lx <= x1; lx++) {
                     int sid = snap.blockStateId(lx, ly, lz);
                     if (sid <= 0) {
-                        return false;
+                        allOpaqueOrMatch = false;
+                        continue;
                     }
                     int flags = desc.flags(sid);
+                    boolean isFluid = BlockStateFlagBit.FLUID.isSet(flags);
+                    if (isFluid) {
+                        sawFluid = true;
+                    }
                     boolean occ = BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags)
-                            || (selfFluid && BlockStateFlagBit.FLUID.isSet(flags))
+                            || (selfFluid && isFluid)
                             || (selfGlass && BlockStateFlagBit.GLASS_SHELL.isSet(flags));
                     if (!occ) {
-                        return false;
+                        allOpaqueOrMatch = false;
                     }
                 }
             }
         }
-        return true;
+        return allOpaqueOrMatch || (selfFluid && dy == 0 && sawFluid);
     }
 
     private static final class EmitState implements PlanarGreedyMergeKernel.LongRectConsumer {

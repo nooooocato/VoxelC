@@ -87,6 +87,36 @@ final class PlanarGreedyMergeKernelTest {
     }
 
     @Test
+    void lod1OuterFluidBorderSuppressesHorizontalCurtainsWhilePreservingTopSurface() {
+        MacroVoxelDownsampler.MacroCell[] grid = new MacroVoxelDownsampler.MacroCell[4096];
+        MacroVoxelDownsampler.MacroCell water = new MacroVoxelDownsampler.MacroCell(
+                true, 9, 9, 0xFF2F55B0, 0xFF2F55B0,
+                true, true, false, 0, 0, 1.0f, 1.0f, 0,
+                true, true, 0, false);
+        // Fill entire horizontal slice at y = 0 (16x16 macro water sheet spanning all outer chunk borders).
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                grid[(z << 4) | x] = water;
+            }
+        }
+        MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.emitMacroQuads(1, grid);
+        int horizontalSideQuads = 0;
+        int topSurfaceQuads = 0;
+        int[] words = lod1.packedVoxelQuads();
+        for (int i = 0; i < lod1.quadCount(); i++) {
+            int dir = QuadData.unpackDirectionDir(words[i * 2]);
+            if (dir == 0 || dir == 1 || dir == 4 || dir == 5) {
+                horizontalSideQuads++;
+            } else if (dir == 2) {
+                topSurfaceQuads++;
+            }
+        }
+        assertEquals(0, horizontalSideQuads,
+                "Unloaded outer horizontal water edges must not emit opaque underwater chunk-boundary curtains");
+        assertTrue(topSurfaceQuads > 0, "Top water surface must remain intact");
+    }
+
+    @Test
     void stream1SoaBuilderStores20IntsPerQuadInExactStd430Order() {
         Stream1SoaBuilder soa = new Stream1SoaBuilder(8);
         soa.addQuad(

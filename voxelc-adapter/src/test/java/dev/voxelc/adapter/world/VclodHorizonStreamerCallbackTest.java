@@ -1088,4 +1088,81 @@ final class VclodHorizonStreamerCallbackTest {
             assertFalse(streamer.isForwardNearRingScanPending(diskCache));
         }
     }
+
+    @Test
+    void nearTransitionLaneUpgradesLod2ToLod1In360DegreesDuringSmoothMovement() throws Exception {
+        VclodHorizonStreamer streamer = new VclodHorizonStreamer();
+        ClipmapLodManager clipmap = new ClipmapLodManager();
+        clipmap.updateFrame(ConfigTable.defaults(), 720, 1.428148f, 0.0, 68.0, 0.0, -64, 384, 8);
+        int r1Chunks = (int) Math.ceil(clipmap.ringOuterRadiusBlocks(1) / 16.0);
+        // Place a column directly BEHIND the +Z forward cone just outside R1 so it initially loads at LOD 2.
+        int behindCz = -(r1Chunks + 3);
+        long colKey = VclodCodec.packV4SectionKey(0, 4, behindCz);
+        int[] quads = new int[]{0x00AA0001, 0x00AA0002};
+        int[] pal = new int[]{0xFFFFFFFF};
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
+             TerrainCoordinator coordinator = new TerrainCoordinator()) {
+            diskCache.putEntry(new VclodCodec.RegionEntry(colKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+            diskCache.putEntry(new VclodCodec.RegionEntry(colKey, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
+
+            java.util.concurrent.atomic.AtomicInteger residentLod = new java.util.concurrent.atomic.AtomicInteger(-1);
+            VclodHorizonStreamer.ResidentSectionPredicate resPred = new VclodHorizonStreamer.ResidentSectionPredicate() {
+                @Override
+                public boolean isResident(int sx, int sy, int sz) {
+                    return sx == 0 && sy == 4 && sz == behindCz && residentLod.get() >= 0;
+                }
+
+                @Override
+                public int residentLod(int sx, int sy, int sz) {
+                    return (sx == 0 && sy == 4 && sz == behindCz) ? residentLod.get() : -1;
+                }
+            };
+
+            // Initial scan at z = 0 looking +Z: behindCz loads at LOD 2.
+            for (int f = 0; f < 40 && residentLod.get() < 0; f++) {
+                streamer.beginFrame(f);
+                streamer.pumpOutOfRdHorizon(
+                        true, (cx, cz) -> false, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 8,
+                        96, 3, clipmap, coordinator, resPred, diskCache, 64, true, false);
+                drainUploadedHorizon(coordinator, streamer, residentLod);
+            }
+            assertEquals(2, residentLod.get(), "Column outside R1 must start at LOD 2");
+
+            // Smoothly backpedal in 2-chunk increments (never triggering >= 6 single-step teleport) while STILL looking +Z!
+            double camZ = 0.0;
+            for (int step = 0; step < 6 && residentLod.get() != 1; step++) {
+                camZ -= 32.0; // -2 chunks per step toward behindCz, still facing +Z
+                clipmap.updateFrame(ConfigTable.defaults(), 720, 1.428148f, 0.0, 68.0, camZ, -64, 384, 8);
+                for (int f = 0; f < 25 && residentLod.get() != 1; f++) {
+                    streamer.beginFrame(100 + step * 25L + f);
+                    streamer.pumpOutOfRdHorizon(
+                            true, (cx, cz) -> false, 0.0, camZ, 0.0, 1.0, 0.0, 0.0, 8,
+                            96, 3, clipmap, coordinator, resPred, diskCache, 64, true, false);
+                    drainUploadedHorizon(coordinator, streamer, residentLod);
+                }
+            }
+            assertEquals(1, residentLod.get(),
+                    "360-deg near transition lane must upgrade LOD 2 -> LOD 1 behind the camera during smooth 2-chunk movement");
+        }
+    }
+
+    private static void drainUploadedHorizon(
+            TerrainCoordinator coordinator,
+            VclodHorizonStreamer streamer,
+            java.util.concurrent.atomic.AtomicInteger residentLod) throws Exception {
+        long deadline = System.nanoTime() + 1_000_000_000L;
+        while ((coordinator.queuedCount() > 0 || coordinator.inFlightCount() > 0) && System.nanoTime() < deadline) {
+            Thread.sleep(2L);
+        }
+        TerrainCoordinator.CompletedSection u;
+        while ((u = coordinator.pollBackgroundUpload()) != null) {
+            int lod = u.packed().lodLevel() & 0xFF;
+            if (u.sectionX() == 0 && u.sectionY() == 4) {
+                residentLod.set(lod);
+            }
+            streamer.onSectionUploadOutcome(
+                    u.sectionX(), u.sectionY(), u.sectionZ(), (byte) lod, true, false);
+        }
+    }
 }

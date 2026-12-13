@@ -419,6 +419,26 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     /**
+     * Allows bounded cached {@code .vclod} placeholder streaming during cold world join even while
+     * {@code dirtyCount > 512}, so cached LOD terrain paints immediately and gets seamlessly replaced
+     * as Vanilla {@code LOD 0} chunks finish compiling.
+     */
+    static boolean shouldBootstrapColdLodPlaceholders(
+            boolean admissionPaused,
+            boolean diffCompare,
+            double maxPoolUtil,
+            int dirtyCount,
+            int pressureEvictedCount,
+            boolean hasKnownVclodRegions) {
+        return hasKnownVclodRegions
+                && !admissionPaused
+                && !diffCompare
+                && dirtyCount > 512
+                && pressureEvictedCount == 0
+                && maxPoolUtil < HORIZON_BACKFILL_360_LIMIT;
+    }
+
+    /**
      * Returns whether VoxelC's shader pipeline and GPU section arena are ready to suppress Vanilla terrain.
      *
      * @return {@code true} when pipelines are ready, at least one section is resident, and takeover is armed
@@ -695,18 +715,36 @@ public final class ClientFramePipeline implements AutoCloseable {
                 int pendingTotal = terrainCoordinator.queuedCount()
                         + terrainCoordinator.inFlightCount()
                         + terrainCoordinator.pendingUploadCount();
+                int pressureEvictedNow = urgentPressureRecovery
+                        ? streamDriver.scheduler().residency().pressureEvictedCount()
+                        : 0;
+                boolean hasKnownVclod = vclodDiskCache.hasAnyKnownRegions();
+                boolean coldLodBootstrap = shouldBootstrapColdLodPlaceholders(
+                        gpuSession.isHorizonArenaAdmissionPaused(),
+                        diffCompare,
+                        horizonPoolUtil,
+                        inRangeDirtyNow,
+                        pressureEvictedNow,
+                        hasKnownVclod);
+                boolean interiorSeedPending = hasKnownVclod
+                        && horizonStreamer.isInteriorPreSeedPending(vclodDiskCache)
+                        && horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT;
                 int horizonBudget = computeHorizonDispatchBudget(
                         horizonPoolUtil, pendingTotal, horizonStreamer.isForwardNearRingScanPending(vclodDiskCache));
                 if (inRangeDirtyNow > 32) {
                     horizonBudget = Math.min(horizonBudget, 24);
                 }
-                if (horizonBudget > 0 && shouldPumpHorizon(
+                if (coldLodBootstrap || interiorSeedPending) {
+                    int queueHeadroom = Math.max(0, terrainCoordinator.maxQueuedSections() - 16 - pendingTotal);
+                    horizonBudget = Math.max(horizonBudget, Math.min(32, queueHeadroom));
+                }
+                if (horizonBudget > 0 && (coldLodBootstrap || shouldPumpHorizon(
                         gpuSession.isHorizonArenaAdmissionPaused(),
                         diffCompare,
                         horizonPoolUtil,
                         inRangeDirtyNow,
                         nearRingPending,
-                        urgentPressureRecovery ? streamDriver.scheduler().residency().pressureEvictedCount() : 0)) {
+                        pressureEvictedNow))) {
                     var vel = streamDriver.scheduler().velocityPredictor();
                     double velSpeed = vel.speedBlocksPerSec();
                     double velX = vel.dirX() * velSpeed;

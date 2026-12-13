@@ -93,6 +93,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
     private volatile WorkerMode mode = WorkerMode.IDLE;
     private volatile Process activeProcess;
     private volatile Thread fallbackThread;
+    private volatile Path activeWorkStateDir;
     private volatile Path activeProgressFile;
     private volatile Path activeCancelFile;
     private final AtomicBoolean fallbackCancelled = new AtomicBoolean(false);
@@ -108,13 +109,37 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         this.configuredThreads = Math.clamp(threads, 1, HeadlessMcaBakerMain.MAX_THREADS);
     }
 
+    private void reapFinishedProcessIfNeeded() {
+        Process p = this.activeProcess;
+        if (p != null && !p.isAlive()) {
+            this.activeProcess = null;
+        }
+        Thread ft = this.fallbackThread;
+        if (ft != null && !ft.isAlive()) {
+            this.fallbackThread = null;
+        }
+    }
+
     public boolean isRunning() {
+        reapFinishedProcessIfNeeded();
         Process p = this.activeProcess;
         if (p != null && p.isAlive()) {
             return true;
         }
         Thread ft = this.fallbackThread;
         return ft != null && ft.isAlive();
+    }
+
+    /** Returns {@code true} if a pre-bake is currently running for a different world's work directory. */
+    public boolean isAnotherWorldRunning(Path targetWorkStateDir) {
+        if (!isRunning()) {
+            return false;
+        }
+        Path activeDir = this.activeWorkStateDir;
+        if (targetWorkStateDir == null || activeDir == null) {
+            return false;
+        }
+        return !targetWorkStateDir.toAbsolutePath().normalize().equals(activeDir);
     }
 
     /**
@@ -143,6 +168,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             } catch (IOException _) {
                 // Ignore stale cancel cleanup failure.
             }
+            this.activeWorkStateDir = req.workStateDir().toAbsolutePath().normalize();
             this.activeProgressFile = progressFile;
             this.activeCancelFile = cancelFile;
 
@@ -186,6 +212,36 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
                 ft.interrupt();
             }
         }
+    }
+
+    /**
+     * Polls live or persisted progress strictly scoped to {@code targetWorkStateDir}, preventing
+     * one world's progress bar or error state from leaking onto another world's pre-bake screen.
+     */
+    public LauncherStatus pollStatusForWorkDir(Path targetWorkStateDir) {
+        reapFinishedProcessIfNeeded();
+        if (targetWorkStateDir == null) {
+            return pollStatus();
+        }
+        Path normTarget = targetWorkStateDir.toAbsolutePath().normalize();
+        if (normTarget.equals(this.activeWorkStateDir)) {
+            return pollStatus();
+        }
+        Path worldProgressFile = normTarget.resolve("progress.json");
+        if (!Files.isRegularFile(worldProgressFile)) {
+            return LauncherStatus.IDLE;
+        }
+        HeadlessMcaBakerMain.BakeProgressSnapshot snap = readProgressJson(worldProgressFile);
+        if (snap == null) {
+            return LauncherStatus.IDLE;
+        }
+        return new LauncherStatus(
+                WorkerMode.IDLE, snap.state(), false,
+                snap.totalRegions(), snap.completedRegions(),
+                snap.skippedActiveRegions(), snap.skippedResumedRegions(),
+                snap.decodedChunks(), snap.skippedLegacyChunks(),
+                snap.skippedCorruptChunks(), snap.writtenInboxFiles(),
+                "");
     }
 
     /** Polls live progress from the child JVM's atomic {@code progress.json} or fallback snapshot. */

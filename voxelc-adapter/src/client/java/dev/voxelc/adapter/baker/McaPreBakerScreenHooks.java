@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.baker;
 
+import java.nio.file.Path;
 import java.util.Objects;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
@@ -26,14 +27,23 @@ public final class McaPreBakerScreenHooks {
      * non-null string is the selected save folder ID from {@link SelectWorldScreen}.
      */
     public static void register(ChildJvmMcaBakerLauncher launcher, Function<String, String> startAction) {
+        register(launcher, startAction, _ -> null);
+    }
+
+    public static void register(
+            ChildJvmMcaBakerLauncher launcher,
+            Function<String, String> startAction,
+            Function<String, Path> workDirResolver) {
         Objects.requireNonNull(launcher, "launcher");
         Objects.requireNonNull(startAction, "startAction");
+        Objects.requireNonNull(workDirResolver, "workDirResolver");
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
             if (screen instanceof PauseScreen && client != null && client.hasSingleplayerServer()) {
                 Screens.getWidgets(screen).add(Button.builder(
                                 Component.literal("VoxelC Pre-Bake"),
                                 _ -> client.gui.setScreen(new McaPreBakerScreen(
                                         screen, launcher, "Active Singleplayer World",
+                                        workDirResolver.apply(null),
                                         () -> startAction.apply(null),
                                         () -> client.gui.setScreen(screen))))
                         .bounds(8, Math.max(8, scaledHeight - 28), 112, 20)
@@ -58,6 +68,7 @@ public final class McaPreBakerScreenHooks {
                                             : () -> client.gui.setScreen(selectScreen);
                                     client.gui.setScreen(new McaPreBakerScreen(
                                             screen, launcher, targetLabel,
+                                            workDirResolver.apply(selectedWorldId),
                                             () -> startAction.apply(selectedWorldId),
                                             returnAction));
                                 })

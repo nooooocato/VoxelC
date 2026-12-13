@@ -145,6 +145,7 @@ public final class HeadlessMcaBakerMain {
                     watchdog.interrupt();
                 }
             }
+            System.exit(0);
         } catch (Exception ex) {
             System.err.println("[VoxelC-Baker] Fatal error: " + ex.getMessage());
             System.exit(1);

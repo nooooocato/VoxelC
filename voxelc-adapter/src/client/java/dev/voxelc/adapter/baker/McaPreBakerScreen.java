@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.baker;
 
+import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -17,6 +18,7 @@ public final class McaPreBakerScreen extends Screen {
     private final Screen parent;
     private final ChildJvmMcaBakerLauncher launcher;
     private final String targetWorldLabel;
+    private final Path targetWorkStateDir;
     private final Supplier<String> startAction;
     private final Runnable returnToParentAction;
     private Button startResumeButton;
@@ -30,10 +32,21 @@ public final class McaPreBakerScreen extends Screen {
             String targetWorldLabel,
             Supplier<String> startAction,
             Runnable returnToParentAction) {
+        this(parent, launcher, targetWorldLabel, null, startAction, returnToParentAction);
+    }
+
+    public McaPreBakerScreen(
+            Screen parent,
+            ChildJvmMcaBakerLauncher launcher,
+            String targetWorldLabel,
+            Path targetWorkStateDir,
+            Supplier<String> startAction,
+            Runnable returnToParentAction) {
         super(Component.literal("VoxelC Offline .mca Pre-Baker"));
         this.parent = parent;
         this.launcher = Objects.requireNonNull(launcher, "launcher");
         this.targetWorldLabel = targetWorldLabel != null ? targetWorldLabel : "";
+        this.targetWorkStateDir = targetWorkStateDir != null ? targetWorkStateDir.toAbsolutePath().normalize() : null;
         this.startAction = Objects.requireNonNull(startAction, "startAction");
         this.returnToParentAction = returnToParentAction;
     }
@@ -90,19 +103,23 @@ public final class McaPreBakerScreen extends Screen {
     }
 
     private void refreshButtonStates() {
-        ChildJvmMcaBakerLauncher.LauncherStatus st = launcher.pollStatus();
+        ChildJvmMcaBakerLauncher.LauncherStatus st = launcher.pollStatusForWorkDir(targetWorkStateDir);
+        boolean anotherRunning = launcher.isAnotherWorldRunning(targetWorkStateDir);
+        boolean anyRunning = st.running() || anotherRunning;
         if (this.threadsButton != null) {
             this.threadsButton.setMessage(Component.literal(
                     "Worker Threads: " + launcher.configuredThreads() + " (MIN_PRIORITY)"));
-            this.threadsButton.active = !st.running();
+            this.threadsButton.active = !anyRunning;
         }
         if (this.startResumeButton != null) {
-            this.startResumeButton.active = !st.running();
+            this.startResumeButton.active = !anyRunning;
             this.startResumeButton.setMessage(Component.literal(
-                    st.completedRegions() > 0 && !st.running() ? "Resume Pre-Bake" : "Start Pre-Bake"));
+                    st.completedRegions() > 0 && !anyRunning ? "Resume Pre-Bake" : "Start Pre-Bake"));
         }
         if (this.cancelButton != null) {
-            this.cancelButton.active = st.running();
+            this.cancelButton.active = anyRunning;
+            this.cancelButton.setMessage(Component.literal(
+                    anotherRunning ? "Cancel Other World's Pre-Bake" : "Cancel Pre-Bake"));
         }
     }
 
@@ -116,7 +133,8 @@ public final class McaPreBakerScreen extends Screen {
             graphics.centeredText(this.font, targetWorldLabel, cx, top + 12, 0xFF90CAF9);
         }
 
-        ChildJvmMcaBakerLauncher.LauncherStatus st = launcher.pollStatus();
+        ChildJvmMcaBakerLauncher.LauncherStatus st = launcher.pollStatusForWorkDir(targetWorkStateDir);
+        boolean anotherRunning = launcher.isAnotherWorldRunning(targetWorkStateDir);
         String modeLine = String.format(Locale.ROOT, "Mode: %s | State: %s", st.mode(), st.state());
         graphics.centeredText(this.font, modeLine, cx, top + 24, 0xFFCCCCCC);
 
@@ -142,7 +160,9 @@ public final class McaPreBakerScreen extends Screen {
                 st.writtenInboxFiles(), st.skippedLegacyChunks(), st.skippedCorruptChunks());
         graphics.centeredText(this.font, subLine, cx, barY + 32, 0xFFAAAAAA);
 
-        String note = !statusMessage.isEmpty() ? statusMessage : st.lastError();
+        String note = !statusMessage.isEmpty()
+                ? statusMessage
+                : (anotherRunning ? "Another world's pre-bake is running in the background." : st.lastError());
         if (note != null && !note.isEmpty()) {
             graphics.centeredText(this.font, note, cx, barY + 48, 0xFFFFD54F);
         }

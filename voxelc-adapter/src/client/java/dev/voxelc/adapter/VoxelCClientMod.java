@@ -21,7 +21,10 @@ public final class VoxelCClientMod implements ClientModInitializer {
     public void onInitializeClient() {
         VoxelCClientRuntime runtime = VoxelCClientRuntime.createLive();
         ClientFrameLifecycleBridge.bind(runtime);
-        McaPreBakerScreenHooks.register(runtime.mcaBakerLauncher(), runtime::startOfflineMcaPreBake);
+        McaPreBakerScreenHooks.register(
+                runtime.mcaBakerLauncher(),
+                runtime::startOfflineMcaPreBake,
+                runtime::resolveOfflinePreBakeWorkDir);
         ClientTickEvents.END_CLIENT_TICK.register(runtime::onClientTick);
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register(
                 (_, level) -> ClientFrameLifecycleBridge.onClientLevelChanged(level));

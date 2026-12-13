@@ -46,6 +46,9 @@ public final class FocalZoomConeScheduler {
     /** Cosine half-angle threshold defining the Stage-2 crosshair ridge patch ({@code ~6 deg}). */
     public static final double CROSSHAIR_COS_THRESHOLD = 0.9945;
 
+    /** Default narrow Stage-1 zoom cone cosine threshold ({@code ~9.9 deg} half-angle, covers 16:9/21:9 Spyglass). */
+    public static final double STAGE1_DEFAULT_CONE_COS_THRESHOLD = 0.985;
+
     /** CPU/disk coarse pyramid tile carrying its vertical world Y-envelope (blocks). */
     public record CoarseTileEnvelope(long parentNodeKey, int residentLod, int minWorldY, int maxWorldY) {
         public CoarseTileEnvelope {
@@ -88,8 +91,19 @@ public final class FocalZoomConeScheduler {
     private int viewportHeightPx = 1440;
     private float absProjM11 = 1.428148f;
     private float lodFocalGain = 1.0f;
+    private boolean zoomAllowed = true;
+    private double stage1ConeCosThreshold = STAGE1_DEFAULT_CONE_COS_THRESHOLD;
     private double liveLod0RadiusBlocks = 192.0;
     private int activeExtraZoomSlots;
+
+    /** Computes narrow target-cone diagonal half-angle cosine for {@code targetAbsProjM11} and viewport aspect. */
+    public static double targetConeCosForProjM11(float targetAbsProjM11, double aspectRatio) {
+        double p11 = (Float.isFinite(targetAbsProjM11) && targetAbsProjM11 > 1.0f) ? targetAbsProjM11 : 14.28148;
+        double clampedAspect = Double.isFinite(aspectRatio) ? Math.clamp(aspectRatio, 1.0, 2.5) : (16.0 / 9.0);
+        // Diagonal half-FOV with 1.10x margin prevents edge pop-in while rejecting >95% of wide transition frusta.
+        double tanHalfDiag = (Math.hypot(1.0, clampedAspect) * 1.10) / p11;
+        return Math.clamp(1.0 / Math.hypot(1.0, tanHalfDiag), 0.90, 0.996);
+    }
 
     /** Updates camera, frustum, focal zoom gain, and optical projection state for the current frame. */
     public void updateZoomView(
@@ -104,6 +118,26 @@ public final class FocalZoomConeScheduler {
             float absProjM11,
             float lodFocalGain,
             double liveLod0RadiusBlocks) {
+        updateZoomView(camX, camY, camZ, fwdX, fwdY, fwdZ, frustumPlanes,
+                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
+                true, STAGE1_DEFAULT_CONE_COS_THRESHOLD);
+    }
+
+    /** Updates camera, frustum, explicit zoom gate, narrow target-cone cosine, and optical projection state. */
+    public void updateZoomView(
+            double camX,
+            double camY,
+            double camZ,
+            float fwdX,
+            float fwdY,
+            float fwdZ,
+            float[] frustumPlanes,
+            int viewportHeightPx,
+            float absProjM11,
+            float lodFocalGain,
+            double liveLod0RadiusBlocks,
+            boolean zoomAllowed,
+            double stage1ConeCosThreshold) {
         this.camX = camX;
         this.camY = camY;
         this.camZ = camZ;
@@ -125,6 +159,10 @@ public final class FocalZoomConeScheduler {
         this.viewportHeightPx = Math.max(1, viewportHeightPx);
         this.absProjM11 = (Float.isFinite(absProjM11) && absProjM11 > 1e-4f) ? absProjM11 : 1.428148f;
         this.lodFocalGain = (Float.isFinite(lodFocalGain) && lodFocalGain > 0.0f) ? lodFocalGain : 1.0f;
+        this.zoomAllowed = zoomAllowed;
+        this.stage1ConeCosThreshold = Double.isFinite(stage1ConeCosThreshold)
+                ? Math.clamp(stage1ConeCosThreshold, 0.0, 0.9999)
+                : STAGE1_DEFAULT_CONE_COS_THRESHOLD;
         this.liveLod0RadiusBlocks = Math.max(16.0, liveLod0RadiusBlocks);
         if (!isZoomActive()) {
             this.activeExtraZoomSlots = 0;
@@ -136,12 +174,14 @@ public final class FocalZoomConeScheduler {
         hasFrustum = false;
         hasForward = false;
         lodFocalGain = 1.0f;
+        zoomAllowed = true;
+        stage1ConeCosThreshold = STAGE1_DEFAULT_CONE_COS_THRESHOLD;
         activeExtraZoomSlots = 0;
     }
 
-    /** Returns {@code true} when focal zoom gain exceeds {@link #ZOOM_ACTIVE_GAIN_THRESHOLD}. */
+    /** Returns {@code true} when focal zoom is permitted and gain exceeds {@link #ZOOM_ACTIVE_GAIN_THRESHOLD}. */
     public boolean isZoomActive() {
-        return lodFocalGain > ZOOM_ACTIVE_GAIN_THRESHOLD;
+        return zoomAllowed && lodFocalGain > ZOOM_ACTIVE_GAIN_THRESHOLD;
     }
 
     /** Returns currently committed extra GPU section slots held by Band-2 zoom refinements. */
@@ -197,7 +237,7 @@ public final class FocalZoomConeScheduler {
             return 4;
         }
         double cosCrosshair = computeCosCrosshair(minX, minY, minZ, maxX, maxY, maxZ, closestX, closestY, closestZ);
-        if (cosCrosshair <= 0.0) {
+        if (cosCrosshair < stage1ConeCosThreshold) {
             return 4;
         }
         if (cosCrosshair >= CROSSHAIR_COS_THRESHOLD

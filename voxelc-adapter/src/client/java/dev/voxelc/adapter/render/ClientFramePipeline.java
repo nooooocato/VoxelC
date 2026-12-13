@@ -100,6 +100,7 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final CowSectionStreamDriver streamDriver = new CowSectionStreamDriver();
     private final VclodHorizonStreamer horizonStreamer = new VclodHorizonStreamer(streamDriver.scheduler());
     private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
+    private final SpyglassZoomTracker spyglassZoomTracker = new SpyglassZoomTracker();
     private final VclodRegionDiskCache vclodDiskCache;
     private final long startNanos;
 
@@ -675,12 +676,12 @@ public final class ClientFramePipeline implements AutoCloseable {
                         frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
                         camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
                         omegaDegPerSec);
-                float absProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
-                        camFrame.lodFocalGain());
-                // Keep 360-deg Clipmap rings immune to Spyglass 10x zoom (Band-2 FocalZoomConeScheduler
-                // handles forward-cone zoom refinement without blowing up R_1..R_3 across the world).
-                float ringAbsProjM11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(
-                        Math.min(1.5f, camFrame.lodFocalGain()));
+                // Decouple 360-deg Clipmap rings completely from Spyglass/sprint/zoom dynamic FOV:
+                // always solve concentric rings from the player's static configured FOV, while Band-2
+                // FocalZoomConeScheduler refines strictly the narrow target Spyglass cone!
+                int configuredFovDeg = (mc.options != null && mc.options.fov() != null)
+                        ? mc.options.fov().get() : 70;
+                float ringAbsProjM11 = baselineRingAbsProjM11(configuredFovDeg);
                 int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
                 int stableClipmapH = stabilizeClipmapViewportHeight(
                         Math.max(1, viewportHeight), nanoTimeSupplier.getAsLong());
@@ -693,11 +694,17 @@ public final class ClientFramePipeline implements AutoCloseable {
                         mc.level.getMinY(), mc.level.getMinY() + mc.level.getHeight(),
                         liveRdChunks);
                 gpuSession.clipmapLodManager().copyRingRadiiBlocks(clipmapRingRadiiScratch);
+                boolean scoping = mc.player != null && mc.player.isScoping();
+                spyglassZoomTracker.update(
+                        scoping, ringAbsProjM11, camFrame.lodFocalGain(),
+                        Math.max(1, viewportWidth), Math.max(1, viewportHeight));
                 streamDriver.scheduler().updateZoomViewState(
                         Math.max(1, viewportHeight),
-                        absProjM11,
-                        camFrame.lodFocalGain(),
-                        clipmapRingRadiiScratch[0]);
+                        spyglassZoomTracker.targetAbsProjM11(),
+                        spyglassZoomTracker.effectiveZoomGain(),
+                        clipmapRingRadiiScratch[0],
+                        spyglassZoomTracker.zoomAllowed(),
+                        spyglassZoomTracker.stage1ConeCosThreshold());
                 vclodDiskCache.onRenderFrameEpoch(frameIndex);
                 boolean useRadialQuadtree = gpuSession.isArenaReady()
                         && !diffCompare
@@ -832,6 +839,116 @@ public final class ClientFramePipeline implements AutoCloseable {
      * 360-degree Clipmap ring radii so dragging a window border does not trigger destructive
      * mid-drag LOD churn while rendering still resizes immediately on frame 0.
      */
+    /** Computes static baseline {@code |P_11| = 1 / tan(fov / 2)} from player's configured FOV (immune to Spyglass). */
+    static float baselineRingAbsProjM11(int configuredFovDeg) {
+        double clamped = Math.clamp(configuredFovDeg, 30, 110);
+        return (float) (1.0 / Math.tan(Math.toRadians(clamped * 0.5)));
+    }
+
+    /**
+     * Zero-allocation Spyglass &amp; FOV-zoom state tracker: immediately targets the final narrow
+     * Spyglass focal cone while {@code isScoping()} is active, and immediately suppresses zoom on
+     * release so zoom-out FOV lerp animations never waste LOD swaps on intermediate focal lengths.
+     */
+    static final class SpyglassZoomTracker {
+        private static final float SPYGLASS_TARGET_MULTIPLIER = 10.0f;
+        private static final float COOLDOWN_CLEAR_REL_ZOOM = 1.15f;
+        private static final float MOD_ZOOM_OUT_DROP_RATIO = 0.90f;
+
+        private boolean wasScoping;
+        private boolean zoomOutCooldown;
+        private float peakRelZoom = 1.0f;
+        private boolean zoomAllowed;
+        private float targetAbsProjM11 = dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11;
+        private float effectiveZoomGain = 1.0f;
+        private double stage1ConeCosThreshold =
+                dev.voxelc.core.streaming.FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+
+        void reset() {
+            wasScoping = false;
+            zoomOutCooldown = false;
+            peakRelZoom = 1.0f;
+            zoomAllowed = false;
+            targetAbsProjM11 = dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11;
+            effectiveZoomGain = 1.0f;
+            stage1ConeCosThreshold =
+                    dev.voxelc.core.streaming.FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+        }
+
+        void update(
+                boolean scoping,
+                float baseProjM11,
+                float liveLodFocalGain,
+                int viewportWidth,
+                int viewportHeight) {
+            float safeBaseP11 = (Float.isFinite(baseProjM11) && baseProjM11 > 0.1f)
+                    ? baseProjM11 : dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11;
+            float baseGain = dev.voxelc.core.layout.FrameUniformsLayout.computeLodFocalGain(safeBaseP11);
+            float liveP11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(liveLodFocalGain);
+            float relZoom = liveLodFocalGain / Math.max(0.1f, baseGain);
+            double aspect = viewportHeight > 0
+                    ? Math.clamp((double) viewportWidth / viewportHeight, 1.0, 2.5)
+                    : (16.0 / 9.0);
+
+            if (scoping) {
+                wasScoping = true;
+                zoomOutCooldown = false;
+                peakRelZoom = Math.max(peakRelZoom, relZoom);
+                zoomAllowed = true;
+                targetAbsProjM11 = Math.max(liveP11, safeBaseP11 * SPYGLASS_TARGET_MULTIPLIER);
+                effectiveZoomGain = Math.max(relZoom, SPYGLASS_TARGET_MULTIPLIER);
+                stage1ConeCosThreshold = dev.voxelc.core.streaming.FocalZoomConeScheduler
+                        .targetConeCosForProjM11(targetAbsProjM11, aspect);
+                return;
+            }
+            if (wasScoping) {
+                wasScoping = false;
+                zoomOutCooldown = true;
+                peakRelZoom = 1.0f;
+                deactivate(safeBaseP11);
+                return;
+            }
+            if (zoomOutCooldown) {
+                deactivate(safeBaseP11);
+                if (relZoom <= COOLDOWN_CLEAR_REL_ZOOM) {
+                    zoomOutCooldown = false;
+                    peakRelZoom = 1.0f;
+                }
+                return;
+            }
+            if (relZoom > dev.voxelc.core.streaming.FocalZoomConeScheduler.ZOOM_ACTIVE_GAIN_THRESHOLD) {
+                if (peakRelZoom > 1.35f && relZoom < peakRelZoom * MOD_ZOOM_OUT_DROP_RATIO) {
+                    zoomOutCooldown = true;
+                    peakRelZoom = 1.0f;
+                    deactivate(safeBaseP11);
+                    return;
+                }
+                peakRelZoom = Math.max(peakRelZoom, relZoom);
+                zoomAllowed = true;
+                targetAbsProjM11 = liveP11;
+                effectiveZoomGain = relZoom;
+                stage1ConeCosThreshold = dev.voxelc.core.streaming.FocalZoomConeScheduler
+                        .targetConeCosForProjM11(targetAbsProjM11, aspect);
+            } else {
+                peakRelZoom = 1.0f;
+                deactivate(safeBaseP11);
+            }
+        }
+
+        private void deactivate(float baseProjM11) {
+            zoomAllowed = false;
+            targetAbsProjM11 = baseProjM11;
+            effectiveZoomGain = 1.0f;
+            stage1ConeCosThreshold =
+                    dev.voxelc.core.streaming.FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+        }
+
+        boolean zoomAllowed() { return zoomAllowed; }
+        float targetAbsProjM11() { return targetAbsProjM11; }
+        float effectiveZoomGain() { return effectiveZoomGain; }
+        double stage1ConeCosThreshold() { return stage1ConeCosThreshold; }
+    }
+
     int stabilizeClipmapViewportHeight(int rawViewportHeight, long nowNanos) {
         int clamped = Math.max(1, rawViewportHeight);
         if (stableClipmapViewportHeight <= 0) {
@@ -1536,6 +1653,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (worldUnloaded) {
             vclodDiskCache.flushAllAsync();
         }
+        spyglassZoomTracker.reset();
         horizonStreamer.onWorldReset();
         streamDriver.onWorldReset();
         gpuSession.resetWorld();

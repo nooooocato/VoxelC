@@ -140,11 +140,24 @@ public final class WorldStreamingScheduler {
     /** Updates optical Spyglass zoom cone parameters for Band-2 front-to-back refinement. */
     public void updateZoomViewState(
             int viewportHeightPx, float absProjM11, float lodFocalGain, double liveLod0RadiusBlocks) {
+        updateZoomViewState(viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
+                true, FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD);
+    }
+
+    /** Updates optical Spyglass zoom cone parameters with explicit zoom-release gate and target-cone angle. */
+    public void updateZoomViewState(
+            int viewportHeightPx,
+            float absProjM11,
+            float lodFocalGain,
+            double liveLod0RadiusBlocks,
+            boolean zoomAllowed,
+            double stage1ConeCosThreshold) {
         focalZoomConeScheduler.updateZoomView(
                 camX, camY, camZ,
                 camFwdX, camFwdY, camFwdZ,
                 hasFrustumPlanes ? frustumPlanes : null,
-                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks);
+                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
+                zoomAllowed, stage1ConeCosThreshold);
     }
 
     /** Binds an optional scalar {@link JobProducerSink} for horizon dispatch. */

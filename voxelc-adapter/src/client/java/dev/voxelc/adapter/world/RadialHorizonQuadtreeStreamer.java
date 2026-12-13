@@ -100,7 +100,10 @@ public final class RadialHorizonQuadtreeStreamer {
         }
     }
 
-    private record TileCandidate(TileNode tile, double distSq, boolean urgentLod0Overlap) {
+    private record TileCandidate(TileNode tile, double distSq, boolean urgentLod0Overlap, boolean zoomDriven) {
+        TileCandidate(TileNode tile, double distSq, boolean urgentLod0Overlap) {
+            this(tile, distSq, urgentLod0Overlap, false);
+        }
     }
 
     /** Zero-allocation primitive open-addressed {@code long} set replacing boxed {@code HashSet<Long>}. */
@@ -483,6 +486,9 @@ public final class RadialHorizonQuadtreeStreamer {
             phaseBCandidates.sort((a, b) -> {
                 if (a.urgentLod0Overlap() != b.urgentLod0Overlap()) {
                     return a.urgentLod0Overlap() ? -1 : 1;
+                }
+                if (a.zoomDriven() != b.zoomDriven()) {
+                    return a.zoomDriven() ? -1 : 1;
                 }
                 int cmpDist = Double.compare(a.distSq(), b.distSq());
                 if (cmpDist != 0) {
@@ -935,16 +941,17 @@ public final class RadialHorizonQuadtreeStreamer {
         int radialDesired = desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);
+        boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
         if (tile.level > desired) {
             if (tile.level == 2) {
                 int rx = tile.tx >> 1;
                 int rz = tile.tz >> 1;
                 if (diskCache.hasRegionData(rx, rz)) {
-                    out.add(new TileCandidate(tile, distSq, lod0Overlap));
+                    out.add(new TileCandidate(tile, distSq, lod0Overlap, zoomDriven));
                 }
             } else if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
                     || (tile.level == 3 && diskCache.hasRegionData(tile.tx, tile.tz))) {
-                out.add(new TileCandidate(tile, distSq, lod0Overlap));
+                out.add(new TileCandidate(tile, distSq, lod0Overlap, zoomDriven));
             }
         } else if ((tile.needsSuperNodeRefresh || (tile.needsTierBCardRefresh && tile.level <= 2))
                 && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {

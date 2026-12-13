@@ -640,4 +640,45 @@ final class ClientFramePipelineAndContextTest {
             assertEquals(1080, pipeline.stabilizeClipmapViewportHeight(1080, t0 + 460_000_000L));
         }
     }
+
+    @Test
+    void spyglassZoomDecouples360RingsTargetsFinalConeImmediatelyAndSuppressesZoomOutLerp() {
+        float base70P11 = ClientFramePipeline.baselineRingAbsProjM11(70);
+        assertEquals(dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11, base70P11, 1e-4f);
+
+        ClientFramePipeline.SpyglassZoomTracker tracker = new ClientFramePipeline.SpyglassZoomTracker();
+
+        // 1) Normal play at static 50-deg narrow FOV (liveGain ~ 1.50) must NOT falsely activate zoom!
+        float base50P11 = ClientFramePipeline.baselineRingAbsProjM11(50);
+        float base50Gain = dev.voxelc.core.layout.FrameUniformsLayout.computeLodFocalGain(base50P11);
+        tracker.update(false, base50P11, base50Gain, 1920, 1080);
+        assertFalse(tracker.zoomAllowed(), "Static narrow user FOV must never falsely trigger Spyglass zoom");
+
+        // 2) Tick 1 of holding Spyglass (scoping=true while FOV lerp is only at 2.0x): immediately targets 10x narrow cone!
+        tracker.update(true, base70P11, 2.0f, 1920, 1080);
+        assertTrue(tracker.zoomAllowed());
+        assertTrue(tracker.effectiveZoomGain() >= 10.0f, "Holding Spyglass must target final 10x gain immediately");
+        assertTrue(tracker.targetAbsProjM11() >= base70P11 * 9.9f);
+        assertTrue(tracker.stage1ConeCosThreshold() > 0.985,
+                "16:9 10x Spyglass target cone must stay tightly focused around crosshair");
+
+        // 3) Releasing Spyglass (scoping=false while zoom-out FOV lerp is still 7.0x -> 3.0x -> 1.5x):
+        //    MUST disable zoom IMMEDIATELY on frame 1 of release with zero wasted intermediate refinement!
+        tracker.update(false, base70P11, 7.0f, 1920, 1080);
+        assertFalse(tracker.zoomAllowed(), "Releasing Spyglass must disable zoom immediately even at 7x lerp");
+        tracker.update(false, base70P11, 3.0f, 1920, 1080);
+        assertFalse(tracker.zoomAllowed(), "Zoom-out cooldown must ignore decaying 3x lerp");
+        tracker.update(false, base70P11, 1.5f, 1920, 1080);
+        assertFalse(tracker.zoomAllowed(), "Zoom-out cooldown must ignore decaying 1.5x lerp");
+        tracker.update(false, base70P11, 1.0f, 1920, 1080);
+        assertFalse(tracker.zoomAllowed());
+
+        // 4) Third-party FOV zoom mod (scoping=false): activates on ramp-up, immediately deactivates on zoom-out drop!
+        tracker.update(false, base70P11, 3.0f, 1920, 1080);
+        assertTrue(tracker.zoomAllowed());
+        tracker.update(false, base70P11, 6.0f, 1920, 1080);
+        assertTrue(tracker.zoomAllowed());
+        tracker.update(false, base70P11, 4.5f, 1920, 1080);
+        assertFalse(tracker.zoomAllowed(), "Third-party FOV zoom mod releasing must suppress zoom-out tail");
+    }
 }

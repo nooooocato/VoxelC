@@ -333,11 +333,12 @@ final class RadialHorizonQuadtreeStreamerTest {
             long frame = 1L;
 
             zoom.updateZoomView(8.0, 64.0, 8.0, 1.0f, 0.0f, 0.0f, null, 480, 1.428148f, 1.0f, 64.0);
-            for (int step = 0; step < 60; step++) {
+            for (int step = 0; step < 160; step++) {
                 int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
                         8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L, zoom);
+                boolean queuedLoads = cache.hasPendingAsyncLoads();
                 waitForAsyncLoads(cache);
-                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                if (swaps == 0 && !queuedLoads && step > 10) {
                     break;
                 }
             }
@@ -345,6 +346,10 @@ final class RadialHorizonQuadtreeStreamerTest {
             int baselineLod4 = countNodesAtShift(arena, 4);
             assertTrue(baselineLod4 > 0, "Expected outer LOD 4 ring before zoom");
             assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Baseline concentric rings");
+            // Off-axis corner page (-2, -2) should stay untouched at LOD 4 whenever looking straight +X!
+            long offAxisCornerLod4 = PackedNodeKey.fromSection(4, -32, 4, -32);
+            assertTrue(arena.findNodeSlot(offAxisCornerLod4) >= 0,
+                    "Expected off-axis corner page (-2,-2) to start at LOD 4");
 
             float[][] dirs = {{1.0f, 0.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}};
             boolean sawZoomRefinement = false;
@@ -360,8 +365,11 @@ final class RadialHorizonQuadtreeStreamerTest {
                 if (countNodesAtShift(arena, 4) < baselineLod4) {
                     sawZoomRefinement = true;
                 }
+                assertTrue(arena.findNodeSlot(offAxisCornerLod4) >= 0,
+                        "Spyglass narrow cone must NEVER refine off-axis page (-2,-2) outside the target cone");
                 zoom.updateZoomView(8.0, 64.0, 8.0, dirs[cycle][0], 0.0f, dirs[cycle][1],
-                        null, 480, 1.428148f, 1.0f, 64.0);
+                        null, 480, 1.428148f, 1.0f, 64.0, false,
+                        FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD);
                 for (int step = 0; step < 2; step++) {
                     streamer.pump(arena, cache, radii, (_, _) -> false,
                             8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L, zoom);
@@ -371,12 +379,13 @@ final class RadialHorizonQuadtreeStreamerTest {
             }
             assertTrue(sawZoomRefinement, "Spyglass zoom must refine forward outer tiles through the quadtree");
 
-            for (int step = 0; step < 60; step++) {
+            for (int step = 0; step < 160; step++) {
                 int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
                         8.0, 8.0, 0, 60, 4, frame++, 8, 4L * 1024L * 1024L, zoom);
+                boolean queuedLoads = cache.hasPendingAsyncLoads();
                 waitForAsyncLoads(cache);
                 assertExactSingleCoverage(arena, -32, 47, -32, 47, 25 * 16, "Post-zoom convergence step " + step);
-                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                if (swaps == 0 && !queuedLoads && step > 10) {
                     break;
                 }
             }

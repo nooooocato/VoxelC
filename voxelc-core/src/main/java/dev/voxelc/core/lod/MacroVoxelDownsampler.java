@@ -149,6 +149,22 @@ public final class MacroVoxelDownsampler {
     }
 
     /**
+     * Downsamples canonical {@code LOD 1} strictly for {@code .vclod} archival (retaining exact
+     * Stream-0 quads and {@link MacroCard16} proxies without expanding wasted Stream-1
+     * {@code GeneralQuad} objects).
+     */
+    public static DownsampledSection downsampleLod1ForArchive(
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        Objects.requireNonNull(descriptors, "descriptors");
+        MacroCellAggregator.MacroCellGridSoa lod1Grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                snapshot, 1, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
+        return MacroSectionMesher.emitMacroSectionSoa(
+                1, lod1Grid, snapshot, descriptors, null, grassTintArgb, foliageTintArgb, false);
+    }
+
+    /**
      * Downsamples {@code LOD 1 (8^3)} and optionally {@code LOD 2 (4^3)} using the single
      * unified {@link MacroCellAggregator#buildGridSoaIntoScratch} builder for strict consistency.
      */

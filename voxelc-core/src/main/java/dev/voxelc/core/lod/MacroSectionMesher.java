@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.PlanarGreedyMergeKernel;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
@@ -81,16 +82,31 @@ public final class MacroSectionMesher {
             VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup,
             int grassTintArgb, int foliageTintArgb) {
+        return emitMacroSectionSoa(
+                lodLevel, grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb, true);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads) {
         Objects.requireNonNull(grid, "grid");
+        if (grid.allOpaqueBuried && grid.presentProxyMask == 0) {
+            return new MacroVoxelDownsampler.DownsampledSection(
+                    lodLevel, new int[0], 0, new int[]{0xFFFFFFFF}, 1,
+                    grid.maxEmittedLight, (byte) (grid.maxEmittedLight & 0xF),
+                    (short) 0, Stream1QuadList.EMPTY, new int[0]);
+        }
         int maxEmit = grid.maxEmittedLight;
 
         MesherScratch scratch = SCRATCH.get();
         BiomePaletteInterner interner = scratch.paletteInterner;
         interner.reset();
         EmitState state = new EmitState(
-                lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, descriptors, scratch);
+                lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, grid.haloStates, descriptors, scratch);
         MacroStream1ProxyExtractor.ExtractionResult proxyCards = MacroStream1ProxyExtractor.ExtractionResult.EMPTY;
-        if ((lodLevel == 1 || lodLevel == 2) && snapshot != null && descriptors != null) {
+        if ((lodLevel == 1 || lodLevel == 2) && snapshot != null && descriptors != null && grid.presentProxyMask != 0) {
             proxyCards = MacroStream1ProxyExtractor.extract(
                     lodLevel, snapshot, grid, descriptors, grassTintArgb, foliageTintArgb);
         }
@@ -102,7 +118,7 @@ public final class MacroSectionMesher {
         }
 
         byte uniformLight = state.resolveUniformLight(maxEmit);
-        Stream1QuadList generalQuads = proxyCards.cardCount() > 0
+        Stream1QuadList generalQuads = (expandGeneralQuads && proxyCards.cardCount() > 0)
                 ? proxyCards.toStream1QuadList(uvLookup)
                 : Stream1QuadList.EMPTY;
         int[] cardsCopy = proxyCards.cardCount() > 0
@@ -234,13 +250,13 @@ public final class MacroSectionMesher {
                 return false;
             }
             return st.isNeighborResident(dir) && st.descriptors != null
-                    && isHaloOccluded(st.snapshot, st.descriptors, selfFluid, selfGlass,
+                    && isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, selfFluid, selfGlass,
                             selfDrop, x, y, z, dx, dy, dz, st.cellDim);
         }
         if (st.descriptors == null) {
             return false;
         }
-        return isHaloOccluded(st.snapshot, st.descriptors, selfFluid, selfGlass,
+        return isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, selfFluid, selfGlass,
                 selfDrop, x, y, z, dx, dy, dz, st.cellDim);
     }
 
@@ -260,7 +276,7 @@ public final class MacroSectionMesher {
             return isNeighborOctantOpaque(nbOct, d, x, y, z, st.cellDim);
         }
         return st.isNeighborResident(d) && st.descriptors != null
-                && isHaloOccluded(st.snapshot, st.descriptors, false, false, 0,
+                && isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, false, false, 0,
                         x, y, z, DIR_DX[d], DIR_DY[d], DIR_DZ[d], st.cellDim);
     }
 
@@ -273,7 +289,7 @@ public final class MacroSectionMesher {
             return isNeighborOctantOpaque(downOct, QuadDirection.DOWN.dir(), x, 0, z, st.cellDim);
         }
         return st.isNeighborResident(QuadDirection.DOWN.dir()) && st.descriptors != null
-                && isHaloOccluded(st.snapshot, st.descriptors, false, false, 0,
+                && isHaloOccluded(st.snapshot, st.haloStates, st.descriptors, false, false, 0,
                         x, 0, z, 0, -1, 0, st.cellDim);
     }
 
@@ -328,7 +344,7 @@ public final class MacroSectionMesher {
     }
 
     private static boolean isHaloOccluded(
-            VoxelSectionView snap, BlockStateDescriptorTable desc, boolean selfFluid, boolean selfGlass,
+            VoxelSectionView snap, int[] halo, BlockStateDescriptorTable desc, boolean selfFluid, boolean selfGlass,
             int topDrop3, int mx, int my, int mz, int dx, int dy, int dz, int cellDim) {
         int x0 = dx > 0 ? 16 : (dx < 0 ? -1 : mx * cellDim), x1 = dx != 0 ? x0 : mx * cellDim + cellDim - 1;
         int y0 = dy > 0 ? 16 : (dy < 0 ? -1 : my * cellDim);
@@ -337,9 +353,11 @@ public final class MacroSectionMesher {
         boolean sawFluid = false;
         boolean allOpaqueOrMatch = true;
         for (int ly = y0; ly <= y1; ly++) {
+            int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
             for (int lz = z0; lz <= z1; lz++) {
+                int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
                 for (int lx = x0; lx <= x1; lx++) {
-                    int sid = snap.blockStateId(lx, ly, lz);
+                    int sid = halo != null ? halo[rowBase + lx + 1] : snap.blockStateId(lx, ly, lz);
                     if (sid <= 0) {
                         allOpaqueOrMatch = false;
                         continue;
@@ -364,6 +382,7 @@ public final class MacroSectionMesher {
     private static final class EmitState implements PlanarGreedyMergeKernel.LongRectConsumer {
         final int lodLevel, activeDim, cellDim;
         final VoxelSectionView snapshot;
+        final int[] haloStates;
         final BlockStateDescriptorTable descriptors;
         final MesherScratch scratch;
         int quadCount;
@@ -377,12 +396,13 @@ public final class MacroSectionMesher {
         boolean hasExposedWaterTop;
         int maxWaterTopSky;
 
-        EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionView snapshot,
+        EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionView snapshot, int[] haloStates,
                   BlockStateDescriptorTable descriptors, MesherScratch scratch) {
             this.lodLevel = lodLevel;
             this.activeDim = activeDim;
             this.cellDim = cellDim;
             this.snapshot = snapshot;
+            this.haloStates = haloStates;
             this.descriptors = descriptors;
             this.scratch = scratch;
             this.residentCardinalMask = snapshot != null ? snapshot.residentCardinalMask() : 0x3F;
@@ -508,10 +528,13 @@ public final class MacroSectionMesher {
             int sSum = 0;
             int bSum = 0;
             int count = 0;
+            int[] halo = this.haloStates;
             for (int ly = y0; ly <= y1; ly++) {
+                int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
                 for (int lz = z0; lz <= z1; lz++) {
+                    int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
                     for (int lx = x0; lx <= x1; lx++) {
-                        int sid = snapshot.blockStateId(lx, ly, lz);
+                        int sid = halo != null ? halo[rowBase + lx + 1] : snapshot.blockStateId(lx, ly, lz);
                         if (sid > 0 && descriptors != null
                                 && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(sid))) {
                             continue;

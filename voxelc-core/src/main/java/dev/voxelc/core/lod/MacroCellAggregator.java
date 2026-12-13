@@ -1,6 +1,7 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
@@ -34,6 +35,31 @@ public final class MacroCellAggregator {
     static final int FLAG_CANOPY = 1 << 10;
     static final int FLAG_STRUCTURE = 1 << 11;
 
+    static final int PROXY_P0 = 1;
+    static final int PROXY_P1 = 1 << 1;
+    static final int PROXY_P2 = 1 << 2;
+    static final int PROXY_P3 = 1 << 3;
+    static final int PROXY_ALL = PROXY_P0 | PROXY_P1 | PROXY_P2 | PROXY_P3;
+
+    private static final int NON_SIMPLE_OPAQUE_MASK =
+            BlockStateFlagBit.AIR.mask()
+                    | BlockStateFlagBit.FLUID.mask()
+                    | BlockStateFlagBit.GLASS_SHELL.mask()
+                    | BlockStateFlagBit.PORTAL_EMISSIVE.mask()
+                    | BlockStateFlagBit.FOLIAGE_CANOPY.mask()
+                    | BlockStateFlagBit.SURFACE_FLORA.mask()
+                    | BlockStateFlagBit.THIN_OVERLAY.mask()
+                    | BlockStateFlagBit.MACRO_VERTICAL_RIBBON.mask()
+                    | BlockStateFlagBit.VERTICAL_COLUMN.mask()
+                    | BlockStateFlagBit.VERTICAL_LOG.mask()
+                    | BlockStateFlagBit.STRUCTURE.mask()
+                    | BlockStateFlagBit.BIOME_TINTED.mask()
+                    | BlockStateFlagBit.GRASS_SIDE_OVERLAY.mask()
+                    | BlockStateFlagBit.STATIC_BE_PROXY.mask()
+                    | BlockStateFlagBit.WOODEN_FENCE.mask()
+                    | BlockStateFlagBit.STRUCTURAL_LATTICE.mask()
+                    | BlockStateFlagBit.PERFORATED_SOLID.mask();
+
     private static final ThreadLocal<MacroScratch> SCRATCH = ThreadLocal.withInitial(MacroScratch::new);
 
     private MacroCellAggregator() {
@@ -48,6 +74,9 @@ public final class MacroCellAggregator {
         final float[] alphaX, alphaY, alphaZ, volumeFill, sigmaTotal;
         int cellsPerAxis, cellDim, lodLevel, maxEmittedLight;
         short visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
+        int presentProxyMask = PROXY_ALL;
+        boolean allOpaqueBuried;
+        int[] haloStates;
 
         MacroCellGridSoa(int maxCells) {
             this.flags = new short[maxCells];
@@ -77,6 +106,9 @@ public final class MacroCellAggregator {
             this.cellDim = cellDim;
             this.maxEmittedLight = 0;
             this.visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
+            this.presentProxyMask = PROXY_ALL;
+            this.allOpaqueBuried = false;
+            this.haloStates = null;
             int total = cellsPerAxis * cellsPerAxis * cellsPerAxis;
             Arrays.fill(flags, 0, total, (short) 0);
             Arrays.fill(emittedLight, 0, total, (byte) 0);
@@ -140,6 +172,7 @@ public final class MacroCellAggregator {
     }
 
     private static final class MacroScratch {
+        final int[] haloStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
         final int[] cellStates = new int[4096];
         final boolean[] cellExposed = new boolean[4096];
         final int[] aboveStates = new int[256];
@@ -175,6 +208,10 @@ public final class MacroCellAggregator {
         MacroScratch scratch = SCRATCH.get();
         MacroCellGridSoa grid = scratch.primaryGrid;
         grid.reset(clampedLod, cellsPerAxis, cellDim);
+        int[] haloStates = scratch.haloStates;
+        snapshot.copyCoreAndCardinalBlockStateIds(haloStates);
+        grid.haloStates = haloStates;
+        grid.presentProxyMask = 0;
         int[] cellStates = scratch.cellStates;
         boolean[] cellExposed = scratch.cellExposed;
         int[] aboveStates = scratch.aboveStates;
@@ -182,6 +219,7 @@ public final class MacroCellAggregator {
         int totalCells = cellsPerAxis * cellsPerAxis * cellsPerAxis;
         Arrays.fill(macroOpaqueCells, 0, totalCells, false);
         int vol = slice * cellDim;
+        int opaqueCellCount = 0;
 
         for (int my = 0; my < cellsPerAxis; my++) {
             int baseY = my * cellDim;
@@ -192,11 +230,19 @@ public final class MacroCellAggregator {
                 int yzBoundaryMask = yBoundaryMask | (mz == 0 ? 16 : 0) | (mz == cellsPerAxis - 1 ? 32 : 0);
                 for (int mx = 0; mx < cellsPerAxis; mx++) {
                     int baseX = mx * cellDim;
-                    if (!copyCellStatesAndExposure(
-                            snapshot, baseX, baseY, baseZ, cellDim, slice, descriptors, cellStates, cellExposed)) {
+                    int boundaryMask = yzBoundaryMask | (mx == 0 ? 1 : 0) | (mx == cellsPerAxis - 1 ? 2 : 0);
+                    int cellIdx = grid.index(mx, my, mz);
+                    if (clampedLod == 1 && tryWriteUniformSimpleOpaque2x2x2(
+                            haloStates, baseX, baseY, baseZ, aboveY, boundaryMask, descriptors, grid, cellIdx)) {
+                        macroOpaqueCells[cellIdx] = true;
+                        opaqueCellCount++;
                         continue;
                     }
-                    copyAboveStates(snapshot, baseX, aboveY, baseZ, cellDim, aboveStates);
+                    if (!copyCellStatesAndExposureFromHalo(
+                            haloStates, baseX, baseY, baseZ, cellDim, slice, descriptors, cellStates, cellExposed)) {
+                        continue;
+                    }
+                    copyAboveStatesFromHalo(haloStates, baseX, aboveY, baseZ, cellDim, aboveStates);
                     int waterDepth = 4;
                     int seabedRgb = DEEP_SEABED_FALLBACK_ARGB;
                     if (clampedLod >= 1 && containsTranslucentFluid(cellStates, vol, descriptors)) {
@@ -204,12 +250,10 @@ public final class MacroCellAggregator {
                                 ? submergedCarrier.resolveWaterCell(
                                         baseX, baseZ, cellDim,
                                         (sectionY << 4) + Math.min(15, baseY + cellDim - 1))
-                                : probeWaterColumn(snapshot, descriptors, baseX, baseY, baseZ, cellDim);
+                                : probeWaterColumnFromHalo(haloStates, descriptors, baseX, baseY, baseZ, cellDim);
                         waterDepth = (int) (depthAndBed >>> 32);
                         seabedRgb = (int) depthAndBed;
                     }
-                    int boundaryMask = yzBoundaryMask | (mx == 0 ? 1 : 0) | (mx == cellsPerAxis - 1 ? 2 : 0);
-                    int cellIdx = grid.index(mx, my, mz);
                     downsampleCellIntoSoa(
                             scratch.accum, cellStates, cellExposed, aboveStates, cellDim, clampedLod, boundaryMask,
                             descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, waterDepth, seabedRgb,
@@ -221,11 +265,18 @@ public final class MacroCellAggregator {
                     if (grid.isSolid(cellIdx) && !grid.isFluid(cellIdx) && !grid.isGlass(cellIdx)
                             && grid.opacity[cellIdx] >= 0.99f && grid.topDrop4(cellIdx) == 0) {
                         macroOpaqueCells[cellIdx] = true;
+                        opaqueCellCount++;
                     }
                 }
             }
         }
-        grid.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(cellsPerAxis, macroOpaqueCells);
+        if (opaqueCellCount == totalCells) {
+            grid.visibilityMask = 0;
+            grid.allOpaqueBuried = grid.presentProxyMask == 0
+                    && areAllOuterFacesOccluded(snapshot, haloStates, descriptors);
+        } else {
+            grid.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(cellsPerAxis, macroOpaqueCells);
+        }
         return grid;
     }
 
@@ -263,9 +314,10 @@ public final class MacroCellAggregator {
         if (stateIds.length < acc.vol) {
             throw new IllegalArgumentException("stateIds length " + stateIds.length + " < " + acc.vol);
         }
-        accumulateInteriorVoxels(
+        int proxyMask = accumulateInteriorVoxels(
                 acc, stateIds, exposedFlags, lodLevel, boundaryMask, descriptors,
                 grassTintArgb, foliageTintArgb, waterTintArgb);
+        outGrid.presentProxyMask |= proxyMask;
         boolean aboveHasFluid = accumulateAboveLayer(acc, aboveStateIds, descriptors, grassTintArgb);
         resolveMacroCellIntoSoa(acc, lodLevel, grassTintArgb, foliageTintArgb, waterTintArgb,
                 aboveHasFluid, waterDepthBlocks, seabedRgb, outGrid, dstIdx);
@@ -331,28 +383,126 @@ public final class MacroCellAggregator {
         return sid <= 0 || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(descriptors.flags(sid));
     }
 
-    private static boolean copyCellStatesAndExposure(
-            VoxelSectionView snapshot, int baseX, int baseY, int baseZ, int cellDim, int slice,
+    private static boolean isSimpleOpaqueTerrain(BlockStateDescriptorTable desc, int sid) {
+        if (sid <= 0) {
+            return false;
+        }
+        int f = desc.flags(sid);
+        return BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(f)
+                && (f & NON_SIMPLE_OPAQUE_MASK) == 0
+                && desc.lightEmission(sid) < MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD;
+    }
+
+    private static boolean tryWriteUniformSimpleOpaque2x2x2(
+            int[] halo, int bx, int by, int bz, int aboveY, int boundaryMask,
+            BlockStateDescriptorTable desc, MacroCellGridSoa out, int idx) {
+        int i0 = (by + 1) * VoxelSectionSnapshot.HALO_SLICE + (bz + 1) * VoxelSectionSnapshot.HALO_DIM + (bx + 1);
+        int s0 = halo[i0];
+        if (!isSimpleOpaqueTerrain(desc, s0)) {
+            return false;
+        }
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        if (halo[i0 + 1] != s0 || halo[i0 + dZ] != s0 || halo[i0 + dZ + 1] != s0
+                || halo[i0 + dY] != s0 || halo[i0 + dY + 1] != s0
+                || halo[i0 + dY + dZ] != s0 || halo[i0 + dY + dZ + 1] != s0) {
+            return false;
+        }
+        int a0 = (aboveY + 1) * dY + (bz + 1) * dZ + (bx + 1);
+        if (!isOpaqueNonEmissiveAbove(desc, halo[a0])
+                || !isOpaqueNonEmissiveAbove(desc, halo[a0 + 1])
+                || !isOpaqueNonEmissiveAbove(desc, halo[a0 + dZ])
+                || !isOpaqueNonEmissiveAbove(desc, halo[a0 + dZ + 1])) {
+            return false;
+        }
+        int topMat = desc.lodProxyMaterialId(s0);
+        int sideMat = desc.sideProxyMaterialId(s0);
+        if (sideMat == 0) {
+            sideMat = topMat;
+        }
+        int cellFlags = FLAG_SOLID | FLAG_TERRAIN_SOLID | (boundaryMask != 0 ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
+        out.setCellFull(idx, cellFlags, topMat, sideMat,
+                0xFFFFFFFF, 0xFFFFFFFF, desc.proxyArgb(s0), 3, 0,
+                0, 0, 1.0f, 0.2f, 0f, 0f,
+                1.0f, 1.0f, 1.0f, 1.0f, 0.0f);
+        return true;
+    }
+
+    private static boolean isOpaqueNonEmissiveAbove(BlockStateDescriptorTable desc, int sid) {
+        return sid > 0
+                && BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(desc.flags(sid))
+                && desc.lightEmission(sid) < MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD;
+    }
+
+    private static boolean areAllOuterFacesOccluded(
+            VoxelSectionView snapshot, int[] halo, BlockStateDescriptorTable desc) {
+        for (int dir = 0; dir < 6; dir++) {
+            int nbOct = snapshot.neighborOctantFullOpaque8(dir);
+            if (nbOct >= 0) {
+                int reqMask = switch (dir) {
+                    case 0 -> 0b0101_0101; // neighbor x=0 octants (ox=0)
+                    case 1 -> 0b1010_1010; // neighbor x=1 octants (ox=1)
+                    case 2 -> 0b0000_1111; // neighbor y=0 octants (oy=0)
+                    case 3 -> 0b1111_0000; // neighbor y=1 octants (oy=1)
+                    case 4 -> 0b0011_0011; // neighbor z=0 octants (oz=0)
+                    default -> 0b1100_1100; // neighbor z=1 octants (oz=1)
+                };
+                if ((nbOct & reqMask) != reqMask) {
+                    return false;
+                }
+            } else if (!isCardinalBorderFaceOpaque(halo, dir, desc)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isCardinalBorderFaceOpaque(int[] halo, int dir, BlockStateDescriptorTable desc) {
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
+        for (int a = 0; a < 16; a++) {
+            for (int b = 0; b < 16; b++) {
+                int hi = switch (dir) {
+                    case 0 -> (a + 1) * dY + (b + 1) * dZ + 17;
+                    case 1 -> (a + 1) * dY + (b + 1) * dZ;
+                    case 2 -> 17 * dY + (a + 1) * dZ + (b + 1);
+                    case 3 -> (a + 1) * dZ + (b + 1);
+                    case 4 -> (a + 1) * dY + 17 * dZ + (b + 1);
+                    default -> (a + 1) * dY + (b + 1);
+                };
+                int sid = halo[hi];
+                if (sid <= 0 || !BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(desc.flags(sid))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean copyCellStatesAndExposureFromHalo(
+            int[] halo, int baseX, int baseY, int baseZ, int cellDim, int slice,
             BlockStateDescriptorTable descriptors, int[] outStates, boolean[] outExposed) {
         boolean any = false;
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
         for (int ly = 0; ly < cellDim; ly++) {
-            int wy = baseY + ly;
+            int yOff = (baseY + ly + 1) * dY;
             for (int lz = 0; lz < cellDim; lz++) {
-                int wz = baseZ + lz;
+                int rowOff = yOff + (baseZ + lz + 1) * dZ + (baseX + 1);
                 int zOff = ly * slice + lz * cellDim;
                 for (int lx = 0; lx < cellDim; lx++) {
-                    int wx = baseX + lx;
-                    int sid = snapshot.blockStateId(wx, wy, wz);
+                    int hi = rowOff + lx;
+                    int sid = halo[hi];
                     outStates[zOff + lx] = sid;
                     if (sid > 0) {
                         any = true;
                         outExposed[zOff + lx] =
-                                isExposedNeighbor(snapshot.blockStateId(wx, wy + 1, wz), descriptors)
-                                || isExposedNeighbor(snapshot.blockStateId(wx, wy - 1, wz), descriptors)
-                                || isExposedNeighbor(snapshot.blockStateId(wx + 1, wy, wz), descriptors)
-                                || isExposedNeighbor(snapshot.blockStateId(wx - 1, wy, wz), descriptors)
-                                || isExposedNeighbor(snapshot.blockStateId(wx, wy, wz + 1), descriptors)
-                                || isExposedNeighbor(snapshot.blockStateId(wx, wy, wz - 1), descriptors);
+                                isExposedNeighbor(halo[hi + dY], descriptors)
+                                || isExposedNeighbor(halo[hi - dY], descriptors)
+                                || isExposedNeighbor(halo[hi + 1], descriptors)
+                                || isExposedNeighbor(halo[hi - 1], descriptors)
+                                || isExposedNeighbor(halo[hi + dZ], descriptors)
+                                || isExposedNeighbor(halo[hi - dZ], descriptors);
                     } else {
                         outExposed[zOff + lx] = false;
                     }
@@ -387,11 +537,15 @@ public final class MacroCellAggregator {
         }
     }
 
-    private static void copyAboveStates(
-            VoxelSectionView snapshot, int baseX, int aboveY, int baseZ, int cellDim, int[] outAbove) {
+    private static void copyAboveStatesFromHalo(
+            int[] halo, int baseX, int aboveY, int baseZ, int cellDim, int[] outAbove) {
+        int yOff = (aboveY + 1) * VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
         for (int lz = 0; lz < cellDim; lz++) {
+            int rowOff = yOff + (baseZ + lz + 1) * dZ + (baseX + 1);
+            int dstRow = lz * cellDim;
             for (int lx = 0; lx < cellDim; lx++) {
-                outAbove[lz * cellDim + lx] = snapshot.blockStateId(baseX + lx, aboveY, baseZ + lz);
+                outAbove[dstRow + lx] = halo[rowOff + lx];
             }
         }
     }
@@ -411,17 +565,19 @@ public final class MacroCellAggregator {
 
     private static final int SHALLOW_SUBMERGED_FLORA_MAX_DEPTH = 16;
 
-    private static long probeWaterColumn(
-            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+    private static long probeWaterColumnFromHalo(
+            int[] halo, BlockStateDescriptorTable descriptors,
             int baseX, int baseY, int baseZ, int cellDim) {
         int sx = Math.clamp(baseX + (cellDim >> 1), 0, 15);
         int sz = Math.clamp(baseZ + (cellDim >> 1), 0, 15);
+        int colOff = (sz + 1) * VoxelSectionSnapshot.HALO_DIM + (sx + 1);
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
         int depth = 0, seabed = DEEP_SEABED_FALLBACK_ARGB;
         boolean hitFloor = false;
         int floraDepth = -1;
         int floraR = 0, floraG = 0, floraB = 0, floraCount = 0;
         for (int y = Math.min(15, baseY + cellDim - 1); y >= -1; y--) {
-            int sid = snapshot.blockStateId(sx, y, sz);
+            int sid = halo[(y + 1) * dY + colOff];
             if (sid <= 0) {
                 continue;
             }
@@ -592,10 +748,11 @@ public final class MacroCellAggregator {
         }
     }
 
-    private static void accumulateInteriorVoxels(
+    private static int accumulateInteriorVoxels(
             CellAccum acc, int[] stateIds, boolean[] exposedFlags, int lodLevel, int boundaryMask,
             BlockStateDescriptorTable descriptors, int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         boolean checkBoundary = boundaryMask != 0;
+        int proxyMask = 0;
         for (int y = 0; y < acc.n; y++) {
             boolean topLayer = (y == acc.n - 1);
             boolean boundY = checkBoundary && (((boundaryMask & 4) != 0 && y == 0) || ((boundaryMask & 8) != 0 && y == acc.n - 1));
@@ -610,6 +767,7 @@ public final class MacroCellAggregator {
                     }
                     int flags = descriptors.flags(sid);
                     if (!BlockStateFlagBit.AIR.isSet(flags)) {
+                        proxyMask |= proxyCategoryBits(flags);
                         boolean onBoundary = boundYZ || (checkBoundary && (((boundaryMask & 1) != 0 && x == 0) || ((boundaryMask & 2) != 0 && x == acc.n - 1)));
                         classifyVoxel(acc, sid, flags, exposedFlags[idx], onBoundary, x, y, z, topLayer, lodLevel,
                                 descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
@@ -617,6 +775,27 @@ public final class MacroCellAggregator {
                 }
             }
         }
+        return proxyMask;
+    }
+
+    private static int proxyCategoryBits(int flags) {
+        int bits = 0;
+        if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
+            bits |= PROXY_P0;
+        }
+        if (BlockStateFlagBit.WOODEN_FENCE.isSet(flags)
+                || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
+                || (BlockStateFlagBit.PERFORATED_SOLID.isSet(flags) && !BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags))) {
+            bits |= PROXY_P1;
+        }
+        if (BlockStateFlagBit.VERTICAL_COLUMN.isSet(flags)
+                || (BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags) && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags))) {
+            bits |= PROXY_P2;
+        }
+        if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags) && !BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(flags)) {
+            bits |= PROXY_P3;
+        }
+        return bits;
     }
 
     private static void classifyVoxel(

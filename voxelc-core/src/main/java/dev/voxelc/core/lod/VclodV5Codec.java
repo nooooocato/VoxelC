@@ -893,6 +893,16 @@ public final class VclodV5Codec {
         return foldStream0Octants2x2x2(childOctants8, Math.clamp(parentLod, 2, 4), true);
     }
 
+    private static final class RollupScratch {
+        final MacroCellAggregator.MacroCellGridSoa parentGrid = new MacroCellAggregator.MacroCellGridSoa(4096);
+        final int[] bestDropEighths = new int[4096];
+        final boolean[] hasAuthoritativeTop = new boolean[4096];
+        final boolean[] fromOpaqueFill = new boolean[4096];
+    }
+
+    private static final ThreadLocal<RollupScratch> ROLLUP_SCRATCH =
+            ThreadLocal.withInitial(RollupScratch::new);
+
     private static RolledUpStream0 foldStream0Octants2x2x2(
             PageNodeEntry[] childOctants8, int targetLod, boolean downsample2x) {
         if (childOctants8 == null || childOctants8.length != 8) {
@@ -901,12 +911,15 @@ public final class VclodV5Codec {
         int clampedLod = Math.clamp(targetLod, 1, 4);
         int childDimLimit = downsample2x ? 16 : 8;
         int childCellDim = downsample2x ? (1 << Math.max(1, clampedLod - 1)) : (1 << clampedLod);
-        MacroCellAggregator.MacroCellGridSoa parentGrid = new MacroCellAggregator.MacroCellGridSoa(4096);
+        RollupScratch scratch = ROLLUP_SCRATCH.get();
+        MacroCellAggregator.MacroCellGridSoa parentGrid = scratch.parentGrid;
         parentGrid.reset(clampedLod, 16, 1 << clampedLod);
-        int[] bestDropEighths = new int[4096];
+        int[] bestDropEighths = scratch.bestDropEighths;
         Arrays.fill(bestDropEighths, Integer.MAX_VALUE);
-        boolean[] hasAuthoritativeTop = new boolean[4096];
-        boolean[] fromOpaqueFill = new boolean[4096];
+        boolean[] hasAuthoritativeTop = scratch.hasAuthoritativeTop;
+        Arrays.fill(hasAuthoritativeTop, false);
+        boolean[] fromOpaqueFill = scratch.fromOpaqueFill;
+        Arrays.fill(fromOpaqueFill, false);
         int fallbackSolidMat = 1;
         for (PageNodeEntry child : childOctants8) {
             if (child != null && child.packedVoxelQuads().length >= 2) {

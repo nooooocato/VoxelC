@@ -178,6 +178,11 @@ public final class VoxelSectionSnapshot implements VoxelSectionView {
         return blockStateIds[index(lx, ly, lz)];
     }
 
+    @Override
+    public void copyCoreAndCardinalBlockStateIds(int[] outHalo5832) {
+        System.arraycopy(blockStateIds, 0, outHalo5832, 0, HALO_VOLUME);
+    }
+
     /** Returns packed {@code (sky << 4) | block} light in {@code [0, 255]} at {@code (lx, ly, lz) ∈ [-1, 16]^3}. */
     @Override
     public int packedLight(int lx, int ly, int lz) {

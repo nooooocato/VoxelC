@@ -1,6 +1,7 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import java.io.ByteArrayInputStream;
@@ -362,11 +363,10 @@ public final class McaPureJdkDecoder {
             MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
                     view, 1, descriptors, grassTint, foliageTint, waterTint, carrier, cur.sy());
             MacroVoxelDownsampler.DownsampledSection lod1 = MacroSectionMesher.emitMacroSectionSoa(
-                    1, grid, view, descriptors, null, grassTint, foliageTint);
-            MacroStream1ProxyExtractor.ExtractionResult proxies = MacroStream1ProxyExtractor.extract(
-                    1, view, grid, descriptors, grassTint, foliageTint);
+                    1, grid, view, descriptors, null, grassTint, foliageTint, false);
+            int[] cards4 = lod1.macroCards16();
 
-            if (lod1.quadCount() <= 0 && proxies.cardCount() <= 0) {
+            if (lod1.quadCount() <= 0 && cards4.length == 0) {
                 continue;
             }
             if (pageEntries == null) {
@@ -374,9 +374,6 @@ public final class McaPureJdkDecoder {
             }
             long nodeKey = PackedNodeKey.fromSection(0, cx, cur.sy(), cz);
             int[] pal = Arrays.copyOf(lod1.biomePalette(), lod1.biomePaletteCount());
-            int[] cards4 = proxies.cardCount() > 0
-                    ? Arrays.copyOf(proxies.cards4(), proxies.cardCount() * 4)
-                    : new int[0];
             short minY = (short) (cur.sy() << 4);
             short maxY = (short) ((cur.sy() << 4) + 15);
             byte octOpaque = computeSectionOctantOpaque8(cur.states(), descriptors);
@@ -798,6 +795,67 @@ public final class McaPureJdkDecoder {
                 return above.states()[(lz << 4) | lx];
             }
             return 0;
+        }
+
+        @Override
+        public void copyCoreAndCardinalBlockStateIds(int[] outHalo5832) {
+            int[] curStates = cur.states();
+            int dY = VoxelSectionSnapshot.HALO_SLICE;
+            int dZ = VoxelSectionSnapshot.HALO_DIM;
+            if (curStates != null) {
+                for (int y = 0; y < 16; y++) {
+                    int dstY = (y + 1) * dY;
+                    int srcY = y << 8;
+                    for (int z = 0; z < 16; z++) {
+                        System.arraycopy(curStates, srcY | (z << 4), outHalo5832, dstY + (z + 1) * dZ + 1, 16);
+                    }
+                }
+            } else {
+                for (int y = 0; y < 16; y++) {
+                    int dstY = (y + 1) * dY;
+                    for (int z = 0; z < 16; z++) {
+                        Arrays.fill(outHalo5832, dstY + (z + 1) * dZ + 1, dstY + (z + 1) * dZ + 17, 0);
+                    }
+                }
+            }
+            int[] east = eastSec != null ? eastSec.states() : null;
+            int[] west = westSec != null ? westSec.states() : null;
+            int[] south = southSec != null ? southSec.states() : null;
+            int[] north = northSec != null ? northSec.states() : null;
+            int[] down = below != null ? below.states() : null;
+            int[] up = above != null ? above.states() : null;
+            for (int y = 0; y < 16; y++) {
+                int dstY = (y + 1) * dY;
+                int srcY = y << 8;
+                for (int z = 0; z < 16; z++) {
+                    int row = dstY + (z + 1) * dZ;
+                    outHalo5832[row] = west != null ? west[srcY | (z << 4) | 15] : 0;
+                    outHalo5832[row + 17] = east != null ? east[srcY | (z << 4)] : 0;
+                }
+                if (north != null) {
+                    System.arraycopy(north, srcY | (15 << 4), outHalo5832, dstY + 1, 16);
+                } else {
+                    Arrays.fill(outHalo5832, dstY + 1, dstY + 17, 0);
+                }
+                if (south != null) {
+                    System.arraycopy(south, srcY, outHalo5832, dstY + 17 * dZ + 1, 16);
+                } else {
+                    Arrays.fill(outHalo5832, dstY + 17 * dZ + 1, dstY + 17 * dZ + 17, 0);
+                }
+            }
+            for (int z = 0; z < 16; z++) {
+                int dstRow = (z + 1) * dZ + 1;
+                if (down != null) {
+                    System.arraycopy(down, (15 << 8) | (z << 4), outHalo5832, dstRow, 16);
+                } else {
+                    Arrays.fill(outHalo5832, dstRow, dstRow + 16, 0);
+                }
+                if (up != null) {
+                    System.arraycopy(up, z << 4, outHalo5832, 17 * dY + dstRow, 16);
+                } else {
+                    Arrays.fill(outHalo5832, 17 * dY + dstRow, 17 * dY + dstRow + 16, 0);
+                }
+            }
         }
 
         @Override

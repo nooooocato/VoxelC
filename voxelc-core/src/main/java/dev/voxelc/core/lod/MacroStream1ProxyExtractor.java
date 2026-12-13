@@ -2,6 +2,7 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
@@ -46,6 +47,8 @@ public final class MacroStream1ProxyExtractor {
     private static final int[] DIR_DX = {1, -1, 0, 0, 0, 0};
     private static final int[] DIR_DY = {0, 0, 1, -1, 0, 0};
     private static final int[] DIR_DZ = {0, 0, 0, 0, 1, -1};
+    private static final ThreadLocal<CardCollector> THREAD_COLLECTOR =
+            ThreadLocal.withInitial(() -> new CardCollector(512));
 
     /** Extracted {@code MacroCard16} batch plus per-priority trim &amp; Stream-0 fallback telemetry. */
     public record ExtractionResult(
@@ -109,29 +112,55 @@ public final class MacroStream1ProxyExtractor {
         if (cap <= 0 || snapshot == null || resolvedHull == null || descriptors == null) {
             return ExtractionResult.EMPTY;
         }
-        CardCollector col = new CardCollector(512);
-        extractP0GlassAndPortals(lodLevel, snapshot, resolvedHull, descriptors, col);
-        extractP1FencesBarsAndGrates(lodLevel, snapshot, resolvedHull, descriptors, focalLengthY, col);
-        extractP2BambooSugarcaneAndVines(lodLevel, snapshot, resolvedHull, descriptors, foliageTintArgb, col);
-        if (lodLevel == 1) {
-            extractP3StaggeredFloraRibbons(snapshot, resolvedHull, descriptors, grassTintArgb, col);
+        int presentMask = resolvedHull.presentProxyMask;
+        if (presentMask == 0) {
+            return ExtractionResult.EMPTY;
+        }
+        CardCollector col = THREAD_COLLECTOR.get();
+        col.count = 0;
+        int[] halo = resolvedHull.haloStates;
+        if ((presentMask & MacroCellAggregator.PROXY_P0) != 0) {
+            extractP0GlassAndPortals(lodLevel, snapshot, halo, resolvedHull, descriptors, col);
+        }
+        if ((presentMask & MacroCellAggregator.PROXY_P1) != 0) {
+            extractP1FencesBarsAndGrates(lodLevel, snapshot, halo, resolvedHull, descriptors, focalLengthY, col);
+        }
+        if ((presentMask & MacroCellAggregator.PROXY_P2) != 0) {
+            extractP2BambooSugarcaneAndVines(lodLevel, snapshot, halo, resolvedHull, descriptors, foliageTintArgb, col);
+        }
+        if (lodLevel == 1 && (presentMask & MacroCellAggregator.PROXY_P3) != 0) {
+            extractP3StaggeredFloraRibbons(snapshot, halo, resolvedHull, descriptors, grassTintArgb, col);
+        }
+        if (col.count == 0) {
+            return ExtractionResult.EMPTY;
         }
 
         // Stitch coplanar cards strictly inside each priority class before enforcing P3 dust cull & node cap.
         int stitched = MacroCard16.stitchCoplanarCards(col.data, col.count);
         col.count = stitched;
         applyP3DustCullOnly(col);
+        if (col.count == 0) {
+            return ExtractionResult.EMPTY;
+        }
         return enforceCapWithPriorityTrim(col, cap);
     }
 
+    private static int stateAt(VoxelSectionView snapshot, int[] halo, int x, int y, int z) {
+        if (halo != null) {
+            return halo[(y + 1) * VoxelSectionSnapshot.HALO_SLICE
+                    + (z + 1) * VoxelSectionSnapshot.HALO_DIM + (x + 1)];
+        }
+        return snapshot.blockStateId(x, y, z);
+    }
+
     private static void extractP0GlassAndPortals(
-            int lodLevel, VoxelSectionView snapshot, MacroCellAggregator.MacroCellGridSoa hull,
+            int lodLevel, VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
             BlockStateDescriptorTable desc, CardCollector out) {
         int step = lodLevel == 1 ? 2 : 4;
         for (int y = 0; y < 16; y += step) {
             for (int z = 0; z < 16; z += step) {
                 for (int x = 0; x < 16; x += step) {
-                    int repSid = findRepresentativeP0State(snapshot, x, y, z, step, desc);
+                    int repSid = findRepresentativeP0State(snapshot, halo, x, y, z, step, desc);
                     if (repSid <= 0) {
                         continue;
                     }
@@ -154,11 +183,11 @@ public final class MacroStream1ProxyExtractor {
                         int nx = x + DIR_DX[d] * step;
                         int ny = y + DIR_DY[d] * step;
                         int nz = z + DIR_DZ[d] * step;
-                        if (isNeighborSameP0OrSolidHull(snapshot, hull, nx, ny, nz, step, isPortal, desc)) {
+                        if (isNeighborSameP0OrSolidHull(snapshot, halo, hull, nx, ny, nz, step, isPortal, desc)) {
                             continue;
                         }
                         // LOD 2 4m interior partition cull: skip interior thin panes flanked on both opposite sides by air/glass inside a wall cavity.
-                        if (lodLevel == 2 && isThinPane && !isPortal && isInteriorPartitionAtLod2(snapshot, x, y, z, d, desc)) {
+                        if (lodLevel == 2 && isThinPane && !isPortal && isInteriorPartitionAtLod2(snapshot, halo, x, y, z, d, desc)) {
                             continue;
                         }
                         int oxQ = (x + (d == 0 ? step : 0)) * MacroCard16.UNITS_PER_METER;
@@ -179,7 +208,7 @@ public final class MacroStream1ProxyExtractor {
     }
 
     private static void extractP1FencesBarsAndGrates(
-            int lodLevel, VoxelSectionView snapshot, MacroCellAggregator.MacroCellGridSoa hull,
+            int lodLevel, VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
             BlockStateDescriptorTable desc, float focalLengthY, CardCollector out) {
         if (lodLevel > 2) {
             return;
@@ -189,7 +218,7 @@ public final class MacroStream1ProxyExtractor {
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
-                    int sid = snapshot.blockStateId(x, y, z);
+                    int sid = stateAt(snapshot, halo, x, y, z);
                     if (sid <= 0) {
                         continue;
                     }
@@ -205,10 +234,10 @@ public final class MacroStream1ProxyExtractor {
                     if (isBuriedInsideResolvedSolidHull(hull, x, y, z)) {
                         continue;
                     }
-                    boolean connX = hasNeighborP1(snapshot, x - 1, y, z, isWoodFence, desc)
-                            || hasNeighborP1(snapshot, x + 1, y, z, isWoodFence, desc);
-                    boolean connZ = hasNeighborP1(snapshot, x, y, z - 1, isWoodFence, desc)
-                            || hasNeighborP1(snapshot, x, y, z + 1, isWoodFence, desc);
+                    boolean connX = hasNeighborP1(snapshot, halo, x - 1, y, z, isWoodFence, desc)
+                            || hasNeighborP1(snapshot, halo, x + 1, y, z, isWoodFence, desc);
+                    boolean connZ = hasNeighborP1(snapshot, halo, x, y, z - 1, isWoodFence, desc)
+                            || hasNeighborP1(snapshot, halo, x, y, z + 1, isWoodFence, desc);
                     if (isWoodFence && !connX && !connZ) {
                         continue; // Connected runs only for wooden fences!
                     }
@@ -246,14 +275,14 @@ public final class MacroStream1ProxyExtractor {
     }
 
     private static void extractP2BambooSugarcaneAndVines(
-            int lodLevel, VoxelSectionView snapshot, MacroCellAggregator.MacroCellGridSoa hull,
+            int lodLevel, VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
             BlockStateDescriptorTable desc, int foliageTintArgb, CardCollector out) {
         int dSurv8 = MacroCard16.encodeSurvivalDistMeters(P2_SURVIVAL_METERS);
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
                 int y = 0;
                 while (y < 16) {
-                    int sid = snapshot.blockStateId(x, y, z);
+                    int sid = stateAt(snapshot, halo, x, y, z);
                     if (sid <= 0) {
                         y++;
                         continue;
@@ -268,7 +297,7 @@ public final class MacroStream1ProxyExtractor {
                     }
                     int runStart = y;
                     while (y < 16) {
-                        int s2 = snapshot.blockStateId(x, y, z);
+                        int s2 = stateAt(snapshot, halo, x, y, z);
                         if (s2 <= 0) {
                             break;
                         }
@@ -323,7 +352,7 @@ public final class MacroStream1ProxyExtractor {
     }
 
     private static void extractP3StaggeredFloraRibbons(
-            VoxelSectionView snapshot, MacroCellAggregator.MacroCellGridSoa hull,
+            VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
             BlockStateDescriptorTable desc, int grassTintArgb, CardCollector out) {
         int oddDSurv8 = MacroCard16.encodeSurvivalDistMeters(P3_ODD_SURVIVAL_METERS);
         int evenDSurv8 = MacroCard16.encodeSurvivalDistMeters(P3_EVEN_SURVIVAL_METERS);
@@ -336,7 +365,7 @@ public final class MacroStream1ProxyExtractor {
                 int bx = mx * cellDim;
                 int bz = mz * cellDim;
                 // Also inspect y = 0 (e.g., Y = 64 plains resting on Y = 63 ground in section below).
-                emitFloraCrossesAtLevel(snapshot, bx, 0, bz, cellDim, desc, grassTintArgb, dSurv8, true, out);
+                emitFloraCrossesAtLevel(snapshot, halo, bx, 0, bz, cellDim, desc, grassTintArgb, dSurv8, true, out);
                 for (int my = 0; my < dim; my++) {
                     int idx = hull.index(mx, my, mz);
                     if (!hull.isSolid(idx) || hull.isFluid(idx) || hull.isCanopy(idx)) {
@@ -348,14 +377,14 @@ public final class MacroStream1ProxyExtractor {
                     if (floraY >= 16) {
                         continue;
                     }
-                    emitFloraCrossesAtLevel(snapshot, bx, floraY, bz, cellDim, desc, grassTintArgb, dSurv8, false, out);
+                    emitFloraCrossesAtLevel(snapshot, halo, bx, floraY, bz, cellDim, desc, grassTintArgb, dSurv8, false, out);
                 }
             }
         }
     }
 
     private static void emitFloraCrossesAtLevel(
-            VoxelSectionView snapshot, int bx, int floraY, int bz, int cellDim,
+            VoxelSectionView snapshot, int[] halo, int bx, int floraY, int bz, int cellDim,
             BlockStateDescriptorTable desc, int grassTintArgb, int dSurv8, boolean requireSolidBelow,
             CardCollector out) {
         int found = 0;
@@ -365,7 +394,7 @@ public final class MacroStream1ProxyExtractor {
             for (int dx = 0; dx < cellDim; dx++) {
                 int fx = bx + dx;
                 int fz = bz + dz;
-                int sid = snapshot.blockStateId(fx, floraY, fz);
+                int sid = stateAt(snapshot, halo, fx, floraY, fz);
                 if (sid <= 0) {
                     continue;
                 }
@@ -374,7 +403,7 @@ public final class MacroStream1ProxyExtractor {
                     continue;
                 }
                 if (requireSolidBelow) {
-                    int belowSid = snapshot.blockStateId(fx, floraY - 1, fz);
+                    int belowSid = stateAt(snapshot, halo, fx, floraY - 1, fz);
                     if (belowSid <= 0) {
                         continue;
                     }
@@ -393,22 +422,22 @@ public final class MacroStream1ProxyExtractor {
             }
         }
         if (found >= 1) {
-            emitSingleFloraCrossPlant(snapshot, bx + firstDx, floraY, bz + firstDz, firstSid,
+            emitSingleFloraCrossPlant(snapshot, halo, bx + firstDx, floraY, bz + firstDz, firstSid,
                     desc, grassTintArgb, dSurv8, out);
         }
         if (found >= 3) {
-            emitSingleFloraCrossPlant(snapshot, bx + secondDx, floraY, bz + secondDz, secondSid,
+            emitSingleFloraCrossPlant(snapshot, halo, bx + secondDx, floraY, bz + secondDz, secondSid,
                     desc, grassTintArgb, dSurv8, out);
         }
     }
 
     private static void emitSingleFloraCrossPlant(
-            VoxelSectionView snapshot, int fx, int floraY, int fz, int lowerSid,
+            VoxelSectionView snapshot, int[] halo, int fx, int floraY, int fz, int lowerSid,
             BlockStateDescriptorTable desc, int grassTintArgb, int dSurv8, CardCollector out) {
         emitCrossCardPair(snapshot, fx, floraY, fz, lowerSid, desc, grassTintArgb, dSurv8, out);
         // Preserve full 2-block Y height for tall_grass / large_fern / double flowers using the real upper sprite.
         if (floraY + 1 < 16) {
-            int upperSid = snapshot.blockStateId(fx, floraY + 1, fz);
+            int upperSid = stateAt(snapshot, halo, fx, floraY + 1, fz);
             if (upperSid > 0) {
                 int uf = desc.flags(upperSid);
                 if (BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(uf)
@@ -517,11 +546,11 @@ public final class MacroStream1ProxyExtractor {
     }
 
     private static int findRepresentativeP0State(
-            VoxelSectionView snapshot, int bx, int by, int bz, int step, BlockStateDescriptorTable desc) {
+            VoxelSectionView snapshot, int[] halo, int bx, int by, int bz, int step, BlockStateDescriptorTable desc) {
         for (int dy = 0; dy < step; dy++) {
             for (int dz = 0; dz < step; dz++) {
                 for (int dx = 0; dx < step; dx++) {
-                    int sid = snapshot.blockStateId(bx + dx, by + dy, bz + dz);
+                    int sid = stateAt(snapshot, halo, bx + dx, by + dy, bz + dz);
                     if (sid > 0) {
                         int f = desc.flags(sid);
                         if (BlockStateFlagBit.GLASS_SHELL.isSet(f) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f)) {
@@ -535,10 +564,10 @@ public final class MacroStream1ProxyExtractor {
     }
 
     private static boolean isNeighborSameP0OrSolidHull(
-            VoxelSectionView snapshot, MacroCellAggregator.MacroCellGridSoa hull,
+            VoxelSectionView snapshot, int[] halo, MacroCellAggregator.MacroCellGridSoa hull,
             int nx, int ny, int nz, int step, boolean isPortal, BlockStateDescriptorTable desc) {
         if (nx < 0 || ny < 0 || nz < 0 || nx >= 16 || ny >= 16 || nz >= 16) {
-            int sid = snapshot.blockStateId(Math.clamp(nx, -1, 16), Math.clamp(ny, -1, 16), Math.clamp(nz, -1, 16));
+            int sid = stateAt(snapshot, halo, Math.clamp(nx, -1, 16), Math.clamp(ny, -1, 16), Math.clamp(nz, -1, 16));
             if (sid <= 0) {
                 return false;
             }
@@ -551,7 +580,7 @@ public final class MacroStream1ProxyExtractor {
         if (hull.isSolid(nIdx) && !hull.isGlass(nIdx) && !hull.isFluid(nIdx) && hull.opacity[nIdx] >= 0.99f) {
             return true;
         }
-        int rep = findRepresentativeP0State(snapshot, nx, ny, nz, step, desc);
+        int rep = findRepresentativeP0State(snapshot, halo, nx, ny, nz, step, desc);
         if (rep <= 0) {
             return false;
         }
@@ -560,7 +589,7 @@ public final class MacroStream1ProxyExtractor {
     }
 
     private static boolean isInteriorPartitionAtLod2(
-            VoxelSectionView snapshot, int x, int y, int z, int dir, BlockStateDescriptorTable desc) {
+            VoxelSectionView snapshot, int[] halo, int x, int y, int z, int dir, BlockStateDescriptorTable desc) {
         int ox = x - DIR_DX[dir] * 4;
         int oy = y - DIR_DY[dir] * 4;
         int oz = z - DIR_DZ[dir] * 4;
@@ -571,8 +600,8 @@ public final class MacroStream1ProxyExtractor {
                 || ox >= 16 || oy >= 16 || oz >= 16 || fx < 0 || fy < 0 || fz < 0) {
             return false;
         }
-        int back = findRepresentativeP0State(snapshot, ox, oy, oz, 4, desc);
-        int front = findRepresentativeP0State(snapshot, fx, fy, fz, 4, desc);
+        int back = findRepresentativeP0State(snapshot, halo, ox, oy, oz, 4, desc);
+        int front = findRepresentativeP0State(snapshot, halo, fx, fy, fz, 4, desc);
         return back > 0 && front > 0;
     }
 
@@ -591,11 +620,11 @@ public final class MacroStream1ProxyExtractor {
     }
 
     private static boolean hasNeighborP1(
-            VoxelSectionView snapshot, int x, int y, int z, boolean woodFenceOnly, BlockStateDescriptorTable desc) {
+            VoxelSectionView snapshot, int[] halo, int x, int y, int z, boolean woodFenceOnly, BlockStateDescriptorTable desc) {
         if (x < -1 || y < -1 || z < -1 || x > 16 || y > 16 || z > 16) {
             return false;
         }
-        int sid = snapshot.blockStateId(x, y, z);
+        int sid = stateAt(snapshot, halo, x, y, z);
         if (sid <= 0) {
             return false;
         }

@@ -219,31 +219,6 @@ final class WorldSectionResidencyTableTest {
     }
 
     @Test
-    void worldStreamingSchedulerIsSoleProducerForHorizonJobs() {
-        WorldSectionResidencyTable table = new WorldSectionResidencyTable(64);
-        List<Long> submittedKeys = new ArrayList<>();
-        List<Byte> submittedLods = new ArrayList<>();
-        List<SectionSourceKind> submittedSources = new ArrayList<>();
-        WorldStreamingScheduler.JobProducerSink sink = (nodeKey, lodLevel, sourceKind, compileStartNanos) -> {
-            submittedKeys.add(nodeKey);
-            submittedLods.add(lodLevel);
-            submittedSources.add(sourceKind);
-            return true;
-        };
-
-        WorldStreamingScheduler scheduler = new WorldStreamingScheduler(table, sink);
-        long horizonKey = NodeKey.pack(2, 12, 4, -8);
-        table.onVclodHit(horizonKey, (byte) 1, 42L);
-        scheduler.submitHorizonJob(horizonKey, (byte) 1, SectionSourceKind.VCLOD_CACHE, 0L);
-
-        assertEquals(1, submittedKeys.size());
-        assertEquals(horizonKey, submittedKeys.getFirst());
-        assertEquals((byte) 1, submittedLods.getFirst());
-        assertEquals(SectionSourceKind.VCLOD_CACHE, submittedSources.getFirst());
-        assertFalse(submittedSources.contains(SectionSourceKind.LIVE_WORLD));
-    }
-
-    @Test
     void mpscOverflowDrainsAllEventsWithoutLostWakeupAcrossRepeatedBursts() {
         MpscSectionDropRing ring = new MpscSectionDropRing();
         int totalEvents = 9_000; // Exceeds 8,192 bounded ring capacity to exercise overflow queue.

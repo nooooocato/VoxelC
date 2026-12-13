@@ -2,7 +2,6 @@ package dev.voxelc.core.streaming;
 
 import dev.voxelc.core.layout.SuperNodeCollapse;
 import java.util.Arrays;
-import java.util.function.LongConsumer;
 import java.util.function.LongPredicate;
 
 /**
@@ -73,12 +72,6 @@ public final class WorldSectionResidencyTable {
         boolean needsLodTransition(long nodeKey, byte residentLod, boolean isEmpty);
     }
 
-    /** Predicate checking live/horizon GPU residency per {@code (sx, sy, sz)} for empty-column audits. */
-    @FunctionalInterface
-    public interface HorizonSectionPresencePredicate {
-        boolean isResident(int sx, int sy, int sz);
-    }
-
     private long[] keys;
     private byte[] slotOccupancy;
     private byte[] states;
@@ -113,8 +106,6 @@ public final class WorldSectionResidencyTable {
             new SeqlockedPrimitiveMap(INITIAL_COLUMN_CAPACITY, UNKNOWN_TOP_SECTION_Y);
     private final SeqlockedPrimitiveMap octantOpaqueTable =
             new SeqlockedPrimitiveMap(INITIAL_CAPACITY, 0);
-    private final ColumnHorizonIndex columnHorizon = new ColumnHorizonIndex(512);
-    private LongConsumer horizonRewindCallback;
 
     public WorldSectionResidencyTable() {
         this(INITIAL_CAPACITY);
@@ -822,16 +813,6 @@ public final class WorldSectionResidencyTable {
         return true;
     }
 
-    /** Registers a Render-Thread callback invoked whenever a dropped horizon job clears a tracked column. */
-    public void setHorizonRewindCallback(LongConsumer callback) {
-        this.horizonRewindCallback = callback;
-    }
-
-    /** Enqueues an asynchronous horizon drop into the MPSC worker ring without touching Render-Thread state. */
-    public void markHorizonSectionDropped(int sx, int sy, int sz) {
-        workerRing.offerHorizonDrop(NodeKey.packLod0(sx, sy, sz), worldEpoch);
-    }
-
     /** Drains pending worker events from the internal MPSC ring against {@link #worldEpoch()}. */
     public int drainPendingWorkerEvents() {
         if (iteratingDirty || !workerRing.hasPending()) {
@@ -872,17 +853,6 @@ public final class WorldSectionResidencyTable {
             byte nextMask = (byte) (payload & 0xFF);
             byte prevMask = octantFullOpaque8[idx];
             updateOctantMaskAndDirtyNeighbors(idx, nodeKey, prevMask, nextMask);
-            return;
-        }
-        if (kind == MpscSectionDropRing.EVENT_HORIZON_DROP) {
-            int sx = NodeKey.originSectionX(nodeKey);
-            int sy = NodeKey.originSectionY(nodeKey);
-            int sz = NodeKey.originSectionZ(nodeKey);
-            long colKey = NodeKey.columnKey(0, sx, sz);
-            if (columnHorizon.clearHorizonSectionInFlight(colKey, horizonSectionBit(sy))
-                    && horizonRewindCallback != null) {
-                horizonRewindCallback.accept(colKey);
-            }
         }
     }
 
@@ -1070,224 +1040,6 @@ public final class WorldSectionResidencyTable {
         return requeued;
     }
 
-    /** Horizon column lifecycle helpers (consolidated from {@code HorizonColumnTable}). */
-    public void onHorizonLiveChunkLoaded(int cx, int cz) {
-        drainPendingWorkerEvents();
-        columnHorizon.markLiveLoaded(NodeKey.columnKey(0, cx, cz));
-    }
-
-    public void removeHorizonColumn(int cx, int cz) {
-        drainPendingWorkerEvents();
-        columnHorizon.remove(NodeKey.columnKey(0, cx, cz));
-    }
-
-    public void clearHorizonColumnLiveAndProxy(int cx, int cz) {
-        drainPendingWorkerEvents();
-        columnHorizon.clearLiveAndHorizon(NodeKey.columnKey(0, cx, cz));
-    }
-
-    public void setHorizonColumnInFlight(int cx, int cz, long enqueuedMask, boolean replacedStaleLod0, long preservedMask) {
-        setHorizonColumnInFlight(cx, cz, enqueuedMask, replacedStaleLod0, preservedMask, 0);
-    }
-
-    public void setHorizonColumnInFlight(
-            int cx, int cz, long enqueuedMask, boolean replacedStaleLod0, long preservedMask, int targetLod) {
-        drainPendingWorkerEvents();
-        long colKey = NodeKey.columnKey(0, cx, cz);
-        byte clampedTarget = targetLod > 0 ? (byte) Math.clamp(targetLod, 1, 7) : 0;
-        if (preservedMask != 0L) {
-            columnHorizon.setHorizonResidentMask(colKey, preservedMask, (byte) 0, clampedTarget);
-        }
-        if (replacedStaleLod0) {
-            columnHorizon.markNeedsMacroReconcile(colKey);
-        }
-        if (enqueuedMask != 0L) {
-            columnHorizon.addInFlightMask(colKey, enqueuedMask, clampedTarget);
-        }
-    }
-
-    public void markHorizonColumnNeedsReconcile(int cx, int cz) {
-        drainPendingWorkerEvents();
-        columnHorizon.markNeedsMacroReconcile(NodeKey.columnKey(0, cx, cz));
-    }
-
-    public void setHorizonColumnAlreadyResident(int cx, int cz, boolean liveLoaded, long residentMask) {
-        setHorizonColumnAlreadyResident(cx, cz, liveLoaded, residentMask, 0, 0);
-    }
-
-    public void setHorizonColumnAlreadyResident(
-            int cx, int cz, boolean liveLoaded, long residentMask, int actualLod, int targetLod) {
-        drainPendingWorkerEvents();
-        long colKey = NodeKey.columnKey(0, cx, cz);
-        columnHorizon.clearNeedsMacroReconcileAtSlot(columnHorizon.findSlot(colKey));
-        if (liveLoaded) {
-            columnHorizon.markLiveCommitted(colKey);
-        } else {
-            byte aLod = actualLod > 0 ? (byte) Math.clamp(actualLod, 1, 7) : 0;
-            byte tLod = targetLod > 0 ? (byte) Math.clamp(targetLod, 1, 7) : 0;
-            columnHorizon.setHorizonResidentMask(colKey, residentMask, aLod, tLod);
-        }
-    }
-
-    /** Returns the tracked horizon LOD ({@code 1..7}) for column {@code (cx, cz)}, or {@code 0} when unset. */
-    public int horizonResidentLod(int cx, int cz) {
-        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
-        if (slot < 0 || (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0) {
-            return 0;
-        }
-        return columnHorizon.residentLod[slot] & 0xFF;
-    }
-
-    /** Returns the 64-bit section-Y bitmask of tracked horizon sections in {@code (cx, cz)}. */
-    public long horizonResidentMask(int cx, int cz) {
-        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
-        if (slot < 0 || (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0) {
-            return 0L;
-        }
-        return columnHorizon.residentMask[slot];
-    }
-
-    public boolean isHorizonColumnReadyOrInFlight(int cx, int cz) {
-        return isHorizonColumnReadyOrInFlight(cx, cz, true, 0);
-    }
-
-    public boolean isHorizonColumnReadyOrInFlight(int cx, int cz, boolean liveLoaded) {
-        return isHorizonColumnReadyOrInFlight(cx, cz, liveLoaded, 0);
-    }
-
-    /** Returns {@code true} if column {@code (cx, cz)} already has a horizon proxy resident or in flight. */
-    public boolean isHorizonColumnInFlightOrResident(int cx, int cz) {
-        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
-        if (slot < 0) {
-            return false;
-        }
-        return columnHorizon.inFlightMask[slot] != 0L
-                || (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) != 0;
-    }
-
-    public boolean isHorizonColumnReadyOrInFlight(int cx, int cz, boolean liveLoaded, int targetLod) {
-        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
-        if (slot < 0) {
-            return false;
-        }
-        if (!liveLoaded && (columnHorizon.flags[slot]
-                & (ColumnHorizonIndex.FLAG_LIVE_LOADED | ColumnHorizonIndex.FLAG_LIVE_COMMITTED)) != 0) {
-            columnHorizon.clearLiveFlagsAtSlot(slot);
-        }
-        if (columnHorizon.inFlightMask[slot] != 0L) {
-            return true;
-        }
-        boolean needsReconcile = (columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_NEEDS_MACRO_RECONCILE) != 0;
-        if (needsReconcile) {
-            return false;
-        }
-        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_LIVE_COMMITTED) != 0) {
-            return true;
-        }
-        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0) {
-            return false;
-        }
-        if (!liveLoaded && targetLod > 0) {
-            int curTarget = columnHorizon.reconciledTargetLod[slot] & 0xFF;
-            int curLod = columnHorizon.residentLod[slot] & 0xFF;
-            if (curLod == 0 || (curTarget != targetLod && curLod != targetLod)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public void clearHorizonLiveFlags(int cx, int cz) {
-        drainPendingWorkerEvents();
-        columnHorizon.clearLiveFlags(NodeKey.columnKey(0, cx, cz));
-    }
-
-    /** Updates column horizon residency on upload outcome; returns {@code true} if scan rewind is needed. */
-    public boolean onHorizonUploadOutcome(int sx, int sy, int sz, byte lodLevel, boolean uploaded, boolean empty) {
-        drainPendingWorkerEvents();
-        long colKey = NodeKey.columnKey(0, sx, sz);
-        long secBit = horizonSectionBit(sy);
-        if (lodLevel == 0) {
-            if (uploaded && !empty) {
-                columnHorizon.onLiveLod0SectionCommitted(colKey, secBit);
-            } else if (empty) {
-                columnHorizon.onLiveSectionEmpty(colKey, secBit);
-            } else {
-                columnHorizon.clearInFlightSection(colKey, secBit);
-            }
-            return false;
-        }
-        int slot = columnHorizon.findSlot(colKey);
-        if (slot < 0) {
-            return false;
-        }
-        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_LIVE_COMMITTED) != 0) {
-            columnHorizon.clearInFlightSectionAtSlot(slot, secBit);
-            return false;
-        }
-        if ((columnHorizon.flags[slot] & ColumnHorizonIndex.FLAG_RESIDENT) == 0
-                && columnHorizon.inFlightMask[slot] == 0L) {
-            return false;
-        }
-        if (uploaded && !empty) {
-            columnHorizon.promoteHorizonSectionAtSlot(slot, secBit, lodLevel);
-            columnHorizon.clearInFlightSectionAtSlot(slot, secBit);
-            return false;
-        } else if (empty) {
-            columnHorizon.clearInFlightSectionAtSlot(slot, secBit);
-            return false;
-        }
-        columnHorizon.clearHorizonAtSlot(slot);
-        return true;
-    }
-
-    public boolean onHorizonArenaEvicted(int sx, int sz) {
-        drainPendingWorkerEvents();
-        return columnHorizon.clearHorizonIfTracked(NodeKey.columnKey(0, sx, sz));
-    }
-
-    public void markHorizonSectionResidentForTest(int sx, int sy, int sz) {
-        columnHorizon.setHorizonResidentMask(NodeKey.columnKey(0, sx, sz), horizonSectionBit(sy));
-    }
-
-    public int trackedHorizonColumnCount() {
-        drainPendingWorkerEvents();
-        return columnHorizon.residentCount;
-    }
-
-    public String debugHorizonColumnState(int cx, int cz) {
-        drainPendingWorkerEvents();
-        int slot = columnHorizon.findSlot(NodeKey.columnKey(0, cx, cz));
-        if (slot < 0) {
-            return "absent";
-        }
-        return String.format(java.util.Locale.ROOT,
-                "flags=0x%X inFlight=%d inFlightMask=0x%X mask=0x%X",
-                columnHorizon.flags[slot] & 0xFF,
-                Long.bitCount(columnHorizon.inFlightMask[slot]),
-                columnHorizon.inFlightMask[slot],
-                columnHorizon.residentMask[slot]);
-    }
-
-    public int countEmptyTrackedHorizonColumns(
-            HorizonSectionPresencePredicate predicate, int minSecY, int maxSecY) {
-        drainPendingWorkerEvents();
-        if (predicate == null || columnHorizon.residentCount == 0 || maxSecY < minSecY) {
-            return 0;
-        }
-        return columnHorizon.countEmptyResidentColumns(predicate, minSecY, maxSecY);
-    }
-
-    public void pruneHorizonColumnsOutsideChebyshev(int camCx, int camCz, int maxRadius) {
-        drainPendingWorkerEvents();
-        columnHorizon.pruneOutsideChebyshev(camCx, camCz, maxRadius);
-    }
-
-    /** Canonical 64-bit section-Y bitmask shared between {@link WorldSectionResidencyTable} and {@code VclodHorizonStreamer}. */
-    public static long horizonSectionBit(int sy) {
-        return 1L << Math.clamp(sy + 16, 0, 63);
-    }
-
     /** Clears all residency entries and advances {@code worldEpoch} on dimension change or unload. */
     public long resetWorld() {
         long nextEpoch = worldEpoch + 1L;
@@ -1313,7 +1065,6 @@ public final class WorldSectionResidencyTable {
         pressureEvictedCount = 0;
         columnTopTable.clear();
         octantOpaqueTable.clear();
-        columnHorizon.clear();
         dirtyVersion++;
         return nextEpoch;
     }

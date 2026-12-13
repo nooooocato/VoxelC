@@ -15,8 +15,6 @@ public final class MpscSectionDropRing {
     public static final byte EVENT_DROP = 0;
     /** Event kind publishing an extracted 8-bit {@code octantFullOpaque8} mask for face-neighbor dirtying. */
     public static final byte EVENT_OCTANT_OPAQUE = 1;
-    /** Event kind indicating an async {@code .vclod} horizon job was dropped before GPU upload. */
-    public static final byte EVENT_HORIZON_DROP = 2;
 
     private static final int CAPACITY = 8192;
     private static final int MASK = CAPACITY - 1;
@@ -54,11 +52,6 @@ public final class MpscSectionDropRing {
     /** Enqueues a worker drop/prune event. */
     public void offer(long nodeKey, long epoch, int restoredFlags) {
         enqueue(EVENT_DROP, nodeKey, epoch, 0L, restoredFlags);
-    }
-
-    /** Enqueues an async horizon section drop for the Render Thread to clear and rewind. */
-    public void offerHorizonDrop(long colKey, long epoch) {
-        enqueue(EVENT_HORIZON_DROP, colKey, epoch, 0L, 0);
     }
 
     /** Publishes an extracted 8-bit {@code octantFullOpaque8} mask guarded by {@code (epoch, generation)}. */

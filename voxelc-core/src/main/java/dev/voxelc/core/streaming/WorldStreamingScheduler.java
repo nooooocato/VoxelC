@@ -33,30 +33,10 @@ public final class WorldStreamingScheduler {
         int selectLodWithHysteresis(double horizDistBlocks, double dist3dBlocks, int currentLod);
     }
 
-    /** Producer sink receiving horizon / unload jobs strictly through this scheduler. */
-    @FunctionalInterface
-    public interface JobProducerSink {
-        boolean enqueueHorizonJob(long nodeKey, byte lodLevel, SectionSourceKind sourceKind, long compileStartNanos);
-    }
-
-    /** Adapter-bound payload sink used when submitting packed horizon tasks through this scheduler. */
-    @FunctionalInterface
-    public interface HorizonTaskSink {
-        boolean dispatch(
-                long nodeKey,
-                byte lodLevel,
-                SectionSourceKind sourceKind,
-                long compileStartNanos,
-                Object payloadTask);
-    }
-
     private final WorldSectionResidencyTable residency;
     private final VelocityPredictor velocityPredictor;
     private final FocalZoomConeScheduler focalZoomConeScheduler = new FocalZoomConeScheduler();
     private LodRingSelector lodRingSelector;
-    private JobProducerSink jobProducerSink;
-    private HorizonTaskSink horizonTaskSink;
-    private Object boundHorizonCoordinator;
 
     private volatile double camX;
     private volatile double camY;
@@ -114,11 +94,6 @@ public final class WorldStreamingScheduler {
         this(new WorldSectionResidencyTable(), new VelocityPredictor());
     }
 
-    public WorldStreamingScheduler(WorldSectionResidencyTable residency, JobProducerSink jobProducerSink) {
-        this(residency, new VelocityPredictor());
-        this.jobProducerSink = jobProducerSink;
-    }
-
     public WorldStreamingScheduler(WorldSectionResidencyTable residency, VelocityPredictor velocityPredictor) {
         this.residency = Objects.requireNonNull(residency, "residency");
         this.velocityPredictor = Objects.requireNonNull(velocityPredictor, "velocityPredictor");
@@ -158,50 +133,6 @@ public final class WorldStreamingScheduler {
                 hasFrustumPlanes ? frustumPlanes : null,
                 viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
                 zoomAllowed, stage1ConeCosThreshold);
-    }
-
-    /** Binds an optional scalar {@link JobProducerSink} for horizon dispatch. */
-    public void setJobProducerSink(JobProducerSink sink) {
-        this.jobProducerSink = sink;
-    }
-
-    /** Binds the adapter-level {@link HorizonTaskSink} backed by {@code TerrainCoordinator}. */
-    public void setHorizonTaskSink(HorizonTaskSink sink) {
-        setHorizonTaskSink(sink, sink);
-    }
-
-    /** Binds the adapter-level {@link HorizonTaskSink} along with an identity key for 0-alloc checks. */
-    public void setHorizonTaskSink(HorizonTaskSink sink, Object coordinatorIdentity) {
-        this.horizonTaskSink = sink;
-        this.boundHorizonCoordinator = coordinatorIdentity;
-    }
-
-    /** Returns {@code true} if {@code horizonTaskSink} is already bound to {@code coordinatorIdentity}. */
-    public boolean isHorizonCoordinatorBound(Object coordinatorIdentity) {
-        return horizonTaskSink != null && boundHorizonCoordinator == coordinatorIdentity;
-    }
-
-    /** Single-producer submission path for horizon/unload section tasks without packed payload attachment. */
-    public boolean submitHorizonJob(
-            long nodeKey, byte lodLevel, SectionSourceKind sourceKind, long compileStartNanos) {
-        return submitHorizonJob(nodeKey, lodLevel, sourceKind, compileStartNanos, null);
-    }
-
-    /** Single-producer submission path for horizon/unload section tasks into {@code TerrainCoordinator}. */
-    public boolean submitHorizonJob(
-            long nodeKey,
-            byte lodLevel,
-            SectionSourceKind sourceKind,
-            long compileStartNanos,
-            Object payloadTask) {
-        Objects.requireNonNull(sourceKind, "sourceKind");
-        if (horizonTaskSink != null && payloadTask != null) {
-            return horizonTaskSink.dispatch(nodeKey, lodLevel, sourceKind, compileStartNanos, payloadTask);
-        }
-        if (jobProducerSink != null) {
-            return jobProducerSink.enqueueHorizonJob(nodeKey, lodLevel, sourceKind, compileStartNanos);
-        }
-        return false;
     }
 
     /** Binds an authoritative hysteresis-guarded Clipmap LOD selector (e.g. {@code ClipmapLodManager::selectLodWithHysteresis}). */

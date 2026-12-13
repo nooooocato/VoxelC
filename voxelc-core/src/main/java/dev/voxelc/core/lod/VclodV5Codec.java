@@ -767,6 +767,21 @@ public final class VclodV5Codec {
             VclodCodec.MaterialIdResolver idResolver,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup,
             OffHeapPageDecodeScratch dst) {
+        return decodeRawPageIntoOffHeap(
+                rawBuf, rawOffset, rawLen, entryCount, idResolver, uvLookup, dst, true);
+    }
+
+    /**
+     * Decodes a raw uncompressed {@code .vclod} v5 page into reusable off-heap scratch buffers,
+     * optionally skipping {@code 16 B MacroCard16 -> 80 B GeneralQuad} expansion when callers consume
+     * only packed {@code MacroCard16} records (avoiding wasted expansion and {@code uvLookup} locks).
+     */
+    public static int decodeRawPageIntoOffHeap(
+            ByteBuffer rawBuf, int rawOffset, int rawLen, int entryCount,
+            VclodCodec.MaterialIdResolver idResolver,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            OffHeapPageDecodeScratch dst,
+            boolean expandGeneralQuads) {
         Objects.requireNonNull(dst, "dst");
         VclodCodec.MaterialIdResolver resolver = idResolver != null ? idResolver : VclodCodec.IDENTITY_ID_RESOLVER;
         ByteOrder prevOrder = rawBuf.order();
@@ -835,7 +850,9 @@ public final class VclodV5Codec {
 
                 int gByteOff = dst.generalQuadDst.position();
                 int mcByteOff = dst.macroCardDst.position();
-                dst.ensureGeneralCapacity(gByteOff + mcCount * GeneralQuadLayout.BYTE_SIZE);
+                if (expandGeneralQuads) {
+                    dst.ensureGeneralCapacity(gByteOff + mcCount * GeneralQuadLayout.BYTE_SIZE);
+                }
                 dst.ensureMacroCardCapacity(mcByteOff + mcCount * MacroCard16.BYTE_SIZE);
                 int emittedCards = 0;
                 for (int c = 0; c < mcCount; c++) {
@@ -854,8 +871,10 @@ public final class VclodV5Codec {
                     dst.macroCardDst.putInt(liveW1);
                     dst.macroCardDst.putInt(w2);
                     dst.macroCardDst.putInt(w3);
-                    MacroCard16.expandCardToGeneralQuadBuffer(
-                            w0, w1, w2, w3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
+                    if (expandGeneralQuads) {
+                        MacroCard16.expandCardToGeneralQuadBuffer(
+                                w0, w1, w2, w3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
+                    }
                     emittedCards++;
                 }
 

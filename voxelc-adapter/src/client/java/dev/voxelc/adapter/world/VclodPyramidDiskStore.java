@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
@@ -133,6 +134,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         long writeCursor;
         long liveBytes;
         boolean deleteOnClose;
+        boolean hasDirtyWrites;
+        boolean flushDirtyOnUnmap;
 
         MappedSegment(int segmentId, Path path, FileChannel channel, Arena arena, MemorySegment segment, long writeCursor) {
             this.segmentId = segmentId;
@@ -332,6 +335,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final AtomicLong totalSegmentsUnmapped = new AtomicLong(0L);
     private final AtomicLong totalCompactions = new AtomicLong(0L);
     private final AtomicLong totalSegmentsDeleted = new AtomicLong(0L);
+    private final AtomicLong totalCloseFlushes = new AtomicLong(0L);
+    private final AtomicInteger retiredSegmentCount = new AtomicInteger(0);
     private volatile boolean closed;
 
     public VclodPyramidDiskStore(Path storeDir, int expectedGeometryEpoch, long expectedOpticalPolicyHash)
@@ -393,11 +398,56 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             VclodCodec.MaterialKeyLookup keyLookup,
             int geometryEpoch,
             long opticalPolicyHash) throws IOException {
-        int pageCenterChunkX = pageX * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1);
-        int pageCenterChunkZ = pageZ * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1);
-        int chebChunks = Math.max(Math.abs(pageCenterChunkX - camChunkX), Math.abs(pageCenterChunkZ - camChunkZ));
-        if (!VclodV5Codec.isLodAllowedAtRadiusChunks(lodLevel, chebChunks)) {
+        return writePageInternal(
+                lodLevel, pageX, pageZ, camChunkX, camChunkZ, true,
+                nodes, keyLookup, geometryEpoch, opticalPolicyHash);
+    }
+
+    /**
+     * Appends a live-explored {@code 256 m} page unconditionally (bypassing live camera radius
+     * rejection so delayed background flushes or teleports never silently drop baked terrain).
+     */
+    public int writePageUnbounded(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> nodes,
+            VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
+        return writePageInternal(
+                lodLevel, pageX, pageZ, 0, 0, false,
+                nodes, keyLookup, expectedGeometryEpoch, expectedOpticalPolicyHash);
+    }
+
+    /** Fast world-exit write persisting only {@code LOD 1} unconditionally (deferring {@code LOD 2..4} rollup). */
+    public int writeLod1OnlyUnbounded(
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
+        if (lod1Nodes == null || lod1Nodes.isEmpty()) {
             return 0;
+        }
+        return writePageUnbounded(1, pageX, pageZ, lod1Nodes, keyLookup);
+    }
+
+    private int writePageInternal(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            int camChunkX,
+            int camChunkZ,
+            boolean enforceRadiusBudget,
+            List<VclodV5Codec.PageNodeEntry> nodes,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            int geometryEpoch,
+            long opticalPolicyHash) throws IOException {
+        if (enforceRadiusBudget) {
+            int pageCenterChunkX = pageX * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1);
+            int pageCenterChunkZ = pageZ * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1);
+            int chebChunks = Math.max(Math.abs(pageCenterChunkX - camChunkX), Math.abs(pageCenterChunkZ - camChunkZ));
+            if (!VclodV5Codec.isLodAllowedAtRadiusChunks(lodLevel, chebChunks)) {
+                return 0;
+            }
         }
         synchronized (ioOwnerLock) {
             if (closed) {
@@ -442,6 +492,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             segView.put(compSlice);
 
             seg.writeCursor = recOff + totalRecordBytes;
+            seg.hasDirtyWrites = true;
             indexPut(pageKey, new PageLocation(
                     seg, recOff, compLen, nodes.size(), crc32, geometryEpoch, opticalPolicyHash));
             totalPagesWritten.incrementAndGet();
@@ -500,6 +551,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             segView.position(RECORD_PREFIX_BYTES);
             segView.put(v5HeaderAndCompressedPayload);
             seg.writeCursor = recOff + totalRecordBytes;
+            seg.hasDirtyWrites = true;
             indexPut(pageKey, new PageLocation(
                     seg, recOff, compLen, hdr.entryCount(), hdr.crc32(),
                     hdr.geometryEpoch(), hdr.opticalPolicyHash()));
@@ -532,6 +584,21 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int pageZ,
             VclodCodec.MaterialIdResolver idResolver,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            MutablePageLoadOutcome out) {
+        return loadPageIntoOffHeapScratch(lodLevel, pageX, pageZ, idResolver, uvLookup, true, out);
+    }
+
+    /**
+     * Loads and decodes a {@code 256 m} v5 page into off-heap scratch, optionally skipping
+     * {@code MacroCard16 -> 80 B GeneralQuad} expansion when callers consume raw {@code MacroCard16}s.
+     */
+    public boolean loadPageIntoOffHeapScratch(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            VclodCodec.MaterialIdResolver idResolver,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean expandGeneralQuads,
             MutablePageLoadOutcome out) {
         Objects.requireNonNull(out, "out");
         long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
@@ -598,11 +665,11 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
                 VclodV5Codec.decodeRawPageIntoOffHeap(
                         decompressedRawScratch, 0, actualRaw, header.entryCount(),
-                        idResolver, uvLookup, decodedOffHeapScratch);
+                        idResolver, uvLookup, decodedOffHeapScratch, expandGeneralQuads);
                 out.set(header.status(),
                         decodedOffHeapScratch.decodedEntryCount(),
                         decodedOffHeapScratch.voxelQuadBuffer().remaining(),
-                        decodedOffHeapScratch.generalQuadBuffer().remaining(),
+                        expandGeneralQuads ? decodedOffHeapScratch.generalQuadBuffer().remaining() : 0,
                         loc.compressedLen);
                 return true;
             }
@@ -667,6 +734,85 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         return levelsWritten;
     }
 
+    /**
+     * Seeds a live-explored {@code LOD 1} {@code 256 m} page unconditionally and rolls up
+     * {@code LOD 2..4} parents bottom-up, aborting cleanly between parent levels if
+     * {@code abortRollup} turns {@code true} (e.g. during world exit).
+     */
+    public int seedLod1PageAndRollupParentsUnbounded(
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            BooleanSupplier abortRollup) throws IOException {
+        if (lod1Nodes == null || lod1Nodes.isEmpty()) {
+            return 0;
+        }
+        int levelsWritten = 0;
+        if (writePageUnbounded(1, pageX, pageZ, lod1Nodes, keyLookup) > 0) {
+            levelsWritten++;
+        }
+        return levelsWritten + rollupParentsFromLod1Unbounded(pageX, pageZ, lod1Nodes, keyLookup, abortRollup);
+    }
+
+    /** Rolls up {@code LOD 2..4} parents from an already-persisted {@code LOD 1} node list unconditionally. */
+    public int rollupParentsFromLod1Unbounded(
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            BooleanSupplier abortRollup) throws IOException {
+        if (lod1Nodes == null || lod1Nodes.isEmpty()) {
+            return 0;
+        }
+        int levelsWritten = 0;
+        List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
+        for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
+            if (abortRollup != null && abortRollup.getAsBoolean()) {
+                break;
+            }
+            List<VclodV5Codec.PageNodeEntry> parentNodes = VclodV5Codec.rollupLodLevel(currentNodes, parentLod);
+            if (parentNodes.isEmpty()) {
+                break;
+            }
+            if (abortRollup != null && abortRollup.getAsBoolean()) {
+                break;
+            }
+            if (writePageUnbounded(parentLod, pageX, pageZ, parentNodes, keyLookup) > 0) {
+                levelsWritten++;
+            }
+            currentNodes = parentNodes;
+        }
+        return levelsWritten;
+    }
+
+    /** Returns packed {@code (pageX, pageZ)} keys of persisted {@code LOD 1} pages missing any {@code LOD 2..4} parent. */
+    public long[] findLod1PagesMissingParentRollup() {
+        synchronized (ioOwnerLock) {
+            if (closed || directory.size() == 0) {
+                return new long[0];
+            }
+            List<Long> missing = new ArrayList<>();
+            directory.forEachLive((pageKey, _) -> {
+                if (VclodV5Codec.unpackLodLevel(pageKey) != 1) {
+                    return;
+                }
+                int px = VclodV5Codec.unpackPageX(pageKey);
+                int pz = VclodV5Codec.unpackPageZ(pageKey);
+                if (directory.get(VclodV5Codec.packPageKey(2, px, pz)) == null
+                        || directory.get(VclodV5Codec.packPageKey(3, px, pz)) == null
+                        || directory.get(VclodV5Codec.packPageKey(4, px, pz)) == null) {
+                    missing.add(VclodRegionDiskCache.packRegionKey(px, pz));
+                }
+            });
+            long[] out = new long[missing.size()];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = missing.get(i);
+            }
+            return out;
+        }
+    }
+
     /** Returns the IO-thread's reusable off-heap decoded page view (valid until the next load call). */
     public VclodV5Codec.OffHeapPageDecodeScratch offHeapScratch() {
         return decodedOffHeapScratch;
@@ -699,14 +845,23 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
      * any active Render-Thread reader on Windows 11.
      */
     public int retireActiveSegmentsBehindQuiescenceFence() {
+        return retireActiveSegmentsBehindQuiescenceFence(false);
+    }
+
+    /** Retires all active segments behind the quiescence fence, optionally flushing dirty segments on unmap. */
+    public int retireActiveSegmentsBehindQuiescenceFence(boolean flushDirtyOnUnmap) {
         synchronized (ioOwnerLock) {
             long fenceEpoch = renderEpoch.get();
             int retiredCount = 0;
             for (MappedSegment seg : liveSegments) {
                 seg.liveBytes = 0L;
+                if (flushDirtyOnUnmap) {
+                    seg.flushDirtyOnUnmap = true;
+                }
                 if (seg.retired.compareAndSet(false, true)) {
                     seg.retiredAtRenderEpoch = fenceEpoch;
                     retiredAwaitingQuiescence.addLast(seg);
+                    retiredSegmentCount.incrementAndGet();
                     retiredCount++;
                 }
             }
@@ -789,6 +944,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 long dstOff = dst.writeCursor;
                 MemorySegment.copy(oldLoc.segment.segment, oldLoc.recordOffset, dst.segment, dstOff, recBytes);
                 dst.writeCursor = dstOff + recBytes;
+                dst.hasDirtyWrites = true;
                 indexPut(ref.pageKey(), new PageLocation(
                         dst, dstOff, oldLoc.compressedLen, oldLoc.entryCount, oldLoc.rawCrc32,
                         oldLoc.geometryEpoch, oldLoc.opticalPolicyHash));
@@ -801,6 +957,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 if (oldSeg.retired.compareAndSet(false, true)) {
                     oldSeg.retiredAtRenderEpoch = fenceEpoch;
                     retiredAwaitingQuiescence.addLast(oldSeg);
+                    retiredSegmentCount.incrementAndGet();
                     retiredCount++;
                 }
             }
@@ -828,6 +985,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     break;
                 }
                 if (seg.activeReaders.get() == 0 && ackEpoch >= seg.retiredAtRenderEpoch) {
+                    retiredSegmentCount.decrementAndGet();
                     closeSegmentResources(seg);
                     totalSegmentsUnmapped.incrementAndGet();
                     closedCount++;
@@ -839,10 +997,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
     }
 
+    /** Wait-free count of retired segments awaiting Render-Thread quiescence (0 lock contention on RT). */
     public int pendingRetiredSegmentCount() {
-        synchronized (ioOwnerLock) {
-            return retiredAwaitingQuiescence.size();
-        }
+        return retiredSegmentCount.get();
     }
 
     public long totalPagesWritten() { return totalPagesWritten.get(); }
@@ -853,6 +1010,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     public long totalSegmentsUnmapped() { return totalSegmentsUnmapped.get(); }
     public long totalCompactions() { return totalCompactions.get(); }
     public long totalSegmentsDeleted() { return totalSegmentsDeleted.get(); }
+    public long totalCloseFlushes() { return totalCloseFlushes.get(); }
     public int indexedPageCount() { return directory.size(); }
 
     public long liveIndexedRecordBytes() {
@@ -899,7 +1057,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 return;
             }
             closed = true;
-            retireActiveSegmentsBehindQuiescenceFence();
+            retireActiveSegmentsBehindQuiescenceFence(true);
             // Advance acknowledged epoch to current render epoch for bounded shutdown cleanup;
             // spin briefly if any reader guard is unwinding.
             acknowledgedRenderEpoch.set(Long.MAX_VALUE);
@@ -912,9 +1070,12 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             }
             while (!retiredAwaitingQuiescence.isEmpty()) {
                 MappedSegment seg = retiredAwaitingQuiescence.pollFirst();
-                if (seg != null && seg.activeReaders.get() == 0) {
-                    closeSegmentResources(seg);
-                    totalSegmentsUnmapped.incrementAndGet();
+                if (seg != null) {
+                    retiredSegmentCount.decrementAndGet();
+                    if (seg.activeReaders.get() == 0) {
+                        closeSegmentResources(seg);
+                        totalSegmentsUnmapped.incrementAndGet();
+                    }
                 }
             }
         }
@@ -938,8 +1099,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 FileChannel ch = FileChannel.open(p, StandardOpenOption.READ, StandardOpenOption.WRITE);
                 Arena arena = Arena.ofShared();
                 MemorySegment seg = ch.map(FileChannel.MapMode.READ_WRITE, 0L, fileSize, arena);
-                long cursor = scanSegmentDirectory(seg, fileSize, parsedId);
-                MappedSegment ms = new MappedSegment(parsedId, p, ch, arena, seg, cursor);
+                MappedSegment ms = new MappedSegment(parsedId, p, ch, arena, seg, 0L);
                 liveSegments.add(ms);
                 rebuildDirectoryPointers(ms, fileSize);
                 activeWriteSegment = ms;
@@ -960,24 +1120,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             }
         }
         return fallbackId;
-    }
-
-    private long scanSegmentDirectory(MemorySegment seg, long fileSize, int segId) {
-        long off = 0L;
-        while (off + RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES <= fileSize) {
-            ByteBuffer prefix = seg.asSlice(off, RECORD_PREFIX_BYTES).asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
-            int magic = prefix.getInt(0);
-            if (magic != RECORD_MAGIC) {
-                break;
-            }
-            int compLen = prefix.getInt(12);
-            long recSize = RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES + (long) compLen;
-            if (compLen <= 0 || off + recSize > fileSize) {
-                break;
-            }
-            off += recSize;
-        }
-        return off;
     }
 
     private void rebuildDirectoryPointers(MappedSegment ms, long fileSize) {
@@ -1057,9 +1199,13 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     if (seg.writeCursor < fileSize) {
                         seg.channel.truncate(seg.writeCursor);
                     }
+                    if (seg.flushDirtyOnUnmap && seg.hasDirtyWrites) {
+                        seg.channel.force(false);
+                        totalCloseFlushes.incrementAndGet();
+                    }
                 }
             } catch (IOException _) {
-                // Best-effort tail truncation after unmap.
+                // Best-effort tail truncation & dirty flush after unmap.
             }
             try {
                 seg.channel.close();

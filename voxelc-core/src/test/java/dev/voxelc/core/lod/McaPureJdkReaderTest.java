@@ -320,6 +320,210 @@ final class McaPureJdkReaderTest {
         out.writeByte(0); // end section
     }
 
+    @Test
+    void skipsIncompleteUnlitProtoChunksWhileBakingFullChunks() throws Exception {
+        byte[] fullChunk = buildChunkWithStatus(0, 0, "minecraft:full", (byte) 1, true);
+        byte[] terrainProto = buildChunkWithStatus(1, 0, "minecraft:terrain", null, false);
+        byte[] initLightProto = buildChunkWithStatus(2, 0, "minecraft:initialize_light", (byte) 0, false);
+        byte[] structProto = buildChunkWithStatus(3, 0, "minecraft:structure_starts", null, false);
+
+        byte[] mca = assembleMca(
+                new int[]{0, 1, 2, 3},
+                new int[]{0, 0, 0, 0},
+                new byte[][]{
+                        zlibCompress(fullChunk),
+                        zlibCompress(terrainProto),
+                        zlibCompress(initLightProto),
+                        zlibCompress(structProto)
+                });
+        McaPureJdkDecoder.RegionBakeResult res = McaPureJdkDecoder.decodeRegionToLod1Pages(
+                0, 0, mca, sampleDictionary(), true);
+        assertEquals(1, res.stats().decodedChunks(),
+                "Only Status=minecraft:full chunk must be baked; unlit ProtoChunks must be skipped");
+        assertEquals(1, res.stats().emittedLod1Sections());
+        List<VclodV5Codec.PageNodeEntry> entries = res.lod1PagesByPageKey().get(VclodV5Codec.packPageKey(1, 0, 0));
+        assertEquals(1, entries.size());
+        assertEquals(0, dev.voxelc.core.layout.PackedNodeKey.originSectionX(entries.getFirst().nodeKey()));
+    }
+
+    @Test
+    void usesInRegionHorizontalNeighborsToCullSolidSeamsAndSampleNeighborSkyLight() throws Exception {
+        // Chunk (0, 0): solid stone cube at Y=4 (SkyLight omitted -> 0 inside stone) + solid roof at Y=5 (SkyLight=0).
+        // Chunk (0, 1) [SOUTH]: solid stone cube at Y=4 -> shared SOUTH face of (0,0) Y=4 must be culled!
+        // Chunk (1, 0) [EAST]: open sunlit air at Y=4 (SkyLight=0xFF) -> EAST cliff face of (0,0) Y=4 must get sky=15!
+        byte[] solidCenter = buildSolidCubeChunk(0, 0, true, false);
+        byte[] solidSouth = buildSolidCubeChunk(0, 1, true, false);
+        byte[] openAirEast = buildOpenSkyAirChunk(1, 0);
+
+        byte[] mca = assembleMca(
+                new int[]{0, 0, 1},
+                new int[]{0, 1, 0},
+                new byte[][]{
+                        zlibCompress(solidCenter),
+                        zlibCompress(solidSouth),
+                        zlibCompress(openAirEast)
+                });
+        McaPureJdkDecoder.RegionBakeResult res = McaPureJdkDecoder.decodeRegionToLod1Pages(
+                0, 0, mca, sampleDictionary(), true);
+        assertEquals(3, res.stats().decodedChunks(), "All 3 full chunks must decode cleanly: " + res.stats());
+        List<VclodV5Codec.PageNodeEntry> entries = res.lod1PagesByPageKey().get(VclodV5Codec.packPageKey(1, 0, 0));
+        VclodV5Codec.PageNodeEntry centerY4 = entries.stream()
+                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionX(e.nodeKey()) == 0
+                        && dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 4
+                        && dev.voxelc.core.layout.PackedNodeKey.originSectionZ(e.nodeKey()) == 0)
+                .findFirst().orElseThrow();
+
+        int eastQuads = 0;
+        int southQuads = 0;
+        int[] vq = centerY4.packedVoxelQuads();
+        for (int i = 0; i + 1 < vq.length; i += 2) {
+            int dir = dev.voxelc.core.layout.QuadData.unpackDirectionDir(vq[i]);
+            if (dir == 0) { // EAST (+X)
+                eastQuads++;
+                int sky4 = dev.voxelc.core.layout.QuadData.unpackMacroSky4(vq[i]);
+                assertEquals(15, sky4,
+                        "EAST cliff face of solid mountain section bordering sunlit air neighbor chunk must sample sky=15");
+            } else if (dir == 4) { // SOUTH (+Z)
+                southQuads++;
+            }
+        }
+        assertTrue(eastQuads > 0, "EAST cliff face bordering open-air neighbor must be emitted");
+        assertEquals(0, southQuads, "SOUTH seam face bordering solid neighbor chunk inside .mca must be culled");
+    }
+
+    private static byte[] buildChunkWithStatus(int cx, int cz, String status, Byte isLightOn, boolean includeSky)
+            throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        out.writeByte(10);
+        out.writeUTF("");
+        writeIntTag(out, "DataVersion", 4189);
+        writeIntTag(out, "xPos", cx);
+        writeIntTag(out, "zPos", cz);
+        out.writeByte(8);
+        out.writeUTF("Status");
+        out.writeUTF(status);
+        if (isLightOn != null) {
+            out.writeByte(1);
+            out.writeUTF("isLightOn");
+            out.writeByte(isLightOn);
+        }
+        out.writeByte(9);
+        out.writeUTF("sections");
+        out.writeByte(10);
+        out.writeInt(1);
+        byte[] sky = null;
+        if (includeSky) {
+            sky = new byte[2048];
+            Arrays.fill(sky, (byte) 0xFF);
+        }
+        writeStoneFloorSection(out, 4, sky);
+        out.writeByte(0);
+        out.flush();
+        return baos.toByteArray();
+    }
+
+    private static byte[] buildSolidCubeChunk(int cx, int cz, boolean addRoofY5, boolean includeSky) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        out.writeByte(10);
+        out.writeUTF("");
+        writeIntTag(out, "DataVersion", 4189);
+        writeIntTag(out, "xPos", cx);
+        writeIntTag(out, "zPos", cz);
+        out.writeByte(8);
+        out.writeUTF("Status");
+        out.writeUTF("minecraft:full");
+        out.writeByte(1);
+        out.writeUTF("isLightOn");
+        out.writeByte(1);
+        out.writeByte(9);
+        out.writeUTF("sections");
+        out.writeByte(10);
+        out.writeInt(addRoofY5 ? 4 : 3);
+        byte[] zeroSky = new byte[2048];
+        writeSolidCubeSection(out, 3, null);
+        writeSolidCubeSection(out, 4, includeSky ? zeroSky : null);
+        if (addRoofY5) {
+            writeSolidCubeSection(out, 5, zeroSky);
+        }
+        byte[] fullSky = new byte[2048];
+        Arrays.fill(fullSky, (byte) 0xFF);
+        writeAirSection(out, 6, fullSky);
+        out.writeByte(0);
+        out.flush();
+        return baos.toByteArray();
+    }
+
+    private static byte[] buildOpenSkyAirChunk(int cx, int cz) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        out.writeByte(10);
+        out.writeUTF("");
+        writeIntTag(out, "DataVersion", 4189);
+        writeIntTag(out, "xPos", cx);
+        writeIntTag(out, "zPos", cz);
+        out.writeByte(8);
+        out.writeUTF("Status");
+        out.writeUTF("minecraft:full");
+        out.writeByte(1);
+        out.writeUTF("isLightOn");
+        out.writeByte(1);
+        out.writeByte(9);
+        out.writeUTF("sections");
+        out.writeByte(10);
+        out.writeInt(2);
+        byte[] fullSky = new byte[2048];
+        Arrays.fill(fullSky, (byte) 0xFF);
+        writeAirSection(out, 4, fullSky);
+        writeAirSection(out, 5, fullSky);
+        out.writeByte(0);
+        out.flush();
+        return baos.toByteArray();
+    }
+
+    private static void writeSolidCubeSection(DataOutputStream out, int sy, byte[] optionalSkyLight) throws IOException {
+        out.writeByte(1);
+        out.writeUTF("Y");
+        out.writeByte(sy);
+        out.writeByte(10);
+        out.writeUTF("block_states");
+        out.writeByte(9);
+        out.writeUTF("palette");
+        out.writeByte(10);
+        out.writeInt(1);
+        writeBlockPaletteEntry(out, "minecraft:stone");
+        out.writeByte(0); // end block_states
+        if (optionalSkyLight != null) {
+            out.writeByte(7);
+            out.writeUTF("SkyLight");
+            out.writeInt(optionalSkyLight.length);
+            out.write(optionalSkyLight);
+        }
+        out.writeByte(0);
+    }
+
+    private static void writeAirSection(DataOutputStream out, int sy, byte[] optionalSkyLight) throws IOException {
+        out.writeByte(1);
+        out.writeUTF("Y");
+        out.writeByte(sy);
+        out.writeByte(10);
+        out.writeUTF("block_states");
+        out.writeByte(9);
+        out.writeUTF("palette");
+        out.writeByte(10);
+        out.writeInt(1);
+        writeBlockPaletteEntry(out, "minecraft:air");
+        out.writeByte(0); // end block_states
+        if (optionalSkyLight != null) {
+            out.writeByte(7);
+            out.writeUTF("SkyLight");
+            out.writeInt(optionalSkyLight.length);
+            out.write(optionalSkyLight);
+        }
+        out.writeByte(0);
+    }
+
     private static void set4Bit(long[] data, int idx, int val) {
         int longIdx = idx >>> 4;
         int bitOff = (idx & 15) << 2;

@@ -121,63 +121,122 @@ public final class McaPureJdkDecoder {
         BlockStateDescriptorTable descriptors = dictionary.toDescriptorTable();
         int[] biomeTint3 = new int[3];
 
-        int decodedChunks = 0;
-        int skippedEmpty = 0;
-        int skippedLegacy = 0;
-        int skippedCorrupt = 0;
+        int[] statsCounters = new int[4]; // [decodedChunks, skippedEmpty, skippedLegacy, skippedCorrupt]
         int emittedLod1 = 0;
+
+        DecodedChunk[] prevRow = null;
+        DecodedChunk[] currRow = decodeChunkRow(
+                regionX, regionZ, 0, mcaBytes, hdr, dictionary, hasSkyLight, minDataVersion, statsCounters);
+        DecodedChunk[] nextRow = decodeChunkRow(
+                regionX, regionZ, 1, mcaBytes, hdr, dictionary, hasSkyLight, minDataVersion, statsCounters);
 
         for (int lz = 0; lz < REGION_CHUNKS_PER_AXIS; lz++) {
             for (int lx = 0; lx < REGION_CHUNKS_PER_AXIS; lx++) {
-                int loc = hdr.getInt(((lz << 5) | lx) << 2);
-                int sectorOffset = (loc >>> 8) & 0x00FF_FFFF;
-                int sectorCount = loc & 0xFF;
-                if (sectorOffset == 0 || sectorCount == 0) {
-                    skippedEmpty++;
+                DecodedChunk cur = currRow[lx];
+                if (cur == null) {
                     continue;
                 }
-                if (sectorOffset < 2) {
-                    skippedCorrupt++;
-                    continue;
-                }
-                long byteOff = (long) sectorOffset * SECTOR_BYTES;
-                long maxBytes = (long) sectorCount * SECTOR_BYTES;
-                if (byteOff + 5L > mcaBytes.length || byteOff + maxBytes > mcaBytes.length) {
-                    skippedCorrupt++;
-                    continue;
-                }
-                int expectedCx = (regionX << 5) + lx;
-                int expectedCz = (regionZ << 5) + lz;
-                try {
-                    byte[] nbtBytes = decompressChunkRecord(mcaBytes, (int) byteOff, (int) maxBytes);
-                    if (nbtBytes == null) {
-                        skippedCorrupt++;
-                        continue;
-                    }
-                    Map<String, Object> root = readRootCompound(nbtBytes);
-                    int dataVersion = asInt(root.get("DataVersion"), -1);
-                    if (dataVersion < minDataVersion) {
-                        skippedLegacy++;
-                        continue;
-                    }
-                    int xPos = asInt(root.get("xPos"), Integer.MIN_VALUE);
-                    int zPos = asInt(root.get("zPos"), Integer.MIN_VALUE);
-                    if (xPos != expectedCx || zPos != expectedCz) {
-                        skippedCorrupt++;
-                        continue;
-                    }
-                    int emitted = bakeChunkSections(
-                            expectedCx, expectedCz, root, dictionary, descriptors,
-                            carrier, biomeTint3, hasSkyLight, pages);
-                    decodedChunks++;
-                    emittedLod1 += emitted;
-                } catch (IOException | IllegalArgumentException ex) {
-                    skippedCorrupt++;
-                }
+                DecodedChunk east = (lx + 1 < REGION_CHUNKS_PER_AXIS) ? currRow[lx + 1] : null;
+                DecodedChunk west = (lx > 0) ? currRow[lx - 1] : null;
+                DecodedChunk south = (nextRow != null) ? nextRow[lx] : null;
+                DecodedChunk north = (prevRow != null) ? prevRow[lx] : null;
+                emittedLod1 += bakeChunkSections(
+                        cur, east, west, south, north, dictionary, descriptors,
+                        carrier, biomeTint3, hasSkyLight, pages);
             }
+            prevRow = currRow;
+            currRow = nextRow;
+            nextRow = (lz + 2 < REGION_CHUNKS_PER_AXIS)
+                    ? decodeChunkRow(
+                            regionX, regionZ, lz + 2, mcaBytes, hdr, dictionary,
+                            hasSkyLight, minDataVersion, statsCounters)
+                    : null;
         }
         return new RegionBakeResult(regionX, regionZ, pages,
-                new RegionDecodeStats(decodedChunks, skippedEmpty, skippedLegacy, skippedCorrupt, emittedLod1));
+                new RegionDecodeStats(
+                        statsCounters[0], statsCounters[1], statsCounters[2], statsCounters[3], emittedLod1));
+    }
+
+    private static DecodedChunk[] decodeChunkRow(
+            int regionX,
+            int regionZ,
+            int lz,
+            byte[] mcaBytes,
+            ByteBuffer hdr,
+            BakeDictionaryCodec.BakedDictionary dictionary,
+            boolean hasSkyLight,
+            int minDataVersion,
+            int[] statsCounters) {
+        DecodedChunk[] row = new DecodedChunk[REGION_CHUNKS_PER_AXIS];
+        for (int lx = 0; lx < REGION_CHUNKS_PER_AXIS; lx++) {
+            int loc = hdr.getInt(((lz << 5) | lx) << 2);
+            int sectorOffset = (loc >>> 8) & 0x00FF_FFFF;
+            int sectorCount = loc & 0xFF;
+            if (sectorOffset == 0 || sectorCount == 0) {
+                statsCounters[1]++;
+                continue;
+            }
+            if (sectorOffset < 2) {
+                statsCounters[3]++;
+                continue;
+            }
+            long byteOff = (long) sectorOffset * SECTOR_BYTES;
+            long maxBytes = (long) sectorCount * SECTOR_BYTES;
+            if (byteOff + 5L > mcaBytes.length || byteOff + maxBytes > mcaBytes.length) {
+                statsCounters[3]++;
+                continue;
+            }
+            int expectedCx = (regionX << 5) + lx;
+            int expectedCz = (regionZ << 5) + lz;
+            try {
+                byte[] nbtBytes = decompressChunkRecord(mcaBytes, (int) byteOff, (int) maxBytes);
+                if (nbtBytes == null) {
+                    statsCounters[3]++;
+                    continue;
+                }
+                Map<String, Object> root = readRootCompound(nbtBytes);
+                int dataVersion = asInt(root.get("DataVersion"), -1);
+                if (dataVersion < minDataVersion) {
+                    statsCounters[2]++;
+                    continue;
+                }
+                int xPos = asInt(root.get("xPos"), Integer.MIN_VALUE);
+                int zPos = asInt(root.get("zPos"), Integer.MIN_VALUE);
+                if (xPos != expectedCx || zPos != expectedCz) {
+                    statsCounters[3]++;
+                    continue;
+                }
+                if (!isFinishedLitChunk(root)) {
+                    statsCounters[1]++;
+                    continue;
+                }
+                DecodedChunk decoded = decodeChunkSections(expectedCx, expectedCz, root, dictionary, hasSkyLight);
+                statsCounters[0]++;
+                row[lx] = decoded;
+            } catch (IOException | IllegalArgumentException ex) {
+                statsCounters[3]++;
+            }
+        }
+        return row;
+    }
+
+    /**
+     * Filters out incomplete / unlit Minecraft ProtoChunks ({@code minecraft:structure_starts},
+     * {@code biomes}, {@code terrain}, {@code initialize_light}, or {@code isLightOn == 0}) saved along
+     * the world-generation frontier so they never bake as pitch-black unlit borders.
+     */
+    private static boolean isFinishedLitChunk(Map<String, Object> root) {
+        Object rawStatus = root.get("Status");
+        if (rawStatus instanceof String status && !status.isEmpty()) {
+            if (!"minecraft:full".equals(status) && !"full".equals(status)) {
+                return false;
+            }
+            Object lightOn = root.get("isLightOn");
+            if (lightOn instanceof Number n && n.intValue() == 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Returns {@code true} if {@code .mca} region {@code (regionX, regionZ)} overlaps the live server's active open radius. */
@@ -196,19 +255,15 @@ public final class McaPureJdkDecoder {
     }
 
     @SuppressWarnings("unchecked")
-    private static int bakeChunkSections(
+    private static DecodedChunk decodeChunkSections(
             int cx,
             int cz,
             Map<String, Object> root,
             BakeDictionaryCodec.BakedDictionary dictionary,
-            BlockStateDescriptorTable descriptors,
-            SubmergedColumnCarrier carrier,
-            int[] biomeTint3,
-            boolean hasSkyLight,
-            Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut) {
+            boolean hasSkyLight) {
         Object rawSections = root.get("sections");
         if (!(rawSections instanceof List<?> secList) || secList.isEmpty()) {
-            return 0;
+            return null;
         }
         List<DecodedSection> decoded = new ArrayList<>(secList.size());
         for (Object item : secList) {
@@ -221,29 +276,29 @@ public final class McaPureJdkDecoder {
                 continue;
             }
             int[] blockStates = decodeBlockStates(secMap.get("block_states"), dictionary);
-            if (blockStates == null) {
+            byte[] skyLight = asByteArray(secMap.get("SkyLight"));
+            byte[] blockLight = asByteArray(secMap.get("BlockLight"));
+            if (blockStates == null && skyLight == null && blockLight == null) {
                 continue;
             }
             String primaryBiome = decodePrimaryBiome(secMap.get("biomes"));
-            byte[] skyLight = asByteArray(secMap.get("SkyLight"));
-            byte[] blockLight = asByteArray(secMap.get("BlockLight"));
             decoded.add(new DecodedSection(sy, blockStates, skyLight, blockLight, primaryBiome, 0));
         }
         if (decoded.isEmpty()) {
-            return 0;
+            return null;
         }
         decoded.sort(Comparator.comparingInt(DecodedSection::sy));
-        if (hasSkyLight) {
-            int maxExplicitSkySy = Integer.MIN_VALUE;
-            int maxNonAirSy = Integer.MIN_VALUE;
-            for (DecodedSection ds : decoded) {
-                if (ds.skyLight() != null) {
-                    maxExplicitSkySy = Math.max(maxExplicitSkySy, ds.sy());
-                }
-                if (hasAnyNonAirBlock(ds.states())) {
-                    maxNonAirSy = Math.max(maxNonAirSy, ds.sy());
-                }
+        int maxExplicitSkySy = Integer.MIN_VALUE;
+        int maxNonAirSy = Integer.MIN_VALUE;
+        for (DecodedSection ds : decoded) {
+            if (ds.skyLight() != null) {
+                maxExplicitSkySy = Math.max(maxExplicitSkySy, ds.sy());
             }
+            if (ds.states() != null && hasAnyNonAirBlock(ds.states())) {
+                maxNonAirSy = Math.max(maxNonAirSy, ds.sy());
+            }
+        }
+        if (hasSkyLight) {
             for (int i = 0; i < decoded.size(); i++) {
                 DecodedSection ds = decoded.get(i);
                 int nullSky = maxExplicitSkySy != Integer.MIN_VALUE
@@ -255,6 +310,28 @@ public final class McaPureJdkDecoder {
                 }
             }
         }
+        Map<Integer, DecodedSection> bySy = new HashMap<>(decoded.size() * 2);
+        for (DecodedSection ds : decoded) {
+            bySy.put(ds.sy(), ds);
+        }
+        return new DecodedChunk(cx, cz, decoded, bySy, maxExplicitSkySy, maxNonAirSy);
+    }
+
+    private static int bakeChunkSections(
+            DecodedChunk chunk,
+            DecodedChunk eastChunk,
+            DecodedChunk westChunk,
+            DecodedChunk southChunk,
+            DecodedChunk northChunk,
+            BakeDictionaryCodec.BakedDictionary dictionary,
+            BlockStateDescriptorTable descriptors,
+            SubmergedColumnCarrier carrier,
+            int[] biomeTint3,
+            boolean hasSkyLight,
+            Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut) {
+        int cx = chunk.cx();
+        int cz = chunk.cz();
+        List<DecodedSection> decoded = chunk.sections();
 
         // Carry bottom-up submerged seabed & kelp/seagrass/coral optics across stacked 16 m sections.
         carrier.reset();
@@ -266,10 +343,15 @@ public final class McaPureJdkDecoder {
 
         for (int i = 0; i < decoded.size(); i++) {
             DecodedSection cur = decoded.get(i);
+            if (cur.states() == null) {
+                carrier.reset();
+                continue;
+            }
             DecodedSection below = (i > 0 && decoded.get(i - 1).sy() == cur.sy() - 1) ? decoded.get(i - 1) : null;
             DecodedSection above = (i + 1 < decoded.size() && decoded.get(i + 1).sy() == cur.sy() + 1)
                     ? decoded.get(i + 1) : null;
-            SectionViewAdapter view = new SectionViewAdapter(cur, below, above, hasSkyLight);
+            SectionViewAdapter view = new SectionViewAdapter(
+                    cur, below, above, eastChunk, westChunk, southChunk, northChunk, hasSkyLight);
             carrier.scanSectionBottomUp(view, cur.sy(), descriptors);
 
             dictionary.resolveBiomeColors(cur.primaryBiome(), (cx << 4) + 8, (cz << 4) + 8, biomeTint3);
@@ -579,6 +661,29 @@ public final class McaPureJdkDecoder {
         return false;
     }
 
+    private record DecodedChunk(
+            int cx,
+            int cz,
+            List<DecodedSection> sections,
+            Map<Integer, DecodedSection> bySy,
+            int maxExplicitSkySy,
+            int maxNonAirSy
+    ) {
+        DecodedSection sectionAt(int sy) {
+            return bySy.get(sy);
+        }
+
+        int missingSectionSkyDefault(int sy, boolean hasSkyLight) {
+            if (!hasSkyLight) {
+                return 0;
+            }
+            if (maxExplicitSkySy != Integer.MIN_VALUE) {
+                return sy > maxExplicitSkySy ? 15 : 0;
+            }
+            return sy < maxNonAirSy ? 0 : 15;
+        }
+    }
+
     private record DecodedSection(
             int sy,
             int[] states,
@@ -589,19 +694,53 @@ public final class McaPureJdkDecoder {
     ) {
     }
 
-    /** Zero-allocation {@link VoxelSectionView} adapter over decoded {@code 16×16×16} Anvil sections. */
+    /** Zero-allocation {@link VoxelSectionView} adapter over decoded {@code 16×16×16} Anvil sections with 6-way halos. */
     private static final class SectionViewAdapter implements VoxelSectionView {
         private final DecodedSection cur;
         private final DecodedSection below;
         private final DecodedSection above;
+        private final DecodedChunk eastChunk;
+        private final DecodedChunk westChunk;
+        private final DecodedChunk southChunk;
+        private final DecodedChunk northChunk;
+        private final DecodedSection eastSec;
+        private final DecodedSection westSec;
+        private final DecodedSection southSec;
+        private final DecodedSection northSec;
         private final boolean hasSkyLight;
         private final int maxSky;
+        private final int residentMask;
 
-        SectionViewAdapter(DecodedSection cur, DecodedSection below, DecodedSection above, boolean hasSkyLight) {
+        SectionViewAdapter(
+                DecodedSection cur,
+                DecodedSection below,
+                DecodedSection above,
+                DecodedChunk eastChunk,
+                DecodedChunk westChunk,
+                DecodedChunk southChunk,
+                DecodedChunk northChunk,
+                boolean hasSkyLight) {
             this.cur = cur;
             this.below = below;
             this.above = above;
+            this.eastChunk = eastChunk;
+            this.westChunk = westChunk;
+            this.southChunk = southChunk;
+            this.northChunk = northChunk;
+            int sy = cur.sy();
+            this.eastSec = eastChunk != null ? eastChunk.sectionAt(sy) : null;
+            this.westSec = westChunk != null ? westChunk.sectionAt(sy) : null;
+            this.southSec = southChunk != null ? southChunk.sectionAt(sy) : null;
+            this.northSec = northChunk != null ? northChunk.sectionAt(sy) : null;
             this.hasSkyLight = hasSkyLight;
+            int mask = 0;
+            if (eastChunk != null) mask |= (1 << 0);
+            if (westChunk != null) mask |= (1 << 1);
+            if (above != null) mask |= (1 << 2);
+            if (below != null) mask |= (1 << 3);
+            if (southChunk != null) mask |= (1 << 4);
+            if (northChunk != null) mask |= (1 << 5);
+            this.residentMask = mask;
             int ms = 0;
             if (hasSkyLight) {
                 if (cur.skyLight() != null) {
@@ -627,16 +766,35 @@ public final class McaPureJdkDecoder {
 
         @Override
         public int blockStateId(int lx, int ly, int lz) {
+            if (ly >= 0 && ly <= 15) {
+                if (lx >= 0 && lx <= 15 && lz >= 0 && lz <= 15) {
+                    return cur.states() != null ? cur.states()[(ly << 8) | (lz << 4) | lx] : 0;
+                }
+                if (lx == 16 && lz >= 0 && lz <= 15) {
+                    return (eastSec != null && eastSec.states() != null)
+                            ? eastSec.states()[(ly << 8) | (lz << 4)] : 0;
+                }
+                if (lx == -1 && lz >= 0 && lz <= 15) {
+                    return (westSec != null && westSec.states() != null)
+                            ? westSec.states()[(ly << 8) | (lz << 4) | 15] : 0;
+                }
+                if (lz == 16 && lx >= 0 && lx <= 15) {
+                    return (southSec != null && southSec.states() != null)
+                            ? southSec.states()[(ly << 8) | lx] : 0;
+                }
+                if (lz == -1 && lx >= 0 && lx <= 15) {
+                    return (northSec != null && northSec.states() != null)
+                            ? northSec.states()[(ly << 8) | (15 << 4) | lx] : 0;
+                }
+                return 0;
+            }
             if (lx < 0 || lx > 15 || lz < 0 || lz > 15) {
                 return 0;
             }
-            if (ly >= 0 && ly <= 15) {
-                return cur.states()[(ly << 8) | (lz << 4) | lx];
-            }
-            if (ly == -1 && below != null) {
+            if (ly == -1 && below != null && below.states() != null) {
                 return below.states()[(15 << 8) | (lz << 4) | lx];
             }
-            if (ly == 16 && above != null) {
+            if (ly == 16 && above != null && above.states() != null) {
                 return above.states()[(lz << 4) | lx];
             }
             return 0;
@@ -645,17 +803,29 @@ public final class McaPureJdkDecoder {
         @Override
         public int packedLight(int lx, int ly, int lz) {
             int cx = Math.clamp(lx, 0, 15);
+            int cy = Math.clamp(ly, 0, 15);
             int cz = Math.clamp(lz, 0, 15);
+            if (ly >= 0 && ly <= 15) {
+                if (lx > 15 && eastChunk != null) {
+                    return sampleNeighborLight(eastChunk, eastSec, 0, cy, cz);
+                }
+                if (lx < 0 && westChunk != null) {
+                    return sampleNeighborLight(westChunk, westSec, 15, cy, cz);
+                }
+                if (lz > 15 && southChunk != null) {
+                    return sampleNeighborLight(southChunk, southSec, cx, cy, 0);
+                }
+                if (lz < 0 && northChunk != null) {
+                    return sampleNeighborLight(northChunk, northSec, cx, cy, 15);
+                }
+            }
             DecodedSection target = cur;
-            int cy = ly;
             if (ly < 0 && below != null) {
                 target = below;
                 cy = 15;
             } else if (ly > 15 && above != null) {
                 target = above;
                 cy = 0;
-            } else {
-                cy = Math.clamp(ly, 0, 15);
             }
             int idx = (cy << 8) | (cz << 4) | cx;
             int sky = hasSkyLight ? readNibble(target.skyLight(), idx, target.nullSkyDefault()) : 0;
@@ -663,16 +833,20 @@ public final class McaPureJdkDecoder {
             return ((sky & 0xF) << 4) | (blk & 0xF);
         }
 
+        private int sampleNeighborLight(DecodedChunk chunk, DecodedSection sec, int nx, int ny, int nz) {
+            if (sec == null) {
+                int sky = chunk.missingSectionSkyDefault(cur.sy(), hasSkyLight);
+                return (sky & 0xF) << 4;
+            }
+            int idx = (ny << 8) | (nz << 4) | nx;
+            int sky = hasSkyLight ? readNibble(sec.skyLight(), idx, sec.nullSkyDefault()) : 0;
+            int blk = readNibble(sec.blockLight(), idx, 0);
+            return ((sky & 0xF) << 4) | (blk & 0xF);
+        }
+
         @Override
         public int residentCardinalMask() {
-            int mask = 0;
-            if (above != null) {
-                mask |= (1 << 2);
-            }
-            if (below != null) {
-                mask |= (1 << 3);
-            }
-            return mask;
+            return residentMask;
         }
 
         @Override

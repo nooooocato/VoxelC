@@ -9,7 +9,7 @@ allprojects {
     version = project.property('mod_version')
 }
 
-def halfCpus = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2)) / 2 
+def halfCpus = Math.max(1, Runtime.runtime.availableProcessors().intdiv(4))
 def sharedShaderCacheDir = layout.projectDirectory.dir('.gradle/voxelc-test-shader-cache').asFile.absolutePath
 def sharedShaderCacheProp = providers.systemProperty('voxelc.test.shaderCache')
 def gitHeadProvider = providers.exec {

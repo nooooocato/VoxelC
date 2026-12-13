@@ -589,17 +589,15 @@ public final class CowSectionStreamDriver {
                     if (diskCache != null && !s.centerOnlyAir()) {
                         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-                        if (!bypassDiskCache
-                                && diskCache.hasRegionData(rx, rz)
-                                && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                        boolean regionExistsOnDisk = diskCache.hasRegionData(rx, rz);
+                        if (!bypassDiskCache && regionExistsOnDisk && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                            // Never re-bake and dirty an already-persisted region on a read-only fly-by.
                             diskCache.requestAsyncRegionLoad(rx, rz);
-                        }
-                        VclodCodec.RegionEntry existingLod1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
-                        VclodCodec.RegionEntry existingLod2 = diskCache.findSectionInRam(vclodKey, (byte) 2);
-                        if (bypassDiskCache
-                                || existingLod1 == null || existingLod1.uniformLight() == 0
-                                || existingLod2 == null || existingLod2.uniformLight() == 0) {
-                            buildAndCacheMacroPayload(vclodKey, 1, bypassDiskCache, s, assetContext, diskCache);
+                        } else {
+                            VclodCodec.RegionEntry existingLod1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
+                            if (bypassDiskCache || !regionExistsOnDisk || existingLod1 == null) {
+                                buildAndCacheMacroPayload(vclodKey, 1, bypassDiskCache, s, assetContext, diskCache);
+                            }
                         }
                     }
                     return lod0Packed;
@@ -753,41 +751,21 @@ public final class CowSectionStreamDriver {
         if (targetLod == 1 || (targetLod == 2 && diskCache != null)) {
             VclodCodec.RegionEntry existingLod1 = diskCache != null
                     ? diskCache.findSectionInRam(sectionKey, (byte) 1) : null;
-            VclodCodec.RegionEntry existingLod2 = diskCache != null
-                    ? diskCache.findSectionInRam(sectionKey, (byte) 2) : null;
-            VclodCodec.RegionEntry existingLod3 = diskCache != null
-                    ? diskCache.findSectionInRam(sectionKey, (byte) 3) : null;
-            boolean needLod1Archive = diskCache != null
-                    && (forceRefreshCache || existingLod1 == null || existingLod1.uniformLight() == 0);
-            boolean needLod2Archive = targetLod == 2 || (diskCache != null
-                    && (forceRefreshCache || existingLod2 == null || existingLod2.uniformLight() == 0));
-            boolean needLod3Archive = diskCache != null
-                    && (forceRefreshCache || existingLod3 == null || existingLod3.uniformLight() == 0);
+            boolean needLod1Archive = diskCache != null && (forceRefreshCache || existingLod1 == null);
+            boolean needLod2Mesh = targetLod == 2;
             MacroVoxelDownsampler.Lod1WithLod2Fold folded = MacroVoxelDownsampler.downsampleLod1WithLod2Fold(
                     snapshot, assetContext.blockStateDescriptors(),
-                    grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Archive);
+                    grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Mesh);
             MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
             MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
             MacroVoxelDownsampler.DownsampledSection returned = (targetLod == 2 && lod2 != null) ? lod2 : lod1;
             if (usedTierB[0] && tierBMacroCardSections != null && !returned.generalQuads().isEmpty()) {
                 tierBMacroCardSections.add(sectionKey);
             }
-            if (diskCache != null && (needLod1Archive || needLod2Archive || needLod3Archive)) {
-                long now = System.nanoTime();
-                if (needLod1Archive && lod1.quadCount() > 0) {
-                    diskCache.putDownsampledSection(sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), now);
-                }
-                if (needLod2Archive && lod2 != null && lod2.quadCount() > 0) {
-                    diskCache.putDownsampledSection(sectionKey, lod2, lod2.visibilityMask(), lod2.uniformLight(), now);
-                }
-                if (needLod3Archive && (lod1.quadCount() > 0 || (lod2 != null && lod2.quadCount() > 0))) {
-                    MacroVoxelDownsampler.DownsampledSection lod3 = MacroVoxelDownsampler.downsampleSectionSnapshot(
-                            snapshot, 3, assetContext.blockStateDescriptors(),
-                            grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
-                    if (lod3.quadCount() > 0) {
-                        diskCache.putDownsampledSection(sectionKey, lod3, lod3.visibilityMask(), lod3.uniformLight(), now);
-                    }
-                }
+            // Archive canonical 16 m LOD 1 only; LOD 2..4 super-nodes are rolled up automatically on flush.
+            if (needLod1Archive && lod1.quadCount() > 0) {
+                diskCache.putDownsampledSection(
+                        sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), System.nanoTime());
             }
             return BackgroundSectionPacker.packMacroSection(
                     returned, returned.visibilityMask(), returned.uniformLight());
@@ -801,9 +779,6 @@ public final class CowSectionStreamDriver {
         }
         byte uniformLight = downsampled.uniformLight();
         short visMask = downsampled.visibilityMask();
-        if (diskCache != null && downsampled.quadCount() > 0) {
-            diskCache.putDownsampledSection(sectionKey, downsampled, visMask, uniformLight, System.nanoTime());
-        }
         return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);
     }
 

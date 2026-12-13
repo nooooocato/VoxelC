@@ -324,7 +324,7 @@ public final class HeadlessMcaBakerMain {
         List<VclodInboxBatchCodec.EncodedPageRecord> out = new ArrayList<>();
         VclodCodec.MaterialKeyLookup keyLookup = dict.toMaterialKeyLookup();
         VclodCodec.ReusableByteBuffer rawBuf = new VclodCodec.ReusableByteBuffer(65_536);
-        LZ4Compressor compressor = LZ4.fastCompressor();
+        LZ4Compressor compressor = LZ4.highCompressor(6);
 
         for (Map.Entry<Long, List<VclodV5Codec.PageNodeEntry>> entry : res.lod1PagesByPageKey().entrySet()) {
             long pageKey = entry.getKey();

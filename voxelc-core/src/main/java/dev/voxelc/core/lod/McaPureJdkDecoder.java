@@ -227,12 +227,34 @@ public final class McaPureJdkDecoder {
             String primaryBiome = decodePrimaryBiome(secMap.get("biomes"));
             byte[] skyLight = asByteArray(secMap.get("SkyLight"));
             byte[] blockLight = asByteArray(secMap.get("BlockLight"));
-            decoded.add(new DecodedSection(sy, blockStates, skyLight, blockLight, primaryBiome));
+            decoded.add(new DecodedSection(sy, blockStates, skyLight, blockLight, primaryBiome, 0));
         }
         if (decoded.isEmpty()) {
             return 0;
         }
         decoded.sort(Comparator.comparingInt(DecodedSection::sy));
+        if (hasSkyLight) {
+            int maxExplicitSkySy = Integer.MIN_VALUE;
+            int maxNonAirSy = Integer.MIN_VALUE;
+            for (DecodedSection ds : decoded) {
+                if (ds.skyLight() != null) {
+                    maxExplicitSkySy = Math.max(maxExplicitSkySy, ds.sy());
+                }
+                if (hasAnyNonAirBlock(ds.states())) {
+                    maxNonAirSy = Math.max(maxNonAirSy, ds.sy());
+                }
+            }
+            for (int i = 0; i < decoded.size(); i++) {
+                DecodedSection ds = decoded.get(i);
+                int nullSky = maxExplicitSkySy != Integer.MIN_VALUE
+                        ? (ds.sy() > maxExplicitSkySy ? 15 : 0)
+                        : (ds.sy() < maxNonAirSy ? 0 : 15);
+                if (nullSky != ds.nullSkyDefault()) {
+                    decoded.set(i, new DecodedSection(
+                            ds.sy(), ds.states(), ds.skyLight(), ds.blockLight(), ds.primaryBiome(), nullSky));
+                }
+            }
+        }
 
         // Carry bottom-up submerged seabed & kelp/seagrass/coral optics across stacked 16 m sections.
         carrier.reset();
@@ -548,12 +570,22 @@ public final class McaPureJdkDecoder {
         return val instanceof byte[] arr && arr.length == 2048 ? arr : null;
     }
 
+    private static boolean hasAnyNonAirBlock(int[] states4096) {
+        for (int sid : states4096) {
+            if (sid > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private record DecodedSection(
             int sy,
             int[] states,
             byte[] skyLight,
             byte[] blockLight,
-            String primaryBiome
+            String primaryBiome,
+            int nullSkyDefault
     ) {
     }
 
@@ -577,7 +609,17 @@ public final class McaPureJdkDecoder {
                         ms = Math.max(ms, Math.max(b & 0xF, (b >>> 4) & 0xF));
                     }
                 } else {
-                    ms = 15;
+                    ms = cur.nullSkyDefault();
+                }
+                if (ms < 15 && above != null) {
+                    if (above.skyLight() != null) {
+                        for (int i = 0; i < 128; i++) {
+                            byte b = above.skyLight()[i];
+                            ms = Math.max(ms, Math.max(b & 0xF, (b >>> 4) & 0xF));
+                        }
+                    } else {
+                        ms = Math.max(ms, above.nullSkyDefault());
+                    }
                 }
             }
             this.maxSky = ms;
@@ -616,7 +658,7 @@ public final class McaPureJdkDecoder {
                 cy = Math.clamp(ly, 0, 15);
             }
             int idx = (cy << 8) | (cz << 4) | cx;
-            int sky = hasSkyLight ? readNibble(target.skyLight(), idx, 15) : 0;
+            int sky = hasSkyLight ? readNibble(target.skyLight(), idx, target.nullSkyDefault()) : 0;
             int blk = readNibble(target.blockLight(), idx, 0);
             return ((sky & 0xF) << 4) | (blk & 0xF);
         }

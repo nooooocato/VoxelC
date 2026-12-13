@@ -475,7 +475,9 @@ public final class MacroSectionMesher {
                 }
                 if (sL == 0 && unloadedNeighbor && hasAuthoritativeSkyLight) {
                     int maxSky = sectionMaxSky();
-                    sL = maxSky > 0 ? Math.max(10, maxSky - 1) : 10;
+                    if (maxSky > 0) {
+                        sL = Math.max(10, maxSky - 1);
+                    }
                 }
             }
             bL = Math.max(bL, grid.emittedLight(idx));

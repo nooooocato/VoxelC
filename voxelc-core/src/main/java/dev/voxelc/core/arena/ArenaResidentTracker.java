@@ -29,6 +29,7 @@ final class ArenaResidentTracker {
     private static final int MUTATION_DELTA_MASK = MUTATION_DELTA_CAP - 1;
     private static final int DELTA_CELL_AIR = -1;
     private static final int DELTA_CELL_OPAQUE_EMPTY = -2;
+    private static final long DELTA_NOOP_KEY = Long.MIN_VALUE;
 
     private final SectionSlotIndex slotIndex = new SectionSlotIndex(1024);
     private final SectionSlotIndex opaqueEmptyIndex = new SectionSlotIndex(4096);
@@ -121,6 +122,7 @@ final class ArenaResidentTracker {
     int size() { return residentCount; }
     int[] activeSlotsArray() { return activeSlots; }
     long[] activePackedPosLodArray() { return activePackedPosLod; }
+    long[] activeNodeKeysArray() { return activeNodeKeys; }
     int[] activeLastUsedFrameArray() { return activeLastUsedFrame; }
     short[] visibilityMasksArray() { return slotVisibilityMasks; }
     int regionBucketCount() { return regionBuckets.activeBucketCount(); }
@@ -410,7 +412,11 @@ final class ArenaResidentTracker {
                 maxResidentY = key.sy();
             }
         }
-        recordMutationDelta(packed, sectionSlot);
+        if (PackedNodeKey.nodeShift(nodeKey) == 0) {
+            recordMutationDelta(packed, sectionSlot);
+        } else {
+            recordNoopMutationVersion();
+        }
     }
 
     boolean removePrimarySlot(int primarySlot) {
@@ -455,12 +461,12 @@ final class ArenaResidentTracker {
         clearContinuationEntries(primarySlot);
         clearPrimaryMetadata(primarySlot);
         markYBoundsAfterRemoval(sy);
-        if (removeFromIndex) {
+        if (removeFromIndex && PackedNodeKey.nodeShift(removedNk) == 0) {
             int emptyMask = opaqueEmptyIndex.getSlot(sx, sy, sz);
             recordMutationDelta(packed, emptyMask == SectionVisibilityBuilder.NONE_VISIBLE
                     ? DELTA_CELL_OPAQUE_EMPTY : DELTA_CELL_AIR);
         } else {
-            mutationVersion++;
+            recordNoopMutationVersion();
         }
     }
 
@@ -538,16 +544,20 @@ final class ArenaResidentTracker {
                         visibilityMask == SectionVisibilityBuilder.NONE_VISIBLE
                                 ? DELTA_CELL_OPAQUE_EMPTY : DELTA_CELL_AIR);
             } else {
-                mutationVersion++;
+                recordNoopMutationVersion();
             }
         } else if (opaqueEmptyIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0) {
             opaqueEmptyIndex.remove(key.sx(), key.sy(), key.sz());
             if (slotIndex.getSlot(key.sx(), key.sy(), key.sz()) < 0) {
                 recordMutationDelta(packPosLod(key.sx(), key.sy(), key.sz(), 0), DELTA_CELL_AIR);
             } else {
-                mutationVersion++;
+                recordNoopMutationVersion();
             }
         }
+    }
+
+    private void recordNoopMutationVersion() {
+        recordMutationDelta(DELTA_NOOP_KEY, DELTA_CELL_AIR);
     }
 
     private void recordMutationDelta(long packedPos, int cellValue) {
@@ -568,6 +578,9 @@ final class ArenaResidentTracker {
         for (long v = fromVersionExclusive + 1L; v <= mutationVersion; v++) {
             int idx = (int) (v & MUTATION_DELTA_MASK);
             long packed = deltaPackedPos[idx];
+            if (packed == DELTA_NOOP_KEY) {
+                continue;
+            }
             int lx = unpackX(packed) - winMinX;
             int ly = unpackY(packed) - winMinY;
             int lz = unpackZ(packed) - winMinZ;
@@ -1053,11 +1066,13 @@ final class ArenaResidentTracker {
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
             long packed = activePackedPosLod[i];
-            VmaRegionArena.SectionKey key = new VmaRegionArena.SectionKey(
-                    unpackX(packed), unpackY(packed), unpackZ(packed));
+            int ox = unpackX(packed);
+            int oy = unpackY(packed);
+            int oz = unpackZ(packed);
+            VmaRegionArena.SectionKey key = new VmaRegionArena.SectionKey(ox, oy, oz);
+            int dist = computeNodeChebyshevDist(activeNodeKeys[i], ox, oy, oz, key, chebyshevDistFn);
             if (!ArenaEvictionHelper.shouldRetain(
-                    inFrustumFn.test(key), chebyshevDistFn.applyAsInt(key),
-                    maxFrustumDist, outOfFrustumRetentionDist)) {
+                    inFrustumFn.test(key), dist, maxFrustumDist, outOfFrustumRetentionDist)) {
                 count = appendEvictionSlot(count, activeSlots[i]);
             }
         }
@@ -1094,9 +1109,11 @@ final class ArenaResidentTracker {
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
             long packed = activePackedPosLod[i];
-            VmaRegionArena.SectionKey key = new VmaRegionArena.SectionKey(
-                    unpackX(packed), unpackY(packed), unpackZ(packed));
-            int dist = chebyshevDistFn.applyAsInt(key);
+            int ox = unpackX(packed);
+            int oy = unpackY(packed);
+            int oz = unpackZ(packed);
+            VmaRegionArena.SectionKey key = new VmaRegionArena.SectionKey(ox, oy, oz);
+            int dist = computeNodeChebyshevDist(activeNodeKeys[i], ox, oy, oz, key, chebyshevDistFn);
             if (dist > maxFrustumDist) {
                 count = appendEvictionSlot(count, activeSlots[i]);
                 continue;
@@ -1117,9 +1134,28 @@ final class ArenaResidentTracker {
         return count;
     }
 
+    private static int computeNodeChebyshevDist(
+            long nodeKey, int ox, int oy, int oz,
+            VmaRegionArena.SectionKey originKey,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn) {
+        int dist = chebyshevDistFn.applyAsInt(originKey);
+        int nodeShift = PackedNodeKey.nodeShift(nodeKey);
+        if (nodeShift <= 0) {
+            return dist;
+        }
+        int e = (1 << nodeShift) - 1;
+        int d10 = chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(ox + e, oy, oz));
+        int d01 = chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(ox, oy, oz + e));
+        int d11 = chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(ox + e, oy, oz + e));
+        return Math.min(Math.min(dist, d10), Math.min(d01, d11));
+    }
+
     int collectChunkColumnSlots(int chunkX, int chunkZ) {
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
+            if (PackedNodeKey.nodeShift(activeNodeKeys[i]) != 0) {
+                continue;
+            }
             long packed = activePackedPosLod[i];
             if (unpackX(packed) == chunkX && unpackZ(packed) == chunkZ) {
                 count = appendEvictionSlot(count, activeSlots[i]);

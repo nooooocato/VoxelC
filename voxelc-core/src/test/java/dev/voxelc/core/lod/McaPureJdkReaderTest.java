@@ -238,6 +238,88 @@ final class McaPureJdkReaderTest {
         assertTrue(node.macroCards16().length >= 4, "MC 26.3+ oak_fence entry must emit MacroCard16 proxies");
     }
 
+    @Test
+    void undergroundOmittedSkyLightDefaultsToZeroWhileOpenSkyAboveStaysLitAndCavesRemainIntact() throws Exception {
+        // Multi-section chunk:
+        //   Y=2 (underground cave, SkyLight omitted -> must default sky=0, caves preserved!)
+        //   Y=4 (surface with explicit SkyLight=0xFF -> sky=15)
+        //   Y=5 (open sky above explicit SkyLight, SkyLight omitted -> must default sky=15)
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+        out.writeByte(10);
+        out.writeUTF("");
+        writeIntTag(out, "DataVersion", 4189);
+        writeIntTag(out, "xPos", 0);
+        writeIntTag(out, "zPos", 0);
+        out.writeByte(9);
+        out.writeUTF("sections");
+        out.writeByte(10);
+        out.writeInt(3);
+
+        writeStoneFloorSection(out, 2, null);
+        byte[] fullSky = new byte[2048];
+        Arrays.fill(fullSky, (byte) 0xFF);
+        writeStoneFloorSection(out, 4, fullSky);
+        writeStoneFloorSection(out, 5, null);
+
+        out.writeByte(0); // end root
+        out.flush();
+
+        byte[] mca = assembleMca(new int[]{0}, new int[]{0}, new byte[][]{zlibCompress(baos.toByteArray())});
+        McaPureJdkDecoder.RegionBakeResult res = McaPureJdkDecoder.decodeRegionToLod1Pages(
+                0, 0, mca, sampleDictionary(), true);
+        assertEquals(3, res.stats().emittedLod1Sections(),
+                "Underground cave section must remain intact alongside surface and sky sections");
+        List<VclodV5Codec.PageNodeEntry> entries = res.lod1PagesByPageKey().get(VclodV5Codec.packPageKey(1, 0, 0));
+        assertEquals(3, entries.size());
+        VclodV5Codec.PageNodeEntry cave = entries.stream()
+                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 2).findFirst().orElseThrow();
+        VclodV5Codec.PageNodeEntry surface = entries.stream()
+                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 4).findFirst().orElseThrow();
+        VclodV5Codec.PageNodeEntry aboveSky = entries.stream()
+                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 5).findFirst().orElseThrow();
+        assertEquals(0, (cave.uniformLight() >>> 4) & 0xF,
+                "Underground section with omitted SkyLight below explicit SkyLight must bake with skyLight=0");
+        assertEquals(15, (surface.uniformLight() >>> 4) & 0xF, "Surface section must keep skyLight=15");
+        assertEquals(15, (aboveSky.uniformLight() >>> 4) & 0xF,
+                "Open-sky section above highest explicit SkyLight must default to skyLight=15");
+    }
+
+    private static void writeStoneFloorSection(DataOutputStream out, int sy, byte[] optionalSkyLight) throws IOException {
+        out.writeByte(1);
+        out.writeUTF("Y");
+        out.writeByte(sy);
+        out.writeByte(10);
+        out.writeUTF("block_states");
+        out.writeByte(9);
+        out.writeUTF("palette");
+        out.writeByte(10);
+        out.writeInt(2);
+        writeBlockPaletteEntry(out, "minecraft:air");
+        writeBlockPaletteEntry(out, "minecraft:stone");
+        long[] data = new long[256];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                set4Bit(data, (z << 4) | x, 1);
+                set4Bit(data, (1 << 8) | (z << 4) | x, 1);
+            }
+        }
+        out.writeByte(12);
+        out.writeUTF("data");
+        out.writeInt(data.length);
+        for (long l : data) {
+            out.writeLong(l);
+        }
+        out.writeByte(0); // end block_states
+        if (optionalSkyLight != null) {
+            out.writeByte(7);
+            out.writeUTF("SkyLight");
+            out.writeInt(optionalSkyLight.length);
+            out.write(optionalSkyLight);
+        }
+        out.writeByte(0); // end section
+    }
+
     private static void set4Bit(long[] data, int idx, int val) {
         int longIdx = idx >>> 4;
         int bitOff = (idx & 15) << 2;

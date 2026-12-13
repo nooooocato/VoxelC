@@ -364,7 +364,11 @@ public final class SectionVisibilityTraverser {
         int activeCount = arena.activePrimaryCount();
         int[] activeSlots = arena.activePrimarySlotsArray();
         long[] activePacked = arena.activePrimaryPackedPosLodArray();
+        long[] activeNodeKeys = arena.activePrimaryNodeKeysArray();
         for (int i = 0; i < activeCount; i++) {
+            if (PackedNodeKey.nodeShift(activeNodeKeys[i]) != 0) {
+                continue;
+            }
             long packed = activePacked[i];
             int lx = VmaRegionArena.unpackPackedX(packed) - winMinX;
             int ly = VmaRegionArena.unpackPackedY(packed) - winMinY;
@@ -575,15 +579,29 @@ public final class SectionVisibilityTraverser {
                 long packed = bPacked[i];
                 int lod = VmaRegionArena.unpackPackedLod(packed);
                 if (maskFarLod && lod > 0) continue;
-                int dx = VmaRegionArena.unpackPackedX(packed) - camSecX;
-                int dz = VmaRegionArena.unpackPackedZ(packed) - camSecZ;
-                int chebXz = Math.max(Math.abs(dx), Math.abs(dz));
+                int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
+                int ox = VmaRegionArena.unpackPackedX(packed);
+                int oz = VmaRegionArena.unpackPackedZ(packed);
+                int dx = ox - camSecX;
+                int dz = oz - camSecZ;
+                int chebXz;
+                if (nodeShift == 0) {
+                    chebXz = Math.max(Math.abs(dx), Math.abs(dz));
+                } else {
+                    int extMinus1 = (1 << nodeShift) - 1;
+                    int ndx = camSecX < ox ? (ox - camSecX)
+                            : (camSecX > ox + extMinus1 ? (camSecX - (ox + extMinus1)) : 0);
+                    int ndz = camSecZ < oz ? (oz - camSecZ)
+                            : (camSecZ > oz + extMinus1 ? (camSecZ - (oz + extMinus1)) : 0);
+                    chebXz = Math.max(ndx, ndz);
+                }
                 if (chebXz > maxInclusiveChebXz) continue;
                 if (lod == 0 && chebXz <= minExclusiveChebXz) continue;
                 int slot = bSlots[i];
-                if (!regOutsideBfs && chebXz <= WINDOW_RADIUS_XZ && slotEmittedStamp[slot] == stamp) continue;
+                if (!regOutsideBfs && nodeShift == 0 && chebXz <= WINDOW_RADIUS_XZ && slotEmittedStamp[slot] == stamp) {
+                    continue;
+                }
                 int sy = VmaRegionArena.unpackPackedY(packed);
-                int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
                 if (!fullyInside) {
                     if (nodeShift == 0) {
                         float fx = (float) dx, fy = (float) (sy - camSecY), fz = (float) dz;

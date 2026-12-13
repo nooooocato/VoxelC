@@ -134,4 +134,51 @@ class VmaRegionArenaGraceEvictionTest {
             assertTrue(arena.findSection(macroLod1Behind).isPresent());
         }
     }
+
+    @Test
+    void superNodeSurvivesOriginColumnEvictionAndStraddlingHorizonRetention() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            java.util.List<SectionKey> listenerEvictions = new java.util.ArrayList<>();
+            arena.setEvictionListener(listenerEvictions::add);
+
+            uploadDummySection(arena, new SectionKey(0, 0, 0), 10L);
+            long originSuperKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, 0, 0, 0);
+            long straddlingSuperKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, -24, 0, 0);
+            long outsideSuperKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, -40, 0, 0);
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(0, 0, 0), 10L, _ -> true, _ -> 0)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0).build());
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(-24, 0, 0), 10L, _ -> true, _ -> 9)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0).build());
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new SectionKey(-40, 0, 0), 10L, _ -> true, _ -> 25)
+                    .nodeShift(4).lodLevel(4)
+                    .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0).build());
+
+            // 1. evictChunkColumn(0, 0) must evict ONLY nodeShift==0 LOD 0, NEVER the LOD 4 super-node!
+            int colEvicted = arena.evictChunkColumn(0, 0);
+            assertEquals(1, colEvicted);
+            assertFalse(arena.containsSection(0, 0, 0));
+            assertTrue(arena.findNodeSlot(originSuperKey) >= 0,
+                    "evictChunkColumn(0,0) must never evict a nodeShift=4 super-node sharing origin (0,0)");
+
+            // 2. evictOutOfRetentionWithGrace(maxFrustum=15): [-24..-9] straddles within dist 9 <= 15 (keep!),
+            //    while [-40..-25] nearest corner is 25 > 15 (evict!).
+            listenerEvictions.clear();
+            arena.evictOutOfRetentionWithGrace(
+                    15, 15, 15, 10, 100L, 60L,
+                    _ -> true,
+                    k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())));
+            assertTrue(arena.findNodeSlot(straddlingSuperKey) >= 0,
+                    "Straddling LOD 4 super-node [-24..-9] (nearest dist 9 <= 15) must survive retention sweep");
+            assertEquals(-1, arena.findNodeSlot(outsideSuperKey),
+                    "Out-of-range LOD 4 super-node [-40..-25] (nearest dist 25 > 15) must be evicted");
+            assertTrue(listenerEvictions.isEmpty(),
+                    "Evicting nodeShift>0 super-nodes must not emit LOD 0 evictionListener callbacks");
+        }
+    }
 }

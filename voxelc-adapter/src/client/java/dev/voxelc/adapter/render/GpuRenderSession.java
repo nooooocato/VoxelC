@@ -473,6 +473,29 @@ public final class GpuRenderSession implements AutoCloseable {
         return closed ? 0 : sectionResidency.pumpFocalZoomRefinements(zoomScheduler, diskCache, frameIndex, maxStage1, maxStage2);
     }
 
+    int pumpRadialHorizon(
+            dev.voxelc.adapter.world.VclodRegionDiskCache diskCache,
+            float[] clipmapRingRadiiBlocks,
+            dev.voxelc.adapter.world.VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX,
+            double camZ,
+            int liveRdChunks,
+            int maxHorizonRadiusChunks,
+            int maxActiveLod,
+            long frameIndex,
+            int maxSwapsPerFrame) {
+        if (runtime == null || closed) {
+            return 0;
+        }
+        return sectionResidency.pumpRadialHorizon(
+                runtime, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
+                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod, frameIndex, maxSwapsPerFrame);
+    }
+
+    void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {
+        sectionResidency.onRadialLiveChunkUnloaded(chunkX, chunkZ);
+    }
+
     /**
      * Executes the full 11-pass compute pipeline, copies {@code overlayColor}/{@code overlayDepth}
      * into Renderpearl's resolve targets if needed, and draws the fullscreen resolve pass onto

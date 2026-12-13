@@ -1,8 +1,10 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.world.BackgroundSectionPacker;
+import dev.voxelc.adapter.world.RadialHorizonQuadtreeStreamer;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.adapter.world.VclodHorizonStreamer;
 import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
@@ -14,11 +16,13 @@ import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -43,6 +47,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private final SectionSortOrder sectionSortOrder = new SectionSortOrder();
     private final VanillaVisibilityBridge vanillaVisibilityBridge;
     private final GpuVisibilityFeedbackController gpuVisibilityFeedback = new GpuVisibilityFeedbackController();
+    private final RadialHorizonQuadtreeStreamer radialHorizonStreamer = new RadialHorizonQuadtreeStreamer();
     private final List<FocalZoomConeScheduler.CoarseTileEnvelope> zoomEnvelopeScratch = new ArrayList<>(64);
     private int[] compactDispatchSlots = new int[PrimId.MAX_RESIDENT_SECTIONS];
     private volatile ArenaEvictionListener arenaEvictionListener;
@@ -298,32 +303,58 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 int cx = PackedNodeKey.originSectionX(ck);
                 int cy = PackedNodeKey.originSectionY(ck);
                 int cz = PackedNodeKey.originSectionZ(ck);
-                VclodCodec.RegionEntry ramEntry = diskCache.findSectionInRam(
-                        VclodCodec.packV4SectionKey(cx, cy, cz), (byte) plan.targetLod());
-                if (ramEntry == null) {
-                    int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
-                    int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-                    if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                        diskCache.requestAsyncRegionLoad(rx, rz);
+                BackgroundSectionPacker.PackedSectionPayload packed = null;
+                if (plan.targetLod() >= 2) {
+                    int px = VclodV5Codec.pageCoordFromChunk(cx);
+                    int pz = VclodV5Codec.pageCoordFromChunk(cz);
+                    if (!diskCache.isSuperNodePageLoaded(plan.targetLod(), px, pz)) {
+                        diskCache.requestAsyncSuperNodePageLoad(plan.targetLod(), px, pz);
+                        allChildrenAvailable = false;
+                        break;
                     }
-                    allChildrenAvailable = false;
-                    break;
+                    List<VclodV5Codec.PageNodeEntry> pageEntries =
+                            diskCache.getSuperNodePageEntries(plan.targetLod(), px, pz);
+                    if (pageEntries != null) {
+                        for (VclodV5Codec.PageNodeEntry pe : pageEntries) {
+                            if (pe.nodeKey() == ck) {
+                                packed = BackgroundSectionPacker.packSuperNodeEntry(pe, diskCache.materialUvLookup());
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    VclodCodec.RegionEntry ramEntry = diskCache.findSectionInRam(
+                            VclodCodec.packV4SectionKey(cx, cy, cz), (byte) plan.targetLod());
+                    if (ramEntry == null) {
+                        int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
+                        int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
+                        if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                            diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                        }
+                        allChildrenAvailable = false;
+                        break;
+                    }
+                    packed = BackgroundSectionPacker.packVclodEntry(ramEntry, diskCache.materialUvLookup());
                 }
-                BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.packVclodEntry(ramEntry);
-                if (packed.voxelQuadCount() <= 0) {
+                if (packed == null || (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0)) {
                     continue;
                 }
-                ByteBuffer vqBuf = ByteBuffer.wrap(packed.voxelQuads());
+                ByteBuffer vqBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
+                ByteBuffer gqBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
                 ByteBuffer bpBuf = packed.biomePaletteBytes() > 0
-                        ? ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes()) : null;
+                        ? ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes()).order(ByteOrder.LITTLE_ENDIAN)
+                        : null;
                 readyChildren.add(SectionUploadPayload.builder(
                                 new VmaRegionArena.SectionKey(cx, cy, cz),
                                 frameIndex, _ -> true, _ -> 0)
                         .nodeShift(PackedNodeKey.nodeShift(ck))
                         .lodLevel(plan.targetLod())
                         .voxelQuads(vqBuf, packed.voxelQuadCount())
+                        .generalQuads(gqBuf, packed.generalQuadCount())
                         .biomePalette(bpBuf)
+                        .hasTranslucent(packed.hasTranslucent())
                         .visibilityMask(packed.visibilityMask())
+                        .stream1Bounds(packed.stream1Bounds())
                         .stream0Hints(packed.stream0Hints())
                         .build());
             }
@@ -338,6 +369,41 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             }
         }
         return committedSwaps;
+    }
+
+    /** Executes one bounded 360-degree radial super-node quadtree streaming step. */
+    int pumpRadialHorizon(
+            VmaVulkanRuntime runtime,
+            VclodRegionDiskCache diskCache,
+            float[] clipmapRingRadiiBlocks,
+            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX,
+            double camZ,
+            int liveRdChunks,
+            int maxHorizonRadiusChunks,
+            int maxActiveLod,
+            long frameIndex,
+            int maxSwapsPerFrame) {
+        if (arena == null || runtime == null || closed || diskCache == null) {
+            return 0;
+        }
+        arena.drainDeferredFrees(frameIndex);
+        long stagingWatermark = (long) (runtime.stagingSlabCapacityBytes() * 0.65);
+        long stagingBudget = Math.min(4L * 1024L * 1024L,
+                Math.max(0L, stagingWatermark - runtime.stagingSlabUsedBytes()));
+        int transitions = radialHorizonStreamer.pump(
+                arena, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
+                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
+                frameIndex, maxSwapsPerFrame, stagingBudget);
+        if (transitions > 0) {
+            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
+            sectionSortDirty = true;
+        }
+        return transitions;
+    }
+
+    void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {
+        radialHorizonStreamer.onLiveChunkUnloaded(chunkX, chunkZ);
     }
 
     boolean drainAndUploadSections(
@@ -493,6 +559,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     }
 
     void resetWorld() {
+        radialHorizonStreamer.onWorldReset();
         if (arena != null && !closed) {
             arena.reset();
             sectionSortDirty = true;

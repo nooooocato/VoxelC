@@ -48,6 +48,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private static final int RECORD_PREFIX_BYTES = 16;
 
     private static final LZ4Factory LZ4 = LZ4Factory.fastestInstance();
+    private static final LZ4Compressor HC_COMPRESSOR = LZ4.highCompressor(6);
+    private static final long COMPACT_MIN_DEAD_BYTES = 8L * 1024L * 1024L;
+    private static final long COMPACT_DEAD_PERCENT_THRESHOLD = 35L;
 
     /** Reusable mutable load outcome avoiding per-tile record allocations on hot Band-2 IO reads. */
     public static final class MutablePageLoadOutcome {
@@ -127,6 +130,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         final AtomicBoolean retired = new AtomicBoolean(false);
         volatile long retiredAtRenderEpoch = Long.MAX_VALUE;
         long writeCursor;
+        long liveBytes;
+        boolean deleteOnClose;
 
         MappedSegment(int segmentId, Path path, FileChannel channel, Arena arena, MemorySegment segment, long writeCursor) {
             this.segmentId = segmentId;
@@ -194,7 +199,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             }
         }
 
-        void put(long key, PageLocation val) {
+        PageLocation put(long key, PageLocation val) {
             if ((size + 1) * 2 >= keys.length) {
                 rehash(keys.length << 1);
             }
@@ -205,32 +210,52 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     keys[idx] = key;
                     values[idx] = val;
                     size++;
-                    return;
+                    return null;
                 }
                 if (k == key) {
+                    PageLocation prev = values[idx];
                     values[idx] = val;
-                    return;
+                    if (prev == null && val != null) {
+                        size++;
+                    }
+                    return prev;
                 }
                 idx = (idx + 1) & mask;
             }
         }
 
-        void removeIfMatch(long key, PageLocation expected) {
+        boolean removeIfMatch(long key, PageLocation expected) {
             int idx = mix(key) & mask;
             while (true) {
                 long k = keys[idx];
                 if (k == EMPTY_KEY) {
-                    return;
+                    return false;
                 }
                 if (k == key) {
                     if (values[idx] == expected) {
                         values[idx] = null;
                         size = Math.max(0, size - 1);
+                        return true;
                     }
-                    return;
+                    return false;
                 }
                 idx = (idx + 1) & mask;
             }
+        }
+
+        void forEachLive(EntryVisitor visitor) {
+            for (int i = 0; i < keys.length; i++) {
+                long k = keys[i];
+                PageLocation v = values[i];
+                if (k != EMPTY_KEY && v != null) {
+                    visitor.accept(k, v);
+                }
+            }
+        }
+
+        @FunctionalInterface
+        interface EntryVisitor {
+            void accept(long pageKey, PageLocation loc);
         }
 
         void clear() {
@@ -294,6 +319,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final ArrayDeque<MappedSegment> retiredAwaitingQuiescence = new ArrayDeque<>();
     private MappedSegment activeWriteSegment;
     private int nextSegmentId;
+    private long liveIndexedRecordBytes;
 
     private final AtomicLong renderEpoch = new AtomicLong(0L);
     private final AtomicLong acknowledgedRenderEpoch = new AtomicLong(0L);
@@ -303,6 +329,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final AtomicLong totalPagesHardDropped = new AtomicLong(0L);
     private final AtomicLong totalPagesSoftServedStale = new AtomicLong(0L);
     private final AtomicLong totalSegmentsUnmapped = new AtomicLong(0L);
+    private final AtomicLong totalCompactions = new AtomicLong(0L);
+    private final AtomicLong totalSegmentsDeleted = new AtomicLong(0L);
     private volatile boolean closed;
 
     public VclodPyramidDiskStore(Path storeDir, int expectedGeometryEpoch, long expectedOpticalPolicyHash)
@@ -389,13 +417,12 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 return 0;
             }
 
-            LZ4Compressor compressor = LZ4.fastCompressor();
-            int maxComp = compressor.maxCompressedLength(rawLen);
+            int maxComp = HC_COMPRESSOR.maxCompressedLength(rawLen);
             ensureCompressedCapacity(maxComp);
             compressedScratch.clear();
-            int compLen = compressor.compress(rawWrap, 0, rawLen, compressedScratch, 0, maxComp);
+            int compLen = HC_COMPRESSOR.compress(rawWrap, 0, rawLen, compressedScratch, 0, maxComp);
 
-            long totalRecordBytes = RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES + (long) compLen;
+            long totalRecordBytes = recordTotalBytes(compLen);
             if (activeWriteSegment == null
                     || activeWriteSegment.writeCursor + totalRecordBytes > activeWriteSegment.segment.byteSize()) {
                 openFreshSegment(Math.max(segmentSizeBytes, totalRecordBytes + 4096L));
@@ -414,7 +441,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             segView.put(compSlice);
 
             seg.writeCursor = recOff + totalRecordBytes;
-            directory.put(pageKey, new PageLocation(
+            indexPut(pageKey, new PageLocation(
                     seg, recOff, compLen, nodes.size(), crc32, geometryEpoch, opticalPolicyHash));
             totalPagesWritten.incrementAndGet();
             totalBytesWritten.addAndGet(totalRecordBytes);
@@ -447,6 +474,16 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             if (closed) {
                 return 0;
             }
+            long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+            PageLocation prev = directory.get(pageKey);
+            if (prev != null
+                    && prev.entryCount == hdr.entryCount()
+                    && prev.rawCrc32 == hdr.crc32()
+                    && prev.geometryEpoch == hdr.geometryEpoch()
+                    && prev.opticalPolicyHash == hdr.opticalPolicyHash()) {
+                totalPagesSkippedUnchanged.incrementAndGet();
+                return 0;
+            }
             long totalRecordBytes = RECORD_PREFIX_BYTES + (long) v5HeaderAndCompressedPayload.length;
             if (activeWriteSegment == null
                     || activeWriteSegment.writeCursor + totalRecordBytes > activeWriteSegment.segment.byteSize()) {
@@ -454,7 +491,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             }
             MappedSegment seg = activeWriteSegment;
             long recOff = seg.writeCursor;
-            long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
             ByteBuffer segView = seg.segment.asSlice(recOff, totalRecordBytes).asByteBuffer()
                     .order(ByteOrder.LITTLE_ENDIAN);
             segView.putInt(0, RECORD_MAGIC);
@@ -463,7 +499,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             segView.position(RECORD_PREFIX_BYTES);
             segView.put(v5HeaderAndCompressedPayload);
             seg.writeCursor = recOff + totalRecordBytes;
-            directory.put(pageKey, new PageLocation(
+            indexPut(pageKey, new PageLocation(
                     seg, recOff, compLen, hdr.entryCount(), hdr.crc32(),
                     hdr.geometryEpoch(), hdr.opticalPolicyHash()));
             totalPagesWritten.incrementAndGet();
@@ -528,7 +564,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 VclodV5Codec.parseAndValidateHeaderInto(
                         seg.wholeView, hdrOff, expectedGeometryEpoch, expectedOpticalPolicyHash, header);
                 if (header.status() == VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH) {
-                    directory.removeIfMatch(pageKey, loc);
+                    indexRemoveIfMatch(pageKey, loc);
                     totalPagesHardDropped.incrementAndGet();
                     out.set(header.status(), 0, 0, 0, 0);
                     return false;
@@ -554,7 +590,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 int actualCrc = VclodV5Codec.computeCrc32(
                         decompressedRawScratch, 0, actualRaw, decodedOffHeapScratch.reusableCrc32());
                 if (actualCrc != header.crc32()) {
-                    directory.removeIfMatch(pageKey, loc);
+                    indexRemoveIfMatch(pageKey, loc);
                     out.set(VclodV5Codec.HeaderStatus.INVALID_HEADER, 0, 0, 0, 0);
                     return false;
                 }
@@ -666,6 +702,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             long fenceEpoch = renderEpoch.get();
             int retiredCount = 0;
             for (MappedSegment seg : liveSegments) {
+                seg.liveBytes = 0L;
                 if (seg.retired.compareAndSet(false, true)) {
                     seg.retiredAtRenderEpoch = fenceEpoch;
                     retiredAwaitingQuiescence.addLast(seg);
@@ -675,6 +712,100 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             liveSegments.clear();
             activeWriteSegment = null;
             directory.clear();
+            liveIndexedRecordBytes = 0L;
+            return retiredCount;
+        }
+    }
+
+    /**
+     * Compacts fragmented append segments by raw FFM {@code memcpy} (zero re-compression) and
+     * retires superseded segments for quiesced Windows-11-safe deletion when dead bytes exceed
+     * policy thresholds (or unconditionally when {@code force} is {@code true}).
+     *
+     * @return number of superseded segments retired for deletion
+     */
+    public int compactIfFragmented() throws IOException {
+        return compactIfFragmented(false);
+    }
+
+    public int compactIfFragmented(boolean force) throws IOException {
+        synchronized (ioOwnerLock) {
+            if (closed || liveSegments.isEmpty()) {
+                return 0;
+            }
+            long totalWritten = 0L;
+            for (MappedSegment seg : liveSegments) {
+                totalWritten += seg.writeCursor;
+            }
+            long deadBytes = Math.max(0L, totalWritten - liveIndexedRecordBytes);
+            if (!force) {
+                boolean highDead = deadBytes >= COMPACT_MIN_DEAD_BYTES
+                        && deadBytes * 100L >= Math.max(1L, totalWritten) * COMPACT_DEAD_PERCENT_THRESHOLD;
+                boolean manySmall = liveSegments.size() >= 8
+                        && totalWritten < (long) (liveSegments.size() - 2) * (segmentSizeBytes >>> 1);
+                if (!highDead && !manySmall) {
+                    return 0;
+                }
+            }
+            List<MappedSegment> candidates = new ArrayList<>();
+            java.util.IdentityHashMap<MappedSegment, Boolean> candidateSet = new java.util.IdentityHashMap<>();
+            for (MappedSegment seg : liveSegments) {
+                long segDead = Math.max(0L, seg.writeCursor - seg.liveBytes);
+                boolean pick = seg.liveBytes <= 0L
+                        || force
+                        || (seg.writeCursor > 0L && segDead * 100L >= seg.writeCursor * 30L)
+                        || (liveSegments.size() >= 8 && seg.writeCursor < (segmentSizeBytes >>> 1));
+                if (pick) {
+                    candidates.add(seg);
+                    candidateSet.put(seg, Boolean.TRUE);
+                }
+            }
+            if (candidates.isEmpty()) {
+                return 0;
+            }
+            if (candidates.size() == 1 && candidates.getFirst().liveBytes == candidates.getFirst().writeCursor
+                    && candidates.getFirst().liveBytes > 0L) {
+                return 0;
+            }
+            record LiveCopyRef(long pageKey, PageLocation loc) {}
+            List<LiveCopyRef> toCopy = new ArrayList<>();
+            directory.forEachLive((pageKey, loc) -> {
+                if (candidateSet.containsKey(loc.segment)) {
+                    toCopy.add(new LiveCopyRef(pageKey, loc));
+                }
+            });
+            if (activeWriteSegment != null && candidateSet.containsKey(activeWriteSegment)) {
+                activeWriteSegment = null;
+            }
+            for (LiveCopyRef ref : toCopy) {
+                PageLocation oldLoc = ref.loc();
+                long recBytes = recordTotalBytes(oldLoc.compressedLen);
+                if (activeWriteSegment == null
+                        || activeWriteSegment.writeCursor + recBytes > activeWriteSegment.segment.byteSize()) {
+                    openFreshSegment(Math.max(segmentSizeBytes, recBytes + 4096L));
+                }
+                MappedSegment dst = activeWriteSegment;
+                long dstOff = dst.writeCursor;
+                MemorySegment.copy(oldLoc.segment.segment, oldLoc.recordOffset, dst.segment, dstOff, recBytes);
+                dst.writeCursor = dstOff + recBytes;
+                indexPut(ref.pageKey(), new PageLocation(
+                        dst, dstOff, oldLoc.compressedLen, oldLoc.entryCount, oldLoc.rawCrc32,
+                        oldLoc.geometryEpoch, oldLoc.opticalPolicyHash));
+            }
+            long fenceEpoch = renderEpoch.get();
+            int retiredCount = 0;
+            liveSegments.removeIf(candidateSet::containsKey);
+            for (MappedSegment oldSeg : candidates) {
+                oldSeg.deleteOnClose = true;
+                if (oldSeg.retired.compareAndSet(false, true)) {
+                    oldSeg.retiredAtRenderEpoch = fenceEpoch;
+                    retiredAwaitingQuiescence.addLast(oldSeg);
+                    retiredCount++;
+                }
+            }
+            if (retiredCount > 0) {
+                totalCompactions.incrementAndGet();
+            }
             return retiredCount;
         }
     }
@@ -719,7 +850,31 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     public long totalPagesHardDropped() { return totalPagesHardDropped.get(); }
     public long totalPagesSoftServedStale() { return totalPagesSoftServedStale.get(); }
     public long totalSegmentsUnmapped() { return totalSegmentsUnmapped.get(); }
+    public long totalCompactions() { return totalCompactions.get(); }
+    public long totalSegmentsDeleted() { return totalSegmentsDeleted.get(); }
     public int indexedPageCount() { return directory.size(); }
+
+    public long liveIndexedRecordBytes() {
+        synchronized (ioOwnerLock) {
+            return liveIndexedRecordBytes;
+        }
+    }
+
+    public long totalWrittenRecordBytes() {
+        synchronized (ioOwnerLock) {
+            long sum = 0L;
+            for (MappedSegment seg : liveSegments) {
+                sum += seg.writeCursor;
+            }
+            return sum;
+        }
+    }
+
+    public int liveSegmentCount() {
+        synchronized (ioOwnerLock) {
+            return liveSegments.size();
+        }
+    }
 
     /** Returns the compressed payload byte size of indexed page {@code (lodLevel, pageX, pageZ)}, or {@code 0}. */
     public int pageCompressedBytes(int lodLevel, int pageX, int pageZ) {
@@ -769,7 +924,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             List<Path> segFiles = stream
                     .filter(p -> p.getFileName().toString().startsWith("pack_")
                             && p.getFileName().toString().endsWith(".vclod5"))
-                    .sorted()
+                    .sorted(java.util.Comparator.comparingInt(
+                            p -> parseSegmentIdFromFileName(p.getFileName().toString(), Integer.MAX_VALUE)))
                     .toList();
             for (Path p : segFiles) {
                 int parsedId = parseSegmentIdFromFileName(p.getFileName().toString(), nextSegmentId);
@@ -841,12 +997,38 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     .asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
             VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
                     hdrView, 0, expectedGeometryEpoch, expectedOpticalPolicyHash);
-            directory.put(pageKey, new PageLocation(
+            indexPut(pageKey, new PageLocation(
                     ms, off, compLen, parsed.entryCount(), parsed.crc32(),
                     parsed.geometryEpoch(), parsed.opticalPolicyHash()));
             off += recSize;
         }
         ms.writeCursor = off;
+    }
+
+    private static long recordTotalBytes(int compLen) {
+        return RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES + (long) compLen;
+    }
+
+    private void indexPut(long pageKey, PageLocation next) {
+        PageLocation prev = directory.put(pageKey, next);
+        if (prev != null && prev.segment != null) {
+            long prevBytes = recordTotalBytes(prev.compressedLen);
+            prev.segment.liveBytes = Math.max(0L, prev.segment.liveBytes - prevBytes);
+            liveIndexedRecordBytes = Math.max(0L, liveIndexedRecordBytes - prevBytes);
+        }
+        if (next != null && next.segment != null) {
+            long nextBytes = recordTotalBytes(next.compressedLen);
+            next.segment.liveBytes += nextBytes;
+            liveIndexedRecordBytes += nextBytes;
+        }
+    }
+
+    private void indexRemoveIfMatch(long pageKey, PageLocation expected) {
+        if (directory.removeIfMatch(pageKey, expected) && expected != null && expected.segment != null) {
+            long prevBytes = recordTotalBytes(expected.compressedLen);
+            expected.segment.liveBytes = Math.max(0L, expected.segment.liveBytes - prevBytes);
+            liveIndexedRecordBytes = Math.max(0L, liveIndexedRecordBytes - prevBytes);
+        }
     }
 
     private void openFreshSegment(long sizeBytes) throws IOException {
@@ -867,10 +1049,30 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 seg.arena.close();
             }
         } finally {
+            boolean shouldDelete = seg.deleteOnClose || seg.writeCursor <= 0L;
+            try {
+                if (!shouldDelete && seg.channel.isOpen()) {
+                    long fileSize = seg.channel.size();
+                    if (seg.writeCursor < fileSize) {
+                        seg.channel.truncate(seg.writeCursor);
+                    }
+                }
+            } catch (IOException _) {
+                // Best-effort tail truncation after unmap.
+            }
             try {
                 seg.channel.close();
             } catch (IOException _) {
                 // Best-effort close after unmap
+            }
+            if (shouldDelete) {
+                try {
+                    if (Files.deleteIfExists(seg.path)) {
+                        totalSegmentsDeleted.incrementAndGet();
+                    }
+                } catch (IOException _) {
+                    // Best-effort deletion of compacted/empty segment.
+                }
             }
         }
     }

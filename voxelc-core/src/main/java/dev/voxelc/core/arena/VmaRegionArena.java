@@ -1556,10 +1556,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return slot >= 0 && evictSlotInternal(slot, null, false) >= 0;
     }
 
+    /** Evicts a single resident node (any {@code nodeShift = 0..4}) by its packed {@link PackedNodeKey}. */
+    public boolean evictNode(long nodeKey) {
+        int slot = tracker.findNodeSlot(nodeKey);
+        return slot >= 0 && evictSlotInternal(slot, null, false) >= 0;
+    }
+
     private int evictSlotInternal(int primarySlot, EvictionPoolKind measuredPool, boolean immediateColdReclaim) {
         if (!tracker.isActive(primarySlot)) {
             return -1;
         }
+        long evictedNodeKey = tracker.nodeKeyAtSlot(primarySlot);
         int sx = tracker.sectionX(primarySlot);
         int sy = tracker.sectionY(primarySlot);
         int sz = tracker.sectionZ(primarySlot);
@@ -1615,7 +1622,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     currentFrameIndex);
         }
         java.util.function.Consumer<SectionKey> listener = evictionListener;
-        if (listener != null) {
+        if (listener != null && PackedNodeKey.nodeShift(evictedNodeKey) == 0) {
             listener.accept(new SectionKey(sx, sy, sz));
         }
         return measured;
@@ -1678,6 +1685,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public int[] activePrimarySlotsArray() { return tracker.activeSlotsArray(); }
     /** @return dense array of packed {@code (sx, sy, sz, lod)} words aligned 1:1 with {@link #activePrimarySlotsArray()}. */
     public long[] activePrimaryPackedPosLodArray() { return tracker.activePackedPosLodArray(); }
+    /** @return dense array of packed {@link PackedNodeKey} words aligned 1:1 with {@link #activePrimarySlotsArray()}. */
+    public long[] activePrimaryNodeKeysArray() { return tracker.activeNodeKeysArray(); }
     public static int unpackPackedX(long packedPosLod) { return ArenaResidentTracker.unpackX(packedPosLod); }
     public static int unpackPackedY(long packedPosLod) { return ArenaResidentTracker.unpackY(packedPosLod); }
     public static int unpackPackedZ(long packedPosLod) { return ArenaResidentTracker.unpackZ(packedPosLod); }

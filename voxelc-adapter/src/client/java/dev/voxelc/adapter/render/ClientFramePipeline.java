@@ -744,15 +744,33 @@ public final class ClientFramePipeline implements AutoCloseable {
                         inRangeDirtyNow,
                         nearRingPending,
                         pressureEvictedNow));
+                boolean useRadialQuadtree = gpuSession.isArenaReady()
+                        && !diffCompare
+                        && vclodDiskCache.hasAnyKnownPyramidPages();
+                int radialTransitions = 0;
+                if (useRadialQuadtree) {
+                    int maxActiveLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
+                            controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
+                    int maxRadialSwaps = gpuSession.isHorizonArenaAdmissionPaused()
+                            ? 8
+                            : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT ? 16 : 8);
+                    radialTransitions = gpuSession.pumpRadialHorizon(
+                            vclodDiskCache,
+                            clipmapRingRadiiScratch,
+                            (cx, cz) -> mc.level.getChunkSource().getChunk(
+                                    cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) != null,
+                            camFrame.camPosX(), camFrame.camPosZ(),
+                            liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps);
+                }
                 // During cold world join, pre-seed cached LOD placeholders inside live RD BEFORE pumping
                 // slow LOD 0 snapshots so cached terrain paints immediately like a placeholder payload.
-                if (shouldRunHorizon && interiorSeedPending) {
+                if (!useRadialQuadtree && shouldRunHorizon && interiorSeedPending) {
                     pumpHorizonStreamingStep(
                             mc, camFrame, camCx, camCz, liveRdChunks, horizonMaxDist,
                             horizonBudget, allowBackfill360, horizonPoolUtil);
                 }
                 if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
-                    int snapshotCap = interiorSeedPending
+                    int snapshotCap = (!useRadialQuadtree && interiorSeedPending)
                             ? (CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME / 2)
                             : CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME;
                     streamDriver.pumpMainThreadSnapshots(
@@ -762,14 +780,22 @@ public final class ClientFramePipeline implements AutoCloseable {
                             gpuSession.registrySync().macroMaskRegistry(), assetContext,
                             snapshotCap);
                 }
-                if (shouldRunHorizon && !interiorSeedPending) {
+                if (!useRadialQuadtree && shouldRunHorizon && !interiorSeedPending) {
                     pumpHorizonStreamingStep(
                             mc, camFrame, camCx, camCz, liveRdChunks, horizonMaxDist,
                             horizonBudget, allowBackfill360, horizonPoolUtil);
                 }
-            }
-            if (gpuSession.isArenaReady()) {
-                boolean uploaded = gpuSession.drainAndUploadSections(terrainCoordinator, currentUploadBudget(), frameContext);
+                if (gpuSession.isArenaReady()) {
+                    boolean uploaded = gpuSession.drainAndUploadSections(
+                            terrainCoordinator, currentUploadBudget(), frameContext);
+                    frameContext.markSectionsUploaded(uploaded || radialTransitions > 0);
+                    frameContext.markSectionsDrained();
+                    residentSections = gpuSession.residentSections();
+                    allocatedQuadSlots = gpuSession.allocatedQuadSlots();
+                }
+            } else if (gpuSession.isArenaReady()) {
+                boolean uploaded = gpuSession.drainAndUploadSections(
+                        terrainCoordinator, currentUploadBudget(), frameContext);
                 frameContext.markSectionsUploaded(uploaded);
                 frameContext.markSectionsDrained();
                 residentSections = gpuSession.residentSections();
@@ -1403,14 +1429,25 @@ public final class ClientFramePipeline implements AutoCloseable {
                 : (cam != null ? cam.camPosZ() : (chunk.getPos().z() * 16.0));
         boolean horizonEnabled = controller.viewMode().isEnabled()
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
+        int activeMaxLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
+                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
+        int effectiveUnloadMaxLod = vclodDiskCache.hasAnyKnownPyramidPages()
+                ? Math.min(1, activeMaxLod)
+                : activeMaxLod;
+        double r1Chunks = Math.max(16.0, gpuSession.clipmapLodManager().ringOuterRadiusBlocks(1) / 16.0);
+        int unloadHorizonCap = vclodDiskCache.hasAnyKnownPyramidPages()
+                ? (int) Math.ceil(r1Chunks)
+                : dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config());
         horizonStreamer.onLiveChunkUnloading(
                 level, chunk, horizonEnabled, camX, camY, camZ,
-                dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()),
-                gpuSession.clipmapLodManager().policyTable().clampActiveLod(
-                        controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD)),
+                unloadHorizonCap,
+                effectiveUnloadMaxLod,
                 gpuSession.clipmapLodManager(), streamDriver, terrainCoordinator, sectionCompileHooks,
                 horizonResidentPredicate,
                 assetContext, vclodDiskCache, hardEvictor);
+        if (chunk != null) {
+            gpuSession.onRadialLiveChunkUnloaded(chunk.getPos().x(), chunk.getPos().z());
+        }
         residentSections = gpuSession.residentSections();
     }
 

@@ -170,4 +170,69 @@ final class VclodMmapQuiescenceTest {
             assertTrue(s2.hasPage(1, 0, 0), "Higher segment rollover must never overwrite pack_0001.vclod5");
         }
     }
+
+    @Test
+    void compactsDeadSegmentsDeletesRetiredFilesAndTruncatesTailOnClose(@TempDir Path tempDir) throws Exception {
+        Path compactDir = tempDir.resolve("compact_test");
+        long liveBytesExpected;
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                compactDir, 64L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1234L)) {
+            store.advanceRenderEpoch(5L);
+            // Overwrite the same 2 pages with distinct content across multiple 64 KiB segments so older segments die.
+            for (int version = 0; version < 220; version++) {
+                List<VclodV5Codec.PageNodeEntry> nodes = samplePageNodesWithTag(0, 0, version);
+                assertTrue(store.writePage(1, 0, 0, 0, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
+            }
+            assertTrue(store.liveSegmentCount() >= 2, "Repeated overwrites must spill across multiple segments");
+            assertTrue(store.totalWrittenRecordBytes() > store.liveIndexedRecordBytes() * 4L);
+
+            int retired = store.compactIfFragmented(true);
+            assertTrue(retired >= 2, "Compaction must retire fragmented/dead segments");
+            assertEquals(1L, store.totalCompactions());
+            // Quiescence fence clears -> dead segments unmapped and deleted from disk!
+            store.acknowledgeRenderEpoch(5L);
+            assertEquals(retired, store.reclaimQuiescedSegmentsOnIoThread());
+            assertTrue(store.totalSegmentsDeleted() >= retired,
+                    "Retired compacted segments must be deleted after quiescence");
+            assertEquals(1, store.liveSegmentCount());
+            assertEquals(store.liveIndexedRecordBytes(), store.totalWrittenRecordBytes(),
+                    "Compacted store must have 0 dead record bytes");
+            liveBytesExpected = store.liveIndexedRecordBytes();
+
+            VclodPyramidDiskStore.PageLoadOutcome ok = store.loadPageIntoOffHeapScratch(
+                    1, 0, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertTrue(ok.hit() && ok.entryCount() == 1, "Live page must remain readable after compaction");
+        }
+        // After close, surviving pack file must be truncated strictly to writeCursor (0 tail slack) and reopen cleanly.
+        List<Path> remainingPacks;
+        try (var stream = java.nio.file.Files.list(compactDir)) {
+            remainingPacks = stream.filter(p -> p.getFileName().toString().endsWith(".vclod5")).toList();
+        }
+        assertEquals(1, remainingPacks.size(), "Only the compacted segment must remain on disk");
+        assertEquals(liveBytesExpected, java.nio.file.Files.size(remainingPacks.getFirst()),
+                "Closed segment must be truncated to exact writeCursor (0 pre-allocated tail slack)");
+
+        try (VclodPyramidDiskStore reopened = new VclodPyramidDiskStore(
+                compactDir, 64L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0x1234L)) {
+            assertTrue(reopened.hasPage(1, 0, 0));
+            assertEquals(liveBytesExpected, reopened.liveIndexedRecordBytes());
+            VclodPyramidDiskStore.PageLoadOutcome ok = reopened.loadPageIntoOffHeapScratch(
+                    1, 0, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+            assertTrue(ok.hit() && ok.entryCount() == 1);
+        }
+    }
+
+    private static List<VclodV5Codec.PageNodeEntry> samplePageNodesWithTag(int pageX, int pageZ, int tag) {
+        int sx = pageX * 16;
+        int sz = pageZ * 16;
+        long nk = PackedNodeKey.fromSection(0, sx, 4, sz);
+        int[] vq = new int[400]; // 200 quads -> ~1.6 KiB raw per version so 220 versions span multiple 64 KiB segments
+        for (int i = 0; i < 200; i++) {
+            vq[i * 2] = QuadData.packWord0Raw((i + tag) & 15, (i >>> 4) & 15, (tag >>> 2) & 15, 1, 1, i % 6, 0xF0, true);
+            vq[i * 2 + 1] = QuadData.packWord1Raw(1 + ((i + tag) & 63), false, false, 0, 0, 1);
+        }
+        return List.of(new VclodV5Codec.PageNodeEntry(
+                nk, (byte) 1, (byte) 0x55, (byte) 0xF0, SectionVisibilityBuilder.ALL_VISIBLE,
+                (short) 64, (short) 80, vq, new int[0], new int[]{0xFFFFFFFF}));
+    }
 }

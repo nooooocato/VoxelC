@@ -789,4 +789,86 @@ final class VclodRegionDiskCacheTest {
                     "Requested coarse LOD 4 must NOT be hijacked to LOD 2 just because LOD 2 has more vertical sy slices");
         }
     }
+
+    @Test
+    void superNodePageCacheLoadsCanonicalShiftNodesWithoutSlicingNotifiesAndPacksLod2MacroCards(
+            @TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_supernode_cache__minecraft:overworld";
+        Path scopeDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId));
+        Path pyramidDir = scopeDir.resolve("pyramid_v5");
+
+        int[] sampleQuads = {
+                (2 << 20) | (3 << 16) | (3 << 12),
+                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+        };
+        int[] sampleCards = {
+                dev.voxelc.core.lod.MacroCard16.packW0(4, 4, 4, 0, 0),
+                dev.voxelc.core.lod.MacroCard16.packW1(8, 8, 2, 1, true, false),
+                dev.voxelc.core.lod.MacroCard16.packW2(0xFFFFFF, 0xFF),
+                dev.voxelc.core.lod.MacroCard16.packW3(15, 0, 0, 0, 0,
+                        dev.voxelc.core.lod.MacroCard16.PRIO_P1_FENCE_GRATE, 0, false, false, 1)
+        };
+        int[] pal = {0xFFFFFFFF};
+
+        try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
+                pyramidDir, 128L * 1024L,
+                dev.voxelc.core.lod.VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> nodes = new java.util.ArrayList<>();
+            for (int cx = 0; cx < 4; cx++) {
+                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, 0);
+                nodes.add(new dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry(
+                        nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                        (short) 64, (short) 79, sampleQuads, cx == 0 ? sampleCards : new int[0], pal));
+            }
+            assertEquals(4, seedStore.seedLod1PageAndRollupParents(
+                    0, 0, 0, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP));
+        }
+
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            cache.switchWorldScope(scopeId);
+            long[] coords = cache.knownPyramidPageCoordsSnapshot();
+            assertEquals(1, coords.length);
+            assertEquals(VclodRegionDiskCache.packRegionKey(0, 0), coords[0]);
+            for (int lod = 1; lod <= 4; lod++) {
+                assertTrue(cache.hasPyramidPage(lod, 0, 0), "Expected pyramid page at LOD " + lod);
+            }
+            assertFalse(cache.isSuperNodePageLoaded(4, 0, 0));
+            assertNull(cache.getSuperNodePageEntries(4, 0, 0));
+
+            assertTrue(cache.requestAsyncSuperNodePageLoad(4, 0, 0));
+            long deadline = System.nanoTime() + 2_000_000_000L;
+            while (!cache.isSuperNodePageLoaded(4, 0, 0) && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertTrue(cache.isSuperNodePageLoaded(4, 0, 0), "Async LOD 4 super-node page must finish loading");
+            assertFalse(cache.isRegionLoadedInRam(0, 0),
+                    "Loading LOD 4 super-node page must NOT trigger full LOD 1 region RAM decode");
+
+            List<Long> notified = new java.util.ArrayList<>();
+            assertTrue(cache.drainRecentlyLoadedSuperNodePages(notified::add) >= 1);
+            assertTrue(notified.contains(dev.voxelc.core.lod.VclodV5Codec.packPageKey(4, 0, 0)));
+
+            List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> lod4Entries = cache.getSuperNodePageEntries(4, 0, 0);
+            assertNotNull(lod4Entries);
+            assertFalse(lod4Entries.isEmpty());
+            for (var e : lod4Entries) {
+                assertEquals(4, e.lodLevel());
+                assertEquals(4, dev.voxelc.core.layout.PackedNodeKey.nodeShift(e.nodeKey()));
+            }
+
+            List<dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry> lod2Entries = cache.loadSuperNodePageSync(2, 0, 0);
+            assertFalse(lod2Entries.isEmpty());
+            boolean anyLod2CardPacked = false;
+            for (var e : lod2Entries) {
+                assertEquals(2, e.lodLevel());
+                assertEquals(2, dev.voxelc.core.layout.PackedNodeKey.nodeShift(e.nodeKey()));
+                var packed = BackgroundSectionPacker.packSuperNodeEntry(e, null);
+                assertTrue(packed.voxelQuadCount() > 0 || packed.generalQuadCount() > 0);
+                if (packed.generalQuadCount() > 0) {
+                    anyLod2CardPacked = true;
+                }
+            }
+            assertTrue(anyLod2CardPacked, "LOD 2 super-node entry must retain & pack MacroCard16 Stream-1 proxies");
+        }
+    }
 }

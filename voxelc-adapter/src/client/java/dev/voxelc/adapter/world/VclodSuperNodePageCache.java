@@ -1,0 +1,142 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.MacroCard16;
+import dev.voxelc.core.lod.VclodV5Codec;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Tier-separated off-heap-to-RAM decoder and bounded cache manager for canonical {@code nodeShift > 0}
+ * {@code LOD 2..4} super-node pages ({@code 64 m / 128 m / 256 m}).
+ *
+ * <p>Decodes a single {@code (lod, pageX, pageZ)} page directly without touching {@code LOD 1} and
+ * without slicing super-nodes into {@code 16 m} chunks.
+ */
+final class VclodSuperNodePageCache {
+
+    /** Maximum cached {@code LOD 2..4} super-node pages per scope (~30-40 MiB at 512c horizon). */
+    static final int MAX_CACHED_PAGES = 2048;
+
+    private VclodSuperNodePageCache() {
+    }
+
+    static List<VclodV5Codec.PageNodeEntry> loadPage(
+            VclodRegionScopeState scope,
+            VclodPyramidDiskStore store,
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            Object pyramidScratchLock,
+            VclodPyramidDiskStore.MutablePageLoadOutcome reusableOutcome,
+            int camChunkX,
+            int camChunkZ) {
+        if (scope == null || store == null || lodLevel < 2 || lodLevel > 4) {
+            return List.of();
+        }
+        long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+        List<VclodV5Codec.PageNodeEntry> existing = scope.superNodePages.get(pageKey);
+        if (existing != null) {
+            return existing;
+        }
+        List<VclodV5Codec.PageNodeEntry> decoded = List.of();
+        if (store.hasPage(lodLevel, pageX, pageZ)) {
+            synchronized (pyramidScratchLock) {
+                if (store.loadPageIntoOffHeapScratch(
+                        lodLevel, pageX, pageZ, scope.idResolver, null, reusableOutcome)
+                        && reusableOutcome.hit()) {
+                    decoded = extractCanonicalSuperNodes(store.offHeapScratch(), lodLevel);
+                }
+            }
+        }
+        List<VclodV5Codec.PageNodeEntry> published = decoded.isEmpty() ? List.of() : List.copyOf(decoded);
+        scope.superNodePages.put(pageKey, published);
+        trimIfNeeded(scope, pageKey, camChunkX, camChunkZ);
+        return published;
+    }
+
+    private static List<VclodV5Codec.PageNodeEntry> extractCanonicalSuperNodes(
+            VclodV5Codec.OffHeapPageDecodeScratch scratch, int targetLod) {
+        int entryCount = scratch.decodedEntryCount();
+        if (entryCount <= 0) {
+            return List.of();
+        }
+        int bpCount = scratch.biomePaletteCount();
+        int[] sharedPalette;
+        if (bpCount <= 0) {
+            sharedPalette = new int[]{0xFFFFFFFF};
+        } else {
+            sharedPalette = new int[bpCount];
+            ByteBuffer bpBuf = scratch.biomePaletteBuffer();
+            for (int b = 0; b < bpCount; b++) {
+                sharedPalette[b] = bpBuf.getInt(b * Integer.BYTES);
+            }
+        }
+        ByteBuffer vqBuf = scratch.voxelQuadBuffer();
+        ByteBuffer mcBuf = scratch.macroCardBuffer();
+        List<VclodV5Codec.PageNodeEntry> out = new ArrayList<>(entryCount);
+        for (int i = 0; i < entryCount; i++) {
+            long nk = scratch.entryNodeKey(i);
+            if (PackedNodeKey.nodeShift(nk) <= 0) {
+                continue;
+            }
+            int vqCount = scratch.entryVoxelQuadCount(i);
+            int mcCount = scratch.entryGeneralQuadCount(i);
+            if (vqCount <= 0 && mcCount <= 0) {
+                continue;
+            }
+            int[] vq = new int[vqCount * 2];
+            int vOff = scratch.entryVoxelByteOffset(i);
+            for (int q = 0; q < vq.length; q++) {
+                vq[q] = vqBuf.getInt(vOff + q * Integer.BYTES);
+            }
+            int[] mc4 = mcCount > 0 ? new int[mcCount * MacroCard16.INT_STRIDE] : new int[0];
+            if (mcCount > 0) {
+                int mcOff = scratch.entryMacroCardByteOffset(i);
+                for (int c = 0; c < mc4.length; c++) {
+                    mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
+                }
+            }
+            byte lod = (byte) Math.clamp(scratch.entryLod(i) > 0 ? scratch.entryLod(i) : targetLod, 2, 4);
+            out.add(new VclodV5Codec.PageNodeEntry(
+                    nk,
+                    lod,
+                    (byte) scratch.entryFullOpaque8(i),
+                    scratch.entryUniformLight(i),
+                    scratch.entryVisibilityMask(i),
+                    (short) scratch.entryMinY(i),
+                    (short) scratch.entryMaxY(i),
+                    vq,
+                    mc4,
+                    sharedPalette));
+        }
+        return out;
+    }
+
+    private static void trimIfNeeded(VclodRegionScopeState scope, long keepPageKey, int camChunkX, int camChunkZ) {
+        int excess = scope.superNodePages.size() - MAX_CACHED_PAGES;
+        if (excess <= 0) {
+            return;
+        }
+        int camPx = VclodV5Codec.pageCoordFromChunk(camChunkX);
+        int camPz = VclodV5Codec.pageCoordFromChunk(camChunkZ);
+        List<Long> keys = new ArrayList<>(scope.superNodePages.keySet());
+        keys.sort((a, b) -> {
+            int da = Math.max(
+                    Math.abs(VclodV5Codec.unpackPageX(a) - camPx),
+                    Math.abs(VclodV5Codec.unpackPageZ(a) - camPz));
+            int db = Math.max(
+                    Math.abs(VclodV5Codec.unpackPageX(b) - camPx),
+                    Math.abs(VclodV5Codec.unpackPageZ(b) - camPz));
+            return Integer.compare(db, da);
+        });
+        int toEvict = Math.min(keys.size(), Math.max(excess, 64));
+        for (int i = 0; i < toEvict && scope.superNodePages.size() > MAX_CACHED_PAGES; i++) {
+            long victim = keys.get(i);
+            if (victim != keepPageKey) {
+                scope.superNodePages.remove(victim);
+            }
+        }
+    }
+}

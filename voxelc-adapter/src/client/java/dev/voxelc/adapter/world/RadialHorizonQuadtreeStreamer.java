@@ -1,0 +1,1016 @@
+package dev.voxelc.adapter.world;
+
+import dev.voxelc.core.arena.ArenaRegionBuckets;
+import dev.voxelc.core.arena.SectionUploadPayload;
+import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 360-degree Euclidean center-outward quadtree horizon streamer backed by true GPU super-nodes
+ * ({@code nodeShift = 2..4} for {@code LOD 2..4}) and {@code 1×1}-chunk {@code LOD 1} columns
+ * ({@code nodeShift = 0}).
+ *
+ * <p>Lifecycle per frame:
+ * <ol>
+ *   <li><b>Phase 0 (Symmetric Outer Unload)</b>: retires any {@code 256 m} root page whose nearest
+ *       Euclidean distance exceeds {@code R_max + 3 chunks} (zero view-cone bias, turning head
+ *       unloads 0 tiles);</li>
+ *   <li><b>Phase C (Radial Coarsening)</b>: merges outer tiles past {@code R_{k-1} + 32 m} back
+ *       into coarser super-nodes via atomic {@link VmaRegionArena#commitNodeSwap} (never coarsening
+ *       over live Vanilla chunks or resident {@code LOD 0} sections);</li>
+ *   <li><b>Phase A (Coarse-First Skeleton Fill)</b>: populates uncovered known {@code 256 m} pages
+ *       within {@code R_max} center-outward at {@code LOD 4} first so the full circular horizon
+ *       appears immediately;</li>
+ *   <li><b>Phase B (Center-Outward Concentric Refinement)</b>: refines {@code LOD 4 -> 3 -> 2 -> 1}
+ *       strictly by ascending Euclidean distance via atomic {@code commitNodeSwap}, guaranteeing
+ *       zero spatial double-coverage and zero {@code LOD 0}/super-node Z-fighting.</li>
+ * </ol>
+ */
+public final class RadialHorizonQuadtreeStreamer {
+
+    /** Symmetric ring coarsening hysteresis ({@code 32 m = 2} chunks) preventing boundary ping-pong. */
+    public static final double COARSEN_HYSTERESIS_METERS = 32.0;
+    /** Extra circular unload margin beyond {@code maxHorizonRadiusChunks} ({@code 3} chunks = {@code 48 m}). */
+    public static final int UNLOAD_MARGIN_CHUNKS = 3;
+    /** Soft Render-Thread frame budget ({@code 0.50 ms}) once at least one swap committed. */
+    private static final long SOFT_TIME_BUDGET_NANOS = 500_000L;
+    /** Maximum concurrent cold disk loads queued per frame so {@code LoadDeque} stays responsive. */
+    private static final int MAX_ASYNC_LOADS_PER_FRAME = 16;
+    private static final long[] EMPTY_LONGS = new long[0];
+    private static final SectionUploadPayload[] EMPTY_PAYLOADS = new SectionUploadPayload[0];
+
+    private enum TileState {
+        UNLOADED,
+        RESIDENT_SUPER,
+        RESIDENT_LOD1,
+        EMPTY,
+        SPLIT
+    }
+
+    private static final class TileNode {
+        final int pageX;
+        final int pageZ;
+        final int level; // 4, 3, or 2 (level 2 transitions between RESIDENT_SUPER and RESIDENT_LOD1)
+        final int tx;
+        final int tz;
+        TileState state = TileState.UNLOADED;
+        long[] residentNodeKeys = EMPTY_LONGS;
+        TileNode[] children;
+        boolean needsLod1Reconcile;
+
+        TileNode(int pageX, int pageZ, int level, int tx, int tz) {
+            this.pageX = pageX;
+            this.pageZ = pageZ;
+            this.level = level;
+            this.tx = tx;
+            this.tz = tz;
+        }
+
+        double nearestDistSqMeters(double camX, double camZ) {
+            double spanM = (double) (16 << level);
+            double minX = (double) ((tx << level) << 4);
+            double maxX = minX + spanM;
+            double minZ = (double) ((tz << level) << 4);
+            double maxZ = minZ + spanM;
+            double dx = camX < minX ? (minX - camX) : (camX > maxX ? (camX - maxX) : 0.0);
+            double dz = camZ < minZ ? (minZ - camZ) : (camZ > maxZ ? (camZ - maxZ) : 0.0);
+            return dx * dx + dz * dz;
+        }
+    }
+
+    private record TileCandidate(TileNode tile, double distSq, boolean urgentLod0Overlap) {
+    }
+
+    private final Map<Long, TileNode> activeRoots = new HashMap<>();
+    private final Set<Long> lod0Page16Set = new HashSet<>();
+    private final Set<Long> lod0Block8Set = new HashSet<>();
+    private final Set<Long> lod0Block4Set = new HashSet<>();
+    private final List<VclodCodec.RegionEntry> columnScratch = new ArrayList<>(24);
+    private final List<TileCandidate> phaseACandidates = new ArrayList<>(128);
+    private final List<TileCandidate> phaseBCandidates = new ArrayList<>(256);
+    private final List<TileCandidate> phaseCCandidates = new ArrayList<>(128);
+
+    private long[] cachedKnownPageCoords = EMPTY_LONGS;
+    private long lastObservedPyramidGen = -1L;
+
+    /** Clears all quadtree tracking on world unload / dimension switch / arena reset. */
+    public void onWorldReset() {
+        activeRoots.clear();
+        lod0Page16Set.clear();
+        lod0Block8Set.clear();
+        lod0Block4Set.clear();
+        cachedKnownPageCoords = EMPTY_LONGS;
+        lastObservedPyramidGen = -1L;
+    }
+
+    /** Marks the owning {@code 4×4} tile for {@code LOD 1} reconciliation when a live chunk unloads. */
+    public void onLiveChunkUnloaded(int chunkX, int chunkZ) {
+        int px = VclodV5Codec.pageCoordFromChunk(chunkX);
+        int pz = VclodV5Codec.pageCoordFromChunk(chunkZ);
+        TileNode root = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
+        if (root == null) {
+            return;
+        }
+        TileNode cur = root;
+        while (cur.state == TileState.SPLIT && cur.children != null) {
+            int childLevel = cur.level - 1;
+            int qx = ((chunkX >> childLevel) - (cur.tx << 1)) & 1;
+            int qz = ((chunkZ >> childLevel) - (cur.tz << 1)) & 1;
+            cur = cur.children[(qz << 1) | qx];
+        }
+        if (cur.level == 2 && cur.state == TileState.RESIDENT_LOD1) {
+            cur.needsLod1Reconcile = true;
+        }
+    }
+
+    /** Returns the number of active {@code 256 m} quadtree roots currently tracked within the horizon. */
+    public int activeRootCount() {
+        return activeRoots.size();
+    }
+
+    /**
+     * Executes one bounded radial quadtree streaming step on the Render Thread.
+     *
+     * @param clipmapRingRadiiBlocks 5-element array {@code [R_0, R_1, R_2, R_3, R_4]} in blocks/meters
+     * @return number of GPU transitions (swaps + unloads) committed this frame
+     */
+    public int pump(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            float[] clipmapRingRadiiBlocks,
+            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX,
+            double camZ,
+            int liveRdChunks,
+            int maxHorizonRadiusChunks,
+            int maxActiveLod,
+            long frameIndex,
+            int maxSwapsPerFrame,
+            long maxStagingBytesPerFrame) {
+        if (arena == null || diskCache == null || clipmapRingRadiiBlocks == null
+                || clipmapRingRadiiBlocks.length < 4 || maxHorizonRadiusChunks <= 0) {
+            return 0;
+        }
+        int clampedMaxLod = Math.clamp(maxActiveLod, 1, 4);
+        long startNanos = System.nanoTime();
+        int camCx = Math.floorDiv((int) Math.floor(camX), 16);
+        int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
+
+        syncKnownPages(diskCache);
+        refreshLod0OccupancySets(arena);
+
+        double r1 = Math.max(16.0, clipmapRingRadiiBlocks[1]);
+        double r2 = Math.max(r1, clipmapRingRadiiBlocks[2]);
+        double r3 = Math.max(r2, clipmapRingRadiiBlocks[3]);
+        double maxRadiusM = maxHorizonRadiusChunks * 16.0;
+        double maxRadiusSq = maxRadiusM * maxRadiusM;
+        double unloadRadiusM = (maxHorizonRadiusChunks + UNLOAD_MARGIN_CHUNKS) * 16.0;
+        double unloadRadiusSq = unloadRadiusM * unloadRadiusM;
+
+        int transitions = 0;
+        long stagingUsed = 0L;
+        int asyncLoadsQueued = 0;
+
+        // Phase 0: Symmetric 360-degree outer-circle unload (zero view-cone bias!).
+        transitions += unloadOutsideCircle(arena, camX, camZ, unloadRadiusSq);
+
+        // Phase C: Radial coarsening (furthest-first) reclaiming slots & VRAM with 32 m hysteresis.
+        if (maxSwapsPerFrame > 0 && clampedMaxLod >= 2) {
+            phaseCCandidates.clear();
+            for (TileNode root : activeRoots.values()) {
+                collectCoarsenCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
+                        liveChunkPredicate, diskCache, phaseCCandidates);
+            }
+            if (!phaseCCandidates.isEmpty()) {
+                phaseCCandidates.sort(Comparator.comparingDouble(TileCandidate::distSq).reversed());
+                for (TileCandidate cand : phaseCCandidates) {
+                    if (transitions >= maxSwapsPerFrame || stagingUsed >= maxStagingBytesPerFrame) {
+                        break;
+                    }
+                    if (transitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
+                        break;
+                    }
+                    long resBytes = tryCoarsenTile(
+                            arena, diskCache, cand.tile(), camCx, camCz, frameIndex,
+                            Math.max(0L, maxStagingBytesPerFrame - stagingUsed),
+                            asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME, liveChunkPredicate);
+                    if (resBytes == -2L) {
+                        asyncLoadsQueued++;
+                    } else if (resBytes >= 0L) {
+                        transitions++;
+                        stagingUsed += resBytes;
+                    }
+                }
+            }
+        }
+
+        if (arena.isHorizonAdmissionPaused() || maxSwapsPerFrame <= 0) {
+            return transitions;
+        }
+
+        // Phase A: Coarse-first LOD 4 full-radius skeleton fill (sorted center-outward by Euclidean dist^2).
+        phaseACandidates.clear();
+        for (long coord : cachedKnownPageCoords) {
+            int px = (int) (coord >> 32);
+            int pz = (int) coord;
+            double distSq = pageNearestDistSqMeters(px, pz, camX, camZ);
+            if (distSq > maxRadiusSq) {
+                continue;
+            }
+            TileNode root = activeRoots.get(coord);
+            if (root == null) {
+                root = new TileNode(px, pz, 4, px, pz);
+                activeRoots.put(coord, root);
+            }
+            if (root.state == TileState.UNLOADED) {
+                phaseACandidates.add(new TileCandidate(root, distSq, overlapsLod0(root)));
+            }
+        }
+        boolean anyUnfilledSkeleton = !phaseACandidates.isEmpty();
+        boolean installedSkeletonThisFrame = false;
+        if (anyUnfilledSkeleton) {
+            phaseACandidates.sort(Comparator.comparingDouble(TileCandidate::distSq));
+            for (TileCandidate cand : phaseACandidates) {
+                if (transitions >= maxSwapsPerFrame || stagingUsed >= maxStagingBytesPerFrame) {
+                    break;
+                }
+                if (transitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
+                    break;
+                }
+                TileNode root = cand.tile();
+                if (cand.urgentLod0Overlap() || clampedMaxLod < 4
+                        || !diskCache.hasPyramidPage(4, root.pageX, root.pageZ)) {
+                    subdivideNode(root);
+                    continue;
+                }
+                long resBytes = tryInstallSuperNodeLeaf(
+                        arena, diskCache, root, camCx, camCz, frameIndex,
+                        Math.max(0L, maxStagingBytesPerFrame - stagingUsed),
+                        asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME);
+                if (resBytes == -2L) {
+                    asyncLoadsQueued++;
+                } else if (resBytes >= 0L) {
+                    transitions++;
+                    stagingUsed += resBytes;
+                    installedSkeletonThisFrame = true;
+                }
+            }
+        }
+
+        // Phase B: Concentric center-outward refinement (4 -> 3 -> 2 -> 1).
+        // While outer LOD 4 skeleton pages are still being installed, restrict Phase B strictly to tiles
+        // overlapping actual live LOD 0 sections so the full circular LOD 4 skeleton finishes first while
+        // guaranteeing 0% Z-fighting over live chunks.
+        boolean restrictToLiveLod0Only = installedSkeletonThisFrame || hasAnyUncoveredNonOverlappingRoot();
+
+        phaseBCandidates.clear();
+        for (TileNode root : activeRoots.values()) {
+            collectRefineCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
+                    diskCache, restrictToLiveLod0Only, phaseBCandidates);
+        }
+        if (!phaseBCandidates.isEmpty()) {
+            phaseBCandidates.sort((a, b) -> {
+                if (a.urgentLod0Overlap() != b.urgentLod0Overlap()) {
+                    return a.urgentLod0Overlap() ? -1 : 1;
+                }
+                int cmpDist = Double.compare(a.distSq(), b.distSq());
+                if (cmpDist != 0) {
+                    return cmpDist;
+                }
+                return Integer.compare(b.tile().level, a.tile().level);
+            });
+            for (TileCandidate cand : phaseBCandidates) {
+                if (transitions >= maxSwapsPerFrame || stagingUsed >= maxStagingBytesPerFrame) {
+                    break;
+                }
+                if (transitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
+                    break;
+                }
+                long resBytes = tryRefineTile(
+                        arena, diskCache, cand.tile(), camX, camZ, camCx, camCz, r1, r2, r3, clampedMaxLod,
+                        frameIndex, Math.max(0L, maxStagingBytesPerFrame - stagingUsed),
+                        transitions == 0, asyncLoadsQueued < MAX_ASYNC_LOADS_PER_FRAME);
+                if (resBytes == -2L) {
+                    asyncLoadsQueued++;
+                } else if (resBytes >= 0L) {
+                    transitions++;
+                    stagingUsed += resBytes;
+                }
+            }
+        }
+        return transitions;
+    }
+
+    private void syncKnownPages(VclodRegionDiskCache diskCache) {
+        long gen = diskCache.pyramidDataGeneration();
+        if (gen != lastObservedPyramidGen) {
+            lastObservedPyramidGen = gen;
+            cachedKnownPageCoords = diskCache.knownPyramidPageCoordsSnapshot();
+        }
+        diskCache.drainRecentlyLoadedSuperNodePages(_ -> {});
+        diskCache.drainRecentlyLoadedRegions(_ -> {});
+    }
+
+    private boolean hasAnyUncoveredNonOverlappingRoot() {
+        for (TileNode root : activeRoots.values()) {
+            if (root.state == TileState.UNLOADED && !overlapsLod0(root)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void refreshLod0OccupancySets(VmaRegionArena arena) {
+        lod0Page16Set.clear();
+        lod0Block8Set.clear();
+        lod0Block4Set.clear();
+        int bucketCount = arena.regionBucketCount();
+        ArenaRegionBuckets.RegionBucket[] buckets = arena.regionBucketsArray();
+        for (int b = 0; b < bucketCount; b++) {
+            ArenaRegionBuckets.RegionBucket bucket = buckets[b];
+            int count = bucket.count;
+            if (count <= 0) {
+                continue;
+            }
+            long[] packedArr = bucket.packedPosLod;
+            for (int i = 0; i < count; i++) {
+                long packed = packedArr[i];
+                if (VmaRegionArena.unpackPackedLod(packed) == 0) {
+                    int sx = VmaRegionArena.unpackPackedX(packed);
+                    int sz = VmaRegionArena.unpackPackedZ(packed);
+                    lod0Block4Set.add(VclodRegionDiskCache.packRegionKey(sx >> 2, sz >> 2));
+                    lod0Block8Set.add(VclodRegionDiskCache.packRegionKey(sx >> 3, sz >> 3));
+                    lod0Page16Set.add(VclodRegionDiskCache.packRegionKey(sx >> 4, sz >> 4));
+                }
+            }
+        }
+    }
+
+    private boolean overlapsLod0(TileNode tile) {
+        long key = VclodRegionDiskCache.packRegionKey(tile.tx, tile.tz);
+        return switch (tile.level) {
+            case 4 -> lod0Page16Set.contains(key);
+            case 3 -> lod0Block8Set.contains(key);
+            default -> lod0Block4Set.contains(key);
+        };
+    }
+
+    private boolean overlapsLod0(int level, int tx, int tz) {
+        long key = VclodRegionDiskCache.packRegionKey(tx, tz);
+        return switch (level) {
+            case 4 -> lod0Page16Set.contains(key);
+            case 3 -> lod0Block8Set.contains(key);
+            default -> lod0Block4Set.contains(key);
+        };
+    }
+
+    private int unloadOutsideCircle(VmaRegionArena arena, double camX, double camZ, double unloadRadiusSq) {
+        int evictedRoots = 0;
+        Iterator<Map.Entry<Long, TileNode>> it = activeRoots.entrySet().iterator();
+        while (it.hasNext()) {
+            TileNode root = it.next().getValue();
+            if (root.nearestDistSqMeters(camX, camZ) > unloadRadiusSq) {
+                evictSubtree(arena, root);
+                it.remove();
+                evictedRoots++;
+            }
+        }
+        return evictedRoots;
+    }
+
+    private void evictSubtree(VmaRegionArena arena, TileNode tile) {
+        if (tile.state == TileState.RESIDENT_SUPER) {
+            for (long nk : tile.residentNodeKeys) {
+                arena.evictNode(nk);
+            }
+            tile.residentNodeKeys = EMPTY_LONGS;
+        } else if (tile.state == TileState.RESIDENT_LOD1) {
+            evictNonLod0InBlock4(arena, tile.tx, tile.tz);
+        } else if (tile.state == TileState.SPLIT && tile.children != null) {
+            for (TileNode child : tile.children) {
+                if (child != null) {
+                    evictSubtree(arena, child);
+                }
+            }
+            tile.children = null;
+        }
+        tile.state = TileState.UNLOADED;
+    }
+
+    private static void evictNonLod0InBlock4(VmaRegionArena arena, int tx4, int tz4) {
+        int minY = arena.minResidentY();
+        int maxY = arena.maxResidentY();
+        if (maxY < minY) {
+            return;
+        }
+        int baseCx = tx4 << 2;
+        int baseCz = tz4 << 2;
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dx = 0; dx < 4; dx++) {
+                int cx = baseCx + dx;
+                int cz = baseCz + dz;
+                for (int sy = minY; sy <= maxY; sy++) {
+                    int slot = arena.findSectionSlot(cx, sy, cz);
+                    if (slot >= 0 && arena.sectionLodAtSlot(slot) > 0) {
+                        arena.evictNode(PackedNodeKey.packLod0(cx, sy, cz));
+                    }
+                }
+            }
+        }
+    }
+
+    private void collectCoarsenCandidates(
+            TileNode tile,
+            double camX,
+            double camZ,
+            double r1,
+            double r2,
+            double r3,
+            int maxActiveLod,
+            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            VclodRegionDiskCache diskCache,
+            List<TileCandidate> out) {
+        if (tile.state == TileState.RESIDENT_LOD1) {
+            double thresh = r1 + COARSEN_HYSTERESIS_METERS;
+            double distSq = tile.nearestDistSqMeters(camX, camZ);
+            if (distSq > thresh * thresh
+                    && maxActiveLod >= 2
+                    && !overlapsLod0(tile)
+                    && !hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)
+                    && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
+                out.add(new TileCandidate(tile, distSq, false));
+            }
+            return;
+        }
+        if (tile.state != TileState.SPLIT || tile.children == null) {
+            return;
+        }
+        boolean allChildrenMergeableLeaves = true;
+        for (TileNode c : tile.children) {
+            if (c == null || c.state == TileState.SPLIT || c.state == TileState.RESIDENT_LOD1
+                    || c.state == TileState.UNLOADED) {
+                allChildrenMergeableLeaves = false;
+                break;
+            }
+        }
+        if (allChildrenMergeableLeaves && tile.level <= maxActiveLod && !overlapsLod0(tile)
+                && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
+            double baseR = tile.level == 4 ? r3 : r2;
+            double thresh = baseR + COARSEN_HYSTERESIS_METERS;
+            double distSq = tile.nearestDistSqMeters(camX, camZ);
+            if (distSq > thresh * thresh) {
+                out.add(new TileCandidate(tile, distSq, false));
+                return;
+            }
+        }
+        for (TileNode c : tile.children) {
+            if (c != null) {
+                collectCoarsenCandidates(c, camX, camZ, r1, r2, r3, maxActiveLod,
+                        liveChunkPredicate, diskCache, out);
+            }
+        }
+    }
+
+    private long tryCoarsenTile(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            TileNode tile,
+            int camCx,
+            int camCz,
+            long frameIndex,
+            long remainingStagingBytes,
+            boolean canQueueAsync,
+            VclodHorizonStreamer.LiveChunkLoadedPredicate liveChunkPredicate) {
+        if (!diskCache.isSuperNodePageLoaded(tile.level, tile.pageX, tile.pageZ)) {
+            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ)) {
+                return -2L;
+            }
+            return -1L;
+        }
+        List<VclodV5Codec.PageNodeEntry> pageEntries =
+                diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
+        List<SectionUploadPayload> parentPayloads = buildSuperNodePayloads(
+                pageEntries, tile.level, tile.tx, tile.tz, diskCache, camCx, camCz, frameIndex);
+
+        long[] retireKeys;
+        if (tile.state == TileState.RESIDENT_LOD1) {
+            if (overlapsLod0(tile) || hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)) {
+                return -1L;
+            }
+            retireKeys = collectNonLod0KeysInBlock4(arena, tile.tx, tile.tz);
+            if (retireKeys == null) {
+                return -1L; // Live LOD 0 found during scan -> abort coarsen cleanly!
+            }
+        } else {
+            retireKeys = collectDirectChildResidentKeys(tile);
+        }
+
+        SectionUploadPayload[] installArr = parentPayloads.isEmpty()
+                ? EMPTY_PAYLOADS : parentPayloads.toArray(SectionUploadPayload[]::new);
+        VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(
+                Math.max(64, installArr.length), remainingStagingBytes);
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, retireKeys, installArr, budget);
+        if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            return -1L;
+        }
+        tile.children = null;
+        tile.needsLod1Reconcile = false;
+        if (installArr.length > 0) {
+            tile.state = TileState.RESIDENT_SUPER;
+            tile.residentNodeKeys = extractNodeKeys(installArr);
+        } else {
+            tile.state = TileState.EMPTY;
+            tile.residentNodeKeys = EMPTY_LONGS;
+        }
+        return res.stagingBytesUsed();
+    }
+
+    private void collectRefineCandidates(
+            TileNode tile,
+            double camX,
+            double camZ,
+            double r1,
+            double r2,
+            double r3,
+            int maxActiveLod,
+            VclodRegionDiskCache diskCache,
+            boolean restrictToLiveLod0Only,
+            List<TileCandidate> out) {
+        if (tile.state == TileState.EMPTY) {
+            return;
+        }
+        if (tile.state == TileState.SPLIT && tile.children != null) {
+            for (TileNode child : tile.children) {
+                if (child != null) {
+                    collectRefineCandidates(child, camX, camZ, r1, r2, r3, maxActiveLod,
+                            diskCache, restrictToLiveLod0Only, out);
+                }
+            }
+            return;
+        }
+        double distSq = tile.nearestDistSqMeters(camX, camZ);
+        boolean lod0Overlap = overlapsLod0(tile);
+        if (restrictToLiveLod0Only && !lod0Overlap) {
+            return;
+        }
+        if (tile.state == TileState.UNLOADED) {
+            // Root UNLOADED is handled in Phase A unless it overlaps LOD 0; child UNLOADED always refines here.
+            if (tile.level < 4 || lod0Overlap) {
+                out.add(new TileCandidate(tile, distSq, lod0Overlap));
+            }
+            return;
+        }
+        if (tile.state == TileState.RESIDENT_LOD1) {
+            if (tile.needsLod1Reconcile) {
+                out.add(new TileCandidate(tile, distSq, lod0Overlap));
+            }
+            return;
+        }
+        // tile.state == RESIDENT_SUPER
+        int desired = desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
+        if (tile.level > desired) {
+            if (tile.level == 2) {
+                int rx = tile.tx >> 1;
+                int rz = tile.tz >> 1;
+                if (diskCache.hasRegionData(rx, rz)) {
+                    out.add(new TileCandidate(tile, distSq, lod0Overlap));
+                }
+            } else if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
+                    || (tile.level == 3 && diskCache.hasRegionData(tile.tx, tile.tz))) {
+                out.add(new TileCandidate(tile, distSq, lod0Overlap));
+            }
+        }
+    }
+
+    private long tryRefineTile(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            TileNode tile,
+            double camX,
+            double camZ,
+            int camCx,
+            int camCz,
+            double r1,
+            double r2,
+            double r3,
+            int maxActiveLod,
+            long frameIndex,
+            long remainingStagingBytes,
+            boolean firstSwapOfFrame,
+            boolean canQueueAsync) {
+        boolean lod0Overlap = overlapsLod0(tile);
+        int desired = desiredRefineLevel(tile.nearestDistSqMeters(camX, camZ), r1, r2, r3, maxActiveLod, lod0Overlap);
+
+        if (tile.state == TileState.RESIDENT_LOD1 && tile.needsLod1Reconcile) {
+            return tryInstallOrReconcileLod1(
+                    arena, diskCache, tile, camCx, camCz, frameIndex,
+                    remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS);
+        }
+
+        if (tile.state == TileState.UNLOADED) {
+            if (tile.level > 2 && (lod0Overlap || tile.level > desired || tile.level > maxActiveLod
+                    || !diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ))) {
+                subdivideNode(tile);
+                return 0L;
+            }
+            if (tile.level == 2 && (lod0Overlap || desired <= 1 || maxActiveLod <= 1
+                    || !diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ))) {
+                return tryInstallOrReconcileLod1(
+                        arena, diskCache, tile, camCx, camCz, frameIndex,
+                        remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS);
+            }
+            return tryInstallSuperNodeLeaf(
+                    arena, diskCache, tile, camCx, camCz, frameIndex, remainingStagingBytes, canQueueAsync);
+        }
+
+        // tile.state == RESIDENT_SUPER
+        if (tile.level == 2) {
+            return tryInstallOrReconcileLod1(
+                    arena, diskCache, tile, camCx, camCz, frameIndex,
+                    remainingStagingBytes, firstSwapOfFrame, canQueueAsync, tile.residentNodeKeys);
+        }
+
+        // Atomic super-node split: 4 -> 3 or 3 -> 2
+        int childLevel = tile.level - 1;
+        if (!diskCache.hasPyramidPage(childLevel, tile.pageX, tile.pageZ)) {
+            return -1L;
+        }
+        if (!diskCache.isSuperNodePageLoaded(childLevel, tile.pageX, tile.pageZ)) {
+            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(childLevel, tile.pageX, tile.pageZ)) {
+                return -2L;
+            }
+            return -1L;
+        }
+        List<VclodV5Codec.PageNodeEntry> childPageEntries =
+                diskCache.getSuperNodePageEntries(childLevel, tile.pageX, tile.pageZ);
+        TileNode[] children = new TileNode[4];
+        List<SectionUploadPayload> allInstalls = new ArrayList<>(16);
+        long[][] childKeys = new long[4][];
+        TileState[] childStates = new TileState[4];
+
+        for (int qz = 0; qz < 2; qz++) {
+            for (int qx = 0; qx < 2; qx++) {
+                int idx = (qz << 1) | qx;
+                int ctx = (tile.tx << 1) + qx;
+                int ctz = (tile.tz << 1) + qz;
+                children[idx] = new TileNode(tile.pageX, tile.pageZ, childLevel, ctx, ctz);
+                if (overlapsLod0(childLevel, ctx, ctz)) {
+                    // Never install a super-node over live LOD 0; let next refine split this child further.
+                    childStates[idx] = TileState.UNLOADED;
+                    childKeys[idx] = EMPTY_LONGS;
+                    continue;
+                }
+                List<SectionUploadPayload> cPayloads = buildSuperNodePayloads(
+                        childPageEntries, childLevel, ctx, ctz, diskCache, camCx, camCz, frameIndex);
+                if (cPayloads.isEmpty()) {
+                    childStates[idx] = TileState.EMPTY;
+                    childKeys[idx] = EMPTY_LONGS;
+                } else {
+                    childStates[idx] = TileState.RESIDENT_SUPER;
+                    long[] ks = new long[cPayloads.size()];
+                    for (int k = 0; k < cPayloads.size(); k++) {
+                        ks[k] = cPayloads.get(k).nodeKey();
+                        allInstalls.add(cPayloads.get(k));
+                    }
+                    childKeys[idx] = ks;
+                }
+            }
+        }
+
+        SectionUploadPayload[] installArr = allInstalls.isEmpty()
+                ? EMPTY_PAYLOADS : allInstalls.toArray(SectionUploadPayload[]::new);
+        long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
+        VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(Math.max(64, installArr.length), budgetBytes);
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, tile.residentNodeKeys, installArr, budget);
+        if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            return -1L;
+        }
+        for (int i = 0; i < 4; i++) {
+            children[i].state = childStates[i];
+            children[i].residentNodeKeys = childKeys[i];
+        }
+        tile.children = children;
+        tile.residentNodeKeys = EMPTY_LONGS;
+        tile.state = TileState.SPLIT;
+        return res.stagingBytesUsed();
+    }
+
+    private long tryInstallSuperNodeLeaf(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            TileNode tile,
+            int camCx,
+            int camCz,
+            long frameIndex,
+            long remainingStagingBytes,
+            boolean canQueueAsync) {
+        if (!diskCache.isSuperNodePageLoaded(tile.level, tile.pageX, tile.pageZ)) {
+            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ)) {
+                return -2L;
+            }
+            return -1L;
+        }
+        List<VclodV5Codec.PageNodeEntry> pageEntries =
+                diskCache.getSuperNodePageEntries(tile.level, tile.pageX, tile.pageZ);
+        List<SectionUploadPayload> payloads = buildSuperNodePayloads(
+                pageEntries, tile.level, tile.tx, tile.tz, diskCache, camCx, camCz, frameIndex);
+        if (payloads.isEmpty()) {
+            tile.state = TileState.EMPTY;
+            tile.residentNodeKeys = EMPTY_LONGS;
+            return 0L;
+        }
+        SectionUploadPayload[] installArr = payloads.toArray(SectionUploadPayload[]::new);
+        VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(
+                Math.max(64, installArr.length), Math.max(remainingStagingBytes, 2L * 1024L * 1024L));
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, EMPTY_LONGS, installArr, budget);
+        if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            return -1L;
+        }
+        tile.state = TileState.RESIDENT_SUPER;
+        tile.residentNodeKeys = extractNodeKeys(installArr);
+        return res.stagingBytesUsed();
+    }
+
+    private long tryInstallOrReconcileLod1(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            TileNode tile,
+            int camCx,
+            int camCz,
+            long frameIndex,
+            long remainingStagingBytes,
+            boolean firstSwapOfFrame,
+            boolean canQueueAsync,
+            long[] retireSuperKeys) {
+        int rx = tile.tx >> 1;
+        int rz = tile.tz >> 1;
+        if (!diskCache.hasRegionData(rx, rz)) {
+            if (retireSuperKeys.length > 0) {
+                // Keep LOD 2 super-node if LOD 1 disk data doesn't exist, unless overlapping LOD 0!
+                if (!overlapsLod0(tile)) {
+                    return -1L;
+                }
+                VmaRegionArena.SwapResult res = arena.commitNodeSwap(
+                        frameIndex, retireSuperKeys, EMPTY_PAYLOADS, VmaRegionArena.SwapBudget.UNLIMITED);
+                if (res.status() == VmaRegionArena.SwapStatus.COMMITTED) {
+                    tile.residentNodeKeys = EMPTY_LONGS;
+                    tile.state = TileState.RESIDENT_LOD1;
+                    tile.needsLod1Reconcile = false;
+                    return 0L;
+                }
+                return -1L;
+            }
+            tile.state = TileState.EMPTY;
+            tile.needsLod1Reconcile = false;
+            return 0L;
+        }
+        if (!diskCache.isRegionLoadedInRam(rx, rz)) {
+            if (canQueueAsync) {
+                diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                return -2L;
+            }
+            return -1L;
+        }
+        List<SectionUploadPayload> lod1Payloads = new ArrayList<>(64);
+        int baseCx = tile.tx << 2;
+        int baseCz = tile.tz << 2;
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dx = 0; dx < 4; dx++) {
+                int cx = baseCx + dx;
+                int cz = baseCz + dz;
+                int count = diskCache.collectLoadedColumnBestLodEntries(cx, cz, (byte) 1, 1, columnScratch);
+                for (int i = 0; i < count; i++) {
+                    VclodCodec.RegionEntry entry = columnScratch.get(i);
+                    int sy = VclodCodec.unpackV4Y(entry.sectionKey());
+                    int existingSlot = arena.findSectionSlot(cx, sy, cz);
+                    if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0) {
+                        continue; // Never overwrite live Vanilla LOD 0!
+                    }
+                    if (tile.state == TileState.RESIDENT_LOD1 && existingSlot >= 0) {
+                        continue; // Already resident during reconcile pass.
+                    }
+                    BackgroundSectionPacker.PackedSectionPayload packed =
+                            BackgroundSectionPacker.packVclodEntry(entry, diskCache.materialUvLookup());
+                    if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
+                        continue;
+                    }
+                    lod1Payloads.add(toUploadPayload(
+                            cx, sy, cz, 0, 1, packed, camCx, camCz, frameIndex));
+                }
+            }
+        }
+        SectionUploadPayload[] installArr = lod1Payloads.isEmpty()
+                ? EMPTY_PAYLOADS : lod1Payloads.toArray(SectionUploadPayload[]::new);
+        long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
+        VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(
+                Math.max(512, installArr.length), budgetBytes);
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, retireSuperKeys, installArr, budget);
+        if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            return -1L;
+        }
+        tile.residentNodeKeys = EMPTY_LONGS;
+        tile.state = TileState.RESIDENT_LOD1;
+        tile.needsLod1Reconcile = false;
+        return res.stagingBytesUsed();
+    }
+
+    private static List<SectionUploadPayload> buildSuperNodePayloads(
+            List<VclodV5Codec.PageNodeEntry> pageEntries,
+            int level,
+            int tx,
+            int tz,
+            VclodRegionDiskCache diskCache,
+            int camCx,
+            int camCz,
+            long frameIndex) {
+        if (pageEntries == null || pageEntries.isEmpty()) {
+            return List.of();
+        }
+        List<SectionUploadPayload> out = new ArrayList<>(4);
+        for (VclodV5Codec.PageNodeEntry entry : pageEntries) {
+            long nk = entry.nodeKey();
+            int shift = PackedNodeKey.nodeShift(nk);
+            if (shift != level) {
+                continue;
+            }
+            int ox = PackedNodeKey.originSectionX(nk);
+            int oz = PackedNodeKey.originSectionZ(nk);
+            if ((ox >> level) != tx || (oz >> level) != tz) {
+                continue;
+            }
+            BackgroundSectionPacker.PackedSectionPayload packed =
+                    BackgroundSectionPacker.packSuperNodeEntry(entry, diskCache.materialUvLookup());
+            if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
+                continue;
+            }
+            out.add(toUploadPayload(
+                    ox, PackedNodeKey.originSectionY(nk), oz, shift, level, packed, camCx, camCz, frameIndex));
+        }
+        return out;
+    }
+
+    private static SectionUploadPayload toUploadPayload(
+            int sx,
+            int sy,
+            int sz,
+            int nodeShift,
+            int lodLevel,
+            BackgroundSectionPacker.PackedSectionPayload packed,
+            int camCx,
+            int camCz,
+            long frameIndex) {
+        ByteBuffer vqBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer gqBuf = ByteBuffer.wrap(packed.generalQuads()).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer bpBuf = packed.biomePaletteBytes() > 0
+                ? ByteBuffer.wrap(packed.biomePalette(), 0, packed.biomePaletteBytes()).order(ByteOrder.LITTLE_ENDIAN)
+                : null;
+        return SectionUploadPayload.builder(
+                        new VmaRegionArena.SectionKey(sx, sy, sz),
+                        frameIndex,
+                        _ -> true,
+                        k -> Math.max(Math.abs(k.sx() - camCx), Math.abs(k.sz() - camCz)))
+                .nodeShift(nodeShift)
+                .lodLevel(lodLevel)
+                .voxelQuads(vqBuf, packed.voxelQuadCount())
+                .generalQuads(gqBuf, packed.generalQuadCount())
+                .biomePalette(bpBuf)
+                .hasTranslucent(packed.hasTranslucent())
+                .visibilityMask(packed.visibilityMask())
+                .stream1Bounds(packed.stream1Bounds())
+                .stream0Hints(packed.stream0Hints())
+                .build();
+    }
+
+    private static void subdivideNode(TileNode tile) {
+        int childLevel = tile.level - 1;
+        TileNode[] kids = new TileNode[4];
+        for (int qz = 0; qz < 2; qz++) {
+            for (int qx = 0; qx < 2; qx++) {
+                kids[(qz << 1) | qx] = new TileNode(
+                        tile.pageX, tile.pageZ, childLevel, (tile.tx << 1) + qx, (tile.tz << 1) + qz);
+            }
+        }
+        tile.children = kids;
+        tile.residentNodeKeys = EMPTY_LONGS;
+        tile.state = TileState.SPLIT;
+    }
+
+    private static int desiredRefineLevel(
+            double distSq, double r1, double r2, double r3, int maxActiveLod, boolean lod0Overlap) {
+        if (lod0Overlap) {
+            return 1;
+        }
+        if (distSq <= r1 * r1) {
+            return 1;
+        }
+        if (distSq <= r2 * r2) {
+            return Math.min(2, maxActiveLod);
+        }
+        if (distSq <= r3 * r3) {
+            return Math.min(3, maxActiveLod);
+        }
+        return maxActiveLod;
+    }
+
+    private static boolean hasAnyLiveChunkInBlock4(
+            int tx4, int tz4, VclodHorizonStreamer.LiveChunkLoadedPredicate predicate) {
+        if (predicate == null) {
+            return false;
+        }
+        int baseCx = tx4 << 2;
+        int baseCz = tz4 << 2;
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dx = 0; dx < 4; dx++) {
+                if (predicate.isLiveChunkLoaded(baseCx + dx, baseCz + dz)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static long[] collectNonLod0KeysInBlock4(VmaRegionArena arena, int tx4, int tz4) {
+        int minY = arena.minResidentY();
+        int maxY = arena.maxResidentY();
+        if (maxY < minY) {
+            return EMPTY_LONGS;
+        }
+        List<Long> keys = new ArrayList<>(32);
+        int baseCx = tx4 << 2;
+        int baseCz = tz4 << 2;
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dx = 0; dx < 4; dx++) {
+                int cx = baseCx + dx;
+                int cz = baseCz + dz;
+                for (int sy = minY; sy <= maxY; sy++) {
+                    int slot = arena.findSectionSlot(cx, sy, cz);
+                    if (slot >= 0) {
+                        if (arena.sectionLodAtSlot(slot) == 0) {
+                            return null; // Live LOD 0 present -> abort coarsening!
+                        }
+                        keys.add(PackedNodeKey.packLod0(cx, sy, cz));
+                    }
+                }
+            }
+        }
+        long[] arr = new long[keys.size()];
+        for (int i = 0; i < keys.size(); i++) {
+            arr[i] = keys.get(i);
+        }
+        return arr;
+    }
+
+    private static long[] collectDirectChildResidentKeys(TileNode tile) {
+        if (tile.children == null) {
+            return EMPTY_LONGS;
+        }
+        int total = 0;
+        for (TileNode c : tile.children) {
+            if (c != null && c.state == TileState.RESIDENT_SUPER) {
+                total += c.residentNodeKeys.length;
+            }
+        }
+        if (total == 0) {
+            return EMPTY_LONGS;
+        }
+        long[] out = new long[total];
+        int w = 0;
+        for (TileNode c : tile.children) {
+            if (c != null && c.state == TileState.RESIDENT_SUPER && c.residentNodeKeys.length > 0) {
+                System.arraycopy(c.residentNodeKeys, 0, out, w, c.residentNodeKeys.length);
+                w += c.residentNodeKeys.length;
+            }
+        }
+        return out;
+    }
+
+    private static long[] extractNodeKeys(SectionUploadPayload[] payloads) {
+        long[] out = new long[payloads.length];
+        for (int i = 0; i < payloads.length; i++) {
+            out[i] = payloads[i].nodeKey();
+        }
+        return out;
+    }
+
+    private static double pageNearestDistSqMeters(int px, int pz, double camX, double camZ) {
+        double minX = (double) (px << 8);
+        double maxX = minX + 256.0;
+        double minZ = (double) (pz << 8);
+        double maxZ = minZ + 256.0;
+        double dx = camX < minX ? (minX - camX) : (camX > maxX ? (camX - maxX) : 0.0);
+        double dz = camZ < minZ ? (minZ - camZ) : (camZ > maxZ ? (camZ - maxZ) : 0.0);
+        return dx * dx + dz * dz;
+    }
+}

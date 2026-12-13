@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.compute;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.simd.VectorApiSupport;
 
 import java.util.Objects;
@@ -68,6 +69,24 @@ public final class SectionFrustumCuller {
             }
         }
         return true;
+    }
+
+    /**
+     * Returns {@code true} if the node AABB {@code [origin*16, origin*16 + (16 << nodeShift)]}
+     * intersects the 6 frustum planes around {@code (camBlockX, camBlockY, camBlockZ)}.
+     */
+    public static boolean intersectsNode(
+            float[] frustumPlanes,
+            long nodeKey,
+            double camBlockX,
+            double camBlockY,
+            double camBlockZ
+    ) {
+        float extent = (float) (16 << PackedNodeKey.nodeShift(nodeKey));
+        float minX = (float) (((long) PackedNodeKey.originSectionX(nodeKey) << 4) - camBlockX);
+        float minY = (float) (((long) PackedNodeKey.originSectionY(nodeKey) << 4) - camBlockY);
+        float minZ = (float) (((long) PackedNodeKey.originSectionZ(nodeKey) << 4) - camBlockZ);
+        return intersectsRelativeBox(frustumPlanes, minX, minY, minZ, extent);
     }
 
     /**

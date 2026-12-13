@@ -262,6 +262,30 @@ public final class BackgroundSectionPacker {
                 entry.uniformLight());
     }
 
+    /**
+     * Packs a canonical {@code nodeShift = 2..4} super-node {@link dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry}
+     * directly for GPU upload (expanding {@code LOD 2 MacroCard16} proxies when present).
+     */
+    public static PackedSectionPayload packSuperNodeEntry(
+            dev.voxelc.core.lod.VclodV5Codec.PageNodeEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+        Objects.requireNonNull(entry, "entry");
+        int[] palette = entry.localBiomePalette();
+        int[] cards = entry.macroCards16();
+        Stream1QuadList generalQuads = (cards != null && cards.length >= dev.voxelc.core.lod.MacroCard16.INT_STRIDE)
+                ? dev.voxelc.core.lod.MacroCard16.expandToStream1QuadList(
+                        cards, cards.length / dev.voxelc.core.lod.MacroCard16.INT_STRIDE, id -> id, uvLookup)
+                : Stream1QuadList.EMPTY;
+        return packMacroWords(
+                entry.lodLevel() & 0xFF,
+                entry.packedVoxelQuads(),
+                generalQuads,
+                palette,
+                palette.length,
+                entry.visibilityMask(),
+                entry.uniformLight());
+    }
+
     private static PackedSectionPayload packMacroWords(
             int lodLevel,
             int[] packedVoxelQuads,

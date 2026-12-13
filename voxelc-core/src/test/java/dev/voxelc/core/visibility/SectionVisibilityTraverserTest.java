@@ -471,6 +471,47 @@ class SectionVisibilityTraverserTest {
         }
     }
 
+    @Test
+    void superNodeStraddlingHorizonEdgeStaysVisibleAndNeverCorruptsSlotWindow() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 128)) {
+            int lod0Center = uploadSection(arena, 0, 0, 0, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            int lod0Neighbor = uploadSection(arena, 0, 0, -1, SectionVisibilityBuilder.ALL_VISIBLE, 0);
+            // Upload a LOD 4 super-node (nodeShift=4, extent=16 chunks) sharing origin (0,0,0) and
+            // a straddling LOD 4 super-node at origin (-40, 0, 0) spanning [-40 .. -25] with maxFrustumDist=30.
+            int overlappingSuperSlot = arena.uploadSection(
+                    dev.voxelc.core.arena.SectionUploadPayload.builder(
+                                    new SectionKey(0, 0, 0), 1L, _ -> true, _ -> 0)
+                            .nodeShift(4)
+                            .lodLevel(4)
+                            .voxelQuads(java.nio.ByteBuffer.allocate(0), 0)
+                            .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                            .visibilityMask(SectionVisibilityBuilder.NONE_VISIBLE)
+                            .build()).sectionSlot();
+            int straddlingSuperSlot = arena.uploadSection(
+                    dev.voxelc.core.arena.SectionUploadPayload.builder(
+                                    new SectionKey(-40, 0, 0), 1L, _ -> true, _ -> 25)
+                            .nodeShift(4)
+                            .lodLevel(4)
+                            .voxelQuads(java.nio.ByteBuffer.allocate(0), 0)
+                            .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                            .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
+                            .build()).sectionSlot();
+
+            SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
+            int[] out = new int[128];
+            int count = traverser.traverse(
+                    arena, CameraView.of(8.0, 8.0, 8.0, allPassFrustumPlanes(), 8, 30), out);
+
+            assertTrue(indexOf(out, count, lod0Center) >= 0,
+                    "LOD 0 at (0,0,0) must not be clobbered in slotWindow by nodeShift=4 super-node");
+            assertTrue(indexOf(out, count, lod0Neighbor) >= 0);
+            assertTrue(indexOf(out, count, overlappingSuperSlot) >= 0);
+            assertTrue(indexOf(out, count, straddlingSuperSlot) >= 0,
+                    "LOD 4 super-node spanning [-40..-25] has nearest chunk at dist 25 <= 30 and must stay visible");
+        }
+    }
+
     private static int pairIndex(int f1, int f2) {
         int lo = Math.min(f1, f2);
         int hi = Math.max(f1, f2);

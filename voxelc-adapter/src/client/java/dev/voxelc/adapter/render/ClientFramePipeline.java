@@ -27,14 +27,9 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
-import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
-import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.lod.LodParameterSolver;
-import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -107,23 +102,12 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final LiveChunkUnloadRescuer unloadRescuer = new LiveChunkUnloadRescuer();
     private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
     private final SpyglassZoomTracker spyglassZoomTracker = new SpyglassZoomTracker();
+    private final ClipmapViewportDebouncer viewportDebouncer = new ClipmapViewportDebouncer();
+    private final BackendCapabilityState capabilityState;
     private final VclodRegionDiskCache vclodDiskCache;
     private final long startNanos;
 
-    private volatile CapabilityEvaluator.CapabilityDecision lastCapabilityDecision;
-    private volatile HardwareSnapshot lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
-    private volatile int lastMinSubgroupSize = 32;
-    private volatile int lastMaxSubgroupSize = 32;
-    private volatile int lastMaxSamplerAnisotropy = 1;
-    private volatile GpuTextureFormatNegotiator.CompressionCapabilities lastCompressionCapabilities =
-            GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
     private volatile TierATextureCoordinator tierATextureCoordinator;
-
-    private int cachedSolvedViewportWidth = -1;
-    private int cachedSolvedViewportHeight = -1;
-    private HardwareSnapshot cachedSolvedHardware;
-    private int cachedSolvedMicroMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_MAX_PIXELS;
-    private int cachedSolvedMicroCutoutMaxPixels = RenderpearlCameraExtractor.DEFAULT_MICRO_CUTOUT_MAX_PIXELS;
 
     private long lastFrameNanos = -1L;
     private boolean loggedInactiveWarning;
@@ -139,10 +123,6 @@ public final class ClientFramePipeline implements AutoCloseable {
     private volatile long lastVanillaRedrawFrameIndex = -100L;
     private volatile int lastViewportWidth;
     private volatile int lastViewportHeight;
-    private static final long CLIPMAP_RESIZE_DEBOUNCE_NANOS = 300_000_000L;
-    private int stableClipmapViewportHeight;
-    private int pendingClipmapViewportHeight;
-    private long pendingClipmapResizeSinceNanos;
 
     private long frameIndex;
     private long lastObservedUploadFailCount;
@@ -154,7 +134,6 @@ public final class ClientFramePipeline implements AutoCloseable {
     private boolean hasPrevCamFwd;
     private volatile Runnable fallbackReloadHandler;
     private volatile DoubleUnaryOperator elapsedSecondsFilter;
-    private boolean capabilityProbed;
     private boolean closed;
 
     /** Convenience constructor for headless unit tests creating default collaborators. */
@@ -202,6 +181,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             LongSupplier nanoTimeSupplier, Supplier<HostGraphicsPort.SamplerImageHandles> blockAtlasSupplier) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.backendPort = Objects.requireNonNull(backendPort, "backendPort");
+        this.capabilityState = new BackendCapabilityState(this.controller, this.backendPort);
         this.terrainCoordinator = Objects.requireNonNull(terrainCoordinator, "terrainCoordinator");
         this.cameraExtractor = Objects.requireNonNull(cameraExtractor, "cameraExtractor");
         this.skyAndCloudExtractor = Objects.requireNonNull(skyAndCloudExtractor, "skyAndCloudExtractor");
@@ -678,142 +658,13 @@ public final class ClientFramePipeline implements AutoCloseable {
                 takeoverReady, modeEnabled, windowIconified);
     }
 
-    /**
-     * Debounces continuous window-drag viewport-height jitter ({@code 300 ms}) strictly for
-     * 360-degree Clipmap ring radii so dragging a window border does not trigger destructive
-     * mid-drag LOD churn while rendering still resizes immediately on frame 0.
-     */
     /** Computes static baseline {@code |P_11| = 1 / tan(fov / 2)} from player's configured FOV (immune to Spyglass). */
     static float baselineRingAbsProjM11(int configuredFovDeg) {
-        double clamped = Math.clamp(configuredFovDeg, 30, 110);
-        return (float) (1.0 / Math.tan(Math.toRadians(clamped * 0.5)));
-    }
-
-    /**
-     * Zero-allocation Spyglass &amp; FOV-zoom state tracker: immediately targets the final narrow
-     * Spyglass focal cone while {@code isScoping()} is active, and immediately suppresses zoom on
-     * release so zoom-out FOV lerp animations never waste LOD swaps on intermediate focal lengths.
-     */
-    static final class SpyglassZoomTracker {
-        private static final float SPYGLASS_TARGET_MULTIPLIER = 10.0f;
-        private static final float COOLDOWN_CLEAR_REL_ZOOM = 1.15f;
-        private static final float MOD_ZOOM_OUT_DROP_RATIO = 0.90f;
-
-        private boolean wasScoping;
-        private boolean zoomOutCooldown;
-        private float peakRelZoom = 1.0f;
-        private boolean zoomAllowed;
-        private float targetAbsProjM11 = dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11;
-        private float effectiveZoomGain = 1.0f;
-        private double stage1ConeCosThreshold =
-                dev.voxelc.core.streaming.FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
-
-        void reset() {
-            wasScoping = false;
-            zoomOutCooldown = false;
-            peakRelZoom = 1.0f;
-            zoomAllowed = false;
-            targetAbsProjM11 = dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11;
-            effectiveZoomGain = 1.0f;
-            stage1ConeCosThreshold =
-                    dev.voxelc.core.streaming.FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
-        }
-
-        void update(
-                boolean scoping,
-                float baseProjM11,
-                float liveLodFocalGain,
-                int viewportWidth,
-                int viewportHeight) {
-            float safeBaseP11 = (Float.isFinite(baseProjM11) && baseProjM11 > 0.1f)
-                    ? baseProjM11 : dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11;
-            float baseGain = dev.voxelc.core.layout.FrameUniformsLayout.computeLodFocalGain(safeBaseP11);
-            float liveP11 = dev.voxelc.core.lod.LodParameterSolver.absProjM11FromFocalGain(liveLodFocalGain);
-            float relZoom = liveLodFocalGain / Math.max(0.1f, baseGain);
-            double aspect = viewportHeight > 0
-                    ? Math.clamp((double) viewportWidth / viewportHeight, 1.0, 2.5)
-                    : (16.0 / 9.0);
-
-            if (scoping) {
-                wasScoping = true;
-                zoomOutCooldown = false;
-                peakRelZoom = Math.max(peakRelZoom, relZoom);
-                zoomAllowed = true;
-                targetAbsProjM11 = Math.max(liveP11, safeBaseP11 * SPYGLASS_TARGET_MULTIPLIER);
-                effectiveZoomGain = Math.max(relZoom, SPYGLASS_TARGET_MULTIPLIER);
-                stage1ConeCosThreshold = dev.voxelc.core.streaming.FocalZoomConeScheduler
-                        .targetConeCosForProjM11(targetAbsProjM11, aspect);
-                return;
-            }
-            if (wasScoping) {
-                wasScoping = false;
-                zoomOutCooldown = true;
-                peakRelZoom = 1.0f;
-                deactivate(safeBaseP11);
-                return;
-            }
-            if (zoomOutCooldown) {
-                deactivate(safeBaseP11);
-                if (relZoom <= COOLDOWN_CLEAR_REL_ZOOM) {
-                    zoomOutCooldown = false;
-                    peakRelZoom = 1.0f;
-                }
-                return;
-            }
-            if (relZoom > dev.voxelc.core.streaming.FocalZoomConeScheduler.ZOOM_ACTIVE_GAIN_THRESHOLD) {
-                if (peakRelZoom > 1.35f && relZoom < peakRelZoom * MOD_ZOOM_OUT_DROP_RATIO) {
-                    zoomOutCooldown = true;
-                    peakRelZoom = 1.0f;
-                    deactivate(safeBaseP11);
-                    return;
-                }
-                peakRelZoom = Math.max(peakRelZoom, relZoom);
-                zoomAllowed = true;
-                targetAbsProjM11 = liveP11;
-                effectiveZoomGain = relZoom;
-                stage1ConeCosThreshold = dev.voxelc.core.streaming.FocalZoomConeScheduler
-                        .targetConeCosForProjM11(targetAbsProjM11, aspect);
-            } else {
-                peakRelZoom = 1.0f;
-                deactivate(safeBaseP11);
-            }
-        }
-
-        private void deactivate(float baseProjM11) {
-            zoomAllowed = false;
-            targetAbsProjM11 = baseProjM11;
-            effectiveZoomGain = 1.0f;
-            stage1ConeCosThreshold =
-                    dev.voxelc.core.streaming.FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
-        }
-
-        boolean zoomAllowed() { return zoomAllowed; }
-        float targetAbsProjM11() { return targetAbsProjM11; }
-        float effectiveZoomGain() { return effectiveZoomGain; }
-        double stage1ConeCosThreshold() { return stage1ConeCosThreshold; }
+        return SpyglassZoomTracker.baselineRingAbsProjM11(configuredFovDeg);
     }
 
     int stabilizeClipmapViewportHeight(int rawViewportHeight, long nowNanos) {
-        int clamped = Math.max(1, rawViewportHeight);
-        if (stableClipmapViewportHeight <= 0) {
-            stableClipmapViewportHeight = clamped;
-            pendingClipmapViewportHeight = clamped;
-            pendingClipmapResizeSinceNanos = nowNanos;
-            return clamped;
-        }
-        if (clamped == stableClipmapViewportHeight) {
-            pendingClipmapViewportHeight = clamped;
-            return stableClipmapViewportHeight;
-        }
-        if (clamped != pendingClipmapViewportHeight) {
-            pendingClipmapViewportHeight = clamped;
-            pendingClipmapResizeSinceNanos = nowNanos;
-            return stableClipmapViewportHeight;
-        }
-        if ((nowNanos - pendingClipmapResizeSinceNanos) >= CLIPMAP_RESIZE_DEBOUNCE_NANOS) {
-            stableClipmapViewportHeight = clamped;
-        }
-        return stableClipmapViewportHeight;
+        return viewportDebouncer.stabilize(rawViewportHeight, nowNanos);
     }
 
     /**
@@ -920,7 +771,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             FeatureRenderDispatcher.PreparedFrame preparedFrame,
             long frameStartNanos) {
         try {
-            if (!capabilityProbed) {
+            if (!capabilityState.isProbed()) {
                 probeBackendCapabilities();
             }
             CapabilityEvaluator.BackendStatus status = controller.backendStatus();
@@ -935,11 +786,13 @@ public final class ClientFramePipeline implements AutoCloseable {
             loggedInactiveWarning = false;
             lastViewportWidth = viewportWidth;
             lastViewportHeight = viewportHeight;
-            ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
+            capabilityState.ensureSolvedMicroThresholdsCached(viewportWidth, viewportHeight);
             int heavyTileChunkQuads = AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(
-                    lastHardwareSnapshot, viewportWidth, viewportHeight);
+                    capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight);
             frameContext.setAdaptiveParams(
-                    heavyTileChunkQuads, cachedSolvedMicroMaxPixels, cachedSolvedMicroCutoutMaxPixels);
+                    heavyTileChunkQuads,
+                    capabilityState.cachedMicroMaxPixels(),
+                    capabilityState.cachedMicroCutoutMaxPixels());
             if (shaderManager.pipelineState() == ShaderPipelineManager.PipelineState.UNINITIALIZED) {
                 triggerAsyncShaderCompile();
             }
@@ -1055,15 +908,17 @@ public final class ClientFramePipeline implements AutoCloseable {
     }
 
     private void ensureGpuSessionReadyForFrame(VkDevice vkDevice, CompiledPipelineBundle bundle) {
-        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
-        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
+        CapabilityEvaluator.CapabilityDecision decision = capabilityState.lastDecision();
+        boolean subgroupControl = decision != null && decision.subgroupSizeControl();
+        boolean bindlessTextures = decision != null && decision.bindlessTextures();
         boolean samplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy");
-        boolean r32SfloatStorage = lastCapabilityDecision == null || lastCapabilityDecision.r32SfloatStorageImage();
+        boolean r32SfloatStorage = decision == null || decision.r32SfloatStorageImage();
         gpuSession.ensureReady(
                 vkDevice, bundle, controller.config(), subgroupControl,
-                lastMinSubgroupSize, lastMaxSubgroupSize, bindlessTextures, samplerAnisotropy, frameIndex,
+                capabilityState.minSubgroupSize(), capabilityState.maxSubgroupSize(),
+                bindlessTextures, samplerAnisotropy, frameIndex,
                 shaderManager.artifactCache(), shaderManager.resolvePipelineCacheKey(vkDevice),
-                lastCompressionCapabilities);
+                capabilityState.compressionCapabilities());
         gpuSession.setDirectDepthStorageSupported(r32SfloatStorage);
     }
 
@@ -1101,6 +956,10 @@ public final class ClientFramePipeline implements AutoCloseable {
     void setTakeoverReadyForTest(int residentSectionsCount, boolean takeoverReady) {
         this.residentSections = Math.max(0, residentSectionsCount);
         this.initialTakeoverReady = takeoverReady;
+    }
+
+    void markCapabilityProbedForTest() {
+        capabilityState.markProbedForTest();
     }
 
     // -------------------------------------------------------------------------
@@ -1148,9 +1007,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                 FrameContext.isDiffCompareActive(mode, controller.config()),
                 computeElapsedSeconds());
         frameContext.setAdaptiveParams(
-                AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(lastHardwareSnapshot, width, height),
-                cachedSolvedMicroMaxPixels,
-                cachedSolvedMicroCutoutMaxPixels);
+                AdaptiveParameterSolver.solveActiveHeavyTileChunkQuads(capabilityState.hardwareSnapshot(), width, height),
+                capabilityState.cachedMicroMaxPixels(),
+                capabilityState.cachedMicroCutoutMaxPixels());
         frameContext.setHandQuadRange(range.quadOffset(), range.quadCount());
         if (!gpuSession.executeHandSubFrame(vkCmd, mainTarget, controller.config(), frameContext)) {
             frameContext.setHandQuadRange(0, 0);
@@ -1180,7 +1039,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                     frameContext.frameIntervalMs(), frameContext.cpuTotalMs(),
                     viewportWidth, viewportHeight, residentSections, dispatchedSlotBound,
                     AdaptiveParameterSolver.resolveSnapshotForViewport(
-                            lastHardwareSnapshot, viewportWidth, viewportHeight),
+                            capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight),
                     dynamicQuadCount, handQuadCount);
         }
         dynamicCaptureSession.endFrameOrAbort();
@@ -1196,58 +1055,7 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Probes Vulkan backend capabilities once and updates {@link VoxelCControlController} status. */
     public CapabilityEvaluator.CapabilityDecision probeBackendCapabilities() {
-        capabilityProbed = true;
-        CapabilityEvaluator.CapabilityDecision decision;
-        AdaptiveParameterSolver.SolvedParameters solvedBaseline = null;
-        if (backendPort instanceof RenderpearlVulkanBackendPort renderpearlPort) {
-            RenderpearlVulkanBackendPort.ProbeResult probe = renderpearlPort.probeIfNeeded(true);
-            decision = probe.decision();
-            lastHardwareSnapshot = probe.hardwareSnapshot();
-            lastMinSubgroupSize = probe.minSubgroupSize();
-            lastMaxSubgroupSize = probe.maxSubgroupSize();
-            lastMaxSamplerAnisotropy = probe.maxSamplerAnisotropy();
-            lastCompressionCapabilities = probe.compressionCapabilities();
-            solvedBaseline = probe.solvedParameters().orElse(null);
-        } else {
-            decision = RenderpearlVulkanBackendPort.evaluateFallbackCapabilities(backendPort);
-            lastHardwareSnapshot = HardwareSnapshot.UNKNOWN;
-            lastMinSubgroupSize = 32;
-            lastMaxSubgroupSize = 32;
-            lastMaxSamplerAnisotropy = backendPort.enabledFeatures().contains("samplerAnisotropy") ? 16 : 1;
-            lastCompressionCapabilities = GpuTextureFormatNegotiator.CompressionCapabilities.UNCOMPRESSED;
-        }
-        lastCapabilityDecision = decision;
-        controller.setBackendStatus(decision.status(), decision.reason());
-        if (decision.isActive()) {
-            controller.setHardwareSnapshot(lastHardwareSnapshot);
-            applyProbedHardwareLimits();
-            if (solvedBaseline != null) {
-                controller.applyAutoBaseline(solvedBaseline);
-            }
-            LOGGER.info(
-                    "VoxelC Vulkan backend ACTIVE (device=0x{}, sharedInt64Atomics={}, bindless={}, subgroupSizeControl={}).",
-                    Long.toHexString(backendPort.deviceHandle()),
-                    decision.shaderSharedInt64Atomics(),
-                    decision.bindlessTextures(),
-                    decision.subgroupSizeControl());
-        } else {
-            LOGGER.error(
-                    "VoxelC backend unavailable: status={} reason='{}' (vulkanActive={}, int64Atomics={}).",
-                    decision.status().name(),
-                    decision.reason(),
-                    backendPort.isVulkanBackendActive(),
-                    backendPort.isBufferInt64AtomicsEnabled());
-        }
-        return decision;
-    }
-
-    private void applyProbedHardwareLimits() {
-        controller.setHardwareLimits(new VulkanCapabilityClamp.HardwareLimits(
-                lastMaxSamplerAnisotropy,
-                ConfigKey.MAX_RESIDENT_SECTIONS.maxBits(),
-                FrameUniformsLayout.MAX_RASTER_QUADS,
-                ConfigKey.QUAD_ARENA_CAPACITY_SLOTS.maxBits(),
-                Runtime.getRuntime().availableProcessors()));
+        return capabilityState.probeBackendCapabilities();
     }
 
     private float updateAngularVelocityDegPerSec(
@@ -1286,7 +1094,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 || !backendPort.isVulkanBackendActive()) {
             return;
         }
-        if (!capabilityProbed) {
+        if (!capabilityState.isProbed()) {
             CapabilityEvaluator.CapabilityDecision decision = probeBackendCapabilities();
             if (!decision.isActive()) {
                 return;
@@ -1497,7 +1305,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             int residentSectionsValue, long stagingUploadBytes, int pcieCopyCount,
             int pcieReadbackCopyCount, long pcieReadbackBytes) {
         HardwareSnapshot liveHw = AdaptiveParameterSolver.resolveSnapshotForViewport(
-                lastHardwareSnapshot, viewportWidth, viewportHeight);
+                capabilityState.hardwareSnapshot(), viewportWidth, viewportHeight);
         int dispatchedSlotBound = mode.isEnabled()
                 ? gpuSession.lastDispatchedSectionSlots() : residentSectionsValue;
         return gpuSession.telemetry().buildTelemetryRecord(
@@ -1533,43 +1341,9 @@ public final class ClientFramePipeline implements AutoCloseable {
         return (float) (filter != null ? filter.applyAsDouble(live) : live);
     }
 
-    private void ensureSolvedMicroThresholdsCached(int viewportWidth, int viewportHeight) {
-        HardwareSnapshot hw = lastHardwareSnapshot;
-        if (viewportWidth == cachedSolvedViewportWidth
-                && viewportHeight == cachedSolvedViewportHeight
-                && hw == cachedSolvedHardware) {
-            return;
-        }
-        int[] solved = AdaptiveParameterSolver.solveActiveMicroThresholds(hw, viewportWidth, viewportHeight);
-        cachedSolvedViewportWidth = viewportWidth;
-        cachedSolvedViewportHeight = viewportHeight;
-        cachedSolvedHardware = hw;
-        cachedSolvedMicroMaxPixels = solved[0];
-        cachedSolvedMicroCutoutMaxPixels = solved[1];
-    }
-
     private ShaderPipelineManager.CompileRequestContext buildCompileRequestContext() {
-        HardwareSnapshot compileSnapshot = AdaptiveParameterSolver.resolveSnapshotForViewport(
-                lastHardwareSnapshot, lastViewportWidth, lastViewportHeight);
-        BackendProfile resolvedProfile = lastCapabilityDecision != null
-                ? lastCapabilityDecision.backendProfile()
-                : BackendProfile.BASELINE_SSBO;
-        if (lastCapabilityDecision != null
-                && resolvedProfile.usesSamplerFilterMinmax()
-                && !lastCapabilityDecision.samplerFilterMinmax()) {
-            resolvedProfile = BackendProfile.BASELINE_SSBO;
-        }
-        boolean subgroupControl = lastCapabilityDecision != null && lastCapabilityDecision.subgroupSizeControl();
-        boolean bindlessTextures = lastCapabilityDecision != null && lastCapabilityDecision.bindlessTextures();
-        return new ShaderPipelineManager.CompileRequestContext(
-                compileSnapshot,
-                resolvedProfile,
-                backendPort.deviceHandle(),
-                gpuSession::bindlessLayoutHandle,
-                subgroupControl,
-                bindlessTextures,
-                lastMinSubgroupSize,
-                lastMaxSubgroupSize);
+        return capabilityState.buildCompileRequestContext(
+                lastViewportWidth, lastViewportHeight, gpuSession::bindlessLayoutHandle);
     }
 
     private double sampleWallIntervalMs(long nowNanos) {

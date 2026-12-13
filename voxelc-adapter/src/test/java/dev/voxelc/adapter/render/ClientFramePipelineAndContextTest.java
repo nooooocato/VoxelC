@@ -610,7 +610,7 @@ final class ClientFramePipelineAndContextTest {
         float base70P11 = ClientFramePipeline.baselineRingAbsProjM11(70);
         assertEquals(dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11, base70P11, 1e-4f);
 
-        ClientFramePipeline.SpyglassZoomTracker tracker = new ClientFramePipeline.SpyglassZoomTracker();
+        SpyglassZoomTracker tracker = new SpyglassZoomTracker();
 
         // 1) Normal play at static 50-deg narrow FOV (liveGain ~ 1.50) must NOT falsely activate zoom!
         float base50P11 = ClientFramePipeline.baselineRingAbsProjM11(50);

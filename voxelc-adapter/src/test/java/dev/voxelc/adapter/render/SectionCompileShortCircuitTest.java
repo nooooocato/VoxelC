@@ -131,18 +131,11 @@ final class SectionCompileShortCircuitTest {
     }
 
     private static void forceTakeoverReady(ClientFramePipeline renderer) throws Exception {
-        setField(renderer, "capabilityProbed", true);
+        renderer.markCapabilityProbedForTest();
         Field managerField = ClientFramePipeline.class.getDeclaredField("shaderManager");
         managerField.setAccessible(true);
         ShaderPipelineManager manager = (ShaderPipelineManager) managerField.get(renderer);
         manager.markReadyForTest();
-        setField(renderer, "residentSections", 16);
-        setField(renderer, "initialTakeoverReady", true);
-    }
-
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
+        renderer.setTakeoverReadyForTest(16, true);
     }
 }

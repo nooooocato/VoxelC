@@ -51,6 +51,7 @@ final class SectionExtractionWorkers {
     private final int maxInFlight;
     private final AtomicInteger inFlightCount = new AtomicInteger(0);
     private final AtomicInteger priorityInFlightCount = new AtomicInteger(0);
+    private final AtomicInteger queuedCodecCount = new AtomicInteger(0);
     private final AtomicLong submitOrder = new AtomicLong(0L);
 
     SectionExtractionWorkers(int totalWorkerThreads, int maxBackgroundInFlight) {
@@ -86,6 +87,102 @@ final class SectionExtractionWorkers {
 
     int totalInFlightCount() {
         return inFlightCount.get() + priorityInFlightCount.get();
+    }
+
+    int queuedCodecCount() {
+        return queuedCodecCount.get();
+    }
+
+    boolean trySubmitCodecTask(
+            long capturedEpoch,
+            int maxQueued,
+            LongSupplier worldEpoch,
+            BooleanSupplier closed,
+            Runnable body,
+            Runnable onDrop) {
+        if (closed.getAsBoolean() || capturedEpoch != worldEpoch.getAsLong()) {
+            runQuietly(onDrop);
+            return false;
+        }
+        while (true) {
+            int cur = queuedCodecCount.get();
+            if (cur >= maxQueued) {
+                runQuietly(onDrop);
+                return false;
+            }
+            if (queuedCodecCount.compareAndSet(cur, cur + 1)) {
+                break;
+            }
+        }
+        Runnable guarded = new CodecGuardTask(capturedEpoch, worldEpoch, closed, body, onDrop, queuedCodecCount);
+        try {
+            unifiedPool.execute(new PrioritizedTask(LANE_CODEC, submitOrder.incrementAndGet(), guarded));
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException _) {
+            queuedCodecCount.decrementAndGet();
+            runQuietly(onDrop);
+            return false;
+        }
+    }
+
+    private static final class CodecGuardTask implements Runnable, AutoCloseable {
+        private final long capturedEpoch;
+        private final LongSupplier worldEpoch;
+        private final BooleanSupplier closed;
+        private final Runnable body;
+        private final Runnable onDrop;
+        private final AtomicInteger queuedCounter;
+        private final java.util.concurrent.atomic.AtomicBoolean settled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        CodecGuardTask(
+                long capturedEpoch,
+                LongSupplier worldEpoch,
+                BooleanSupplier closed,
+                Runnable body,
+                Runnable onDrop,
+                AtomicInteger queuedCounter) {
+            this.capturedEpoch = capturedEpoch;
+            this.worldEpoch = worldEpoch;
+            this.closed = closed;
+            this.body = body;
+            this.onDrop = onDrop;
+            this.queuedCounter = queuedCounter;
+        }
+
+        @Override
+        public void run() {
+            if (!settled.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                if (closed.getAsBoolean() || capturedEpoch != worldEpoch.getAsLong()) {
+                    runQuietly(onDrop);
+                } else {
+                    body.run();
+                }
+            } finally {
+                queuedCounter.decrementAndGet();
+            }
+        }
+
+        @Override
+        public void close() {
+            if (settled.compareAndSet(false, true)) {
+                queuedCounter.decrementAndGet();
+                runQuietly(onDrop);
+            }
+        }
+    }
+
+    private static void runQuietly(Runnable r) {
+        if (r != null) {
+            try {
+                r.run();
+            } catch (Exception _) {
+                // Best-effort drop release
+            }
+        }
     }
 
     boolean tryAcquireBackgroundSlot() {
@@ -268,7 +365,13 @@ final class SectionExtractionWorkers {
     }
 
     void shutdownNow() {
-        unifiedPool.shutdownNow();
+        for (Runnable r : unifiedPool.shutdownNow()) {
+            if (r instanceof PrioritizedTask pt) {
+                closeQuietly(pt.body);
+            } else {
+                closeQuietly(r);
+            }
+        }
     }
 
     private static void executeIfCurrent(

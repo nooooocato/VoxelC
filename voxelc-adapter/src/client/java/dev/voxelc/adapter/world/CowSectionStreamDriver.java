@@ -556,7 +556,9 @@ public final class CowSectionStreamDriver {
                             scheduler.residency().publishOctantFullOpaque8(
                                     key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                             if (diskCache != null && !s.centerOnlyAir()) {
-                                buildAndCacheMacroPayload(vclodKey, 1, true, s, assetContext, diskCache);
+                                scheduleLiveLod1Archive(
+                                        coordinator, coordinator.worldEpoch(), vclodKey, true,
+                                        s, assetContext.blockStateDescriptors(), diskCache);
                             }
                             return lod0Packed;
                         });
@@ -596,7 +598,9 @@ public final class CowSectionStreamDriver {
                         } else {
                             VclodCodec.RegionEntry existingLod1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
                             if (bypassDiskCache || !regionExistsOnDisk || existingLod1 == null) {
-                                buildAndCacheMacroPayload(vclodKey, 1, bypassDiskCache, s, assetContext, diskCache);
+                                scheduleLiveLod1Archive(
+                                        coordinator, coordinator.worldEpoch(), vclodKey, bypassDiskCache,
+                                        s, assetContext.blockStateDescriptors(), diskCache);
                             }
                         }
                     }
@@ -700,6 +704,62 @@ public final class CowSectionStreamDriver {
                     return buildAndCacheMacroPayload(
                             sectionKey, targetLod, false, s, assetContext, diskCache, tierBTrack);
                 }));
+    }
+
+    private static void scheduleLiveLod1Archive(
+            TerrainCoordinator coordinator,
+            long coordinatorEpoch,
+            long sectionKey,
+            boolean forceRefreshCache,
+            CowSectionSnapshot snapshot,
+            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            VclodRegionDiskCache diskCache) {
+        if (coordinator == null || snapshot == null || descriptors == null || diskCache == null) {
+            return;
+        }
+        snapshot.retain();
+        coordinator.trySubmitCodecTask(
+                coordinatorEpoch,
+                () -> {
+                    try {
+                        archiveLod1Section(sectionKey, forceRefreshCache, snapshot, descriptors, diskCache);
+                    } finally {
+                        snapshot.release();
+                    }
+                },
+                snapshot::release);
+    }
+
+    /**
+     * Archives canonical {@code LOD 1} geometry and {@code MacroCard16} proxies directly into
+     * {@link VclodRegionDiskCache} without expanding wasted Stream-1 {@code GeneralQuad}s or
+     * running {@link BackgroundSectionPacker#packMacroSection}.
+     */
+    static void archiveLod1Section(
+            long sectionKey,
+            boolean forceRefreshCache,
+            CowSectionSnapshot snapshot,
+            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            VclodRegionDiskCache diskCache) {
+        if (snapshot == null || snapshot.centerOnlyAir() || descriptors == null || diskCache == null) {
+            return;
+        }
+        if (!forceRefreshCache && diskCache.findSectionInRam(sectionKey, (byte) 1) != null) {
+            return;
+        }
+        var centerPos = snapshot.sectionPos().origin().offset(8, 8, 8);
+        int grassTintArgb = 0xFF000000
+                | (snapshot.getBlockTint(centerPos, BiomeColors.GRASS_COLOR_RESOLVER) & 0xFFFFFF);
+        int foliageTintArgb = 0xFF000000
+                | (snapshot.getBlockTint(centerPos, BiomeColors.FOLIAGE_COLOR_RESOLVER) & 0xFFFFFF);
+        int waterTintArgb = 0xFF000000
+                | (snapshot.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
+        MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleLod1ForArchive(
+                snapshot, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
+        if (lod1.quadCount() > 0 || lod1.macroCards16().length > 0) {
+            diskCache.putDownsampledSection(
+                    sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), System.nanoTime());
+        }
     }
 
     static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(

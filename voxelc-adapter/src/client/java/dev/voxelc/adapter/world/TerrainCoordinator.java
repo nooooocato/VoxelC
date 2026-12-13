@@ -60,6 +60,9 @@ public final class TerrainCoordinator implements AutoCloseable {
     /** Maximum pending completed background upload payload bytes (48 MiB byte watermark). */
     public static final long MAX_PENDING_UPLOAD_BYTES = 48L * 1024L * 1024L;
 
+    /** Hard cap on queued lowest-priority {@code LANE_CODEC} live {@code LOD 1} archive tasks. */
+    public static final int MAX_QUEUED_CODEC_TASKS = 64;
+
     /**
      * Section extraction result queued for GPU upload.
      *
@@ -726,6 +729,22 @@ public final class TerrainCoordinator implements AutoCloseable {
      */
     public CompletedSection pollBackgroundUpload() {
         return uploadQueues.pollBackgroundUpload(worldEpoch.get(), priorityQueue);
+    }
+
+    /** @return number of lowest-priority {@code LANE_CODEC} live-archive tasks currently queued or running. */
+    public int queuedCodecTaskCount() {
+        return workers.queuedCodecCount();
+    }
+
+    /**
+     * Enqueues a lowest-priority {@code LANE_CODEC} task (strictly preempted by {@code EDIT},
+     * {@code VISIBLE}, and {@code HORIZON} lanes) bounded by {@link #MAX_QUEUED_CODEC_TASKS}.
+     * Always invokes {@code onDrop} if rejected, invalidated by {@link #onWorldSwitch()}, or closed.
+     */
+    public boolean trySubmitCodecTask(long expectedEpoch, Runnable task, Runnable onDrop) {
+        Objects.requireNonNull(task, "task");
+        return workers.trySubmitCodecTask(
+                expectedEpoch, MAX_QUEUED_CODEC_TASKS, worldEpoch::get, () -> closed, task, onDrop);
     }
 
     /** @return current monotonic {@code worldEpoch}. */

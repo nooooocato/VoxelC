@@ -728,10 +728,121 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         return dimensionHasSkyLight;
     }
 
+    private static final class StateIdCache {
+        private static final int MASK = 63;
+        private final BlockState[] keys = new BlockState[64];
+        private final int[] ids = new int[64];
+        private BlockState lastState = AIR_STATE;
+        private int lastId;
+
+        int resolve(BlockState st) {
+            if (st == null || st == AIR_STATE) {
+                return 0;
+            }
+            if (st == lastState) {
+                return lastId;
+            }
+            int slot = System.identityHashCode(st) & MASK;
+            if (keys[slot] == st) {
+                int id = ids[slot];
+                lastState = st;
+                lastId = id;
+                return id;
+            }
+            int id = Block.BLOCK_STATE_REGISTRY.getId(st);
+            keys[slot] = st;
+            ids[slot] = id;
+            lastState = st;
+            lastId = id;
+            return id;
+        }
+    }
+
+    private static final ThreadLocal<StateIdCache> STATE_ID_CACHE =
+            ThreadLocal.withInitial(StateIdCache::new);
+
     @Override
     public int blockStateId(int lx, int ly, int lz) {
-        BlockState st = blockStateLocal(lx, ly, lz);
-        return (st != null && st != AIR_STATE) ? Block.BLOCK_STATE_REGISTRY.getId(st) : 0;
+        return STATE_ID_CACHE.get().resolve(blockStateLocal(lx, ly, lz));
+    }
+
+    @Override
+    public void copyCoreAndCardinalBlockStateIds(int[] outHalo5832) {
+        StateIdCache cache = STATE_ID_CACHE.get();
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
+        PalettedContainer<BlockState> center = this.centerStates;
+        if (center != null) {
+            for (int y = 0; y < 16; y++) {
+                int dstY = (y + 1) * dY;
+                for (int z = 0; z < 16; z++) {
+                    int row = dstY + (z + 1) * dZ + 1;
+                    for (int x = 0; x < 16; x++) {
+                        outHalo5832[row + x] = cache.resolve(center.get(x, y, z));
+                    }
+                }
+            }
+        } else {
+            for (int y = 0; y < 16; y++) {
+                int dstY = (y + 1) * dY;
+                for (int z = 0; z < 16; z++) {
+                    int row = dstY + (z + 1) * dZ + 1;
+                    java.util.Arrays.fill(outHalo5832, row, row + 16, 0);
+                }
+            }
+        }
+        copyCardinalBordersToHalo(this.borderStates, cache, outHalo5832);
+    }
+
+    private static void copyCardinalBordersToHalo(
+            BlockState[] border, StateIdCache cache, int[] outHalo5832) {
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
+        if (border == null) {
+            clearCardinalBorders(outHalo5832);
+            return;
+        }
+        for (int y = 0; y < 16; y++) {
+            int dstY = (y + 1) * dY;
+            int yRow = y << 4;
+            for (int z = 0; z < 16; z++) {
+                int row = dstY + (z + 1) * dZ;
+                outHalo5832[row] = cache.resolve(border[yRow + z]);
+                outHalo5832[row + 17] = cache.resolve(border[256 + yRow + z]);
+            }
+            for (int x = 0; x < 16; x++) {
+                outHalo5832[dstY + 1 + x] = cache.resolve(border[1024 + yRow + x]);
+                outHalo5832[dstY + 17 * dZ + 1 + x] = cache.resolve(border[1280 + yRow + x]);
+            }
+        }
+        for (int z = 0; z < 16; z++) {
+            int zRow = z << 4;
+            int dstRow = (z + 1) * dZ + 1;
+            for (int x = 0; x < 16; x++) {
+                outHalo5832[dstRow + x] = cache.resolve(border[512 + zRow + x]);
+                outHalo5832[17 * dY + dstRow + x] = cache.resolve(border[768 + zRow + x]);
+            }
+        }
+    }
+
+    private static void clearCardinalBorders(int[] outHalo5832) {
+        int dY = VoxelSectionSnapshot.HALO_SLICE;
+        int dZ = VoxelSectionSnapshot.HALO_DIM;
+        for (int y = 0; y < 16; y++) {
+            int dstY = (y + 1) * dY;
+            for (int z = 0; z < 16; z++) {
+                int row = dstY + (z + 1) * dZ;
+                outHalo5832[row] = 0;
+                outHalo5832[row + 17] = 0;
+            }
+            java.util.Arrays.fill(outHalo5832, dstY + 1, dstY + 17, 0);
+            java.util.Arrays.fill(outHalo5832, dstY + 17 * dZ + 1, dstY + 17 * dZ + 17, 0);
+        }
+        for (int z = 0; z < 16; z++) {
+            int dstRow = (z + 1) * dZ + 1;
+            java.util.Arrays.fill(outHalo5832, dstRow, dstRow + 16, 0);
+            java.util.Arrays.fill(outHalo5832, 17 * dY + dstRow, 17 * dY + dstRow + 16, 0);
+        }
     }
 
     @Override

@@ -475,14 +475,19 @@ public final class GpuRenderSession implements AutoCloseable {
             int maxActiveLod,
             long frameIndex,
             int maxSwapsPerFrame,
-            dev.voxelc.core.streaming.FocalZoomConeScheduler zoomScheduler) {
+            dev.voxelc.core.streaming.FocalZoomConeScheduler zoomScheduler,
+            double velDirX,
+            double velDirZ,
+            double speedBlocksPerSec,
+            int prefetchLookAheadChunks) {
         if (runtime == null || closed) {
             return 0;
         }
         return sectionResidency.pumpRadialHorizon(
                 runtime, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
                 camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
-                frameIndex, maxSwapsPerFrame, zoomScheduler);
+                frameIndex, maxSwapsPerFrame, zoomScheduler,
+                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks);
     }
 
     void onRadialLiveChunkUnloaded(int chunkX, int chunkZ) {

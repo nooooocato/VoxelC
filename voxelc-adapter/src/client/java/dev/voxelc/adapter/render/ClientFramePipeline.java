@@ -610,9 +610,14 @@ public final class ClientFramePipeline implements AutoCloseable {
                 if (gpuSession.isArenaReady() && !diffCompare && vclodDiskCache.hasAnyKnownHorizonData()) {
                     int maxActiveLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
                             controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
+                    var velPred = streamDriver.scheduler().velocityPredictor();
+                    double hSpeed = velPred.horizontalSpeedBlocksPerSec();
+                    int lookAheadChunks = controller.config().getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS);
                     int maxRadialSwaps = gpuSession.isHorizonArenaAdmissionPaused()
                             ? 8
-                            : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT ? 16 : 8);
+                            : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT
+                                    ? (hSpeed > 24.0 && lookAheadChunks > 0 ? 24 : 16)
+                                    : 8);
                     radialTransitions = gpuSession.pumpRadialHorizon(
                             vclodDiskCache,
                             clipmapRingRadiiScratch,
@@ -620,7 +625,8 @@ public final class ClientFramePipeline implements AutoCloseable {
                                     cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) != null,
                             camFrame.camPosX(), camFrame.camPosZ(),
                             liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps,
-                            streamDriver.scheduler().focalZoomConeScheduler());
+                            streamDriver.scheduler().focalZoomConeScheduler(),
+                            velPred.horizontalDirX(), velPred.horizontalDirZ(), hSpeed, lookAheadChunks);
                 }
                 if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
                     streamDriver.pumpMainThreadSnapshots(

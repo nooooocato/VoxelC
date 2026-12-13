@@ -221,6 +221,34 @@ public final class RadialHorizonQuadtreeStreamer {
             int maxSwapsPerFrame,
             long maxStagingBytesPerFrame,
             FocalZoomConeScheduler zoomScheduler) {
+        return pump(arena, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
+                camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
+                frameIndex, maxSwapsPerFrame, maxStagingBytesPerFrame, zoomScheduler,
+                0.0, 0.0, 0.0, 0);
+    }
+
+    /**
+     * Executes one bounded radial quadtree streaming step with optional velocity-driven RAM corridor
+     * prefetch ({@code prefetchLookAheadChunks} chunks ahead) and restrained forward GPU upload bias.
+     */
+    public int pump(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            float[] clipmapRingRadiiBlocks,
+            LiveChunkLoadedPredicate liveChunkPredicate,
+            double camX,
+            double camZ,
+            int liveRdChunks,
+            int maxHorizonRadiusChunks,
+            int maxActiveLod,
+            long frameIndex,
+            int maxSwapsPerFrame,
+            long maxStagingBytesPerFrame,
+            FocalZoomConeScheduler zoomScheduler,
+            double velDirX,
+            double velDirZ,
+            double speedBlocksPerSec,
+            int prefetchLookAheadChunks) {
         if (arena == null || diskCache == null || clipmapRingRadiiBlocks == null
                 || clipmapRingRadiiBlocks.length < 4 || maxHorizonRadiusChunks <= 0) {
             return 0;
@@ -229,6 +257,19 @@ public final class RadialHorizonQuadtreeStreamer {
         long startNanos = System.nanoTime();
         int camCx = Math.floorDiv((int) Math.floor(camX), 16);
         int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
+
+        double lookAheadBlocks = (prefetchLookAheadChunks > 0 && speedBlocksPerSec >= 4.0)
+                ? Math.min(prefetchLookAheadChunks * 16.0, speedBlocksPerSec * 1.5)
+                : 0.0;
+        boolean applyForwardBias = lookAheadBlocks > 0.0 && speedBlocksPerSec >= 12.0;
+        int anchorCx = lookAheadBlocks > 0.0
+                ? Math.floorDiv((int) Math.floor(camX + velDirX * lookAheadBlocks * 0.5), 16)
+                : camCx;
+        int anchorCz = lookAheadBlocks > 0.0
+                ? Math.floorDiv((int) Math.floor(camZ + velDirZ * lookAheadBlocks * 0.5), 16)
+                : camCz;
+        int maxReadRadiusChunks = maxHorizonRadiusChunks + Math.max(0, prefetchLookAheadChunks) + 48;
+        diskCache.updateReadPriorityAnchor(camCx, camCz, anchorCx, anchorCz, maxReadRadiusChunks);
 
         syncKnownPages(diskCache);
         long curSuperEvictVer = arena.superNodeEvictionVersion();
@@ -349,7 +390,8 @@ public final class RadialHorizonQuadtreeStreamer {
         boolean anyUnfilledSkeleton = !phaseACandidates.isEmpty();
         boolean installedSkeletonThisFrame = false;
         if (anyUnfilledSkeleton) {
-            phaseACandidates.sort(Comparator.comparingDouble(TileCandidate::distSq));
+            phaseACandidates.sort(Comparator.comparingDouble(
+                    c -> c.tile().forwardBiasedDistSq(c.distSq(), camX, camZ, velDirX, velDirZ, applyForwardBias)));
             for (TileCandidate cand : phaseACandidates) {
                 if (transitions >= maxSwapsPerFrame || stagingUsed >= maxStagingBytesPerFrame) {
                     break;
@@ -395,7 +437,9 @@ public final class RadialHorizonQuadtreeStreamer {
                 if (a.zoomDriven() != b.zoomDriven()) {
                     return a.zoomDriven() ? -1 : 1;
                 }
-                int cmpDist = Double.compare(a.distSq(), b.distSq());
+                double effA = a.tile().forwardBiasedDistSq(a.distSq(), camX, camZ, velDirX, velDirZ, applyForwardBias);
+                double effB = b.tile().forwardBiasedDistSq(b.distSq(), camX, camZ, velDirX, velDirZ, applyForwardBias);
+                int cmpDist = Double.compare(effA, effB);
                 if (cmpDist != 0) {
                     return cmpDist;
                 }
@@ -422,10 +466,90 @@ public final class RadialHorizonQuadtreeStreamer {
                 }
             }
         }
+        if (lookAheadBlocks > 0.0) {
+            prefetchVelocityCorridorToRam(
+                    diskCache, camX, camZ, velDirX, velDirZ, lookAheadBlocks,
+                    r1, r2, r3, maxRadiusM, clampedMaxLod, asyncLoadsQueued);
+        }
         lastPendingNearTileCount = countPendingNearTiles(camX, camZ, r1 * r1, clampedMaxLod, diskCache);
         nearPendingWork = lastPendingNearTileCount > 0 || hasAnyUncoveredNonOverlappingRoot();
         lastObservedSuperNodeEvictionVersion = arena.superNodeEvictionVersion();
         return transitions;
+    }
+
+    /**
+     * Tier-1 RAM Corridor Prefetch: proactively warms & pre-packs on-disk {@code LOD 4..2} super-node
+     * pages and near-segment {@code LOD 1} regions along the player's velocity vector so high-speed
+     * flight hits pre-decoded RAM payloads instead of stalling on cold disk I/O (zero VRAM inflation).
+     */
+    private static void prefetchVelocityCorridorToRam(
+            VclodRegionDiskCache diskCache,
+            double camX,
+            double camZ,
+            double velDirX,
+            double velDirZ,
+            double lookAheadBlocks,
+            double r1,
+            double r2,
+            double r3,
+            double maxRadiusM,
+            int maxActiveLod,
+            int alreadyQueued) {
+        int maxCorridorTotal = MAX_ASYNC_LOADS_PER_FRAME + 4;
+        int queued = alreadyQueued;
+        if (queued >= maxCorridorTotal) {
+            return;
+        }
+        double perpX = -velDirZ;
+        double perpZ = velDirX;
+        double corridorLen = Math.min(lookAheadBlocks, maxRadiusM + lookAheadBlocks);
+
+        // 1) Super-node corridor (LOD 4 -> LOD 3 -> LOD 2), stepping 128 m ahead with +-1 page lateral width.
+        for (double dist = 128.0; dist <= corridorLen && queued < maxCorridorTotal; dist += 128.0) {
+            double sampleX = camX + velDirX * dist;
+            double sampleZ = camZ + velDirZ * dist;
+            for (int lat = -1; lat <= 1 && queued < maxCorridorTotal; lat++) {
+                double wx = sampleX + perpX * (lat * 256.0);
+                double wz = sampleZ + perpZ * (lat * 256.0);
+                int px = Math.floorDiv((int) Math.floor(wx), 256);
+                int pz = Math.floorDiv((int) Math.floor(wz), 256);
+                if (maxActiveLod >= 4
+                        && diskCache.hasPyramidPage(4, px, pz)
+                        && !diskCache.isSuperNodePageLoaded(4, px, pz)
+                        && diskCache.requestAsyncSuperNodePageLoad(4, px, pz)) {
+                    queued++;
+                }
+                if (queued < maxCorridorTotal && maxActiveLod >= 3 && dist <= r3 + lookAheadBlocks
+                        && diskCache.hasPyramidPage(3, px, pz)
+                        && !diskCache.isSuperNodePageLoaded(3, px, pz)
+                        && diskCache.requestAsyncSuperNodePageLoad(3, px, pz)) {
+                    queued++;
+                }
+                if (queued < maxCorridorTotal && maxActiveLod >= 2 && dist <= r2 + lookAheadBlocks
+                        && diskCache.hasPyramidPage(2, px, pz)
+                        && !diskCache.isSuperNodePageLoaded(2, px, pz)
+                        && diskCache.requestAsyncSuperNodePageLoad(2, px, pz)) {
+                    queued++;
+                }
+            }
+        }
+
+        // 2) Near forward LOD 1 corridor (0 .. min(lookAheadBlocks, r1 + 128 m), +-1 region lateral width).
+        double lod1Reach = Math.min(lookAheadBlocks, r1 + 128.0);
+        for (double dist = 64.0; dist <= lod1Reach && queued < maxCorridorTotal; dist += 64.0) {
+            double sampleX = camX + velDirX * dist;
+            double sampleZ = camZ + velDirZ * dist;
+            for (int lat = -1; lat <= 1 && queued < maxCorridorTotal; lat++) {
+                double wx = sampleX + perpX * (lat * 128.0);
+                double wz = sampleZ + perpZ * (lat * 128.0);
+                int rx = Math.floorDiv((int) Math.floor(wx), 128);
+                int rz = Math.floorDiv((int) Math.floor(wz), 128);
+                if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                    queued++;
+                }
+            }
+        }
     }
 
     private int countPendingNearTiles(

@@ -52,6 +52,23 @@ final class QuadtreeTileNode {
     double maxWorldX() { return minWorldX() + (double) (16 << level); }
     double minWorldZ() { return (double) ((tz << level) << 4); }
     double maxWorldZ() { return minWorldZ() + (double) (16 << level); }
+    double centerWorldX() { return minWorldX() + (double) (8 << level); }
+    double centerWorldZ() { return minWorldZ() + (double) (8 << level); }
+
+    double forwardBiasedDistSq(
+            double rawDistSq, double camX, double camZ, double velDirX, double velDirZ, boolean applyBias) {
+        if (!applyBias || rawDistSq <= 1.0) {
+            return rawDistSq;
+        }
+        double dx = centerWorldX() - camX;
+        double dz = centerWorldZ() - camZ;
+        double lenSq = dx * dx + dz * dz;
+        if (lenSq <= 1.0) {
+            return rawDistSq;
+        }
+        double dot = (dx * velDirX + dz * velDirZ) / Math.sqrt(lenSq);
+        return dot >= 0.5 ? rawDistSq * 0.55 : rawDistSq;
+    }
 
     double nearestDistSqMeters(double camX, double camZ) {
         double minX = minWorldX();

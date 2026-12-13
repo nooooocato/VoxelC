@@ -63,7 +63,9 @@ public enum ConfigKey {
     HORIZON_BACKEND_MODE("horizonBackendMode", "lod.horizonBackendMode", Kind.INT, 1, 0, 2,
             ReloadImpact.POLICY, Layers.RUNTIME, false),
     VEGETATION_QUALITY("vegetationQuality", "lod.vegetationQuality", Kind.INT, 1, 0, 2,
-            ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false);
+            ReloadImpact.POLICY, Layers.SOLVER_RUNTIME, false),
+    HORIZON_PREFETCH_LOOKAHEAD_CHUNKS("horizonPrefetchLookAheadChunks", "lod.horizonPrefetchLookAheadChunks",
+            Kind.INT, 24, 0, 128, ReloadImpact.POLICY, Layers.RUNTIME, false);
 
     public enum Kind { INT, FLOAT, BOOL, ENUM }
 

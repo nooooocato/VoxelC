@@ -6,14 +6,23 @@ package dev.voxelc.core.streaming;
  */
 public final class VelocityPredictor {
 
-    /** Maximum clamped flight speed in blocks/sec (guards against teleport spikes). */
-    public static final double MAX_TRACKED_SPEED_BLOCKS_PER_SEC = 120.0;
+    /** Maximum clamped flight speed in blocks/sec (covers rocket elytra, spectator scroll, and flight mods). */
+    public static final double MAX_TRACKED_SPEED_BLOCKS_PER_SEC = 320.0;
 
     /** Default look-ahead horizon in seconds when predicting forward flight anchor. */
     public static final double DEFAULT_LOOK_AHEAD_SECONDS = 0.75;
 
-    /** Exponential smoothing factor per frame update. */
+    /** Horizon RAM corridor look-ahead horizon in seconds (capped by user-configured look-ahead chunks). */
+    public static final double HORIZON_PREFETCH_LOOK_AHEAD_SECONDS = 1.5;
+
+    /** Minimum horizontal flight speed (blocks/sec) before directional look-ahead engages. */
+    public static final double MIN_LOOK_AHEAD_SPEED_BLOCKS_PER_SEC = 4.0;
+
+    /** Exponential smoothing factor for steady acceleration/cruise updates. */
     private static final double EMA_ALPHA = 0.25;
+
+    /** Faster damping factor on sharp turns or hard braking to prevent stale-direction overshoot. */
+    private static final double DAMPED_TURN_BRAKE_ALPHA = 0.60;
 
     /** Teleport displacement threshold (blocks) that resets velocity history cleanly. */
     private static final double TELEPORT_RESET_BLOCKS = 64.0;
@@ -63,11 +72,26 @@ public final class VelocityPredictor {
             instVx *= scale;
             instVy *= scale;
             instVz *= scale;
+            instSpeed = MAX_TRACKED_SPEED_BLOCKS_PER_SEC;
         }
 
-        velX += (instVx - velX) * EMA_ALPHA;
-        velY += (instVy - velY) * EMA_ALPHA;
-        velZ += (instVz - velZ) * EMA_ALPHA;
+        double alpha = EMA_ALPHA;
+        double prevHorizSpeed = Math.hypot(velX, velZ);
+        if (speed > MIN_LOOK_AHEAD_SPEED_BLOCKS_PER_SEC && instSpeed < speed * 0.5) {
+            alpha = DAMPED_TURN_BRAKE_ALPHA;
+        } else if (prevHorizSpeed > MIN_LOOK_AHEAD_SPEED_BLOCKS_PER_SEC) {
+            double instHorizSpeed = Math.hypot(instVx, instVz);
+            if (instHorizSpeed > 1.0) {
+                double horizDot = (velX * instVx + velZ * instVz) / (prevHorizSpeed * instHorizSpeed);
+                if (horizDot < 0.7) {
+                    alpha = DAMPED_TURN_BRAKE_ALPHA;
+                }
+            }
+        }
+
+        velX += (instVx - velX) * alpha;
+        velY += (instVy - velY) * alpha;
+        velZ += (instVz - velZ) * alpha;
         speed = Math.sqrt(velX * velX + velY * velY + velZ * velZ);
         if (speed > 1e-3) {
             double invS = 1.0 / speed;
@@ -113,6 +137,38 @@ public final class VelocityPredictor {
 
     public double dirZ() {
         return dirZ;
+    }
+
+    /** Horizontal XZ flight speed in blocks/sec. */
+    public double horizontalSpeedBlocksPerSec() {
+        return Math.hypot(velX, velZ);
+    }
+
+    /** Normalized horizontal X flight direction ({@code 0.0} when horizontally stationary). */
+    public double horizontalDirX() {
+        double hs = Math.hypot(velX, velZ);
+        return hs > 1e-3 ? velX / hs : 0.0;
+    }
+
+    /** Normalized horizontal Z flight direction ({@code 0.0} when horizontally stationary). */
+    public double horizontalDirZ() {
+        double hs = Math.hypot(velX, velZ);
+        return hs > 1e-3 ? velZ / hs : 0.0;
+    }
+
+    /**
+     * Computes damped forward look-ahead distance in blocks, capped strictly at
+     * {@code maxLookAheadChunks * 16} (returns {@code 0.0} when disabled or stationary).
+     */
+    public double lookAheadBlocks(int maxLookAheadChunks) {
+        if (maxLookAheadChunks <= 0) {
+            return 0.0;
+        }
+        double hs = horizontalSpeedBlocksPerSec();
+        if (hs < MIN_LOOK_AHEAD_SPEED_BLOCKS_PER_SEC) {
+            return 0.0;
+        }
+        return Math.min(maxLookAheadChunks * 16.0, hs * HORIZON_PREFETCH_LOOK_AHEAD_SECONDS);
     }
 
     /** Predicted world X coordinate {@code lookAheadSeconds} ahead along current flight vector. */

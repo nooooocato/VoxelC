@@ -942,4 +942,65 @@ final class RadialHorizonQuadtreeStreamerTest {
                     "Post-rollup coarsening must preserve 100% single coverage");
         }
     }
+
+    @Test
+    void velocityCorridorPrefetchesForwardPagesAndPrioritizesForwardUploadsWhileDisabledRemainsNeutral(
+            @TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_vel_prefetch__minecraft:overworld";
+        // Seed a symmetric 5-page horizontal strip along X: px = -2, -1, 0, +1, +2 (pz = 0).
+        Path pyramidDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId)).resolve("pyramid_v5");
+        int[] sampleQuads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
+        int[] pal = {0xFFFFFFFF};
+        try (VclodPyramidDiskStore seedStore = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            for (int px = -2; px <= 2; px++) {
+                List<VclodV5Codec.PageNodeEntry> nodes = new ArrayList<>();
+                for (int dz = 0; dz < 16; dz += 4) {
+                    for (int dx = 0; dx < 16; dx += 4) {
+                        long nk = PackedNodeKey.fromSection(0, (px << 4) + dx, 4, dz);
+                        nodes.add(new VclodV5Codec.PageNodeEntry(
+                                nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                                (short) 64, (short) 79, sampleQuads, new int[0], pal));
+                    }
+                }
+                seedStore.seedLod1PageAndRollupParentsUnbounded(
+                        px, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP, () -> false);
+            }
+        }
+
+        // 1) Flying fast (+X at 300 b/s -> lookAhead = 450 m, reaching px=+2 at X=512..768 m) with lookAheadChunks = 48:
+        //    RAM corridor prefetch must warm forward page (+2, 0) ahead of west page (-2, 0)!
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 160.0f, 320.0f, 640.0f, 1024.0f};
+            // Restrict horizon radius to 16c (256m) so px=+2 (512..768m) is OUTSIDE GPU horizon
+            // and can ONLY be warmed in RAM by velocity corridor prefetch!
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    128.0, 128.0, 4, 16, 4, 1L, 1, 4L * 1024L * 1024L, null,
+                    1.0, 0.0, 300.0, 48);
+            waitForAsyncLoads(cache);
+            assertTrue(cache.isSuperNodePageLoaded(4, 2, 0),
+                    "Forward corridor page (+2, 0) must be pre-warmed in RAM along +X flight vector");
+            assertFalse(cache.isSuperNodePageLoaded(4, -2, 0),
+                    "Behind-camera page (-2, 0) must NOT be prefetched when flying +X");
+        }
+
+        // 2) With lookAheadChunks = 0 (disabled), forward corridor prefetch must NOT pre-warm out-of-horizon page (+2, 0).
+        RecordingArenaPoolBackend backendOff = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backendOff, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 160.0f, 320.0f, 640.0f, 1024.0f};
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    128.0, 128.0, 4, 16, 4, 1L, 1, 4L * 1024L * 1024L, null,
+                    1.0, 0.0, 300.0, 0);
+            waitForAsyncLoads(cache);
+            assertFalse(cache.isSuperNodePageLoaded(4, 2, 0),
+                    "Disabling lookAheadChunks (0) must disable velocity corridor prefetch");
+        }
+    }
 }

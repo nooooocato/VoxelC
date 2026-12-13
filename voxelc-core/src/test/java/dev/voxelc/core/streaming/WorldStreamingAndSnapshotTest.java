@@ -89,6 +89,41 @@ final class WorldStreamingAndSnapshotTest {
         assertTrue(scheduler.velocityPredictor().dirZ() < -0.9,
                 "VelocityPredictor direction must align with -Z flight");
 
+        // Verify high-speed flight mod tracking (250 b/s), 90-deg sharp turn damping, hard braking, and X=0 disable.
+        VelocityPredictor highSpeed = new VelocityPredictor();
+        double hx = 0.0;
+        double hz = 0.0;
+        for (int f = 0; f < 25; f++) {
+            highSpeed.update(hx, 128.0, hz, 0.05);
+            hx += 12.5; // 250 blocks/sec along +X (dx = 12.5 < 64 teleport threshold)
+        }
+        assertTrue(highSpeed.horizontalSpeedBlocksPerSec() > 220.0,
+                "VelocityPredictor must track 250 b/s flight-mod speeds up to 320 b/s cap");
+        assertTrue(highSpeed.horizontalDirX() > 0.99);
+        assertEquals(0.0, highSpeed.lookAheadBlocks(0), "lookAheadChunks=0 must cleanly disable look-ahead");
+        assertEquals(16 * 16.0, highSpeed.lookAheadBlocks(16), 1e-6,
+                "Look-ahead must be capped strictly at X * 16 blocks when speed * 1.5s exceeds X * 16");
+        assertTrue(highSpeed.lookAheadBlocks(64) > 300.0 && highSpeed.lookAheadBlocks(64) <= 64 * 16.0);
+
+        // Sharp 90-degree turn toward +Z: damped alpha=0.60 must pivot direction rapidly within 3 frames!
+        for (int f = 0; f < 3; f++) {
+            hz += 12.5;
+            highSpeed.update(hx, 128.0, hz, 0.05);
+        }
+        assertTrue(highSpeed.horizontalDirZ() > 0.85,
+                "Sharp 90-deg turn must rapidly pivot horizontalDirZ, got " + highSpeed.horizontalDirZ());
+
+        // Hard braking to stationary: speed must decay below half within 2 frames!
+        double preBrakeSpeed = highSpeed.horizontalSpeedBlocksPerSec();
+        highSpeed.update(hx, 128.0, hz, 0.05);
+        highSpeed.update(hx, 128.0, hz, 0.05);
+        assertTrue(highSpeed.horizontalSpeedBlocksPerSec() < preBrakeSpeed * 0.25,
+                "Hard braking must rapidly collapse velocity look-ahead");
+
+        // Teleport > 64 blocks in one frame must cleanly zero velocity.
+        highSpeed.update(hx + 200.0, 128.0, hz, 0.05);
+        assertEquals(0.0, highSpeed.horizontalSpeedBlocksPerSec(), "Teleport must reset velocity to 0");
+
         int camSecZ = Math.floorDiv((int) Math.floor(z), 16);
         long nearEdit = NodeKey.packLod0(0, 8, camSecZ - 1);
         long midFine = NodeKey.packLod0(0, 8, camSecZ - 4);     // ~64m -> LOD 0 (must NOT starve!)

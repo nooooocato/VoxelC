@@ -242,7 +242,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
-    /** Executes one bounded 360-degree radial super-node quadtree streaming step. */
+    /** Executes one bounded 360-degree radial super-node quadtree streaming step with velocity prefetch. */
     int pumpRadialHorizon(
             VmaVulkanRuntime runtime,
             VclodRegionDiskCache diskCache,
@@ -255,7 +255,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             int maxActiveLod,
             long frameIndex,
             int maxSwapsPerFrame,
-            FocalZoomConeScheduler zoomScheduler) {
+            FocalZoomConeScheduler zoomScheduler,
+            double velDirX,
+            double velDirZ,
+            double speedBlocksPerSec,
+            int prefetchLookAheadChunks) {
         if (arena == null || runtime == null || closed || diskCache == null) {
             return 0;
         }
@@ -266,7 +270,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int transitions = radialHorizonStreamer.pump(
                 arena, diskCache, clipmapRingRadiiBlocks, liveChunkPredicate,
                 camX, camZ, liveRdChunks, maxHorizonRadiusChunks, maxActiveLod,
-                frameIndex, maxSwapsPerFrame, stagingBudget, zoomScheduler);
+                frameIndex, maxSwapsPerFrame, stagingBudget, zoomScheduler,
+                velDirX, velDirZ, speedBlocksPerSec, prefetchLookAheadChunks);
         if (transitions > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
             sectionSortDirty = true;

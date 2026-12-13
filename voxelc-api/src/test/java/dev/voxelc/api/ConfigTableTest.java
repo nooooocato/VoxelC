@@ -22,9 +22,16 @@ final class ConfigTableTest {
         assertEquals(ReloadImpact.POLICY, ConfigKey.LOD_PRESET.impact());
         assertEquals(ReloadImpact.POLICY, ConfigKey.HORIZON_BACKEND_MODE.impact());
 
+        assertEquals(24, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.defaultInt());
+        assertEquals(0, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.minBits());
+        assertEquals(128, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.maxBits());
+        assertEquals(ReloadImpact.POLICY, ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.impact());
+        assertTrue(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS.isSessionMutable());
+
         ConfigTable base = ConfigTable.defaults();
         ConfigTable edited = base.copy();
         assertEquals(256, edited.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
+        assertEquals(24, edited.getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS));
         assertEquals(128, edited.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
 
         edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 512, ConfigKey.LAYER_SESSION);
@@ -44,6 +51,14 @@ final class ConfigTableTest {
                 () -> edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 1, ConfigKey.LAYER_SESSION));
         assertThrows(IllegalArgumentException.class,
                 () -> edited.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 2049, ConfigKey.LAYER_SESSION));
+        edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, 0, ConfigKey.LAYER_SESSION);
+        assertEquals(0, edited.getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS));
+        edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, 128, ConfigKey.LAYER_SESSION);
+        assertEquals(128, edited.getInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS));
+        assertThrows(IllegalArgumentException.class,
+                () -> edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, -1, ConfigKey.LAYER_SESSION));
+        assertThrows(IllegalArgumentException.class,
+                () -> edited.setInt(ConfigKey.HORIZON_PREFETCH_LOOKAHEAD_CHUNKS, 129, ConfigKey.LAYER_SESSION));
     }
 
     @Test

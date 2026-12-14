@@ -435,7 +435,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                     }
                     if (chunk != null) {
                         DataLayer directSky = (hasSkyLight && skyListener != null)
-                                ? skyListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz)) : null;
+                                ? FrameLightLayerCache.getSkyLayer(skyListener, ncx, nsy, ncz) : null;
                         DataLayer skyDl;
                         boolean extrudeSky = false;
                         int uniformSky = 0;
@@ -522,6 +522,13 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
             PalettedContainer<BlockState> src, int dx, int dy, int dz, BlockState[] dst) {
         int sum = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
         if (sum == 1) {
+            BlockState first = src.get(0, 0, 0);
+            if (!src.maybeHas(s -> s != first)) {
+                int base = dx != 0 ? (dx < 0 ? 0 : 256)
+                        : (dy != 0 ? (dy < 0 ? 512 : 768) : (dz < 0 ? 1024 : 1280));
+                java.util.Arrays.fill(dst, base, base + 256, first);
+                return;
+            }
             if (dx != 0) {
                 int base = dx < 0 ? 0 : 256;
                 int sx = dx < 0 ? 15 : 0;
@@ -619,7 +626,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
             LayerLightEventListener skyListener, int ncx, int nsy, int ncz, int maxSectionY) {
         int searchTop = Math.max(nsy, maxSectionY + 1);
         for (int upY = nsy + 1; upY <= searchTop; upY++) {
-            DataLayer above = skyListener.getDataLayerData(SectionPos.of(ncx, upY, ncz));
+            DataLayer above = FrameLightLayerCache.getSkyLayer(skyListener, ncx, upY, ncz);
             if (above != null) {
                 return above;
             }
@@ -635,11 +642,11 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         boolean extrudeSky = false;
         int uniformSky = 0;
         if (hasSkyLight && skyListener != null) {
-            skyDl = skyListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz));
+            skyDl = FrameLightLayerCache.getSkyLayer(skyListener, ncx, nsy, ncz);
             if (skyDl == null) {
                 int searchTop = Math.max(nsy, maxSectionY + 1);
                 for (int upY = nsy + 1; upY <= searchTop; upY++) {
-                    DataLayer above = skyListener.getDataLayerData(SectionPos.of(ncx, upY, ncz));
+                    DataLayer above = FrameLightLayerCache.getSkyLayer(skyListener, ncx, upY, ncz);
                     if (above != null) { skyDl = above; extrudeSky = true; break; }
                 }
                 if (skyDl == null) uniformSky = 15;
@@ -656,7 +663,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
             DataLayer skyDl, boolean extrudeSky, int uniformSky,
             LayerLightEventListener blockListener, int ncx, int nsy, int ncz,
             int dx, int dy, int dz, byte[] outHalo) {
-        DataLayer blkDl = blockListener != null ? blockListener.getDataLayerData(SectionPos.of(ncx, nsy, ncz)) : null;
+        DataLayer blkDl = blockListener != null ? FrameLightLayerCache.getBlockLayer(blockListener, ncx, nsy, ncz) : null;
         if (blkDl != null && blkDl.isDefinitelyFilledWith(0)) blkDl = null;
         if (skyDl == null && blkDl == null && uniformSky == 0) return;
 
@@ -790,12 +797,24 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         int dZ = VoxelSectionSnapshot.HALO_DIM;
         PalettedContainer<BlockState> center = this.centerStates;
         if (center != null) {
-            for (int y = 0; y < 16; y++) {
-                int dstY = (y + 1) * dY;
-                for (int z = 0; z < 16; z++) {
-                    int row = dstY + (z + 1) * dZ + 1;
-                    for (int x = 0; x < 16; x++) {
-                        outHalo5832[row + x] = cache.resolve(center.get(x, y, z));
+            BlockState first = center.get(0, 0, 0);
+            if (!center.maybeHas(s -> s != first)) {
+                int firstId = cache.resolve(first);
+                for (int y = 0; y < 16; y++) {
+                    int dstY = (y + 1) * dY;
+                    for (int z = 0; z < 16; z++) {
+                        int row = dstY + (z + 1) * dZ + 1;
+                        java.util.Arrays.fill(outHalo5832, row, row + 16, firstId);
+                    }
+                }
+            } else {
+                for (int y = 0; y < 16; y++) {
+                    int dstY = (y + 1) * dY;
+                    for (int z = 0; z < 16; z++) {
+                        int row = dstY + (z + 1) * dZ + 1;
+                        for (int x = 0; x < 16; x++) {
+                            outHalo5832[row + x] = cache.resolve(center.get(x, y, z));
+                        }
                     }
                 }
             }

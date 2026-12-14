@@ -127,11 +127,17 @@ public final class CowSectionStreamDriver {
         if (level == null) {
             return true;
         }
+        int cached = FrameLightLayerCache.getCachedColumnLightReady(chunkX, chunkZ);
+        if (cached >= 0) {
+            return cached == 1;
+        }
         var lightEngine = level.getLightEngine();
         if (lightEngine == null || !lightEngine.lightOnInColumn(SectionPos.getZeroNode(chunkX, chunkZ))) {
+            FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, false);
             return false;
         }
         if (!level.dimensionType().hasSkyLight()) {
+            FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, true);
             return true;
         }
         LevelChunk chunk = level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false);
@@ -143,11 +149,14 @@ public final class CowSectionStreamDriver {
         int probeSy = topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 ? minSectionY : (topNonAirSy + 1);
         if (probeSy > level.getMaxSectionY()) {
+            FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, true);
             return true;
         }
         var skyListener = lightEngine.getLayerListener(LightLayer.SKY);
-        DataLayer skyAbove = skyListener != null ? skyListener.getDataLayerData(SectionPos.of(chunkX, probeSy, chunkZ)) : null;
-        return skyAbove == null || !skyAbove.isDefinitelyFilledWith(0);
+        DataLayer skyAbove = skyListener != null ? FrameLightLayerCache.getSkyLayer(skyListener, chunkX, probeSy, chunkZ) : null;
+        boolean ready = skyAbove == null || !skyAbove.isDefinitelyFilledWith(0);
+        FrameLightLayerCache.putCachedColumnLightReady(chunkX, chunkZ, ready);
+        return ready;
     }
 
     static int resolveTopNonAirSy(LevelChunkSection[] sections, int levelMinSecY) {
@@ -384,7 +393,9 @@ public final class CowSectionStreamDriver {
         VclodRegionDiskCache diskCache = this.vclodDiskCache;
         int dispatched = 0;
 
-        for (int pollRound = 0; pollRound < 4 && dispatched < maxSnapshotsPerFrame; pollRound++) {
+        FrameLightLayerCache.beginFrame();
+        try {
+            for (int pollRound = 0; pollRound < 4 && dispatched < maxSnapshotsPerFrame; pollRound++) {
             int remQueue = Math.max(0, workerPacedCap - coordinator.queuedCount());
             int remPending = Math.max(0, TerrainCoordinator.MAX_PENDING_UPLOADS - coordinator.pendingUploadCount());
             int roundBudget = Math.min(
@@ -592,6 +603,9 @@ public final class CowSectionStreamDriver {
             if (hitBudgetLimit || dispatched >= maxSnapshotsPerFrame) {
                 break;
             }
+        }
+        } finally {
+            FrameLightLayerCache.endFrame();
         }
         return dispatched;
     }

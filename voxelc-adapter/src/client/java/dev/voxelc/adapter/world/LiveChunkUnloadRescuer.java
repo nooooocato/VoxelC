@@ -124,29 +124,34 @@ public final class LiveChunkUnloadRescuer {
         if (!hasBudgetRemaining() || queuedCodec >= TerrainCoordinator.MAX_QUEUED_CODEC_TASKS) {
             return 0;
         }
-        if (!isColumnSafeForUnloadRescue(level, chunk, cx, cz)) {
-            return 0;
+        FrameLightLayerCache.beginFrame();
+        try {
+            if (!isColumnSafeForUnloadRescue(level, chunk, cx, cz)) {
+                return 0;
+            }
+            var descriptors = assetContext.blockStateDescriptors();
+            if (descriptors == null) {
+                return 0;
+            }
+            int maxSectionsForColumn = queuedCodec >= CODEC_BACKPRESSURE_THRESHOLD
+                    ? MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE
+                    : Integer.MAX_VALUE;
+            LevelChunkSection[] sections = chunk.getSections();
+            int levelMinSecY = level.getMinSectionY();
+            long epoch = coordinator.worldEpoch();
+            return rescueUnloadingChunk(
+                    cx, cz, levelMinSecY, sections.length, maxSectionsForColumn,
+                    idx -> sections[idx] == null || sections[idx].hasOnlyAir(),
+                    sy -> CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, (byte) 1, epoch, 0L),
+                    (vclodKey, snap) -> {
+                        CowSectionStreamDriver.scheduleLiveLod1Archive(
+                                coordinator, epoch, vclodKey, false, snap, descriptors, diskCache);
+                        snap.release();
+                    },
+                    diskCache);
+        } finally {
+            FrameLightLayerCache.endFrame();
         }
-        var descriptors = assetContext.blockStateDescriptors();
-        if (descriptors == null) {
-            return 0;
-        }
-        int maxSectionsForColumn = queuedCodec >= CODEC_BACKPRESSURE_THRESHOLD
-                ? MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE
-                : Integer.MAX_VALUE;
-        LevelChunkSection[] sections = chunk.getSections();
-        int levelMinSecY = level.getMinSectionY();
-        long epoch = coordinator.worldEpoch();
-        return rescueUnloadingChunk(
-                cx, cz, levelMinSecY, sections.length, maxSectionsForColumn,
-                idx -> sections[idx] == null || sections[idx].hasOnlyAir(),
-                sy -> CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, (byte) 1, epoch, 0L),
-                (vclodKey, snap) -> {
-                    CowSectionStreamDriver.scheduleLiveLod1Archive(
-                            coordinator, epoch, vclodKey, false, snap, descriptors, diskCache);
-                    snap.release();
-                },
-                diskCache);
     }
 
     /**
@@ -173,7 +178,7 @@ public final class LiveChunkUnloadRescuer {
         }
         var skyListener = lightEngine.getLayerListener(LightLayer.SKY);
         DataLayer skyAbove = skyListener != null
-                ? skyListener.getDataLayerData(SectionPos.of(chunkX, probeSy, chunkZ)) : null;
+                ? FrameLightLayerCache.getSkyLayer(skyListener, chunkX, probeSy, chunkZ) : null;
         return skyAbove == null || !skyAbove.isDefinitelyFilledWith(0);
     }
 

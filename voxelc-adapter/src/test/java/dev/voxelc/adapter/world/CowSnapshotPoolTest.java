@@ -254,4 +254,148 @@ final class CowSnapshotPoolTest {
         org.junit.jupiter.api.Assertions.assertNull(cancelledSupplier.get(),
                 "Cancelled supplier must return null without executing on a released snapshot");
     }
+
+    @Test
+    void frameLightLayerCacheDeduplicatesQueriesWithinFrameAndClearsOnExit() {
+        java.util.concurrent.atomic.AtomicInteger skyCalls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger blkCalls = new java.util.concurrent.atomic.AtomicInteger();
+        DataLayer skyLayer = new DataLayer(15);
+        DataLayer blkLayer = new DataLayer(7);
+        net.minecraft.world.level.lighting.LayerLightEventListener skyListener =
+                new net.minecraft.world.level.lighting.LayerLightEventListener() {
+                    @Override
+                    public DataLayer getDataLayerData(net.minecraft.core.SectionPos pos) {
+                        skyCalls.incrementAndGet();
+                        return pos.y() == 4 ? skyLayer : null;
+                    }
+
+                    @Override
+                    public int getLightValue(net.minecraft.core.BlockPos pos) {
+                        return 0;
+                    }
+
+                    @Override
+                    public void checkBlock(net.minecraft.core.BlockPos pos) {
+                    }
+
+                    @Override
+                    public boolean hasLightWork() {
+                        return false;
+                    }
+
+                    @Override
+                    public int runLightUpdates() {
+                        return 0;
+                    }
+
+                    @Override
+                    public void updateSectionStatus(net.minecraft.core.SectionPos pos, boolean isEmpty) {
+                    }
+
+                    @Override
+                    public void setLightEnabled(net.minecraft.world.level.ChunkPos pos, boolean enabled) {
+                    }
+
+                    @Override
+                    public void propagateLightSources(net.minecraft.world.level.ChunkPos pos) {
+                    }
+                };
+        net.minecraft.world.level.lighting.LayerLightEventListener blkListener =
+                new net.minecraft.world.level.lighting.LayerLightEventListener() {
+                    @Override
+                    public DataLayer getDataLayerData(net.minecraft.core.SectionPos pos) {
+                        blkCalls.incrementAndGet();
+                        return blkLayer;
+                    }
+
+                    @Override
+                    public int getLightValue(net.minecraft.core.BlockPos pos) {
+                        return 0;
+                    }
+
+                    @Override
+                    public void checkBlock(net.minecraft.core.BlockPos pos) {
+                    }
+
+                    @Override
+                    public boolean hasLightWork() {
+                        return false;
+                    }
+
+                    @Override
+                    public int runLightUpdates() {
+                        return 0;
+                    }
+
+                    @Override
+                    public void updateSectionStatus(net.minecraft.core.SectionPos pos, boolean isEmpty) {
+                    }
+
+                    @Override
+                    public void setLightEnabled(net.minecraft.world.level.ChunkPos pos, boolean enabled) {
+                    }
+
+                    @Override
+                    public void propagateLightSources(net.minecraft.world.level.ChunkPos pos) {
+                    }
+                };
+
+        FrameLightLayerCache.beginFrame();
+        try {
+            for (int i = 0; i < 16; i++) {
+                org.junit.jupiter.api.Assertions.assertSame(
+                        skyLayer, FrameLightLayerCache.getSkyLayer(skyListener, 10, 4, -3));
+                org.junit.jupiter.api.Assertions.assertNull(
+                        FrameLightLayerCache.getSkyLayer(skyListener, 10, 5, -3));
+                org.junit.jupiter.api.Assertions.assertSame(
+                        blkLayer, FrameLightLayerCache.getBlockLayer(blkListener, 10, 4, -3));
+            }
+            assertEquals(2, skyCalls.get(), "Positive and null sky layers must each be queried once per frame");
+            assertEquals(1, blkCalls.get(), "Block layer must be queried once per frame");
+            FrameLightLayerCache.putCachedColumnLightReady(10, -3, true);
+            assertEquals(1, FrameLightLayerCache.getCachedColumnLightReady(10, -3));
+        } finally {
+            FrameLightLayerCache.endFrame();
+        }
+        assertEquals(-1, FrameLightLayerCache.getCachedColumnLightReady(10, -3),
+                "Column readiness cache must clear after endFrame()");
+        org.junit.jupiter.api.Assertions.assertSame(
+                skyLayer, FrameLightLayerCache.getSkyLayer(skyListener, 10, 4, -3));
+        assertEquals(3, skyCalls.get(), "Calls outside beginFrame/endFrame must pass through directly");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uniformPalettedContainerFastPathMatchesExactHaloBlockStateIds() {
+        Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        PalettedContainer<BlockState>[] states = new PalettedContainer[27];
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState oak = Blocks.OAK_LOG.defaultBlockState();
+        states[CowSectionSnapshot.neighborIndex(0, 0, 0)] = new PalettedContainer<>(stone, strategy);
+        states[CowSectionSnapshot.neighborIndex(1, 0, 0)] = new PalettedContainer<>(oak, strategy);
+        PalettedContainerRO[] biomes = new PalettedContainerRO[27];
+        DataLayer[] sky = new DataLayer[27];
+        DataLayer[] block = new DataLayer[27];
+
+        CowSectionSnapshot snap = CowSectionSnapshot.fromContainers(
+                0, 0, 0, -64, 384, 1L, 1L, false, 0, states, biomes, sky, block);
+        try {
+            int[] halo = new int[dev.voxelc.core.streaming.VoxelSectionSnapshot.HALO_VOLUME];
+            snap.copyCoreAndCardinalBlockStateIds(halo);
+            int stoneId = Block.BLOCK_STATE_REGISTRY.getId(stone);
+            int oakId = Block.BLOCK_STATE_REGISTRY.getId(oak);
+            int dY = dev.voxelc.core.streaming.VoxelSectionSnapshot.HALO_SLICE;
+            int dZ = dev.voxelc.core.streaming.VoxelSectionSnapshot.HALO_DIM;
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        assertEquals(stoneId, halo[(y + 1) * dY + (z + 1) * dZ + (x + 1)]);
+                    }
+                    assertEquals(oakId, halo[(y + 1) * dY + (z + 1) * dZ + 17]);
+                }
+            }
+        } finally {
+            snap.release();
+        }
+    }
 }

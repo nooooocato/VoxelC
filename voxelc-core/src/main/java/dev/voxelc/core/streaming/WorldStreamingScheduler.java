@@ -365,7 +365,14 @@ public final class WorldStreamingScheduler {
         return residency.markCancelled(nodeKey, epoch, generation, restoredFlags);
     }
     public boolean onArenaSectionEvicted(int sx, int sy, int sz) {
-        return residency.markEvictedFromArena(NodeKey.packLod0(sx, sy, sz));
+        return onArenaSectionEvicted(sx, sy, sz, true);
+    }
+
+    public boolean onArenaSectionEvicted(int sx, int sy, int sz, boolean pressureEviction) {
+        long key = NodeKey.packLod0(sx, sy, sz);
+        return pressureEviction
+                ? residency.markEvictedFromArena(key)
+                : residency.markRetentionEvictedFromArena(key);
     }
 
     /** Resets residency and flight velocity predictor on world/dimension switch. */

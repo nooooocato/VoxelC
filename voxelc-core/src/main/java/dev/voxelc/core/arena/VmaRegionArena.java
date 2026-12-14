@@ -154,7 +154,28 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final ArenaSectionPoolWriter poolWriter;
     private final DeferredArenaFreeRing deferredFreeRing = new DeferredArenaFreeRing();
     private final int[] clockVictimScratch = new int[MAX_EVICTIONS_PER_ALLOC];
+    /** Classifies why a section was evicted so CPU shadow tables react without ping-pong churn. */
+    public enum EvictionReason {
+        /** Reclaimed under VRAM pool pressure ({@code >= 85%}); eligible for live {@code LOD 0} readmission. */
+        PRESSURE,
+        /** Swept by periodic out-of-frustum/retention cleanup; must NOT trigger pressure readmission. */
+        RETENTION_SWEEP,
+        /** Atomically retired inside {@link #commitNodeSwap} (quadtree-owned transition). */
+        SWAP_RETIRE,
+        /** Evicted by explicit chunk-column unload ({@link #evictChunkColumn}). */
+        CHUNK_UNLOAD,
+        /** Explicit single-section/node eviction ({@link #evictSection} / {@link #evictNode} / empty overwrite). */
+        EXPLICIT
+    }
+
+    /** Zero-allocation typed callback notifying residency &amp; quadtree owners of {@code nodeShift == 0} evictions. */
+    @FunctionalInterface
+    public interface DetailedEvictionListener {
+        void onSectionEvicted(int sx, int sy, int sz, int evictedLod, EvictionReason reason);
+    }
+
     private java.util.function.Consumer<SectionKey> evictionListener;
+    private volatile DetailedEvictionListener detailedEvictionListener;
     private long currentFrameIndex;
     private long superNodeEvictionVersion;
     private int pausedPoolsMask;
@@ -311,7 +332,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int retiredCount = 0;
         for (long retireKey : retires) {
             int slot = tracker.findNodeSlot(retireKey);
-            if (slot >= 0 && evictSlotInternal(slot, null, false) >= 0) {
+            if (slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.SWAP_RETIRE) >= 0) {
                 retiredCount++;
             }
         }
@@ -1010,6 +1031,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return isStream1RehydrateEligible() ? tracker.collectRehydratableStrippedSlots(outSlots) : 0;
     }
 
+    /** Returns {@code true} if primary {@code slot}'s Stream-1 {@code GENERAL_QUADS} were stripped under pressure. */
+    public boolean isStream1Stripped(int slot) {
+        return tracker.isStream1Stripped(slot);
+    }
+
     /** Returns cumulative count of {@code LOD >= 1} sections stripped in-place (Stream-0 kept intact). */
     public long stream1StrippedSectionCount() {
         return diagStream1StrippedSections;
@@ -1204,7 +1230,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             for (int i = 0; i < picked; i++) {
                 int victimSlot = clockVictimScratch[i];
                 boolean wasLod0 = isSlotLodZero(victimSlot);
-                int mergedSpan = evictSlotInternal(victimSlot, poolKind, true);
+                int mergedSpan = evictSlotInternal(victimSlot, poolKind, true, EvictionReason.PRESSURE);
                 if (mergedSpan >= 0 && wasLod0) {
                     diagLod0PressureEvictions++;
                 }
@@ -1279,7 +1305,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 for (int i = 0; i < buddyCount; i++) {
                     int victimSlot = victims[i];
                     boolean wasLod0 = isSlotLodZero(victimSlot);
-                    if (evictSlotInternal(victimSlot, poolKind, true) >= 0 && wasLod0) {
+                    if (evictSlotInternal(victimSlot, poolKind, true, EvictionReason.PRESSURE) >= 0 && wasLod0) {
                         diagLod0PressureEvictions++;
                     }
                 }
@@ -1395,7 +1421,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     int slot = clockVictimScratch[i];
                     int slotContrib = contrib.applyAsInt(slot);
                     boolean wasLod0 = isSlotLodZero(slot);
-                    if (evictSlotInternal(slot, null, false) >= 0) {
+                    if (evictSlotInternal(slot, null, false, EvictionReason.PRESSURE) >= 0) {
                         if (wasLod0) {
                             diagLod0PressureEvictions++;
                         }
@@ -1430,7 +1456,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                         int slot = clockVictimScratch[i];
                         int slotContrib = contrib.applyAsInt(slot);
                         boolean wasLod0 = isSlotLodZero(slot);
-                        if (evictSlotInternal(slot, null, false) >= 0) {
+                        if (evictSlotInternal(slot, null, false, EvictionReason.PRESSURE) >= 0) {
                             if (wasLod0) {
                                 diagLod0PressureEvictions++;
                             }
@@ -1554,20 +1580,22 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
     public boolean evictSection(SectionKey key) {
         int slot = tracker.findSectionSlot(key.sx(), key.sy(), key.sz());
-        return slot >= 0 && evictSlotInternal(slot, null, false) >= 0;
+        return slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.EXPLICIT) >= 0;
     }
 
     /** Evicts a single resident node (any {@code nodeShift = 0..4}) by its packed {@link PackedNodeKey}. */
     public boolean evictNode(long nodeKey) {
         int slot = tracker.findNodeSlot(nodeKey);
-        return slot >= 0 && evictSlotInternal(slot, null, false) >= 0;
+        return slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.EXPLICIT) >= 0;
     }
 
-    private int evictSlotInternal(int primarySlot, EvictionPoolKind measuredPool, boolean immediateColdReclaim) {
+    private int evictSlotInternal(
+            int primarySlot, EvictionPoolKind measuredPool, boolean immediateColdReclaim, EvictionReason reason) {
         if (!tracker.isActive(primarySlot)) {
             return -1;
         }
         long evictedNodeKey = tracker.nodeKeyAtSlot(primarySlot);
+        int evictedLod = tracker.sectionLod(primarySlot);
         int sx = tracker.sectionX(primarySlot);
         int sy = tracker.sectionY(primarySlot);
         int sz = tracker.sectionZ(primarySlot);
@@ -1625,20 +1653,32 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (PackedNodeKey.nodeShift(evictedNodeKey) > 0) {
             superNodeEvictionVersion++;
         }
-        java.util.function.Consumer<SectionKey> listener = evictionListener;
-        if (listener != null && PackedNodeKey.nodeShift(evictedNodeKey) == 0) {
-            listener.accept(new SectionKey(sx, sy, sz));
+        if (PackedNodeKey.nodeShift(evictedNodeKey) == 0) {
+            java.util.function.Consumer<SectionKey> listener = evictionListener;
+            if (listener != null) {
+                listener.accept(new SectionKey(sx, sy, sz));
+            }
+            DetailedEvictionListener detailed = detailedEvictionListener;
+            if (detailed != null) {
+                detailed.onSectionEvicted(sx, sy, sz, evictedLod, reason);
+            }
         }
         return measured;
     }
 
     public void setEvictionListener(java.util.function.Consumer<SectionKey> listener) { this.evictionListener = listener; }
 
+    /** Registers a typed zero-allocation listener for {@code nodeShift == 0} arena evictions. */
+    public void setDetailedEvictionListener(DetailedEvictionListener listener) {
+        this.detailedEvictionListener = listener;
+    }
+
     public int evictOutOfRetention(
             int maxFrustumDist, int outOfFrustumRetentionDist,
             Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn) {
         return evictCollectedSlots(tracker.collectOutOfRetentionSlots(
-                maxFrustumDist, outOfFrustumRetentionDist, inFrustumFn, chebyshevDistFn));
+                maxFrustumDist, outOfFrustumRetentionDist, inFrustumFn, chebyshevDistFn),
+                EvictionReason.RETENTION_SWEEP);
     }
 
     public void touchSectionSlots(int[] slots, int count, long frameIndex) { tracker.touchSectionSlots(slots, count, frameIndex); }
@@ -1669,7 +1709,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             Predicate<SectionKey> inFrustumFn, ToIntFunction<SectionKey> chebyshevDistFn) {
         return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
                 maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
-                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
+                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn),
+                EvictionReason.RETENTION_SWEEP);
     }
 
     /** Zero-allocation primitive retention eviction sweep (avoids per-section {@link SectionKey} boxing). */
@@ -1679,7 +1720,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             SectionCoordPredicate inFrustumFn, SectionCoordToInt chebyshevDistFn) {
         return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
                 maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
-                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn));
+                currentFrame, outOfFrustumGraceFrames, inFrustumFn, chebyshevDistFn),
+                EvictionReason.RETENTION_SWEEP);
     }
 
     /** Collects zero-allocation Stream-1 {@code lodClass x {<109m, >=109m}} counts relative to camera. */
@@ -1733,14 +1775,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     /** Evicts all resident sections belonging to chunk column {@code (chunkX, chunkZ)}. */
     public int evictChunkColumn(int chunkX, int chunkZ) {
         int count = tracker.collectChunkColumnSlots(chunkX, chunkZ);
-        return evictCollectedSlots(count);
+        return evictCollectedSlots(count, EvictionReason.CHUNK_UNLOAD);
     }
 
-    private int evictCollectedSlots(int count) {
+    private int evictCollectedSlots(int count, EvictionReason reason) {
         int[] slots = tracker.evictionSlotScratch();
         int evicted = 0;
         for (int i = 0; i < count; i++) {
-            if (evictSlotInternal(slots[i], null, false) >= 0) {
+            if (evictSlotInternal(slots[i], null, false, reason) >= 0) {
                 evicted++;
             }
         }

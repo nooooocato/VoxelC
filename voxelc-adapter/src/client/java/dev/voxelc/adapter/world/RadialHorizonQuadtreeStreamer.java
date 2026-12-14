@@ -74,6 +74,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private boolean nearPendingWork;
     private int lastPendingNearTileCount;
     private int consecutiveDeferredPhaseBFrames;
+    private boolean insideQuadtreeEvict;
     private int stepTransitions;
     private long stepStagingUsed;
     private int stepAsyncLoads;
@@ -101,6 +102,22 @@ public final class RadialHorizonQuadtreeStreamer {
 
     /** Marks the owning {@code 4×4} tile for {@code LOD 1} reconciliation when a live chunk unloads. */
     public void onLiveChunkUnloaded(int chunkX, int chunkZ) {
+        markTileForLod1Backfill(chunkX, chunkZ, false);
+    }
+
+    /**
+     * Synchronizes any external {@code nodeShift == 0} GPU eviction (periodic retention sweep,
+     * pressure eviction, or explicit eviction outside quadtree-owned swaps) so {@code RESIDENT_LOD1}
+     * tiles immediately backfill missing surface sections instead of stranding dark pits or holes.
+     */
+    public void onExternalSectionEvicted(int chunkX, int chunkZ) {
+        if (insideQuadtreeEvict) {
+            return;
+        }
+        markTileForLod1Backfill(chunkX, chunkZ, true);
+    }
+
+    private void markTileForLod1Backfill(int chunkX, int chunkZ, boolean reviveEmpty) {
         int px = VclodV5Codec.pageCoordFromChunk(chunkX);
         int pz = VclodV5Codec.pageCoordFromChunk(chunkZ);
         QuadtreeTileNode root = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
@@ -113,9 +130,15 @@ public final class RadialHorizonQuadtreeStreamer {
             int qx = ((chunkX >> childLevel) - (cur.tx << 1)) & 1;
             int qz = ((chunkZ >> childLevel) - (cur.tz << 1)) & 1;
             cur = cur.children[(qz << 1) | qx];
+            if (cur == null) {
+                return;
+            }
         }
         if (cur.level == 2 && cur.state == TileState.RESIDENT_LOD1) {
             cur.needsLod1Reconcile = true;
+        } else if (reviveEmpty && cur.state == TileState.EMPTY) {
+            cur.state = TileState.UNLOADED;
+            cur.needsLod1Reconcile = false;
         }
     }
 
@@ -462,9 +485,14 @@ public final class RadialHorizonQuadtreeStreamer {
             resizeCoarsenActive = false;
             return;
         }
+        int phaseCSwapCap = arena.isHorizonAdmissionPaused()
+                ? maxSwapsPerFrame
+                : Math.max(1, maxSwapsPerFrame / 2);
+        int phaseCSwaps = 0;
         phaseCCandidates.sort(Comparator.comparingDouble(TileCandidate::distSq).reversed());
         for (TileCandidate cand : phaseCCandidates) {
-            if (stepTransitions >= maxSwapsPerFrame || stepStagingUsed >= maxStagingBytesPerFrame) {
+            if (stepTransitions >= maxSwapsPerFrame || phaseCSwaps >= phaseCSwapCap
+                    || stepStagingUsed >= maxStagingBytesPerFrame) {
                 break;
             }
             if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
@@ -475,6 +503,9 @@ public final class RadialHorizonQuadtreeStreamer {
                     Math.max(0L, maxStagingBytesPerFrame - stepStagingUsed),
                     stepTransitions == 0,
                     stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME, liveChunkPredicate);
+            if (resBytes >= 0L) {
+                phaseCSwaps++;
+            }
             recordStepOutcome(resBytes);
         }
     }
@@ -581,6 +612,9 @@ public final class RadialHorizonQuadtreeStreamer {
             if (a.urgentLod0Overlap() != b.urgentLod0Overlap()) {
                 return a.urgentLod0Overlap() ? -1 : 1;
             }
+            if (a.tile().needsLod1Reconcile != b.tile().needsLod1Reconcile) {
+                return a.tile().needsLod1Reconcile ? -1 : 1;
+            }
             if (a.zoomDriven() != b.zoomDriven()) {
                 return a.zoomDriven() ? -1 : 1;
             }
@@ -590,12 +624,17 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             return Integer.compare(b.tile().level, a.tile().level);
         });
+        int urgentPhaseBCommits = 0;
         for (TileCandidate cand : phaseBCandidates) {
             if (stepTransitions >= maxSwapsPerFrame || stepStagingUsed >= maxStagingBytesPerFrame) {
                 break;
             }
+            boolean urgentHoleHeal = cand.urgentLod0Overlap() || cand.tile().needsLod1Reconcile;
             if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
-                break;
+                // Never allow Phase C coarsening to starve active LOD 1 hole-healing or LOD 0 overlap splits.
+                if (!urgentHoleHeal || urgentPhaseBCommits > 0) {
+                    break;
+                }
             }
             long resBytes = tryRefineTile(
                     arena, diskCache, cand.tile(), camX, camZ, camCx, camCz, r1, r2, r3, clampedMaxLod,
@@ -603,6 +642,9 @@ public final class RadialHorizonQuadtreeStreamer {
                     liveChunkPredicate,
                     frameIndex, Math.max(0L, maxStagingBytesPerFrame - stepStagingUsed),
                     stepTransitions == 0, stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME);
+            if (urgentHoleHeal && resBytes >= 0L) {
+                urgentPhaseBCommits++;
+            }
             recordStepOutcome(resBytes);
         }
     }
@@ -899,6 +941,16 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private void evictSubtree(VmaRegionArena arena, QuadtreeTileNode tile) {
+        boolean prev = insideQuadtreeEvict;
+        insideQuadtreeEvict = true;
+        try {
+            evictSubtreeInternal(arena, tile);
+        } finally {
+            insideQuadtreeEvict = prev;
+        }
+    }
+
+    private void evictSubtreeInternal(VmaRegionArena arena, QuadtreeTileNode tile) {
         if (tile.state == TileState.RESIDENT_SUPER) {
             for (long nk : tile.residentNodeKeys) {
                 arena.evictNode(nk);
@@ -909,7 +961,7 @@ public final class RadialHorizonQuadtreeStreamer {
         } else if (tile.state == TileState.SPLIT && tile.children != null) {
             for (QuadtreeTileNode child : tile.children) {
                 if (child != null) {
-                    evictSubtree(arena, child);
+                    evictSubtreeInternal(arena, child);
                 }
             }
             tile.children = null;
@@ -1189,7 +1241,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         double distSq = tile.nearestDistSqMeters(camX, camZ);
         boolean lod0Overlap = overlapsLod0(tile);
-        if (restrictToLiveLod0Only && !lod0Overlap) {
+        if (restrictToLiveLod0Only && !lod0Overlap && !tile.needsLod1Reconcile) {
             return;
         }
         if (tile.state == TileState.UNLOADED) {

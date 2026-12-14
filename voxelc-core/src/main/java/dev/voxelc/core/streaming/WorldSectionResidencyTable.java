@@ -893,7 +893,7 @@ public final class WorldSectionResidencyTable {
         return true;
     }
 
-    /** Synchronizes GPU arena eviction for a section whose chunk is still loaded. */
+    /** Synchronizes GPU arena pressure eviction for a section whose chunk is still loaded. */
     public boolean markEvictedFromArena(long nodeKey) {
         drainPendingWorkerEvents();
         int idx = findSlot(nodeKey);
@@ -907,6 +907,31 @@ public final class WorldSectionResidencyTable {
             dirtyFlags[idx] = 0;
             generations[idx] = ++nextGeneration;
             pressureEvictedCount++;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Synchronizes non-pressure GPU eviction (retention sweep / swap retire / unload) without
+     * marking {@link #STATE_PRESSURE_EVICTED}, eliminating {@code evict <-> readmit} ping-pong
+     * while preserving automatic {@code LOD 0} re-promotion if the camera moves back within {@code R0}.
+     */
+    public boolean markRetentionEvictedFromArena(long nodeKey) {
+        drainPendingWorkerEvents();
+        int idx = findSlot(nodeKey);
+        if (idx < 0) {
+            return false;
+        }
+        gpuPresence[idx] = 0;
+        if (states[idx] == STATE_RESIDENT) {
+            residentCount--;
+            states[idx] = STATE_EMPTY;
+            dirtyFlags[idx] = 0;
+            if ((residentLods[idx] & 0x7) == 0) {
+                residentLods[idx] = 1;
+            }
+            generations[idx] = ++nextGeneration;
             return true;
         }
         return false;

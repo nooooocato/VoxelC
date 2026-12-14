@@ -1225,4 +1225,76 @@ final class RadialHorizonQuadtreeStreamerTest {
                     "Overlapping LOD 4 super-node must be retired on the very first pump");
         }
     }
+
+    @Test
+    void behindCameraRetentionEvictionOfLod0SurfaceTriggersImmediateLod1BackfillWithZeroHoles(@TempDir Path tempDir)
+            throws Exception {
+        seedPyramidGrid(tempDir, "ret_heal", -2, 2);
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope("ret_heal");
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            // Wire the exact production eviction callback: external evictions notify quadtree; SWAP_RETIRE ignored.
+            java.util.concurrent.atomic.AtomicInteger externalNotifies = new java.util.concurrent.atomic.AtomicInteger();
+            arena.setDetailedEvictionListener((sx, sy, sz, lod, reason) -> {
+                if (reason != VmaRegionArena.EvictionReason.SWAP_RETIRE) {
+                    externalNotifies.incrementAndGet();
+                    streamer.onExternalSectionEvicted(sx, sz);
+                }
+            });
+
+            float[] radii = {64.0f, 384.0f, 512.0f, 768.0f, 1024.0f};
+            long frame = 1L;
+            int[] seededXs = {0, 4, 8, 12};
+            // Upload live LOD 0 surface sections at seeded columns (0,4,0), (4,4,0), (8,4,0), (12,4,0).
+            for (int cx : seededXs) {
+                arena.uploadSection(SectionUploadPayload.builder(
+                                new VmaRegionArena.SectionKey(cx, 4, 0), frame, _ -> true, _ -> 0)
+                        .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
+                        .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                        .lodLevel(0)
+                        .build());
+            }
+            for (int tick = 0; tick < 45; tick++) {
+                streamer.pump(arena, cache, radii, (cx, cz) -> (cx == 0 || cx == 4 || cx == 8 || cx == 12) && cz == 0,
+                        8.0, 8.0, 4, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            for (int cx : seededXs) {
+                int slot = arena.findSectionSlot(cx, 4, 0);
+                assertTrue(slot >= 0 && arena.sectionLodAtSlot(slot) == 0,
+                        "Expected live LOD 0 at (" + cx + ",4,0) before retention sweep");
+            }
+
+            // Simulate long forward flight: camera moves to cx = -12, seeded columns are behind camera (> maxLod0Dist=8)
+            // and evictOutOfRetentionWithGrace sweeps those LOD 0 surface sections WITHOUT calling onLiveChunkUnloaded!
+            int swept = arena.evictOutOfRetentionWithGrace(
+                    96, 96, 96, 8, frame + 100L, 60L,
+                    (sx, sy, sz) -> false,
+                    (sx, sy, sz) -> Math.max(Math.abs(sx - (-12)), Math.abs(sz)));
+            assertEquals(4, swept, "Retention sweep must evict the 4 behind-camera LOD 0 surface sections");
+            assertTrue(externalNotifies.get() >= 4, "DetailedEvictionListener must notify quadtree on RETENTION_SWEEP");
+            for (int cx : seededXs) {
+                assertEquals(-1, arena.findSectionSlot(cx, 4, 0), "LOD 0 surface must be absent immediately after sweep");
+            }
+
+            // Immediate quadtree pumps must prioritize needsLod1Reconcile and backfill LOD 1 across all 4 columns!
+            int firstPumpTransitions = streamer.pump(arena, cache, radii, (cx, cz) -> false,
+                    -12 * 16.0, 8.0, 4, 48, 4, frame + 101L, 8, 4L * 1024L * 1024L);
+            assertTrue(firstPumpTransitions > 0, "First pump after RETENTION_SWEEP must immediately backfill LOD 1");
+            for (int tick = 0; tick < 4; tick++) {
+                streamer.pump(arena, cache, radii, (cx, cz) -> false,
+                        -12 * 16.0, 8.0, 4, 48, 4, frame + 102L + tick, 8, 4L * 1024L * 1024L);
+            }
+            for (int cx : seededXs) {
+                int slot = arena.findSectionSlot(cx, 4, 0);
+                int lod = slot >= 0 ? arena.sectionLodAtSlot(slot) : -1;
+                assertTrue(slot >= 0 && lod == 1,
+                        "Quadtree must immediately backfill LOD 1 at (" + cx + ",4,0) after RETENTION_SWEEP"
+                                + " (slot=" + slot + ", lod=" + lod + ")");
+            }
+            assertZeroCrossShiftXzOverlap(arena, "Post-retention-sweep LOD 1 backfill");
+        }
+    }
 }

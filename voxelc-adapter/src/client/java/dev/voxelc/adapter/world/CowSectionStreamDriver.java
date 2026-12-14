@@ -315,7 +315,13 @@ public final class CowSectionStreamDriver {
     public void onSectionUploadOutcome(int sx, int sy, int sz, boolean uploaded, boolean empty) {
         scheduler.onSectionUploadOutcome(sx, sy, sz, (byte) 0, uploaded, empty);
     }
-    public void onArenaSectionEvicted(int sx, int sy, int sz) { scheduler.onArenaSectionEvicted(sx, sy, sz); }
+    public void onArenaSectionEvicted(int sx, int sy, int sz) {
+        scheduler.onArenaSectionEvicted(sx, sy, sz, true);
+    }
+
+    public void onArenaSectionEvicted(int sx, int sy, int sz, dev.voxelc.core.arena.VmaRegionArena.EvictionReason reason) {
+        scheduler.onArenaSectionEvicted(sx, sy, sz, reason == dev.voxelc.core.arena.VmaRegionArena.EvictionReason.PRESSURE);
+    }
 
     /**
      * Advances velocity prediction, seeds already-loaded spawn chunks once on world entry, polls a

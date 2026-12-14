@@ -30,7 +30,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     /** Callback notifying {@code CowSectionStreamDriver} when a resident section is evicted from GPU arena. */
     @FunctionalInterface
     interface ArenaEvictionListener {
-        void onArenaSectionEvicted(int sx, int sy, int sz);
+        void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason);
     }
 
     private final SectionUploadController sectionUploadController;
@@ -102,10 +102,13 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     }
 
     private void attachArenaEvictionListener(VmaRegionArena targetArena) {
-        targetArena.setEvictionListener(key -> {
+        targetArena.setDetailedEvictionListener((sx, sy, sz, evictedLod, reason) -> {
+            if (reason != VmaRegionArena.EvictionReason.SWAP_RETIRE) {
+                radialHorizonStreamer.onExternalSectionEvicted(sx, sz);
+            }
             ArenaEvictionListener listener = arenaEvictionListener;
-            if (listener != null && key != null) {
-                listener.onArenaSectionEvicted(key.sx(), key.sy(), key.sz());
+            if (listener != null) {
+                listener.onArenaSectionEvicted(sx, sy, sz, reason);
             }
         });
     }
@@ -347,13 +350,17 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
         lastRetentionCamSecX = camSecX;
         lastRetentionCamSecZ = camSecZ;
-        // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2], while
-        // reclaiming stale out-of-frustum / idle LOD 0 islands once past liveRdChunks + 2.
+        // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
+        // When the radial quadtree horizon is active, grant an +8 chunk grace margin past liveRd so
+        // onLiveChunkUnloading + commitNodeSwap atomically hand off LOD 0 -> LOD 1 before retention
+        // sweep ever acts as a last-resort backstop.
         int horizonDist = dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config);
         int retentionDist = Math.max(liveRdChunks, horizonDist)
                 + RadialHorizonQuadtreeStreamer.UNLOAD_MARGIN_CHUNKS + 1;
+        int lod0GraceMargin = radialHorizonStreamer.activeRootCount() > 0 ? 8 : 2;
         int maxLod0Dist = liveRdChunks > 0
-                ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
+                ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks)
+                        + lod0GraceMargin
                 : retentionDist;
         int evicted = arena.evictOutOfRetentionWithGrace(
                 retentionDist,

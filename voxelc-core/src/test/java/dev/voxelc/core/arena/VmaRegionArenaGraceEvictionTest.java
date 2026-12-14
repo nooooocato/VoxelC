@@ -215,4 +215,50 @@ class VmaRegionArenaGraceEvictionTest {
                     "Retention sweep must prune distant opaqueEmptyIndex entries so flight never leaks RAM/CPU");
         }
     }
+
+    @Test
+    void detailedEvictionListenerDistinguishesReasonsAndRetentionSweepAvoidsPressurePingPong() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VmaRegionArena arena = createArena(backend)) {
+            java.util.List<VmaRegionArena.EvictionReason> reasons = new java.util.ArrayList<>();
+            arena.setDetailedEvictionListener((sx, sy, sz, lod, reason) -> reasons.add(reason));
+
+            dev.voxelc.core.streaming.WorldStreamingScheduler scheduler =
+                    new dev.voxelc.core.streaming.WorldStreamingScheduler();
+            // Camera starts near (20, 4, 0) so section is dispatched and uploaded at LOD 0.
+            scheduler.updateCamera(20 * 16.0, 64.0, 0.0, 0.016, new float[]{256.0f, 512.0f, 1024.0f, 2048.0f});
+            scheduler.onSectionDirty(20, 4, 0, dev.voxelc.core.streaming.WorldSectionResidencyTable.DIRTY_GEO);
+            long[] keys = new long[4];
+            byte[] lods = new byte[4];
+            int[] flags = new int[4];
+            long[] gens = new long[4];
+            int polled = scheduler.pollNextBatch(4, keys, lods, flags, gens);
+            assertEquals(1, polled);
+            assertEquals(0, lods[0]);
+            scheduler.onSectionUploadOutcome(20, 4, 0, (byte) 0, true, false);
+            assertEquals(1, scheduler.residency().residentCount());
+
+            // Camera moves to (0, 64, 0) while R0 is still wide enough to keep (20,4,0) STATE_RESIDENT,
+            // yet evictOutOfRetentionWithGrace sweeps it because dist=20 > maxLod0Dist=16.
+            scheduler.updateCamera(0.0, 64.0, 0.0, 0.016, new float[]{400.0f, 512.0f, 1024.0f, 2048.0f});
+            uploadDummySection(arena, new SectionKey(20, 4, 0), 10L);
+            int swept = arena.evictOutOfRetentionWithGrace(
+                    64, 64, 64, 16, 100L, 60L,
+                    _ -> false,
+                    k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())));
+            assertEquals(1, swept);
+            assertEquals(java.util.List.of(VmaRegionArena.EvictionReason.RETENTION_SWEEP), reasons);
+
+            // Non-pressure retention sweep must NOT flag STATE_PRESSURE_EVICTED (zero ping-pong readmit!).
+            scheduler.onArenaSectionEvicted(20, 4, 0, false);
+            assertEquals(0, scheduler.residency().pressureEvictedCount(),
+                    "RETENTION_SWEEP must never enqueue STATE_PRESSURE_EVICTED ping-pong churn");
+            assertEquals(0, scheduler.residency().dirtyCount());
+
+            // Moving camera back within R0 must automatically re-dirty the section for LOD 0!
+            scheduler.updateCamera(20 * 16.0, 64.0, 0.0, 0.016, new float[]{256.0f, 512.0f, 1024.0f, 2048.0f});
+            assertTrue(scheduler.residency().dirtyCount() >= 1,
+                    "Returning within R0 after RETENTION_SWEEP must re-promote section to LOD 0");
+        }
+    }
 }

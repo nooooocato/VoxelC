@@ -55,7 +55,7 @@ public record SectionUploadPayload(
         nodeShift = Math.clamp(nodeShift, 0, PackedNodeKey.MAX_NODE_SHIFT);
     }
 
-    /** Returns the canonical 55-bit {@link NodeKey} identifying this upload's octree node and extent. */
+    /** Returns the canonical 55-bit {@link PackedNodeKey} identifying this upload's octree node and extent. */
     public long nodeKey() {
         return PackedNodeKey.fromSection(nodeShift, key.sx(), key.sy(), key.sz());
     }

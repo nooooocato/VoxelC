@@ -47,7 +47,7 @@ final class PyramidPageLifecycleFuzzTest {
                 1 | (3 << QuadData.POROSITY_AO2_SHIFT)
         };
         return new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(cx, 4, cz),
+                PackedNodeKey.packLod0(cx, 4, cz),
                 (byte) 1, SectionVisibilityBuilder.ALL_VISIBLE, (byte) 0xF0, quads, WHITE_PAL);
     }
 
@@ -250,8 +250,8 @@ final class PyramidPageLifecycleFuzzTest {
                             List<VclodCodec.RegionEntry> entries = reopened.loadRegion(rx, rz);
                             for (VclodCodec.RegionEntry e : entries) {
                                 if ((e.lodLevel() & 0xFF) == 1) {
-                                    int cx = VclodCodec.unpackV4X(e.sectionKey());
-                                    int cz = VclodCodec.unpackV4Z(e.sectionKey());
+                                    int cx = PackedNodeKey.nx(e.sectionKey());
+                                    int cz = PackedNodeKey.nz(e.sectionKey());
                                     Integer expected = expectedVersionByChunk.get(
                                             VclodRegionDiskCache.packRegionKey(cx, cz));
                                     if (expected != null) {

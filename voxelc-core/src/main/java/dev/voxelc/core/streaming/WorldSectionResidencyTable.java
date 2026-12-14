@@ -1,5 +1,6 @@
 package dev.voxelc.core.streaming;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.SuperNodeCollapse;
 import java.util.Arrays;
 import java.util.function.LongPredicate;
@@ -253,7 +254,7 @@ public final class WorldSectionResidencyTable {
 
     /** Marks a {@code LOD 0} section dirty with {@code flags}, advancing its monotonic generation. */
     public long markSectionDirty(int sx, int sy, int sz, int flags) {
-        return markSectionDirty(NodeKey.packLod0(sx, sy, sz), flags);
+        return markSectionDirty(PackedNodeKey.packLod0(sx, sy, sz), flags);
     }
 
     /** Marks a packed {@link NodeKey} dirty with {@code flags}, advancing its monotonic generation. */
@@ -291,7 +292,7 @@ public final class WorldSectionResidencyTable {
     /** Marks an already-tracked section dirty without inserting unloaded sections. */
     public boolean markDirtyIfTracked(int sx, int sy, int sz, int flags) {
         drainPendingWorkerEvents();
-        return markDirtyIfTrackedInternal(NodeKey.packLod0(sx, sy, sz), flags);
+        return markDirtyIfTrackedInternal(PackedNodeKey.packLod0(sx, sy, sz), flags);
     }
 
     /** Marks an already-tracked {@link NodeKey} dirty without inserting unloaded entries. */
@@ -516,10 +517,10 @@ public final class WorldSectionResidencyTable {
      */
     public boolean hasResidentAncestorOrDescendant(long nodeKey) {
         drainPendingWorkerEvents();
-        int shift = NodeKey.nodeShift(nodeKey);
+        int shift = PackedNodeKey.nodeShift(nodeKey);
         long cur = nodeKey;
-        for (int s = shift; s < NodeKey.MAX_NODE_SHIFT; s++) {
-            cur = NodeKey.parent(cur);
+        for (int s = shift; s < PackedNodeKey.MAX_NODE_SHIFT; s++) {
+            cur = PackedNodeKey.parent(cur);
             int pIdx = findSlot(cur);
             if (pIdx >= 0 && gpuPresence[pIdx] != 0) {
                 return true;
@@ -527,7 +528,7 @@ public final class WorldSectionResidencyTable {
         }
         if (shift > 0) {
             for (int oct = 0; oct < 8; oct++) {
-                long ck = NodeKey.child(nodeKey, oct);
+                long ck = PackedNodeKey.child(nodeKey, oct);
                 int cIdx = findSlot(ck);
                 if (cIdx >= 0 && gpuPresence[cIdx] != 0) {
                     return true;
@@ -543,24 +544,24 @@ public final class WorldSectionResidencyTable {
      */
     public boolean isRestrictedOctreeBalanced(long nodeKey) {
         drainPendingWorkerEvents();
-        int shift = NodeKey.nodeShift(nodeKey);
-        int nx = NodeKey.nx(nodeKey);
-        int ny = NodeKey.ny(nodeKey);
-        int nz = NodeKey.nz(nodeKey);
+        int shift = PackedNodeKey.nodeShift(nodeKey);
+        int nx = PackedNodeKey.nx(nodeKey);
+        int ny = PackedNodeKey.ny(nodeKey);
+        int nz = PackedNodeKey.nz(nodeKey);
         for (int d = 0; d < 6; d++) {
             int qx = nx + FACE_DX[d];
             int qy = ny + FACE_DY[d];
             int qz = nz + FACE_DZ[d];
-            if (qx < NodeKey.MIN_NXZ || qx > NodeKey.MAX_NXZ
-                    || qz < NodeKey.MIN_NXZ || qz > NodeKey.MAX_NXZ
-                    || qy < NodeKey.MIN_NY || qy > NodeKey.MAX_NY) {
+            if (qx < PackedNodeKey.MIN_NXZ || qx > PackedNodeKey.MAX_NXZ
+                    || qz < PackedNodeKey.MIN_NXZ || qz > PackedNodeKey.MAX_NXZ
+                    || qy < PackedNodeKey.MIN_NY || qy > PackedNodeKey.MAX_NY) {
                 continue;
             }
-            long sameShiftNb = NodeKey.pack(shift, qx, qz, qy);
+            long sameShiftNb = PackedNodeKey.pack(shift, qx, qz, qy);
             // Check coarser ancestors differing by >= 2 shifts
             long anc = sameShiftNb;
-            for (int s = shift; s < NodeKey.MAX_NODE_SHIFT; s++) {
-                anc = NodeKey.parent(anc);
+            for (int s = shift; s < PackedNodeKey.MAX_NODE_SHIFT; s++) {
+                anc = PackedNodeKey.parent(anc);
                 if (!SuperNodeCollapse.isRestrictedOctreeShiftDeltaValid(shift, s + 1)) {
                     int aIdx = findSlot(anc);
                     if (aIdx >= 0 && gpuPresence[aIdx] != 0) {
@@ -578,18 +579,18 @@ public final class WorldSectionResidencyTable {
         drainPendingWorkerEvents();
         byte[] nb = (neighborMasks6Scratch != null && neighborMasks6Scratch.length >= 6)
                 ? neighborMasks6Scratch : new byte[6];
-        int shift = NodeKey.nodeShift(nodeKey);
-        int nx = NodeKey.nx(nodeKey);
-        int ny = NodeKey.ny(nodeKey);
-        int nz = NodeKey.nz(nodeKey);
+        int shift = PackedNodeKey.nodeShift(nodeKey);
+        int nx = PackedNodeKey.nx(nodeKey);
+        int ny = PackedNodeKey.ny(nodeKey);
+        int nz = PackedNodeKey.nz(nodeKey);
         for (int d = 0; d < 6; d++) {
             int qx = nx + FACE_DX[d];
             int qy = ny + FACE_DY[d];
             int qz = nz + FACE_DZ[d];
-            nb[d] = (qx >= NodeKey.MIN_NXZ && qx <= NodeKey.MAX_NXZ
-                    && qz >= NodeKey.MIN_NXZ && qz <= NodeKey.MAX_NXZ
-                    && qy >= NodeKey.MIN_NY && qy <= NodeKey.MAX_NY)
-                    ? readNeighborNodeFullOpaque8(NodeKey.pack(shift, qx, qz, qy))
+            nb[d] = (qx >= PackedNodeKey.MIN_NXZ && qx <= PackedNodeKey.MAX_NXZ
+                    && qz >= PackedNodeKey.MIN_NXZ && qz <= PackedNodeKey.MAX_NXZ
+                    && qy >= PackedNodeKey.MIN_NY && qy <= PackedNodeKey.MAX_NY)
+                    ? readNeighborNodeFullOpaque8(PackedNodeKey.pack(shift, qx, qz, qy))
                     : 0;
         }
         return SuperNodeCollapse.classify4x4x4Collapse(nonEmptyChildren64, fullOpaqueChildren64, nb);
@@ -618,7 +619,7 @@ public final class WorldSectionResidencyTable {
     public void markChunkColumnLoaded(int chunkX, int chunkZ, int minSecY, int maxSecY) {
         drainPendingWorkerEvents();
         for (int sy = minSecY; sy <= maxSecY; sy++) {
-            markNodeDirtyInternal(NodeKey.packLod0(chunkX, sy, chunkZ), DIRTY_GEO, SectionSourceKind.LIVE_WORLD);
+            markNodeDirtyInternal(PackedNodeKey.packLod0(chunkX, sy, chunkZ), DIRTY_GEO, SectionSourceKind.LIVE_WORLD);
         }
     }
 
@@ -628,7 +629,7 @@ public final class WorldSectionResidencyTable {
         clearColumnTopSectionY(chunkX, chunkZ);
         int removed = 0;
         for (int sy = minSecY; sy <= maxSecY; sy++) {
-            if (removeSectionInternal(NodeKey.packLod0(chunkX, sy, chunkZ))) {
+            if (removeSectionInternal(PackedNodeKey.packLod0(chunkX, sy, chunkZ))) {
                 removed++;
             }
         }
@@ -641,18 +642,18 @@ public final class WorldSectionResidencyTable {
             clearColumnTopSectionY(chunkX, chunkZ);
             return;
         }
-        columnTopTable.put(NodeKey.columnKey(0, chunkX, chunkZ),
+        columnTopTable.put(PackedNodeKey.columnKey(0, chunkX, chunkZ),
                 Math.clamp(topSecY, Short.MIN_VALUE, Short.MAX_VALUE));
     }
 
     /** Lock-free thread-safe read of the highest non-air section Y for {@code (chunkX, chunkZ)}. */
     public int columnTopSectionY(int chunkX, int chunkZ) {
-        return columnTopTable.get(NodeKey.columnKey(0, chunkX, chunkZ));
+        return columnTopTable.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
     }
 
     /** Removes any recorded top section Y for {@code (chunkX, chunkZ)}. */
     public void clearColumnTopSectionY(int chunkX, int chunkZ) {
-        columnTopTable.remove(NodeKey.columnKey(0, chunkX, chunkZ));
+        columnTopTable.remove(PackedNodeKey.columnKey(0, chunkX, chunkZ));
     }
 
     /**
@@ -660,8 +661,8 @@ public final class WorldSectionResidencyTable {
      * is still {@code STATE_DIRTY} or {@code STATE_IN_FLIGHT} without an existing GPU slot.
      */
     public boolean isColumnSurfaceCapPending(int chunkX, int chunkZ, int topSy) {
-        return isCapSectionPending(NodeKey.packLod0(chunkX, topSy, chunkZ))
-                || isCapSectionPending(NodeKey.packLod0(chunkX, topSy - 1, chunkZ));
+        return isCapSectionPending(PackedNodeKey.packLod0(chunkX, topSy, chunkZ))
+                || isCapSectionPending(PackedNodeKey.packLod0(chunkX, topSy - 1, chunkZ));
     }
 
     private boolean isCapSectionPending(long key) {
@@ -860,18 +861,18 @@ public final class WorldSectionResidencyTable {
         octantFullOpaque8[idx] = nextMask;
         octantOpaqueTable.put(nodeKey, nextMask & 0xFF);
         if ((prevMask & ~nextMask) != 0) {
-            int shift = NodeKey.nodeShift(nodeKey);
-            int nx = NodeKey.nx(nodeKey);
-            int ny = NodeKey.ny(nodeKey);
-            int nz = NodeKey.nz(nodeKey);
+            int shift = PackedNodeKey.nodeShift(nodeKey);
+            int nx = PackedNodeKey.nx(nodeKey);
+            int ny = PackedNodeKey.ny(nodeKey);
+            int nz = PackedNodeKey.nz(nodeKey);
             for (int d = 0; d < 6; d++) {
                 int qx = nx + FACE_DX[d];
                 int qy = ny + FACE_DY[d];
                 int qz = nz + FACE_DZ[d];
-                if (qx >= NodeKey.MIN_NXZ && qx <= NodeKey.MAX_NXZ
-                        && qz >= NodeKey.MIN_NXZ && qz <= NodeKey.MAX_NXZ
-                        && qy >= NodeKey.MIN_NY && qy <= NodeKey.MAX_NY) {
-                    markDirtyIfTrackedInternal(NodeKey.pack(shift, qx, qz, qy), DIRTY_GEO);
+                if (qx >= PackedNodeKey.MIN_NXZ && qx <= PackedNodeKey.MAX_NXZ
+                        && qz >= PackedNodeKey.MIN_NXZ && qz <= PackedNodeKey.MAX_NXZ
+                        && qy >= PackedNodeKey.MIN_NY && qy <= PackedNodeKey.MAX_NY) {
+                    markDirtyIfTrackedInternal(PackedNodeKey.pack(shift, qx, qz, qy), DIRTY_GEO);
                 }
             }
         }
@@ -1010,8 +1011,8 @@ public final class WorldSectionResidencyTable {
         long[] keyArr = keys;
         for (int i = 0; i < count; i++) {
             long key = keyArr[list[i]];
-            int sx = NodeKey.originSectionX(key);
-            int sz = NodeKey.originSectionZ(key);
+            int sx = PackedNodeKey.originSectionX(key);
+            int sz = PackedNodeKey.originSectionZ(key);
             if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxChebDist) {
                 return true;
             }

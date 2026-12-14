@@ -1,10 +1,10 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
@@ -204,7 +204,7 @@ public final class CowSectionStreamDriver {
                 }
             } else if (lightReady) {
                 // If a chunk packet (or prior .vclod proxy) left a GPU slot for an now-air section, re-dirty to evict ghost geometry.
-                long key = NodeKey.packLod0(chunkX, sy, chunkZ);
+                long key = PackedNodeKey.packLod0(chunkX, sy, chunkZ);
                 var gpuPred = this.residentSectionPredicate;
                 if (scheduler.residency().hasGpuSlot(key)
                         || scheduler.residency().stateOf(key) == WorldSectionResidencyTable.STATE_IN_FLIGHT
@@ -214,7 +214,7 @@ public final class CowSectionStreamDriver {
             }
         }
         scheduler.setColumnTopSectionY(chunkX, chunkZ, topNonAirSy);
-        long colPacked = NodeKey.packLod0(chunkX, 0, chunkZ);
+        long colPacked = PackedNodeKey.packLod0(chunkX, 0, chunkZ);
         if (lightReady) {
             unlitLoadedColumns.remove(colPacked);
             dirtyNeighborsWithSharedBoundaryDelta(level, chunkX, chunkZ, sections, levelMinSecY);
@@ -236,7 +236,7 @@ public final class CowSectionStreamDriver {
 
     /** Evicts an unloaded chunk column from the authoritative residency table. */
     public void onChunkUnload(int chunkX, int chunkZ) {
-        unlitLoadedColumns.remove(NodeKey.packLod0(chunkX, 0, chunkZ));
+        unlitLoadedColumns.remove(PackedNodeKey.packLod0(chunkX, 0, chunkZ));
         scheduler.onChunkColumnUnloaded(chunkX, chunkZ, minSecY, maxSecY);
     }
 
@@ -273,7 +273,7 @@ public final class CowSectionStreamDriver {
 
     public int unlitLoadedColumnCount() { return unlitLoadedColumns.size(); }
     public boolean isColumnWaitingForLight(int cx, int cz) {
-        return unlitLoadedColumns.contains(NodeKey.packLod0(cx, 0, cz));
+        return unlitLoadedColumns.contains(PackedNodeKey.packLod0(cx, 0, cz));
     }
     public static boolean isColumnSkyAboveZero(ClientLevel level, int chunkX, int chunkZ) {
         if (level == null || !level.dimensionType().hasSkyLight()) return false;
@@ -413,10 +413,10 @@ public final class CowSectionStreamDriver {
                 }
 
             long key = batchKeys[i];
-            int sx = NodeKey.originSectionX(key);
-            int sy = NodeKey.originSectionY(key);
-            int sz = NodeKey.originSectionZ(key);
-            long vclodKey = VclodCodec.packV4SectionKey(sx, sy, sz);
+            int sx = PackedNodeKey.originSectionX(key);
+            int sy = PackedNodeKey.originSectionY(key);
+            int sz = PackedNodeKey.originSectionZ(key);
+            long vclodKey = PackedNodeKey.packLod0(sx, sy, sz);
             byte targetLod = batchLods[i];
             long gen = batchGens[i];
 
@@ -431,7 +431,7 @@ public final class CowSectionStreamDriver {
                 if (scheduler.residency().hasGpuSlot(key)) {
                     scheduler.onSectionCompleted(key, epoch, gen, scheduler.residency().residentLodOf(key), false);
                 } else {
-                    unlitLoadedColumns.add(NodeKey.packLod0(sx, 0, sz));
+                    unlitLoadedColumns.add(PackedNodeKey.packLod0(sx, 0, sz));
                     scheduler.residency().removeSection(key);
                 }
                 continue;
@@ -609,8 +609,8 @@ public final class CowSectionStreamDriver {
         var it = unlitLoadedColumns.iterator();
         while (drained < maxColumns && it.hasNext()) {
             long packed = it.next();
-            int cx = NodeKey.originSectionX(packed);
-            int cz = NodeKey.originSectionZ(packed);
+            int cx = PackedNodeKey.originSectionX(packed);
+            int cz = PackedNodeKey.originSectionZ(packed);
             if (!isColumnLightReady(level, cx, cz)) {
                 continue;
             }
@@ -629,16 +629,16 @@ public final class CowSectionStreamDriver {
     }
 
     static int readNeighborOctantMask(WorldSectionResidencyTable residency, int nx, int ny, int nz) {
-        if (nx < NodeKey.MIN_NXZ || nx > NodeKey.MAX_NXZ || nz < NodeKey.MIN_NXZ || nz > NodeKey.MAX_NXZ) {
+        if (nx < PackedNodeKey.MIN_NXZ || nx > PackedNodeKey.MAX_NXZ || nz < PackedNodeKey.MIN_NXZ || nz > PackedNodeKey.MAX_NXZ) {
             return 0;
         }
-        int mask = (ny >= NodeKey.MIN_NY && ny <= NodeKey.MAX_NY)
-                ? (residency.readNeighborOctantFullOpaque8(NodeKey.packLod0(nx, ny, nz)) & 0xFF)
+        int mask = (ny >= PackedNodeKey.MIN_NY && ny <= PackedNodeKey.MAX_NY)
+                ? (residency.readNeighborOctantFullOpaque8(PackedNodeKey.packLod0(nx, ny, nz)) & 0xFF)
                 : 0;
         if (mask == 0) {
             int pny = ny >> 1;
-            if (pny >= NodeKey.MIN_NY && pny <= NodeKey.MAX_NY) {
-                mask = residency.readNeighborOctantFullOpaque8(NodeKey.fromSection(1, nx, ny, nz)) & 0xFF;
+            if (pny >= PackedNodeKey.MIN_NY && pny <= PackedNodeKey.MAX_NY) {
+                mask = residency.readNeighborOctantFullOpaque8(PackedNodeKey.fromSection(1, nx, ny, nz)) & 0xFF;
             }
         }
         return mask;
@@ -741,7 +741,7 @@ public final class CowSectionStreamDriver {
                     LevelChunkSection loaded = loadedSections[i], neighbor = neighborSections[i];
                     if (loaded == null || loaded.hasOnlyAir() || neighbor == null || neighbor.hasOnlyAir()) continue;
                     int sy = levelMinSecY + i;
-                    long nKey = NodeKey.packLod0(ncx, sy, ncz);
+                    long nKey = PackedNodeKey.packLod0(ncx, sy, ncz);
                     byte nState = residency.stateOf(nKey);
                     if ((nState == WorldSectionResidencyTable.STATE_RESIDENT
                             || nState == WorldSectionResidencyTable.STATE_IN_FLIGHT
@@ -815,7 +815,7 @@ public final class CowSectionStreamDriver {
                 }
                 scheduler.setColumnTopSectionY(cx, cz, topNonAirSy);
                 if (!lightReady) {
-                    unlitLoadedColumns.add(NodeKey.packLod0(cx, 0, cz));
+                    unlitLoadedColumns.add(PackedNodeKey.packLod0(cx, 0, cz));
                 }
             }
         }

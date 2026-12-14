@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.SectionMetaLayout;
@@ -43,8 +44,8 @@ final class VclodRegionDiskCacheTest {
         int byteThreshold = 64 * 1024;       // 64 KiB
         long rateCap = 4096L;                // 4 KiB/min for testing Layer 3 cap
 
-        long key0 = VclodCodec.packV4SectionKey(1, 4, 2); // region (0, 0)
-        long key1 = VclodCodec.packV4SectionKey(9, 4, 2); // region (1, 0)
+        long key0 = PackedNodeKey.packLod0(1, 4, 2); // region (0, 0)
+        long key1 = PackedNodeKey.packLod0(9, 4, 2); // region (1, 0)
         int[] quads = new int[256];
         for (int i = 0; i < quads.length; i++) {
             quads[i] = 0x00AA0000 | i;
@@ -120,7 +121,7 @@ final class VclodRegionDiskCacheTest {
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, 0L, 1, 0L)) {
             cache.switchWorldScope("sp_worldA__minecraft:overworld");
             for (int r = 0; r < 4; r++) {
-                long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, 1);
+                long k = PackedNodeKey.packLod0(r * 8 + 1, 4, 1);
                 cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
             }
             int firstTickFlushed = cache.flushDueRegions(t0 + 1L);
@@ -130,13 +131,13 @@ final class VclodRegionDiskCacheTest {
             // Switching world/dimension scope (M1) flushes Overworld deterministically & isolates Nether!
             cache.switchWorldScope("sp_worldA__minecraft:the_nether");
             assertEquals(0, cache.pendingDirtyRegionCount(), "switchWorldScope must flush previous scope");
-            long overworldKey = VclodCodec.packV4SectionKey(1, 4, 1);
+            long overworldKey = PackedNodeKey.packLod0(1, 4, 1);
             assertNull(cache.findSection(overworldKey, (byte) 2),
                     "Nether scope must never read Overworld .vclod region entries");
 
             // M3: Multiple entries & negative section coords (no XOR collision + deterministic sort CRC skip!)
-            long negA = VclodCodec.packV4SectionKey(-2, -1, -3);
-            long negB = VclodCodec.packV4SectionKey(-1, -1, -3);
+            long negA = PackedNodeKey.packLod0(-2, -1, -3);
+            long negB = PackedNodeKey.packLod0(-1, -1, -3);
             cache.putEntry(new VclodCodec.RegionEntry(negA, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
             cache.putEntry(new VclodCodec.RegionEntry(negA, (byte) 3, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
             cache.putEntry(new VclodCodec.RegionEntry(negB, (byte) 2, (short) 0x7FFF, (byte) 0xF0, bigQuads, pal), t0);
@@ -180,7 +181,7 @@ final class VclodRegionDiskCacheTest {
         MacroVoxelDownsampler.DownsampledSection downsampled =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 2, table, 0xFF45B040);
 
-        long key = VclodCodec.packV4SectionKey(2, 4, -3);
+        long key = PackedNodeKey.packLod0(2, 4, -3);
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
              VmaRegionArena arena = new VmaRegionArena(backend, 4096, 64)) {
@@ -221,9 +222,9 @@ final class VclodRegionDiskCacheTest {
     void reopenedDiskCacheIndexesRegionsWithoutSyscallsAndCollectsColumnBestLodTopDown(@TempDir Path tempDir) {
         int[] quads = {0x11223344, 0x55667788};
         int[] pal = {0xFFFFFFFF};
-        long colBottom = VclodCodec.packV4SectionKey(20, -2, -18);
-        long colMid = VclodCodec.packV4SectionKey(20, 4, -18);
-        long colTop = VclodCodec.packV4SectionKey(20, 7, -18);
+        long colBottom = PackedNodeKey.packLod0(20, -2, -18);
+        long colMid = PackedNodeKey.packLod0(20, 4, -18);
+        long colTop = PackedNodeKey.packLod0(20, 7, -18);
 
         try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
             writer.switchWorldScope("sp_horizon__minecraft:overworld");
@@ -246,10 +247,10 @@ final class VclodRegionDiskCacheTest {
             VclodCodec.RegionEntry nearestTop = reopened.findNearestLodSection(colTop, (byte) 2);
             assertNotNull(nearestTop);
             assertEquals(3, nearestTop.lodLevel());
-            assertEquals(7, VclodCodec.unpackV4Y(topDown.get(0).sectionKey()), "Highest sy=7 must come first");
-            assertEquals(4, VclodCodec.unpackV4Y(topDown.get(1).sectionKey()), "Middle sy=4 must come second");
+            assertEquals(7, PackedNodeKey.ny(topDown.get(0).sectionKey()), "Highest sy=7 must come first");
+            assertEquals(4, PackedNodeKey.ny(topDown.get(1).sectionKey()), "Middle sy=4 must come second");
             assertEquals(3, topDown.get(1).lodLevel(), "sy=4 must pick preferred LOD 3 over LOD 2");
-            assertEquals(-2, VclodCodec.unpackV4Y(topDown.get(2).sectionKey()), "Deep sy=-2 must come last");
+            assertEquals(-2, PackedNodeKey.ny(topDown.get(2).sectionKey()), "Deep sy=-2 must come last");
             assertEquals(2, topDown.get(2).lodLevel(), "sy=-2 must fall back to available LOD 2");
         }
 
@@ -271,14 +272,14 @@ final class VclodRegionDiskCacheTest {
 
         try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
             for (int r = 0; r < 16; r++) {
-                long k = VclodCodec.packV4SectionKey(r * 8 + 2, 4, -3);
+                long k = PackedNodeKey.packLod0(r * 8 + 2, 4, -3);
                 writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 100L);
             }
             // Non-blocking world-unload handoff; close() drains async I/O deterministically.
             writer.flushAllAsync();
         }
 
-        long coldKey = VclodCodec.packV4SectionKey(2, 4, -3);
+        long coldKey = PackedNodeKey.packLod0(2, 4, -3);
         try (VclodRegionDiskCache reader = new VclodRegionDiskCache(tempDir)) {
             assertTrue(reader.hasRegionData(0, -1));
             assertFalse(reader.isRegionLoadedInRam(0, -1), "Cold region must not load synchronously on open");
@@ -383,8 +384,8 @@ final class VclodRegionDiskCacheTest {
             repeatedQuads[i + 1] = 0x00010005;
         }
         int[] pal = {0xFFFFFFFF};
-        long nearKey = VclodCodec.packV4SectionKey(2, 4, 2);   // region (0, 0) -> inside RD=12
-        long farKey = VclodCodec.packV4SectionKey(120, 4, 2);  // region (15, 0) -> outside RD+2=14!
+        long nearKey = PackedNodeKey.packLod0(2, 4, 2);   // region (0, 0) -> inside RD=12
+        long farKey = PackedNodeKey.packLod0(120, 4, 2);  // region (15, 0) -> outside RD+2=14!
 
         try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
             writer.updateCameraBounds(0, 0, 12);
@@ -427,7 +428,7 @@ final class VclodRegionDiskCacheTest {
         // Stage 160 distinct dirty regions -> hard cap (128) must trigger forced async backpressure flush
         // for the 32 oldest regions instead of silently dropping them (Track U3 FR-4)!
         for (int r = 0; r < 160; r++) {
-            long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, 1);
+            long k = PackedNodeKey.packLod0(r * 8 + 1, 4, 1);
             cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal),
                     1_000L + r * 1_000L);
         }
@@ -439,7 +440,7 @@ final class VclodRegionDiskCacheTest {
                 "Backpressure flush must replace silent dirty-region drops");
         assertTrue(cache.hasRegionData(0, 0),
                 "Backpressure-flushed oldest region (0, 0) must remain tracked instead of silently dropped");
-        assertNotNull(cache.findSectionInRam(VclodCodec.packV4SectionKey(159 * 8 + 1, 4, 1), (byte) 2));
+        assertNotNull(cache.findSectionInRam(PackedNodeKey.packLod0(159 * 8 + 1, 4, 1), (byte) 2));
 
         // Close with full 128-region dirty backlog MUST complete in <= 250 ms!
         long startNs = System.nanoTime();
@@ -470,8 +471,8 @@ final class VclodRegionDiskCacheTest {
 
     @Test
     void preExistingWarmRegionCoalescesSmallDeltasOutsideRdUntilAgeDue(@TempDir Path tempDir) {
-        long key0 = VclodCodec.packV4SectionKey(1, 4, 2); // region (0, 0)
-        long key1 = VclodCodec.packV4SectionKey(2, 4, 2); // region (0, 0)
+        long key0 = PackedNodeKey.packLod0(1, 4, 2); // region (0, 0)
+        long key1 = PackedNodeKey.packLod0(2, 4, 2); // region (0, 0)
         int[] quads = new int[256];
         int[] pal = {0xFFFFFFFF};
         long t0 = 1_000_000_000L;
@@ -509,7 +510,7 @@ final class VclodRegionDiskCacheTest {
                     seed ^= seed << 5;
                     quads[i] = seed;
                 }
-                long k = VclodCodec.packV4SectionKey(e & 7, (e >>> 3) - 2, (e >>> 3) & 7);
+                long k = PackedNodeKey.packLod0(e & 7, (e >>> 3) - 2, (e >>> 3) & 7);
                 writer.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
             }
             assertEquals(1, writer.flushAllSync());
@@ -524,7 +525,7 @@ final class VclodRegionDiskCacheTest {
                 deltaQuads[i] = i * 0x9E3779B9;
             }
             for (int i = 0; i < 18; i++) {
-                long k = VclodCodec.packV4SectionKey(i & 7, 10 + (i >>> 3), (i >>> 3) & 7);
+                long k = PackedNodeKey.packLod0(i & 7, 10 + (i >>> 3), (i >>> 3) & 7);
                 reopened.putEntry(new VclodCodec.RegionEntry(
                         k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, deltaQuads, pal), t0 + 100L);
             }
@@ -539,9 +540,9 @@ final class VclodRegionDiskCacheTest {
     void collectLoadedColumnEnforcesMaxAllowedLodAndColumnUniformity(@TempDir Path tempDir) throws Exception {
         int[] quads = {0x11223344, 0x55667788};
         int[] pal = {0xFFFFFFFF};
-        long k3 = VclodCodec.packV4SectionKey(10, 3, 12);
-        long k4 = VclodCodec.packV4SectionKey(10, 4, 12);
-        long k5 = VclodCodec.packV4SectionKey(10, 5, 12);
+        long k3 = PackedNodeKey.packLod0(10, 3, 12);
+        long k4 = PackedNodeKey.packLod0(10, 4, 12);
+        long k5 = PackedNodeKey.packLod0(10, 5, 12);
 
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
             cache.putEntry(new VclodCodec.RegionEntry(k3, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
@@ -577,7 +578,7 @@ final class VclodRegionDiskCacheTest {
             Path subDir = tempDir.resolve("iter_" + iter);
             try (VclodRegionDiskCache cache = new VclodRegionDiskCache(subDir)) {
                 for (int r = 0; r < 16; r++) {
-                    long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, -3);
+                    long k = PackedNodeKey.packLod0(r * 8 + 1, 4, -3);
                     cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
                             100L + r);
                 }
@@ -605,12 +606,12 @@ final class VclodRegionDiskCacheTest {
 
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, 0L, 1, 0L)) {
             cache.switchWorldScope("sp_worldA__minecraft:overworld");
-            long keyAOverworld = VclodCodec.packV4SectionKey(1, 4, 1);
+            long keyAOverworld = PackedNodeKey.packLod0(1, 4, 1);
             cache.putEntry(new VclodCodec.RegionEntry(keyAOverworld, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
 
             // Dimension switch within the SAME world must keep Overworld RAM warm for fast portal returns.
             cache.switchWorldScope("sp_worldA__minecraft:the_nether");
-            long keyANether = VclodCodec.packV4SectionKey(9, 4, 1);
+            long keyANether = PackedNodeKey.packLod0(9, 4, 1);
             cache.putEntry(new VclodCodec.RegionEntry(keyANether, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
             assertEquals(2, cache.retainedScopeCount(),
                     "Same-world dimensions should remain retained in RAM");
@@ -644,11 +645,11 @@ final class VclodRegionDiskCacheTest {
             cache.switchWorldScope("sp_forest__minecraft:overworld");
             // Simulate a forest column where LOD 1 has 9 sections (sy=-4..4) and LOD 2 has 10 (sy=-4..5 due to tau_2 < tau_1).
             for (int sy = -4; sy <= 4; sy++) {
-                long k = VclodCodec.packV4SectionKey(10, sy, 10);
+                long k = PackedNodeKey.packLod0(10, sy, 10);
                 cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
                 cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
             }
-            long topK = VclodCodec.packV4SectionKey(10, 5, 10);
+            long topK = PackedNodeKey.packLod0(10, 5, 10);
             cache.putEntry(new VclodCodec.RegionEntry(topK, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);
 
             java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
@@ -720,7 +721,7 @@ final class VclodRegionDiskCacheTest {
                     new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
                             1, sampleQuads, 1, pal, 1, 0, (byte) 0xF0, (short) 0x7FFF,
                             dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0]);
-            live.putDownsampledSection(VclodCodec.packV4SectionKey(4, 4, 0), deltaSec, (short) 0x7FFF, (byte) 0xF0, 10L);
+            live.putDownsampledSection(PackedNodeKey.packLod0(4, 4, 0), deltaSec, (short) 0x7FFF, (byte) 0xF0, 10L);
             live.scheduleDueFlushesAsync(System.nanoTime() + 10_000_000_000L);
             live.flushAllSync();
         }
@@ -772,9 +773,9 @@ final class VclodRegionDiskCacheTest {
         int[] nonWhitePagePal = {0xFFFFFFFF, 0xFF79C05A, 0xFF3F76E4};
 
         var untintedEntry = new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(2, 1, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal);
+                PackedNodeKey.packLod0(2, 1, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal);
         var tintedEntry = new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(2, 4, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, tintedQuads, nonWhitePagePal);
+                PackedNodeKey.packLod0(2, 4, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, tintedQuads, nonWhitePagePal);
         assertEquals(0, BackgroundSectionPacker.packVclodEntry(untintedEntry).biomePaletteBytes(),
                 "Untinted macro section must NOT burn a BIOME_PALETTE VRAM slot");
         assertTrue(BackgroundSectionPacker.packVclodEntry(tintedEntry).biomePaletteBytes() > 0,
@@ -783,10 +784,10 @@ final class VclodRegionDiskCacheTest {
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
             for (int sy = 0; sy < 6; sy++) {
                 cache.putEntry(new VclodCodec.RegionEntry(
-                        VclodCodec.packV4SectionKey(4, sy, 4), (byte) 2, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal), 1L);
+                        PackedNodeKey.packLod0(4, sy, 4), (byte) 2, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal), 1L);
             }
             cache.putEntry(new VclodCodec.RegionEntry(
-                    VclodCodec.packV4SectionKey(4, 5, 4), (byte) 4, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal), 1L);
+                    PackedNodeKey.packLod0(4, 5, 4), (byte) 4, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal), 1L);
             java.util.List<VclodCodec.RegionEntry> out = new java.util.ArrayList<>();
             assertEquals(1, cache.collectLoadedColumnBestLodEntries(4, 4, (byte) 4, 4, out));
             assertEquals(4, out.getFirst().lodLevel(),
@@ -1173,17 +1174,17 @@ final class VclodRegionDiskCacheTest {
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
             // Stage 130 distinct dirty regions starting with page (0,0)'s quadrant (0,0) as oldest.
             for (int r = 0; r < 130; r++) {
-                long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, 1);
+                long k = PackedNodeKey.packLod0(r * 8 + 1, 4, 1);
                 cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
                         1_000L + r * 1_000L);
             }
             // Immediately dirty sibling quadrant (0, 1) inside page (0,0) while page (0,0) backpressure flush may be in-flight,
             // plus push more regions to trigger backpressure again on page (0,0)!
-            long siblingKey = VclodCodec.packV4SectionKey(1, 4, 9); // rx=0, rz=1 -> same page (0,0)
+            long siblingKey = PackedNodeKey.packLod0(1, 4, 9); // rx=0, rz=1 -> same page (0,0)
             cache.putEntry(new VclodCodec.RegionEntry(siblingKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
                     500L); // older timestamp so backpressure picks page (0,0) again!
             for (int r = 130; r < 145; r++) {
-                long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, 1);
+                long k = PackedNodeKey.packLod0(r * 8 + 1, 4, 1);
                 cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
                         1_000L + r * 1_000L);
             }
@@ -1214,7 +1215,7 @@ final class VclodRegionDiskCacheTest {
             for (int px = 4; px < 16; px++) {
                 for (int dz = 0; dz < 16; dz += 8) {
                     for (int dx = 0; dx < 16; dx += 8) {
-                        long secKey = VclodCodec.packV4SectionKey((px << 4) + dx, 4, dz);
+                        long secKey = PackedNodeKey.packLod0((px << 4) + dx, 4, dz);
                         cache.putEntry(new VclodCodec.RegionEntry(
                                 secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
                     }

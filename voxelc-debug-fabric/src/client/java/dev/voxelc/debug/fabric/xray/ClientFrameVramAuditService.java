@@ -1,5 +1,6 @@
 package dev.voxelc.debug.fabric.xray;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
@@ -12,7 +13,6 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
-import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
@@ -154,7 +154,7 @@ public final class ClientFrameVramAuditService {
                                 if (topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y) {
                                     topNonAirSy = sy;
                                 }
-                                if (residency.state(NodeKey.packLod0(cx, sy, cz))
+                                if (residency.state(PackedNodeKey.packLod0(cx, sy, cz))
                                         == WorldSectionResidencyTable.State.EVICTED) {
                                     evictedSections++;
                                 }
@@ -196,12 +196,12 @@ public final class ClientFrameVramAuditService {
             int topSy = d.topNonAirSy();
             boolean waitLight = driver.isColumnWaitingForLight(d.chunkX(), d.chunkZ());
             boolean skyZero = CowSectionStreamDriver.isColumnSkyAboveZero(level, d.chunkX(), d.chunkZ());
-            if (topSy < NodeKey.MIN_NY || topSy > NodeKey.MAX_NY) {
+            if (topSy < PackedNodeKey.MIN_NY || topSy > PackedNodeKey.MAX_NY) {
                 details.add(String.format(Locale.ROOT,
                         "topNonAirSy=UNKNOWN waitLight=%s skyZero=%s", waitLight, skyZero));
                 continue;
             }
-            long key = NodeKey.packLod0(d.chunkX(), topSy, d.chunkZ());
+            long key = PackedNodeKey.packLod0(d.chunkX(), topSy, d.chunkZ());
             int arenaSlot = framePipeline.gpuSession().findResidentSectionSlot(d.chunkX(), topSy, d.chunkZ());
             details.add(String.format(Locale.ROOT,
                     "state=%s flags=0x%X hasGpu=%s gpuSlot=%d lod=%d waitLight=%s skyZero=%s",

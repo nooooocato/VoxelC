@@ -22,7 +22,7 @@ final class VclodPyramidPageRecordTest {
         int[] quads = {tagWord, 1};
         int[] pal = {0xFFFFFFFF};
         return new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(sx, sy, sz),
+                PackedNodeKey.packLod0(sx, sy, sz),
                 (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal);
     }
 
@@ -32,7 +32,7 @@ final class VclodPyramidPageRecordTest {
         long t0 = 1_000_000_000L;
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir, 1_000L, 64, 0L)) {
             cache.updateCameraBounds(200, 200, 8);
-            long key0 = VclodCodec.packV4SectionKey(2, 4, 2);
+            long key0 = PackedNodeKey.packLod0(2, 4, 2);
 
             // Stage V1 and immediately trigger parallel async flush, then overwrite V2..V16 concurrently
             // AND trigger MAX_DIRTY_RAM_REGIONS backpressure.
@@ -54,7 +54,7 @@ final class VclodPyramidPageRecordTest {
         try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
             List<VclodCodec.RegionEntry> diskEntries = reopened.loadRegion(0, 0);
             VclodCodec.RegionEntry lod1 = diskEntries.stream()
-                    .filter(e -> e.lodLevel() == 1 && e.sectionKey() == VclodCodec.packV4SectionKey(2, 4, 2))
+                    .filter(e -> e.lodLevel() == 1 && e.sectionKey() == PackedNodeKey.packLod0(2, 4, 2))
                     .findFirst()
                     .orElseThrow();
             assertEquals(0x0020_0010, lod1.packedVoxelQuads()[0],

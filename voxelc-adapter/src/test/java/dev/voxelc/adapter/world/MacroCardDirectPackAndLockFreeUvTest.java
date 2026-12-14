@@ -93,7 +93,7 @@ final class MacroCardDirectPackAndLockFreeUvTest {
         int[] vq = {(2 << 20), 1};
         int[] pal = {0xFFFFFFFF};
         VclodCodec.RegionEntry regionEntry = new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(1, 4, 1), (byte) 1, (short) 0x7FFF, (byte) 0xF0, vq, pal, cards);
+                PackedNodeKey.packLod0(1, 4, 1), (byte) 1, (short) 0x7FFF, (byte) 0xF0, vq, pal, cards);
         BackgroundSectionPacker.PackedSectionPayload packedLod1 =
                 BackgroundSectionPacker.packVclodEntry(regionEntry, uvLookup);
         assertEquals(refList.size(), packedLod1.generalQuadCount());

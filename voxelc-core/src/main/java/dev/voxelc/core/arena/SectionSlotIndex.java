@@ -4,7 +4,7 @@ import dev.voxelc.core.layout.PackedNodeKey;
 import java.util.Arrays;
 
 /**
- * Zero-allocation primitive open-addressing hash map from 55-bit {@link NodeKey} (or {@code LOD 0}
+ * Zero-allocation primitive open-addressing hash map from 55-bit {@link PackedNodeKey} (or {@code LOD 0}
  * section coordinates) to resident {@code sectionSlot} ({@code -1} when absent).
  */
 final class SectionSlotIndex {

@@ -1,5 +1,6 @@
 package dev.voxelc.core.streaming;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Objects;
 
@@ -7,7 +8,7 @@ import java.util.Objects;
  * Authoritative event-driven world streaming scheduler backed by {@link WorldSectionResidencyTable}
  * and {@link VelocityPredictor} ({@code FR-4}).
  *
- * <p>Holds strictly 55-bit {@link NodeKey} coordinates (zero retained {@code RenderSectionRegion}
+ * <p>Holds strictly 55-bit {@link PackedNodeKey} coordinates (zero retained {@code RenderSectionRegion}
  * objects) and acts as the sole job producer into downstream compilation queues.
  */
 public final class WorldStreamingScheduler {
@@ -236,8 +237,8 @@ public final class WorldStreamingScheduler {
     }
 
     private void countDirtyIfInRange(long key, int flags, long gen, byte residentLod) {
-        int sx = NodeKey.originSectionX(key);
-        int sz = NodeKey.originSectionZ(key);
+        int sx = PackedNodeKey.originSectionX(key);
+        int sz = PackedNodeKey.originSectionZ(key);
         if (Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= maxStreamingDistanceSections) {
             countedInRangeDirty++;
         }
@@ -299,9 +300,9 @@ public final class WorldStreamingScheduler {
     }
 
     private boolean needsLodTransition(long key, byte residentLod, boolean isEmpty) {
-        int sx = NodeKey.originSectionX(key);
-        int sy = NodeKey.originSectionY(key);
-        int sz = NodeKey.originSectionZ(key);
+        int sx = PackedNodeKey.originSectionX(key);
+        int sy = PackedNodeKey.originSectionY(key);
+        int sz = PackedNodeKey.originSectionZ(key);
         int current = residentLod & 0x7;
         int target = currentTargetLodForSection(sx, sy, sz, current) & 0x7;
         return isEmpty ? (target < current) : (target != current);
@@ -352,14 +353,14 @@ public final class WorldStreamingScheduler {
         return residency.markCompleted(sectionKey, epoch, generation, lod, empty);
     }
     public boolean onSectionUploadOutcome(int sx, int sy, int sz, byte lod, boolean uploaded, boolean empty) {
-        return residency.markUploadOutcome(NodeKey.packLod0(sx, sy, sz), lod, uploaded, empty);
+        return residency.markUploadOutcome(PackedNodeKey.packLod0(sx, sy, sz), lod, uploaded, empty);
     }
     public boolean onSectionUploadOutcome(
             int sx, int sy, int sz, byte lod, SectionSourceKind sourceKind, boolean uploaded, boolean empty) {
-        return residency.markUploadOutcome(NodeKey.packLod0(sx, sy, sz), lod, sourceKind, uploaded, empty);
+        return residency.markUploadOutcome(PackedNodeKey.packLod0(sx, sy, sz), lod, sourceKind, uploaded, empty);
     }
     public boolean onSectionDropped(int sx, int sy, int sz) {
-        return residency.markInFlightBackToDirty(NodeKey.packLod0(sx, sy, sz), WorldSectionResidencyTable.DIRTY_GEO);
+        return residency.markInFlightBackToDirty(PackedNodeKey.packLod0(sx, sy, sz), WorldSectionResidencyTable.DIRTY_GEO);
     }
     public boolean onSectionCancelled(long nodeKey, long epoch, long generation, int restoredFlags) {
         return residency.markCancelled(nodeKey, epoch, generation, restoredFlags);
@@ -369,7 +370,7 @@ public final class WorldStreamingScheduler {
     }
 
     public boolean onArenaSectionEvicted(int sx, int sy, int sz, boolean pressureEviction) {
-        long key = NodeKey.packLod0(sx, sy, sz);
+        long key = PackedNodeKey.packLod0(sx, sy, sz);
         return pressureEviction
                 ? residency.markEvictedFromArena(key)
                 : residency.markRetentionEvictedFromArena(key);
@@ -516,9 +517,9 @@ public final class WorldStreamingScheduler {
     }
 
     private void visitDirtyForPoll(long key, int flags, long gen, byte residentLod) {
-        int sx = NodeKey.originSectionX(key);
-        int sy = NodeKey.originSectionY(key);
-        int sz = NodeKey.originSectionZ(key);
+        int sx = PackedNodeKey.originSectionX(key);
+        int sy = PackedNodeKey.originSectionY(key);
+        int sz = PackedNodeKey.originSectionZ(key);
         int chebXz = Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
         if (chebXz > maxStreamingDistanceSections) {
             return;

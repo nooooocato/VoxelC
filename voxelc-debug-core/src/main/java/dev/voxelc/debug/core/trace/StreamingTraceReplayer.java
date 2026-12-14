@@ -5,9 +5,9 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import java.io.IOException;
@@ -174,7 +174,7 @@ public final class StreamingTraceReplayer {
         private final VmaRegionArena.SectionCoordToInt chebyshevCoords =
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ));
         private final LongPredicate inFrustumNodeKey =
-                nk -> isInFrustum(NodeKey.originSectionX(nk), NodeKey.originSectionY(nk), NodeKey.originSectionZ(nk));
+                nk -> isInFrustum(PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk), PackedNodeKey.originSectionZ(nk));
 
         ReplayState(
                 StreamingTrace.TraceHeader hdr,
@@ -295,11 +295,11 @@ public final class StreamingTraceReplayer {
                         scheduler.onChunkColumnUnloaded(e.x(), e.z(), e.y(), e.argA());
                         arena.evictChunkColumn(e.x(), e.z());
                         for (int sy = e.y(); sy <= e.argA(); sy++) {
-                            sectionMeshHints.remove(NodeKey.packLod0(e.x(), sy, e.z()));
+                            sectionMeshHints.remove(PackedNodeKey.packLod0(e.x(), sy, e.z()));
                         }
                     }
                     case StreamingTrace.EVENT_SECTION_DIRTY -> {
-                        long nk = NodeKey.packLod0(e.x(), e.y(), e.z());
+                        long nk = PackedNodeKey.packLod0(e.x(), e.y(), e.z());
                         sectionMeshHints.put(nk, packMeshHint(e.argA(), e.argB(), e.flags()));
                         scheduler.onSectionDirty(e.x(), e.y(), e.z(), WorldSectionResidencyTable.DIRTY_GEO);
                     }
@@ -311,9 +311,9 @@ public final class StreamingTraceReplayer {
         }
 
         private boolean uploadPolledSection(long nodeKey, byte targetLod, long frameIndex) {
-            int sx = NodeKey.originSectionX(nodeKey);
-            int sy = NodeKey.originSectionY(nodeKey);
-            int sz = NodeKey.originSectionZ(nodeKey);
+            int sx = PackedNodeKey.originSectionX(nodeKey);
+            int sy = PackedNodeKey.originSectionY(nodeKey);
+            int sz = PackedNodeKey.originSectionZ(nodeKey);
             long hint = sectionMeshHints.getOrDefault(nodeKey, packMeshHint(256, 16, 0));
             int vq = Math.clamp((int) (hint & 0xFFFFL), 1, MAX_SYNTH_VOXEL_QUADS);
             int gq = Math.clamp((int) ((hint >>> 16) & 0xFFFFL), 0, MAX_SYNTH_GENERAL_QUADS);
@@ -368,7 +368,7 @@ public final class StreamingTraceReplayer {
                     int sz = VmaRegionArena.unpackPackedZ(p);
                     if (isInFrustum(sx, sy, sz)) {
                         visibleLod0SlotsScratch[n] = slots[i];
-                        visibleLod0KeysScratch[n] = NodeKey.packLod0(sx, sy, sz);
+                        visibleLod0KeysScratch[n] = PackedNodeKey.packLod0(sx, sy, sz);
                         n++;
                     }
                 }
@@ -381,7 +381,7 @@ public final class StreamingTraceReplayer {
             for (int i = 0; i < snapshotCount; i++) {
                 long nk = visibleLod0KeysScratch[i];
                 if (!arena.containsSection(
-                        NodeKey.originSectionX(nk), NodeKey.originSectionY(nk), NodeKey.originSectionZ(nk))) {
+                        PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk), PackedNodeKey.originSectionZ(nk))) {
                     violations++;
                 }
             }

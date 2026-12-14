@@ -494,14 +494,14 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Stages a raw {@link VclodCodec.RegionEntry} into write-behind coalescing RAM (0 disk I/O). */
     public void putEntry(VclodCodec.RegionEntry entry, long nowNanos) {
         Objects.requireNonNull(entry, "entry");
-        int sx = VclodCodec.unpackV4X(entry.sectionKey());
-        int sz = VclodCodec.unpackV4Z(entry.sectionKey());
+        int sx = PackedNodeKey.nx(entry.sectionKey());
+        int sz = PackedNodeKey.nz(entry.sectionKey());
         int rx = sx >> REGION_SHIFT;
         int rz = sz >> REGION_SHIFT;
         int pageX = rx >> 1;
         int pageZ = rz >> 1;
         int qIdx = PyramidPageRecord.quadrantIndex(rx, rz);
-        long colKey = VclodCodec.packV4ColumnKey(sx, sz);
+        long colKey = PackedNodeKey.columnKey(0, sx, sz);
         SectionLodKey subKey = new SectionLodKey(entry.sectionKey(), entry.lodLevel());
 
         VclodRegionScopeState scope = this.activeScope;
@@ -891,8 +891,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Strictly RAM-only wait-free lookup (0 locks, 0 disk I/O). */
     public VclodCodec.RegionEntry findSectionInRam(long sectionKey, byte lodLevel) {
-        int rx = VclodCodec.unpackV4X(sectionKey) >> REGION_SHIFT;
-        int rz = VclodCodec.unpackV4Z(sectionKey) >> REGION_SHIFT;
+        int rx = PackedNodeKey.nx(sectionKey) >> REGION_SHIFT;
+        int rz = PackedNodeKey.nz(sectionKey) >> REGION_SHIFT;
         QuadrantData qd = activeScope.findQuadrantForRegion(rx, rz);
         return qd != null ? qd.byKey.get(new SectionLodKey(sectionKey, lodLevel)) : null;
     }
@@ -904,7 +904,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return false;
         }
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
-                qd.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
         return col != null && !col.isEmpty();
     }
 
@@ -915,7 +915,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return false;
         }
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
-                qd.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
         if (col == null || col.isEmpty()) {
             return false;
         }
@@ -1176,7 +1176,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             QuadrantData qd, int chunkX, int chunkZ, byte preferredLod, int maxAllowedLod,
             boolean enforceColumnUniformLod, List<VclodCodec.RegionEntry> outTopDown) {
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colEntries =
-                qd.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
         if (colEntries == null || colEntries.isEmpty()) {
             return 0;
         }
@@ -1226,7 +1226,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 if (lod < 1 || lod > cap) {
                     continue;
                 }
-                int sy = VclodCodec.unpackV4Y(e.sectionKey());
+                int sy = PackedNodeKey.ny(e.sectionKey());
                 VclodCodec.RegionEntry prev = bestBySy.get(sy);
                 if (prev == null || lodDistanceScore(lod, pref)
                         < lodDistanceScore(prev.lodLevel() & 0xFF, pref)) {
@@ -1236,8 +1236,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             outTopDown.addAll(bestBySy.values());
         }
         outTopDown.sort((a, b) -> Integer.compare(
-                VclodCodec.unpackV4Y(b.sectionKey()),
-                VclodCodec.unpackV4Y(a.sectionKey())));
+                PackedNodeKey.ny(b.sectionKey()),
+                PackedNodeKey.ny(a.sectionKey())));
         return outTopDown.size();
     }
 

@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Single-writer (Render Thread) / lock-free multi-reader primitive open-addressed hash table
- * mapping 64-bit keys ({@link NodeKey} or column keys) to 32-bit primitive values via a seqlock.
+ * mapping 64-bit keys ({@link PackedNodeKey} or column keys) to 32-bit primitive values via a seqlock.
  *
  * <p>Shared by both {@code columnTopTable} and {@code octantOpaqueTable} inside
  * {@link WorldSectionResidencyTable} so lock-free worker neighbor reads never duplicate seqlock logic.

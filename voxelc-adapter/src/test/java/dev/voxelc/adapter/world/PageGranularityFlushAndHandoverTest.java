@@ -37,7 +37,7 @@ final class PageGranularityFlushAndHandoverTest {
         };
         int[] pal = {0xFFFFFFFF, 0xFF79C05A};
         return new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal);
+                PackedNodeKey.packLod0(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal);
     }
 
     @Test

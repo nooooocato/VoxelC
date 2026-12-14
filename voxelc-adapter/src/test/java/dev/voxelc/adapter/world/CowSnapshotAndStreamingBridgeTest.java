@@ -4,7 +4,7 @@ import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.VoxelCClientRuntime;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
@@ -145,7 +145,7 @@ final class CowSnapshotAndStreamingBridgeTest {
         assertEquals(8, driver.scheduler().residency().dirtyCount(),
                 "Corner-boundary edit must mark all 8 touching sections dirty for 18^3 halo CTM/AO");
         assertEquals(WorldSectionResidencyTable.STATE_DIRTY,
-                driver.scheduler().residency().stateOf(NodeKey.packLod0(-1, -1, -1)));
+                driver.scheduler().residency().stateOf(PackedNodeKey.packLod0(-1, -1, -1)));
 
         driver.onWorldReset();
         // Interior block (8, 8, 8) touches only its own section (0, 0, 0).
@@ -226,7 +226,7 @@ final class CowSnapshotAndStreamingBridgeTest {
         WorldSectionResidencyTable residency = driver.scheduler().residency();
 
         // Mark (0, 4, 0) as RESIDENT (simulating already-meshed chunk awaiting neighbor (1, 4, 0)).
-        long k0 = NodeKey.packLod0(0, 4, 0);
+        long k0 = PackedNodeKey.packLod0(0, 4, 0);
         long g0 = residency.markSectionDirty(k0, WorldSectionResidencyTable.DIRTY_GEO);
         residency.markInFlight(k0);
         residency.markCompleted(k0, residency.worldEpoch(), g0, (byte) 0, false);
@@ -244,7 +244,7 @@ final class CowSnapshotAndStreamingBridgeTest {
 
         driver.onLightUpdate(0, 5, 0);
         assertEquals(WorldSectionResidencyTable.STATE_UNLOADED,
-                residency.stateOf(dev.voxelc.core.streaming.NodeKey.packLod0(0, 5, 0)),
+                residency.stateOf(PackedNodeKey.packLod0(0, 5, 0)),
                 "Light update in untracked air section must not insert phantom air sections into residency");
         assertEquals(WorldSectionResidencyTable.STATE_DIRTY, residency.stateOf(k0),
                 "Light update in air section above ground must re-dirty adjacent resident ground section");
@@ -268,7 +268,7 @@ final class CowSnapshotAndStreamingBridgeTest {
     @Test
     void readNeighborOctantMaskHandlesFarZOver128WithoutSwappingNyNz() {
         WorldSectionResidencyTable table = new WorldSectionResidencyTable();
-        long farLod0Key = NodeKey.packLod0(156, 8, 158);
+        long farLod0Key = PackedNodeKey.packLod0(156, 8, 158);
         table.markSectionDirty(farLod0Key, WorldSectionResidencyTable.DIRTY_GEO);
         long gen = table.markInFlight(farLod0Key);
         table.markCompleted(farLod0Key, table.worldEpoch(), gen, (byte) 0xA5, false);
@@ -278,7 +278,7 @@ final class CowSnapshotAndStreamingBridgeTest {
         assertEquals(0xA5, CowSectionStreamDriver.readNeighborOctantMask(table, 156, 8, 158),
                 "Far section (x/z > 128 chunks) must look up packed (nx, nz, ny) without triggering ny 8-bit overflow");
         assertEquals(0, CowSectionStreamDriver.readNeighborOctantMask(table, 156, 8, 159),
-                "Unloaded neighbor fallback to nodeShift=1 must use shifted NodeKey.fromSection without throwing");
+                "Unloaded neighbor fallback to nodeShift=1 must use shifted PackedNodeKey.fromSection without throwing");
     }
 
     @Test
@@ -298,14 +298,14 @@ final class CowSnapshotAndStreamingBridgeTest {
                 "CowSectionStreamDriver must pass 55-bit NodeKey (never V4 vclodKey) to publishOctantFullOpaque8");
 
         WorldSectionResidencyTable table = new WorldSectionResidencyTable();
-        long nodeKey = NodeKey.packLod0(-3, -2, 7);
-        long v4Key = dev.voxelc.core.lod.VclodCodec.packV4SectionKey(-3, -2, 7);
-        assertFalse(nodeKey == v4Key, "Non-origin NodeKey and V4 sectionKey have distinct bit layouts");
+        long nodeKey = PackedNodeKey.packLod0(-3, -2, 7);
+        long mismatchedKey = PackedNodeKey.pack(1, -3, -2, 7);
+        assertFalse(nodeKey == mismatchedKey, "LOD 0 PackedNodeKey and shifted parent key must be distinct");
         table.markSectionDirty(nodeKey, WorldSectionResidencyTable.DIRTY_GEO);
         long gen = table.markInFlight(nodeKey);
 
-        // Publishing with V4 key is silently dropped; publishing with NodeKey populates octantOpaqueTable!
-        table.publishOctantFullOpaque8(v4Key, table.worldEpoch(), gen, (byte) 0xFF);
+        // Publishing with mismatched shifted key does not populate target; publishing with exact PackedNodeKey populates octantOpaqueTable!
+        table.publishOctantFullOpaque8(mismatchedKey, table.worldEpoch(), gen, (byte) 0xFF);
         table.drainPendingWorkerEvents();
         assertEquals(0, CowSectionStreamDriver.readNeighborOctantMask(table, -3, -2, 7));
 

@@ -1,7 +1,7 @@
 package dev.voxelc.core.arena;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import org.junit.jupiter.api.Tag;
@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Red-phase L0/L2 tests for Track {@code U1d}:
- * {@link NodeKey} collision-free arena indexing and atomic {@link VmaRegionArena#commitNodeSwap}.
+ * {@link PackedNodeKey} collision-free arena indexing and atomic {@link VmaRegionArena#commitNodeSwap}.
  */
 final class VmaRegionArenaSwapTest {
 
@@ -37,8 +37,8 @@ final class VmaRegionArenaSwapTest {
     void nodeKeyEliminatesParentChildOriginSlotAliasing() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 1024, 32)) {
-            long parentKey = NodeKey.pack(1, 0, 0, 0); // 32m parent covering origin (0,0,0)
-            long childKey = NodeKey.packLod0(0, 0, 0); // 16m child also at origin (0,0,0)
+            long parentKey = PackedNodeKey.pack(1, 0, 0, 0); // 32m parent covering origin (0,0,0)
+            long childKey = PackedNodeKey.packLod0(0, 0, 0); // 16m child also at origin (0,0,0)
 
             var parentRes = arena.uploadSection(quadPayload(0, 0, 0, 1, 1, 2, 1L));
             var childRes = arena.uploadSection(quadPayload(0, 0, 0, 0, 0, 1, 2L));
@@ -59,18 +59,18 @@ final class VmaRegionArenaSwapTest {
     void commitNodeSwapAtomicallySwapsParentToEightChildrenWithCowNPlus3Retire() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 2048, 32)) {
-            long parentKey = NodeKey.pack(1, 0, 0, 0);
+            long parentKey = PackedNodeKey.pack(1, 0, 0, 0);
             var parentRes = arena.uploadSection(quadPayload(0, 0, 0, 1, 1, 4, 10L));
             assertNotNull(parentRes);
             int parentSlot = parentRes.sectionSlot();
 
             SectionUploadPayload[] children = new SectionUploadPayload[8];
             for (int oct = 0; oct < 8; oct++) {
-                long ck = NodeKey.child(parentKey, oct);
+                long ck = PackedNodeKey.child(parentKey, oct);
                 children[oct] = quadPayload(
-                        NodeKey.originSectionX(ck),
-                        NodeKey.originSectionY(ck),
-                        NodeKey.originSectionZ(ck),
+                        PackedNodeKey.originSectionX(ck),
+                        PackedNodeKey.originSectionY(ck),
+                        PackedNodeKey.originSectionZ(ck),
                         0, 0, 2, 20L);
             }
 
@@ -100,18 +100,18 @@ final class VmaRegionArenaSwapTest {
         VmaBufferFactory.ArenaCapacityConfig tightCfg = new VmaBufferFactory.ArenaCapacityConfig(
                 16, 16, 16, 16, 16);
         try (VmaRegionArena arena = new VmaRegionArena(backend, tightCfg)) {
-            long parentKey = NodeKey.pack(1, 0, 0, 0);
+            long parentKey = PackedNodeKey.pack(1, 0, 0, 0);
             var parentRes = arena.uploadSection(quadPayload(0, 0, 0, 1, 1, 4, 1L));
             assertNotNull(parentRes);
             int quadsBefore = arena.allocatedVoxelQuadSlots();
 
             SectionUploadPayload[] children = new SectionUploadPayload[8];
             for (int oct = 0; oct < 8; oct++) {
-                long ck = NodeKey.child(parentKey, oct);
+                long ck = PackedNodeKey.child(parentKey, oct);
                 children[oct] = quadPayload(
-                        NodeKey.originSectionX(ck),
-                        NodeKey.originSectionY(ck),
-                        NodeKey.originSectionZ(ck),
+                        PackedNodeKey.originSectionX(ck),
+                        PackedNodeKey.originSectionY(ck),
+                        PackedNodeKey.originSectionZ(ck),
                         0, 0, 4, 200L);
             }
 
@@ -138,17 +138,17 @@ final class VmaRegionArenaSwapTest {
             for (int i = 0; i < 10; i++) {
                 assertNotNull(arena.uploadSection(quadPayload(20 + i, 0, 0, 0, 1, 2, 1L)));
             }
-            long parentKey = NodeKey.pack(1, 0, 0, 0);
+            long parentKey = PackedNodeKey.pack(1, 0, 0, 0);
             assertNotNull(arena.uploadSection(quadPayload(0, 0, 0, 1, 1, 2, 1L)));
             assertEquals(11, arena.residentCount());
 
             SectionUploadPayload[] children = new SectionUploadPayload[4];
             for (int oct = 0; oct < 4; oct++) {
-                long ck = NodeKey.child(parentKey, oct);
+                long ck = PackedNodeKey.child(parentKey, oct);
                 children[oct] = quadPayload(
-                        NodeKey.originSectionX(ck),
-                        NodeKey.originSectionY(ck),
-                        NodeKey.originSectionZ(ck),
+                        PackedNodeKey.originSectionX(ck),
+                        PackedNodeKey.originSectionY(ck),
+                        PackedNodeKey.originSectionZ(ck),
                         0, 0, 2, 500L);
             }
 
@@ -171,7 +171,7 @@ final class VmaRegionArenaSwapTest {
             assertEquals(1, committed.retiredCount());
             assertEquals(-1, arena.findNodeSlot(parentKey));
             for (int oct = 0; oct < 4; oct++) {
-                assertTrue(arena.findNodeSlot(NodeKey.child(parentKey, oct)) >= 0);
+                assertTrue(arena.findNodeSlot(PackedNodeKey.child(parentKey, oct)) >= 0);
             }
         }
     }

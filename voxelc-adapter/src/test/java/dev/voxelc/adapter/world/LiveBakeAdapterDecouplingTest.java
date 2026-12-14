@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
@@ -283,7 +284,7 @@ final class LiveBakeAdapterDecouplingTest {
                 states, new PalettedContainerRO[27], sky, blk);
 
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tmpDir)) {
-            long vclodKey = VclodCodec.packV4SectionKey(3, 4, 5);
+            long vclodKey = PackedNodeKey.packLod0(3, 4, 5);
             CowSectionStreamDriver.archiveLod1Section(vclodKey, false, snap, desc, cache);
             VclodCodec.RegionEntry entry = cache.findSectionInRam(vclodKey, (byte) 1);
             assertNotNull(entry, "archiveLod1Section must populate LOD 1 entry in VclodRegionDiskCache");

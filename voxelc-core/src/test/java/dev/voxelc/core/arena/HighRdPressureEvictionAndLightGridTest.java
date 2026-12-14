@@ -2,7 +2,7 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
@@ -208,28 +208,28 @@ final class HighRdPressureEvictionAndLightGridTest {
 
         // Mark 50 out-of-frustum (sz > 0) and 5 in-frustum (sz <= 0) sections as PRESSURE_EVICTED
         for (int i = 1; i <= 50; i++) {
-            long key = NodeKey.packLod0(i, 4, 10);
+            long key = PackedNodeKey.packLod0(i, 4, 10);
             scheduler.onSectionDirty(i, 4, 10, WorldSectionResidencyTable.DIRTY_GEO);
             residency.markInFlight(key, (byte) 0);
             residency.markUploadOutcome(key, (byte) 0, false, false);
         }
         for (int i = 0; i < 5; i++) {
-            long key = NodeKey.packLod0(i, 4, -5);
+            long key = PackedNodeKey.packLod0(i, 4, -5);
             scheduler.onSectionDirty(i, 4, -5, WorldSectionResidencyTable.DIRTY_GEO);
             residency.markInFlight(key, (byte) 0);
             residency.markUploadOutcome(key, (byte) 0, false, false);
         }
         assertEquals(55, residency.pressureEvictedCount());
 
-        int readmitted = scheduler.readmitPressureEvicted(key -> NodeKey.originSectionZ(key) <= 0, 16);
+        int readmitted = scheduler.readmitPressureEvicted(key -> PackedNodeKey.originSectionZ(key) <= 0, 16);
         assertEquals(5, readmitted, "Must readmit strictly the 5 in-frustum pressure-evicted sections");
         assertEquals(50, residency.pressureEvictedCount());
         for (int i = 0; i < 5; i++) {
-            assertEquals(WorldSectionResidencyTable.STATE_DIRTY, residency.stateOf(NodeKey.packLod0(i, 4, -5)));
+            assertEquals(WorldSectionResidencyTable.STATE_DIRTY, residency.stateOf(PackedNodeKey.packLod0(i, 4, -5)));
         }
         for (int i = 1; i <= 50; i++) {
             assertEquals(WorldSectionResidencyTable.STATE_PRESSURE_EVICTED,
-                    residency.stateOf(NodeKey.packLod0(i, 4, 10)));
+                    residency.stateOf(PackedNodeKey.packLod0(i, 4, 10)));
         }
     }
 

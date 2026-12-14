@@ -106,4 +106,38 @@ public final class PackedNodeKey {
     public static int extentMeters(long key) {
         return 16 << nodeShift(key);
     }
+
+    /** Returns the parent octree node at {@code nodeShift + 1}. */
+    public static long parent(long key) {
+        int shift = nodeShift(key);
+        if (shift >= MAX_NODE_SHIFT) {
+            throw new IllegalArgumentException("Cannot ascend above MAX_NODE_SHIFT=" + MAX_NODE_SHIFT);
+        }
+        return pack(shift + 1, nx(key) >> 1, nz(key) >> 1, ny(key) >> 1);
+    }
+
+    /** Returns octant child {@code oct in [0..7]} ({@code x + 2*z + 4*y}) at {@code nodeShift - 1}. */
+    public static long child(long key, int octant) {
+        int shift = nodeShift(key);
+        if (shift <= 0) {
+            throw new IllegalArgumentException("Cannot descend below nodeShift=0");
+        }
+        if (octant < 0 || octant > 7) {
+            throw new IllegalArgumentException("octant must be in [0..7], got " + octant);
+        }
+        return pack(shift - 1,
+                (nx(key) << 1) | (octant & 1),
+                (nz(key) << 1) | ((octant >>> 1) & 1),
+                (ny(key) << 1) | ((octant >>> 2) & 1));
+    }
+
+    /** Returns the neighbor node shifted by {@code (dx, dy, dz)} at the same {@code nodeShift}. */
+    public static long neighbor(long key, int dx, int dy, int dz) {
+        return pack(nodeShift(key), nx(key) + dx, nz(key) + dz, ny(key) + dy);
+    }
+
+    /** Packs a horizontal column key ({@code ny = 0}) at {@code nodeShift}. */
+    public static long columnKey(int nodeShift, int nx, int nz) {
+        return pack(nodeShift, nx, nz, 0);
+    }
 }

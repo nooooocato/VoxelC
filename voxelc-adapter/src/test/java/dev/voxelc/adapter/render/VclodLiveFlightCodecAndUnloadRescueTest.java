@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.adapter.world.LiveChunkUnloadRescuer;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.adapter.world.VclodRegionDiskCache;
@@ -23,7 +24,7 @@ final class VclodLiveFlightCodecAndUnloadRescueTest {
                 1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
         };
         return new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                PackedNodeKey.packLod0(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0,
                 quads, new int[]{0xFFFFFFFF, 0xFF79C05A});
     }
 

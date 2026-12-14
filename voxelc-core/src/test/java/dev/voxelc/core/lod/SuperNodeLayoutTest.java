@@ -11,7 +11,6 @@ import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.SuperNodeCollapse;
-import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
@@ -145,7 +144,7 @@ final class SuperNodeLayoutTest {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         WorldSectionResidencyTable table = new WorldSectionResidencyTable();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 4096, 64)) {
-            long parentKey = NodeKey.pack(2, 0, 0, 0); // 64m LOD 2 super-node
+            long parentKey = PackedNodeKey.pack(2, 0, 0, 0); // 64m LOD 2 super-node
             var parentRes = arena.uploadSection(makePayload(0, 0, 0, 2, 2, 4, 1L));
             assertNotNull(parentRes);
             table.applyNodeSwapCommit(
@@ -160,7 +159,7 @@ final class SuperNodeLayoutTest {
             assertEquals((byte) 0xFF, table.readNeighborNodeFullOpaque8(parentKey));
 
             // Install an adjacent collapsed buried-solid super-node at (+1, 0, 0) with 0 GPU slots & nodeFullOpaque8 = 0xFF.
-            long buriedKey = NodeKey.neighbor(parentKey, 1, 0, 0);
+            long buriedKey = PackedNodeKey.neighbor(parentKey, 1, 0, 0);
             table.applyNodeSwapCommit(
                     null,
                     new long[]{buriedKey},
@@ -182,7 +181,7 @@ final class SuperNodeLayoutTest {
             byte[] childOpaque = new byte[8];
             int[] childGpuMasks = new int[8];
             for (int oct = 0; oct < 8; oct++) {
-                long ck = NodeKey.child(parentKey, oct);
+                long ck = PackedNodeKey.child(parentKey, oct);
                 childKeys[oct] = ck;
                 childPayloads[oct] = makePayload(
                         PackedNodeKey.originSectionX(ck),
@@ -210,7 +209,7 @@ final class SuperNodeLayoutTest {
             }
 
             // If buriedKey's neighbor at shift=2 opens up (loses opacity bit), buriedKey MUST wake up to DIRTY!
-            long openerKey = NodeKey.neighbor(buriedKey, 1, 0, 0);
+            long openerKey = PackedNodeKey.neighbor(buriedKey, 1, 0, 0);
             table.applyNodeSwapCommit(
                     null, new long[]{openerKey}, new byte[]{2},
                     new SectionSourceKind[]{SectionSourceKind.VCLOD_CACHE},

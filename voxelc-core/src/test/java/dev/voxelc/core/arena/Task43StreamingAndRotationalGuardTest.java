@@ -10,7 +10,7 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.core.visibility.CameraView;
@@ -208,8 +208,8 @@ final class Task43StreamingAndRotationalGuardTest {
             WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
             scheduler.updateCamera(8, 8, 8, 1.0 / 60.0, new float[]{192f, 384f, 768f, 1536f});
             scheduler.updateCameraViewState(northOnlyPlanes, 0f, 0f, -1f, 90.0);
-            long behind = NodeKey.packLod0(0, 0, 5);   // out of frustum, dist=5
-            long ahead = NodeKey.packLod0(0, 0, -10);  // in frustum, dist=10
+            long behind = PackedNodeKey.packLod0(0, 0, 5);   // out of frustum, dist=5
+            long ahead = PackedNodeKey.packLod0(0, 0, -10);  // in frustum, dist=10
             scheduler.onSectionDirty(0, 0, 5, WorldSectionResidencyTable.DIRTY_GEO);
             scheduler.onSectionDirty(0, 0, -10, WorldSectionResidencyTable.DIRTY_GEO);
             long[] keys = new long[4];
@@ -251,7 +251,7 @@ final class Task43StreamingAndRotationalGuardTest {
         WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
         scheduler.setMaxStreamingDistanceSections(9);
         scheduler.updateCamera(8.0, 64.0, 8.0, 1.0 / 60.0, new float[]{192f, 384f, 768f, 1536f});
-        long inRangeKey = NodeKey.packLod0(9, 4, 0);
+        long inRangeKey = PackedNodeKey.packLod0(9, 4, 0);
         scheduler.onSectionDirty(9, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         scheduler.onSectionDirty(12, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         assertEquals(2, scheduler.residency().dirtyCount());

@@ -48,7 +48,7 @@ final class QuadtreeSectionPayloadBuilder {
                 long replacedSyMask = 0L;
                 for (int i = 0; i < count; i++) {
                     VclodCodec.RegionEntry entry = columnScratch.get(i);
-                    int sy = VclodCodec.unpackV4Y(entry.sectionKey());
+                    int sy = PackedNodeKey.ny(entry.sectionKey());
                     int existingSlot = arena.findSectionSlot(cx, sy, cz);
                     if (existingSlot >= 0 && arena.sectionLodAtSlot(existingSlot) == 0 && liveChunk) {
                         continue; // Never overwrite a currently live-loaded Vanilla LOD 0 section!

@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.VclodCodec;
@@ -115,7 +116,7 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
         try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir);
              dev.voxelc.core.arena.VmaRegionArena arena =
                      new dev.voxelc.core.arena.VmaRegionArena(backend, 16_384, 1024)) {
-            long landKey = VclodCodec.packV4SectionKey(lod1Cx, 4, 0);
+            long landKey = PackedNodeKey.packLod0(lod1Cx, 4, 0);
             int[] quads = new int[]{0x00AA0001, 0x00AA0002};
             int[] pal = new int[]{0xFFFFFFFF};
             diskCache.putEntry(new VclodCodec.RegionEntry(landKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), 1L);

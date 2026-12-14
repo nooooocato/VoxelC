@@ -1,5 +1,6 @@
 package dev.voxelc.core.streaming;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -27,14 +28,14 @@ final class WorldStreamingAndSnapshotTest {
                 {-1_875_000, -4, 1_875_000}
         };
         for (int[] c : coords) {
-            long packed = NodeKey.packLod0(c[0], c[1], c[2]);
-            assertEquals(c[0], NodeKey.nx(packed));
-            assertEquals(c[1], NodeKey.ny(packed));
-            assertEquals(c[2], NodeKey.nz(packed));
+            long packed = PackedNodeKey.packLod0(c[0], c[1], c[2]);
+            assertEquals(c[0], PackedNodeKey.nx(packed));
+            assertEquals(c[1], PackedNodeKey.ny(packed));
+            assertEquals(c[2], PackedNodeKey.nz(packed));
         }
 
         WorldSectionResidencyTable table = new WorldSectionResidencyTable(32);
-        long key = NodeKey.packLod0(3, 4, -5);
+        long key = PackedNodeKey.packLod0(3, 4, -5);
         long gen1 = table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_GEO);
         assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(key));
         assertEquals(1, table.dirtyCount());
@@ -125,10 +126,10 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(0.0, highSpeed.horizontalSpeedBlocksPerSec(), "Teleport must reset velocity to 0");
 
         int camSecZ = Math.floorDiv((int) Math.floor(z), 16);
-        long nearEdit = NodeKey.packLod0(0, 8, camSecZ - 1);
-        long midFine = NodeKey.packLod0(0, 8, camSecZ - 4);     // ~64m -> LOD 0 (must NOT starve!)
-        long farCoarseAhead = NodeKey.packLod0(0, 8, camSecZ - 20); // ~320m -> LOD 2 ahead
-        long farCoarseBehind = NodeKey.packLod0(0, 8, camSecZ + 20); // ~320m -> LOD 2 behind
+        long nearEdit = PackedNodeKey.packLod0(0, 8, camSecZ - 1);
+        long midFine = PackedNodeKey.packLod0(0, 8, camSecZ - 4);     // ~64m -> LOD 0 (must NOT starve!)
+        long farCoarseAhead = PackedNodeKey.packLod0(0, 8, camSecZ - 20); // ~320m -> LOD 2 ahead
+        long farCoarseBehind = PackedNodeKey.packLod0(0, 8, camSecZ + 20); // ~320m -> LOD 2 behind
 
         scheduler.onSectionDirty(0, 8, camSecZ - 1, WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY);
         scheduler.onSectionDirty(0, 8, camSecZ - 4, WorldSectionResidencyTable.DIRTY_GEO);
@@ -159,9 +160,9 @@ final class WorldStreamingAndSnapshotTest {
         scheduler.updateCamera(0.0, 68.0, 0.0, 0.05, ringRadii); // player in Y=68 valley (camSecY=4)
         scheduler.setColumnTopSectionY(0, 0, 4);
         scheduler.setColumnTopSectionY(10, -10, 10); // mountain peak at Y=160 (sy=10)
-        long mountainPeak = NodeKey.packLod0(10, 10, -10);
-        long mountainSubCap = NodeKey.packLod0(10, 9, -10);
-        long deepCave = NodeKey.packLod0(10, 2, -10);
+        long mountainPeak = PackedNodeKey.packLod0(10, 10, -10);
+        long mountainSubCap = PackedNodeKey.packLod0(10, 9, -10);
+        long deepCave = PackedNodeKey.packLod0(10, 2, -10);
         scheduler.onSectionDirty(10, 2, -10, WorldSectionResidencyTable.DIRTY_GEO);
         scheduler.onSectionDirty(10, 9, -10, WorldSectionResidencyTable.DIRTY_GEO);
         scheduler.onSectionDirty(10, 10, -10, WorldSectionResidencyTable.DIRTY_GEO);
@@ -238,7 +239,7 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(Long.MIN_VALUE + 1L));
 
         // m1: Unload + immediate reload in same worldEpoch issues strictly greater generation (0 ABA).
-        long key = NodeKey.packLod0(7, 2, -9);
+        long key = PackedNodeKey.packLod0(7, 2, -9);
         long genBeforeUnload = table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_GEO);
         assertEquals(genBeforeUnload, table.markInFlight(key));
         assertTrue(table.removeSection(key));
@@ -303,7 +304,7 @@ final class WorldStreamingAndSnapshotTest {
         scheduler.onSectionDirty(11, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
 
         // Mountain cliff wall (10, 4, 0) must NOT stall on neighbor (11, 0)'s surface cap.
-        long cliffWall = NodeKey.packLod0(10, 4, 0);
+        long cliffWall = PackedNodeKey.packLod0(10, 4, 0);
         scheduler.onSectionDirty(10, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         assertFalse(scheduler.residency().isColumnSurfaceCapPending(10, 0, 10),
                 "Column surface-cap gate must inspect only the column's own (topSy, topSy - 1) cap, never 3x3 neighbors");
@@ -328,7 +329,7 @@ final class WorldStreamingAndSnapshotTest {
         for (int i = 0; i < 50; i++) {
             table.markSectionDirty(i, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
         }
-        long inFlightKey = NodeKey.packLod0(7, 3, -9);
+        long inFlightKey = PackedNodeKey.packLod0(7, 3, -9);
         table.setColumnTopSectionY(7, -9, 8);
         table.markSectionDirty(inFlightKey, WorldSectionResidencyTable.DIRTY_GEO);
         assertTrue(table.markInFlight(inFlightKey) > 0L);
@@ -413,7 +414,7 @@ final class WorldStreamingAndSnapshotTest {
         WorldSectionResidencyTable table = scheduler.residency();
         scheduler.updateCamera(8.0, 130.0, 8.0, 0.016, new float[]{144f, 384f, 768f, 1536f});
 
-        long key = NodeKey.packLod0(3, 3, 0);
+        long key = PackedNodeKey.packLod0(3, 3, 0);
         table.markSectionDirty(key, WorldSectionResidencyTable.DIRTY_GEO);
         long[] keys = new long[1];
         byte[] lods = new byte[1];
@@ -455,9 +456,9 @@ final class WorldStreamingAndSnapshotTest {
             int cx = 18 + (i % 16);
             int cz = 18 + (i / 16) % 16;
             int sy = 2 + (i / 256);
-            table.markSectionDirty(NodeKey.packLod0(cx, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
+            table.markSectionDirty(PackedNodeKey.packLod0(cx, sy, cz), WorldSectionResidencyTable.DIRTY_GEO);
         }
-        long nearKey = NodeKey.packLod0(1, 5, 1);
+        long nearKey = PackedNodeKey.packLod0(1, 5, 1);
         table.markSectionDirty(nearKey, WorldSectionResidencyTable.DIRTY_GEO);
 
         long[] keys = new long[1];

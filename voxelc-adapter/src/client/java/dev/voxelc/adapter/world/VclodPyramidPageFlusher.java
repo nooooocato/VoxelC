@@ -405,9 +405,9 @@ final class VclodPyramidPageFlusher {
             if (byLod[lod] == null) {
                 byLod[lod] = new ArrayList<>();
             }
-            int sx = VclodCodec.unpackV4X(e.sectionKey());
-            int sy = VclodCodec.unpackV4Y(e.sectionKey());
-            int sz = VclodCodec.unpackV4Z(e.sectionKey());
+            int sx = PackedNodeKey.nx(e.sectionKey());
+            int sy = PackedNodeKey.ny(e.sectionKey());
+            int sz = PackedNodeKey.nz(e.sectionKey());
             long nk = PackedNodeKey.fromSection(0, sx, sy, sz);
             byLod[lod].add(new VclodV5Codec.PageNodeEntry(
                     nk, (byte) lod, (byte) 0, e.uniformLight(), e.visibilityMask(),

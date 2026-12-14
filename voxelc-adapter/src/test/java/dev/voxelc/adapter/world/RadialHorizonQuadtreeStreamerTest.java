@@ -657,7 +657,7 @@ final class RadialHorizonQuadtreeStreamerTest {
 
     private static VclodCodec.RegionEntry simpleLod1Entry(int cx, int sy, int cz) {
         return new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(cx, sy, cz),
+                PackedNodeKey.packLod0(cx, sy, cz),
                 (byte) 1,
                 SectionVisibilityBuilder.ALL_VISIBLE,
                 (byte) 0xF0,

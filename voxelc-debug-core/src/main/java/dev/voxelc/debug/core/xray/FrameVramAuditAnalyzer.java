@@ -1,12 +1,12 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
-import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
@@ -300,12 +300,12 @@ public final class FrameVramAuditAnalyzer {
                 if (slotHasTranslucent[s]) {
                     vramTranslucentSections++;
                 }
-                long secKey = NodeKey.packLod0(sm.sectionX(), sm.sectionY(), sm.sectionZ());
+                long secKey = PackedNodeKey.packLod0(sm.sectionX(), sm.sectionY(), sm.sectionZ());
                 Integer prevSlot = sectionToSlot.get(secKey);
                 if (prevSlot == null || lod < (slotLod[prevSlot] & 0xFF)) {
                     sectionToSlot.put(secKey, s);
                 }
-                long colKey = NodeKey.columnKey(0, sm.sectionX(), sm.sectionZ());
+                long colKey = PackedNodeKey.columnKey(0, sm.sectionX(), sm.sectionZ());
                 colMaxSy.merge(colKey, sm.sectionY(), Math::max);
                 colMinLod.merge(colKey, lod, Math::min);
             }
@@ -487,7 +487,7 @@ public final class FrameVramAuditAnalyzer {
             }
 
             if (sunlitScene && pxCount >= MIN_RENDERED_PIXELS_FOR_BLACK_SECTION) {
-                long colKey = NodeKey.columnKey(0, sx, sz);
+                long colKey = PackedNodeKey.columnKey(0, sx, sz);
                 int maxSy = colMaxSy.getOrDefault(colKey, sy);
                 boolean surfaceBand = sy >= maxSy - 1;
                 double darkRatio = (double) darkPixels[s] / pxCount;
@@ -789,13 +789,13 @@ public final class FrameVramAuditAnalyzer {
                     || dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
                             frustumPlanes, col.chunkX(), col.topNonAirSy(), col.chunkZ(), camX, camY, camZ);
 
-            long colKey = NodeKey.columnKey(0, col.chunkX(), col.chunkZ());
+            long colKey = PackedNodeKey.columnKey(0, col.chunkX(), col.chunkZ());
             Integer topSlot = hasSurface
-                    ? sectionToSlot.get(NodeKey.packLod0(col.chunkX(), col.topNonAirSy(), col.chunkZ()))
+                    ? sectionToSlot.get(PackedNodeKey.packLod0(col.chunkX(), col.topNonAirSy(), col.chunkZ()))
                     : null;
             Integer bestSlot = topSlot;
             if (bestSlot == null && hasSurface) {
-                bestSlot = sectionToSlot.get(NodeKey.packLod0(
+                bestSlot = sectionToSlot.get(PackedNodeKey.packLod0(
                         col.chunkX(), col.topNonAirSy() - 1, col.chunkZ()));
             }
             Integer anyColLod = colMinLod.get(colKey);

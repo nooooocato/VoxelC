@@ -1,6 +1,6 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.streaming.NodeKey;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import org.junit.jupiter.api.Test;
 
@@ -18,11 +18,11 @@ final class ArenaRegionBucketsVariableExtentTest {
     @Test
     void regionBucketsTrackExactVariableExtentFrom16mTo256m() {
         ArenaRegionBuckets buckets = new ArenaRegionBuckets(16);
-        for (int shift = 0; shift <= NodeKey.MAX_NODE_SHIFT; shift++) {
-            long nk = NodeKey.pack(shift, 10 + shift, 0, 0); // unique (nx, nz) per shift
-            int sx = NodeKey.originSectionX(nk);
-            int sy = NodeKey.originSectionY(nk);
-            int sz = NodeKey.originSectionZ(nk);
+        for (int shift = 0; shift <= PackedNodeKey.MAX_NODE_SHIFT; shift++) {
+            long nk = PackedNodeKey.pack(shift, 10 + shift, 0, 0); // unique (nx, nz) per shift
+            int sx = PackedNodeKey.originSectionX(nk);
+            int sy = PackedNodeKey.originSectionY(nk);
+            int sz = PackedNodeKey.originSectionZ(nk);
             int slot = shift;
             buckets.addPrimarySlot(slot, ArenaResidentTracker.packPosLod(sx, sy, sz, shift), nk, sx, sy, sz);
 

@@ -551,8 +551,8 @@ final class ClientFramePipelineAndContextTest {
         }
         assertEquals(600, sched.residency().dirtyCount());
         assertEquals(0, sched.inRangeDirtyCount());
-        long nearKey = dev.voxelc.core.streaming.NodeKey.packLod0(10, 4, -10);
-        long farKey = dev.voxelc.core.streaming.NodeKey.packLod0(40, 4, 0);
+        long nearKey = dev.voxelc.core.layout.PackedNodeKey.packLod0(10, 4, -10);
+        long farKey = dev.voxelc.core.layout.PackedNodeKey.packLod0(40, 4, 0);
         assertTrue(ClientFramePipeline.isNearLiveColumnKey(nearKey, 0, 0, 12));
         assertFalse(ClientFramePipeline.isNearLiveColumnKey(farKey, 0, 0, 32));
         assertTrue(ClientFramePipeline.allowGeneralPressureReadmission(0.74));

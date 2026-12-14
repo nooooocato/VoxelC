@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.render;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.adapter.world.BackgroundSectionPacker;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -8,7 +9,6 @@ import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.meshing.VoxelCoords;
-import dev.voxelc.core.streaming.NodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
@@ -190,8 +190,8 @@ final class Phase2Task1WorkerAndLightFastPathTest {
         WorldSectionResidencyTable residency = driver.scheduler().residency();
 
         driver.onSectionDirtyWithNeighbors(0, 4, 0);
-        long center = NodeKey.packLod0(0, 4, 0);
-        long neighbor = NodeKey.packLod0(1, 4, 0);
+        long center = PackedNodeKey.packLod0(0, 4, 0);
+        long neighbor = PackedNodeKey.packLod0(1, 4, 0);
         assertTrue((residency.dirtyFlagsOf(center) & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0,
                 "Edited center section must carry DIRTY_SYNC_EDIT for immediate Render-Thread sync");
         assertTrue((residency.dirtyFlagsOf(center) & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0);
@@ -203,7 +203,7 @@ final class Phase2Task1WorkerAndLightFastPathTest {
         driver.onWorldReset();
         driver.onBlockDirty(new BlockPos(0, 64, 0)); // corner (0,0,0) of section (0,4,0)
         assertTrue((residency.dirtyFlagsOf(center) & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0);
-        long diagNeighbor = NodeKey.packLod0(-1, 3, -1);
+        long diagNeighbor = PackedNodeKey.packLod0(-1, 3, -1);
         assertEquals(0, residency.dirtyFlagsOf(diagNeighbor) & WorldSectionResidencyTable.DIRTY_SYNC_EDIT);
         assertTrue((residency.dirtyFlagsOf(diagNeighbor) & WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY) != 0);
     }

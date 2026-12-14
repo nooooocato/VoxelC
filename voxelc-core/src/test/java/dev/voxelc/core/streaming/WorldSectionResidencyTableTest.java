@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -28,7 +29,7 @@ final class WorldSectionResidencyTableTest {
         Random rng = new Random(0x5EED_2026L);
         long[] keys = new long[16];
         for (int i = 0; i < keys.length; i++) {
-            keys[i] = NodeKey.pack(1, (i & 3) - 1, (i >> 2) & 1, (i >> 3) & 1);
+            keys[i] = PackedNodeKey.pack(1, (i & 3) - 1, (i >> 2) & 1, (i >> 3) & 1);
         }
 
         boolean[] liveLoaded = new boolean[keys.length];
@@ -102,7 +103,7 @@ final class WorldSectionResidencyTableTest {
     @Test
     void octantFullOpaqueTransitionFrom1To0DirtiesAllSixFaceNeighborsOnly() {
         WorldSectionResidencyTable table = new WorldSectionResidencyTable(64);
-        long center = NodeKey.pack(1, 0, 4, 0);
+        long center = PackedNodeKey.pack(1, 0, 4, 0);
         table.onChunkLoad(center, 1L);
         long gen = table.generation(center);
         table.markDispatched(center, (byte) 0, SectionSourceKind.LIVE_WORLD);
@@ -116,12 +117,12 @@ final class WorldSectionResidencyTableTest {
                 WorldSectionResidencyTable.GPU_LIVE_SLOTS);
 
         long[] neighbors = new long[] {
-            NodeKey.neighbor(center, 1, 0, 0),
-            NodeKey.neighbor(center, -1, 0, 0),
-            NodeKey.neighbor(center, 0, 1, 0),
-            NodeKey.neighbor(center, 0, -1, 0),
-            NodeKey.neighbor(center, 0, 0, 1),
-            NodeKey.neighbor(center, 0, 0, -1)
+            PackedNodeKey.neighbor(center, 1, 0, 0),
+            PackedNodeKey.neighbor(center, -1, 0, 0),
+            PackedNodeKey.neighbor(center, 0, 1, 0),
+            PackedNodeKey.neighbor(center, 0, -1, 0),
+            PackedNodeKey.neighbor(center, 0, 0, 1),
+            PackedNodeKey.neighbor(center, 0, 0, -1)
         };
         for (long n : neighbors) {
             // Unbaked neighbors read conservatively open (0x00).
@@ -175,7 +176,7 @@ final class WorldSectionResidencyTableTest {
         long[] keys = new long[sectionCount];
         long[] gens = new long[sectionCount];
         for (int i = 0; i < sectionCount; i++) {
-            keys[i] = NodeKey.pack(1, i, 2, 0);
+            keys[i] = PackedNodeKey.pack(1, i, 2, 0);
             table.onChunkLoad(keys[i], 10L);
             gens[i] = table.generation(keys[i]);
         }
@@ -223,7 +224,7 @@ final class WorldSectionResidencyTableTest {
         MpscSectionDropRing ring = new MpscSectionDropRing();
         int totalEvents = 9_000; // Exceeds 8,192 bounded ring capacity to exercise overflow queue.
         for (int i = 0; i < totalEvents; i++) {
-            ring.offerOctantOpaque(NodeKey.packLod0(i, 4, -2), 1L, i + 1L, (byte) 0xFF);
+            ring.offerOctantOpaque(PackedNodeKey.packLod0(i, 4, -2), 1L, i + 1L, (byte) 0xFF);
         }
         assertTrue(ring.hasPending(), "Overflowed ring must report pending events");
         int[] drained = {0};
@@ -233,7 +234,7 @@ final class WorldSectionResidencyTableTest {
 
         // Second overflow burst after draining to empty must still be observed immediately.
         for (int i = 0; i < totalEvents; i++) {
-            ring.offer(NodeKey.packLod0(i, 0, 1), 1L, WorldSectionResidencyTable.DIRTY_GEO);
+            ring.offer(PackedNodeKey.packLod0(i, 0, 1), 1L, WorldSectionResidencyTable.DIRTY_GEO);
         }
         assertTrue(ring.hasPending());
         int second = ring.drain((_, _, _) -> {});

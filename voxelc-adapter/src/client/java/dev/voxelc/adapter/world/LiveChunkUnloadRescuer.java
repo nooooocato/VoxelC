@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.VclodCodec;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
@@ -215,7 +216,7 @@ public final class LiveChunkUnloadRescuer {
                 continue;
             }
             int sy = levelMinSecY + i;
-            long vclodKey = VclodCodec.packV4SectionKey(cx, sy, cz);
+            long vclodKey = PackedNodeKey.packLod0(cx, sy, cz);
             if (diskCache.findSectionInRam(vclodKey, (byte) 1) != null) {
                 continue;
             }

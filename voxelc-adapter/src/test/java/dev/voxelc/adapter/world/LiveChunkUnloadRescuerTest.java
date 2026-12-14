@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.VclodCodec;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ final class LiveChunkUnloadRescuerTest {
                 1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
         };
         return new VclodCodec.RegionEntry(
-                VclodCodec.packV4SectionKey(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                PackedNodeKey.packLod0(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0,
                 quads, new int[]{0xFFFFFFFF, 0xFF79C05A});
     }
 
@@ -91,7 +92,7 @@ final class LiveChunkUnloadRescuerTest {
             int[] quads = {1, 2};
             // Store ONLY a non-LOD1 (LOD 2) entry in RAM -> must NOT satisfy canonical LOD 1 rescue check!
             cache.putEntry(new VclodCodec.RegionEntry(
-                    VclodCodec.packV4SectionKey(2, 4, 2), (byte) 2, (short) 0x7FFF, (byte) 0xF0,
+                    PackedNodeKey.packLod0(2, 4, 2), (byte) 2, (short) 0x7FFF, (byte) 0xF0,
                     quads, new int[]{0xFFFFFFFF}), 1_000L);
             assertFalse(cache.hasLoadedColumnLod1Data(2, 2));
             assertTrue(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 2, 2),

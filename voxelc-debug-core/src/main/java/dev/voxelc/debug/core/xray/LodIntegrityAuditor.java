@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.ClipmapLodManager;
-import dev.voxelc.core.streaming.NodeKey;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -89,7 +89,7 @@ final class LodIntegrityAuditor {
             }
 
             if (lod >= 1) {
-                long colKey = NodeKey.columnKey(0, sx, sz);
+                long colKey = PackedNodeKey.columnKey(0, sx, sz);
                 colMinMacroLod.merge(colKey, lod, Math::min);
                 colMaxMacroLod.merge(colKey, lod, Math::max);
                 colSampleSlot.putIfAbsent(colKey, s);

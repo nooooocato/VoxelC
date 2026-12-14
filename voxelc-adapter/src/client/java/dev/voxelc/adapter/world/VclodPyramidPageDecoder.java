@@ -338,7 +338,7 @@ final class VclodPyramidPageDecoder {
                         mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
                     }
                 }
-                long secKey = VclodCodec.packV4SectionKey(sx, sy, sz);
+                long secKey = PackedNodeKey.packLod0(sx, sy, sz);
                 byte lod = (byte) Math.clamp(scratch.entryLod(i) > 0 ? scratch.entryLod(i) : targetLod, 1, 4);
                 int qIdx = PyramidPageRecord.quadrantIndex(rx, rz);
                 populatedMask |= (1 << qIdx);
@@ -433,7 +433,7 @@ final class VclodPyramidPageDecoder {
                                     | ((locZ0 & 0xF) << 8)
                                     | (((lw - 1) & 0xF) << 12)
                                     | (((lh - 1) & 0xF) << 16);
-                            long secKey = VclodCodec.packV4SectionKey(sx, sy, sz);
+                            long secKey = PackedNodeKey.packLod0(sx, sy, sz);
                             SlicedSectionAcc acc = slicedBySec.get(secKey);
                             if (acc == null) {
                                 acc = new SlicedSectionAcc(uniLight, visMask);
@@ -454,8 +454,8 @@ final class VclodPyramidPageDecoder {
             for (Map.Entry<Long, SlicedSectionAcc> e : slicedBySec.entrySet()) {
                 long secKey = e.getKey();
                 SlicedSectionAcc acc = e.getValue();
-                int sx = VclodCodec.unpackV4X(secKey);
-                int sz = VclodCodec.unpackV4Z(secKey);
+                int sx = PackedNodeKey.nx(secKey);
+                int sz = PackedNodeKey.nz(secKey);
                 int qIdx = PyramidPageRecord.quadrantIndex(
                         sx >> VclodRegionDiskCache.REGION_SHIFT, sz >> VclodRegionDiskCache.REGION_SHIFT);
                 populatedMask |= (1 << qIdx);
@@ -471,7 +471,7 @@ final class VclodPyramidPageDecoder {
             QuadrantData qd, long secKey, int sx, int sz, byte lod, VclodCodec.RegionEntry entry) {
         SectionLodKey subKey = new SectionLodKey(secKey, lod);
         if (qd.byKey.putIfAbsent(subKey, entry) == null) {
-            long colKey = VclodCodec.packV4ColumnKey(sx, sz);
+            long colKey = PackedNodeKey.columnKey(0, sx, sz);
             qd.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>()).putIfAbsent(subKey, entry);
         }
     }

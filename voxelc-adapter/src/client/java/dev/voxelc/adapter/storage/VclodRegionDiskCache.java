@@ -399,6 +399,18 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             byte uniformLight,
             long nowNanos
     ) {
+        putDownsampledSection(sectionKey, section, visibilityMask, uniformLight, (byte) 0, nowNanos);
+    }
+
+    /** Stages a downsampled macro-section with real {@code octantFullOpaque8} into write-behind coalescing RAM. */
+    public void putDownsampledSection(
+            long sectionKey,
+            MacroVoxelDownsampler.DownsampledSection section,
+            short visibilityMask,
+            byte uniformLight,
+            byte octantFullOpaque8,
+            long nowNanos
+    ) {
         Objects.requireNonNull(section, "section");
         int[] cardsCopy = section.macroCards16().length > 0
                 ? Arrays.copyOf(section.macroCards16(), section.macroCards16().length)
@@ -410,7 +422,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 uniformLight,
                 section.packedVoxelQuads(),
                 Arrays.copyOf(section.biomePalette(), section.biomePaletteCount()),
-                cardsCopy), nowNanos);
+                cardsCopy,
+                octantFullOpaque8), nowNanos);
     }
 
     /** Advances Render-Thread quiescence epoch and reclaims retired FFM segments/stores asynchronously on the IO thread. */
@@ -514,7 +527,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (!hadPageBefore) {
             pyramidDataGeneration.incrementAndGet();
         }
-        if ((entry.lodLevel() & 0xFF) == 1) {
+        if ((entry.lodLevel() & 0xFF) == 1 && !entry.isTombstone()) {
             eventQueue.recordLod1TileArchived(packRegionKey(sx >> 2, sz >> 2));
         }
         enforceDirtyRegionCap(scope, page.pageCoordKey);

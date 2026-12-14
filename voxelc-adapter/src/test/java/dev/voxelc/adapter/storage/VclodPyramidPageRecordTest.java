@@ -125,4 +125,52 @@ final class VclodPyramidPageRecordTest {
         assertTrue(page.hasRegionData(0),
                 "LOD-1-only load miss on a LOD 2..4-only page must not wipe persistedQuadrantMask");
     }
+
+    @Test
+    void flusherPropagatesRealOctantFullOpaque8AndDeletesTombstonesFromPersistedDisk(@TempDir Path tempDir) {
+        long secKeep = PackedNodeKey.packLod0(2, 4, 2);
+        long secDemolish = PackedNodeKey.packLod0(3, 4, 2);
+        byte expectedOctantMask = (byte) 0xA5;
+        int[] quads = {0x0020_0001, 1};
+        int[] pal = {0xFFFFFFFF};
+
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.putEntry(new VclodCodec.RegionEntry(
+                    secKeep, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal, new int[0], expectedOctantMask), 10L);
+            writer.putEntry(new VclodCodec.RegionEntry(
+                    secDemolish, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal, new int[0], (byte) 0x0F), 11L);
+            writer.flushAllSync();
+        }
+
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            List<VclodCodec.RegionEntry> entries = reopened.loadRegion(0, 0);
+            VclodCodec.RegionEntry kept = entries.stream()
+                    .filter(e -> e.lodLevel() == 1 && e.sectionKey() == secKeep)
+                    .findFirst().orElseThrow();
+            assertEquals(expectedOctantMask, kept.octantFullOpaque8(),
+                    "VclodPyramidPageFlusher & VclodPyramidPageDecoder must round-trip real octantFullOpaque8");
+
+            // Demolish secDemolish via canonical tombstone and flush.
+            reopened.putEntry(dev.voxelc.core.lod.CanonicalColumnSectionCarrier.tombstoneRegionEntry(secDemolish), 20L);
+            reopened.flushAllSync();
+        }
+
+        try (VclodRegionDiskCache afterDemolish = new VclodRegionDiskCache(tempDir)) {
+            List<VclodCodec.RegionEntry> remaining = afterDemolish.loadRegion(0, 0);
+            assertTrue(remaining.stream().noneMatch(e -> e.lodLevel() == 1 && e.sectionKey() == secDemolish),
+                    "Tombstone flush must erase demolished section from persisted LOD 1 page");
+            assertTrue(remaining.stream().anyMatch(e -> e.lodLevel() == 1 && e.sectionKey() == secKeep));
+
+            // Demolish final remaining section on page -> empty persisted page cleared cleanly.
+            afterDemolish.putEntry(
+                    dev.voxelc.core.lod.CanonicalColumnSectionCarrier.tombstoneRegionEntry(secKeep), 30L);
+            afterDemolish.flushAllSync();
+        }
+
+        try (VclodRegionDiskCache cleared = new VclodRegionDiskCache(tempDir)) {
+            List<VclodCodec.RegionEntry> none = cleared.loadRegion(0, 0);
+            assertTrue(none.stream().noneMatch(e -> e.lodLevel() == 1),
+                    "Demolishing final section on a persisted page must leave zero zombie LOD 1 nodes on disk");
+        }
+    }
 }

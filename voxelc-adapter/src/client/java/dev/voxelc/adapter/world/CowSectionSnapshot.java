@@ -205,6 +205,9 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     private final boolean pooledLightOwned;
     private final int[] neighborOctantMasks = {-1, -1, -1, -1, -1, -1};
     private volatile byte computedOctantFullOpaque8;
+    private volatile boolean hasComputedOctantFullOpaque8;
+    private PalettedContainer<BlockState> below1FluidStates;
+    private PalettedContainer<BlockState> below2FluidStates;
 
     CowSectionSnapshot(
             int sectionX, int sectionY, int sectionZ, int minY, int height,
@@ -293,6 +296,8 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                         returnPooledLightHalo(light);
                     }
                     this.biomeGrid = null;
+                    this.below1FluidStates = null;
+                    this.below2FluidStates = null;
                 }
                 return;
             }
@@ -468,10 +473,46 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
             }
         }
 
-        return new CowSectionSnapshot(
+        CowSectionSnapshot snapshot = new CowSectionSnapshot(
                 sx, sy, sz, level.getMinY(), level.getHeight(), worldEpoch, generation, false,
                 blendRadius, residentMask, hasSkyLight, level.cardinalLighting(),
                 centerStates, borderStates, biomeGrid, bDimXz, bOffXz, packedLightHalo);
+        if (targetLod <= 1 && centerSec.getStates().maybeHas(st -> !st.getFluidState().isEmpty())) {
+            captureBelowFluidContainers(level, centerSections, sy, minSectionY, maxSectionY, snapshot);
+        }
+        return snapshot;
+    }
+
+    private static void captureBelowFluidContainers(
+            ClientLevel level,
+            LevelChunkSection[] centerSections,
+            int sy,
+            int minSectionY,
+            int maxSectionY,
+            CowSectionSnapshot dst) {
+        PalettedContainer<BlockState> b1 = copyNonAirContainerAt(level, centerSections, sy - 1, minSectionY, maxSectionY);
+        if (b1 == null) {
+            return;
+        }
+        PalettedContainer<BlockState> b2 = copyNonAirContainerAt(level, centerSections, sy - 2, minSectionY, maxSectionY);
+        dst.attachBelowOpticalContainers(b1, b2);
+    }
+
+    private static PalettedContainer<BlockState> copyNonAirContainerAt(
+            ClientLevel level,
+            LevelChunkSection[] centerSections,
+            int secY,
+            int minSectionY,
+            int maxSectionY) {
+        if (secY < minSectionY || secY > maxSectionY) {
+            return null;
+        }
+        int idx = level.getSectionIndexFromSectionY(secY);
+        if (idx < 0 || idx >= centerSections.length) {
+            return null;
+        }
+        LevelChunkSection sec = centerSections[idx];
+        return (sec != null && !sec.hasOnlyAir()) ? sec.getStates().copy() : null;
     }
 
     /** Captures ONLY the {@code 18×18×18} sky/block light halo for {@code DIRTY_LIGHT} fast-path updates. */
@@ -743,8 +784,52 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
         return computedOctantFullOpaque8;
     }
 
+    public int octantFullOpaque8OrUncomputed() {
+        return hasComputedOctantFullOpaque8 ? (computedOctantFullOpaque8 & 0xFF) : -1;
+    }
+
     public void setComputedOctantFullOpaque8(byte octantMask8) {
         this.computedOctantFullOpaque8 = octantMask8;
+        this.hasComputedOctantFullOpaque8 = true;
+    }
+
+    /** Attaches COW copies of contiguous sections {@code sy - 1} / {@code sy - 2} for bottom-up water optics. */
+    public void attachBelowOpticalContainers(
+            PalettedContainer<BlockState> below1,
+            PalettedContainer<BlockState> below2) {
+        this.below1FluidStates = below1;
+        this.below2FluidStates = below2;
+    }
+
+    /** Returns a zero-copy {@link VoxelSectionView} for {@code sy - depthOffset} ({@code 1} or {@code 2}), or {@code null}. */
+    VoxelSectionView belowOpticalSectionView(int depthOffset) {
+        PalettedContainer<BlockState> container = depthOffset == 1 ? below1FluidStates
+                : (depthOffset == 2 ? below2FluidStates : null);
+        if (container == null) {
+            return null;
+        }
+        return new ContainerOpticalView(container);
+    }
+
+    private static final class ContainerOpticalView implements VoxelSectionView {
+        private final PalettedContainer<BlockState> states;
+
+        ContainerOpticalView(PalettedContainer<BlockState> states) {
+            this.states = states;
+        }
+
+        @Override
+        public int blockStateId(int lx, int ly, int lz) {
+            if ((lx | ly | lz) < 0 || lx >= 16 || ly >= 16 || lz >= 16) {
+                return 0;
+            }
+            return STATE_ID_CACHE.get().resolve(states.get(lx, ly, lz));
+        }
+
+        @Override public int packedLight(int lx, int ly, int lz) { return 0; }
+        @Override public int residentCardinalMask() { return 0; }
+        @Override public boolean hasAuthoritativeSkyLight() { return false; }
+        @Override public int maxSkyLightWithTopHalo() { return 0; }
     }
 
     @Override

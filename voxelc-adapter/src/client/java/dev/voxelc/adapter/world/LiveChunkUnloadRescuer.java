@@ -147,7 +147,7 @@ public final class LiveChunkUnloadRescuer {
                     sy -> CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, (byte) 1, epoch, 0L),
                     (vclodKey, snap) -> {
                         CowSectionStreamDriver.scheduleLiveLod1Archive(
-                                coordinator, epoch, vclodKey, false, snap, descriptors, diskCache);
+                                coordinator, epoch, vclodKey, false, false, snap, descriptors, diskCache, null);
                         snap.release();
                     },
                     diskCache);

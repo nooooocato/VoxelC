@@ -324,7 +324,8 @@ final class VclodPyramidPageDecoder {
                 }
                 int vqCount = scratch.entryVoxelQuadCount(i);
                 int mcCount = scratch.entryGeneralQuadCount(i);
-                if (vqCount <= 0 && mcCount <= 0) {
+                byte fullOpaque8 = (byte) scratch.entryFullOpaque8(i);
+                if (vqCount <= 0 && mcCount <= 0 && (fullOpaque8 & 0xFF) != 0xFF) {
                     continue;
                 }
                 int byteOff = scratch.entryVoxelByteOffset(i);
@@ -346,7 +347,7 @@ final class VclodPyramidPageDecoder {
                 insertQuadrantEntryIfAbsent(page.quadrant(qIdx), secKey, sx, sz, lod,
                         new VclodCodec.RegionEntry(
                                 secKey, lod, scratch.entryVisibilityMask(i), scratch.entryUniformLight(i),
-                                vq, sharedPalette, mc4));
+                                vq, sharedPalette, mc4, fullOpaque8));
             }
         }
         return populatedMask;

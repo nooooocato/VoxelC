@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.storage;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.PyramidPageRecord.FlushSnapshot;
 import dev.voxelc.core.lod.PyramidPageRecord.QuadrantData;
@@ -344,6 +345,9 @@ final class VclodPyramidPageFlusher {
         if (flushedLod1) {
             List<VclodV5Codec.PageNodeEntry> mergedLod1 =
                     mergeWithExistingOnDiskPage(store, scope, 1, pageX, pageZ, byLod[1]);
+            if (mergedLod1.isEmpty()) {
+                return preEncodeEmptyPersistedPages(store, pageX, pageZ, scope.keyLookup);
+            }
             return store.preEncodeLod1AndRollupParents(pageX, pageZ, mergedLod1, scope.keyLookup, closing::get);
         }
         List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(3);
@@ -409,7 +413,7 @@ final class VclodPyramidPageFlusher {
             int sy = PackedNodeKey.ny(e.sectionKey());
             long nk = e.sectionKey();
             byLod[lod].add(new VclodV5Codec.PageNodeEntry(
-                    nk, (byte) lod, (byte) 0, e.uniformLight(), e.visibilityMask(),
+                    nk, (byte) lod, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
                     (short) (sy << 4), (short) ((sy << 4) + 15),
                     e.packedVoxelQuads(), e.macroCards16(), e.biomePalette()));
         }
@@ -651,7 +655,9 @@ final class VclodPyramidPageFlusher {
             if (flushedLod1) {
                 List<VclodV5Codec.PageNodeEntry> mergedLod1 =
                         mergeWithExistingOnDiskPage(store, scope, 1, page.pageX, page.pageZ, byLod[1]);
-                if (lod1OnlyExitMode) {
+                if (mergedLod1.isEmpty()) {
+                    clearEmptyPersistedPagesSync(store, page.pageX, page.pageZ, scope.keyLookup, lod1OnlyExitMode);
+                } else if (lod1OnlyExitMode) {
                     store.writeLod1OnlyUnbounded(page.pageX, page.pageZ, mergedLod1, scope.keyLookup);
                 } else {
                     store.seedLod1PageAndRollupParentsUnbounded(
@@ -683,18 +689,53 @@ final class VclodPyramidPageFlusher {
             VclodPyramidDiskStore store, VclodRegionScopeState scope,
             int lodLevel, int pageX, int pageZ, List<VclodV5Codec.PageNodeEntry> deltaNodes) {
         if (!store.hasPage(lodLevel, pageX, pageZ)) {
-            List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(deltaNodes);
+            List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(deltaNodes.size());
+            for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
+                if (!CanonicalColumnSectionCarrier.isTombstone(delta)) {
+                    sorted.add(delta);
+                }
+            }
             sorted.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
             return sorted;
         }
         Map<Long, VclodV5Codec.PageNodeEntry> merged = pageDecoder.readExistingPageNodesMap(
                 store, scope, lodLevel, pageX, pageZ, Math.max(64, deltaNodes.size() * 2));
         for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
-            merged.put(delta.nodeKey(), delta);
+            if (CanonicalColumnSectionCarrier.isTombstone(delta)) {
+                merged.remove(delta.nodeKey());
+            } else {
+                merged.put(delta.nodeKey(), delta);
+            }
         }
         List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(merged.values());
         sorted.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         return sorted;
+    }
+
+    private List<VclodPyramidDiskStore.PreEncodedPage> preEncodeEmptyPersistedPages(
+            VclodPyramidDiskStore store, int pageX, int pageZ, VclodCodec.MaterialKeyLookup keyLookup) {
+        List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(4);
+        for (int lod = 1; lod <= 4; lod++) {
+            if (store.hasPage(lod, pageX, pageZ)) {
+                VclodPyramidDiskStore.PreEncodedPage enc =
+                        store.preEncodePage(lod, pageX, pageZ, List.of(), keyLookup);
+                if (enc != null) {
+                    out.add(enc);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void clearEmptyPersistedPagesSync(
+            VclodPyramidDiskStore store, int pageX, int pageZ,
+            VclodCodec.MaterialKeyLookup keyLookup, boolean lod1OnlyExitMode) throws IOException {
+        int maxLod = lod1OnlyExitMode ? 1 : 4;
+        for (int lod = 1; lod <= maxLod; lod++) {
+            if (store.hasPage(lod, pageX, pageZ)) {
+                store.writePageUnbounded(lod, pageX, pageZ, List.of(), keyLookup);
+            }
+        }
     }
 
     private void recordPageFlushMetadata(

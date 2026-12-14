@@ -3,13 +3,22 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.adapter.ClientFrameLifecycleBridge;
 import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.VoxelCClientRuntime;
+import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
+import dev.voxelc.core.lod.HorizonColumnSample;
+import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.core.world.BlockStateFlagBit;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.core.BlockPos;
@@ -312,5 +321,119 @@ final class CowSnapshotAndStreamingBridgeTest {
         table.publishOctantFullOpaque8(nodeKey, table.worldEpoch(), gen, (byte) 0xFF);
         table.drainPendingWorkerEvents();
         assertEquals(0xFF, CowSectionStreamDriver.readNeighborOctantMask(table, -3, -2, 7));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void liveArchiveLod1SectionUsesCanonicalCarrierForOctantsWaterCarryTombstonesAndHooks(
+            @org.junit.jupiter.api.io.TempDir Path tempDir) {
+        Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState sand = Blocks.SAND.defaultBlockState();
+        BlockState water = Blocks.WATER.defaultBlockState();
+        BlockState kelp = Blocks.KELP.defaultBlockState();
+
+        int airId = Block.getId(air);
+        int stoneId = Block.getId(stone);
+        int sandId = Block.getId(sand);
+        int waterId = Block.getId(water);
+        int kelpId = Block.getId(kelp);
+        int tableSize = Math.max(Math.max(stoneId, sandId), Math.max(waterId, kelpId)) + 2;
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(tableSize);
+        b.set(airId, BlockStateFlagBit.AIR.mask() | BlockStateFlagBit.LIGHT_PERMEABLE.mask(),
+                0, 0, 0.0f, 0, 0, 0, 0, 0.0f, 0.0f);
+        b.set(stoneId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, 10, 10, 0, 0xFF7A7A7A, 1.0f, 0.0f);
+        b.set(sandId, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, 12, 12, 0, 0xFFE3D295, 1.0f, 0.0f);
+        b.set(waterId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask()
+                        | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 0.74f, 20, 20, 0, 0xBC3F76E4, 1.0f, 0.0f);
+        b.set(kelpId, BlockStateFlagBit.SUBMERGED_FLORA.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                0, 0, 0.40f, 25, 25, 0, 0xFF2E8B47, 0.8f, 0.2f);
+        BlockStateDescriptorTable desc = b.build();
+
+        // Build ocean section sy=3 (water y=0..10) + subsurface kelp/sand section sy=2.
+        PalettedContainer<BlockState> below1 = new PalettedContainer<>(air, strategy);
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    if (y <= 1) below1.set(x, y, z, sand);
+                    else if (x == 5 && z == 5 && y <= 14) below1.set(x, y, z, kelp);
+                    else below1.set(x, y, z, water);
+                }
+            }
+        }
+        PalettedContainer<BlockState> centerWater = new PalettedContainer<>(air, strategy);
+        for (int y = 0; y <= 10; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    centerWater.set(x, y, z, water);
+                }
+            }
+        }
+        PalettedContainer<BlockState> octantStone = new PalettedContainer<>(air, strategy);
+        for (int y = 0; y < 8; y++) {
+            for (int z = 0; z < 8; z++) {
+                for (int x = 0; x < 8; x++) {
+                    octantStone.set(x, y, z, stone);
+                }
+            }
+        }
+
+        try (VclodRegionDiskCache diskCache = new VclodRegionDiskCache(tempDir)) {
+            // 1. Live water archival WITHOUT vs WITH below1 ColumnOpticalState + octantFullOpaque8.
+            long waterKey = PackedNodeKey.packLod0(2, 3, 2);
+            CowSectionSnapshot waterOnly = singleContainerSnapshot(2, 3, 2, centerWater, false);
+            List<HorizonColumnSample> samples = new ArrayList<>();
+            CowSectionStreamDriver.archiveLod1Section(
+                    waterKey, true, false, waterOnly, desc, diskCache, null, samples::add);
+            VclodCodec.RegionEntry flatWater = diskCache.findSectionInRam(waterKey, (byte) 1);
+            assertNotNull(flatWater);
+            assertEquals(1, samples.size());
+            assertTrue(samples.getFirst().hasGeometry());
+
+            CowSectionSnapshot waterWithSeabed = singleContainerSnapshot(2, 3, 2, centerWater, false);
+            waterWithSeabed.attachBelowOpticalContainers(below1, null);
+            CowSectionStreamDriver.archiveLod1Section(
+                    waterKey, true, false, waterWithSeabed, desc, diskCache, null, samples::add);
+            VclodCodec.RegionEntry opticalWater = diskCache.findSectionInRam(waterKey, (byte) 1);
+            assertNotNull(opticalWater);
+            assertFalse(Arrays.equals(flatWater.packedVoxelQuads(), opticalWater.packedVoxelQuads()),
+                    "Live CowSectionStreamDriver archival must carry 24 m submerged seabed/kelp optics");
+
+            // 2. Real octantFullOpaque8 from SectionExtractScratch / canonical carrier.
+            long octKey = PackedNodeKey.packLod0(2, 4, 2);
+            CowSectionSnapshot octSnap = singleContainerSnapshot(2, 4, 2, octantStone, false);
+            CowSectionStreamDriver.archiveLod1Section(
+                    octKey, true, false, octSnap, desc, diskCache, null, samples::add);
+            VclodCodec.RegionEntry octEntry = diskCache.findSectionInRam(octKey, (byte) 1);
+            assertNotNull(octEntry);
+            assertEquals((byte) 0x01, octEntry.octantFullOpaque8());
+
+            // 3. Mandatory TOMBSTONE when centerOnlyAir() after DIRTY_SYNC_EDIT.
+            CowSectionSnapshot demolishedAir = singleContainerSnapshot(2, 4, 2, new PalettedContainer<>(air, strategy), true);
+            CowSectionStreamDriver.archiveLod1Section(
+                    octKey, true, true, demolishedAir, desc, diskCache, null, samples::add);
+            VclodCodec.RegionEntry tombEntry = diskCache.findSectionInRam(octKey, (byte) 1);
+            assertNotNull(tombEntry);
+            assertTrue(CanonicalColumnSectionCarrier.isTombstone(tombEntry),
+                    "Demolished air section must write canonical TOMBSTONE into live LOD 1 cache");
+            assertTrue(samples.getLast().tombstone());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static CowSectionSnapshot singleContainerSnapshot(
+            int sx, int sy, int sz, PalettedContainer<BlockState> center, boolean centerOnlyAir) {
+        PalettedContainer<BlockState>[] states = new PalettedContainer[27];
+        states[CowSectionSnapshot.neighborIndex(0, 0, 0)] = center;
+        DataLayer[] sky = new DataLayer[27];
+        DataLayer[] block = new DataLayer[27];
+        PalettedContainerRO<Holder<Biome>>[] biomes = new PalettedContainerRO[27];
+        return CowSectionSnapshot.fromContainers(
+                sx, sy, sz, -64, 384, 1L, 1L, centerOnlyAir, 0,
+                states, biomes, sky, block);
     }
 }

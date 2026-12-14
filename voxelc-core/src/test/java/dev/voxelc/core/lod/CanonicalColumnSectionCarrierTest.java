@@ -109,15 +109,28 @@ final class CanonicalColumnSectionCarrierTest {
         assertTrue(s.hasGeometry());
         assertFalse(s.tombstone());
 
-        // Buried 100% opaque section (0 exposed quads) still preserves octantFullOpaque8 == 0xFF for SuperNodeCollapse.
-        VoxelSectionSnapshot buried = allOpaqueBuriedSnapshot(2, 1, 4);
-        CanonicalColumnSectionCarrier.ExtractedSection buriedOut = CanonicalColumnSectionCarrier.extractLod1Section(
-                PackedNodeKey.packLod0(2, 1, 4), 1, buried, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
+        // Exposed 16x16x16 all-opaque stone cube (air neighbor at +Y so quadCount > 0) preserves octantFullOpaque8 == 0xFF,
+        // whereas 100%-buried 0-quad interiors skip spurious disk writes on read-only flight (emitTombstoneIfEmpty = false).
+        VoxelSectionSnapshot exposedAllOpaque = sectionSnapshotFromCoreStates(2, 1, 4, allStoneCore());
+        CanonicalColumnSectionCarrier.ExtractedSection exposedOpaqueOut = CanonicalColumnSectionCarrier.extractLod1Section(
+                PackedNodeKey.packLod0(2, 1, 4), 1, exposedAllOpaque, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
                 null, 0xFF, null, false, null);
-        assertNotNull(buriedOut);
-        assertEquals((byte) 0xFF, buriedOut.regionEntry().octantFullOpaque8());
-        assertEquals((byte) 0xFF, buriedOut.pageNodeEntry().nodeFullOpaque8());
-        assertFalse(buriedOut.regionEntry().isTombstone(), "Buried 0xFF node must NEVER masquerade as tombstone");
+        assertNotNull(exposedOpaqueOut);
+        assertEquals((byte) 0xFF, exposedOpaqueOut.regionEntry().octantFullOpaque8());
+        assertEquals((byte) 0xFF, exposedOpaqueOut.pageNodeEntry().nodeFullOpaque8());
+        assertFalse(exposedOpaqueOut.regionEntry().isTombstone(), "Exposed 0xFF node must NEVER masquerade as tombstone");
+
+        VoxelSectionSnapshot buried = allOpaqueBuriedSnapshot(2, 0, 4);
+        assertNull(CanonicalColumnSectionCarrier.extractLod1Section(
+                PackedNodeKey.packLod0(2, 0, 4), 0, buried, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
+                null, 0xFF, null, false, null),
+                "0-quad buried underground sections must not emit spurious RegionEntries on read-only flight");
+    }
+
+    private static int[] allStoneCore() {
+        int[] core = new int[4096];
+        Arrays.fill(core, STONE);
+        return core;
     }
 
     @Test

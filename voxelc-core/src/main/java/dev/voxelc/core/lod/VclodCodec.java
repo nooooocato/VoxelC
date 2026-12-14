@@ -153,9 +153,25 @@ public final class VclodCodec {
             this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads, biomePalette, new int[0], (byte) 0);
         }
 
-        /** Returns {@code true} iff this entry carries zero geometry and zero opaque octants (air tombstone). */
+        /** Returns {@code true} iff this entry is air/empty with zero opaque octants (demolished tombstone). */
         public boolean isTombstone() {
             return packedVoxelQuads.length == 0 && macroCards16.length == 0 && octantFullOpaque8 == 0;
+        }
+
+        /** Returns {@code true} iff all persisted payload fields match {@code other} bit-for-bit. */
+        public boolean contentEquals(RegionEntry other) {
+            if (other == this) {
+                return true;
+            }
+            return other != null
+                    && sectionKey == other.sectionKey
+                    && lodLevel == other.lodLevel
+                    && visibilityMask == other.visibilityMask
+                    && uniformLight == other.uniformLight
+                    && octantFullOpaque8 == other.octantFullOpaque8
+                    && java.util.Arrays.equals(packedVoxelQuads, other.packedVoxelQuads)
+                    && java.util.Arrays.equals(biomePalette, other.biomePalette)
+                    && java.util.Arrays.equals(macroCards16, other.macroCards16);
         }
 
         public int rawByteEstimate() {

@@ -135,9 +135,13 @@ public final class QuadtreeCutSetSolver {
                 && hasAllResidentChildQuadrantsRolledUp(tile, diskState)
                 && diskState.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
             double baseR = tile.level == 4 ? r3 : r2;
-            double hyst = (resizeCoarsenActive || tile.zoomBoosted) ? 0.0 : COARSEN_HYSTERESIS_METERS;
+            double hyst = (resizeCoarsenActive || tile.zoomBoosted)
+                    ? 0.0
+                    : (tile.level <= 3 ? Math.min(COARSEN_HYSTERESIS_METERS, 12.0) : COARSEN_HYSTERESIS_METERS);
             double thresh = baseR + hyst;
-            double distSq = tile.nearestDistSqMeters(camX, camZ);
+            double distSq = tile.level <= 3
+                    ? tile.centerDistSqMeters(camX, camZ)
+                    : tile.nearestDistSqMeters(camX, camZ);
             if (distSq > thresh * thresh) {
                 out.add(new QuadtreeTileNode.TileCandidate(tile, distSq, false));
                 return;
@@ -198,7 +202,7 @@ public final class QuadtreeCutSetSolver {
             return;
         }
         // tile.state == RESIDENT_SUPER
-        double transitionDistSq = tile.level == 2 ? tile.centerDistSqMeters(camX, camZ) : distSq;
+        double transitionDistSq = tile.level <= 3 ? tile.centerDistSqMeters(camX, camZ) : distSq;
         int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);

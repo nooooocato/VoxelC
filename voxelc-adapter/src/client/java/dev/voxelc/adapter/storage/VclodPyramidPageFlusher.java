@@ -470,7 +470,7 @@ final class VclodPyramidPageFlusher {
             byLod[lod].add(new VclodV5Codec.PageNodeEntry(
                     nk, (byte) lod, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
                     (short) (sy << 4), (short) ((sy << 4) + 15),
-                    e.packedVoxelQuads(), e.macroCards16(), e.biomePalette()));
+                    e.packedVoxelQuads(), e.macroCards16(), e.biomePalette(), e.volumetricSidecar()));
         }
         return byLod;
     }
@@ -832,7 +832,7 @@ final class VclodPyramidPageFlusher {
             out.add(new VclodV5Codec.PageNodeEntry(
                     e.sectionKey(), (byte) 1, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
                     (short) (sy << 4), (short) ((sy << 4) + 15),
-                    e.packedVoxelQuads(), e.macroCards16(), e.biomePalette()));
+                    e.packedVoxelQuads(), e.macroCards16(), e.biomePalette(), e.volumetricSidecar()));
         }
         return out;
     }

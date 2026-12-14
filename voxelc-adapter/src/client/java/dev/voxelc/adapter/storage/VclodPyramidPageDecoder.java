@@ -316,6 +316,7 @@ final class VclodPyramidPageDecoder {
             for (int c = 0; c < mc4.length; c++) {
                 mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
             }
+            byte[] sidecar = copyEntrySidecar(scratch, i);
             long nk = scratch.entryNodeKey(i);
             outByNodeKey.put(nk, new VclodV5Codec.PageNodeEntry(
                     nk,
@@ -325,8 +326,22 @@ final class VclodPyramidPageDecoder {
                     scratch.entryVisibilityMask(i),
                     (short) scratch.entryMinY(i),
                     (short) scratch.entryMaxY(i),
-                    vq, mc4, sharedPalette));
+                    vq, mc4, sharedPalette, sidecar));
         }
+    }
+
+    private static byte[] copyEntrySidecar(VclodV5Codec.OffHeapPageDecodeScratch scratch, int entryIndex) {
+        int len = scratch.entrySidecarByteLength(entryIndex);
+        if (len <= 0) {
+            return new byte[0];
+        }
+        byte[] out = new byte[len];
+        ByteBuffer scBuf = scratch.volumetricSidecarBuffer();
+        int off = scratch.entrySidecarByteOffset(entryIndex);
+        for (int s = 0; s < len; s++) {
+            out[s] = scBuf.get(off + s);
+        }
+        return out;
     }
 
     private static int[] copySharedBiomePalette(VclodV5Codec.OffHeapPageDecodeScratch scratch) {
@@ -384,6 +399,7 @@ final class VclodPyramidPageDecoder {
                         mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
                     }
                 }
+                byte[] sidecar = copyEntrySidecar(scratch, i);
                 long secKey = PackedNodeKey.packLod0(sx, sy, sz);
                 byte lod = (byte) Math.clamp(scratch.entryLod(i) > 0 ? scratch.entryLod(i) : targetLod, 1, 4);
                 int qIdx = PyramidPageRecord.quadrantIndex(rx, rz);
@@ -391,7 +407,7 @@ final class VclodPyramidPageDecoder {
                 insertQuadrantEntryIfAbsent(page.quadrant(qIdx), secKey, sx, sz, lod,
                         new VclodCodec.RegionEntry(
                                 secKey, lod, scratch.entryVisibilityMask(i), scratch.entryUniformLight(i),
-                                vq, sharedPalette, mc4, fullOpaque8));
+                                vq, sharedPalette, mc4, fullOpaque8, sidecar));
             }
         }
         return populatedMask;

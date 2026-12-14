@@ -30,7 +30,7 @@
   - Add failing L0/L2 tests (`PyramidPageLifecycleFuzzTest` + storage tests) proving quadrant-local `(1, rx, rz)` RMW on warm partial edits, `1.0×` write amp on diagonal flight, `DIRTY_SYNC_EDIT`-first exit flush (`< 150 ms` target / `< 240 ms` cap), and `VclodRegionDiskCache.setMaterialPaletteAdapter` pre-reload dirty MP flush using pre-reload `s.keyLookup`.
   - Refactor `VclodPyramidDiskStore` (extracting quadrant-framing helper to keep stateful store lean), `VclodRegionDiskCache`, `HeadlessMcaBakerMain`, and `VclodInboxAdopter` to `(1, rx, rz)` framing while preserving `"V5RC"`/`"VCLD"` lock-free FFM reads.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest :voxelc-adapter:integrationTest`.
-- [ ] **Task: Add Lean `<= 64 B/sec` Volumetric Sidecar & Bump `VclodV5Codec` `geometryEpoch 3 -> 4`**
+- [x] **Task: Add Lean `<= 64 B/sec` Volumetric Sidecar & Bump `VclodV5Codec` `geometryEpoch 3 -> 4`**
   - Add failing L0/L1.5 tests proving `geometryEpoch 3 -> 4` clean auto-rebake, `<= 64 B/sec` amortized `LOD 1` sidecar (`solidCellMask512 + opt fluidMask512 + 16 B top64 + 4 B CellOpticalWord`, `0 B` on air/`fullOpaque8 == 0xFF`, `0 B` on `LOD 2..4`), and `4 B -> 2 B` fallback kill-switch when sidecar exceeds `+25%` bytes or `2.5 ms/page`.
   - Implement Epoch-4 sidecar encode/decode in `VclodV5Codec` and wire it through `VclodPyramidDiskStore` & `HeadlessMcaBakerMain`.
   - Verify via `.\gradlew build` and `.\gradlew replayTrace`.

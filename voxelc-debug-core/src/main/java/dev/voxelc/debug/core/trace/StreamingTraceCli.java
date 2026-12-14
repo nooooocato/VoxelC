@@ -78,6 +78,11 @@ public final class StreamingTraceCli {
             emitResult(m, tsvPath, label, out);
             allPassed &= m.passed();
         }
+        if ("all".equalsIgnoreCase(scenario)) {
+            Epoch4SidecarReplayJudge.SidecarBenchmarkResult sidecarRes = Epoch4SidecarReplayJudge.evaluate();
+            out.println(sidecarRes.toJson());
+            allPassed &= sidecarRes.passed();
+        }
         return allPassed ? 0 : 1;
     }
 

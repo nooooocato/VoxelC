@@ -53,6 +53,9 @@ public final class VclodV5Codec {
 
     /** Bit 7 of per-node disk {@code lod} byte tagging adaptive {@code fine1m} ({@code 16^3}, {@code 1 m}) sections. */
     public static final int FLAG_LOD_BYTE_FINE_1M = 0x80;
+    /** Sparse per-page ceiling for sky-unobstructed dynamic Stream-2 beacons ({@code Track U3.1 GOAL-5}). */
+    public static final int MAX_PAGE_BEACONS = 8;
+    private static final int BEACON_TRAILER_MAGIC = 0x42434E31; // "BCN1"
     private static final int NODE_HEADER_BYTES = 24;
     private static final int NODE_FLAG_MACRO_CARDS = 1 << 0;
     private static final int NODE_FLAG_VOLUMETRIC_SIDECAR = 1 << 1;
@@ -191,12 +194,27 @@ public final class VclodV5Codec {
         }
     }
 
+    /** Sparse sky-unobstructed beacon persisted per {@code 256 m} page (capped {@code <= 8/page}). */
+    public record PageBeacon(int worldX, int worldY, int worldZ, int rgb) {
+    }
+
     /** Decoded {@code 256 m} v5 page (heap view for unit tests, baker, and rollup). */
     public record DecodedPage(
             int[] sharedBiomePalette,
             int sharedBiomePaletteCount,
-            List<PageNodeEntry> nodes
+            List<PageNodeEntry> nodes,
+            List<PageBeacon> beacons
     ) {
+        public DecodedPage {
+            beacons = beacons != null ? List.copyOf(beacons) : List.of();
+        }
+
+        public DecodedPage(
+                int[] sharedBiomePalette,
+                int sharedBiomePaletteCount,
+                List<PageNodeEntry> nodes) {
+            this(sharedBiomePalette, sharedBiomePaletteCount, nodes, List.of());
+        }
     }
 
     /**
@@ -239,6 +257,11 @@ public final class VclodV5Codec {
         private int[] entrySidecarByteLengths = new int[256];
         private int decodedEntryCount;
         private int biomePaletteCount;
+        private final int[] beaconWorldX = new int[MAX_PAGE_BEACONS];
+        private final int[] beaconWorldY = new int[MAX_PAGE_BEACONS];
+        private final int[] beaconWorldZ = new int[MAX_PAGE_BEACONS];
+        private final int[] beaconRgb = new int[MAX_PAGE_BEACONS];
+        private int decodedBeaconCount;
 
         public OffHeapPageDecodeScratch(int initialVoxelBytes, int initialGeneralBytes) {
             this.voxelQuadDst = ByteBuffer.allocateDirect(Math.max(4096, initialVoxelBytes))
@@ -274,6 +297,23 @@ public final class VclodV5Codec {
         public int entryMacroCardByteOffset(int i) { return entryMacroCardByteOffsets[i]; }
         public int entrySidecarByteOffset(int i) { return entrySidecarByteOffsets[i]; }
         public int entrySidecarByteLength(int i) { return entrySidecarByteLengths[i]; }
+        public int decodedBeaconCount() { return decodedBeaconCount; }
+        public int beaconWorldX(int i) { return beaconWorldX[i]; }
+        public int beaconWorldY(int i) { return beaconWorldY[i]; }
+        public int beaconWorldZ(int i) { return beaconWorldZ[i]; }
+        public int beaconRgb(int i) { return beaconRgb[i]; }
+
+        /** Returns immutable snapshot of decoded sparse beacons ({@code 0} alloc when empty). */
+        public List<PageBeacon> copyDecodedBeacons() {
+            if (decodedBeaconCount <= 0) {
+                return List.of();
+            }
+            ArrayList<PageBeacon> out = new ArrayList<>(decodedBeaconCount);
+            for (int i = 0; i < decodedBeaconCount; i++) {
+                out.add(new PageBeacon(beaconWorldX[i], beaconWorldY[i], beaconWorldZ[i], beaconRgb[i]));
+            }
+            return List.copyOf(out);
+        }
         public CRC32 reusableCrc32() { return reusableCrc32; }
         public MutablePageHeader reusableHeader() { return reusableHeader; }
 
@@ -329,6 +369,7 @@ public final class VclodV5Codec {
         void reset(int entryCount) {
             this.decodedEntryCount = 0;
             this.biomePaletteCount = 0;
+            this.decodedBeaconCount = 0;
             voxelQuadDst.clear();
             generalQuadDst.clear();
             macroCardDst.clear();
@@ -734,8 +775,24 @@ public final class VclodV5Codec {
             List<PageNodeEntry> nodes,
             VclodCodec.MaterialKeyLookup keyLookup,
             VclodCodec.ReusableByteBuffer outBuf) {
+        return encodeRawPage(nodes, List.of(), keyLookup, outBuf);
+    }
+
+    /**
+     * Encodes a batched {@code 256 m} page with shared {@code MaterialKey} palette, shared quantized
+     * {@code BiomePalette}, and optional sparse {@code <= 8/page} {@link PageBeacon} trailer ({@code 0 B}
+     * overhead when empty).
+     */
+    public static int encodeRawPage(
+            List<PageNodeEntry> nodes,
+            List<PageBeacon> beacons,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            VclodCodec.ReusableByteBuffer outBuf) {
         Objects.requireNonNull(nodes, "nodes");
         Objects.requireNonNull(outBuf, "outBuf");
+        List<PageBeacon> cappedBeacons = (beacons != null && !beacons.isEmpty())
+                ? HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(beacons, MAX_PAGE_BEACONS)
+                : List.of();
         VclodCodec.MaterialKeyLookup lookup = keyLookup != null ? keyLookup : VclodCodec.IDENTITY_KEY_LOOKUP;
 
         List<VclodCodec.MaterialKey> matPalette = new ArrayList<>(64);
@@ -834,7 +891,8 @@ public final class VclodV5Codec {
             encodedKeys[p] = utf8;
             headerAndPalBytes += 2L + utf8.length + 1L;
         }
-        long totalRaw = headerAndPalBytes + nodesBytes;
+        long beaconTrailerBytes = cappedBeacons.isEmpty() ? 0L : (8L + (long) cappedBeacons.size() * 16L);
+        long totalRaw = headerAndPalBytes + nodesBytes + beaconTrailerBytes;
         if (totalRaw > MAX_RAW_PAGE_BYTES) {
             throw new IllegalArgumentException(".vclod v5 page exceeds 32 MiB limit: " + totalRaw);
         }
@@ -887,6 +945,16 @@ public final class VclodV5Codec {
             }
             if (sc.length > 0) {
                 raw.put(sc);
+            }
+        }
+        if (!cappedBeacons.isEmpty()) {
+            raw.putInt(BEACON_TRAILER_MAGIC);
+            raw.putInt(cappedBeacons.size());
+            for (PageBeacon b : cappedBeacons) {
+                raw.putInt(b.worldX());
+                raw.putInt(b.worldY());
+                raw.putInt(b.worldZ());
+                raw.putInt(b.rgb());
             }
         }
         return rawLen;
@@ -961,7 +1029,19 @@ public final class VclodV5Codec {
             nodes.add(new PageNodeEntry(
                     nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome, sidecar, fine1m));
         }
-        return new DecodedPage(sharedBiome, biomeCount, nodes);
+        List<PageBeacon> decodedBeacons = List.of();
+        if (buf.remaining() >= 8 && buf.getInt(buf.position()) == BEACON_TRAILER_MAGIC) {
+            buf.getInt(); // magic
+            int bCount = Math.clamp(buf.getInt(), 0, MAX_PAGE_BEACONS);
+            if (bCount > 0 && buf.remaining() >= (long) bCount * 16L) {
+                ArrayList<PageBeacon> bl = new ArrayList<>(bCount);
+                for (int bi = 0; bi < bCount; bi++) {
+                    bl.add(new PageBeacon(buf.getInt(), buf.getInt(), buf.getInt(), buf.getInt()));
+                }
+                decodedBeacons = List.copyOf(bl);
+            }
+        }
+        return new DecodedPage(sharedBiome, biomeCount, nodes, decodedBeacons);
     }
 
     /**
@@ -1132,6 +1212,20 @@ public final class VclodV5Codec {
                 dst.entrySidecarByteOffsets[i] = scOff;
                 dst.entrySidecarByteLengths[i] = scLen;
                 dst.decodedEntryCount = i + 1;
+            }
+            if (pos + 8 <= end && rawBuf.getInt(pos) == BEACON_TRAILER_MAGIC) {
+                int bCount = Math.clamp(rawBuf.getInt(pos + 4), 0, MAX_PAGE_BEACONS);
+                int bPos = pos + 8;
+                int actual = 0;
+                while (actual < bCount && bPos + 16 <= end) {
+                    dst.beaconWorldX[actual] = rawBuf.getInt(bPos);
+                    dst.beaconWorldY[actual] = rawBuf.getInt(bPos + 4);
+                    dst.beaconWorldZ[actual] = rawBuf.getInt(bPos + 8);
+                    dst.beaconRgb[actual] = rawBuf.getInt(bPos + 12);
+                    actual++;
+                    bPos += 16;
+                }
+                dst.decodedBeaconCount = actual;
             }
             dst.voxelQuadDst.flip();
             dst.generalQuadDst.flip();
@@ -1508,6 +1602,21 @@ public final class VclodV5Codec {
         }
     }
 
+    static void hydrateGridFromSidecar(
+            byte[] sidecarBytes, MacroCellAggregator.MacroCellGridSoa grid, int fallbackMat, int waterArgb) {
+        RollupScratch scratch = ROLLUP_SCRATCH.get();
+        Arrays.fill(scratch.scSolid, 0L);
+        Arrays.fill(scratch.scFluid, 0L);
+        Arrays.fill(scratch.scOptMask, 0L);
+        Arrays.fill(scratch.fromSidecar, 0, Math.min(scratch.fromSidecar.length, grid.cellsPerAxis * grid.cellsPerAxis * grid.cellsPerAxis), false);
+        if (sidecarBytes == null || sidecarBytes.length == 0
+                || !VolumetricSidecar.decodeInto(sidecarBytes, scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords)) {
+            return;
+        }
+        int[] pal = {0xFFFFFFFF, waterArgb};
+        stampSidecarIntoGrid(grid, grid.cellsPerAxis, fallbackMat, pal, scratch);
+    }
+
     private static void stampSidecarIntoGrid(
             MacroCellAggregator.MacroCellGridSoa grid, int gridDim, int fallbackMat, int[] pal, RollupScratch scratch) {
         long[] solid8 = scratch.scSolid;
@@ -1527,7 +1636,9 @@ public final class VclodV5Codec {
                     boolean isFluid = (fluid8[cy] & bit) != 0L;
                     int role = VolumetricSidecar.unpackRole4(word);
                     int emit = VolumetricSidecar.unpackSelfEmit4(word);
-                    if (!isSolid && !isFluid && emit < 4) {
+                    int halo = VolumetricSidecar.unpackHaloBlk4(word);
+                    if (!isSolid && !isFluid
+                            && emit < MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
                         continue;
                     }
                     int flags = MacroCellAggregator.FLAG_SOLID;
@@ -1552,15 +1663,16 @@ public final class VclodV5Codec {
                     float ay = VolumetricSidecar.unpackAlphaY4(word) / 15.0f;
                     float az = VolumetricSidecar.unpackAlphaZ4(word) / 15.0f;
                     float fill = VolumetricSidecar.unpackSigmaOrFill4(word) / 15.0f;
-                    int halo = VolumetricSidecar.unpackHaloBlk4(word);
-                    float sv = Math.clamp(1.0f - (halo / 4.0f), 0.0f, 1.0f);
+                    int effHalo = Math.max(emit, halo);
+                    float sv = Math.clamp(1.0f - (effHalo / 4.0f), 0.0f, 1.0f);
                     float sigma = (role == VolumetricSidecar.ROLE_CANOPY) ? (float) -Math.log(Math.max(0.05, 1.0 - ay)) : 0f;
                     int argb = isFluid ? waterArgb : 0xFFFFFFFF;
                     int tint6 = isFluid ? 0x3F : 0;
+                    int cluster = emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD ? 1 : 0;
                     if (gridDim == 8) {
                         int idx = grid.index(cx, cy, cz);
                         grid.setUniformMats(idx, fallbackMat, fallbackMat, tint6);
-                        grid.setCellMetrics(idx, flags, argb, argb, argb, 3, emit, 0,
+                        grid.setCellMetrics(idx, flags, argb, argb, argb, 3, emit, effHalo, cluster, 0,
                                 exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
                                 sv, isFluid ? 0.74f : 0f, isFluid ? 0.72f : 0f, ax, ay, az, fill, sigma);
                         scratch.fromSidecar[idx] = true;
@@ -1578,6 +1690,10 @@ public final class VclodV5Codec {
                                         grid.alphaZ[idx] = az;
                                         grid.volumeFill[idx] = fill;
                                         grid.sigmaTotal[idx] = sigma;
+                                        grid.haloBlkLight[idx] = (byte) Math.max(grid.haloBlkLight[idx] & 0xF, effHalo);
+                                        if (effHalo > grid.maxHaloBlkLight) {
+                                            grid.maxHaloBlkLight = effHalo;
+                                        }
                                         grid.flags[idx] |= (short) (flags & (MacroCellAggregator.FLAG_STRUCTURE
                                                 | MacroCellAggregator.FLAG_GLASS | MacroCellAggregator.FLAG_CANOPY));
                                     }

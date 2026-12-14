@@ -153,7 +153,7 @@ public final class VolumetricSidecar {
                         boolean anySolid = false;
                         boolean anyFluid = false;
                         float maxAx = 0f, maxAy = 0f, maxAz = 0f, sumFill = 0f;
-                        int maxEmit = 0, role = ROLE_SOLID;
+                        int maxEmit = 0, maxHalo = 0, role = ROLE_SOLID;
                         for (int dy = 0; dy < 2; dy++) {
                             for (int dz = 0; dz < 2; dz++) {
                                 for (int dx = 0; dx < 2; dx++) {
@@ -171,8 +171,9 @@ public final class VolumetricSidecar {
                                     maxAy = Math.max(maxAy, grid.alphaY[idx]);
                                     maxAz = Math.max(maxAz, grid.alphaZ[idx]);
                                     maxEmit = Math.max(maxEmit, grid.emittedLight[idx] & 0xF);
+                                    maxHalo = Math.max(maxHalo, grid.haloBlkLight[idx] & 0xF);
                                     int r = ROLE_SOLID;
-                                    if (maxEmit >= 4) r = ROLE_EMISSIVE;
+                                    if (maxEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) r = ROLE_EMISSIVE;
                                     else if (fluid) r = ROLE_FLUID;
                                     else if ((f & MacroCellAggregator.FLAG_GLASS) != 0) r = ROLE_GLASS;
                                     else if ((f & MacroCellAggregator.FLAG_CANOPY) != 0) r = ROLE_CANOPY;
@@ -195,8 +196,9 @@ public final class VolumetricSidecar {
                             fluidMask[cy] |= bit;
                         }
                         float avgFill = sumFill * 0.125f;
+                        int effHalo = Math.max(maxEmit, maxHalo);
                         int word = packCellOpticalWord4B(quantizeUnit4(maxAx), quantizeUnit4(maxAy),
-                                quantizeUnit4(maxAz), quantizeUnit4(avgFill), maxEmit, maxEmit, role);
+                                quantizeUnit4(maxAz), quantizeUnit4(avgFill), maxEmit, effHalo, role);
                         if (word != DEFAULT_FULL_SOLID_WORD) {
                             if (optMask == null) optMask = new long[8];
                             optMask[cy] |= bit;
@@ -283,7 +285,8 @@ public final class VolumetricSidecar {
         short f = grid.flags[idx];
         int role = ROLE_SOLID;
         int emit = grid.emittedLight[idx] & 0xF;
-        if (emit >= 4) {
+        int halo = Math.max(emit, grid.haloBlkLight[idx] & 0xF);
+        if (emit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) {
             role = ROLE_EMISSIVE;
         } else if ((f & MacroCellAggregator.FLAG_FLUID) != 0) {
             role = ROLE_FLUID;
@@ -300,10 +303,10 @@ public final class VolumetricSidecar {
         int ax = quantizeUnit4(grid.alphaX[idx]);
         int ay = quantizeUnit4(grid.alphaY[idx]);
         int az = quantizeUnit4(grid.alphaZ[idx]);
-        if (role == ROLE_SOLID && ax == 15 && ay == 15 && az == 15 && fill == 15 && emit == 0) {
+        if (role == ROLE_SOLID && ax == 15 && ay == 15 && az == 15 && fill == 15
+                && emit == 0 && halo < MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
             return DEFAULT_FULL_SOLID_WORD;
         }
-        int halo = Math.max(emit, Math.min(15, Math.round((1.0f - grid.skyVis[idx]) * 4.0f)));
         return packCellOpticalWord4B(ax, ay, az, fill, emit, halo, role);
     }
 

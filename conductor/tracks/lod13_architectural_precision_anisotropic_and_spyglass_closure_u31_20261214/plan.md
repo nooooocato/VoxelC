@@ -81,7 +81,7 @@
 
 ## Phase 5: `GOAL-5` Night Lighting/Beacons, `GOAL-6` Flora & `7.25°` Spyglass/`FM-3`/Subterranean Closure (`FR-5`)
 
-- [ ] **Task: Deliver `GOAL-5` Dual `(selfEmit4, haloBlk4)` Night Lighting, `P1` Fixtures & Sparse Stream-2 Beacons**
+- [x] **Task: Deliver `GOAL-5` Dual `(selfEmit4, haloBlk4)` Night Lighting, `P1` Fixtures & Sparse Stream-2 Beacons**
   - Add failing L0 tests covering dual `(selfEmit4, haloBlk4)` area-weighted rollup (`emit >= 3` cave glow + village street halos, `-2/octave` lone-torch decay), `P1` `EMISSIVE_FIXTURE` lanterns/torches (`emit >= 4`, exempt from `< 6`-card dust cull), and sparse `<= 8/page` dynamic Stream-2 beacon beams (`L1..4` to `Y=320`, retiring `MacroCard16` beacons).
   - Implement `(selfEmit4, haloBlk4)` rollup, `P1` fixtures, page beacon persistence, and Stream-2 beam emission.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest`.

@@ -66,22 +66,26 @@ public final class MacroCellAggregator {
 
     /** Reusable flat primitive SoA grid for {@code LOD 1..4} ({@code <= 4096} cells). */
     static final class MacroCellGridSoa {
+        final byte[] flags_porosity_pad = null;
         final short[] flags;
-        final byte[] porosityAo, emittedLight, topDrop4, exposedWaterTopSky;
+        final byte[] porosityAo, emittedLight, haloBlkLight, emissiveClusterCount, topDrop4, exposedWaterTopSky;
         final int[] faceMat6, topArgb, sideArgb, volumeAlbedo;
         final byte[] faceTintMask6;
         final float[] opacity, skyVis, fluidAlphaNorm, fluidLumaNorm;
         final float[] alphaX, alphaY, alphaZ, volumeFill, sigmaTotal;
-        int cellsPerAxis, cellDim, lodLevel, maxEmittedLight;
+        int cellsPerAxis, cellDim, lodLevel, maxEmittedLight, maxHaloBlkLight;
         short visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
         int presentProxyMask = PROXY_ALL;
         boolean allOpaqueBuried;
+        boolean hasBeaconEmitter;
         int[] haloStates;
 
         MacroCellGridSoa(int maxCells) {
             this.flags = new short[maxCells];
             this.porosityAo = new byte[maxCells];
             this.emittedLight = new byte[maxCells];
+            this.haloBlkLight = new byte[maxCells];
+            this.emissiveClusterCount = new byte[maxCells];
             this.topDrop4 = new byte[maxCells];
             this.exposedWaterTopSky = new byte[maxCells];
             this.faceMat6 = new int[maxCells * 6];
@@ -105,12 +109,16 @@ public final class MacroCellAggregator {
             this.cellsPerAxis = cellsPerAxis;
             this.cellDim = cellDim;
             this.maxEmittedLight = 0;
+            this.maxHaloBlkLight = 0;
             this.visibilityMask = SectionVisibilityBuilder.ALL_VISIBLE;
             this.presentProxyMask = PROXY_ALL;
             this.allOpaqueBuried = false;
+            this.hasBeaconEmitter = false;
             this.haloStates = null;
             int total = cellsPerAxis * cellsPerAxis * cellsPerAxis;
             Arrays.fill(flags, 0, total, (short) 0);
+            Arrays.fill(haloBlkLight, 0, total, (byte) 0);
+            Arrays.fill(emissiveClusterCount, 0, total, (byte) 0);
             Arrays.fill(emittedLight, 0, total, (byte) 0);
             Arrays.fill(exposedWaterTopSky, 0, total, (byte) 0);
             Arrays.fill(alphaX, 0, total, 0.0f);
@@ -144,6 +152,8 @@ public final class MacroCellAggregator {
         int topDrop4(int i) { return topDrop4[i] & 0xF; }
         int exposedWaterTopSky(int i) { return exposedWaterTopSky[i] & 0xF; }
         int emittedLight(int i) { return emittedLight[i] & 0xF; }
+        int haloBlkLight(int i) { return haloBlkLight[i] & 0xF; }
+        int emissiveClusterCount(int i) { return emissiveClusterCount[i] & 0xFF; }
         int porosityAo(int i) { return porosityAo[i] & 3; }
 
         void setCell(
@@ -174,13 +184,29 @@ public final class MacroCellAggregator {
                 int i, int cellFlags, int topC, int sideC, int volAlbedo,
                 int ao, int emit, int drop4, int waterTopSky, float op, float sv, float fAlpha, float fLuma,
                 float ax, float ay, float az, float volFill, float sigma) {
+            setCellMetrics(
+                    i, cellFlags, topC, sideC, volAlbedo, ao,
+                    emit, emit, emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD ? 1 : 0,
+                    drop4, waterTopSky, op, sv, fAlpha, fLuma, ax, ay, az, volFill, sigma);
+        }
+
+        void setCellMetrics(
+                int i, int cellFlags, int topC, int sideC, int volAlbedo,
+                int ao, int emit, int haloBlk, int clusterCount, int drop4, int waterTopSky,
+                float op, float sv, float fAlpha, float fLuma,
+                float ax, float ay, float az, float volFill, float sigma) {
+            int clampedEmit = Math.clamp(emit, 0, 15);
+            int clampedHalo = Math.clamp(Math.max(clampedEmit, haloBlk), 0, 15);
             flags[i] = (short) cellFlags;
             topArgb[i] = topC; sideArgb[i] = sideC; volumeAlbedo[i] = volAlbedo;
-            porosityAo[i] = (byte) (ao & 3); emittedLight[i] = (byte) (emit & 0xF);
+            porosityAo[i] = (byte) (ao & 3); emittedLight[i] = (byte) clampedEmit;
+            haloBlkLight[i] = (byte) clampedHalo;
+            emissiveClusterCount[i] = (byte) Math.clamp(clusterCount, 0, 255);
             topDrop4[i] = (byte) (drop4 & 0xF); exposedWaterTopSky[i] = (byte) (waterTopSky & 0xF);
             opacity[i] = op; skyVis[i] = sv; fluidAlphaNorm[i] = fAlpha; fluidLumaNorm[i] = fLuma;
             alphaX[i] = ax; alphaY[i] = ay; alphaZ[i] = az; volumeFill[i] = volFill; sigmaTotal[i] = sigma;
-            if (emit > maxEmittedLight) maxEmittedLight = emit;
+            if (clampedEmit > maxEmittedLight) maxEmittedLight = clampedEmit;
+            if (clampedHalo > maxHaloBlkLight) maxHaloBlkLight = clampedHalo;
         }
 
         MacroVoxelDownsampler.MacroCell toRecord(int i) {
@@ -290,7 +316,8 @@ public final class MacroCellAggregator {
                         seabedRgb = (int) depthAndBed;
                     }
                     downsampleCellIntoSoa(
-                            scratch.accum, cellStates, cellExposed, aboveStates, cellDim, clampedLod, boundaryMask,
+                            scratch.accum, snapshot, baseX, baseY, baseZ,
+                            cellStates, cellExposed, aboveStates, cellDim, clampedLod, boundaryMask,
                             descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, waterDepth, seabedRgb,
                             grid, cellIdx);
                     if (grid.isFluid(cellIdx) && grid.hasExposedWaterTop(cellIdx)) {
@@ -335,14 +362,16 @@ public final class MacroCellAggregator {
         int n = Math.max(1, cellDim);
         computeArrayExposure(stateIds, aboveStateIds, n, descriptors, scratch.cellExposed);
         downsampleCellIntoSoa(
-                scratch.accum, stateIds, scratch.cellExposed, aboveStateIds, cellDim, lodLevel, 0, descriptors,
+                scratch.accum, null, 0, 0, 0,
+                stateIds, scratch.cellExposed, aboveStateIds, cellDim, lodLevel, 0, descriptors,
                 grassTintArgb, foliageTintArgb, waterTintArgb, waterDepthBlocks, seabedRgb,
                 scratch.singleCellScratch, 0);
         return scratch.singleCellScratch.toRecord(0);
     }
 
     private static void downsampleCellIntoSoa(
-            CellAccum acc, int[] stateIds, boolean[] exposedFlags, int[] aboveStateIds, int cellDim, int lodLevel,
+            CellAccum acc, VoxelSectionView snapshot, int baseX, int baseY, int baseZ,
+            int[] stateIds, boolean[] exposedFlags, int[] aboveStateIds, int cellDim, int lodLevel,
             int boundaryMask, BlockStateDescriptorTable descriptors, int grassTintArgb, int foliageTintArgb,
             int waterTintArgb, int waterDepthBlocks, int seabedRgb, MacroCellGridSoa outGrid, int dstIdx) {
         int n = Math.max(1, cellDim);
@@ -351,9 +380,10 @@ public final class MacroCellAggregator {
             throw new IllegalArgumentException("stateIds length " + stateIds.length + " < " + acc.vol);
         }
         int proxyMask = accumulateInteriorVoxels(
-                acc, stateIds, exposedFlags, aboveStateIds, lodLevel, boundaryMask, descriptors,
+                acc, snapshot, baseX, baseY, baseZ, stateIds, exposedFlags, aboveStateIds, lodLevel, boundaryMask, descriptors,
                 grassTintArgb, foliageTintArgb, waterTintArgb);
         outGrid.presentProxyMask |= proxyMask;
+        outGrid.hasBeaconEmitter |= acc.sawBeaconEmitter;
         boolean aboveHasFluid = accumulateAboveLayer(acc, aboveStateIds, descriptors, grassTintArgb);
         resolveMacroCellIntoSoa(acc, lodLevel, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
                 aboveHasFluid, waterDepthBlocks, seabedRgb, outGrid, dstIdx);
@@ -630,7 +660,9 @@ public final class MacroCellAggregator {
                 depth++;
             } else if (BlockStateFlagBit.FLUID.isSet(flags)) {
                 depth++;
-            } else if (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f) {
+            } else if (!BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)
+                && !BlockStateFlagBit.BEACON_EMITTER.isSet(flags)
+                && (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f)) {
                 seabed = descriptors.proxyArgb(sid);
                 hitFloor = true;
                 break;
@@ -775,11 +807,11 @@ public final class MacroCellAggregator {
         final boolean[] solidOuterExposed = new boolean[6 * 256];
         final VoteChannel solid = new VoteChannel(), fluid = new VoteChannel();
         final VoteChannel canopy = new VoteChannel(), column = new VoteChannel();
-        int glassCount, portalCount, staticBeCount, maxEmit, maxVerticalCol, maxSpecialY, fluidExposedToAir;
+        int glassCount, portalCount, staticBeCount, maxEmit, maxHaloBlk, emissiveCount, maxVerticalCol, maxSpecialY, fluidExposedToAir;
         int solidFillCount, maxSolidY, fallbackArgb;
         final int[] fallbackMats6 = new int[6], specialMats6 = new int[6];
         int fallbackTintMask, specialTintMask;
-        boolean hasFallbackSolid, hasSpecialMat, hasBoundarySolid;
+        boolean hasFallbackSolid, hasSpecialMat, hasBoundarySolid, sawBeaconEmitter;
         int naturalLeafSamples, verticalLogCount, structureCount, maxBoundarySolidY;
         int specialArgb;
         double sigmaTotal, trunkSupportSigma, floraWeightedSum, floraR, floraG, floraB, floraColorW;
@@ -801,11 +833,11 @@ public final class MacroCellAggregator {
             Arrays.fill(fallbackMats6, 0);
             Arrays.fill(specialMats6, 0);
             solid.reset(); fluid.reset(); canopy.reset(); column.reset();
-            glassCount = portalCount = staticBeCount = maxEmit = maxVerticalCol = fluidExposedToAir = 0;
+            glassCount = portalCount = staticBeCount = maxEmit = maxHaloBlk = emissiveCount = maxVerticalCol = fluidExposedToAir = 0;
             solidFillCount = fallbackTintMask = specialTintMask = 0;
             naturalLeafSamples = verticalLogCount = structureCount = 0;
             maxSolidY = maxSpecialY = maxBoundarySolidY = -1;
-            hasFallbackSolid = hasSpecialMat = hasBoundarySolid = false;
+            hasFallbackSolid = hasSpecialMat = hasBoundarySolid = sawBeaconEmitter = false;
             fallbackArgb = 0xFFFFFFFF;
             specialArgb = 0xFF99CCFF;
             sigmaTotal = trunkSupportSigma = floraWeightedSum = floraR = floraG = floraB = floraColorW = 0.0;
@@ -872,7 +904,8 @@ public final class MacroCellAggregator {
     }
 
     private static int accumulateInteriorVoxels(
-            CellAccum acc, int[] stateIds, boolean[] exposedFlags, int[] aboveStateIds, int lodLevel, int boundaryMask,
+            CellAccum acc, VoxelSectionView snapshot, int baseX, int baseY, int baseZ,
+            int[] stateIds, boolean[] exposedFlags, int[] aboveStateIds, int lodLevel, int boundaryMask,
             BlockStateDescriptorTable descriptors, int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         boolean checkBoundary = boundaryMask != 0;
         int proxyMask = 0;
@@ -885,14 +918,29 @@ public final class MacroCellAggregator {
                 for (int x = 0; x < acc.n; x++) {
                     int idx = zBase + x;
                     int sid = stateIds[idx];
+                    if (snapshot != null) {
+                        int blkL = snapshot.packedLight(baseX + x, baseY + y, baseZ + z) & 0xF;
+                        if (blkL >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD && blkL > acc.maxHaloBlk) {
+                            acc.maxHaloBlk = blkL;
+                        }
+                    }
                     if (sid <= 0) {
                         continue;
                     }
                     long flags = descriptors.flags(sid);
+                    if (BlockStateFlagBit.BEACON_EMITTER.isSet(flags)) {
+                        acc.sawBeaconEmitter = true;
+                    }
                     if (!BlockStateFlagBit.AIR.isSet(flags)) {
                         proxyMask |= proxyCategoryBits(flags);
                         boolean onBoundary = boundYZ || (checkBoundary && (((boundaryMask & 1) != 0 && x == 0) || ((boundaryMask & 2) != 0 && x == acc.n - 1)));
                         boolean topAir = isAboveFluidAir(stateIds, aboveStateIds, acc.n, acc.slice, y, z * acc.n + x, descriptors);
+                        if (snapshot != null && topAir) {
+                            int aboveBlk = snapshot.packedLight(baseX + x, Math.min(16, baseY + y + 1), baseZ + z) & 0xF;
+                            if (aboveBlk >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD && aboveBlk > acc.maxHaloBlk) {
+                                acc.maxHaloBlk = aboveBlk;
+                            }
+                        }
                         classifyVoxel(acc, sid, flags, exposedFlags[idx], topAir, onBoundary, x, y, z, topLayer, lodLevel,
                                 descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
                     }
@@ -914,12 +962,16 @@ public final class MacroCellAggregator {
     }
 
     private static int proxyCategoryBits(long flags) {
+        if (BlockStateFlagBit.BEACON_EMITTER.isSet(flags)) {
+            return 0;
+        }
         int bits = 0;
         if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
             bits |= PROXY_P0;
         }
         if (BlockStateFlagBit.WOODEN_FENCE.isSet(flags)
                 || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
+                || BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)
                 || (BlockStateFlagBit.PERFORATED_SOLID.isSet(flags) && !BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags))) {
             bits |= PROXY_P1;
         }
@@ -927,7 +979,7 @@ public final class MacroCellAggregator {
                 || (BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags) && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags))) {
             bits |= PROXY_P2;
         }
-        if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)) {
+        if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags) && !BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)) {
             bits |= PROXY_P3;
         }
         return bits;
@@ -939,8 +991,11 @@ public final class MacroCellAggregator {
             int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         int colIdx = z * acc.n + x;
         int emit = descriptors.lightEmission(sid);
-        if (emit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD && emit > acc.maxEmit) {
-            acc.maxEmit = emit;
+        if (emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
+            acc.emissiveCount++;
+            if (emit > acc.maxEmit) {
+                acc.maxEmit = emit;
+            }
         }
         boolean tinted = BlockStateFlagBit.BIOME_TINTED.isSet(flags);
         int rawArgb = descriptors.proxyArgb(sid);
@@ -985,7 +1040,9 @@ public final class MacroCellAggregator {
             acc.addFlora(colIdx, BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(flags),
                     tinted ? normalizeTintedFloraRgb(rawArgb, grassTintArgb) : rawArgb,
                     descriptors.floraTopCoverage(sid), avgH);
-        } else if (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f) {
+        } else if (!BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)
+                && !BlockStateFlagBit.BEACON_EMITTER.isSet(flags)
+                && (BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(flags) || descriptors.opaqueRatio(sid) >= 0.45f)) {
             boolean isStructure = BlockStateFlagBit.STRUCTURE.isSet(flags);
             boolean isVerticalLog = BlockStateFlagBit.VERTICAL_LOG.isSet(flags);
             acc.solidFillCount++;
@@ -1075,8 +1132,11 @@ public final class MacroCellAggregator {
             }
             long flags = descriptors.flags(sid);
             int emit = descriptors.lightEmission(sid);
-            if (emit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD && emit > acc.maxEmit) {
-                acc.maxEmit = emit;
+            if (emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
+                acc.emissiveCount++;
+                if (emit > acc.maxEmit) {
+                    acc.maxEmit = emit;
+                }
             }
             anyFluidAbove |= BlockStateFlagBit.FLUID.isSet(flags);
             if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)
@@ -1097,6 +1157,24 @@ public final class MacroCellAggregator {
     }
 
     private static void resolveMacroCellIntoSoa(
+            CellAccum acc, int lodLevel, BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb,
+            boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb, MacroCellGridSoa outGrid, int dstIdx) {
+        resolveMacroCellGeometry(
+                acc, lodLevel, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                aboveHasFluid, waterDepthBlocks, seabedRgb, outGrid, dstIdx);
+        int clampedEmit = Math.clamp(acc.maxEmit, 0, 15);
+        int clampedHalo = Math.clamp(Math.max(clampedEmit, acc.maxHaloBlk), 0, 15);
+        if (outGrid.flags[dstIdx] != 0 || clampedEmit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
+            outGrid.haloBlkLight[dstIdx] = (byte) clampedHalo;
+            outGrid.emissiveClusterCount[dstIdx] = (byte) Math.clamp(acc.emissiveCount, 0, 255);
+            if (clampedHalo > outGrid.maxHaloBlkLight) {
+                outGrid.maxHaloBlkLight = clampedHalo;
+            }
+        }
+    }
+
+    private static void resolveMacroCellGeometry(
             CellAccum acc, int lodLevel, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb,
             boolean aboveHasFluid, int waterDepthBlocks, int seabedRgb, MacroCellGridSoa out, int idx) {
@@ -1196,7 +1274,8 @@ public final class MacroCellAggregator {
                     alphaX, alphaY, alphaZ, specFill, 0.0f);
             return;
         }
-        if (acc.maxEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD) {
+        // Preserve emissive air / halo cells (emit >= 3 cave glow / lone torches) only if emissive threshold reached.
+        if (acc.maxEmit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
             out.setUniformMats(idx, 0, 0, 0);
             out.setCellMetrics(idx, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFD88A, 3, acc.maxEmit, 0, 0,
                     0.15f, 1.0f, 0f, 0f, alphaX, alphaY, alphaZ, 0.0f, 0.0f);

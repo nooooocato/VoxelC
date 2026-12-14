@@ -83,8 +83,20 @@ public final class McaPureJdkDecoder {
             int regionX,
             int regionZ,
             Map<Long, List<VclodV5Codec.PageNodeEntry>> lod1PagesByPageKey,
-            RegionDecodeStats stats
+            RegionDecodeStats stats,
+            Map<Long, List<VclodV5Codec.PageBeacon>> lod1BeaconsByPageKey
     ) {
+        public RegionBakeResult {
+            lod1BeaconsByPageKey = lod1BeaconsByPageKey != null ? lod1BeaconsByPageKey : Map.of();
+        }
+
+        public RegionBakeResult(
+                int regionX,
+                int regionZ,
+                Map<Long, List<VclodV5Codec.PageNodeEntry>> lod1PagesByPageKey,
+                RegionDecodeStats stats) {
+            this(regionX, regionZ, lod1PagesByPageKey, stats, Map.of());
+        }
     }
 
     /**
@@ -151,6 +163,7 @@ public final class McaPureJdkDecoder {
 
         ByteBuffer hdr = ByteBuffer.wrap(mcaBytes, 0, HEADER_BYTES).order(ByteOrder.BIG_ENDIAN);
         Map<Long, List<VclodV5Codec.PageNodeEntry>> pages = new LinkedHashMap<>();
+        Map<Long, List<VclodV5Codec.PageBeacon>> beaconsByPage = new LinkedHashMap<>();
         CanonicalColumnSectionCarrier.ColumnOpticalState opticalState =
                 new CanonicalColumnSectionCarrier.ColumnOpticalState();
         BlockStateDescriptorTable descriptors = dictionary.toDescriptorTable();
@@ -178,7 +191,7 @@ public final class McaPureJdkDecoder {
                 boolean allowFine1m = fine1mPredicate != null && fine1mPredicate.allowFine1m(cur.cx(), cur.cz());
                 emittedLod1 += bakeChunkSections(
                         cur, east, west, south, north, dictionary, descriptors,
-                        opticalState, biomeTint3, hasSkyLight, sampleConsumer, pages, allowFine1m);
+                        opticalState, biomeTint3, hasSkyLight, sampleConsumer, pages, beaconsByPage, allowFine1m);
             }
             prevRow = currRow;
             currRow = nextRow;
@@ -190,7 +203,8 @@ public final class McaPureJdkDecoder {
         }
         return new RegionBakeResult(regionX, regionZ, pages,
                 new RegionDecodeStats(
-                        statsCounters[0], statsCounters[1], statsCounters[2], statsCounters[3], emittedLod1));
+                        statsCounters[0], statsCounters[1], statsCounters[2], statsCounters[3], emittedLod1),
+                beaconsByPage);
     }
 
     private static DecodedChunk[] decodeChunkRow(
@@ -366,6 +380,7 @@ public final class McaPureJdkDecoder {
             boolean hasSkyLight,
             HorizonColumnSample.Consumer sampleConsumer,
             Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut,
+            Map<Long, List<VclodV5Codec.PageBeacon>> beaconsOut,
             boolean allowFine1m) {
         int cx = chunk.cx();
         int cz = chunk.cz();
@@ -414,6 +429,9 @@ public final class McaPureJdkDecoder {
                 pageEntries = pagesOut.computeIfAbsent(pageKey, _ -> new ArrayList<>(64));
             }
             pageEntries.add(extracted.pageNodeEntry());
+            if (!extracted.beacons().isEmpty()) {
+                beaconsOut.computeIfAbsent(pageKey, _ -> new ArrayList<>(4)).addAll(extracted.beacons());
+            }
             emitted++;
         }
         return emitted;

@@ -191,6 +191,10 @@ public final class PorterDuffPyramidRollup {
         float maxDirAlpha = Math.max(alphaXZ, alphaY);
 
         int maxEmit = 0;
+        int emissiveClusterSum = 0;
+        int haloSum = 0;
+        int litOrOccupiedCount = 0;
+        int maxHalo = 0;
         int maxSkylineY = -1;
         int solidMaxTopY = -1;
         int fluidMaxTopY = -1;
@@ -208,8 +212,21 @@ public final class PorterDuffPyramidRollup {
         for (int oct = 0; oct < 8; oct++) {
             int ci = idx8[oct];
             int emit = src.emittedLight(ci);
-            if (emit >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD && emit > maxEmit) {
-                maxEmit = emit;
+            int halo = Math.max(emit, src.haloBlkLight(ci));
+            if (emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD) {
+                emissiveClusterSum += Math.max(1, src.emissiveClusterCount(ci));
+                if (emit > maxEmit) {
+                    maxEmit = emit;
+                }
+            }
+            boolean hasOptical = src.isSolid(ci) || src.isFluid(ci)
+                    || halo >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD;
+            if (hasOptical) {
+                haloSum += halo;
+                litOrOccupiedCount++;
+                if (halo > maxHalo) {
+                    maxHalo = halo;
+                }
             }
             if (!src.isSolid(ci) && !src.isFluid(ci)) {
                 continue;
@@ -269,7 +286,18 @@ public final class PorterDuffPyramidRollup {
         boolean hasFluid = fluidChildren > 0 && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f || exposedFluidChildren > 0);
         boolean hasTerrain = solidChildren > 0
                 && (avgVolFill >= CAVITY_SOLID_FILL_FLOOR || maxDirAlpha >= 0.25f || hasGroundedColumn || groundedAnchor);
-        boolean isEmissiveOnly = maxEmit >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD;
+        boolean decayLoneOnTerrain = (hasTerrain || hasStructure) && emissiveClusterSum < 3;
+        int rolledSelfEmit = maxEmit == 0
+                ? 0
+                : (decayLoneOnTerrain ? Math.max(0, maxEmit - 2) : maxEmit);
+        int rolledHalo = maxHalo == 0
+                ? 0
+                : Math.clamp(Math.round(0.65f * ((float) haloSum / Math.max(1, litOrOccupiedCount)) + 0.35f * maxHalo),
+                        0, 15);
+        rolledHalo = Math.max(rolledHalo, rolledSelfEmit);
+        int clampedCluster = Math.min(255, emissiveClusterSum);
+
+        boolean isEmissiveOnly = rolledSelfEmit >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD;
 
         // Prune isolated non-grounded specks (including isolated floating chunk-border specks) cleanly.
         if (!hasStructure && !hasCanopy && !hasFluid && !isEmissiveOnly && !hasGroundedColumn
@@ -280,7 +308,8 @@ public final class PorterDuffPyramidRollup {
             if (isEmissiveOnly) {
                 int bestEmissiveIdx = pickBestChild(src, idx8, false, false, false, true);
                 if (bestEmissiveIdx >= 0) {
-                    writeRolledCell(src, idx8, bestEmissiveIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
+                    writeRolledCell(src, idx8, bestEmissiveIdx, parentCellDim, maxSkylineY,
+                            rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                             alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
                             false, false, false, groundedAnchor, out, dstIdx);
                 }
@@ -298,7 +327,8 @@ public final class PorterDuffPyramidRollup {
         boolean winnerCanopy = src.isCanopy(winnerIdx);
         boolean winnerStructure = src.isStructure(winnerIdx) || src.isGlass(winnerIdx);
         boolean winnerGlass = src.isGlass(winnerIdx);
-        writeRolledCell(src, idx8, winnerIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
+        writeRolledCell(src, idx8, winnerIdx, parentCellDim, maxSkylineY,
+                rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                 alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
                 winnerCanopy, winnerStructure, winnerGlass, groundedAnchor, out, dstIdx);
     }
@@ -385,7 +415,9 @@ public final class PorterDuffPyramidRollup {
             int winnerIdx,
             int parentCellDim,
             int maxSkylineY,
-            int maxEmit,
+            int rolledSelfEmit,
+            int rolledHaloBlk,
+            int clusterCount,
             int maxWaterTopSky,
             float alphaX,
             float alphaY,
@@ -415,7 +447,7 @@ public final class PorterDuffPyramidRollup {
         out.setCellMetrics(
                 dstIdx, flags,
                 src.topArgb[winnerIdx], src.sideArgb[winnerIdx], src.volumeAlbedo[winnerIdx],
-                src.porosityAo(winnerIdx), Math.max(maxEmit, src.emittedLight(winnerIdx)),
+                src.porosityAo(winnerIdx), rolledSelfEmit, rolledHaloBlk, clusterCount,
                 drop4, maxWaterTopSky, op, src.skyVis[winnerIdx],
                 src.fluidAlphaNorm[winnerIdx], src.fluidLumaNorm[winnerIdx],
                 alphaX, alphaY, alphaZ, avgVolFill, rolledSigma);

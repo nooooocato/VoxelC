@@ -72,13 +72,25 @@ public final class CanonicalColumnSectionCarrier {
         }
     }
 
-    /** Canonical extraction output holding disk-cache {@link VclodCodec.RegionEntry}, pyramid node, and hook. */
+    /** Canonical extraction output holding disk-cache {@link VclodCodec.RegionEntry}, pyramid node, hook, and sparse beacons. */
     public record ExtractedSection(
             VclodCodec.RegionEntry regionEntry,
             VclodV5Codec.PageNodeEntry pageNodeEntry,
             HorizonColumnSample columnSample,
-            boolean tombstone
+            boolean tombstone,
+            java.util.List<VclodV5Codec.PageBeacon> beacons
     ) {
+        public ExtractedSection {
+            beacons = beacons != null ? java.util.List.copyOf(beacons) : java.util.List.of();
+        }
+
+        public ExtractedSection(
+                VclodCodec.RegionEntry regionEntry,
+                VclodV5Codec.PageNodeEntry pageNodeEntry,
+                HorizonColumnSample columnSample,
+                boolean tombstone) {
+            this(regionEntry, pageNodeEntry, columnSample, tombstone, java.util.List.of());
+        }
     }
 
     /** Creates the canonical empty {@code LOD 1} tombstone entry clearing prior cached terrain. */
@@ -273,7 +285,13 @@ public final class CanonicalColumnSectionCarrier {
         if (sampleConsumer != null) {
             sampleConsumer.accept(sample);
         }
-        return new ExtractedSection(regionEntry, pageNode, sample, false);
+        java.util.List<VclodV5Codec.PageBeacon> beacons = lod1.localBeacons().isEmpty()
+                ? java.util.List.of()
+                : lod1.beaconsForSection(
+                        dev.voxelc.core.layout.PackedNodeKey.nx(sectionKey),
+                        sectionY,
+                        dev.voxelc.core.layout.PackedNodeKey.nz(sectionKey));
+        return new ExtractedSection(regionEntry, pageNode, sample, false, beacons);
     }
 
     private static ExtractedSection emitEmptyOutcome(

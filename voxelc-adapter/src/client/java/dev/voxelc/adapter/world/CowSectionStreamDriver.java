@@ -828,6 +828,7 @@ public final class CowSectionStreamDriver {
             if (existing == null || !existing.contentEquals(nextEntry)) {
                 diskCache.putEntry(nextEntry, System.nanoTime(), allowTombstoneOnAir);
             }
+            diskCache.updateSectionBeacons(sectionKey, extracted.beacons());
         }
     }
 
@@ -862,6 +863,7 @@ public final class CowSectionStreamDriver {
             if (existing == null || !existing.contentEquals(tombstone.regionEntry())) {
                 diskCache.putEntry(tombstone.regionEntry(), System.nanoTime(), true);
             }
+            diskCache.updateSectionBeacons(sectionKey, java.util.List.of());
         }
     }
 

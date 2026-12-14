@@ -551,6 +551,43 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         enforceDirtyRegionCap(scope, page.pageCoordKey);
     }
 
+    /** Updates section-level sparse beacons inside the page record without waking disk write-behind unless modified. */
+    public void updateSectionBeacons(long sectionKey, List<VclodV5Codec.PageBeacon> beacons) {
+        int sx = PackedNodeKey.nx(sectionKey);
+        int sz = PackedNodeKey.nz(sectionKey);
+        int pageX = (sx >> REGION_SHIFT) >> 1;
+        int pageZ = (sz >> REGION_SHIFT) >> 1;
+        VclodRegionScopeState scope = this.activeScope;
+        PyramidPageRecord page = scope.getPage(pageX, pageZ);
+        if (page != null) {
+            page.setSectionBeacons(sectionKey, beacons);
+        }
+    }
+
+    /** Collects deduplicated active horizon beacons across resident {@code LOD 1} and {@code LOD 2..4} pages. */
+    public void collectActivePageBeacons(List<VclodV5Codec.PageBeacon> out, int maxBeacons) {
+        out.clear();
+        VclodRegionScopeState scope = this.activeScope;
+        if (scope == null || maxBeacons <= 0) {
+            return;
+        }
+        List<VclodV5Codec.PageBeacon> raw = new ArrayList<>(Math.min(maxBeacons * 2, 128));
+        for (VclodSuperNodePageCache.CachedSuperNodePage page : scope.superNodePages.values()) {
+            if (page != null && !page.beacons().isEmpty()) {
+                raw.addAll(page.beacons());
+            }
+        }
+        for (PyramidPageRecord rec : scope.pages.values()) {
+            List<VclodV5Codec.PageBeacon> pb = rec.collectPageBeacons();
+            if (!pb.isEmpty()) {
+                raw.addAll(pb);
+            }
+        }
+        if (!raw.isEmpty()) {
+            out.addAll(dev.voxelc.core.lod.HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(raw, maxBeacons));
+        }
+    }
+
     private void enforceDirtyRegionCap(VclodRegionScopeState scope, long keepPageKey) {
         while (countNonBackpressureDirtyQuadrants(scope) > MAX_DIRTY_RAM_REGIONS) {
             long oldestNanos = Long.MAX_VALUE;

@@ -361,6 +361,11 @@ public final class HeadlessMcaBakerMain {
             if (currentNodes == null || currentNodes.isEmpty()) {
                 continue;
             }
+            List<VclodV5Codec.PageBeacon> rawPageBeacons = res.lod1BeaconsByPageKey().get(pageKey);
+            List<VclodV5Codec.PageBeacon> pageBeacons = (rawPageBeacons != null && !rawPageBeacons.isEmpty())
+                    ? dev.voxelc.core.lod.HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(
+                            rawPageBeacons, VclodV5Codec.MAX_PAGE_BEACONS)
+                    : List.of();
             List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(currentNodes);
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
                 if (byQuad[q].isEmpty()) {
@@ -383,8 +388,9 @@ public final class HeadlessMcaBakerMain {
                         pageNodes = downgraded;
                         hasFine = false;
                     }
+                    List<VclodV5Codec.PageBeacon> quadBeacons = filterBeaconsToQuadrant(pageBeacons, rx, rz);
                     VclodInboxBatchCodec.EncodedPageRecord rec = encodeSingleV5Page(
-                            1, rx, rz, pageNodes, keyLookup,
+                            1, rx, rz, pageNodes, quadBeacons, keyLookup,
                             geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor);
                     if (hasFine) {
                         fine1mBytesUsed.addAndGet(rec.v5HeaderAndCompressedPayload().length);
@@ -398,7 +404,7 @@ public final class HeadlessMcaBakerMain {
                     break;
                 }
                 if (VclodV5Codec.isLodAllowedAtRadiusChunks(parentLod, cheb)) {
-                    out.add(encodeSingleV5Page(parentLod, pageX, pageZ, currentNodes, keyLookup,
+                    out.add(encodeSingleV5Page(parentLod, pageX, pageZ, currentNodes, pageBeacons, keyLookup,
                             geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor));
                 }
             }
@@ -406,17 +412,32 @@ public final class HeadlessMcaBakerMain {
         return out;
     }
 
+    private static List<VclodV5Codec.PageBeacon> filterBeaconsToQuadrant(
+            List<VclodV5Codec.PageBeacon> pageBeacons, int regionX, int regionZ) {
+        if (pageBeacons.isEmpty()) {
+            return List.of();
+        }
+        List<VclodV5Codec.PageBeacon> out = new ArrayList<>(pageBeacons.size());
+        for (VclodV5Codec.PageBeacon b : pageBeacons) {
+            if ((b.worldX() >> 7) == regionX && (b.worldZ() >> 7) == regionZ) {
+                out.add(b);
+            }
+        }
+        return out.isEmpty() ? List.of() : List.copyOf(out);
+    }
+
     private static VclodInboxBatchCodec.EncodedPageRecord encodeSingleV5Page(
             int lodLevel,
             int pageX,
             int pageZ,
             List<VclodV5Codec.PageNodeEntry> nodes,
+            List<VclodV5Codec.PageBeacon> beacons,
             VclodCodec.MaterialKeyLookup keyLookup,
             int geometryEpoch,
             long opticalPolicyHash,
             VclodCodec.ReusableByteBuffer rawBuf,
             LZ4Compressor compressor) {
-        int rawLen = VclodV5Codec.encodeRawPage(nodes, keyLookup, rawBuf);
+        int rawLen = VclodV5Codec.encodeRawPage(nodes, beacons, keyLookup, rawBuf);
         ByteBuffer rawWrap = ByteBuffer.wrap(rawBuf.array(), 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         int crc = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
         int maxComp = compressor.maxCompressedLength(rawLen);

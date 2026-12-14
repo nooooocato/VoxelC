@@ -410,6 +410,9 @@ final class VclodPyramidPageDecoder {
                                 secKey, lod, scratch.entryVisibilityMask(i), scratch.entryUniformLight(i),
                                 vq, sharedPalette, mc4, fullOpaque8, sidecar, fine1m));
             }
+            if (scratch.decodedBeaconCount() > 0) {
+                page.setDiskBeacons(scratch.copyDecodedBeacons());
+            }
         }
         return populatedMask;
     }
@@ -429,6 +432,9 @@ final class VclodPyramidPageDecoder {
         }
         if (!hasSuperNodes) {
             return importShift0PageScratchIntoQuadrants(page, scratch, lodLevel);
+        }
+        if (scratch.decodedBeaconCount() > 0) {
+            page.setDiskBeacons(scratch.copyDecodedBeacons());
         }
         int[] sharedPalette = copySharedBiomePalette(scratch);
         ByteBuffer vqBuf = scratch.voxelQuadBuffer();

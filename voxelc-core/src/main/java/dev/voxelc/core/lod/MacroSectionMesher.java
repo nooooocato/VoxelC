@@ -9,6 +9,7 @@ import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -109,13 +110,14 @@ public final class MacroSectionMesher {
             int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads,
             CrossNodeBoundaryOracle boundaryOracle) {
         Objects.requireNonNull(grid, "grid");
-        if (grid.allOpaqueBuried && grid.presentProxyMask == 0) {
+        if (grid.allOpaqueBuried && grid.presentProxyMask == 0 && !grid.hasBeaconEmitter) {
             return new MacroVoxelDownsampler.DownsampledSection(
                     lodLevel, new int[0], 0, new int[]{0xFFFFFFFF}, 1,
-                    grid.maxEmittedLight, (byte) (grid.maxEmittedLight & 0xF),
+                    grid.maxEmittedLight, (byte) (Math.max(grid.maxEmittedLight, grid.maxHaloBlkLight) & 0xF),
                     (short) 0, Stream1QuadList.EMPTY, new int[0], null);
         }
         int maxEmit = grid.maxEmittedLight;
+        int maxHalo = grid.maxHaloBlkLight;
 
         MesherScratch scratch = SCRATCH.get();
         BiomePaletteInterner interner = scratch.paletteInterner;
@@ -134,7 +136,7 @@ public final class MacroSectionMesher {
             emitDirectionSlices(state, grid, d, interner, s0Mask, offloadP0GlassToStream1);
         }
 
-        byte uniformLight = state.resolveUniformLight(maxEmit);
+        byte uniformLight = state.resolveUniformLight(maxEmit, maxHalo);
         Stream1QuadList generalQuads = (expandGeneralQuads && proxyCards.cardCount() > 0)
                 ? proxyCards.toStream1QuadList(uvLookup)
                 : Stream1QuadList.EMPTY;
@@ -145,10 +147,15 @@ public final class MacroSectionMesher {
         byte[] sidecar = (!expandGeneralQuads && lodLevel == 1 && hasGeo)
                 ? VolumetricSidecar.extractFromLod1Grid(grid, true, false)
                 : new byte[0];
+        List<MacroVoxelDownsampler.LocalBeacon> localBeacons =
+                (grid.hasBeaconEmitter && snapshot != null && descriptors != null && lodLevel == 1)
+                        ? HorizonBeaconStream2Emitter.extractLocalBeacons(
+                                snapshot, grid.haloStates, descriptors, VclodV5Codec.MAX_PAGE_BEACONS)
+                        : List.of();
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,
                 interner.copyFullPalette(), interner.count(), maxEmit, uniformLight,
-                grid.visibilityMask, generalQuads, cardsCopy, sidecar);
+                grid.visibilityMask, generalQuads, cardsCopy, sidecar, localBeacons);
     }
 
     private static void emitDirectionSlices(
@@ -520,7 +527,7 @@ public final class MacroSectionMesher {
                             int mx, int my, int mz, int dx, int dy, int dz, boolean isTop) {
             if (snapshot == null) {
                 int sky = Math.clamp(Math.round(grid.skyVis[idx] * 15.0f), 0, 15);
-                int blk = grid.emittedLight(idx) & 0xF;
+                int blk = Math.max(grid.emittedLight(idx) & 0xF, grid.haloBlkLight(idx) & 0xF);
                 return (sky << 4) | blk;
             }
             int dropBlocks = integerDropBlocks(grid, idx);
@@ -573,7 +580,7 @@ public final class MacroSectionMesher {
                     }
                 }
             }
-            bL = Math.max(bL, grid.emittedLight(idx));
+            bL = Math.max(bL, Math.max(grid.emittedLight(idx) & 0xF, grid.haloBlkLight(idx) & 0xF));
             if (isTop && grid.isFluid(idx)) {
                 int clx = Math.clamp(mx * cellDim + (cellDim >> 1), -1, 16);
                 int clz = Math.clamp(mz * cellDim + (cellDim >> 1), -1, 16);
@@ -630,16 +637,18 @@ public final class MacroSectionMesher {
             return (sL << 4) | bL;
         }
 
-        byte resolveUniformLight(int maxEmit) {
+        byte resolveUniformLight(int maxEmit, int maxHalo) {
+            int maxBlkFloor = Math.max(maxEmit & 0xF, maxHalo & 0xF);
             if (snapshot == null) {
-                return (byte) (0xF0 | (maxEmit & 0xF));
+                int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : maxBlkFloor;
+                return (byte) (0xF0 | (Math.max(blk, maxBlkFloor) & 0xF));
             }
             int sky = skyWeight > 0L ? Math.clamp((int) Math.round((double) skySum / skyWeight), 1, 15) : 0;
             if ((lodLevel >= 1 || skyWeight == 0L) && hasExposedWaterTop) {
                 sky = Math.max(sky, maxWaterTopSky);
             }
             int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : 0;
-            return (byte) ((sky << 4) | (Math.max(blk, maxEmit & 0xF) & 0xF));
+            return (byte) ((sky << 4) | (Math.max(blk, maxBlkFloor) & 0xF));
         }
     }
 

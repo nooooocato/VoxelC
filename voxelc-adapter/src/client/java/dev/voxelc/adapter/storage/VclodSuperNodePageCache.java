@@ -30,12 +30,24 @@ public final class VclodSuperNodePageCache {
             boolean usedTierBCardUv) {
     }
 
-    /** Cached {@code LOD 2..4} page holding raw entries plus background pre-packed payloads tagged by {@code uvEpoch}. */
+    /** Cached {@code LOD 2..4} page holding raw entries, pre-packed payloads, and sparse horizon beacons. */
     public record CachedSuperNodePage(
             List<VclodV5Codec.PageNodeEntry> entries,
             List<PrepackedSuperNode> prepacked,
-            long uvEpoch) {
-        public static final CachedSuperNodePage EMPTY = new CachedSuperNodePage(List.of(), List.of(), 0L);
+            long uvEpoch,
+            List<VclodV5Codec.PageBeacon> beacons) {
+        public CachedSuperNodePage {
+            beacons = beacons != null ? List.copyOf(beacons) : List.of();
+        }
+
+        public CachedSuperNodePage(
+                List<VclodV5Codec.PageNodeEntry> entries,
+                List<PrepackedSuperNode> prepacked,
+                long uvEpoch) {
+            this(entries, prepacked, uvEpoch, List.of());
+        }
+
+        public static final CachedSuperNodePage EMPTY = new CachedSuperNodePage(List.of(), List.of(), 0L, List.of());
     }
 
     private VclodSuperNodePageCache() {
@@ -61,14 +73,16 @@ public final class VclodSuperNodePageCache {
             return existing;
         }
         List<VclodV5Codec.PageNodeEntry> decoded = List.of();
+        List<VclodV5Codec.PageBeacon> beacons = List.of();
         if (store.hasPage(lodLevel, pageX, pageZ)
                 && store.loadPageConcurrent(lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
                 && scratch.outcome().hit()) {
             decoded = extractCanonicalSuperNodes(scratch.decoded(), lodLevel);
+            beacons = scratch.decoded().copyDecodedBeacons();
         }
         CachedSuperNodePage published = decoded.isEmpty()
                 ? CachedSuperNodePage.EMPTY
-                : buildPrepackedPage(decoded, uvLookup, uvEpoch);
+                : buildPrepackedPage(decoded, beacons, uvLookup, uvEpoch);
         scope.superNodePages.put(pageKey, published);
         trimIfNeeded(scope, pageKey, camChunkX, camChunkZ);
         return published;
@@ -76,6 +90,7 @@ public final class VclodSuperNodePageCache {
 
     private static CachedSuperNodePage buildPrepackedPage(
             List<VclodV5Codec.PageNodeEntry> decoded,
+            List<VclodV5Codec.PageBeacon> beacons,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup,
             long uvEpoch) {
         List<PrepackedSuperNode> prepacked = new ArrayList<>(decoded.size());
@@ -91,7 +106,7 @@ public final class VclodSuperNodePageCache {
             }
             prepacked.add(new PrepackedSuperNode(entry, packed, usedTierB[0]));
         }
-        return new CachedSuperNodePage(List.copyOf(decoded), List.copyOf(prepacked), uvEpoch);
+        return new CachedSuperNodePage(List.copyOf(decoded), List.copyOf(prepacked), uvEpoch, beacons);
     }
 
     private static List<VclodV5Codec.PageNodeEntry> extractCanonicalSuperNodes(

@@ -795,6 +795,9 @@ public final class BlockStateDescriptorBaker {
         if (block instanceof NetherPortalBlock || block == Blocks.END_PORTAL || block == Blocks.END_GATEWAY) {
             flags |= BlockStateFlagBit.PORTAL_EMISSIVE.mask() | BlockStateFlagBit.TRANSLUCENT.mask();
         }
+        if (block == Blocks.BEACON || block instanceof net.minecraft.world.level.block.BeaconBlock) {
+            flags |= BlockStateFlagBit.BEACON_EMITTER.mask();
+        }
         if (block instanceof EntityBlock) {
             flags |= BlockStateFlagBit.STATIC_BE_PROXY.mask() | BlockStateFlagBit.REQUIRES_FRAPI_EMIT.mask();
         }

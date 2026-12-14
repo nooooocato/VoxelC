@@ -670,6 +670,47 @@ public final class ClientFramePipeline implements AutoCloseable {
         dynamicCaptureSession.beginWorld3D(
                 gpuSession.registrySync(), frameIndex, suppressVanilla,
                 takeoverReady, modeEnabled, windowIconified);
+        emitHorizonBeaconBeams(camFrame, clipmapRingRadiiScratch[0]);
+    }
+
+    private final java.util.List<dev.voxelc.core.lod.VclodV5Codec.PageBeacon> horizonBeaconsScratch =
+            new java.util.ArrayList<>(64);
+    private final float[] whiteBeamUvScratch = new float[]{0.5f, 0.5f, 0.5f, 0.5f};
+
+    private void emitHorizonBeaconBeams(
+            RenderpearlCameraExtractor.CapturedCameraFrame camFrame,
+            double liveRadiusBlocks) {
+        if (camFrame == null || dynamicCaptureSession.state() != DynamicFrameCaptureSession.State.WORLD_3D
+                || FrameContext.isDiffCompareActive(controller.viewMode(), controller.config())) {
+            return;
+        }
+        vclodDiskCache.collectActivePageBeacons(
+                horizonBeaconsScratch, dev.voxelc.core.lod.HorizonBeaconStream2Emitter.MAX_FRAME_BEAM_QUADS);
+        if (horizonBeaconsScratch.isEmpty()) {
+            return;
+        }
+        float whiteU = 0.5f;
+        float whiteV = 0.5f;
+        var mats = assetContext.blockMaterials();
+        int whiteMatId = mats.resolveMaterialIdByStableKey(new dev.voxelc.core.lod.VclodCodec.MaterialKey(
+                "minecraft:block/white_concrete", dev.voxelc.core.lod.VclodCodec.MaterialKey.ROLE_TOP));
+        if (whiteMatId <= 0) {
+            whiteMatId = mats.resolveMaterialIdByStableKey(new dev.voxelc.core.lod.VclodCodec.MaterialKey(
+                    "minecraft:block/white_wool", dev.voxelc.core.lod.VclodCodec.MaterialKey.ROLE_TOP));
+        }
+        if (whiteMatId > 0 && mats.resolveFirstVariantAtlasUv(whiteMatId, whiteBeamUvScratch)) {
+            whiteU = (whiteBeamUvScratch[0] + whiteBeamUvScratch[2]) * 0.5f;
+            whiteV = (whiteBeamUvScratch[1] + whiteBeamUvScratch[3]) * 0.5f;
+        }
+        double horizonMeters = Math.max(
+                liveRadiusBlocks,
+                LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()) * 16.0);
+        dev.voxelc.core.lod.HorizonBeaconStream2Emitter.emitCameraFacingBeams(
+                horizonBeaconsScratch,
+                camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
+                liveRadiusBlocks, horizonMeters,
+                whiteU, whiteV,
+                gpuSession.registrySync().dynamicQuadRing());
     }
 
     /** Computes static baseline {@code |P_11| = 1 / tan(fov / 2)} from player's configured FOV (immune to Spyglass). */

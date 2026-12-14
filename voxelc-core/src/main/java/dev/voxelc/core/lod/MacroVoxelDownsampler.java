@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -18,6 +19,9 @@ public final class MacroVoxelDownsampler {
 
     /** Minimum block light emission preserved into near-field night village glow. */
     public static final int NIGHT_VILLAGE_EMISSION_THRESHOLD = 4;
+
+    /** Minimum block-light halo / cave-glow emission preserved across {@code LOD 1..4} ({@code GOAL-5}). */
+    public static final int NIGHT_HALO_EMISSION_THRESHOLD = 3;
 
     /** Minimum block light emission propagated via pure {@code MAX} across {@code LOD 1..4} rollup ({@code FR-2}). */
     public static final int NIGHT_EMISSIVE_MAX_THRESHOLD = 8;
@@ -58,6 +62,10 @@ public final class MacroVoxelDownsampler {
                 false, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, false, false, false, 3, 0, 0.0f, 1.0f, 0, false, false, 0, false);
     }
 
+    /** Section-local sky-unobstructed beacon emitter detected during {@code LOD 1} downsampling. */
+    public record LocalBeacon(int localX, int localY, int localZ, int rgb) {
+    }
+
     /** Downsampled macro-section output ready for Arena V3 upload or {@code .vclod} cache. */
     public record DownsampledSection(
             int lodLevel,
@@ -70,7 +78,8 @@ public final class MacroVoxelDownsampler {
             short visibilityMask,
             Stream1QuadList generalQuads,
             int[] macroCards16,
-            byte[] volumetricSidecar
+            byte[] volumetricSidecar,
+            List<LocalBeacon> localBeacons
     ) {
         private static final byte[] EMPTY_BYTES = new byte[0];
 
@@ -78,6 +87,40 @@ public final class MacroVoxelDownsampler {
             generalQuads = generalQuads != null ? generalQuads : Stream1QuadList.EMPTY;
             macroCards16 = macroCards16 != null ? macroCards16 : new int[0];
             volumetricSidecar = volumetricSidecar != null ? volumetricSidecar : EMPTY_BYTES;
+            localBeacons = localBeacons != null ? List.copyOf(localBeacons) : List.of();
+        }
+
+        public DownsampledSection(
+                int lodLevel,
+                int[] packedVoxelQuads,
+                int quadCount,
+                int[] biomePalette,
+                int biomePaletteCount,
+                int maxEmittedLight,
+                byte uniformLight,
+                short visibilityMask,
+                Stream1QuadList generalQuads,
+                int[] macroCards16,
+                byte[] volumetricSidecar) {
+            this(lodLevel, packedVoxelQuads, quadCount, biomePalette, biomePaletteCount,
+                    maxEmittedLight, uniformLight, visibilityMask, generalQuads, macroCards16,
+                    volumetricSidecar, List.of());
+        }
+
+        /** Resolves section-local beacons into world-space {@link VclodV5Codec.PageBeacon} records. */
+        public List<VclodV5Codec.PageBeacon> beaconsForSection(int sectionX, int sectionY, int sectionZ) {
+            if (localBeacons.isEmpty()) {
+                return List.of();
+            }
+            java.util.ArrayList<VclodV5Codec.PageBeacon> out = new java.util.ArrayList<>(localBeacons.size());
+            int baseX = sectionX << 4;
+            int baseY = sectionY << 4;
+            int baseZ = sectionZ << 4;
+            for (LocalBeacon lb : localBeacons) {
+                out.add(new VclodV5Codec.PageBeacon(
+                        baseX + lb.localX(), baseY + lb.localY(), baseZ + lb.localZ(), lb.rgb()));
+            }
+            return List.copyOf(out);
         }
     }
 

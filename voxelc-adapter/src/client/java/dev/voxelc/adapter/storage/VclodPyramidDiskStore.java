@@ -519,9 +519,20 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int pageZ,
             List<VclodV5Codec.PageNodeEntry> nodes,
             VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
+        return writePageUnbounded(lodLevel, pageX, pageZ, nodes, List.of(), keyLookup);
+    }
+
+    /** Appends a live-explored {@code 256 m} page with sparse {@code <= 8/page} beacons unconditionally. */
+    public int writePageUnbounded(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> nodes,
+            List<VclodV5Codec.PageBeacon> beacons,
+            VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
         return writePageInternal(
                 lodLevel, pageX, pageZ, 0, 0, false,
-                nodes, keyLookup, expectedGeometryEpoch, expectedOpticalPolicyHash);
+                nodes, beacons, keyLookup, expectedGeometryEpoch, expectedOpticalPolicyHash);
     }
 
     /** Fast world-exit write persisting only {@code LOD 1} keyed per {@code 128 m (1, rx, rz)} quadrant. */
@@ -551,8 +562,18 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int regionZ,
             List<VclodV5Codec.PageNodeEntry> quadrantNodes,
             VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
+        return writeLod1QuadrantUnbounded(regionX, regionZ, quadrantNodes, List.of(), keyLookup);
+    }
+
+    /** Persists one single {@code 128 m} {@code (1, regionX, regionZ)} quadrant with beacons unconditionally. */
+    public int writeLod1QuadrantUnbounded(
+            int regionX,
+            int regionZ,
+            List<VclodV5Codec.PageNodeEntry> quadrantNodes,
+            List<VclodV5Codec.PageBeacon> beacons,
+            VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
         return writePageUnbounded(
-                1, regionX, regionZ, quadrantNodes != null ? quadrantNodes : List.of(), keyLookup);
+                1, regionX, regionZ, quadrantNodes != null ? quadrantNodes : List.of(), beacons, keyLookup);
     }
 
     private int writePageInternal(
@@ -563,6 +584,23 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int camChunkZ,
             boolean enforceRadiusBudget,
             List<VclodV5Codec.PageNodeEntry> nodes,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            int geometryEpoch,
+            long opticalPolicyHash) throws IOException {
+        return writePageInternal(
+                lodLevel, pageX, pageZ, camChunkX, camChunkZ, enforceRadiusBudget,
+                nodes, List.of(), keyLookup, geometryEpoch, opticalPolicyHash);
+    }
+
+    private int writePageInternal(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            int camChunkX,
+            int camChunkZ,
+            boolean enforceRadiusBudget,
+            List<VclodV5Codec.PageNodeEntry> nodes,
+            List<VclodV5Codec.PageBeacon> beacons,
             VclodCodec.MaterialKeyLookup keyLookup,
             int geometryEpoch,
             long opticalPolicyHash) throws IOException {
@@ -580,7 +618,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             }
             GateResult gated = applyFine1mWriteGate(lodLevel, nodes);
             List<VclodV5Codec.PageNodeEntry> effectiveNodes = gated.nodes();
-            int rawLen = VclodV5Codec.encodeRawPage(effectiveNodes, keyLookup, encodeRawScratch);
+            int rawLen = VclodV5Codec.encodeRawPage(effectiveNodes, beacons, keyLookup, encodeRawScratch);
             byte[] rawArr = encodeRawScratch.array();
             ByteBuffer rawWrap = ByteBuffer.wrap(rawArr, 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
             int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
@@ -642,13 +680,24 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int pageZ,
             List<VclodV5Codec.PageNodeEntry> nodes,
             VclodCodec.MaterialKeyLookup keyLookup) {
+        return preEncodePage(lodLevel, pageX, pageZ, nodes, List.of(), keyLookup);
+    }
+
+    /** Thread-safe parallel CPU-only encoder with sparse {@code <= 8/page} {@link VclodV5Codec.PageBeacon}s. */
+    public PreEncodedPage preEncodePage(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> nodes,
+            List<VclodV5Codec.PageBeacon> beacons,
+            VclodCodec.MaterialKeyLookup keyLookup) {
         if (closed || nodes == null || nodes.isEmpty() || lodLevel < 1 || lodLevel > 4) {
             return null;
         }
         GateResult gated = applyFine1mWriteGate(lodLevel, nodes);
         List<VclodV5Codec.PageNodeEntry> effectiveNodes = gated.nodes();
         EncoderScratch scratch = THREAD_ENCODER_SCRATCH.get();
-        int rawLen = VclodV5Codec.encodeRawPage(effectiveNodes, keyLookup, scratch.rawScratch);
+        int rawLen = VclodV5Codec.encodeRawPage(effectiveNodes, beacons, keyLookup, scratch.rawScratch);
         byte[] rawArr = scratch.rawScratch.array();
         ByteBuffer rawWrap = ByteBuffer.wrap(rawArr, 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
@@ -1107,6 +1156,17 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             List<VclodV5Codec.PageNodeEntry> lod1Nodes,
             VclodCodec.MaterialKeyLookup keyLookup,
             BooleanSupplier abortRollup) throws IOException {
+        return rollupParentsFromLod1Unbounded(pageX, pageZ, lod1Nodes, List.of(), keyLookup, abortRollup);
+    }
+
+    /** Rolls up {@code LOD 2..4} parents carrying persisted page beacons unconditionally. */
+    public int rollupParentsFromLod1Unbounded(
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            List<VclodV5Codec.PageBeacon> beacons,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            BooleanSupplier abortRollup) throws IOException {
         if (lod1Nodes == null || lod1Nodes.isEmpty()) {
             return 0;
         }
@@ -1124,7 +1184,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             if (abortRollup != null && abortRollup.getAsBoolean()) {
                 break;
             }
-            if (writePageUnbounded(parentLod, pageX, pageZ, parentNodes, keyLookup) > 0) {
+            if (writePageUnbounded(parentLod, pageX, pageZ, parentNodes, beacons, keyLookup) > 0) {
                 levelsWritten++;
             }
             currentNodes = parentNodes;

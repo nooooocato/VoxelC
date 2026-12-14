@@ -230,7 +230,12 @@ public final class MacroStream1ProxyExtractor {
                             && (BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
                                     || (BlockStateFlagBit.PERFORATED_SOLID.isSet(flags)
                                             && !BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)));
-                    if (!isWoodFence && !isLatticeOrGrate) {
+                    int fixtureEmit = desc.lightEmission(sid);
+                    boolean isEmissiveFixture = !BlockStateFlagBit.BEACON_EMITTER.isSet(flags)
+                            && !BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)
+                            && BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(flags)
+                            && fixtureEmit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD;
+                    if (!isWoodFence && !isLatticeOrGrate && !isEmissiveFixture) {
                         continue;
                     }
                     if (isBuriedInsideResolvedSolidHull(hull, x, y, z)) {
@@ -246,7 +251,9 @@ public final class MacroStream1ProxyExtractor {
                     float opRatio = isWoodFence
                             ? Math.max(0.50f, desc.opaqueRatio(sid))
                             : Math.clamp(desc.opaqueRatio(sid), 0.20f, 0.48f);
-                    float dMax = MacroCard16.computeFenceAntiShimmerDMax(focalLengthY, 1.0f, opRatio);
+                    float dMax = isEmissiveFixture
+                            ? Math.max(128.0f, MacroCard16.computeFenceAntiShimmerDMax(focalLengthY, 1.0f, opRatio))
+                            : MacroCard16.computeFenceAntiShimmerDMax(focalLengthY, 1.0f, opRatio);
                     int dSurv8 = MacroCard16.encodeSurvivalDistMeters(dMax);
                     int matId = desc.sideProxyMaterialId(sid) != 0
                             ? desc.sideProxyMaterialId(sid)
@@ -254,15 +261,19 @@ public final class MacroStream1ProxyExtractor {
                     if (matId <= 0) {
                         continue;
                     }
-                    // Texture already carries plank/grate color; never double-multiply proxyArgb.
+                    // Texture already carries plank/grate/fixture color; never double-multiply proxyArgb.
                     int tint = 0xFFFFFF;
                     int packedL = snapshot.packedLight(x, y, z);
                     int sky = (packedL >>> 4) & 0xF;
-                    int blk = packedL & 0xF;
-                    int orient = connZ && !connX ? QuadDirection.EAST.dir() : QuadDirection.SOUTH.dir();
-                    int oxQ = x * MacroCard16.UNITS_PER_METER + (orient == QuadDirection.EAST.dir() ? 2 : 0);
+                    int blk = Math.max(packedL & 0xF, isEmissiveFixture ? fixtureEmit : 0);
+                    int orient = isEmissiveFixture
+                            ? MacroCard16.ORIENT_DIAGONAL_A
+                            : (connZ && !connX ? QuadDirection.EAST.dir() : QuadDirection.SOUTH.dir());
+                    int oxQ = x * MacroCard16.UNITS_PER_METER
+                            + (!isEmissiveFixture && orient == QuadDirection.EAST.dir() ? 2 : 0);
                     int oyQ = y * MacroCard16.UNITS_PER_METER;
-                    int ozQ = z * MacroCard16.UNITS_PER_METER + (orient == QuadDirection.SOUTH.dir() ? 2 : 0);
+                    int ozQ = z * MacroCard16.UNITS_PER_METER
+                            + (!isEmissiveFixture && orient == QuadDirection.SOUTH.dir() ? 2 : 0);
                     int w0 = MacroCard16.packW0(oxQ, oyQ, ozQ, orient, MacroCard16.BIAS_NONE);
                     int w1 = MacroCard16.packW1(MacroCard16.UNITS_PER_METER, MacroCard16.UNITS_PER_METER,
                             matId, GeneralQuadLayout.LAYER_CUTOUT, true, false);
@@ -270,7 +281,7 @@ public final class MacroStream1ProxyExtractor {
                     // FR-2b hard rule: isGeneralStructuralLattice = false on LOD >= 1!
                     int w3 = MacroCard16.packRuntimeMatHi4(
                             MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P1_FENCE_GRATE,
-                                    0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5),
+                                    0, isEmissiveFixture, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5),
                             matId);
                     out.add(w0, w1, w2, w3);
                 }
@@ -405,7 +416,9 @@ public final class MacroStream1ProxyExtractor {
                     continue;
                 }
                 long f = desc.flags(sid);
-                if (!BlockStateFlagBit.SURFACE_FLORA.isSet(f)) {
+                if (!BlockStateFlagBit.SURFACE_FLORA.isSet(f)
+                        || BlockStateFlagBit.EMISSIVE_FIXTURE.isSet(f)
+                        || BlockStateFlagBit.BEACON_EMITTER.isSet(f)) {
                     continue;
                 }
                 boolean isDoubleUpper = BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(f);

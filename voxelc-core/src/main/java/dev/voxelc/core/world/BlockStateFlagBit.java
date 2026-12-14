@@ -54,7 +54,9 @@ public enum BlockStateFlagBit {
     /** Architectural block eligible for {@code < 12 us} SWAR thin-shell wall/roof preservation. */
     THIN_SHELL_CANDIDATE,
     /** Solid or motion-blocking non-fluid block capable of supporting surface crops/flora above ({@code y = 0}). */
-    SOIL_SUPPORT;
+    SOIL_SUPPORT,
+    /** Sky-facing beacon emitter handled via sparse {@code <= 8/page} dynamic Stream-2 sky beams ({@code GOAL-5}). */
+    BEACON_EMITTER;
 
     /** Bitmask for this ordinal ({@code 1L << ordinal()}). */
     public long mask() {

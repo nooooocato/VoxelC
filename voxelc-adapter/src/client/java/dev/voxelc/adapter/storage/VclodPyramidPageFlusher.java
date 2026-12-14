@@ -400,7 +400,7 @@ final class VclodPyramidPageFlusher {
                     }
                 } else {
                     VclodPyramidDiskStore.PreEncodedPage encodedQ =
-                            store.preEncodePage(1, rx, rz, qMerged, scope.keyLookup);
+                            store.preEncodePage(1, rx, rz, qMerged, page.collectQuadrantBeacons(rx, rz), scope.keyLookup);
                     if (encodedQ != null) {
                         out.add(encodedQ);
                     }
@@ -412,7 +412,8 @@ final class VclodPyramidPageFlusher {
                 if (pageLod1.isEmpty()) {
                     preEncodeEmptySuperNodePages(store, pageX, pageZ, scope.keyLookup, out);
                 } else {
-                    rollUpParentPages(store, pageX, pageZ, pageLod1, scope.keyLookup, out);
+                    rollUpParentPages(
+                            store, pageX, pageZ, pageLod1, page.collectPageBeacons(), scope.keyLookup, out);
                 }
             }
             return out;
@@ -425,7 +426,7 @@ final class VclodPyramidPageFlusher {
             List<VclodV5Codec.PageNodeEntry> merged =
                     mergeWithExistingOnDiskPage(store, scope, lod, pageX, pageZ, byLod[lod]);
             VclodPyramidDiskStore.PreEncodedPage encoded =
-                    store.preEncodePage(lod, pageX, pageZ, merged, scope.keyLookup);
+                    store.preEncodePage(lod, pageX, pageZ, merged, page.collectPageBeacons(), scope.keyLookup);
             if (encoded != null) {
                 out.add(encoded);
             }
@@ -435,6 +436,7 @@ final class VclodPyramidPageFlusher {
 
     private void rollUpParentPages(
             VclodPyramidDiskStore store, int pageX, int pageZ, List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            List<VclodV5Codec.PageBeacon> pageBeacons,
             VclodCodec.MaterialKeyLookup keyLookup, List<VclodPyramidDiskStore.PreEncodedPage> out) {
         List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
         for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
@@ -446,7 +448,8 @@ final class VclodPyramidPageFlusher {
             if (parentNodes.isEmpty() || closing.get()) {
                 break;
             }
-            VclodPyramidDiskStore.PreEncodedPage enc = store.preEncodePage(parentLod, pageX, pageZ, parentNodes, keyLookup);
+            VclodPyramidDiskStore.PreEncodedPage enc =
+                    store.preEncodePage(parentLod, pageX, pageZ, parentNodes, pageBeacons, keyLookup);
             if (enc != null) {
                 out.add(enc);
             }
@@ -800,7 +803,8 @@ final class VclodPyramidPageFlusher {
                             store.writeLod1QuadrantUnbounded(rx, rz, List.of(), scope.keyLookup);
                         }
                     } else {
-                        store.writeLod1QuadrantUnbounded(rx, rz, qMerged, scope.keyLookup);
+                        store.writeLod1QuadrantUnbounded(
+                                rx, rz, qMerged, page.collectQuadrantBeacons(rx, rz), scope.keyLookup);
                     }
                 }
                 if (!lod1OnlyExitMode) {
@@ -810,7 +814,8 @@ final class VclodPyramidPageFlusher {
                         clearEmptySuperNodePagesSync(store, page.pageX, page.pageZ, scope.keyLookup);
                     } else {
                         store.rollupParentsFromLod1Unbounded(
-                                page.pageX, page.pageZ, pageLod1, scope.keyLookup, closing::get);
+                                page.pageX, page.pageZ, pageLod1, page.collectPageBeacons(),
+                                scope.keyLookup, closing::get);
                     }
                 }
             } else {
@@ -821,7 +826,8 @@ final class VclodPyramidPageFlusher {
                     }
                     List<VclodV5Codec.PageNodeEntry> merged =
                             mergeWithExistingOnDiskPage(store, scope, lod, page.pageX, page.pageZ, byLod[lod]);
-                    store.writePageUnbounded(lod, page.pageX, page.pageZ, merged, scope.keyLookup);
+                    store.writePageUnbounded(
+                            lod, page.pageX, page.pageZ, merged, page.collectPageBeacons(), scope.keyLookup);
                 }
             }
             return true;

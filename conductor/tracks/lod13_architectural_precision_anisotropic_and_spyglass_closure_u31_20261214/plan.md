@@ -54,7 +54,7 @@
 
 ---
 
-## Phase 4: 6-Cardinal `LOD 1`, Volumetric Rollup, `2:1` Skirts, Bounded `fine1m` & TLSF-Legal `P0` Glass (`FR-3.1..3.3`, `FR-4.3`)
+## Phase 4: 6-Cardinal `LOD 1`, Volumetric Rollup, `2:1` Skirts, Bounded `fine1m` & TLSF-Legal `P0` Glass (`FR-3.1..3.3`, `FR-4.3`) [checkpoint: ca890ceb]
 
 - [x] **Task: Upgrade `LOD 1` `MacroCellGridSoa` / `MacroCellAggregator` / `MacroSectionMesher` to 6-Cardinal `faceMat6`**
   - Add failing L0 tests verifying 6-cardinal directional material isolation (`±X, ±Y, ±Z` outermost-slice winners via `BlockStateDescriptorTable.faceMat6` / `faceTintMask6`) on thin directional roofs/walls/facades across `LOD 1`.

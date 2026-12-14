@@ -416,6 +416,9 @@ public final class ProbeCommand {
             executedScenes.add("unloadedFrontier");
             sceneEntries.add("\"unloadedFrontier\":" + ok);
             allOk &= ok;
+            // Restore player spawn near origin so level.dat is not stranded at 2500.5 for subsequent e2a-live runs.
+            setPoseOnly(http, port, 0.5, 118.0, 0.5, 15.0, 16.0, false);
+            CliSupport.awaitPoseDrain(http, port, 5_000L);
         } else {
             skippedScenes.add("unloadedFrontier");
         }

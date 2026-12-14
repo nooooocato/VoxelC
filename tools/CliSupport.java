@@ -126,6 +126,8 @@ public final class CliSupport {
                 String st = res.body();
                 if (res.statusCode() == 200 && st != null
                         && !st.contains("\"arenaPaused\":true")
+                        && !st.contains("\"horizonNearPending\":true")
+                        && VoxelCDebugCli.extractInt(st, "horizonHoleCount", 1) == 0
                         && VoxelCDebugCli.extractInt(st, "terrainPendingCount", 1) == 0
                         && VoxelCDebugCli.extractInt(st, "terrainPendingUploadCount", 0) == 0
                         && VoxelCDebugCli.extractInt(st, "steadyFrames", 0) >= 2) {

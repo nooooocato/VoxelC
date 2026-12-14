@@ -1119,4 +1119,41 @@ final class VclodRegionDiskCacheTest {
                     "Advancing uvEpoch must trigger fresh re-packing with the updated material UV lookup");
         }
     }
+
+    @Test
+    void backpressureFlushFencesCoarseningAndReflushesConcurrentSiblingQuadrantWithoutDropping(@TempDir Path tempDir)
+            throws Exception {
+        int[] quads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
+        int[] pal = {0xFFFFFFFF};
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            // Stage 130 distinct dirty regions starting with page (0,0)'s quadrant (0,0) as oldest.
+            for (int r = 0; r < 130; r++) {
+                long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, 1);
+                cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
+                        1_000L + r * 1_000L);
+            }
+            // Immediately dirty sibling quadrant (0, 1) inside page (0,0) while page (0,0) backpressure flush may be in-flight,
+            // plus push more regions to trigger backpressure again on page (0,0)!
+            long siblingKey = VclodCodec.packV4SectionKey(1, 4, 9); // rx=0, rz=1 -> same page (0,0)
+            cache.putEntry(new VclodCodec.RegionEntry(siblingKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
+                    500L); // older timestamp so backpressure picks page (0,0) again!
+            for (int r = 130; r < 145; r++) {
+                long k = VclodCodec.packV4SectionKey(r * 8 + 1, 4, 1);
+                cache.putEntry(new VclodCodec.RegionEntry(k, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal),
+                        1_000L + r * 1_000L);
+            }
+            cache.flushAllSync();
+            assertFalse(cache.isRegionDirty(0, 0));
+            assertFalse(cache.isRegionDirty(0, 1));
+            assertFalse(cache.isPageRollupPending(0, 0));
+            assertTrue(cache.isQuadrantRolledUpOnDisk(0, 0), "Oldest quadrant (0,0) must be persisted & rolled up");
+            assertTrue(cache.isQuadrantRolledUpOnDisk(0, 1),
+                    "Concurrent sibling quadrant (0,1) must NEVER be dropped during backpressure re-flush");
+        }
+        // Reopen cold from disk and verify BOTH quadrants (0,0) and (0,1) survived on disk!
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            assertFalse(reopened.loadRegion(0, 0).isEmpty(), "Quadrant (0,0) must exist on disk after reopen");
+            assertFalse(reopened.loadRegion(0, 1).isEmpty(), "Sibling quadrant (0,1) must exist on disk after reopen");
+        }
+    }
 }

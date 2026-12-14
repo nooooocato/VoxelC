@@ -57,7 +57,9 @@ final class VclodRegionScopeState {
             new ConcurrentHashMap<>();
     final Set<Long> superNodeLoadsInFlight = ConcurrentHashMap.newKeySet();
     final Set<Long> dirtyRegionKeys = ConcurrentHashMap.newKeySet();
+    final Set<Long> backpressureQueuedRegionKeys = ConcurrentHashMap.newKeySet();
     final Set<Long> backpressurePagesInFlight = ConcurrentHashMap.newKeySet();
+    final Set<Long> backpressureReflushPages = ConcurrentHashMap.newKeySet();
     final Set<Long> rollupBackfillAttemptedPages = ConcurrentHashMap.newKeySet();
     final Set<Long> pendingParentRollupPages = ConcurrentHashMap.newKeySet();
 

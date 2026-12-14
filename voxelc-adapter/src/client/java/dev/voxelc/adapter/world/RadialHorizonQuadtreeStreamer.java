@@ -894,8 +894,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     && maxActiveLod >= 2
                     && !overlapsLod0(tile)
                     && !QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)
-                    && !diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1)
-                    && !diskCache.isPageRollupPending(tile.pageX, tile.pageZ)
+                    && diskCache.isQuadrantRolledUpOnDisk(tile.tx >> 1, tile.tz >> 1)
                     && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
                 out.add(new TileCandidate(tile, distSq, false));
             }
@@ -917,6 +916,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 && !overlapsLod0(tile)
                 && !diskCache.hasDirtyRegionInPage(tile.pageX, tile.pageZ)
                 && !diskCache.isPageRollupPending(tile.pageX, tile.pageZ)
+                && hasAllResidentChildQuadrantsRolledUp(tile, diskCache)
                 && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
             double baseR = tile.level == 4 ? r3 : r2;
             double hyst = (resizeCoarsenActive || tile.zoomBoosted) ? 0.0 : COARSEN_HYSTERESIS_METERS;
@@ -971,8 +971,8 @@ public final class RadialHorizonQuadtreeStreamer {
         }
 
         // Coverage Conservation Invariant: never wipe resident finer terrain into an empty hole when the
-        // on-disk parent super-node page is stale/partial and lacks this tile's rolled-up geometry.
-        if (retireKeys.length > 0 && parentPayloads.isEmpty()) {
+        // on-disk parent super-node page is stale/partial or lacks any resident child quadrant's rolled-up geometry.
+        if (retireKeys.length > 0 && (parentPayloads.isEmpty() || !hasAllResidentChildQuadrantsRolledUp(tile, diskCache))) {
             return -1L;
         }
 
@@ -997,6 +997,25 @@ public final class RadialHorizonQuadtreeStreamer {
             tile.residentNodeKeys = EMPTY_LONGS;
         }
         return res.stagingBytesUsed();
+    }
+
+    private static boolean hasAllResidentChildQuadrantsRolledUp(
+            QuadtreeTileNode tile, VclodRegionDiskCache diskCache) {
+        if (tile.level == 2) {
+            return diskCache.isQuadrantRolledUpOnDisk(tile.tx >> 1, tile.tz >> 1);
+        }
+        if (tile.level == 3) {
+            return diskCache.isQuadrantRolledUpOnDisk(tile.tx, tile.tz);
+        }
+        if (tile.level == 4 && tile.children != null) {
+            for (QuadtreeTileNode c : tile.children) {
+                if (c != null && c.state == TileState.RESIDENT_SUPER && c.residentNodeKeys.length > 0
+                        && !diskCache.isQuadrantRolledUpOnDisk(c.tx, c.tz)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private void collectRefineCandidates(

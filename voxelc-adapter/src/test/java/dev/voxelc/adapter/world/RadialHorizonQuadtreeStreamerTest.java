@@ -1003,4 +1003,67 @@ final class RadialHorizonQuadtreeStreamerTest {
                     "Disabling lookAheadChunks (0) must disable velocity corridor prefetch");
         }
     }
+
+    @Test
+    void coarseningPastR3NeverWipesUnrolledResidentQuadrantWhenSiblingQuadrantIsPersisted(@TempDir Path tempDir)
+            throws Exception {
+        // 1) Persist ONLY west quadrant (0,0) [cx=0..7, cz=0..7] -> page (0,0) has NON-EMPTY LOD 2/3/4 on disk!
+        try (VclodRegionDiskCache prebaker = new VclodRegionDiskCache(tempDir)) {
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    prebaker.putEntry(simpleLod1Entry(cx, 4, cz), 1L);
+                }
+            }
+            prebaker.flushAllSync();
+        }
+
+        // 2) Reopen, probe page (0,0) so unbaked east quadrant (1,0) clears knownPersistedRegionKeys,
+        //    then archive newly flown pure-RAM LOD 1 in quadrant (1,0) [cx=8..15, cz=0..7].
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.requestAsyncLod1RegionLoad(0, 0);
+            waitForAsyncLoads(cache);
+            assertTrue(cache.hasPersistedRegion(0, 0));
+            assertFalse(cache.hasPersistedRegion(1, 0), "Unbaked east quadrant must not claim disk persistence");
+
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 8; cx < 16; cx++) {
+                    cache.putEntry(simpleLod1Entry(cx, 4, cz), 100L);
+                }
+            }
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 160.0f, 320.0f, 480.0f, 2048.0f};
+            long frame = 1L;
+            // Refine both quadrants (0,0) and (1,0) inside R_1.
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        128.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 0, 15, 0, 7, 8, "Both west and east quadrants resident before flight");
+
+            // 3) Fly backward WAY past R_3 + 32 m (camX=1100 m -> dist > 844 m > 512 m) while east quadrant (1,0)
+            //    has NOT yet been rolled up to on-disk LOD 4!
+            //    West quadrant (0,0) may coarsen to LOD 3, but page (0,0) MUST NOT collapse into stale LOD 4 and wipe (1,0)!
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        1100.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 0, 15, 0, 7, 8,
+                    "Flying past R_3 must NEVER collapse into partial LOD 4 and wipe unrolled east quadrant");
+
+            // 4) Flush & roll up east quadrant -> now page (0,0) cleanly coarsens to LOD 4 with 100% coverage!
+            cache.flushAllSync();
+            for (int step = 0; step < 30; step++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        1100.0, 64.0, 4, 96, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertExactSingleCoverage(arena, 0, 15, 0, 7, 8,
+                    "After full rollup, page (0,0) must merge cleanly to LOD 4 with zero holes");
+            assertTrue(countNodesAtShift(arena, 4) > 0, "Fully rolled-up page must converge to LOD 4 past R_3");
+        }
+    }
 }

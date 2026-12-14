@@ -557,24 +557,17 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             if (pageSiblings.isEmpty()) {
                 pageSiblings.add(oldestReg);
             }
+            long bpPageKey = packRegionKey(oldestPx, oldestPz);
+            // Fence parent coarsening BEFORE removing from dirtyRegionKeys so the Render Thread never
+            // observes a clean/unrolled gap while backpressure flushes sit in the writer queue!
+            scope.pendingParentRollupPages.add(bpPageKey);
             for (RegionRamState sib : pageSiblings) {
+                scope.backpressureQueuedRegionKeys.add(sib.regionKey);
                 scope.dirtyRegionKeys.remove(sib.regionKey);
             }
-            long bpPageKey = packRegionKey(oldestPx, oldestPz);
-            boolean queued = !closing.get()
-                    && scope.backpressurePagesInFlight.add(bpPageKey)
-                    && ioWorker.submitFlush(() -> {
-                        try {
-                            pageFlusher.flushPageGroupToPyramid(scope, oldestPx, oldestPz, pageSiblings, false, false);
-                        } finally {
-                            scope.backpressurePagesInFlight.remove(bpPageKey);
-                        }
-                    });
-            if (queued || (!closing.get() && scope.backpressurePagesInFlight.contains(bpPageKey))) {
-                backpressureFlushedRegions.addAndGet(pageSiblings.size());
-            } else {
-                scope.backpressurePagesInFlight.remove(bpPageKey);
+            if (closing.get()) {
                 for (RegionRamState sib : pageSiblings) {
+                    scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
                     synchronized (sib.stateLock) {
                         sib.dirty = false;
                         sib.estimatedDirtyBytes = 0;
@@ -582,6 +575,98 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                     scope.regions.remove(sib.regionKey, sib);
                 }
                 evictedDirtyRegions.addAndGet(pageSiblings.size());
+                continue;
+            }
+            if (scope.backpressurePagesInFlight.add(bpPageKey)) {
+                if (submitBackpressurePageFlush(scope, oldestPx, oldestPz, bpPageKey, pageSiblings)) {
+                    backpressureFlushedRegions.addAndGet(pageSiblings.size());
+                } else {
+                    scope.backpressurePagesInFlight.remove(bpPageKey);
+                    for (RegionRamState sib : pageSiblings) {
+                        scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
+                        synchronized (sib.stateLock) {
+                            sib.dirty = false;
+                            sib.estimatedDirtyBytes = 0;
+                        }
+                        scope.regions.remove(sib.regionKey, sib);
+                    }
+                    evictedDirtyRegions.addAndGet(pageSiblings.size());
+                }
+            } else {
+                // Page already has a backpressure flush in flight: mark for guaranteed follow-up
+                // re-flush when the current flush finishes so newly dirty sibling quadrants are NEVER lost!
+                scope.backpressureReflushPages.add(bpPageKey);
+                backpressureFlushedRegions.addAndGet(pageSiblings.size());
+            }
+        }
+    }
+
+    private boolean submitBackpressurePageFlush(
+            VclodRegionScopeState scope,
+            int pageX,
+            int pageZ,
+            long bpPageKey,
+            List<RegionRamState> pageSiblings) {
+        return ioWorker.submitFlush(() -> {
+            try {
+                pageFlusher.flushPageGroupToPyramid(scope, pageX, pageZ, pageSiblings, false, false);
+            } finally {
+                for (RegionRamState sib : pageSiblings) {
+                    synchronized (sib.stateLock) {
+                        if (!sib.dirty) {
+                            scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
+                        }
+                    }
+                }
+                boolean needsReflush = scope.backpressureReflushPages.remove(bpPageKey) && !closing.get();
+                List<RegionRamState> followUp = needsReflush
+                        ? collectAllDirtySiblingsInPage(scope, pageX, pageZ)
+                        : List.of();
+                if (!followUp.isEmpty()) {
+                    scope.pendingParentRollupPages.add(bpPageKey);
+                    for (RegionRamState sib : followUp) {
+                        scope.backpressureQueuedRegionKeys.add(sib.regionKey);
+                        scope.dirtyRegionKeys.remove(sib.regionKey);
+                    }
+                    if (!submitBackpressurePageFlush(scope, pageX, pageZ, bpPageKey, followUp)) {
+                        scope.backpressurePagesInFlight.remove(bpPageKey);
+                    }
+                } else {
+                    scope.backpressurePagesInFlight.remove(bpPageKey);
+                    // Clean up any queued keys whose regions were already flushed by another path.
+                    clearCleanQueuedSiblingsInPage(scope, pageX, pageZ);
+                }
+            }
+        });
+    }
+
+    private static List<RegionRamState> collectAllDirtySiblingsInPage(
+            VclodRegionScopeState scope, int pageX, int pageZ) {
+        List<RegionRamState> out = new ArrayList<>(4);
+        int baseRx = pageX << 1;
+        int baseRz = pageZ << 1;
+        for (int dz = 0; dz < 2; dz++) {
+            for (int dx = 0; dx < 2; dx++) {
+                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
+                RegionRamState reg = scope.regions.get(rKey);
+                if (reg != null && reg.dirty) {
+                    out.add(reg);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void clearCleanQueuedSiblingsInPage(VclodRegionScopeState scope, int pageX, int pageZ) {
+        int baseRx = pageX << 1;
+        int baseRz = pageZ << 1;
+        for (int dz = 0; dz < 2; dz++) {
+            for (int dx = 0; dx < 2; dx++) {
+                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
+                RegionRamState reg = scope.regions.get(rKey);
+                if (reg == null || !reg.dirty) {
+                    scope.backpressureQueuedRegionKeys.remove(rKey);
+                }
             }
         }
     }
@@ -637,23 +722,37 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return activeScope.knownRegionKeys.contains(packRegionKey(regionX, regionZ));
     }
 
-    /** Wait-free O(1) check whether {@code 8×8} region {@code (regionX, regionZ)} has unflushed dirty data in RAM. */
+    /** Wait-free O(1) check whether {@code 8×8} region {@code (regionX, regionZ)} has unflushed dirty data in RAM or backpressure queue. */
     public boolean isRegionDirty(int regionX, int regionZ) {
-        return activeScope.dirtyRegionKeys.contains(packRegionKey(regionX, regionZ));
+        long rKey = packRegionKey(regionX, regionZ);
+        VclodRegionScopeState scope = this.activeScope;
+        return scope.dirtyRegionKeys.contains(rKey) || scope.backpressureQueuedRegionKeys.contains(rKey);
     }
 
-    /** Wait-free O(1) check whether any {@code 8×8} quadrant inside {@code 256 m} page {@code (pageX, pageZ)} is dirty in RAM. */
+    /** Wait-free O(1) check whether any {@code 8×8} quadrant inside {@code 256 m} page {@code (pageX, pageZ)} is dirty in RAM or queued. */
     public boolean hasDirtyRegionInPage(int pageX, int pageZ) {
         VclodRegionScopeState scope = this.activeScope;
-        if (scope.dirtyRegionKeys.isEmpty()) {
+        if (scope.dirtyRegionKeys.isEmpty() && scope.backpressureQueuedRegionKeys.isEmpty()) {
             return false;
         }
         int baseRx = pageX << 1;
         int baseRz = pageZ << 1;
-        return scope.dirtyRegionKeys.contains(packRegionKey(baseRx, baseRz))
-                || scope.dirtyRegionKeys.contains(packRegionKey(baseRx + 1, baseRz))
-                || scope.dirtyRegionKeys.contains(packRegionKey(baseRx, baseRz + 1))
-                || scope.dirtyRegionKeys.contains(packRegionKey(baseRx + 1, baseRz + 1));
+        for (int dz = 0; dz < 2; dz++) {
+            for (int dx = 0; dx < 2; dx++) {
+                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
+                if (scope.dirtyRegionKeys.contains(rKey) || scope.backpressureQueuedRegionKeys.contains(rKey)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Wait-free O(1) check whether {@code 8×8} quadrant {@code (regionX, regionZ)} is persisted AND rolled up on disk. */
+    public boolean isQuadrantRolledUpOnDisk(int regionX, int regionZ) {
+        return hasPersistedRegion(regionX, regionZ)
+                && !isRegionDirty(regionX, regionZ)
+                && !isPageRollupPending(regionX >> 1, regionZ >> 1);
     }
 
     /** Wait-free O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} has an incomplete {@code LOD 2..4} parent rollup. */

@@ -192,15 +192,8 @@ final class VclodPyramidPageFlusher {
 
     static Map<Long, List<RegionRamState>> groupDirtyRegionsByPage(VclodRegionScopeState scope) {
         Map<Long, List<RegionRamState>> byPage = new LinkedHashMap<>();
-        for (Long rKey : scope.dirtyRegionKeys) {
-            RegionRamState reg = scope.regions.get(rKey);
-            if (reg == null || !reg.dirty) {
-                scope.dirtyRegionKeys.remove(rKey);
-                continue;
-            }
-            long pageCoordKey = VclodRegionDiskCache.packRegionKey(reg.regionX >> 1, reg.regionZ >> 1);
-            byPage.computeIfAbsent(pageCoordKey, _ -> new ArrayList<>(4)).add(reg);
-        }
+        collectDirtyKeySetIntoPageMap(scope, scope.dirtyRegionKeys, byPage);
+        collectDirtyKeySetIntoPageMap(scope, scope.backpressureQueuedRegionKeys, byPage);
         for (List<RegionRamState> list : byPage.values()) {
             if (list.size() > 1) {
                 list.sort(Comparator.comparingInt((RegionRamState r) -> r.regionX)
@@ -208,6 +201,24 @@ final class VclodPyramidPageFlusher {
             }
         }
         return byPage;
+    }
+
+    private static void collectDirtyKeySetIntoPageMap(
+            VclodRegionScopeState scope,
+            java.util.Set<Long> keySet,
+            Map<Long, List<RegionRamState>> byPage) {
+        for (Long rKey : keySet) {
+            RegionRamState reg = scope.regions.get(rKey);
+            if (reg == null || !reg.dirty) {
+                keySet.remove(rKey);
+                continue;
+            }
+            long pageCoordKey = VclodRegionDiskCache.packRegionKey(reg.regionX >> 1, reg.regionZ >> 1);
+            List<RegionRamState> list = byPage.computeIfAbsent(pageCoordKey, _ -> new ArrayList<>(4));
+            if (!list.contains(reg)) {
+                list.add(reg);
+            }
+        }
     }
 
     boolean hasAnyDuePage(VclodRegionScopeState scope, long nowNanos, long asyncPartialQuietSettleNanos) {
@@ -526,7 +537,7 @@ final class VclodPyramidPageFlusher {
         } else if (skippedDelta > 0L) {
             skippedUnchangedWrites.incrementAndGet();
         }
-        if (clearPendingRollup) {
+        if (clearPendingRollup && !scope.backpressureReflushPages.contains(pageCoord)) {
             scope.pendingParentRollupPages.remove(pageCoord);
         }
         for (int i = 0; i < activeSiblings.size(); i++) {
@@ -548,6 +559,7 @@ final class VclodPyramidPageFlusher {
                 reg.dirtyLodMask = 0;
                 reg.estimatedDirtyBytes = 0;
                 scope.dirtyRegionKeys.remove(reg.regionKey);
+                scope.backpressureQueuedRegionKeys.remove(reg.regionKey);
             }
         }
     }

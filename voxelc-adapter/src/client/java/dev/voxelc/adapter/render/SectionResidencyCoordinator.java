@@ -209,16 +209,16 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     int evictPressureIfPaused(
             long frameIndex, float[] frustumPlanes, double camX, double camY, double camZ) {
-        if (arena == null || closed || !arena.isAdmissionPaused()) {
+        if (arena == null || closed || !arena.needsProactivePressureRelief()) {
             return 0;
         }
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
-        return arena.evictPressureVictims(
+        return arena.evictPressureVictimsByNode(
                 frameIndex,
                 512,
-                (sx, sy, sz) -> frustumPlanes != null && SectionFrustumCuller.intersectsSection(
-                        frustumPlanes, sx, sy, sz, camX, camY, camZ),
+                nk -> frustumPlanes != null && SectionFrustumCuller.intersectsNode(
+                        frustumPlanes, nk, camX, camY, camZ),
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
     }
 
@@ -359,15 +359,15 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int maxLod0Dist = liveRdChunks > 0
                 ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
                 : retentionDist;
-        int evicted = arena.evictOutOfRetentionWithGrace(
+        int evicted = arena.evictOutOfRetentionWithGraceByNode(
                 retentionDist,
                 retentionDist,
                 retentionDist,
                 maxLod0Dist,
                 frameIndex,
                 VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                (sx, sy, sz) -> SectionFrustumCuller.intersectsSection(
-                        frustumPlanes, sx, sy, sz, camX, camY, camZ),
+                nk -> frustumPlanes != null && SectionFrustumCuller.intersectsNode(
+                        frustumPlanes, nk, camX, camY, camZ),
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
         if (evicted > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();

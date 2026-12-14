@@ -143,6 +143,21 @@ public final class MacroCard16 {
     public static int unpackDepthBias2(int w3) { return (w3 >>> 18) & 0x3; }
     public static boolean unpackEmissive(int w3) { return (w3 & (1 << 20)) != 0; }
     public static boolean unpackLattice(int w3) { return (w3 & (1 << 21)) != 0; }
+    /** Unpacks the full 16-bit in-memory runtime {@code materialId} ({@code w1[27:16] | (w3[27:24] << 12)}). */
+    public static int unpackRuntimeMatId16(int w1, int w3) {
+        return unpackRegionMatIdx12(w1) | (((w3 >>> 24) & 0xF) << 12);
+    }
+
+    /** Packs upper 4 bits of an in-memory 16-bit runtime {@code materialId} into {@code w3[27:24]} ({@code rsv8}). */
+    public static int packRuntimeMatHi4(int w3, int runtimeMatId) {
+        return (w3 & 0xF0FF_FFFF) | (((runtimeMatId >>> 12) & 0xF) << 24);
+    }
+
+    /** Clears in-memory runtime material high bits {@code w3[27:24]} before writing canonical {@code .vclod} v5 bytes. */
+    public static int clearRuntimeMatHi4(int w3) {
+        return w3 & 0xF0FF_FFFF;
+    }
+
     public static int unpackAlphaMode2(int w3) { return (w3 >>> 22) & 0x3; }
 
     /** Encodes survival distance {@code dMaxMeters} into {@code dSurv8} via {@code exp2(code * 0.0625)} ({@code 0 = always keep}). */
@@ -513,7 +528,8 @@ public final class MacroCard16 {
             int w0 = cards4[base];
             int w1 = cards4[base + 1];
             int w2 = cards4[base + 2];
-            int runtimeMat = unpackRegionMatIdx12(w1);
+            int w3 = cards4[base + 3];
+            int runtimeMat = unpackRuntimeMatId16(w1, w3);
             if (runtimeMat <= 0) {
                 continue;
             }
@@ -564,7 +580,7 @@ public final class MacroCard16 {
             int w1 = cards4[base + 1];
             int w2 = cards4[base + 2];
             int w3 = cards4[base + 3];
-            expandCardToGeneralQuadBuffer(w0, w1, w2, w3, unpackRegionMatIdx12(w1), uvLookup, uvScratch, dst);
+            expandCardToGeneralQuadBuffer(w0, w1, w2, w3, unpackRuntimeMatId16(w1, w3), uvLookup, uvScratch, dst);
         }
         return new ExpandedGeneralBytes(outBytes, validCount, hasTranslucent);
     }

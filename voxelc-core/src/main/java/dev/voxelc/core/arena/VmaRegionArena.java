@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.IntUnaryOperator;
+import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
@@ -1087,6 +1088,18 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 && tracker.isGpuOccluded(primarySlot, frameIndex, GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES);
     }
 
+    /** Returns {@code true} when admission is paused ({@code >= 85%}) OR proactive {@code >= 72%} Stream-1 strip applies. */
+    public boolean needsProactivePressureRelief() {
+        return isAdmissionPaused()
+                || (poolUtilization(EvictionPoolKind.GENERAL_QUADS) >= STREAM1_STRIP_TRIGGER_UTIL
+                        && tracker.lod12GeneralQuads() > 0);
+    }
+
+    /** Clears the Stream-1-stripped flag on {@code slot} when a tile rehydrates cleanly with zero cards. */
+    public void clearStream1StrippedFlag(int slot) {
+        tracker.clearStream1StrippedFlag(slot);
+    }
+
     /**
      * Performs in-place Stream-1-only stripping on {@code LOD >= 1} sections in strict 5-tier order
      * ({@code Out-of-Frustum LOD2 -> Out-of-Frustum LOD1 -> GPU-Occluded -> In-Frustum LOD2 -> In-Frustum LOD1}),
@@ -1100,13 +1113,34 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int pinnedCount,
             SectionCoordPredicate inFrustumFn,
             SectionCoordToInt chebyshevDistFn) {
+        LongPredicate nodeFrustum = inFrustumFn != null
+                ? nk -> inFrustumFn.test(
+                        PackedNodeKey.originSectionX(nk),
+                        PackedNodeKey.originSectionY(nk),
+                        PackedNodeKey.originSectionZ(nk))
+                : null;
+        return stripLodGeneralQuadsInPlace(
+                targetQuads, immediateReclaim, protectedKey, -1, pinnedNodeKeys, pinnedCount,
+                nodeFrustum, chebyshevDistFn);
+    }
+
+    /** Node-aware overload testing full {@code 16 << nodeShift} super-node AABBs against the frustum. */
+    public int stripLodGeneralQuadsInPlace(
+            int targetQuads,
+            boolean immediateReclaim,
+            SectionKey protectedKey,
+            int protectedShift,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            LongPredicate inFrustumNodeFn,
+            SectionCoordToInt chebyshevDistFn) {
         if (targetQuads <= 0 || tracker.lod12GeneralQuads() <= 0) {
             return 0;
         }
         int picked = tracker.selectLodGeneralStripVictims(
-                protectedKey, pinnedNodeKeys, pinnedCount, currentFrameIndex,
+                protectedKey, protectedShift, pinnedNodeKeys, pinnedCount, currentFrameIndex,
                 gpuVisibilityFeedbackActive, GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES,
-                inFrustumFn, chebyshevDistFn, clockVictimScratch);
+                inFrustumNodeFn, chebyshevDistFn, clockVictimScratch);
         int strippedSections = 0;
         long reclaimedQuads = 0L;
         for (int i = 0; i < picked && reclaimedQuads < targetQuads; i++) {
@@ -1132,10 +1166,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
             tracker.clearGeneralQuadsInPlace(slot, strippedMeta);
             logicalGeneralQuads = Math.max(0, logicalGeneralQuads - oldGenCount);
-            int sx = tracker.sectionX(slot);
-            int sy = tracker.sectionY(slot);
-            int sz = tracker.sectionZ(slot);
-            boolean inFrustum = inFrustumFn != null && inFrustumFn.test(sx, sy, sz);
+            long nk = tracker.nodeKeyAtSlot(slot);
+            boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
             boolean coldOutOfFrustum = !inFrustum
                     && (currentFrameIndex - tracker.slotLastUsedFrame(slot)) >= HOT_SECTION_PROTECTION_FRAMES;
             if (immediateReclaim && coldOutOfFrustum) {
@@ -1349,13 +1381,28 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int maxVictimSections,
             SectionCoordPredicate inFrustumFn,
             SectionCoordToInt chebyshevDistFn) {
+        LongPredicate nodeFrustum = inFrustumFn != null
+                ? nk -> inFrustumFn.test(
+                        PackedNodeKey.originSectionX(nk),
+                        PackedNodeKey.originSectionY(nk),
+                        PackedNodeKey.originSectionZ(nk))
+                : nk -> false;
+        return evictPressureVictimsByNode(frameIndex, maxVictimSections, nodeFrustum, chebyshevDistFn);
+    }
+
+    /** Node-aware zero-allocation pressure eviction testing full {@code 16 << nodeShift} super-node AABBs. */
+    public int evictPressureVictimsByNode(
+            long frameIndex,
+            int maxVictimSections,
+            LongPredicate inFrustumNodeFn,
+            SectionCoordToInt chebyshevDistFn) {
         if (frameIndex > currentFrameIndex) {
             currentFrameIndex = frameIndex;
         }
         if (maxVictimSections <= 0) {
             return 0;
         }
-        SectionCoordPredicate safeFrustum = inFrustumFn != null ? inFrustumFn : (_, _, _) -> false;
+        LongPredicate safeFrustum = inFrustumNodeFn != null ? inFrustumNodeFn : nk -> false;
         SectionCoordToInt safeDist = chebyshevDistFn != null ? chebyshevDistFn : (_, _, _) -> 0;
         // FR-2b.3: At GENERAL_QUADS >= 72%, run in-place Stream-1-only strip across LOD >= 1
         // strictly BEFORE Tier 2-3 (out-of-frustum LOD 0) eviction and BEFORE admission pauses!
@@ -1365,7 +1412,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int stripTarget = Math.max(1, (int) Math.ceil(
                     (poolUtilization(EvictionPoolKind.GENERAL_QUADS) - STREAM1_REHYDRATE_LOW_WATER) * genCap));
             int stripped = stripLodGeneralQuadsInPlace(
-                    stripTarget, false, null, null, 0, safeFrustum, safeDist);
+                    stripTarget, false, null, -1, null, 0, safeFrustum, safeDist);
             if (stripped > 0 && !isAdmissionPaused()) {
                 return stripped;
             }
@@ -1384,9 +1431,12 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             return 0;
         }
         IntUnaryOperator contrib = contributionFnForPool(targetPool);
-        SectionCoordPredicate allowInFrustum = (_, _, _) -> false;
-        SectionCoordPredicate nearGuardOrInFrustum = (sx, sy, sz) ->
-                safeFrustum.test(sx, sy, sz) || safeDist.applyAsInt(sx, sy, sz) <= 12;
+        LongPredicate allowInFrustum = nk -> false;
+        LongPredicate nearGuardOrInFrustum = nk -> safeFrustum.test(nk)
+                || safeDist.applyAsInt(
+                        PackedNodeKey.originSectionX(nk),
+                        PackedNodeKey.originSectionY(nk),
+                        PackedNodeKey.originSectionZ(nk)) <= 12;
 
         // Progressive multi-tier fill (subtracts pending N+3 deferred units instead of blacking out,
         // prioritizes Out-of-Frustum -> In-Frustum GPU-Occluded -> Visible LOD >= 1, and strictly
@@ -1400,7 +1450,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         //   Tier 6: in-frustum,     visible LOD >= 1, any age
         //   Tier 7: out-of-frustum, near LOD 0 (dist <= 12), cold
         //   Tier 8: out-of-frustum, near LOD 0 (dist <= 12), any age
-        SectionCoordPredicate nearChamberGuard = (sx, sy, sz) -> safeDist.applyAsInt(sx, sy, sz) <= 2;
+        LongPredicate nearChamberGuard = nk -> safeDist.applyAsInt(
+                PackedNodeKey.originSectionX(nk),
+                PackedNodeKey.originSectionY(nk),
+                PackedNodeKey.originSectionZ(nk)) <= 2;
         int evicted = 0;
         long reclaimedUnits = 0L;
         for (int tier = 0; tier < 9 && evicted < maxVictimSections && reclaimedUnits < deficit; tier++) {
@@ -1410,7 +1463,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
             int tierLod = (tier <= 1 || tier == 4 || tier == 6) ? 1 : 0;
             long tierMinIdle = (tier == 0 || tier == 2 || tier == 7) ? HOT_SECTION_PROTECTION_FRAMES : 0L;
-            SectionCoordPredicate tierFrustum = switch (tier) {
+            LongPredicate tierFrustum = switch (tier) {
                 case 2, 3 -> nearGuardOrInFrustum;
                 case 4, 6 -> allowInFrustum;
                 case 5 -> nearChamberGuard;
@@ -1419,7 +1472,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             while (evicted < maxVictimSections && reclaimedUnits < deficit) {
                 int remainingDeficit = (int) Math.min(Integer.MAX_VALUE, deficit - reclaimedUnits);
                 int picked = tracker.selectClockEvictionSlots(
-                        contrib, null, null, 0, tierLod, currentFrameIndex, tierMinIdle,
+                        contrib, null, -1, null, 0, tierLod, currentFrameIndex, tierMinIdle,
                         remainingDeficit, false, requireGpuOccluded,
                         GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES,
                         tierFrustum, safeDist, clockVictimScratch);
@@ -1723,6 +1776,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 EvictionReason.RETENTION_SWEEP);
     }
 
+    /** Zero-allocation node-aware retention eviction sweep testing full super-node AABBs. */
+    public int evictOutOfRetentionWithGraceByNode(
+            int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist, int maxLod0Dist,
+            long currentFrame, long outOfFrustumGraceFrames,
+            LongPredicate inFrustumNodeFn, SectionCoordToInt chebyshevDistFn) {
+        return evictCollectedSlots(tracker.collectOutOfRetentionWithGraceSlots(
+                maxFrustumDist, outOfFrustumRetentionDist, minRetentionFloorDist, maxLod0Dist,
+                currentFrame, outOfFrustumGraceFrames, inFrustumNodeFn, chebyshevDistFn),
+                EvictionReason.RETENTION_SWEEP);
+    }
+
     /** Zero-allocation primitive retention eviction sweep (avoids per-section {@link SectionKey} boxing). */
     public int evictOutOfRetentionWithGrace(
             int maxFrustumDist, int outOfFrustumRetentionDist, int minRetentionFloorDist, int maxLod0Dist,
@@ -1807,17 +1871,25 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private void resetInternal(boolean zeroGpuSectionMeta) {
         int[] maxSlotHolder = {-1};
         deferredFreeRing.drainAll(b -> {
-            voxelQuadAllocator.free(b.voxelOffset(), b.voxelCount());
-            generalQuadAllocator.free(b.generalOffset(), b.generalCount());
+            if (b.voxelCount() > 0) {
+                voxelQuadAllocator.free(b.voxelOffset(), b.voxelCount());
+            }
+            if (b.generalCount() > 0) {
+                generalQuadAllocator.free(b.generalOffset(), b.generalCount());
+            }
             releaseAllocatedAux(b.lightGridSlot(), b.biomePaletteSlot());
-            sectionSlotAllocator.freeOne(b.primarySlot());
-            if (b.primarySlot() > maxSlotHolder[0]) {
-                maxSlotHolder[0] = b.primarySlot();
+            if (b.primarySlot() >= 0) {
+                sectionSlotAllocator.freeOne(b.primarySlot());
+                if (b.primarySlot() > maxSlotHolder[0]) {
+                    maxSlotHolder[0] = b.primarySlot();
+                }
             }
             for (int cs : b.continuationSlots()) {
-                sectionSlotAllocator.freeOne(cs);
-                if (cs > maxSlotHolder[0]) {
-                    maxSlotHolder[0] = cs;
+                if (cs >= 0) {
+                    sectionSlotAllocator.freeOne(cs);
+                    if (cs > maxSlotHolder[0]) {
+                        maxSlotHolder[0] = cs;
+                    }
                 }
             }
         });

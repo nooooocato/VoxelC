@@ -446,4 +446,132 @@ final class VclodV5CodecTest {
         assertEquals(0, scratch.entryGeneralQuadCount(0),
                 "Decoded MacroCard16 whose MaterialKey resolves to 0 must be dropped instead of emitting missingno");
     }
+
+    @Test
+    void unresolvedNegativeMaterialIdMapsToZeroNot65535And16BitCardMatIdSurvivesRoundTrip() {
+        int highMat = 5000; // > 4095 (exceeds 12-bit page palette index)
+        QuadData q = new QuadData(0, 0, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, false, 12, false, 0, false, 0);
+        int cardW0 = MacroCard16.packW0(4, 4, 4, MacroCard16.ORIENT_DIAGONAL_A, MacroCard16.BIAS_NONE);
+        int cardW1 = MacroCard16.packW1(4, 16, highMat, dev.voxelc.core.layout.GeneralQuadLayout.LAYER_CUTOUT, true, true);
+        int cardW2 = MacroCard16.packW2(0xFFFFFF, 0xFF);
+        int cardW3 = MacroCard16.packRuntimeMatHi4(
+                MacroCard16.packW3(15, 0, 0, 0, 0, MacroCard16.PRIO_P2_BAMBOO_VINE, 0, false, false, 1), highMat);
+        VclodV5Codec.PageNodeEntry node = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 4, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
+                new int[]{q.packWord0(), q.packWord1()},
+                new int[]{cardW0, cardW1, cardW2, cardW3},
+                new int[]{0xFFFFFFFF});
+
+        VclodCodec.ReusableByteBuffer buf = new VclodCodec.ReusableByteBuffer(4096);
+        int rawLen = VclodV5Codec.encodeRawPage(List.of(node), VclodCodec.IDENTITY_KEY_LOOKUP, buf);
+        ByteBuffer rawDirect = ByteBuffer.allocateDirect(rawLen).order(ByteOrder.LITTLE_ENDIAN);
+        rawDirect.put(buf.array(), 0, rawLen).flip();
+
+        // 1. Negative resolver result (-1) must map to 0 (NEVER 65535 / 4095).
+        VclodV5Codec.OffHeapPageDecodeScratch negScratch = new VclodV5Codec.OffHeapPageDecodeScratch(4096, 4096);
+        VclodV5Codec.decodeRawPageIntoOffHeap(rawDirect, 0, rawLen, 1, _ -> -1, null, negScratch);
+        assertEquals(0, negScratch.entryGeneralQuadCount(0), "Unresolved (-1) card material must drop, not map to 4095");
+        int decodedW1 = negScratch.voxelQuadBuffer().getInt(4);
+        assertEquals(0, decodedW1 & 0xFFFF, "Unresolved (-1) voxel material must map to 0, not 65535");
+
+        // 2. High 16-bit runtime materialId (5000) must survive off-heap decode & 80B GeneralQuad expansion intact.
+        VclodV5Codec.OffHeapPageDecodeScratch hiScratch = new VclodV5Codec.OffHeapPageDecodeScratch(4096, 4096);
+        VclodV5Codec.decodeRawPageIntoOffHeap(
+                rawDirect, 0, rawLen, 1, VclodCodec.IDENTITY_ID_RESOLVER, null, hiScratch, false);
+        assertEquals(1, hiScratch.entryGeneralQuadCount(0));
+        int[] packedCard = new int[4];
+        ByteBuffer mcBuf = hiScratch.macroCardBuffer();
+        for (int i = 0; i < 4; i++) {
+            packedCard[i] = mcBuf.getInt(i * 4);
+        }
+        assertEquals(highMat, MacroCard16.unpackRuntimeMatId16(packedCard[1], packedCard[3]),
+                "MacroCard16 in-memory high bits must preserve runtime materialId >= 4096");
+        MacroCard16.ExpandedGeneralBytes expanded = MacroCard16.expandToPackedGeneralBytes(packedCard, 1, null);
+        assertEquals(1, expanded.generalQuadCount());
+        var gq = MacroCard16.readGeneralQuad(
+                ByteBuffer.wrap(expanded.generalQuads()).order(ByteOrder.LITTLE_ENDIAN), 0);
+        assertEquals(highMat, (gq.packedMeta() >>> 16) & 0xFFFF,
+                "Expanded 80B GeneralQuad must preserve full 16-bit materialId 5000");
+    }
+
+    @Test
+    void rollupLod2PreservesEmissiveBlk4AndSky4AndGuardsBuriedSolidCollapseWithSixNeighbors() {
+        // Build a LOD 1 node with night-lit emissive quad (sky4=2, blk4=14).
+        int nightLight = QuadData.packMacroFaceLight(2, 14);
+        int w0 = QuadData.packWord0Raw(0, 0, 0, 4, 4, QuadDirection.UP.dir(), nightLight, false);
+        int w1 = QuadData.packWord1Raw(10, false, false, 0, 3, 0);
+        VclodV5Codec.PageNodeEntry litChild = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(1, 0, 4, 0), (byte) 1, (byte) 0, (byte) nightLight,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 95,
+                new int[]{w0, w1}, new int[0], new int[]{0xFFFFFFFF});
+        List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(List.of(litChild), 2);
+        assertEquals(1, lod2.size());
+        int[] vq2 = lod2.get(0).packedVoxelQuads();
+        assertTrue(vq2.length >= 2);
+        assertEquals(14, QuadData.unpackMacroBlk4(vq2[0]), "LOD 2 rollup must preserve night blk4=14 emission");
+        assertEquals(2, QuadData.unpackMacroSky4(vq2[0]), "LOD 2 rollup must preserve sky4=2 darkness instead of 0xF0");
+
+        // Buried-solid check: single exposed 0xFF parent retains quads, while a 3x3x3-surrounded center collapses to 0.
+        List<VclodV5Codec.PageNodeEntry> singleFullKids = new java.util.ArrayList<>();
+        for (int oy = 0; oy < 2; oy++) {
+            for (int oz = 0; oz < 2; oz++) {
+                for (int ox = 0; ox < 2; ox++) {
+                    singleFullKids.add(new VclodV5Codec.PageNodeEntry(
+                            PackedNodeKey.fromSection(1, ox * 2, oy * 2, oz * 2),
+                            (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0, (short) 0, (short) 31,
+                            new int[]{w0, w1}, new int[0], new int[]{0xFFFFFFFF}));
+                }
+            }
+        }
+        List<VclodV5Codec.PageNodeEntry> exposed = VclodV5Codec.rollupLodLevel(singleFullKids, 2);
+        assertEquals(1, exposed.size());
+        assertEquals((byte) 0xFF, exposed.get(0).nodeFullOpaque8());
+        assertTrue(exposed.get(0).packedVoxelQuads().length > 0,
+                "Exposed 0xFF super-node without 6 opaque neighbors must retain its watertight hull");
+
+        // Center parent at (4, 4, 4) surrounded by 6 cardinal 0xFF parent neighbors collapses to 0 quads.
+        List<VclodV5Codec.PageNodeEntry> surroundedKids = new java.util.ArrayList<>();
+        int[][] parentOrigins = {{4, 4, 4}, {8, 4, 4}, {0, 4, 4}, {4, 8, 4}, {4, 0, 4}, {4, 4, 8}, {4, 4, 0}};
+        for (int[] po : parentOrigins) {
+            for (int oy = 0; oy < 2; oy++) {
+                for (int oz = 0; oz < 2; oz++) {
+                    for (int ox = 0; ox < 2; ox++) {
+                        surroundedKids.add(new VclodV5Codec.PageNodeEntry(
+                                PackedNodeKey.fromSection(1, po[0] + ox * 2, po[1] + oy * 2, po[2] + oz * 2),
+                                (byte) 1, (byte) 0xFF, (byte) 0x00, (short) 0, (short) 0, (short) 31,
+                                new int[]{w0, w1}, new int[0], new int[]{0xFFFFFFFF}));
+                    }
+                }
+            }
+        }
+        List<VclodV5Codec.PageNodeEntry> rolled = VclodV5Codec.rollupLodLevel(surroundedKids, 2);
+        long centerKey = PackedNodeKey.fromSection(2, 4, 4, 4);
+        VclodV5Codec.PageNodeEntry center = rolled.stream().filter(n -> n.nodeKey() == centerKey).findFirst().orElseThrow();
+        assertEquals(0, center.packedVoxelQuads().length,
+                "Buried 0xFF super-node with all 6 opaque cardinal neighbors must collapse to 0 quads");
+    }
+
+    @Test
+    void malformedVclodV5AndInboxHeadersRejectOversizedCountsWithoutOom() {
+        ByteBuffer badV5 = ByteBuffer.allocate(VclodV5Codec.HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        VclodV5Codec.writeHeader(badV5, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L, Integer.MAX_VALUE, 32, 0);
+        VclodV5Codec.PageHeader parsed = VclodV5Codec.parseAndValidateHeader(
+                badV5, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
+        assertEquals(VclodV5Codec.HeaderStatus.INVALID_HEADER, parsed.status(),
+                "Oversized entryCount exceeding rawLen / NODE_HEADER_BYTES must be rejected as INVALID_HEADER");
+
+        // Corrupt inbox batch with valid CRC32 over empty body but pageCount = Integer.MAX_VALUE.
+        byte[] badInbox = new byte[VclodInboxBatchCodec.HEADER_BYTES];
+        ByteBuffer ib = ByteBuffer.wrap(badInbox).order(ByteOrder.LITTLE_ENDIAN);
+        ib.putInt(0, VclodInboxBatchCodec.MAGIC);
+        ib.putShort(4, (short) VclodInboxBatchCodec.FORMAT_VERSION);
+        ib.putShort(6, (short) VclodV5Codec.CURRENT_GEOMETRY_EPOCH);
+        ib.putLong(8, 0L);
+        ib.putInt(16, Integer.MAX_VALUE);
+        ib.putInt(20, 0);
+        ib.putInt(24, 0); // CRC32 of 0-byte body is 0
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> VclodInboxBatchCodec.decode(badInbox, VclodV5Codec.CURRENT_GEOMETRY_EPOCH));
+    }
 }

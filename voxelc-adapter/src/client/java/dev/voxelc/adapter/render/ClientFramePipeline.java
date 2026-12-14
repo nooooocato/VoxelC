@@ -577,6 +577,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 int stableClipmapH = stabilizeClipmapViewportHeight(
                         Math.max(1, viewportHeight), nanoTimeSupplier.getAsLong());
                 frameContext.setClipmapViewportHeight(stableClipmapH);
+                frameContext.setClipmapRingAbsProjM11(ringAbsProjM11);
                 gpuSession.clipmapLodManager().updateFrame(
                         controller.config(),
                         stableClipmapH,

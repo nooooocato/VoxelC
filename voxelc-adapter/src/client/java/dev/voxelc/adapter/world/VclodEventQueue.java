@@ -9,6 +9,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 
@@ -21,61 +23,96 @@ final class VclodEventQueue {
     static final int MAX_RECENT_LOADED_QUEUE = 1024;
 
     private final ConcurrentLinkedQueue<Long> recentlyLoadedRegionKeys = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger loadedRegionSize = new AtomicInteger();
     private final ConcurrentLinkedQueue<Long> recentlyLoadedSuperNodePageKeys = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger loadedSuperNodeSize = new AtomicInteger();
     private final ConcurrentLinkedQueue<Long> recentlyUpdatedPyramidPageKeys = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger updatedPyramidSize = new AtomicInteger();
     private final Set<Long> recentlyUpdatedPyramidPageSet = ConcurrentHashMap.newKeySet();
     private final ConcurrentLinkedQueue<Long> recentlyArchivedLod1TileKeys = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger archivedLod1Size = new AtomicInteger();
     private final Set<Long> recentlyArchivedLod1TileSet = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean overflowed = new AtomicBoolean();
 
     void recordRegionLoaded(long regionKey) {
-        if (recentlyLoadedRegionKeys.size() < MAX_RECENT_LOADED_QUEUE) {
+        if (tryReserveSlot(loadedRegionSize)) {
             recentlyLoadedRegionKeys.add(regionKey);
         }
     }
 
     int drainRecentlyLoadedRegions(LongConsumer consumer) {
-        return drainSimpleQueue(recentlyLoadedRegionKeys, consumer);
+        return drainSimpleQueue(recentlyLoadedRegionKeys, loadedRegionSize, consumer);
     }
 
     void recordSuperNodePageLoaded(long packedPageKey) {
-        if (recentlyLoadedSuperNodePageKeys.size() < MAX_RECENT_LOADED_QUEUE) {
+        if (tryReserveSlot(loadedSuperNodeSize)) {
             recentlyLoadedSuperNodePageKeys.add(packedPageKey);
         }
     }
 
     int drainRecentlyLoadedSuperNodePages(LongConsumer consumer) {
-        return drainSimpleQueue(recentlyLoadedSuperNodePageKeys, consumer);
+        return drainSimpleQueue(recentlyLoadedSuperNodePageKeys, loadedSuperNodeSize, consumer);
     }
 
     void recordPyramidPageUpdated(long pageCoordKey) {
-        if (recentlyUpdatedPyramidPageKeys.size() < MAX_RECENT_LOADED_QUEUE
-                && recentlyUpdatedPyramidPageSet.add(pageCoordKey)) {
+        if (!recentlyUpdatedPyramidPageSet.add(pageCoordKey)) {
+            return;
+        }
+        if (tryReserveSlot(updatedPyramidSize)) {
             recentlyUpdatedPyramidPageKeys.add(pageCoordKey);
+        } else {
+            recentlyUpdatedPyramidPageSet.remove(pageCoordKey);
         }
     }
 
     int drainRecentlyUpdatedPyramidPages(LongConsumer consumer) {
-        return drainDedupQueue(recentlyUpdatedPyramidPageKeys, recentlyUpdatedPyramidPageSet, consumer);
+        return drainDedupQueue(
+                recentlyUpdatedPyramidPageKeys, updatedPyramidSize, recentlyUpdatedPyramidPageSet, consumer);
     }
 
     void recordLod1TileArchived(long tile4Key) {
-        if (recentlyArchivedLod1TileKeys.size() < MAX_RECENT_LOADED_QUEUE
-                && recentlyArchivedLod1TileSet.add(tile4Key)) {
+        if (!recentlyArchivedLod1TileSet.add(tile4Key)) {
+            return;
+        }
+        if (tryReserveSlot(archivedLod1Size)) {
             recentlyArchivedLod1TileKeys.add(tile4Key);
+        } else {
+            recentlyArchivedLod1TileSet.remove(tile4Key);
         }
     }
 
     int drainRecentlyArchivedLod1Tiles(LongConsumer consumer) {
-        return drainDedupQueue(recentlyArchivedLod1TileKeys, recentlyArchivedLod1TileSet, consumer);
+        return drainDedupQueue(
+                recentlyArchivedLod1TileKeys, archivedLod1Size, recentlyArchivedLod1TileSet, consumer);
     }
 
-    private static int drainSimpleQueue(ConcurrentLinkedQueue<Long> queue, LongConsumer consumer) {
+    /** Returns and resets whether any bounded queue overflowed since the previous consume call. */
+    boolean consumeOverflowed() {
+        return overflowed.getAndSet(false);
+    }
+
+    private boolean tryReserveSlot(AtomicInteger counter) {
+        while (true) {
+            int cur = counter.get();
+            if (cur >= MAX_RECENT_LOADED_QUEUE) {
+                overflowed.set(true);
+                return false;
+            }
+            if (counter.compareAndSet(cur, cur + 1)) {
+                return true;
+            }
+        }
+    }
+
+    private static int drainSimpleQueue(
+            ConcurrentLinkedQueue<Long> queue, AtomicInteger counter, LongConsumer consumer) {
         if (consumer == null) {
             return 0;
         }
         int drained = 0;
         Long key;
         while ((key = queue.poll()) != null) {
+            counter.decrementAndGet();
             consumer.accept(key);
             drained++;
         }
@@ -83,13 +120,14 @@ final class VclodEventQueue {
     }
 
     private static int drainDedupQueue(
-            ConcurrentLinkedQueue<Long> queue, Set<Long> dedupSet, LongConsumer consumer) {
+            ConcurrentLinkedQueue<Long> queue, AtomicInteger counter, Set<Long> dedupSet, LongConsumer consumer) {
         if (consumer == null) {
             return 0;
         }
         int drained = 0;
         Long key;
         while ((key = queue.poll()) != null) {
+            counter.decrementAndGet();
             dedupSet.remove(key);
             consumer.accept(key);
             drained++;

@@ -606,8 +606,9 @@ public final class RadialHorizonQuadtreeStreamer {
         } else if (!installedSkeletonThisFrame) {
             consecutiveDeferredPhaseBFrames = 0;
         }
+        int currentZoomSlots = activeZoom != null ? countZoomBoostedResidentSlots() : 0;
         boolean zoomBudgetAvailable = activeZoom != null
-                && countZoomBoostedResidentSlots() < FocalZoomConeScheduler.MAX_EXTRA_ZOOM_SLOTS;
+                && currentZoomSlots < FocalZoomConeScheduler.MAX_EXTRA_ZOOM_SLOTS;
 
         phaseBCandidates.clear();
         for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
@@ -641,6 +642,9 @@ public final class RadialHorizonQuadtreeStreamer {
             if (stepTransitions >= maxSwapsPerFrame || stepStagingUsed >= maxStagingBytesPerFrame) {
                 break;
             }
+            if (cand.zoomDriven() && !zoomBudgetAvailable) {
+                continue;
+            }
             boolean urgentHoleHeal = cand.urgentLod0Overlap() || cand.tile().needsLod1Reconcile;
             if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
                 // Never allow Phase C coarsening to starve active LOD 1 hole-healing or LOD 0 overlap splits.
@@ -656,6 +660,10 @@ public final class RadialHorizonQuadtreeStreamer {
                     stepTransitions == 0, stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME);
             if (urgentHoleHeal && resBytes >= 0L) {
                 urgentPhaseBCommits++;
+            }
+            if (cand.zoomDriven() && resBytes >= 0L) {
+                currentZoomSlots = countZoomBoostedResidentSlots();
+                zoomBudgetAvailable = currentZoomSlots < FocalZoomConeScheduler.MAX_EXTRA_ZOOM_SLOTS;
             }
             recordStepOutcome(resBytes);
         }
@@ -876,6 +884,14 @@ public final class RadialHorizonQuadtreeStreamer {
         diskCache.drainRecentlyArchivedLod1Tiles(this::markBlock4TileForLod1Refresh);
         diskCache.drainRecentlyLoadedRegions(this::markRegionTilesForLod1Refresh);
         diskCache.drainRecentlyLoadedSuperNodePages(_ -> {});
+        if (diskCache.consumeEventQueueOverflowed()) {
+            for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+                QuadtreeTileNode root = activeRoots.valueAt(i);
+                if (root != null) {
+                    markSubtreeForDataRefresh(root);
+                }
+            }
+        }
     }
 
     private void markPageTilesForDataRefresh(long pageCoord) {
@@ -922,12 +938,15 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         int marked = 0;
         for (int i = 0; i < collected && marked < maxTiles; i++) {
-            long nk = arena.nodeKeyAtSlot(rehydrateSlotScratch[i]);
+            int slot = rehydrateSlotScratch[i];
+            long nk = arena.nodeKeyAtSlot(slot);
             if (nk == 0L) {
+                arena.clearStream1StrippedFlag(slot);
                 continue;
             }
             int shift = PackedNodeKey.nodeShift(nk);
             if (shift != 0 && shift != 2) {
+                arena.clearStream1StrippedFlag(slot);
                 continue;
             }
             int ox = PackedNodeKey.originSectionX(nk);
@@ -936,6 +955,7 @@ public final class RadialHorizonQuadtreeStreamer {
             int pz = VclodV5Codec.pageCoordFromChunk(oz);
             QuadtreeTileNode cur = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
             if (cur == null) {
+                arena.clearStream1StrippedFlag(slot);
                 continue;
             }
             while (cur.state == TileState.SPLIT && cur.children != null) {
@@ -947,13 +967,19 @@ public final class RadialHorizonQuadtreeStreamer {
                     break;
                 }
             }
-            if (cur == null || cur.level != 2 || cur.needsStream1Rehydrate) {
+            if (cur == null || cur.level != 2) {
+                arena.clearStream1StrippedFlag(slot);
+                continue;
+            }
+            if (cur.needsStream1Rehydrate) {
                 continue;
             }
             if ((shift == 0 && cur.state == TileState.RESIDENT_LOD1)
                     || (shift == 2 && cur.state == TileState.RESIDENT_SUPER)) {
                 cur.needsStream1Rehydrate = true;
                 marked++;
+            } else {
+                arena.clearStream1StrippedFlag(slot);
             }
         }
         return marked;
@@ -1182,7 +1208,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return tile.zoomBoosted ? tile.residentNodeKeys.length : 0;
         }
         if (tile.state == TileState.RESIDENT_LOD1) {
-            return tile.zoomBoosted ? 16 : 0;
+            return tile.zoomBoosted ? Math.max(1, tile.residentSlotCount) : 0;
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
             int sum = 0;
@@ -1811,7 +1837,6 @@ public final class RadialHorizonQuadtreeStreamer {
                 diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
                 cachedPage, tile, diskCache, camCx, camCz, frameIndex);
-        long[] retireKeys = replaceExistingNodes ? tile.residentNodeKeys : EMPTY_LONGS;
         if (payloads.isEmpty()) {
             // Coverage Conservation Invariant: never wipe a resident super-node to EMPTY on refresh.
             tile.needsTierBCardRefresh = false;
@@ -1820,6 +1845,9 @@ public final class RadialHorizonQuadtreeStreamer {
             return 0L;
         }
         SectionUploadPayload[] installArr = payloads.toArray(SectionUploadPayload[]::new);
+        long[] retireKeys = replaceExistingNodes
+                ? tile.residentNodeKeys
+                : computeRemovedSuperNodeKeys(tile.residentNodeKeys, installArr);
         long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
         VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(Math.max(64, installArr.length), budgetBytes);
         VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, retireKeys, installArr, budget);
@@ -1827,10 +1855,48 @@ public final class RadialHorizonQuadtreeStreamer {
             return -1L;
         }
         tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
+        tile.residentSlotCount = installArr.length;
         tile.needsTierBCardRefresh = false;
         tile.needsStream1Rehydrate = false;
         tile.needsSuperNodeRefresh = false;
         return res.stagingBytesUsed();
+    }
+
+    private static long[] computeRemovedSuperNodeKeys(long[] prevKeys, SectionUploadPayload[] nextPayloads) {
+        if (prevKeys == null || prevKeys.length == 0) {
+            return EMPTY_LONGS;
+        }
+        int removed = 0;
+        for (long pk : prevKeys) {
+            boolean kept = false;
+            for (SectionUploadPayload p : nextPayloads) {
+                if (p.nodeKey() == pk) {
+                    kept = true;
+                    break;
+                }
+            }
+            if (!kept) {
+                removed++;
+            }
+        }
+        if (removed == 0) {
+            return EMPTY_LONGS;
+        }
+        long[] out = new long[removed];
+        int w = 0;
+        for (long pk : prevKeys) {
+            boolean kept = false;
+            for (SectionUploadPayload p : nextPayloads) {
+                if (p.nodeKey() == pk) {
+                    kept = true;
+                    break;
+                }
+            }
+            if (!kept) {
+                out[w++] = pk;
+            }
+        }
+        return out;
     }
 
     private long tryInstallOrReconcileLod1(
@@ -1918,13 +1984,61 @@ public final class RadialHorizonQuadtreeStreamer {
             return -1L;
         }
         tile.residentNodeKeys = EMPTY_LONGS;
+        tile.residentSlotCount = countResidentLod1SlotsInTile(arena, tile);
         tile.state = TileState.RESIDENT_LOD1;
         tile.needsLod1Reconcile = false;
         tile.usedTierBCardUv = usedTierB[0];
         tile.needsTierBCardRefresh = false;
         tile.needsStream1Rehydrate = false;
         tile.zoomBoosted = zoomBoosted;
+        if (forceRehydrateStream1) {
+            clearRemainingStrippedFlagsInTile(arena, tile);
+        }
         return res.stagingBytesUsed();
+    }
+
+    private static int countResidentLod1SlotsInTile(VmaRegionArena arena, QuadtreeTileNode tile) {
+        int baseCx = tile.tx << 2;
+        int baseCz = tile.tz << 2;
+        int count = 0;
+        int[] primarySlots = arena.activePrimarySlotsArray();
+        long[] packedPosLod = arena.activePrimaryPackedPosLodArray();
+        int active = arena.activePrimaryCount();
+        for (int i = 0; i < active; i++) {
+            long nk = arena.nodeKeyAtSlot(primarySlots[i]);
+            if (PackedNodeKey.nodeShift(nk) != 0) {
+                continue;
+            }
+            int lod = (int) (packedPosLod[i] & 0xFL);
+            if (lod != 1) {
+                continue;
+            }
+            int ox = PackedNodeKey.originSectionX(nk);
+            int oz = PackedNodeKey.originSectionZ(nk);
+            if (ox >= baseCx && ox < baseCx + 4 && oz >= baseCz && oz < baseCz + 4) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static void clearRemainingStrippedFlagsInTile(VmaRegionArena arena, QuadtreeTileNode tile) {
+        int baseCx = tile.tx << 2;
+        int baseCz = tile.tz << 2;
+        int[] primarySlots = arena.activePrimarySlotsArray();
+        int active = arena.activePrimaryCount();
+        for (int i = 0; i < active; i++) {
+            int slot = primarySlots[i];
+            long nk = arena.nodeKeyAtSlot(slot);
+            if (PackedNodeKey.nodeShift(nk) != 0) {
+                continue;
+            }
+            int ox = PackedNodeKey.originSectionX(nk);
+            int oz = PackedNodeKey.originSectionZ(nk);
+            if (ox >= baseCx && ox < baseCx + 4 && oz >= baseCz && oz < baseCz + 4) {
+                arena.clearStream1StrippedFlag(slot);
+            }
+        }
     }
 
     private static boolean hasUnderlyingLod1Data(int level, int tx, int tz, VclodRegionDiskCache diskCache) {

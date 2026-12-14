@@ -32,6 +32,7 @@ public final class FrameContext {
     private int viewportWidth;
     private int viewportHeight;
     private int clipmapViewportHeight;
+    private float clipmapRingAbsProjM11;
     private boolean windowIconified;
     private long frameIndex;
     private float elapsedSeconds;
@@ -324,6 +325,17 @@ public final class FrameContext {
     /** Returns the resize-debounced viewport height used for Clipmap ring radii. */
     public int clipmapViewportHeight() {
         return clipmapViewportHeight > 0 ? clipmapViewportHeight : Math.max(1, viewportHeight);
+    }
+
+    /** Records Stage-1's Spyglass-decoupled baseline {@code abs(proj.m11)} used for 360-degree Clipmap rings. */
+    public void setClipmapRingAbsProjM11(float clipmapRingAbsProjM11) {
+        this.clipmapRingAbsProjM11 = Float.isFinite(clipmapRingAbsProjM11) && clipmapRingAbsProjM11 > 0.0f
+                ? clipmapRingAbsProjM11 : 0.0f;
+    }
+
+    /** Returns Stage-1's baseline {@code abs(proj.m11)} for Clipmap rings ({@code 0} if unset). */
+    public float clipmapRingAbsProjM11() {
+        return clipmapRingAbsProjM11;
     }
 
     /** Returns the authoritative viewport height in pixels. */

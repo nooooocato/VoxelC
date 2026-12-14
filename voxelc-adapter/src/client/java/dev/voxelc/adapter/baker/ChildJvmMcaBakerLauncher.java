@@ -205,7 +205,15 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             }
             Process p = this.activeProcess;
             if (p != null && p.isAlive()) {
-                p.destroy();
+                try {
+                    // Allow bounded graceful exit after writing cancel.flag so child flushes CANCELLED state cleanly.
+                    if (!p.waitFor(400L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        p.destroy();
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    p.destroy();
+                }
             }
             Thread ft = this.fallbackThread;
             if (ft != null && ft.isAlive()) {
@@ -221,7 +229,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
     public LauncherStatus pollStatusForWorkDir(Path targetWorkStateDir) {
         reapFinishedProcessIfNeeded();
         if (targetWorkStateDir == null) {
-            return pollStatus();
+            return LauncherStatus.IDLE;
         }
         Path normTarget = targetWorkStateDir.toAbsolutePath().normalize();
         if (normTarget.equals(this.activeWorkStateDir)) {
@@ -268,6 +276,185 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
                 snap.decodedChunks(), snap.skippedLegacyChunks(),
                 snap.skippedCorruptChunks(), snap.writtenInboxFiles(),
                 lastError);
+    }
+
+    /**
+     * Resolves an offline world's center chunk {@code [cx, cz]} from {@code level.dat}
+     * ({@code Data.Player.Pos}, {@code Data.spawn.pos}, or {@code Data.SpawnX/SpawnZ}), falling back
+     * cleanly to {@code [0, 0]} when unavailable or unreadable.
+     */
+    public static int[] resolveOfflineWorldCenterChunk(Path worldRoot) {
+        if (worldRoot == null) {
+            return new int[]{0, 0};
+        }
+        Path levelDat = worldRoot.resolve("level.dat");
+        if (!Files.isRegularFile(levelDat)) {
+            return new int[]{0, 0};
+        }
+        try (var gz = new java.util.zip.GZIPInputStream(Files.newInputStream(levelDat));
+             var dis = new java.io.DataInputStream(gz)) {
+            int rootType = dis.readUnsignedByte();
+            if (rootType != 10) {
+                return new int[]{0, 0};
+            }
+            skipUtf(dis);
+            return readLevelDatRoot(dis);
+        } catch (IOException _) {
+            return new int[]{0, 0};
+        }
+    }
+
+    private static int[] readLevelDatRoot(java.io.DataInputStream dis) throws IOException {
+        while (true) {
+            int type = dis.readUnsignedByte();
+            if (type == 0) {
+                return new int[]{0, 0};
+            }
+            String name = dis.readUTF();
+            if (type == 10 && "Data".equals(name)) {
+                return readLevelDatDataCompound(dis);
+            }
+            skipNbtPayload(dis, type, 0);
+        }
+    }
+
+    private static int[] readLevelDatDataCompound(java.io.DataInputStream dis) throws IOException {
+        boolean hasPlayer = false;
+        int playerCx = 0, playerCz = 0;
+        boolean hasSpawn = false;
+        int spawnX = 0, spawnZ = 0;
+        while (true) {
+            int type = dis.readUnsignedByte();
+            if (type == 0) {
+                break;
+            }
+            String name = dis.readUTF();
+            if (type == 3 && "SpawnX".equals(name)) {
+                spawnX = dis.readInt();
+                hasSpawn = true;
+            } else if (type == 3 && "SpawnZ".equals(name)) {
+                spawnZ = dis.readInt();
+                hasSpawn = true;
+            } else if (type == 10 && "spawn".equals(name)) {
+                int[] pos = readSpawnPosCompound(dis);
+                if (pos != null) {
+                    spawnX = pos[0];
+                    spawnZ = pos[1];
+                    hasSpawn = true;
+                }
+            } else if (type == 10 && "Player".equals(name)) {
+                int[] pos = readPlayerPosCompound(dis);
+                if (pos != null) {
+                    playerCx = pos[0];
+                    playerCz = pos[1];
+                    hasPlayer = true;
+                }
+            } else {
+                skipNbtPayload(dis, type, 0);
+            }
+        }
+        if (hasPlayer) {
+            return new int[]{playerCx, playerCz};
+        }
+        return hasSpawn ? new int[]{Math.floorDiv(spawnX, 16), Math.floorDiv(spawnZ, 16)} : new int[]{0, 0};
+    }
+
+    private static int[] readSpawnPosCompound(java.io.DataInputStream dis) throws IOException {
+        int[] result = null;
+        while (true) {
+            int type = dis.readUnsignedByte();
+            if (type == 0) {
+                return result;
+            }
+            String name = dis.readUTF();
+            if (type == 11 && "pos".equals(name)) {
+                int len = dis.readInt();
+                if (len >= 3) {
+                    int x = dis.readInt();
+                    dis.readInt(); // y
+                    int z = dis.readInt();
+                    for (int i = 3; i < len; i++) {
+                        dis.readInt();
+                    }
+                    result = new int[]{x, z};
+                } else {
+                    for (int i = 0; i < len; i++) {
+                        dis.readInt();
+                    }
+                }
+            } else {
+                skipNbtPayload(dis, type, 0);
+            }
+        }
+    }
+
+    private static int[] readPlayerPosCompound(java.io.DataInputStream dis) throws IOException {
+        int[] result = null;
+        while (true) {
+            int type = dis.readUnsignedByte();
+            if (type == 0) {
+                return result;
+            }
+            String name = dis.readUTF();
+            if (type == 9 && "Pos".equals(name)) {
+                int elemType = dis.readUnsignedByte();
+                int len = dis.readInt();
+                if (elemType == 6 && len >= 3) {
+                    double x = dis.readDouble();
+                    dis.readDouble(); // y
+                    double z = dis.readDouble();
+                    for (int i = 3; i < len; i++) {
+                        dis.readDouble();
+                    }
+                    result = new int[]{Math.floorDiv((int) Math.floor(x), 16), Math.floorDiv((int) Math.floor(z), 16)};
+                } else {
+                    for (int i = 0; i < len; i++) {
+                        skipNbtPayload(dis, elemType, 1);
+                    }
+                }
+            } else {
+                skipNbtPayload(dis, type, 0);
+            }
+        }
+    }
+
+    private static void skipUtf(java.io.DataInputStream dis) throws IOException {
+        int len = dis.readUnsignedShort();
+        dis.skipNBytes(len);
+    }
+
+    private static void skipNbtPayload(java.io.DataInputStream dis, int type, int depth) throws IOException {
+        if (depth > 32) {
+            throw new IOException("NBT nesting depth exceeded");
+        }
+        switch (type) {
+            case 1 -> dis.readByte();
+            case 2 -> dis.readShort();
+            case 3, 5 -> dis.readInt();
+            case 4, 6 -> dis.readLong();
+            case 7 -> dis.skipNBytes(Math.max(0, dis.readInt()));
+            case 8 -> skipUtf(dis);
+            case 9 -> {
+                int elemType = dis.readUnsignedByte();
+                int len = dis.readInt();
+                for (int i = 0; i < len; i++) {
+                    skipNbtPayload(dis, elemType, depth + 1);
+                }
+            }
+            case 10 -> {
+                while (true) {
+                    int child = dis.readUnsignedByte();
+                    if (child == 0) {
+                        return;
+                    }
+                    skipUtf(dis);
+                    skipNbtPayload(dis, child, depth + 1);
+                }
+            }
+            case 11 -> dis.skipNBytes(Math.max(0, dis.readInt()) * 4L);
+            case 12 -> dis.skipNBytes(Math.max(0, dis.readInt()) * 8L);
+            default -> throw new IOException("Unknown NBT tag type: " + type);
+        }
     }
 
     /** Builds the exact child-JVM command line ({@code -Xmx2G -XX:+UseParallelGC}) for tests &amp; launch. */

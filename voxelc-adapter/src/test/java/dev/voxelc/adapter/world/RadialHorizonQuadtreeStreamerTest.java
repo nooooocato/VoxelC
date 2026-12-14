@@ -1245,7 +1245,9 @@ final class RadialHorizonQuadtreeStreamerTest {
                 }
             });
 
-            float[] radii = {64.0f, 384.0f, 512.0f, 768.0f, 1024.0f};
+            // R1 = 448 m keeps all four seeded columns (0..12, farthest 4x4 tile center at x=224m => 416.7m from camX=-192m)
+            // strictly inside the LOD 1 ring so Phase C never races to coarsen cx=12 into LOD 2 under slow/instrumented runs.
+            float[] radii = {64.0f, 448.0f, 512.0f, 768.0f, 1024.0f};
             long frame = 1L;
             int[] seededXs = {0, 4, 8, 12};
             // Upload live LOD 0 surface sections at seeded columns (0,4,0), (4,4,0), (8,4,0), (12,4,0).

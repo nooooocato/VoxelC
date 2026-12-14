@@ -110,4 +110,18 @@ final class VclodPyramidPageRecordTest {
             assertFalse(reopened.hasLod1RegionData(1, 0));
         }
     }
+
+    @Test
+    void finishDiskLoadWithoutLod1PagePreservesLod24PersistedQuadrantMask() {
+        PyramidPageRecord page = new PyramidPageRecord(0, 0, VclodRegionDiskCache.packRegionKey(0, 0));
+        page.persistedLodMask = (1 << 2) | (1 << 4);
+        page.persistedQuadrantMask = 0xF;
+        assertTrue(page.hasRegionData(0));
+        assertFalse(page.hasLod1RegionData(0));
+
+        // Simulate LOD-1-only decode attempt where no LOD-1 page exists on disk (canClearPhantomQuadrants = false).
+        page.finishDiskLoad(false, 0, false);
+        assertTrue(page.hasRegionData(0),
+                "LOD-1-only load miss on a LOD 2..4-only page must not wipe persistedQuadrantMask");
+    }
 }

@@ -35,7 +35,7 @@ public final class MacroStream1ProxyExtractor {
     public static final int CAP_LOD1_NODE = 256;
     /** Maximum {@code MacroCard16} proxies per {@code LOD 2} ({@code n=2}) node. */
     public static final int CAP_LOD2_NODE = 192;
-    /** Minimum {@code P3} card count below which isolated clutter specks are dust-culled ({@code P0/P1} exempt). */
+    /** Minimum {@code P3} card count below which isolated clutter specks are dust-culled ({@code P0/P1} exempt; 2 cards per crossed plant -> < 3 plants). */
     public static final int P3_DUST_CULL_MIN_CARDS = 6;
     /** Survival distance for odd-pitch {@code P3} crop/flower ribbons ({@code ~380 m}). */
     public static final float P3_ODD_SURVIVAL_METERS = 380.0f;
@@ -198,8 +198,10 @@ public final class MacroStream1ProxyExtractor {
                         int w1 = MacroCard16.packW1(spanQ, spanQ, matId, GeneralQuadLayout.LAYER_TRANSLUCENT,
                                 isThinPane, isPortal);
                         int w2 = MacroCard16.packW2(tint, 0); // P0 survives across LOD 1..2, hands off to Stream 0 at LOD 3
-                        int w3 = MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P0_GLASS_PORTAL,
-                                1, emit1 != 0, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE);
+                        int w3 = MacroCard16.packRuntimeMatHi4(
+                                MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P0_GLASS_PORTAL,
+                                        1, emit1 != 0, false, GeneralQuadLayout.ALPHA_CUTOFF_NONE),
+                                matId);
                         out.add(w0, w1, w2, w3);
                     }
                 }
@@ -266,8 +268,10 @@ public final class MacroStream1ProxyExtractor {
                             matId, GeneralQuadLayout.LAYER_CUTOUT, true, false);
                     int w2 = MacroCard16.packW2(tint, dSurv8);
                     // FR-2b hard rule: isGeneralStructuralLattice = false on LOD >= 1!
-                    int w3 = MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P1_FENCE_GRATE,
-                            0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5);
+                    int w3 = MacroCard16.packRuntimeMatHi4(
+                            MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P1_FENCE_GRATE,
+                                    0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5),
+                            matId);
                     out.add(w0, w1, w2, w3);
                 }
             }
@@ -343,8 +347,10 @@ public final class MacroStream1ProxyExtractor {
                     int w1 = MacroCard16.packW1(MacroCard16.UNITS_PER_METER, runH * MacroCard16.UNITS_PER_METER,
                             matId, GeneralQuadLayout.LAYER_CUTOUT, true, true);
                     int w2 = MacroCard16.packW2(tint, dSurv8);
-                    int w3 = MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P2_BAMBOO_VINE,
-                            0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5);
+                    int w3 = MacroCard16.packRuntimeMatHi4(
+                            MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P2_BAMBOO_VINE,
+                                    0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5),
+                            matId);
                     out.add(w0, w1, w2, w3);
                 }
             }
@@ -491,8 +497,10 @@ public final class MacroStream1ProxyExtractor {
         int spanQ = MacroCard16.UNITS_PER_METER; // Authentic 1.0 m x 1.0 m cross per block!
         int w1 = MacroCard16.packW1(spanQ, spanQ, matId, GeneralQuadLayout.LAYER_CUTOUT, true, true);
         int w2 = MacroCard16.packW2(tint, dSurv8);
-        int w3 = MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P3_CROP_FLORA,
-                0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5);
+        int w3 = MacroCard16.packRuntimeMatHi4(
+                MacroCard16.packW3(sky, blk, 0, 0, 0, MacroCard16.PRIO_P3_CROP_FLORA,
+                        0, false, false, GeneralQuadLayout.ALPHA_CUTOFF_0_5),
+                matId);
         // Diagonal A: (fx, fy, fz) -> (fx+1, fy+1, fz+1)
         out.add(MacroCard16.packW0(oxQ, oyQ, ozQ, MacroCard16.ORIENT_DIAGONAL_A, MacroCard16.BIAS_CROP_LIFT),
                 w1, w2, w3);
@@ -515,7 +523,7 @@ public final class MacroStream1ProxyExtractor {
         for (int i = 0; i < col.count; i++) {
             int base = i * MacroCard16.INT_STRIDE;
             if (MacroCard16.unpackPrio2(col.data[base + 3]) == MacroCard16.PRIO_P3_CROP_FLORA) {
-                continue; // Dust cull applies strictly to P3 (< 4 cards); P0/P1/P2 are preserved!
+                continue; // Dust cull applies strictly to P3 (< P3_DUST_CULL_MIN_CARDS cards); P0/P1/P2 are preserved!
             }
             if (out != i) {
                 System.arraycopy(col.data, base, col.data, out * MacroCard16.INT_STRIDE, MacroCard16.INT_STRIDE);

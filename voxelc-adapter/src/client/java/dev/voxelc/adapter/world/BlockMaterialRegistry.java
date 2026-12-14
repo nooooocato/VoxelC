@@ -733,7 +733,9 @@ public final class BlockMaterialRegistry {
         } else {
             Integer byKey = cutoutSpriteMatIdByKey.get(sprite.contents().name().toString());
             id = byKey != null ? byKey : 0;
-            cutoutSpriteMatIdBySprite.put(sprite, id);
+            if (id > 0) {
+                cutoutSpriteMatIdBySprite.put(sprite, id);
+            }
         }
         if (id <= 0) {
             return 0;
@@ -841,6 +843,7 @@ public final class BlockMaterialRegistry {
         idByKey.clear();
         cutoutSpriteMatIdByKey.clear();
         cutoutSpriteMatIdBySprite.clear();
+        bakedFencePanels.clear();
         tintIndexByKey.clear();
         fastMatIdByStateDir = newFilledArray(fastMatIdByStateDir.length, -1);
         fastTintByStateDir = newFilledArray(fastTintByStateDir.length, Integer.MIN_VALUE);

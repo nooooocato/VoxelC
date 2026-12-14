@@ -448,7 +448,9 @@ public final class MacroSectionMesher {
         int accumulateLight(MacroCellAggregator.MacroCellGridSoa grid, int idx, int d,
                             int mx, int my, int mz, int dx, int dy, int dz, boolean isTop) {
             if (snapshot == null) {
-                return 0xF0;
+                int sky = Math.clamp(Math.round(grid.skyVis[idx] * 15.0f), 0, 15);
+                int blk = grid.emittedLight(idx) & 0xF;
+                return (sky << 4) | blk;
             }
             int dropBlocks = integerDropBlocks(grid, idx);
             int x0 = dx > 0 ? Math.min(16, (mx + 1) * cellDim) : (dx < 0 ? Math.max(-1, mx * cellDim - 1) : mx * cellDim);

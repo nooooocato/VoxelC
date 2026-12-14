@@ -116,9 +116,10 @@ public final class VclodInboxBatchCodec {
         int pageCount = buf.getInt(16);
         int bodyLen = buf.getInt(20);
         int expectedCrc = buf.getInt(24);
-        if (pageCount < 0 || bodyLen < 0 || HEADER_BYTES + bodyLen != bytes.length) {
-            throw new IllegalArgumentException("Inbox length mismatch: declared=" + bodyLen
-                    + ", actual=" + (bytes.length - HEADER_BYTES));
+        if (pageCount < 0 || bodyLen < 0 || HEADER_BYTES + bodyLen != bytes.length
+                || (long) pageCount * RECORD_PREFIX_BYTES > bodyLen) {
+            throw new IllegalArgumentException("Inbox length mismatch: pageCount=" + pageCount
+                    + ", declared=" + bodyLen + ", actual=" + (bytes.length - HEADER_BYTES));
         }
         CRC32 crc = new CRC32();
         crc.update(bytes, HEADER_BYTES, bodyLen);
@@ -137,7 +138,7 @@ public final class VclodInboxBatchCodec {
             int pageZ = buf.getInt(pos + 8);
             int payloadLen = buf.getInt(pos + 12);
             pos += RECORD_PREFIX_BYTES;
-            if (payloadLen < VclodV5Codec.HEADER_BYTES || pos + payloadLen > end) {
+            if (payloadLen < VclodV5Codec.HEADER_BYTES || (long) pos + payloadLen > end) {
                 throw new IllegalArgumentException("Invalid inbox payload length " + payloadLen);
             }
             byte[] payload = new byte[payloadLen];

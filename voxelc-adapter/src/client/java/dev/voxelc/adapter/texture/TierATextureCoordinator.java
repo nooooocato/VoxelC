@@ -791,7 +791,6 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         if (submitted != null && submitted == gen) {
             return;
         }
-        submittedGenerationByKey.put(key, gen);
         byte[] finalRgba = fallbackRgba8Pixels;
         if (sourcePlankSprite != null && sourcePlankSprite.contents() != null) {
             int sw = sourcePlankSprite.contents().width();

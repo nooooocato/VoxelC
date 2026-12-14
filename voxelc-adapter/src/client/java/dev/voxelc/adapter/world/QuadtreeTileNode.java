@@ -31,6 +31,7 @@ final class QuadtreeTileNode {
     final int tz;
     TileState state = TileState.UNLOADED;
     long[] residentNodeKeys = EMPTY_LONGS;
+    int residentSlotCount;
     QuadtreeTileNode[] children;
     boolean needsLod1Reconcile;
     boolean usedTierBCardUv;
@@ -87,6 +88,7 @@ final class QuadtreeTileNode {
         }
         this.children = kids;
         this.residentNodeKeys = EMPTY_LONGS;
+        this.residentSlotCount = 0;
         this.state = TileState.SPLIT;
         this.zoomBoosted = zoomBoostedFlag;
     }

@@ -131,7 +131,7 @@ public final class HeadlessMcaBakerMain {
         try {
             BakeJobConfig cfg = parseArgs(args);
             AtomicBoolean parentDead = new AtomicBoolean(false);
-            Thread watchdog = startParentPidWatchdog(cfg.parentPid(), parentDead);
+            Thread watchdog = startParentPidWatchdog(cfg.parentPid(), parentDead, Thread.currentThread());
             try {
                 BooleanSupplier cancelled = () -> parentDead.get()
                         || (cfg.cancelFile() != null && Files.exists(cfg.cancelFile()));
@@ -295,7 +295,10 @@ public final class HeadlessMcaBakerMain {
 
         List<VclodInboxBatchCodec.EncodedPageRecord> records = encodePyramidPages(
                 res, dict, geometryEpoch, cfg.centerChunkX(), cfg.centerChunkZ());
-        if (!records.isEmpty() && !isCancelled(cancelled)) {
+        if (isCancelled(cancelled)) {
+            return;
+        }
+        if (!records.isEmpty()) {
             byte[] batchBytes = VclodInboxBatchCodec.encode(geometryEpoch, dict.opticalPolicyHash(), records);
             String fileName = String.format(Locale.ROOT, "r.%d.%d.vclod-inbox", ref.regionX(), ref.regionZ());
             Path target = cfg.inboxDir().resolve(fileName);
@@ -303,6 +306,9 @@ public final class HeadlessMcaBakerMain {
             Files.write(tmp, batchBytes);
             atomicReplace(tmp, target);
             writtenInbox.incrementAndGet();
+        }
+        if (isCancelled(cancelled)) {
+            return;
         }
 
         int doneNow = completed.incrementAndGet();
@@ -381,7 +387,7 @@ public final class HeadlessMcaBakerMain {
         return new VclodInboxBatchCodec.EncodedPageRecord(lodLevel, pageX, pageZ, exact);
     }
 
-    private static Thread startParentPidWatchdog(long parentPid, AtomicBoolean parentDead) {
+    private static Thread startParentPidWatchdog(long parentPid, AtomicBoolean parentDead, Thread mainThread) {
         if (parentPid <= 0L) {
             return null;
         }
@@ -390,6 +396,9 @@ public final class HeadlessMcaBakerMain {
                 boolean alive = ProcessHandle.of(parentPid).map(ProcessHandle::isAlive).orElse(false);
                 if (!alive) {
                     parentDead.set(true);
+                    if (mainThread != null) {
+                        mainThread.interrupt();
+                    }
                     return;
                 }
                 try {
@@ -429,9 +438,9 @@ public final class HeadlessMcaBakerMain {
                 }
             });
         }
-        list.sort(Comparator.comparingInt(r -> {
-            int dx = ((r.regionX() << 5) + 16) - centerCx;
-            int dz = ((r.regionZ() << 5) + 16) - centerCz;
+        list.sort(Comparator.comparingLong(r -> {
+            long dx = (((long) r.regionX() << 5) + 16L) - centerCx;
+            long dz = (((long) r.regionZ() << 5) + 16L) - centerCz;
             return dx * dx + dz * dz;
         }));
         return list;

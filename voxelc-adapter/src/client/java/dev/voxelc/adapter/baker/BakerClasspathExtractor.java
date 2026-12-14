@@ -78,6 +78,7 @@ public final class BakerClasspathExtractor {
         addOptionalClassCodeSource("org.slf4j.Logger", bakerDir, cp);
         addOptionalClassCodeSource("org.joml.Vector3f", bakerDir, cp);
 
+        pruneStaleExtractedJars(bakerDir, cp);
         return buildResult(cp);
     }
 
@@ -101,6 +102,7 @@ public final class BakerClasspathExtractor {
                 addIfPureEntry(extra, bakerDir, cp);
             }
         }
+        pruneStaleExtractedJars(bakerDir, cp);
         return buildResult(cp);
     }
 
@@ -133,6 +135,9 @@ public final class BakerClasspathExtractor {
                     continue;
                 }
                 String fileName = name.substring(name.lastIndexOf('/') + 1);
+                if (fileName.isEmpty() || fileName.contains("\\") || fileName.contains("..")) {
+                    continue;
+                }
                 if (isForbiddenHostJar(Path.of(fileName))) {
                     continue;
                 }
@@ -172,22 +177,57 @@ public final class BakerClasspathExtractor {
     }
 
     private static Path writeHashNamed(String origFileName, byte[] bytes, Path bakerDir) throws IOException {
+        if (origFileName == null || origFileName.isEmpty()
+                || origFileName.contains("/") || origFileName.contains("\\") || origFileName.contains("..")) {
+            throw new IOException("Unsafe nested JAR filename: " + origFileName);
+        }
         String hash8 = sha256Hex8(bytes);
         String stem = origFileName.endsWith(".jar")
                 ? origFileName.substring(0, origFileName.length() - 4)
                 : origFileName;
-        Path dest = bakerDir.resolve(stem + "-" + hash8 + ".jar");
-        if (Files.isRegularFile(dest) && Files.size(dest) == bytes.length) {
-            return dest.toAbsolutePath().normalize();
+        Path normBakerDir = bakerDir.toAbsolutePath().normalize();
+        Path dest = normBakerDir.resolve(stem + "-" + hash8 + ".jar").normalize();
+        if (!dest.startsWith(normBakerDir)) {
+            throw new IOException("Resolved extracted JAR escapes baker directory: " + dest);
         }
-        Path tmp = bakerDir.resolve(stem + "-" + hash8 + ".jar.tmp");
+        if (Files.isRegularFile(dest) && Files.size(dest) == bytes.length) {
+            return dest;
+        }
+        Path tmp = normBakerDir.resolve(stem + "-" + hash8 + ".jar.tmp").normalize();
+        if (!tmp.startsWith(normBakerDir)) {
+            throw new IOException("Resolved temp JAR escapes baker directory: " + tmp);
+        }
         Files.write(tmp, bytes);
         try {
             Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException _) {
             Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
         }
-        return dest.toAbsolutePath().normalize();
+        return dest;
+    }
+
+    private static void pruneStaleExtractedJars(Path bakerDir, Set<Path> activeEntries) {
+        if (bakerDir == null || !Files.isDirectory(bakerDir)) {
+            return;
+        }
+        try (var stream = Files.list(bakerDir)) {
+            stream.filter(Files::isRegularFile).forEach(p -> {
+                String name = p.getFileName().toString();
+                if (!name.endsWith(".jar") && !name.endsWith(".jar.tmp")) {
+                    return;
+                }
+                Path norm = p.toAbsolutePath().normalize();
+                if (!activeEntries.contains(norm)) {
+                    try {
+                        Files.deleteIfExists(norm);
+                    } catch (IOException _) {
+                        // Best-effort cleanup; active Windows child JVM may still lock a prior jar.
+                    }
+                }
+            });
+        } catch (IOException _) {
+            // Best-effort stale JAR cleanup.
+        }
     }
 
     private static ResolvedClasspath buildResult(Set<Path> cp) {

@@ -131,7 +131,8 @@ public final class BakeDictionaryExporter {
                     0, 0, 0, portal, false, 0);
         }
         if (BlockStateFlagBit.WOODEN_FENCE.isSet(flags) || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
-                || BlockStateFlagBit.PERFORATED_SOLID.isSet(flags)) {
+                || (BlockStateFlagBit.PERFORATED_SOLID.isSet(flags)
+                        && !BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags))) {
             int connMask = extractHorizontalConnMask(bs);
             return BakeDictionaryCodec.packMacroCardSpec(
                     true, MacroCard16.PRIO_P1_FENCE_GRATE, sideMat > 0 ? sideMat : topMat, 64, connMask,

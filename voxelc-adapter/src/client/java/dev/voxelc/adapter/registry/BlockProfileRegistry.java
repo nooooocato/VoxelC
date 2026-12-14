@@ -1,6 +1,8 @@
 package dev.voxelc.adapter.registry;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -39,17 +41,19 @@ public final class BlockProfileRegistry {
     private volatile IdentityProfileTable fastTable = IdentityProfileTable.EMPTY;
 
     /**
-     * Immutable open-addressed identity hash table ({@code ==} key equality, {@code <= 50%} load)
-     * providing wait-free O(1) lookups for singleton {@link BlockState} instances on mesher threads.
+     * Wait-free open-addressed identity hash table ({@code ==} key equality, {@code <= 50%} load)
+     * using acquire/release publication for O(1) lookups and O(1) amortized in-place inserts
+     * (resizing only on 2× capacity growth rather than copying on every miss).
      */
     static final class IdentityProfileTable {
+        private static final VarHandle KEYS_VH = MethodHandles.arrayElementVarHandle(Object[].class);
         static final IdentityProfileTable EMPTY =
                 new IdentityProfileTable(new Object[16], new BlockRenderProfile[16], 0);
 
         private final Object[] keys;
         private final BlockRenderProfile[] values;
         private final int mask;
-        private final int size;
+        private int size;
 
         private IdentityProfileTable(Object[] keys, BlockRenderProfile[] values, int size) {
             this.keys = keys;
@@ -68,7 +72,7 @@ public final class BlockProfileRegistry {
             int m = this.mask;
             int idx = smear(System.identityHashCode(key)) & m;
             while (true) {
-                Object k = ks[idx];
+                Object k = KEYS_VH.getAcquire(ks, idx);
                 if (k == key) {
                     return this.values[idx];
                 }
@@ -85,6 +89,16 @@ public final class BlockProfileRegistry {
             }
             int nextSize = this.size + 1;
             int cap = this.keys.length;
+            if (this != EMPTY && (nextSize << 1) < cap) {
+                int idx = smear(System.identityHashCode(key)) & this.mask;
+                while (this.keys[idx] != null) {
+                    idx = (idx + 1) & this.mask;
+                }
+                this.values[idx] = value;
+                KEYS_VH.setRelease(this.keys, idx, key);
+                this.size = nextSize;
+                return this;
+            }
             if ((nextSize << 1) >= cap) {
                 cap <<= 1;
             }
@@ -107,8 +121,8 @@ public final class BlockProfileRegistry {
             while (keys[idx] != null) {
                 idx = (idx + 1) & mask;
             }
-            keys[idx] = key;
             values[idx] = value;
+            keys[idx] = key;
         }
 
         int size() {

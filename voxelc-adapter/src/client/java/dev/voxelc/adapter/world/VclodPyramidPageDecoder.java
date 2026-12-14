@@ -218,7 +218,8 @@ final class VclodPyramidPageDecoder {
             VclodRegionScopeState scope, VclodPyramidDiskStore store, PyramidPageRecord page, boolean fullMultiLod) {
         VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
         int decodedMask = 0;
-        if (store.hasPage(1, page.pageX, page.pageZ)
+        boolean hasLod1Page = store.hasPage(1, page.pageX, page.pageZ);
+        if (hasLod1Page
                 && store.loadPageConcurrent(1, page.pageX, page.pageZ, scope.idResolver, null, false, scratch)
                 && scratch.outcome().hit()) {
             lod1PageDecodeCount.incrementAndGet();
@@ -233,7 +234,7 @@ final class VclodPyramidPageDecoder {
                 }
             }
         }
-        page.finishDiskLoad(fullMultiLod, decodedMask);
+        page.finishDiskLoad(fullMultiLod, decodedMask, fullMultiLod || hasLod1Page);
     }
 
     private VclodPyramidDiskStore resolveStore(VclodRegionScopeState scope) {

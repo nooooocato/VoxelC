@@ -901,6 +901,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         Path gameDir = mc.gameDirectory != null ? mc.gameDirectory.toPath() : Path.of(".");
         Path regionDir;
         Path scopeCacheDir;
+        Path worldRoot = null;
         if (mc.getSingleplayerServer() != null) {
             regionDir = resolveActiveSingleplayerRegionDir(mc);
             scopeCacheDir = framePipeline.vclodDiskCache().activeCacheDir();
@@ -908,7 +909,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             if (selectedWorldFolderId == null || selectedWorldFolderId.isBlank()) {
                 return "Select a singleplayer world in the list first.";
             }
-            Path worldRoot = gameDir.resolve("saves").resolve(selectedWorldFolderId);
+            worldRoot = gameDir.resolve("saves").resolve(selectedWorldFolderId);
             regionDir = resolveDimensionRegionDir(worldRoot, "minecraft", "overworld");
             String overworldDim = net.minecraft.world.level.Level.OVERWORLD.identifier().toString();
             String rawScope = "sp_" + selectedWorldFolderId + "__" + overworldDim;
@@ -929,8 +930,16 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         } catch (java.io.IOException ex) {
             return "Failed to export BakeDictionary.bin: " + ex.getMessage();
         }
-        int camCx = mc.player != null ? (mc.player.blockPosition().getX() >> 4) : 0;
-        int camCz = mc.player != null ? (mc.player.blockPosition().getZ() >> 4) : 0;
+        int camCx;
+        int camCz;
+        if (mc.player != null) {
+            camCx = mc.player.blockPosition().getX() >> 4;
+            camCz = mc.player.blockPosition().getZ() >> 4;
+        } else {
+            int[] offlineCenter = ChildJvmMcaBakerLauncher.resolveOfflineWorldCenterChunk(worldRoot);
+            camCx = offlineCenter[0];
+            camCz = offlineCenter[1];
+        }
         int serverRd = mc.getSingleplayerServer() != null
                 ? mc.getSingleplayerServer().getPlayerList().getViewDistance()
                 : 0;
@@ -940,7 +949,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
                 mcaBakerLauncher.configuredThreads(), camCx, camCz,
                 dev.voxelc.core.lod.VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS,
                 serverRd, hasSky, packHash, false);
-        ChildJvmMcaBakerLauncher.LauncherStatus st = mcaBakerLauncher.startOrResume(req, mc::isPaused);
+        ChildJvmMcaBakerLauncher.LauncherStatus st = mcaBakerLauncher.startOrResume(
+                req, () -> mc.level == null || mc.isPaused());
         return "Pre-baker started (" + st.mode() + ", " + st.state() + ").";
     }
 

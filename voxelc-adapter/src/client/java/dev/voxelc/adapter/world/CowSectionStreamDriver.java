@@ -93,8 +93,6 @@ public final class CowSectionStreamDriver {
     private volatile VclodRegionDiskCache vclodDiskCache;
     private volatile ResidentSectionPredicate residentSectionPredicate;
     private final Set<Long> unlitLoadedColumns = ConcurrentHashMap.newKeySet();
-    private final Set<Long> tierBMacroCardSections = ConcurrentHashMap.newKeySet();
-    private int lastObservedTierAEpoch;
 
     public CowSectionStreamDriver() {
         this(new WorldStreamingScheduler());
@@ -305,7 +303,6 @@ public final class CowSectionStreamDriver {
     public void onWorldReset() {
         initialWorldSeeded = false;
         unlitLoadedColumns.clear();
-        tierBMacroCardSections.clear();
         scheduler.onWorldReset();
     }
     public void onSectionDropped(int sx, int sy, int sz) { scheduler.onSectionDropped(sx, sy, sz); }
@@ -353,18 +350,6 @@ public final class CowSectionStreamDriver {
             initialWorldSeeded = true;
         }
         drainUnlitLoadedColumns(level, 64);
-        int curTierAEpoch = assetContext.blockMaterials().tierAPromotionEpoch();
-        if (curTierAEpoch != lastObservedTierAEpoch) {
-            lastObservedTierAEpoch = curTierAEpoch;
-            if (!tierBMacroCardSections.isEmpty()) {
-                for (long sk : java.util.List.copyOf(tierBMacroCardSections)) {
-                    tierBMacroCardSections.remove(sk);
-                    scheduler.residency().markDirtyIfTracked(
-                            VclodCodec.unpackV4X(sk), VclodCodec.unpackV4Y(sk), VclodCodec.unpackV4Z(sk),
-                            WorldSectionResidencyTable.DIRTY_GEO);
-                }
-            }
-        }
         scheduler.setMaxStreamingDistanceSections(Math.max(4, seedRadiusChunks) + 1);
         scheduler.updateCamera(camX, camY, camZ, dtSeconds, clipmapRingRadiiBlocks);
 

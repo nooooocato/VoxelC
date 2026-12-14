@@ -6,6 +6,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.lod.BakeDictionaryCodec;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodInboxBatchCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.io.ByteArrayOutputStream;
@@ -24,6 +25,7 @@ import java.util.zip.DeflaterOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -118,12 +120,14 @@ final class ChildJvmBakerHarnessTest {
                 assertEquals(0, adopted.rejectedFiles());
 
                 // Chunk (32, 0) maps to 256 m page (2, 0) across LOD 1..4:
+                VclodCodec.MaterialIdResolver testResolver = key -> (key == null || key.spriteKey().isEmpty())
+                        ? 0 : (1 + (Math.abs(key.spriteKey().hashCode()) % 4000));
                 VclodPyramidDiskStore.PageLoadOutcome lod1 = store.loadPageIntoOffHeapScratch(
-                        1, 2, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+                        1, 2, 0, testResolver, null);
                 assertTrue(lod1.hit() && lod1.voxelQuadBytes() > 0 && lod1.generalQuadBytes() > 0,
                         "Adopted LOD 1 page must carry both Stream-0 quads and MacroCard16 Stream-1 proxies");
                 VclodPyramidDiskStore.PageLoadOutcome lod3 = store.loadPageIntoOffHeapScratch(
-                        3, 2, 0, VclodCodec.IDENTITY_ID_RESOLVER, null);
+                        3, 2, 0, testResolver, null);
                 assertTrue(lod3.hit() && lod3.generalQuadBytes() == 0,
                         "Adopted LOD 3 page must stay 100% Stream 0");
             }
@@ -333,6 +337,80 @@ final class ChildJvmBakerHarnessTest {
                 dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_nether"));
         assertEquals(legacyEnd.toAbsolutePath().normalize(),
                 dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_end"));
+    }
+
+    @Test
+    void offlineLevelDatCenterChunkNullPollIsolationClosedInboxRetentionAndTraversalGuard(@TempDir Path tempDir)
+            throws Exception {
+        // 1. pollStatusForWorkDir(null) must return IDLE without leaking active world state.
+        try (ChildJvmMcaBakerLauncher launcher = new ChildJvmMcaBakerLauncher()) {
+            assertEquals(ChildJvmMcaBakerLauncher.LauncherStatus.IDLE, launcher.pollStatusForWorkDir(null));
+        }
+
+        // 2. resolveOfflineWorldCenterChunk reads Player.Pos and SpawnX/SpawnZ from gzipped level.dat.
+        Path worldPlayer = tempDir.resolve("w_player");
+        Files.createDirectories(worldPlayer);
+        writeMinimalLevelDat(worldPlayer.resolve("level.dat"), true, 1600.0, -800.0, 0, 0);
+        assertArrayEquals(new int[]{100, -50}, ChildJvmMcaBakerLauncher.resolveOfflineWorldCenterChunk(worldPlayer));
+
+        Path worldSpawn = tempDir.resolve("w_spawn");
+        Files.createDirectories(worldSpawn);
+        writeMinimalLevelDat(worldSpawn.resolve("level.dat"), false, 0.0, 0.0, -320, 480);
+        assertArrayEquals(new int[]{-20, 30}, ChildJvmMcaBakerLauncher.resolveOfflineWorldCenterChunk(worldSpawn));
+
+        // 3. VclodInboxAdopter must NOT delete a valid .vclod-inbox file when the pyramid store is closed.
+        Path inboxDir = tempDir.resolve("closed_inbox");
+        Files.createDirectories(inboxDir);
+        byte[] dummyV5 = new byte[VclodV5Codec.HEADER_BYTES + 8];
+        VclodV5Codec.writeHeader(ByteBuffer.wrap(dummyV5).order(ByteOrder.LITTLE_ENDIAN),
+                0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L, 0, 8, 0);
+        Path batchFile = inboxDir.resolve("r.0.0.vclod-inbox");
+        Files.write(batchFile, VclodInboxBatchCodec.encode(
+                VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L,
+                List.of(new VclodInboxBatchCodec.EncodedPageRecord(1, 0, 0, dummyV5))));
+        VclodPyramidDiskStore closedStore = new VclodPyramidDiskStore(
+                tempDir.resolve("closed_pyr"), 64 * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L);
+        closedStore.close();
+        VclodInboxAdopter.AdoptResult res = VclodInboxAdopter.adoptPendingBatches(inboxDir, closedStore, 8);
+        assertEquals(0, res.adoptedFiles());
+        assertTrue(Files.exists(batchFile), "Un-adopted inbox batch must remain on disk when store is closed");
+
+        // 4. BakerClasspathExtractor must skip Windows backslash traversal entries and prune stale jars.
+        Path bakerDir = tempDir.resolve("baker_guard");
+        Files.createDirectories(bakerDir);
+        Path staleJar = Files.writeString(bakerDir.resolve("old-00000000.jar"), "stale");
+        Path modJar = tempDir.resolve("mod-evil.jar");
+        try (java.util.jar.JarOutputStream jos = new java.util.jar.JarOutputStream(Files.newOutputStream(modJar))) {
+            jos.putNextEntry(new java.util.jar.JarEntry("META-INF/jars/..\\escape.jar"));
+            jos.write("bad".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+            jos.putNextEntry(new java.util.jar.JarEntry("META-INF/jars/voxelc-core-test.jar"));
+            jos.write("ok".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+        }
+        BakerClasspathExtractor.ResolvedClasspath cp = BakerClasspathExtractor.extractFromModJar(modJar, bakerDir, List.of());
+        assertFalse(Files.exists(staleJar), "Stale extracted jars must be pruned");
+        assertTrue(cp.entries().stream().allMatch(p -> p.toAbsolutePath().normalize().startsWith(bakerDir.toAbsolutePath().normalize())),
+                "All extracted entries must stay inside bakerDir");
+    }
+
+    private static void writeMinimalLevelDat(
+            Path levelDat, boolean withPlayer, double px, double pz, int spawnX, int spawnZ) throws IOException {
+        try (var gz = new java.util.zip.GZIPOutputStream(Files.newOutputStream(levelDat));
+             var out = new DataOutputStream(gz)) {
+            out.writeByte(10); out.writeUTF(""); // root compound
+            out.writeByte(10); out.writeUTF("Data");
+            out.writeByte(3); out.writeUTF("SpawnX"); out.writeInt(spawnX);
+            out.writeByte(3); out.writeUTF("SpawnZ"); out.writeInt(spawnZ);
+            if (withPlayer) {
+                out.writeByte(10); out.writeUTF("Player");
+                out.writeByte(9); out.writeUTF("Pos"); out.writeByte(6); out.writeInt(3);
+                out.writeDouble(px); out.writeDouble(64.0); out.writeDouble(pz);
+                out.writeByte(0); // end Player
+            }
+            out.writeByte(0); // end Data
+            out.writeByte(0); // end root
+        }
     }
 
     private static String readLogQuietly(Path log) {

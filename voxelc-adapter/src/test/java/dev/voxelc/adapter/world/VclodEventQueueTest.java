@@ -54,4 +54,15 @@ final class VclodEventQueueTest {
         assertTrue(Files.exists(sidecar));
         assertTrue(Files.readString(sidecar).contains("\"pid\":1234"));
     }
+
+    @Test
+    void overflowSetsFlagAndResetsOnConsume() {
+        VclodEventQueue q = new VclodEventQueue();
+        assertFalse(q.consumeOverflowed());
+        for (int i = 0; i < VclodEventQueue.MAX_RECENT_LOADED_QUEUE + 5; i++) {
+            q.recordRegionLoaded(i);
+        }
+        assertTrue(q.consumeOverflowed(), "Exceeding queue cap must flag overflow for quadtree full-refresh sweep");
+        assertFalse(q.consumeOverflowed(), "consumeOverflowed() must reset the latch");
+    }
 }

@@ -62,6 +62,7 @@ public final class VclodInboxAdopter {
         int adoptedPages = 0;
         int rejectedFiles = 0;
         for (Path file : batchFiles) {
+            boolean shouldDelete = false;
             try {
                 byte[] bytes = Files.readAllBytes(file);
                 VclodInboxBatchCodec.DecodedBatch batch =
@@ -74,17 +75,27 @@ public final class VclodInboxAdopter {
                         filePages++;
                     }
                 }
-                adoptedPages += filePages;
-                adoptedFiles++;
-            } catch (IOException | IllegalArgumentException ex) {
+                if (batch.pages().isEmpty() || filePages > 0) {
+                    adoptedPages += filePages;
+                    adoptedFiles++;
+                    shouldDelete = true;
+                }
+            } catch (IllegalArgumentException ex) {
                 rejectedFiles++;
+                shouldDelete = true;
                 LOGGER.warn("VoxelC rejecting invalid .vclod-inbox batch {}: {}",
                         file.getFileName(), ex.getMessage());
+            } catch (IOException ex) {
+                rejectedFiles++;
+                LOGGER.warn("VoxelC deferring unreadable .vclod-inbox batch {}: {}",
+                        file.getFileName(), ex.getMessage());
             } finally {
-                try {
-                    Files.deleteIfExists(file);
-                } catch (IOException _) {
-                    // Best-effort cleanup of adopted/rejected inbox file.
+                if (shouldDelete) {
+                    try {
+                        Files.deleteIfExists(file);
+                    } catch (IOException _) {
+                        // Best-effort cleanup of adopted/rejected inbox file.
+                    }
                 }
             }
         }

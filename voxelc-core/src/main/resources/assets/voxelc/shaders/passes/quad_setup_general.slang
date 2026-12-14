@@ -198,10 +198,11 @@ bool processStream1Quad(
                 let fadeStart = (isProminentBridge ? 0.50 : 0.72) * dMax;
                 let isCrossFlora = dirHint >= 6u;
                 let evalDistSq = isCrossFlora ? dot(blockCenterCamRel.xz, blockCenterCamRel.xz) : blockDistSq;
+                let secXZ = isPhase2Quad ? uSectionMetas[slot].sectionCoord.xz : g_SectionCoordXZ;
                 let h = isCrossFlora
                     ? cutoutLodHash01(
-                        (uint((g_SectionCoordXZ.x << 4) + blockCell.x) * 73856093u)
-                        ^ (uint((g_SectionCoordXZ.y << 4) + blockCell.z) * 19349663u))
+                        (uint((secXZ.x << 4) + blockCell.x) * 73856093u)
+                        ^ (uint((secXZ.y << 4) + blockCell.z) * 19349663u))
                     : quadBlockHash01(slot, blockCell);
                 if (h < invDistSCurve(evalDistSq * invGainSq, fadeStart, dMax))
                 {

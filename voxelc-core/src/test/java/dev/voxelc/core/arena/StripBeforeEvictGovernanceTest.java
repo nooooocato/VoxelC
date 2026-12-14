@@ -145,4 +145,69 @@ final class StripBeforeEvictGovernanceTest {
             assertTrue(arena.stream0OnlyAdmissionCount() >= 1L);
         }
     }
+
+    @Test
+    void resetAndCloseAfterInFrustumStream1StripDoNotCrashAndRollingRehydrateCoversAllSlots() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        VmaBufferFactory.ArenaCapacityConfig cfg = new VmaBufferFactory.ArenaCapacityConfig(
+                10_000, 2_000, 256, 256, 256);
+        try (VmaRegionArena arena = new VmaRegionArena(backend, cfg)) {
+            for (int i = 0; i < 40; i++) {
+                arena.uploadSection(makePayload(i, 4, 0, 1, 10, 16, 10L, true));
+            }
+            // Strip in-frustum LOD 1 sections -> enqueues primarySlot = -1 in deferredFreeRing!
+            int stripped = arena.stripLodGeneralQuadsInPlace(
+                    640, false, null, null, 0, (_, _, _) -> true, (sx, _, _) -> sx);
+            assertEquals(40, stripped);
+            assertTrue(arena.deferredFreePendingCount() >= 40);
+
+            // Rolling cursor must visit ALL 40 stripped slots across sequential 16-slot batches (no head-of-line starvation).
+            java.util.Set<Integer> seen = new java.util.HashSet<>();
+            int[] scratch = new int[16];
+            for (int pass = 0; pass < 3; pass++) {
+                int n = arena.collectRehydratableStrippedSlots(scratch);
+                assertTrue(n > 0);
+                for (int i = 0; i < n; i++) {
+                    seen.add(scratch[i]);
+                }
+            }
+            assertEquals(40, seen.size(), "Rolling rehydration cursor must visit all 40 stripped slots");
+
+            // Immediate reset() before N+3 drain must NOT throw IndexOutOfBoundsException on primarySlot = -1!
+            arena.reset();
+            assertEquals(0, arena.deferredFreePendingCount());
+            assertEquals(0, arena.activePrimaryCount());
+        }
+    }
+
+    @Test
+    void proactivePressureReliefTriggersAt72PercentAndNodeFrustumProtectsSuperNode() {
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // Capacity = 1000 general quads: 740 quads = 74% (>= 72% proactive strip, < 85% admission pause).
+        VmaBufferFactory.ArenaCapacityConfig cfg = new VmaBufferFactory.ArenaCapacityConfig(
+                10_000, 1_000, 64, 64, 64);
+        try (VmaRegionArena arena = new VmaRegionArena(backend, cfg)) {
+            arena.uploadSection(makePayload(0, 4, 0, 0, 20, 400, 10L, true));
+            long superNodeKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(2, 4, 4, 0);
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(4, 4, 0), 10L, _ -> true, _ -> 0)
+                    .nodeShift(2)
+                    .voxelQuads(ByteBuffer.allocate(20 * 8), 20)
+                    .generalQuads(ByteBuffer.allocate(170 * 80), 170)
+                    .lodLevel(2)
+                    .build());
+            arena.uploadSection(makePayload(12, 4, 0, 1, 20, 170, 10L, true));
+
+            assertFalse(arena.isAdmissionPaused(), "At 74% admission must not be paused yet");
+            assertTrue(arena.needsProactivePressureRelief(),
+                    "At >= 72% with resident LOD 1..2 proxies, proactive Stream-1 relief must trigger");
+
+            // Protect superNodeKey via node-aware frustum predicate (only the LOD 1 out-of-frustum section strips first).
+            int stripped = arena.evictPressureVictimsByNode(
+                    11L, 16, nk -> nk == superNodeKey, (sx, _, _) -> sx);
+            assertTrue(stripped >= 1);
+            assertEquals(0, arena.findSection(new VmaRegionArena.SectionKey(12, 4, 0)).orElseThrow().generalQuadCount(),
+                    "Out-of-frustum LOD 1 must strip first under proactive >= 72% relief");
+        }
+    }
 }

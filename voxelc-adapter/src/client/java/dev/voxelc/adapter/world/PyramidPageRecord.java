@@ -219,6 +219,11 @@ final class PyramidPageRecord {
 
     /** Finalizes page-level disk decode and clears phantom empty quadrants cleanly. */
     void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask) {
+        finishDiskLoad(fullMultiLod, decodedQuadrantMask, true);
+    }
+
+    /** Finalizes page-level disk decode without wiping LOD 2..4 presence when no LOD 1 page existed. */
+    void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask, boolean canClearPhantomQuadrants) {
         synchronized (stateLock) {
             for (int q = 0; q < QUADRANT_COUNT; q++) {
                 int bit = 1 << q;
@@ -232,12 +237,14 @@ final class PyramidPageRecord {
                 if ((decodedQuadrantMask & bit) != 0) {
                     persistedQuadrantMask |= bit;
                     qd.hasPreExistingDiskData = true;
-                } else {
+                } else if (canClearPhantomQuadrants) {
                     persistedQuadrantMask &= ~bit;
                     qd.hasPreExistingDiskData = false;
                 }
             }
-            lod1LoadedFromDisk = true;
+            if (canClearPhantomQuadrants) {
+                lod1LoadedFromDisk = true;
+            }
             if (fullMultiLod) {
                 fullLoadedFromDisk = true;
             }

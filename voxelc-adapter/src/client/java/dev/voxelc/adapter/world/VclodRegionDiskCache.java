@@ -549,10 +549,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
             if (pageFlusher.scheduleBackpressurePageFlush(scope, oldestPage)) {
                 backpressureFlushedRegions.addAndGet(quadCount);
-            } else {
+            } else if (oldestPage.isAnyDirty()) {
                 oldestPage.discardDirtyOnAbort();
                 scope.dirtyPages.remove(oldestPage.pageCoordKey, oldestPage);
                 evictedDirtyRegions.addAndGet(quadCount);
+            } else {
+                scope.dirtyPages.remove(oldestPage.pageCoordKey, oldestPage);
             }
         }
     }
@@ -672,6 +674,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
     }
 
+    /** Returns and clears whether any bounded event queue dropped notifications under burst load. */
+    public boolean consumeEventQueueOverflowed() {
+        return eventQueue.consumeOverflowed();
+    }
+
     /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} {@code LOD 1} load for {@code LOD 0} overlap handover. */
     public void requestAsyncLod1RegionLoadUrgent(int regionX, int regionZ) {
         requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_URGENT);
@@ -690,7 +697,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         VclodRegionScopeState scope = this.activeScope;
         PyramidPageRecord page = scope.getPage(regionX >> 1, regionZ >> 1);
         int qIdx = PyramidPageRecord.quadrantIndex(regionX, regionZ);
-        if (page == null || !page.hasRegionData(qIdx)) {
+        if (page == null || (fullMultiLod ? !page.hasRegionData(qIdx) : !page.hasLod1RegionData(qIdx))) {
             return;
         }
         if (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk) {

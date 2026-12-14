@@ -251,8 +251,9 @@ public final class VclodV5Codec {
                     for (int i = 0; i < strLen; i++) {
                         utf8Scratch[i] = rawBuf.get(strStart + i);
                     }
-                    int resolved = Math.max(0, resolver.resolveMaterialId(new VclodCodec.MaterialKey(
-                            new String(utf8Scratch, 0, strLen, StandardCharsets.UTF_8), role)) & 0xFFFF);
+                    int rawId = resolver.resolveMaterialId(new VclodCodec.MaterialKey(
+                            new String(utf8Scratch, 0, strLen, StandardCharsets.UTF_8), role));
+                    int resolved = (rawId > 0 && rawId <= 0xFFFF) ? rawId : 0;
                     matCacheHash[slot] = h;
                     matCacheMeta[slot] = meta;
                     matCacheId[slot] = resolved;
@@ -269,8 +270,9 @@ public final class VclodV5Codec {
             for (int i = 0; i < strLen; i++) {
                 utf8Scratch[i] = rawBuf.get(strStart + i);
             }
-            return Math.max(0, resolver.resolveMaterialId(new VclodCodec.MaterialKey(
-                    new String(utf8Scratch, 0, strLen, StandardCharsets.UTF_8), role)) & 0xFFFF);
+            int rawId = resolver.resolveMaterialId(new VclodCodec.MaterialKey(
+                    new String(utf8Scratch, 0, strLen, StandardCharsets.UTF_8), role));
+            return (rawId > 0 && rawId <= 0xFFFF) ? rawId : 0;
         }
 
         void reset(int entryCount) {
@@ -458,13 +460,26 @@ public final class VclodV5Codec {
             int oct = (oy << 2) | (oz << 1) | ox;
             groups.computeIfAbsent(parentKey, _ -> new PageNodeEntry[8])[oct] = c;
         }
+        Map<Long, Byte> parentOpaqueByKey = new LinkedHashMap<>(groups.size());
+        byte[] tmpChildOp = new byte[8];
+        for (Map.Entry<Long, PageNodeEntry[]> g : groups.entrySet()) {
+            PageNodeEntry[] kids = g.getValue();
+            Arrays.fill(tmpChildOp, (byte) 0);
+            for (int oct = 0; oct < 8; oct++) {
+                if (kids[oct] != null) {
+                    tmpChildOp[oct] = kids[oct].nodeFullOpaque8();
+                }
+            }
+            parentOpaqueByKey.put(g.getKey(), SuperNodeCollapse.fold2x2x2OpaqueMask(tmpChildOp));
+        }
+        int parentStep = 1 << targetShift;
+        byte[] neighborOpaque6 = new byte[6];
         List<PageNodeEntry> out = new ArrayList<>(groups.size());
         for (Map.Entry<Long, PageNodeEntry[]> g : groups.entrySet()) {
             if (abortCheck != null && abortCheck.getAsBoolean()) {
                 return List.of();
             }
             PageNodeEntry[] kids = g.getValue();
-            byte[] childFullOp = new byte[8];
             int[][] childCards = new int[8][];
             int minY = Short.MAX_VALUE;
             int maxY = Short.MIN_VALUE;
@@ -480,7 +495,6 @@ public final class VclodV5Codec {
                 if (rep == null) {
                     rep = k;
                 }
-                childFullOp[oct] = k.nodeFullOpaque8();
                 childCards[oct] = k.macroCards16();
                 minY = Math.min(minY, k.minWorldY());
                 maxY = Math.max(maxY, k.maxWorldY());
@@ -491,12 +505,26 @@ public final class VclodV5Codec {
             if (rep == null) {
                 continue;
             }
-            int parentFullOp8 = SuperNodeCollapse.fold2x2x2OpaqueMask(childFullOp);
+            long parentKey = g.getKey();
+            int parentFullOp8 = parentOpaqueByKey.getOrDefault(parentKey, (byte) 0) & 0xFF;
             int[] parentCards = rollupMacroCards2x2x2(childCards, childExtentMeters, targetLod);
             int[] rolledQuads;
             int[] rolledPalette;
             short rolledVisMask;
+            boolean buriedSolid = false;
             if (parentFullOp8 == 0xFF) {
+                int px = PackedNodeKey.originSectionX(parentKey);
+                int py = PackedNodeKey.originSectionY(parentKey);
+                int pz = PackedNodeKey.originSectionZ(parentKey);
+                neighborOpaque6[0] = parentOpaqueByKey.getOrDefault(PackedNodeKey.fromSection(targetShift, px + parentStep, py, pz), (byte) 0);
+                neighborOpaque6[1] = parentOpaqueByKey.getOrDefault(PackedNodeKey.fromSection(targetShift, px - parentStep, py, pz), (byte) 0);
+                neighborOpaque6[2] = parentOpaqueByKey.getOrDefault(PackedNodeKey.fromSection(targetShift, px, py + parentStep, pz), (byte) 0);
+                neighborOpaque6[3] = parentOpaqueByKey.getOrDefault(PackedNodeKey.fromSection(targetShift, px, py - parentStep, pz), (byte) 0);
+                neighborOpaque6[4] = parentOpaqueByKey.getOrDefault(PackedNodeKey.fromSection(targetShift, px, py, pz + parentStep), (byte) 0);
+                neighborOpaque6[5] = parentOpaqueByKey.getOrDefault(PackedNodeKey.fromSection(targetShift, px, py, pz - parentStep), (byte) 0);
+                buriedSolid = SuperNodeCollapse.computeExposedBoundaryFaceMask6(neighborOpaque6) == 0;
+            }
+            if (buriedSolid) {
                 rolledQuads = new int[0];
                 rolledPalette = new int[]{0xFFFFFFFF};
                 rolledVisMask = 0;
@@ -507,7 +535,7 @@ public final class VclodV5Codec {
                 rolledVisMask = (short) (visMask | foldedS0.visibilityMask());
             }
             out.add(new PageNodeEntry(
-                    g.getKey(), (byte) targetLod, (byte) parentFullOp8,
+                    parentKey, (byte) targetLod, (byte) parentFullOp8,
                     (byte) ((maxSky << 4) | maxBlk), rolledVisMask,
                     (short) minY, (short) maxY,
                     rolledQuads, parentCards, rolledPalette));
@@ -548,7 +576,8 @@ public final class VclodV5Codec {
             int rawLen = src.getInt(offset + 20);
             int crc32 = src.getInt(offset + 24);
             if (magic != MAGIC || version != FORMAT_VERSION
-                    || entryCount < 0 || rawLen < 8 || rawLen > MAX_RAW_PAGE_BYTES) {
+                    || entryCount < 0 || rawLen < 8 || rawLen > MAX_RAW_PAGE_BYTES
+                    || (long) entryCount * NODE_HEADER_BYTES > rawLen) {
                 out.set(HeaderStatus.INVALID_HEADER, version, geomEpoch, optHash, entryCount, rawLen, crc32);
                 return;
             }
@@ -657,12 +686,13 @@ public final class VclodV5Codec {
                 int base = c * MacroCard16.INT_STRIDE;
                 int w0 = srcC[base];
                 int w1 = srcC[base + 1];
-                int matId = MacroCard16.unpackRegionMatIdx12(w1);
+                int w3 = srcC[base + 3];
+                int matId = MacroCard16.unpackRuntimeMatId16(w1, w3);
                 int palIdx = internMaterialKey(matId, lookup, matPalette, matIndex);
                 dstC[base] = w0;
                 dstC[base + 1] = (w1 & 0xF000FFFF) | ((palIdx & 0xFFF) << 16);
                 dstC[base + 2] = srcC[base + 2];
-                dstC[base + 3] = srcC[base + 3];
+                dstC[base + 3] = MacroCard16.clearRuntimeMatHi4(w3);
             }
             remappedCards.add(dstC);
             nodesBytes += NODE_HEADER_BYTES + (long) dstV.length * 4L + (long) dstC.length * 4L;
@@ -740,8 +770,14 @@ public final class VclodV5Codec {
         for (int b = 0; b < biomeCount; b++) {
             sharedBiome[b] = buf.getInt();
         }
+        if (entryCount < 0 || (long) entryCount * NODE_HEADER_BYTES > rawLen) {
+            throw new IllegalArgumentException("Invalid .vclod v5 entryCount: " + entryCount);
+        }
         List<PageNodeEntry> nodes = new ArrayList<>(entryCount);
         for (int i = 0; i < entryCount; i++) {
+            if (buf.remaining() < NODE_HEADER_BYTES) {
+                throw new IllegalArgumentException("Truncated .vclod v5 node header at entry " + i);
+            }
             long nk = buf.getLong();
             byte lod = buf.get();
             byte fullOp8 = buf.get();
@@ -753,6 +789,10 @@ public final class VclodV5Codec {
             int vqCount = buf.getShort() & 0xFFFF;
             int mcCount = buf.getShort() & 0xFFFF;
             buf.getShort(); // pad
+            long neededBytes = (long) vqCount * QuadData.BYTE_SIZE + (long) mcCount * MacroCard16.BYTE_SIZE;
+            if (neededBytes > buf.remaining()) {
+                throw new IllegalArgumentException("Truncated .vclod v5 node payload at entry " + i);
+            }
 
             int[] vq = new int[vqCount * 2];
             for (int q = 0; q < vqCount; q++) {
@@ -771,7 +811,7 @@ public final class VclodV5Codec {
                 int liveMat = palIdx < liveMats.length ? liveMats[palIdx] : 0;
                 mc[base + 1] = (w1 & 0xF000FFFF) | ((liveMat & 0xFFF) << 16);
                 mc[base + 2] = buf.getInt();
-                mc[base + 3] = buf.getInt();
+                mc[base + 3] = MacroCard16.packRuntimeMatHi4(buf.getInt(), liveMat);
             }
             nodes.add(new PageNodeEntry(nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome));
         }
@@ -808,6 +848,10 @@ public final class VclodV5Codec {
         ByteOrder prevOrder = rawBuf.order();
         rawBuf.order(ByteOrder.LITTLE_ENDIAN);
         try {
+            if (rawOffset < 0 || rawLen < 8 || (long) rawOffset + rawLen > rawBuf.capacity()
+                    || entryCount < 0 || (long) entryCount * NODE_HEADER_BYTES > rawLen) {
+                throw new IllegalArgumentException("Invalid .vclod v5 raw slice or entryCount: " + entryCount);
+            }
             int pos = rawOffset;
             int end = rawOffset + rawLen;
             dst.reset(entryCount);
@@ -819,8 +863,14 @@ public final class VclodV5Codec {
             }
             dst.ensureMatCapacity(palCount);
             for (int p = 0; p < palCount; p++) {
+                if (pos + 3 > end) {
+                    throw new IllegalArgumentException("Truncated .vclod v5 material palette entry " + p);
+                }
                 int strLen = rawBuf.getShort(pos) & 0xFFFF;
                 pos += 2;
+                if ((long) pos + strLen + 1L > end) {
+                    throw new IllegalArgumentException("Truncated .vclod v5 material string at entry " + p);
+                }
                 int strStart = pos;
                 pos += strLen;
                 byte role = rawBuf.get(pos++);
@@ -831,9 +881,13 @@ public final class VclodV5Codec {
                 }
             }
 
+            if (pos + 4 > end) {
+                throw new IllegalArgumentException("Truncated .vclod v5 biome palette count");
+            }
             int biomeCount = rawBuf.getInt(pos);
             pos += 4;
-            if (biomeCount <= 0 || biomeCount > BiomePaletteInterner.MAX_ENTRIES) {
+            if (biomeCount <= 0 || biomeCount > BiomePaletteInterner.MAX_ENTRIES
+                    || (long) pos + (long) biomeCount * 4L > end) {
                 throw new IllegalArgumentException("Invalid .vclod v5 biomePalette count: " + biomeCount);
             }
             dst.biomePaletteCount = biomeCount;
@@ -857,6 +911,9 @@ public final class VclodV5Codec {
                 int vqCount = rawBuf.getShort(pos + 18) & 0xFFFF;
                 int mcCount = rawBuf.getShort(pos + 20) & 0xFFFF;
                 pos += NODE_HEADER_BYTES;
+                if ((long) pos + (long) vqCount * QuadData.BYTE_SIZE + (long) mcCount * MacroCard16.BYTE_SIZE > end) {
+                    throw new IllegalArgumentException("Truncated .vclod v5 node payload at entry " + i);
+                }
 
                 int vByteOff = dst.voxelQuadDst.position();
                 dst.ensureVoxelCapacity(vByteOff + vqCount * QuadData.BYTE_SIZE);
@@ -888,13 +945,14 @@ public final class VclodV5Codec {
                         continue; // Never emit sentinel material 0 (missingno) cards across pack changes.
                     }
                     int liveW1 = (w1 & 0xF000_FFFF) | ((liveMat & 0xFFF) << 16);
+                    int liveW3 = MacroCard16.packRuntimeMatHi4(w3, liveMat);
                     dst.macroCardDst.putInt(w0);
                     dst.macroCardDst.putInt(liveW1);
                     dst.macroCardDst.putInt(w2);
-                    dst.macroCardDst.putInt(w3);
+                    dst.macroCardDst.putInt(liveW3);
                     if (expandGeneralQuads) {
                         MacroCard16.expandCardToGeneralQuadBuffer(
-                                w0, w1, w2, w3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
+                                w0, w1, w2, liveW3, liveMat, uvLookup, dst.uvScratch, dst.generalQuadDst);
                     }
                     emittedCards++;
                 }
@@ -994,12 +1052,13 @@ public final class VclodV5Codec {
                     continue;
                 }
             }
-            int childLight = child.uniformLight() & 0xFF;
-            int childEmit = childLight & 0xF;
-            float childSkyVis = ((childLight >>> 4) & 0xF) / 15.0f;
             for (int q = 0; q + 1 < vq.length; q += 2) {
                 int w0 = vq[q];
                 int w1 = vq[q + 1];
+                int quadSky4 = QuadData.unpackMacroSky4(w0);
+                int quadBlk4 = QuadData.unpackMacroBlk4(w0);
+                int quadEmit = quadBlk4;
+                float quadSkyVis = quadSky4 / 15.0f;
                 int cx0 = w0 & 0xF;
                 int cy0 = (w0 >>> 4) & 0xF;
                 int cz0 = (w0 >>> 8) & 0xF;
@@ -1040,7 +1099,7 @@ public final class VclodV5Codec {
                             mergeRolledQuadIntoCell(
                                     parentGrid, bestDropEighths, hasAuthoritativeTop, fromOpaqueFill,
                                     parentGrid.index(px, py, pz), dir, matId, argb, biomeTint, floraSplat,
-                                    isFluid, scaledDrop, dropEighths, porosityAo, childEmit, childSkyVis);
+                                    isFluid, scaledDrop, dropEighths, porosityAo, quadEmit, quadSkyVis);
                         }
                     }
                 }

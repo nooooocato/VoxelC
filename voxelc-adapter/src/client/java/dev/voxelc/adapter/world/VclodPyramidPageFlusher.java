@@ -225,23 +225,26 @@ final class VclodPyramidPageFlusher {
         if (closing.get() || page == null) {
             return false;
         }
-        page.backpressureQueued = true;
-        page.needsBackpressureReflush = true;
         return schedulePageParallelEncodeAndWrite(scope, page, true);
     }
 
     private boolean schedulePageParallelEncodeAndWrite(
             VclodRegionScopeState scope, PyramidPageRecord page, boolean isBackpressure) {
-        if (closing.get() || !page.isAnyDirty()) {
-            return false;
-        }
-        if (!page.flushInFlight.compareAndSet(false, true)) {
-            if (isBackpressure) {
-                page.needsBackpressureReflush = true;
+        synchronized (page.stateLock) {
+            if (closing.get() || !page.isAnyDirty()) {
+                return false;
             }
-            return isBackpressure;
+            if (isBackpressure) {
+                page.backpressureQueued = true;
+            }
+            if (!page.flushInFlight.compareAndSet(false, true)) {
+                if (isBackpressure) {
+                    page.needsBackpressureReflush = true;
+                }
+                return isBackpressure;
+            }
+            page.needsBackpressureReflush = false;
         }
-        page.needsBackpressureReflush = false;
         boolean submitted = ioWorker.submitEncode(() -> {
             boolean handedOffToWriter = false;
             try {
@@ -253,22 +256,34 @@ final class VclodPyramidPageFlusher {
             }
         });
         if (!submitted) {
-            page.flushInFlight.set(false);
+            synchronized (page.stateLock) {
+                if (isBackpressure) {
+                    page.backpressureQueued = false;
+                    page.needsBackpressureReflush = false;
+                }
+                page.flushInFlight.set(false);
+            }
         }
         return submitted;
     }
 
     private void finishPipelineWithoutCommit(VclodRegionScopeState scope, PyramidPageRecord page) {
-        boolean rerun = !closing.get()
-                && page.needsBackpressureReflush
-                && page.isAnyDirty()
-                && scope.dirtyPages.containsKey(page.pageCoordKey);
-        page.needsBackpressureReflush = false;
-        if (!page.isAnyDirty()) {
-            page.backpressureQueued = false;
-            scope.dirtyPages.remove(page.pageCoordKey, page);
+        boolean rerun;
+        synchronized (page.stateLock) {
+            boolean dirty = page.isAnyDirty();
+            rerun = !closing.get()
+                    && page.needsBackpressureReflush
+                    && dirty
+                    && scope.dirtyPages.containsKey(page.pageCoordKey);
+            page.needsBackpressureReflush = false;
+            if (!dirty) {
+                page.backpressureQueued = false;
+                scope.dirtyPages.remove(page.pageCoordKey, page);
+            } else if (!rerun) {
+                page.backpressureQueued = false;
+            }
+            page.flushInFlight.set(false);
         }
-        page.flushInFlight.set(false);
         if (rerun) {
             schedulePageParallelEncodeAndWrite(scope, page, true);
         }

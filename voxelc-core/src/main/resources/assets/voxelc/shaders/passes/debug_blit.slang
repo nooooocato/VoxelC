@@ -290,9 +290,10 @@ void debugBlitMain(uint3 tid : SV_DispatchThreadID)
                         ^ uint(meta.sectionCoord.z * 83492791)
                         ^ (slot * 2654435761u);
                 let secCol = hashMaterialColor(secHash);
+                let ext = getSectionExtentMeters(meta);
                 let localHit = (pos + basis.tU * tiledUv.x + basis.tV * tiledUv.y) * lodScale;
-                let edge3 = min(localHit, float3(16.0, 16.0, 16.0) - localHit);
-                let onBoundary = min(edge3.x, min(edge3.y, edge3.z)) < 0.08;
+                let edge3 = min(localHit, float3(ext, ext, ext) - localHit);
+                let onBoundary = min(edge3.x, min(edge3.y, edge3.z)) < (0.08 * lodScale);
                 outRgb = onBoundary ? float3(1.0, 0.98, 0.85) : secCol * dirHintShade(dir);
             }
             else if (mode == DEBUG_MODE_UV_AO)

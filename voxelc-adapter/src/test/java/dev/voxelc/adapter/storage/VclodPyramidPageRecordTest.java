@@ -321,4 +321,44 @@ final class VclodPyramidPageRecordTest {
                             4, 0, 0, VclodCodec.IDENTITY_ID_RESOLVER, null).status());
         }
     }
+
+    @Test
+    void closeSkipsNonSyncEditSmallWarmRewriteWhileFlushingSyncEditPages(@TempDir Path tempDir) {
+        long t0 = 1_000_000L;
+        int[] pal = {0xFFFFFFFF};
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            int[] heavyQuads = new int[2048];
+            for (int e = 0; e < 48; e++) {
+                int seed = e * 0x45D9F3B + 1;
+                for (int i = 0; i < heavyQuads.length; i++) {
+                    seed ^= seed << 13;
+                    seed ^= seed >>> 17;
+                    seed ^= seed << 5;
+                    heavyQuads[i] = seed;
+                }
+                writer.putEntry(new VclodCodec.RegionEntry(
+                        PackedNodeKey.packLod0(e & 7, (e >>> 3) - 2, (e >>> 3) & 7),
+                        (byte) 1, (short) 0x7FFF, (byte) 0xF0, heavyQuads.clone(), pal), t0);
+            }
+            assertEquals(1, writer.flushAllSync());
+            assertTrue(writer.pyramidStore().sumLod1CompressedBytesForPage(0, 0) > 128 * 1024L);
+        }
+
+        long bytesWrittenInWarmClose;
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            // Passive non-syncEdit small delta into warm >=128 KiB page (0,0) -> must defer & skip on close().
+            reopened.putEntry(lod1EntryWithTag(1, 4, 1, 0x0020_0444), t0 + 50L, false);
+            // Real DIRTY_SYNC_EDIT in page (1,0) -> must still flush on close().
+            reopened.putEntry(lod1EntryWithTag(17, 4, 1, 0x0020_0777), t0 + 60L, true);
+            reopened.close();
+            bytesWrittenInWarmClose = reopened.totalBytesWritten();
+            assertEquals(1L, reopened.totalDiskWrites(),
+                    "Only the DIRTY_SYNC_EDIT page should write on close(); small passive warm delta must skip");
+            assertTrue(bytesWrittenInWarmClose < 10_000L);
+        }
+
+        try (VclodRegionDiskCache verify = new VclodRegionDiskCache(tempDir)) {
+            assertTrue(verify.hasLod1RegionData(2, 0), "DIRTY_SYNC_EDIT page (1,0) quadrant (2,0) must be persisted");
+        }
+    }
 }

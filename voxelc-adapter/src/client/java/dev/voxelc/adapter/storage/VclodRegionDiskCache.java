@@ -1173,6 +1173,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 return syncCmp != 0 ? syncCmp : Long.compare(a.earliestDirtyNanos(), b.earliestDirtyNanos());
             });
             for (PyramidPageRecord page : prioritized) {
+                if (!page.hasSyncEdit && VclodPyramidPageFlusher.isWarmRewriteDeferred(scope, page)) {
+                    continue;
+                }
                 if (System.nanoTime() >= flushDeadlineNs) {
                     droppedTail += page.dirtyQuadrantCount();
                     continue;

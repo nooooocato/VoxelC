@@ -66,7 +66,7 @@ final class SectionMetaV4ShaderContractTest {
                 debugBlitSrc.contains("unpackQuadMacroPorosityAo2("),
                 "debug_blit.slang DEBUG_MODE_UV_AO must handle macro porosityAo2 cleanly for LOD >= 1");
         org.junit.jupiter.api.Assertions.assertTrue(
-                blitSrc.contains("(sectionLod == 0u) & isQuadCenterOccluded(q)"),
-                "blit_voxel.slang must gate centerOccluded floor on sectionLod == 0u");
+                blitSrc.contains("!isMacro & isQuadCenterOccluded(q)"),
+                "blit_voxel.slang must gate centerOccluded floor on !isMacro (sectionLod == 0u)");
     }
 }

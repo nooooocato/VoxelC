@@ -57,17 +57,19 @@ public record QuadData(
 
     /** {@code word0} bit 31: enables biome tint lookup. */
     public static final int FLAG_BIOME_TINT = 1 << 31;
-    /** {@code word1} bit 16: center-occluded contact shadow flag. */
+    /** {@code word1} bit 16: center-occluded contact shadow flag ({@code LOD 0}). */
     public static final int FLAG_CENTER_OCCLUDED = 1 << 16;
+    /** {@code word1} bit 16 dual-use on macro quads ({@code LOD >= 1}): applies still-water {@code 0.1121 m} inset. */
+    public static final int FLAG_MACRO_FLUID_INSET = FLAG_CENTER_OCCLUDED;
     /** {@code word1} bit 17: enables far-field / top-down {@code +Y} flora-splat blending. */
     public static final int FLAG_FLORA_SPLAT = 1 << 17;
     /** {@code word1} bit 17 dual-use on horizontal macro side faces ({@code LOD >= 1}): extends {@code v = 0} section floor downward skirt by 1 macro cell. */
     public static final int FLAG_FLOOR_SKIRT_DOWN = FLAG_FLORA_SPLAT;
-    /** {@code word1[21:18]} shift for 4-bit {@code topDrop4} ({@code topDrop3 | (fluidInset << 3)}). */
+    /** {@code word1[21:18]} shift for 4-bit {@code 16}-step {@code topDrop4} ({@code dropBlocks * (16 / cellDim)} on {@code LOD >= 1}). */
     public static final int TOP_DROP4_SHIFT = 18;
     /** 4-bit mask for {@code topDrop4}. */
     public static final int TOP_DROP4_MASK = 0xF;
-    /** {@code word1} bit 21: fluid surface inset flag (matches Vanilla MC 26.3 {@code FluidRenderer} {@code 8/9 - 0.001 = 0.8878889 m}). */
+    /** {@code word1} bit 21: legacy {@code fluidInset} bit inside packed {@code topDrop4}; macro fluid inset now uses {@link #FLAG_MACRO_FLUID_INSET}. */
     public static final int FLAG_FLUID_INSET = 1 << 21;
     /** Exact vertical inset from block top for still water surfaces ({@code 1/9 + 0.001 = 0.1121111 m}). */
     public static final float FLUID_SURFACE_INSET_METERS = (1.0f / 9.0f) + 0.001f;
@@ -146,6 +148,13 @@ public record QuadData(
     public static int packTopDrop4(int topDrop3, boolean fluidInset) {
         LayoutBuffers.requireRange("topDrop3", topDrop3, 0, 7);
         return (topDrop3 & 0x7) | (fluidInset ? 0x8 : 0);
+    }
+
+    /** Packs integer block drop {@code dropBlocks ∈ [0..cellDim-1]} into uniform 16-step {@code topDrop4} ({@code 0..15}). */
+    public static int packScaledTopDrop4(int dropBlocks, int cellDim) {
+        int clampedDim = Math.max(1, cellDim);
+        int scale = Math.max(1, 16 / clampedDim);
+        return Math.clamp((long) Math.max(0, dropBlocks) * scale, 0, TOP_DROP4_MASK);
     }
 
     /**

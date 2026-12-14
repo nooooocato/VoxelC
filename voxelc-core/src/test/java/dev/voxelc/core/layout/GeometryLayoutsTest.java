@@ -35,6 +35,14 @@ class GeometryLayoutsTest {
         assertEquals(1 << 4, SectionMetaLayout.FLAG_HAS_TRANSLUCENT);
         assertEquals(1 << 5, SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS);
         assertEquals(1 << 6, SectionMetaLayout.FLAG_UNIFORM_LIGHT);
+        assertEquals(1 << 11, SectionMetaLayout.FLAG_FINE_1M_CELLS);
+        assertEquals(QuadData.FLAG_CENTER_OCCLUDED, QuadData.FLAG_MACRO_FLUID_INSET);
+        assertEquals(8, QuadData.packScaledTopDrop4(1, 2));
+        assertEquals(4, QuadData.packScaledTopDrop4(1, 4));
+        assertEquals(2, QuadData.packScaledTopDrop4(1, 8));
+        assertEquals(1, QuadData.packScaledTopDrop4(1, 16));
+        assertTrue(SectionMetaLayout.isFine1mCells(
+                SectionMetaLayout.packLodAndFlags(1, true, false, false, false, false, 0, true)));
 
         int lodAndFlags = SectionMetaLayout.packLodAndFlags(5, true, true, false, true);
         assertEquals(5, SectionMetaLayout.unpackLod(lodAndFlags));

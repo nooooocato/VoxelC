@@ -43,7 +43,7 @@
 
 ## Phase 3: Zero-VGPR Shader Precision & `L0 <-> L1..4` Water Parity (`FR-4.1`, `FR-4.2`)
 
-- [ ] **Task: Land `FLAG_FINE_1M_CELLS`, `word1[16]` `macroFluidInset` & 16-Step `topDrop4` (`sectionLod != 0u`)**
+- [x] **Task: Land `FLAG_FINE_1M_CELLS`, `word1[16]` `macroFluidInset` & 16-Step `topDrop4` (`sectionLod != 0u`)**
   - Add failing L1/L0 tests (`ShaderStructLayoutParityTest`, `GeometryLayoutsTest`) locking `FLAG_FINE_1M_CELLS`, `word1[16]` `macroFluidInset` (`0.1121 m`) + 16-step `topDrop4` gated strictly on `sectionLod != 0u` (`0.0000 m` `Y = 62.8879 m` parity across `L0..4` + `0..15 m` `L4` relief), and `(isMacro1 | cellShift3)` in `biomeAndLodWord[27:24]`.
   - Update `SectionMetaLayout.java`, `v2_types.slang` (`evalQuadTopDropMeters` + `word1[16]` `macroFluidInset`; keep `evalQuadFloorSkirtMeters` at `1.0 * lodScale` until Phase 4 lands the anti-curtain predicate atomically), `quad_setup.slang` (conservatively expand `:130` `bmin.y -= select(sectionLod > 0u, 2.0 * cellScale, 0.0)`, hoist `g_LodPacked`, delete `:197` & `:268`), and `blit_voxel.slang` (dedup `loadVoxelQuad`); keep `RASTER_TRANSLUCENT` (`64` VGPR) untouched (`0` lines).
   - Verify via `.\gradlew :voxelc-core:contractTest` and `ShaderStaticMetricsReportTest`.

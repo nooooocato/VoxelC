@@ -1163,8 +1163,8 @@ public final class VclodV5Codec {
                 int matId = w1 & 0xFFFF;
                 boolean floraSplat = (w1 & QuadData.FLAG_FLORA_SPLAT) != 0 && dir == 2;
                 int topDrop4 = (w1 >>> QuadData.TOP_DROP4_SHIFT) & QuadData.TOP_DROP4_MASK;
-                int childDropBlocks = topDrop4 & 7;
-                boolean childFluidInset = (topDrop4 & 8) != 0;
+                int childDropBlocks = (topDrop4 * childCellDim) >>> 4;
+                boolean childFluidInset = (w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0;
                 int porosityAo = (w1 >>> QuadData.POROSITY_AO2_SHIFT) & QuadData.POROSITY_AO2_MASK;
                 int biomeIdx = (w1 >>> 24) & 0xFF;
                 int argb = (biomeIdx > 0 && biomeIdx < pal.length) ? pal[biomeIdx] : 0xFFFFFFFF;
@@ -1181,11 +1181,9 @@ public final class VclodV5Codec {
                     int parentDropBlocks = downsample2x
                             ? (((cy & 1) == 1) ? childDropBlocks : (childCellDim + childDropBlocks))
                             : childDropBlocks;
-                    int scaledDrop = (clampedLod >= 4)
-                            ? Math.clamp(parentDropBlocks, 0, 15)
-                            : QuadData.packTopDrop4(Math.clamp(parentDropBlocks, 0, 7), childFluidInset);
+                    int scaledDrop = QuadData.packScaledTopDrop4(parentDropBlocks, 1 << clampedLod);
                     int dropEighths = (Math.clamp(parentDropBlocks, 0, 15) << 3)
-                            + ((clampedLod < 4 && childFluidInset) ? 1 : 0);
+                            + (childFluidInset ? 1 : 0);
                     for (int cz = cz0; cz < maxZ; cz++) {
                         int pz = oz + (downsample2x ? (cz >>> 1) : cz);
                         for (int cx = cx0; cx < maxX; cx++) {
@@ -1243,7 +1241,8 @@ public final class VclodV5Codec {
             int idx, int dir, int matId, int argb, boolean biomeTint, boolean floraSplat,
             boolean isFluid, int scaledDrop, int dropEighths, int porosityAo, int childEmit, float childSkyVis) {
         int surfaceRoleFlags = isFluid
-                ? (MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID)
+                ? (MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                        | MacroCellAggregator.FLAG_FLUID_INSET)
                 : MacroCellAggregator.FLAG_TERRAIN_SOLID;
         int prevFlags = parentGrid.flags[idx];
         if (prevFlags == 0 || fromOpaqueFill[idx]) {
@@ -1265,6 +1264,7 @@ public final class VclodV5Codec {
             if (replaceTop) {
                 int cleared = prevFlags & ~(MacroCellAggregator.FLAG_FLUID
                         | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                        | MacroCellAggregator.FLAG_FLUID_INSET
                         | MacroCellAggregator.FLAG_TERRAIN_SOLID
                         | MacroCellAggregator.FLAG_TOP_TINTED
                         | MacroCellAggregator.FLAG_FLORA_SPLATTED);
@@ -1293,6 +1293,7 @@ public final class VclodV5Codec {
             if (!hasAuthoritativeTop[idx] && dropEighths < bestDropEighths[idx]) {
                 int cleared = (parentGrid.flags[idx] & 0xFFFF) & ~(MacroCellAggregator.FLAG_FLUID
                         | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                        | MacroCellAggregator.FLAG_FLUID_INSET
                         | MacroCellAggregator.FLAG_TERRAIN_SOLID);
                 parentGrid.flags[idx] = (short) (cleared | surfaceRoleFlags);
                 parentGrid.topDrop4[idx] = (byte) (scaledDrop & 0xF);

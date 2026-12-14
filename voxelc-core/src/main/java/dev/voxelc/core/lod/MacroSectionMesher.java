@@ -24,8 +24,9 @@ public final class MacroSectionMesher {
     private static final int[] DIR_DZ = {0, 0, 0, 0, 1, -1};
     private static final QuadDirection[] ALL_DIRS = QuadDirection.values();
 
-    private static final long DROP4_NO_VERTICAL_MASK = 0xFL << 28;
     private static final long KEY_FLOOR_SKIRT_DOWN = 1L << 27;
+    private static final long KEY_MACRO_FLUID_INSET = 1L << 41;
+    private static final long DROP4_NO_VERTICAL_MASK = (0xFL << 28) | KEY_MACRO_FLUID_INSET;
     private static final ThreadLocal<MesherScratch> SCRATCH = ThreadLocal.withInitial(MesherScratch::new);
 
     private static final class MesherScratch {
@@ -60,10 +61,11 @@ public final class MacroSectionMesher {
                             | (c.floraSplatted() ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0)
                             | (c.isFluid() ? MacroCellAggregator.FLAG_FLUID : 0)
                             | (c.isTranslucentFluid() ? MacroCellAggregator.FLAG_TRANSLUCENT_FLUID : 0)
-                            | (c.isGlass() ? MacroCellAggregator.FLAG_GLASS : 0);
+                            | (c.isGlass() ? MacroCellAggregator.FLAG_GLASS : 0)
+                            | (c.isFluid() ? MacroCellAggregator.FLAG_FLUID_INSET : 0);
                     soa.setCell(soa.index(x, y, z), f, c.materialId(), c.sideMaterialId(),
                             c.topArgb(), c.sideArgb(), c.volumeAlbedoArgb(), c.porosityAo(), c.emittedLight(),
-                            c.topDrop4(), 0, c.opacity(), c.skyVis(), 0f, 0f);
+                            QuadData.packScaledTopDrop4(c.topDrop4() & 7, soa.cellDim), 0, c.opacity(), c.skyVis(), 0f, 0f);
                 }
             }
         }
@@ -161,7 +163,7 @@ public final class MacroSectionMesher {
                     int biomeIdx = biomeTint ? interner.intern(faceArgb, isWater) : 0;
                     int facePorosityAo = resolveFacePorosityAo(grid, idx, d, x, y, z, dim);
                     s0Mask[v * dim + u] = packS0Key(matId, biomeIdx, facePorosityAo,
-                            biomeTint, isTop && grid.isFloraSplatted(idx), drop4, sampledLight);
+                            biomeTint, isTop && grid.isFloraSplatted(idx), drop4, grid.isFluidInset(idx), sampledLight);
                     anyS0 = true;
                 }
             }
@@ -200,11 +202,7 @@ public final class MacroSectionMesher {
     }
 
     private static int integerDropBlocks(MacroCellAggregator.MacroCellGridSoa grid, int idx) {
-        int raw = grid.topDrop4(idx);
-        if (grid.cellDim >= 16) {
-            return raw & 0xF;
-        }
-        return grid.isFluid(idx) ? (raw & 7) : raw;
+        return (grid.topDrop4(idx) * grid.cellDim) >>> 4;
     }
 
     private static boolean isFaceOccluded(
@@ -423,7 +421,7 @@ public final class MacroSectionMesher {
                     coordX(d, slice, u, v), coordY(d, slice, u, v), coordZ(d, slice, u, v),
                     w, h, activeEmitDir.dir(), sampledLight, ((key >>> 26) & 1L) != 0L);
             int word1 = QuadData.packWord1Raw(
-                    (int) (key & 0xFFFFL), false, ((key >>> 27) & 1L) != 0L,
+                    (int) (key & 0xFFFFL), ((key >>> 41) & 1L) != 0L, ((key >>> 27) & 1L) != 0L,
                     (int) ((key >>> 28) & 0xFL), porosityAo2, (int) ((key >>> 16) & 0xFFL));
             emitS0(word0, word1);
         }
@@ -581,8 +579,9 @@ public final class MacroSectionMesher {
     private static int coordZ(int d, int s, int u, int v) { return d < 2 ? u : ((d == 2 || d == 3) ? v : s); }
 
     private static long packS0Key(
-            int matId, int biomeIdx, int ao, boolean tint, boolean flora, int drop4, int sampledLight) {
-        return (1L << 40) | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
+            int matId, int biomeIdx, int ao, boolean tint, boolean flora, int drop4, boolean fluidInset, int sampledLight) {
+        return (1L << 40) | (fluidInset ? KEY_MACRO_FLUID_INSET : 0L)
+                | (matId & 0xFFFFL) | ((biomeIdx & 0xFFL) << 16) | ((ao & 3L) << 24)
                 | (tint ? (1L << 26) : 0L) | (flora ? (1L << 27) : 0L) | ((drop4 & 0xFL) << 28)
                 | ((sampledLight & 0xFFL) << 32);
     }

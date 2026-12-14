@@ -377,7 +377,7 @@ public final class MacroStream1ProxyExtractor {
                     if (!hull.isSolid(idx) || hull.isFluid(idx) || hull.isCanopy(idx)) {
                         continue;
                     }
-                    int drop = hull.topDrop4(idx) & 7;
+                    int drop = (hull.topDrop4(idx) * cellDim) >>> 4;
                     int hullTopBlockY = my * cellDim + Math.max(0, cellDim - 1 - drop);
                     int floraY = hullTopBlockY + 1;
                     if (floraY >= 16) {
@@ -640,7 +640,7 @@ public final class MacroStream1ProxyExtractor {
         if (!hull.isSolid(idx) || !hull.isTerrainSolid(idx) || hull.isGlass(idx) || hull.opacity[idx] < 0.99f) {
             return false;
         }
-        int drop = hull.cellDim >= 16 ? hull.topDrop4(idx) : (hull.topDrop4(idx) & 7);
+        int drop = (hull.topDrop4(idx) * hull.cellDim) >>> 4;
         int cellTopY = my * hull.cellDim + Math.max(0, hull.cellDim - 1 - drop);
         return y <= cellTopY;
     }

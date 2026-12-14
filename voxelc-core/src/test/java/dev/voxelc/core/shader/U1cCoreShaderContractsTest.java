@@ -56,8 +56,8 @@ final class U1cCoreShaderContractsTest {
         String quadSetup = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/quad_setup.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(quadSetup.contains("evalQuadTopDropMeters(q, sectionLod)"),
-                "quad_setup.slang must pass sectionLod/cellShift instead of hardcoded 1u");
+        assertTrue(quadSetup.contains("evalQuadTopDropMeters(q, lodScale)"),
+                "quad_setup.slang must pass cellScale instead of hardcoded 1u");
         assertTrue(quadSetup.contains("hiZMode == 2u, false"),
                 "quad_setup.slang must gate tryCullQuadByHiZ strictly to (hiZMode == 2u, false)");
 

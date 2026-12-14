@@ -837,9 +837,12 @@ final class ClipmapLodAndDownsamplerTest {
             assertEquals(QuadDirection.UP, q.direction());
             assertEquals(16 >> lod, q.width());
             assertEquals(16 >> lod, q.height());
-            assertEquals(QuadData.packTopDrop4(1, true), q.topDrop4(), "LOD " + lod + " water topDrop4 must drop 1 + fluidInset");
+            assertEquals(QuadData.packScaledTopDrop4(1, 1 << lod), q.topDrop4(),
+                    "LOD " + lod + " water topDrop4 must encode 1.0m block drop in 16-step scale");
+            assertTrue(q.centerOccluded(), "LOD " + lod + " water UP quad must set FLAG_MACRO_FLUID_INSET in word1[16]");
             double worldY = 48.0 + (q.y() + 1) * (1 << lod)
-                    - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0));
+                    - (q.topDrop4() * ((1 << lod) * 0.0625)
+                            + (q.centerOccluded() ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0));
             assertEquals(62.0 + (1.0 - QuadData.FLUID_SURFACE_INSET_METERS), worldY, 1e-5,
                     "LOD " + lod + " water surface must match Vanilla MC 26.3 water level 62.887889m");
             int hue2 = QuadData.unpackMacroPorosityAo2(sec.packedVoxelQuads()[waterQuadIdx * 2 + 1]);
@@ -861,7 +864,7 @@ final class ClipmapLodAndDownsamplerTest {
         assertTrue(floraCell.floraSplatted());
         int alpha = (floraCell.topArgb() >>> 24) & 0xFF;
         assertTrue(alpha >= 20 && alpha <= 191, "Flora coverage alpha must reflect w in [0.08, 0.75], got " + alpha);
-        assertEquals(QuadData.packTopDrop4(1, false), floraCell.topDrop4(), "1-block grass + short_grass drops 1.0m");
+        assertEquals(QuadData.packScaledTopDrop4(1, 2), floraCell.topDrop4(), "1-block grass + short_grass drops 1.0m");
     }
 
     @Test
@@ -914,10 +917,13 @@ final class ClipmapLodAndDownsamplerTest {
             QuadData q = QuadData.unpack(sec.packedVoxelQuads()[0], sec.packedVoxelQuads()[1]);
             assertEquals(QuadDirection.UP, q.direction());
             assertFalse(q.biomeTint(), "Lava must NEVER be biome-water-tinted");
-            assertEquals(QuadData.packTopDrop4(0, true), q.topDrop4(), "Lava top at local y=15 drops 0.125m -> 31.875m");
+            assertEquals(0, q.topDrop4(), "Lava top at local y=15 has 0 block drop");
+            assertTrue(q.centerOccluded(), "Lava top must set FLAG_MACRO_FLUID_INSET in word1[16]");
             double worldY = 16.0 + (q.y() + 1) * (1 << lod)
-                    - ((q.topDrop4() & 7) + ((q.topDrop4() & 8) != 0 ? 0.125 : 0.0));
-            assertEquals(31.875, worldY, 1e-6, "Nether lava sea must align to exact 31.875m at LOD " + lod);
+                    - (q.topDrop4() * ((1 << lod) * 0.0625)
+                            + (q.centerOccluded() ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0));
+            assertEquals(32.0 - QuadData.FLUID_SURFACE_INSET_METERS, worldY, 1e-5,
+                    "Nether lava sea must align to exact 31.887889m at LOD " + lod);
             assertEquals(15, sec.maxEmittedLight(), "Lava sea must preserve full 15 emission");
             assertEquals(15, sec.uniformLight() & 0xF, "Nether lava uniform block light must be 15");
             assertEquals(0, (sec.uniformLight() >>> 4) & 0xF, "Nether sky light must remain 0");
@@ -943,8 +949,10 @@ final class ClipmapLodAndDownsamplerTest {
         assertEquals(1, tfcLod2.quadCount());
         QuadData tfcQ = QuadData.unpack(tfcLod2.packedVoxelQuads()[0], tfcLod2.packedVoxelQuads()[1]);
         double tfcWorldY = 144.0 + (tfcQ.y() + 1) * 4.0
-                - ((tfcQ.topDrop4() & 7) + ((tfcQ.topDrop4() & 8) != 0 ? 0.125 : 0.0));
-        assertEquals(144.875, tfcWorldY, 1e-6, "TFC-style arbitrary sea level Y=144 must align to exact 144.875m");
+                - (tfcQ.topDrop4() * (4.0 * 0.0625)
+                        + (tfcQ.centerOccluded() ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0));
+        assertEquals(145.0 - QuadData.FLUID_SURFACE_INSET_METERS, tfcWorldY, 1e-5,
+                "TFC-style arbitrary sea level Y=144 must align to exact 144.887889m");
         // Verify baked fluid alpha=0.40 lets significantly more reddish floor bleed through than default alpha=0.74
         int clearTint = MacroCellAggregator.beerLambertWaterTint(0xFF3F76E4, 0xFFDC6030, 1, 0.40f, 0.85f);
         int defaultTint = MacroCellAggregator.beerLambertWaterTint(0xFF3F76E4, 0xFFDC6030, 1, 0.74f, 0.72f);

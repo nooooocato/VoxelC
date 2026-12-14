@@ -34,6 +34,7 @@ public final class MacroCellAggregator {
     static final int FLAG_BOUNDARY_SOLID_ANCHOR = 1 << 9;
     static final int FLAG_CANOPY = 1 << 10;
     static final int FLAG_STRUCTURE = 1 << 11;
+    static final int FLAG_FLUID_INSET = 1 << 12;
 
     static final int PROXY_P0 = 1;
     static final int PROXY_P1 = 1 << 1;
@@ -133,6 +134,7 @@ public final class MacroCellAggregator {
         boolean hasBoundarySolidAnchor(int i) { return (flags[i] & FLAG_BOUNDARY_SOLID_ANCHOR) != 0; }
         boolean isCanopy(int i) { return (flags[i] & FLAG_CANOPY) != 0; }
         boolean isStructure(int i) { return (flags[i] & FLAG_STRUCTURE) != 0; }
+        boolean isFluidInset(int i) { return (flags[i] & FLAG_FLUID_INSET) != 0; }
         int topDrop4(int i) { return topDrop4[i] & 0xF; }
         int exposedWaterTopSky(int i) { return exposedWaterTopSky[i] & 0xF; }
         int emittedLight(int i) { return emittedLight[i] & 0xF; }
@@ -1015,7 +1017,7 @@ public final class MacroCellAggregator {
                 out.setCellFull(idx, cellFlags,
                         w >= 0 ? acc.column.topMats[w] : 0, w >= 0 ? acc.column.sideMats[w] : 0,
                         colTint, colTint, acc.column.avgArgb(), 2, acc.maxEmit,
-                        acc.hasBoundarySolid ? packCellDrop4(acc.n, effectiveMaxY, false) : 0, 0, op, 1.0f - op * 0.5f,
+                        acc.hasBoundarySolid ? packCellDrop4(acc.n, effectiveMaxY) : 0, 0, op, 1.0f - op * 0.5f,
                         0f, 0f, alphaX, alphaY, alphaZ, colDensity, 0.0f);
                 return;
             }
@@ -1031,7 +1033,7 @@ public final class MacroCellAggregator {
             float specFill = (float) (acc.portalCount + acc.glassCount + acc.staticBeCount) / (float) acc.vol;
             out.setCellFull(idx, cellFlags,
                     acc.specialTopMat, acc.specialSideMat, 0xFFFFFFFF, 0xFFFFFFFF, acc.specialArgb,
-                    3, acc.maxEmit, packCellDrop4(acc.n, effectiveMaxY, false), 0, op, 1.0f - op * 0.4f, 0f, 0f,
+                    3, acc.maxEmit, packCellDrop4(acc.n, effectiveMaxY), 0, op, 1.0f - op * 0.4f, 0f, 0f,
                     alphaX, alphaY, alphaZ, specFill, 0.0f);
             return;
         }
@@ -1056,7 +1058,7 @@ public final class MacroCellAggregator {
         float perColumnSigma = (float) (effectiveSigma / (double) Math.max(1, acc.slice));
         out.setCellFull(idx, cellFlags, w >= 0 ? acc.canopy.topMats[w] : 0, w >= 0 ? acc.canopy.sideMats[w] : 0,
                 faceTint, faceTint, acc.canopy.avgArgb(), ao, acc.maxEmit,
-                packCellDrop4(acc.n, effectiveMaxY, false), 0, canopySurvival, 1.0f - canopySurvival * 0.7f, 0f, 0f,
+                packCellDrop4(acc.n, effectiveMaxY), 0, canopySurvival, 1.0f - canopySurvival * 0.7f, 0f, 0f,
                 alphaX, alphaY, alphaZ, volFill, perColumnSigma);
     }
 
@@ -1083,10 +1085,11 @@ public final class MacroCellAggregator {
                 | (tinted ? (FLAG_TOP_TINTED | FLAG_SIDE_TINTED) : 0)
                 | (translucent ? FLAG_TRANSLUCENT_FLUID : 0)
                 | (exposedTop ? FLAG_EXPOSED_WATER_TOP : 0)
+                | (allowFluidInset ? FLAG_FLUID_INSET : 0)
                 | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
         out.setCellFull(idx, cellFlags, w >= 0 ? acc.fluid.topMats[w] : 0, w >= 0 ? acc.fluid.sideMats[w] : 0,
                 faceTint, faceTint, acc.fluid.avgArgb(), macroWaterHueOrAo, acc.maxEmit,
-                packCellDrop4(acc.n, effectiveMaxY, allowFluidInset), 0, op,
+                packCellDrop4(acc.n, effectiveMaxY), 0, op,
                 translucent ? (1.0f - op * 0.5f) : 0.0f, alphaNorm, lumaNorm,
                 alphaX, alphaY, alphaZ, solidFill, 0.0f);
     }
@@ -1132,17 +1135,14 @@ public final class MacroCellAggregator {
         int maxY = Math.max(acc.maxSolidY, acc.maxBoundarySolidY);
         out.setCellFull(idx, cellFlags, topMat, sideMat,
                 topColor, sideColor, volumeAlbedo, 3, acc.maxEmit,
-                packCellDrop4(acc.n, maxY, false), 0, op, 1.0f - op * 0.8f, 0f, 0f,
+                packCellDrop4(acc.n, maxY), 0, op, 1.0f - op * 0.8f, 0f, 0f,
                 alphaX, alphaY, alphaZ, solidFill, 0.0f);
     }
 
-    private static int packCellDrop4(int cellDim, int maxFilledY, boolean fluidInset) {
+    private static int packCellDrop4(int cellDim, int maxFilledY) {
         int clampedMax = maxFilledY >= 0 ? Math.min(maxFilledY, cellDim - 1) : (cellDim - 1);
         int dropBlocks = (cellDim - 1) - clampedMax;
-        if (cellDim >= 16) {
-            return Math.clamp(dropBlocks, 0, 15);
-        }
-        return QuadData.packTopDrop4(Math.clamp(dropBlocks, 0, 7), fluidInset);
+        return QuadData.packScaledTopDrop4(dropBlocks, cellDim);
     }
 
     /**

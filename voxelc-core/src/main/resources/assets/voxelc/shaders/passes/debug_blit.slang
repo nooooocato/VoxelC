@@ -112,12 +112,14 @@ float2 solveStaticVoxelDebugPlaneUv(
 {
     let secRel = float3((meta.sectionCoord - uFrame.camSectionAndSlots.xyz) * 16) - uFrame.camFracAndMaxDist.xyz;
     sectionLod = getSectionLod(meta);
-    lodScale = float(1u << sectionLod);
+    let isMacro = sectionLod != 0u;
+    let cellShift = sectionHasFine1mCells(meta) ? 0u : sectionLod;
+    lodScale = float(1u << cellShift);
     localOrigin = float3(unpackQuadPos(q));
     size = float2(unpackQuadSize(q));
     var quadOrigin = secRel + (localOrigin + basis.originOffset) * lodScale;
-    let floorSkirtMeters = evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale);
-    quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), floorSkirtMeters);
+    let floorSkirtMeters = select(isMacro, evalQuadFloorSkirtMeters(q, dir, 1u, lodScale), 0.0);
+    quadOrigin.y -= select(isMacro, select(dir == 2u, evalQuadTopDropMeters(q, lodScale), floorSkirtMeters), 0.0);
     float3 invH0, invH1, invH2;
     computeInvScreenHomography(
         quadOrigin, basis.tU * lodScale, basis.tV * lodScale,

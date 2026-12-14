@@ -26,7 +26,7 @@ groupshared uint g_SectionSlot;
 groupshared uint g_SectionVisible;
 groupshared uint g_VoxelQuadOffset;
 groupshared uint g_VoxelQuadCount;
-groupshared float g_LodScale;
+groupshared uint g_LodPacked;
 groupshared float3 g_SectionOriginCamRel;
 groupshared float4 g_SectionClipOrigin;
 groupshared float4 g_StepX;
@@ -119,15 +119,18 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
     let secDelta = meta.sectionCoord - camSectionAndSlots.xyz;
     let originCamRel = float3(secDelta) * 16.0 - camFracAndMaxDist.xyz;
     let sectionLod = getSectionLod(meta);
-    let lodScale = float(1u << sectionLod);
+    let isMacro = sectionLod != 0u;
+    let cellShift = sectionHasFine1mCells(meta) ? 0u : sectionLod;
+    let lodScale = float(1u << cellShift);
     let nodeShift = getSectionNodeShift(meta);
     let sectionExtent = float(16u << nodeShift);
-    g_LodScale = lodScale;
+    g_LodPacked = cellShift | (isMacro ? 8u : 0u);
     g_SectionOriginCamRel = originCamRel;
     g_VoxelQuadOffset = meta.voxelQuadOffset;
     g_VoxelQuadCount = meta.voxelQuadCount;
 
-    let bmin = originCamRel;
+    var bmin = originCamRel;
+    bmin.y -= select(isMacro, 2.0 * lodScale, 0.0);
     let bmax = originCamRel + float3(sectionExtent, sectionExtent, sectionExtent);
     let centerXZ = originCamRel.xz + float2(sectionExtent * 0.5, sectionExtent * 0.5);
     let maxDist = camFracAndMaxDist.w + sectionExtent * 0.875;
@@ -169,7 +172,7 @@ void cullAndPublishSection(uint groupIdX, uint hiZMode, uint slotCap)
                 let mReload = uSectionMetas[slot];
                 loadSectionDirRanges(
                     mReload.voxelDirEnd01, mReload.voxelDirEnd23, mReload.voxelDirEnd45,
-                    vCount, secOrg, g_LodScale, float(16u << getSectionNodeShift(mReload)));
+                    vCount, secOrg, float(1u << (g_LodPacked & 7u)), float(16u << getSectionNodeShift(mReload)));
             }
             InterlockedAdd(uDiagCounters[DIAG_VISIBLE_SECTIONS], 1u);
             if (hiZMode == 2u)
@@ -190,13 +193,14 @@ void processStream0Quad(
     uint localIdx,
     float3 secOrigin,
     float4 secClipOrigin,
-    float lodScale)
+    uint lodPacked)
 {
     let q = uQuads[voxelQuadOffset + localIdx];
     let dir = unpackQuadDir(q);
-    let sectionLod = countbits(max(1u, uint(lodScale)) - 1u);
-    let dropMeters = select(sectionLod > 0u, evalQuadTopDropMeters(q, sectionLod), 0.0);
-    let floorSkirtMeters = select(sectionLod > 0u, evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale), 0.0);
+    let isMacro = (lodPacked & 8u) != 0u;
+    let lodScale = float(1u << (lodPacked & 7u));
+    let dropMeters = select(isMacro, evalQuadTopDropMeters(q, lodScale), 0.0);
+    let floorSkirtMeters = select(isMacro, evalQuadFloorSkirtMeters(q, dir, 1u, lodScale), 0.0);
     var anchor = (float3(unpackQuadPos(q)) + float3(
         dir == 0u ? 1.0 : 0.0,
         dir == 2u ? 1.0 : 0.0,
@@ -265,7 +269,7 @@ void processStream0Quad(
     }
     else
     {
-        let materialId = uQuads[voxelQuadOffset + localIdx].word1 & 0xFFFFu;
+        let materialId = unpackQuadMaterialId(q);
         setup.rasterFlags = packRasterFlags(RENDER_LAYER_OPAQUE, false, materialId);
         emitHomographyQuadToBin(
             uFrame.binAndDebug.w, viewportAndTiles, uFrame.hiZParams.x,
@@ -301,7 +305,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     var voxelQuadOffset = 0u;
     var secOrigin = float3(0.0, 0.0, 0.0);
     var secClipOrigin = float4(0.0, 0.0, 0.0, 0.0);
-    var lodScale = 1.0;
+    var lodPacked = 0u;
     var isPrimarySection = false;
 
     if (hiZMode == 2u && wgid.x >= occSectionCount)
@@ -322,9 +326,11 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 {
                     let occMeta = uSectionMetas[occSlot];
                     let secDelta = occMeta.sectionCoord - uFrame.camSectionAndSlots.xyz;
+                    let occLod = getSectionLod(occMeta);
+                    let occCellShift = sectionHasFine1mCells(occMeta) ? 0u : occLod;
                     secSlot = occSlot;
                     voxelQuadOffset = occMeta.voxelQuadOffset;
-                    lodScale = float(1u << getSectionLod(occMeta));
+                    lodPacked = occCellShift | (occLod != 0u ? 8u : 0u);
                     secOrigin = float3(secDelta) * 16.0 - uFrame.camFracAndMaxDist.xyz;
                     if (kUseSectionBasisProjection != 0u)
                     {
@@ -351,7 +357,7 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         isPrimarySection = true;
         secSlot = g_SectionSlot;
         voxelQuadOffset = g_VoxelQuadOffset;
-        lodScale = g_LodScale;
+        lodPacked = g_LodPacked;
         secOrigin = g_SectionOriginCamRel;
         if (kUseSectionBasisProjection != 0u)
         {
@@ -363,6 +369,6 @@ void quadSetupMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     for (uint k = loopStart; k < loopEnd; k += kCullLocalX)
     {
         let localIdx = isPrimarySection ? mapActiveQuadIndex(k) : k;
-        processStream0Quad(secSlot, voxelQuadOffset, localIdx, secOrigin, secClipOrigin, lodScale);
+        processStream0Quad(secSlot, voxelQuadOffset, localIdx, secOrigin, secClipOrigin, lodPacked);
     }
 }

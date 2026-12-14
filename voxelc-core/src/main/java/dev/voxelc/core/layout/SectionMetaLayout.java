@@ -27,7 +27,7 @@ public final class SectionMetaLayout {
     public static final int OFFSET_GENERAL_QUAD_COUNT = 24;
     /** Offset of {@code uint packedModifyStamps} (4B: {@code geoFrame16 | (lightFrame16 << 16)}). */
     public static final int OFFSET_PACKED_MODIFY_STAMPS = 28;
-    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..7]} flags, {@code [10:8]} {@code nodeShift (0..4)}, {@code [31:11]} free). */
+    /** Offset of {@code uint lodAndFlags} (4B: {@code [2:0]} LOD, {@code [3..7]} flags, {@code [10:8]} {@code nodeShift (0..4)}, {@code [11]} {@code FLAG_FINE_1M_CELLS}, {@code [31:12]} free). */
     public static final int OFFSET_LOD_AND_FLAGS = 32;
     /** Offset of {@code uint lightGridSlot} (4B). */
     public static final int OFFSET_LIGHT_GRID_SLOT = 36;
@@ -71,6 +71,8 @@ public final class SectionMetaLayout {
     public static final int NODE_SHIFT_BITS = NODE_SHIFT_MASK << NODE_SHIFT_BIT_OFFSET;
     /** Maximum valid octree {@code nodeShift} ({@code 16 << 4 = 256 m}). */
     public static final int MAX_NODE_SHIFT = PackedNodeKey.MAX_NODE_SHIFT;
+    /** Flag bit 11: {@code LOD 1} section uses native {@code 1 m} ({@code 16^3}) cells instead of {@code 2 m} ({@code 8^3}). */
+    public static final int FLAG_FINE_1M_CELLS = 1 << 11;
 
     /**
      * Strict 18x18x18 LightGrid uniformity check result.
@@ -314,6 +316,21 @@ public final class SectionMetaLayout {
             boolean continuationSlice,
             int nodeShift
     ) {
+        return packLodAndFlags(
+                lod, active, hasTranslucent, hasStream1Bounds, uniformLight, continuationSlice, nodeShift, false);
+    }
+
+    /** Packs {@code lodAndFlags} including {@code nodeShift ∈ [0..4]} and {@link #FLAG_FINE_1M_CELLS}. */
+    public static int packLodAndFlags(
+            int lod,
+            boolean active,
+            boolean hasTranslucent,
+            boolean hasStream1Bounds,
+            boolean uniformLight,
+            boolean continuationSlice,
+            int nodeShift,
+            boolean fine1mCells
+    ) {
         LayoutBuffers.requireRange("lod", lod, 0, LOD_MASK);
         LayoutBuffers.requireRange("nodeShift", nodeShift, 0, MAX_NODE_SHIFT);
         return lod
@@ -322,7 +339,13 @@ public final class SectionMetaLayout {
                 | (hasStream1Bounds ? FLAG_HAS_STREAM1_BOUNDS : 0)
                 | (uniformLight ? FLAG_UNIFORM_LIGHT : 0)
                 | (continuationSlice ? FLAG_CONTINUATION_SLICE : 0)
-                | ((nodeShift & NODE_SHIFT_MASK) << NODE_SHIFT_BIT_OFFSET);
+                | ((nodeShift & NODE_SHIFT_MASK) << NODE_SHIFT_BIT_OFFSET)
+                | (fine1mCells ? FLAG_FINE_1M_CELLS : 0);
+    }
+
+    /** @param lodAndFlags packed word @return {@code true} if {@link #FLAG_FINE_1M_CELLS} is set. */
+    public static boolean isFine1mCells(int lodAndFlags) {
+        return (lodAndFlags & FLAG_FINE_1M_CELLS) != 0;
     }
 
     /** @param lodAndFlags packed word @return octree super-node shift {@code [0..7]} from bits {@code [10:8]}. */

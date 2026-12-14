@@ -26,14 +26,16 @@ void loadVoxelQuad(
     out uint lightAndFadeWord,
     out uint biomeAndLodWord,
     out QuadData q,
-    out float3 quadOrigin)
+    out float3 secOrigin)
 {
     let localIdx = unpackPayloadLocalIndex(payloadLo32);
     let meta = uSectionMetas[slot];
     sectionCoord = meta.sectionCoord;
     let sectionLod = getSectionLod(meta);
+    let isMacro = sectionLod != 0u;
+    let cellShift = sectionHasFine1mCells(meta) ? 0u : sectionLod;
     let biomePaletteSlot = getSectionBiomePaletteSlot(meta);
-    biomeAndLodWord = biomePaletteSlot | (sectionLod << 24u);
+    biomeAndLodWord = biomePaletteSlot | (cellShift << 24u) | (isMacro ? (1u << 27u) : 0u);
 
     let rawLightState = (sectionHasUniformLight(meta) || meta.lightGridSlot == 0xFFFFFFFFu)
         ? encodeUniformLightState(meta)
@@ -41,13 +43,7 @@ void loadVoxelQuad(
     lightAndFadeWord = rawLightState;
 
     q = uQuads[meta.voxelQuadOffset + localIdx];
-    let dir = unpackQuadDir(q);
-    let basis = buildPlaneBasis(dir);
-    let secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
-    let lodScale = float(1u << sectionLod);
-    quadOrigin = secOrigin + (float3(unpackQuadPos(q)) + basis.originOffset) * lodScale;
-    let floorSkirtMeters = evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale);
-    quadOrigin.y -= select(dir == 2u, evalQuadTopDropMeters(q, sectionLod), floorSkirtMeters);
+    secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
 }
 
 void sampleLightGridRow3Coalesced(
@@ -232,13 +228,13 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     uint lightAndFadeWord;
     uint biomeAndLodWord;
     QuadData q;
-    float3 quadOrigin;
+    float3 secOrigin;
 
     let waveUniformPrim = uniformVoxelTile
         || (WaveActiveAllEqual(payloadLo32) && WaveActiveAllEqual(payloadHi8));
     if (!waveUniformPrim || WaveIsFirstLane())
     {
-        loadVoxelQuad(payloadLo32, slot, sectionCoord, lightAndFadeWord, biomeAndLodWord, q, quadOrigin);
+        loadVoxelQuad(payloadLo32, slot, sectionCoord, lightAndFadeWord, biomeAndLodWord, q, secOrigin);
     }
     if (waveUniformPrim)
     {
@@ -247,18 +243,21 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         biomeAndLodWord = WaveReadLaneFirst(biomeAndLodWord);
         q.word0 = WaveReadLaneFirst(q.word0);
         q.word1 = WaveReadLaneFirst(q.word1);
-        quadOrigin = WaveReadLaneFirst(quadOrigin);
+        secOrigin = WaveReadLaneFirst(secOrigin);
     }
 
-    let sectionLod = (biomeAndLodWord >> 24u) & 0x7u;
+    let cellShift = (biomeAndLodWord >> 24u) & 0x7u;
+    let isMacro = (biomeAndLodWord & (1u << 27u)) != 0u;
 
     let dir = unpackQuadDir(q);
     let pos = unpackQuadPos(q);
     let size = float2(unpackQuadSize(q));
     let basis = buildPlaneBasis(dir);
-    let lodScale = float(1u << sectionLod);
-    let dropMeters = select(sectionLod > 0u, evalQuadTopDropMeters(q, sectionLod), 0.0);
-    let floorSkirtMeters = evalQuadFloorSkirtMeters(q, dir, sectionLod, lodScale);
+    let lodScale = float(1u << cellShift);
+    let dropMeters = select(isMacro, evalQuadTopDropMeters(q, lodScale), 0.0);
+    let floorSkirtMeters = select(isMacro, evalQuadFloorSkirtMeters(q, dir, 1u, lodScale), 0.0);
+    var quadOrigin = secOrigin + (float3(pos) + basis.originOffset) * lodScale;
+    quadOrigin.y -= select(dir == 2u, dropMeters, floorSkirtMeters);
     let sizeMeters = float2(
         size.x * lodScale,
         select((dir != 2u) & (dir != 3u), max(0.125, size.y * lodScale + floorSkirtMeters - dropMeters), size.y * lodScale));
@@ -289,20 +288,20 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     let dstDx = basis.stSign * dtiledDx;
     let dstDy = basis.stSign * dtiledDy;
 
-    let localMeter = (int3(pos) << int(sectionLod))
+    let localMeter = (int3(pos) << int(cellShift))
         + int3(basis.tU * meterCell.x + basis.tV * meterCell.y)
         - int3(0, int(floorSkirtMeters), 0);
-    let localVoxel = clamp(localMeter >> int(sectionLod), int3(0, 0, 0), int3(15, 15, 15));
+    let localVoxel = clamp(localMeter >> int(cellShift), int3(0, 0, 0), int3(15, 15, 15));
     let packedLocalVoxel = uint((localVoxel.x & 15) | ((localVoxel.y & 15) << 4) | ((localVoxel.z & 15) << 8));
     let waveUniformVoxel = waveUniformPrim && WaveActiveAllEqual(packedLocalVoxel);
     // Keep adaptive Light-LOD uniform across the active wave so waveUniformVoxel single-lane fetches
     // never broadcast unpopulated nU0/nU1 (0,0) across a 64m boundary seam.
-    let useFarLightLod = (sectionLod > 0u) | WaveActiveAllTrue(dot(camRelPos, camRelPos) >= 4096.0);
+    let useFarLightLod = isMacro | WaveActiveAllTrue(dot(camRelPos, camRelPos) >= 4096.0);
 
     let mat = uMaterials[unpackQuadMaterialId(q)];
     let matTintType = mat.tintType;
     let matOverlayMatId = mat.overlayMatId;
-    let isMacroWater = (sectionLod > 0u) & (getMaterialPbrClass(mat) == MAT_CLASS_WATER);
+    let isMacroWater = isMacro & (getMaterialPbrClass(mat) == MAT_CLASS_WATER);
     let isMatEmissive = isMaterialEmissive(mat);
     let matAnimSlot = getMaterialAnimSlot(mat);
     let selfEmit = float(getMaterialLightEmission(mat));
@@ -327,7 +326,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
         d4Uv, d4Dx, d4Dy, variant.uvMin, variant.uvMax, true).rgb;
-    let isFloraSplat = (sectionLod > 0u) & (dir == 2u) & isQuadFloraSplat(q);
+    let isFloraSplat = isMacro & (dir == 2u) & isQuadFloraSplat(q);
     if (uFrame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
     {
         albedo = float3(1.0, 1.0, 1.0);
@@ -403,11 +402,11 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         : (lightAndFadeWord & 0x3FFFFFu);
     let isUniformLight = isUniformLightState(lightGridSlot);
     var smoothLightCoord = float2(0.0, 0.0);
-    if (isUniformLight || sectionLod > 0u)
+    if (isUniformLight || isMacro)
     {
         let uCoord = max(unpackUniformLightCoords(lightGridSlot), float2(selfEmit, 0.0));
         let mCoord = max(unpackQuadMacroLightCoords(q), float2(selfEmit, 0.0));
-        smoothLightCoord = select(sectionLod > 0u, mCoord, uCoord);
+        smoothLightCoord = select(isMacro, mCoord, uCoord);
     }
     else if (!isMatEmissive)
     {
@@ -464,7 +463,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     }
 
     let isLightEmitter = isMatEmissive || selfEmit > 0.0;
-    let centerOccluded = (sectionLod == 0u) & isQuadCenterOccluded(q);
+    let centerOccluded = !isMacro & isQuadCenterOccluded(q);
     let aoFloor = centerOccluded ? 0.20 : 0.40;
     var litAoColor = float3(1.0, 1.0, 1.0);
 
@@ -481,7 +480,7 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         {
             let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
             let porAo = select(isMacroWater, 3.0, float(unpackQuadMacroPorosityAo2(q)));
-            let cornerW = select(sectionLod > 0u, float4(porAo, porAo, porAo, porAo), aoCorners);
+            let cornerW = select(isMacro, float4(porAo, porAo, porAo, porAo), aoCorners);
             let aoS00 = clamp(aoFloor + 0.20 * cornerW.x, aoFloor, 1.0);
             let aoS10 = clamp(aoFloor + 0.20 * cornerW.y, aoFloor, 1.0);
             let aoS11 = clamp(aoFloor + 0.20 * cornerW.z, aoFloor, 1.0);

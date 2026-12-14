@@ -234,14 +234,13 @@ final class VclodV5CodecTest {
         assertTrue(lod4.get(0).packedVoxelQuads().length >= 2, "LOD 4 must preserve Stream-0 geometry");
     }
 
-    private static float evalGpuTopDropMeters(int topDrop4, int cellShift) {
+    private static float evalGpuTopDropMeters(int topDrop4, boolean macroFluidInset, int cellShift) {
         if (cellShift == 0) {
             return 0.0f;
         }
-        if (cellShift >= 4) {
-            return (float) ((topDrop4 & 0xF) << (cellShift - 4));
-        }
-        return (float) (topDrop4 & 7) + ((topDrop4 >>> 3) & 1) * QuadData.FLUID_SURFACE_INSET_METERS;
+        float cellScale = (float) (1 << cellShift);
+        return (topDrop4 & 0xF) * (cellScale * 0.0625f)
+                + (macroFluidInset ? QuadData.FLUID_SURFACE_INSET_METERS : 0.0f);
     }
 
     private static BlockStateDescriptorTable terrainAndWaterDescriptors() {
@@ -299,7 +298,7 @@ final class VclodV5CodecTest {
         for (int i = 0; i + 1 < vq.length; i += 2) {
             QuadData q = QuadData.unpack(vq[i], vq[i + 1]);
             if (q.direction() == QuadDirection.UP) {
-                float topY = originY + (q.y() + 1) * lodScale - evalGpuTopDropMeters(q.topDrop4(), lod);
+                float topY = originY + (q.y() + 1) * lodScale - evalGpuTopDropMeters(q.topDrop4(), q.centerOccluded(), lod);
                 if (topY > maxY) {
                     maxY = topY;
                 }
@@ -365,7 +364,7 @@ final class VclodV5CodecTest {
                             "Rolled-up full ocean tile must cull horizontal side faces, saw " + q.direction());
                     if (q.direction() == QuadDirection.UP) {
                         sawUpWater = true;
-                        assertTrue((q.topDrop4() & 8) != 0, "LOD 2/3 water UP quad must preserve fluidInset bit");
+                        assertTrue(q.centerOccluded(), "LOD 2/3 water UP quad must preserve FLAG_MACRO_FLUID_INSET");
                     }
                 }
                 assertTrue(sawUpWater, "Expected water UP quad at LOD " + waterNode.lodLevel());
@@ -373,16 +372,16 @@ final class VclodV5CodecTest {
 
             List<VclodV5Codec.PageNodeEntry> lod4 = VclodV5Codec.rollupLodLevel(lod3, 4);
             assertEquals(1, lod4.size());
-            assertEquals((sy << 4) + ly + 1.0f, maxUpWorldY(lod4.get(0), 4), 1e-4f,
-                    "LOD 4 water surface must sit at exact 1 m integer level Y+1.0");
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod4.get(0), 4), 1e-4f,
+                    "LOD 4 water surface must match exact 62.8879m parity via word1[16] macroFluidInset");
         }
 
-        // 3. Mixed shoreline inside same 4 m LOD 2 cell: higher solid grass (Y=63, top=64.0) next to water (Y=62, top=62.875)
+        // 3. Mixed shoreline inside same 4 m LOD 2 cell: higher solid grass (Y=63, top=64.0) next to water (Y=62, top=62.8879)
         // must keep solid elevation (64.0 m) without fluidInset contamination.
         VclodV5Codec.PageNodeEntry[] mixed = new VclodV5Codec.PageNodeEntry[8];
         QuadData grassQ = new QuadData(0, 7, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 12, false, 1, false, 0);
-        QuadData waterQ = new QuadData(1, 7, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 11, false, 2, false,
-                QuadData.packTopDrop4(1, true));
+        QuadData waterQ = new QuadData(1, 7, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 11, true, 2, false,
+                QuadData.packScaledTopDrop4(1, 2));
         mixed[0] = new VclodV5Codec.PageNodeEntry(
                 PackedNodeKey.fromSection(1, 0, 2, 0), (byte) 1, (byte) 0x0F, (byte) 0xF0,
                 SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,

@@ -173,7 +173,7 @@ public final class PorterDuffPyramidRollup {
             solidChildren++;
             volFillSum += Math.max(0.0f, src.volumeFill[ci]);
             int cy = (oct >>> 2) & 1;
-            int childDrop = childDim >= 16 ? (src.topDrop4(ci) & 0xF) : (src.topDrop4(ci) & 7);
+            int childDrop = (src.topDrop4(ci) * childDim) >>> 4;
             int childTopY = cy * childDim + Math.max(0, childDim - 1 - childDrop);
             if (childTopY > maxSkylineY) {
                 maxSkylineY = childTopY;
@@ -325,17 +325,16 @@ public final class PorterDuffPyramidRollup {
             MacroCellAggregator.MacroCellGridSoa out,
             int dstIdx) {
         int baseFlags = src.flags[winnerIdx] & 0xFFFF;
-        int flags = baseFlags | MacroCellAggregator.FLAG_SOLID
+        boolean fluidInset = src.isFluid(winnerIdx) && (src.hasExposedWaterTop(winnerIdx) || src.isFluidInset(winnerIdx));
+        int flags = (baseFlags & ~MacroCellAggregator.FLAG_FLUID_INSET) | MacroCellAggregator.FLAG_SOLID
                 | (isCanopy ? MacroCellAggregator.FLAG_CANOPY : 0)
                 | (isStructure ? MacroCellAggregator.FLAG_STRUCTURE : 0)
                 | (isGlass ? MacroCellAggregator.FLAG_GLASS : 0)
+                | (fluidInset ? MacroCellAggregator.FLAG_FLUID_INSET : 0)
                 | (boundaryAnchored ? MacroCellAggregator.FLAG_BOUNDARY_SOLID_ANCHOR : 0);
         int clampedMax = maxSkylineY >= 0 ? Math.min(maxSkylineY, parentCellDim - 1) : (parentCellDim - 1);
         int dropBlocks = (parentCellDim - 1) - clampedMax;
-        boolean fluidInset = src.isFluid(winnerIdx) && src.hasExposedWaterTop(winnerIdx) && parentCellDim < 16;
-        int drop4 = parentCellDim >= 16
-                ? Math.clamp(dropBlocks, 0, 15)
-                : QuadData.packTopDrop4(Math.clamp(dropBlocks, 0, 7), fluidInset);
+        int drop4 = QuadData.packScaledTopDrop4(dropBlocks, parentCellDim);
         float op = Math.clamp(Math.max(Math.max(alphaX, alphaZ), alphaY), 0.15f, 1.0f);
         out.setCellFull(
                 dstIdx, flags,

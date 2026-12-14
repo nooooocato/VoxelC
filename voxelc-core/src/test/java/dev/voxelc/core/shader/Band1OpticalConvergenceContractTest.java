@@ -182,7 +182,7 @@ final class Band1OpticalConvergenceContractTest {
         String blitVoxel = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(blitVoxel.contains("(sectionLod > 0u) & (dir == 2u) & isQuadFloraSplat(q)"),
+        assertTrue(blitVoxel.contains("isMacro & (dir == 2u) & isQuadFloraSplat(q)"),
                 "K3c: LOD 0 FLAG_FLORA_SPLAT must stay OFF in blit_voxel");
         assertTrue(blitVoxel.contains("smoothstep(24.0, 64.0,")
                         && blitVoxel.contains("decodeFrameLodFocalGain("),

@@ -106,15 +106,17 @@ final class MacroLodZeroAllocFoldTest {
         int oceanTopIdx = lod2Grid.index(0, 3, 0);
         assertTrue(lod2Grid.isSolid(oceanTopIdx));
         assertTrue(lod2Grid.isFluid(oceanTopIdx));
-        assertEquals(QuadData.packTopDrop4(0, true), lod2Grid.topDrop4(oceanTopIdx),
-                "Sea-level water surface must preserve 0.000m min(topDrop4) with fluidInset bit");
+        assertEquals(0, lod2Grid.topDrop4(oceanTopIdx),
+                "Sea-level water surface must preserve 0.000m block min(topDrop4)");
+        assertTrue(lod2Grid.isFluidInset(oceanTopIdx),
+                "Sea-level water surface must preserve fluidInset bit");
         assertEquals(15, lod2Grid.exposedWaterTopSky(oceanTopIdx),
                 "Exposed ocean surface cell must preserve max(exposedWaterTopSky) == 15");
 
         int slopeTopIdx = lod2Grid.index(2, 3, 0);
         assertTrue(lod2Grid.isSolid(slopeTopIdx));
-        assertEquals(QuadData.packTopDrop4(1, false), lod2Grid.topDrop4(slopeTopIdx),
-                "Solid slope must preserve exact min(topDrop4) == 1");
+        assertEquals(QuadData.packScaledTopDrop4(1, 4), lod2Grid.topDrop4(slopeTopIdx),
+                "Solid slope must preserve exact scaled min(topDrop4) for 1m drop");
     }
 
     @Test

@@ -191,13 +191,16 @@ final class SuperNodeLayoutTest {
         String voxelcApi = Files.readString(shaders.resolve("api/voxelc_api.slang"), StandardCharsets.UTF_8);
 
         assertTrue(v2Types.contains("getSectionNodeShift("), "v2_types.slang must define getSectionNodeShift");
-        assertTrue(v2Types.contains("float(d << (max(cellShift, 4u) - 4u))"),
-                "v2_types.slang evalQuadTopDropMeters must scale proportionally for cellShift >= 4");
+        assertTrue(v2Types.contains("sectionHasFine1mCells("), "v2_types.slang must define sectionHasFine1mCells");
+        assertTrue(v2Types.contains("isQuadMacroFluidInset("), "v2_types.slang must define isQuadMacroFluidInset");
+        assertTrue(v2Types.contains("cellScale * 0.0625"),
+                "v2_types.slang evalQuadTopDropMeters must evaluate unified 16-step cellScale * 0.0625 + macroFluidInset");
         assertTrue(quadSetup.contains("getSectionNodeShift(meta)")
                         && quadSetup.contains("float(16u << nodeShift)"),
                 "quad_setup.slang must compute sectionExtent = float(16u << nodeShift)");
-        assertTrue(quadSetup.contains("evalQuadTopDropMeters(q, sectionLod)"),
-                "quad_setup.slang must pass cellShift/sectionLod to evalQuadTopDropMeters");
+        assertTrue(quadSetup.contains("evalQuadTopDropMeters(q, lodScale)")
+                        && quadSetup.contains("g_LodPacked"),
+                "quad_setup.slang must hoist g_LodPacked and pass cellScale to evalQuadTopDropMeters");
         assertTrue(quadSetupGeneral.contains("getSectionNodeShift(meta)")
                         && quadSetupGeneral.contains("float(16u << nodeShift)"),
                 "quad_setup_general.slang must compute sectionExtent = float(16u << nodeShift)");
@@ -223,7 +226,8 @@ final class SuperNodeLayoutTest {
                     let q = uQuads[0];
                     let shift = getSectionNodeShift(m);
                     let ext = float(16u << shift);
-                    let drop4 = evalQuadTopDropMeters(q, 4u);
+                    let fine1m = sectionHasFine1mCells(m) ? 1.0 : 0.0;
+                    let drop4 = evalQuadTopDropMeters(q, float(1u << 4u)) + 0.0 * fine1m;
                     let windLod0 = voxelcEvalLiveDetailFactor(32.0, 96.0, 0u);
                     let windLod1 = voxelcEvalLiveDetailFactor(32.0, 96.0, 1u);
                     uOut[0] = float4(ext, drop4, windLod0, windLod1);

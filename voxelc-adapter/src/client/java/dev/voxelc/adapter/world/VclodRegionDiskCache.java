@@ -60,7 +60,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Bounded clean {@code 8×8} LOD 1 region RAM cache (~100–150 MiB max during infinite flight). */
     static final int MAX_CLEAN_RAM_REGIONS = 96;
-    private static final long ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS = 3_000_000_000L;
+    private static final long ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS = 1_500_000_000L;
     private static final long INBOX_POLL_INTERVAL_NANOS = 1_000_000_000L;
 
     private final Path baseCacheDir;
@@ -607,35 +607,41 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             int pageZ,
             long bpPageKey,
             List<RegionRamState> pageSiblings) {
+        Runnable onComplete = () -> {
+            for (RegionRamState sib : pageSiblings) {
+                synchronized (sib.stateLock) {
+                    if (!sib.dirty) {
+                        scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
+                    }
+                }
+            }
+            boolean needsReflush = scope.backpressureReflushPages.remove(bpPageKey) && !closing.get();
+            List<RegionRamState> followUp = needsReflush
+                    ? collectAllDirtySiblingsInPage(scope, pageX, pageZ)
+                    : List.of();
+            if (!followUp.isEmpty()) {
+                scope.pendingParentRollupPages.add(bpPageKey);
+                for (RegionRamState sib : followUp) {
+                    scope.backpressureQueuedRegionKeys.add(sib.regionKey);
+                    scope.dirtyRegionKeys.remove(sib.regionKey);
+                }
+                if (!submitBackpressurePageFlush(scope, pageX, pageZ, bpPageKey, followUp)) {
+                    scope.backpressurePagesInFlight.remove(bpPageKey);
+                }
+            } else {
+                scope.backpressurePagesInFlight.remove(bpPageKey);
+                clearCleanQueuedSiblingsInPage(scope, pageX, pageZ);
+            }
+        };
+        if (pageFlusher.schedulePageGroupParallelEncodeAndWrite(scope, pageX, pageZ, pageSiblings, onComplete)) {
+            return true;
+        }
+        // Fallback when page is already being encoded by a due-flush sweep: serialize on writer thread.
         return ioWorker.submitFlush(() -> {
             try {
                 pageFlusher.flushPageGroupToPyramid(scope, pageX, pageZ, pageSiblings, false, false);
             } finally {
-                for (RegionRamState sib : pageSiblings) {
-                    synchronized (sib.stateLock) {
-                        if (!sib.dirty) {
-                            scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
-                        }
-                    }
-                }
-                boolean needsReflush = scope.backpressureReflushPages.remove(bpPageKey) && !closing.get();
-                List<RegionRamState> followUp = needsReflush
-                        ? collectAllDirtySiblingsInPage(scope, pageX, pageZ)
-                        : List.of();
-                if (!followUp.isEmpty()) {
-                    scope.pendingParentRollupPages.add(bpPageKey);
-                    for (RegionRamState sib : followUp) {
-                        scope.backpressureQueuedRegionKeys.add(sib.regionKey);
-                        scope.dirtyRegionKeys.remove(sib.regionKey);
-                    }
-                    if (!submitBackpressurePageFlush(scope, pageX, pageZ, bpPageKey, followUp)) {
-                        scope.backpressurePagesInFlight.remove(bpPageKey);
-                    }
-                } else {
-                    scope.backpressurePagesInFlight.remove(bpPageKey);
-                    // Clean up any queued keys whose regions were already flushed by another path.
-                    clearCleanQueuedSiblingsInPage(scope, pageX, pageZ);
-                }
+                onComplete.run();
             }
         });
     }
@@ -1065,7 +1071,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, 4, false, outTopDown);
     }
 
-    /** Schedules a non-blocking single-page-yielding background quiescent-region flush &amp; inbox-adoption sweep. */
+    /** Schedules a non-blocking parallel-encode quiescent-region flush &amp; inbox-adoption sweep. */
     public void scheduleDueFlushesAsync(long nowNanos) {
         VclodRegionScopeState scope = this.activeScope;
         boolean hasDirty = !scope.dirtyRegionKeys.isEmpty();
@@ -1078,16 +1084,15 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             boolean rescheduleContinuation = false;
             try {
                 if (hasDirty) {
-                    int flushed = pageFlusher.flushDueRegionsInternal(
-                            scope, nowNanos, 1, false, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
-                    if (!closing.get() && flushed > 0 && pageFlusher.hasAnyDuePage(
-                            scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)) {
-                        rescheduleContinuation = true;
+                    int scheduled = pageFlusher.scheduleDuePagesParallel(
+                            scope, nowNanos, 4, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS);
+                    if (!closing.get() && scheduled > 0) {
                         if (scope.pyramidStore != null && scope.pyramidStore.isCompactionDue()) {
                             pageFlusher.tryCompactStoreOnIoThread(scope.pyramidStore);
                         }
-                    } else if (flushed > 0) {
-                        pageFlusher.tryCompactStoreOnIoThread(scope.pyramidStore);
+                        if (pageFlusher.hasAnyDuePage(scope, nowNanos, ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS)) {
+                            rescheduleContinuation = true;
+                        }
                     }
                 }
                 if (inboxPollDue && !closing.get() && pendingAsyncLoads.get() == 0) {

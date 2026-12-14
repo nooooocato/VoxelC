@@ -60,6 +60,7 @@ final class VclodRegionScopeState {
     final Set<Long> backpressureQueuedRegionKeys = ConcurrentHashMap.newKeySet();
     final Set<Long> backpressurePagesInFlight = ConcurrentHashMap.newKeySet();
     final Set<Long> backpressureReflushPages = ConcurrentHashMap.newKeySet();
+    final Set<Long> asyncEncodePagesInFlight = ConcurrentHashMap.newKeySet();
     final Set<Long> rollupBackfillAttemptedPages = ConcurrentHashMap.newKeySet();
     final Set<Long> pendingParentRollupPages = ConcurrentHashMap.newKeySet();
 

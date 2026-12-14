@@ -1156,4 +1156,47 @@ final class VclodRegionDiskCacheTest {
             assertFalse(reopened.loadRegion(0, 1).isEmpty(), "Sibling quadrant (0,1) must exist on disk after reopen");
         }
     }
+
+    @Test
+    void parallelRollupAndLz4PreEncodingCommitsAllMultiPageLevelsCleanlyOffSingleWriter(@TempDir Path tempDir)
+            throws Exception {
+        int[] quads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
+        int[] pal = {0xFFFFFFFF};
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            // Camera at (0,0), RD=8 -> pages px = 4..15 (cx = 64..255) are all outside RD+2!
+            cache.updateCameraBounds(0, 0, 8);
+            long t0 = 10_000_000_000L;
+            for (int px = 4; px < 16; px++) {
+                for (int dz = 0; dz < 16; dz += 8) {
+                    for (int dx = 0; dx < 16; dx += 8) {
+                        long secKey = VclodCodec.packV4SectionKey((px << 4) + dx, 4, dz);
+                        cache.putEntry(new VclodCodec.RegionEntry(
+                                secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, quads, pal), t0);
+                    }
+                }
+            }
+            cache.scheduleDueFlushesAsync(t0 + 2_000_000_000L);
+            // Wait up to 3s for all 12 parallel page encodes + single-writer commits to finish!
+            long deadline = System.nanoTime() + 3_000_000_000L;
+            while (cache.pendingDirtyRegionCount() > 0 && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertEquals(0, cache.pendingDirtyRegionCount(),
+                    "Parallel due-page encoder must drain all 12 pages outside RD+2 cleanly");
+            for (int px = 4; px < 16; px++) {
+                assertFalse(cache.isPageRollupPending(px, 0));
+                for (int lod = 1; lod <= 4; lod++) {
+                    assertTrue(cache.hasPyramidPage(lod, px, 0),
+                            "Page (" + px + ",0) must have rolled-up LOD " + lod + " on disk");
+                }
+            }
+        }
+        // Reopen cold from disk and verify every single rolled-up LOD 4 super-node decodes cleanly!
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            for (int px = 4; px < 16; px++) {
+                assertFalse(reopened.loadSuperNodePageSync(4, px, 0).isEmpty(),
+                        "Reopened parallel-encoded page (" + px + ",0) must have valid LOD 4 super-nodes");
+            }
+        }
+    }
 }

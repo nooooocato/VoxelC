@@ -16,10 +16,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Dual-pool daemon I/O executor for {@link VclodRegionDiskCache}:
+ * Three-pool daemon I/O executor for {@link VclodRegionDiskCache}:
  * <ul>
- *   <li><b>1 single writer thread</b> ({@code FlushDeque}): owns all FFM append writes, {@code LOD 2..4}
- *       parent rollups, inbox adoption, segment compaction, and quiesced segment unmapping.</li>
+ *   <li><b>1 single writer thread</b> ({@code FlushDeque}): owns strictly lightweight FFM append
+ *       {@code memcpy}, inbox adoption, segment compaction, and quiesced segment unmapping.</li>
+ *   <li><b>1..2 parallel rollup/LZ4 encode threads</b> ({@code EncodeDeque}): runs CPU-bound RMW
+ *       merging, {@code LOD 1 -> 2 -> 3 -> 4} rollup, and LZ4-fast compression concurrently off the
+ *       single writer thread, handing pre-encoded bytes to the writer.</li>
  *   <li><b>1..2 lock-free read-only decoder threads</b> (bounded dynamic-priority read queue):
  *       re-evaluates priority against the live camera/look-ahead anchor at dequeue time
  *       ({@code priorityTier} ascending, then Euclidean distance to anchor ascending) and drops
@@ -65,17 +68,23 @@ final class VclodAsyncIoWorker implements AutoCloseable {
     }
 
     private final ArrayList<PrioritizedReadTask> readQueue = new ArrayList<>(64);
+    private final ConcurrentLinkedDeque<Runnable> encodeDeque = new ConcurrentLinkedDeque<>();
     private final ConcurrentLinkedDeque<Runnable> flushDeque = new ConcurrentLinkedDeque<>();
     private final ReentrantLock readSignalLock = new ReentrantLock();
     private final Condition hasReadWork = readSignalLock.newCondition();
+    private final ReentrantLock encodeSignalLock = new ReentrantLock();
+    private final Condition hasEncodeWork = encodeSignalLock.newCondition();
     private final ReentrantLock writeSignalLock = new ReentrantLock();
     private final Condition hasWriteWork = writeSignalLock.newCondition();
     private final Object readDrainMonitor = new Object();
+    private final Object encodeDrainMonitor = new Object();
     private final AtomicInteger pendingReadTasks = new AtomicInteger(0);
+    private final AtomicInteger pendingEncodeTasks = new AtomicInteger(0);
     private final AtomicLong readSeqGen = new AtomicLong(0L);
     private final AtomicLong droppedStaleReads = new AtomicLong(0L);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Thread writerThread;
+    private final Thread[] encodeThreads;
     private final Thread[] readerThreads;
 
     private volatile int camChunkX;
@@ -97,6 +106,16 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         this.writerThread.setDaemon(true);
         this.writerThread.setPriority(prio);
         this.writerThread.start();
+
+        int encoders = Math.clamp(defaultReaderThreadCount(), 1, 2);
+        this.encodeThreads = new Thread[encoders];
+        for (int i = 0; i < encoders; i++) {
+            Thread t = new Thread(this::runEncodeLoop, "voxelc-vclod-encode-" + id + "-" + i);
+            t.setDaemon(true);
+            t.setPriority(prio);
+            t.start();
+            this.encodeThreads[i] = t;
+        }
 
         this.readerThreads = new Thread[readers];
         for (int i = 0; i < readers; i++) {
@@ -203,6 +222,18 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         return true;
     }
 
+    /** Submits a CPU-bound rollup/LZ4 pre-encode task onto the parallel encode pool (off the single writer). */
+    boolean submitEncode(Runnable task) {
+        Objects.requireNonNull(task, "task");
+        if (closed.get()) {
+            return false;
+        }
+        pendingEncodeTasks.incrementAndGet();
+        encodeDeque.addLast(task);
+        signalEncoders();
+        return true;
+    }
+
     /** Submits a write/rollup/compaction/inbox task onto the single writer thread. */
     boolean submitFlush(Runnable task) {
         Objects.requireNonNull(task, "task");
@@ -233,6 +264,24 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         }
     }
 
+    private void signalEncoders() {
+        encodeSignalLock.lock();
+        try {
+            hasEncodeWork.signal();
+        } finally {
+            encodeSignalLock.unlock();
+        }
+    }
+
+    private void signalAllEncoders() {
+        encodeSignalLock.lock();
+        try {
+            hasEncodeWork.signalAll();
+        } finally {
+            encodeSignalLock.unlock();
+        }
+    }
+
     private void signalWriter() {
         writeSignalLock.lock();
         try {
@@ -246,6 +295,11 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         if (current == writerThread) {
             return true;
         }
+        for (Thread e : encodeThreads) {
+            if (current == e) {
+                return true;
+            }
+        }
         for (Thread r : readerThreads) {
             if (current == r) {
                 return true;
@@ -254,31 +308,55 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         return false;
     }
 
-    /** Waits until all tasks currently queued/in-flight in both reader and writer pools finish. */
+    /** Waits until all tasks currently queued/in-flight across read, encode, and write pools finish. */
     boolean drainPendingSync(long timeoutNanos) {
         if (isWorkerThread(Thread.currentThread())) {
             return true;
         }
         long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
-        if (!awaitPendingReadsZero(deadline)) {
-            return false;
-        }
-        CountDownLatch writerBarrier = new CountDownLatch(1);
-        flushDeque.addLast(writerBarrier::countDown);
-        signalWriter();
-        long rem = deadline - System.nanoTime();
-        if (rem <= 0L) {
-            return false;
-        }
-        try {
-            if (!writerBarrier.await(rem, TimeUnit.NANOSECONDS)) {
+        for (int round = 0; round < 4; round++) {
+            if (!awaitPendingReadsZero(deadline) || !awaitPendingEncodesZero(deadline)) {
                 return false;
             }
-        } catch (InterruptedException _) {
-            Thread.currentThread().interrupt();
-            return false;
+            CountDownLatch writerBarrier = new CountDownLatch(1);
+            flushDeque.addLast(writerBarrier::countDown);
+            signalWriter();
+            long rem = deadline - System.nanoTime();
+            if (rem <= 0L) {
+                return false;
+            }
+            try {
+                if (!writerBarrier.await(rem, TimeUnit.NANOSECONDS)) {
+                    return false;
+                }
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            if (pendingReadTasks.get() == 0 && pendingEncodeTasks.get() == 0) {
+                return true;
+            }
         }
-        return awaitPendingReadsZero(deadline);
+        return awaitPendingReadsZero(deadline) && awaitPendingEncodesZero(deadline);
+    }
+
+    private boolean awaitPendingEncodesZero(long deadlineNanos) {
+        synchronized (encodeDrainMonitor) {
+            while (pendingEncodeTasks.get() > 0 && !closed.get()) {
+                long remNs = deadlineNanos - System.nanoTime();
+                if (remNs <= 0L) {
+                    return false;
+                }
+                long waitMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remNs));
+                try {
+                    encodeDrainMonitor.wait(Math.min(waitMs, 50L));
+                } catch (InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return pendingEncodeTasks.get() == 0 || closed.get();
+        }
     }
 
     private boolean awaitPendingReadsZero(long deadlineNanos) {
@@ -311,6 +389,9 @@ final class VclodAsyncIoWorker implements AutoCloseable {
             return;
         }
         flushDeque.clear();
+        while (encodeDeque.pollFirst() != null) {
+            pendingEncodeTasks.decrementAndGet();
+        }
         List<PrioritizedReadTask> dropped = null;
         readSignalLock.lock();
         try {
@@ -329,11 +410,18 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         }
         long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
         signalWriter();
+        signalAllEncoders();
         signalAllReaders();
         synchronized (readDrainMonitor) {
             readDrainMonitor.notifyAll();
         }
+        synchronized (encodeDrainMonitor) {
+            encodeDrainMonitor.notifyAll();
+        }
         joinThreadWithin(writerThread, deadline);
+        for (Thread e : encodeThreads) {
+            joinThreadWithin(e, deadline);
+        }
         for (Thread r : readerThreads) {
             joinThreadWithin(r, deadline);
         }
@@ -506,6 +594,41 @@ final class VclodAsyncIoWorker implements AutoCloseable {
                 LOGGER.warn("VoxelC async .vclod read task failed: {}", t.toString());
             } finally {
                 decrementPendingReads();
+            }
+        }
+    }
+
+    private void runEncodeLoop() {
+        while (!closed.get()) {
+            Runnable next = encodeDeque.pollFirst();
+            if (next != null) {
+                try {
+                    next.run();
+                } catch (Throwable t) {
+                    LOGGER.warn("VoxelC async .vclod encode task failed: {}", t.toString());
+                } finally {
+                    if (pendingEncodeTasks.decrementAndGet() <= 0) {
+                        synchronized (encodeDrainMonitor) {
+                            encodeDrainMonitor.notifyAll();
+                        }
+                    }
+                }
+                continue;
+            }
+            if (closed.get()) {
+                return;
+            }
+            encodeSignalLock.lock();
+            try {
+                if (encodeDeque.isEmpty() && !closed.get()) {
+                    hasEncodeWork.await(50L, TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException _) {
+                if (closed.get()) {
+                    return;
+                }
+            } finally {
+                encodeSignalLock.unlock();
             }
         }
     }

@@ -56,6 +56,25 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private static final long COMPACT_MIN_DEAD_BYTES = 8L * 1024L * 1024L;
     private static final long COMPACT_DEAD_PERCENT_THRESHOLD = 35L;
 
+    /** Pre-encoded {@code 28 B v5 header + LZ4-compressed payload} ready for fast single-writer FFM append. */
+    public record PreEncodedPage(int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) {
+    }
+
+    private static final class EncoderScratch {
+        final VclodCodec.ReusableByteBuffer rawScratch = new VclodCodec.ReusableByteBuffer(65_536);
+        byte[] compScratch = new byte[65_536];
+
+        byte[] ensureCompCapacity(int needed) {
+            if (compScratch.length < needed) {
+                compScratch = new byte[Math.max(needed, compScratch.length << 1)];
+            }
+            return compScratch;
+        }
+    }
+
+    private static final ThreadLocal<EncoderScratch> THREAD_ENCODER_SCRATCH =
+            ThreadLocal.withInitial(EncoderScratch::new);
+
     /** Per-thread reusable off-heap scratch buffers enabling lock-free concurrent page reads. */
     public static final class ReaderScratch {
         private ByteBuffer decompressedRaw = ByteBuffer.allocateDirect(131_072).order(ByteOrder.LITTLE_ENDIAN);
@@ -567,6 +586,83 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             totalBytesWritten.addAndGet(totalRecordBytes);
             return compLen;
         }
+    }
+
+    /**
+     * Thread-safe parallel CPU-only encoder producing a {@link PreEncodedPage} (28 B v5 header + LZ4-fast
+     * compressed payload) completely outside {@code ioOwnerLock}. Returns {@code null} if the current
+     * indexed page already has identical CRC32, entry count, and epoch/policy hashes.
+     */
+    public PreEncodedPage preEncodePage(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> nodes,
+            VclodCodec.MaterialKeyLookup keyLookup) {
+        if (closed || nodes == null || nodes.isEmpty() || lodLevel < 1 || lodLevel > 4) {
+            return null;
+        }
+        EncoderScratch scratch = THREAD_ENCODER_SCRATCH.get();
+        int rawLen = VclodV5Codec.encodeRawPage(nodes, keyLookup, scratch.rawScratch);
+        byte[] rawArr = scratch.rawScratch.array();
+        ByteBuffer rawWrap = ByteBuffer.wrap(rawArr, 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
+        int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
+        long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+        PageLocation prev = directory.get(pageKey);
+        if (prev != null
+                && prev.entryCount == nodes.size()
+                && prev.rawCrc32 == crc32
+                && prev.geometryEpoch == expectedGeometryEpoch
+                && prev.opticalPolicyHash == expectedOpticalPolicyHash) {
+            totalPagesSkippedUnchanged.incrementAndGet();
+            return null;
+        }
+        int maxComp = LIVE_FAST_COMPRESSOR.maxCompressedLength(rawLen);
+        byte[] compBuf = scratch.ensureCompCapacity(maxComp);
+        int compLen = LIVE_FAST_COMPRESSOR.compress(rawArr, 0, rawLen, compBuf, 0, maxComp);
+        byte[] out = new byte[VclodV5Codec.HEADER_BYTES + compLen];
+        ByteBuffer outWrap = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
+        VclodV5Codec.writeHeader(
+                outWrap, 0, expectedGeometryEpoch, expectedOpticalPolicyHash, nodes.size(), rawLen, crc32);
+        System.arraycopy(compBuf, 0, out, VclodV5Codec.HEADER_BYTES, compLen);
+        return new PreEncodedPage(lodLevel, pageX, pageZ, out);
+    }
+
+    /**
+     * Thread-safe parallel {@code LOD 1 -> LOD 2 -> LOD 3 -> LOD 4} rollup and LZ4-fast pre-encoding
+     * completely off the single FFM writer thread.
+     */
+    public List<PreEncodedPage> preEncodeLod1AndRollupParents(
+            int pageX,
+            int pageZ,
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            VclodCodec.MaterialKeyLookup keyLookup,
+            BooleanSupplier abortRollup) {
+        if (closed || lod1Nodes == null || lod1Nodes.isEmpty()) {
+            return List.of();
+        }
+        List<PreEncodedPage> out = new ArrayList<>(4);
+        PreEncodedPage l1 = preEncodePage(1, pageX, pageZ, lod1Nodes, keyLookup);
+        if (l1 != null) {
+            out.add(l1);
+        }
+        List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
+        for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
+            if (closed || (abortRollup != null && abortRollup.getAsBoolean())) {
+                break;
+            }
+            List<VclodV5Codec.PageNodeEntry> parentNodes = VclodV5Codec.rollupLodLevel(
+                    currentNodes, parentLod, abortRollup);
+            if (parentNodes.isEmpty() || closed || (abortRollup != null && abortRollup.getAsBoolean())) {
+                break;
+            }
+            PreEncodedPage encodedParent = preEncodePage(parentLod, pageX, pageZ, parentNodes, keyLookup);
+            if (encodedParent != null) {
+                out.add(encodedParent);
+            }
+            currentNodes = parentNodes;
+        }
+        return out;
     }
 
     /**

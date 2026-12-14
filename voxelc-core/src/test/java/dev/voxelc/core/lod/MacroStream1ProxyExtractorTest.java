@@ -363,6 +363,29 @@ final class MacroStream1ProxyExtractorTest {
         assertTrue(sawDiagA && sawDiagB, "P3 flora must emit authentic crossed diagonal A+B pairs");
         assertTrue(sawTallLower && sawTallUpperAtY1,
                 "2-block tall grass on section floor y=0 must emit both lower (y=0) and upper (y=1) sprites");
+
+        // Cross-section-boundary 2-block tall grass: lower half at y=15 (halo y=-1) and upper half at y=0 (e.g. Y=63->64).
+        int[] crossBlocks = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int mx = 0; mx < 4; mx++) {
+            int x = mx * 2;
+            crossBlocks[VoxelSectionSnapshot.index(x, -1, 4)] = tallLower;
+            crossBlocks[VoxelSectionSnapshot.index(x, 0, 4)] = tallUpper;
+        }
+        VoxelSectionSnapshot crossSnap = new VoxelSectionSnapshot(0, 4, 0, 1L, 1L, false, crossBlocks, light, biomes);
+        MacroCellAggregator.MacroCellGridSoa crossHull = MacroCellAggregator.buildGridSoaIntoScratch(
+                crossSnap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroStream1ProxyExtractor.ExtractionResult crossRes = MacroStream1ProxyExtractor.extract(
+                1, crossSnap, crossHull, desc, 0xFF79C05A, 0xFF59AE30);
+        int upperCardsAtY0 = 0;
+        for (int i = 0; i < crossRes.cardCount(); i++) {
+            int base = i * MacroCard16.INT_STRIDE;
+            int w0 = crossRes.cards4()[base];
+            int w1 = crossRes.cards4()[base + 1];
+            assertEquals(0, MacroCard16.unpackOyQ(w0), "Cross-boundary upper half must stay strictly at y=0 inside upper section");
+            assertEquals(62, MacroCard16.unpackRegionMatIdx12(w1), "Cross-boundary upper half must bind upper sprite material");
+            upperCardsAtY0++;
+        }
+        assertEquals(8, upperCardsAtY0, "4 cross-boundary double plants at y=15->0 must emit 4 crossed A+B pairs (8 cards) at y=0");
     }
 
     @Test

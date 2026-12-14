@@ -10,10 +10,7 @@ import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 360-degree Euclidean center-outward quadtree horizon streamer backed by true GPU super-nodes
@@ -55,7 +52,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private static final long[] EMPTY_LONGS = QuadtreeTileNode.EMPTY_LONGS;
     private static final SectionUploadPayload[] EMPTY_PAYLOADS = new SectionUploadPayload[0];
 
-    private final Map<Long, QuadtreeTileNode> activeRoots = new HashMap<>();
+    private final LongTileNodeMap activeRoots = new LongTileNodeMap(256);
     private final LongCoordSet lod0Page16Set = new LongCoordSet(64);
     private final LongCoordSet lod0Block8Set = new LongCoordSet(256);
     private final LongCoordSet lod0Block4Set = new LongCoordSet(1024);
@@ -135,8 +132,11 @@ public final class RadialHorizonQuadtreeStreamer {
     /** Returns the total number of currently resident leaf tiles (super-nodes + {@code LOD 1} blocks). */
     public int activeResidentTileCount() {
         int count = 0;
-        for (QuadtreeTileNode root : activeRoots.values()) {
-            count += countResidentLeaves(root);
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                count += countResidentLeaves(root);
+            }
         }
         return count;
     }
@@ -157,8 +157,11 @@ public final class RadialHorizonQuadtreeStreamer {
 
     /** Marks resident {@code LOD 1..2} tiles that expanded Tier-B card UVs for Tier-A re-expansion. */
     public void onTierAMaterialsPromoted() {
-        for (QuadtreeTileNode root : activeRoots.values()) {
-            markTierBCardTilesRecursive(root);
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                markTierBCardTilesRecursive(root);
+            }
         }
     }
 
@@ -334,9 +337,12 @@ public final class RadialHorizonQuadtreeStreamer {
         // (and 0 m exact snap-back for zoom-boosted or window-shrink tiles).
         if (maxSwapsPerFrame > 0 && clampedMaxLod >= 2) {
             phaseCCandidates.clear();
-            for (QuadtreeTileNode root : activeRoots.values()) {
-                collectCoarsenCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
-                        liveChunkPredicate, diskCache, activeZoom, phaseCCandidates);
+            for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+                QuadtreeTileNode root = activeRoots.valueAt(i);
+                if (root != null) {
+                    collectCoarsenCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
+                            liveChunkPredicate, diskCache, activeZoom, phaseCCandidates);
+                }
             }
             if (phaseCCandidates.isEmpty()) {
                 resizeCoarsenActive = false;
@@ -425,9 +431,12 @@ public final class RadialHorizonQuadtreeStreamer {
                 && countZoomBoostedResidentSlots() < FocalZoomConeScheduler.MAX_EXTRA_ZOOM_SLOTS;
 
         phaseBCandidates.clear();
-        for (QuadtreeTileNode root : activeRoots.values()) {
-            collectRefineCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
-                    diskCache, restrictToLiveLod0Only, zoomBudgetAvailable ? activeZoom : null, phaseBCandidates);
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                collectRefineCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
+                        diskCache, restrictToLiveLod0Only, zoomBudgetAvailable ? activeZoom : null, phaseBCandidates);
+            }
         }
         if (!phaseBCandidates.isEmpty()) {
             phaseBCandidates.sort((a, b) -> {
@@ -555,8 +564,9 @@ public final class RadialHorizonQuadtreeStreamer {
     private int countPendingNearTiles(
             double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
         int pending = 0;
-        for (QuadtreeTileNode root : activeRoots.values()) {
-            if (root.nearestDistSqMeters(camX, camZ) <= r1Sq) {
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null && root.nearestDistSqMeters(camX, camZ) <= r1Sq) {
                 pending += countPendingNearSubtree(root, camX, camZ, r1Sq, maxActiveLod, diskCache);
             }
         }
@@ -677,8 +687,9 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private boolean hasAnyUncoveredNonOverlappingRoot() {
-        for (QuadtreeTileNode root : activeRoots.values()) {
-            if (root.state == TileState.UNLOADED && !overlapsLod0(root)) {
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null && root.state == TileState.UNLOADED && !overlapsLod0(root)) {
                 return true;
             }
         }
@@ -731,12 +742,11 @@ public final class RadialHorizonQuadtreeStreamer {
 
     private int unloadOutsideCircle(VmaRegionArena arena, double camX, double camZ, double unloadRadiusSq) {
         int evictedRoots = 0;
-        Iterator<Map.Entry<Long, QuadtreeTileNode>> it = activeRoots.entrySet().iterator();
-        while (it.hasNext()) {
-            QuadtreeTileNode root = it.next().getValue();
-            if (root.nearestDistSqMeters(camX, camZ) > unloadRadiusSq) {
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null && root.nearestDistSqMeters(camX, camZ) > unloadRadiusSq) {
                 evictSubtree(arena, root);
-                it.remove();
+                activeRoots.removeAt(i);
                 evictedRoots++;
             }
         }
@@ -785,8 +795,11 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private void reconcileExternalEvictions(VmaRegionArena arena) {
-        for (QuadtreeTileNode root : activeRoots.values()) {
-            reconcileSubtreeLiveness(arena, root);
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                reconcileSubtreeLiveness(arena, root);
+            }
         }
     }
 
@@ -818,8 +831,11 @@ public final class RadialHorizonQuadtreeStreamer {
 
     private int countZoomBoostedResidentSlots() {
         int total = 0;
-        for (QuadtreeTileNode root : activeRoots.values()) {
-            total += countZoomBoostedSubtree(root);
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                total += countZoomBoostedSubtree(root);
+            }
         }
         return total;
     }

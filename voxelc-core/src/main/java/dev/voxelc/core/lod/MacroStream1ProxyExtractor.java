@@ -399,10 +399,25 @@ public final class MacroStream1ProxyExtractor {
                     continue;
                 }
                 int f = desc.flags(sid);
-                if (!BlockStateFlagBit.SURFACE_FLORA.isSet(f) || BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(f)) {
+                if (!BlockStateFlagBit.SURFACE_FLORA.isSet(f)) {
                     continue;
                 }
-                if (requireSolidBelow) {
+                boolean isDoubleUpper = BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(f);
+                if (isDoubleUpper) {
+                    // Upper half is emitted alongside its lower half within the same section; ONLY emit
+                    // a standalone upper half at section floor y = 0 when its lower half sits at y = 15 below.
+                    if (floraY != 0) {
+                        continue;
+                    }
+                    int belowSid = stateAt(snapshot, halo, fx, -1, fz);
+                    if (belowSid <= 0) {
+                        continue;
+                    }
+                    int bf = desc.flags(belowSid);
+                    if (!BlockStateFlagBit.SURFACE_FLORA.isSet(bf) || BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(bf)) {
+                        continue;
+                    }
+                } else if (requireSolidBelow) {
                     int belowSid = stateAt(snapshot, halo, fx, floraY - 1, fz);
                     if (belowSid <= 0) {
                         continue;
@@ -435,6 +450,9 @@ public final class MacroStream1ProxyExtractor {
             VoxelSectionView snapshot, int[] halo, int fx, int floraY, int fz, int lowerSid,
             BlockStateDescriptorTable desc, int grassTintArgb, int dSurv8, CardCollector out) {
         emitCrossCardPair(snapshot, fx, floraY, fz, lowerSid, desc, grassTintArgb, dSurv8, out);
+        if (BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(desc.flags(lowerSid))) {
+            return; // Standalone cross-boundary upper half at y = 0 already emitted.
+        }
         // Preserve full 2-block Y height for tall_grass / large_fern / double flowers using the real upper sprite.
         if (floraY + 1 < 16) {
             int upperSid = stateAt(snapshot, halo, fx, floraY + 1, fz);

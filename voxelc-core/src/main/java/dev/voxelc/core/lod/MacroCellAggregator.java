@@ -792,7 +792,7 @@ public final class MacroCellAggregator {
                 || (BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags) && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags))) {
             bits |= PROXY_P2;
         }
-        if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags) && !BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(flags)) {
+        if (BlockStateFlagBit.SURFACE_FLORA.isSet(flags)) {
             bits |= PROXY_P3;
         }
         return bits;

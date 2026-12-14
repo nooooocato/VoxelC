@@ -86,7 +86,7 @@ public final class LiveChunkUnloadRescuer {
 
     /**
      * Rescues missing {@code LOD 1} sections for an unloading live chunk into {@code diskCache}
-     * via bounded {@code LANE_CODEC} tasks, respecting the {@code 0.30 ms/f} Render-Thread cap.
+     * via bounded {@code LANE_CODEC} tasks, respecting the {@code 1.50 ms/f} Render-Thread cap.
      *
      * @return number of section archive tasks submitted
      */

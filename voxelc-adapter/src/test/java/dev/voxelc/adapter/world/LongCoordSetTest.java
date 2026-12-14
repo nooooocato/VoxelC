@@ -32,4 +32,52 @@ final class LongCoordSetTest {
         assertFalse(set.contains(Long.MIN_VALUE));
         assertFalse(set.contains(VclodRegionDiskCache.packRegionKey(0, 0)));
     }
+
+    @Test
+    void longTileNodeMapHandlesMinKeyTombstoneRemovalsAndRehashWithoutBoxing() {
+        LongTileNodeMap map = new LongTileNodeMap(16);
+        assertEquals(0, map.size());
+        assertEquals(null, map.get(Long.MIN_VALUE));
+
+        QuadtreeTileNode minNode = new QuadtreeTileNode(0, 0, 4, 0, 0);
+        map.put(Long.MIN_VALUE, minNode);
+        assertEquals(1, map.size());
+        assertEquals(minNode, map.get(Long.MIN_VALUE));
+
+        for (int i = -60; i < 120; i++) {
+            long k = VclodRegionDiskCache.packRegionKey(i, -i);
+            map.put(k, new QuadtreeTileNode(i, -i, 4, i, -i));
+        }
+        assertEquals(181, map.size());
+        assertEquals(minNode, map.get(Long.MIN_VALUE));
+
+        // Remove half of entries via zero-alloc scan loop (including Long.MIN_VALUE slot)
+        int removed = 0;
+        for (int i = 0, n = map.slotCount(); i < n; i++) {
+            QuadtreeTileNode node = map.valueAt(i);
+            if (node != null && (node.pageX < 0 || node == minNode)) {
+                map.removeAt(i);
+                removed++;
+            }
+        }
+        assertEquals(61, removed);
+        assertEquals(120, map.size());
+        assertEquals(null, map.get(Long.MIN_VALUE));
+        for (int i = -60; i < 0; i++) {
+            assertEquals(null, map.get(VclodRegionDiskCache.packRegionKey(i, -i)));
+        }
+        for (int i = 0; i < 120; i++) {
+            QuadtreeTileNode found = map.get(VclodRegionDiskCache.packRegionKey(i, -i));
+            assertTrue(found != null && found.pageX == i && found.pageZ == -i);
+        }
+
+        // Re-insert over tombstones to trigger tombstone-reclaiming rehash
+        for (int i = 200; i < 400; i++) {
+            map.put(VclodRegionDiskCache.packRegionKey(i, i), new QuadtreeTileNode(i, i, 4, i, i));
+        }
+        assertEquals(320, map.size());
+        map.clear();
+        assertEquals(0, map.size());
+        assertEquals(null, map.get(VclodRegionDiskCache.packRegionKey(10, -10)));
+    }
 }

@@ -1133,9 +1133,10 @@ public final class MacroCellAggregator {
                 && acc.canopy.samples == 0 && acc.fluid.samples == 0
                 && solidFill < PorterDuffPyramidRollup.DUST_SPECK_FLOOR
                 && maxDirAlpha < PorterDuffPyramidRollup.STRUCTURE_SURVIVAL_FLOOR;
-        if (!dustSpeck && (solidFill >= 0.25f || maxDirAlpha >= 0.25f || acc.hasBoundarySolid
-                || denseLogStructure || (structureSurvives && acc.solidFillCount > 0)
-                || (acc.fluid.samples > 0 && acc.fluidExposedToAir >= acc.n))) {
+        if (!dustSpeck && (acc.solidFillCount > 0 || acc.fluid.samples > 0)
+                && (solidFill >= 0.25f || maxDirAlpha >= 0.25f || acc.hasBoundarySolid
+                        || denseLogStructure || (structureSurvives && acc.solidFillCount > 0)
+                        || (acc.fluid.samples > 0 && acc.fluidExposedToAir >= acc.n))) {
             boolean fluidNotOvertoppedBySolid = acc.fluid.maxY >= acc.maxSolidY;
             boolean preferFluid = acc.fluid.samples > 0 && fluidNotOvertoppedBySolid && !aboveHasFluid
                     && (acc.fluidExposedToAir >= acc.n
@@ -1150,9 +1151,11 @@ public final class MacroCellAggregator {
                 writeSolidCell(acc, descriptors, solidFill, grassTintArgb, alphaX, alphaY, alphaZ, out, idx);
                 return;
             }
-            writeFluidCell(acc, solidFill, lodLevel, waterTintArgb, aboveHasFluid, waterDepthBlocks, seabedRgb,
-                    alphaX, alphaY, alphaZ, out, idx);
-            return;
+            if (acc.fluid.samples > 0) {
+                writeFluidCell(acc, solidFill, lodLevel, waterTintArgb, aboveHasFluid, waterDepthBlocks, seabedRgb,
+                        alphaX, alphaY, alphaZ, out, idx);
+                return;
+            }
         }
         if (acc.canopy.samples > 0 && canopySurvival >= tau) {
             writeCanopyCell(acc, canopySurvival, (float) effectiveSigma, alphaX, alphaY, alphaZ, foliageTintArgb, out, idx);
@@ -1181,7 +1184,8 @@ public final class MacroCellAggregator {
         if (acc.portalCount > 0 || isGlass || acc.staticBeCount >= Math.max(1, acc.vol / 4)) {
             float op = acc.portalCount > 0 ? 0.95f : 0.60f;
             int effectiveMaxY = Math.max(acc.maxSpecialY, acc.maxBoundarySolidY);
-            int cellFlags = FLAG_SOLID | FLAG_STRUCTURE | (isGlass ? FLAG_GLASS : 0)
+            boolean pureP0SeeThrough = acc.solidFillCount == 0 && (isGlass || acc.portalCount > 0);
+            int cellFlags = FLAG_SOLID | FLAG_STRUCTURE | (pureP0SeeThrough ? FLAG_GLASS : 0)
                     | (acc.hasBoundarySolid ? FLAG_BOUNDARY_SOLID_ANCHOR : 0);
             float specFill = (float) (acc.portalCount + acc.glassCount + acc.staticBeCount) / (float) acc.vol;
             System.arraycopy(acc.specialMats6, 0, out.faceMat6, idx * 6, 6);

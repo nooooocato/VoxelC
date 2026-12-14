@@ -567,7 +567,8 @@ public final class MacroStream1ProxyExtractor {
                 }
             }
         }
-        return new ExtractionResult(out, outIdx, keptSoFar[0], keptSoFar[1], keptSoFar[2], keptSoFar[3],
+        int p0Kept = MacroCard16.sortCardsBySurvivalAndPrio(out, outIdx);
+        return new ExtractionResult(out, outIdx, p0Kept, keptSoFar[1], keptSoFar[2], keptSoFar[3],
                 trimmed, p0Fallback);
     }
 

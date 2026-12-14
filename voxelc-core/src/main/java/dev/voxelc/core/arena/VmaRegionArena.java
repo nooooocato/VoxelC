@@ -6,6 +6,7 @@ import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -657,6 +658,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 primaryMeta, res.contSlots, contMetas, payload.frameIndex(), payload.visibilityMask());
         if (res.stream1StrippedOnAdmit) {
             tracker.markStream1Stripped(res.sectionSlot, true);
+            tracker.setP0Data(res.sectionSlot, 0, null);
+        } else {
+            int effP0 = Math.min(payload.p0GeneralQuadCount(), effGenCount);
+            byte[] p0Bytes = extractP0PrefixBytes(payload.generalQuads(), effP0);
+            tracker.setP0Data(res.sectionSlot, effP0, p0Bytes);
         }
         if (prevSlot >= 0) {
             stream1Audit.removeSection(prevSlot);
@@ -1142,6 +1148,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     /** Node-aware overload testing full {@code 16 << nodeShift} super-node AABBs against the frustum. */
+    public int sectionP0CountAtSlot(int slot) { return tracker.p0CountAt(slot); }
+    public boolean isSlotNeedingP0Stream0Fallback(int slot) { return tracker.needsP0Stream0Fallback(slot); }
+    public boolean hasAnyP0Stream0FallbackPending() { return tracker.p0FallbackPendingCount() > 0; }
+
+    /**
+     * Performs TLSF-legal two-tier Stream-1 stripping on {@code LOD >= 1} sections in strict 5-tier order:
+     * Tier-A ({@code >= 72%}) frees {@code slotP0Count == 0} slabs whole; Tier-B ({@code >= 78%}) copies
+     * {@code [0 .. p0Count)} into a fresh compact slab and frees the entire unmodified old slab via
+     * {@code N+3 deferredFreeRing}, or marks {@code >= 85%} / pure-{@code P0} slots for atomic
+     * {@code commitNodeSwap} Stream-0 {@code MAT_CLASS_GLASS} fallback ({@code 0} allocator errors).
+     */
     public int stripLodGeneralQuadsInPlace(
             int targetQuads,
             boolean immediateReclaim,
@@ -1154,56 +1171,156 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (targetQuads <= 0 || tracker.lod12GeneralQuads() <= 0) {
             return 0;
         }
-        int picked = tracker.selectLodGeneralStripVictims(
-                protectedKey, protectedShift, pinnedNodeKeys, pinnedCount, currentFrameIndex,
-                gpuVisibilityFeedbackActive, GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES,
-                inFrustumNodeFn, chebyshevDistFn, clockVictimScratch);
         int strippedSections = 0;
         long reclaimedQuads = 0L;
-        for (int i = 0; i < picked && reclaimedQuads < targetQuads; i++) {
-            int slot = clockVictimScratch[i];
-            int oldGenCount = tracker.generalCountAt(slot);
-            int oldGenOffset = tracker.generalOffsetAt(slot);
-            if (oldGenCount <= 0) {
-                continue;
+
+        // Tier-A: free slotP0Count == 0 slabs whole, protecting P0 see-through glass.
+        int pickedA = tracker.selectLodGeneralStripVictims(
+                protectedKey, protectedShift, pinnedNodeKeys, pinnedCount, currentFrameIndex,
+                gpuVisibilityFeedbackActive, GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES,
+                inFrustumNodeFn, chebyshevDistFn, false, clockVictimScratch);
+        for (int i = 0; i < pickedA && reclaimedQuads < targetQuads; i++) {
+            long gain = stripWholeSlab(clockVictimScratch[i], immediateReclaim, inFrustumNodeFn);
+            if (gain > 0L) {
+                reclaimedQuads += gain;
+                strippedSections++;
             }
-            SectionMetaLayout.SectionMeta oldMeta = tracker.metaAtSlot(slot);
-            SectionMetaLayout.SectionMeta strippedMeta = oldMeta == null ? null : new SectionMetaLayout.SectionMeta(
-                    oldMeta.sectionX(), oldMeta.sectionY(), oldMeta.sectionZ(),
-                    oldMeta.voxelQuadOffset(), oldMeta.voxelQuadCount(),
-                    0, 0,
-                    oldMeta.packedModifyStamps(),
-                    oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
-                    oldMeta.lightGridSlot(),
-                    0, 0,
-                    oldMeta.voxelDirEnd01(), oldMeta.voxelDirEnd23(), oldMeta.voxelDirEnd45(),
-                    oldMeta.uniformLightAndReserved());
-            if (strippedMeta != null) {
-                poolWriter.writeSectionMeta(slot, strippedMeta);
+        }
+
+        // Tier-B (>= 78%) or >= 85% fallback: handle remaining slots carrying P0 cards.
+        double genUtil = poolUtilization(EvictionPoolKind.GENERAL_QUADS);
+        if (reclaimedQuads < targetQuads && genUtil >= STREAM0_ONLY_ADMISSION_UTIL && tracker.lod12GeneralQuads() > 0) {
+            int pickedB = tracker.selectLodGeneralStripVictims(
+                    protectedKey, protectedShift, pinnedNodeKeys, pinnedCount, currentFrameIndex,
+                    gpuVisibilityFeedbackActive, GPU_VIS_WARMUP_GRACE_FRAMES, GPU_VIS_OCCLUSION_GRACE_FRAMES,
+                    inFrustumNodeFn, chebyshevDistFn, true, clockVictimScratch);
+            for (int i = 0; i < pickedB && reclaimedQuads < targetQuads; i++) {
+                int slot = clockVictimScratch[i];
+                int oldGenCount = tracker.generalCountAt(slot);
+                int p0Count = tracker.p0CountAt(slot);
+                if (oldGenCount <= 0) {
+                    continue;
+                }
+                if (genUtil < PRESSURE_HIGH_WATER && p0Count > 0 && p0Count < oldGenCount) {
+                    long gain = compactSlotToP0Only(slot, oldGenCount, p0Count);
+                    if (gain > 0L) {
+                        reclaimedQuads += gain;
+                        strippedSections++;
+                        continue;
+                    }
+                }
+                if (p0Count > 0) {
+                    tracker.markNeedsP0Stream0Fallback(slot, true);
+                    if (genUtil >= PRESSURE_HIGH_WATER) {
+                        long gain = stripWholeSlab(slot, immediateReclaim, inFrustumNodeFn);
+                        if (gain > 0L) {
+                            reclaimedQuads += gain;
+                            strippedSections++;
+                        }
+                    }
+                } else {
+                    long gain = stripWholeSlab(slot, immediateReclaim, inFrustumNodeFn);
+                    if (gain > 0L) {
+                        reclaimedQuads += gain;
+                        strippedSections++;
+                    }
+                }
             }
-            tracker.clearGeneralQuadsInPlace(slot, strippedMeta);
-            logicalGeneralQuads = Math.max(0, logicalGeneralQuads - oldGenCount);
-            long nk = tracker.nodeKeyAtSlot(slot);
-            boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
-            boolean coldOutOfFrustum = !inFrustum
-                    && (currentFrameIndex - tracker.slotLastUsedFrame(slot)) >= HOT_SECTION_PROTECTION_FRAMES;
-            if (immediateReclaim && coldOutOfFrustum) {
-                generalQuadAllocator.free(oldGenOffset, oldGenCount);
-            } else {
-                deferredFreeRing.enqueue(
-                        -1, null, 0, 0, oldGenOffset, oldGenCount,
-                        NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE, currentFrameIndex);
-            }
-            int slabGain = generalQuadAllocator.slabSizeFor(oldGenCount);
-            reclaimedQuads += Math.max(oldGenCount, slabGain);
-            strippedSections++;
-            diagStream1StrippedSections++;
-            diagStream1StrippedQuads += oldGenCount;
         }
         if (strippedSections > 0) {
             updateAdmissionPressureState();
         }
         return strippedSections;
+    }
+
+    private long stripWholeSlab(int slot, boolean immediateReclaim, LongPredicate inFrustumNodeFn) {
+        int oldGenCount = tracker.generalCountAt(slot);
+        int oldGenOffset = tracker.generalOffsetAt(slot);
+        if (oldGenCount <= 0) {
+            return 0L;
+        }
+        SectionMetaLayout.SectionMeta oldMeta = tracker.metaAtSlot(slot);
+        SectionMetaLayout.SectionMeta strippedMeta = oldMeta == null ? null : new SectionMetaLayout.SectionMeta(
+                oldMeta.sectionX(), oldMeta.sectionY(), oldMeta.sectionZ(),
+                oldMeta.voxelQuadOffset(), oldMeta.voxelQuadCount(),
+                0, 0,
+                oldMeta.packedModifyStamps(),
+                oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
+                oldMeta.lightGridSlot(),
+                0, 0,
+                oldMeta.voxelDirEnd01(), oldMeta.voxelDirEnd23(), oldMeta.voxelDirEnd45(),
+                oldMeta.uniformLightAndReserved());
+        if (strippedMeta != null) {
+            poolWriter.writeSectionMeta(slot, strippedMeta);
+        }
+        tracker.clearGeneralQuadsInPlace(slot, strippedMeta);
+        logicalGeneralQuads = Math.max(0, logicalGeneralQuads - oldGenCount);
+        long nk = tracker.nodeKeyAtSlot(slot);
+        boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
+        boolean coldOutOfFrustum = !inFrustum
+                && (currentFrameIndex - tracker.slotLastUsedFrame(slot)) >= HOT_SECTION_PROTECTION_FRAMES;
+        if (immediateReclaim && coldOutOfFrustum) {
+            generalQuadAllocator.free(oldGenOffset, oldGenCount);
+        } else {
+            deferredFreeRing.enqueue(
+                    -1, null, 0, 0, oldGenOffset, oldGenCount,
+                    NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE, currentFrameIndex);
+        }
+        int slabGain = generalQuadAllocator.slabSizeFor(oldGenCount);
+        diagStream1StrippedSections++;
+        diagStream1StrippedQuads += oldGenCount;
+        return Math.max(oldGenCount, slabGain);
+    }
+
+    private long compactSlotToP0Only(int slot, int oldGenCount, int p0Count) {
+        byte[] p0Bytes = tracker.p0GeneralBytesAt(slot);
+        if (p0Bytes == null || p0Bytes.length < p0Count * GeneralQuadLayout.BYTE_SIZE) {
+            return 0L;
+        }
+        int newGenOffset = generalQuadAllocator.allocate(p0Count);
+        if (newGenOffset < 0) {
+            return 0L;
+        }
+        int oldGenOffset = tracker.generalOffsetAt(slot);
+        poolWriter.writeGeneralQuads(newGenOffset, ByteBuffer.wrap(p0Bytes).order(ByteOrder.LITTLE_ENDIAN));
+        SectionMetaLayout.SectionMeta oldMeta = tracker.metaAtSlot(slot);
+        SectionMetaLayout.SectionMeta compactMeta = oldMeta == null ? null : new SectionMetaLayout.SectionMeta(
+                oldMeta.sectionX(), oldMeta.sectionY(), oldMeta.sectionZ(),
+                oldMeta.voxelQuadOffset(), oldMeta.voxelQuadCount(),
+                newGenOffset, p0Count,
+                oldMeta.packedModifyStamps(),
+                oldMeta.lodAndFlags() & ~SectionMetaLayout.FLAG_HAS_STREAM1_BOUNDS,
+                oldMeta.lightGridSlot(),
+                0, 0,
+                oldMeta.voxelDirEnd01(), oldMeta.voxelDirEnd23(), oldMeta.voxelDirEnd45(),
+                oldMeta.uniformLightAndReserved());
+        if (compactMeta != null) {
+            poolWriter.writeSectionMeta(slot, compactMeta);
+        }
+        tracker.updateGeneralQuadsCompacted(slot, newGenOffset, p0Count, compactMeta);
+        logicalGeneralQuads = Math.max(0, logicalGeneralQuads - (oldGenCount - p0Count));
+        deferredFreeRing.enqueue(
+                -1, null, 0, 0, oldGenOffset, oldGenCount,
+                NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE, currentFrameIndex);
+        diagStream1StrippedSections++;
+        diagStream1StrippedQuads += (oldGenCount - p0Count);
+        int oldSlab = generalQuadAllocator.slabSizeFor(oldGenCount);
+        int newSlab = generalQuadAllocator.slabSizeFor(p0Count);
+        return Math.max(oldGenCount - p0Count, Math.max(0, oldSlab - newSlab));
+    }
+
+    private static byte[] extractP0PrefixBytes(ByteBuffer generalQuads, int p0Count) {
+        if (p0Count <= 0 || generalQuads == null) {
+            return null;
+        }
+        int bytesNeeded = p0Count * GeneralQuadLayout.BYTE_SIZE;
+        if (generalQuads.remaining() < bytesNeeded) {
+            return null;
+        }
+        byte[] prefix = new byte[bytesNeeded];
+        ByteBuffer dup = generalQuads.slice().order(ByteOrder.LITTLE_ENDIAN);
+        dup.get(prefix, 0, bytesNeeded);
+        return prefix;
     }
 
     /** Records a 0-quad section without consuming any GPU {@code sectionSlot} or PCIe upload bandwidth. */

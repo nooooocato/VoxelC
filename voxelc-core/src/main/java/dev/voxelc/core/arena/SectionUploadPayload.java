@@ -44,7 +44,8 @@ public record SectionUploadPayload(
         SectionMetaLayout.Stream0LayoutHints stream0Hints,
         int lodLevel,
         int nodeShift,
-        boolean fine1mCells
+        boolean fine1mCells,
+        int p0GeneralQuadCount
 ) {
     public SectionUploadPayload {
         Objects.requireNonNull(key, "key");
@@ -54,6 +55,32 @@ public record SectionUploadPayload(
         stream0Hints = stream0Hints != null ? stream0Hints : SectionMetaLayout.Stream0LayoutHints.EMPTY;
         lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
         nodeShift = Math.clamp(nodeShift, 0, PackedNodeKey.MAX_NODE_SHIFT);
+        p0GeneralQuadCount = Math.max(0, Math.min(p0GeneralQuadCount, generalQuadCount));
+    }
+
+    /** Backward-compatible constructor defaulting {@code p0GeneralQuadCount = 0}. */
+    public SectionUploadPayload(
+            VmaRegionArena.SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            int generalQuadCount,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds,
+            SectionMetaLayout.Stream0LayoutHints stream0Hints,
+            int lodLevel,
+            int nodeShift,
+            boolean fine1mCells
+    ) {
+        this(key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
+                visibilityMask, stream1Bounds, stream0Hints, lodLevel, nodeShift, fine1mCells, 0);
     }
 
     /** Backward-compatible constructor defaulting {@code fine1mCells = false}. */
@@ -159,6 +186,7 @@ public record SectionUploadPayload(
         private int lodLevel;
         private int nodeShift;
         private boolean fine1mCells;
+        private int p0GeneralQuadCount;
 
         private Builder(
                 VmaRegionArena.SectionKey key,
@@ -229,6 +257,11 @@ public record SectionUploadPayload(
             return this;
         }
 
+        public Builder p0GeneralQuadCount(int p0GeneralQuadCount) {
+            this.p0GeneralQuadCount = Math.max(0, p0GeneralQuadCount);
+            return this;
+        }
+
         public SectionUploadPayload build() {
             return new SectionUploadPayload(
                     key, voxelQuads, voxelQuadCount,
@@ -236,7 +269,7 @@ public record SectionUploadPayload(
                     lightGrid, biomePalette,
                     hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                     visibilityMask, stream1Bounds, stream0Hints,
-                    lodLevel, nodeShift, fine1mCells);
+                    lodLevel, nodeShift, fine1mCells, p0GeneralQuadCount);
         }
     }
 }

@@ -2,6 +2,7 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.Oct16NormalCodec;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -472,18 +473,142 @@ public final class MacroCard16 {
         return builder.build();
     }
 
+    /** Returns the BSK survival key {@code [1..255]} encoded in {@code MacroCard16 word2} ({@code 0 -> 0xFF}). */
+    public static int gpuSurvKey(int w2) {
+        int rawSurv8 = unpackDSurv8(w2);
+        return rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
+    }
+
+    /**
+     * Sorts packed {@code MacroCard16} tuples in-place by {@code (gpuSurvKey DESC, prio2 ASC)}
+     * (guaranteeing {@code P0} sits strictly ahead of {@code 0xFF P1} fixtures in contiguous slice
+     * {@code [0 .. p0Count)}) and returns {@code p0Count}.
+     */
+    public static int sortCardsBySurvivalAndPrio(int[] cards4, int cardCount) {
+        if (cards4 == null || cardCount <= 0) {
+            return 0;
+        }
+        int clamped = Math.min(cardCount, cards4.length / INT_STRIDE);
+        DirectPackScratch sc = DIRECT_PACK_SCRATCH.get();
+        sc.ensureCapacity(clamped);
+        int[] counts = sc.counts;
+        Arrays.fill(counts, 0);
+        int[] validIdx = sc.cardIndices;
+        int[] ranks = sc.keys;
+        int p0Count = 0;
+        for (int i = 0; i < clamped; i++) {
+            int base = i * INT_STRIDE;
+            int rank = ((255 - gpuSurvKey(cards4[base + 2])) << 2) | unpackPrio2(cards4[base + 3]);
+            validIdx[i] = i;
+            ranks[i] = rank;
+            counts[rank]++;
+            if (unpackPrio2(cards4[base + 3]) == PRIO_P0_GLASS_PORTAL) {
+                p0Count++;
+            }
+        }
+        if (clamped > 1) {
+            int[] offsets = sc.offsets;
+            int pos = 0;
+            for (int r = 0; r < counts.length; r++) {
+                offsets[r] = pos;
+                pos += counts[r];
+            }
+            int[] sorted = sc.sortedCardScratch(clamped * INT_STRIDE);
+            for (int i = 0; i < clamped; i++) {
+                int dstCard = offsets[ranks[i]]++;
+                System.arraycopy(cards4, i * INT_STRIDE, sorted, dstCard * INT_STRIDE, INT_STRIDE);
+            }
+            System.arraycopy(sorted, 0, cards4, 0, clamped * INT_STRIDE);
+        }
+        return p0Count;
+    }
+
+    /** Counts leading {@code P0} glass/portal cards in a packed {@code MacroCard16[]} buffer. */
+    public static int countP0Cards(int[] cards4) {
+        if (cards4 == null || cards4.length < INT_STRIDE) {
+            return 0;
+        }
+        int count = cards4.length / INT_STRIDE;
+        int p0 = 0;
+        for (int i = 0; i < count; i++) {
+            if (unpackPrio2(cards4[i * INT_STRIDE + 3]) == PRIO_P0_GLASS_PORTAL) {
+                p0++;
+            }
+        }
+        return p0;
+    }
+
+    /**
+     * Synthesizes Stream-0 {@code MAT_CLASS_GLASS} {@code QuadData} words from {@code P0} {@code MacroCard16}
+     * proxies appended to {@code existingVoxelQuads} for emergency {@code >= 85%} zero-sky-hole fallback.
+     */
+    public static int[] synthesizeStream0GlassQuadsFromP0Cards(
+            int[] cards4, int lodLevel, int[] existingVoxelQuads) {
+        int baseLen = existingVoxelQuads != null ? existingVoxelQuads.length : 0;
+        if (cards4 == null || cards4.length < INT_STRIDE) {
+            return existingVoxelQuads != null ? existingVoxelQuads : new int[0];
+        }
+        int clampedLod = Math.clamp(lodLevel, 0, 4);
+        int cellMeters = 1 << clampedLod;
+        int gridDim = Math.max(1, 16 / cellMeters);
+        int cardCount = cards4.length / INT_STRIDE;
+        int p0Count = 0;
+        for (int i = 0; i < cardCount; i++) {
+            if (unpackPrio2(cards4[i * INT_STRIDE + 3]) == PRIO_P0_GLASS_PORTAL) {
+                p0Count++;
+            }
+        }
+        if (p0Count == 0) {
+            return existingVoxelQuads != null ? existingVoxelQuads : new int[0];
+        }
+        int[] out = new int[baseLen + p0Count * 2];
+        if (baseLen > 0) {
+            System.arraycopy(existingVoxelQuads, 0, out, 0, baseLen);
+        }
+        int cursor = baseLen;
+        for (int i = 0; i < cardCount; i++) {
+            int b = i * INT_STRIDE;
+            int w3 = cards4[b + 3];
+            if (unpackPrio2(w3) != PRIO_P0_GLASS_PORTAL) {
+                continue;
+            }
+            int w0 = cards4[b], w1 = cards4[b + 1];
+            int orient = unpackOrient3(w0);
+            int dir = orient < 6 ? orient : 2;
+            int runtimeMat = unpackRuntimeMatId16(w1, w3);
+            if (runtimeMat <= 0) {
+                runtimeMat = 1;
+            }
+            int cx = Math.clamp(Math.round((unpackOxQ(w0) * 0.25f) / cellMeters) - (dir == 0 ? 1 : 0), 0, gridDim - 1);
+            int cy = Math.clamp(Math.round((unpackOyQ(w0) * 0.25f) / cellMeters) - (dir == 2 ? 1 : 0), 0, gridDim - 1);
+            int cz = Math.clamp(Math.round((unpackOzQ(w0) * 0.25f) / cellMeters) - (dir == 4 ? 1 : 0), 0, gridDim - 1);
+            int cw = Math.clamp(Math.round((unpackSpanUQ(w1) * 0.25f) / cellMeters), 1, gridDim);
+            int ch = Math.clamp(Math.round((unpackSpanVQ(w1) * 0.25f) / cellMeters), 1, gridDim);
+            int light = ((unpackSky4(w3) & 0xF) << 4) | (unpackBlk4(w3) & 0xF);
+            out[cursor++] = QuadData.packWord0Raw(cx, cy, cz, cw, ch, dir, light, false);
+            out[cursor++] = QuadData.packWord1Raw(runtimeMat, false, false, 0, 3, 0);
+        }
+        return out;
+    }
+
     /** Pre-expanded BSK-sorted {@code 80 B} {@code GeneralQuad} bytes produced with zero {@code GeneralQuad} records. */
-    public record ExpandedGeneralBytes(byte[] generalQuads, int generalQuadCount, boolean hasTranslucent) {
-        public static final ExpandedGeneralBytes EMPTY = new ExpandedGeneralBytes(new byte[0], 0, false);
+    public record ExpandedGeneralBytes(
+            byte[] generalQuads, int generalQuadCount, boolean hasTranslucent, int p0Count) {
+        public ExpandedGeneralBytes(byte[] generalQuads, int generalQuadCount, boolean hasTranslucent) {
+            this(generalQuads, generalQuadCount, hasTranslucent, 0);
+        }
+
+        public static final ExpandedGeneralBytes EMPTY = new ExpandedGeneralBytes(new byte[0], 0, false, 0);
     }
 
     private static final class DirectPackScratch {
-        final int[] counts = new int[256];
-        final int[] offsets = new int[256];
+        final int[] counts = new int[1024];
+        final int[] offsets = new int[1024];
         final float[] uvScratch = new float[4];
         int[] cardIndices = new int[256];
         int[] keys = new int[256];
         int[] orderedIndices = new int[256];
+        int[] sortedWords = new int[256 * INT_STRIDE];
 
         void ensureCapacity(int n) {
             if (cardIndices.length < n) {
@@ -492,6 +617,13 @@ public final class MacroCard16 {
                 keys = new int[cap];
                 orderedIndices = new int[cap];
             }
+        }
+
+        int[] sortedCardScratch(int neededInts) {
+            if (sortedWords.length < neededInts) {
+                sortedWords = new int[Math.max(neededInts, sortedWords.length << 1)];
+            }
+            return sortedWords;
         }
     }
 
@@ -521,7 +653,8 @@ public final class MacroCard16 {
         int validCount = 0;
         boolean hasTranslucent = false;
         boolean alreadySorted = true;
-        int prevKey = BskSurvivalCodec.KEY_ALWAYS_KEEP;
+        int prevRank = -1;
+        int p0Count = 0;
 
         for (int i = 0; i < clampedCount; i++) {
             int base = i * INT_STRIDE;
@@ -542,16 +675,20 @@ public final class MacroCard16 {
             if (layer2 == GeneralQuadLayout.LAYER_TRANSLUCENT && orient >= ORIENT_DIAGONAL_A) {
                 key = BskSurvivalCodec.KEY_ALWAYS_KEEP;
             } else {
-                int rawSurv8 = unpackDSurv8(w2);
-                key = rawSurv8 == 0 ? BskSurvivalCodec.KEY_ALWAYS_KEEP : Math.clamp(rawSurv8, 1, 254);
+                key = gpuSurvKey(w2);
             }
+            int prio2 = unpackPrio2(w3);
+            if (prio2 == PRIO_P0_GLASS_PORTAL) {
+                p0Count++;
+            }
+            int rank = ((255 - key) << 2) | prio2;
             validIdx[validCount] = i;
-            keys[validCount] = key;
-            counts[key]++;
-            if (key > prevKey) {
+            keys[validCount] = rank;
+            counts[rank]++;
+            if (rank < prevRank) {
                 alreadySorted = false;
             }
-            prevKey = key;
+            prevRank = rank;
             validCount++;
         }
         if (validCount == 0) {
@@ -561,9 +698,9 @@ public final class MacroCard16 {
         if (!alreadySorted && validCount > 1) {
             int[] offsets = sc.offsets;
             int pos = 0;
-            for (int k = 255; k >= 0; k--) {
-                offsets[k] = pos;
-                pos += counts[k];
+            for (int r = 0; r < counts.length; r++) {
+                offsets[r] = pos;
+                pos += counts[r];
             }
             int[] ordered = sc.orderedIndices;
             for (int i = 0; i < validCount; i++) {
@@ -582,7 +719,7 @@ public final class MacroCard16 {
             int w3 = cards4[base + 3];
             expandCardToGeneralQuadBuffer(w0, w1, w2, w3, unpackRuntimeMatId16(w1, w3), uvLookup, uvScratch, dst);
         }
-        return new ExpandedGeneralBytes(outBytes, validCount, hasTranslucent);
+        return new ExpandedGeneralBytes(outBytes, validCount, hasTranslucent, p0Count);
     }
 
     /** Copies the active prefix {@code cardCount * 4} into a trimmed {@code int[]}. */

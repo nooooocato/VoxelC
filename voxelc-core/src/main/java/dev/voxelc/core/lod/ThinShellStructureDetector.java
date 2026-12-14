@@ -64,6 +64,9 @@ public final class ThinShellStructureDetector {
                     | BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask()
                     | BlockStateFlagBit.VERTICAL_LOG.mask();
 
+    /** Cached empty outcome avoiding heap allocation on non-structural sections. */
+    public static final DetectionResult EMPTY_RESULT = new DetectionResult(0, 0, false);
+
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
     private ThinShellStructureDetector() {
@@ -103,38 +106,54 @@ public final class ThinShellStructureDetector {
             int[] haloStates, BlockStateDescriptorTable descriptors, Scratch scratch) {
         int[] solidRows = scratch.solidRows;
         int[] candRows = scratch.candRows;
-        Arrays.fill(solidRows, 0);
-        Arrays.fill(candRows, 0);
+        int candTotal = 0;
 
-        for (int y = -1; y <= 16; y++) {
-            int yCellBase = (y + 1) * HALO_SLICE;
-            int yRowBase = (y + 1) * HALO_DIM;
-            for (int z = -1; z <= 16; z++) {
-                int cellBase = yCellBase + (z + 1) * HALO_DIM;
+        for (int y = -1, cellIdx = 0, rowIdx = 0; y <= 16; y++) {
+            boolean coreY = y >= 0 && y < 16;
+            for (int z = -1; z <= 16; z++, rowIdx++) {
+                boolean coreYZ = coreY && z >= 0 && z < 16;
                 int solidMask = 0;
                 int candMask = 0;
-                for (int x = -1; x <= 16; x++) {
-                    int sid = haloStates[cellBase + x + 1];
-                    if (sid <= 0) {
-                        continue;
+                int sNeg1 = haloStates[cellIdx++];
+                if (sNeg1 > 0 && (descriptors.flags(sNeg1) & SOLID_FLANKING_BITS) != 0L) {
+                    solidMask = 1;
+                }
+                if (coreYZ) {
+                    for (int x = 0; x < 16; x++) {
+                        int sid = haloStates[cellIdx++];
+                        if (sid <= 0) {
+                            continue;
+                        }
+                        long f = descriptors.flags(sid);
+                        if ((f & SOLID_FLANKING_BITS) != 0L) {
+                            int bit = 1 << (x + 1);
+                            solidMask |= bit;
+                            if ((f & EXCLUDED_CANDIDATE_BITS) == 0L && (f & ELIGIBLE_CANDIDATE_BITS) != 0L
+                                    && ((f & BlockStateFlagBit.STRUCTURE.mask()) != 0L
+                                            || descriptors.lightEmission(sid) < EMISSIVE_CUTOFF)) {
+                                candMask |= bit;
+                            }
+                        }
                     }
-                    long f = descriptors.flags(sid);
-                    if ((f & BlockStateFlagBit.AIR.mask()) != 0L) {
-                        continue;
-                    }
-                    int bit = 1 << (x + 1);
-                    if ((f & SOLID_FLANKING_BITS) != 0L) {
-                        solidMask |= bit;
-                    }
-                    if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16
-                            && isThinShellCandidateState(sid, f, descriptors)) {
-                        candMask |= bit;
+                    candTotal |= candMask;
+                } else {
+                    for (int x = 0; x < 16; x++) {
+                        int sid = haloStates[cellIdx++];
+                        if (sid > 0 && (descriptors.flags(sid) & SOLID_FLANKING_BITS) != 0L) {
+                            solidMask |= 1 << (x + 1);
+                        }
                     }
                 }
-                int rowIdx = yRowBase + (z + 1);
+                int sPos16 = haloStates[cellIdx++];
+                if (sPos16 > 0 && (descriptors.flags(sPos16) & SOLID_FLANKING_BITS) != 0L) {
+                    solidMask |= (1 << 17);
+                }
                 solidRows[rowIdx] = solidMask;
                 candRows[rowIdx] = candMask;
             }
+        }
+        if (candTotal == 0) {
+            return EMPTY_RESULT;
         }
 
         int structVoxels = 0;
@@ -186,14 +205,5 @@ public final class ThinShellStructureDetector {
         boolean qualifies = structVoxels >= MIN_STRUCTURE_VOXELS
                 && exposedFaces >= MIN_EXPOSED_STRUCTURE_FACES;
         return new DetectionResult(structVoxels, exposedFaces, qualifies);
-    }
-
-    private static boolean isThinShellCandidateState(
-            int sid, long flags, BlockStateDescriptorTable descriptors) {
-        if ((flags & EXCLUDED_CANDIDATE_BITS) != 0L || (flags & ELIGIBLE_CANDIDATE_BITS) == 0L) {
-            return false;
-        }
-        return (flags & BlockStateFlagBit.STRUCTURE.mask()) != 0L
-                || descriptors.lightEmission(sid) < EMISSIVE_CUTOFF;
     }
 }

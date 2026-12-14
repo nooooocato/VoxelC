@@ -5,6 +5,7 @@ import dev.voxelc.adapter.storage.VclodSuperNodePageCache;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PackedSectionPayload;
 import dev.voxelc.core.lod.QuadtreeTileNode;
@@ -103,11 +104,17 @@ public final class QuadtreeSectionPayloadBuilder {
                             continue;
                         }
                     }
+                    boolean fallbackStream0Glass = entry.macroCards16().length > 0
+                            && (arena.generalPoolUtilizationPct() >= 85
+                                    || (existingSlot >= 0 && arena.isSlotNeedingP0Stream0Fallback(existingSlot)));
+                    VclodCodec.RegionEntry uploadEntry = fallbackStream0Glass
+                            ? withStream0GlassFallback(entry)
+                            : entry;
                     boolean allowFine1m = tileAllowFine1m
-                            && entry.fine1m()
+                            && uploadEntry.fine1m()
                             && projectedFine1mSlots < ThinShellStructureDetector.MAX_RESIDENT_FINE_1M_SLOTS;
                     PackedSectionPayload packed =
-                            BackgroundSectionPacker.packVclodEntry(entry, uvLookup, allowFine1m);
+                            BackgroundSectionPacker.packVclodEntry(uploadEntry, uvLookup, allowFine1m);
                     if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                         continue;
                     }
@@ -152,6 +159,15 @@ public final class QuadtreeSectionPayloadBuilder {
                     tile.minWorldY, tile.maxWorldY);
         }
         return false;
+    }
+
+    private static VclodCodec.RegionEntry withStream0GlassFallback(VclodCodec.RegionEntry entry) {
+        int[] glassQuads = MacroCard16.synthesizeStream0GlassQuadsFromP0Cards(
+                entry.macroCards16(), entry.lodLevel() & 0xFF, entry.packedVoxelQuads());
+        return new VclodCodec.RegionEntry(
+                entry.sectionKey(), entry.lodLevel(), entry.visibilityMask(), entry.uniformLight(),
+                glassQuads, entry.biomePalette(), new int[0], entry.octantFullOpaque8(),
+                entry.volumetricSidecar(), entry.fine1m());
     }
 
     public static List<SectionUploadPayload> buildSuperNodePayloads(
@@ -268,6 +284,7 @@ public final class QuadtreeSectionPayloadBuilder {
                 .nodeShift(nodeShift)
                 .lodLevel(lodLevel)
                 .fine1mCells(packed.fine1mCells())
+                .p0GeneralQuadCount(packed.p0GeneralQuadCount())
                 .voxelQuads(vqBuf, packed.voxelQuadCount())
                 .generalQuads(gqBuf, packed.generalQuadCount())
                 .biomePalette(bpBuf)

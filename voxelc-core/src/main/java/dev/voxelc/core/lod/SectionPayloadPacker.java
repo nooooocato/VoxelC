@@ -229,6 +229,7 @@ public final class SectionPayloadPacker {
                 effective.packedVoxelQuads(),
                 expanded.generalQuads(),
                 expanded.generalQuadCount(),
+                expanded.p0Count(),
                 expanded.hasTranslucent(),
                 palette,
                 palette.length,
@@ -257,6 +258,7 @@ public final class SectionPayloadPacker {
                 entry.packedVoxelQuads(),
                 expanded.generalQuads(),
                 expanded.generalQuadCount(),
+                expanded.p0Count(),
                 expanded.hasTranslucent(),
                 palette,
                 palette.length,
@@ -290,7 +292,7 @@ public final class SectionPayloadPacker {
             }
         }
         return packMacroWordsPreExpanded(
-                lodLevel, packedVoxelQuads, generalBytes, generalCount, hasTranslucent,
+                lodLevel, packedVoxelQuads, generalBytes, generalCount, 0, hasTranslucent,
                 rawPalette, paletteLen, visibilityMask, uniformLight, false);
     }
 
@@ -299,6 +301,7 @@ public final class SectionPayloadPacker {
             int[] packedVoxelQuads,
             byte[] generalBytes,
             int generalCount,
+            int p0GeneralQuadCount,
             boolean hasTranslucent,
             int[] rawPalette,
             int paletteLen,
@@ -368,7 +371,8 @@ public final class SectionPayloadPacker {
                 hints,
                 Math.clamp(lodLevel, 1, SectionMetaLayout.LOD_MASK),
                 false,
-                fine1mCells);
+                fine1mCells,
+                p0GeneralQuadCount);
     }
 
     /**

@@ -60,6 +60,16 @@ final class ArenaSectionPoolWriter {
         writeSectionAux(ArenaPoolId.LIGHT_GRID, lightGridSlot, lightGrid);
     }
 
+    /** Writes a contiguous {@code STATIC_GENERAL_QUAD} prefix starting at {@code generalOffset}. */
+    void writeGeneralQuads(int generalOffset, ByteBuffer generalQuads) {
+        if (generalQuads != null && generalQuads.remaining() > 0) {
+            backend.writePool(
+                    ArenaPoolId.STATIC_GENERAL_QUAD,
+                    (long) generalOffset * GeneralQuadLayout.BYTE_SIZE,
+                    generalQuads);
+        }
+    }
+
     /** Writes a single 64B {@code SectionMeta} V4 entry at {@code ownerSlot}. */
     void writeSectionMeta(int ownerSlot, SectionMetaLayout.SectionMeta meta) {
         metaScratch.clear();

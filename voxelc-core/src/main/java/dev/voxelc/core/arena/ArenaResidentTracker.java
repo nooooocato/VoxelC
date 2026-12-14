@@ -57,6 +57,9 @@ final class ArenaResidentTracker {
     private final int[] slotGeneralOffset;
     private final int[] slotGeneralCount;
     private final short[] slotVisibilityMasks;
+    private final short[] slotP0Count;
+    private final byte[][] slotP0GeneralBytes;
+    private final boolean[] slotNeedsP0Stream0Fallback;
     private final boolean[] slotStream1Stripped;
     private final int[] slotUploadFrame;
     private final int[] slotLastGpuVisibleFrame;
@@ -65,6 +68,7 @@ final class ArenaResidentTracker {
     private int lod0GeneralQuads;
     private int lod12GeneralQuads;
     private int stream1StrippedCount;
+    private int p0FallbackPendingCount;
     private int residentFine1mSlots;
 
     // Reusable scratch for zero-allocation clock-hand / retention eviction.
@@ -103,6 +107,9 @@ final class ArenaResidentTracker {
         this.slotGeneralCount = new int[maxSections];
         this.slotVisibilityMasks = new short[maxSections];
         Arrays.fill(this.slotVisibilityMasks, SectionVisibilityBuilder.ALL_VISIBLE);
+        this.slotP0Count = new short[maxSections];
+        this.slotP0GeneralBytes = new byte[maxSections][];
+        this.slotNeedsP0Stream0Fallback = new boolean[maxSections];
         this.slotStream1Stripped = new boolean[maxSections];
         this.slotUploadFrame = new int[maxSections];
         this.slotLastGpuVisibleFrame = new int[maxSections];
@@ -130,6 +137,50 @@ final class ArenaResidentTracker {
     long[] activeNodeKeysArray() { return activeNodeKeys; }
     int[] activeLastUsedFrameArray() { return activeLastUsedFrame; }
     short[] visibilityMasksArray() { return slotVisibilityMasks; }
+    int p0CountAt(int primarySlot) { return (primarySlot >= 0 && primarySlot < slotP0Count.length) ? (slotP0Count[primarySlot] & 0xFFFF) : 0; }
+    byte[] p0GeneralBytesAt(int primarySlot) { return (primarySlot >= 0 && primarySlot < slotP0GeneralBytes.length) ? slotP0GeneralBytes[primarySlot] : null; }
+    boolean needsP0Stream0Fallback(int primarySlot) { return primarySlot >= 0 && primarySlot < slotNeedsP0Stream0Fallback.length && slotNeedsP0Stream0Fallback[primarySlot]; }
+    int p0FallbackPendingCount() { return p0FallbackPendingCount; }
+
+    void setP0Data(int primarySlot, int p0Count, byte[] p0Bytes) {
+        if (primarySlot >= 0 && primarySlot < slotP0Count.length) {
+            slotP0Count[primarySlot] = (short) Math.clamp(p0Count, 0, 0xFFFF);
+            slotP0GeneralBytes[primarySlot] = p0Bytes;
+            markNeedsP0Stream0Fallback(primarySlot, false);
+        }
+    }
+
+    void markNeedsP0Stream0Fallback(int primarySlot, boolean needed) {
+        if (primarySlot < 0 || primarySlot >= slotNeedsP0Stream0Fallback.length) {
+            return;
+        }
+        boolean prev = slotNeedsP0Stream0Fallback[primarySlot];
+        if (prev != needed) {
+            slotNeedsP0Stream0Fallback[primarySlot] = needed;
+            p0FallbackPendingCount = Math.max(0, p0FallbackPendingCount + (needed ? 1 : -1));
+        }
+    }
+
+    void updateGeneralQuadsCompacted(
+            int primarySlot, int newGenOffset, int newGenCount, SectionMetaLayout.SectionMeta updatedPrimaryMeta) {
+        if (!isActive(primarySlot) || slotKind[primarySlot] != KIND_PRIMARY) {
+            return;
+        }
+        int oldCount = slotGeneralCount[primarySlot];
+        int lod = unpackLod(slotPackedPosLod[primarySlot]);
+        slotGeneralOffset[primarySlot] = newGenOffset;
+        slotGeneralCount[primarySlot] = newGenCount;
+        setSlotStream1Stripped(primarySlot, true);
+        if (updatedPrimaryMeta != null) {
+            slotToMeta[primarySlot] = updatedPrimaryMeta;
+        }
+        int delta = Math.max(0, oldCount - newGenCount);
+        if (lod == 0) {
+            lod0GeneralQuads = Math.max(0, lod0GeneralQuads - delta);
+        } else {
+            lod12GeneralQuads = Math.max(0, lod12GeneralQuads - delta);
+        }
+    }
     int regionBucketCount() { return regionBuckets.activeBucketCount(); }
     ArenaRegionBuckets.RegionBucket[] regionBucketsArray() { return regionBuckets.activeBucketsArray(); }
     boolean containsKey(VmaRegionArena.SectionKey key) { return slotIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0; }
@@ -211,6 +262,9 @@ final class ArenaResidentTracker {
         int lod = unpackLod(slotPackedPosLod[primarySlot]);
         slotGeneralOffset[primarySlot] = 0;
         slotGeneralCount[primarySlot] = 0;
+        slotP0Count[primarySlot] = 0;
+        slotP0GeneralBytes[primarySlot] = null;
+        markNeedsP0Stream0Fallback(primarySlot, false);
         setSlotStream1Stripped(primarySlot, true);
         if (updatedPrimaryMeta != null) {
             slotToMeta[primarySlot] = updatedPrimaryMeta;
@@ -246,6 +300,25 @@ final class ArenaResidentTracker {
             LongPredicate inFrustumNodeFn,
             VmaRegionArena.SectionCoordToInt chebyshevDistFn,
             int[] outSlots) {
+        return selectLodGeneralStripVictims(
+                protectedKey, protectedShift, pinnedNodeKeys, pinnedCount, currentFrame,
+                gpuFeedbackActive, warmupGraceFrames, occlusionGraceFrames,
+                inFrustumNodeFn, chebyshevDistFn, false, outSlots);
+    }
+
+    int selectLodGeneralStripVictims(
+            VmaRegionArena.SectionKey protectedKey,
+            int protectedShift,
+            long[] pinnedNodeKeys,
+            int pinnedCount,
+            long currentFrame,
+            boolean gpuFeedbackActive,
+            int warmupGraceFrames,
+            int occlusionGraceFrames,
+            LongPredicate inFrustumNodeFn,
+            VmaRegionArena.SectionCoordToInt chebyshevDistFn,
+            boolean includeP0MixedSlots,
+            int[] outSlots) {
         int n = residentCount;
         if (n <= 0 || outSlots.length == 0) {
             return 0;
@@ -263,6 +336,9 @@ final class ArenaResidentTracker {
             int genCount = slotGeneralCount[slot];
             if (genCount <= 0) {
                 continue;
+            }
+            if (!includeP0MixedSlots && (slotP0Count[slot] & 0xFFFF) > 0) {
+                continue; // Tier-A protects P0 glass/portals whole!
             }
             long packed = activePackedPosLod[i];
             int lod = unpackLod(packed);
@@ -528,6 +604,9 @@ final class ArenaResidentTracker {
         slotToDenseIdx[slot] = -1;
         slotVoxelOffset[slot] = 0; slotVoxelCount[slot] = 0;
         slotGeneralOffset[slot] = 0; slotGeneralCount[slot] = 0;
+        slotP0Count[slot] = 0;
+        slotP0GeneralBytes[slot] = null;
+        markNeedsP0Stream0Fallback(slot, false);
         setSlotStream1Stripped(slot, false);
         slotUploadFrame[slot] = 0;
         slotLastGpuVisibleFrame[slot] = Integer.MIN_VALUE;
@@ -1288,7 +1367,10 @@ final class ArenaResidentTracker {
             clearPrimaryMetadata(slot);
         }
         residentCount = continuationOwnerCount = evictionClockHand = rehydrateScanCursor = 0;
-        lod0GeneralQuads = lod12GeneralQuads = stream1StrippedCount = residentFine1mSlots = 0;
+        lod0GeneralQuads = lod12GeneralQuads = stream1StrippedCount = p0FallbackPendingCount = residentFine1mSlots = 0;
+        Arrays.fill(slotP0Count, (short) 0);
+        Arrays.fill(slotP0GeneralBytes, null);
+        Arrays.fill(slotNeedsP0Stream0Fallback, false);
         Arrays.fill(slotStream1Stripped, false);
         Arrays.fill(slotUploadFrame, 0);
         Arrays.fill(slotLastGpuVisibleFrame, Integer.MIN_VALUE);

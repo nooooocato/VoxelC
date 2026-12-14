@@ -11,10 +11,23 @@ public record PackedSectionPayload(
         byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
         boolean hasTranslucent, short visibilityMask,
         SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints,
-        int lodLevel, boolean lightOnly, boolean fine1mCells) {
+        int lodLevel, boolean lightOnly, boolean fine1mCells, int p0GeneralQuadCount) {
 
     public PackedSectionPayload {
         lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
+        p0GeneralQuadCount = Math.max(0, Math.min(p0GeneralQuadCount, generalQuadCount));
+    }
+
+    public PackedSectionPayload(
+            byte[] voxelQuads, int voxelQuadCount,
+            byte[] generalQuads, int generalQuadCount,
+            byte[] lightGrid, byte[] biomePalette, int biomePaletteBytes,
+            boolean hasTranslucent, short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds, SectionMetaLayout.Stream0LayoutHints stream0Hints,
+            int lodLevel, boolean lightOnly, boolean fine1mCells) {
+        this(voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                lightGrid, biomePalette, biomePaletteBytes, hasTranslucent, visibilityMask,
+                stream1Bounds, stream0Hints, lodLevel, lightOnly, fine1mCells, 0);
     }
 
     public PackedSectionPayload(

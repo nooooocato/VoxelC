@@ -8,9 +8,9 @@
     "DEC-20261207-04",
     "DEC-20261210-01",
     "DEC-20261210-02",
-    "DEC-20261214-01"
+    "DEC-20261215-01"
   ],
   "created_at": "2026-12-14T17:38:00+08:00",
-  "updated_at": "2026-12-14T17:38:00+08:00",
-  "description": "Track U3.1 ([DEC-20261214-01], [DEC-20261210-01], [DEC-20261210-02]): Queued strictly after Track U3 and ahead of Track U3.5. Delivers bounded adaptive 1m architectural LOD 1 inside existing .vclod v5 nodeShift=0 sections (SectionMeta.lodAndFlags[11]=FLAG_FINE_1M_CELLS, strict structureVoxelCount>=16 && exposedStructureFaceCount>=24 bake gate, FLAG_NODE_FINE_1M mixed-octant parallel rollup fixing 87.5% coord amputation, <=256 MiB disk soft cap, <=2,048 VRAM slots & <65% VOXEL_QUADS zero-I/O foldSingleFine1mTo2m fallback), 6-cardinal anisotropic faceMat[6] rollup across LOD 1..4, wait-free reload modelMask4x4x4, unified +Y topDrop4 shift-pyramid (0.125m..1.0m) + BLIT_VOXEL loadVoxelQuad deduplication (-43 SPIR-V, +0 live GP104 VGPR), watertight non-excluding MacroCard16 + CPU slotP0Count[] glass protection, dynamic 7.25-deg full-lens Spyglass cone + pan angular-velocity staleCheck, remaining FM-3 control-plane closure on 256733de, and 0-caller dead-code deletion."
+  "updated_at": "2026-12-15T00:25:00+08:00",
+  "description": "Track U3.1 ([DEC-20261215-01], [DEC-20261210-01], [DEC-20261210-02]): Next Active strictly after Track U3 and ahead of Track U4 -> Stage 2 -> Stage 3 -> Track U3.5 -> P6. Consolidates core.world foundation (64-bit BlockStateFlagBit, reload-baked faceMat6/faceTintMask6/modelMask4x4x4, BakeDictionary.bin v2, unified CanonicalColumnSectionCarrier fixing live nodeFullOpaque8=0, live SubmergedColumnCarrier=null, and centerOnlyAir() tombstones, PackedNodeKey unification, ~810 LOC dead-code purge, strict acyclic core DAG) and Epoch-4 volumetric LOD 1..4 pyramid (128 m quadrant (1, rx, rz) standard VCLD records + <=64 B/sec lean sidecar, F3+T pre-reload dirty MP flush, PorterDuffPyramidRollup replacing foldStream0Octants2x2x2, 2:1 restricted quadtree + bounded fine1m, 2.0*cellScale watertight non-contradictory skirts, QuadData.word1[16] macroFluidInset + 16-step topDrop4 + unified L0<->L1 Beer-Lambert at -49 SPIR-V/+0 GP104 VGPR, pure-glass P0 + TLSF-legal Tier-A/B slotP0Count[] strip, Phase 0.5/2% Phase C anti-deadlock, dual (selfEmit4, haloBlk4) + P1 fixtures + Stream-2 beacons, y=0 farmland + dSurv-filtered LOD 2 P3<=32..48, full-lens 7.25-deg Spyglass + omegaDegPerSec staleCheck + FM-3 closure) preserving all 44 REQ-01..44 and delivering all 6 GOAL-1..6."
 }

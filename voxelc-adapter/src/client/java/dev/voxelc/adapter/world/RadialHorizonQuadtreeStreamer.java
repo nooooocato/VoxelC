@@ -49,6 +49,8 @@ public final class RadialHorizonQuadtreeStreamer {
     private static final long SOFT_TIME_BUDGET_NANOS = 500_000L;
     /** Maximum concurrent cold disk loads queued per frame so {@code LoadDeque} stays responsive. */
     private static final int MAX_ASYNC_LOADS_PER_FRAME = 16;
+    /** Maximum stripped {@code LOD 1..2} tiles queued for progressive Stream-1 rehydration per frame. */
+    private static final int MAX_STREAM1_REHYDRATE_TILES_PER_FRAME = 4;
     private static final long[] EMPTY_LONGS = QuadtreeTileNode.EMPTY_LONGS;
     private static final SectionUploadPayload[] EMPTY_PAYLOADS = new SectionUploadPayload[0];
 
@@ -60,6 +62,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private final List<TileCandidate> phaseACandidates = new ArrayList<>(128);
     private final List<TileCandidate> phaseBCandidates = new ArrayList<>(256);
     private final List<TileCandidate> phaseCCandidates = new ArrayList<>(128);
+    private final int[] rehydrateSlotScratch = new int[32];
 
     private long[] cachedKnownPageCoords = EMPTY_LONGS;
     private long lastObservedPyramidGen = -1L;
@@ -366,6 +369,12 @@ public final class RadialHorizonQuadtreeStreamer {
         boolean installedSkeletonThisFrame = runPhaseA(
                 arena, diskCache, camX, camZ, camCx, camCz,
                 maxRadiusSq, clampedMaxLod, frameIndex, maxSwapsPerFrame, maxStagingBytesPerFrame, startNanos);
+
+        // Progressive Stream-1 rehydration: once GENERAL_QUADS pressure drops below 62%, gradually
+        // mark up to 4 stripped LOD 1..2 tiles per frame to restore vegetation/flora proxies.
+        if (arena.strippedStream1SectionCount() > 0 && arena.isStream1RehydrateEligible()) {
+            scheduleStrippedStream1Rehydration(arena, MAX_STREAM1_REHYDRATE_TILES_PER_FRAME);
+        }
 
         // Phase B: Concentric center-outward refinement (4 -> 3 -> 2 -> 1), plus Spyglass zoom cone.
         // Never freeze near-ring refinement globally behind distant UNLOADED roots; only briefly defer
@@ -811,12 +820,65 @@ public final class RadialHorizonQuadtreeStreamer {
         if (tile.state == TileState.EMPTY) {
             tile.state = TileState.UNLOADED;
             tile.needsLod1Reconcile = false;
+            tile.needsStream1Rehydrate = false;
             tile.needsSuperNodeRefresh = false;
         } else if (tile.state == TileState.RESIDENT_LOD1) {
             tile.needsLod1Reconcile = true;
         } else if (tile.state == TileState.RESIDENT_SUPER) {
             tile.needsSuperNodeRefresh = true;
         }
+    }
+
+    /**
+     * Marks up to {@code maxTiles} distinct resident {@code LOD 1..2} tiles owning Stream-1-stripped
+     * slots for progressive rehydration once {@code GENERAL_QUADS} utilization drops below {@code 62%}.
+     */
+    int scheduleStrippedStream1Rehydration(VmaRegionArena arena, int maxTiles) {
+        if (arena == null || maxTiles <= 0 || arena.strippedStream1SectionCount() <= 0
+                || !arena.isStream1RehydrateEligible()) {
+            return 0;
+        }
+        int collected = arena.collectRehydratableStrippedSlots(rehydrateSlotScratch);
+        if (collected <= 0) {
+            return 0;
+        }
+        int marked = 0;
+        for (int i = 0; i < collected && marked < maxTiles; i++) {
+            long nk = arena.nodeKeyAtSlot(rehydrateSlotScratch[i]);
+            if (nk == 0L) {
+                continue;
+            }
+            int shift = PackedNodeKey.nodeShift(nk);
+            if (shift != 0 && shift != 2) {
+                continue;
+            }
+            int ox = PackedNodeKey.originSectionX(nk);
+            int oz = PackedNodeKey.originSectionZ(nk);
+            int px = VclodV5Codec.pageCoordFromChunk(ox);
+            int pz = VclodV5Codec.pageCoordFromChunk(oz);
+            QuadtreeTileNode cur = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
+            if (cur == null) {
+                continue;
+            }
+            while (cur.state == TileState.SPLIT && cur.children != null) {
+                int childLevel = cur.level - 1;
+                int qx = ((ox >> childLevel) - (cur.tx << 1)) & 1;
+                int qz = ((oz >> childLevel) - (cur.tz << 1)) & 1;
+                cur = cur.children[(qz << 1) | qx];
+                if (cur == null) {
+                    break;
+                }
+            }
+            if (cur == null || cur.level != 2 || cur.needsStream1Rehydrate) {
+                continue;
+            }
+            if ((shift == 0 && cur.state == TileState.RESIDENT_LOD1)
+                    || (shift == 2 && cur.state == TileState.RESIDENT_SUPER)) {
+                cur.needsStream1Rehydrate = true;
+                marked++;
+            }
+        }
+        return marked;
     }
 
     private void markRegionTilesForLod1Refresh(long regionKey) {
@@ -1184,6 +1246,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         tile.children = null;
         tile.needsLod1Reconcile = false;
+        tile.needsStream1Rehydrate = false;
         tile.needsSuperNodeRefresh = false;
         tile.zoomBoosted = false;
         if (installArr.length > 0) {
@@ -1251,7 +1314,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return;
         }
         if (tile.state == TileState.RESIDENT_LOD1) {
-            if (tile.needsLod1Reconcile || tile.needsTierBCardRefresh) {
+            if (tile.needsLod1Reconcile || tile.needsTierBCardRefresh || tile.needsStream1Rehydrate) {
                 out.add(new TileCandidate(tile, distSq, lod0Overlap));
             }
             return;
@@ -1272,7 +1335,8 @@ public final class RadialHorizonQuadtreeStreamer {
                     || (tile.level == 3 && diskCache.hasLod1RegionData(tile.tx, tile.tz))) {
                 out.add(new TileCandidate(tile, distSq, lod0Overlap, zoomDriven));
             }
-        } else if ((tile.needsSuperNodeRefresh || (tile.needsTierBCardRefresh && tile.level <= 2))
+        } else if ((tile.needsSuperNodeRefresh
+                || ((tile.needsTierBCardRefresh || tile.needsStream1Rehydrate) && tile.level <= 2))
                 && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
             out.add(new TileCandidate(tile, distSq, lod0Overlap));
         }
@@ -1303,11 +1367,12 @@ public final class RadialHorizonQuadtreeStreamer {
         int desired = Math.min(radialDesired, zoomDesired);
         boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
 
-        if (tile.state == TileState.RESIDENT_LOD1 && (tile.needsLod1Reconcile || tile.needsTierBCardRefresh)) {
+        if (tile.state == TileState.RESIDENT_LOD1
+                && (tile.needsLod1Reconcile || tile.needsTierBCardRefresh || tile.needsStream1Rehydrate)) {
             return tryInstallOrReconcileLod1(
                     arena, diskCache, tile, camCx, camCz, frameIndex,
                     remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,
-                    tile.zoomBoosted, tile.needsTierBCardRefresh, liveChunkPredicate);
+                    tile.zoomBoosted, tile.needsTierBCardRefresh, tile.needsStream1Rehydrate, liveChunkPredicate);
         }
 
         if (tile.state == TileState.UNLOADED) {
@@ -1326,7 +1391,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     return tryInstallOrReconcileLod1(
                             arena, diskCache, tile, camCx, camCz, frameIndex,
                             remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,
-                            tile.zoomBoosted || zoomDriven, false, liveChunkPredicate);
+                            tile.zoomBoosted || zoomDriven, false, false, liveChunkPredicate);
                 }
             }
             long leafRes = tryInstallSuperNodeLeaf(
@@ -1335,13 +1400,14 @@ public final class RadialHorizonQuadtreeStreamer {
                 return tryInstallOrReconcileLod1(
                         arena, diskCache, tile, camCx, camCz, frameIndex,
                         remainingStagingBytes, firstSwapOfFrame, canQueueAsync, EMPTY_LONGS,
-                        tile.zoomBoosted || zoomDriven, false, liveChunkPredicate);
+                        tile.zoomBoosted || zoomDriven, false, false, liveChunkPredicate);
             }
             return leafRes;
         }
 
         // tile.state == RESIDENT_SUPER
-        if ((tile.needsSuperNodeRefresh || tile.needsTierBCardRefresh) && tile.level <= desired) {
+        if ((tile.needsSuperNodeRefresh || tile.needsTierBCardRefresh || tile.needsStream1Rehydrate)
+                && tile.level <= desired) {
             return tryRefreshSuperNodeLeaf(
                     arena, diskCache, tile, camCx, camCz, frameIndex,
                     remainingStagingBytes, firstSwapOfFrame, canQueueAsync, tile.needsSuperNodeRefresh);
@@ -1350,7 +1416,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return tryInstallOrReconcileLod1(
                     arena, diskCache, tile, camCx, camCz, frameIndex,
                     remainingStagingBytes, firstSwapOfFrame, canQueueAsync, tile.residentNodeKeys,
-                    tile.zoomBoosted || zoomDriven, false, liveChunkPredicate);
+                    tile.zoomBoosted || zoomDriven, false, false, liveChunkPredicate);
         }
 
         // Atomic super-node split: 4 -> 3 or 3 -> 2. When any child overlaps live LOD 0, keep the parent
@@ -1580,7 +1646,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     boolean[] usedTierB = {false};
                     payloadBuilder.collectLod1PayloadsForTile(
                             arena, diskCache, childNode, camCx, camCz, frameIndex,
-                            false, false, liveChunkPredicate, usedTierB, allInstalls, null);
+                            false, false, false, liveChunkPredicate, usedTierB, allInstalls, null);
                     childNode.usedTierBCardUv = usedTierB[0];
                     childNode.state = TileState.RESIDENT_LOD1;
                     childNode.residentNodeKeys = EMPTY_LONGS;
@@ -1665,6 +1731,7 @@ public final class RadialHorizonQuadtreeStreamer {
         if (payloads.isEmpty()) {
             // Coverage Conservation Invariant: never wipe a resident super-node to EMPTY on refresh.
             tile.needsTierBCardRefresh = false;
+            tile.needsStream1Rehydrate = false;
             tile.needsSuperNodeRefresh = false;
             return 0L;
         }
@@ -1677,6 +1744,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
         tile.needsTierBCardRefresh = false;
+        tile.needsStream1Rehydrate = false;
         tile.needsSuperNodeRefresh = false;
         return res.stagingBytesUsed();
     }
@@ -1694,6 +1762,7 @@ public final class RadialHorizonQuadtreeStreamer {
             long[] retireSuperKeys,
             boolean zoomBoosted,
             boolean forceRefreshTierBCards,
+            boolean forceRehydrateStream1,
             LiveChunkLoadedPredicate liveChunkPredicate) {
         int rx = tile.tx >> 1;
         int rz = tile.tz >> 1;
@@ -1709,6 +1778,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     tile.state = TileState.RESIDENT_LOD1;
                     tile.needsLod1Reconcile = false;
                     tile.needsTierBCardRefresh = false;
+                    tile.needsStream1Rehydrate = false;
                     tile.zoomBoosted = zoomBoosted;
                     return 0L;
                 }
@@ -1717,6 +1787,7 @@ public final class RadialHorizonQuadtreeStreamer {
             tile.state = TileState.EMPTY;
             tile.needsLod1Reconcile = false;
             tile.needsTierBCardRefresh = false;
+            tile.needsStream1Rehydrate = false;
             return 0L;
         }
         if (!diskCache.isRegionLoadedInRam(rx, rz)) {
@@ -1736,7 +1807,7 @@ public final class RadialHorizonQuadtreeStreamer {
         List<Long> staleUnloadedLod0Keys = (isReconcile && tile.needsLod1Reconcile) ? new ArrayList<>(16) : null;
         payloadBuilder.collectLod1PayloadsForTile(
                 arena, diskCache, tile, camCx, camCz, frameIndex,
-                isReconcile, forceRefreshTierBCards, liveChunkPredicate, usedTierB,
+                isReconcile, forceRefreshTierBCards, forceRehydrateStream1, liveChunkPredicate, usedTierB,
                 lod1Payloads, staleUnloadedLod0Keys);
 
         long[] retireArr = retireSuperKeys;
@@ -1767,6 +1838,7 @@ public final class RadialHorizonQuadtreeStreamer {
         tile.needsLod1Reconcile = false;
         tile.usedTierBCardUv = usedTierB[0];
         tile.needsTierBCardRefresh = false;
+        tile.needsStream1Rehydrate = false;
         tile.zoomBoosted = zoomBoosted;
         return res.stagingBytesUsed();
     }

@@ -62,6 +62,7 @@ final class ArenaResidentTracker {
     private final SectionMetaLayout.SectionMeta[] slotToMeta;
     private int lod0GeneralQuads;
     private int lod12GeneralQuads;
+    private int stream1StrippedCount;
 
     // Reusable scratch for zero-allocation clock-hand / retention eviction.
     private final long[] clockScores;
@@ -138,6 +139,7 @@ final class ArenaResidentTracker {
     int generalCountAt(int primarySlot) { return slotGeneralCount[primarySlot]; }
     int lod0GeneralQuads() { return lod0GeneralQuads; }
     int lod12GeneralQuads() { return lod12GeneralQuads; }
+    int stream1StrippedCount() { return stream1StrippedCount; }
     boolean isStream1Stripped(int primarySlot) { return primarySlot >= 0 && primarySlot < slotStream1Stripped.length && slotStream1Stripped[primarySlot]; }
 
     void recordGpuVisibility(int slot, long frameIndex) {
@@ -182,10 +184,19 @@ final class ArenaResidentTracker {
         return (cur32 - lastVis) > occlusionGraceFrames;
     }
 
-    void markStream1Stripped(int primarySlot, boolean stripped) {
-        if (primarySlot >= 0 && primarySlot < slotStream1Stripped.length) {
-            slotStream1Stripped[primarySlot] = stripped;
+    private void setSlotStream1Stripped(int primarySlot, boolean stripped) {
+        if (primarySlot < 0 || primarySlot >= slotStream1Stripped.length) {
+            return;
         }
+        boolean prev = slotStream1Stripped[primarySlot];
+        if (prev != stripped) {
+            slotStream1Stripped[primarySlot] = stripped;
+            stream1StrippedCount = Math.max(0, stream1StrippedCount + (stripped ? 1 : -1));
+        }
+    }
+
+    void markStream1Stripped(int primarySlot, boolean stripped) {
+        setSlotStream1Stripped(primarySlot, stripped);
     }
 
     int clearGeneralQuadsInPlace(int primarySlot, SectionMetaLayout.SectionMeta updatedPrimaryMeta) {
@@ -196,7 +207,7 @@ final class ArenaResidentTracker {
         int lod = unpackLod(slotPackedPosLod[primarySlot]);
         slotGeneralOffset[primarySlot] = 0;
         slotGeneralCount[primarySlot] = 0;
-        slotStream1Stripped[primarySlot] = true;
+        setSlotStream1Stripped(primarySlot, true);
         if (updatedPrimaryMeta != null) {
             slotToMeta[primarySlot] = updatedPrimaryMeta;
         }
@@ -318,13 +329,14 @@ final class ArenaResidentTracker {
     }
 
     int collectRehydratableStrippedSlots(int[] outSlots) {
-        if (outSlots == null || outSlots.length == 0) {
+        if (stream1StrippedCount <= 0 || outSlots == null || outSlots.length == 0) {
             return 0;
         }
         int count = 0;
         for (int i = 0; i < residentCount && count < outSlots.length; i++) {
             int slot = activeSlots[i];
-            if (slotStream1Stripped[slot] && slotGeneralCount[slot] == 0 && unpackLod(activePackedPosLod[i]) >= 1) {
+            int lod = unpackLod(activePackedPosLod[i]);
+            if (slotStream1Stripped[slot] && slotGeneralCount[slot] == 0 && (lod == 1 || lod == 2)) {
                 outSlots[count++] = slot;
             }
         }
@@ -375,7 +387,7 @@ final class ArenaResidentTracker {
         slotGeneralOffset[sectionSlot] = generalOffset;
         slotGeneralCount[sectionSlot] = generalCount;
         slotVisibilityMasks[sectionSlot] = visibilityMask;
-        slotStream1Stripped[sectionSlot] = false;
+        setSlotStream1Stripped(sectionSlot, false);
         slotUploadFrame[sectionSlot] = frame32;
         slotLastGpuVisibleFrame[sectionSlot] = frame32;
         slotToMeta[sectionSlot] = primaryMeta;
@@ -484,7 +496,7 @@ final class ArenaResidentTracker {
         slotToDenseIdx[slot] = -1;
         slotVoxelOffset[slot] = 0; slotVoxelCount[slot] = 0;
         slotGeneralOffset[slot] = 0; slotGeneralCount[slot] = 0;
-        slotStream1Stripped[slot] = false;
+        setSlotStream1Stripped(slot, false);
         slotUploadFrame[slot] = 0;
         slotLastGpuVisibleFrame[slot] = Integer.MIN_VALUE;
         clearSlotHeader(slot);
@@ -1213,7 +1225,7 @@ final class ArenaResidentTracker {
             clearPrimaryMetadata(slot);
         }
         residentCount = continuationOwnerCount = evictionClockHand = 0;
-        lod0GeneralQuads = lod12GeneralQuads = 0;
+        lod0GeneralQuads = lod12GeneralQuads = stream1StrippedCount = 0;
         Arrays.fill(slotStream1Stripped, false);
         Arrays.fill(slotUploadFrame, 0);
         Arrays.fill(slotLastGpuVisibleFrame, Integer.MIN_VALUE);

@@ -28,6 +28,7 @@ final class QuadtreeSectionPayloadBuilder {
             long frameIndex,
             boolean isReconcile,
             boolean forceRefreshTierBCards,
+            boolean forceRehydrateStream1,
             RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
             boolean[] usedTierB,
             List<SectionUploadPayload> outPayloads,
@@ -55,7 +56,8 @@ final class QuadtreeSectionPayloadBuilder {
                     if (isReconcile && existingSlot >= 0) {
                         boolean downgradeUnloadedLod0 = !liveChunk && arena.sectionLodAtSlot(existingSlot) == 0;
                         boolean refreshTierB = forceRefreshTierBCards && entry.macroCards16().length > 0;
-                        if (!downgradeUnloadedLod0 && !refreshTierB) {
+                        boolean rehydrateStream1 = forceRehydrateStream1 && arena.isStream1Stripped(existingSlot);
+                        if (!downgradeUnloadedLod0 && !refreshTierB && !rehydrateStream1) {
                             continue;
                         }
                     }

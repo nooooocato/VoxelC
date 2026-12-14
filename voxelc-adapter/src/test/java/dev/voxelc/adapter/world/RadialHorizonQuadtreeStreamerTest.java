@@ -1297,4 +1297,65 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertZeroCrossShiftXzOverlap(arena, "Post-retention-sweep LOD 1 backfill");
         }
     }
+
+    @Test
+    void strippedLod12Stream1ProxiesProgressivelyRehydrateWhenGeneralPoolDropsBelowLowWater(@TempDir Path tempDir)
+            throws Exception {
+        seedPyramidGrid(tempDir, "rehydrate_s1", -1, 1);
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope("rehydrate_s1");
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+
+            // R1 = 96 m (covers page (0,0) tile (0,0) at LOD 1), R2 = 320 m (covers surrounding pages at LOD 2).
+            float[] radii = {32.0f, 96.0f, 320.0f, 512.0f, 768.0f};
+            long frame = 1L;
+            for (int tick = 0; tick < 50; tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 48, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+
+            int lod1Slot = arena.findSectionSlot(0, 4, 0);
+            assertTrue(lod1Slot >= 0 && arena.sectionLodAtSlot(lod1Slot) == 1,
+                    "Precondition: (0,4,0) must be resident at LOD 1");
+            assertTrue(arena.sectionMetaAtSlot(lod1Slot).generalQuadCount() > 0,
+                    "Precondition: (0,4,0) must carry Stream-1 MacroCard16 general quads");
+            int initialLod12GenQuads = arena.lod12GeneralQuadCount();
+            assertTrue(initialLod12GenQuads > 0, "Precondition: arena must have resident LOD 1..2 general quads");
+
+            // Simulate 85% GENERAL_QUADS VRAM pressure stripping Stream-1 proxies in-place (Stream-0 preserved!).
+            int stripped = arena.stripLodGeneralQuadsInPlace(
+                    100_000, true, null, null, 0,
+                    (_, _, _) -> false,
+                    (_, _, _) -> 10);
+            assertTrue(stripped >= 1, "Pressure strip must reclaim at least one LOD 1..2 Stream-1 section");
+            assertTrue(arena.strippedStream1SectionCount() >= 1,
+                    "O(1) strippedStream1SectionCount must reflect active stripped slots");
+            assertTrue(arena.isStream1Stripped(lod1Slot), "(0,4,0) must be marked Stream-1 stripped");
+            assertEquals(0, arena.sectionMetaAtSlot(lod1Slot).generalQuadCount(),
+                    "Stream-1 general quads must be 0 after in-place strip");
+            assertTrue(arena.sectionMetaAtSlot(lod1Slot).voxelQuadCount() > 0,
+                    "Stream-0 terrain quads must stay 100% intact during Stream-1 strip");
+
+            // Now GENERAL_QUADS pool utilization is well below 62% low-water -> quadtree must progressively rehydrate!
+            assertTrue(arena.isStream1RehydrateEligible());
+            for (int tick = 0; tick < 20 && arena.strippedStream1SectionCount() > 0; tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 48, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+
+            assertEquals(0, arena.strippedStream1SectionCount(),
+                    "Progressive rehydration must clear all stripped LOD 1..2 slots once pressure subsides");
+            int restoredLod1Slot = arena.findSectionSlot(0, 4, 0);
+            assertTrue(restoredLod1Slot >= 0 && arena.sectionLodAtSlot(restoredLod1Slot) == 1);
+            assertFalse(arena.isStream1Stripped(restoredLod1Slot));
+            assertTrue(arena.sectionMetaAtSlot(restoredLod1Slot).generalQuadCount() > 0,
+                    "Rehydrated (0,4,0) must restore its Stream-1 vegetation proxies");
+            assertTrue(arena.lod12GeneralQuadCount() >= initialLod12GenQuads,
+                    "All stripped LOD 1..2 Stream-1 proxies must be restored");
+        }
+    }
 }

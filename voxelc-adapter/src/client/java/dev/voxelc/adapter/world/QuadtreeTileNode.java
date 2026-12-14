@@ -35,6 +35,7 @@ final class QuadtreeTileNode {
     boolean needsLod1Reconcile;
     boolean usedTierBCardUv;
     boolean needsTierBCardRefresh;
+    boolean needsStream1Rehydrate;
     boolean needsSuperNodeRefresh;
     boolean zoomBoosted;
     short minWorldY = -64;

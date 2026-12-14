@@ -1036,6 +1036,16 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return tracker.isStream1Stripped(slot);
     }
 
+    /** Returns live O(1) count of resident primary slots currently stripped of Stream-1 quads. */
+    public int strippedStream1SectionCount() {
+        return tracker.stream1StrippedCount();
+    }
+
+    /** Returns the packed {@code PackedNodeKey} stored at resident primary {@code slot}, or {@code 0L}. */
+    public long nodeKeyAtSlot(int slot) {
+        return tracker.nodeKeyAtSlot(slot);
+    }
+
     /** Returns cumulative count of {@code LOD >= 1} sections stripped in-place (Stream-0 kept intact). */
     public long stream1StrippedSectionCount() {
         return diagStream1StrippedSections;

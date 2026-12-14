@@ -1458,4 +1458,179 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertLod1WithinOuterBound(arena, 200.5, 0.5, maxLod1Dist, "post-coarsen settle");
         }
     }
+
+    @Test
+    void phase05RetiresOverlappingSuperNodeAloneWhenHorizonPausedAndSiblingSwapFailsCapacity(@TempDir Path tempDir)
+            throws Exception {
+        String scopeId = "sp_phase05_paused_retire__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, 0, 0);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        // 100 section slots -> usable non-coarsen slots = 98 (>= 85 trips horizonAdmissionPaused).
+        var cfg = new dev.voxelc.core.arena.VmaBufferFactory.ArenaCapacityConfig(65_536, 4_096, 100, 100, 100);
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, cfg)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {128.0f, 128.0f, 256.0f, 384.0f, 1024.0f};
+            long frame = 1L;
+
+            // Pump from 700 m away (> R3 = 384 m) so page (0,0) keeps its LOD 4 super-node cleanly without overlapping LOD 0.
+            for (int tick = 0; tick < 12; tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        700.5, 0.5, 0, 80, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(countNodesAtShift(arena, 4) > 0, "Page (0,0) must have resident LOD 4 super-node");
+
+            // Saturate remaining normal section slots (up to 98% reserve boundary) with in-frustum LOD 0 chunks
+            // including (0,4,0) overlapping page (0,0) -> trips isHorizonAdmissionPaused() AND forces sibling
+            // hole-punch swaps to hit FAILED_CAPACITY!
+            ByteBuffer q16 = ByteBuffer.allocate(QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            var lod0 = arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(0, 4, 0), frame, _ -> true, _ -> 0)
+                    .lodLevel(0)
+                    .voxelQuads(q16.duplicate(), 1).build());
+            assertTrue(lod0 != null);
+            for (int idx = 1; idx < 97; idx++) {
+                int sx = 100 + idx;
+                arena.uploadSection(SectionUploadPayload.builder(
+                                new VmaRegionArena.SectionKey(sx, 4, 0), frame, _ -> true, _ -> 0)
+                        .lodLevel(0)
+                        .voxelQuads(q16.duplicate(), 1).build());
+            }
+            assertTrue(arena.isHorizonAdmissionPaused(), "Arena must be at >= 85% horizon admission pause");
+
+            // Single Phase 0.5 pump with sibling installs blocked by capacity MUST STILL retire overlapping super-node!
+            frame++;
+            for (int t = 0; t < 4; t++) {
+                streamer.pump(arena, cache, radii, (cx, cz) -> cx == 0 && cz == 0,
+                        8.0, 8.0, 2, 64, 4, frame++, 8, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertZeroCrossShiftXzOverlap(arena, "Phase 0.5 at >=85% VRAM with FAILED_CAPACITY sibling install");
+            assertTrue(arena.containsSection(0, 4, 0), "Live LOD 0 section must remain intact");
+        }
+    }
+
+    @Test
+    void phaseCUsesTwoStepOutOfFrustumCoarsenDrainingWhenFragmentedSlabFails(@TempDir Path tempDir)
+            throws Exception {
+        String scopeId = "sp_phasec_coarsen_draining__minecraft:overworld";
+        // Seed page (0,0) with 4 LOD 1 children of 32 quads each (= 128 contiguous quads) and 1 LOD 2 parent
+        // of 112 quads: strictly net-reducing (1 < 4 slots, 112 < 128 quads), yet exceeds the 96 remaining free quads!
+        int[] quads32 = new int[32 * 2];
+        int[] quads112 = new int[112 * 2];
+        for (int i = 0; i < quads112.length; i += 2) {
+            int qidx = i / 2;
+            quads112[i] = ((qidx & 7) << 12) | ((qidx >>> 3) << 6) | 1;
+            quads112[i + 1] = 1;
+            if (i < quads32.length) {
+                quads32[i] = quads112[i];
+                quads32[i + 1] = 1;
+            }
+        }
+        Path pyramidDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId)).resolve("pyramid_v5");
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            List<VclodV5Codec.PageNodeEntry> lod1Nodes = new ArrayList<>();
+            for (int lz = 0; lz < 4; lz++) {
+                lod1Nodes.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, lz, 4, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                        SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
+                        quads32, new int[0], WHITE_PAL));
+            }
+            store.writeLod1OnlyUnbounded(0, 0, lod1Nodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+            store.writePage(2, 0, 0, 0, 0, List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.fromSection(2, 0, 4, 0), (byte) 2, (byte) 0, (byte) 0xF0,
+                    SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 127,
+                    quads112, new int[0], WHITE_PAL)), VclodCodec.IDENTITY_KEY_LOOKUP);
+            store.writePage(3, 0, 0, 0, 0, List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.fromSection(3, 0, 0, 0), (byte) 3, (byte) 0, (byte) 0xF0,
+                    SectionVisibilityBuilder.ALL_VISIBLE, (short) 0, (short) 127,
+                    SAMPLE_QUADS, new int[0], WHITE_PAL)), VclodCodec.IDENTITY_KEY_LOOKUP);
+            store.writePage(4, 0, 0, 0, 0, List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.fromSection(4, 0, 0, 0), (byte) 4, (byte) 0, (byte) 0xF0,
+                    SectionVisibilityBuilder.ALL_VISIBLE, (short) 0, (short) 255,
+                    SAMPLE_QUADS, new int[0], WHITE_PAL)), VclodCodec.IDENTITY_KEY_LOOKUP);
+        }
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        var cfg = new dev.voxelc.core.arena.VmaBufferFactory.ArenaCapacityConfig(4_096, 2_048, 2_048, 2_048, 2_048);
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, cfg)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            streamer.setTileInFrustumPredicate(_ -> false);
+            float[] radii = {128.0f, 128.0f, 768.0f, 960.0f, 1280.0f};
+            long frame = 1L;
+
+            for (int tick = 0; tick < 30; tick++) {
+                arena.drainDeferredFrees(frame);
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        32.5, 32.5, 0, 80, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            cache.requestAsyncSuperNodePageLoad(2, 0, 0);
+            waitForAsyncLoads(cache);
+            frame += 5L;
+            arena.drainDeferredFrees(frame);
+            int lod1CountBefore = countLodSectionsAtLod(arena, 1);
+            assertEquals(4, lod1CountBefore, "Must have 4 contiguous 32-quad LOD 1 children before pressure");
+
+            // Saturate usable 98% VOXEL_QUADS with 16-quad fillers, leaving only the 96 remaining free quads (< 112-quad parent!).
+            int idx = 0;
+            ByteBuffer q16 = ByteBuffer.allocate(16 * QuadData.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+            while (arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(500 + idx, 4, 0), frame, _ -> true, _ -> 0)
+                    .lodLevel(0)
+                    .voxelQuads(q16.duplicate(), 16).build()) != null) {
+                idx++;
+            }
+
+            // Teleport far (> R1 + hysteresis) -> 1-step commitNodeSwap(96 quads) hits FAILED_CAPACITY ->
+            // Step 1 of COARSEN_DRAINING retires all 4 LOD 1 children at `frame`.
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    600.5, 0.5, 0, 80, 4, frame, 16, 4L * 1024L * 1024L);
+            waitForAsyncLoads(cache);
+            assertEquals(0, countLodSectionsAtLod(arena, 1),
+                    "COARSEN_DRAINING Step 1 must retire fragmented LOD 1 children immediately at frame F; pool="
+                            + arena.poolUtilizationSummary() + " lod2=" + countNodesAtShift(arena, 2)
+                            + " nearPending=" + streamer.hasNearPendingWork() + " fillers=" + idx);
+            assertEquals(0, countNodesAtShift(arena, 2),
+                    "LOD 2 parent must wait for N+3 drain before installing");
+
+            // Advance F+1, F+2 (N+3 drain pending): parent must remain deferred cleanly.
+            arena.drainDeferredFrees(frame + 1L);
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    600.5, 0.5, 0, 80, 4, frame + 1L, 16, 4L * 1024L * 1024L);
+            assertEquals(0, countNodesAtShift(arena, 2), "Parent must remain deferred at F+1");
+
+            arena.drainDeferredFrees(frame + 2L);
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    600.5, 0.5, 0, 80, 4, frame + 2L, 16, 4L * 1024L * 1024L);
+            assertEquals(0, countNodesAtShift(arena, 2), "Parent must remain deferred at F+2");
+
+            // Advance F+3: N+3 frees coalesce cleanly -> Step 2 installs 96-quad parent super-node!
+            for (int t = 3; t < 12; t++) {
+                long f = frame + t;
+                arena.drainDeferredFrees(f);
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        600.5, 0.5, 0, 80, 4, f, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(countNodesAtShift(arena, 2) > 0,
+                    "After N+3 COARSEN_DRAINING, 96-quad LOD 2 parent must install cleanly with zero deadlock");
+        }
+    }
+
+    private static int countLodSectionsAtLod(VmaRegionArena arena, int lod) {
+        int count = 0;
+        for (int s = 0; s < arena.activeSectionSlotBound(); s++) {
+            if (arena.residentAtSlot(s) != null && arena.sectionLodAtSlot(s) == lod) {
+                count++;
+            }
+        }
+        return count;
+    }
 }

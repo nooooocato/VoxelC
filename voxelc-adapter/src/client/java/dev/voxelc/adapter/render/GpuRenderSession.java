@@ -464,6 +464,12 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.drainAndUploadSections(runtime, coordinator, maxUploads, ctx);
     }
 
+    void setRadialHorizonFrustum(float[] frustumPlanes, double camY) {
+        if (!closed) {
+            sectionResidency.setRadialHorizonFrustum(frustumPlanes, camY);
+        }
+    }
+
     int pumpRadialHorizon(
             dev.voxelc.adapter.storage.VclodRegionDiskCache diskCache,
             float[] clipmapRingRadiiBlocks,

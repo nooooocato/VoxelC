@@ -11,6 +11,7 @@ import dev.voxelc.core.lod.QuadtreeTileNode;
 import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -260,5 +261,20 @@ public final class QuadtreeSectionPayloadBuilder {
             arr[i] = keys.get(i);
         }
         return arr;
+    }
+
+    static boolean isTileInFrustum(
+            QuadtreeTileNode tile, float[] frustumPlanes, double camX, double camY, double camZ) {
+        if (frustumPlanes == null || frustumPlanes.length < SectionFrustumCuller.FRUSTUM_PLANE_FLOATS) {
+            return true;
+        }
+        return SectionFrustumCuller.intersectsRelativeAabb(
+                frustumPlanes,
+                (float) (tile.minWorldX() - camX),
+                (float) (tile.minWorldY - camY),
+                (float) (tile.minWorldZ() - camZ),
+                (float) (tile.maxWorldX() - camX),
+                (float) (tile.maxWorldY - camY),
+                (float) (tile.maxWorldZ() - camZ));
     }
 }

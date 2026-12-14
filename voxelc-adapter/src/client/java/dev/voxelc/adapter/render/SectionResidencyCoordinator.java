@@ -246,6 +246,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     }
 
     /** Executes one bounded 360-degree radial super-node quadtree streaming step with velocity prefetch. */
+    void setRadialHorizonFrustum(float[] frustumPlanes, double camY) {
+        radialHorizonStreamer.setCameraFrustum(frustumPlanes, camY);
+    }
+
     int pumpRadialHorizon(
             VmaVulkanRuntime runtime,
             VclodRegionDiskCache diskCache,

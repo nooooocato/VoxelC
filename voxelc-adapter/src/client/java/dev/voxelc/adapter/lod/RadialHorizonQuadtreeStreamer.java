@@ -89,6 +89,24 @@ public final class RadialHorizonQuadtreeStreamer {
     private int stepTransitions;
     private long stepStagingUsed;
     private int stepAsyncLoads;
+    private java.util.function.Predicate<QuadtreeTileNode> tileInFrustumPredicate;
+    private float[] currentFrustumPlanes;
+    private double currentCamX;
+    private double currentCamY;
+    private double currentCamZ;
+    private double currentVelDirX;
+    private double currentVelDirZ;
+
+    /** Optional frustum oracle (primarily for headless tests without GPU camera planes). */
+    public void setTileInFrustumPredicate(java.util.function.Predicate<QuadtreeTileNode> predicate) {
+        this.tileInFrustumPredicate = predicate;
+    }
+
+    /** Supplies the current camera frustum planes &amp; Y coordinate for out-of-frustum {@code COARSEN_DRAINING} safety. */
+    public void setCameraFrustum(float[] frustumPlanes, double camY) {
+        this.currentFrustumPlanes = frustumPlanes;
+        this.currentCamY = camY;
+    }
 
     /** Clears all quadtree tracking on world unload / dimension switch / arena reset. */
     public void onWorldReset() {
@@ -109,6 +127,7 @@ public final class RadialHorizonQuadtreeStreamer {
         nearPendingWork = false;
         lastPendingNearTileCount = 0;
         consecutiveDeferredPhaseBFrames = 0;
+        currentFrustumPlanes = null;
     }
 
     /** Marks the owning {@code 4×4} tile for {@code LOD 1} reconciliation when a live chunk unloads. */
@@ -345,6 +364,10 @@ public final class RadialHorizonQuadtreeStreamer {
         stepTransitions = 0;
         stepStagingUsed = 0L;
         stepAsyncLoads = 0;
+        this.currentCamX = camX;
+        this.currentCamZ = camZ;
+        this.currentVelDirX = velDirX;
+        this.currentVelDirZ = velDirZ;
 
         warmNearLod1Regions(diskCache, camCx, camCz, liveRdChunks);
 
@@ -352,8 +375,8 @@ public final class RadialHorizonQuadtreeStreamer {
         stepTransitions += unloadOutsideCircle(arena, camX, camZ, unloadRadiusSq);
 
         // Phase 0.5: Urgent Zero-Overlap Pass — resolve any resident super-nodes overlapping live LOD 0
-        // BEFORE Phase C/Phase A consume frame swap or async read budgets!
-        if (maxSwapsPerFrame > 0 && lod0Page16Set.size() > 0 && !arena.isHorizonAdmissionPaused()) {
+        // BEFORE Phase C/Phase A consume frame swap or async read budgets (unblocked even during >= 85% pause!).
+        if (maxSwapsPerFrame > 0 && lod0Page16Set.size() > 0) {
             runUrgentLod0OverlapPass(
                     arena, diskCache, liveChunkPredicate, camX, camZ, camCx, camCz,
                     r1, r2, r3, clampedMaxLod, frameIndex, maxSwapsPerFrame, maxStagingBytesPerFrame, activeZoom);
@@ -465,7 +488,7 @@ public final class RadialHorizonQuadtreeStreamer {
         phaseBCandidates.sort(Comparator.comparingDouble(TileCandidate::distSq));
         int urgentBudget = Math.max(maxSwapsPerFrame, 4);
         for (TileCandidate cand : phaseBCandidates) {
-            if (stepTransitions >= urgentBudget || stepStagingUsed >= maxStagingBytesPerFrame) {
+            if (stepTransitions >= urgentBudget || (stepTransitions > 0 && stepStagingUsed >= maxStagingBytesPerFrame)) {
                 break;
             }
             long resBytes = tryRefineTile(
@@ -518,17 +541,24 @@ public final class RadialHorizonQuadtreeStreamer {
         QuadtreeCutSetSolver.sortCoarsenCandidates(phaseCCandidates);
         for (TileCandidate cand : phaseCCandidates) {
             if (stepTransitions >= maxSwapsPerFrame || phaseCSwaps >= phaseCSwapCap
-                    || stepStagingUsed >= maxStagingBytesPerFrame) {
+                    || (stepTransitions > 0 && stepStagingUsed >= maxStagingBytesPerFrame)) {
                 break;
             }
             if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
                 break;
             }
-            long resBytes = tryCoarsenTile(
-                    arena, diskCache, cand.tile(), camCx, camCz, frameIndex,
-                    Math.max(0L, maxStagingBytesPerFrame - stepStagingUsed),
-                    stepTransitions == 0,
-                    stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME, liveChunkPredicate);
+            QuadtreeTileNode tile = cand.tile();
+            long resBytes = tile.state == TileState.COARSEN_DRAINING
+                    ? tryCompleteCoarsenDraining(
+                            arena, diskCache, tile, camCx, camCz, frameIndex,
+                            Math.max(0L, maxStagingBytesPerFrame - stepStagingUsed),
+                            stepTransitions == 0,
+                            stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME, liveChunkPredicate)
+                    : tryCoarsenTile(
+                            arena, diskCache, tile, camCx, camCz, frameIndex,
+                            Math.max(0L, maxStagingBytesPerFrame - stepStagingUsed),
+                            stepTransitions == 0,
+                            stepAsyncLoads < MAX_ASYNC_LOADS_PER_FRAME, liveChunkPredicate);
             if (resBytes >= 0L) {
                 phaseCSwaps++;
             }
@@ -1008,6 +1038,7 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             tile.children = null;
         }
+        tile.coarsenDrainReadyFrame = -1L;
         tile.state = TileState.UNLOADED;
     }
 
@@ -1128,8 +1159,83 @@ public final class RadialHorizonQuadtreeStreamer {
                 Math.max(64, installArr.length), budgetBytes);
         VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, retireKeys, installArr, budget);
         if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            if (res.status() == VmaRegionArena.SwapStatus.FAILED_CAPACITY
+                    && retireKeys.length > 0
+                    && !overlapsLod0(tile)
+                    && !isTilePotentiallyVisible(tile)) {
+                VmaRegionArena.SwapResult drainRetire = arena.commitNodeSwap(
+                        frameIndex, retireKeys, EMPTY_PAYLOADS, VmaRegionArena.SwapBudget.UNLIMITED);
+                if (drainRetire.status() == VmaRegionArena.SwapStatus.COMMITTED) {
+                    tile.children = null;
+                    tile.residentNodeKeys = EMPTY_LONGS;
+                    tile.residentSlotCount = 0;
+                    tile.state = TileState.COARSEN_DRAINING;
+                    tile.coarsenDrainReadyFrame = frameIndex + 3L;
+                    tile.needsLod1Reconcile = false;
+                    tile.needsStream1Rehydrate = false;
+                    tile.needsSuperNodeRefresh = false;
+                    tile.zoomBoosted = false;
+                    return 0L;
+                }
+            }
             return -1L;
         }
+        tile.children = null;
+        tile.needsLod1Reconcile = false;
+        tile.needsStream1Rehydrate = false;
+        tile.needsSuperNodeRefresh = false;
+        tile.zoomBoosted = false;
+        tile.coarsenDrainReadyFrame = -1L;
+        if (installArr.length > 0) {
+            tile.state = TileState.RESIDENT_SUPER;
+            tile.residentNodeKeys = extractNodeKeys(installArr);
+        } else {
+            tile.state = TileState.EMPTY;
+            tile.residentNodeKeys = EMPTY_LONGS;
+        }
+        return res.stagingBytesUsed();
+    }
+
+    private long tryCompleteCoarsenDraining(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            QuadtreeTileNode tile,
+            int camCx,
+            int camCz,
+            long frameIndex,
+            long remainingStagingBytes,
+            boolean firstSwapOfFrame,
+            boolean canQueueAsync,
+            LiveChunkLoadedPredicate liveChunkPredicate) {
+        if (frameIndex < tile.coarsenDrainReadyFrame) {
+            return -1L;
+        }
+        if (overlapsLod0(tile)
+                || QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)) {
+            tile.coarsenDrainReadyFrame = -1L;
+            tile.state = TileState.UNLOADED;
+            return 0L;
+        }
+        if (!diskCache.isSuperNodePageLoaded(tile.level, tile.pageX, tile.pageZ)) {
+            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ)) {
+                return -2L;
+            }
+            return -1L;
+        }
+        VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
+                diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
+        List<SectionUploadPayload> parentPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
+        SectionUploadPayload[] installArr = parentPayloads.isEmpty()
+                ? EMPTY_PAYLOADS : parentPayloads.toArray(SectionUploadPayload[]::new);
+        long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
+        VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(
+                Math.max(64, installArr.length), budgetBytes);
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, EMPTY_LONGS, installArr, budget);
+        if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            return -1L;
+        }
+        tile.coarsenDrainReadyFrame = -1L;
         tile.children = null;
         tile.needsLod1Reconcile = false;
         tile.needsStream1Rehydrate = false;
@@ -1143,6 +1249,22 @@ public final class RadialHorizonQuadtreeStreamer {
             tile.residentNodeKeys = EMPTY_LONGS;
         }
         return res.stagingBytesUsed();
+    }
+
+    private boolean isTilePotentiallyVisible(QuadtreeTileNode tile) {
+        if (tileInFrustumPredicate != null) {
+            return tileInFrustumPredicate.test(tile);
+        }
+        if (currentFrustumPlanes != null) {
+            return QuadtreeSectionPayloadBuilder.isTileInFrustum(
+                    tile, currentFrustumPlanes, currentCamX, currentCamY, currentCamZ);
+        }
+        if (currentVelDirX != 0.0 || currentVelDirZ != 0.0) {
+            double dx = tile.centerWorldX() - currentCamX;
+            double dz = tile.centerWorldZ() - currentCamZ;
+            return (dx * currentVelDirX + dz * currentVelDirZ) >= 0.0;
+        }
+        return true;
     }
 
     private long tryRefineTile(
@@ -1338,6 +1460,20 @@ public final class RadialHorizonQuadtreeStreamer {
                 Math.max(512, installArr.length), budgetBytes);
         VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, tile.residentNodeKeys, installArr, budget);
         if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            if (res.status() == VmaRegionArena.SwapStatus.FAILED_CAPACITY
+                    && tile.residentNodeKeys.length > 0
+                    && overlapsLod0(tile)) {
+                VmaRegionArena.SwapResult retireOnly = arena.commitNodeSwap(
+                        frameIndex, tile.residentNodeKeys, EMPTY_PAYLOADS, VmaRegionArena.SwapBudget.UNLIMITED);
+                if (retireOnly.status() == VmaRegionArena.SwapStatus.COMMITTED) {
+                    resetOverlapFallbackSubtreeUnloaded(builtChildren);
+                    tile.children = builtChildren;
+                    tile.residentNodeKeys = EMPTY_LONGS;
+                    tile.state = TileState.SPLIT;
+                    tile.zoomBoosted = childZoomBoosted;
+                    return 0L;
+                }
+            }
             return -1L;
         }
         tile.children = builtChildren;
@@ -1345,6 +1481,30 @@ public final class RadialHorizonQuadtreeStreamer {
         tile.state = TileState.SPLIT;
         tile.zoomBoosted = childZoomBoosted;
         return res.stagingBytesUsed();
+    }
+
+    private static void resetOverlapFallbackSubtreeUnloaded(QuadtreeTileNode[] children) {
+        if (children == null) {
+            return;
+        }
+        for (QuadtreeTileNode c : children) {
+            if (c == null) {
+                continue;
+            }
+            c.residentNodeKeys = EMPTY_LONGS;
+            c.residentSlotCount = 0;
+            c.needsLod1Reconcile = false;
+            c.needsTierBCardRefresh = false;
+            c.needsStream1Rehydrate = false;
+            c.needsSuperNodeRefresh = false;
+            c.coarsenDrainReadyFrame = -1L;
+            if (c.state == TileState.SPLIT && c.children != null) {
+                resetOverlapFallbackSubtreeUnloaded(c.children);
+            } else {
+                c.children = null;
+                c.state = TileState.UNLOADED;
+            }
+        }
     }
 
     private int ensureOverlappingSubtreeReadyInRam(
@@ -1676,6 +1836,23 @@ public final class RadialHorizonQuadtreeStreamer {
                 Math.max(512, installArr.length), budgetBytes);
         VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, retireArr, installArr, budget);
         if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
+            if (res.status() == VmaRegionArena.SwapStatus.FAILED_CAPACITY
+                    && retireSuperKeys.length > 0
+                    && overlapsLod0(tile)) {
+                VmaRegionArena.SwapResult retireOnly = arena.commitNodeSwap(
+                        frameIndex, retireSuperKeys, EMPTY_PAYLOADS, VmaRegionArena.SwapBudget.UNLIMITED);
+                if (retireOnly.status() == VmaRegionArena.SwapStatus.COMMITTED) {
+                    tile.residentNodeKeys = EMPTY_LONGS;
+                    tile.residentSlotCount = 0;
+                    tile.state = TileState.UNLOADED;
+                    tile.needsLod1Reconcile = false;
+                    tile.needsTierBCardRefresh = false;
+                    tile.needsStream1Rehydrate = false;
+                    tile.needsSuperNodeRefresh = false;
+                    tile.zoomBoosted = zoomBoosted;
+                    return 0L;
+                }
+            }
             return -1L;
         }
         tile.residentNodeKeys = EMPTY_LONGS;

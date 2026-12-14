@@ -632,6 +632,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                             : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT
                                     ? (hSpeed > 24.0 && lookAheadChunks > 0 ? 24 : 16)
                                     : 8);
+                    gpuSession.setRadialHorizonFrustum(
+                            frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                            camFrame.camPosY());
                     radialTransitions = gpuSession.pumpRadialHorizon(
                             vclodDiskCache,
                             clipmapRingRadiiScratch,

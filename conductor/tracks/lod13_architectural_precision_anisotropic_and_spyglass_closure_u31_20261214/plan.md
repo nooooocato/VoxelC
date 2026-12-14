@@ -34,7 +34,7 @@
   - Add failing L0/L1.5 tests proving `geometryEpoch 3 -> 4` clean auto-rebake, `<= 64 B/sec` amortized `LOD 1` sidecar (`solidCellMask512 + opt fluidMask512 + 16 B top64 + 4 B CellOpticalWord`, `0 B` on air/`fullOpaque8 == 0xFF`, `0 B` on `LOD 2..4`), and `4 B -> 2 B` fallback kill-switch when sidecar exceeds `+25%` bytes or `2.5 ms/page`.
   - Implement Epoch-4 sidecar encode/decode in `VclodV5Codec` and wire it through `VclodPyramidDiskStore` & `HeadlessMcaBakerMain`.
   - Verify via `.\gradlew build` and `.\gradlew replayTrace`.
-- [ ] **Task: Unblock `Phase 0.5` & Add `VmaRegionArena` `2%` `Phase C` Coarsen Reserve + 2-Step `N+3` `COARSEN_DRAINING`**
+- [x] **Task: Unblock `Phase 0.5` & Add `VmaRegionArena` `2%` `Phase C` Coarsen Reserve + 2-Step `N+3` `COARSEN_DRAINING`**
   - Add failing L0 tests proving `>= 85%` VRAM never buries `LOD 0` under `LOD 2..4` super-nodes (`Phase 0.5` super-node-only retire fallback) and `98–100%` pool saturation never deadlocks `Phase C` (`2%` net-reducing reserve + out-of-frustum 2-step `N+3` `COARSEN_DRAINING`).
   - Extract a pure coarsen/anti-deadlock policy helper before updating `VmaRegionArena` (`2%` reserve / `COARSEN_DRAINING`) and `RadialHorizonQuadtreeStreamer.runUrgentLod0OverlapPass`.
   - Verify via `.\gradlew build`, `.\gradlew replayTrace`, `.\gradlew repoAtlas`, **Mid-Track Audit** (review Phase 1–2 diff/atlas/large-files before Phase 3), and Phase 2 clean-context E2A checkpoint (`git note`).

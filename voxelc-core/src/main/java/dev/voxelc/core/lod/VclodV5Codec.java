@@ -515,6 +515,15 @@ public final class VclodV5Codec {
             parentOpaqueByKey.put(g.getKey(), SuperNodeCollapse.fold2x2x2OpaqueMask(tmpChildOp));
         }
         int parentStep = 1 << targetShift;
+        java.util.Set<Long> knownColumns = new java.util.HashSet<>(groups.size() * 2);
+        Map<Long, long[]> edgeMasksByKey = new LinkedHashMap<>(groups.size() * 2);
+        for (Map.Entry<Long, PageNodeEntry[]> g : groups.entrySet()) {
+            long gk = g.getKey();
+            int gnx = PackedNodeKey.nx(gk);
+            int gnz = PackedNodeKey.nz(gk);
+            knownColumns.add((((long) gnx) << 32) | (gnz & 0xFFFFFFFFL));
+            edgeMasksByKey.put(gk, buildParentBoundaryMask16(g.getValue(), downsample2x));
+        }
         byte[] neighborOpaque6 = new byte[6];
         List<PageNodeEntry> out = new ArrayList<>(groups.size());
         for (Map.Entry<Long, PageNodeEntry[]> g : groups.entrySet()) {
@@ -571,7 +580,10 @@ public final class VclodV5Codec {
                 rolledPalette = new int[]{0xFFFFFFFF};
                 rolledVisMask = 0;
             } else {
-                RolledUpStream0 foldedS0 = foldStream0Octants2x2x2(kids, targetLod, downsample2x);
+                RolledUpStream0 foldedS0 = foldStream0Octants2x2x2(
+                        kids, targetLod, downsample2x,
+                        (dir, x, y, z) -> isOuterSuperNodeFluidOccluded(
+                                parentKey, targetShift, dir, x, y, z, knownColumns, edgeMasksByKey));
                 rolledQuads = foldedS0.packedVoxelQuads();
                 rolledPalette = foldedS0.biomePalette();
                 rolledVisMask = (short) (visMask | foldedS0.visibilityMask());
@@ -1082,7 +1094,106 @@ public final class VclodV5Codec {
      * re-interns a unified quantized {@code BiomePalette}.
      */
     public static RolledUpStream0 rollupStream0Quads2x2x2(PageNodeEntry[] childOctants8, int parentLod) {
-        return foldStream0Octants2x2x2(childOctants8, Math.clamp(parentLod, 2, 4), true);
+        return foldStream0Octants2x2x2(childOctants8, Math.clamp(parentLod, 2, 4), true, null);
+    }
+
+    private static long[] buildParentBoundaryMask16(PageNodeEntry[] childOctants8, boolean downsample2x) {
+        long[] mask = new long[16];
+        int childDimLimit = downsample2x ? 16 : 8;
+        for (int oct = 0; oct < 8; oct++) {
+            PageNodeEntry child = childOctants8[oct];
+            if (child == null) {
+                continue;
+            }
+            int ox = (oct & 1) << 3;
+            int oz = ((oct >>> 1) & 1) << 3;
+            int oy = ((oct >>> 2) & 1) << 3;
+            int fullOp = child.nodeFullOpaque8() & 0xFF;
+            for (int b = 0; b < 8; b++) {
+                if ((fullOp & (1 << b)) == 0) {
+                    continue;
+                }
+                int sx0 = ox + ((b & 1) << 2);
+                int sz0 = oz + (((b >>> 1) & 1) << 2);
+                int sy0 = oy + (((b >>> 2) & 1) << 2);
+                markBoundaryBox(mask, sx0, sx0 + 3, sy0, sy0 + 3, sz0, sz0 + 3);
+            }
+            int[] vq = child.packedVoxelQuads();
+            for (int q = 0; q + 1 < vq.length; q += 2) {
+                int w0 = vq[q];
+                int cx0 = w0 & 0xF;
+                int cy0 = (w0 >>> 4) & 0xF;
+                int cz0 = (w0 >>> 8) & 0xF;
+                int w = ((w0 >>> 12) & 0xF) + 1;
+                int h = ((w0 >>> 16) & 0xF) + 1;
+                int dir = (w0 >>> 20) & 0x7;
+                int spanX = (dir == 0 || dir == 1) ? 1 : w;
+                int spanY = (dir == 2 || dir == 3) ? 1 : h;
+                int spanZ = (dir == 0 || dir == 1) ? w : ((dir == 2 || dir == 3) ? h : 1);
+                int px0 = ox + (downsample2x ? (cx0 >>> 1) : cx0);
+                int py0 = oy + (downsample2x ? (cy0 >>> 1) : cy0);
+                int pz0 = oz + (downsample2x ? (cz0 >>> 1) : cz0);
+                int cx1 = Math.min(childDimLimit - 1, cx0 + spanX - 1);
+                int cy1 = Math.min(childDimLimit - 1, cy0 + spanY - 1);
+                int cz1 = Math.min(childDimLimit - 1, cz0 + spanZ - 1);
+                int px1 = ox + (downsample2x ? (cx1 >>> 1) : cx1);
+                int py1 = oy + (downsample2x ? (cy1 >>> 1) : cy1);
+                int pz1 = oz + (downsample2x ? (cz1 >>> 1) : cz1);
+                markBoundaryBox(mask, px0, px1, py0, py1, pz0, pz1);
+            }
+        }
+        return mask;
+    }
+
+    private static void markBoundaryBox(long[] mask, int x0, int x1, int y0, int y1, int z0, int z1) {
+        if (x1 == 15) {
+            markFaceRect(mask, 0, z0, z1, y0, y1);
+        }
+        if (x0 == 0) {
+            markFaceRect(mask, 4, z0, z1, y0, y1);
+        }
+        if (z1 == 15) {
+            markFaceRect(mask, 8, x0, x1, y0, y1);
+        }
+        if (z0 == 0) {
+            markFaceRect(mask, 12, x0, x1, y0, y1);
+        }
+    }
+
+    private static void markFaceRect(long[] mask, int baseWord, int u0, int u1, int y0, int y1) {
+        for (int y = y0; y <= y1; y++) {
+            int wordIdx = baseWord + (y >>> 2);
+            int yShift = (y & 3) << 4;
+            for (int u = u0; u <= u1; u++) {
+                mask[wordIdx] |= 1L << (yShift + u);
+            }
+        }
+    }
+
+    private static boolean isOuterSuperNodeFluidOccluded(
+            long parentKey, int targetShift, int dir, int x, int y, int z,
+            java.util.Set<Long> knownColumns, Map<Long, long[]> edgeMasksByKey) {
+        int nbNx = PackedNodeKey.nx(parentKey) + (dir == 0 ? 1 : (dir == 1 ? -1 : 0));
+        int nbNz = PackedNodeKey.nz(parentKey) + (dir == 4 ? 1 : (dir == 5 ? -1 : 0));
+        long colKey = (((long) nbNx) << 32) | (nbNz & 0xFFFFFFFFL);
+        if (!knownColumns.contains(colKey)) {
+            return true; // Unbaked frontier / isolated tile: keep outer fluid edge free of curtains.
+        }
+        int ny = PackedNodeKey.ny(parentKey);
+        long nbKey = PackedNodeKey.pack(targetShift, nbNx, nbNz, ny);
+        long[] nbMask = edgeMasksByKey.get(nbKey);
+        if (nbMask == null) {
+            return false; // Known column has pure air at this elevation -> keep aqueduct/waterfall outer wall!
+        }
+        int oppBaseWord = switch (dir) {
+            case 0 -> 4;  // self +X touches neighbor -X
+            case 1 -> 0;  // self -X touches neighbor +X
+            case 4 -> 12; // self +Z touches neighbor -Z
+            case 5 -> 8;  // self -Z touches neighbor +Z
+            default -> 0;
+        };
+        int u = (dir == 0 || dir == 1) ? z : x;
+        return ((nbMask[oppBaseWord + (y >>> 2)] >>> (((y & 3) << 4) + u)) & 1L) != 0L;
     }
 
     private static final class RollupScratch {
@@ -1096,7 +1207,8 @@ public final class VclodV5Codec {
             ThreadLocal.withInitial(RollupScratch::new);
 
     private static RolledUpStream0 foldStream0Octants2x2x2(
-            PageNodeEntry[] childOctants8, int targetLod, boolean downsample2x) {
+            PageNodeEntry[] childOctants8, int targetLod, boolean downsample2x,
+            MacroSectionMesher.CrossNodeBoundaryOracle boundaryOracle) {
         if (childOctants8 == null || childOctants8.length != 8) {
             return new RolledUpStream0(new int[0], new int[]{0xFFFFFFFF}, (short) 0);
         }
@@ -1198,7 +1310,8 @@ public final class VclodV5Codec {
             }
         }
         MacroVoxelDownsampler.DownsampledSection meshed =
-                MacroSectionMesher.emitMacroSectionSoa(clampedLod, parentGrid, null, null, null);
+                MacroSectionMesher.emitMacroSectionSoa(
+                        clampedLod, parentGrid, null, null, null, 0xFF79C05A, 0xFF59AE30, true, boundaryOracle);
         int[] trimmedPalette = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
         return new RolledUpStream0(meshed.packedVoxelQuads(), trimmedPalette, meshed.visibilityMask());
     }

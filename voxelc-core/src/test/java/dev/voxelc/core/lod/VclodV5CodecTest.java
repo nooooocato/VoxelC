@@ -573,4 +573,79 @@ final class VclodV5CodecTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> VclodInboxBatchCodec.decode(badInbox, VclodV5Codec.CURRENT_GEOMETRY_EPOCH));
     }
+
+    @Test
+    void lod2RollupPreservesOuterAqueductFluidWallNextToAirNeighborWhileCullingInternalOceanFaces() {
+        BlockStateDescriptorTable table = terrainAndWaterDescriptors();
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+        int[] waterStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        int[] groundStates = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = -1; y <= 14; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    waterStates[VoxelSectionSnapshot.index(x, y, z)] = 3;
+                }
+            }
+        }
+        for (int y = -1; y <= 15; y++) {
+            for (int z = -1; z <= 16; z++) {
+                for (int x = -1; x <= 16; x++) {
+                    groundStates[VoxelSectionSnapshot.index(x, y, z)] = 1;
+                }
+            }
+        }
+        VoxelSectionSnapshot waterSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, waterStates, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+        VoxelSectionSnapshot groundSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 3, 0, 1L, 1L, false, 0x3F, true, groundStates, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[6]);
+        MacroVoxelDownsampler.DownsampledSection waterDs =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(waterSnap, 1, table, 0xFF45B040);
+        MacroVoxelDownsampler.DownsampledSection groundDs =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(groundSnap, 1, table, 0xFF45B040);
+        int[] waterPal = Arrays.copyOf(waterDs.biomePalette(), waterDs.biomePaletteCount());
+        int[] groundPal = Arrays.copyOf(groundDs.biomePalette(), groundDs.biomePaletteCount());
+
+        List<VclodV5Codec.PageNodeEntry> lod1 = new java.util.ArrayList<>();
+        // Elevated aqueduct water across sx=-4..3 at sy=4, cz=0..3 + low ground at sx=4..7, sy=3 (air at sy=4)
+        for (int sz = 0; sz < 4; sz++) {
+            for (int sx = -4; sx < 4; sx++) {
+                lod1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, 4, sz), (byte) 1, (byte) 0, waterDs.uniformLight(),
+                        waterDs.visibilityMask(), (short) 64, (short) 79,
+                        waterDs.packedVoxelQuads(), waterDs.macroCards16(), waterPal));
+            }
+            for (int sx = 4; sx < 8; sx++) {
+                lod1.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, 3, sz), (byte) 1, (byte) 0, groundDs.uniformLight(),
+                        groundDs.visibilityMask(), (short) 48, (short) 63,
+                        groundDs.packedVoxelQuads(), groundDs.macroCards16(), groundPal));
+            }
+        }
+
+        List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(lod1, 2);
+        long aqueductEastNodeKey = PackedNodeKey.fromSection(2, 0, 4, 0);
+        VclodV5Codec.PageNodeEntry eastNode = lod2.stream()
+                .filter(n -> n.nodeKey() == aqueductEastNodeKey)
+                .findFirst()
+                .orElseThrow();
+
+        int eastWalls = 0;
+        int westWalls = 0;
+        int[] vq = eastNode.packedVoxelQuads();
+        for (int i = 0; i + 1 < vq.length; i += 2) {
+            QuadData q = QuadData.unpack(vq[i], vq[i + 1]);
+            if (q.direction() == QuadDirection.EAST && q.x() == 15) {
+                eastWalls++;
+            } else if (q.direction() == QuadDirection.WEST && q.x() == 0) {
+                westWalls++;
+            }
+        }
+        assertTrue(eastWalls > 0,
+                "Exposed +X outer aqueduct wall next to known air column (sy=4 above sx=4..7,sy=3) must survive at LOD 2");
+        assertEquals(0, westWalls,
+                "Internal -X shared ocean border between water super-nodes (-4..0 and 0..4) must stay culled");
+    }
 }

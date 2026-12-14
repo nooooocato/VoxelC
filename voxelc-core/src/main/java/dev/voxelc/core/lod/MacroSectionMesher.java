@@ -88,11 +88,26 @@ public final class MacroSectionMesher {
                 lodLevel, grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb, true);
     }
 
+    @FunctionalInterface
+    interface CrossNodeBoundaryOracle {
+        boolean isOuterFluidFaceOccluded(int dir, int x, int y, int z);
+    }
+
     static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
             int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
             VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup,
             int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads) {
+        return emitMacroSectionSoa(
+                lodLevel, grid, snapshot, descriptors, uvLookup, grassTintArgb, foliageTintArgb, expandGeneralQuads, null);
+    }
+
+    static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
+            int lodLevel, MacroCellAggregator.MacroCellGridSoa grid,
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            int grassTintArgb, int foliageTintArgb, boolean expandGeneralQuads,
+            CrossNodeBoundaryOracle boundaryOracle) {
         Objects.requireNonNull(grid, "grid");
         if (grid.allOpaqueBuried && grid.presentProxyMask == 0) {
             return new MacroVoxelDownsampler.DownsampledSection(
@@ -106,7 +121,7 @@ public final class MacroSectionMesher {
         BiomePaletteInterner interner = scratch.paletteInterner;
         interner.reset();
         EmitState state = new EmitState(
-                lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, grid.haloStates, descriptors, scratch);
+                lodLevel, grid.cellsPerAxis, grid.cellDim, snapshot, grid.haloStates, descriptors, scratch, boundaryOracle);
         MacroStream1ProxyExtractor.ExtractionResult proxyCards = MacroStream1ProxyExtractor.ExtractionResult.EMPTY;
         if ((lodLevel == 1 || lodLevel == 2) && snapshot != null && descriptors != null && grid.presentProxyMask != 0) {
             proxyCards = MacroStream1ProxyExtractor.extract(
@@ -238,7 +253,10 @@ public final class MacroSectionMesher {
                     : !nbTrans;
         }
         if (st.snapshot == null) {
-            return selfFluid && dy == 0;
+            if (selfFluid && dy == 0) {
+                return st.boundaryOracle == null || st.boundaryOracle.isOuterFluidFaceOccluded(dir, x, y, z);
+            }
+            return false;
         }
         if (selfFluid && dy == 0 && !st.isNeighborResident(dir)) {
             return true;
@@ -387,6 +405,7 @@ public final class MacroSectionMesher {
         final int[] haloStates;
         final BlockStateDescriptorTable descriptors;
         final MesherScratch scratch;
+        final CrossNodeBoundaryOracle boundaryOracle;
         int quadCount;
         QuadDirection activeEmitDir;
         int activeEmitD;
@@ -399,7 +418,8 @@ public final class MacroSectionMesher {
         int maxWaterTopSky;
 
         EmitState(int lodLevel, int activeDim, int cellDim, VoxelSectionView snapshot, int[] haloStates,
-                  BlockStateDescriptorTable descriptors, MesherScratch scratch) {
+                  BlockStateDescriptorTable descriptors, MesherScratch scratch,
+                  CrossNodeBoundaryOracle boundaryOracle) {
             this.lodLevel = lodLevel;
             this.activeDim = activeDim;
             this.cellDim = cellDim;
@@ -407,6 +427,7 @@ public final class MacroSectionMesher {
             this.haloStates = haloStates;
             this.descriptors = descriptors;
             this.scratch = scratch;
+            this.boundaryOracle = boundaryOracle;
             this.residentCardinalMask = snapshot != null ? snapshot.residentCardinalMask() : 0x3F;
             this.hasAuthoritativeSkyLight = snapshot != null && snapshot.hasAuthoritativeSkyLight();
         }

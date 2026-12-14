@@ -256,7 +256,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             BlockState state, int stateId, BlockRenderProfile profile,
             BlockRenderProfile.StreamRoute route, FluidQuadExtractor.FluidKind fluidKind, float shadeBrightness) {
         boolean hasDesc = stateId >= 0 && stateId < blockDescriptors.size();
-        int descFlags = hasDesc ? blockDescriptors.flags(stateId) : 0;
+        long descFlags = hasDesc ? blockDescriptors.flags(stateId) : 0L;
         boolean modelFlagsBaked = hasDesc && BlockStateFlagBit.MODEL_FLAGS_BAKED.isSet(descFlags);
         boolean fullSolid = route == BlockRenderProfile.StreamRoute.STREAM0_SOLID;
         boolean hasBe = route == BlockRenderProfile.StreamRoute.BLOCK_ENTITY;
@@ -319,7 +319,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
 
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
         boolean hasDescriptor = stateId >= 0 && stateId < blockDescriptors.size();
-        int descFlags = hasDescriptor ? blockDescriptors.flags(stateId) : 0;
+        long descFlags = hasDescriptor ? blockDescriptors.flags(stateId) : 0L;
         boolean modelFlagsBaked = hasDescriptor && BlockStateFlagBit.MODEL_FLAGS_BAKED.isSet(descFlags);
 
         boolean fullSolid = route == BlockRenderProfile.StreamRoute.STREAM0_SOLID;
@@ -555,7 +555,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
         int stateId = Block.BLOCK_STATE_REGISTRY.getId(state);
         boolean hasDescriptor = stateId >= 0 && stateId < blockDescriptors.size();
-        int descFlags = hasDescriptor ? blockDescriptors.flags(stateId) : 0;
+        long descFlags = hasDescriptor ? blockDescriptors.flags(stateId) : 0L;
         boolean routedCustom3D = profile.streamRoute() == BlockRenderProfile.StreamRoute.STREAM0_SOLID
                 && (hasDescriptor && BlockStateFlagBit.MODEL_FLAGS_BAKED.isSet(descFlags)
                         ? BlockStateFlagBit.CUSTOM_3D_MODEL.isSet(descFlags)

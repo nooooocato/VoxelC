@@ -74,7 +74,7 @@ public final class SubmergedColumnCarrier {
                     if (sid <= 0) {
                         continue;
                     }
-                    int flags = descriptors.flags(sid);
+                    long flags = descriptors.flags(sid);
                     int col = rowBase | lx;
                     if (BlockStateFlagBit.SUBMERGED_FLORA.isSet(flags)) {
                         kelpTopY[col] = (short) worldY;

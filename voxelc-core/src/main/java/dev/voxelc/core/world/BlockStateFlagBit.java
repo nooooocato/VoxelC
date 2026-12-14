@@ -1,8 +1,8 @@
 package dev.voxelc.core.world;
 
 /**
- * Closed-domain bitmask flags ({@code <= 32} ordinals) compiled into {@link BlockStateDescriptorTable}
- * during resource reload for O(1) mesher, non-bald optical downsampling, and P3.5 FRAPI gating.
+ * Closed-domain bitmask flags ({@code <= 64} ordinals) compiled into {@link BlockStateDescriptorTable}
+ * during resource reload for O(1) mesher, non-bald optical downsampling, thin-shell detection, and FRAPI gating.
  */
 public enum BlockStateFlagBit {
     AIR,
@@ -48,15 +48,21 @@ public enum BlockStateFlagBit {
     /** Upper half of a 2-block tall plant ({@code DoubleBlockHalf.UPPER}) deduplicated per XZ column for flora splatting. */
     DOUBLE_PLANT_UPPER,
     /** Wooden fence block eligible for {@code K3a} {@code #fence_lod1} connected-run cutout proxy panels. */
-    WOODEN_FENCE;
+    WOODEN_FENCE,
+    /** Non-cube emissive light fixture ({@code emit >= 4}, e.g. lantern/torch/campfire/end rod) routed to {@code P1}. */
+    EMISSIVE_FIXTURE,
+    /** Architectural block eligible for {@code < 12 us} SWAR thin-shell wall/roof preservation. */
+    THIN_SHELL_CANDIDATE,
+    /** Solid or motion-blocking non-fluid block capable of supporting surface crops/flora above ({@code y = 0}). */
+    SOIL_SUPPORT;
 
-    /** Bitmask for this ordinal ({@code 1 << ordinal()}). */
-    public int mask() {
-        return 1 << ordinal();
+    /** Bitmask for this ordinal ({@code 1L << ordinal()}). */
+    public long mask() {
+        return 1L << ordinal();
     }
 
     /** Returns {@code true} if this flag bit is set in {@code flags}. */
-    public boolean isSet(int flags) {
-        return (flags & mask()) != 0;
+    public boolean isSet(long flags) {
+        return (flags & mask()) != 0L;
     }
 }

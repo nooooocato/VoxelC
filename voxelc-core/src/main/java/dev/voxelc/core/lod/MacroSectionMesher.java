@@ -362,7 +362,7 @@ public final class MacroSectionMesher {
                         allOpaqueOrMatch = false;
                         continue;
                     }
-                    int flags = desc.flags(sid);
+                    long flags = desc.flags(sid);
                     boolean isFluid = BlockStateFlagBit.FLUID.isSet(flags);
                     if (isFluid) {
                         sawFluid = true;

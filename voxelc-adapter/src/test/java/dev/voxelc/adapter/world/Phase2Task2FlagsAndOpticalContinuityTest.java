@@ -43,7 +43,7 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
     @Test
     @SuppressWarnings("unchecked")
     void classifyUsesBakedBlockStateFlagBitsWithZeroChmLookups() {
-        assertTrue(BlockStateFlagBit.values().length <= 32, "BlockStateFlagBit must fit inside 32-bit int");
+        assertTrue(BlockStateFlagBit.values().length <= 64, "BlockStateFlagBit must fit inside 64-bit long");
 
         ResourcePackAssetContext assetContext = ResourcePackAssetContext.createDefault();
         BlockState stone = Blocks.STONE.defaultBlockState();

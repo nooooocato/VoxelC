@@ -41,19 +41,25 @@ final class BakeDictionaryTest {
                         BlockStateFlagBit.FOLIAGE_CANOPY.mask()
                                 | BlockStateFlagBit.NATURAL_LEAVES.mask()
                                 | BlockStateFlagBit.BIOME_TINTED.mask(),
-                        0, 1, 180, 1, 1, 0, 0xFF48B518, 0x00, 0L),
+                        0, 1, 180, new int[]{1, 1, 1, 1, 1, 1}, 0x3F, 0, 0xFF48B518, 0x00, -1L, 0L),
                 new BakeDictionaryCodec.StateEntry(
                         "minecraft:oak_log[axis=y]",
-                        BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.VERTICAL_LOG.mask(),
-                        0, 0, 255, 2, 2, 0, 0xFF6B5132, 0x00, 0L),
+                        BlockStateFlagBit.FULL_OPAQUE_CUBE.mask()
+                                | BlockStateFlagBit.VERTICAL_LOG.mask()
+                                | BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask(),
+                        0, 0, 255, new int[]{2, 2, 1, 1, 2, 2}, 0, 0, 0xFF6B5132, 0x00, -1L, 0L),
                 new BakeDictionaryCodec.StateEntry(
                         "minecraft:oak_fence[east=false,north=true,south=true,west=false]",
                         BlockStateFlagBit.WOODEN_FENCE.mask() | BlockStateFlagBit.CUTOUT.mask(),
-                        0, 2, 90, 3, 3, 0, 0xFFA2824E, 0x0F, fenceSpec),
+                        0, 2, 90, new int[]{3, 3, 3, 3, 3, 3}, 0, 0, 0xFFA2824E, 0x0F, 0x0660_0660_0660_0660L, fenceSpec),
                 new BakeDictionaryCodec.StateEntry(
                         "minecraft:glass",
                         BlockStateFlagBit.GLASS_SHELL.mask() | BlockStateFlagBit.TRANSLUCENT.mask(),
-                        0, 0, 64, 4, 4, 0, 0x80DDEEFF, 0x00, glassSpec));
+                        0, 0, 64, new int[]{4, 4, 4, 4, 4, 4}, 0, 0, 0x80DDEEFF, 0x00, -1L, glassSpec),
+                new BakeDictionaryCodec.StateEntry(
+                        "minecraft:lantern",
+                        BlockStateFlagBit.EMISSIVE_FIXTURE.mask() | BlockStateFlagBit.CUTOUT.mask(),
+                        15, 1, 90, new int[]{1, 2, 3, 4, 5, 6}, 0b000100, 0, 0xFFFFCC66, 0x00, 0x0000_0660_0660_0000L, 0L));
 
         List<BakeDictionaryCodec.BiomeColorEntry> biomes = List.of(
                 new BakeDictionaryCodec.BiomeColorEntry(
@@ -63,6 +69,7 @@ final class BakeDictionaryTest {
                         "minecraft:dark_forest", 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
                         BakeDictionaryCodec.BIOME_FLAG_DARK_FOREST));
 
+        assertEquals(2, BakeDictionaryCodec.FORMAT_VERSION, "BakeDictionary.bin must bump to v2");
         BakeDictionaryCodec.BakedDictionary original = new BakeDictionaryCodec.BakedDictionary(
                 VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0xCAFE_BABE_1234L, 0x9988_7766L, mats, states, biomes);
         byte[] encoded = BakeDictionaryCodec.encode(original);
@@ -76,15 +83,30 @@ final class BakeDictionaryTest {
         int fenceId = decoded.resolveStateId("minecraft:oak_fence",
                 Map.of("north", "true", "south", "true", "east", "false", "west", "false"));
         int glassId = decoded.resolveStateId("minecraft:glass", Map.of());
-        assertTrue(leavesId > 0 && logId > 0 && fenceId > 0 && glassId > 0);
+        int lanternId = decoded.resolveStateId("minecraft:lantern", Map.of());
+        assertTrue(leavesId > 0 && logId > 0 && fenceId > 0 && glassId > 0 && lanternId > 0);
         assertEquals(0, decoded.resolveStateId("minecraft:air", Map.of()));
 
         BlockStateDescriptorTable desc = decoded.toDescriptorTable();
         assertTrue(desc.hasFlag(leavesId, BlockStateFlagBit.NATURAL_LEAVES));
         assertTrue(desc.hasFlag(logId, BlockStateFlagBit.VERTICAL_LOG));
+        assertTrue(desc.hasFlag(logId, BlockStateFlagBit.THIN_SHELL_CANDIDATE));
         assertTrue(desc.hasFlag(fenceId, BlockStateFlagBit.WOODEN_FENCE));
+        assertTrue(desc.hasFlag(lanternId, BlockStateFlagBit.EMISSIVE_FIXTURE));
+        assertEquals(1, desc.faceMat(lanternId, 0));
+        assertEquals(3, desc.faceMat(lanternId, 2));
+        assertEquals(6, desc.faceMat(lanternId, 5));
+        assertEquals(0b000100, desc.faceTintMask6(lanternId));
+        assertEquals(0x0000_0660_0660_0000L, desc.modelMask4x4x4(lanternId));
+        assertEquals(0x0660_0660_0660_0660L, desc.modelMask4x4x4(fenceId));
         assertEquals("minecraft:block/oak_planks#fence_lod1",
                 decoded.toMaterialKeyLookup().keyForMaterialId(3).spriteKey());
+
+        // Legacy v1 header version must be rejected cleanly
+        byte[] legacyV1 = encoded.clone();
+        legacyV1[4] = 0;
+        legacyV1[5] = 1;
+        assertThrows(IllegalArgumentException.class, () -> BakeDictionaryCodec.decode(legacyV1, null));
 
         long decFenceSpec = decoded.macroCardSpec(fenceId);
         assertTrue(BakeDictionaryCodec.specHasCard(decFenceSpec));

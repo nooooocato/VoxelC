@@ -205,4 +205,59 @@ final class BlockStateDescriptorBakerTest {
         assertTrue(table.lodProxyMaterialId(sugarCaneId) > 0,
                 "SUGAR_CANE must resolve a non-zero proxy material ID so LOD 1/2 P2 cards never emit missingno");
     }
+
+    @Test
+    void bakes64BitFlagsSixCardinalFaceMatsModelMask4x4x4AndClearsOnReload() {
+        ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
+        assets.reload(null, null);
+        BlockStateDescriptorTable table = assets.blockStateDescriptors();
+
+        int airId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.AIR.defaultBlockState());
+        int stoneId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.STONE.defaultBlockState());
+        int grassId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.GRASS_BLOCK.defaultBlockState());
+        int bottomSlabId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.OAK_SLAB.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.SlabBlock.TYPE,
+                        net.minecraft.world.level.block.state.properties.SlabType.BOTTOM));
+        int topSlabId = Block.BLOCK_STATE_REGISTRY.getId(
+                Blocks.OAK_SLAB.defaultBlockState().setValue(
+                        net.minecraft.world.level.block.SlabBlock.TYPE,
+                        net.minecraft.world.level.block.state.properties.SlabType.TOP));
+        int snowLayerId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.SNOW.defaultBlockState());
+        int lanternId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.LANTERN.defaultBlockState());
+        int farmlandId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.FARMLAND.defaultBlockState());
+        int doorId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.OAK_DOOR.defaultBlockState());
+        int oakLeavesId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.OAK_LEAVES.defaultBlockState());
+
+        // 64-bit U3.1 flags
+        assertTrue(table.hasFlag(lanternId, BlockStateFlagBit.EMISSIVE_FIXTURE));
+        assertFalse(table.hasFlag(stoneId, BlockStateFlagBit.EMISSIVE_FIXTURE));
+        assertTrue(table.hasFlag(stoneId, BlockStateFlagBit.THIN_SHELL_CANDIDATE));
+        assertTrue(table.hasFlag(doorId, BlockStateFlagBit.THIN_SHELL_CANDIDATE));
+        assertFalse(table.hasFlag(oakLeavesId, BlockStateFlagBit.THIN_SHELL_CANDIDATE));
+        assertTrue(table.hasFlag(farmlandId, BlockStateFlagBit.SOIL_SUPPORT));
+
+        // 6-cardinal faceMat6 & faceTintMask6
+        for (int d = 0; d < 6; d++) {
+            assertTrue(table.faceMat(grassId, d) > 0, "Grass faceMat[" + d + "] must be non-zero");
+        }
+        assertTrue(table.isFaceTinted(grassId, dev.voxelc.core.layout.QuadDirection.UP),
+                "Grass UP face must be tinted in faceTintMask6");
+        assertFalse(table.isFaceTinted(grassId, dev.voxelc.core.layout.QuadDirection.DOWN),
+                "Grass DOWN face must NOT be tinted in faceTintMask6");
+
+        // 4x4x4 modelMask4x4x4 occupancy
+        assertEquals(0L, table.modelMask4x4x4(airId));
+        assertEquals(-1L, table.modelMask4x4x4(stoneId));
+        assertEquals(0x0000_0000_FFFF_FFFFL, table.modelMask4x4x4(bottomSlabId));
+        assertEquals(0xFFFF_FFFF_0000_0000L, table.modelMask4x4x4(topSlabId));
+        assertEquals(0x0000_0000_0000_FFFFL, table.modelMask4x4x4(snowLayerId));
+        assertTrue(table.modelMask4x4x4(lanternId) != 0L && table.modelMask4x4x4(lanternId) != -1L);
+
+        // F3+T reload clears cached profiles & rebakes BlockStateDescriptorTable + modelMask4x4x4
+        long genBefore = assets.reloadGeneration();
+        assets.reload(null, null);
+        assertEquals(genBefore + 1L, assets.reloadGeneration());
+        assertEquals(0x0000_0000_FFFF_FFFFL, assets.blockStateDescriptors().modelMask4x4x4(bottomSlabId));
+    }
 }

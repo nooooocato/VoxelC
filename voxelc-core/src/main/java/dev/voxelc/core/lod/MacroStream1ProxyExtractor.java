@@ -164,7 +164,7 @@ public final class MacroStream1ProxyExtractor {
                     if (repSid <= 0) {
                         continue;
                     }
-                    int flags = desc.flags(repSid);
+                    long flags = desc.flags(repSid);
                     boolean isPortal = BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags);
                     boolean isThinPane = isPortal || !BlockStateFlagBit.BLOCKS_MOTION.isSet(flags)
                             || BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags);
@@ -224,7 +224,7 @@ public final class MacroStream1ProxyExtractor {
                     if (sid <= 0) {
                         continue;
                     }
-                    int flags = desc.flags(sid);
+                    long flags = desc.flags(sid);
                     boolean isWoodFence = BlockStateFlagBit.WOODEN_FENCE.isSet(flags);
                     boolean isLatticeOrGrate = !isWoodFence
                             && (BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(flags)
@@ -291,7 +291,7 @@ public final class MacroStream1ProxyExtractor {
                         y++;
                         continue;
                     }
-                    int flags = desc.flags(sid);
+                    long flags = desc.flags(sid);
                     boolean isStalk = BlockStateFlagBit.VERTICAL_COLUMN.isSet(flags);
                     boolean isVine = !isStalk && BlockStateFlagBit.FOLIAGE_CANOPY.isSet(flags)
                             && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(flags);
@@ -305,7 +305,7 @@ public final class MacroStream1ProxyExtractor {
                         if (s2 <= 0) {
                             break;
                         }
-                        int f2 = desc.flags(s2);
+                        long f2 = desc.flags(s2);
                         boolean match = isStalk
                                 ? BlockStateFlagBit.VERTICAL_COLUMN.isSet(f2)
                                 : (BlockStateFlagBit.FOLIAGE_CANOPY.isSet(f2)
@@ -404,7 +404,7 @@ public final class MacroStream1ProxyExtractor {
                 if (sid <= 0) {
                     continue;
                 }
-                int f = desc.flags(sid);
+                long f = desc.flags(sid);
                 if (!BlockStateFlagBit.SURFACE_FLORA.isSet(f)) {
                     continue;
                 }
@@ -419,7 +419,7 @@ public final class MacroStream1ProxyExtractor {
                     if (belowSid <= 0) {
                         continue;
                     }
-                    int bf = desc.flags(belowSid);
+                    long bf = desc.flags(belowSid);
                     if (!BlockStateFlagBit.SURFACE_FLORA.isSet(bf) || BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(bf)) {
                         continue;
                     }
@@ -428,7 +428,7 @@ public final class MacroStream1ProxyExtractor {
                     if (belowSid <= 0) {
                         continue;
                     }
-                    int bf = desc.flags(belowSid);
+                    long bf = desc.flags(belowSid);
                     if (!BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(bf) || BlockStateFlagBit.FLUID.isSet(bf)) {
                         continue;
                     }
@@ -463,7 +463,7 @@ public final class MacroStream1ProxyExtractor {
         if (floraY + 1 < 16) {
             int upperSid = stateAt(snapshot, halo, fx, floraY + 1, fz);
             if (upperSid > 0) {
-                int uf = desc.flags(upperSid);
+                long uf = desc.flags(upperSid);
                 if (BlockStateFlagBit.DOUBLE_PLANT_UPPER.isSet(uf)
                         || (BlockStateFlagBit.SURFACE_FLORA.isSet(uf)
                                 && BlockStateFlagBit.MACRO_VERTICAL_RIBBON.isSet(uf))) {
@@ -476,7 +476,7 @@ public final class MacroStream1ProxyExtractor {
     private static void emitCrossCardPair(
             VoxelSectionView snapshot, int fx, int fy, int fz, int sid,
             BlockStateDescriptorTable desc, int grassTintArgb, int dSurv8, CardCollector out) {
-        int flags = desc.flags(sid);
+        long flags = desc.flags(sid);
         int matId = desc.lodProxyMaterialId(sid);
         if (matId <= 0) {
             return;
@@ -578,7 +578,7 @@ public final class MacroStream1ProxyExtractor {
                 for (int dx = 0; dx < step; dx++) {
                     int sid = stateAt(snapshot, halo, bx + dx, by + dy, bz + dz);
                     if (sid > 0) {
-                        int f = desc.flags(sid);
+                        long f = desc.flags(sid);
                         if (BlockStateFlagBit.GLASS_SHELL.isSet(f) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f)) {
                             return sid;
                         }
@@ -597,7 +597,7 @@ public final class MacroStream1ProxyExtractor {
             if (sid <= 0) {
                 return false;
             }
-            int f = desc.flags(sid);
+            long f = desc.flags(sid);
             return BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(f)
                     || (isPortal ? BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f) : BlockStateFlagBit.GLASS_SHELL.isSet(f));
         }
@@ -610,7 +610,7 @@ public final class MacroStream1ProxyExtractor {
         if (rep <= 0) {
             return false;
         }
-        int f = desc.flags(rep);
+        long f = desc.flags(rep);
         return isPortal ? BlockStateFlagBit.PORTAL_EMISSIVE.isSet(f) : BlockStateFlagBit.GLASS_SHELL.isSet(f);
     }
 
@@ -654,7 +654,7 @@ public final class MacroStream1ProxyExtractor {
         if (sid <= 0) {
             return false;
         }
-        int f = desc.flags(sid);
+        long f = desc.flags(sid);
         return woodFenceOnly
                 ? BlockStateFlagBit.WOODEN_FENCE.isSet(f)
                 : (BlockStateFlagBit.STRUCTURAL_LATTICE.isSet(f) || BlockStateFlagBit.PERFORATED_SOLID.isSet(f));

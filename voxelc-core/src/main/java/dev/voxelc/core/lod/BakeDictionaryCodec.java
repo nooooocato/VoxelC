@@ -33,8 +33,8 @@ public final class BakeDictionaryCodec {
 
     /** 4-byte ASCII magic header {@code "VBDT"}. */
     public static final int MAGIC = 0x56424454;
-    /** Current binary dictionary schema version. */
-    public static final int FORMAT_VERSION = 1;
+    /** Current binary dictionary schema version (U3.1 v2: 64-bit flags, 6-cardinal faceMat6/tintMask6, modelMask4x4x4). */
+    public static final int FORMAT_VERSION = 2;
     /** Biome blend modifier flag: vanilla swamp per-position dual-tone grass/foliage tint. */
     public static final int BIOME_FLAG_SWAMP = 1 << 0;
     /** Biome blend modifier flag: vanilla dark-forest grass darkening {@code ((rgb & 0xFEFEFE) + 0x28340A) >> 1}. */
@@ -102,22 +102,36 @@ public final class BakeDictionaryCodec {
     public static boolean specLattice(long spec) { return ((spec >>> 48) & 1L) != 0L; }
     public static int specTintMode(long spec) { return (int) ((spec >>> 49) & 3L); }
 
-    /** Single block-state entry in {@code BakeDictionary.bin}. */
+    /** Single block-state entry in {@code BakeDictionary.bin} v2. */
     public record StateEntry(
             String canonicalKey,
-            int flags,
+            long flags64,
             int lightEmission,
             int lodProfileId,
             int opaqueRatioU8,
-            int lodProxyMaterialId,
-            int sideProxyMaterialId,
+            int[] faceMat6,
+            int faceTintMask6,
             int overlayMaterialId,
             int proxyArgb,
             int floraHeightAndRough,
+            long modelMask4x4x4,
             long macroCardSpec
     ) {
         public StateEntry {
             Objects.requireNonNull(canonicalKey, "canonicalKey");
+            int[] sanitized = new int[6];
+            if (faceMat6 != null) {
+                for (int d = 0; d < Math.min(6, faceMat6.length); d++) {
+                    sanitized[d] = faceMat6[d] & 0xFFFF;
+                }
+            }
+            faceMat6 = sanitized;
+            faceTintMask6 &= 0x3F;
+        }
+
+        /** @return unsigned 16-bit material ID for cardinal direction {@code d in [0..5]}. */
+        public int faceMat(int d) {
+            return (d >= 0 && d < 6) ? faceMat6[d] : 0;
         }
     }
 
@@ -196,9 +210,9 @@ public final class BakeDictionaryCodec {
                 float opaqueRatio = (e.opaqueRatioU8() & 0xFF) * (1.0f / 255.0f);
                 float floraH = (e.floraHeightAndRough() & 0xF) * (1.0f / 15.0f);
                 float floraRough = ((e.floraHeightAndRough() >>> 4) & 0xF) * (1.0f / 15.0f);
-                builder.set(denseId, e.flags(), e.lightEmission(), e.lodProfileId(), opaqueRatio,
-                        e.lodProxyMaterialId(), e.sideProxyMaterialId(), e.overlayMaterialId(),
-                        e.proxyArgb(), floraH, floraRough);
+                builder.set(denseId, e.flags64(), e.lightEmission(), e.lodProfileId(), opaqueRatio,
+                        e.faceMat6(), e.faceTintMask6(), e.overlayMaterialId(),
+                        e.proxyArgb(), floraH, floraRough, e.modelMask4x4x4());
             }
             this.descriptorTable = builder.build();
 
@@ -291,15 +305,18 @@ public final class BakeDictionaryCodec {
             }
             for (StateEntry s : dict.states()) {
                 writeUtf(body, s.canonicalKey());
-                body.writeInt(s.flags());
+                body.writeLong(s.flags64());
                 body.writeByte(s.lightEmission() & 0xF);
                 body.writeByte(s.lodProfileId() & 0xF);
                 body.writeByte(s.opaqueRatioU8() & 0xFF);
                 body.writeByte(s.floraHeightAndRough() & 0xFF);
-                body.writeInt(s.lodProxyMaterialId());
-                body.writeInt(s.sideProxyMaterialId());
+                body.writeByte(s.faceTintMask6() & 0x3F);
+                for (int d = 0; d < 6; d++) {
+                    body.writeShort(s.faceMat(d) & 0xFFFF);
+                }
                 body.writeInt(s.overlayMaterialId());
                 body.writeInt(s.proxyArgb());
+                body.writeLong(s.modelMask4x4x4());
                 body.writeLong(s.macroCardSpec());
             }
             List<BiomeColorEntry> sortedBiomes = new ArrayList<>(dict.biomesById().values());
@@ -383,17 +400,22 @@ public final class BakeDictionaryCodec {
             List<StateEntry> states = new ArrayList<>(stateCount);
             for (int i = 0; i < stateCount; i++) {
                 String key = readUtf(in);
-                int flags = in.readInt();
+                long flags64 = in.readLong();
                 int emit = in.readUnsignedByte() & 0xF;
                 int prof = in.readUnsignedByte() & 0xF;
                 int opU8 = in.readUnsignedByte();
                 int floraHr = in.readUnsignedByte();
-                int topMat = in.readInt();
-                int sideMat = in.readInt();
+                int faceTintMask6 = in.readUnsignedByte() & 0x3F;
+                int[] faceMat6 = new int[6];
+                for (int d = 0; d < 6; d++) {
+                    faceMat6[d] = in.readUnsignedShort();
+                }
                 int ovlMat = in.readInt();
                 int argb = in.readInt();
+                long modelMask = in.readLong();
                 long cardSpec = in.readLong();
-                states.add(new StateEntry(key, flags, emit, prof, opU8, topMat, sideMat, ovlMat, argb, floraHr, cardSpec));
+                states.add(new StateEntry(key, flags64, emit, prof, opU8, faceMat6, faceTintMask6,
+                        ovlMat, argb, floraHr, modelMask, cardSpec));
             }
             List<BiomeColorEntry> biomes = new ArrayList<>(biomeCount);
             for (int i = 0; i < biomeCount; i++) {

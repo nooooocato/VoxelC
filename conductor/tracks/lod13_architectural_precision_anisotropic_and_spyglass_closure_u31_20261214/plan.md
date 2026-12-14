@@ -9,7 +9,7 @@
 
 ## Phase 1: `core.world` Contracts, Dead-Code Purge & Stateful Controller Pre-Extraction (`FR-1`)
 
-- [ ] **Task: Upgrade `core.world` Descriptors (`flags64`, `faceMat6`, `modelMask4x4x4`) & `BakeDictionary.bin` v2**
+- [x] **Task: Upgrade `core.world` Descriptors (`flags64`, `faceMat6`, `modelMask4x4x4`) & `BakeDictionary.bin` v2**
   - Add failing L1/L0 tests covering `64-bit` `BlockStateFlagBit` (`long[] flags64`), 6-cardinal `faceMat6`/`faceTintMask6`, wait-free reload-baked `long[] modelMask4x4x4` + `F3+T` clearing, and `BakeDictionary.bin` v2 round-trip.
   - Implement `BlockStateDescriptorTable` v2, `BlockStateDescriptorBaker` updates, `BakeDictionaryCodec` / `BakeDictionaryExporter` v2, and `McaPureJdkDecoder` v2 consumer.
   - Verify via `.\gradlew :voxelc-core:contractTest :voxelc-core:fastTest :voxelc-adapter:fastTest`.

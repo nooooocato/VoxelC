@@ -41,16 +41,17 @@ final class McaPureJdkReaderTest {
                 1, 0x55AA55AAL, 0x11223344L, mats,
                 List.of(
                         new BakeDictionaryCodec.StateEntry(
-                                "minecraft:stone", BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
-                                0, 0, 255, 1, 1, 0, 0xFF808080, 0, 0L),
+                                "minecraft:stone",
+                                BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask(),
+                                0, 0, 255, new int[]{1, 1, 1, 1, 1, 1}, 0, 0, 0xFF808080, 0, -1L, 0L),
                         new BakeDictionaryCodec.StateEntry(
                                 "minecraft:glass",
                                 BlockStateFlagBit.GLASS_SHELL.mask() | BlockStateFlagBit.TRANSLUCENT.mask(),
-                                0, 0, 64, 2, 2, 0, 0x80DDEEFF, 0, glassSpec),
+                                0, 0, 64, new int[]{2, 2, 2, 2, 2, 2}, 0, 0, 0x80DDEEFF, 0, -1L, glassSpec),
                         new BakeDictionaryCodec.StateEntry(
                                 "minecraft:oak_fence",
                                 BlockStateFlagBit.WOODEN_FENCE.mask() | BlockStateFlagBit.CUTOUT.mask(),
-                                0, 2, 95, 3, 3, 0, 0xFFA2824E, 0x0F, fenceSpec)),
+                                0, 2, 95, new int[]{3, 3, 3, 3, 3, 3}, 0, 0, 0xFFA2824E, 0x0F, 0x0660_0660_0660_0660L, fenceSpec)),
                 List.of(new BakeDictionaryCodec.BiomeColorEntry(
                         "minecraft:plains", 0xFF91BD59, 0xFF77AB2F, 0xFF3F76E4, 0)));
     }

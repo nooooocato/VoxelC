@@ -41,7 +41,7 @@ public final class MacroCellAggregator {
     static final int PROXY_P3 = 1 << 3;
     static final int PROXY_ALL = PROXY_P0 | PROXY_P1 | PROXY_P2 | PROXY_P3;
 
-    private static final int NON_SIMPLE_OPAQUE_MASK =
+    private static final long NON_SIMPLE_OPAQUE_MASK =
             BlockStateFlagBit.AIR.mask()
                     | BlockStateFlagBit.FLUID.mask()
                     | BlockStateFlagBit.GLASS_SHELL.mask()
@@ -387,7 +387,7 @@ public final class MacroCellAggregator {
         if (sid <= 0) {
             return false;
         }
-        int f = desc.flags(sid);
+        long f = desc.flags(sid);
         return BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(f)
                 && (f & NON_SIMPLE_OPAQUE_MASK) == 0
                 && desc.lightEmission(sid) < MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD;
@@ -554,7 +554,7 @@ public final class MacroCellAggregator {
         for (int i = 0; i < len; i++) {
             int sid = stateIds[i];
             if (sid > 0) {
-                int f = descriptors.flags(sid);
+                long f = descriptors.flags(sid);
                 if (BlockStateFlagBit.FLUID.isSet(f) && BlockStateFlagBit.TRANSLUCENT.isSet(f)) {
                     return true;
                 }
@@ -581,7 +581,7 @@ public final class MacroCellAggregator {
             if (sid <= 0) {
                 continue;
             }
-            int flags = descriptors.flags(sid);
+            long flags = descriptors.flags(sid);
             if (BlockStateFlagBit.SUBMERGED_FLORA.isSet(flags) && depth <= SHALLOW_SUBMERGED_FLORA_MAX_DEPTH) {
                 int fArgb = descriptors.proxyArgb(sid);
                 floraR += (fArgb >>> 16) & 0xFF;
@@ -765,7 +765,7 @@ public final class MacroCellAggregator {
                     if (sid <= 0) {
                         continue;
                     }
-                    int flags = descriptors.flags(sid);
+                    long flags = descriptors.flags(sid);
                     if (!BlockStateFlagBit.AIR.isSet(flags)) {
                         proxyMask |= proxyCategoryBits(flags);
                         boolean onBoundary = boundYZ || (checkBoundary && (((boundaryMask & 1) != 0 && x == 0) || ((boundaryMask & 2) != 0 && x == acc.n - 1)));
@@ -778,7 +778,7 @@ public final class MacroCellAggregator {
         return proxyMask;
     }
 
-    private static int proxyCategoryBits(int flags) {
+    private static int proxyCategoryBits(long flags) {
         int bits = 0;
         if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
             bits |= PROXY_P0;
@@ -799,7 +799,7 @@ public final class MacroCellAggregator {
     }
 
     private static void classifyVoxel(
-            CellAccum acc, int sid, int flags, boolean exposed, boolean onBoundary, int x, int y, int z,
+            CellAccum acc, int sid, long flags, boolean exposed, boolean onBoundary, int x, int y, int z,
             boolean topLayer, int lodLevel, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
         int colIdx = z * acc.n + x;
@@ -887,7 +887,7 @@ public final class MacroCellAggregator {
         }
     }
 
-    private static void recordSpecialVoxel(CellAccum acc, int flags, int topMat, int sideMat, int rawArgb, int y) {
+    private static void recordSpecialVoxel(CellAccum acc, long flags, int topMat, int sideMat, int rawArgb, int y) {
         acc.maxSpecialY = Math.max(acc.maxSpecialY, y);
         if (BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
             acc.portalCount++;
@@ -920,7 +920,7 @@ public final class MacroCellAggregator {
             if (sid <= 0) {
                 continue;
             }
-            int flags = descriptors.flags(sid);
+            long flags = descriptors.flags(sid);
             int emit = descriptors.lightEmission(sid);
             if (emit >= MacroVoxelDownsampler.NIGHT_VILLAGE_EMISSION_THRESHOLD && emit > acc.maxEmit) {
                 acc.maxEmit = emit;

@@ -94,24 +94,30 @@ public final class BakeDictionaryExporter {
                     continue;
                 }
                 String canonical = formatBlockStateKey(bs);
-                int flags = descriptors != null ? descriptors.flags(sid) : 0;
+                long flags = descriptors != null ? descriptors.flags(sid) : 0L;
                 int emit = descriptors != null ? descriptors.lightEmission(sid) : 0;
                 int profile = descriptors != null ? descriptors.lodProfileId(sid) : 0;
                 int opU8 = descriptors != null ? Math.clamp(Math.round(descriptors.opaqueRatio(sid) * 255.0f), 0, 255) : 255;
-                int topMat = internMaterial(materials, descriptors != null ? descriptors.lodProxyMaterialId(sid) : 0,
-                        matKeys, matIndex);
-                int sideMat = internMaterial(materials, descriptors != null ? descriptors.sideProxyMaterialId(sid) : 0,
-                        matKeys, matIndex);
+                int[] faceMat6 = new int[6];
+                for (int d = 0; d < 6; d++) {
+                    int runtimeMat = descriptors != null ? descriptors.faceMat(sid, d) : 0;
+                    faceMat6[d] = internMaterial(materials, runtimeMat, matKeys, matIndex);
+                }
+                int faceTintMask6 = descriptors != null ? descriptors.faceTintMask6(sid) : 0;
+                int topMat = faceMat6[dev.voxelc.core.layout.QuadDirection.UP.dir()];
+                int sideMat = faceMat6[dev.voxelc.core.layout.QuadDirection.EAST.dir()];
                 int ovlMat = internMaterial(materials, descriptors != null ? descriptors.overlayMaterialId(sid) : 0,
                         matKeys, matIndex);
                 int proxyArgb = descriptors != null ? descriptors.proxyArgb(sid) : 0xFFFFFFFF;
                 int floraH4 = descriptors != null ? Math.clamp(Math.round(descriptors.floraAvgHeightBlocks(sid) * 15.0f), 0, 15) : 0;
                 int floraR4 = descriptors != null ? Math.clamp(Math.round(descriptors.floraRoughness(sid) * 15.0f), 0, 15) : 0;
                 int floraHr = (floraR4 << 4) | floraH4;
+                long modelMask4x4x4 = descriptors != null ? descriptors.modelMask4x4x4(sid) : (BlockStateFlagBit.AIR.isSet(flags) ? 0L : -1L);
                 long cardSpec = buildMacroCardSpec(flags, topMat, sideMat, floraH4, bs);
 
                 states.add(new BakeDictionaryCodec.StateEntry(
-                        canonical, flags, emit, profile, opU8, topMat, sideMat, ovlMat, proxyArgb, floraHr, cardSpec));
+                        canonical, flags, emit, profile, opU8, faceMat6, faceTintMask6, ovlMat,
+                        proxyArgb, floraHr, modelMask4x4x4, cardSpec));
             }
         }
 
@@ -122,7 +128,7 @@ public final class BakeDictionaryExporter {
     }
 
     private static long buildMacroCardSpec(
-            int flags, int topMat, int sideMat, int floraH4, BlockState bs) {
+            long flags, int topMat, int sideMat, int floraH4, BlockState bs) {
         if (BlockStateFlagBit.GLASS_SHELL.isSet(flags) || BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags)) {
             boolean portal = BlockStateFlagBit.PORTAL_EMISSIVE.isSet(flags);
             return BakeDictionaryCodec.packMacroCardSpec(

@@ -61,25 +61,54 @@ final class BlockStateDescriptorTableTest {
         assertTrue(table.requiresFrapiEmit(6));
 
         // Out-of-bounds stateId returns safe zero/air defaults without throwing
-        assertEquals(0, table.flags(999_999));
+        assertEquals(0L, table.flags(999_999));
+        assertEquals(0L, table.flags64(999_999));
+        assertEquals(0, table.faceMat(999_999, 0));
+        assertEquals(0, table.faceTintMask6(999_999));
+        assertEquals(0L, table.modelMask4x4x4(999_999));
         assertEquals(0, table.lightEmission(999_999));
         assertFalse(table.requiresFrapiEmit(-1));
 
-        // Verify all BlockStateFlagBit ordinals fit in 32-bit int mask and static trait bits round-trip
-        assertTrue(BlockStateFlagBit.values().length <= 32, "BlockStateFlagBit must stay within 32-bit mask");
-        int staticTraitsMask = BlockStateFlagBit.BLOCK_ENTITY.mask()
+        // Verify all BlockStateFlagBit ordinals fit in 64-bit long mask without 1 << 32 wraparound
+        assertTrue(BlockStateFlagBit.values().length <= 64, "BlockStateFlagBit must stay within 64-bit mask");
+        assertTrue(BlockStateFlagBit.EMISSIVE_FIXTURE.ordinal() >= 32,
+                "New U3.1 flags must occupy bits >= 32");
+        assertTrue((BlockStateFlagBit.EMISSIVE_FIXTURE.mask() & BlockStateFlagBit.AIR.mask()) == 0L,
+                "64-bit mask must never wrap 1 << 32 onto AIR");
+        long staticTraitsMask = BlockStateFlagBit.BLOCK_ENTITY.mask()
                 | BlockStateFlagBit.LIGHT_PERMEABLE.mask()
                 | BlockStateFlagBit.FLUID_SOLID_OCCLUDES.mask()
                 | BlockStateFlagBit.BLOCKS_MOTION.mask()
-                | BlockStateFlagBit.EMISSIVE_RENDERING.mask();
+                | BlockStateFlagBit.EMISSIVE_RENDERING.mask()
+                | BlockStateFlagBit.EMISSIVE_FIXTURE.mask()
+                | BlockStateFlagBit.THIN_SHELL_CANDIDATE.mask()
+                | BlockStateFlagBit.SOIL_SUPPORT.mask();
+        int[] faceMat6 = new int[]{10, 11, 12, 13, 14, 15};
+        long slabMask = 0x0000_0000_FFFF_FFFFL; // bottom half (qy in {0, 1})
         BlockStateDescriptorTable traitTable = new BlockStateDescriptorTable.Builder(2)
-                .set(1, staticTraitsMask, 3, 0, 1.0f, 1, 0, 0xFFFFFFFF, 1.0f, 0.7f)
+                .set(1, staticTraitsMask, 14, 0, 0.5f, faceMat6, 0b000100, 0, 0xFFFFFFFF, 0.5f, 0.7f, slabMask)
                 .build();
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.BLOCK_ENTITY));
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.LIGHT_PERMEABLE));
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.FLUID_SOLID_OCCLUDES));
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.BLOCKS_MOTION));
         assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.EMISSIVE_RENDERING));
-        assertEquals(3, traitTable.lightEmission(1));
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.EMISSIVE_FIXTURE));
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.THIN_SHELL_CANDIDATE));
+        assertTrue(traitTable.hasFlag(1, BlockStateFlagBit.SOIL_SUPPORT));
+        assertFalse(traitTable.hasFlag(1, BlockStateFlagBit.AIR));
+        assertEquals(14, traitTable.lightEmission(1));
+        for (int d = 0; d < 6; d++) {
+            assertEquals(10 + d, traitTable.faceMat(1, d));
+        }
+        assertEquals(12, traitTable.lodProxyMaterialId(1)); // UP == dir 2
+        assertEquals(10, traitTable.sideProxyMaterialId(1)); // EAST == dir 0
+        assertEquals(0b000100, traitTable.faceTintMask6(1));
+        assertTrue(traitTable.isFaceTinted(1, dev.voxelc.core.layout.QuadDirection.UP));
+        assertFalse(traitTable.isFaceTinted(1, dev.voxelc.core.layout.QuadDirection.DOWN));
+        assertEquals(slabMask, traitTable.modelMask4x4x4(1));
+        assertEquals(0.5f, traitTable.modelAlphaX(1), 1e-5f);
+        assertEquals(1.0f, traitTable.modelAlphaY(1), 1e-5f);
+        assertEquals(0.5f, traitTable.modelAlphaZ(1), 1e-5f);
     }
 }

@@ -648,4 +648,61 @@ final class VclodV5CodecTest {
         assertEquals(0, westWalls,
                 "Internal -X shared ocean border between water super-nodes (-4..0 and 0..4) must stay culled");
     }
+
+    @Test
+    void volumetricSidecarDrivesPorterDuffRollupForInteriorCavernWallsAndSixCardinalMaterials() {
+        // Construct a single LOD 1 shift=0 section whose quads only show top/side crust, while its
+        // Epoch-4 VolumetricSidecar carries a 42% volFill solid floor/wall and an interior 1m river.
+        long[] solidMask = new long[8];
+        long[] fluidMask = new long[8];
+        long[] optMask = new long[8];
+        int[] optWords = new int[16];
+        int optIdx = 0;
+        // Occupy y=0 (solid rock volFill=0.45 at x=0..7, z=0..3) and y=0 river (z=4, x=0..3).
+        for (int cz = 0; cz < 4; cz++) {
+            for (int cx = 0; cx < 2; cx++) {
+                int bitPos = (cz << 3) | cx;
+                solidMask[0] |= 1L << bitPos;
+                optMask[0] |= 1L << bitPos;
+                optWords[optIdx++] = VolumetricSidecar.packCellOpticalWord4B(
+                        15, 7, 15, VolumetricSidecar.quantizeUnit4(0.45f), 0, 0, VolumetricSidecar.ROLE_SOLID);
+            }
+        }
+        for (int cx = 0; cx < 4; cx++) {
+            int bitPos = (4 << 3) | cx;
+            fluidMask[0] |= 1L << bitPos;
+            optMask[0] |= 1L << bitPos;
+            optWords[optIdx++] = VolumetricSidecar.packCellOpticalWord4B(
+                    12, 12, 12, 12, 0, 0, VolumetricSidecar.ROLE_FLUID);
+        }
+        byte[] sidecar = VolumetricSidecar.encode(new VolumetricSidecar.SectionSidecar(
+                solidMask, fluidMask, solidMask[0] | fluidMask[0], 0L,
+                optMask, Arrays.copyOf(optWords, optIdx), false));
+        // Empty Stream-0 quads (simulating interior geometry carried by sidecar masks) + 1 fallback solid quad.
+        QuadData eastWall = new QuadData(1, 0, 0, 1, 1, QuadDirection.EAST, 3, 3, 3, 3, false, 15, false, 0, false, 0);
+        VclodV5Codec.PageNodeEntry lod1Node = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 4, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 64, (short) 79,
+                new int[]{eastWall.packWord0(), eastWall.packWord1()}, new int[0],
+                new int[]{0xFFFFFFFF, 0xFF3F76E4}, sidecar);
+
+        List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(List.of(lod1Node), 2);
+        assertEquals(1, lod2.size());
+        VclodV5Codec.PageNodeEntry n2 = lod2.get(0);
+        boolean sawFloorUp = false;
+        boolean sawWaterUp = false;
+        int[] vq = n2.packedVoxelQuads();
+        for (int i = 0; i + 1 < vq.length; i += 2) {
+            QuadData q = QuadData.unpack(vq[i], vq[i + 1]);
+            if (q.direction() == QuadDirection.UP) {
+                if (q.centerOccluded()) {
+                    sawWaterUp = true;
+                } else {
+                    sawFloorUp = true;
+                }
+            }
+        }
+        assertTrue(sawFloorUp, "Sidecar solidCellMask512 (volFill=0.45) must survive volumetric PorterDuff LOD 2 rollup");
+        assertTrue(sawWaterUp, "Sidecar fluidMask512 exposed river must survive volumetric PorterDuff LOD 2 rollup");
+    }
 }

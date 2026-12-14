@@ -60,7 +60,7 @@
   - Add failing L0 tests verifying 6-cardinal directional material isolation (`±X, ±Y, ±Z` outermost-slice winners via `BlockStateDescriptorTable.faceMat6` / `faceTintMask6`) on thin directional roofs/walls/facades across `LOD 1`.
   - Migrate `MacroCellGridSoa`, `MacroCellAggregator`, and `MacroSectionMesher` from 2-channel `(topMat, sideMat)` to 6-cardinal `faceMat6` and delete legacy `(topMat, sideMat)` fields.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest`.
-- [ ] **Task: Wire Volumetric `PorterDuffPyramidRollup` (`GOAL-1`/`GOAL-2`) & Retire `foldStream0Octants2x2x2`**
+- [x] **Task: Wire Volumetric `PorterDuffPyramidRollup` (`GOAL-1`/`GOAL-2`) & Retire `foldStream0Octants2x2x2`**
   - Add failing L0 tests proving volumetric `PorterDuffPyramidRollup` (driven by Epoch-4 sidecar + 6-cardinal `faceMat[6]`) delivers grounded `GOAL-1` crests/spires without floating border specks, `volFill >= 0.38..0.45` `GOAL-2` caves, exposed-top `preferFluid` `1 m` cave rivers, and portal-dead-end-only cave throttling.
   - Wire `PorterDuffPyramidRollup` across live flushes and `.mca` baking, replacing active callers `VclodV5Codec.java:532,:991` and deleting `foldStream0Octants2x2x2` atomically in the same commit.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest`.

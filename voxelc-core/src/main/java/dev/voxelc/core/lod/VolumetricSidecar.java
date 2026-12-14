@@ -418,6 +418,166 @@ public final class VolumetricSidecar {
         return out;
     }
 
+    /** Zero-allocation decode of {@code encoded} sidecar into caller-owned {@code long[8]} and {@code int[512]} scratch arrays. */
+    public static boolean decodeInto(
+            byte[] encoded, long[] outSolid8, long[] outFluid8, long[] outOptMask8, int[] outOptWords512) {
+        if (encoded == null || encoded.length < 1 + 64 + 16) {
+            return false;
+        }
+        int flags = encoded[0] & 0xFF;
+        boolean hasFluid = (flags & FLAG_HAS_FLUID_MASK) != 0;
+        boolean compact2B = (flags & FLAG_COMPACT_2B) != 0;
+        boolean hasOptical = (flags & FLAG_HAS_OPTICAL_WORDS) != 0;
+        int pos = 1;
+        int needed = pos + 64 + (hasFluid ? 64 : 0) + 16;
+        if (encoded.length < needed) {
+            return false;
+        }
+        for (int cy = 0; cy < 8; cy++) {
+            outSolid8[cy] = getLongLE(encoded, pos);
+            pos += 8;
+        }
+        if (hasFluid) {
+            for (int cy = 0; cy < 8; cy++) {
+                outFluid8[cy] = getLongLE(encoded, pos);
+                pos += 8;
+            }
+        } else {
+            Arrays.fill(outFluid8, 0L);
+        }
+        pos += 16; // topOccupied64 + topFull64
+        if (!hasOptical) {
+            Arrays.fill(outOptMask8, 0L);
+            return true;
+        }
+        if (encoded.length < pos + 64) {
+            return false;
+        }
+        int wordCount = 0;
+        for (int cy = 0; cy < 8; cy++) {
+            long m = getLongLE(encoded, pos);
+            outOptMask8[cy] = m;
+            wordCount += Long.bitCount(m);
+            pos += 8;
+        }
+        int stride = compact2B ? 2 : 4;
+        if (encoded.length < pos + wordCount * stride) {
+            return false;
+        }
+        int limit = Math.min(wordCount, outOptWords512.length);
+        for (int i = 0; i < limit; i++) {
+            if (compact2B) {
+                short w2 = (short) ((encoded[pos] & 0xFF) | ((encoded[pos + 1] & 0xFF) << 8));
+                outOptWords512[i] = expandCompact2B(w2);
+            } else {
+                outOptWords512[i] = (encoded[pos] & 0xFF)
+                        | ((encoded[pos + 1] & 0xFF) << 8)
+                        | ((encoded[pos + 2] & 0xFF) << 16)
+                        | ((encoded[pos + 3] & 0xFF) << 24);
+            }
+            pos += stride;
+        }
+        return true;
+    }
+
+    /** Downsamples a {@code 16×16×16} rolled-up grid into an {@code 8×8×8} in-RAM volumetric summary for {@code LOD 2->3->4}. */
+    public static byte[] extractFromParentGridSummary(MacroCellAggregator.MacroCellGridSoa grid) {
+        if (grid == null || grid.cellsPerAxis != 16) {
+            return EMPTY_BYTES;
+        }
+        long[] solidMask = new long[8];
+        long[] fluidMask = null;
+        long[] optMask = null;
+        int[] tempWords = SCRATCH_TEMP_WORDS.get();
+        int optCount = 0;
+        long topOcc64 = 0L;
+        long topFull64 = 0L;
+        for (int py = 0; py < 8; py++) {
+            for (int pz = 0; pz < 8; pz++) {
+                for (int px = 0; px < 8; px++) {
+                    boolean anySolid = false;
+                    boolean anyFluid = false;
+                    float maxAx = 0f, maxAy = 0f, maxAz = 0f, maxSv = 0f;
+                    float fillSum = 0f;
+                    int maxEmit = 0, bestRole = ROLE_SOLID, count = 0;
+                    for (int dy = 0; dy < 2; dy++) {
+                        for (int dz = 0; dz < 2; dz++) {
+                            for (int dx = 0; dx < 2; dx++) {
+                                int ci = grid.index((px << 1) | dx, (py << 1) | dy, (pz << 1) | dz);
+                                int e = grid.emittedLight(ci);
+                                if (e > maxEmit) maxEmit = e;
+                                if (!grid.isSolid(ci) && !grid.isFluid(ci)) {
+                                    continue;
+                                }
+                                count++;
+                                anySolid |= grid.isSolid(ci);
+                                anyFluid |= grid.isFluid(ci);
+                                maxAx = Math.max(maxAx, grid.alphaX[ci]);
+                                maxAy = Math.max(maxAy, grid.alphaY[ci]);
+                                maxAz = Math.max(maxAz, grid.alphaZ[ci]);
+                                fillSum += grid.volumeFill[ci];
+                                maxSv = Math.max(maxSv, grid.skyVis[ci]);
+                                int r = roleFromFlags(grid.flags[ci], e);
+                                if (r > bestRole) bestRole = r;
+                            }
+                        }
+                    }
+                    if (!anySolid && !anyFluid && maxEmit < 4) {
+                        continue;
+                    }
+                    int bitPos = (pz << 3) | px;
+                    long bit = 1L << bitPos;
+                    if (anySolid) solidMask[py] |= bit;
+                    if (anyFluid) {
+                        if (fluidMask == null) fluidMask = new long[8];
+                        fluidMask[py] |= bit;
+                    }
+                    topOcc64 |= bit;
+                    int fill4 = quantizeUnit4(fillSum * 0.125f);
+                    int word = packCellOpticalWord4B(quantizeUnit4(maxAx), quantizeUnit4(maxAy),
+                            quantizeUnit4(maxAz), fill4, maxEmit,
+                            Math.max(maxEmit, Math.min(15, Math.round((1.0f - maxSv) * 4.0f))), bestRole);
+                    if (word != DEFAULT_FULL_SOLID_WORD || count < 8) {
+                        if (optMask == null) optMask = new long[8];
+                        optMask[py] |= bit;
+                        tempWords[optCount++] = word;
+                    }
+                }
+            }
+        }
+        if (topOcc64 == 0L) {
+            return EMPTY_BYTES;
+        }
+        return encode(new SectionSidecar(
+                solidMask,
+                fluidMask != null ? fluidMask : EMPTY_LONGS,
+                topOcc64, topFull64,
+                optMask != null ? optMask : EMPTY_LONGS,
+                optCount > 0 ? Arrays.copyOf(tempWords, optCount) : EMPTY_INTS,
+                false));
+    }
+
+    private static int roleFromFlags(short f, int emit) {
+        if (emit >= 4) return ROLE_EMISSIVE;
+        if ((f & MacroCellAggregator.FLAG_FLUID) != 0) return ROLE_FLUID;
+        if ((f & MacroCellAggregator.FLAG_GLASS) != 0) return ROLE_GLASS;
+        if ((f & MacroCellAggregator.FLAG_CANOPY) != 0) return ROLE_CANOPY;
+        if ((f & MacroCellAggregator.FLAG_STRUCTURE) != 0) return ROLE_STRUCTURE;
+        if ((f & MacroCellAggregator.FLAG_FLORA_SPLATTED) != 0) return ROLE_FLORA;
+        return ROLE_SOLID;
+    }
+
+    private static long getLongLE(byte[] b, int off) {
+        return (b[off] & 0xFFL)
+                | ((b[off + 1] & 0xFFL) << 8)
+                | ((b[off + 2] & 0xFFL) << 16)
+                | ((b[off + 3] & 0xFFL) << 24)
+                | ((b[off + 4] & 0xFFL) << 32)
+                | ((b[off + 5] & 0xFFL) << 40)
+                | ((b[off + 6] & 0xFFL) << 48)
+                | ((b[off + 7] & 0xFFL) << 56);
+    }
+
     /** Equality helper preserving bit-exactness across RAM deduplication. */
     public static boolean contentEquals(byte[] a, byte[] b) {
         if (a == b) {

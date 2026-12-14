@@ -445,7 +445,7 @@ public final class WorldStreamingScheduler {
         pollOutOfFrustumPenalty = pollFastRotating ? 25_000_000L : 8_000_000L;
         int camColTopSy = residency.columnTopSectionY(camSecX, camSecZ);
         pollCameraOnOrAboveSurface = camColTopSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
-                || camSecY >= camColTopSy - 2;
+                || camSecY >= camColTopSy - 1;
 
         int dirtyScanBudget = Math.clamp(residency.dirtyCount(), 640, 4096);
         residency.forEachDirtyBounded(dirtyScanBudget, pollVisitor);

@@ -469,4 +469,32 @@ final class WorldStreamingAndSnapshotTest {
         assertEquals(nearKey, keys[0],
                 "Adaptive dirty scan (>640 when dirtyCount is large) must find near-camera sections in a single poll");
     }
+
+    @Test
+    void cameraSubterraneanNeverGatedBySurfaceCapWhenJustInsideTwoSectionRoofBand() {
+        WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
+        float[] ringRadii = {96f, 192f, 384f, 768f};
+        scheduler.setColumnTopSectionY(0, 0, 10);
+        scheduler.setColumnTopSectionY(6, 0, 10);
+        // Camera at camSecY=8 (strictly < topSy - 1 = 9 -> cameraSubterranean == true).
+        scheduler.updateCamera(0.0, 8 * 16.0 + 4.0, 0.0, 0.05, ringRadii);
+        long pendingTop = PackedNodeKey.packLod0(6, 10, 0);
+        long caveSec = PackedNodeKey.packLod0(6, 3, 0);
+        scheduler.onSectionDirty(6, 10, 0, WorldSectionResidencyTable.DIRTY_GEO);
+        scheduler.onSectionDirty(6, 3, 0, WorldSectionResidencyTable.DIRTY_GEO);
+
+        long[] keys = new long[4];
+        byte[] lods = new byte[4];
+        int[] flags = new int[4];
+        long[] gens = new long[4];
+        int n = scheduler.pollNextBatch(4, keys, lods, flags, gens);
+        boolean sawCave = false;
+        for (int i = 0; i < n; i++) {
+            if (keys[i] == caveSec) {
+                sawCave = true;
+            }
+        }
+        assertTrue(sawCave,
+                "Subterranean camera (camSecY=8 < topSy-1) must not stall caves behind surface cap (seen " + pendingTop + ")");
+    }
 }

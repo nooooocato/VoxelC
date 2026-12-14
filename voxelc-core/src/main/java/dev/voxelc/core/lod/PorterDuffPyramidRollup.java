@@ -23,6 +23,8 @@ public final class PorterDuffPyramidRollup {
     public static final float STRUCTURE_SURVIVAL_FLOOR = 0.12f;
     /** Minimum isolated non-structure/non-boundary/non-emissive dust-speck volume fill floor. */
     public static final float DUST_SPECK_FLOOR = 0.06f;
+    /** Minimum volumetric solid fill preserving cavern walls/ceilings without sealing tunnels ({@code GOAL-2}). */
+    public static final float CAVITY_SOLID_FILL_FLOOR = 0.40f;
 
     private static final int VOTE_NORMAL = 2;
     private static final int VOTE_STRUCTURE = 5; // exact 2.5x boost over normal terrain
@@ -60,8 +62,7 @@ public final class PorterDuffPyramidRollup {
                     }
                     int dstIdx = out.index(px, py, pz);
                     foldOctantChildren(child, childIndices, clampedLod, parentCellDim, out, dstIdx);
-                    if (out.isSolid(dstIdx) && !out.isFluid(dstIdx) && !out.isGlass(dstIdx)
-                            && out.opacity[dstIdx] >= 0.99f && out.topDrop4(dstIdx) == 0) {
+                    if (isOpaqueMacroCell(out, dstIdx)) {
                         opaqueCells[dstIdx] = true;
                     }
                 }
@@ -69,6 +70,47 @@ public final class PorterDuffPyramidRollup {
         }
         out.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(pn, opaqueCells);
         return out;
+    }
+
+    /** Returns {@code true} iff rolled macro cell {@code dstIdx} genuinely seals visibility portals. */
+    public static boolean isOpaqueMacroCell(MacroCellAggregator.MacroCellGridSoa grid, int idx) {
+        return grid.isSolid(idx) && !grid.isFluid(idx) && !grid.isGlass(idx)
+                && grid.opacity[idx] >= 0.99f && grid.volumeFill[idx] >= 0.85f && grid.topDrop4(idx) == 0;
+    }
+
+    /**
+     * Rolls up an {@code N^3} child {@link MacroCellAggregator.MacroCellGridSoa} ({@code N ∈ {8, 16}})
+     * by {@code 2×2×2} into a pre-allocated {@code 16^3} parent {@code out} at offset
+     * {@code (dstOffX, dstOffY, dstOffZ)}, marking full opaque cells into {@code outOpaqueCells}.
+     */
+    public static void rollupIntoParentSubGrid(
+            MacroCellAggregator.MacroCellGridSoa child,
+            int targetLod,
+            MacroCellAggregator.MacroCellGridSoa out,
+            int dstOffX,
+            int dstOffY,
+            int dstOffZ,
+            boolean[] outOpaqueCells) {
+        int cn = child.cellsPerAxis;
+        int half = cn >>> 1;
+        int clampedLod = Math.clamp(targetLod, 2, 4);
+        int parentCellDim = out.cellDim;
+        int[] idx8 = new int[8];
+        for (int py = 0; py < half; py++) {
+            for (int pz = 0; pz < half; pz++) {
+                for (int px = 0; px < half; px++) {
+                    for (int oct = 0; oct < 8; oct++) {
+                        idx8[oct] = child.index((px << 1) | (oct & 1), (py << 1) | ((oct >>> 2) & 1),
+                                (pz << 1) | ((oct >>> 1) & 1));
+                    }
+                    int dstIdx = out.index(dstOffX + px, dstOffY + py, dstOffZ + pz);
+                    foldOctantChildren(child, idx8, clampedLod, parentCellDim, out, dstIdx);
+                    if (outOpaqueCells != null && isOpaqueMacroCell(out, dstIdx)) {
+                        outOpaqueCells[dstIdx] = true;
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -116,8 +158,7 @@ public final class PorterDuffPyramidRollup {
                         }
                         int dstIdx = out.index(baseX + lx, baseY + ly, baseZ + lz);
                         foldOctantChildren(src, idx8, clampedLod, parentCellDim, out, dstIdx);
-                        if (out.isSolid(dstIdx) && !out.isFluid(dstIdx) && !out.isGlass(dstIdx)
-                                && out.opacity[dstIdx] >= 0.99f && out.topDrop4(dstIdx) == 0) {
+                        if (isOpaqueMacroCell(out, dstIdx)) {
                             opaqueCells[dstIdx] = true;
                         }
                     }
@@ -151,11 +192,14 @@ public final class PorterDuffPyramidRollup {
 
         int maxEmit = 0;
         int maxSkylineY = -1;
+        int solidMaxTopY = -1;
+        int fluidMaxTopY = -1;
         int solidChildren = 0;
         int structureChildren = 0;
         int glassChildren = 0;
         int canopyChildren = 0;
         int fluidChildren = 0;
+        int exposedFluidChildren = 0;
         int boundaryAnchored = 0;
         int maxWaterTopSky = 0;
         float volFillSum = 0.0f;
@@ -167,7 +211,7 @@ public final class PorterDuffPyramidRollup {
             if (emit >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD && emit > maxEmit) {
                 maxEmit = emit;
             }
-            if (!src.isSolid(ci)) {
+            if (!src.isSolid(ci) && !src.isFluid(ci)) {
                 continue;
             }
             solidChildren++;
@@ -190,10 +234,25 @@ public final class PorterDuffPyramidRollup {
             }
             if (src.isFluid(ci)) {
                 fluidChildren++;
+                if (childTopY > fluidMaxTopY) {
+                    fluidMaxTopY = childTopY;
+                }
+                if (src.hasExposedWaterTop(ci) || src.isFluidInset(ci)) {
+                    exposedFluidChildren++;
+                }
                 maxWaterTopSky = Math.max(maxWaterTopSky, src.exposedWaterTopSky(ci));
+            } else if (childTopY > solidMaxTopY) {
+                solidMaxTopY = childTopY;
             }
             if (src.hasBoundarySolidAnchor(ci)) {
                 boundaryAnchored++;
+            }
+        }
+        boolean hasGroundedColumn = false;
+        for (int col = 0; col < 4; col++) {
+            if (src.isSolid(idx8[col]) && src.isSolid(idx8[col | 4])) {
+                hasGroundedColumn = true;
+                break;
             }
         }
 
@@ -203,40 +262,45 @@ public final class PorterDuffPyramidRollup {
                 : 0.0f;
         float tau = MacroVoxelDownsampler.canopyThresholdForLod(targetLod);
 
+        boolean groundedAnchor = boundaryAnchored > 0
+                && (hasGroundedColumn || solidChildren >= 2 || maxDirAlpha >= 0.25f || avgVolFill >= CAVITY_SOLID_FILL_FLOOR);
         boolean hasStructure = (structureChildren > 0 || glassChildren > 0) && maxDirAlpha >= STRUCTURE_SURVIVAL_FLOOR;
         boolean hasCanopy = canopyChildren > 0 && canopySurvival >= tau;
-        boolean hasFluid = fluidChildren > 0 && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f);
-        boolean hasTerrain = solidChildren > 0 && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f || boundaryAnchored > 0);
+        boolean hasFluid = fluidChildren > 0 && (maxDirAlpha >= 0.25f || avgVolFill >= 0.25f || exposedFluidChildren > 0);
+        boolean hasTerrain = solidChildren > 0
+                && (avgVolFill >= CAVITY_SOLID_FILL_FLOOR || maxDirAlpha >= 0.25f || hasGroundedColumn || groundedAnchor);
         boolean isEmissiveOnly = maxEmit >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD;
 
-        // Dust-speck suppression: prune isolated non-boundary/non-structure/non-emissive specks (fill < 0.06).
-        if (!hasStructure && !hasCanopy && !hasFluid && !isEmissiveOnly
-                && boundaryAnchored == 0 && avgVolFill < DUST_SPECK_FLOOR && maxDirAlpha < STRUCTURE_SURVIVAL_FLOOR) {
+        // Prune isolated non-grounded specks (including isolated floating chunk-border specks) cleanly.
+        if (!hasStructure && !hasCanopy && !hasFluid && !isEmissiveOnly && !hasGroundedColumn
+                && !groundedAnchor && avgVolFill < DUST_SPECK_FLOOR && maxDirAlpha < STRUCTURE_SURVIVAL_FLOOR) {
             return;
         }
         if (!hasStructure && !hasCanopy && !hasFluid && !hasTerrain) {
             if (isEmissiveOnly) {
                 int bestEmissiveIdx = pickBestChild(src, idx8, false, false, false, true);
                 if (bestEmissiveIdx >= 0) {
-                    writeRolledCell(src, bestEmissiveIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
+                    writeRolledCell(src, idx8, bestEmissiveIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
                             alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
-                            false, false, false, boundaryAnchored > 0, out, dstIdx);
+                            false, false, false, groundedAnchor, out, dstIdx);
                 }
             }
             return;
         }
 
+        boolean preferFluid = hasFluid && fluidMaxTopY >= solidMaxTopY
+                && (exposedFluidChildren > 0 || fluidChildren >= solidChildren - fluidChildren);
         int winnerIdx = pickBestChild(src, idx8, hasStructure, hasCanopy && !hasStructure && !hasTerrain,
-                hasFluid && fluidChildren >= solidChildren - fluidChildren, false);
+                preferFluid, false);
         if (winnerIdx < 0) {
             return;
         }
         boolean winnerCanopy = src.isCanopy(winnerIdx);
         boolean winnerStructure = src.isStructure(winnerIdx) || src.isGlass(winnerIdx);
         boolean winnerGlass = src.isGlass(winnerIdx);
-        writeRolledCell(src, winnerIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
+        writeRolledCell(src, idx8, winnerIdx, parentCellDim, maxSkylineY, maxEmit, maxWaterTopSky,
                 alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
-                winnerCanopy, winnerStructure, winnerGlass, boundaryAnchored > 0, out, dstIdx);
+                winnerCanopy, winnerStructure, winnerGlass, groundedAnchor, out, dstIdx);
     }
 
     private static float computeAxisPorterDuff(
@@ -306,8 +370,18 @@ public final class PorterDuffPyramidRollup {
         return bestIdx;
     }
 
+    private static final int[] OUTER_OCTANT_MASK_6 = {
+            0b1010_1010, // +X: ox=1
+            0b0101_0101, // -X: ox=0
+            0b1111_0000, // +Y: oy=1
+            0b0000_1111, // -Y: oy=0
+            0b1100_1100, // +Z: oz=1
+            0b0011_0011  // -Z: oz=0
+    };
+
     private static void writeRolledCell(
             MacroCellAggregator.MacroCellGridSoa src,
+            int[] idx8,
             int winnerIdx,
             int parentCellDim,
             int maxSkylineY,
@@ -337,6 +411,7 @@ public final class PorterDuffPyramidRollup {
         int drop4 = QuadData.packScaledTopDrop4(dropBlocks, parentCellDim);
         float op = Math.clamp(Math.max(Math.max(alphaX, alphaZ), alphaY), 0.15f, 1.0f);
         out.copyMaterialsFrom(src, winnerIdx, dstIdx);
+        electOuterCardinalMaterials(src, idx8, src.isFluid(winnerIdx), out, dstIdx);
         out.setCellMetrics(
                 dstIdx, flags,
                 src.topArgb[winnerIdx], src.sideArgb[winnerIdx], src.volumeAlbedo[winnerIdx],
@@ -344,5 +419,33 @@ public final class PorterDuffPyramidRollup {
                 drop4, maxWaterTopSky, op, src.skyVis[winnerIdx],
                 src.fluidAlphaNorm[winnerIdx], src.fluidLumaNorm[winnerIdx],
                 alphaX, alphaY, alphaZ, avgVolFill, rolledSigma);
+    }
+
+    private static void electOuterCardinalMaterials(
+            MacroCellAggregator.MacroCellGridSoa src, int[] idx8, boolean winnerFluid,
+            MacroCellAggregator.MacroCellGridSoa out, int dstIdx) {
+        for (int d = 0; d < 6; d++) {
+            int mask = OUTER_OCTANT_MASK_6[d];
+            int bestCi = -1;
+            int bestWeight = -1;
+            for (int oct = 0; oct < 8; oct++) {
+                if ((mask & (1 << oct)) == 0) {
+                    continue;
+                }
+                int ci = idx8[oct];
+                if (!src.isSolid(ci) || src.isFluid(ci) != winnerFluid || src.faceMat(ci, d) == 0) {
+                    continue;
+                }
+                int w = (src.isStructure(ci) || src.isGlass(ci)) ? VOTE_STRUCTURE : VOTE_NORMAL;
+                if (w > bestWeight) {
+                    bestWeight = w;
+                    bestCi = ci;
+                }
+            }
+            if (bestCi >= 0) {
+                out.setFaceMat(dstIdx, d, src.faceMat(bestCi, d));
+                out.setFaceTinted(dstIdx, d, src.isFaceTinted(bestCi, d));
+            }
+        }
     }
 }

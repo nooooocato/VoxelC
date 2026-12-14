@@ -292,4 +292,80 @@ final class AntiBaldnessRollupTest {
         assertEquals(15, l4.emittedLight(0), "Lantern emit=15 (>= 8) must propagate via pure MAX to LOD 4");
         assertEquals(15, l4.maxEmittedLight);
     }
+
+    @Test
+    void goal1GroundedSpirePrunesFloatingBorderSpecksAndGoal2CaveVolFillPreferFluid() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(16);
+        b.set(STONE, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(), 0, 0, 1.0f, 10, 0, 0xFF7A7A7A, 0f, 0f);
+        int waterId = 11;
+        b.set(waterId, BlockStateFlagBit.FLUID.mask() | BlockStateFlagBit.TRANSLUCENT.mask()
+                | BlockStateFlagBit.BIOME_TINTED.mask(), 0, 0, 0.74f, 41, 41, 0, 0xFF3F76E4, 0f, 0f);
+        BlockStateDescriptorTable desc = b.build();
+
+        // 1. GOAL-1: Isolated 1x1x1 floating stone speck touching section boundary (x=0, y=10, z=8)
+        // must survive CE-1 at LOD 1 (watertight near seam) yet NEVER inflate into a 16m cube at LOD 4,
+        // whereas a grounded 1x1 vertical spire (y=0..15) MUST survive through LOD 4.
+        int[] floatingSpeck = new int[4096];
+        floatingSpeck[(10 << 8) | (8 << 4)] = STONE;
+        VoxelSectionSnapshot speckSnap = buildSnapshot(0, 4, 0, floatingSpeck);
+        MacroCellAggregator.MacroCellGridSoa speckL1 = MacroCellAggregator.buildGridSoaIntoScratch(
+                speckSnap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        assertTrue(speckL1.isSolid(speckL1.index(0, 5, 4)), "Boundary speck keeps CE-1 LOD 1 seam");
+        MacroCellAggregator.MacroCellGridSoa speckL2 = PorterDuffPyramidRollup.rollup2x2x2(speckL1, 2);
+        MacroCellAggregator.MacroCellGridSoa speckL3 = PorterDuffPyramidRollup.rollup2x2x2(speckL2, 3);
+        MacroCellAggregator.MacroCellGridSoa speckL4 = PorterDuffPyramidRollup.rollup2x2x2(speckL3, 4);
+        assertFalse(speckL4.isSolid(0),
+                "Isolated floating chunk-border speck must NOT promote into a 16m LOD 4 cube");
+
+        int[] spireBlocks = new int[4096];
+        for (int y = 0; y < 16; y++) {
+            spireBlocks[(y << 8) | (8 << 4) | 8] = STONE;
+        }
+        VoxelSectionSnapshot spireSnap = buildSnapshot(0, 4, 0, spireBlocks);
+        MacroCellAggregator.MacroCellGridSoa spireL1 = MacroCellAggregator.buildGridSoaIntoScratch(
+                spireSnap, 1, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        MacroCellAggregator.MacroCellGridSoa spireL2 = PorterDuffPyramidRollup.rollup2x2x2(spireL1, 2);
+        MacroCellAggregator.MacroCellGridSoa spireL3 = PorterDuffPyramidRollup.rollup2x2x2(spireL2, 3);
+        MacroCellAggregator.MacroCellGridSoa spireL4 = PorterDuffPyramidRollup.rollup2x2x2(spireL3, 4);
+        assertTrue(spireL4.isSolid(0), "Grounded vertical stone spire must survive PorterDuff rollup to LOD 4");
+
+        // 2. GOAL-2: Subterranean cavern with 42% wall fill (~0.42 >= 0.38..0.45) preserves walls without sealing
+        // open portal visibility (visibilityMask != NONE_VISIBLE when interior cavity remains open).
+        MacroCellAggregator.MacroCellGridSoa caveChild = new MacroCellAggregator.MacroCellGridSoa(512);
+        caveChild.reset(1, 8, 2);
+        for (int my = 0; my < 8; my++) {
+            for (int mz = 0; mz < 8; mz++) {
+                for (int mx = 0; mx < 8; mx++) {
+                    if (my == 0 || my == 7 || (mx == 0 && mz < 4)) {
+                        int ci = caveChild.index(mx, my, mz);
+                        caveChild.setUniformMats(ci, 10, 10, 0);
+                        float fill = (my == 0 || my == 7) ? 0.42f : 0.30f;
+                        caveChild.setCellMetrics(ci, MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_TERRAIN_SOLID,
+                                0xFFFFFFFF, 0xFFFFFFFF, 0xFF7A7A7A, 3, 0, 0, 0,
+                                1.0f, 0.2f, 0f, 0f, 1.0f, 1.0f, 1.0f, fill, 0.0f);
+                    }
+                }
+            }
+        }
+        MacroCellAggregator.MacroCellGridSoa caveParent = PorterDuffPyramidRollup.rollup2x2x2(caveChild, 2);
+        assertTrue(caveParent.isSolid(caveParent.index(0, 0, 0)), "Cavern floor with volFill=0.42 must survive");
+        assertTrue(caveParent.visibilityMask != dev.voxelc.core.visibility.SectionVisibilityBuilder.NONE_VISIBLE,
+                "Cavern with partial volFill=0.42 rock must NOT falsely seal visibilityMask portals");
+
+        // 3. GOAL-2: Exposed-top preferFluid (fluidExposedToAir >= n) preserves 1m subterranean rivers in 2m & 4m cells
+        // even when surrounded by a wider stone floor (solidFillCount > fluid.samples).
+        for (int lod : new int[]{1, 2}) {
+            int n = 1 << lod;
+            int[] riverCell = new int[n * n * n];
+            for (int x = 0; x < n; x++) {
+                for (int z = 0; z < n; z++) {
+                    riverCell[z * n + x] = (z == 0) ? waterId : STONE; // y=0: n river blocks, n*(n-1) stone floor
+                }
+            }
+            MacroVoxelDownsampler.MacroCell river = MacroCellAggregator.downsampleCell(
+                    riverCell, null, n, lod, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+            assertTrue(river.isFluid(), "Exposed-top 1m cave river (fluidExposedToAir=" + n
+                    + ") must win preferFluid at LOD " + lod + " despite stone floor");
+        }
+    }
 }

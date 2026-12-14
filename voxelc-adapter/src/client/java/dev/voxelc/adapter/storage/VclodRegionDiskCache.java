@@ -870,6 +870,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_URGENT);
     }
 
+    /** Queues a deduplicated off-thread parent rollup repair when persisted LOD 1 lacks covering LOD 2 nodes. */
+    public boolean requestAsyncParentRollupRepair(int pageX, int pageZ) {
+        return pageFlusher.requestAsyncParentRollupRepair(this.activeScope, pageX, pageZ);
+    }
+
     /** Queues a speculative out-of-horizon corridor prefetch super-node load ({@link VclodAsyncIoWorker#BAND_SPECULATIVE_PREFETCH}). */
     public boolean requestAsyncSuperNodePagePrefetch(int lodLevel, int pageX, int pageZ) {
         if (ioWorker.queuedReadCount() >= VclodAsyncIoWorker.MAX_QUEUED_READS / 2) {

@@ -422,8 +422,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         lastPendingNearTileCount = countPendingNearTiles(camX, camZ, r1 * r1, clampedMaxLod, diskCache)
                 + countPendingOverdueLod1Coarsens(
-                        camX, camZ, r1, clampedMaxLod,
-                        liveChunkPredicate, diskCache, activeZoom);
+                        camX, camZ, r1, clampedMaxLod, liveChunkPredicate, diskCache, activeZoom);
         nearPendingWork = lastPendingNearTileCount > 0;
         lastObservedSuperNodeEvictionVersion = arena.superNodeEvictionVersion();
         return stepTransitions;
@@ -1147,6 +1146,13 @@ public final class RadialHorizonQuadtreeStreamer {
 
         // Coverage Conservation Invariant: never wipe resident finer terrain into an empty hole when the
         // on-disk parent super-node page is stale/partial or lacks any resident child quadrant's rolled-up geometry.
+        if (tile.state == TileState.RESIDENT_LOD1
+                && retireKeys.length > 0
+                && parentPayloads.isEmpty()
+                && QuadtreeCutSetSolver.hasAllResidentChildQuadrantsRolledUp(tile, diskState(diskCache))
+                && diskCache.requestAsyncParentRollupRepair(tile.pageX, tile.pageZ)) {
+            return -2L;
+        }
         if (retireKeys.length > 0 && (parentPayloads.isEmpty()
                 || !QuadtreeCutSetSolver.hasAllResidentChildQuadrantsRolledUp(tile, diskState(diskCache)))) {
             return -1L;

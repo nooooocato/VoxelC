@@ -258,6 +258,7 @@ public final class PyramidPageRecord {
             qd.dirtyLodMask |= 1 << Math.clamp(entry.lodLevel() & 0xFF, 1, 4);
             ramQuadrantMask |= bit;
             dirtyQuadrantMask |= bit;
+            rollupBackfillAttempted = false;
             ramMutationSeq++;
             return Integer.bitCount(dirtyQuadrantMask);
         }

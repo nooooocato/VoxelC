@@ -1112,7 +1112,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 }
                 int px = VclodQuadrantFraming.pageXFromUnitKey(pageKey);
                 int pz = VclodQuadrantFraming.pageZFromUnitKey(pageKey);
-                if (!isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(2, px, pz)))
+                PageLocation loc2 = directory.get(VclodV5Codec.packPageKey(2, px, pz));
+                if (!isCurrentEpochLocation(loc2)
+                        || isLocationNewerThan(loc, loc2)
                         || !isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(3, px, pz)))
                         || !isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(4, px, pz)))) {
                     missing.add(VclodRegionDiskCache.packRegionKey(px, pz));
@@ -1125,6 +1127,14 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             }
             return out;
         }
+    }
+
+    private static boolean isLocationNewerThan(PageLocation candidate, PageLocation baseline) {
+        if (candidate == null || baseline == null || candidate.segment == null || baseline.segment == null) {
+            return false;
+        }
+        int segCmp = Integer.compare(candidate.segment.segmentId, baseline.segment.segmentId);
+        return segCmp != 0 ? segCmp > 0 : candidate.recordOffset > baseline.recordOffset;
     }
 
     /** Returns the IO-thread's reusable off-heap decoded page view (valid until the next load call). */
@@ -1269,6 +1279,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     toCopy.add(new LiveCopyRef(pageKey, loc));
                 }
             });
+            // Preserve chronological write order so parent/child freshness survives segment compaction.
+            toCopy.sort(java.util.Comparator.comparingInt((LiveCopyRef r) -> r.loc().segment.segmentId)
+                    .thenComparingLong(r -> r.loc().recordOffset));
             if (activeWriteSegment != null && candidateSet.containsKey(activeWriteSegment)) {
                 activeWriteSegment = null;
             }

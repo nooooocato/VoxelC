@@ -112,6 +112,39 @@ final class VclodPyramidPageFlusher {
         enqueueNextParentRollupBackfill(scope, store, missingPages, 0);
     }
 
+    /** Queues one deduplicated off-thread parent rollup repair when loaded LOD 2 misses persisted LOD 1 tiles. */
+    boolean requestAsyncParentRollupRepair(VclodRegionScopeState scope, int pageX, int pageZ) {
+        if (closing.get() || scope == null) {
+            return false;
+        }
+        VclodPyramidDiskStore store = scope.pyramidStore;
+        if (store == null || !store.hasAnyLod1QuadrantInPage(pageX, pageZ)) {
+            return false;
+        }
+        PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
+        synchronized (page.stateLock) {
+            if (page.rollupBackfillPending || page.rollupBackfillAttempted
+                    || page.flushInFlight.get() || page.isAnyDirty()) {
+                return false;
+            }
+            page.rollupBackfillPending = true;
+        }
+        if (!ioWorker.submitFlush(() -> {
+            try {
+                if (!closing.get() && scope.pyramidStore == store) {
+                    rollupMissingParentsForPageOnIoThread(scope, store, page);
+                    page.rollupBackfillAttempted = true;
+                }
+            } finally {
+                page.rollupBackfillPending = false;
+            }
+        })) {
+            page.rollupBackfillPending = false;
+            return false;
+        }
+        return true;
+    }
+
     private void enqueueNextParentRollupBackfill(
             VclodRegionScopeState scope, VclodPyramidDiskStore store, long[] missingPages, int index) {
         if (closing.get() || index >= missingPages.length || scope.pyramidStore != store) {

@@ -162,4 +162,29 @@ final class VclodPyramidDiskStoreHardeningTest {
             assertTrue(reopened.offHeapScratch().macroCardBuffer().remaining() >= MacroCard16.BYTE_SIZE);
         }
     }
+
+    @Test
+    void lod1WrittenAfterParentSurvivesCompactionAndFlagsMissingRollup(@TempDir Path tempDir) throws Exception {
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(tempDir, 256 * 1024L, 3, 0xAAAAL)) {
+            assertEquals(4, store.seedLod1PageAndRollupParentsUnbounded(
+                    0, 0, sampleLod1Nodes(0, 0), VclodCodec.IDENTITY_KEY_LOOKUP, () -> false));
+            assertEquals(0, store.findLod1PagesMissingParentRollup().length);
+
+            // Simulate lod1OnlyExitMode flushing quadrant (1, 0) without updating existing (2..4, 0, 0).
+            List<VclodV5Codec.PageNodeEntry> eastNodes = List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.packLod0(8, 4, 0),
+                    (byte) 1, (byte) 0xFF, (byte) 0xF0, (short) 0x3F,
+                    (short) 64, (short) 79,
+                    new int[]{0x01010101, 0x02020202},
+                    new int[]{1, 2, 3, 4},
+                    new int[]{0xFF112233},
+                    new byte[0]));
+            store.writeLod1QuadrantUnbounded(1, 0, eastNodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+            store.compactIfFragmented(true);
+
+            long[] stale = store.findLod1PagesMissingParentRollup();
+            assertEquals(1, stale.length, "Stale page (0, 0) must still be flagged after compaction");
+            assertEquals(VclodRegionDiskCache.packRegionKey(0, 0), stale[0]);
+        }
+    }
 }

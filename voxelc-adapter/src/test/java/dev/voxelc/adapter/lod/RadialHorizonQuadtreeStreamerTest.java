@@ -1624,6 +1624,65 @@ final class RadialHorizonQuadtreeStreamerTest {
         }
     }
 
+    @Test
+    void stalePartialSuperNodePageTriggersAsyncRollupRepairAndEliminatesOverdueLod1Deadlock(@TempDir Path tempDir)
+            throws Exception {
+        String scopeId = "sp_stale_l2__minecraft_overworld";
+        Path pyramidDir = tempDir.resolve(scopeId).resolve("pyramid_v5");
+        List<VclodV5Codec.PageNodeEntry> westNodes = List.of(new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.packLod0(0, 4, 0),
+                (byte) 1, (byte) 0xFF, (byte) 0xF0, (short) 0x3F,
+                (short) 64, (short) 79,
+                SAMPLE_QUADS, new int[0], WHITE_PAL));
+        List<VclodV5Codec.PageNodeEntry> eastNodes = List.of(new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.packLod0(8, 4, 0),
+                (byte) 1, (byte) 0xFF, (byte) 0xF0, (short) 0x3F,
+                (short) 64, (short) 79,
+                SAMPLE_QUADS, new int[0], WHITE_PAL));
+        try (VclodPyramidDiskStore disk = new VclodPyramidDiskStore(
+                pyramidDir, 256 * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            disk.writeLod1QuadrantUnbounded(0, 0, westNodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+            disk.writeLod1QuadrantUnbounded(1, 0, eastNodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+            // Roll up ONLY west quadrant into LOD 2..4 after east write -> simulates compacted stale cache.
+            disk.rollupParentsFromLod1Unbounded(0, 0, westNodes, VclodCodec.IDENTITY_KEY_LOOKUP, () -> false);
+        }
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {128.0f, 128.0f, 768.0f, 960.0f, 1280.0f};
+            long frame = 1L;
+
+            for (int tick = 0; tick < 20; tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        160.0, 32.0, 4, 80, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertTrue(countLodSectionsAtLod(arena, 1) > 0, "East quadrant must load into RESIDENT_LOD1 near camera");
+
+            for (int tick = 0; tick < 40; tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        600.0, 600.0, 4, 80, 4, frame++, 16, 4L * 1024L * 1024L);
+                long deadline = System.nanoTime() + 3_000_000_000L;
+                while ((cache.hasPendingAsyncLoads() || cache.isPageRollupPending(0, 0))
+                        && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+            }
+            assertEquals(0, countLodSectionsAtLod(arena, 1),
+                    "Async parent-rollup repair must unblock coarsening of stale-supernode RESIDENT_LOD1 tiles"
+                            + " (rollupPending=" + cache.isPageRollupPending(0, 0)
+                            + ", lod2Nodes=" + countNodesAtShift(arena, 2)
+                            + ", hasPending=" + streamer.hasNearPendingWork() + ")");
+            assertTrue(countNodesAtShift(arena, 2) > 0,
+                    "Repaired LOD 2 super-node must replace retired LOD 1 sections cleanly");
+            assertFalse(streamer.hasNearPendingWork(),
+                    "Repaired horizon must report zero overdue LOD 1 holes");
+        }
+    }
+
     private static int countLodSectionsAtLod(VmaRegionArena arena, int lod) {
         int count = 0;
         for (int s = 0; s < arena.activeSectionSlotBound(); s++) {

@@ -1,0 +1,16 @@
+{
+  "track_id": "lod13_architectural_precision_anisotropic_and_spyglass_closure_u31_20261214",
+  "type": "feature",
+  "status": "new",
+  "governing_decisions": [
+    "DEC-20261207-01",
+    "DEC-20261207-02",
+    "DEC-20261207-04",
+    "DEC-20261210-01",
+    "DEC-20261210-02",
+    "DEC-20261214-01"
+  ],
+  "created_at": "2026-12-14T17:38:00+08:00",
+  "updated_at": "2026-12-14T17:38:00+08:00",
+  "description": "Track U3.1 ([DEC-20261214-01], [DEC-20261210-01], [DEC-20261210-02]): Queued strictly after Track U3 and ahead of Track U3.5. Delivers bounded adaptive 1m architectural LOD 1 inside existing .vclod v5 nodeShift=0 sections (SectionMeta.lodAndFlags[11]=FLAG_FINE_1M_CELLS, strict structureVoxelCount>=16 && exposedStructureFaceCount>=24 bake gate, FLAG_NODE_FINE_1M mixed-octant parallel rollup fixing 87.5% coord amputation, <=256 MiB disk soft cap, <=2,048 VRAM slots & <65% VOXEL_QUADS zero-I/O foldSingleFine1mTo2m fallback), 6-cardinal anisotropic faceMat[6] rollup across LOD 1..4, wait-free reload modelMask4x4x4, unified +Y topDrop4 shift-pyramid (0.125m..1.0m) + BLIT_VOXEL loadVoxelQuad deduplication (-43 SPIR-V, +0 live GP104 VGPR), watertight non-excluding MacroCard16 + CPU slotP0Count[] glass protection, dynamic 7.25-deg full-lens Spyglass cone + pan angular-velocity staleCheck, remaining FM-3 control-plane closure on 256733de, and 0-caller dead-code deletion."
+}

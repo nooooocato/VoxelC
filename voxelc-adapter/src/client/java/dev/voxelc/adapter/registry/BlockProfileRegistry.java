@@ -35,6 +35,86 @@ public final class BlockProfileRegistry {
 
     private final List<BlockProfileRule> customRules = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<Object, BlockRenderProfile> cache = new ConcurrentHashMap<>();
+    private final Object fastTableWriteLock = new Object();
+    private volatile IdentityProfileTable fastTable = IdentityProfileTable.EMPTY;
+
+    /**
+     * Immutable open-addressed identity hash table ({@code ==} key equality, {@code <= 50%} load)
+     * providing wait-free O(1) lookups for singleton {@link BlockState} instances on mesher threads.
+     */
+    static final class IdentityProfileTable {
+        static final IdentityProfileTable EMPTY =
+                new IdentityProfileTable(new Object[16], new BlockRenderProfile[16], 0);
+
+        private final Object[] keys;
+        private final BlockRenderProfile[] values;
+        private final int mask;
+        private final int size;
+
+        private IdentityProfileTable(Object[] keys, BlockRenderProfile[] values, int size) {
+            this.keys = keys;
+            this.values = values;
+            this.mask = keys.length - 1;
+            this.size = size;
+        }
+
+        private static int smear(int h) {
+            int x = h * 0x9E3779B9;
+            return x ^ (x >>> 16);
+        }
+
+        BlockRenderProfile get(Object key) {
+            Object[] ks = this.keys;
+            int m = this.mask;
+            int idx = smear(System.identityHashCode(key)) & m;
+            while (true) {
+                Object k = ks[idx];
+                if (k == key) {
+                    return this.values[idx];
+                }
+                if (k == null) {
+                    return null;
+                }
+                idx = (idx + 1) & m;
+            }
+        }
+
+        IdentityProfileTable with(Object key, BlockRenderProfile value) {
+            if (get(key) != null) {
+                return this;
+            }
+            int nextSize = this.size + 1;
+            int cap = this.keys.length;
+            if ((nextSize << 1) >= cap) {
+                cap <<= 1;
+            }
+            Object[] nextKeys = new Object[cap];
+            BlockRenderProfile[] nextVals = new BlockRenderProfile[cap];
+            int nextMask = cap - 1;
+            for (int i = 0; i < this.keys.length; i++) {
+                Object k = this.keys[i];
+                if (k != null) {
+                    insertInto(nextKeys, nextVals, nextMask, k, this.values[i]);
+                }
+            }
+            insertInto(nextKeys, nextVals, nextMask, key, value);
+            return new IdentityProfileTable(nextKeys, nextVals, nextSize);
+        }
+
+        private static void insertInto(
+                Object[] keys, BlockRenderProfile[] values, int mask, Object key, BlockRenderProfile value) {
+            int idx = smear(System.identityHashCode(key)) & mask;
+            while (keys[idx] != null) {
+                idx = (idx + 1) & mask;
+            }
+            keys[idx] = key;
+            values[idx] = value;
+        }
+
+        int size() {
+            return size;
+        }
+    }
 
     /** Creates a fresh registry discovering {@link VoxelCRenderModule} extensions via {@link ServiceLoader}. */
     public static BlockProfileRegistry createWithServiceLoader() {
@@ -59,7 +139,7 @@ public final class BlockProfileRegistry {
     /** Registers a custom block classification rule (evaluated before built-in defaults). */
     public void registerRule(BlockProfileRule rule) {
         customRules.add(Objects.requireNonNull(rule, "rule"));
-        cache.clear();
+        clearCache();
     }
 
     /**
@@ -72,11 +152,23 @@ public final class BlockProfileRegistry {
         if (state == null || state.isAir()) {
             return BlockRenderProfile.AIR;
         }
-        BlockRenderProfile cached = cache.get(state);
+        BlockRenderProfile cached = fastTable.get(state);
         if (cached != null) {
             return cached;
         }
-        return cache.computeIfAbsent(state, _ -> evaluateRules(state));
+        return resolveSlow(state);
+    }
+
+    private BlockRenderProfile resolveSlow(BlockState state) {
+        synchronized (fastTableWriteLock) {
+            BlockRenderProfile hit = fastTable.get(state);
+            if (hit != null) {
+                return hit;
+            }
+            BlockRenderProfile computed = cache.computeIfAbsent(state, _ -> evaluateRules(state));
+            fastTable = fastTable.with(state, computed);
+            return computed;
+        }
     }
 
     /**
@@ -90,7 +182,10 @@ public final class BlockProfileRegistry {
 
     /** Clears all cached profiles (e.g., on resource-pack or datapack reload). */
     public void clearCache() {
-        cache.clear();
+        synchronized (fastTableWriteLock) {
+            cache.clear();
+            fastTable = IdentityProfileTable.EMPTY;
+        }
     }
 
     /** @return number of cached profiles currently in the flat table. */

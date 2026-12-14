@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class MacroMaskRegistry {
 
-    private record SpriteMaskKey(String spriteKey, int alphaCutoffMode) {
+    private record SpriteMaskKey(String spriteKey, int alphaCutoffMode, boolean transposed) {
     }
 
     private final ConcurrentHashMap<SpriteMaskKey, Integer> keyToId = new ConcurrentHashMap<>();
@@ -43,7 +43,7 @@ public final class MacroMaskRegistry {
         if (spriteKey == null || spriteKey.isEmpty()) {
             return 0;
         }
-        Integer existing = keyToId.get(new SpriteMaskKey(spriteKey, alphaCutoffMode));
+        Integer existing = keyToId.get(new SpriteMaskKey(spriteKey, alphaCutoffMode, false));
         return existing != null ? existing : 0;
     }
 
@@ -57,12 +57,12 @@ public final class MacroMaskRegistry {
         if (spriteKey == null || spriteKey.isEmpty()) {
             return 0;
         }
-        SpriteMaskKey transposedKey = new SpriteMaskKey(spriteKey + TRANSPOSED_KEY_SUFFIX, alphaCutoffMode);
+        SpriteMaskKey transposedKey = new SpriteMaskKey(spriteKey, alphaCutoffMode, true);
         Integer existing = keyToId.get(transposedKey);
         if (existing != null) {
             return existing;
         }
-        Integer baseIdObj = keyToId.get(new SpriteMaskKey(spriteKey, alphaCutoffMode));
+        Integer baseIdObj = keyToId.get(new SpriteMaskKey(spriteKey, alphaCutoffMode, false));
         if (baseIdObj == null || baseIdObj <= 0) {
             return 0;
         }
@@ -149,7 +149,7 @@ public final class MacroMaskRegistry {
                 || alphaBytes.length < width * height) {
             return 0;
         }
-        SpriteMaskKey key = new SpriteMaskKey(spriteKey, alphaCutoffMode);
+        SpriteMaskKey key = new SpriteMaskKey(spriteKey, alphaCutoffMode, false);
         Integer existing = keyToId.get(key);
         if (existing != null) {
             return existing;
@@ -228,7 +228,7 @@ public final class MacroMaskRegistry {
         if (gridW <= 0 || gridH <= 0 || maxMipThreshold < 0 || cellSize <= 0) {
             return 0;
         }
-        SpriteMaskKey key = new SpriteMaskKey(spriteKey, alphaCutoffMode);
+        SpriteMaskKey key = new SpriteMaskKey(spriteKey, alphaCutoffMode, false);
         Integer existing = keyToId.get(key);
         if (existing != null) {
             return existing;

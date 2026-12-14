@@ -91,6 +91,7 @@ public final class BlockMaterialRegistry {
     private final MaterialTable table = new MaterialTable();
     private final ConcurrentHashMap<Key, Integer> idByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> cutoutSpriteMatIdByKey = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<TextureAtlasSprite, Integer> cutoutSpriteMatIdBySprite = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Key, Integer> tintIndexByKey = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, VclodCodec.MaterialKey> stableKeyById = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<VclodCodec.MaterialKey, Integer> idByStableKey = new ConcurrentHashMap<>();
@@ -707,6 +708,7 @@ public final class BlockMaterialRegistry {
             varOffset = table.entry(id).variantOffset();
             recordFastMaterialUv(id, sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), false);
             cutoutSpriteMatIdByKey.put(spriteKey, id);
+            cutoutSpriteMatIdBySprite.clear();
             version.incrementAndGet();
         }
         SpriteIngestionListener listener = this.spriteIngestionListener;
@@ -724,8 +726,16 @@ public final class BlockMaterialRegistry {
         if (sprite == null || sprite.contents() == null) {
             return 0;
         }
-        Integer id = cutoutSpriteMatIdByKey.get(sprite.contents().name().toString());
-        if (id == null || id <= 0) {
+        Integer cached = cutoutSpriteMatIdBySprite.get(sprite);
+        int id;
+        if (cached != null) {
+            id = cached;
+        } else {
+            Integer byKey = cutoutSpriteMatIdByKey.get(sprite.contents().name().toString());
+            id = byKey != null ? byKey : 0;
+            cutoutSpriteMatIdBySprite.put(sprite, id);
+        }
+        if (id <= 0) {
             return 0;
         }
         return isTierAMaterial(id) ? id : 0;
@@ -803,6 +813,7 @@ public final class BlockMaterialRegistry {
             stableKeyById.put(id, fenceKey);
             idByStableKey.put(fenceKey, id);
             cutoutSpriteMatIdByKey.put(fenceKey.spriteKey(), id);
+            cutoutSpriteMatIdBySprite.clear();
             VclodCodec.MaterialKey[] skArr = fastStableKeyById;
             if (id >= skArr.length) {
                 skArr = java.util.Arrays.copyOf(skArr, Math.max(id + 64, skArr.length * 2));
@@ -829,6 +840,7 @@ public final class BlockMaterialRegistry {
         registerDefaultSentinelEntry();
         idByKey.clear();
         cutoutSpriteMatIdByKey.clear();
+        cutoutSpriteMatIdBySprite.clear();
         tintIndexByKey.clear();
         fastMatIdByStateDir = newFilledArray(fastMatIdByStateDir.length, -1);
         fastTintByStateDir = newFilledArray(fastTintByStateDir.length, Integer.MIN_VALUE);

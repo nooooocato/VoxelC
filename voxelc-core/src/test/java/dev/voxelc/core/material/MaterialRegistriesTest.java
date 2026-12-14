@@ -282,6 +282,9 @@ class MaterialRegistriesTest {
         int transId = registry.findOrCreateTransposedMaskId("minecraft:block/oxeye_daisy", 2);
         assertTrue(transId > 0 && transId != baseId);
         assertEquals(transId, registry.findOrCreateTransposedMaskId("minecraft:block/oxeye_daisy", 2));
+        assertEquals(baseId, registry.findMaskId("minecraft:block/oxeye_daisy", 2));
+        assertEquals(0, registry.findMaskId("minecraft:block/oxeye_daisy" + MacroMaskRegistry.TRANSPOSED_KEY_SUFFIX, 2),
+                "Transposed keys must use structured key flag without colliding with raw '#T' string keys");
 
         MacroMaskHeaderLayout.MacroMaskEntry baseEntry = registry.getEntry(baseId);
         MacroMaskHeaderLayout.MacroMaskEntry transEntry = registry.getEntry(transId);

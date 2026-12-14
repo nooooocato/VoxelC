@@ -14,7 +14,6 @@ import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
@@ -40,6 +39,69 @@ final class MinecraftSubchunkQuadCollector {
     private final SmoothBlockLighter smoothLighter = new SmoothBlockLighter();
     private final QuadInstance quadInstance = new QuadInstance();
     private final ColumnTintCache columnTintCache = new ColumnTintCache();
+    private final SpriteMaskCache spriteMaskCache = new SpriteMaskCache();
+
+    /** Per-thread direct-mapped identity cache avoiding {@code Identifier.toString()} on cutout quads. */
+    private static final class SpriteMaskCache {
+        private static final int SIZE = 64;
+        private static final int MASK = SIZE - 1;
+        private final TextureAtlasSprite[] sprites = new TextureAtlasSprite[SIZE];
+        private final int[] normalIds = new int[SIZE];
+        private final int[] transposedIds = new int[SIZE];
+        private MacroMaskRegistry boundRegistry;
+        private int boundMaskCount = -1;
+
+        SpriteMaskCache() {
+            java.util.Arrays.fill(normalIds, -1);
+            java.util.Arrays.fill(transposedIds, -1);
+        }
+
+        private static int slot(TextureAtlasSprite sprite) {
+            return (System.identityHashCode(sprite) * 0x9E3779B9) >>> 26;
+        }
+
+        void clear() {
+            java.util.Arrays.fill(sprites, null);
+            java.util.Arrays.fill(normalIds, -1);
+            java.util.Arrays.fill(transposedIds, -1);
+            boundRegistry = null;
+            boundMaskCount = -1;
+        }
+
+        int resolve(
+                MacroMaskRegistry registry,
+                TextureAtlasSprite sprite,
+                CutoutSpriteMaskHelper.UvOrientation orientation,
+                boolean fullBright) {
+            int countNow = registry.size();
+            if (registry != boundRegistry || countNow != boundMaskCount) {
+                clear();
+                boundRegistry = registry;
+                boundMaskCount = countNow;
+            }
+            boolean transposed = orientation == CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED;
+            int idx = slot(sprite) & MASK;
+            if (sprites[idx] == sprite) {
+                int cached = transposed ? transposedIds[idx] : normalIds[idx];
+                if (cached >= 0) {
+                    return cached;
+                }
+            } else {
+                sprites[idx] = sprite;
+                normalIds[idx] = -1;
+                transposedIds[idx] = -1;
+            }
+            int resolved = resolveMaskIdForOrientation(
+                    registry, sprite.contents().name().toString(), orientation, fullBright);
+            boundMaskCount = registry.size();
+            if (transposed) {
+                transposedIds[idx] = resolved;
+            } else {
+                normalIds[idx] = resolved;
+            }
+            return resolved;
+        }
+    }
 
     MinecraftSubchunkQuadCollector(
             SectionPos sectionPos,
@@ -82,6 +144,7 @@ final class MinecraftSubchunkQuadCollector {
         this.blockMaterials = null;
         this.smoothLighter.clearLevelRef();
         this.columnTintCache.reset();
+        this.spriteMaskCache.clear();
     }
 
     void prepareBlockAo(BlockState state, int wx, int wy, int wz) {
@@ -339,9 +402,7 @@ final class MinecraftSubchunkQuadCollector {
         if (orientation == CutoutSpriteMaskHelper.UvOrientation.NONE) {
             return 0;
         }
-        SpriteContents contents = sprite.contents();
-        return resolveMaskIdForOrientation(
-                cutoutAlphaMaskRegistry, contents.name().toString(), orientation, fullBright);
+        return spriteMaskCache.resolve(cutoutAlphaMaskRegistry, sprite, orientation, fullBright);
     }
 
     static int resolveMaskIdForOrientation(

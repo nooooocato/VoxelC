@@ -95,4 +95,25 @@ final class RenderRegistryArchitectureTest {
         assertEquals(List.of("blockRules"), registered);
         assertEquals(0, registry.cachedCount());
     }
+
+    @Test
+    void identityProfileTableHandlesGrowthAndCollisionsWaitFree() {
+        BlockProfileRegistry.IdentityProfileTable table = BlockProfileRegistry.IdentityProfileTable.EMPTY;
+        Object[] keys = new Object[96];
+        BlockRenderProfile[] vals = new BlockRenderProfile[96];
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = new Object();
+            vals[i] = new BlockRenderProfile(
+                    BlockRenderProfile.StreamRoute.STREAM0_SOLID,
+                    GeneralQuadLayout.LAYER_OPAQUE,
+                    BlockRenderProfile.TintChannel.NONE,
+                    (i & 1) == 0, true, false, false);
+            table = table.with(keys[i], vals[i]);
+        }
+        assertEquals(keys.length, table.size());
+        for (int i = 0; i < keys.length; i++) {
+            assertSame(vals[i], table.get(keys[i]));
+        }
+        assertSame(null, table.get(new Object()));
+    }
 }

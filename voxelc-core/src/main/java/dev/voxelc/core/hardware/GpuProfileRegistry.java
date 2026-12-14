@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -87,7 +88,16 @@ public final class GpuProfileRegistry {
         }
     }
 
+    private record ResolveKey(GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
+    }
+
+    private record LastResolved(
+            GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName, GpuProfile profile) {
+    }
+
     private final Map<String, Map<String, Object>> layers;
+    private final ConcurrentHashMap<ResolveKey, GpuProfile> resolvedCache = new ConcurrentHashMap<>();
+    private volatile LastResolved lastResolved;
 
     private GpuProfileRegistry(Map<String, Map<String, Object>> layers) {
         this.layers = layers;
@@ -155,6 +165,23 @@ public final class GpuProfileRegistry {
      */
     public GpuProfile resolve(GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
         Objects.requireNonNull(tier, "tier");
+        String normName = deviceName != null ? deviceName : "";
+        LastResolved fast = this.lastResolved;
+        if (fast != null
+                && fast.tier == tier
+                && fast.vendorId == vendorId
+                && fast.deviceId == deviceId
+                && fast.deviceName.equals(normName)) {
+            return fast.profile;
+        }
+        ResolveKey key = new ResolveKey(tier, vendorId, deviceId, normName);
+        GpuProfile profile = resolvedCache.computeIfAbsent(
+                key, k -> resolveUncached(k.tier, k.vendorId, k.deviceId, k.deviceName));
+        this.lastResolved = new LastResolved(tier, vendorId, deviceId, normName, profile);
+        return profile;
+    }
+
+    private GpuProfile resolveUncached(GpuArchitectureTier tier, int vendorId, int deviceId, String deviceName) {
         Map<String, Object> merged = new HashMap<>(layers.getOrDefault("default.json", Map.of()));
         String tierFile = tier == GpuArchitectureTier.TBDR ? "tier_tbdr.json" : "tier_imr.json";
         merged.putAll(layers.getOrDefault(tierFile, Map.of()));

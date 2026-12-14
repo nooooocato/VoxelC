@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AdaptiveParameterSolverTest {
@@ -97,5 +99,19 @@ class AdaptiveParameterSolverTest {
         assertEquals(256, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 1920, 1080, 16));
         assertEquals(512, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 3840, 2160, 16));
         assertEquals(128, AdaptiveParameterSolver.solveDynamicHeavyTileChunkQuads(256, 2560, 480, 16));
+    }
+
+    @Test
+    void resolveSnapshotForViewportCachesSteadyStateWithoutPerFrameReallocation() {
+        VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
+        HardwareSnapshot base = AdaptiveParameterSolver.solve(gtx1070).toHardwareSnapshot(gtx1070);
+
+        HardwareSnapshot first = AdaptiveParameterSolver.resolveSnapshotForViewport(base, 1280, 720);
+        HardwareSnapshot second = AdaptiveParameterSolver.resolveSnapshotForViewport(base, 1280, 720);
+        assertSame(first, second, "Steady-state viewport resolution must reuse cached HardwareSnapshot");
+
+        HardwareSnapshot resized = AdaptiveParameterSolver.resolveSnapshotForViewport(base, 2560, 1440);
+        assertNotSame(first, resized, "Viewport dimension change must recompute HardwareSnapshot");
+        assertSame(resized, AdaptiveParameterSolver.resolveSnapshotForViewport(base, 2560, 1440));
     }
 }

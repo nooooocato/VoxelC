@@ -384,26 +384,43 @@ public final class AdaptiveParameterSolver {
         return solveDynamicHeavyTileChunkQuads(baseChunk, viewportWidth, viewportHeight, cus);
     }
 
+    private record CachedViewportSnapshot(
+            HardwareSnapshot baseHw, int viewportWidth, int viewportHeight, HardwareSnapshot resolved) {
+    }
+
+    private static volatile CachedViewportSnapshot lastViewportSnapshot;
+
     public static HardwareSnapshot resolveSnapshotForViewport(
             HardwareSnapshot baseHw, int viewportWidth, int viewportHeight) {
         if (baseHw == null || baseHw == HardwareSnapshot.UNKNOWN || viewportWidth <= 0 || viewportHeight <= 0) {
             return baseHw != null ? baseHw : HardwareSnapshot.UNKNOWN;
         }
+        CachedViewportSnapshot cached = lastViewportSnapshot;
+        if (cached != null
+                && cached.baseHw == baseHw
+                && cached.viewportWidth == viewportWidth
+                && cached.viewportHeight == viewportHeight) {
+            return cached.resolved;
+        }
         int[] micro = solveActiveMicroThresholds(baseHw, viewportWidth, viewportHeight);
         int activeChunk = solveActiveHeavyTileChunkQuads(baseHw, viewportWidth, viewportHeight);
+        HardwareSnapshot resolved;
         if (baseHw.microMaxPixels() == micro[0]
                 && baseHw.microCutoutMaxPixels() == micro[1]
                 && baseHw.heavyTileChunkQuads() == activeChunk) {
-            return baseHw;
+            resolved = baseHw;
+        } else {
+            resolved = new HardwareSnapshot(
+                    baseHw.gpuName(), baseHw.vendorId(), baseHw.architectureTier(),
+                    baseHw.vulkanApiVersion(), baseHw.computeUnits(), baseHw.subgroupSize(),
+                    baseHw.maxSharedMemoryBytes(), baseHw.dedicatedVramBytes(),
+                    baseHw.shaderBufferInt64Atomics(), baseHw.shaderSharedInt64Atomics(),
+                    baseHw.bindlessTextures(), baseHw.subgroupSizeControl(),
+                    baseHw.samplerFilterMinmax(), baseHw.hasPackedDp4a(),
+                    micro[0], micro[1], activeChunk,
+                    baseHw.rasterBatchSize(), baseHw.translucentBatchSize());
         }
-        return new HardwareSnapshot(
-                baseHw.gpuName(), baseHw.vendorId(), baseHw.architectureTier(),
-                baseHw.vulkanApiVersion(), baseHw.computeUnits(), baseHw.subgroupSize(),
-                baseHw.maxSharedMemoryBytes(), baseHw.dedicatedVramBytes(),
-                baseHw.shaderBufferInt64Atomics(), baseHw.shaderSharedInt64Atomics(),
-                baseHw.bindlessTextures(), baseHw.subgroupSizeControl(),
-                baseHw.samplerFilterMinmax(), baseHw.hasPackedDp4a(),
-                micro[0], micro[1], activeChunk,
-                baseHw.rasterBatchSize(), baseHw.translucentBatchSize());
+        lastViewportSnapshot = new CachedViewportSnapshot(baseHw, viewportWidth, viewportHeight, resolved);
+        return resolved;
     }
 }

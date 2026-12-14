@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -68,5 +69,25 @@ final class GpuProfileRegistryTest {
         assertEquals(tbdr1080p.microMaxPixels(), tbdr4k.microMaxPixels(),
                 "TBDR must disable resolution scaling to avoid mobile high-DPI atomic contention");
         assertEquals(4, tbdr4k.microCutoutMaxPixels());
+    }
+
+    @Test
+    void resolveMemoizesPerHardwareKeyWithoutRebuildingMaps() {
+        GpuProfileRegistry registry = GpuProfileRegistry.loadDefault();
+        VulkanPhysicalDeviceInfo gtx1070 = HardwareProbeFixtures.pascal1070();
+        GpuProfileRegistry.GpuProfile first = registry.resolve(
+                GpuArchitectureTier.IMR_DISCRETE, gtx1070.vendorId(), 0, gtx1070.deviceName());
+        GpuProfileRegistry.GpuProfile second = registry.resolve(
+                GpuArchitectureTier.IMR_DISCRETE, gtx1070.vendorId(), 0, gtx1070.deviceName());
+        assertSame(first, second, "Repeated resolve() for identical hardware must hit cache");
+
+        GpuProfileRegistry.GpuProfile tbdr = registry.resolve(
+                GpuArchitectureTier.TBDR,
+                HardwareProbeFixtures.armMaliTbdr().vendorId(),
+                0,
+                HardwareProbeFixtures.armMaliTbdr().deviceName());
+        assertFalse(tbdr.resolutionScaleEnabled());
+        assertSame(first, registry.resolve(
+                GpuArchitectureTier.IMR_DISCRETE, gtx1070.vendorId(), 0, gtx1070.deviceName()));
     }
 }

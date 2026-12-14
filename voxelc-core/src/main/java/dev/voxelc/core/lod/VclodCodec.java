@@ -123,7 +123,8 @@ public final class VclodCodec {
             byte uniformLight,
             int[] packedVoxelQuads,
             int[] biomePalette,
-            int[] macroCards16
+            int[] macroCards16,
+            byte octantFullOpaque8
     ) {
         public RegionEntry {
             packedVoxelQuads = packedVoxelQuads != null ? packedVoxelQuads : new int[0];
@@ -137,8 +138,24 @@ public final class VclodCodec {
                 short visibilityMask,
                 byte uniformLight,
                 int[] packedVoxelQuads,
+                int[] biomePalette,
+                int[] macroCards16) {
+            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads, biomePalette, macroCards16, (byte) 0);
+        }
+
+        public RegionEntry(
+                long sectionKey,
+                byte lodLevel,
+                short visibilityMask,
+                byte uniformLight,
+                int[] packedVoxelQuads,
                 int[] biomePalette) {
-            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads, biomePalette, new int[0]);
+            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads, biomePalette, new int[0], (byte) 0);
+        }
+
+        /** Returns {@code true} iff this entry carries zero geometry and zero opaque octants (air tombstone). */
+        public boolean isTombstone() {
+            return packedVoxelQuads.length == 0 && macroCards16.length == 0 && octantFullOpaque8 == 0;
         }
 
         public int rawByteEstimate() {

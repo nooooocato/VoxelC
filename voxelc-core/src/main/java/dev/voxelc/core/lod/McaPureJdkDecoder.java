@@ -110,6 +110,19 @@ public final class McaPureJdkDecoder {
             BakeDictionaryCodec.BakedDictionary dictionary,
             boolean hasSkyLight,
             int minDataVersion) {
+        return decodeRegionToLod1Pages(
+                regionX, regionZ, mcaBytes, dictionary, hasSkyLight, minDataVersion, null);
+    }
+
+    /** Decodes a raw {@code .mca} byte array while streaming {@link HorizonColumnSample} hooks per section. */
+    public static RegionBakeResult decodeRegionToLod1Pages(
+            int regionX,
+            int regionZ,
+            byte[] mcaBytes,
+            BakeDictionaryCodec.BakedDictionary dictionary,
+            boolean hasSkyLight,
+            int minDataVersion,
+            HorizonColumnSample.Consumer sampleConsumer) {
         Objects.requireNonNull(dictionary, "dictionary");
         if (mcaBytes == null || mcaBytes.length < HEADER_BYTES) {
             return new RegionBakeResult(regionX, regionZ, Map.of(),
@@ -118,7 +131,8 @@ public final class McaPureJdkDecoder {
 
         ByteBuffer hdr = ByteBuffer.wrap(mcaBytes, 0, HEADER_BYTES).order(ByteOrder.BIG_ENDIAN);
         Map<Long, List<VclodV5Codec.PageNodeEntry>> pages = new LinkedHashMap<>();
-        SubmergedColumnCarrier carrier = new SubmergedColumnCarrier();
+        CanonicalColumnSectionCarrier.ColumnOpticalState opticalState =
+                new CanonicalColumnSectionCarrier.ColumnOpticalState();
         BlockStateDescriptorTable descriptors = dictionary.toDescriptorTable();
         int[] biomeTint3 = new int[3];
 
@@ -143,7 +157,7 @@ public final class McaPureJdkDecoder {
                 DecodedChunk north = (prevRow != null) ? prevRow[lx] : null;
                 emittedLod1 += bakeChunkSections(
                         cur, east, west, south, north, dictionary, descriptors,
-                        carrier, biomeTint3, hasSkyLight, pages);
+                        opticalState, biomeTint3, hasSkyLight, sampleConsumer, pages);
             }
             prevRow = currRow;
             currRow = nextRow;
@@ -326,16 +340,17 @@ public final class McaPureJdkDecoder {
             DecodedChunk northChunk,
             BakeDictionaryCodec.BakedDictionary dictionary,
             BlockStateDescriptorTable descriptors,
-            SubmergedColumnCarrier carrier,
+            CanonicalColumnSectionCarrier.ColumnOpticalState opticalState,
             int[] biomeTint3,
             boolean hasSkyLight,
+            HorizonColumnSample.Consumer sampleConsumer,
             Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut) {
         int cx = chunk.cx();
         int cz = chunk.cz();
         List<DecodedSection> decoded = chunk.sections();
 
         // Carry bottom-up submerged seabed & kelp/seagrass/coral optics across stacked 16 m sections.
-        carrier.reset();
+        opticalState.reset();
         int pageX = VclodV5Codec.pageCoordFromChunk(cx);
         int pageZ = VclodV5Codec.pageCoordFromChunk(cz);
         long pageKey = VclodV5Codec.packPageKey(1, pageX, pageZ);
@@ -345,7 +360,7 @@ public final class McaPureJdkDecoder {
         for (int i = 0; i < decoded.size(); i++) {
             DecodedSection cur = decoded.get(i);
             if (cur.states() == null) {
-                carrier.reset();
+                opticalState.reset();
                 continue;
             }
             DecodedSection below = (i > 0 && decoded.get(i - 1).sy() == cur.sy() - 1) ? decoded.get(i - 1) : null;
@@ -353,66 +368,32 @@ public final class McaPureJdkDecoder {
                     ? decoded.get(i + 1) : null;
             SectionViewAdapter view = new SectionViewAdapter(
                     cur, below, above, eastChunk, westChunk, southChunk, northChunk, hasSkyLight);
-            carrier.scanSectionBottomUp(view, cur.sy(), descriptors);
-
             dictionary.resolveBiomeColors(cur.primaryBiome(), (cx << 4) + 8, (cz << 4) + 8, biomeTint3);
-            int grassTint = biomeTint3[0];
-            int foliageTint = biomeTint3[1];
-            int waterTint = biomeTint3[2];
-
-            MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
-                    view, 1, descriptors, grassTint, foliageTint, waterTint, carrier, cur.sy());
-            MacroVoxelDownsampler.DownsampledSection lod1 = MacroSectionMesher.emitMacroSectionSoa(
-                    1, grid, view, descriptors, null, grassTint, foliageTint, false);
-            int[] cards4 = lod1.macroCards16();
-
-            if (lod1.quadCount() <= 0 && cards4.length == 0) {
+            long nodeKey = PackedNodeKey.fromSection(0, cx, cur.sy(), cz);
+            CanonicalColumnSectionCarrier.ExtractedSection extracted =
+                    CanonicalColumnSectionCarrier.extractLod1Section(
+                            nodeKey,
+                            cur.sy(),
+                            view,
+                            descriptors,
+                            biomeTint3[0],
+                            biomeTint3[1],
+                            biomeTint3[2],
+                            opticalState,
+                            -1,
+                            cur.states(),
+                            false,
+                            sampleConsumer);
+            if (extracted == null) {
                 continue;
             }
             if (pageEntries == null) {
                 pageEntries = pagesOut.computeIfAbsent(pageKey, _ -> new ArrayList<>(64));
             }
-            long nodeKey = PackedNodeKey.fromSection(0, cx, cur.sy(), cz);
-            int[] pal = Arrays.copyOf(lod1.biomePalette(), lod1.biomePaletteCount());
-            short minY = (short) (cur.sy() << 4);
-            short maxY = (short) ((cur.sy() << 4) + 15);
-            byte octOpaque = computeSectionOctantOpaque8(cur.states(), descriptors);
-            pageEntries.add(new VclodV5Codec.PageNodeEntry(
-                    nodeKey, (byte) 1, octOpaque, lod1.uniformLight(), lod1.visibilityMask(),
-                    minY, maxY, lod1.packedVoxelQuads(), cards4, pal));
+            pageEntries.add(extracted.pageNodeEntry());
             emitted++;
         }
         return emitted;
-    }
-
-    private static byte computeSectionOctantOpaque8(int[] states4096, BlockStateDescriptorTable descriptors) {
-        int mask = 0;
-        for (int oy = 0; oy < 2; oy++) {
-            for (int oz = 0; oz < 2; oz++) {
-                for (int ox = 0; ox < 2; ox++) {
-                    boolean full = true;
-                    outer:
-                    for (int dy = 0; dy < 8; dy++) {
-                        int yOff = ((oy << 3) + dy) << 8;
-                        for (int dz = 0; dz < 8; dz++) {
-                            int zOff = yOff | (((oz << 3) + dz) << 4);
-                            for (int dx = 0; dx < 8; dx++) {
-                                int sid = states4096[zOff | ((ox << 3) + dx)];
-                                if (sid <= 0 || !descriptors.hasFlag(sid,
-                                        dev.voxelc.core.world.BlockStateFlagBit.FULL_OPAQUE_CUBE)) {
-                                    full = false;
-                                    break outer;
-                                }
-                            }
-                        }
-                    }
-                    if (full) {
-                        mask |= (1 << ((oy << 2) | (oz << 1) | ox));
-                    }
-                }
-            }
-        }
-        return (byte) mask;
     }
 
     @SuppressWarnings("unchecked")

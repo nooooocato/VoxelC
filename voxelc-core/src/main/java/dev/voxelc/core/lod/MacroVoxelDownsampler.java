@@ -145,10 +145,23 @@ public final class MacroVoxelDownsampler {
     public static DownsampledSection downsampleLod1ForArchive(
             VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb) {
+        return downsampleLod1ForArchive(
+                snapshot, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, null, 0);
+    }
+
+    /**
+     * Downsamples canonical {@code LOD 1} strictly for {@code .vclod} archival using an optional
+     * {@link SubmergedColumnCarrier} bottom-up column optical state without expanding Stream-1 quads.
+     */
+    public static DownsampledSection downsampleLod1ForArchive(
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb,
+            SubmergedColumnCarrier submergedCarrier, int sectionY) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
         MacroCellAggregator.MacroCellGridSoa lod1Grid = MacroCellAggregator.buildGridSoaIntoScratch(
-                snapshot, 1, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb);
+                snapshot, 1, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                submergedCarrier, sectionY);
         return MacroSectionMesher.emitMacroSectionSoa(
                 1, lod1Grid, snapshot, descriptors, null, grassTintArgb, foliageTintArgb, false);
     }

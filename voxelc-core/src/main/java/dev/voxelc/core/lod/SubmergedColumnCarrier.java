@@ -45,6 +45,24 @@ public final class SubmergedColumnCarrier {
         Arrays.fill(kelpRgb565, (short) 0);
     }
 
+    /** Copies all 256 columns from {@code source} into this carrier without allocation. */
+    public void copyFrom(SubmergedColumnCarrier source) {
+        if (source == null || source == this) {
+            return;
+        }
+        System.arraycopy(source.seabedY, 0, this.seabedY, 0, COLUMN_COUNT);
+        System.arraycopy(source.seabedRgb, 0, this.seabedRgb, 0, COLUMN_COUNT);
+        System.arraycopy(source.kelpTopY, 0, this.kelpTopY, 0, COLUMN_COUNT);
+        System.arraycopy(source.kelpRgb565, 0, this.kelpRgb565, 0, COLUMN_COUNT);
+    }
+
+    /** Returns an independent {@code 2.5 KB} snapshot of all 256 columns. */
+    public SubmergedColumnCarrier copy() {
+        SubmergedColumnCarrier cloned = new SubmergedColumnCarrier();
+        cloned.copyFrom(this);
+        return cloned;
+    }
+
     /** Returns the primitive array footprint in bytes ({@code 2,560 B = 2.5 KB}). */
     public int byteFootprint() {
         return BYTE_FOOTPRINT;

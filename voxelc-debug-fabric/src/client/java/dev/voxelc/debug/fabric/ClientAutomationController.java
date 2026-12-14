@@ -478,20 +478,22 @@ public final class ClientAutomationController implements AutomationHostBridge, A
             }
         }
         long fi = framePipeline.frameIndex();
-        if (loaded && (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L)) {
-            lastHorizonHoleScanFrame = fi;
+        if (loaded) {
             cachedHorizonHoleCount = framePipeline.gpuSession().radialHorizonPendingNearTileCount();
-            VmaVulkanRuntime rt = framePipeline.gpuSession().runtime();
-            if (rt != null && rt.allocatorHandle() != 0L) {
-                try (MemoryStack stack = MemoryStack.stackPush()) {
-                    VmaTotalStatistics stats = VmaTotalStatistics.calloc(stack);
-                    Vma.vmaCalculateStatistics(rt.allocatorHandle(), stats);
-                    cachedVmaAllocatedBytes = stats.total().statistics().blockBytes();
-                } catch (Throwable _) {
-                    // Ignore transient teardown race
+            if (lastHorizonHoleScanFrame < 0L || (fi - lastHorizonHoleScanFrame) >= 15L) {
+                lastHorizonHoleScanFrame = fi;
+                VmaVulkanRuntime rt = framePipeline.gpuSession().runtime();
+                if (rt != null && rt.allocatorHandle() != 0L) {
+                    try (MemoryStack stack = MemoryStack.stackPush()) {
+                        VmaTotalStatistics stats = VmaTotalStatistics.calloc(stack);
+                        Vma.vmaCalculateStatistics(rt.allocatorHandle(), stats);
+                        cachedVmaAllocatedBytes = stats.total().statistics().blockBytes();
+                    } catch (Throwable _) {
+                        // Ignore transient teardown race
+                    }
                 }
             }
-        } else if (!loaded) {
+        } else {
             cachedHorizonHoleCount = 0;
         }
     }

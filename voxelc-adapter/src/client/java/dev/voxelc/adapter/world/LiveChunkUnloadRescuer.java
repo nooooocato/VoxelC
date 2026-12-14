@@ -88,7 +88,7 @@ public final class LiveChunkUnloadRescuer {
             }
             return !diskCache.hasLoadedColumnLod1Data(chunkX, chunkZ);
         }
-        if (diskCache.hasRegionData(rx, rz) && diskCache.isRegionLoadedInRam(rx, rz)
+        if (diskCache.hasLod1RegionData(rx, rz) && diskCache.isRegionLoadedInRam(rx, rz)
                 && diskCache.hasLoadedColumnLod1Data(chunkX, chunkZ)) {
             return false;
         }

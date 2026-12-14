@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.world.VclodRegionScopeState.RegionRamState;
-import dev.voxelc.adapter.world.VclodRegionScopeState.SectionLodKey;
+import dev.voxelc.adapter.world.PyramidPageRecord.QuadrantData;
+import dev.voxelc.adapter.world.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.VclodCodec;
@@ -12,13 +12,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,35 +28,30 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Pure-v5 persistent {@code .vclod} pyramid disk cache ({@code pyramid_v5/pack_*.vclod5}, FFM
- * {@code Arena.ofShared()} mmap) backed by wait-free {@code 8×8}-chunk RAM region tables at the
- * {@code voxelc-adapter} I/O edge (Track {@code U3} {@code FR-3} &amp; {@code FR-4}).
- *
- * <p>Coordinates world-scope lifecycle and the wait-free {@code 8×8} RAM hot table while delegating
- * off-heap page decoding to {@link VclodPyramidPageDecoder}, {@code 16×16} page coalescing/RMW
- * flushing and rollup backfill to {@link VclodPyramidPageFlusher}, and lock-free quadtree
- * notifications to {@link VclodEventQueue}.
+ * {@code Arena.ofShared()} mmap) unified around per-{@code 256 m}-page {@link PyramidPageRecord}
+ * control blocks at the {@code voxelc-adapter} I/O edge (Track {@code U3} {@code FR-3} &amp; {@code FR-4}).
  */
 public final class VclodRegionDiskCache implements AutoCloseable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("voxelc");
 
-    /** Region width in chunks ({@code 8×8} chunks = 64 columns per {@code .vclod} region). */
+    /** Region width in chunks ({@code 8×8} chunks = 64 columns per quadrant inside a {@code 256 m} page). */
     public static final int REGION_SIZE_CHUNKS = 8;
     public static final int REGION_SHIFT = 3;
 
-    /** Default fallback age before flushing a stationary dirty region ({@code 60 s}). */
+    /** Default fallback age before flushing a stationary dirty page ({@code 60 s}). */
     public static final long DEFAULT_FLUSH_AGE_NANOS = 60_000_000_000L;
 
     /** Default dirty byte threshold ({@code 256 KiB}) when camera bounds are unset. */
     public static final int DEFAULT_FLUSH_THRESHOLD_BYTES = 256 * 1024;
 
-    /** Hard cap on dirty {@code 8×8} regions retained in RAM before backpressure flushing. */
+    /** Hard cap on dirty {@code 8×8} quadrants retained in RAM before backpressure flushing. */
     public static final int MAX_DIRTY_RAM_REGIONS = 128;
 
     /** Bounded exit flush budget ({@code 240 ms}, leaving safety margin inside the {@code 250 ms} FR-3 gate). */
     public static final long MAX_CLOSE_FLUSH_NANOS = 240_000_000L;
 
-    /** Bounded clean {@code 8×8} LOD 1 region RAM cache (~100–150 MiB max during infinite flight). */
+    /** Bounded clean {@code 8×8} LOD 1 quadrant RAM cache (~100–150 MiB max during infinite flight). */
     static final int MAX_CLEAN_RAM_REGIONS = 96;
     private static final long ASYNC_PARTIAL_PAGE_QUIET_SETTLE_NANOS = 1_500_000_000L;
     private static final long INBOX_POLL_INTERVAL_NANOS = 1_000_000_000L;
@@ -110,7 +103,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 Math.max(1, flushThresholdBytes),
                 ioWorker, closing, pendingAsyncLoads, pyramidDataGeneration,
                 totalDiskWrites, totalBytesWritten, skippedUnchangedWrites,
-                eventQueue, pageDecoder, this::ensurePyramidStore, this::trimCleanRegionsIfNeeded);
+                eventQueue, pageDecoder, this::ensurePyramidStore, this::trimCleanPagesIfNeeded);
         this.activeScope = getOrCreateScope("");
         discoverExistingPyramidStore(this.activeScope);
         scheduleColdInboxAdoptionBurst(this.activeScope);
@@ -164,12 +157,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 }
                 boolean sameWorld = !nextFamily.isEmpty() && nextFamily.equals(worldFamilyKey(candidate.scopeId));
                 if (sameWorld) {
-                    if (!candidate.dirtyRegionKeys.isEmpty()) {
+                    if (!candidate.dirtyPages.isEmpty()) {
                         ioWorker.submitFlush(() -> pageFlusher.flushScopeAll(candidate, false));
                     }
-                } else if (candidate.dirtyRegionKeys.isEmpty()) {
+                } else if (candidate.dirtyPages.isEmpty()) {
                     retireScopePyramidStore(candidate);
-                    candidate.regions.clear();
+                    candidate.pages.clear();
                     candidate.superNodePages.clear();
                     candidate.superNodeLoadsInFlight.clear();
                     scopesById.remove(candidate.scopeId, candidate);
@@ -198,9 +191,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             }
             String activeFamily = current != null ? worldFamilyKey(current.scopeId) : "";
             boolean sameWorld = !activeFamily.isEmpty() && activeFamily.equals(worldFamilyKey(scope.scopeId));
-            if (!sameWorld && scope.dirtyRegionKeys.isEmpty()) {
+            if (!sameWorld && scope.dirtyPages.isEmpty()) {
                 retireScopePyramidStore(scope);
-                scope.regions.clear();
+                scope.pages.clear();
                 scope.superNodePages.clear();
                 scope.superNodeLoadsInFlight.clear();
                 scopesById.remove(scope.scopeId, scope);
@@ -259,6 +252,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Monotonic counter incremented whenever {@code .vclod} v5 pyramid pages or pure-RAM regions become newly available. */
     public long pyramidDataGeneration() { return pyramidDataGeneration.get(); }
+
+    /** Total count of physical {@code (1, pageX, pageZ)} page decodes executed by readers. */
+    long totalLod1PageDecodes() { return pageDecoder.lod1PageDecodeCount(); }
 
     /** Queues an asynchronous Game-JVM IO-thread adoption of pending {@code .vclod-inbox} batches. */
     public void adoptInboxBatchesAsync() {
@@ -502,316 +498,183 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int sz = VclodCodec.unpackV4Z(entry.sectionKey());
         int rx = sx >> REGION_SHIFT;
         int rz = sz >> REGION_SHIFT;
-        long rKey = packRegionKey(rx, rz);
+        int pageX = rx >> 1;
+        int pageZ = rz >> 1;
+        int qIdx = PyramidPageRecord.quadrantIndex(rx, rz);
         long colKey = VclodCodec.packV4ColumnKey(sx, sz);
         SectionLodKey subKey = new SectionLodKey(entry.sectionKey(), entry.lodLevel());
 
         VclodRegionScopeState scope = this.activeScope;
-        boolean persistedOnDisk = scope.knownPersistedRegionKeys.contains(rKey);
-        RegionRamState reg = scope.getOrCreateRegion(rx, rz, rKey);
+        PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
+        boolean hadPageBefore = page.hasAnyPersistedPage() || page.ramQuadrantMask != 0;
         totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
-        synchronized (reg.stateLock) {
-            if (!persistedOnDisk) {
-                reg.loadedFromDisk = true;
-            } else {
-                reg.hasPreExistingDiskData = true;
-            }
-            reg.writeVersion++;
-            VclodCodec.RegionEntry prev = reg.byKey.put(subKey, entry);
-            reg.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>()).put(subKey, entry);
-            int delta = entry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
-            reg.estimatedDirtyBytes = Math.max(0, reg.estimatedDirtyBytes + delta);
-            if (!reg.dirty) {
-                reg.firstDirtyNanos = nowNanos;
-                reg.dirty = true;
-            }
-            reg.lastDirtyNanos = nowNanos;
-            reg.dirtyLodMask |= 1 << Math.clamp(entry.lodLevel() & 0xFF, 1, 4);
-            scope.dirtyRegionKeys.add(rKey);
-        }
-        boolean addedRegion = scope.knownRegionKeys.add(rKey);
-        if (addedRegion) {
-            long pageCoord = packRegionKey(rx >> 1, rz >> 1);
-            if (!scope.knownPyramidPageCoords.contains(pageCoord)) {
-                pyramidDataGeneration.incrementAndGet();
-            }
+        page.putEntry(qIdx, colKey, subKey, entry, nowNanos);
+        scope.dirtyPages.put(page.pageCoordKey, page);
+        if (!hadPageBefore) {
+            pyramidDataGeneration.incrementAndGet();
         }
         if ((entry.lodLevel() & 0xFF) == 1) {
             eventQueue.recordLod1TileArchived(packRegionKey(sx >> 2, sz >> 2));
         }
-        enforceDirtyRegionCap(scope, rKey);
+        enforceDirtyRegionCap(scope, page.pageCoordKey);
     }
 
-    private void enforceDirtyRegionCap(VclodRegionScopeState scope, long keepRegionKey) {
-        while (scope.dirtyRegionKeys.size() > MAX_DIRTY_RAM_REGIONS) {
+    private void enforceDirtyRegionCap(VclodRegionScopeState scope, long keepPageKey) {
+        while (countNonBackpressureDirtyQuadrants(scope) > MAX_DIRTY_RAM_REGIONS) {
             long oldestNanos = Long.MAX_VALUE;
-            RegionRamState oldestReg = null;
-            for (Long candidateKey : scope.dirtyRegionKeys) {
-                if (candidateKey == keepRegionKey) {
+            PyramidPageRecord oldestPage = null;
+            for (PyramidPageRecord candidate : scope.dirtyPages.values()) {
+                if (candidate.pageCoordKey == keepPageKey || candidate.backpressureQueued) {
                     continue;
                 }
-                RegionRamState reg = scope.regions.get(candidateKey);
-                if (reg == null) {
-                    scope.dirtyRegionKeys.remove(candidateKey);
+                if (!candidate.isAnyDirty()) {
+                    scope.dirtyPages.remove(candidate.pageCoordKey, candidate);
                     continue;
                 }
-                if (oldestReg == null || reg.firstDirtyNanos < oldestNanos) {
-                    oldestNanos = reg.firstDirtyNanos;
-                    oldestReg = reg;
+                long t = candidate.earliestDirtyNanos();
+                if (oldestPage == null || t < oldestNanos) {
+                    oldestNanos = t;
+                    oldestPage = candidate;
                 }
             }
-            if (oldestReg == null) {
+            if (oldestPage == null) {
                 break;
             }
-            int oldestPx = oldestReg.regionX >> 1;
-            int oldestPz = oldestReg.regionZ >> 1;
-            List<RegionRamState> pageSiblings = collectDirtyPageSiblings(scope, oldestPx, oldestPz, keepRegionKey);
-            if (pageSiblings.isEmpty()) {
-                pageSiblings.add(oldestReg);
-            }
-            long bpPageKey = packRegionKey(oldestPx, oldestPz);
-            // Fence parent coarsening BEFORE removing from dirtyRegionKeys so the Render Thread never
-            // observes a clean/unrolled gap while backpressure flushes sit in the writer queue!
-            scope.pendingParentRollupPages.add(bpPageKey);
-            for (RegionRamState sib : pageSiblings) {
-                scope.backpressureQueuedRegionKeys.add(sib.regionKey);
-                scope.dirtyRegionKeys.remove(sib.regionKey);
-            }
+            int quadCount = Math.max(1, oldestPage.dirtyQuadrantCount());
             if (closing.get()) {
-                for (RegionRamState sib : pageSiblings) {
-                    scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
-                    synchronized (sib.stateLock) {
-                        sib.dirty = false;
-                        sib.estimatedDirtyBytes = 0;
-                    }
-                    scope.regions.remove(sib.regionKey, sib);
-                }
-                evictedDirtyRegions.addAndGet(pageSiblings.size());
+                oldestPage.discardDirtyOnAbort();
+                scope.dirtyPages.remove(oldestPage.pageCoordKey, oldestPage);
+                evictedDirtyRegions.addAndGet(quadCount);
                 continue;
             }
-            if (scope.backpressurePagesInFlight.add(bpPageKey)) {
-                if (submitBackpressurePageFlush(scope, oldestPx, oldestPz, bpPageKey, pageSiblings)) {
-                    backpressureFlushedRegions.addAndGet(pageSiblings.size());
-                } else {
-                    scope.backpressurePagesInFlight.remove(bpPageKey);
-                    for (RegionRamState sib : pageSiblings) {
-                        scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
-                        synchronized (sib.stateLock) {
-                            sib.dirty = false;
-                            sib.estimatedDirtyBytes = 0;
-                        }
-                        scope.regions.remove(sib.regionKey, sib);
-                    }
-                    evictedDirtyRegions.addAndGet(pageSiblings.size());
-                }
+            if (pageFlusher.scheduleBackpressurePageFlush(scope, oldestPage)) {
+                backpressureFlushedRegions.addAndGet(quadCount);
             } else {
-                // Page already has a backpressure flush in flight: mark for guaranteed follow-up
-                // re-flush when the current flush finishes so newly dirty sibling quadrants are NEVER lost!
-                scope.backpressureReflushPages.add(bpPageKey);
-                backpressureFlushedRegions.addAndGet(pageSiblings.size());
+                oldestPage.discardDirtyOnAbort();
+                scope.dirtyPages.remove(oldestPage.pageCoordKey, oldestPage);
+                evictedDirtyRegions.addAndGet(quadCount);
             }
         }
     }
 
-    private boolean submitBackpressurePageFlush(
-            VclodRegionScopeState scope,
-            int pageX,
-            int pageZ,
-            long bpPageKey,
-            List<RegionRamState> pageSiblings) {
-        Runnable onComplete = () -> {
-            for (RegionRamState sib : pageSiblings) {
-                synchronized (sib.stateLock) {
-                    if (!sib.dirty) {
-                        scope.backpressureQueuedRegionKeys.remove(sib.regionKey);
-                    }
-                }
-            }
-            boolean needsReflush = scope.backpressureReflushPages.remove(bpPageKey) && !closing.get();
-            List<RegionRamState> followUp = needsReflush
-                    ? collectAllDirtySiblingsInPage(scope, pageX, pageZ)
-                    : List.of();
-            if (!followUp.isEmpty()) {
-                scope.pendingParentRollupPages.add(bpPageKey);
-                for (RegionRamState sib : followUp) {
-                    scope.backpressureQueuedRegionKeys.add(sib.regionKey);
-                    scope.dirtyRegionKeys.remove(sib.regionKey);
-                }
-                if (!submitBackpressurePageFlush(scope, pageX, pageZ, bpPageKey, followUp)) {
-                    scope.backpressurePagesInFlight.remove(bpPageKey);
-                }
-            } else {
-                scope.backpressurePagesInFlight.remove(bpPageKey);
-                clearCleanQueuedSiblingsInPage(scope, pageX, pageZ);
-            }
-        };
-        if (pageFlusher.schedulePageGroupParallelEncodeAndWrite(scope, pageX, pageZ, pageSiblings, onComplete)) {
-            return true;
-        }
-        // Fallback when page is already being encoded by a due-flush sweep: serialize on writer thread.
-        return ioWorker.submitFlush(() -> {
-            try {
-                pageFlusher.flushPageGroupToPyramid(scope, pageX, pageZ, pageSiblings, false, false);
-            } finally {
-                onComplete.run();
-            }
-        });
-    }
-
-    private static List<RegionRamState> collectAllDirtySiblingsInPage(
-            VclodRegionScopeState scope, int pageX, int pageZ) {
-        List<RegionRamState> out = new ArrayList<>(4);
-        int baseRx = pageX << 1;
-        int baseRz = pageZ << 1;
-        for (int dz = 0; dz < 2; dz++) {
-            for (int dx = 0; dx < 2; dx++) {
-                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
-                RegionRamState reg = scope.regions.get(rKey);
-                if (reg != null && reg.dirty) {
-                    out.add(reg);
-                }
-            }
-        }
-        return out;
-    }
-
-    private static void clearCleanQueuedSiblingsInPage(VclodRegionScopeState scope, int pageX, int pageZ) {
-        int baseRx = pageX << 1;
-        int baseRz = pageZ << 1;
-        for (int dz = 0; dz < 2; dz++) {
-            for (int dx = 0; dx < 2; dx++) {
-                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
-                RegionRamState reg = scope.regions.get(rKey);
-                if (reg == null || !reg.dirty) {
-                    scope.backpressureQueuedRegionKeys.remove(rKey);
-                }
-            }
-        }
-    }
-
-    private static List<RegionRamState> collectDirtyPageSiblings(
-            VclodRegionScopeState scope, int pageX, int pageZ, long excludeRegionKey) {
-        List<RegionRamState> out = new ArrayList<>(4);
-        int baseRx = pageX << 1;
-        int baseRz = pageZ << 1;
-        for (int dz = 0; dz < 2; dz++) {
-            for (int dx = 0; dx < 2; dx++) {
-                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
-                if (rKey == excludeRegionKey || !scope.dirtyRegionKeys.contains(rKey)) {
-                    continue;
-                }
-                RegionRamState reg = scope.regions.get(rKey);
-                if (reg != null && reg.dirty) {
-                    out.add(reg);
-                }
-            }
-        }
-        return out;
-    }
-
-    public int loadedRamRegionCount() {
+    private static int countNonBackpressureDirtyQuadrants(VclodRegionScopeState scope) {
         int count = 0;
-        for (RegionRamState reg : activeScope.regions.values()) {
-            if (reg.loadedFromDisk) {
-                count++;
+        for (PyramidPageRecord p : scope.dirtyPages.values()) {
+            if (!p.backpressureQueued) {
+                count += p.dirtyQuadrantCount();
             }
         }
         return count;
     }
 
-    public boolean hasAnyKnownRegions() { return !activeScope.knownRegionKeys.isEmpty(); }
-    public boolean hasAnyKnownPyramidPages() { return !activeScope.knownPyramidPageCoords.isEmpty(); }
-
-    /** Wait-free check whether the active scope has any persisted pyramid page or pure-RAM {@code LOD 1} region. */
-    public boolean hasAnyKnownHorizonData() {
-        VclodRegionScopeState scope = this.activeScope;
-        return !scope.knownPyramidPageCoords.isEmpty() || !scope.knownRegionKeys.isEmpty();
-    }
-
-    public boolean hasPersistedPyramidPage(int pageX, int pageZ) {
-        return activeScope.knownPyramidPageCoords.contains(packRegionKey(pageX, pageZ));
-    }
-
-    public boolean hasPersistedRegion(int regionX, int regionZ) {
-        return activeScope.knownPersistedRegionKeys.contains(packRegionKey(regionX, regionZ));
-    }
-
-    public boolean hasRegionData(int regionX, int regionZ) {
-        return activeScope.knownRegionKeys.contains(packRegionKey(regionX, regionZ));
-    }
-
-    /** Wait-free O(1) check whether {@code 8×8} region {@code (regionX, regionZ)} has unflushed dirty data in RAM or backpressure queue. */
-    public boolean isRegionDirty(int regionX, int regionZ) {
-        long rKey = packRegionKey(regionX, regionZ);
-        VclodRegionScopeState scope = this.activeScope;
-        return scope.dirtyRegionKeys.contains(rKey) || scope.backpressureQueuedRegionKeys.contains(rKey);
-    }
-
-    /** Wait-free O(1) check whether any {@code 8×8} quadrant inside {@code 256 m} page {@code (pageX, pageZ)} is dirty in RAM or queued. */
-    public boolean hasDirtyRegionInPage(int pageX, int pageZ) {
-        VclodRegionScopeState scope = this.activeScope;
-        if (scope.dirtyRegionKeys.isEmpty() && scope.backpressureQueuedRegionKeys.isEmpty()) {
-            return false;
+    public int loadedRamRegionCount() {
+        int count = 0;
+        for (PyramidPageRecord page : activeScope.pages.values()) {
+            count += page.populatedRamQuadrantCount();
         }
-        int baseRx = pageX << 1;
-        int baseRz = pageZ << 1;
-        for (int dz = 0; dz < 2; dz++) {
-            for (int dx = 0; dx < 2; dx++) {
-                long rKey = packRegionKey(baseRx + dx, baseRz + dz);
-                if (scope.dirtyRegionKeys.contains(rKey) || scope.backpressureQueuedRegionKeys.contains(rKey)) {
-                    return true;
-                }
+        return count;
+    }
+
+    public boolean hasAnyKnownRegions() {
+        for (PyramidPageRecord page : activeScope.pages.values()) {
+            if (page.hasAnyPersistedPage() || page.ramQuadrantMask != 0) {
+                return true;
             }
         }
         return false;
     }
 
+    public boolean hasAnyKnownPyramidPages() {
+        for (PyramidPageRecord page : activeScope.pages.values()) {
+            if (page.hasAnyPersistedPage()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Wait-free check whether the active scope has any persisted pyramid page or pure-RAM {@code LOD 1} region. */
+    public boolean hasAnyKnownHorizonData() {
+        for (PyramidPageRecord page : activeScope.pages.values()) {
+            if (page.hasAnyPersistedPage() || page.ramQuadrantMask != 0 || page.dirtyQuadrantMask != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean hasPersistedPyramidPage(int pageX, int pageZ) {
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && page.hasAnyPersistedPage();
+    }
+
+    public boolean hasPersistedRegion(int regionX, int regionZ) {
+        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
+        return page != null && page.hasPersistedQuadrant(PyramidPageRecord.quadrantIndex(regionX, regionZ));
+    }
+
+    public boolean hasRegionData(int regionX, int regionZ) {
+        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
+        return page != null && page.hasRegionData(PyramidPageRecord.quadrantIndex(regionX, regionZ));
+    }
+
+    /** Wait-free check whether quadrant {@code (regionX, regionZ)} specifically has RAM or persisted {@code LOD 1} data. */
+    public boolean hasLod1RegionData(int regionX, int regionZ) {
+        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
+        return page != null && page.hasLod1RegionData(PyramidPageRecord.quadrantIndex(regionX, regionZ));
+    }
+
+    /** Wait-free O(1) check whether {@code 8×8} region {@code (regionX, regionZ)} has unflushed dirty data in RAM or backpressure queue. */
+    public boolean isRegionDirty(int regionX, int regionZ) {
+        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
+        return page != null && page.isQuadrantDirty(PyramidPageRecord.quadrantIndex(regionX, regionZ));
+    }
+
+    /** Wait-free O(1) check whether any {@code 8×8} quadrant inside {@code 256 m} page {@code (pageX, pageZ)} is dirty in RAM or queued. */
+    public boolean hasDirtyRegionInPage(int pageX, int pageZ) {
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && (page.isAnyDirty() || page.backpressureQueued);
+    }
+
     /** Wait-free O(1) check whether {@code 8×8} quadrant {@code (regionX, regionZ)} is persisted AND rolled up on disk. */
     public boolean isQuadrantRolledUpOnDisk(int regionX, int regionZ) {
-        return hasPersistedRegion(regionX, regionZ)
-                && !isRegionDirty(regionX, regionZ)
-                && !isPageRollupPending(regionX >> 1, regionZ >> 1);
+        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
+        if (page == null) {
+            return false;
+        }
+        int q = PyramidPageRecord.quadrantIndex(regionX, regionZ);
+        return page.hasPersistedQuadrant(q) && !page.isQuadrantDirty(q) && !page.isPageRollupPending();
     }
 
     /** Wait-free O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} has an incomplete {@code LOD 2..4} parent rollup. */
     public boolean isPageRollupPending(int pageX, int pageZ) {
-        return activeScope.pendingParentRollupPages.contains(packRegionKey(pageX, pageZ));
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && page.isPageRollupPending();
     }
 
-    /** Package-private test hook for simulating an in-flight/incomplete {@code LOD 2..4} rollup fence. */
+    /** Package-private test hook toggling explicit parent-rollup pending state for {@code (pageX, pageZ)}. */
     void setPageRollupPendingForTest(int pageX, int pageZ, boolean pending) {
-        long coord = packRegionKey(pageX, pageZ);
-        if (pending) {
-            activeScope.pendingParentRollupPages.add(coord);
-        } else {
-            activeScope.pendingParentRollupPages.remove(coord);
-        }
+        activeScope.getOrCreatePage(pageX, pageZ).rollupPendingOverride = pending;
     }
 
-    /** Returns {@code true} in O(1) (0 locks, 0 disk I/O) if region {@code (regionX, regionZ)} is warm in RAM. */
     public boolean isRegionLoadedInRam(int regionX, int regionZ) {
-        long rKey = packRegionKey(regionX, regionZ);
-        VclodRegionScopeState scope = this.activeScope;
-        if (!scope.knownRegionKeys.contains(rKey)) {
-            return true;
-        }
-        RegionRamState reg = scope.regions.get(rKey);
-        return reg != null && reg.loadedFromDisk;
+        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
+        return page == null || page.isQuadrantLoadedInRam(PyramidPageRecord.quadrantIndex(regionX, regionZ));
     }
 
     /** Queues a high-priority asynchronous disk load onto {@code LoadDeque} (strictly preempts flushes). */
     public void requestAsyncRegionLoad(int regionX, int regionZ) {
-        requestAsyncRegionLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
+        requestAsyncPageLoadInternal(regionX, regionZ, true, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
     }
 
     /** Queues a fast {@code LOD 1}-only asynchronous disk load onto {@code LoadDeque} (skips slicing {@code LOD 2..4}). */
     public void requestAsyncLod1RegionLoad(int regionX, int regionZ) {
-        requestAsyncRegionLoadInternal(regionX, regionZ, true, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
+        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
     }
 
     /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} {@code LOD 1} load for {@code LOD 0} overlap handover. */
     public void requestAsyncLod1RegionLoadUrgent(int regionX, int regionZ) {
-        requestAsyncRegionLoadInternal(regionX, regionZ, true, VclodAsyncIoWorker.BAND_URGENT);
+        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_URGENT);
     }
 
     /** Queues a speculative out-of-horizon corridor prefetch {@code LOD 1} load ({@link VclodAsyncIoWorker#BAND_SPECULATIVE_PREFETCH}). */
@@ -819,57 +682,62 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (ioWorker.queuedReadCount() >= VclodAsyncIoWorker.MAX_QUEUED_READS / 2) {
             return;
         }
-        requestAsyncRegionLoadInternal(regionX, regionZ, true, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH);
+        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH);
     }
 
-    private void requestAsyncRegionLoadInternal(int regionX, int regionZ, boolean lod1Only, int priorityTier) {
-        long rKey = packRegionKey(regionX, regionZ);
+    private void requestAsyncPageLoadInternal(
+            int regionX, int regionZ, boolean fullMultiLod, int priorityTier) {
         VclodRegionScopeState scope = this.activeScope;
-        if (!scope.knownRegionKeys.contains(rKey)) {
+        PyramidPageRecord page = scope.getPage(regionX >> 1, regionZ >> 1);
+        int qIdx = PyramidPageRecord.quadrantIndex(regionX, regionZ);
+        if (page == null || !page.hasRegionData(qIdx)) {
             return;
         }
-        RegionRamState reg = scope.getOrCreateRegion(regionX, regionZ, rKey);
-        if (reg.loadedFromDisk || !reg.loadQueued.compareAndSet(false, true)) {
+        if (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk) {
+            return;
+        }
+        AtomicBoolean token = fullMultiLod ? page.fullLoadQueued : page.lod1LoadQueued;
+        if (!token.compareAndSet(false, true)) {
             return;
         }
         pendingAsyncLoads.incrementAndGet();
-        int targetChunkX = (regionX << REGION_SHIFT) + (REGION_SIZE_CHUNKS >>> 1);
-        int targetChunkZ = (regionZ << REGION_SHIFT) + (REGION_SIZE_CHUNKS >>> 1);
+        int targetChunkX = (page.pageX << 4) + 8;
+        int targetChunkZ = (page.pageZ << 4) + 8;
         if (!ioWorker.submitPrioritizedLoad(
                 priorityTier,
                 targetChunkX,
                 targetChunkZ,
-                () -> closing.get() || this.activeScope != scope || reg.loadedFromDisk,
+                () -> closing.get() || this.activeScope != scope
+                        || (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk),
                 () -> {
                     try {
                         if (!closing.get()) {
-                            loadRegionIntoRam(scope, reg, lod1Only);
+                            pageDecoder.loadPageIntoRam(scope, page, fullMultiLod);
+                            trimCleanPagesIfNeeded(scope, page);
                         }
                     } finally {
+                        token.set(false);
                         pendingAsyncLoads.decrementAndGet();
                     }
                 },
                 () -> {
-                    reg.loadQueued.set(false);
+                    token.set(false);
                     pendingAsyncLoads.decrementAndGet();
                 })) {
+            token.set(false);
             pendingAsyncLoads.decrementAndGet();
-            reg.loadQueued.set(false);
         }
     }
 
     /** Returns a snapshot of packed {@code (pageX, pageZ)} coordinates known in the active scope's pyramid store. */
     public long[] knownPyramidPageCoordsSnapshot() {
-        VclodRegionScopeState scope = this.activeScope;
-        if (scope.knownPyramidPageCoords.isEmpty()) {
-            return new long[0];
+        List<Long> coords = new ArrayList<>();
+        for (PyramidPageRecord page : activeScope.pages.values()) {
+            if (page.hasAnyPersistedPage()) {
+                coords.add(page.pageCoordKey);
+            }
         }
-        List<Long> copy = new ArrayList<>(scope.knownPyramidPageCoords);
-        long[] out = new long[copy.size()];
-        for (int i = 0; i < copy.size(); i++) {
-            out[i] = copy.get(i);
-        }
-        return out;
+        return toLongArray(coords);
     }
 
     /**
@@ -877,33 +745,38 @@ public final class VclodRegionDiskCache implements AutoCloseable {
      * pages that have either persisted {@code pyramid_v5} data OR unpersisted pure-RAM {@code LOD 1} regions.
      */
     public long[] knownHorizonPageCoordsSnapshot() {
-        VclodRegionScopeState scope = this.activeScope;
-        if (scope.knownPyramidPageCoords.isEmpty() && scope.knownRegionKeys.isEmpty()) {
-            return new long[0];
+        List<Long> coords = new ArrayList<>();
+        for (PyramidPageRecord page : activeScope.pages.values()) {
+            if (page.hasAnyPersistedPage() || page.ramQuadrantMask != 0 || page.dirtyQuadrantMask != 0) {
+                coords.add(page.pageCoordKey);
+            }
         }
-        Set<Long> merged = new HashSet<>(scope.knownPyramidPageCoords);
-        for (Long rKey : scope.knownRegionKeys) {
-            merged.add(packRegionKey(unpackRegionX(rKey) >> 1, unpackRegionZ(rKey) >> 1));
-        }
-        long[] out = new long[merged.size()];
-        int i = 0;
-        for (Long coord : merged) {
-            out[i++] = coord;
+        return toLongArray(coords);
+    }
+
+    private static long[] toLongArray(List<Long> coords) {
+        long[] out = new long[coords.size()];
+        for (int i = 0; i < coords.size(); i++) {
+            out[i] = coords.get(i);
         }
         return out;
     }
 
     public boolean hasPyramidPage(int lodLevel, int pageX, int pageZ) {
-        return activeScope.knownPageKeys.contains(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && page.hasPersistedLod(lodLevel);
     }
 
     public boolean isSuperNodePageLoaded(int lodLevel, int pageX, int pageZ) {
         if (lodLevel < 2 || lodLevel > 4) {
             return true;
         }
-        long pk = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
         VclodRegionScopeState scope = this.activeScope;
-        return !scope.knownPageKeys.contains(pk) || scope.superNodePages.containsKey(pk);
+        PyramidPageRecord page = scope.getPage(pageX, pageZ);
+        if (page == null || !page.hasPersistedLod(lodLevel)) {
+            return true;
+        }
+        return scope.superNodePages.containsKey(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
     }
 
     public List<VclodV5Codec.PageNodeEntry> getSuperNodePageEntries(int lodLevel, int pageX, int pageZ) {
@@ -942,9 +815,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (closing.get() || lodLevel < 2 || lodLevel > 4) {
             return false;
         }
-        long pk = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
         VclodRegionScopeState scope = this.activeScope;
-        if (!scope.knownPageKeys.contains(pk) || scope.superNodePages.containsKey(pk)
+        PyramidPageRecord page = scope.getPage(pageX, pageZ);
+        long pk = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+        if (page == null || !page.hasPersistedLod(lodLevel)
+                || scope.superNodePages.containsKey(pk)
                 || !scope.superNodeLoadsInFlight.add(pk)) {
             return false;
         }
@@ -1011,29 +886,29 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     public VclodCodec.RegionEntry findSectionInRam(long sectionKey, byte lodLevel) {
         int rx = VclodCodec.unpackV4X(sectionKey) >> REGION_SHIFT;
         int rz = VclodCodec.unpackV4Z(sectionKey) >> REGION_SHIFT;
-        RegionRamState reg = activeScope.regions.get(packRegionKey(rx, rz));
-        return reg != null ? reg.byKey.get(new SectionLodKey(sectionKey, lodLevel)) : null;
+        QuadrantData qd = activeScope.findQuadrantForRegion(rx, rz);
+        return qd != null ? qd.byKey.get(new SectionLodKey(sectionKey, lodLevel)) : null;
     }
 
     /** Wait-free check whether column {@code (chunkX, chunkZ)} has any cached entries in RAM. */
     public boolean hasLoadedColumnData(int chunkX, int chunkZ) {
-        RegionRamState reg = activeScope.regions.get(packRegionKey(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
-        if (reg == null) {
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        if (qd == null) {
             return false;
         }
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
-                reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+                qd.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
         return col != null && !col.isEmpty();
     }
 
     /** Wait-free check whether column {@code (chunkX, chunkZ)} specifically has cached canonical {@code LOD 1} entries in RAM. */
     public boolean hasLoadedColumnLod1Data(int chunkX, int chunkZ) {
-        RegionRamState reg = activeScope.regions.get(packRegionKey(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
-        if (reg == null) {
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        if (qd == null) {
             return false;
         }
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
-                reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+                qd.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
         if (col == null || col.isEmpty()) {
             return false;
         }
@@ -1057,8 +932,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (maxAllowedLod <= 0) {
             return 0;
         }
-        RegionRamState reg = activeScope.regions.get(packRegionKey(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT));
-        return reg != null ? collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, maxAllowedLod, true, outTopDown) : 0;
+        QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
+        return qd != null ? collectFromQuadrantRam(qd, chunkX, chunkZ, preferredLod, maxAllowedLod, true, outTopDown) : 0;
     }
 
     public VclodCodec.RegionEntry findSection(long sectionKey, byte lodLevel) {
@@ -1102,22 +977,22 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         outTopDown.clear();
         int rx = chunkX >> REGION_SHIFT;
         int rz = chunkZ >> REGION_SHIFT;
-        long rKey = packRegionKey(rx, rz);
         VclodRegionScopeState scope = this.activeScope;
-        if (!scope.knownRegionKeys.contains(rKey)) {
+        PyramidPageRecord page = scope.getPage(rx >> 1, rz >> 1);
+        int qIdx = PyramidPageRecord.quadrantIndex(rx, rz);
+        if (page == null || !page.hasRegionData(qIdx)) {
             return 0;
         }
-        RegionRamState reg = scope.getOrCreateRegion(rx, rz, rKey);
-        if (!reg.loadedFromDisk) {
-            loadRegionIntoRam(scope, reg, false);
+        if (!page.fullLoadedFromDisk) {
+            pageDecoder.loadPageIntoRam(scope, page, true);
         }
-        return collectFromRegionRam(reg, chunkX, chunkZ, preferredLod, 4, false, outTopDown);
+        return collectFromQuadrantRam(page.quadrant(qIdx), chunkX, chunkZ, preferredLod, 4, false, outTopDown);
     }
 
-    /** Schedules a non-blocking parallel-encode quiescent-region flush &amp; inbox-adoption sweep. */
+    /** Schedules a non-blocking parallel-encode quiescent-page flush &amp; inbox-adoption sweep. */
     public void scheduleDueFlushesAsync(long nowNanos) {
         VclodRegionScopeState scope = this.activeScope;
-        boolean hasDirty = !scope.dirtyRegionKeys.isEmpty();
+        boolean hasDirty = !scope.dirtyPages.isEmpty();
         boolean inboxPollDue = !closing.get()
                 && (lastInboxPollNanos == 0L || (nowNanos - lastInboxPollNanos) >= INBOX_POLL_INTERVAL_NANOS);
         if ((!hasDirty && !inboxPollDue) || !dueSweepQueued.compareAndSet(false, true)) {
@@ -1155,13 +1030,13 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     public void flushAllAsync() {
         VclodRegionScopeState scope = this.activeScope;
-        if (!scope.dirtyRegionKeys.isEmpty()) {
+        if (!scope.dirtyPages.isEmpty()) {
             ioWorker.submitFlush(() -> pageFlusher.flushScopeAll(scope, false));
         }
     }
 
     public int flushDueRegions(long nowNanos) {
-        return pageFlusher.flushDueRegionsInternal(this.activeScope, nowNanos, Integer.MAX_VALUE, false, 0L);
+        return pageFlusher.flushDueRegionsInternal(this.activeScope, nowNanos, Integer.MAX_VALUE, 0L);
     }
 
     public int flushAllSync() {
@@ -1175,25 +1050,23 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Loads all persisted {@code pyramid_v5} entries belonging to region {@code (regionX, regionZ)} directly from disk. */
     public List<VclodCodec.RegionEntry> loadRegion(int regionX, int regionZ) {
-        VclodRegionScopeState scope = this.activeScope;
-        RegionRamState temp = new RegionRamState(regionX, regionZ, packRegionKey(regionX, regionZ));
-        pageDecoder.loadPyramidPagesIntoRegionRam(scope, temp, false, false);
-        if (temp.byKey.isEmpty()) {
-            return List.of();
-        }
-        List<VclodCodec.RegionEntry> out = new ArrayList<>(temp.byKey.values());
-        out.sort(VclodPyramidPageFlusher.DETERMINISTIC_ENTRY_ORDER);
-        return out;
+        return pageDecoder.readRegionEntriesDirect(this.activeScope, regionX, regionZ);
     }
 
     public Path pyramidDir() { return activeScope.pyramidDir(); }
-    public int pendingDirtyRegionCount() { return activeScope.dirtyRegionKeys.size(); }
+
+    public int pendingDirtyRegionCount() {
+        return countNonBackpressureDirtyQuadrants(activeScope);
+    }
+
     public int retainedScopeCount() { return scopesById.size(); }
 
     public int retainedRamRegionCount() {
         int total = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
-            total += scope.regions.size();
+            for (PyramidPageRecord page : scope.pages.values()) {
+                total += page.populatedRamQuadrantCount();
+            }
         }
         return total;
     }
@@ -1220,15 +1093,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
-            Map<Long, List<RegionRamState>> byPage = VclodPyramidPageFlusher.groupDirtyRegionsByPage(scope);
-            for (Map.Entry<Long, List<RegionRamState>> e : byPage.entrySet()) {
-                List<RegionRamState> siblings = e.getValue();
+            for (PyramidPageRecord page : scope.dirtyPages.values()) {
                 if (System.nanoTime() >= flushDeadlineNs) {
-                    droppedTail += siblings.size();
+                    droppedTail += page.dirtyQuadrantCount();
                     continue;
                 }
-                pageFlusher.flushPageGroupToPyramid(
-                        scope, unpackRegionX(e.getKey()), unpackRegionZ(e.getKey()), siblings, true, true);
+                pageFlusher.flushPageSync(scope, page, true, true);
             }
             VclodPyramidDiskStore ps = scope.pyramidStore;
             if (ps != null) {
@@ -1256,41 +1126,25 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         });
     }
 
-    private void loadRegionIntoRam(VclodRegionScopeState scope, RegionRamState reg, boolean lod1Only) {
-        if (reg.loadedFromDisk) {
-            return;
+    private void trimCleanPagesIfNeeded(VclodRegionScopeState scope, PyramidPageRecord keep) {
+        int totalRamQuads = 0;
+        for (PyramidPageRecord page : scope.pages.values()) {
+            totalRamQuads += page.populatedRamQuadrantCount();
         }
-        synchronized (reg.ioMonitor) {
-            if (reg.loadedFromDisk) {
-                return;
-            }
-            try {
-                pageDecoder.loadPyramidPagesIntoRegionRam(scope, reg, true, lod1Only);
-                synchronized (reg.stateLock) {
-                    if (!reg.dirty && reg.byKey.isEmpty()) {
-                        scope.knownRegionKeys.remove(reg.regionKey);
-                        scope.knownPersistedRegionKeys.remove(reg.regionKey);
-                    }
-                }
-            } finally {
-                reg.loadedFromDisk = true;
-                reg.loadQueued.set(false);
-                eventQueue.recordRegionLoaded(reg.regionKey);
-            }
-            trimCleanRegionsIfNeeded(scope, reg);
-        }
-    }
-
-    private void trimCleanRegionsIfNeeded(VclodRegionScopeState scope, RegionRamState keep) {
-        int excess = scope.regions.size() - MAX_CLEAN_RAM_REGIONS;
+        int excess = totalRamQuads - MAX_CLEAN_RAM_REGIONS;
         if (excess <= 0) {
             return;
         }
-        int camRx = pageFlusher.camChunkX() >> REGION_SHIFT;
-        int camRz = pageFlusher.camChunkZ() >> REGION_SHIFT;
-        List<RegionRamState> candidates = new ArrayList<>();
-        for (RegionRamState candidate : scope.regions.values()) {
-            if (candidate != keep && !candidate.dirty && candidate.loadedFromDisk && !candidate.loadQueued.get()) {
+        int camPx = pageFlusher.camChunkX() >> 4;
+        int camPz = pageFlusher.camChunkZ() >> 4;
+        List<PyramidPageRecord> candidates = new ArrayList<>();
+        for (PyramidPageRecord candidate : scope.pages.values()) {
+            if (candidate != keep
+                    && candidate.ramQuadrantMask != 0
+                    && candidate.dirtyQuadrantMask == 0
+                    && !candidate.lod1LoadQueued.get()
+                    && !candidate.fullLoadQueued.get()
+                    && !candidate.flushInFlight.get()) {
                 candidates.add(candidate);
             }
         }
@@ -1298,24 +1152,24 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return;
         }
         candidates.sort((a, b) -> {
-            int da = Math.max(Math.abs(a.regionX - camRx), Math.abs(a.regionZ - camRz));
-            int db = Math.max(Math.abs(b.regionX - camRx), Math.abs(b.regionZ - camRz));
+            int da = Math.max(Math.abs(a.pageX - camPx), Math.abs(a.pageZ - camPz));
+            int db = Math.max(Math.abs(b.pageX - camPx), Math.abs(b.pageZ - camPz));
             return Integer.compare(db, da);
         });
-        int toEvict = Math.min(candidates.size(), Math.max(excess, 16));
-        for (int i = 0; i < toEvict && scope.regions.size() > MAX_CLEAN_RAM_REGIONS; i++) {
-            RegionRamState victim = candidates.get(i);
-            if (!victim.dirty && victim.loadedFromDisk && !victim.loadQueued.get()) {
-                scope.regions.remove(victim.regionKey, victim);
+        for (int i = 0; i < candidates.size() && totalRamQuads > MAX_CLEAN_RAM_REGIONS; i++) {
+            PyramidPageRecord victim = candidates.get(i);
+            int qCount = victim.populatedRamQuadrantCount();
+            if (qCount > 0 && victim.tryEvictCleanRam()) {
+                totalRamQuads -= qCount;
             }
         }
     }
 
-    private static int collectFromRegionRam(
-            RegionRamState reg, int chunkX, int chunkZ, byte preferredLod, int maxAllowedLod,
+    private static int collectFromQuadrantRam(
+            QuadrantData qd, int chunkX, int chunkZ, byte preferredLod, int maxAllowedLod,
             boolean enforceColumnUniformLod, List<VclodCodec.RegionEntry> outTopDown) {
         ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colEntries =
-                reg.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
+                qd.byColumn.get(VclodCodec.packV4ColumnKey(chunkX, chunkZ));
         if (colEntries == null || colEntries.isEmpty()) {
             return 0;
         }

@@ -380,7 +380,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     }
                     int rx = camRx + drx;
                     int rz = camRz + drz;
-                    if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                    if (diskCache.hasLod1RegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
                         stepAsyncLoads++;
                     }
@@ -683,7 +683,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 double wz = sampleZ + perpZ * (lat * 128.0);
                 int rx = Math.floorDiv((int) Math.floor(wx), 128);
                 int rz = Math.floorDiv((int) Math.floor(wz), 128);
-                if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                if (diskCache.hasLod1RegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
                     diskCache.requestAsyncLod1RegionPrefetch(rx, rz);
                     queued++;
                 }
@@ -727,10 +727,10 @@ public final class RadialHorizonQuadtreeStreamer {
         // RESIDENT_SUPER inside R_1: pending if finer LOD 1 or super-node data is available
         if (tile.level > 1 && maxActiveLod >= 1) {
             if (tile.level == 2) {
-                return diskCache.hasRegionData(tile.tx >> 1, tile.tz >> 1) ? 1 : 0;
+                return diskCache.hasLod1RegionData(tile.tx >> 1, tile.tz >> 1) ? 1 : 0;
             }
             if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
-                    || (tile.level == 3 && diskCache.hasRegionData(tile.tx, tile.tz))) {
+                    || (tile.level == 3 && diskCache.hasLod1RegionData(tile.tx, tile.tz))) {
                 return 1;
             }
         }
@@ -1213,11 +1213,11 @@ public final class RadialHorizonQuadtreeStreamer {
             if (tile.level == 2) {
                 int rx = tile.tx >> 1;
                 int rz = tile.tz >> 1;
-                if (diskCache.hasRegionData(rx, rz)) {
+                if (diskCache.hasLod1RegionData(rx, rz)) {
                     out.add(new TileCandidate(tile, distSq, lod0Overlap, zoomDriven));
                 }
             } else if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
-                    || (tile.level == 3 && diskCache.hasRegionData(tile.tx, tile.tz))) {
+                    || (tile.level == 3 && diskCache.hasLod1RegionData(tile.tx, tile.tz))) {
                 out.add(new TileCandidate(tile, distSq, lod0Overlap, zoomDriven));
             }
         } else if ((tile.needsSuperNodeRefresh || (tile.needsTierBCardRefresh && tile.level <= 2))
@@ -1265,7 +1265,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 return 0L;
             }
             if (tile.level == 2) {
-                boolean hasLod1Disk = diskCache.hasRegionData(tile.tx >> 1, tile.tz >> 1);
+                boolean hasLod1Disk = diskCache.hasLod1RegionData(tile.tx >> 1, tile.tz >> 1);
                 boolean hasLod2Disk = diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ);
                 boolean dirtyLod1 = diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1);
                 boolean rollupPending = diskCache.isPageRollupPending(tile.pageX, tile.pageZ);
@@ -1452,7 +1452,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 } else if (childLevel == 2) {
                     int rx = ctx >> 1;
                     int rz = ctz >> 1;
-                    if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                    if (diskCache.hasLod1RegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
                         if (canQueueAsync) {
                             diskCache.requestAsyncLod1RegionLoadUrgent(rx, rz);
                             queuedAny = true;
@@ -1645,7 +1645,7 @@ public final class RadialHorizonQuadtreeStreamer {
             LiveChunkLoadedPredicate liveChunkPredicate) {
         int rx = tile.tx >> 1;
         int rz = tile.tz >> 1;
-        if (!diskCache.hasRegionData(rx, rz)) {
+        if (!diskCache.hasLod1RegionData(rx, rz)) {
             if (retireSuperKeys.length > 0) {
                 if (!overlapsLod0(tile)) {
                     return -1L;
@@ -1721,17 +1721,17 @@ public final class RadialHorizonQuadtreeStreamer {
 
     private static boolean hasUnderlyingLod1Data(int level, int tx, int tz, VclodRegionDiskCache diskCache) {
         if (level == 2) {
-            return diskCache.hasRegionData(tx >> 1, tz >> 1);
+            return diskCache.hasLod1RegionData(tx >> 1, tz >> 1);
         }
         if (level == 3) {
-            return diskCache.hasRegionData(tx, tz);
+            return diskCache.hasLod1RegionData(tx, tz);
         }
         int baseRx = tx << 1;
         int baseRz = tz << 1;
-        return diskCache.hasRegionData(baseRx, baseRz)
-                || diskCache.hasRegionData(baseRx + 1, baseRz)
-                || diskCache.hasRegionData(baseRx, baseRz + 1)
-                || diskCache.hasRegionData(baseRx + 1, baseRz + 1);
+        return diskCache.hasLod1RegionData(baseRx, baseRz)
+                || diskCache.hasLod1RegionData(baseRx + 1, baseRz)
+                || diskCache.hasLod1RegionData(baseRx, baseRz + 1)
+                || diskCache.hasLod1RegionData(baseRx + 1, baseRz + 1);
     }
 
     private static void subdivideNode(QuadtreeTileNode tile, boolean zoomBoosted) {

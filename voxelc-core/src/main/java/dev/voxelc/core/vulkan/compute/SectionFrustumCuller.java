@@ -82,11 +82,28 @@ public final class SectionFrustumCuller {
             double camBlockY,
             double camBlockZ
     ) {
-        float extent = (float) (16 << PackedNodeKey.nodeShift(nodeKey));
+        int nodeShift = PackedNodeKey.nodeShift(nodeKey);
+        float extent = (float) (16 << nodeShift);
         float minX = (float) (((long) PackedNodeKey.originSectionX(nodeKey) << 4) - camBlockX);
         float minY = (float) (((long) PackedNodeKey.originSectionY(nodeKey) << 4) - camBlockY);
         float minZ = (float) (((long) PackedNodeKey.originSectionZ(nodeKey) << 4) - camBlockZ);
-        return intersectsRelativeBox(frustumPlanes, minX, minY, minZ, extent);
+        float skirtMeters = nodeShift > 0 ? (2.0f * (1 << nodeShift)) : 0.0f;
+        return intersectsRelativeAabb(frustumPlanes, minX, minY - skirtMeters, minZ,
+                minX + extent, minY + extent, minZ + extent);
+    }
+
+    /** Evaluates section AABB lowering {@code bmin.y} by {@code 2.0 * cellScale} when {@code sectionLod > 0}. */
+    public static boolean intersectsSectionForLod(
+            float[] frustumPlanes,
+            int sx, int sy, int sz,
+            int sectionLod, boolean fine1m,
+            double camBlockX, double camBlockY, double camBlockZ) {
+        float minX = (float) (((long) sx << 4) - camBlockX);
+        float minY = (float) (((long) sy << 4) - camBlockY);
+        float minZ = (float) (((long) sz << 4) - camBlockZ);
+        float skirt = sectionLod > 0 ? (2.0f * (1 << (fine1m ? 0 : sectionLod))) : 0.0f;
+        return intersectsRelativeAabb(frustumPlanes, minX, minY - skirt, minZ,
+                minX + 16.0f, minY + 16.0f, minZ + 16.0f);
     }
 
     /**

@@ -300,6 +300,113 @@ class WatertightSeamPropertyTest {
         assertTrue(checkedUp && checkedSouth && checkedNorthCave, "Expected UP, SOUTH, and NORTH cave quads");
     }
 
+    @Test
+    void twoCellStepFillAndAntiCurtainSkirtPredicateObeyZeroCurtainsZeroOverlapZeroCracks() {
+        BlockStateDescriptorTable table = descriptorTable();
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+
+        // 1. Floating 1-cell thin shelf at my=2 (y=8..11 at LOD 2 -> x=12..15, y=8..11) with AIR below (y=0..7)
+        // AND AIR in halo y=-1: must emit 0 floating curtains below v=2!
+        int[] floatingShelf = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int y = 8; y < 12; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 12; x < 16; x++) {
+                    floatingShelf[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot shelfSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, true, 0x3F, true, floatingShelf, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[]{0, 0, 0, 0, 0, 0});
+        MacroVoxelDownsampler.DownsampledSection shelfSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(shelfSnap, 2, table, 0xFF45B040);
+        for (int i = 0; i < shelfSec.quadCount(); i++) {
+            QuadData q = QuadData.unpack(shelfSec.packedVoxelQuads()[i * 2], shelfSec.packedVoxelQuads()[i * 2 + 1]);
+            if (q.direction() == QuadDirection.EAST) {
+                assertTrue(q.y() >= 2, "Floating sky shelf must NEVER drop hanging curtain into empty air (saw y=" + q.y() + ")");
+            }
+        }
+
+        // 2. Stepped 2-cell cliff drop on +X border (my=2 at x=12..15, interior solid cliff rock x=8..11 at y=0..11,
+        // my=0..1 at x=12..15 empty air): v=2 step fill must cover BOTH v-1 (my=1) and v-2 (my=0) without cracks!
+        int[] steppedCliff = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int y = 0; y < 12; y++) {
+                for (int x = 8; x < 12; x++) {
+                    steppedCliff[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+            for (int y = 8; y < 12; y++) {
+                for (int x = 12; x < 16; x++) {
+                    steppedCliff[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot stepSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, steppedCliff, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[]{0, 0, 0, 0xFF, 0, 0});
+        MacroVoxelDownsampler.DownsampledSection stepSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(stepSnap, 2, table, 0xFF45B040);
+        boolean sawMy1 = false;
+        boolean sawMy0 = false;
+        for (int i = 0; i < stepSec.quadCount(); i++) {
+            QuadData q = QuadData.unpack(stepSec.packedVoxelQuads()[i * 2], stepSec.packedVoxelQuads()[i * 2 + 1]);
+            if (q.direction() == QuadDirection.EAST && q.x() == 3) {
+                if (q.y() <= 1 && q.y() + q.height() > 1) sawMy1 = true;
+                if (q.y() == 0) sawMy0 = true;
+            }
+        }
+        assertTrue(sawMy1 && sawMy0, "v>0 2-cell step fill must seal BOTH v-1 and v-2 below exposed rim");
+
+        // 3. v=0 floor skirt with opaque solid v=1 above (topExposed == false) AND solid y=-1 halo support beneath
+        // partial DOWN octant must still emit KEY_FLOOR_SKIRT_DOWN (0 cracks), while floating y=-1 air drops 0 skirts!
+        int[] floorWithRoof = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 12; x < 16; x++) {
+                floorWithRoof[VoxelSectionSnapshot.index(x, -1, z)] = STONE;
+                for (int y = 0; y < 8; y++) {
+                    floorWithRoof[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot floorSupportSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, floorWithRoof, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[]{0, 0, 0, 0, 0, 0});
+        MacroVoxelDownsampler.DownsampledSection floorSupportSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(floorSupportSnap, 2, table, 0xFF45B040);
+        boolean sawV0Skirt = false;
+        for (int i = 0; i < floorSupportSec.quadCount(); i++) {
+            int w0 = floorSupportSec.packedVoxelQuads()[i * 2];
+            int w1 = floorSupportSec.packedVoxelQuads()[i * 2 + 1];
+            QuadData q = QuadData.unpack(w0, w1);
+            if (q.direction() == QuadDirection.EAST && q.y() == 0 && (w1 & QuadData.FLAG_FLOOR_SKIRT_DOWN) != 0) {
+                sawV0Skirt = true;
+            }
+        }
+        assertTrue(sawV0Skirt, "v=0 floor with solid v=1 above and non-opaque halo support below must still emit floor skirt");
+
+        // Floating island floor at y=0 (halo y=-1 == AIR, DOWN resident=true, partial=0) -> 0 floor skirt curtains!
+        int[] floatingIsland = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 12; x < 16; x++) {
+                for (int y = 0; y < 4; y++) {
+                    floatingIsland[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot islandSnap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, floatingIsland, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[]{0, 0, 0, 0, 0, 0});
+        MacroVoxelDownsampler.DownsampledSection islandSec =
+                MacroVoxelDownsampler.downsampleSectionSnapshot(islandSnap, 2, table, 0xFF45B040);
+        for (int i = 0; i < islandSec.quadCount(); i++) {
+            int w1 = islandSec.packedVoxelQuads()[i * 2 + 1];
+            assertEquals(0, w1 & QuadData.FLAG_FLOOR_SKIRT_DOWN,
+                    "Floating island above empty air with resident DOWN section must emit 0 downward skirt curtains");
+        }
+    }
+
     private static boolean hasQuadInDirection(MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir) {
         for (int i = 0; i < sec.quadCount(); i++) {
             QuadData q = QuadData.unpack(sec.packedVoxelQuads()[i * 2], sec.packedVoxelQuads()[i * 2 + 1]);

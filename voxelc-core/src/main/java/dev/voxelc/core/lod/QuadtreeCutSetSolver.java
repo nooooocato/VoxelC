@@ -40,7 +40,115 @@ public final class QuadtreeCutSetSolver {
                 double minX, double minZ, double maxX, double maxZ, int minY, int maxY, int currentLevel);
     }
 
+    /** Oracle returning the {@code 256 m} root tile at {@code (pageX, pageZ)} for {@code 2:1} neighbor balance. */
+    @FunctionalInterface
+    public interface RootTileLookup {
+        QuadtreeTileNode findRoot(int pageX, int pageZ);
+    }
+
     private QuadtreeCutSetSolver() {
+    }
+
+    public static int effectiveLeafLod(QuadtreeTileNode tile) {
+        if (tile == null || tile.state == QuadtreeTileNode.TileState.EMPTY
+                || tile.state == QuadtreeTileNode.TileState.UNLOADED) {
+            return Integer.MAX_VALUE;
+        }
+        return tile.state == QuadtreeTileNode.TileState.RESIDENT_LOD1 ? 1 : tile.level;
+    }
+
+    /** Returns the minimum effective leaf LOD along all 4 cardinal neighbors touching {@code tile}. */
+    public static int minNeighborLeafLod(RootTileLookup roots, QuadtreeTileNode tile) {
+        if (roots == null || tile == null) {
+            return Integer.MAX_VALUE;
+        }
+        int lvl = tile.level;
+        int minLod = Integer.MAX_VALUE;
+        minLod = Math.min(minLod, neighborBorderMinLod(roots, lvl, tile.tx + 1, tile.tz, -1, 0));
+        minLod = Math.min(minLod, neighborBorderMinLod(roots, lvl, tile.tx - 1, tile.tz, 1, 0));
+        minLod = Math.min(minLod, neighborBorderMinLod(roots, lvl, tile.tx, tile.tz + 1, 0, -1));
+        minLod = Math.min(minLod, neighborBorderMinLod(roots, lvl, tile.tx, tile.tz - 1, 0, 1));
+        return minLod;
+    }
+
+    private static int neighborBorderMinLod(
+            RootTileLookup roots, int targetLevel, int nbTx, int nbTz, int edgeDxToSrc, int edgeDzToSrc) {
+        int pageShift = 4 - targetLevel;
+        int px = nbTx >> pageShift;
+        int pz = nbTz >> pageShift;
+        QuadtreeTileNode cur = roots.findRoot(px, pz);
+        if (cur == null || cur.state == QuadtreeTileNode.TileState.EMPTY
+                || cur.state == QuadtreeTileNode.TileState.UNLOADED) {
+            return Integer.MAX_VALUE;
+        }
+        while (cur.level > targetLevel && cur.state == QuadtreeTileNode.TileState.SPLIT && cur.children != null) {
+            int shiftDiff = cur.level - 1 - targetLevel;
+            int qx = (nbTx >> shiftDiff) & 1;
+            int qz = (nbTz >> shiftDiff) & 1;
+            cur = cur.children[(qz << 1) | qx];
+            if (cur == null || cur.state == QuadtreeTileNode.TileState.EMPTY
+                    || cur.state == QuadtreeTileNode.TileState.UNLOADED) {
+                return Integer.MAX_VALUE;
+            }
+        }
+        if (cur.level > targetLevel) {
+            return effectiveLeafLod(cur);
+        }
+        return minBorderLeafInSubtree(cur, edgeDxToSrc, edgeDzToSrc);
+    }
+
+    private static int minBorderLeafInSubtree(QuadtreeTileNode node, int edgeDxToSrc, int edgeDzToSrc) {
+        if (node == null || node.state == QuadtreeTileNode.TileState.EMPTY
+                || node.state == QuadtreeTileNode.TileState.UNLOADED) {
+            return Integer.MAX_VALUE;
+        }
+        if (node.state != QuadtreeTileNode.TileState.SPLIT || node.children == null) {
+            return effectiveLeafLod(node);
+        }
+        int min = Integer.MAX_VALUE;
+        for (int qz = 0; qz < 2; qz++) {
+            for (int qx = 0; qx < 2; qx++) {
+                if ((edgeDxToSrc > 0 && qx != 1) || (edgeDxToSrc < 0 && qx != 0)) {
+                    continue;
+                }
+                if ((edgeDzToSrc > 0 && qz != 1) || (edgeDzToSrc < 0 && qz != 0)) {
+                    continue;
+                }
+                min = Math.min(min, minBorderLeafInSubtree(node.children[(qz << 1) | qx], edgeDxToSrc, edgeDzToSrc));
+            }
+        }
+        return min;
+    }
+
+    /** Returns {@code true} iff every active leaf satisfies {@code ΔLOD <= 1} with cardinal neighbors. */
+    public static boolean isRestricted2To1Balanced(RootTileLookup roots, Iterable<QuadtreeTileNode> allRoots) {
+        if (roots == null || allRoots == null) {
+            return true;
+        }
+        for (QuadtreeTileNode r : allRoots) {
+            if (!isSubtree2To1Balanced(roots, r)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isSubtree2To1Balanced(RootTileLookup roots, QuadtreeTileNode node) {
+        if (node == null || node.state == QuadtreeTileNode.TileState.EMPTY
+                || node.state == QuadtreeTileNode.TileState.UNLOADED) {
+            return true;
+        }
+        if (node.state == QuadtreeTileNode.TileState.SPLIT && node.children != null) {
+            for (QuadtreeTileNode c : node.children) {
+                if (!isSubtree2To1Balanced(roots, c)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        int selfLod = effectiveLeafLod(node);
+        int minNb = minNeighborLeafLod(roots, node);
+        return minNb == Integer.MAX_VALUE || (selfLod - minNb) <= 1;
     }
 
     public static int computeZoomDesired(ZoomLodOracle activeZoom, QuadtreeTileNode tile, int maxActiveLod) {
@@ -93,6 +201,25 @@ public final class QuadtreeCutSetSolver {
             ZoomLodOracle activeZoom,
             TileOverlapPredicate overlapPredicate,
             List<QuadtreeTileNode.TileCandidate> out) {
+        collectCoarsenCandidates(tile, camX, camZ, r1, r2, r3, maxActiveLod, resizeCoarsenActive,
+                liveChunkPredicate, diskState, activeZoom, overlapPredicate, null, out);
+    }
+
+    public static void collectCoarsenCandidates(
+            QuadtreeTileNode tile,
+            double camX,
+            double camZ,
+            double r1,
+            double r2,
+            double r3,
+            int maxActiveLod,
+            boolean resizeCoarsenActive,
+            LiveChunkColumnPredicate liveChunkPredicate,
+            HorizonDiskState diskState,
+            ZoomLodOracle activeZoom,
+            TileOverlapPredicate overlapPredicate,
+            RootTileLookup roots,
+            List<QuadtreeTileNode.TileCandidate> out) {
         if (tile.state == QuadtreeTileNode.TileState.COARSEN_DRAINING) {
             out.add(new QuadtreeTileNode.TileCandidate(tile, tile.centerDistSqMeters(camX, camZ), false));
             return;
@@ -133,6 +260,7 @@ public final class QuadtreeCutSetSolver {
         }
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         if (allChildrenMergeableLeaves && tile.level <= maxActiveLod && zoomDesired >= tile.level
+                && (roots == null || minNeighborLeafLod(roots, tile) >= tile.level - 1)
                 && !overlapPredicate.overlapsLod0(tile.level, tile.tx, tile.tz)
                 && !diskState.hasDirtyRegionInPage(tile.pageX, tile.pageZ)
                 && !diskState.isPageRollupPending(tile.pageX, tile.pageZ)
@@ -154,7 +282,7 @@ public final class QuadtreeCutSetSolver {
         for (QuadtreeTileNode c : tile.children) {
             if (c != null) {
                 collectCoarsenCandidates(c, camX, camZ, r1, r2, r3, maxActiveLod, resizeCoarsenActive,
-                        liveChunkPredicate, diskState, activeZoom, overlapPredicate, out);
+                        liveChunkPredicate, diskState, activeZoom, overlapPredicate, roots, out);
             }
         }
     }
@@ -176,6 +304,24 @@ public final class QuadtreeCutSetSolver {
             ZoomLodOracle activeZoom,
             TileOverlapPredicate overlapPredicate,
             List<QuadtreeTileNode.TileCandidate> out) {
+        collectRefineCandidates(tile, camX, camZ, r1, r2, r3, maxActiveLod, diskState,
+                restrictToLiveLod0Only, activeZoom, overlapPredicate, null, out);
+    }
+
+    public static void collectRefineCandidates(
+            QuadtreeTileNode tile,
+            double camX,
+            double camZ,
+            double r1,
+            double r2,
+            double r3,
+            int maxActiveLod,
+            HorizonDiskState diskState,
+            boolean restrictToLiveLod0Only,
+            ZoomLodOracle activeZoom,
+            TileOverlapPredicate overlapPredicate,
+            RootTileLookup roots,
+            List<QuadtreeTileNode.TileCandidate> out) {
         if (tile.state == QuadtreeTileNode.TileState.EMPTY
                 || tile.state == QuadtreeTileNode.TileState.COARSEN_DRAINING) {
             return;
@@ -184,7 +330,7 @@ public final class QuadtreeCutSetSolver {
             for (QuadtreeTileNode child : tile.children) {
                 if (child != null) {
                     collectRefineCandidates(child, camX, camZ, r1, r2, r3, maxActiveLod,
-                            diskState, restrictToLiveLod0Only, activeZoom, overlapPredicate, out);
+                            diskState, restrictToLiveLod0Only, activeZoom, overlapPredicate, roots, out);
                 }
             }
             return;
@@ -210,8 +356,10 @@ public final class QuadtreeCutSetSolver {
         double transitionDistSq = tile.level <= 3 ? tile.centerDistSqMeters(camX, camZ) : distSq;
         int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
-        int desired = Math.min(radialDesired, zoomDesired);
-        boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
+        int minNbLod = roots != null ? minNeighborLeafLod(roots, tile) : Integer.MAX_VALUE;
+        int balanceDesired = minNbLod < tile.level - 1 ? (tile.level - 1) : tile.level;
+        int desired = Math.min(Math.min(radialDesired, zoomDesired), balanceDesired);
+        boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired && balanceDesired >= tile.level;
         if (tile.level > desired) {
             if (tile.level == 2) {
                 int rx = tile.tx >> 1;

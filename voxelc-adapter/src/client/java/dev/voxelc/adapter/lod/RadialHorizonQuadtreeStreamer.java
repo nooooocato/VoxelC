@@ -69,6 +69,8 @@ public final class RadialHorizonQuadtreeStreamer {
     private final List<TileCandidate> phaseCCandidates = new ArrayList<>(128);
     private final int[] rehydrateSlotScratch = new int[32];
     private final QuadtreeCutSetSolver.TileOverlapPredicate lod0OverlapPredicate = this::overlapsLod0;
+    private final QuadtreeCutSetSolver.RootTileLookup rootTileLookup =
+            (px, pz) -> activeRoots.get(PyramidPageRecord.packRegionKey(px, pz));
 
     private DiskStateView diskStateView;
 
@@ -526,7 +528,7 @@ public final class RadialHorizonQuadtreeStreamer {
             if (root != null) {
                 QuadtreeCutSetSolver.collectCoarsenCandidates(
                         root, camX, camZ, r1, r2, r3, clampedMaxLod, resizeCoarsenActive,
-                        liveColPred, ds, zoomOracle, lod0OverlapPredicate, phaseCCandidates);
+                        liveColPred, ds, zoomOracle, lod0OverlapPredicate, rootTileLookup, phaseCCandidates);
             }
         }
         if (phaseCCandidates.isEmpty()) {
@@ -662,7 +664,7 @@ public final class RadialHorizonQuadtreeStreamer {
             if (root != null) {
                 QuadtreeCutSetSolver.collectRefineCandidates(
                         root, camX, camZ, r1, r2, r3, clampedMaxLod,
-                        ds, restrictToLiveLod0Only, zoomOracle, lod0OverlapPredicate, phaseBCandidates);
+                        ds, restrictToLiveLod0Only, zoomOracle, lod0OverlapPredicate, rootTileLookup, phaseBCandidates);
             }
         }
         if (phaseBCandidates.isEmpty()) {

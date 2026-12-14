@@ -64,7 +64,7 @@
   - Add failing L0 tests proving volumetric `PorterDuffPyramidRollup` (driven by Epoch-4 sidecar + 6-cardinal `faceMat[6]`) delivers grounded `GOAL-1` crests/spires without floating border specks, `volFill >= 0.38..0.45` `GOAL-2` caves, exposed-top `preferFluid` `1 m` cave rivers, and portal-dead-end-only cave throttling.
   - Wire `PorterDuffPyramidRollup` across live flushes and `.mca` baking, replacing active callers `VclodV5Codec.java:532,:991` and deleting `foldStream0Octants2x2x2` atomically in the same commit.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest`.
-- [ ] **Task: Implement `2:1` Restricted Quadtree & Non-Contradictory `2.0 * cellScale` Watertight Skirts**
+- [x] **Task: Implement `2:1` Restricted Quadtree & Non-Contradictory `2.0 * cellScale` Watertight Skirts**
   - Add failing L0/L1 tests proving `2:1` (`ΔLOD <= 1`) tile balance across `fine1m -> 2m -> 4m -> 8m -> 16m`, `2.0 * cellScale` skirts obeying `selfFloorSolid && !isOuterSolidOccluded && isLowerSectionFaceCulledOrCollapsed` (`0` floating curtains, `0` coplanar overlap, `0` cracks), `v > 0` 2-cell step fill, and CPU frustum AABB `bmin.y` parity.
   - Implement `2:1` balance in the extracted `core.lod` quadtree solver, land `v2_types.slang:187` `evalQuadFloorSkirtMeters` `2.0 * lodScale` atomically with non-contradictory skirt emission in `MacroSectionMesher`.
   - Verify via `.\gradlew :voxelc-core:contractTest :voxelc-core:fastTest :voxelc-adapter:fastTest`.

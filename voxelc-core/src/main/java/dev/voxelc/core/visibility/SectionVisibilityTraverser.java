@@ -553,7 +553,7 @@ public final class SectionVisibilityTraverser {
 
             float rMinX = ((regMinSx - camSecX) << 4) - camFracX;
             float rMaxX = ((regMaxSx + 1 - camSecX) << 4) - camFracX;
-            float rMinY = ((bucket.minSy - camSecY) << 4) - camFracY;
+            float rMinY = ((bucket.minSy - camSecY) << 4) - camFracY - (bucket.maxNodeShift > 0 ? (2.0f * (1 << bucket.maxNodeShift)) : 4.0f);
             float rMaxY = ((bucket.maxEndSy - camSecY) << 4) - camFracY;
             float rMinZ = ((regMinSz - camSecZ) << 4) - camFracZ;
             float rMaxZ = ((regMaxSz + 1 - camSecZ) << 4) - camFracZ;
@@ -603,7 +603,7 @@ public final class SectionVisibilityTraverser {
                 }
                 int sy = VmaRegionArena.unpackPackedY(packed);
                 if (!fullyInside) {
-                    if (nodeShift == 0) {
+                    if (nodeShift == 0 && lod == 0) {
                         float fx = (float) dx, fy = (float) (sy - camSecY), fz = (float) dz;
                         if (Math.fma(nx0, fx, Math.fma(ny0, fy, Math.fma(nz0, fz, c0))) < 0.0f) continue;
                         if (Math.fma(nx1, fx, Math.fma(ny1, fy, Math.fma(nz1, fz, c1))) < 0.0f) continue;
@@ -611,10 +611,17 @@ public final class SectionVisibilityTraverser {
                         if (Math.fma(nx3, fx, Math.fma(ny3, fy, Math.fma(nz3, fz, c3))) < 0.0f) continue;
                         if (Math.fma(nx4, fx, Math.fma(ny4, fy, Math.fma(nz4, fz, c4))) < 0.0f) continue;
                         if (Math.fma(nx5, fx, Math.fma(ny5, fy, Math.fma(nz5, fz, c5))) < 0.0f) continue;
-                    } else if (!intersectsFoldedBox(
-                            foldedPlanesByShift[nodeShift],
-                            (dx << 4) - camFracX, ((sy - camSecY) << 4) - camFracY, (dz << 4) - camFracZ)) {
-                        continue;
+                    } else {
+                        float extent = (float) (16 << nodeShift);
+                        float bMinX = (dx << 4) - camFracX;
+                        float bMinY = ((sy - camSecY) << 4) - camFracY;
+                        float bMinZ = (dz << 4) - camFracZ;
+                        float skirt = lod > 0 ? (2.0f * (1 << Math.max(nodeShift, lod))) : 0.0f;
+                        if (!SectionFrustumCuller.intersectsRelativeAabb(
+                                inflatedFrustumPlanes, bMinX, bMinY - skirt, bMinZ,
+                                bMinX + extent, bMinY + extent, bMinZ + extent)) {
+                            continue;
+                        }
                     }
                 }
                 outSlots[outCount++] = slot;

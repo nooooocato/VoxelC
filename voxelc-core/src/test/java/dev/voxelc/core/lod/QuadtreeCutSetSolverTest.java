@@ -80,4 +80,78 @@ final class QuadtreeCutSetSolverTest {
         assertEquals(1, urgentOut.size());
         assertTrue(urgentOut.getFirst().urgentLod0Overlap());
     }
+
+    @Test
+    void restricted2To1BalancePreventsDeltaLodGreaterThanOneAcrossRefineAndCoarsen() {
+        // West page (0,0) refined along its east border down to RESIDENT_LOD1 (effective LOD 1 = 2m).
+        QuadtreeTileNode west = new QuadtreeTileNode(0, 0, 4, 0, 0);
+        west.subdivide(false);
+        for (QuadtreeTileNode c : west.children) {
+            c.state = QuadtreeTileNode.TileState.RESIDENT_SUPER;
+        }
+        // Make east-half level-3 child (tx=1, tz=0) split into level-2 RESIDENT_LOD1 leaves
+        west.children[1].subdivide(false);
+        for (QuadtreeTileNode c2 : west.children[1].children) {
+            c2.state = QuadtreeTileNode.TileState.RESIDENT_LOD1;
+        }
+        // East page (1,0) starts unsplit at level=4 (16m) -> 4 - 1 = 3 > 1!
+        QuadtreeTileNode east = new QuadtreeTileNode(1, 0, 4, 1, 0);
+        east.state = QuadtreeTileNode.TileState.RESIDENT_SUPER;
+
+        java.util.Map<Long, QuadtreeTileNode> roots = java.util.Map.of(
+                PyramidPageRecord.packRegionKey(0, 0), west,
+                PyramidPageRecord.packRegionKey(1, 0), east);
+        QuadtreeCutSetSolver.RootTileLookup lookup =
+                (px, pz) -> roots.get(PyramidPageRecord.packRegionKey(px, pz));
+        QuadtreeCutSetSolver.HorizonDiskState allPresent = new QuadtreeCutSetSolver.HorizonDiskState() {
+            @Override public boolean hasPyramidPage(int lod, int px, int pz) { return true; }
+            @Override public boolean hasLod1RegionData(int rx, int rz) { return true; }
+            @Override public boolean hasDirtyRegionInPage(int px, int pz) { return false; }
+            @Override public boolean isPageRollupPending(int px, int pz) { return false; }
+            @Override public boolean isQuadrantRolledUpOnDisk(int tx8, int tz8) { return true; }
+            @Override public boolean isRegionDirty(int rx, int rz) { return false; }
+        };
+
+        assertFalse(QuadtreeCutSetSolver.isRestricted2To1Balanced(lookup, roots.values()),
+                "LOD 1 next to unsplit LOD 4 neighbor violates 2:1 balance (delta=3)");
+
+        // Distant ring radii would leave east at LOD 4, yet 2:1 balance must force east (4->3) to split!
+        List<QuadtreeTileNode.TileCandidate> refine1 = new ArrayList<>();
+        QuadtreeCutSetSolver.collectRefineCandidates(
+                east, 0.0, 0.0, 32.0, 64.0, 128.0, 4,
+                allPresent, false, null, (l, x, z) -> false, lookup, refine1);
+        assertEquals(1, refine1.size(), "2:1 balance must pull down LOD 4 neighbor touching LOD 1");
+        east.subdivide(false);
+        for (QuadtreeTileNode c : east.children) {
+            c.state = QuadtreeTileNode.TileState.RESIDENT_SUPER;
+        }
+        assertFalse(QuadtreeCutSetSolver.isRestricted2To1Balanced(lookup, roots.values()),
+                "West-border level=3 child (tx=2,tz=0) touching LOD 1 still violates 2:1 (3 - 1 = 2)");
+
+        List<QuadtreeTileNode.TileCandidate> refine2 = new ArrayList<>();
+        for (QuadtreeTileNode r : roots.values()) {
+            QuadtreeCutSetSolver.collectRefineCandidates(
+                    r, 0.0, 0.0, 32.0, 64.0, 128.0, 4,
+                    allPresent, false, null, (l, x, z) -> false, lookup, refine2);
+        }
+        QuadtreeTileNode eastBorderNode = east.children[0];
+        assertTrue(refine2.stream().anyMatch(c -> c.tile() == eastBorderNode),
+                "West-border level=3 child touching LOD 1 must schedule 3->2 split");
+        for (QuadtreeTileNode.TileCandidate cand : refine2) {
+            cand.tile().subdivide(false);
+            for (QuadtreeTileNode c2 : cand.tile().children) {
+                c2.state = QuadtreeTileNode.TileState.RESIDENT_SUPER;
+            }
+        }
+        assertTrue(QuadtreeCutSetSolver.isRestricted2To1Balanced(lookup, roots.values()),
+                "After cascading 4->3->2 along border, tree must satisfy strict 2:1 balance");
+
+        // Coarsen must refuse to merge that level-3 node back to LOD 3 while west border remains LOD 1.
+        List<QuadtreeTileNode.TileCandidate> coarsenBlocked = new ArrayList<>();
+        QuadtreeCutSetSolver.collectCoarsenCandidates(
+                eastBorderNode, 0.0, 0.0, 32.0, 64.0, 128.0, 4,
+                false, (_, _) -> false, allPresent, null, (l, x, z) -> false, lookup, coarsenBlocked);
+        assertEquals(0, coarsenBlocked.size(),
+                "Coarsen must be blocked when merging 2->3 would expose 3-to-1 (delta=2) violation");
+    }
 }

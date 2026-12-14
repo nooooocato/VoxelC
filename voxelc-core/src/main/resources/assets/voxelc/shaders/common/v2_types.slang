@@ -188,7 +188,7 @@ public float evalQuadTopDropMeters(QuadData q, float cellScale)
 [ForceInline]
 public float evalQuadFloorSkirtMeters(QuadData q, uint dir, uint sectionLod, float lodScale)
 {
-    return select((sectionLod > 0u) & (dir != 2u) & (dir != 3u) & isQuadFloraSplat(q), lodScale, 0.0);
+    return select((sectionLod > 0u) & (dir != 2u) & (dir != 3u) & isQuadFloraSplat(q), 2.0 * lodScale, 0.0);
 }
 
 public uint unpackQuadBiomeIdx(QuadData q)

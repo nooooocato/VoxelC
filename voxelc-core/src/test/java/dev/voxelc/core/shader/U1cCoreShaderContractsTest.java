@@ -48,6 +48,8 @@ final class U1cCoreShaderContractsTest {
                 "Dormant isSectionFadeIn must be removed from v2_types.slang");
         assertTrue(v2Types.contains("MAT_CLASS_GLASS = 2u"),
                 "v2_types.slang must define MAT_CLASS_GLASS = 2u");
+        assertTrue(v2Types.contains("2.0 * lodScale"),
+                "v2_types.slang evalQuadFloorSkirtMeters must extend 2.0 * lodScale");
         assertEquals(2, MaterialEntryLayout.MAT_CLASS_GLASS);
     }
 

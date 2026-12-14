@@ -321,6 +321,35 @@ public final class MacroSectionMesher {
         };
     }
 
+    private static boolean hasHaloSolidBelow(EmitState st, int x, int z) {
+        if (st.snapshot == null) {
+            return false;
+        }
+        int x0 = x * st.cellDim;
+        int z0 = z * st.cellDim;
+        for (int lz = z0; lz < z0 + st.cellDim; lz++) {
+            int rowBase = (lz + 1) * VoxelSectionSnapshot.HALO_DIM + 1;
+            for (int lx = x0; lx < x0 + st.cellDim; lx++) {
+                int sid = st.haloStates != null ? st.haloStates[rowBase + lx] : st.snapshot.blockStateId(lx, -1, lz);
+                if (sid > 0 && st.descriptors != null
+                        && !BlockStateFlagBit.AIR.isSet(st.descriptors.flags(sid))
+                        && !BlockStateFlagBit.FLUID.isSet(st.descriptors.flags(sid))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isLowerSectionFaceCulledOrCollapsed(EmitState st, int x, int z) {
+        if (isFloorBelowOpaque(st, x, z)) {
+            return false;
+        }
+        return st.snapshot == null
+                || !st.isNeighborResident(QuadDirection.DOWN.dir())
+                || hasHaloSolidBelow(st, x, z);
+    }
+
     private static void emitCliffAndShoreSkirts(
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d, int slice,
             int dx, int dy, int dz, long[] s0Mask) {
@@ -331,12 +360,19 @@ public final class MacroSectionMesher {
                 if (key == 0L) {
                     continue;
                 }
-                if (v > 0 && s0Mask[(v - 1) * dim + u] != 0L) {
-                    continue;
-                }
                 int x = coordX(d, slice, u, v), z = coordZ(d, slice, u, v);
                 int topIdx = grid.index(x, v, z);
-                if (!grid.isTerrainSolid(topIdx) && !grid.hasBoundarySolidAnchor(topIdx)) {
+                boolean selfFloorSolid = grid.isTerrainSolid(topIdx) || grid.hasBoundarySolidAnchor(topIdx);
+                if (!selfFloorSolid) {
+                    continue;
+                }
+                if (v == 0) {
+                    if (!isOuterSolidOccluded(st, d, x, 0, z) && isLowerSectionFaceCulledOrCollapsed(st, x, z)) {
+                        s0Mask[u] = key | KEY_FLOOR_SKIRT_DOWN;
+                    }
+                    continue;
+                }
+                if (s0Mask[(v - 1) * dim + u] != 0L) {
                     continue;
                 }
                 boolean topExposed = (v == dim - 1);
@@ -347,18 +383,30 @@ public final class MacroSectionMesher {
                 if (!topExposed) {
                     continue;
                 }
-                if (v == 0) {
-                    if (!isOuterSolidOccluded(st, d, x, 0, z) && !isFloorBelowOpaque(st, x, z)) {
-                        s0Mask[u] = key | KEY_FLOOR_SKIRT_DOWN;
+                int ix = x - dx, iz = z - dz;
+                int selfDrop = integerDropBlocks(grid, topIdx);
+                for (int step = 1; step <= 2; step++) {
+                    int tv = v - step;
+                    if (tv < 0) {
+                        break;
                     }
-                    continue;
+                    int belowIdx = grid.index(x, tv, z);
+                    if (grid.isTerrainSolid(belowIdx) || isOuterSolidOccluded(st, d, x, tv, z)) {
+                        break;
+                    }
+                    boolean hasInteriorSupport = ix >= 0 && ix < dim && iz >= 0 && iz < dim
+                            && grid.isSolid(grid.index(ix, tv, iz));
+                    if (!hasInteriorSupport && !grid.isFluid(belowIdx) && !(step == 1 && selfDrop > 0)) {
+                        break;
+                    }
+                    if (s0Mask[tv * dim + u] == 0L) {
+                        long skirtKey = key & ~0x0000_0000_F800_0000L;
+                        if (tv == 0 && isLowerSectionFaceCulledOrCollapsed(st, x, z)) {
+                            skirtKey |= KEY_FLOOR_SKIRT_DOWN;
+                        }
+                        s0Mask[tv * dim + u] = skirtKey;
+                    }
                 }
-                int belowIdx = grid.index(x, v - 1, z);
-                if (grid.isTerrainSolid(belowIdx) || isOuterSolidOccluded(st, d, x, v - 1, z)) {
-                    continue;
-                }
-                // Clear topDrop4 (bits [31:28]) and floraSplat (bit 27) while keeping sampledLight [39:32] and sentinel bit 40.
-                s0Mask[(v - 1) * dim + u] = key & ~0x0000_0000_F800_0000L;
             }
         }
     }

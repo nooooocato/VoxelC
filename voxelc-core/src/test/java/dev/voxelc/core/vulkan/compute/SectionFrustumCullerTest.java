@@ -56,4 +56,20 @@ class SectionFrustumCullerTest {
         assertThrows(IllegalArgumentException.class,
                 () -> SectionFrustumCuller.intersectsSection(new float[23], 0, 0, 0, 0, 0, 0));
     }
+
+    @Test
+    void macroFrustumAabbLowersBminYByTwoTimesCellScaleInParityWithGpuQuadSetup() {
+        float[] planes = boxFrustumPlanes(); // y in [-32, 32], z in [-64, -2]
+        // Place node at sy=0 (world y=0..64) with camY = -36 => rel minY = +36.0 (strictly above y <= 32).
+        // With LOD 2 (cellScale = 4, skirt = 8.0m): bmin.y = 36.0 - 8.0 = 28.0 <= 32.0 -> MUST intersect frustum!
+        long lod2Key = dev.voxelc.core.layout.PackedNodeKey.fromSection(2, 0, 0, -4); // sy=0, sz=-4 (z=[-64..0])
+        assertFalse(SectionFrustumCuller.intersectsSection(planes, 0, 0, -2, 0.0, -36.0, 0.0),
+                "Unskirted LOD 0 box at rel minY=+36 must cull above upper frustum y<=32");
+        assertTrue(SectionFrustumCuller.intersectsNode(planes, lod2Key, 0.0, -36.0, 0.0),
+                "LOD 2 super-node rel minY=+36 with 2.0*cellScale=8m skirt (bmin.y=28) must intersect upper frustum y<=32");
+        assertTrue(SectionFrustumCuller.intersectsSectionForLod(planes, 0, 0, -2, 2, false, 0.0, -36.0, 0.0),
+                "CPU intersectsSectionForLod must match quad_setup.slang bmin.y -= 2.0 * cellScale parity");
+        assertFalse(SectionFrustumCuller.intersectsSectionForLod(planes, 0, 0, -2, 1, true, 0.0, -36.0, 0.0),
+                "fine1m (cellScale=1, skirt=2m -> bmin.y=34) must stay culled above y<=32");
+    }
 }

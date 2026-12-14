@@ -26,7 +26,8 @@ void loadVoxelQuad(
     out uint lightAndFadeWord,
     out uint biomeAndLodWord,
     out QuadData q,
-    out float3 secOrigin)
+    out float3 quadOrigin,
+    out float2 sizeMeters)
 {
     let localIdx = unpackPayloadLocalIndex(payloadLo32);
     let meta = uSectionMetas[slot];
@@ -43,7 +44,18 @@ void loadVoxelQuad(
     lightAndFadeWord = rawLightState;
 
     q = uQuads[meta.voxelQuadOffset + localIdx];
-    secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
+    let dir = unpackQuadDir(q);
+    let basis = buildPlaneBasis(dir);
+    let secOrigin = float3(sectionCoord - uFrame.camSectionAndSlots.xyz) * 16.0 - uFrame.camFracAndMaxDist.xyz;
+    let lodScale = float(1u << cellShift);
+    let dropMeters = isMacro ? evalQuadTopDropMeters(q, lodScale) : 0.0;
+    let floorSkirtMeters = isMacro ? evalQuadFloorSkirtMeters(q, dir, 1u, lodScale) : 0.0;
+    quadOrigin = secOrigin + (float3(unpackQuadPos(q)) + basis.originOffset) * lodScale;
+    quadOrigin.y -= select(dir == 2u, dropMeters, floorSkirtMeters);
+    let size = float2(unpackQuadSize(q));
+    sizeMeters = float2(
+        size.x * lodScale,
+        select((dir != 2u) & (dir != 3u), max(0.125, size.y * lodScale + floorSkirtMeters - dropMeters), size.y * lodScale));
 }
 
 void sampleLightGridRow3Coalesced(
@@ -228,13 +240,14 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     uint lightAndFadeWord;
     uint biomeAndLodWord;
     QuadData q;
-    float3 secOrigin;
+    float3 quadOrigin;
+    float2 sizeMeters;
 
     let waveUniformPrim = uniformVoxelTile
         || (WaveActiveAllEqual(payloadLo32) && WaveActiveAllEqual(payloadHi8));
     if (!waveUniformPrim || WaveIsFirstLane())
     {
-        loadVoxelQuad(payloadLo32, slot, sectionCoord, lightAndFadeWord, biomeAndLodWord, q, secOrigin);
+        loadVoxelQuad(payloadLo32, slot, sectionCoord, lightAndFadeWord, biomeAndLodWord, q, quadOrigin, sizeMeters);
     }
     if (waveUniformPrim)
     {
@@ -243,7 +256,8 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
         biomeAndLodWord = WaveReadLaneFirst(biomeAndLodWord);
         q.word0 = WaveReadLaneFirst(q.word0);
         q.word1 = WaveReadLaneFirst(q.word1);
-        secOrigin = WaveReadLaneFirst(secOrigin);
+        quadOrigin = WaveReadLaneFirst(quadOrigin);
+        sizeMeters = WaveReadLaneFirst(sizeMeters);
     }
 
     let cellShift = (biomeAndLodWord >> 24u) & 0x7u;
@@ -251,16 +265,9 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
 
     let dir = unpackQuadDir(q);
     let pos = unpackQuadPos(q);
-    let size = float2(unpackQuadSize(q));
     let basis = buildPlaneBasis(dir);
     let lodScale = float(1u << cellShift);
-    let dropMeters = select(isMacro, evalQuadTopDropMeters(q, lodScale), 0.0);
     let floorSkirtMeters = select(isMacro, evalQuadFloorSkirtMeters(q, dir, 1u, lodScale), 0.0);
-    var quadOrigin = secOrigin + (float3(pos) + basis.originOffset) * lodScale;
-    quadOrigin.y -= select(dir == 2u, dropMeters, floorSkirtMeters);
-    let sizeMeters = float2(
-        size.x * lodScale,
-        select((dir != 2u) & (dir != 3u), max(0.125, size.y * lodScale + floorSkirtMeters - dropMeters), size.y * lodScale));
 
     float3 camRelPos;
     float2 relMetersRaw;

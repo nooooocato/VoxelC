@@ -199,8 +199,8 @@ final class SuperNodeLayoutTest {
                         && quadSetup.contains("float(16u << nodeShift)"),
                 "quad_setup.slang must compute sectionExtent = float(16u << nodeShift)");
         assertTrue(quadSetup.contains("evalQuadTopDropMeters(q, lodScale)")
-                        && quadSetup.contains("g_LodPacked"),
-                "quad_setup.slang must hoist g_LodPacked and pass cellScale to evalQuadTopDropMeters");
+                        && quadSetup.contains("g_LodScale = isMacro ? lodScale : -1.0"),
+                "quad_setup.slang must hoist sign-encoded g_LodScale and pass cellScale to evalQuadTopDropMeters");
         assertTrue(quadSetupGeneral.contains("getSectionNodeShift(meta)")
                         && quadSetupGeneral.contains("float(16u << nodeShift)"),
                 "quad_setup_general.slang must compute sectionExtent = float(16u << nodeShift)");

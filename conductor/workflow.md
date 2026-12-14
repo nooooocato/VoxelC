@@ -6,7 +6,7 @@
 ## Guiding Principles
 
 1. **Plan & Decisions Are the Source of Truth**: Track active work in `plan.md`. Reordering or inserting a track in `conductor/tracks.md` ahead of an active `[DEC-*]` roadmap order requires citing an entry in `conductor/decisions/ACTIVE.md`.
-2. **Balanced `spec` + `plan` Granularity**: Keep `spec.md` as the macro contract (requirements, invariants, kill-switches) and `plan.md` as structured, independently rollbackable phases/tasks. Frame each `plan.md` task around its **observable outcome, invariants, and verification gate** rather than micromanaging internal helper classes or forcing ceremonial micro-commits.
+2. **Balanced `spec` + `plan` Granularity (Cognitive Budget)**: Keep `spec.md` as the macro contract (requirements, invariants, kill-switches) and `plan.md` as structured, independently rollbackable phases/tasks. Frame each `plan.md` task around its **observable outcome, invariants, and verification gate** rather than micromanaging internal helper classes or forcing ceremonial micro-commits, while capping each implementation task at **1–2 subsystems and `<= 3–4` core invariants** (never pack 5+ coupled subsystems or unrelated `fix A, B, C, and D` grab-bags into one task/commit).
 3. **Proportionate Verification**: Match verification to the change—pure logic, parsers, and binary contracts benefit from red-first unit/contract tests; streaming/allocator changes benefit from `L1.5` headless `.vctrace` replay; GPU, Mixin, and rendering work is proven through real `L3` GPU runs and artifacts rather than brittle mocks.
 4. **Deliberate Tech Stack**: Document dependency or toolchain changes in `tech-stack.md` before adopting them.
 5. **Layered Coverage Radar (`>80%` Tier-1)**: Review `.\gradlew coverageReport` (`build/reports/atlas/coverage.md`) at phase/review checkpoints, targeting `>80%` line/branch coverage on Tier-1 pure-logic modules and inspecting missed branches in changed files. Keep Tier-2 Vulkan FFI / Mixin glue and dev debug modules observational.
@@ -38,7 +38,7 @@
 
 ### Corrections, Evidence-Backed Reviews & Reversions
 
-- **In-Flight Adjustments**: Fix minor gaps directly while a milestone is `[~]` and re-verify before committing.
+- **In-Flight & Live-Soak Discipline**: Fix minor gaps directly while a milestone is `[~]` and re-verify before committing. If post-E2A live playtesting uncovers an architectural rewrite or **> 4–5 unplanned fixes**, do **not** run dozens of off-plan commits inside an un-checkpointed phase—either append an explicit sub-phase in `plan.md` with an intermediate review checkpoint, or seal the current track and spin up a clean follow-up track.
 - **Evidence-First Review (`conductor-review`)**: Refresh `.\gradlew repoAtlas` and inspect `large-files.md` (`>= 800` soft warning), `arch-cycles.md`, PMD hotspots, and recent `git notes`. Back every reported defect with a concrete code path, counterexample, failing test, or measured metric—separate unverified concerns cleanly rather than padding checklists. Track approved fixes as a `Review Fixes` phase in `plan.md`.
 - **Logical Reversion (`conductor-revert`)**: Roll back flawed commits and reset affected `plan.md` milestones to `[ ]` for a clean restart.
 

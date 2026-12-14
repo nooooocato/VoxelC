@@ -91,9 +91,9 @@ Present a crisp decision report:
 
 1. **代码基线与旧决策体检 (`Grounding & Ledger Status`)**: Key repo/`./conductor/*.md` facts + exact `[DEC-*]` IDs flagged `[KILL_SWITCH_HIT]`, `[PARTIALLY_STALE]`, or `[GRADUATED_TO_CI]`.
 2. **全栈约束覆盖核验 (`Full-Stack Audit`)**: Confirm all hard invariants hold, summarize only the design lenses touched by `<TOPIC>` (skip untouched lenses cleanly without filler), and expose any genuine Player-vs-ShaderPack tension openly.
-3. **方案权衡对比表 (`Pragmatic vs. Ambitious / Hybrid Options`)**: Clear table of what each option wins, sacrifices, and requires.
+3. **方案权衡对比表 (`Pragmatic vs. Ambitious / Hybrid Options`)**: Clear table of what each option wins, sacrifices, and requires—explicitly noting **what old branch/watermark is deleted** to pay for new complexity (push back if a variant stacks `> 3` new exemption branches or watermarks).
 4. **红队/异议尖锐原声摘录 (`Sharp Dissent Quotes`)**: Verbatim quote of the 1--2 sharpest falsification warnings (attributed by seat & model), never smoothed over.
-5. **Ruling & Handoff Prompt**: Ask the user for their directional call (or Phase-4 Q&A / one-shot `q-blind` verification first), confirmation on any flagged `[DEC-*]` cleanups, and whether to sync settled tactics into `./conductor/tracks/<track_id>/spec.md`.
+5. **Ruling, Scope-Split Gate & Handoff Prompt**: If the recommended direction spans `>= 4` independent subsystems or `> 20` requirements, explicitly propose splitting execution into 2--3 independently reviewable sub-tracks (or bounded phases with `<= 2`-subsystem tasks and mid-track review gates) instead of one monolithic track. Ask the user for their directional call (or Phase-4 Q&A / one-shot `q-blind` verification first), confirmation on any flagged `[DEC-*]` cleanups, and whether to sync settled tactics into `./conductor/tracks/<track_id>/spec.md`.
 
 ### Phase 4 — Clean-Context Q&A Firewall (`前台上下文防火墙`)
 

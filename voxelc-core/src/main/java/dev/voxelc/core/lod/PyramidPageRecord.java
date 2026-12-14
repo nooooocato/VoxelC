@@ -78,6 +78,8 @@ public final class PyramidPageRecord {
 
     public volatile int persistedLodMask;
     public volatile int persistedQuadrantMask;
+    /** Exact 4-bit quadrant mask of {@code (1, rx, rz)} {@code LOD 1} records present on disk. */
+    public volatile int persistedLod1QuadrantMask;
     public volatile int ramQuadrantMask;
     public volatile int dirtyQuadrantMask;
     public volatile boolean lod1LoadedFromDisk;
@@ -150,7 +152,7 @@ public final class PyramidPageRecord {
         if (((ramQuadrantMask | dirtyQuadrantMask) & bit) != 0) {
             return true;
         }
-        return (persistedLodMask & (1 << 1)) != 0 && (persistedQuadrantMask & bit) != 0;
+        return (persistedLodMask & (1 << 1)) != 0 && (persistedLod1QuadrantMask & bit) != 0;
     }
 
     public boolean hasPersistedQuadrant(int q) {
@@ -187,23 +189,31 @@ public final class PyramidPageRecord {
             persistedLodMask |= (1 << lodLevel);
             int bit = 1 << quadrantIndex;
             persistedQuadrantMask |= bit;
-            quadrants[quadrantIndex].hasPreExistingDiskData = true;
+            if (lodLevel == 1) {
+                persistedLod1QuadrantMask |= bit;
+                quadrants[quadrantIndex].hasPreExistingDiskData = true;
+            }
         }
     }
 
     /** Registers a newly persisted or discovered disk LOD page bit without erasing already-decoded quadrant truth. */
     public void recordPersistedLodBit(int lodLevel) {
         synchronized (stateLock) {
-            boolean hadLod1 = (persistedLodMask & (1 << 1)) != 0;
             persistedLodMask |= (1 << lodLevel);
+            if (lodLevel == 1) {
+                persistedLod1QuadrantMask = 0b1111;
+            }
             if (lod1LoadedFromDisk || fullLoadedFromDisk) {
                 int ramMask = computeNonEmptyRamQuadrantMaskLocked();
                 persistedQuadrantMask |= ramMask;
-            } else if (lodLevel == 1 || !hadLod1) {
+                if (lodLevel == 1) {
+                    persistedLod1QuadrantMask |= ramMask;
+                }
+            } else {
                 persistedQuadrantMask = 0b1111;
             }
             for (int q = 0; q < QUADRANT_COUNT; q++) {
-                if ((persistedQuadrantMask & (1 << q)) != 0) {
+                if ((persistedLod1QuadrantMask & (1 << q)) != 0) {
                     quadrants[q].hasPreExistingDiskData = true;
                 }
             }
@@ -272,16 +282,18 @@ public final class PyramidPageRecord {
                 }
                 if ((decodedQuadrantMask & bit) != 0) {
                     persistedQuadrantMask |= bit;
+                    persistedLod1QuadrantMask |= bit;
                     qd.hasPreExistingDiskData = true;
                     qd.fullLod1InRam = true;
-                } else if (canClearPhantomQuadrants) {
-                    persistedQuadrantMask &= ~bit;
-                    qd.hasPreExistingDiskData = false;
+                } else {
+                    persistedLod1QuadrantMask &= ~bit;
+                    if (canClearPhantomQuadrants) {
+                        persistedQuadrantMask &= ~bit;
+                        qd.hasPreExistingDiskData = false;
+                    }
                 }
             }
-            if (canClearPhantomQuadrants) {
-                lod1LoadedFromDisk = true;
-            }
+            lod1LoadedFromDisk = true;
             if (fullMultiLod) {
                 fullLoadedFromDisk = true;
             }
@@ -337,6 +349,9 @@ public final class PyramidPageRecord {
                 }
                 if (!qd.byKey.isEmpty()) {
                     persistedQuadrantMask |= (1 << q);
+                    if ((updatedDiskLodMask & (1 << 1)) != 0) {
+                        persistedLod1QuadrantMask |= (1 << q);
+                    }
                     qd.hasPreExistingDiskData = true;
                 }
             }

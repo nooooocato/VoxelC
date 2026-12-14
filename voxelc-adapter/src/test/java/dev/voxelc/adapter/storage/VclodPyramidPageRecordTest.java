@@ -271,4 +271,54 @@ final class VclodPyramidPageRecordTest {
                     "DIRTY_SYNC_EDIT quadrant (30, 0) must flush to disk cleanly on close()");
         }
     }
+
+    @Test
+    void lod2RollupBeforeSingleQuadrantLod1DoesNotFalsifyOtherQuadrants(@TempDir Path tempDir) throws Exception {
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                tempDir.resolve("pyramid_v5"), VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            // Write LOD 2 parent BEFORE writing only quadrant (0,0) of LOD 1.
+            store.writePage(2, 0, 0, 0, 0, List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.fromSection(2, 0, 4, 0), (byte) 2, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                    (short) 64, (short) 127, new int[]{0x0020_0001, 1}, new int[0], new int[]{0xFFFFFFFF})),
+                    VclodCodec.IDENTITY_KEY_LOOKUP);
+            store.writeLod1QuadrantUnbounded(0, 0, List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.fromSection(0, 1, 4, 1), (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                    (short) 64, (short) 79, new int[]{0x0020_0001, 1}, new int[0], new int[]{0xFFFFFFFF})),
+                    VclodCodec.IDENTITY_KEY_LOOKUP);
+        }
+
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            assertTrue(reopened.hasLod1RegionData(0, 0), "Persisted quadrant (0,0) must report LOD 1 data");
+            assertFalse(reopened.hasLod1RegionData(1, 0), "Missing quadrant (1,0) must NOT falsify LOD 1 data");
+            assertFalse(reopened.hasLod1RegionData(0, 1), "Missing quadrant (0,1) must NOT falsify LOD 1 data");
+            assertFalse(reopened.hasLod1RegionData(1, 1), "Missing quadrant (1,1) must NOT falsify LOD 1 data");
+            assertTrue(reopened.hasPersistedRegion(1, 0), "LOD 2 super-node coverage still applies to (1,0)");
+        }
+    }
+
+    @Test
+    void staleEpochStoreDoesNotRegisterPhantomPagesOrPolluteKnownHorizonCoords(@TempDir Path tempDir)
+            throws Exception {
+        try (VclodPyramidDiskStore legacyStore = new VclodPyramidDiskStore(
+                tempDir.resolve("pyramid_v5"), 256 * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH - 1, 0L)) {
+            legacyStore.writeLod1QuadrantUnbounded(0, 0, List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.fromSection(0, 1, 4, 1), (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                    (short) 64, (short) 79, new int[]{0x0020_0001, 1}, new int[0], new int[]{0xFFFFFFFF})),
+                    VclodCodec.IDENTITY_KEY_LOOKUP);
+            legacyStore.writePage(4, 0, 0, 0, 0, List.of(new VclodV5Codec.PageNodeEntry(
+                    PackedNodeKey.fromSection(4, 0, 0, 0), (byte) 4, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                    (short) 0, (short) 255, new int[]{0x0020_0001, 1}, new int[0], new int[]{0xFFFFFFFF})),
+                    VclodCodec.IDENTITY_KEY_LOOKUP);
+        }
+
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            assertEquals(0, reopened.knownHorizonPageCoordsSnapshot().length,
+                    "Legacy geometryEpoch store must not leak stale page keys into quadtree horizon scanning");
+            assertFalse(reopened.hasPyramidPage(4, 0, 0));
+            assertFalse(reopened.hasLod1RegionData(0, 0));
+            assertEquals(VclodV5Codec.HeaderStatus.HARD_DROP_GEOMETRY_EPOCH,
+                    reopened.pyramidStore().loadPageIntoOffHeapScratch(
+                            4, 0, 0, VclodCodec.IDENTITY_ID_RESOLVER, null).status());
+        }
+    }
 }

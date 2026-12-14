@@ -353,7 +353,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             return size;
         }
 
-        long[] copyKeys() {
+        long[] copyKeysForGeometryEpoch(int expectedEpoch) {
             Table t = this.table;
             long[] ks = t.keys;
             PageLocation[] vs = t.values;
@@ -361,11 +361,14 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int w = 0;
             for (int i = 0; i < ks.length; i++) {
                 long k = (long) LONG_ARRAY_VH.getAcquire(ks, i);
-                if (k != EMPTY_KEY && OBJ_ARRAY_VH.getAcquire(vs, i) != null) {
-                    if (w == out.length) {
-                        out = java.util.Arrays.copyOf(out, Math.max(16, out.length << 1));
+                if (k != EMPTY_KEY) {
+                    PageLocation loc = (PageLocation) OBJ_ARRAY_VH.getAcquire(vs, i);
+                    if (loc != null && loc.geometryEpoch == expectedEpoch) {
+                        if (w == out.length) {
+                            out = java.util.Arrays.copyOf(out, Math.max(16, out.length << 1));
+                        }
+                        out[w++] = k;
                     }
-                    out[w++] = k;
                 }
             }
             return w == out.length ? out : java.util.Arrays.copyOf(out, w);
@@ -757,9 +760,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         return expectedGeometryEpoch;
     }
 
-    /** Returns a snapshot of all indexed {@code (lod, pageX, pageZ)} packed page keys in this store. */
+    /** Returns a snapshot of all indexed {@code (lod, pageX, pageZ)} keys matching {@link #expectedGeometryEpoch()}. */
     public long[] knownPageKeysSnapshot() {
-        return directory.copyKeys();
+        return directory.copyKeysForGeometryEpoch(expectedGeometryEpoch);
     }
 
     /**
@@ -1103,15 +1106,15 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 return new long[0];
             }
             java.util.LinkedHashSet<Long> missing = new java.util.LinkedHashSet<>();
-            directory.forEachLive((pageKey, _) -> {
-                if (VclodV5Codec.unpackLodLevel(pageKey) != 1) {
+            directory.forEachLive((pageKey, loc) -> {
+                if (VclodV5Codec.unpackLodLevel(pageKey) != 1 || !isCurrentEpochLocation(loc)) {
                     return;
                 }
                 int px = VclodQuadrantFraming.pageXFromUnitKey(pageKey);
                 int pz = VclodQuadrantFraming.pageZFromUnitKey(pageKey);
-                if (directory.get(VclodV5Codec.packPageKey(2, px, pz)) == null
-                        || directory.get(VclodV5Codec.packPageKey(3, px, pz)) == null
-                        || directory.get(VclodV5Codec.packPageKey(4, px, pz)) == null) {
+                if (!isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(2, px, pz)))
+                        || !isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(3, px, pz)))
+                        || !isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(4, px, pz)))) {
                     missing.add(VclodRegionDiskCache.packRegionKey(px, pz));
                 }
             });
@@ -1262,7 +1265,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             record LiveCopyRef(long pageKey, PageLocation loc) {}
             List<LiveCopyRef> toCopy = new ArrayList<>();
             directory.forEachLive((pageKey, loc) -> {
-                if (candidateSet.containsKey(loc.segment)) {
+                if (candidateSet.containsKey(loc.segment) && isCurrentEpochLocation(loc)) {
                     toCopy.add(new LiveCopyRef(pageKey, loc));
                 }
             });
@@ -1371,15 +1374,19 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         }
     }
 
+    private boolean isCurrentEpochLocation(PageLocation loc) {
+        return loc != null && loc.geometryEpoch == expectedGeometryEpoch;
+    }
+
     /** Wait-free query returning the compressed payload byte size of indexed page {@code (lodLevel, pageX, pageZ)}, or {@code 0}. */
     public int pageCompressedBytes(int lodLevel, int pageX, int pageZ) {
         PageLocation loc = directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
-        return loc != null ? loc.compressedLen : 0;
+        return isCurrentEpochLocation(loc) ? loc.compressedLen : 0;
     }
 
-    /** Wait-free check whether {@code (lodLevel, coordX, coordZ)} is indexed in any live mapped segment. */
+    /** Wait-free check whether {@code (lodLevel, coordX, coordZ)} is indexed with matching {@code geometryEpoch}. */
     public boolean hasPage(int lodLevel, int pageX, int pageZ) {
-        return directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ)) != null;
+        return isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ)));
     }
 
     /** Wait-free check whether any {@code 128 m} {@code LOD 1} quadrant of {@code 256 m} page {@code (pageX, pageZ)} exists. */
@@ -1387,11 +1394,11 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
             int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
             int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
-            if (directory.get(VclodV5Codec.packPageKey(1, rx, rz)) != null) {
+            if (isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(1, rx, rz)))) {
                 return true;
             }
         }
-        return directory.get(VclodV5Codec.packPageKey(1, pageX, pageZ)) != null;
+        return isCurrentEpochLocation(directory.get(VclodV5Codec.packPageKey(1, pageX, pageZ)));
     }
 
     /** Wait-free sum of compressed {@code LOD 1} bytes across the 4 quadrants of {@code 256 m} page {@code (pageX, pageZ)}. */
@@ -1401,7 +1408,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
             int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
             PageLocation loc = directory.get(VclodV5Codec.packPageKey(1, rx, rz));
-            if (loc != null) {
+            if (isCurrentEpochLocation(loc)) {
                 sum += loc.compressedLen;
             }
         }
@@ -1504,12 +1511,12 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
     private void indexPut(long pageKey, PageLocation next) {
         PageLocation prev = directory.put(pageKey, next);
-        if (prev != null && prev.segment != null) {
+        if (isCurrentEpochLocation(prev) && prev.segment != null) {
             long prevBytes = recordTotalBytes(prev.compressedLen);
             prev.segment.liveBytes = Math.max(0L, prev.segment.liveBytes - prevBytes);
             liveIndexedRecordBytes = Math.max(0L, liveIndexedRecordBytes - prevBytes);
         }
-        if (next != null && next.segment != null) {
+        if (isCurrentEpochLocation(next) && next.segment != null) {
             long nextBytes = recordTotalBytes(next.compressedLen);
             next.segment.liveBytes += nextBytes;
             liveIndexedRecordBytes += nextBytes;
@@ -1517,7 +1524,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     }
 
     private void indexRemoveIfMatch(long pageKey, PageLocation expected) {
-        if (directory.removeIfMatch(pageKey, expected) && expected != null && expected.segment != null) {
+        if (directory.removeIfMatch(pageKey, expected)
+                && isCurrentEpochLocation(expected) && expected.segment != null) {
             long prevBytes = recordTotalBytes(expected.compressedLen);
             expected.segment.liveBytes = Math.max(0L, expected.segment.liveBytes - prevBytes);
             liveIndexedRecordBytes = Math.max(0L, liveIndexedRecordBytes - prevBytes);

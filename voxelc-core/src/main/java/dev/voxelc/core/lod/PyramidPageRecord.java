@@ -33,6 +33,8 @@ public final class PyramidPageRecord {
         public long lastDirtyNanos;
         public int estimatedDirtyBytes;
         public volatile boolean hasPreExistingDiskData;
+        public volatile boolean fullLod1InRam;
+        public volatile boolean hasSyncEdit;
         public volatile long lastFlushedDiskBytes;
 
         public QuadrantData(int quadrantIndex, int regionX, int regionZ) {
@@ -50,6 +52,8 @@ public final class PyramidPageRecord {
             estimatedDirtyBytes = 0;
             firstDirtyNanos = 0L;
             lastDirtyNanos = 0L;
+            fullLod1InRam = false;
+            hasSyncEdit = false;
         }
     }
 
@@ -83,6 +87,7 @@ public final class PyramidPageRecord {
     public volatile boolean rollupPendingOverride;
     public volatile boolean backpressureQueued;
     public volatile boolean needsBackpressureReflush;
+    public volatile boolean hasSyncEdit;
     public volatile long ramMutationSeq;
     public volatile long flushedSeq;
 
@@ -176,14 +181,25 @@ public final class PyramidPageRecord {
         return lod1LoadedFromDisk || fullLoadedFromDisk;
     }
 
+    /** Registers one exact persisted {@code 128 m} {@code (lodLevel, q)} quadrant discovered or committed on disk. */
+    public void recordPersistedQuadrant(int lodLevel, int quadrantIndex) {
+        synchronized (stateLock) {
+            persistedLodMask |= (1 << lodLevel);
+            int bit = 1 << quadrantIndex;
+            persistedQuadrantMask |= bit;
+            quadrants[quadrantIndex].hasPreExistingDiskData = true;
+        }
+    }
+
     /** Registers a newly persisted or discovered disk LOD page bit without erasing already-decoded quadrant truth. */
     public void recordPersistedLodBit(int lodLevel) {
         synchronized (stateLock) {
+            boolean hadLod1 = (persistedLodMask & (1 << 1)) != 0;
             persistedLodMask |= (1 << lodLevel);
             if (lod1LoadedFromDisk || fullLoadedFromDisk) {
                 int ramMask = computeNonEmptyRamQuadrantMaskLocked();
                 persistedQuadrantMask |= ramMask;
-            } else {
+            } else if (lodLevel == 1 || !hadLod1) {
                 persistedQuadrantMask = 0b1111;
             }
             for (int q = 0; q < QUADRANT_COUNT; q++) {
@@ -196,6 +212,12 @@ public final class PyramidPageRecord {
 
     /** Inserts one RAM entry in {@code q} atomically advancing {@link #ramMutationSeq}. */
     public int putEntry(int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos) {
+        return putEntry(q, colKey, subKey, entry, nowNanos, false);
+    }
+
+    /** Inserts one RAM entry in {@code q}, recording {@code syncEdit} for exit flush prioritization. */
+    public int putEntry(
+            int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos, boolean syncEdit) {
         QuadrantData qd = quadrants[q];
         int bit = 1 << q;
         synchronized (stateLock) {
@@ -203,6 +225,9 @@ public final class PyramidPageRecord {
             if (!persisted) {
                 if ((entry.lodLevel() & 0xFF) == 1 && (persistedLodMask & (1 << 1)) == 0) {
                     lod1LoadedFromDisk = true;
+                }
+                if ((entry.lodLevel() & 0xFF) == 1) {
+                    qd.fullLod1InRam = true;
                 }
             } else {
                 qd.hasPreExistingDiskData = true;
@@ -214,6 +239,10 @@ public final class PyramidPageRecord {
             if (!qd.dirty) {
                 qd.firstDirtyNanos = nowNanos;
                 qd.dirty = true;
+            }
+            if (syncEdit) {
+                qd.hasSyncEdit = true;
+                this.hasSyncEdit = true;
             }
             qd.lastDirtyNanos = nowNanos;
             qd.dirtyLodMask |= 1 << Math.clamp(entry.lodLevel() & 0xFF, 1, 4);
@@ -244,6 +273,7 @@ public final class PyramidPageRecord {
                 if ((decodedQuadrantMask & bit) != 0) {
                     persistedQuadrantMask |= bit;
                     qd.hasPreExistingDiskData = true;
+                    qd.fullLod1InRam = true;
                 } else if (canClearPhantomQuadrants) {
                     persistedQuadrantMask &= ~bit;
                     qd.hasPreExistingDiskData = false;
@@ -319,10 +349,12 @@ public final class PyramidPageRecord {
                     qd.dirty = false;
                     qd.dirtyLodMask = 0;
                     qd.estimatedDirtyBytes = 0;
+                    qd.hasSyncEdit = false;
                 }
                 dirtyQuadrantMask = 0;
                 backpressureQueued = false;
                 needsBackpressureReflush = false;
+                hasSyncEdit = false;
             }
             return Integer.bitCount(dirtyQuadrantMask);
         }
@@ -340,6 +372,7 @@ public final class PyramidPageRecord {
             fullLoadedFromDisk = false;
             backpressureQueued = false;
             needsBackpressureReflush = false;
+            hasSyncEdit = false;
         }
     }
 
@@ -358,6 +391,7 @@ public final class PyramidPageRecord {
             ramQuadrantMask = 0;
             lod1LoadedFromDisk = false;
             fullLoadedFromDisk = false;
+            hasSyncEdit = false;
             return true;
         }
     }

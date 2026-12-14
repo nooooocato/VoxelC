@@ -315,6 +315,30 @@ final class RadialHorizonQuadtreeStreamerTest {
         for (Map.Entry<Long, Integer> e : cov.entrySet()) {
             assertEquals(1, e.getValue(), context + ": double coverage / Z-fighting at cell " + e.getKey());
         }
+        assertZeroCrossShiftXzOverlap(arena, context);
+    }
+
+    private static void assertZeroCrossShiftXzOverlap(VmaRegionArena arena, String context) {
+        int n = arena.activePrimaryCount();
+        long[] keys = arena.activePrimaryNodeKeysArray();
+        Map<Long, Integer> seenShiftByChunk = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            long nk = keys[i];
+            int shift = PackedNodeKey.nodeShift(nk);
+            int ox = PackedNodeKey.originSectionX(nk);
+            int oz = PackedNodeKey.originSectionZ(nk);
+            int span = 1 << shift;
+            for (int dz = 0; dz < span; dz++) {
+                for (int dx = 0; dx < span; dx++) {
+                    long col = VclodRegionDiskCache.packRegionKey(ox + dx, oz + dz);
+                    Integer prev = seenShiftByChunk.putIfAbsent(col, shift);
+                    if (prev != null && prev != shift) {
+                        throw new AssertionError(context + ": cross-LOD XZ spatial overlap / Z-fighting at chunk ("
+                                + (ox + dx) + "," + (oz + dz) + ") between shift=" + prev + " and shift=" + shift);
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -1064,6 +1088,133 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertExactSingleCoverage(arena, 0, 15, 0, 7, 8,
                     "After full rollup, page (0,0) must merge cleanly to LOD 4 with zero holes");
             assertTrue(countNodesAtShift(arena, 4) > 0, "Fully rolled-up page must converge to LOD 4 past R_3");
+        }
+    }
+
+    @Test
+    void distantUnloadedRootsNeverFreezeNearRingRefinementAndFastFlightPreservesSymmetricRings(
+            @TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_stage1_no_freeze_sym__minecraft:overworld";
+        // Seed inner 3x3 pages (-1..1, -1..1) PLUS 16 distant outer pages (px=4..7, pz=0..3) at 64..127 chunks.
+        seedPyramidGrid(tempDir, scopeId, -1, 1);
+        Path pyramidDir = tempDir.resolve(VclodRegionDiskCache.sanitizeScopeId(scopeId)).resolve("pyramid_v5");
+        try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(
+                pyramidDir, 256L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 0L)) {
+            for (int pz = 0; pz <= 3; pz++) {
+                for (int px = 4; px <= 7; px++) {
+                    List<VclodV5Codec.PageNodeEntry> nodes = new ArrayList<>();
+                    long nk = PackedNodeKey.fromSection(0, px << 4, 4, pz << 4);
+                    nodes.add(new VclodV5Codec.PageNodeEntry(
+                            nk, (byte) 1, (byte) 0, (byte) 0xF0, SectionVisibilityBuilder.ALL_VISIBLE,
+                            (short) 64, (short) 79, SAMPLE_QUADS, new int[0], WHITE_PAL));
+                    store.seedLod1PageAndRollupParents(px, pz, 0, 0, nodes, VclodCodec.IDENTITY_KEY_LOOKUP);
+                }
+            }
+        }
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 96.0f, 192.0f, 320.0f, 2048.0f};
+            long frame = 1L;
+
+            // Load and install ONLY inner 3x3 LOD 4 first; intentionally do NOT pump enough frames to finish
+            // loading all 16 distant pages -> distant roots remain UNLOADED while Phase A queues or waits.
+            // With fast flight vector (+X, 120 b/s, lookAhead=48c), near ring around (8,8) MUST still refine
+            // instead of locking behind distant UNLOADED roots!
+            for (int step = 0; step < 12; step++) {
+                // Only drain async loads after step 3 to simulate cold slow distant I/O keeping distant roots UNLOADED
+                // while inner 3x3 pages (already loaded after step 2) must be allowed to refine!
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        8.0, 8.0, 0, 140, 4, frame++, 8, 4L * 1024L * 1024L, null,
+                        1.0, 0.0, 120.0, 48);
+                if (step < 4) {
+                    waitForAsyncLoads(cache);
+                }
+            }
+            waitForAsyncLoads(cache);
+            assertTrue(countNodesAtShift(arena, 0) > 0 || countNodesAtShift(arena, 2) > 0,
+                    "Inner ring near camera must refine even while distant outer roots remain UNLOADED");
+
+            // Continue to steady state under high-speed +X flight vector at origin (0,0):
+            // East (+X) and West (-X) tiles at exact mirror coordinates (4*k vs -4*(k+1)) must remain completely symmetric!
+            for (int step = 0; step < 60; step++) {
+                int swaps = streamer.pump(arena, cache, radii, (_, _) -> false,
+                        0.0, 0.0, 0, 140, 4, frame++, 16, 4L * 1024L * 1024L, null,
+                        1.0, 0.0, 120.0, 48);
+                waitForAsyncLoads(cache);
+                if (swaps == 0 && !cache.hasPendingAsyncLoads() && step > 10) {
+                    break;
+                }
+            }
+            assertZeroCrossShiftXzOverlap(arena, "Steady-state symmetric horizon");
+            for (int k = 0; k < 4; k++) {
+                int westOx = -4 * (k + 1);
+                int eastOx = 4 * k;
+                int slotW = arena.findSectionSlot(westOx, 4, 0);
+                int slotE = arena.findSectionSlot(eastOx, 4, 0);
+                boolean lod1W = slotW >= 0 && arena.sectionLodAtSlot(slotW) == 1;
+                boolean lod1E = slotE >= 0 && arena.sectionLodAtSlot(slotE) == 1;
+                assertEquals(lod1W, lod1E,
+                        "High-speed +X velocity must NOT distort concentric LOD rings between west=" + westOx + " and east=" + eastOx);
+            }
+        }
+    }
+
+    @Test
+    void urgentLod0OverlapPreemptsPhaseAAndPhaseCInSinglePumpWithZeroOverlap(@TempDir Path tempDir)
+            throws Exception {
+        String scopeId = "sp_stage1_urgent_overlap__minecraft:overworld";
+        // Seed 5x5 pages (-2..2, -2..2): 25 pages total.
+        seedPyramidGrid(tempDir, scopeId, -2, 2);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {64.0f, 96.0f, 192.0f, 320.0f, 960.0f};
+            long frame = 1L;
+
+            // Install page (0,0) at LOD 4 AND warm its LOD 1..3 RAM caches, AND warm 4 outer Phase A pages (px=1,2)
+            // so Phase A genuinely competes with urgent LOD 0 overlap when maxSwapsPerFrame=2!
+            cache.requestAsyncSuperNodePageLoad(4, 0, 0);
+            cache.requestAsyncSuperNodePageLoad(3, 0, 0);
+            cache.requestAsyncSuperNodePageLoad(2, 0, 0);
+            cache.requestAsyncLod1RegionLoad(0, 0);
+            cache.requestAsyncSuperNodePageLoad(4, 1, 0);
+            cache.requestAsyncSuperNodePageLoad(4, 2, 0);
+            cache.requestAsyncSuperNodePageLoad(4, 0, 1);
+            cache.requestAsyncSuperNodePageLoad(4, 1, 1);
+            waitForAsyncLoads(cache);
+
+            // Pump once centered near (0,0) with maxSwaps=1 so ONLY page (0,0) LOD 4 installs.
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    8.0, 8.0, 0, 60, 4, frame++, 1, 4L * 1024L * 1024L);
+            waitForAsyncLoads(cache);
+            assertTrue(arena.findNodeSlot(PackedNodeKey.fromSection(4, 0, 4, 0)) >= 0,
+                    "Precondition: page (0,0) LOD 4 skeleton must be resident");
+
+            // Now upload live LOD 0 at (0, 4, 0) inside page (0,0) while 24 outer Phase A pages are still UNLOADED!
+            byte[] quadBytes = new byte[8];
+            ByteBuffer.wrap(quadBytes).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(SAMPLE_QUADS[0]).putInt(SAMPLE_QUADS[1]);
+            arena.uploadSection(SectionUploadPayload.builder(
+                            new VmaRegionArena.SectionKey(0, 4, 0), frame++, _ -> true, _ -> 0)
+                    .lodLevel(0)
+                    .voxelQuads(ByteBuffer.wrap(quadBytes).order(ByteOrder.LITTLE_ENDIAN), 1)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
+                    .build());
+
+            // ONE pump with tight budget maxSwapsPerFrame=2 while outer Phase A roots compete:
+            // Urgent LOD 0 overlap MUST preempt Phase A and split page (0,0) immediately with ZERO cross-LOD overlap!
+            streamer.pump(arena, cache, radii, (cx, cz) -> cx == 0 && cz == 0,
+                    8.0, 8.0, 4, 60, 4, frame++, 2, 4L * 1024L * 1024L);
+            assertZeroCrossShiftXzOverlap(arena, "Urgent LOD 0 overlap single-pump preemption");
+            assertEquals(-1, arena.findNodeSlot(PackedNodeKey.fromSection(4, 0, 4, 0)),
+                    "Overlapping LOD 4 super-node must be retired on the very first pump");
         }
     }
 }

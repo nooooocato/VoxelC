@@ -287,6 +287,13 @@ final class SectionUploadController {
             notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) 0, false, false);
             return false;
         }
+        // Single GPU writer per LOD tier: live-world streaming NEVER uploads LOD >= 1 directly into
+        // VmaRegionArena (RadialHorizonQuadtreeStreamer owns 100% of GPU LOD 1..4 residency so dual-writer
+        // cross-LOD Z-fighting is impossible). Archive-only short-circuit tasks finish here cleanly.
+        if (packed.lodLevel() > 0 && sec.sourceKind() == SectionSourceKind.LIVE_WORLD) {
+            notifyUploadOutcome(sec.sectionX(), sec.sectionY(), sec.sectionZ(), (byte) packed.lodLevel(), false, true);
+            return false;
+        }
         // Never allow a VCLOD_CACHE horizon proxy to overwrite a currently live-loaded LOD 0 chunk,
         // while allowing unloaded-chunk downgrades (LOD 0 -> LOD >= 1) to replace stale LOD 0 slots
         // and immediately reclaim Stream 1 GENERAL_QUADS and LightGrid memory.

@@ -601,11 +601,24 @@ public final class ClientFramePipeline implements AutoCloseable {
                 int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);
                 int camCz = Math.floorDiv((int) Math.floor(camFrame.camPosZ()), 16);
                 vclodDiskCache.updateCameraBounds(camCx, camCz, liveRdChunks);
+                boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
+                double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
                 int horizonMaxDist = Math.max(
                         liveRdChunks,
                         dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
-                boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
-                double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
+                if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
+                    streamDriver.pumpMainThreadSnapshots(
+                            mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
+                            horizonMaxDist,
+                            clipmapRingRadiiScratch, terrainCoordinator,
+                            gpuSession.registrySync().macroMaskRegistry(), assetContext,
+                            CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
+                }
+                boolean uploaded = false;
+                if (gpuSession.isArenaReady()) {
+                    uploaded = gpuSession.drainAndUploadSections(
+                            terrainCoordinator, currentUploadBudget(), frameContext);
+                }
                 int radialTransitions = 0;
                 if (gpuSession.isArenaReady() && !diffCompare && vclodDiskCache.hasAnyKnownHorizonData()) {
                     int maxActiveLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
@@ -628,17 +641,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                             streamDriver.scheduler().focalZoomConeScheduler(),
                             velPred.horizontalDirX(), velPred.horizontalDirZ(), hSpeed, lookAheadChunks);
                 }
-                if (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty()) {
-                    streamDriver.pumpMainThreadSnapshots(
-                            mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
-                            horizonMaxDist,
-                            clipmapRingRadiiScratch, terrainCoordinator,
-                            gpuSession.registrySync().macroMaskRegistry(), assetContext,
-                            CowSectionStreamDriver.DEFAULT_MAX_SNAPSHOTS_PER_FRAME);
-                }
                 if (gpuSession.isArenaReady()) {
-                    boolean uploaded = gpuSession.drainAndUploadSections(
-                            terrainCoordinator, currentUploadBudget(), frameContext);
                     frameContext.markSectionsUploaded(uploaded || radialTransitions > 0);
                     frameContext.markSectionsDrained();
                     residentSections = gpuSession.residentSections();

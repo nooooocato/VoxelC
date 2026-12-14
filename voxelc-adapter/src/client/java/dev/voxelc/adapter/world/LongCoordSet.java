@@ -23,6 +23,18 @@ final class LongCoordSet {
         return size;
     }
 
+    int slotCount() {
+        return keys.length;
+    }
+
+    boolean isSlotOccupied(int slot) {
+        return keys[slot] != EMPTY;
+    }
+
+    long slotKey(int slot) {
+        return keys[slot];
+    }
+
     void clear() {
         if (size > 0) {
             Arrays.fill(keys, EMPTY);

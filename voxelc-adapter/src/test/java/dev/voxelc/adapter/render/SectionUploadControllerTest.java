@@ -280,7 +280,7 @@ final class SectionUploadControllerTest {
     }
 
     @Test
-    void unloadedMacroReplacementMinusOneOverwritesStaleLod0WhileZeroGuardPreservesLiveLod0() throws Exception {
+    void liveWorldNonZeroLodNeverUploadsToGpuAndPreservesLiveLod0() throws Exception {
         List<long[]> removals = new ArrayList<>();
         SectionUploadController controller = new SectionUploadController(
                 new dev.voxelc.adapter.world.SectionCompileHooks(),
@@ -333,17 +333,18 @@ final class SectionUploadControllerTest {
             assertFalse(controller.uploadCompletedSectionForTest(arena, liveGuardSec, 8, 0, 2L));
             assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
 
-            // 2. Unloaded-chunk replacement (SectionSourceKind.LIVE_WORLD with compileStartNanos=0) MUST overwrite stale LOD 0 with LOD 2!
+            // 2. Live-world pipeline invariant: SectionSourceKind.LIVE_WORLD must NEVER upload lodLevel > 0 to GPU.
             coordinator.enqueuePackedSection(
                     8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.LIVE_WORLD, () -> macroPayload);
-            TerrainCoordinator.CompletedSection unloadedReplaceSec = null;
-            for (int i = 0; i < 100 && unloadedReplaceSec == null; i++) {
-                unloadedReplaceSec = coordinator.pollPriorityUpload();
-                if (unloadedReplaceSec == null) Thread.sleep(5);
+            TerrainCoordinator.CompletedSection blockedMacroSec = null;
+            for (int i = 0; i < 100 && blockedMacroSec == null; i++) {
+                blockedMacroSec = coordinator.pollPriorityUpload();
+                if (blockedMacroSec == null) Thread.sleep(5);
             }
-            assertTrue(controller.uploadCompletedSectionForTest(arena, unloadedReplaceSec, 8, -17, 3L),
-                    "Unloaded chunk replacement must overwrite stale LOD 0 slot without -1L sentinel overloading");
-            assertEquals(2, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)));
+            assertFalse(controller.uploadCompletedSectionForTest(arena, blockedMacroSec, 8, -17, 3L),
+                    "SectionSourceKind.LIVE_WORLD must NEVER bypass RadialHorizonQuadtreeStreamer to upload LOD > 0");
+            assertEquals(0, arena.sectionLodAtSlot(arena.findSectionSlot(8, 16, 0)),
+                    "Rejected LIVE_WORLD LOD > 0 must leave existing resident slot intact");
             assertEquals(0, removals.size(), "Zero compileStartNanos must never trigger transient block removal");
         }
     }

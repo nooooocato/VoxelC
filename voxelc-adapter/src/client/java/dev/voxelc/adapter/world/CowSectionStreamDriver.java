@@ -480,26 +480,30 @@ public final class CowSectionStreamDriver {
             boolean bypassDiskCache = (flags & (WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY
                     | WorldSectionResidencyTable.DIRTY_LIGHT
                     | WorldSectionResidencyTable.DIRTY_BIOME)) != 0;
-            if (targetLod > 0 && !bypassDiskCache && diskCache != null) {
-                VclodCodec.RegionEntry ramHit = diskCache.findSectionInRam(vclodKey, targetLod);
-                if (ramHit != null) {
-                    MacroVoxelDownsampler.MaterialUvLookup cachedUv = trackedUvLookup(
-                            assetContext.blockMaterials(), vclodKey, tierBMacroCardSections);
-                    coordinator.enqueuePackedSection(
-                            sx, sy, sz, false, compileStartNanos, SectionSourceKind.VCLOD_CACHE,
-                            () -> BackgroundSectionPacker.packVclodEntry(ramHit, cachedUv));
-                    dispatched++;
-                    continue;
-                }
-                int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
-                int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-                if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                    if (targetLod == 1) {
+            if (targetLod > 0) {
+                if (diskCache != null) {
+                    int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+                    int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+                    if (!bypassDiskCache && diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else {
-                        diskCache.requestAsyncRegionLoad(rx, rz);
+                    } else if (bypassDiskCache || diskCache.findSectionInRam(vclodKey, (byte) 1) == null) {
+                        CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
+                                level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
+                        if (snapLod1 != null) {
+                            if (!snapLod1.centerOnlyAir()) {
+                                scheduleLiveLod1Archive(
+                                        coordinator, epoch, vclodKey, bypassDiskCache,
+                                        snapLod1, assetContext.blockStateDescriptors(), diskCache);
+                            }
+                            snapLod1.release();
+                            dispatched++;
+                        }
                     }
                 }
+                // Single GPU writer invariant: never upload LOD >= 1 from live stream (RadialHorizonQuadtreeStreamer
+                // owns 100% of LOD 1..4 GPU residency); settle as non-GPU EMPTY at targetLod so moving closer still re-dirties.
+                scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
+                continue;
             }
 
             CowSectionSnapshot snapshot = CowSectionSnapshot.captureForLod(
@@ -516,14 +520,6 @@ public final class CowSectionStreamDriver {
                 coordinator.enqueuePackedSection(
                         sx, sy, sz, highPrio, compileStartNanos,
                         SectionSourceKind.EMPTY_TOMBSTONE, () -> emptyPayload);
-                dispatched++;
-                continue;
-            }
-
-            if (targetLod > 0) {
-                dispatchMacroLodSection(
-                        vclodKey, sx, sy, sz, targetLod, highPrio, bypassDiskCache, compileStartNanos,
-                        snapshot, coordinator, assetContext);
                 dispatched++;
                 continue;
             }
@@ -554,20 +550,18 @@ public final class CowSectionStreamDriver {
                     coordinator.enqueuePackedSection(sx, sy, sz, true, compileStartNanos, packer);
                 }
             } else {
-                // Route background LOD 0 streaming through CameraSectionPriorityQueue (zero FIFO trail backlog!)
-                // and short-circuit to macro LOD 1..3 if the player already flew past R_0 + 32m while queued.
+                // Route background LOD 0 streaming through CameraSectionPriorityQueue (zero FIFO trail backlog!):
+                // if the player flew past R_0 + 32 m while queued, archive LOD 1 only and skip GPU upload.
                 coordinator.enqueuePackedSection(sx, sy, sz, false, compileStartNanos,
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
                     if (liveLod > 0) {
-                        if (!bypassDiskCache && diskCache != null) {
-                            VclodCodec.RegionEntry cached = diskCache.findSection(vclodKey, liveLod);
-                            if (cached != null) {
-                                return BackgroundSectionPacker.packVclodEntry(
-                                        cached, trackedUvLookup(assetContext.blockMaterials(), vclodKey, tierBMacroCardSections));
-                            }
+                        if (diskCache != null && !s.centerOnlyAir()
+                                && (bypassDiskCache || diskCache.findSectionInRam(vclodKey, (byte) 1) == null)) {
+                            archiveLod1Section(
+                                    vclodKey, bypassDiskCache, s, assetContext.blockStateDescriptors(), diskCache);
                         }
-                        return buildAndCacheMacroPayload(vclodKey, liveLod, s, assetContext, diskCache);
+                        return BackgroundSectionPacker.emptyAirPayload(liveLod);
                     }
                     BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                             sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
@@ -662,36 +656,6 @@ public final class CowSectionStreamDriver {
         }
     }
 
-    private void dispatchMacroLodSection(
-            long sectionKey,
-            int sx,
-            int sy,
-            int sz,
-            byte targetLod,
-            boolean highPrio,
-            boolean bypassDiskCache,
-            long compileStartNanos,
-            CowSectionSnapshot snapshot,
-            TerrainCoordinator coordinator,
-            ResourcePackAssetContext assetContext
-    ) {
-        VclodRegionDiskCache diskCache = this.vclodDiskCache;
-        Set<Long> tierBTrack = this.tierBMacroCardSections;
-        coordinator.enqueuePackedSection(
-                sx, sy, sz, highPrio, compileStartNanos, SectionSourceKind.LIVE_WORLD,
-                CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
-                    if (!bypassDiskCache && diskCache != null) {
-                        VclodCodec.RegionEntry cached = diskCache.findSection(sectionKey, targetLod);
-                        if (cached != null) {
-                            return BackgroundSectionPacker.packVclodEntry(
-                                    cached, trackedUvLookup(assetContext.blockMaterials(), sectionKey, tierBTrack));
-                        }
-                    }
-                    return buildAndCacheMacroPayload(
-                            sectionKey, targetLod, false, s, assetContext, diskCache, tierBTrack);
-                }));
-    }
-
     static void scheduleLiveLod1Archive(
             TerrainCoordinator coordinator,
             long coordinatorEpoch,
@@ -748,107 +712,6 @@ public final class CowSectionStreamDriver {
             diskCache.putDownsampledSection(
                     sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), System.nanoTime());
         }
-    }
-
-    static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
-            long sectionKey,
-            int targetLod,
-            CowSectionSnapshot snapshot,
-            ResourcePackAssetContext assetContext,
-            VclodRegionDiskCache diskCache
-    ) {
-        return buildAndCacheMacroPayload(sectionKey, targetLod, false, snapshot, assetContext, diskCache, null);
-    }
-
-    static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
-            long sectionKey,
-            int targetLod,
-            boolean forceRefreshCache,
-            CowSectionSnapshot snapshot,
-            ResourcePackAssetContext assetContext,
-            VclodRegionDiskCache diskCache
-    ) {
-        return buildAndCacheMacroPayload(
-                sectionKey, targetLod, forceRefreshCache, snapshot, assetContext, diskCache, null);
-    }
-
-    private static BackgroundSectionPacker.PackedSectionPayload buildAndCacheMacroPayload(
-            long sectionKey,
-            int targetLod,
-            boolean forceRefreshCache,
-            CowSectionSnapshot snapshot,
-            ResourcePackAssetContext assetContext,
-            VclodRegionDiskCache diskCache,
-            Set<Long> tierBMacroCardSections
-    ) {
-        var centerPos = snapshot.sectionPos().origin().offset(8, 8, 8);
-        int grassTintArgb = 0xFF000000
-                | (snapshot.getBlockTint(centerPos, BiomeColors.GRASS_COLOR_RESOLVER) & 0xFFFFFF);
-        int foliageTintArgb = 0xFF000000
-                | (snapshot.getBlockTint(centerPos, BiomeColors.FOLIAGE_COLOR_RESOLVER) & 0xFFFFFF);
-        int waterTintArgb = 0xFF000000
-                | (snapshot.getBlockTint(centerPos, BiomeColors.WATER_COLOR_RESOLVER) & 0xFFFFFF);
-        boolean[] usedTierB = {false};
-        MacroVoxelDownsampler.MaterialUvLookup uvLookup = (matId, outUv4) -> {
-            if (assetContext.blockMaterials() != null && matId > 0
-                    && !assetContext.blockMaterials().isTierAMaterial(matId)) {
-                usedTierB[0] = true;
-            }
-            return resolveMaterialAtlasUv(assetContext.blockMaterials(), matId, outUv4);
-        };
-        if (targetLod == 1 || (targetLod == 2 && diskCache != null)) {
-            VclodCodec.RegionEntry existingLod1 = diskCache != null
-                    ? diskCache.findSectionInRam(sectionKey, (byte) 1) : null;
-            boolean needLod1Archive = diskCache != null && (forceRefreshCache || existingLod1 == null);
-            boolean needLod2Mesh = targetLod == 2;
-            MacroVoxelDownsampler.Lod1WithLod2Fold folded = MacroVoxelDownsampler.downsampleLod1WithLod2Fold(
-                    snapshot, assetContext.blockStateDescriptors(),
-                    grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup, needLod2Mesh);
-            MacroVoxelDownsampler.DownsampledSection lod1 = folded.lod1();
-            MacroVoxelDownsampler.DownsampledSection lod2 = folded.lod2();
-            MacroVoxelDownsampler.DownsampledSection returned = (targetLod == 2 && lod2 != null) ? lod2 : lod1;
-            if (usedTierB[0] && tierBMacroCardSections != null && !returned.generalQuads().isEmpty()) {
-                tierBMacroCardSections.add(sectionKey);
-            }
-            // Archive canonical 16 m LOD 1 only; LOD 2..4 super-nodes are rolled up automatically on flush.
-            if (needLod1Archive && (lod1.quadCount() > 0 || lod1.macroCards16().length > 0)) {
-                diskCache.putDownsampledSection(
-                        sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), System.nanoTime());
-            }
-            return BackgroundSectionPacker.packMacroSection(
-                    returned, returned.visibilityMask(), returned.uniformLight());
-        }
-        MacroVoxelDownsampler.DownsampledSection downsampled =
-                MacroVoxelDownsampler.downsampleSectionSnapshot(
-                        snapshot, targetLod, assetContext.blockStateDescriptors(),
-                        grassTintArgb, foliageTintArgb, waterTintArgb, uvLookup);
-        if (usedTierB[0] && tierBMacroCardSections != null && !downsampled.generalQuads().isEmpty()) {
-            tierBMacroCardSections.add(sectionKey);
-        }
-        // Fast-flight Coarse-Before-Fine (targetLod >= 3) must still archive canonical LOD 1 so newly
-        // traversed terrain never turns into permanent holes when the player flies out of live RD.
-        if (diskCache != null && (forceRefreshCache || diskCache.findSectionInRam(sectionKey, (byte) 1) == null)) {
-            MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleLod1ForArchive(
-                    snapshot, assetContext.blockStateDescriptors(),
-                    grassTintArgb, foliageTintArgb, waterTintArgb);
-            if (lod1.quadCount() > 0 || lod1.macroCards16().length > 0) {
-                diskCache.putDownsampledSection(
-                        sectionKey, lod1, lod1.visibilityMask(), lod1.uniformLight(), System.nanoTime());
-            }
-        }
-        byte uniformLight = downsampled.uniformLight();
-        short visMask = downsampled.visibilityMask();
-        return BackgroundSectionPacker.packMacroSection(downsampled, visMask, uniformLight);
-    }
-
-    private static MacroVoxelDownsampler.MaterialUvLookup trackedUvLookup(
-            BlockMaterialRegistry materials, long sectionKey, Set<Long> tierBTrack) {
-        return (matId, outUv4) -> {
-            if (materials != null && matId > 0 && !materials.isTierAMaterial(matId) && tierBTrack != null) {
-                tierBTrack.add(sectionKey);
-            }
-            return resolveMaterialAtlasUv(materials, matId, outUv4);
-        };
     }
 
     public static boolean resolveMaterialAtlasUv(BlockMaterialRegistry materials, int materialId, float[] outUv4) {

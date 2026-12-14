@@ -220,6 +220,39 @@ final class LiveBakeAdapterDecouplingTest {
     }
 
     @Test
+    void multiWorkerCoordinatorDedicatedCodecPoolNeverStarvesBehindSaturatedLod0Workers() throws Exception {
+        assertTrue(TerrainCoordinator.MAX_QUEUED_CODEC_TASKS >= 2048,
+                "MAX_QUEUED_CODEC_TASKS must provide high-speed C2ME flight headroom (>= 2048)");
+        try (TerrainCoordinator coordinator = new TerrainCoordinator(3, 16L * 1024L * 1024L, 16)) {
+            CountDownLatch allMeshersBusy = new CountDownLatch(3);
+            CountDownLatch releaseMeshers = new CountDownLatch(1);
+            // Saturate ALL 3 unified mesher threads with priority LOD 0 work!
+            for (int w = 0; w < 3; w++) {
+                coordinator.enqueuePackedSection(w, 0, 0, true, 0L, () -> {
+                    allMeshersBusy.countDown();
+                    try {
+                        releaseMeshers.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException _) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return BackgroundSectionPacker.emptyAirPayload(0);
+                });
+            }
+            assertTrue(allMeshersBusy.await(3, TimeUnit.SECONDS));
+
+            // While ALL 3 LOD 0 mesher workers are blocked, LANE_CODEC must execute immediately on its dedicated thread!
+            long epoch = coordinator.worldEpoch();
+            CountDownLatch codecRan = new CountDownLatch(4);
+            for (int i = 0; i < 4; i++) {
+                assertTrue(coordinator.trySubmitCodecTask(epoch, codecRan::countDown, () -> {}));
+            }
+            assertTrue(codecRan.await(2, TimeUnit.SECONDS),
+                    "Dedicated voxelc-lod1-archiver thread must never starve behind saturated LOD 0 mesher pool");
+            releaseMeshers.countDown();
+        }
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void archiveLod1SectionStagesCanonicalEntryIntoDiskCache(@TempDir Path tmpDir) {
         Strategy<BlockState> strategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);

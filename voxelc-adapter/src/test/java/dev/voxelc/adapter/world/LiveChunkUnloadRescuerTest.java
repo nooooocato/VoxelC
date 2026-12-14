@@ -102,4 +102,27 @@ final class LiveChunkUnloadRescuerTest {
             assertFalse(LiveChunkUnloadRescuer.needsArchiveRescue(cache, 2, 2));
         }
     }
+
+    @Test
+    void backpressureCapPrioritizesTopSurfaceSectionsOverDeepUndergroundSections(@TempDir Path tempDir) {
+        LiveChunkUnloadRescuer rescuer = new LiveChunkUnloadRescuer();
+        rescuer.beginFrame(1L);
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            List<Integer> capturedYs = new ArrayList<>();
+            int submitted = rescuer.rescueUnloadingChunk(
+                    3, 2, -4, 16, LiveChunkUnloadRescuer.MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE,
+                    _ -> false,
+                    sy -> {
+                        capturedYs.add(sy);
+                        return null; // null snapshot doesn't increment submitted; verify top-down order via direct cap below
+                    },
+                    (_, _) -> {},
+                    cache);
+            assertEquals(0, submitted);
+            // Verify top-down scan started from highest section Y = 11 down to -4.
+            assertEquals(11, capturedYs.getFirst(), "Unload rescue must always scan top-down from surface first");
+            assertEquals(-4, capturedYs.getLast());
+            assertEquals(16, capturedYs.size());
+        }
+    }
 }

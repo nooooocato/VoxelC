@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.streaming.SectionSourceKind;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -47,6 +48,7 @@ final class SectionExtractionWorkers {
     }
 
     private final ThreadPoolExecutor unifiedPool;
+    private final ThreadPoolExecutor dedicatedCodecPool;
     private final int totalWorkerThreads;
     private final int maxInFlight;
     private final AtomicInteger inFlightCount = new AtomicInteger(0);
@@ -71,6 +73,26 @@ final class SectionExtractionWorkers {
                     return thread;
                 });
         this.unifiedPool.allowCoreThreadTimeOut(true);
+        // When running with >= 2 mesher workers, dedicate 1 low-priority background daemon thread to
+        // LANE_CODEC live LOD 1 archiving so C2ME LOD-0 floods never starve live archive throughput!
+        // Single-worker test coordinators keep LANE_CODEC on unifiedPool for deterministic priority ordering.
+        if (this.totalWorkerThreads > 1) {
+            this.dedicatedCodecPool = new ThreadPoolExecutor(
+                    1,
+                    1,
+                    5L,
+                    TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>(),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "voxelc-lod1-archiver");
+                        thread.setDaemon(true);
+                        thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
+                        return thread;
+                    });
+            this.dedicatedCodecPool.allowCoreThreadTimeOut(true);
+        } else {
+            this.dedicatedCodecPool = null;
+        }
     }
 
     int totalWorkerThreads() {
@@ -116,7 +138,11 @@ final class SectionExtractionWorkers {
         }
         Runnable guarded = new CodecGuardTask(capturedEpoch, worldEpoch, closed, body, onDrop, queuedCodecCount);
         try {
-            unifiedPool.execute(new PrioritizedTask(LANE_CODEC, submitOrder.incrementAndGet(), guarded));
+            if (dedicatedCodecPool != null) {
+                dedicatedCodecPool.execute(guarded);
+            } else {
+                unifiedPool.execute(new PrioritizedTask(LANE_CODEC, submitOrder.incrementAndGet(), guarded));
+            }
             return true;
         } catch (java.util.concurrent.RejectedExecutionException _) {
             queuedCodecCount.decrementAndGet();
@@ -369,6 +395,11 @@ final class SectionExtractionWorkers {
             if (r instanceof PrioritizedTask pt) {
                 closeQuietly(pt.body);
             } else {
+                closeQuietly(r);
+            }
+        }
+        if (dedicatedCodecPool != null) {
+            for (Runnable r : dedicatedCodecPool.shutdownNow()) {
                 closeQuietly(r);
             }
         }

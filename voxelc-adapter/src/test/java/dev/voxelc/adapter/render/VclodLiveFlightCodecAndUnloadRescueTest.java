@@ -29,8 +29,8 @@ final class VclodLiveFlightCodecAndUnloadRescueTest {
 
     @Test
     void codecQueueCapProvidesFastFlightHeadroom() {
-        assertEquals(512, TerrainCoordinator.MAX_QUEUED_CODEC_TASKS,
-                "MAX_QUEUED_CODEC_TASKS must be expanded to 512 to prevent fast-flight live-bake shedding");
+        assertTrue(TerrainCoordinator.MAX_QUEUED_CODEC_TASKS >= 2048,
+                "MAX_QUEUED_CODEC_TASKS must provide high-speed C2ME flight headroom (>= 2048)");
     }
 
     @Test

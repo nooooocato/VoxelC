@@ -2,6 +2,9 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.lod.VclodCodec;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
@@ -23,6 +26,14 @@ public final class LiveChunkUnloadRescuer {
      * flight enough headroom to rescue 15-25 unarchived chunks/frame without leaving holes.
      */
     public static final long UNLOAD_CAPTURE_BUDGET_NANOS = 1_500_000L;
+
+    /**
+     * When {@code LANE_CODEC} exceeds 75% capacity under extreme C2ME flight speeds, cap each
+     * unloading column to its top {@code 4} non-air sections (surface/canopy/cliffs) so deep caves
+     * never displace visible surface terrain into holes.
+     */
+    static final int MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE = 4;
+    static final int CODEC_BACKPRESSURE_THRESHOLD = (TerrainCoordinator.MAX_QUEUED_CODEC_TASKS * 3) / 4;
 
     @FunctionalInterface
     interface SectionAirPredicate {
@@ -109,21 +120,25 @@ public final class LiveChunkUnloadRescuer {
             }
             return 0;
         }
-        if (!hasBudgetRemaining() || coordinator.queuedCodecTaskCount() >= TerrainCoordinator.MAX_QUEUED_CODEC_TASKS) {
+        int queuedCodec = coordinator.queuedCodecTaskCount();
+        if (!hasBudgetRemaining() || queuedCodec >= TerrainCoordinator.MAX_QUEUED_CODEC_TASKS) {
             return 0;
         }
-        if (!CowSectionStreamDriver.isColumnLightReady(level, cx, cz)) {
+        if (!isColumnSafeForUnloadRescue(level, chunk, cx, cz)) {
             return 0;
         }
         var descriptors = assetContext.blockStateDescriptors();
         if (descriptors == null) {
             return 0;
         }
+        int maxSectionsForColumn = queuedCodec >= CODEC_BACKPRESSURE_THRESHOLD
+                ? MAX_SURFACE_SECTIONS_UNDER_BACKPRESSURE
+                : Integer.MAX_VALUE;
         LevelChunkSection[] sections = chunk.getSections();
         int levelMinSecY = level.getMinSectionY();
         long epoch = coordinator.worldEpoch();
         return rescueUnloadingChunk(
-                cx, cz, levelMinSecY, sections.length,
+                cx, cz, levelMinSecY, sections.length, maxSectionsForColumn,
                 idx -> sections[idx] == null || sections[idx].hasOnlyAir(),
                 sy -> CowSectionSnapshot.captureForLod(level, chunk, cx, sy, cz, (byte) 1, epoch, 0L),
                 (vclodKey, snap) -> {
@@ -132,6 +147,34 @@ public final class LiveChunkUnloadRescuer {
                     snap.release();
                 },
                 diskCache);
+    }
+
+    /**
+     * Unload rescue is the last chance to capture {@code LOD 1} before Vanilla discards the chunk.
+     * Allows rescuing columns whose light engine hasn't enabled yet (because {@link CowSectionSnapshot}
+     * cleanly resolves missing sky layers to daylight {@code 15}), while still rejecting corrupt
+     * all-zero overworld sky layers above the surface.
+     */
+    private static boolean isColumnSafeForUnloadRescue(
+            ClientLevel level, LevelChunk chunk, int chunkX, int chunkZ) {
+        if (level == null || !level.dimensionType().hasSkyLight()) {
+            return true;
+        }
+        var lightEngine = level.getLightEngine();
+        if (lightEngine == null) {
+            return true;
+        }
+        int minSectionY = level.getMinSectionY();
+        int topNonAirSy = CowSectionStreamDriver.resolveTopNonAirSy(chunk.getSections(), minSectionY);
+        int probeSy = topNonAirSy == dev.voxelc.core.streaming.WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+                ? minSectionY : (topNonAirSy + 1);
+        if (probeSy > level.getMaxSectionY()) {
+            return true;
+        }
+        var skyListener = lightEngine.getLayerListener(LightLayer.SKY);
+        DataLayer skyAbove = skyListener != null
+                ? skyListener.getDataLayerData(SectionPos.of(chunkX, probeSy, chunkZ)) : null;
+        return skyAbove == null || !skyAbove.isDefinitelyFilledWith(0);
     }
 
     int rescueUnloadingChunk(
@@ -143,11 +186,26 @@ public final class LiveChunkUnloadRescuer {
             SectionSnapshotCapturer snapshotCapturer,
             Lod1ArchiveSubmitter archiveSubmitter,
             VclodRegionDiskCache diskCache) {
-        if (!needsArchiveRescue(diskCache, cx, cz) || !hasBudgetRemaining()) {
+        return rescueUnloadingChunk(
+                cx, cz, levelMinSecY, sectionCount, Integer.MAX_VALUE,
+                isSectionAir, snapshotCapturer, archiveSubmitter, diskCache);
+    }
+
+    int rescueUnloadingChunk(
+            int cx,
+            int cz,
+            int levelMinSecY,
+            int sectionCount,
+            int maxSectionsForColumn,
+            SectionAirPredicate isSectionAir,
+            SectionSnapshotCapturer snapshotCapturer,
+            Lod1ArchiveSubmitter archiveSubmitter,
+            VclodRegionDiskCache diskCache) {
+        if (!needsArchiveRescue(diskCache, cx, cz) || !hasBudgetRemaining() || maxSectionsForColumn <= 0) {
             return 0;
         }
         int submitted = 0;
-        for (int i = sectionCount - 1; i >= 0; i--) {
+        for (int i = sectionCount - 1; i >= 0 && submitted < maxSectionsForColumn; i--) {
             if (isSectionAir.isAir(i)) {
                 continue;
             }

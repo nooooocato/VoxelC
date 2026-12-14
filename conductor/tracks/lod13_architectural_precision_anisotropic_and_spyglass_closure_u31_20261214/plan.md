@@ -41,13 +41,13 @@
 
 ---
 
-## Phase 3: Zero-VGPR Shader Precision & `L0 <-> L1..4` Water Parity (`FR-4.1`, `FR-4.2`)
+## Phase 3: Zero-VGPR Shader Precision & `L0 <-> L1..4` Water Parity (`FR-4.1`, `FR-4.2`) [checkpoint: bd0fd6b3]
 
 - [x] **Task: Land `FLAG_FINE_1M_CELLS`, `word1[16]` `macroFluidInset` & 16-Step `topDrop4` (`sectionLod != 0u`)**
   - Add failing L1/L0 tests (`ShaderStructLayoutParityTest`, `GeometryLayoutsTest`) locking `FLAG_FINE_1M_CELLS`, `word1[16]` `macroFluidInset` (`0.1121 m`) + 16-step `topDrop4` gated strictly on `sectionLod != 0u` (`0.0000 m` `Y = 62.8879 m` parity across `L0..4` + `0..15 m` `L4` relief), and `(isMacro1 | cellShift3)` in `biomeAndLodWord[27:24]`.
   - Update `SectionMetaLayout.java`, `v2_types.slang` (`evalQuadTopDropMeters` + `word1[16]` `macroFluidInset`; keep `evalQuadFloorSkirtMeters` at `1.0 * lodScale` until Phase 4 lands the anti-curtain predicate atomically), `quad_setup.slang` (conservatively expand `:130` `bmin.y -= select(sectionLod > 0u, 2.0 * cellScale, 0.0)`, hoist `g_LodPacked`, delete `:197` & `:268`), and `blit_voxel.slang` (dedup `loadVoxelQuad`); keep `RASTER_TRANSLUCENT` (`64` VGPR) untouched (`0` lines).
   - Verify via `.\gradlew :voxelc-core:contractTest` and `ShaderStaticMetricsReportTest`.
-- [ ] **Task: Unify `L0 <-> L1` Beer-Lambert Water & Cross-Node `fluidMask` Outer Aqueduct Walls**
+- [x] **Task: Unify `L0 <-> L1` Beer-Lambert Water & Cross-Node `fluidMask` Outer Aqueduct Walls**
   - Add failing L0/L1 tests verifying `BLIT_VOXEL` matches `RASTER_TRANSLUCENT` Beer-Lambert attenuation (`0` dark moat at `R_live`), untinted farmland `FLAG_FLORA_SPLAT` (`0.55 -> 0.85`), and cross-node `fluidMask` preserves `L2..4` outer aqueduct/waterfall walls while culling internal ocean faces.
   - Remove `:384,:393` extra multipliers and tune `FLAG_FLORA_SPLAT` in `blit_voxel.slang`, and replace `MacroSectionMesher:239` unconditional fluid cull with cross-node `fluidMask` lookup.
   - Verify via `.\gradlew build`, Lane-1 `.\gradlew gpuSmoke` (`BLIT_VOXEL <= 48` `TierA=1` / `<= 56` `TierA=0`, `QUAD_SETUP <= 48`, `RASTER_TRANSLUCENT <= 64`, `LocalMem == 0 B`, `0/0` spills), and Phase 3 clean-context E2A checkpoint (`git note`).

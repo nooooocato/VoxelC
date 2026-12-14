@@ -221,6 +221,7 @@ public final class CanonicalColumnSectionCarrier {
         int[] palette = lod1.biomePaletteCount() > 0
                 ? Arrays.copyOf(lod1.biomePalette(), lod1.biomePaletteCount())
                 : EMPTY_INTS;
+        byte[] sidecar = VolumetricSidecar.shouldEmit(1, octOpaque, hasGeometry) ? lod1.volumetricSidecar() : null;
         VclodCodec.RegionEntry regionEntry = new VclodCodec.RegionEntry(
                 sectionKey,
                 (byte) 1,
@@ -229,7 +230,8 @@ public final class CanonicalColumnSectionCarrier {
                 lod1.packedVoxelQuads(),
                 palette,
                 cards4,
-                octOpaque);
+                octOpaque,
+                sidecar);
         VclodV5Codec.PageNodeEntry pageNode = new VclodV5Codec.PageNodeEntry(
                 sectionKey,
                 (byte) 1,
@@ -240,7 +242,8 @@ public final class CanonicalColumnSectionCarrier {
                 maxY,
                 lod1.packedVoxelQuads(),
                 cards4,
-                palette);
+                palette,
+                sidecar);
         HorizonColumnSample sample = new HorizonColumnSample(
                 sectionKey, octOpaque, lod1.visibilityMask(), lod1.uniformLight(), minY, maxY, hasGeometry, false);
         if (sampleConsumer != null) {

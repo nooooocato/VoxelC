@@ -40,7 +40,7 @@ public final class VclodV5Codec {
     /** Binary v5 schema version. */
     public static final int FORMAT_VERSION = 5;
     /** Current topology / binary geometry epoch (bump only on breaking geometry layout changes). */
-    public static final int CURRENT_GEOMETRY_EPOCH = 3;
+    public static final int CURRENT_GEOMETRY_EPOCH = 4;
     /** Fixed 28-byte v5 page header size. */
     public static final int HEADER_BYTES = 28;
     /** Batched pyramid page footprint in chunks ({@code 16 × 16} chunks = {@code 256 m × 256 m}). */
@@ -51,8 +51,11 @@ public final class VclodV5Codec {
     public static final int MAX_PYRAMID_DISK_RADIUS_CHUNKS = 512;
 
     private static final int NODE_HEADER_BYTES = 24;
+    private static final int NODE_FLAG_MACRO_CARDS = 1 << 0;
+    private static final int NODE_FLAG_VOLUMETRIC_SIDECAR = 1 << 1;
     private static final int MAX_RAW_PAGE_BYTES = 32 * 1024 * 1024;
     private static final int MAX_PAGE_PALETTE_ENTRIES = 4096;
+    private static final byte[] EMPTY_BYTES = new byte[0];
 
     private VclodV5Codec() {
     }
@@ -131,12 +134,29 @@ public final class VclodV5Codec {
             short maxWorldY,
             int[] packedVoxelQuads,
             int[] macroCards16,
-            int[] localBiomePalette
+            int[] localBiomePalette,
+            byte[] volumetricSidecar
     ) {
         public PageNodeEntry {
             packedVoxelQuads = packedVoxelQuads != null ? packedVoxelQuads : new int[0];
             macroCards16 = macroCards16 != null ? macroCards16 : new int[0];
             localBiomePalette = localBiomePalette != null ? localBiomePalette : new int[0];
+            volumetricSidecar = volumetricSidecar != null ? volumetricSidecar : EMPTY_BYTES;
+        }
+
+        public PageNodeEntry(
+                long nodeKey,
+                byte lodLevel,
+                byte nodeFullOpaque8,
+                byte uniformLight,
+                short visibilityMask,
+                short minWorldY,
+                short maxWorldY,
+                int[] packedVoxelQuads,
+                int[] macroCards16,
+                int[] localBiomePalette) {
+            this(nodeKey, lodLevel, nodeFullOpaque8, uniformLight, visibilityMask,
+                    minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette, EMPTY_BYTES);
         }
 
         public int voxelQuadCount() {
@@ -166,6 +186,7 @@ public final class VclodV5Codec {
         private ByteBuffer generalQuadDst;
         private ByteBuffer macroCardDst;
         private ByteBuffer biomePaletteDst;
+        private ByteBuffer sidecarDst;
         private int[] liveMatIds = new int[256];
         private final float[] uvScratch = new float[4];
         private final CRC32 reusableCrc32 = new CRC32();
@@ -191,6 +212,8 @@ public final class VclodV5Codec {
         private int[] entryGeneralByteOffsets = new int[256];
         private int[] entryGeneralQuadCounts = new int[256];
         private int[] entryMacroCardByteOffsets = new int[256];
+        private int[] entrySidecarByteOffsets = new int[256];
+        private int[] entrySidecarByteLengths = new int[256];
         private int decodedEntryCount;
         private int biomePaletteCount;
 
@@ -203,6 +226,7 @@ public final class VclodV5Codec {
                     .order(ByteOrder.LITTLE_ENDIAN);
             this.biomePaletteDst = ByteBuffer.allocateDirect(BiomePaletteInterner.MAX_ENTRIES * Integer.BYTES)
                     .order(ByteOrder.LITTLE_ENDIAN);
+            this.sidecarDst = ByteBuffer.allocateDirect(4096).order(ByteOrder.LITTLE_ENDIAN);
         }
 
         public int decodedEntryCount() { return decodedEntryCount; }
@@ -211,6 +235,7 @@ public final class VclodV5Codec {
         public ByteBuffer generalQuadBuffer() { return generalQuadDst; }
         public ByteBuffer macroCardBuffer() { return macroCardDst; }
         public ByteBuffer biomePaletteBuffer() { return biomePaletteDst; }
+        public ByteBuffer volumetricSidecarBuffer() { return sidecarDst; }
         public long entryNodeKey(int i) { return entryNodeKeys[i]; }
         public int entryLod(int i) { return entryLods[i] & 0xFF; }
         public int entryFullOpaque8(int i) { return entryFullOpaque8[i] & 0xFF; }
@@ -223,6 +248,8 @@ public final class VclodV5Codec {
         public int entryGeneralByteOffset(int i) { return entryGeneralByteOffsets[i]; }
         public int entryGeneralQuadCount(int i) { return entryGeneralQuadCounts[i]; }
         public int entryMacroCardByteOffset(int i) { return entryMacroCardByteOffsets[i]; }
+        public int entrySidecarByteOffset(int i) { return entrySidecarByteOffsets[i]; }
+        public int entrySidecarByteLength(int i) { return entrySidecarByteLengths[i]; }
         public CRC32 reusableCrc32() { return reusableCrc32; }
         public MutablePageHeader reusableHeader() { return reusableHeader; }
 
@@ -282,6 +309,7 @@ public final class VclodV5Codec {
             generalQuadDst.clear();
             macroCardDst.clear();
             biomePaletteDst.clear();
+            sidecarDst.clear();
             if (entryNodeKeys.length < entryCount) {
                 int next = Math.max(entryCount, entryNodeKeys.length * 2);
                 entryNodeKeys = new long[next];
@@ -296,6 +324,8 @@ public final class VclodV5Codec {
                 entryGeneralByteOffsets = new int[next];
                 entryGeneralQuadCounts = new int[next];
                 entryMacroCardByteOffsets = new int[next];
+                entrySidecarByteOffsets = new int[next];
+                entrySidecarByteLengths = new int[next];
             }
         }
 
@@ -338,6 +368,18 @@ public final class VclodV5Codec {
                 next.put(macroCardDst);
                 next.position(pos);
                 macroCardDst = next;
+            }
+        }
+
+        void ensureSidecarCapacity(int neededBytes) {
+            if (sidecarDst.capacity() < neededBytes) {
+                int pos = sidecarDst.position();
+                ByteBuffer next = ByteBuffer.allocateDirect(Math.max(neededBytes, sidecarDst.capacity() * 2))
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                sidecarDst.flip();
+                next.put(sidecarDst);
+                next.position(pos);
+                sidecarDst = next;
             }
         }
     }
@@ -640,9 +682,12 @@ public final class VclodV5Codec {
         matIndex.put(VclodCodec.MaterialKey.SENTINEL, 0);
 
         BiomePaletteInterner sharedBiome = new BiomePaletteInterner();
+        long encodeStartNs = System.nanoTime();
         List<int[]> remappedVoxels = new ArrayList<>(nodes.size());
         List<int[]> remappedCards = new ArrayList<>(nodes.size());
+        List<byte[]> filteredSidecars = new ArrayList<>(nodes.size());
         long nodesBytes = 0L;
+        long sidecarBytesTotal = 0L;
 
         for (PageNodeEntry node : nodes) {
             int[] localPal = node.localBiomePalette();
@@ -695,8 +740,30 @@ public final class VclodV5Codec {
                 dstC[base + 3] = MacroCard16.clearRuntimeMatHi4(w3);
             }
             remappedCards.add(dstC);
+            boolean hasGeo = dstV.length > 0 || dstC.length > 0;
+            byte[] sc = VolumetricSidecar.shouldEmit(node.lodLevel(), node.nodeFullOpaque8(), hasGeo)
+                    ? node.volumetricSidecar()
+                    : EMPTY_BYTES;
+            filteredSidecars.add(sc);
+            sidecarBytesTotal += sc.length;
             nodesBytes += NODE_HEADER_BYTES + (long) dstV.length * 4L + (long) dstC.length * 4L;
         }
+
+        if (sidecarBytesTotal > 0L && nodes.size() >= 16
+                && VolumetricSidecar.shouldDegradeToCompact2B(
+                        nodesBytes, sidecarBytesTotal, System.nanoTime() - encodeStartNs)) {
+            long degradedTotal = 0L;
+            for (int i = 0; i < filteredSidecars.size(); i++) {
+                byte[] sc = filteredSidecars.get(i);
+                if (sc.length > 0) {
+                    byte[] downgraded = VolumetricSidecar.rewriteAsCompact2B(sc);
+                    filteredSidecars.set(i, downgraded);
+                    degradedTotal += downgraded.length;
+                }
+            }
+            sidecarBytesTotal = degradedTotal;
+        }
+        nodesBytes += sidecarBytesTotal;
 
         byte[][] encodedKeys = new byte[matPalette.size()][];
         long headerAndPalBytes = 4L + 4L + (long) sharedBiome.count() * 4L;
@@ -728,11 +795,14 @@ public final class VclodV5Codec {
             PageNodeEntry n = nodes.get(i);
             int[] vq = remappedVoxels.get(i);
             int[] mc = remappedCards.get(i);
+            byte[] sc = filteredSidecars.get(i);
+            int nodeFlags = (mc.length > 0 ? NODE_FLAG_MACRO_CARDS : 0)
+                    | (sc.length > 0 ? NODE_FLAG_VOLUMETRIC_SIDECAR : 0);
             raw.putLong(n.nodeKey());
             raw.put(n.lodLevel());
             raw.put(n.nodeFullOpaque8());
             raw.put(n.uniformLight());
-            raw.put((byte) (mc.length > 0 ? 1 : 0));
+            raw.put((byte) nodeFlags);
             raw.putShort(n.visibilityMask());
             raw.putShort(n.minWorldY());
             raw.putShort(n.maxWorldY());
@@ -750,6 +820,9 @@ public final class VclodV5Codec {
             }
             for (int w : mc) {
                 raw.putInt(w);
+            }
+            if (sc.length > 0) {
+                raw.put(sc);
             }
         }
         return rawLen;
@@ -782,7 +855,7 @@ public final class VclodV5Codec {
             byte lod = buf.get();
             byte fullOp8 = buf.get();
             byte uniLight = buf.get();
-            buf.get(); // flags
+            int nodeFlags = buf.get() & 0xFF;
             short visMask = buf.getShort();
             short minY = buf.getShort();
             short maxY = buf.getShort();
@@ -813,7 +886,13 @@ public final class VclodV5Codec {
                 mc[base + 2] = buf.getInt();
                 mc[base + 3] = MacroCard16.packRuntimeMatHi4(buf.getInt(), liveMat);
             }
-            nodes.add(new PageNodeEntry(nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome));
+            byte[] sidecar = EMPTY_BYTES;
+            if ((nodeFlags & NODE_FLAG_VOLUMETRIC_SIDECAR) != 0) {
+                int scLen = VolumetricSidecar.encodedLengthFromBuffer(buf, buf.position(), buf.limit());
+                sidecar = new byte[scLen];
+                buf.get(sidecar);
+            }
+            nodes.add(new PageNodeEntry(nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome, sidecar));
         }
         return new DecodedPage(sharedBiome, biomeCount, nodes);
     }
@@ -905,6 +984,7 @@ public final class VclodV5Codec {
                 byte lod = rawBuf.get(pos + 8);
                 byte fullOp8 = rawBuf.get(pos + 9);
                 byte uniLight = rawBuf.get(pos + 10);
+                int nodeFlags = rawBuf.get(pos + 11) & 0xFF;
                 short visMask = rawBuf.getShort(pos + 12);
                 short minY = rawBuf.getShort(pos + 14);
                 short maxY = rawBuf.getShort(pos + 16);
@@ -957,6 +1037,17 @@ public final class VclodV5Codec {
                     emittedCards++;
                 }
 
+                int scOff = dst.sidecarDst.position();
+                int scLen = 0;
+                if ((nodeFlags & NODE_FLAG_VOLUMETRIC_SIDECAR) != 0) {
+                    scLen = VolumetricSidecar.encodedLengthFromBuffer(rawBuf, pos, end);
+                    dst.ensureSidecarCapacity(scOff + scLen);
+                    for (int s = 0; s < scLen; s++) {
+                        dst.sidecarDst.put(rawBuf.get(pos + s));
+                    }
+                    pos += scLen;
+                }
+
                 dst.entryNodeKeys[i] = nk;
                 dst.entryLods[i] = lod;
                 dst.entryFullOpaque8[i] = fullOp8;
@@ -969,11 +1060,14 @@ public final class VclodV5Codec {
                 dst.entryGeneralByteOffsets[i] = gByteOff;
                 dst.entryGeneralQuadCounts[i] = emittedCards;
                 dst.entryMacroCardByteOffsets[i] = mcByteOff;
+                dst.entrySidecarByteOffsets[i] = scOff;
+                dst.entrySidecarByteLengths[i] = scLen;
                 dst.decodedEntryCount = i + 1;
             }
             dst.voxelQuadDst.flip();
             dst.generalQuadDst.flip();
             dst.macroCardDst.flip();
+            dst.sidecarDst.flip();
             return entryCount;
         } finally {
             rawBuf.order(prevOrder);

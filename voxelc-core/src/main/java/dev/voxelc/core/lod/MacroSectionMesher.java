@@ -96,7 +96,7 @@ public final class MacroSectionMesher {
             return new MacroVoxelDownsampler.DownsampledSection(
                     lodLevel, new int[0], 0, new int[]{0xFFFFFFFF}, 1,
                     grid.maxEmittedLight, (byte) (grid.maxEmittedLight & 0xF),
-                    (short) 0, Stream1QuadList.EMPTY, new int[0]);
+                    (short) 0, Stream1QuadList.EMPTY, new int[0], null);
         }
         int maxEmit = grid.maxEmittedLight;
 
@@ -124,10 +124,14 @@ public final class MacroSectionMesher {
         int[] cardsCopy = proxyCards.cardCount() > 0
                 ? Arrays.copyOf(proxyCards.cards4(), proxyCards.cardCount() * MacroCard16.INT_STRIDE)
                 : new int[0];
+        boolean hasGeo = state.quadCount > 0 || cardsCopy.length > 0;
+        byte[] sidecar = (!expandGeneralQuads && lodLevel == 1 && hasGeo)
+                ? VolumetricSidecar.extractFromLod1Grid(grid, true, false)
+                : new byte[0];
         return new MacroVoxelDownsampler.DownsampledSection(
                 lodLevel, Arrays.copyOf(scratch.quads, state.quadCount * 2), state.quadCount,
                 interner.copyFullPalette(), interner.count(), maxEmit, uniformLight,
-                grid.visibilityMask, generalQuads, cardsCopy);
+                grid.visibilityMask, generalQuads, cardsCopy, sidecar);
     }
 
     private static void emitDirectionSlices(

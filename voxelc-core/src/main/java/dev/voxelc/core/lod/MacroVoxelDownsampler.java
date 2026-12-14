@@ -69,11 +69,15 @@ public final class MacroVoxelDownsampler {
             byte uniformLight,
             short visibilityMask,
             Stream1QuadList generalQuads,
-            int[] macroCards16
+            int[] macroCards16,
+            byte[] volumetricSidecar
     ) {
+        private static final byte[] EMPTY_BYTES = new byte[0];
+
         public DownsampledSection {
             generalQuads = generalQuads != null ? generalQuads : Stream1QuadList.EMPTY;
             macroCards16 = macroCards16 != null ? macroCards16 : new int[0];
+            volumetricSidecar = volumetricSidecar != null ? volumetricSidecar : EMPTY_BYTES;
         }
     }
 

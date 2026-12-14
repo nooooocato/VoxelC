@@ -266,7 +266,12 @@ public final class RadialHorizonQuadtreeStreamer {
         int camCx = Math.floorDiv((int) Math.floor(camX), 16);
         int camCz = Math.floorDiv((int) Math.floor(camZ), 16);
 
-        double lookAheadBlocks = (prefetchLookAheadChunks > 0 && speedBlocksPerSec >= 4.0)
+        double r1 = Math.max(16.0, clipmapRingRadiiBlocks[1]);
+        double r2 = Math.max(r1, clipmapRingRadiiBlocks[2]);
+        double r3 = Math.max(r2, clipmapRingRadiiBlocks[3]);
+
+        // Velocity corridor prefetch triggers ONLY at real flight speeds (>= 16 b/s, never normal walking).
+        double lookAheadBlocks = (prefetchLookAheadChunks > 0 && speedBlocksPerSec >= 16.0)
                 ? Math.min(prefetchLookAheadChunks * 16.0, speedBlocksPerSec * 1.5)
                 : 0.0;
         int anchorCx = lookAheadBlocks > 0.0
@@ -276,7 +281,9 @@ public final class RadialHorizonQuadtreeStreamer {
                 ? Math.floorDiv((int) Math.floor(camZ + velDirZ * lookAheadBlocks * 0.5), 16)
                 : camCz;
         int maxReadRadiusChunks = maxHorizonRadiusChunks + Math.max(0, prefetchLookAheadChunks) + 48;
-        diskCache.updateReadPriorityAnchor(camCx, camCz, anchorCx, anchorCz, maxReadRadiusChunks);
+        int urgentNearRadiusChunks = Math.max(liveRdChunks, (int) Math.ceil(r1 / 16.0)) + 4;
+        diskCache.updateReadPriorityAnchor(
+                camCx, camCz, anchorCx, anchorCz, maxReadRadiusChunks, urgentNearRadiusChunks);
 
         syncKnownPages(diskCache);
         long curSuperEvictVer = arena.superNodeEvictionVersion();
@@ -288,10 +295,6 @@ public final class RadialHorizonQuadtreeStreamer {
             refreshLod0OccupancySets(arena);
             lastLod0ScanMutationVersion = curArenaMutVer;
         }
-
-        double r1 = Math.max(16.0, clipmapRingRadiiBlocks[1]);
-        double r2 = Math.max(r1, clipmapRingRadiiBlocks[2]);
-        double r3 = Math.max(r2, clipmapRingRadiiBlocks[3]);
         if (lastRingR1 > 0.0 && (r1 < lastRingR1 - 1.0 || r2 < lastRingR2 - 1.0 || r3 < lastRingR3 - 1.0)) {
             resizeCoarsenActive = true;
         }
@@ -652,19 +655,19 @@ public final class RadialHorizonQuadtreeStreamer {
                 if (maxActiveLod >= 4
                         && diskCache.hasPyramidPage(4, px, pz)
                         && !diskCache.isSuperNodePageLoaded(4, px, pz)
-                        && diskCache.requestAsyncSuperNodePageLoad(4, px, pz)) {
+                        && diskCache.requestAsyncSuperNodePagePrefetch(4, px, pz)) {
                     queued++;
                 }
                 if (queued < maxCorridorTotal && maxActiveLod >= 3 && dist <= r3 + lookAheadBlocks
                         && diskCache.hasPyramidPage(3, px, pz)
                         && !diskCache.isSuperNodePageLoaded(3, px, pz)
-                        && diskCache.requestAsyncSuperNodePageLoad(3, px, pz)) {
+                        && diskCache.requestAsyncSuperNodePagePrefetch(3, px, pz)) {
                     queued++;
                 }
                 if (queued < maxCorridorTotal && maxActiveLod >= 2 && dist <= r2 + lookAheadBlocks
                         && diskCache.hasPyramidPage(2, px, pz)
                         && !diskCache.isSuperNodePageLoaded(2, px, pz)
-                        && diskCache.requestAsyncSuperNodePageLoad(2, px, pz)) {
+                        && diskCache.requestAsyncSuperNodePagePrefetch(2, px, pz)) {
                     queued++;
                 }
             }
@@ -681,7 +684,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 int rx = Math.floorDiv((int) Math.floor(wx), 128);
                 int rz = Math.floorDiv((int) Math.floor(wz), 128);
                 if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                    diskCache.requestAsyncLod1RegionPrefetch(rx, rz);
                     queued++;
                 }
             }
@@ -1440,7 +1443,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 if (!childOverlaps) {
                     if (diskCache.hasPyramidPage(childLevel, pageX, pageZ)
                             && !diskCache.isSuperNodePageLoaded(childLevel, pageX, pageZ)) {
-                        if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(childLevel, pageX, pageZ)) {
+                        if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoadUrgent(childLevel, pageX, pageZ)) {
                             queuedAny = true;
                         } else {
                             missingNonQueueable = true;
@@ -1451,7 +1454,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     int rz = ctz >> 1;
                     if (diskCache.hasRegionData(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
                         if (canQueueAsync) {
-                            diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                            diskCache.requestAsyncLod1RegionLoadUrgent(rx, rz);
                             queuedAny = true;
                         } else {
                             missingNonQueueable = true;
@@ -1666,7 +1669,11 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         if (!diskCache.isRegionLoadedInRam(rx, rz)) {
             if (canQueueAsync) {
-                diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                if (overlapsLod0(tile)) {
+                    diskCache.requestAsyncLod1RegionLoadUrgent(rx, rz);
+                } else {
+                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                }
                 return -2L;
             }
             return -1L;

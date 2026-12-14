@@ -37,6 +37,14 @@ final class VclodAsyncIoWorker implements AutoCloseable {
     /** Hard cap on queued async read tasks (~512 pages/regions) to bound memory under flight bursts. */
     static final int MAX_QUEUED_READS = 512;
 
+    /** Three-band reader priority tiers: Urgent near-camera (0) > Visible Horizon LOD4..1 (1..4) > Corridor Prefetch (5). */
+    static final int BAND_URGENT = 0;
+    static final int BAND_HORIZON_LOD4 = 1;
+    static final int BAND_HORIZON_LOD3 = 2;
+    static final int BAND_HORIZON_LOD2 = 3;
+    static final int BAND_HORIZON_LOD1 = 4;
+    static final int BAND_SPECULATIVE_PREFETCH = 5;
+
     private static final class PrioritizedReadTask {
         final int priorityTier;
         final boolean hasSpatialCoord;
@@ -92,6 +100,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
     private volatile int anchorChunkX;
     private volatile int anchorChunkZ;
     private volatile int maxReadRadiusChunks;
+    private volatile int urgentNearRadiusChunks;
 
     VclodAsyncIoWorker() {
         this(defaultReaderThreadCount());
@@ -142,11 +151,30 @@ final class VclodAsyncIoWorker implements AutoCloseable {
     /** Updates the live camera and velocity look-ahead anchor used to prioritize & expire queued reads. */
     void updateReadAnchor(
             int camChunkX, int camChunkZ, int anchorChunkX, int anchorChunkZ, int maxReadRadiusChunks) {
+        updateReadAnchor(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks, 0);
+    }
+
+    /**
+     * Updates the live camera, look-ahead anchor, expiration radius, and urgent near-camera radius
+     * within which visible {@code LOD 1..4} horizon reads dynamically promote to {@link #BAND_URGENT}.
+     */
+    void updateReadAnchor(
+            int camChunkX,
+            int camChunkZ,
+            int anchorChunkX,
+            int anchorChunkZ,
+            int maxReadRadiusChunks,
+            int urgentNearRadiusChunks) {
         this.camChunkX = camChunkX;
         this.camChunkZ = camChunkZ;
         this.anchorChunkX = anchorChunkX;
         this.anchorChunkZ = anchorChunkZ;
         this.maxReadRadiusChunks = Math.max(0, maxReadRadiusChunks);
+        this.urgentNearRadiusChunks = Math.max(0, urgentNearRadiusChunks);
+    }
+
+    int queuedReadCount() {
+        return pendingReadTasks.get();
     }
 
     /** Submits a top-priority non-expiring read task onto the concurrent reader pool. */
@@ -198,8 +226,9 @@ final class VclodAsyncIoWorker implements AutoCloseable {
                 return false;
             }
             if (readQueue.size() >= MAX_QUEUED_READS) {
-                int worstIdx = findWorstQueuedIndex(anchorChunkX, anchorChunkZ);
-                if (worstIdx >= 0 && isHigherPriority(entry, readQueue.get(worstIdx), anchorChunkX, anchorChunkZ)) {
+                int worstIdx = findWorstQueuedIndex(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, urgentNearRadiusChunks);
+                if (worstIdx >= 0 && isHigherPriority(
+                        entry, readQueue.get(worstIdx), camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, urgentNearRadiusChunks)) {
                     evicted = readQueue.set(worstIdx, entry);
                     pendingReadTasks.incrementAndGet();
                     hasReadWork.signal();
@@ -484,6 +513,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
                 int ax = this.anchorChunkX;
                 int az = this.anchorChunkZ;
                 int maxR = this.maxReadRadiusChunks;
+                int urgentR = this.urgentNearRadiusChunks;
 
                 int bestIdx = -1;
                 PrioritizedReadTask bestCand = null;
@@ -497,7 +527,7 @@ final class VclodAsyncIoWorker implements AutoCloseable {
                         expired.add(swapRemove(readQueue, i));
                         continue;
                     }
-                    if (bestCand == null || isHigherPriority(cand, bestCand, ax, az)) {
+                    if (bestCand == null || isHigherPriority(cand, bestCand, cx, cz, ax, az, urgentR)) {
                         bestCand = cand;
                         bestIdx = i;
                     }
@@ -520,12 +550,12 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         return best;
     }
 
-    private int findWorstQueuedIndex(int ax, int az) {
+    private int findWorstQueuedIndex(int camCx, int camCz, int ax, int az, int urgentR) {
         int worstIdx = -1;
         PrioritizedReadTask worst = null;
         for (int i = 0; i < readQueue.size(); i++) {
             PrioritizedReadTask cand = readQueue.get(i);
-            if (worst == null || isHigherPriority(worst, cand, ax, az)) {
+            if (worst == null || isHigherPriority(worst, cand, camCx, camCz, ax, az, urgentR)) {
                 worst = cand;
                 worstIdx = i;
             }
@@ -546,15 +576,35 @@ final class VclodAsyncIoWorker implements AutoCloseable {
         return Math.min(distCam, distAnchor) > maxRadiusChunks;
     }
 
-    private static boolean isHigherPriority(PrioritizedReadTask a, PrioritizedReadTask b, int ax, int az) {
-        if (a.priorityTier != b.priorityTier) {
-            return a.priorityTier < b.priorityTier;
+    private static int effectiveBand(PrioritizedReadTask task, int camCx, int camCz, int urgentNearRadiusChunks) {
+        int tier = task.priorityTier;
+        if (tier > BAND_URGENT
+                && tier <= BAND_HORIZON_LOD1
+                && task.hasSpatialCoord
+                && urgentNearRadiusChunks > 0) {
+            int chebCam = Math.max(Math.abs(task.targetChunkX - camCx), Math.abs(task.targetChunkZ - camCz));
+            if (chebCam <= urgentNearRadiusChunks) {
+                return BAND_URGENT;
+            }
+        }
+        return tier;
+    }
+
+    private static boolean isHigherPriority(
+            PrioritizedReadTask a, PrioritizedReadTask b,
+            int camCx, int camCz, int ax, int az, int urgentNearRadiusChunks) {
+        int bandA = effectiveBand(a, camCx, camCz, urgentNearRadiusChunks);
+        int bandB = effectiveBand(b, camCx, camCz, urgentNearRadiusChunks);
+        if (bandA != bandB) {
+            return bandA < bandB;
         }
         if (a.hasSpatialCoord && b.hasSpatialCoord) {
-            long dxA = (long) a.targetChunkX - ax;
-            long dzA = (long) a.targetChunkZ - az;
-            long dxB = (long) b.targetChunkX - ax;
-            long dzB = (long) b.targetChunkZ - az;
+            int refX = bandA == BAND_URGENT ? camCx : ax;
+            int refZ = bandA == BAND_URGENT ? camCz : az;
+            long dxA = (long) a.targetChunkX - refX;
+            long dzA = (long) a.targetChunkZ - refZ;
+            long dxB = (long) b.targetChunkX - refX;
+            long dzB = (long) b.targetChunkZ - refZ;
             long distSqA = dxA * dxA + dzA * dzA;
             long distSqB = dxB * dxB + dzB * dzB;
             if (distSqA != distSqB) {

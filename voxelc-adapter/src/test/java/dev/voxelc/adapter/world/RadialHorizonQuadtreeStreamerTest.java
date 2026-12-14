@@ -1012,7 +1012,8 @@ final class RadialHorizonQuadtreeStreamerTest {
                     "Behind-camera page (-2, 0) must NOT be prefetched when flying +X");
         }
 
-        // 2) With lookAheadChunks = 0 (disabled), forward corridor prefetch must NOT pre-warm out-of-horizon page (+2, 0).
+        // 2) With lookAheadChunks = 0 (disabled) OR normal walking speed (6 b/s < 16 b/s),
+        //    corridor prefetch must NOT warm out-of-horizon page (+2, 0).
         RecordingArenaPoolBackend backendOff = new RecordingArenaPoolBackend();
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
              VmaRegionArena arena = new VmaRegionArena(backendOff, 65_536, 4096)) {
@@ -1025,6 +1026,13 @@ final class RadialHorizonQuadtreeStreamerTest {
             waitForAsyncLoads(cache);
             assertFalse(cache.isSuperNodePageLoaded(4, 2, 0),
                     "Disabling lookAheadChunks (0) must disable velocity corridor prefetch");
+
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    128.0, 128.0, 4, 16, 4, 2L, 1, 4L * 1024L * 1024L, null,
+                    1.0, 0.0, 6.0, 48);
+            waitForAsyncLoads(cache);
+            assertFalse(cache.isSuperNodePageLoaded(4, 2, 0),
+                    "Normal walking speed (6 b/s < 16 b/s) must NOT trigger speculative corridor prefetch");
         }
     }
 

@@ -1057,6 +1057,51 @@ final class VclodRegionDiskCacheTest {
     }
 
     @Test
+    void urgentNearCameraBandAndBandPriorityPreemptDistantLod4AndCorridorPrefetch() throws Exception {
+        try (VclodAsyncIoWorker worker = new VclodAsyncIoWorker(1)) {
+            CountDownLatch gateEntered = new CountDownLatch(1);
+            CountDownLatch releaseGate = new CountDownLatch(1);
+            List<String> executed = new CopyOnWriteArrayList<>();
+
+            worker.submitLoad(() -> {
+                gateEntered.countDown();
+                try {
+                    releaseGate.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(gateEntered.await(2, TimeUnit.SECONDS));
+
+            // Configure urgent near-camera handover radius = 12 chunks around (0, 0).
+            worker.updateReadAnchor(0, 0, 100, 0, 300, 12);
+            // Flood queue with speculative corridor prefetch (Band 5) and visible outer LOD 4 (Band 1).
+            for (int i = 0; i < 64; i++) {
+                final int idx = i;
+                worker.submitPrioritizedLoad(
+                        VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH,
+                        96 + (i % 16), 0, null,
+                        () -> executed.add("prefetch-" + idx), null);
+            }
+            worker.submitPrioritizedLoad(
+                    VclodAsyncIoWorker.BAND_HORIZON_LOD4, 40, 0, null,
+                    () -> executed.add("horizon-lod4-40c"), null);
+            // Submit a near-camera LOD 1 read at (4, 0) inside urgentNearRadiusChunks (12c) -> dynamically promoted to Band 0!
+            worker.submitPrioritizedLoad(
+                    VclodAsyncIoWorker.BAND_HORIZON_LOD1, 4, 0, null,
+                    () -> executed.add("near-lod1-4c"), null);
+
+            releaseGate.countDown();
+            assertTrue(worker.drainPendingSync(TimeUnit.SECONDS.toNanos(3)));
+
+            assertEquals("near-lod1-4c", executed.get(0),
+                    "Urgent near-camera LOD 1 read inside R_1 must preempt ALL outer LOD 4 and corridor prefetches");
+            assertEquals("horizon-lod4-40c", executed.get(1),
+                    "Active visible horizon Band 1..4 must always preempt Band 5 speculative corridor prefetch");
+        }
+    }
+
+    @Test
     void superNodeBackgroundPrepackingReusesPayloadOnMatchingUvEpochAndRepacksOnInvalidation(@TempDir Path tempDir)
             throws Exception {
         String scopeId = "sp_prepack_test__minecraft:overworld";

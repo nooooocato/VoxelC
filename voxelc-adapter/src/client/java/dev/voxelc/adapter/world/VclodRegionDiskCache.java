@@ -125,7 +125,19 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Updates the dynamic read-priority anchor and horizon cutoff used by the concurrent read pool. */
     public void updateReadPriorityAnchor(
             int camChunkX, int camChunkZ, int anchorChunkX, int anchorChunkZ, int maxReadRadiusChunks) {
-        ioWorker.updateReadAnchor(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks);
+        ioWorker.updateReadAnchor(camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks, 0);
+    }
+
+    /** Updates the dynamic read-priority anchor, cutoff, and near-camera urgent handover radius. */
+    public void updateReadPriorityAnchor(
+            int camChunkX,
+            int camChunkZ,
+            int anchorChunkX,
+            int anchorChunkZ,
+            int maxReadRadiusChunks,
+            int urgentNearRadiusChunks) {
+        ioWorker.updateReadAnchor(
+                camChunkX, camChunkZ, anchorChunkX, anchorChunkZ, maxReadRadiusChunks, urgentNearRadiusChunks);
     }
 
     /**
@@ -789,15 +801,28 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Queues a high-priority asynchronous disk load onto {@code LoadDeque} (strictly preempts flushes). */
     public void requestAsyncRegionLoad(int regionX, int regionZ) {
-        requestAsyncRegionLoadInternal(regionX, regionZ, false);
+        requestAsyncRegionLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
     }
 
     /** Queues a fast {@code LOD 1}-only asynchronous disk load onto {@code LoadDeque} (skips slicing {@code LOD 2..4}). */
     public void requestAsyncLod1RegionLoad(int regionX, int regionZ) {
-        requestAsyncRegionLoadInternal(regionX, regionZ, true);
+        requestAsyncRegionLoadInternal(regionX, regionZ, true, VclodAsyncIoWorker.BAND_HORIZON_LOD1);
     }
 
-    private void requestAsyncRegionLoadInternal(int regionX, int regionZ, boolean lod1Only) {
+    /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} {@code LOD 1} load for {@code LOD 0} overlap handover. */
+    public void requestAsyncLod1RegionLoadUrgent(int regionX, int regionZ) {
+        requestAsyncRegionLoadInternal(regionX, regionZ, true, VclodAsyncIoWorker.BAND_URGENT);
+    }
+
+    /** Queues a speculative out-of-horizon corridor prefetch {@code LOD 1} load ({@link VclodAsyncIoWorker#BAND_SPECULATIVE_PREFETCH}). */
+    public void requestAsyncLod1RegionPrefetch(int regionX, int regionZ) {
+        if (ioWorker.queuedReadCount() >= VclodAsyncIoWorker.MAX_QUEUED_READS / 2) {
+            return;
+        }
+        requestAsyncRegionLoadInternal(regionX, regionZ, true, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH);
+    }
+
+    private void requestAsyncRegionLoadInternal(int regionX, int regionZ, boolean lod1Only, int priorityTier) {
         long rKey = packRegionKey(regionX, regionZ);
         VclodRegionScopeState scope = this.activeScope;
         if (!scope.knownRegionKeys.contains(rKey)) {
@@ -811,7 +836,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int targetChunkX = (regionX << REGION_SHIFT) + (REGION_SIZE_CHUNKS >>> 1);
         int targetChunkZ = (regionZ << REGION_SHIFT) + (REGION_SIZE_CHUNKS >>> 1);
         if (!ioWorker.submitPrioritizedLoad(
-                4,
+                priorityTier,
                 targetChunkX,
                 targetChunkZ,
                 () -> closing.get() || this.activeScope != scope || reg.loadedFromDisk,
@@ -895,6 +920,25 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Queues a prioritized single-page {@code LOD 2..4} super-node decode & pre-pack onto the reader pool. */
     public boolean requestAsyncSuperNodePageLoad(int lodLevel, int pageX, int pageZ) {
+        int tier = Math.clamp(5 - lodLevel, VclodAsyncIoWorker.BAND_HORIZON_LOD4, VclodAsyncIoWorker.BAND_HORIZON_LOD2);
+        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, tier);
+    }
+
+    /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} super-node page load for {@code LOD 0} overlap split. */
+    public boolean requestAsyncSuperNodePageLoadUrgent(int lodLevel, int pageX, int pageZ) {
+        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_URGENT);
+    }
+
+    /** Queues a speculative out-of-horizon corridor prefetch super-node load ({@link VclodAsyncIoWorker#BAND_SPECULATIVE_PREFETCH}). */
+    public boolean requestAsyncSuperNodePagePrefetch(int lodLevel, int pageX, int pageZ) {
+        if (ioWorker.queuedReadCount() >= VclodAsyncIoWorker.MAX_QUEUED_READS / 2) {
+            return false;
+        }
+        return requestAsyncSuperNodePageLoadInternal(
+                lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH);
+    }
+
+    private boolean requestAsyncSuperNodePageLoadInternal(int lodLevel, int pageX, int pageZ, int priorityTier) {
         if (closing.get() || lodLevel < 2 || lodLevel > 4) {
             return false;
         }
@@ -905,7 +949,6 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return false;
         }
         pendingAsyncLoads.incrementAndGet();
-        int priorityTier = Math.clamp(5 - lodLevel, 1, 3); // LOD 4 -> 1, LOD 3 -> 2, LOD 2 -> 3
         int targetChunkX = (pageX << 4) + 8;
         int targetChunkZ = (pageZ << 4) + 8;
         if (!ioWorker.submitPrioritizedLoad(

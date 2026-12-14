@@ -110,8 +110,9 @@ final class SectionUploadControllerTest {
                 dev.voxelc.core.lod.Stream1QuadList.of(List.of(gq)),
                 0, 0);
 
-        dev.voxelc.adapter.world.BackgroundSectionPacker.PackedSectionPayload packed =
-                dev.voxelc.adapter.world.BackgroundSectionPacker.pack(ext);
+        dev.voxelc.core.lod.PackedSectionPayload packed =
+                dev.voxelc.core.lod.SectionPayloadPacker.packDirect(
+                        ext.snapshot(), ext.stream1().quads(), true);
         assertEquals(6 * QuadData.BYTE_SIZE, packed.voxelQuads().length);
         assertEquals(GeneralQuadLayout.BYTE_SIZE, packed.generalQuads().length);
         assertEquals((byte) 0xAB, packed.lightGrid()[5]);
@@ -309,7 +310,7 @@ final class SectionUploadControllerTest {
         var macroSec = new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
                 2, new int[]{0x00000001, 0x00000002}, 1, new int[]{0xFFFFFFFF}, 1, 0, (byte) 0xF0,
                 (short) 0x7FFF, dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0]);
-        var macroPayload = dev.voxelc.adapter.world.BackgroundSectionPacker.packMacroSection(
+        var macroPayload = dev.voxelc.core.lod.SectionPayloadPacker.packMacroSection(
                 macroSec, (short) 0x7FFF, (byte) 0xF0);
 
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
@@ -380,7 +381,7 @@ final class SectionUploadControllerTest {
         var lod1Sec = new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
                 1, new int[]{0x00000001, 0x00000002}, 1, new int[]{0xFFFFFFFF}, 1, 0, (byte) 0xF0,
                 (short) 0x7FFF, dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0]);
-        var lod1Payload = dev.voxelc.adapter.world.BackgroundSectionPacker.packMacroSection(
+        var lod1Payload = dev.voxelc.core.lod.SectionPayloadPacker.packMacroSection(
                 lod1Sec, (short) 0x7FFF, (byte) 0xF0);
 
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();

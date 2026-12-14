@@ -1,11 +1,14 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.world.QuadtreeTileNode.TileCandidate;
-import dev.voxelc.adapter.world.QuadtreeTileNode.TileState;
 import dev.voxelc.core.arena.ArenaRegionBuckets;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.PyramidPageRecord;
+import dev.voxelc.core.lod.QuadtreeCutSetSolver;
+import dev.voxelc.core.lod.QuadtreeTileNode;
+import dev.voxelc.core.lod.QuadtreeTileNode.TileCandidate;
+import dev.voxelc.core.lod.QuadtreeTileNode.TileState;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import java.util.ArrayList;
@@ -42,7 +45,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     /** Symmetric ring coarsening hysteresis ({@code 32 m = 2} chunks) preventing boundary ping-pong. */
-    public static final double COARSEN_HYSTERESIS_METERS = 32.0;
+    public static final double COARSEN_HYSTERESIS_METERS = QuadtreeCutSetSolver.COARSEN_HYSTERESIS_METERS;
     /** Extra circular unload margin beyond {@code maxHorizonRadiusChunks} ({@code 3} chunks = {@code 48 m}). */
     public static final int UNLOAD_MARGIN_CHUNKS = 3;
     /** Soft Render-Thread frame budget ({@code 0.50 ms}) once at least one swap committed. */
@@ -63,6 +66,9 @@ public final class RadialHorizonQuadtreeStreamer {
     private final List<TileCandidate> phaseBCandidates = new ArrayList<>(256);
     private final List<TileCandidate> phaseCCandidates = new ArrayList<>(128);
     private final int[] rehydrateSlotScratch = new int[32];
+    private final QuadtreeCutSetSolver.TileOverlapPredicate lod0OverlapPredicate = this::overlapsLod0;
+
+    private DiskStateView diskStateView;
 
     private long[] cachedKnownPageCoords = EMPTY_LONGS;
     private long lastObservedPyramidGen = -1L;
@@ -123,7 +129,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private void markTileForLod1Backfill(int chunkX, int chunkZ, boolean reviveEmpty) {
         int px = VclodV5Codec.pageCoordFromChunk(chunkX);
         int pz = VclodV5Codec.pageCoordFromChunk(chunkZ);
-        QuadtreeTileNode root = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
+        QuadtreeTileNode root = activeRoots.get(PyramidPageRecord.packRegionKey(px, pz));
         if (root == null) {
             return;
         }
@@ -447,7 +453,8 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             QuadtreeTileNode root = activeRoots.get(lod0Page16Set.slotKey(s));
             if (root != null) {
-                collectUrgentLod0OverlapCandidates(root, camX, camZ, diskCache, phaseBCandidates);
+                QuadtreeCutSetSolver.collectUrgentLod0OverlapCandidates(
+                        root, camX, camZ, lod0OverlapPredicate, phaseBCandidates);
             }
         }
         if (phaseBCandidates.isEmpty()) {
@@ -486,11 +493,16 @@ public final class RadialHorizonQuadtreeStreamer {
             long startNanos,
             FocalZoomConeScheduler activeZoom) {
         phaseCCandidates.clear();
+        QuadtreeCutSetSolver.HorizonDiskState ds = diskState(diskCache);
+        QuadtreeCutSetSolver.LiveChunkColumnPredicate liveColPred =
+                (tx4, tz4) -> QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tx4, tz4, liveChunkPredicate);
+        QuadtreeCutSetSolver.ZoomLodOracle zoomOracle = activeZoom != null ? activeZoom::desiredZoomLodForTile : null;
         for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
             QuadtreeTileNode root = activeRoots.valueAt(i);
             if (root != null) {
-                collectCoarsenCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
-                        liveChunkPredicate, diskCache, activeZoom, phaseCCandidates);
+                QuadtreeCutSetSolver.collectCoarsenCandidates(
+                        root, camX, camZ, r1, r2, r3, clampedMaxLod, resizeCoarsenActive,
+                        liveColPred, ds, zoomOracle, lod0OverlapPredicate, phaseCCandidates);
             }
         }
         if (phaseCCandidates.isEmpty()) {
@@ -501,7 +513,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 ? maxSwapsPerFrame
                 : Math.max(1, maxSwapsPerFrame / 2);
         int phaseCSwaps = 0;
-        phaseCCandidates.sort(Comparator.comparingDouble(TileCandidate::distSq).reversed());
+        QuadtreeCutSetSolver.sortCoarsenCandidates(phaseCCandidates);
         for (TileCandidate cand : phaseCCandidates) {
             if (stepTransitions >= maxSwapsPerFrame || phaseCSwaps >= phaseCSwapCap
                     || stepStagingUsed >= maxStagingBytesPerFrame) {
@@ -611,32 +623,21 @@ public final class RadialHorizonQuadtreeStreamer {
                 && currentZoomSlots < FocalZoomConeScheduler.MAX_EXTRA_ZOOM_SLOTS;
 
         phaseBCandidates.clear();
+        QuadtreeCutSetSolver.HorizonDiskState ds = diskState(diskCache);
+        QuadtreeCutSetSolver.ZoomLodOracle zoomOracle =
+                (zoomBudgetAvailable && activeZoom != null) ? activeZoom::desiredZoomLodForTile : null;
         for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
             QuadtreeTileNode root = activeRoots.valueAt(i);
             if (root != null) {
-                collectRefineCandidates(root, camX, camZ, r1, r2, r3, clampedMaxLod,
-                        diskCache, restrictToLiveLod0Only, zoomBudgetAvailable ? activeZoom : null, phaseBCandidates);
+                QuadtreeCutSetSolver.collectRefineCandidates(
+                        root, camX, camZ, r1, r2, r3, clampedMaxLod,
+                        ds, restrictToLiveLod0Only, zoomOracle, lod0OverlapPredicate, phaseBCandidates);
             }
         }
         if (phaseBCandidates.isEmpty()) {
             return;
         }
-        phaseBCandidates.sort((a, b) -> {
-            if (a.urgentLod0Overlap() != b.urgentLod0Overlap()) {
-                return a.urgentLod0Overlap() ? -1 : 1;
-            }
-            if (a.tile().needsLod1Reconcile != b.tile().needsLod1Reconcile) {
-                return a.tile().needsLod1Reconcile ? -1 : 1;
-            }
-            if (a.zoomDriven() != b.zoomDriven()) {
-                return a.zoomDriven() ? -1 : 1;
-            }
-            int cmpDist = Double.compare(a.distSq(), b.distSq());
-            if (cmpDist != 0) {
-                return cmpDist;
-            }
-            return Integer.compare(b.tile().level, a.tile().level);
-        });
+        QuadtreeCutSetSolver.sortRefineCandidates(phaseBCandidates);
         int urgentPhaseBCommits = 0;
         for (TileCandidate cand : phaseBCandidates) {
             if (stepTransitions >= maxSwapsPerFrame || stepStagingUsed >= maxStagingBytesPerFrame) {
@@ -756,52 +757,15 @@ public final class RadialHorizonQuadtreeStreamer {
     private int countPendingNearTiles(
             double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
         int pending = 0;
+        QuadtreeCutSetSolver.HorizonDiskState ds = diskState(diskCache);
         for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
             QuadtreeTileNode root = activeRoots.valueAt(i);
             if (root != null && root.nearestDistSqMeters(camX, camZ) <= r1Sq) {
-                pending += countPendingNearSubtree(root, camX, camZ, r1Sq, maxActiveLod, diskCache);
+                pending += QuadtreeCutSetSolver.countPendingNearSubtree(
+                        root, camX, camZ, r1Sq, maxActiveLod, ds, lod0OverlapPredicate);
             }
         }
         return pending;
-    }
-
-    private int countPendingNearSubtree(
-            QuadtreeTileNode tile, double camX, double camZ, double r1Sq, int maxActiveLod, VclodRegionDiskCache diskCache) {
-        if (tile == null || tile.state == TileState.EMPTY) {
-            return 0;
-        }
-        if (tile.nearestDistSqMeters(camX, camZ) > r1Sq
-                && !(tile.level == 2 && tile.centerDistSqMeters(camX, camZ) <= r1Sq)
-                && !overlapsLod0(tile)) {
-            return 0;
-        }
-        if (tile.state == TileState.SPLIT && tile.children != null) {
-            int sum = 0;
-            for (QuadtreeTileNode c : tile.children) {
-                sum += countPendingNearSubtree(c, camX, camZ, r1Sq, maxActiveLod, diskCache);
-            }
-            return sum;
-        }
-        if (tile.state == TileState.UNLOADED) {
-            return 1;
-        }
-        if (tile.state == TileState.RESIDENT_LOD1) {
-            return (tile.needsLod1Reconcile || tile.needsTierBCardRefresh) ? 1 : 0;
-        }
-        // RESIDENT_SUPER inside R_1: pending if finer LOD 1 or super-node data is available
-        if (tile.level > 1 && maxActiveLod >= 1) {
-            if (tile.level == 2) {
-                if (tile.centerDistSqMeters(camX, camZ) > r1Sq && !overlapsLod0(tile)) {
-                    return 0;
-                }
-                return diskCache.hasLod1RegionData(tile.tx >> 1, tile.tz >> 1) ? 1 : 0;
-            }
-            if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
-                    || (tile.level == 3 && diskCache.hasLod1RegionData(tile.tx, tile.tz))) {
-                return 1;
-            }
-        }
-        return (tile.needsSuperNodeRefresh || (tile.needsTierBCardRefresh && tile.level <= 2)) ? 1 : 0;
     }
 
     private int countPendingOverdueLod1Coarsens(
@@ -816,62 +780,19 @@ public final class RadialHorizonQuadtreeStreamer {
             return 0;
         }
         int pending = 0;
+        QuadtreeCutSetSolver.HorizonDiskState ds = diskState(diskCache);
+        QuadtreeCutSetSolver.LiveChunkColumnPredicate liveColPred =
+                (tx4, tz4) -> QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tx4, tz4, liveChunkPredicate);
+        QuadtreeCutSetSolver.ZoomLodOracle zoomOracle = activeZoom != null ? activeZoom::desiredZoomLodForTile : null;
         for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
             QuadtreeTileNode root = activeRoots.valueAt(i);
             if (root != null) {
-                pending += countOverdueLod1Subtree(
-                        root, camX, camZ, r1, maxActiveLod,
-                        liveChunkPredicate, diskCache, activeZoom);
+                pending += QuadtreeCutSetSolver.countOverdueLod1Subtree(
+                        root, camX, camZ, r1, maxActiveLod, resizeCoarsenActive,
+                        liveColPred, ds, zoomOracle, lod0OverlapPredicate);
             }
         }
         return pending;
-    }
-
-    private int countOverdueLod1Subtree(
-            QuadtreeTileNode tile,
-            double camX,
-            double camZ,
-            double r1,
-            int maxActiveLod,
-            LiveChunkLoadedPredicate liveChunkPredicate,
-            VclodRegionDiskCache diskCache,
-            FocalZoomConeScheduler activeZoom) {
-        if (tile == null || tile.state == TileState.EMPTY || tile.state == TileState.UNLOADED) {
-            return 0;
-        }
-        if (tile.state == TileState.SPLIT && tile.children != null) {
-            int sum = 0;
-            for (QuadtreeTileNode c : tile.children) {
-                sum += countOverdueLod1Subtree(
-                        c, camX, camZ, r1, maxActiveLod,
-                        liveChunkPredicate, diskCache, activeZoom);
-            }
-            return sum;
-        }
-        if (tile.state != TileState.RESIDENT_LOD1) {
-            return 0;
-        }
-        if (computeZoomDesired(activeZoom, tile, maxActiveLod) <= 1
-                || overlapsLod0(tile)
-                || QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)) {
-            return 0;
-        }
-        double hyst = (resizeCoarsenActive || tile.zoomBoosted)
-                ? 0.0
-                : Math.min(COARSEN_HYSTERESIS_METERS, 12.0);
-        double thresh = r1 + hyst;
-        if (tile.centerDistSqMeters(camX, camZ) <= thresh * thresh) {
-            return 0;
-        }
-        if (diskCache.isQuadrantRolledUpOnDisk(tile.tx >> 1, tile.tz >> 1)
-                && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
-            return 1;
-        }
-        if (diskCache.isPageRollupPending(tile.pageX, tile.pageZ)
-                || diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1)) {
-            return 1;
-        }
-        return 0;
     }
 
     private void syncKnownPages(VclodRegionDiskCache diskCache) {
@@ -888,7 +809,7 @@ public final class RadialHorizonQuadtreeStreamer {
             for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
                 QuadtreeTileNode root = activeRoots.valueAt(i);
                 if (root != null) {
-                    markSubtreeForDataRefresh(root);
+                    QuadtreeCutSetSolver.markSubtreeForDataRefresh(root);
                 }
             }
         }
@@ -897,29 +818,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private void markPageTilesForDataRefresh(long pageCoord) {
         QuadtreeTileNode root = activeRoots.get(pageCoord);
         if (root != null) {
-            markSubtreeForDataRefresh(root);
-        }
-    }
-
-    private static void markSubtreeForDataRefresh(QuadtreeTileNode tile) {
-        if (tile == null) {
-            return;
-        }
-        if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (QuadtreeTileNode c : tile.children) {
-                markSubtreeForDataRefresh(c);
-            }
-            return;
-        }
-        if (tile.state == TileState.EMPTY) {
-            tile.state = TileState.UNLOADED;
-            tile.needsLod1Reconcile = false;
-            tile.needsStream1Rehydrate = false;
-            tile.needsSuperNodeRefresh = false;
-        } else if (tile.state == TileState.RESIDENT_LOD1) {
-            tile.needsLod1Reconcile = true;
-        } else if (tile.state == TileState.RESIDENT_SUPER) {
-            tile.needsSuperNodeRefresh = true;
+            QuadtreeCutSetSolver.markSubtreeForDataRefresh(root);
         }
     }
 
@@ -1021,31 +920,6 @@ public final class RadialHorizonQuadtreeStreamer {
             cur.needsLod1Reconcile = false;
         } else if (cur.level == 2 && cur.state == TileState.RESIDENT_LOD1) {
             cur.needsLod1Reconcile = true;
-        }
-    }
-
-    private void collectUrgentLod0OverlapCandidates(
-            QuadtreeTileNode tile,
-            double camX,
-            double camZ,
-            VclodRegionDiskCache diskCache,
-            List<TileCandidate> out) {
-        if (tile == null || tile.state == TileState.EMPTY) {
-            return;
-        }
-        if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (QuadtreeTileNode child : tile.children) {
-                if (child != null && overlapsLod0(child)) {
-                    collectUrgentLod0OverlapCandidates(child, camX, camZ, diskCache, out);
-                }
-            }
-            return;
-        }
-        if (!overlapsLod0(tile)) {
-            return;
-        }
-        if (tile.state == TileState.RESIDENT_SUPER || tile.state == TileState.UNLOADED) {
-            out.add(new TileCandidate(tile, tile.nearestDistSqMeters(camX, camZ), true));
         }
     }
 
@@ -1197,109 +1071,10 @@ public final class RadialHorizonQuadtreeStreamer {
         for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
             QuadtreeTileNode root = activeRoots.valueAt(i);
             if (root != null) {
-                total += countZoomBoostedSubtree(root);
+                total += QuadtreeCutSetSolver.countZoomBoostedSubtree(root);
             }
         }
         return total;
-    }
-
-    private static int countZoomBoostedSubtree(QuadtreeTileNode tile) {
-        if (tile.state == TileState.RESIDENT_SUPER) {
-            return tile.zoomBoosted ? tile.residentNodeKeys.length : 0;
-        }
-        if (tile.state == TileState.RESIDENT_LOD1) {
-            return tile.zoomBoosted ? Math.max(1, tile.residentSlotCount) : 0;
-        }
-        if (tile.state == TileState.SPLIT && tile.children != null) {
-            int sum = 0;
-            for (QuadtreeTileNode c : tile.children) {
-                if (c != null) {
-                    sum += countZoomBoostedSubtree(c);
-                }
-            }
-            return sum;
-        }
-        return 0;
-    }
-
-    private static int computeZoomDesired(
-            FocalZoomConeScheduler activeZoom, QuadtreeTileNode tile, int maxActiveLod) {
-        if (activeZoom == null) {
-            return maxActiveLod;
-        }
-        int z = activeZoom.desiredZoomLodForTile(
-                tile.minWorldX(), tile.minWorldZ(), tile.maxWorldX(), tile.maxWorldZ(),
-                tile.minWorldY, tile.maxWorldY, tile.level);
-        return Math.min(z, maxActiveLod);
-    }
-
-    private void collectCoarsenCandidates(
-            QuadtreeTileNode tile,
-            double camX,
-            double camZ,
-            double r1,
-            double r2,
-            double r3,
-            int maxActiveLod,
-            LiveChunkLoadedPredicate liveChunkPredicate,
-            VclodRegionDiskCache diskCache,
-            FocalZoomConeScheduler activeZoom,
-            List<TileCandidate> out) {
-        if (tile.state == TileState.RESIDENT_LOD1) {
-            int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
-            if (zoomDesired <= 1) {
-                return;
-            }
-            double hyst = (resizeCoarsenActive || tile.zoomBoosted)
-                    ? 0.0
-                    : Math.min(COARSEN_HYSTERESIS_METERS, 12.0);
-            double thresh = r1 + hyst;
-            // Measure 64m tile center against R1 + 12m so all 4x4 interior 16m sections stay within
-            // LodIntegrityAuditor's R1 + 48m bound (12 + 24*sqrt(2) = 45.94m < 48m).
-            double distSq = tile.centerDistSqMeters(camX, camZ);
-            if (distSq > thresh * thresh
-                    && maxActiveLod >= 2
-                    && !overlapsLod0(tile)
-                    && !QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)
-                    && diskCache.isQuadrantRolledUpOnDisk(tile.tx >> 1, tile.tz >> 1)
-                    && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
-                out.add(new TileCandidate(tile, distSq, false));
-            }
-            return;
-        }
-        if (tile.state != TileState.SPLIT || tile.children == null) {
-            return;
-        }
-        boolean allChildrenMergeableLeaves = true;
-        for (QuadtreeTileNode c : tile.children) {
-            if (c == null || c.state == TileState.SPLIT || c.state == TileState.RESIDENT_LOD1
-                    || c.state == TileState.UNLOADED) {
-                allChildrenMergeableLeaves = false;
-                break;
-            }
-        }
-        int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
-        if (allChildrenMergeableLeaves && tile.level <= maxActiveLod && zoomDesired >= tile.level
-                && !overlapsLod0(tile)
-                && !diskCache.hasDirtyRegionInPage(tile.pageX, tile.pageZ)
-                && !diskCache.isPageRollupPending(tile.pageX, tile.pageZ)
-                && hasAllResidentChildQuadrantsRolledUp(tile, diskCache)
-                && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
-            double baseR = tile.level == 4 ? r3 : r2;
-            double hyst = (resizeCoarsenActive || tile.zoomBoosted) ? 0.0 : COARSEN_HYSTERESIS_METERS;
-            double thresh = baseR + hyst;
-            double distSq = tile.nearestDistSqMeters(camX, camZ);
-            if (distSq > thresh * thresh) {
-                out.add(new TileCandidate(tile, distSq, false));
-                return;
-            }
-        }
-        for (QuadtreeTileNode c : tile.children) {
-            if (c != null) {
-                collectCoarsenCandidates(c, camX, camZ, r1, r2, r3, maxActiveLod,
-                        liveChunkPredicate, diskCache, activeZoom, out);
-            }
-        }
     }
 
     private long tryCoarsenTile(
@@ -1339,7 +1114,8 @@ public final class RadialHorizonQuadtreeStreamer {
 
         // Coverage Conservation Invariant: never wipe resident finer terrain into an empty hole when the
         // on-disk parent super-node page is stale/partial or lacks any resident child quadrant's rolled-up geometry.
-        if (retireKeys.length > 0 && (parentPayloads.isEmpty() || !hasAllResidentChildQuadrantsRolledUp(tile, diskCache))) {
+        if (retireKeys.length > 0 && (parentPayloads.isEmpty()
+                || !QuadtreeCutSetSolver.hasAllResidentChildQuadrantsRolledUp(tile, diskState(diskCache)))) {
             return -1L;
         }
 
@@ -1359,96 +1135,12 @@ public final class RadialHorizonQuadtreeStreamer {
         tile.zoomBoosted = false;
         if (installArr.length > 0) {
             tile.state = TileState.RESIDENT_SUPER;
-            tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
+            tile.residentNodeKeys = extractNodeKeys(installArr);
         } else {
             tile.state = TileState.EMPTY;
             tile.residentNodeKeys = EMPTY_LONGS;
         }
         return res.stagingBytesUsed();
-    }
-
-    private static boolean hasAllResidentChildQuadrantsRolledUp(
-            QuadtreeTileNode tile, VclodRegionDiskCache diskCache) {
-        if (tile.level == 2) {
-            return diskCache.isQuadrantRolledUpOnDisk(tile.tx >> 1, tile.tz >> 1);
-        }
-        if (tile.level == 3) {
-            return diskCache.isQuadrantRolledUpOnDisk(tile.tx, tile.tz);
-        }
-        if (tile.level == 4 && tile.children != null) {
-            for (QuadtreeTileNode c : tile.children) {
-                if (c != null && c.state == TileState.RESIDENT_SUPER && c.residentNodeKeys.length > 0
-                        && !diskCache.isQuadrantRolledUpOnDisk(c.tx, c.tz)) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    private void collectRefineCandidates(
-            QuadtreeTileNode tile,
-            double camX,
-            double camZ,
-            double r1,
-            double r2,
-            double r3,
-            int maxActiveLod,
-            VclodRegionDiskCache diskCache,
-            boolean restrictToLiveLod0Only,
-            FocalZoomConeScheduler activeZoom,
-            List<TileCandidate> out) {
-        if (tile.state == TileState.EMPTY) {
-            return;
-        }
-        if (tile.state == TileState.SPLIT && tile.children != null) {
-            for (QuadtreeTileNode child : tile.children) {
-                if (child != null) {
-                    collectRefineCandidates(child, camX, camZ, r1, r2, r3, maxActiveLod,
-                            diskCache, restrictToLiveLod0Only, activeZoom, out);
-                }
-            }
-            return;
-        }
-        double distSq = tile.nearestDistSqMeters(camX, camZ);
-        boolean lod0Overlap = overlapsLod0(tile);
-        if (restrictToLiveLod0Only && !lod0Overlap && !tile.needsLod1Reconcile) {
-            return;
-        }
-        if (tile.state == TileState.UNLOADED) {
-            if (tile.level < 4 || lod0Overlap) {
-                out.add(new TileCandidate(tile, distSq, lod0Overlap));
-            }
-            return;
-        }
-        if (tile.state == TileState.RESIDENT_LOD1) {
-            if (tile.needsLod1Reconcile || tile.needsTierBCardRefresh || tile.needsStream1Rehydrate) {
-                out.add(new TileCandidate(tile, distSq, lod0Overlap));
-            }
-            return;
-        }
-        // tile.state == RESIDENT_SUPER
-        double transitionDistSq = tile.level == 2 ? tile.centerDistSqMeters(camX, camZ) : distSq;
-        int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
-        int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
-        int desired = Math.min(radialDesired, zoomDesired);
-        boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
-        if (tile.level > desired) {
-            if (tile.level == 2) {
-                int rx = tile.tx >> 1;
-                int rz = tile.tz >> 1;
-                if (diskCache.hasLod1RegionData(rx, rz)) {
-                    out.add(new TileCandidate(tile, distSq, lod0Overlap, zoomDriven));
-                }
-            } else if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
-                    || (tile.level == 3 && diskCache.hasLod1RegionData(tile.tx, tile.tz))) {
-                out.add(new TileCandidate(tile, distSq, lod0Overlap, zoomDriven));
-            }
-        } else if ((tile.needsSuperNodeRefresh
-                || ((tile.needsTierBCardRefresh || tile.needsStream1Rehydrate) && tile.level <= 2))
-                && diskCache.hasPyramidPage(tile.level, tile.pageX, tile.pageZ)) {
-            out.add(new TileCandidate(tile, distSq, lod0Overlap));
-        }
     }
 
     private long tryRefineTile(
@@ -1473,7 +1165,8 @@ public final class RadialHorizonQuadtreeStreamer {
         double distSq = tile.nearestDistSqMeters(camX, camZ);
         double transitionDistSq = tile.level == 2 ? tile.centerDistSqMeters(camX, camZ) : distSq;
         int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
-        int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
+        int zoomDesired = QuadtreeCutSetSolver.computeZoomDesired(
+                activeZoom != null ? activeZoom::desiredZoomLodForTile : null, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);
         boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
 
@@ -1812,7 +1505,7 @@ public final class RadialHorizonQuadtreeStreamer {
             return -1L;
         }
         tile.state = TileState.RESIDENT_SUPER;
-        tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
+        tile.residentNodeKeys = extractNodeKeys(installArr);
         return res.stagingBytesUsed();
     }
 
@@ -1854,7 +1547,7 @@ public final class RadialHorizonQuadtreeStreamer {
         if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
             return -1L;
         }
-        tile.residentNodeKeys = QuadtreeTileNode.extractNodeKeys(installArr);
+        tile.residentNodeKeys = extractNodeKeys(installArr);
         tile.residentSlotCount = installArr.length;
         tile.needsTierBCardRefresh = false;
         tile.needsStream1Rehydrate = false;
@@ -2057,6 +1750,44 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     private static void subdivideNode(QuadtreeTileNode tile, boolean zoomBoosted) {
-        tile.subdivide(zoomBoosted);
+        QuadtreeCutSetSolver.subdivideNode(tile, zoomBoosted);
+    }
+
+    private QuadtreeCutSetSolver.HorizonDiskState diskState(VclodRegionDiskCache diskCache) {
+        DiskStateView view = diskStateView;
+        if (view == null || view.diskCache() != diskCache) {
+            view = new DiskStateView(diskCache);
+            diskStateView = view;
+        }
+        return view;
+    }
+
+    private static long[] extractNodeKeys(SectionUploadPayload[] payloads) {
+        long[] out = new long[payloads.length];
+        for (int i = 0; i < payloads.length; i++) {
+            out[i] = payloads[i].nodeKey();
+        }
+        return out;
+    }
+
+    private record DiskStateView(VclodRegionDiskCache diskCache) implements QuadtreeCutSetSolver.HorizonDiskState {
+        @Override public boolean hasPyramidPage(int lodLevel, int pageX, int pageZ) {
+            return diskCache.hasPyramidPage(lodLevel, pageX, pageZ);
+        }
+        @Override public boolean hasLod1RegionData(int regionX, int regionZ) {
+            return diskCache.hasLod1RegionData(regionX, regionZ);
+        }
+        @Override public boolean hasDirtyRegionInPage(int pageX, int pageZ) {
+            return diskCache.hasDirtyRegionInPage(pageX, pageZ);
+        }
+        @Override public boolean isPageRollupPending(int pageX, int pageZ) {
+            return diskCache.isPageRollupPending(pageX, pageZ);
+        }
+        @Override public boolean isQuadrantRolledUpOnDisk(int regionX, int regionZ) {
+            return diskCache.isQuadrantRolledUpOnDisk(regionX, regionZ);
+        }
+        @Override public boolean isRegionDirty(int regionX, int regionZ) {
+            return diskCache.isRegionDirty(regionX, regionZ);
+        }
     }
 }

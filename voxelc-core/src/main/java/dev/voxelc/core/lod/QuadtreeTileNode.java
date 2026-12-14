@@ -1,16 +1,14 @@
-package dev.voxelc.adapter.world;
-
-import dev.voxelc.core.arena.SectionUploadPayload;
+package dev.voxelc.core.lod;
 
 /**
  * Quadtree tile node, residency state, scheduling candidate, and pure geometric helpers used by
- * {@link RadialHorizonQuadtreeStreamer}.
+ * {@link QuadtreeCutSetSolver} and the adapter-side quadtree streamer.
  */
-final class QuadtreeTileNode {
+public final class QuadtreeTileNode {
 
-    static final long[] EMPTY_LONGS = new long[0];
+    public static final long[] EMPTY_LONGS = new long[0];
 
-    enum TileState {
+    public enum TileState {
         UNLOADED,
         RESIDENT_SUPER,
         RESIDENT_LOD1,
@@ -18,31 +16,31 @@ final class QuadtreeTileNode {
         SPLIT
     }
 
-    record TileCandidate(QuadtreeTileNode tile, double distSq, boolean urgentLod0Overlap, boolean zoomDriven) {
-        TileCandidate(QuadtreeTileNode tile, double distSq, boolean urgentLod0Overlap) {
+    public record TileCandidate(QuadtreeTileNode tile, double distSq, boolean urgentLod0Overlap, boolean zoomDriven) {
+        public TileCandidate(QuadtreeTileNode tile, double distSq, boolean urgentLod0Overlap) {
             this(tile, distSq, urgentLod0Overlap, false);
         }
     }
 
-    final int pageX;
-    final int pageZ;
-    final int level; // 4, 3, or 2 (level 2 transitions between RESIDENT_SUPER and RESIDENT_LOD1)
-    final int tx;
-    final int tz;
-    TileState state = TileState.UNLOADED;
-    long[] residentNodeKeys = EMPTY_LONGS;
-    int residentSlotCount;
-    QuadtreeTileNode[] children;
-    boolean needsLod1Reconcile;
-    boolean usedTierBCardUv;
-    boolean needsTierBCardRefresh;
-    boolean needsStream1Rehydrate;
-    boolean needsSuperNodeRefresh;
-    boolean zoomBoosted;
-    short minWorldY = -64;
-    short maxWorldY = 320;
+    public final int pageX;
+    public final int pageZ;
+    public final int level; // 4, 3, or 2 (level 2 transitions between RESIDENT_SUPER and RESIDENT_LOD1)
+    public final int tx;
+    public final int tz;
+    public TileState state = TileState.UNLOADED;
+    public long[] residentNodeKeys = EMPTY_LONGS;
+    public int residentSlotCount;
+    public QuadtreeTileNode[] children;
+    public boolean needsLod1Reconcile;
+    public boolean usedTierBCardUv;
+    public boolean needsTierBCardRefresh;
+    public boolean needsStream1Rehydrate;
+    public boolean needsSuperNodeRefresh;
+    public boolean zoomBoosted;
+    public short minWorldY = -64;
+    public short maxWorldY = 320;
 
-    QuadtreeTileNode(int pageX, int pageZ, int level, int tx, int tz) {
+    public QuadtreeTileNode(int pageX, int pageZ, int level, int tx, int tz) {
         this.pageX = pageX;
         this.pageZ = pageZ;
         this.level = level;
@@ -50,14 +48,14 @@ final class QuadtreeTileNode {
         this.tz = tz;
     }
 
-    double minWorldX() { return (double) ((tx << level) << 4); }
-    double maxWorldX() { return minWorldX() + (double) (16 << level); }
-    double minWorldZ() { return (double) ((tz << level) << 4); }
-    double maxWorldZ() { return minWorldZ() + (double) (16 << level); }
-    double centerWorldX() { return minWorldX() + (double) (8 << level); }
-    double centerWorldZ() { return minWorldZ() + (double) (8 << level); }
+    public double minWorldX() { return (double) ((tx << level) << 4); }
+    public double maxWorldX() { return minWorldX() + (double) (16 << level); }
+    public double minWorldZ() { return (double) ((tz << level) << 4); }
+    public double maxWorldZ() { return minWorldZ() + (double) (16 << level); }
+    public double centerWorldX() { return minWorldX() + (double) (8 << level); }
+    public double centerWorldZ() { return minWorldZ() + (double) (8 << level); }
 
-    double nearestDistSqMeters(double camX, double camZ) {
+    public double nearestDistSqMeters(double camX, double camZ) {
         double minX = minWorldX();
         double maxX = maxWorldX();
         double minZ = minWorldZ();
@@ -67,13 +65,13 @@ final class QuadtreeTileNode {
         return dx * dx + dz * dz;
     }
 
-    double centerDistSqMeters(double camX, double camZ) {
+    public double centerDistSqMeters(double camX, double camZ) {
         double dx = centerWorldX() - camX;
         double dz = centerWorldZ() - camZ;
         return dx * dx + dz * dz;
     }
 
-    void subdivide(boolean zoomBoostedFlag) {
+    public void subdivide(boolean zoomBoostedFlag) {
         int childLevel = level - 1;
         QuadtreeTileNode[] kids = new QuadtreeTileNode[4];
         for (int qz = 0; qz < 2; qz++) {
@@ -93,7 +91,7 @@ final class QuadtreeTileNode {
         this.zoomBoosted = zoomBoostedFlag;
     }
 
-    static int desiredRefineLevel(
+    public static int desiredRefineLevel(
             double distSq, double r1, double r2, double r3, int maxActiveLod, boolean lod0Overlap) {
         if (lod0Overlap || distSq <= r1 * r1) {
             return 1;
@@ -107,7 +105,7 @@ final class QuadtreeTileNode {
         return maxActiveLod;
     }
 
-    static long[] collectDirectChildResidentKeys(QuadtreeTileNode tile) {
+    public static long[] collectDirectChildResidentKeys(QuadtreeTileNode tile) {
         if (tile.children == null) {
             return EMPTY_LONGS;
         }
@@ -131,15 +129,7 @@ final class QuadtreeTileNode {
         return out;
     }
 
-    static long[] extractNodeKeys(SectionUploadPayload[] payloads) {
-        long[] out = new long[payloads.length];
-        for (int i = 0; i < payloads.length; i++) {
-            out[i] = payloads[i].nodeKey();
-        }
-        return out;
-    }
-
-    static double pageNearestDistSqMeters(int px, int pz, double camX, double camZ) {
+    public static double pageNearestDistSqMeters(int px, int pz, double camX, double camZ) {
         double minX = (double) (px << 8);
         double maxX = minX + 256.0;
         double minZ = (double) (pz << 8);

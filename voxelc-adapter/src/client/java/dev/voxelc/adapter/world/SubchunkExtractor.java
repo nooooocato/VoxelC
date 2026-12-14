@@ -4,6 +4,8 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.DynamicModelTopologyCache;
 import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
 import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadEncoder;
@@ -480,7 +482,7 @@ public final class SubchunkExtractor {
      * Reuses thread-local {@code solidOpaque/aoSolid/lightBlocking/occupancyBitmap} and mutable
      * Stream 1 lists directly inside {@link BackgroundSectionPacker#packDirect}.
      */
-    public static BackgroundSectionPacker.PackedSectionPayload extractAndPack(
+    public static PackedSectionPayload extractAndPack(
             SubchunkSource source, int[] biomePalette) {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(biomePalette, "biomePalette");
@@ -514,7 +516,7 @@ public final class SubchunkExtractor {
             SectionSnapshot snapshot = new SectionSnapshot(
                     solidOpaque, aoSolid, lightBlocking, lightGrid, biomePalette,
                     solidVoxelCount, source::resolveSolidFaceMaterial);
-            return BackgroundSectionPacker.packDirect(snapshot, finalQuads, true);
+            return SectionPayloadPacker.packDirect(snapshot, finalQuads, true);
         } finally {
             scratch.clearReferences();
         }

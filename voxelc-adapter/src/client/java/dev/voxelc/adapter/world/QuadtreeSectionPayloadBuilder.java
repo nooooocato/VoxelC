@@ -4,6 +4,9 @@ import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.QuadtreeTileNode;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.ByteBuffer;
@@ -15,7 +18,7 @@ import java.util.List;
  * Stateless/scratch-backed GPU {@link SectionUploadPayload} assembler and {@code 4×4}-block
  * occupancy helper extracted from {@link RadialHorizonQuadtreeStreamer}.
  */
-final class QuadtreeSectionPayloadBuilder {
+public final class QuadtreeSectionPayloadBuilder {
 
     private final List<VclodCodec.RegionEntry> columnScratch = new ArrayList<>(24);
 
@@ -34,7 +37,7 @@ final class QuadtreeSectionPayloadBuilder {
             List<SectionUploadPayload> outPayloads,
             List<Long> outStaleUnloadedLod0Keys) {
         MacroVoxelDownsampler.MaterialUvLookup uvLookup =
-                trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
+                SectionPayloadPacker.trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
         int baseCx = tile.tx << 2;
         int baseCz = tile.tz << 2;
         int minY = arena.minResidentY();
@@ -61,8 +64,8 @@ final class QuadtreeSectionPayloadBuilder {
                             continue;
                         }
                     }
-                    BackgroundSectionPacker.PackedSectionPayload packed =
-                            BackgroundSectionPacker.packVclodEntry(entry, uvLookup);
+                    PackedSectionPayload packed =
+                            SectionPayloadPacker.packVclodEntry(entry, uvLookup);
                     if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                         continue;
                     }
@@ -86,7 +89,7 @@ final class QuadtreeSectionPayloadBuilder {
         }
     }
 
-    static List<SectionUploadPayload> buildSuperNodePayloads(
+    public static List<SectionUploadPayload> buildSuperNodePayloads(
             VclodSuperNodePageCache.CachedSuperNodePage cachedPage,
             QuadtreeTileNode tile,
             VclodRegionDiskCache diskCache,
@@ -144,7 +147,7 @@ final class QuadtreeSectionPayloadBuilder {
         }
         boolean[] usedTierB = {false};
         MacroVoxelDownsampler.MaterialUvLookup uvLookup =
-                trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
+                SectionPayloadPacker.trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
         List<SectionUploadPayload> out = new ArrayList<>(4);
         int minY = Short.MAX_VALUE;
         int maxY = Short.MIN_VALUE;
@@ -159,8 +162,8 @@ final class QuadtreeSectionPayloadBuilder {
             if ((ox >> tile.level) != tile.tx || (oz >> tile.level) != tile.tz) {
                 continue;
             }
-            BackgroundSectionPacker.PackedSectionPayload packed =
-                    BackgroundSectionPacker.packSuperNodeEntry(entry, uvLookup);
+            PackedSectionPayload packed =
+                    SectionPayloadPacker.packSuperNodeEntry(entry, uvLookup);
             if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                 continue;
             }
@@ -177,27 +180,13 @@ final class QuadtreeSectionPayloadBuilder {
         return out;
     }
 
-    static MacroVoxelDownsampler.MaterialUvLookup trackingUvLookup(
-            MacroVoxelDownsampler.MaterialUvLookup raw, boolean[] usedTierBFlag) {
-        if (raw == null) {
-            return null;
-        }
-        return (matId, outUv4) -> {
-            boolean ok = raw.resolveAtlasUv(matId, outUv4);
-            if (ok && (outUv4[0] != 0.0f || outUv4[1] != 0.0f || outUv4[2] != 1.0f || outUv4[3] != 1.0f)) {
-                usedTierBFlag[0] = true;
-            }
-            return ok;
-        };
-    }
-
     static SectionUploadPayload toUploadPayload(
             int sx,
             int sy,
             int sz,
             int nodeShift,
             int lodLevel,
-            BackgroundSectionPacker.PackedSectionPayload packed,
+            PackedSectionPayload packed,
             int camCx,
             int camCz,
             long frameIndex) {

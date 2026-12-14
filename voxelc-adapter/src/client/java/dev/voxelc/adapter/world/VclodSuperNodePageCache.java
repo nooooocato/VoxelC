@@ -3,6 +3,8 @@ package dev.voxelc.adapter.world;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -13,27 +15,27 @@ import java.util.List;
  * manager for canonical {@code nodeShift > 0} {@code LOD 2..4} super-node pages ({@code 64 m / 128 m / 256 m}).
  *
  * <p>Decodes and pre-packs a single {@code (lod, pageX, pageZ)} page directly on the read-only
- * decoder thread so the Render Thread consumes ready-to-upload {@link BackgroundSectionPacker.PackedSectionPayload}
+ * decoder thread so the Render Thread consumes ready-to-upload {@link PackedSectionPayload}
  * arrays in O(1) without touching {@code LOD 1} or expanding {@code MacroCard16} on the frame thread.
  */
-final class VclodSuperNodePageCache {
+public final class VclodSuperNodePageCache {
 
     /** Maximum cached {@code LOD 2..4} super-node pages per scope (~20-35 MiB cap during long flight). */
-    static final int MAX_CACHED_PAGES = 512;
+    public static final int MAX_CACHED_PAGES = 512;
 
     /** Single canonical super-node entry paired with its background-packed GPU payload. */
-    record PrepackedSuperNode(
+    public record PrepackedSuperNode(
             VclodV5Codec.PageNodeEntry entry,
-            BackgroundSectionPacker.PackedSectionPayload packed,
+            PackedSectionPayload packed,
             boolean usedTierBCardUv) {
     }
 
     /** Cached {@code LOD 2..4} page holding raw entries plus background pre-packed payloads tagged by {@code uvEpoch}. */
-    record CachedSuperNodePage(
+    public record CachedSuperNodePage(
             List<VclodV5Codec.PageNodeEntry> entries,
             List<PrepackedSuperNode> prepacked,
             long uvEpoch) {
-        static final CachedSuperNodePage EMPTY = new CachedSuperNodePage(List.of(), List.of(), 0L);
+        public static final CachedSuperNodePage EMPTY = new CachedSuperNodePage(List.of(), List.of(), 0L);
     }
 
     private VclodSuperNodePageCache() {
@@ -79,11 +81,11 @@ final class VclodSuperNodePageCache {
         List<PrepackedSuperNode> prepacked = new ArrayList<>(decoded.size());
         boolean[] usedTierB = {false};
         MacroVoxelDownsampler.MaterialUvLookup trackedUv =
-                QuadtreeSectionPayloadBuilder.trackingUvLookup(uvLookup, usedTierB);
+                SectionPayloadPacker.trackingUvLookup(uvLookup, usedTierB);
         for (VclodV5Codec.PageNodeEntry entry : decoded) {
             usedTierB[0] = false;
-            BackgroundSectionPacker.PackedSectionPayload packed =
-                    BackgroundSectionPacker.packSuperNodeEntry(entry, trackedUv);
+            PackedSectionPayload packed =
+                    SectionPayloadPacker.packSuperNodeEntry(entry, trackedUv);
             if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                 continue;
             }

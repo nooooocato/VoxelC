@@ -2,6 +2,8 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
@@ -34,10 +36,7 @@ final class BackgroundSectionPackerTest {
         SectionSnapshot snap = new SectionSnapshot(
                 solid, ao, lightBlocking, lightGrid, biomePalette, 1,
                 (_, _, _, _) -> new SectionSnapshot.FaceMaterial(1, 0, false));
-        SubchunkExtractor.ExtractedSection ext = new SubchunkExtractor.ExtractedSection(
-                snap, new long[VoxelCoords.OCCUPANCY_WORDS], List.of(), 0, 0);
-
-        BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(ext);
+        PackedSectionPayload packed = SectionPayloadPacker.packDirect(snap, List.of(), true);
         assertNotNull(packed);
         assertEquals(6, packed.voxelQuadCount(), "single isolated cube must produce 6 voxel quads");
         assertEquals(6 * 8, packed.voxelQuads().length);
@@ -69,8 +68,7 @@ final class BackgroundSectionPackerTest {
         SectionSnapshot uniformSnap = new SectionSnapshot(
                 solid, ao, lightBlocking, lightGrid.clone(), biomePalette, 1,
                 (_, _, _, _) -> new SectionSnapshot.FaceMaterial(1, 0, false));
-        BackgroundSectionPacker.PackedSectionPayload uniformPacked = BackgroundSectionPacker.pack(
-                new SubchunkExtractor.ExtractedSection(uniformSnap, new long[VoxelCoords.OCCUPANCY_WORDS], List.of(), 0, 0));
+        PackedSectionPayload uniformPacked = SectionPayloadPacker.packDirect(uniformSnap, List.of(), true);
         assertTrue(uniformPacked.stream0Hints().uniformLight());
         assertEquals(0xF5, uniformPacked.stream0Hints().uniformLightByte());
 
@@ -79,8 +77,7 @@ final class BackgroundSectionPackerTest {
         SectionSnapshot variedSnap = new SectionSnapshot(
                 solid, ao, lightBlocking, variedLight, biomePalette, 1,
                 (_, _, _, _) -> new SectionSnapshot.FaceMaterial(1, 0, false));
-        BackgroundSectionPacker.PackedSectionPayload variedPacked = BackgroundSectionPacker.pack(
-                new SubchunkExtractor.ExtractedSection(variedSnap, new long[VoxelCoords.OCCUPANCY_WORDS], List.of(), 0, 0));
+        PackedSectionPayload variedPacked = SectionPayloadPacker.packDirect(variedSnap, List.of(), true);
         assertFalse(variedPacked.stream0Hints().uniformLight());
     }
 
@@ -99,10 +96,7 @@ final class BackgroundSectionPackerTest {
         SectionSnapshot snap = new SectionSnapshot(
                 solid, solid, solid, new byte[VoxelCoords.PADDED_VOLUME], biomePalette, count,
                 (_, _, _, _) -> new SectionSnapshot.FaceMaterial(1, 0, false));
-        SubchunkExtractor.ExtractedSection ext = new SubchunkExtractor.ExtractedSection(
-                snap, new long[VoxelCoords.OCCUPANCY_WORDS], List.of(), 0, 0);
-
-        BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.pack(ext);
+        PackedSectionPayload packed = SectionPayloadPacker.packDirect(snap, List.of(), true);
         assertFalse(SectionVisibilityBuilder.canSeeThrough(
                 packed.visibilityMask(), QuadDirection.EAST.dir(), QuadDirection.WEST.dir()));
         assertTrue(SectionVisibilityBuilder.canSeeThrough(

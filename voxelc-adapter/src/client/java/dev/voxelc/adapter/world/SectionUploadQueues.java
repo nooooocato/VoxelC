@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.PackedSectionPayload;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -283,7 +284,7 @@ final class SectionUploadQueues {
         }
     }
 
-    private static long payloadBytesOf(BackgroundSectionPacker.PackedSectionPayload packed) {
+    private static long payloadBytesOf(PackedSectionPayload packed) {
         return packed != null ? packed.totalBytes() : 0L;
     }
 }

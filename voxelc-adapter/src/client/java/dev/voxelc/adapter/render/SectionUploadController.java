@@ -1,13 +1,14 @@
 package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
-import dev.voxelc.adapter.world.BackgroundSectionPacker;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
@@ -264,9 +265,10 @@ final class SectionUploadController {
             double lastCamX,
             double lastCamY,
             double lastCamZ) {
-        BackgroundSectionPacker.PackedSectionPayload packed = sec.packed() != null
+        PackedSectionPayload packed = sec.packed() != null
                 ? sec.packed()
-                : BackgroundSectionPacker.pack(sec.extracted());
+                : SectionPayloadPacker.packDirect(
+                        sec.extracted().snapshot(), sec.extracted().stream1().quads(), true);
         int voxelQuadCount = packed.voxelQuadCount();
         ByteBuffer voxelBuf = ByteBuffer.wrap(packed.voxelQuads()).order(ByteOrder.LITTLE_ENDIAN);
         int generalQuadCount = packed.generalQuadCount();

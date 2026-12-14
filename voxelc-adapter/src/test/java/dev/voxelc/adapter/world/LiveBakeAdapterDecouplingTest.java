@@ -2,6 +2,7 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
@@ -155,7 +156,7 @@ final class LiveBakeAdapterDecouplingTest {
                     Thread.currentThread().interrupt();
                 }
                 order.add("GATE");
-                return BackgroundSectionPacker.emptyAirPayload(0);
+                return SectionPayloadPacker.emptyAirPayload(0);
             });
             assertTrue(gateEntered.await(5, TimeUnit.SECONDS));
 
@@ -170,7 +171,7 @@ final class LiveBakeAdapterDecouplingTest {
             coordinator.enqueuePackedSection(1, 0, 0, true, 0L, () -> {
                 order.add("EDIT");
                 editDone.countDown();
-                return BackgroundSectionPacker.emptyAirPayload(0);
+                return SectionPayloadPacker.emptyAirPayload(0);
             });
 
             releaseGate.countDown();
@@ -189,7 +190,7 @@ final class LiveBakeAdapterDecouplingTest {
                 } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                 }
-                return BackgroundSectionPacker.emptyAirPayload(0);
+                return SectionPayloadPacker.emptyAirPayload(0);
             });
             assertTrue(bpEntered.await(5, TimeUnit.SECONDS));
 
@@ -236,7 +237,7 @@ final class LiveBakeAdapterDecouplingTest {
                     } catch (InterruptedException _) {
                         Thread.currentThread().interrupt();
                     }
-                    return BackgroundSectionPacker.emptyAirPayload(0);
+                    return SectionPayloadPacker.emptyAirPayload(0);
                 });
             }
             assertTrue(allMeshersBusy.await(3, TimeUnit.SECONDS));

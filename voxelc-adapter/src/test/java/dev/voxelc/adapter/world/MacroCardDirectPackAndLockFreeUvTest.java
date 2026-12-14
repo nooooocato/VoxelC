@@ -6,6 +6,8 @@ import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
@@ -89,13 +91,13 @@ final class MacroCardDirectPackAndLockFreeUvTest {
         assertArrayEquals(refBytes, direct.generalQuads(),
                 "Direct zero-record MacroCard16 expansion must match Stream1QuadList byte-for-byte");
 
-        // Verify BackgroundSectionPacker.packVclodEntry & packSuperNodeEntry produce identical bytes!
+        // Verify SectionPayloadPacker.packVclodEntry & packSuperNodeEntry produce identical bytes!
         int[] vq = {(2 << 20), 1};
         int[] pal = {0xFFFFFFFF};
         VclodCodec.RegionEntry regionEntry = new VclodCodec.RegionEntry(
                 PackedNodeKey.packLod0(1, 4, 1), (byte) 1, (short) 0x7FFF, (byte) 0xF0, vq, pal, cards);
-        BackgroundSectionPacker.PackedSectionPayload packedLod1 =
-                BackgroundSectionPacker.packVclodEntry(regionEntry, uvLookup);
+        PackedSectionPayload packedLod1 =
+                SectionPayloadPacker.packVclodEntry(regionEntry, uvLookup);
         assertEquals(refList.size(), packedLod1.generalQuadCount());
         assertTrue(packedLod1.hasTranslucent());
         assertArrayEquals(refBytes, packedLod1.generalQuads());
@@ -103,8 +105,8 @@ final class MacroCardDirectPackAndLockFreeUvTest {
         VclodV5Codec.PageNodeEntry superEntry = new VclodV5Codec.PageNodeEntry(
                 PackedNodeKey.fromSection(2, 0, 4, 0), (byte) 2, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                 (short) 64, (short) 128, vq, cards, pal);
-        BackgroundSectionPacker.PackedSectionPayload packedSuper =
-                BackgroundSectionPacker.packSuperNodeEntry(superEntry, uvLookup);
+        PackedSectionPayload packedSuper =
+                SectionPayloadPacker.packSuperNodeEntry(superEntry, uvLookup);
         assertEquals(refList.size(), packedSuper.generalQuadCount());
         assertTrue(packedSuper.hasTranslucent());
         assertArrayEquals(refBytes, packedSuper.generalQuads());

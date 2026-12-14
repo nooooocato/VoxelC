@@ -1,8 +1,9 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.world.PyramidPageRecord.FlushSnapshot;
-import dev.voxelc.adapter.world.PyramidPageRecord.QuadrantData;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.PyramidPageRecord;
+import dev.voxelc.core.lod.PyramidPageRecord.FlushSnapshot;
+import dev.voxelc.core.lod.PyramidPageRecord.QuadrantData;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.io.IOException;
@@ -405,10 +406,8 @@ final class VclodPyramidPageFlusher {
             if (byLod[lod] == null) {
                 byLod[lod] = new ArrayList<>();
             }
-            int sx = PackedNodeKey.nx(e.sectionKey());
             int sy = PackedNodeKey.ny(e.sectionKey());
-            int sz = PackedNodeKey.nz(e.sectionKey());
-            long nk = PackedNodeKey.fromSection(0, sx, sy, sz);
+            long nk = e.sectionKey();
             byLod[lod].add(new VclodV5Codec.PageNodeEntry(
                     nk, (byte) lod, (byte) 0, e.uniformLight(), e.visibilityMask(),
                     (short) (sy << 4), (short) ((sy << 4) + 15),

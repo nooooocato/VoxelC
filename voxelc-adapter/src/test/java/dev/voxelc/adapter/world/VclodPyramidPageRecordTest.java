@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.file.Path;

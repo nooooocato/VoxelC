@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.lod.QuadtreeTileNode;
+
 import java.util.Arrays;
 import java.util.Objects;
 

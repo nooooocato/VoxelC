@@ -2,6 +2,8 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionSnapshot;
@@ -473,7 +475,7 @@ public final class CowSectionStreamDriver {
                     coordinator.enqueuePackedSection(
                             sx, sy, sz, false, compileStartNanos, SectionSourceKind.LIVE_WORLD,
                             CowSectionSnapshot.wrapReleaseTask(lightSnap,
-                                    s -> BackgroundSectionPacker.packLightOnly(s.packLightGrid(), 0)));
+                                    s -> SectionPayloadPacker.packLightOnly(s.packLightGrid(), 0)));
                     dispatched++;
                     continue;
                 }
@@ -517,8 +519,8 @@ public final class CowSectionStreamDriver {
             populateNeighborOctants(snapshot, scheduler.residency(), sx, sy, sz);
             if (snapshot.centerOnlyAir() && (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) == 0) {
                 snapshot.release();
-                BackgroundSectionPacker.PackedSectionPayload emptyPayload =
-                        BackgroundSectionPacker.emptyAirPayload(targetLod);
+                PackedSectionPayload emptyPayload =
+                        SectionPayloadPacker.emptyAirPayload(targetLod);
                 coordinator.enqueuePackedSection(
                         sx, sy, sz, highPrio, compileStartNanos,
                         SectionSourceKind.EMPTY_TOMBSTONE, () -> emptyPayload);
@@ -532,9 +534,9 @@ public final class CowSectionStreamDriver {
             if (highPrio) {
                 // Fuse extract + GreedyMesher pack inside wrapReleaseTask so CowSectionSnapshot.biomeGrid
                 // remains alive during Stream 0 resolveSolidFaceMaterial (prevents gray grass on high-prio updates).
-                Supplier<BackgroundSectionPacker.PackedSectionPayload> packer =
+                Supplier<PackedSectionPayload> packer =
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
-                            BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
+                            PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                                     sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                             scheduler.residency().publishOctantFullOpaque8(
                                     key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
@@ -563,9 +565,9 @@ public final class CowSectionStreamDriver {
                             archiveLod1Section(
                                     vclodKey, bypassDiskCache, s, assetContext.blockStateDescriptors(), diskCache);
                         }
-                        return BackgroundSectionPacker.emptyAirPayload(liveLod);
+                        return SectionPayloadPacker.emptyAirPayload(liveLod);
                     }
-                    BackgroundSectionPacker.PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
+                    PackedSectionPayload lod0Packed = extractAndPackFullLod0Section(
                             sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                     scheduler.residency().publishOctantFullOpaque8(
                             key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
@@ -644,7 +646,7 @@ public final class CowSectionStreamDriver {
         return mask;
     }
 
-    private static BackgroundSectionPacker.PackedSectionPayload extractAndPackFullLod0Section(
+    private static PackedSectionPayload extractAndPackFullLod0Section(
             SectionPos sectionPos,
             CowSectionSnapshot snapshot,
             ResourcePackAssetContext assetContext,
@@ -690,7 +692,7 @@ public final class CowSectionStreamDriver {
     /**
      * Archives canonical {@code LOD 1} geometry and {@code MacroCard16} proxies directly into
      * {@link VclodRegionDiskCache} without expanding wasted Stream-1 {@code GeneralQuad}s or
-     * running {@link BackgroundSectionPacker#packMacroSection}.
+     * running {@link SectionPayloadPacker#packMacroSection}.
      */
     static void archiveLod1Section(
             long sectionKey,

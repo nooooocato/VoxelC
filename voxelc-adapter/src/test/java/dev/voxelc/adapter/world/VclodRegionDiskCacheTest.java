@@ -1,11 +1,13 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.QuadtreeTileNode;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
@@ -190,7 +192,7 @@ final class VclodRegionDiskCacheTest {
 
             VclodCodec.RegionEntry cached = cache.findSection(key, (byte) 2);
             assertNotNull(cached);
-            BackgroundSectionPacker.PackedSectionPayload packed = BackgroundSectionPacker.packVclodEntry(cached);
+            PackedSectionPayload packed = SectionPayloadPacker.packVclodEntry(cached);
             assertEquals(2, packed.lodLevel());
             assertEquals(0, packed.lightGrid().length, "LOD >= 1 packed payload must carry 0 LightGrid bytes");
             assertTrue(packed.voxelQuadCount() > 0);
@@ -776,9 +778,9 @@ final class VclodRegionDiskCacheTest {
                 PackedNodeKey.packLod0(2, 1, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, untintedQuads, nonWhitePagePal);
         var tintedEntry = new VclodCodec.RegionEntry(
                 PackedNodeKey.packLod0(2, 4, 2), (byte) 1, (short) 0x7FFF, (byte) 0xF0, tintedQuads, nonWhitePagePal);
-        assertEquals(0, BackgroundSectionPacker.packVclodEntry(untintedEntry).biomePaletteBytes(),
+        assertEquals(0, SectionPayloadPacker.packVclodEntry(untintedEntry).biomePaletteBytes(),
                 "Untinted macro section must NOT burn a BIOME_PALETTE VRAM slot");
-        assertTrue(BackgroundSectionPacker.packVclodEntry(tintedEntry).biomePaletteBytes() > 0,
+        assertTrue(SectionPayloadPacker.packVclodEntry(tintedEntry).biomePaletteBytes() > 0,
                 "Tinted macro section must retain its biome palette bytes");
 
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
@@ -867,7 +869,7 @@ final class VclodRegionDiskCacheTest {
             for (var e : lod2Entries) {
                 assertEquals(2, e.lodLevel());
                 assertEquals(2, dev.voxelc.core.layout.PackedNodeKey.nodeShift(e.nodeKey()));
-                var packed = BackgroundSectionPacker.packSuperNodeEntry(e, null);
+                var packed = SectionPayloadPacker.packSuperNodeEntry(e, null);
                 assertTrue(packed.voxelQuadCount() > 0 || packed.generalQuadCount() > 0);
                 if (packed.generalQuadCount() > 0) {
                     anyLod2CardPacked = true;

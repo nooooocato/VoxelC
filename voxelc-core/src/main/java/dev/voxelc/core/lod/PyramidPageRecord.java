@@ -1,6 +1,5 @@
-package dev.voxelc.adapter.world;
+package dev.voxelc.core.lod;
 
-import dev.voxelc.core.lod.VclodCodec;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -11,43 +10,39 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Single authoritative control block for one {@code 16×16}-chunk ({@code 256 m}) pyramid page
  * {@code (pageX, pageZ)}, unifying persisted disk bitmasks, page-level {@code LOD 1} load state,
  * {@code 4} {@code 8×8} quadrant RAM buckets, and monotonic sequence-fenced flushing.
- *
- * <p>Replaces the legacy split-brain {@code RegionRamState} + scattered concurrent {@code Set}s
- * so at most one {@code encode -> write} pipeline can run per page and out-of-order stale
- * overwrites or phantom sibling states are structurally impossible.
  */
-final class PyramidPageRecord {
+public final class PyramidPageRecord {
 
-    static final int QUADRANT_COUNT = 4;
+    public static final int QUADRANT_COUNT = 4;
 
-    record SectionLodKey(long sectionKey, byte lodLevel) {
+    public record SectionLodKey(long sectionKey, byte lodLevel) {
     }
 
     /** In-memory {@code 8×8}-chunk quadrant storage inside a {@link PyramidPageRecord}. */
-    static final class QuadrantData {
-        final int quadrantIndex;
-        final int regionX;
-        final int regionZ;
-        final long regionKey;
-        final ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> byKey = new ConcurrentHashMap<>();
-        final ConcurrentHashMap<Long, ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry>> byColumn =
+    public static final class QuadrantData {
+        public final int quadrantIndex;
+        public final int regionX;
+        public final int regionZ;
+        public final long regionKey;
+        public final ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> byKey = new ConcurrentHashMap<>();
+        public final ConcurrentHashMap<Long, ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry>> byColumn =
                 new ConcurrentHashMap<>();
-        volatile boolean dirty;
-        int dirtyLodMask;
-        long firstDirtyNanos;
-        long lastDirtyNanos;
-        int estimatedDirtyBytes;
-        volatile boolean hasPreExistingDiskData;
-        volatile long lastFlushedDiskBytes;
+        public volatile boolean dirty;
+        public int dirtyLodMask;
+        public long firstDirtyNanos;
+        public long lastDirtyNanos;
+        public int estimatedDirtyBytes;
+        public volatile boolean hasPreExistingDiskData;
+        public volatile long lastFlushedDiskBytes;
 
-        QuadrantData(int quadrantIndex, int regionX, int regionZ) {
+        public QuadrantData(int quadrantIndex, int regionX, int regionZ) {
             this.quadrantIndex = quadrantIndex;
             this.regionX = regionX;
             this.regionZ = regionZ;
-            this.regionKey = VclodRegionDiskCache.packRegionKey(regionX, regionZ);
+            this.regionKey = packRegionKey(regionX, regionZ);
         }
 
-        void clearRamEntries() {
+        public void clearRamEntries() {
             byKey.clear();
             byColumn.clear();
             dirty = false;
@@ -59,39 +54,39 @@ final class PyramidPageRecord {
     }
 
     /** Immutable snapshot of dirty entries inside one page tagged with its {@link #mutationSeq}. */
-    record FlushSnapshot(
+    public record FlushSnapshot(
             long mutationSeq,
             int dirtyQuadrantMask,
             int dirtyLodMask,
             List<VclodCodec.RegionEntry> entries) {
     }
 
-    final int pageX;
-    final int pageZ;
-    final long pageCoordKey;
-    final Object stateLock = new Object();
-    final Object ioMonitor = new Object();
-    final AtomicBoolean lod1LoadQueued = new AtomicBoolean(false);
-    final AtomicBoolean fullLoadQueued = new AtomicBoolean(false);
-    final AtomicBoolean flushInFlight = new AtomicBoolean(false);
+    public final int pageX;
+    public final int pageZ;
+    public final long pageCoordKey;
+    public final Object stateLock = new Object();
+    public final Object ioMonitor = new Object();
+    public final AtomicBoolean lod1LoadQueued = new AtomicBoolean(false);
+    public final AtomicBoolean fullLoadQueued = new AtomicBoolean(false);
+    public final AtomicBoolean flushInFlight = new AtomicBoolean(false);
 
     private final QuadrantData[] quadrants = new QuadrantData[QUADRANT_COUNT];
 
-    volatile int persistedLodMask;
-    volatile int persistedQuadrantMask;
-    volatile int ramQuadrantMask;
-    volatile int dirtyQuadrantMask;
-    volatile boolean lod1LoadedFromDisk;
-    volatile boolean fullLoadedFromDisk;
-    volatile boolean rollupBackfillPending;
-    volatile boolean rollupBackfillAttempted;
-    volatile boolean rollupPendingOverride;
-    volatile boolean backpressureQueued;
-    volatile boolean needsBackpressureReflush;
-    volatile long ramMutationSeq;
-    volatile long flushedSeq;
+    public volatile int persistedLodMask;
+    public volatile int persistedQuadrantMask;
+    public volatile int ramQuadrantMask;
+    public volatile int dirtyQuadrantMask;
+    public volatile boolean lod1LoadedFromDisk;
+    public volatile boolean fullLoadedFromDisk;
+    public volatile boolean rollupBackfillPending;
+    public volatile boolean rollupBackfillAttempted;
+    public volatile boolean rollupPendingOverride;
+    public volatile boolean backpressureQueued;
+    public volatile boolean needsBackpressureReflush;
+    public volatile long ramMutationSeq;
+    public volatile long flushedSeq;
 
-    PyramidPageRecord(int pageX, int pageZ, long pageCoordKey) {
+    public PyramidPageRecord(int pageX, int pageZ, long pageCoordKey) {
         this.pageX = pageX;
         this.pageZ = pageZ;
         this.pageCoordKey = pageCoordKey;
@@ -104,33 +99,48 @@ final class PyramidPageRecord {
         }
     }
 
-    static int quadrantIndex(int regionX, int regionZ) {
+    /** Packs 2D region/page/tile coordinates into a collision-free {@code long} key. */
+    public static long packRegionKey(int rx, int rz) {
+        return (((long) rx) << 32) | (rz & 0xFFFFFFFFL);
+    }
+
+    /** Unpacks the signed X coordinate from {@link #packRegionKey(int, int)}. */
+    public static int unpackRegionX(long key) {
+        return (int) (key >> 32);
+    }
+
+    /** Unpacks the signed Z coordinate from {@link #packRegionKey(int, int)}. */
+    public static int unpackRegionZ(long key) {
+        return (int) key;
+    }
+
+    public static int quadrantIndex(int regionX, int regionZ) {
         return (regionX & 1) | ((regionZ & 1) << 1);
     }
 
-    QuadrantData quadrant(int q) {
+    public QuadrantData quadrant(int q) {
         return quadrants[q];
     }
 
-    QuadrantData quadrantForRegion(int regionX, int regionZ) {
+    public QuadrantData quadrantForRegion(int regionX, int regionZ) {
         return quadrants[quadrantIndex(regionX, regionZ)];
     }
 
-    boolean hasAnyPersistedPage() {
+    public boolean hasAnyPersistedPage() {
         return persistedLodMask != 0;
     }
 
-    boolean hasPersistedLod(int lodLevel) {
+    public boolean hasPersistedLod(int lodLevel) {
         return lodLevel >= 1 && lodLevel <= 4 && (persistedLodMask & (1 << lodLevel)) != 0;
     }
 
-    boolean hasRegionData(int q) {
+    public boolean hasRegionData(int q) {
         int bit = 1 << q;
         return ((ramQuadrantMask | dirtyQuadrantMask) & bit) != 0
                 || (persistedLodMask != 0 && (persistedQuadrantMask & bit) != 0);
     }
 
-    boolean hasLod1RegionData(int q) {
+    public boolean hasLod1RegionData(int q) {
         int bit = 1 << q;
         if (((ramQuadrantMask | dirtyQuadrantMask) & bit) != 0) {
             return true;
@@ -138,11 +148,11 @@ final class PyramidPageRecord {
         return (persistedLodMask & (1 << 1)) != 0 && (persistedQuadrantMask & bit) != 0;
     }
 
-    boolean hasPersistedQuadrant(int q) {
+    public boolean hasPersistedQuadrant(int q) {
         return persistedLodMask != 0 && (persistedQuadrantMask & (1 << q)) != 0;
     }
 
-    boolean isQuadrantDirty(int q) {
+    public boolean isQuadrantDirty(int q) {
         return backpressureQueuedForQuadrant(q) || (dirtyQuadrantMask & (1 << q)) != 0;
     }
 
@@ -150,15 +160,15 @@ final class PyramidPageRecord {
         return backpressureQueued && ((dirtyQuadrantMask & (1 << q)) != 0 || quadrants[q].dirty);
     }
 
-    boolean isAnyDirty() {
+    public boolean isAnyDirty() {
         return dirtyQuadrantMask != 0;
     }
 
-    boolean isPageRollupPending() {
+    public boolean isPageRollupPending() {
         return rollupPendingOverride || rollupBackfillPending || flushInFlight.get() || backpressureQueued;
     }
 
-    boolean isQuadrantLoadedInRam(int q) {
+    public boolean isQuadrantLoadedInRam(int q) {
         int bit = 1 << q;
         if (persistedLodMask == 0 || (persistedQuadrantMask & bit) == 0) {
             return true;
@@ -167,7 +177,7 @@ final class PyramidPageRecord {
     }
 
     /** Registers a newly persisted or discovered disk LOD page bit without erasing already-decoded quadrant truth. */
-    void recordPersistedLodBit(int lodLevel) {
+    public void recordPersistedLodBit(int lodLevel) {
         synchronized (stateLock) {
             persistedLodMask |= (1 << lodLevel);
             if (lod1LoadedFromDisk || fullLoadedFromDisk) {
@@ -185,17 +195,14 @@ final class PyramidPageRecord {
     }
 
     /** Inserts one RAM entry in {@code q} atomically advancing {@link #ramMutationSeq}. */
-    int putEntry(int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos) {
+    public int putEntry(int q, long colKey, SectionLodKey subKey, VclodCodec.RegionEntry entry, long nowNanos) {
         QuadrantData qd = quadrants[q];
         int bit = 1 << q;
         synchronized (stateLock) {
             boolean persisted = (persistedLodMask != 0) && ((persistedQuadrantMask & bit) != 0);
             if (!persisted) {
-                if ((entry.lodLevel() & 0xFF) == 1) {
-                    // Only mark LOD 1 warm if this quadrant has no un-decoded LOD 1 disk data.
-                    if ((persistedLodMask & (1 << 1)) == 0) {
-                        lod1LoadedFromDisk = true;
-                    }
+                if ((entry.lodLevel() & 0xFF) == 1 && (persistedLodMask & (1 << 1)) == 0) {
+                    lod1LoadedFromDisk = true;
                 }
             } else {
                 qd.hasPreExistingDiskData = true;
@@ -218,12 +225,12 @@ final class PyramidPageRecord {
     }
 
     /** Finalizes page-level disk decode and clears phantom empty quadrants cleanly. */
-    void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask) {
+    public void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask) {
         finishDiskLoad(fullMultiLod, decodedQuadrantMask, true);
     }
 
     /** Finalizes page-level disk decode without wiping LOD 2..4 presence when no LOD 1 page existed. */
-    void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask, boolean canClearPhantomQuadrants) {
+    public void finishDiskLoad(boolean fullMultiLod, int decodedQuadrantMask, boolean canClearPhantomQuadrants) {
         synchronized (stateLock) {
             for (int q = 0; q < QUADRANT_COUNT; q++) {
                 int bit = 1 << q;
@@ -252,7 +259,7 @@ final class PyramidPageRecord {
     }
 
     /** Captures a sorted immutable flush snapshot of all dirty quadrants inside this page. */
-    FlushSnapshot captureDirtyFlushSnapshot(Comparator<VclodCodec.RegionEntry> entryOrder) {
+    public FlushSnapshot captureDirtyFlushSnapshot(Comparator<VclodCodec.RegionEntry> entryOrder) {
         synchronized (stateLock) {
             if (dirtyQuadrantMask == 0) {
                 return null;
@@ -279,7 +286,7 @@ final class PyramidPageRecord {
     }
 
     /** Commits a completed disk write onto this page record; newer mutations stay marked dirty automatically. */
-    int commitFlush(
+    public int commitFlush(
             FlushSnapshot snap,
             int updatedDiskLodMask,
             long writesDelta,
@@ -322,7 +329,7 @@ final class PyramidPageRecord {
     }
 
     /** Drops dirty RAM entries when closing after failed/aborted shutdown flush. */
-    void discardDirtyOnAbort() {
+    public void discardDirtyOnAbort() {
         synchronized (stateLock) {
             for (int q = 0; q < QUADRANT_COUNT; q++) {
                 quadrants[q].clearRamEntries();
@@ -337,7 +344,7 @@ final class PyramidPageRecord {
     }
 
     /** Clears clean RAM entries on LRU eviction while keeping persisted disk flags intact. */
-    boolean tryEvictCleanRam() {
+    public boolean tryEvictCleanRam() {
         if (dirtyQuadrantMask != 0 || lod1LoadQueued.get() || fullLoadQueued.get() || flushInFlight.get()) {
             return false;
         }
@@ -355,15 +362,15 @@ final class PyramidPageRecord {
         }
     }
 
-    int populatedRamQuadrantCount() {
+    public int populatedRamQuadrantCount() {
         return Integer.bitCount(ramQuadrantMask);
     }
 
-    int dirtyQuadrantCount() {
+    public int dirtyQuadrantCount() {
         return Integer.bitCount(dirtyQuadrantMask);
     }
 
-    long earliestDirtyNanos() {
+    public long earliestDirtyNanos() {
         synchronized (stateLock) {
             long min = Long.MAX_VALUE;
             for (int q = 0; q < QUADRANT_COUNT; q++) {

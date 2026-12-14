@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.streaming.SectionSourceKind;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -238,7 +240,7 @@ final class SectionExtractionWorkers {
                 SectionSourceKind.LIVE_WORLD, false,
                 () -> {
                     SubchunkExtractor.ExtractedSection extracted = task.get();
-                    return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
+                    return extracted != null ? SectionPayloadPacker.packDirect(extracted.snapshot(), extracted.stream1().quads(), true) : null;
                 },
                 worldEpoch, closed, uploadQueues, null, uploadQueues::addSyncUpload);
     }
@@ -246,7 +248,7 @@ final class SectionExtractionWorkers {
     void runSyncPackedTracked(
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            Supplier<PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed, SectionUploadQueues uploadQueues
     ) {
         executeIfCurrent(
@@ -285,13 +287,13 @@ final class SectionExtractionWorkers {
                 worldEpoch, closed, uploadQueues, priorityQueue, onCompletePump);
     }
 
-    private static Supplier<BackgroundSectionPacker.PackedSectionPayload> wrapExtractAndPack(
+    private static Supplier<PackedSectionPayload> wrapExtractAndPack(
             Supplier<SubchunkExtractor.ExtractedSection> task) {
         return new PackClosingSupplier(task);
     }
 
     private static final class PackClosingSupplier
-            implements Supplier<BackgroundSectionPacker.PackedSectionPayload>, AutoCloseable {
+            implements Supplier<PackedSectionPayload>, AutoCloseable {
         private final Supplier<SubchunkExtractor.ExtractedSection> task;
 
         PackClosingSupplier(Supplier<SubchunkExtractor.ExtractedSection> task) {
@@ -299,10 +301,10 @@ final class SectionExtractionWorkers {
         }
 
         @Override
-        public BackgroundSectionPacker.PackedSectionPayload get() {
+        public PackedSectionPayload get() {
             try {
                 SubchunkExtractor.ExtractedSection extracted = task.get();
-                return extracted != null ? BackgroundSectionPacker.pack(extracted) : null;
+                return extracted != null ? SectionPayloadPacker.packDirect(extracted.snapshot(), extracted.stream1().quads(), true) : null;
             } finally {
                 close();
             }
@@ -328,7 +330,7 @@ final class SectionExtractionWorkers {
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
             SectionSourceKind sourceKind,
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            Supplier<PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue
     ) {
@@ -353,7 +355,7 @@ final class SectionExtractionWorkers {
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
             SectionSourceKind sourceKind,
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            Supplier<PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
             Runnable onCompletePump
@@ -368,7 +370,7 @@ final class SectionExtractionWorkers {
             int sectionX, int sectionY, int sectionZ,
             long capturedEpoch, long capturedSeq, long compileStartNanos,
             SectionSourceKind sourceKind,
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            Supplier<PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
             Runnable onCompletePump
@@ -410,7 +412,7 @@ final class SectionExtractionWorkers {
             long capturedEpoch, long capturedSeq, long compileStartNanos,
             SectionSourceKind sourceKind,
             boolean checkStaleDistance,
-            Supplier<BackgroundSectionPacker.PackedSectionPayload> packedTask,
+            Supplier<PackedSectionPayload> packedTask,
             LongSupplier worldEpoch, BooleanSupplier closed,
             SectionUploadQueues uploadQueues, CameraSectionPriorityQueue priorityQueue,
             Consumer<TerrainCoordinator.CompletedSection> uploadSink
@@ -427,7 +429,7 @@ final class SectionExtractionWorkers {
                             && priorityQueue.isStaleSection(sectionX, sectionZ))) {
                 return;
             }
-            BackgroundSectionPacker.PackedSectionPayload packed = packedTask.get();
+            PackedSectionPayload packed = packedTask.get();
             if (packed == null
                     || capturedEpoch != worldEpoch.getAsLong()
                     || closed.getAsBoolean()

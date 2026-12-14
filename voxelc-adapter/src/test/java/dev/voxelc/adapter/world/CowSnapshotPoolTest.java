@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.Stream1QuadList;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
@@ -93,23 +94,23 @@ final class CowSnapshotPoolTest {
                     } catch (InterruptedException ignored) {
                         Thread.currentThread().interrupt();
                     }
-                    return BackgroundSectionPacker.emptyAirPayload((byte) 0);
+                    return SectionPayloadPacker.emptyAirPayload((byte) 0);
                 });
             }
 
             // Overwrite same section coordinate -> first queued snapshot must be released immediately on drop.
             coordinator.enqueuePackedSection(4, 4, 4, false, 0L,
                     CowSectionSnapshot.wrapReleaseTask(snapOverwrite1,
-                            _ -> BackgroundSectionPacker.emptyAirPayload((byte) 0)));
+                            _ -> SectionPayloadPacker.emptyAirPayload((byte) 0)));
             coordinator.enqueuePackedSection(4, 4, 4, false, 0L,
                     CowSectionSnapshot.wrapReleaseTask(snapOverwrite2,
-                            _ -> BackgroundSectionPacker.emptyAirPayload((byte) 0)));
+                            _ -> SectionPayloadPacker.emptyAirPayload((byte) 0)));
             assertTrue(snapOverwrite1.isReleased(), "Overwritten queued task must release snapshot immediately");
 
             // Chunk unload purges queued column task -> must release snapUnload before execution.
             coordinator.enqueuePackedSection(9, 4, 9, false, 0L,
                     CowSectionSnapshot.wrapReleaseTask(snapUnload,
-                            _ -> BackgroundSectionPacker.emptyAirPayload((byte) 0)));
+                            _ -> SectionPayloadPacker.emptyAirPayload((byte) 0)));
             coordinator.onChunkUnload(9, 9);
             assertTrue(snapUnload.isReleased(), "Chunk-unloaded queued task must release snapshot immediately");
 
@@ -171,7 +172,7 @@ final class CowSnapshotPoolTest {
             coordinator.enqueuePackedSectionSync(2, 4, 3, 0L,
                     CowSectionSnapshot.wrapReleaseTask(syncSnap, s -> {
                         syncAliveDuringPack.set(!s.isReleased());
-                        return BackgroundSectionPacker.emptyAirPayload(0);
+                        return SectionPayloadPacker.emptyAirPayload(0);
                     }));
             assertTrue(syncAliveDuringPack.get(),
                     "Sync high-priority packed task must run extract+pack before CowSectionSnapshot.release()");
@@ -184,7 +185,7 @@ final class CowSnapshotPoolTest {
                     CowSectionSnapshot.wrapReleaseTask(asyncSnap, s -> {
                         asyncAliveDuringPack.set(!s.isReleased());
                         asyncDone.countDown();
-                        return BackgroundSectionPacker.emptyAirPayload(0);
+                        return SectionPayloadPacker.emptyAirPayload(0);
                     }));
             assertTrue(asyncDone.await(5, TimeUnit.SECONDS), "Async high-priority packed task must finish");
             assertTrue(asyncAliveDuringPack.get(),

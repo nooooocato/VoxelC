@@ -1,13 +1,14 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.adapter.world.BackgroundSectionPacker;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.meshing.VoxelCoords;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
@@ -127,8 +128,8 @@ final class Phase2Task1WorkerAndLightFastPathTest {
         // Fast-path light update: non-uniform torch at (8,8,8) -> must allocate lightGridSlot & update in place!
         byte[] torchGrid = Arrays.copyOf(uniformSky15, uniformSky15.length);
         torchGrid[VoxelCoords.paddedIndex(8, 8, 8)] = (byte) 0xFE;
-        BackgroundSectionPacker.PackedSectionPayload lightPayload =
-                BackgroundSectionPacker.packLightOnly(torchGrid, 0);
+        PackedSectionPayload lightPayload =
+                SectionPayloadPacker.packLightOnly(torchGrid, 0);
         assertTrue(lightPayload.lightOnly());
         TerrainCoordinator.CompletedSection lightSec = new TerrainCoordinator.CompletedSection(
                 3, 4, -2, 0L, 1L, 0L, null, lightPayload);
@@ -150,7 +151,7 @@ final class Phase2Task1WorkerAndLightFastPathTest {
         byte[] uniformSky12 = new byte[VoxelCoords.PADDED_VOLUME];
         Arrays.fill(uniformSky12, (byte) 0xC0);
         TerrainCoordinator.CompletedSection uniformSec = new TerrainCoordinator.CompletedSection(
-                3, 4, -2, 0L, 2L, 0L, null, BackgroundSectionPacker.packLightOnly(uniformSky12, 0));
+                3, 4, -2, 0L, 2L, 0L, null, SectionPayloadPacker.packLightOnly(uniformSky12, 0));
         assertTrue(controller.uploadCompletedSectionForTest(arena, uniformSec, 3, -2, 20L));
         assertEquals(0, arena.deferredFreePendingCount());
         SectionMetaLayout.SectionMeta afterUniform = arena.sectionMetaAtSlot(initialSlot);

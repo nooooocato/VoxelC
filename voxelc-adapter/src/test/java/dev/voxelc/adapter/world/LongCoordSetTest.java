@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.lod.PyramidPageRecord;
+import dev.voxelc.core.lod.QuadtreeTileNode;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -18,19 +20,19 @@ final class LongCoordSetTest {
         set.add(Long.MIN_VALUE);
         assertTrue(set.contains(Long.MIN_VALUE));
         for (int i = -100; i < 200; i++) {
-            set.add(VclodRegionDiskCache.packRegionKey(i, -i * 3));
+            set.add(PyramidPageRecord.packRegionKey(i, -i * 3));
         }
         assertEquals(301, set.size());
         assertTrue(set.contains(Long.MIN_VALUE));
         for (int i = -100; i < 200; i++) {
-            assertTrue(set.contains(VclodRegionDiskCache.packRegionKey(i, -i * 3)));
+            assertTrue(set.contains(PyramidPageRecord.packRegionKey(i, -i * 3)));
         }
-        assertFalse(set.contains(VclodRegionDiskCache.packRegionKey(999, 999)));
+        assertFalse(set.contains(PyramidPageRecord.packRegionKey(999, 999)));
 
         set.clear();
         assertEquals(0, set.size());
         assertFalse(set.contains(Long.MIN_VALUE));
-        assertFalse(set.contains(VclodRegionDiskCache.packRegionKey(0, 0)));
+        assertFalse(set.contains(PyramidPageRecord.packRegionKey(0, 0)));
     }
 
     @Test
@@ -45,7 +47,7 @@ final class LongCoordSetTest {
         assertEquals(minNode, map.get(Long.MIN_VALUE));
 
         for (int i = -60; i < 120; i++) {
-            long k = VclodRegionDiskCache.packRegionKey(i, -i);
+            long k = PyramidPageRecord.packRegionKey(i, -i);
             map.put(k, new QuadtreeTileNode(i, -i, 4, i, -i));
         }
         assertEquals(181, map.size());
@@ -64,20 +66,20 @@ final class LongCoordSetTest {
         assertEquals(120, map.size());
         assertEquals(null, map.get(Long.MIN_VALUE));
         for (int i = -60; i < 0; i++) {
-            assertEquals(null, map.get(VclodRegionDiskCache.packRegionKey(i, -i)));
+            assertEquals(null, map.get(PyramidPageRecord.packRegionKey(i, -i)));
         }
         for (int i = 0; i < 120; i++) {
-            QuadtreeTileNode found = map.get(VclodRegionDiskCache.packRegionKey(i, -i));
+            QuadtreeTileNode found = map.get(PyramidPageRecord.packRegionKey(i, -i));
             assertTrue(found != null && found.pageX == i && found.pageZ == -i);
         }
 
         // Re-insert over tombstones to trigger tombstone-reclaiming rehash
         for (int i = 200; i < 400; i++) {
-            map.put(VclodRegionDiskCache.packRegionKey(i, i), new QuadtreeTileNode(i, i, 4, i, i));
+            map.put(PyramidPageRecord.packRegionKey(i, i), new QuadtreeTileNode(i, i, 4, i, i));
         }
         assertEquals(320, map.size());
         map.clear();
         assertEquals(0, map.size());
-        assertEquals(null, map.get(VclodRegionDiskCache.packRegionKey(10, -10)));
+        assertEquals(null, map.get(PyramidPageRecord.packRegionKey(10, -10)));
     }
 }

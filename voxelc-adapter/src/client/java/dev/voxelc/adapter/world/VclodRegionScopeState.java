@@ -1,5 +1,7 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.core.lod.PyramidPageRecord;
+
 import dev.voxelc.core.lod.VclodCodec;
 import java.nio.file.Path;
 import java.util.Set;

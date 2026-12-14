@@ -1,10 +1,11 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.world.PyramidPageRecord.QuadrantData;
-import dev.voxelc.adapter.world.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PyramidPageRecord;
+import dev.voxelc.core.lod.PyramidPageRecord.QuadrantData;
+import dev.voxelc.core.lod.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.ByteBuffer;

@@ -1,9 +1,10 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.adapter.world.PyramidPageRecord.QuadrantData;
-import dev.voxelc.adapter.world.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PyramidPageRecord;
+import dev.voxelc.core.lod.PyramidPageRecord.QuadrantData;
+import dev.voxelc.core.lod.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.io.IOException;
@@ -655,7 +656,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     }
 
     /** Package-private test hook toggling explicit parent-rollup pending state for {@code (pageX, pageZ)}. */
-    void setPageRollupPendingForTest(int pageX, int pageZ, boolean pending) {
+    public void setPageRollupPendingForTest(int pageX, int pageZ, boolean pending) {
         activeScope.getOrCreatePage(pageX, pageZ).rollupPendingOverride = pending;
     }
 
@@ -791,7 +792,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return cached != null ? cached.entries() : null;
     }
 
-    VclodSuperNodePageCache.CachedSuperNodePage getCachedSuperNodePage(int lodLevel, int pageX, int pageZ) {
+    public VclodSuperNodePageCache.CachedSuperNodePage getCachedSuperNodePage(int lodLevel, int pageX, int pageZ) {
         if (lodLevel < 2 || lodLevel > 4) {
             return null;
         }

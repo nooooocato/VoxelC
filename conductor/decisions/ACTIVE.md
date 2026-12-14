@@ -33,8 +33,8 @@
 - **成立前提 (Assumptions)**: 1440p 下 GTX 1070 8 GB Arena V3 基线为 `VOXEL_QUADS=192 MiB`、`STATIC_GENERAL_QUAD=640 MiB`、`BIOME_PALETTE=64 MiB`，总计 `1.101 GiB`（`< 1.80 GiB` 上限），并为 `U3.5` 预留 `>= 64 MiB` 显存裕度；`.vclod` v5 仅需 `BakeDictionary.bin` 合成 UV，无盘上 Atlas UV 膨胀。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: 任一热路径 `LocalMem > 0 B` 或 Spill、`BLIT_VOXEL > 56` VGPR（`+0` VGPR 违规）或 `> 162` 分支、生产 `kEnableDiagCounters=0` 下 `QUAD_SETUP_GENERAL > 48`（或 `Diag=1` `> 56`）、`RASTER_TRANSLUCENT > 64` 活 VGPR、Stream-1 剥离阻断 Stream-0 或驱逐 `LOD 0`、跨线程 FFM 竞争，或 `8 GB` 总 Arena+Volume 逼近 `1.80 GiB` 上限时立即重审。
 
-### [DEC-20261210-02] 单轨整合路线（`U1 [已完成] -> U2 [已完成] -> U3 -> U3.1 -> U3.5 -> U4 -> Stage 2 -> Stage 3 -> P6`）与诚实四轨门禁
-- **定案结论 (Decision)**: 坚持严格单轨推进（同一时刻仅允许 `1` 条活跃 Track）：`U1` 与 `U2` 均已验收归档，`U3` Phase 1–3 代码已落地，后续按 **`U3 -> U3.1 -> U3.5 -> U4 -> Stage 2 -> Stage 3 -> P6`** 串行推进；其中 `U3.1`（`[DEC-20261214-01]`）紧接 `U3` 闭环 1m 建筑 `LOD 1`、6 向材质、+Y `topDrop4` 与望远镜/FM-3 复水，再解锁 `U3.5`（`Stream 3` `512..2048c` + Pack-0 空气透视）、`U4`（FRAPI/CTM）、`Stage 2`、`Stage 3` 与 `P6`（`4×4×4` Brickmap 零拷贝继承 `U1` `long[64]`）。
+### [DEC-20261210-02] 单轨整合路线（`U1 [已完成] -> U2 [已完成] -> U3 [已完成] -> U3.1 -> U3.5 -> U4 -> Stage 2 -> Stage 3 -> P6`）与诚实四轨门禁
+- **定案结论 (Decision)**: 坚持严格单轨推进（同一时刻仅允许 `1` 条活跃 Track）：`U1`、`U2` 与 `U3` 均已验收完成，后续按 **`U3.1 -> U3.5 -> U4 -> Stage 2 -> Stage 3 -> P6`** 串行推进；其中 `U3.1`（`[DEC-20261214-01]`）紧接 `U3` 闭环 1m 建筑 `LOD 1`、6 向材质、+Y `topDrop4` 与望远镜/FM-3 复水，再解锁 `U3.5`（`Stream 3` `512..2048c` + Pack-0 空气透视）、`U4`（FRAPI/CTM）、`Stage 2`、`Stage 3` 与 `P6`（`4×4×4` Brickmap 零拷贝继承 `U1` `long[64]`）。
 - **核心取舍 (Why & Rejected Alternatives)**: 以 `256c` 为 8 GB 默认甜点（`1024c/2048c` 为显式选开且仅覆盖已生成 `.mca` 区域）；Lane-4 自动化压测延续 GC 停顿归因口径与 `-Xms8G`/`UseCompactObjectHeaders`（日常手动运行默认 `-Xms1G -Xmx8G`），**所有易变数值门槛严格唯一驻留于各活跃 Track 的 `spec.md` 与执行评估器中，严禁跨文档复制**。
 - **成立前提 (Assumptions)**: 4 轨物理隔离（`gpuSmoke` / `runClientVvl` / `runClientSyncVal` / 无 VVL `runClientWithAgent` `e2a-live`）与 `voxelc-render-debug` 持续拦截视觉与性能回退，发布 JAR 维持 `0 B` 调试泄漏。
 - **失效与重审触发器 (Kill-Switch / Revisit When)**: `U3` `512c` 出现轮廓秃化/黑洞或主线程 GC 卡顿、`U3.1` 触发 `BLIT_VOXEL` / `QSG` 寄存器悬崖或显存回退失效，或各 Track 触发其 `spec.md` 专属 Kill-Switch 时触发重审。

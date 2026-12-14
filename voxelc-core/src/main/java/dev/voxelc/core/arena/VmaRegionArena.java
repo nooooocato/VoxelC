@@ -279,7 +279,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             return null;
         }
 
-        SwapReservation res = reservePayload(payload, null, 0, false);
+        SwapReservation res = reservePayload(payload, null, 0, false, false);
         if (res == null) {
             return null;
         }
@@ -303,6 +303,21 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             long[] retireNodeKeys,
             SectionUploadPayload[] installPayloads,
             SwapBudget budget) {
+        return commitNodeSwap(frameIndex, retireNodeKeys, installPayloads, budget, null, 0, false);
+    }
+
+    /**
+     * Atomically swaps {@code retireNodeKeys} out and {@code installPayloads} in with additional
+     * caller-provided pinned node keys and optional out-of-frustum Stream-1 borrow during Spyglass rehydration.
+     */
+    public SwapResult commitNodeSwap(
+            long frameIndex,
+            long[] retireNodeKeys,
+            SectionUploadPayload[] installPayloads,
+            SwapBudget budget,
+            long[] extraPinnedKeys,
+            int extraPinnedCount,
+            boolean allowOutOfFrustumBorrow) {
         Objects.requireNonNull(budget, "budget");
         drainDeferredFrees(frameIndex);
 
@@ -319,12 +334,13 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
         }
 
-        long[] pinnedKeys = buildPinnedSwapKeys(retires, installs);
+        long[] pinnedKeys = buildPinnedSwapKeys(retires, installs, extraPinnedKeys, extraPinnedCount);
         boolean allowCoarsenReserve =
                 VmaArenaCoarsenPolicy.evaluateSwapDelta(tracker, retires, installs).netReducing();
         SwapReservation[] reservations = new SwapReservation[installs.length];
         for (int i = 0; i < installs.length; i++) {
-            SwapReservation r = reservePayload(installs[i], pinnedKeys, pinnedKeys.length, allowCoarsenReserve);
+            SwapReservation r = reservePayload(
+                    installs[i], pinnedKeys, pinnedKeys.length, allowCoarsenReserve, allowOutOfFrustumBorrow);
             if (r == null) {
                 rollbackReservations(reservations, i, installs);
                 return new SwapResult(SwapStatus.FAILED_CAPACITY, 0, 0, 0L, EMPTY_RESIDENT_SECTIONS);
@@ -411,17 +427,27 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return bytes;
     }
 
-    private static long[] buildPinnedSwapKeys(long[] retires, SectionUploadPayload[] installs) {
-        long[] pinned = new long[retires.length + installs.length];
+    private static long[] buildPinnedSwapKeys(
+            long[] retires, SectionUploadPayload[] installs, long[] extraPinned, int extraPinnedCount) {
+        int extra = (extraPinned != null && extraPinnedCount > 0)
+                ? Math.min(extraPinnedCount, extraPinned.length) : 0;
+        long[] pinned = new long[retires.length + installs.length + extra];
         System.arraycopy(retires, 0, pinned, 0, retires.length);
         for (int i = 0; i < installs.length; i++) {
             pinned[retires.length + i] = installs[i].nodeKey();
+        }
+        if (extra > 0) {
+            System.arraycopy(extraPinned, 0, pinned, retires.length + installs.length, extra);
         }
         return pinned;
     }
 
     private SwapReservation reservePayload(
-            SectionUploadPayload payload, long[] pinnedKeys, int pinnedCount, boolean allowCoarsenReserve) {
+            SectionUploadPayload payload,
+            long[] pinnedKeys,
+            int pinnedCount,
+            boolean allowCoarsenReserve,
+            boolean allowOutOfFrustumBorrow) {
         SectionKey key = payload.key();
         int lod = payload.lodLevel();
         int incomingDist = payload.chebyshevDistFn().applyAsInt(key);
@@ -528,6 +554,19 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             generalOffset = allocatePoolWithEviction(
                     EvictionPoolKind.GENERAL_QUADS, requestedGeneral, key, pinnedKeys, pinnedCount, lod,
                     payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve);
+            if (generalOffset < 0 && lod >= 1 && allowOutOfFrustumBorrow
+                    && poolUtilization(EvictionPoolKind.GENERAL_QUADS) < STREAM1_STRIP_TRIGGER_UTIL) {
+                int borrowNeed = Math.max(generalQuadAllocator.slabSizeFor(requestedGeneral), requestedGeneral);
+                int borrowed = stripLodGeneralQuadsInPlace(
+                        borrowNeed, true, key, pinnedKeys, pinnedCount,
+                        (sx, sy, sz) -> payload.inFrustumFn().test(new SectionKey(sx, sy, sz)),
+                        (sx, sy, sz) -> payload.chebyshevDistFn().applyAsInt(new SectionKey(sx, sy, sz)));
+                if (borrowed > 0) {
+                    generalOffset = allocatePoolWithEviction(
+                            EvictionPoolKind.GENERAL_QUADS, requestedGeneral, key, pinnedKeys, pinnedCount, lod,
+                            payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve);
+                }
+            }
             if (generalOffset < 0) {
                 if (lod >= 1) {
                     // FR-2b hard invariant: GENERAL_QUADS shortage NEVER rejects Stream-0 LOD >= 1 terrain!
@@ -1047,12 +1086,26 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
     /** Returns {@code true} when {@code GENERAL_QUADS} utilization is at or below {@code 62%} for lazy re-hydration. */
     public boolean isStream1RehydrateEligible() {
-        return poolUtilization(EvictionPoolKind.GENERAL_QUADS) <= STREAM1_REHYDRATE_LOW_WATER;
+        return isStream1RehydrateEligible(false);
+    }
+
+    /**
+     * Returns {@code true} when {@code GENERAL_QUADS} allows stripped Stream-1 re-hydration
+     * ({@code <= 62%} normally, or {@code < 72%} when Spyglass borrow mode is active).
+     */
+    public boolean isStream1RehydrateEligible(boolean spyglassActive) {
+        double util = poolUtilization(EvictionPoolKind.GENERAL_QUADS);
+        return spyglassActive ? util < STREAM1_STRIP_TRIGGER_UTIL : util <= STREAM1_REHYDRATE_LOW_WATER;
     }
 
     /** Collects primary slots whose {@code LOD 1..2} Stream-1 proxies were stripped and await lazy re-hydration. */
     public int collectRehydratableStrippedSlots(int[] outSlots) {
-        return isStream1RehydrateEligible() ? tracker.collectRehydratableStrippedSlots(outSlots) : 0;
+        return collectRehydratableStrippedSlots(outSlots, false);
+    }
+
+    /** Collects stripped {@code LOD 1..2} slots eligible for re-hydration under normal or Spyglass {@code 62-72%} mode. */
+    public int collectRehydratableStrippedSlots(int[] outSlots, boolean spyglassActive) {
+        return isStream1RehydrateEligible(spyglassActive) ? tracker.collectRehydratableStrippedSlots(outSlots) : 0;
     }
 
     /** Returns {@code true} if primary {@code slot}'s Stream-1 {@code GENERAL_QUADS} were stripped under pressure. */

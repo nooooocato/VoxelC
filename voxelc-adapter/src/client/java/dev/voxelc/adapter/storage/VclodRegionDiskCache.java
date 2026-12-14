@@ -779,7 +779,23 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} {@code LOD 1} load for {@code LOD 0} overlap handover. */
     public void requestAsyncLod1RegionLoadUrgent(int regionX, int regionZ) {
-        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_URGENT);
+        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_URGENT, false);
+    }
+
+    /** Updates zero-alloc Spyglass {@code staleCheck} gate and cancels queued zoom I/O during fast pan/release. */
+    public void updateSpyglassReadGate(boolean zoomActive, boolean fastPanning) {
+        spyglassFastPanBlocked = fastPanning;
+        if (fastPanning || !zoomActive) {
+            spyglassReadEpoch.incrementAndGet();
+        }
+    }
+
+    /** Queues an urgent Spyglass {@link VclodAsyncIoWorker#BAND_URGENT} {@code LOD 1} load gated by pan {@code staleCheck}. */
+    public boolean requestAsyncLod1RegionLoadSpyglass(int regionX, int regionZ) {
+        if (spyglassFastPanBlocked) {
+            return false;
+        }
+        return requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_URGENT, true);
     }
 
     /** Queues a speculative out-of-horizon corridor prefetch {@code LOD 1} load ({@link VclodAsyncIoWorker#BAND_SPECULATIVE_PREFETCH}). */
@@ -787,24 +803,41 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         if (ioWorker.queuedReadCount() >= VclodAsyncIoWorker.MAX_QUEUED_READS / 2) {
             return;
         }
-        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH);
+        requestAsyncPageLoadInternal(regionX, regionZ, false, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH, false);
     }
 
     private void requestAsyncPageLoadInternal(
+            int regionX, int regionZ, boolean fullMultiLod) {
+        requestAsyncPageLoadInternal(regionX, regionZ, fullMultiLod, VclodAsyncIoWorker.BAND_HORIZON_LOD1, false);
+    }
+
+    private volatile boolean spyglassFastPanBlocked;
+    private final AtomicInteger spyglassReadEpoch = new AtomicInteger(0);
+
+    private boolean requestAsyncPageLoadInternal(
             int regionX, int regionZ, boolean fullMultiLod, int priorityTier) {
+        return requestAsyncPageLoadInternal(regionX, regionZ, fullMultiLod, priorityTier, false);
+    }
+
+    private boolean requestAsyncPageLoadInternal(
+            int regionX, int regionZ, boolean fullMultiLod, int priorityTier, boolean spyglassGated) {
+        if (spyglassGated && spyglassFastPanBlocked) {
+            return false;
+        }
         VclodRegionScopeState scope = this.activeScope;
         PyramidPageRecord page = scope.getPage(regionX >> 1, regionZ >> 1);
         int qIdx = PyramidPageRecord.quadrantIndex(regionX, regionZ);
         if (page == null || (fullMultiLod ? !page.hasRegionData(qIdx) : !page.hasLod1RegionData(qIdx))) {
-            return;
+            return false;
         }
         if (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk) {
-            return;
+            return false;
         }
         AtomicBoolean token = fullMultiLod ? page.fullLoadQueued : page.lod1LoadQueued;
         if (!token.compareAndSet(false, true)) {
-            return;
+            return false;
         }
+        int capturedZoomEpoch = spyglassGated ? spyglassReadEpoch.get() : 0;
         pendingAsyncLoads.incrementAndGet();
         int targetChunkX = (page.pageX << 4) + 8;
         int targetChunkZ = (page.pageZ << 4) + 8;
@@ -813,7 +846,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 targetChunkX,
                 targetChunkZ,
                 () -> closing.get() || this.activeScope != scope
-                        || (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk),
+                        || (fullMultiLod ? page.fullLoadedFromDisk : page.lod1LoadedFromDisk)
+                        || (spyglassGated && (spyglassFastPanBlocked || spyglassReadEpoch.get() != capturedZoomEpoch)),
                 () -> {
                     try {
                         if (!closing.get()) {
@@ -831,7 +865,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 })) {
             token.set(false);
             pendingAsyncLoads.decrementAndGet();
+            return false;
         }
+        return true;
     }
 
     /** Returns a snapshot of packed {@code (pageX, pageZ)} coordinates known in the active scope's pyramid store. */
@@ -904,7 +940,15 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Queues an urgent {@link VclodAsyncIoWorker#BAND_URGENT} super-node page load for {@code LOD 0} overlap split. */
     public boolean requestAsyncSuperNodePageLoadUrgent(int lodLevel, int pageX, int pageZ) {
-        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_URGENT);
+        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_URGENT, false);
+    }
+
+    /** Queues an urgent Spyglass {@link VclodAsyncIoWorker#BAND_URGENT} super-node read gated by pan {@code staleCheck}. */
+    public boolean requestAsyncSuperNodePageLoadSpyglass(int lodLevel, int pageX, int pageZ) {
+        if (spyglassFastPanBlocked) {
+            return false;
+        }
+        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_URGENT, true);
     }
 
     /** Queues a deduplicated off-thread parent rollup repair when persisted LOD 1 lacks covering LOD 2 nodes. */
@@ -918,11 +962,16 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return false;
         }
         return requestAsyncSuperNodePageLoadInternal(
-                lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH);
+                lodLevel, pageX, pageZ, VclodAsyncIoWorker.BAND_SPECULATIVE_PREFETCH, false);
     }
 
     private boolean requestAsyncSuperNodePageLoadInternal(int lodLevel, int pageX, int pageZ, int priorityTier) {
-        if (closing.get() || lodLevel < 2 || lodLevel > 4) {
+        return requestAsyncSuperNodePageLoadInternal(lodLevel, pageX, pageZ, priorityTier, false);
+    }
+
+    private boolean requestAsyncSuperNodePageLoadInternal(
+            int lodLevel, int pageX, int pageZ, int priorityTier, boolean spyglassGated) {
+        if (closing.get() || lodLevel < 2 || lodLevel > 4 || (spyglassGated && spyglassFastPanBlocked)) {
             return false;
         }
         VclodRegionScopeState scope = this.activeScope;
@@ -933,6 +982,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 || !scope.superNodeLoadsInFlight.add(pk)) {
             return false;
         }
+        int capturedZoomEpoch = spyglassGated ? spyglassReadEpoch.get() : 0;
         pendingAsyncLoads.incrementAndGet();
         int targetChunkX = (pageX << 4) + 8;
         int targetChunkZ = (pageZ << 4) + 8;
@@ -940,7 +990,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 priorityTier,
                 targetChunkX,
                 targetChunkZ,
-                () -> closing.get() || this.activeScope != scope || scope.superNodePages.containsKey(pk),
+                () -> closing.get() || this.activeScope != scope || scope.superNodePages.containsKey(pk)
+                        || (spyglassGated && (spyglassFastPanBlocked || spyglassReadEpoch.get() != capturedZoomEpoch)),
                 () -> {
                     try {
                         if (!closing.get()) {

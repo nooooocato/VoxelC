@@ -574,8 +574,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                         ? mc.options.fov().get() : 70;
                 float ringAbsProjM11 = baselineRingAbsProjM11(configuredFovDeg);
                 int liveRdChunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
+                long frameNowNanos = nanoTimeSupplier.getAsLong();
                 int stableClipmapH = stabilizeClipmapViewportHeight(
-                        Math.max(1, viewportHeight), nanoTimeSupplier.getAsLong());
+                        Math.max(1, viewportHeight), frameNowNanos);
                 frameContext.setClipmapViewportHeight(stableClipmapH);
                 frameContext.setClipmapRingAbsProjM11(ringAbsProjM11);
                 gpuSession.clipmapLodManager().updateFrame(
@@ -589,14 +590,19 @@ public final class ClientFramePipeline implements AutoCloseable {
                 boolean scoping = mc.player != null && mc.player.isScoping();
                 spyglassZoomTracker.update(
                         scoping, ringAbsProjM11, camFrame.lodFocalGain(),
-                        Math.max(1, viewportWidth), Math.max(1, viewportHeight));
+                        Math.max(1, viewportWidth), Math.max(1, viewportHeight),
+                        omegaDegPerSec, frameNowNanos);
+                vclodDiskCache.updateSpyglassReadGate(
+                        spyglassZoomTracker.zoomAllowed(), spyglassZoomTracker.panSuppressionActive());
                 streamDriver.scheduler().updateZoomViewState(
                         Math.max(1, viewportHeight),
                         spyglassZoomTracker.targetAbsProjM11(),
                         spyglassZoomTracker.effectiveZoomGain(),
                         clipmapRingRadiiScratch[0],
                         spyglassZoomTracker.zoomAllowed(),
-                        spyglassZoomTracker.stage1ConeCosThreshold());
+                        spyglassZoomTracker.stage2Allowed(),
+                        spyglassZoomTracker.stage1ConeCosThreshold(),
+                        spyglassZoomTracker.stage2ConeCosThreshold());
                 vclodDiskCache.onRenderFrameEpoch(frameIndex);
                 unloadRescuer.beginFrame(frameIndex);
                 int camCx = Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16);

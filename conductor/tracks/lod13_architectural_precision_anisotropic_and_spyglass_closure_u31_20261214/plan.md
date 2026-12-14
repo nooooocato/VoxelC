@@ -89,7 +89,7 @@
   - Add failing L0/L1.5 tests covering `y=0` `(FULL_OPAQUE_CUBE || BLOCKS_MOTION) && !FLUID` farmland crop support, stratified `evenPitch`-first Morton trim (`0` half-chunk baldness), and pack-time `dSurv <= 650 m`-filtered `LOD 2 P3 <= 32..48` (`<= 2.2 MiB`, skipped when `STATIC_GENERAL_QUAD >= 64%`).
   - Implement farmland/Morton fixes in `MacroStream1ProxyExtractor` and `dSurv` filter in `BackgroundSectionPacker`/`OffHeapPageDecodeScratch`.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest` and `.\gradlew replayTrace`.
-- [ ] **Task: Close Full-Lens `7.25°` Spyglass, Pan Velocity `staleCheck` & `FM-3` `residentSlotCount` Accounting**
+- [x] **Task: Close Full-Lens `7.25°` Spyglass, Pan Velocity `staleCheck` & `FM-3` `residentSlotCount` Accounting**
   - Add failing L0 tests covering aspect-aware `7.25°` `targetConeCosForProjM11` (16:9 & 21:9), `omegaDegPerSec` pan gate + `VclodAsyncIoWorker` `BAND_URGENT` `staleCheck` (`0` disk I/O at `120°/s` pan) + `150 ms` debounce / `0 m` release snap-back, Spyglass-priority Stream-1 rehydration (`62–72%` out-of-frustum borrow + `pinnedNodeKeys`), `zoomDriven` `50/50` exemption from `restrictToLiveLod0Only`, and exact `tile.residentSlotCount` (`:1107, :1761, :1928`).
   - Implement closures across `FocalZoomConeScheduler`, `VclodAsyncIoWorker`, and `RadialHorizonQuadtreeStreamer`.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest`.

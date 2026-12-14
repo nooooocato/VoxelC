@@ -120,6 +120,66 @@ public final class QuadtreeCutSetSolver {
         return min;
     }
 
+    /** Returns {@code true} when any cardinal neighbor sharing a border with {@code tile} is zoom-boosted. */
+    public static boolean hasZoomBoostedNeighbor(RootTileLookup roots, QuadtreeTileNode tile) {
+        if (roots == null || tile == null) {
+            return false;
+        }
+        int lvl = tile.level;
+        return borderHasZoomBoost(roots, lvl, tile.tx + 1, tile.tz, -1, 0)
+                || borderHasZoomBoost(roots, lvl, tile.tx - 1, tile.tz, 1, 0)
+                || borderHasZoomBoost(roots, lvl, tile.tx, tile.tz + 1, 0, -1)
+                || borderHasZoomBoost(roots, lvl, tile.tx, tile.tz - 1, 0, 1);
+    }
+
+    private static boolean borderHasZoomBoost(
+            RootTileLookup roots, int targetLevel, int nbTx, int nbTz, int edgeDxToSrc, int edgeDzToSrc) {
+        int pageShift = 4 - targetLevel;
+        QuadtreeTileNode cur = roots.findRoot(nbTx >> pageShift, nbTz >> pageShift);
+        if (cur == null || cur.state == QuadtreeTileNode.TileState.EMPTY
+                || cur.state == QuadtreeTileNode.TileState.UNLOADED) {
+            return false;
+        }
+        while (cur.level > targetLevel && cur.state == QuadtreeTileNode.TileState.SPLIT && cur.children != null) {
+            if (cur.zoomBoosted) {
+                return true;
+            }
+            int shiftDiff = cur.level - 1 - targetLevel;
+            cur = cur.children[(((nbTz >> shiftDiff) & 1) << 1) | ((nbTx >> shiftDiff) & 1)];
+            if (cur == null) {
+                return false;
+            }
+        }
+        return subtreeBorderHasZoomBoost(cur, edgeDxToSrc, edgeDzToSrc);
+    }
+
+    private static boolean subtreeBorderHasZoomBoost(QuadtreeTileNode node, int edgeDxToSrc, int edgeDzToSrc) {
+        if (node == null || node.state == QuadtreeTileNode.TileState.EMPTY
+                || node.state == QuadtreeTileNode.TileState.UNLOADED) {
+            return false;
+        }
+        if (node.zoomBoosted) {
+            return true;
+        }
+        if (node.state != QuadtreeTileNode.TileState.SPLIT || node.children == null) {
+            return false;
+        }
+        for (int qz = 0; qz < 2; qz++) {
+            for (int qx = 0; qx < 2; qx++) {
+                if ((edgeDxToSrc > 0 && qx != 1) || (edgeDxToSrc < 0 && qx != 0)) {
+                    continue;
+                }
+                if ((edgeDzToSrc > 0 && qz != 1) || (edgeDzToSrc < 0 && qz != 0)) {
+                    continue;
+                }
+                if (subtreeBorderHasZoomBoost(node.children[(qz << 1) | qx], edgeDxToSrc, edgeDzToSrc)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Returns {@code true} iff every active leaf satisfies {@code ΔLOD <= 1} with cardinal neighbors. */
     public static boolean isRestricted2To1Balanced(RootTileLookup roots, Iterable<QuadtreeTileNode> allRoots) {
         if (roots == null || allRoots == null) {
@@ -337,29 +397,33 @@ public final class QuadtreeCutSetSolver {
         }
         double distSq = tile.nearestDistSqMeters(camX, camZ);
         boolean lod0Overlap = overlapPredicate.overlapsLod0(tile.level, tile.tx, tile.tz);
-        if (restrictToLiveLod0Only && !lod0Overlap && !tile.needsLod1Reconcile) {
+        int zoomDesired = activeZoom != null ? computeZoomDesired(activeZoom, tile, maxActiveLod) : 4;
+        boolean zoomTarget = zoomDesired < Math.min(tile.level, 4);
+        if (restrictToLiveLod0Only && !lod0Overlap && !tile.needsLod1Reconcile && !zoomTarget) {
             return;
         }
         if (tile.state == QuadtreeTileNode.TileState.UNLOADED) {
             if (tile.level < 4 || lod0Overlap) {
-                out.add(new QuadtreeTileNode.TileCandidate(tile, distSq, lod0Overlap));
+                out.add(new QuadtreeTileNode.TileCandidate(tile, distSq, lod0Overlap, zoomTarget));
             }
             return;
         }
         if (tile.state == QuadtreeTileNode.TileState.RESIDENT_LOD1) {
             if (tile.needsLod1Reconcile || tile.needsTierBCardRefresh || tile.needsStream1Rehydrate) {
-                out.add(new QuadtreeTileNode.TileCandidate(tile, distSq, lod0Overlap));
+                out.add(new QuadtreeTileNode.TileCandidate(tile, distSq, lod0Overlap, zoomTarget));
             }
             return;
         }
         // tile.state == RESIDENT_SUPER
         double transitionDistSq = tile.level <= 3 ? tile.centerDistSqMeters(camX, camZ) : distSq;
         int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
-        int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         int minNbLod = roots != null ? minNeighborLeafLod(roots, tile) : Integer.MAX_VALUE;
         int balanceDesired = minNbLod < tile.level - 1 ? (tile.level - 1) : tile.level;
         int desired = Math.min(Math.min(radialDesired, zoomDesired), balanceDesired);
-        boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired && balanceDesired >= tile.level;
+        boolean zoomBalance = balanceDesired < radialDesired && tile.level <= radialDesired
+                && activeZoom != null && hasZoomBoostedNeighbor(roots, tile);
+        boolean zoomDriven = (zoomDesired < radialDesired && tile.level <= radialDesired && balanceDesired >= tile.level)
+                || zoomBalance;
         if (tile.level > desired) {
             if (tile.level == 2) {
                 int rx = tile.tx >> 1;

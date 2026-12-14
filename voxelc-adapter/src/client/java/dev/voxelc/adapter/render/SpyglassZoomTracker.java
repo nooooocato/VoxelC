@@ -14,14 +14,26 @@ final class SpyglassZoomTracker {
     private static final float SPYGLASS_TARGET_MULTIPLIER = 10.0f;
     private static final float COOLDOWN_CLEAR_REL_ZOOM = 1.15f;
     private static final float MOD_ZOOM_OUT_DROP_RATIO = 0.90f;
+    private static final float STAGE1_PAN_MAX_DEG_PER_SEC = 35.0f;
+    private static final float STAGE2_PAN_MAX_DEG_PER_SEC = 15.0f;
+    private static final long STAGE1_DWELL_NANOS = 60_000_000L;
+    private static final long STAGE2_DWELL_NANOS = 120_000_000L;
+    private static final long PAN_OUT_DEBOUNCE_NANOS = 150_000_000L;
 
     private boolean wasScoping;
     private boolean zoomOutCooldown;
     private float peakRelZoom = 1.0f;
     private boolean zoomAllowed;
+    private boolean stage2Allowed;
+    private boolean panSuppressionActive;
+    private long stage1DwellStartNanos = -1L;
+    private long stage2DwellStartNanos = -1L;
+    private long stage1PanOutStartNanos = -1L;
+    private long stage2PanOutStartNanos = -1L;
     private float targetAbsProjM11 = FrameUniformsLayout.REFERENCE_FOCAL_P11;
     private float effectiveZoomGain = 1.0f;
     private double stage1ConeCosThreshold = FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+    private double stage2ConeCosThreshold = FocalZoomConeScheduler.CROSSHAIR_COS_THRESHOLD;
 
     /** Computes static baseline {@code |P_11| = 1 / tan(fov / 2)} from player's configured FOV (immune to Spyglass). */
     static float baselineRingAbsProjM11(int configuredFovDeg) {
@@ -34,9 +46,16 @@ final class SpyglassZoomTracker {
         zoomOutCooldown = false;
         peakRelZoom = 1.0f;
         zoomAllowed = false;
+        stage2Allowed = false;
+        panSuppressionActive = false;
+        stage1DwellStartNanos = -1L;
+        stage2DwellStartNanos = -1L;
+        stage1PanOutStartNanos = -1L;
+        stage2PanOutStartNanos = -1L;
         targetAbsProjM11 = FrameUniformsLayout.REFERENCE_FOCAL_P11;
         effectiveZoomGain = 1.0f;
         stage1ConeCosThreshold = FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+        stage2ConeCosThreshold = FocalZoomConeScheduler.CROSSHAIR_COS_THRESHOLD;
     }
 
     void update(
@@ -45,6 +64,31 @@ final class SpyglassZoomTracker {
             float liveLodFocalGain,
             int viewportWidth,
             int viewportHeight) {
+        updateInternal(scoping, baseProjM11, liveLodFocalGain, viewportWidth, viewportHeight, 0.0f, 0L, false);
+    }
+
+    void update(
+            boolean scoping,
+            float baseProjM11,
+            float liveLodFocalGain,
+            int viewportWidth,
+            int viewportHeight,
+            float omegaDegPerSec,
+            long nowNanos) {
+        updateInternal(
+                scoping, baseProjM11, liveLodFocalGain, viewportWidth, viewportHeight,
+                omegaDegPerSec, nowNanos, true);
+    }
+
+    private void updateInternal(
+            boolean scoping,
+            float baseProjM11,
+            float liveLodFocalGain,
+            int viewportWidth,
+            int viewportHeight,
+            float omegaDegPerSec,
+            long nowNanos,
+            boolean enforcePanGate) {
         float safeBaseP11 = (Float.isFinite(baseProjM11) && baseProjM11 > 0.1f)
                 ? baseProjM11 : FrameUniformsLayout.REFERENCE_FOCAL_P11;
         float baseGain = FrameUniformsLayout.computeLodFocalGain(safeBaseP11);
@@ -53,15 +97,30 @@ final class SpyglassZoomTracker {
         double aspect = viewportHeight > 0
                 ? Math.clamp((double) viewportWidth / viewportHeight, 1.0, 2.5)
                 : (16.0 / 9.0);
+        float safeOmega = Float.isFinite(omegaDegPerSec) ? Math.max(0.0f, omegaDegPerSec) : 0.0f;
 
         if (scoping) {
             wasScoping = true;
             zoomOutCooldown = false;
             peakRelZoom = Math.max(peakRelZoom, relZoom);
-            zoomAllowed = true;
-            targetAbsProjM11 = Math.max(liveP11, safeBaseP11 * SPYGLASS_TARGET_MULTIPLIER);
-            effectiveZoomGain = Math.max(relZoom, SPYGLASS_TARGET_MULTIPLIER);
-            stage1ConeCosThreshold = FocalZoomConeScheduler.targetConeCosForProjM11(targetAbsProjM11, aspect);
+            if (!enforcePanGate) {
+                zoomAllowed = true;
+                stage2Allowed = true;
+                panSuppressionActive = false;
+            } else {
+                updatePanGates(safeOmega, nowNanos);
+            }
+            if (zoomAllowed) {
+                targetAbsProjM11 = Math.max(liveP11, safeBaseP11 * SPYGLASS_TARGET_MULTIPLIER);
+                effectiveZoomGain = Math.max(relZoom, SPYGLASS_TARGET_MULTIPLIER);
+                stage1ConeCosThreshold = FocalZoomConeScheduler.targetConeCosForProjM11(targetAbsProjM11, aspect);
+                stage2ConeCosThreshold = FocalZoomConeScheduler.crosshairConeCosForProjM11(targetAbsProjM11, aspect);
+            } else {
+                targetAbsProjM11 = safeBaseP11;
+                effectiveZoomGain = 1.0f;
+                stage1ConeCosThreshold = FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+                stage2ConeCosThreshold = FocalZoomConeScheduler.CROSSHAIR_COS_THRESHOLD;
+            }
             return;
         }
         if (wasScoping) {
@@ -87,25 +146,95 @@ final class SpyglassZoomTracker {
                 return;
             }
             peakRelZoom = Math.max(peakRelZoom, relZoom);
-            zoomAllowed = true;
-            targetAbsProjM11 = liveP11;
-            effectiveZoomGain = relZoom;
-            stage1ConeCosThreshold = FocalZoomConeScheduler.targetConeCosForProjM11(targetAbsProjM11, aspect);
+            if (!enforcePanGate) {
+                zoomAllowed = true;
+                stage2Allowed = true;
+                panSuppressionActive = false;
+            } else {
+                updatePanGates(safeOmega, nowNanos);
+            }
+            if (zoomAllowed) {
+                targetAbsProjM11 = liveP11;
+                effectiveZoomGain = relZoom;
+                stage1ConeCosThreshold = FocalZoomConeScheduler.targetConeCosForProjM11(targetAbsProjM11, aspect);
+                stage2ConeCosThreshold = FocalZoomConeScheduler.crosshairConeCosForProjM11(targetAbsProjM11, aspect);
+            } else {
+                targetAbsProjM11 = safeBaseP11;
+                effectiveZoomGain = 1.0f;
+                stage1ConeCosThreshold = FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+                stage2ConeCosThreshold = FocalZoomConeScheduler.CROSSHAIR_COS_THRESHOLD;
+            }
         } else {
             peakRelZoom = 1.0f;
             deactivate(safeBaseP11);
         }
     }
 
+    private void updatePanGates(float omegaDegPerSec, long nowNanos) {
+        panSuppressionActive = omegaDegPerSec > STAGE1_PAN_MAX_DEG_PER_SEC;
+        if (omegaDegPerSec <= STAGE1_PAN_MAX_DEG_PER_SEC) {
+            stage1PanOutStartNanos = -1L;
+            if (!zoomAllowed) {
+                if (stage1DwellStartNanos < 0L) {
+                    stage1DwellStartNanos = nowNanos;
+                } else if (nowNanos - stage1DwellStartNanos >= STAGE1_DWELL_NANOS) {
+                    zoomAllowed = true;
+                }
+            }
+        } else {
+            stage1DwellStartNanos = -1L;
+            if (zoomAllowed) {
+                if (stage1PanOutStartNanos < 0L) {
+                    stage1PanOutStartNanos = nowNanos;
+                } else if (nowNanos - stage1PanOutStartNanos >= PAN_OUT_DEBOUNCE_NANOS) {
+                    zoomAllowed = false;
+                    stage2Allowed = false;
+                }
+            }
+        }
+
+        if (omegaDegPerSec <= STAGE2_PAN_MAX_DEG_PER_SEC) {
+            stage2PanOutStartNanos = -1L;
+            if (stage2DwellStartNanos < 0L) {
+                stage2DwellStartNanos = nowNanos;
+            }
+            if (zoomAllowed && !stage2Allowed && nowNanos - stage2DwellStartNanos >= STAGE2_DWELL_NANOS) {
+                stage2Allowed = true;
+            }
+        } else {
+            stage2DwellStartNanos = -1L;
+            if (stage2Allowed) {
+                if (!zoomAllowed) {
+                    stage2Allowed = false;
+                    stage2PanOutStartNanos = -1L;
+                } else if (stage2PanOutStartNanos < 0L) {
+                    stage2PanOutStartNanos = nowNanos;
+                } else if (nowNanos - stage2PanOutStartNanos >= PAN_OUT_DEBOUNCE_NANOS) {
+                    stage2Allowed = false;
+                }
+            }
+        }
+    }
+
     private void deactivate(float baseProjM11) {
         zoomAllowed = false;
+        stage2Allowed = false;
+        panSuppressionActive = false;
+        stage1DwellStartNanos = -1L;
+        stage2DwellStartNanos = -1L;
+        stage1PanOutStartNanos = -1L;
+        stage2PanOutStartNanos = -1L;
         targetAbsProjM11 = baseProjM11;
         effectiveZoomGain = 1.0f;
         stage1ConeCosThreshold = FocalZoomConeScheduler.STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+        stage2ConeCosThreshold = FocalZoomConeScheduler.CROSSHAIR_COS_THRESHOLD;
     }
 
     boolean zoomAllowed() { return zoomAllowed; }
+    boolean stage2Allowed() { return stage2Allowed; }
+    boolean panSuppressionActive() { return panSuppressionActive; }
     float targetAbsProjM11() { return targetAbsProjM11; }
     float effectiveZoomGain() { return effectiveZoomGain; }
     double stage1ConeCosThreshold() { return stage1ConeCosThreshold; }
+    double stage2ConeCosThreshold() { return stage2ConeCosThreshold; }
 }

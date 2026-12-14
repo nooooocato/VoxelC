@@ -27,8 +27,8 @@ public final class FocalZoomConeScheduler {
     /** Minimum {@code lodFocalGain} above which Band-2 Spyglass focal zoom refinement activates. */
     public static final float ZOOM_ACTIVE_GAIN_THRESHOLD = 1.25f;
 
-    /** Cosine half-angle threshold defining the Stage-2 crosshair ridge patch ({@code ~6 deg}). */
-    public static final double CROSSHAIR_COS_THRESHOLD = 0.9945;
+    /** Canonical 16:9 full-lens {@code 7.25 deg} Spyglass crosshair cone cosine threshold. */
+    public static final double CROSSHAIR_COS_THRESHOLD = 0.9920;
 
     /** Default narrow Stage-1 zoom cone cosine threshold ({@code ~9.9 deg} half-angle, covers 16:9/21:9 Spyglass). */
     public static final double STAGE1_DEFAULT_CONE_COS_THRESHOLD = 0.985;
@@ -46,16 +46,29 @@ public final class FocalZoomConeScheduler {
     private float absProjM11 = 1.428148f;
     private float lodFocalGain = 1.0f;
     private boolean zoomAllowed = true;
+    private boolean stage2Allowed = true;
     private double stage1ConeCosThreshold = STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+    private double stage2ConeCosThreshold = CROSSHAIR_COS_THRESHOLD;
     private double liveLod0RadiusBlocks = 192.0;
 
-    /** Computes narrow target-cone diagonal half-angle cosine for {@code targetAbsProjM11} and viewport aspect. */
+    /** Computes narrow Stage-1 diagonal cone cosine for {@code targetAbsProjM11} and viewport aspect ({@code 1.02x} margin). */
     public static double targetConeCosForProjM11(float targetAbsProjM11, double aspectRatio) {
         double p11 = (Float.isFinite(targetAbsProjM11) && targetAbsProjM11 > 1.0f) ? targetAbsProjM11 : 14.28148;
         double clampedAspect = Double.isFinite(aspectRatio) ? Math.clamp(aspectRatio, 1.0, 2.5) : (16.0 / 9.0);
-        // Diagonal half-FOV with 1.10x margin prevents edge pop-in while rejecting >95% of wide transition frusta.
-        double tanHalfDiag = (Math.hypot(1.0, clampedAspect) * 1.10) / p11;
+        // Diagonal half-FOV with 1.02x margin covers the Spyglass viewport while rejecting peripheral horizon tiles.
+        double tanHalfDiag = (Math.hypot(1.0, clampedAspect) * 1.02) / p11;
         return Math.clamp(1.0 / Math.hypot(1.0, tanHalfDiag), 0.90, 0.996);
+    }
+
+    /**
+     * Computes full-lens Stage-2 crosshair cone cosine ({@code 1.02x} horizontal FOV margin:
+     * {@code ~0.9920 / 7.25 deg} at 16:9, auto-scaling wider on 21:9 ultrawide viewports).
+     */
+    public static double crosshairConeCosForProjM11(float targetAbsProjM11, double aspectRatio) {
+        double p11 = (Float.isFinite(targetAbsProjM11) && targetAbsProjM11 > 1.0f) ? targetAbsProjM11 : 14.28148;
+        double clampedAspect = Double.isFinite(aspectRatio) ? Math.clamp(aspectRatio, 1.0, 2.5) : (16.0 / 9.0);
+        double tanHalfHorizontal = (clampedAspect * 1.02) / p11;
+        return Math.clamp(1.0 / Math.hypot(1.0, tanHalfHorizontal), 0.96, 0.9945);
     }
 
     /** Updates camera, frustum, focal zoom gain, and optical projection state for the current frame. */
@@ -91,6 +104,29 @@ public final class FocalZoomConeScheduler {
             double liveLod0RadiusBlocks,
             boolean zoomAllowed,
             double stage1ConeCosThreshold) {
+        updateZoomView(
+                camX, camY, camZ, fwdX, fwdY, fwdZ, frustumPlanes,
+                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
+                zoomAllowed, true, stage1ConeCosThreshold, CROSSHAIR_COS_THRESHOLD);
+    }
+
+    /** Updates camera, frustum, explicit Stage-1/Stage-2 pan gates, aspect-aware cone cosines, and optics. */
+    public void updateZoomView(
+            double camX,
+            double camY,
+            double camZ,
+            float fwdX,
+            float fwdY,
+            float fwdZ,
+            float[] frustumPlanes,
+            int viewportHeightPx,
+            float absProjM11,
+            float lodFocalGain,
+            double liveLod0RadiusBlocks,
+            boolean zoomAllowed,
+            boolean stage2Allowed,
+            double stage1ConeCosThreshold,
+            double stage2ConeCosThreshold) {
         this.camX = camX;
         this.camY = camY;
         this.camZ = camZ;
@@ -113,9 +149,13 @@ public final class FocalZoomConeScheduler {
         this.absProjM11 = (Float.isFinite(absProjM11) && absProjM11 > 1e-4f) ? absProjM11 : 1.428148f;
         this.lodFocalGain = (Float.isFinite(lodFocalGain) && lodFocalGain > 0.0f) ? lodFocalGain : 1.0f;
         this.zoomAllowed = zoomAllowed;
+        this.stage2Allowed = stage2Allowed;
         this.stage1ConeCosThreshold = Double.isFinite(stage1ConeCosThreshold)
                 ? Math.clamp(stage1ConeCosThreshold, 0.0, 0.9999)
                 : STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+        this.stage2ConeCosThreshold = Double.isFinite(stage2ConeCosThreshold)
+                ? Math.clamp(stage2ConeCosThreshold, this.stage1ConeCosThreshold, 0.9999)
+                : CROSSHAIR_COS_THRESHOLD;
         this.liveLod0RadiusBlocks = Math.max(16.0, liveLod0RadiusBlocks);
     }
 
@@ -125,7 +165,9 @@ public final class FocalZoomConeScheduler {
         hasForward = false;
         lodFocalGain = 1.0f;
         zoomAllowed = true;
+        stage2Allowed = true;
         stage1ConeCosThreshold = STAGE1_DEFAULT_CONE_COS_THRESHOLD;
+        stage2ConeCosThreshold = CROSSHAIR_COS_THRESHOLD;
     }
 
     /** Returns {@code true} when focal zoom is permitted and gain exceeds {@link #ZOOM_ACTIVE_GAIN_THRESHOLD}. */
@@ -172,7 +214,7 @@ public final class FocalZoomConeScheduler {
         if (cosCrosshair < stage1ConeCosThreshold) {
             return 4;
         }
-        if (cosCrosshair >= CROSSHAIR_COS_THRESHOLD
+        if (stage2Allowed && cosCrosshair >= stage2ConeCosThreshold
                 && projectedPixelsPerCell(STAGE1_TARGET_LOD, dist) > MAX_PX_PER_CELL) {
             return STAGE2_TARGET_LOD;
         }
@@ -184,10 +226,10 @@ public final class FocalZoomConeScheduler {
         return 4;
     }
 
-    /** Returns {@code true} when a tile lies inside the {@code 7.25 deg} Spyglass cone within {@code 640 m}. */
+    /** Returns {@code true} when a tile lies inside the full-lens Spyglass cone within {@code 640 m}. */
     public boolean isTileInsideFine1mSpyglassCone(
             double minX, double minZ, double maxX, double maxZ, int minWorldY, int maxWorldY) {
-        if (!isZoomActive()) {
+        if (!isZoomActive() || !stage2Allowed) {
             return false;
         }
         double minY = minWorldY;
@@ -205,7 +247,8 @@ public final class FocalZoomConeScheduler {
         if (dist > 640.0) {
             return false;
         }
-        return computeCosCrosshair(minX, minY, minZ, maxX, maxY, maxZ, closestX, closestY, closestZ) >= 0.9920;
+        return computeCosCrosshair(minX, minY, minZ, maxX, maxY, maxZ, closestX, closestY, closestZ)
+                >= stage2ConeCosThreshold;
     }
 
     private double computeCosCrosshair(

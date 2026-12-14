@@ -128,12 +128,27 @@ public final class WorldStreamingScheduler {
             double liveLod0RadiusBlocks,
             boolean zoomAllowed,
             double stage1ConeCosThreshold) {
+        updateZoomViewState(
+                viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
+                zoomAllowed, true, stage1ConeCosThreshold, FocalZoomConeScheduler.CROSSHAIR_COS_THRESHOLD);
+    }
+
+    /** Updates optical Spyglass zoom cone parameters with Stage-1/Stage-2 pan gates and aspect-aware cones. */
+    public void updateZoomViewState(
+            int viewportHeightPx,
+            float absProjM11,
+            float lodFocalGain,
+            double liveLod0RadiusBlocks,
+            boolean zoomAllowed,
+            boolean stage2Allowed,
+            double stage1ConeCosThreshold,
+            double stage2ConeCosThreshold) {
         focalZoomConeScheduler.updateZoomView(
                 camX, camY, camZ,
                 camFwdX, camFwdY, camFwdZ,
                 hasFrustumPlanes ? frustumPlanes : null,
                 viewportHeightPx, absProjM11, lodFocalGain, liveLod0RadiusBlocks,
-                zoomAllowed, stage1ConeCosThreshold);
+                zoomAllowed, stage2Allowed, stage1ConeCosThreshold, stage2ConeCosThreshold);
     }
 
     /** Binds an authoritative hysteresis-guarded Clipmap LOD selector (e.g. {@code ClipmapLodManager::selectLodWithHysteresis}). */

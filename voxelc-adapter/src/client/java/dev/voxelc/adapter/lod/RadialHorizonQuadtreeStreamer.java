@@ -68,6 +68,8 @@ public final class RadialHorizonQuadtreeStreamer {
     private final List<TileCandidate> phaseBCandidates = new ArrayList<>(256);
     private final List<TileCandidate> phaseCCandidates = new ArrayList<>(128);
     private final int[] rehydrateSlotScratch = new int[32];
+    private final long[] zoomPinnedKeysScratch = new long[128];
+    private int zoomPinnedCount;
     private final QuadtreeCutSetSolver.TileOverlapPredicate lod0OverlapPredicate = this::overlapsLod0;
     private final QuadtreeCutSetSolver.RootTileLookup rootTileLookup =
             (px, pz) -> activeRoots.get(PyramidPageRecord.packRegionKey(px, pz));
@@ -434,10 +436,11 @@ public final class RadialHorizonQuadtreeStreamer {
                 arena, diskCache, camX, camZ, camCx, camCz,
                 maxRadiusSq, clampedMaxLod, frameIndex, maxSwapsPerFrame, maxStagingBytesPerFrame, startNanos);
 
-        // Progressive Stream-1 rehydration: once GENERAL_QUADS pressure drops below 62%, gradually
-        // mark up to 4 stripped LOD 1..2 tiles per frame to restore vegetation/flora proxies.
-        if (arena.strippedStream1SectionCount() > 0 && arena.isStream1RehydrateEligible()) {
-            scheduleStrippedStream1Rehydration(arena, MAX_STREAM1_REHYDRATE_TILES_PER_FRAME);
+        // Progressive Stream-1 rehydration: below 62% normally, or 62..72% during Spyglass zoom borrow.
+        boolean spyglassActive = activeZoom != null && activeZoom.isZoomActive();
+        refreshActiveZoomPinnedKeys(spyglassActive ? activeZoom : null);
+        if (arena.strippedStream1SectionCount() > 0 && arena.isStream1RehydrateEligible(spyglassActive)) {
+            scheduleStrippedStream1Rehydration(arena, MAX_STREAM1_REHYDRATE_TILES_PER_FRAME, spyglassActive ? activeZoom : null);
         }
 
         // Phase B: Concentric center-outward refinement (4 -> 3 -> 2 -> 1), plus Spyglass zoom cone.
@@ -702,13 +705,26 @@ public final class RadialHorizonQuadtreeStreamer {
             return;
         }
         QuadtreeCutSetSolver.sortRefineCandidates(phaseBCandidates);
+        boolean hasNonZoomCandidate = false;
+        for (TileCandidate cand : phaseBCandidates) {
+            if (!cand.zoomDriven()) {
+                hasNonZoomCandidate = true;
+                break;
+            }
+        }
+        int maxRestrictedZoomSwaps = (restrictToLiveLod0Only && hasNonZoomCandidate)
+                ? Math.max(1, (maxSwapsPerFrame - stepTransitions) / 2)
+                : Integer.MAX_VALUE;
+        int restrictedZoomSwaps = 0;
         int urgentPhaseBCommits = 0;
         for (TileCandidate cand : phaseBCandidates) {
             if (stepTransitions >= maxSwapsPerFrame || stepStagingUsed >= maxStagingBytesPerFrame) {
                 break;
             }
-            if (cand.zoomDriven() && !zoomBudgetAvailable) {
-                continue;
+            if (cand.zoomDriven()) {
+                if (!zoomBudgetAvailable || restrictedZoomSwaps >= maxRestrictedZoomSwaps) {
+                    continue;
+                }
             }
             boolean urgentHoleHeal = cand.urgentLod0Overlap() || cand.tile().needsLod1Reconcile;
             if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= SOFT_TIME_BUDGET_NANOS) {
@@ -727,6 +743,7 @@ public final class RadialHorizonQuadtreeStreamer {
                 urgentPhaseBCommits++;
             }
             if (cand.zoomDriven() && resBytes >= 0L) {
+                restrictedZoomSwaps++;
                 currentZoomSlots = countZoomBoostedResidentSlots();
                 zoomBudgetAvailable = currentZoomSlots < FocalZoomConeScheduler.MAX_EXTRA_ZOOM_SLOTS;
             }
@@ -888,64 +905,117 @@ public final class RadialHorizonQuadtreeStreamer {
 
     /**
      * Marks up to {@code maxTiles} distinct resident {@code LOD 1..2} tiles owning Stream-1-stripped
-     * slots for progressive rehydration once {@code GENERAL_QUADS} utilization drops below {@code 62%}.
+     * slots for progressive rehydration once {@code GENERAL_QUADS} utilization allows it.
      */
     int scheduleStrippedStream1Rehydration(VmaRegionArena arena, int maxTiles) {
+        return scheduleStrippedStream1Rehydration(arena, maxTiles, null);
+    }
+
+    int scheduleStrippedStream1Rehydration(
+            VmaRegionArena arena, int maxTiles, FocalZoomConeScheduler activeZoom) {
+        boolean spyglassActive = activeZoom != null && activeZoom.isZoomActive();
         if (arena == null || maxTiles <= 0 || arena.strippedStream1SectionCount() <= 0
-                || !arena.isStream1RehydrateEligible()) {
+                || !arena.isStream1RehydrateEligible(spyglassActive)) {
             return 0;
         }
-        int collected = arena.collectRehydratableStrippedSlots(rehydrateSlotScratch);
+        int collected = arena.collectRehydratableStrippedSlots(rehydrateSlotScratch, spyglassActive);
         if (collected <= 0) {
             return 0;
         }
         int marked = 0;
-        for (int i = 0; i < collected && marked < maxTiles; i++) {
-            int slot = rehydrateSlotScratch[i];
-            long nk = arena.nodeKeyAtSlot(slot);
-            if (nk == 0L) {
-                arena.clearStream1StrippedFlag(slot);
-                continue;
-            }
-            int shift = PackedNodeKey.nodeShift(nk);
-            if (shift != 0 && shift != 2) {
-                arena.clearStream1StrippedFlag(slot);
-                continue;
-            }
-            int ox = PackedNodeKey.originSectionX(nk);
-            int oz = PackedNodeKey.originSectionZ(nk);
-            int px = VclodV5Codec.pageCoordFromChunk(ox);
-            int pz = VclodV5Codec.pageCoordFromChunk(oz);
-            QuadtreeTileNode cur = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
-            if (cur == null) {
-                arena.clearStream1StrippedFlag(slot);
-                continue;
-            }
-            while (cur.state == TileState.SPLIT && cur.children != null) {
-                int childLevel = cur.level - 1;
-                int qx = ((ox >> childLevel) - (cur.tx << 1)) & 1;
-                int qz = ((oz >> childLevel) - (cur.tz << 1)) & 1;
-                cur = cur.children[(qz << 1) | qx];
-                if (cur == null) {
-                    break;
+        for (int pass = 0; pass < (spyglassActive ? 2 : 1) && marked < maxTiles; pass++) {
+            boolean wantConeOnly = spyglassActive && pass == 0;
+            for (int i = 0; i < collected && marked < maxTiles; i++) {
+                int slot = rehydrateSlotScratch[i];
+                long nk = arena.nodeKeyAtSlot(slot);
+                if (nk == 0L) {
+                    arena.clearStream1StrippedFlag(slot);
+                    continue;
                 }
-            }
-            if (cur == null || cur.level != 2) {
-                arena.clearStream1StrippedFlag(slot);
-                continue;
-            }
-            if (cur.needsStream1Rehydrate) {
-                continue;
-            }
-            if ((shift == 0 && cur.state == TileState.RESIDENT_LOD1)
-                    || (shift == 2 && cur.state == TileState.RESIDENT_SUPER)) {
-                cur.needsStream1Rehydrate = true;
-                marked++;
-            } else {
-                arena.clearStream1StrippedFlag(slot);
+                int shift = PackedNodeKey.nodeShift(nk);
+                if (shift != 0 && shift != 2) {
+                    arena.clearStream1StrippedFlag(slot);
+                    continue;
+                }
+                int ox = PackedNodeKey.originSectionX(nk);
+                int oz = PackedNodeKey.originSectionZ(nk);
+                int px = VclodV5Codec.pageCoordFromChunk(ox);
+                int pz = VclodV5Codec.pageCoordFromChunk(oz);
+                QuadtreeTileNode cur = activeRoots.get(VclodRegionDiskCache.packRegionKey(px, pz));
+                if (cur == null) {
+                    arena.clearStream1StrippedFlag(slot);
+                    continue;
+                }
+                while (cur.state == TileState.SPLIT && cur.children != null) {
+                    int childLevel = cur.level - 1;
+                    int qx = ((ox >> childLevel) - (cur.tx << 1)) & 1;
+                    int qz = ((oz >> childLevel) - (cur.tz << 1)) & 1;
+                    cur = cur.children[(qz << 1) | qx];
+                    if (cur == null) {
+                        break;
+                    }
+                }
+                if (cur == null || cur.level != 2) {
+                    arena.clearStream1StrippedFlag(slot);
+                    continue;
+                }
+                if (cur.needsStream1Rehydrate) {
+                    continue;
+                }
+                if (wantConeOnly && !isTileInZoomCone(activeZoom, cur)) {
+                    continue;
+                }
+                if ((shift == 0 && cur.state == TileState.RESIDENT_LOD1)
+                        || (shift == 2 && cur.state == TileState.RESIDENT_SUPER)) {
+                    cur.needsStream1Rehydrate = true;
+                    marked++;
+                } else {
+                    arena.clearStream1StrippedFlag(slot);
+                }
             }
         }
         return marked;
+    }
+
+    private void refreshActiveZoomPinnedKeys(FocalZoomConeScheduler activeZoom) {
+        zoomPinnedCount = 0;
+        if (activeZoom == null) {
+            return;
+        }
+        for (int i = 0, n = activeRoots.slotCount(); i < n && zoomPinnedCount < zoomPinnedKeysScratch.length; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                collectActiveZoomPinnedSubtree(activeZoom, root);
+            }
+        }
+    }
+
+    private void collectActiveZoomPinnedSubtree(FocalZoomConeScheduler activeZoom, QuadtreeTileNode tile) {
+        if (tile == null || zoomPinnedCount >= zoomPinnedKeysScratch.length) {
+            return;
+        }
+        if (tile.state == TileState.SPLIT && tile.children != null) {
+            for (QuadtreeTileNode c : tile.children) {
+                if (c != null) {
+                    collectActiveZoomPinnedSubtree(activeZoom, c);
+                }
+            }
+            return;
+        }
+        if (tile.state == TileState.RESIDENT_SUPER && tile.residentNodeKeys.length > 0 && isTileInZoomCone(activeZoom, tile)) {
+            for (long nk : tile.residentNodeKeys) {
+                if (zoomPinnedCount >= zoomPinnedKeysScratch.length) {
+                    break;
+                }
+                zoomPinnedKeysScratch[zoomPinnedCount++] = nk;
+            }
+        }
+    }
+
+    private static boolean isTileInZoomCone(FocalZoomConeScheduler zoom, QuadtreeTileNode tile) {
+        return zoom != null && zoom.desiredZoomLodForTile(
+                tile.minWorldX(), tile.minWorldZ(), tile.maxWorldX(), tile.maxWorldZ(),
+                tile.minWorldY, tile.maxWorldY, tile.level) < tile.level;
     }
 
     private void markRegionTilesForLod1Refresh(long regionKey) {
@@ -1119,6 +1189,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     arena.evictNode(nk);
                 }
                 tile.residentNodeKeys = EMPTY_LONGS;
+                tile.residentSlotCount = 0;
                 tile.state = TileState.UNLOADED;
                 tile.zoomBoosted = false;
             }
@@ -1229,9 +1300,11 @@ public final class RadialHorizonQuadtreeStreamer {
         if (installArr.length > 0) {
             tile.state = TileState.RESIDENT_SUPER;
             tile.residentNodeKeys = extractNodeKeys(installArr);
+            tile.residentSlotCount = installArr.length;
         } else {
             tile.state = TileState.EMPTY;
             tile.residentNodeKeys = EMPTY_LONGS;
+            tile.residentSlotCount = 0;
         }
         return res.stagingBytesUsed();
     }
@@ -1285,9 +1358,11 @@ public final class RadialHorizonQuadtreeStreamer {
         if (installArr.length > 0) {
             tile.state = TileState.RESIDENT_SUPER;
             tile.residentNodeKeys = extractNodeKeys(installArr);
+            tile.residentSlotCount = installArr.length;
         } else {
             tile.state = TileState.EMPTY;
             tile.residentNodeKeys = EMPTY_LONGS;
+            tile.residentSlotCount = 0;
         }
         return res.stagingBytesUsed();
     }
@@ -1333,7 +1408,9 @@ public final class RadialHorizonQuadtreeStreamer {
         int zoomDesired = QuadtreeCutSetSolver.computeZoomDesired(
                 activeZoom != null ? activeZoom::desiredZoomLodForTile : null, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);
-        boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
+        boolean zoomDriven = (zoomDesired < radialDesired && tile.level <= radialDesired)
+                || (activeZoom != null && activeZoom.isZoomActive() && tile.level <= radialDesired
+                        && QuadtreeCutSetSolver.hasZoomBoostedNeighbor(rootTileLookup, tile));
 
         if (tile.state == TileState.RESIDENT_LOD1
                 && (tile.needsLod1Reconcile || tile.needsTierBCardRefresh || tile.needsStream1Rehydrate)) {
@@ -1402,7 +1479,10 @@ public final class RadialHorizonQuadtreeStreamer {
             return -1L;
         }
         if (!diskCache.isSuperNodePageLoaded(childLevel, tile.pageX, tile.pageZ)) {
-            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(childLevel, tile.pageX, tile.pageZ)) {
+            boolean queued = canQueueAsync && (childZoomBoosted
+                    ? diskCache.requestAsyncSuperNodePageLoadSpyglass(childLevel, tile.pageX, tile.pageZ)
+                    : diskCache.requestAsyncSuperNodePageLoad(childLevel, tile.pageX, tile.pageZ));
+            if (queued) {
                 return -2L;
             }
             return -1L;
@@ -1461,9 +1541,11 @@ public final class RadialHorizonQuadtreeStreamer {
         for (int i = 0; i < 4; i++) {
             children[i].state = childStates[i];
             children[i].residentNodeKeys = childKeys[i];
+            children[i].residentSlotCount = childKeys[i].length;
         }
         tile.children = children;
         tile.residentNodeKeys = EMPTY_LONGS;
+        tile.residentSlotCount = 0;
         tile.state = TileState.SPLIT;
         tile.zoomBoosted = childZoomBoosted;
         return res.stagingBytesUsed();
@@ -1520,9 +1602,27 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         tile.children = builtChildren;
         tile.residentNodeKeys = EMPTY_LONGS;
+        tile.residentSlotCount = 0;
         tile.state = TileState.SPLIT;
         tile.zoomBoosted = childZoomBoosted;
+        recountLod1ChildrenSlots(arena, builtChildren);
         return res.stagingBytesUsed();
+    }
+
+    private static void recountLod1ChildrenSlots(VmaRegionArena arena, QuadtreeTileNode[] children) {
+        if (children == null) {
+            return;
+        }
+        for (QuadtreeTileNode c : children) {
+            if (c == null) {
+                continue;
+            }
+            if (c.state == TileState.RESIDENT_LOD1) {
+                c.residentSlotCount = countResidentLod1SlotsInTile(arena, c);
+            } else if (c.state == TileState.SPLIT && c.children != null) {
+                recountLod1ChildrenSlots(arena, c.children);
+            }
+        }
     }
 
     private static void resetOverlapFallbackSubtreeUnloaded(QuadtreeTileNode[] children) {
@@ -1649,6 +1749,7 @@ public final class RadialHorizonQuadtreeStreamer {
                             allInstalls.add(cPayloads.get(k));
                         }
                         childNode.residentNodeKeys = ks;
+                        childNode.residentSlotCount = ks.length;
                     }
                 } else if (childLevel == 2) {
                     boolean[] usedTierB = {false};
@@ -1684,7 +1785,10 @@ public final class RadialHorizonQuadtreeStreamer {
             long remainingStagingBytes,
             boolean canQueueAsync) {
         if (!diskCache.isSuperNodePageLoaded(tile.level, tile.pageX, tile.pageZ)) {
-            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ)) {
+            boolean queued = canQueueAsync && ((tile.zoomBoosted && !overlapsLod0(tile))
+                    ? diskCache.requestAsyncSuperNodePageLoadSpyglass(tile.level, tile.pageX, tile.pageZ)
+                    : diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ));
+            if (queued) {
                 return -2L;
             }
             return -1L;
@@ -1704,6 +1808,7 @@ public final class RadialHorizonQuadtreeStreamer {
             }
             tile.state = TileState.EMPTY;
             tile.residentNodeKeys = EMPTY_LONGS;
+            tile.residentSlotCount = 0;
             return 0L;
         }
         SectionUploadPayload[] installArr = payloads.toArray(SectionUploadPayload[]::new);
@@ -1715,6 +1820,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         tile.state = TileState.RESIDENT_SUPER;
         tile.residentNodeKeys = extractNodeKeys(installArr);
+        tile.residentSlotCount = installArr.length;
         return res.stagingBytesUsed();
     }
 
@@ -1730,7 +1836,10 @@ public final class RadialHorizonQuadtreeStreamer {
             boolean canQueueAsync,
             boolean replaceExistingNodes) {
         if (!diskCache.isSuperNodePageLoaded(tile.level, tile.pageX, tile.pageZ)) {
-            if (canQueueAsync && diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ)) {
+            boolean queued = canQueueAsync && ((tile.zoomBoosted && !overlapsLod0(tile))
+                    ? diskCache.requestAsyncSuperNodePageLoadSpyglass(tile.level, tile.pageX, tile.pageZ)
+                    : diskCache.requestAsyncSuperNodePageLoad(tile.level, tile.pageX, tile.pageZ));
+            if (queued) {
                 return -2L;
             }
             return -1L;
@@ -1753,7 +1862,9 @@ public final class RadialHorizonQuadtreeStreamer {
                 : computeRemovedSuperNodeKeys(tile.residentNodeKeys, installArr);
         long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
         VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(Math.max(64, installArr.length), budgetBytes);
-        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, retireKeys, installArr, budget);
+        boolean spyglassBorrow = tile.needsStream1Rehydrate && currentActiveZoom != null && currentActiveZoom.isZoomActive();
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(
+                frameIndex, retireKeys, installArr, budget, zoomPinnedKeysScratch, zoomPinnedCount, spyglassBorrow);
         if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
             return -1L;
         }
@@ -1828,6 +1939,7 @@ public final class RadialHorizonQuadtreeStreamer {
                         frameIndex, retireSuperKeys, EMPTY_PAYLOADS, VmaRegionArena.SwapBudget.UNLIMITED);
                 if (res.status() == VmaRegionArena.SwapStatus.COMMITTED) {
                     tile.residentNodeKeys = EMPTY_LONGS;
+                    tile.residentSlotCount = countResidentLod1SlotsInTile(arena, tile);
                     tile.state = TileState.RESIDENT_LOD1;
                     tile.needsLod1Reconcile = false;
                     tile.needsTierBCardRefresh = false;
@@ -1837,6 +1949,8 @@ public final class RadialHorizonQuadtreeStreamer {
                 }
                 return -1L;
             }
+            tile.residentNodeKeys = EMPTY_LONGS;
+            tile.residentSlotCount = 0;
             tile.state = TileState.EMPTY;
             tile.needsLod1Reconcile = false;
             tile.needsTierBCardRefresh = false;
@@ -1847,10 +1961,12 @@ public final class RadialHorizonQuadtreeStreamer {
             if (canQueueAsync) {
                 if (overlapsLod0(tile)) {
                     diskCache.requestAsyncLod1RegionLoadUrgent(rx, rz);
-                } else {
-                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                    return -2L;
                 }
-                return -2L;
+                boolean queued = zoomBoosted
+                        ? diskCache.requestAsyncLod1RegionLoadSpyglass(rx, rz)
+                        : requestNormalLod1Load(diskCache, rx, rz);
+                return queued ? -2L : -1L;
             }
             return -1L;
         }
@@ -1885,7 +2001,9 @@ public final class RadialHorizonQuadtreeStreamer {
         long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
         VmaRegionArena.SwapBudget budget = new VmaRegionArena.SwapBudget(
                 Math.max(512, installArr.length), budgetBytes);
-        VmaRegionArena.SwapResult res = arena.commitNodeSwap(frameIndex, retireArr, installArr, budget);
+        boolean spyglassBorrow = forceRehydrateStream1 && currentActiveZoom != null && currentActiveZoom.isZoomActive();
+        VmaRegionArena.SwapResult res = arena.commitNodeSwap(
+                frameIndex, retireArr, installArr, budget, zoomPinnedKeysScratch, zoomPinnedCount, spyglassBorrow);
         if (res.status() != VmaRegionArena.SwapStatus.COMMITTED) {
             if (res.status() == VmaRegionArena.SwapStatus.FAILED_CAPACITY
                     && retireSuperKeys.length > 0
@@ -1932,7 +2050,7 @@ public final class RadialHorizonQuadtreeStreamer {
             if (PackedNodeKey.nodeShift(nk) != 0) {
                 continue;
             }
-            int lod = (int) (packedPosLod[i] & 0xFL);
+            int lod = (int) (packedPosLod[i] & 0x7L);
             if (lod != 1) {
                 continue;
             }
@@ -1943,6 +2061,15 @@ public final class RadialHorizonQuadtreeStreamer {
             }
         }
         return count;
+    }
+
+    private static boolean requestNormalLod1Load(VclodRegionDiskCache diskCache, int rx, int rz) {
+        diskCache.requestAsyncLod1RegionLoad(rx, rz);
+        return true;
+    }
+
+    QuadtreeTileNode activeRootForTest(int pageX, int pageZ) {
+        return activeRoots.get(PyramidPageRecord.packRegionKey(pageX, pageZ));
     }
 
     private static void clearRemainingStrippedFlagsInTile(VmaRegionArena arena, QuadtreeTileNode tile) {

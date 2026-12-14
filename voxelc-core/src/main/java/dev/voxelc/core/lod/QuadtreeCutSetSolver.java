@@ -93,6 +93,10 @@ public final class QuadtreeCutSetSolver {
             ZoomLodOracle activeZoom,
             TileOverlapPredicate overlapPredicate,
             List<QuadtreeTileNode.TileCandidate> out) {
+        if (tile.state == QuadtreeTileNode.TileState.COARSEN_DRAINING) {
+            out.add(new QuadtreeTileNode.TileCandidate(tile, tile.centerDistSqMeters(camX, camZ), false));
+            return;
+        }
         if (tile.state == QuadtreeTileNode.TileState.RESIDENT_LOD1) {
             int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
             if (zoomDesired <= 1) {
@@ -172,7 +176,8 @@ public final class QuadtreeCutSetSolver {
             ZoomLodOracle activeZoom,
             TileOverlapPredicate overlapPredicate,
             List<QuadtreeTileNode.TileCandidate> out) {
-        if (tile.state == QuadtreeTileNode.TileState.EMPTY) {
+        if (tile.state == QuadtreeTileNode.TileState.EMPTY
+                || tile.state == QuadtreeTileNode.TileState.COARSEN_DRAINING) {
             return;
         }
         if (tile.state == QuadtreeTileNode.TileState.SPLIT && tile.children != null) {

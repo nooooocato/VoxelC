@@ -278,7 +278,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             return null;
         }
 
-        SwapReservation res = reservePayload(payload, null, 0);
+        SwapReservation res = reservePayload(payload, null, 0, false);
         if (res == null) {
             return null;
         }
@@ -319,9 +319,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
 
         long[] pinnedKeys = buildPinnedSwapKeys(retires, installs);
+        boolean allowCoarsenReserve =
+                VmaArenaCoarsenPolicy.evaluateSwapDelta(tracker, retires, installs).netReducing();
         SwapReservation[] reservations = new SwapReservation[installs.length];
         for (int i = 0; i < installs.length; i++) {
-            SwapReservation r = reservePayload(installs[i], pinnedKeys, pinnedKeys.length);
+            SwapReservation r = reservePayload(installs[i], pinnedKeys, pinnedKeys.length, allowCoarsenReserve);
             if (r == null) {
                 rollbackReservations(reservations, i, installs);
                 return new SwapResult(SwapStatus.FAILED_CAPACITY, 0, 0, 0L, EMPTY_RESIDENT_SECTIONS);
@@ -417,7 +419,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return pinned;
     }
 
-    private SwapReservation reservePayload(SectionUploadPayload payload, long[] pinnedKeys, int pinnedCount) {
+    private SwapReservation reservePayload(
+            SectionUploadPayload payload, long[] pinnedKeys, int pinnedCount, boolean allowCoarsenReserve) {
         SectionKey key = payload.key();
         int lod = payload.lodLevel();
         int incomingDist = payload.chebyshevDistFn().applyAsInt(key);
@@ -450,14 +453,14 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
         int sectionSlot = allocatePoolWithEviction(
                 EvictionPoolKind.SECTION_SLOT, 1, key, pinnedKeys, pinnedCount, lod,
-                payload.inFrustumFn(), payload.chebyshevDistFn());
+                payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve);
         if (sectionSlot < 0 || sectionSlot >= maxResidentSections) {
             diagAuxFails++;
             return null;
         }
         int lightGridSlot = lightNeeded
                 ? allocatePoolWithEviction(EvictionPoolKind.LIGHT_GRID_SLOT, 1, key, pinnedKeys, pinnedCount, lod,
-                        payload.inFrustumFn(), payload.chebyshevDistFn())
+                        payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve)
                 : NO_LIGHT_GRID_SLOT;
         if (lightNeeded && lightGridSlot < 0) {
             diagAuxFails++;
@@ -477,7 +480,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             if (!biomeSlotReused) {
                 biomeSlot = allocatePoolWithEviction(
                         EvictionPoolKind.BIOME_PALETTE_SLOT, 1, key, pinnedKeys, pinnedCount, lod,
-                        payload.inFrustumFn(), payload.chebyshevDistFn());
+                        payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve);
                 if (biomeSlot >= 0 && lod > 0) {
                     biomePaletteDedup.registerNewSlot(biomeSlot, payload.biomePalette());
                 }
@@ -489,7 +492,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             sectionSlotAllocator.freeOne(sectionSlot);
             return null;
         }
-        int[] contSlots = reserveContSlots(totalSlices - 1, key, pinnedKeys, pinnedCount, lod, payload);
+        int[] contSlots = reserveContSlots(
+                totalSlices - 1, key, pinnedKeys, pinnedCount, lod, payload, allowCoarsenReserve);
         if (totalSlices > 1 && contSlots == null) {
             diagAuxFails++;
             releaseAllocatedAux(lightGridSlot, biomeSlot);
@@ -498,7 +502,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
         int voxelOffset = allocatePoolWithEviction(
                 EvictionPoolKind.VOXEL_QUADS, payload.voxelQuadCount(), key, pinnedKeys, pinnedCount, lod,
-                payload.inFrustumFn(), payload.chebyshevDistFn());
+                payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve);
         if (voxelOffset < 0) {
             diagVoxFails++;
             diagLastFailVoxSlab = voxelQuadAllocator.slabSizeFor(payload.voxelQuadCount());
@@ -522,7 +526,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
             generalOffset = allocatePoolWithEviction(
                     EvictionPoolKind.GENERAL_QUADS, requestedGeneral, key, pinnedKeys, pinnedCount, lod,
-                    payload.inFrustumFn(), payload.chebyshevDistFn());
+                    payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve);
             if (generalOffset < 0) {
                 if (lod >= 1) {
                     // FR-2b hard invariant: GENERAL_QUADS shortage NEVER rejects Stream-0 LOD >= 1 terrain!
@@ -551,7 +555,13 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     private int[] reserveContSlots(
-            int contCount, SectionKey key, long[] pinnedKeys, int pinnedCount, int lod, SectionUploadPayload payload) {
+            int contCount,
+            SectionKey key,
+            long[] pinnedKeys,
+            int pinnedCount,
+            int lod,
+            SectionUploadPayload payload,
+            boolean allowCoarsenReserve) {
         if (contCount <= 0) {
             return null;
         }
@@ -559,7 +569,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         for (int i = 0; i < contCount; i++) {
             int cs = allocatePoolWithEviction(
                     EvictionPoolKind.SECTION_SLOT, 1, key, pinnedKeys, pinnedCount, lod,
-                    payload.inFrustumFn(), payload.chebyshevDistFn());
+                    payload.inFrustumFn(), payload.chebyshevDistFn(), allowCoarsenReserve);
             if (cs < 0 || cs >= maxResidentSections) {
                 for (int j = 0; j < i; j++) {
                     sectionSlotAllocator.freeOne(contSlots[j]);
@@ -825,7 +835,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return backendFrame16 >= 0 ? (backendFrame16 & 0xFFFF) : (int) (frameIndex & 0xFFFFL);
     }
 
-    private static int sliceCountFor(int quadCount) {
+    static int sliceCountFor(int quadCount) {
         return quadCount <= 0 ? 0 : (quadCount + SectionMetaLayout.MAX_QUADS_PER_SLICE - 1)
                 / SectionMetaLayout.MAX_QUADS_PER_SLICE;
     }
@@ -1219,6 +1229,16 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return maxResidentSections;
     }
 
+    /** Returns the reserved section-slot count protected exclusively for net-reducing coarsen swaps. */
+    public int coarsenReserveSectionSlots() {
+        return VmaArenaCoarsenPolicy.reservedSlotsForPool(EvictionPoolKind.SECTION_SLOT, maxResidentSections);
+    }
+
+    /** Returns the reserved Stream-0 quad count protected exclusively for net-reducing coarsen swaps. */
+    public int coarsenReserveVoxelQuads() {
+        return VmaArenaCoarsenPolicy.reservedSlotsForPool(EvictionPoolKind.VOXEL_QUADS, voxelQuadAllocator.capacity());
+    }
+
     private int allocatePoolWithEviction(
             EvictionPoolKind poolKind,
             int requestedCount,
@@ -1227,10 +1247,12 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int pinnedCount,
             int incomingLod,
             Predicate<SectionKey> inFrustumFn,
-            ToIntFunction<SectionKey> chebyshevDistFn
+            ToIntFunction<SectionKey> chebyshevDistFn,
+            boolean allowCoarsenReserve
     ) {
-        int offset = tryAllocateFromPool(poolKind, requestedCount);
         int poolCap = poolCapacity(poolKind);
+        int reservedSlots = allowCoarsenReserve ? 0 : VmaArenaCoarsenPolicy.reservedSlotsForPool(poolKind, poolCap);
+        int offset = tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
         if (offset >= 0 || requestedCount > poolCap) {
             return offset;
         }
@@ -1243,7 +1265,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     inFrustumFn != null ? (sx, sy, sz) -> inFrustumFn.test(new SectionKey(sx, sy, sz)) : null,
                     chebyshevDistFn != null ? (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new SectionKey(sx, sy, sz)) : null);
             if (stripped > 0) {
-                offset = tryAllocateFromPool(poolKind, requestedCount);
+                offset = tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
                 if (offset >= 0) {
                     return offset;
                 }
@@ -1252,17 +1274,18 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
         IntUnaryOperator contributionFn = contributionFnForPool(poolKind);
         int neededSlab = neededSlabForPool(poolKind, requestedCount);
-        // If tryAllocateFromPool failed despite poolFreeSlots >= neededSlab, free space is fragmented;
+        int effectiveFree = Math.max(0, poolFreeSlots(poolKind) - reservedSlots);
+        // If allocation failed despite effectiveFree >= neededSlab, free space is fragmented;
         // gather up to 4x neededSlab (capped at poolCap) for quad pools so adjacent buddies can coalesce,
         // falling back to neededSlab when fewer cold quads exist (preserving 180f cold protection).
         int targetGather = neededSlab > 1 ? Math.min(poolCap, neededSlab * 4) : neededSlab;
-        int deficit = Math.max(targetGather, neededSlab - poolFreeSlots(poolKind));
+        int deficit = Math.max(targetGather, neededSlab - effectiveFree);
         int picked = tracker.selectClockEvictionSlots(
                 contributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
                 currentFrameIndex, HOT_SECTION_PROTECTION_FRAMES,
                 deficit, inFrustumFn, chebyshevDistFn, clockVictimScratch);
         if (picked <= 0 && targetGather > neededSlab) {
-            deficit = Math.max(neededSlab, neededSlab - poolFreeSlots(poolKind));
+            deficit = Math.max(neededSlab, neededSlab - effectiveFree);
             picked = tracker.selectClockEvictionSlots(
                     contributionFn, protectedKey, pinnedNodeKeys, pinnedCount, incomingLod,
                     currentFrameIndex, HOT_SECTION_PROTECTION_FRAMES,
@@ -1277,13 +1300,13 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     diagLod0PressureEvictions++;
                 }
                 if (mergedSpan >= neededSlab) {
-                    offset = tryAllocateFromPool(poolKind, requestedCount);
+                    offset = tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
                     if (offset >= 0) {
                         return offset;
                     }
                 }
             }
-            offset = tryAllocateFromPool(poolKind, requestedCount);
+            offset = tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
             if (offset >= 0) {
                 return offset;
             }
@@ -1351,10 +1374,21 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                         diagLod0PressureEvictions++;
                     }
                 }
-                return tryAllocateFromPool(poolKind, requestedCount);
+                return tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
             }
         }
         return -1;
+    }
+
+    private int tryAllocateWithinReserve(EvictionPoolKind kind, int req, int reservedSlots) {
+        if (req <= 0 && (kind == EvictionPoolKind.VOXEL_QUADS || kind == EvictionPoolKind.GENERAL_QUADS)) {
+            return 0;
+        }
+        int consume = neededSlabForPool(kind, req);
+        if (reservedSlots > 0 && poolFreeSlots(kind) - consume < reservedSlots) {
+            return -1;
+        }
+        return tryAllocateFromPool(kind, req);
     }
 
     /** Evicts farthest/coarsest victims via N+3 deferred free when admission is paused at {@code >= 85%}. */

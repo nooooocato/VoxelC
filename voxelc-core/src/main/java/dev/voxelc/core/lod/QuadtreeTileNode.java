@@ -12,6 +12,7 @@ public final class QuadtreeTileNode {
         UNLOADED,
         RESIDENT_SUPER,
         RESIDENT_LOD1,
+        COARSEN_DRAINING,
         EMPTY,
         SPLIT
     }
@@ -37,6 +38,7 @@ public final class QuadtreeTileNode {
     public boolean needsStream1Rehydrate;
     public boolean needsSuperNodeRefresh;
     public boolean zoomBoosted;
+    public long coarsenDrainReadyFrame = -1L;
     public short minWorldY = -64;
     public short maxWorldY = 320;
 

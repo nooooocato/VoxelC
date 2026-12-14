@@ -391,7 +391,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         lastPendingNearTileCount = countPendingNearTiles(camX, camZ, r1 * r1, clampedMaxLod, diskCache)
                 + countPendingOverdueLod1Coarsens(
-                        camX, camZ, camCx, camCz, liveRdChunks, r1, clampedMaxLod,
+                        camX, camZ, r1, clampedMaxLod,
                         liveChunkPredicate, diskCache, activeZoom);
         nearPendingWork = lastPendingNearTileCount > 0;
         lastObservedSuperNodeEvictionVersion = arena.superNodeEvictionVersion();
@@ -799,9 +799,6 @@ public final class RadialHorizonQuadtreeStreamer {
     private int countPendingOverdueLod1Coarsens(
             double camX,
             double camZ,
-            int camCx,
-            int camCz,
-            int liveRdChunks,
             double r1,
             int maxActiveLod,
             LiveChunkLoadedPredicate liveChunkPredicate,
@@ -815,7 +812,7 @@ public final class RadialHorizonQuadtreeStreamer {
             QuadtreeTileNode root = activeRoots.valueAt(i);
             if (root != null) {
                 pending += countOverdueLod1Subtree(
-                        root, camX, camZ, camCx, camCz, liveRdChunks, r1, maxActiveLod,
+                        root, camX, camZ, r1, maxActiveLod,
                         liveChunkPredicate, diskCache, activeZoom);
             }
         }
@@ -826,9 +823,6 @@ public final class RadialHorizonQuadtreeStreamer {
             QuadtreeTileNode tile,
             double camX,
             double camZ,
-            int camCx,
-            int camCz,
-            int liveRdChunks,
             double r1,
             int maxActiveLod,
             LiveChunkLoadedPredicate liveChunkPredicate,
@@ -841,7 +835,7 @@ public final class RadialHorizonQuadtreeStreamer {
             int sum = 0;
             for (QuadtreeTileNode c : tile.children) {
                 sum += countOverdueLod1Subtree(
-                        c, camX, camZ, camCx, camCz, liveRdChunks, r1, maxActiveLod,
+                        c, camX, camZ, r1, maxActiveLod,
                         liveChunkPredicate, diskCache, activeZoom);
             }
             return sum;
@@ -865,27 +859,11 @@ public final class RadialHorizonQuadtreeStreamer {
                 && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
             return 1;
         }
-        if (diskCache.isPageRollupPending(tile.pageX, tile.pageZ)) {
-            return 1;
-        }
-        if (diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1)
-                && isPageOutsideRdPlus2(tile.pageX, tile.pageZ, camCx, camCz, liveRdChunks)) {
+        if (diskCache.isPageRollupPending(tile.pageX, tile.pageZ)
+                || diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1)) {
             return 1;
         }
         return 0;
-    }
-
-    private static boolean isPageOutsideRdPlus2(int pageX, int pageZ, int camCx, int camCz, int liveRd) {
-        if (liveRd < 0) {
-            return false;
-        }
-        int minCx = pageX << 4;
-        int maxCx = minCx + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
-        int minCz = pageZ << 4;
-        int maxCz = minCz + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
-        int dx = camCx < minCx ? (minCx - camCx) : (camCx > maxCx ? (camCx - maxCx) : 0);
-        int dz = camCz < minCz ? (minCz - camCz) : (camCz > maxCz ? (camCz - maxCz) : 0);
-        return Math.max(dx, dz) > (liveRd + 2);
     }
 
     private void syncKnownPages(VclodRegionDiskCache diskCache) {

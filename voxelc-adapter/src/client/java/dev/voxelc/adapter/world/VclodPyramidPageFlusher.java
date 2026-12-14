@@ -502,6 +502,38 @@ final class VclodPyramidPageFlusher {
         }
     }
 
+    private boolean isDirtyQuadrantsOutsideRdPlus2(PyramidPageRecord page) {
+        int liveRd = this.liveRenderDistanceChunks;
+        if (liveRd < 0) {
+            return false;
+        }
+        int camCx = this.camChunkX;
+        int camCz = this.camChunkZ;
+        synchronized (page.stateLock) {
+            int mask = page.dirtyQuadrantMask;
+            if (mask == 0) {
+                return isPageQuiescentOutsideRdPlus2(page.pageX, page.pageZ);
+            }
+            for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+                if ((mask & (1 << q)) == 0) {
+                    continue;
+                }
+                int rx = (page.pageX << 1) + (q & 1);
+                int rz = (page.pageZ << 1) + ((q >>> 1) & 1);
+                int minCx = rx << VclodRegionDiskCache.REGION_SHIFT;
+                int maxCx = minCx + VclodRegionDiskCache.REGION_SIZE_CHUNKS - 1;
+                int minCz = rz << VclodRegionDiskCache.REGION_SHIFT;
+                int maxCz = minCz + VclodRegionDiskCache.REGION_SIZE_CHUNKS - 1;
+                int dx = camCx < minCx ? (minCx - camCx) : (camCx > maxCx ? (camCx - maxCx) : 0);
+                int dz = camCz < minCz ? (minCz - camCz) : (camCz > maxCz ? (camCz - maxCz) : 0);
+                if (Math.max(dx, dz) <= (liveRd + 2)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
     private boolean isPageQuiescentOutsideRdPlus2(int pageX, int pageZ) {
         int liveRd = this.liveRenderDistanceChunks;
         if (liveRd < 0) {
@@ -576,12 +608,20 @@ final class VclodPyramidPageFlusher {
         boolean warmAsyncSettled = asyncPartialQuietSettleNanos > 0L
                 && latestDirtyNanos != Long.MIN_VALUE
                 && (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
-        boolean quiescentOutsideRd = isPageQuiescentOutsideRdPlus2(page.pageX, page.pageZ)
+        boolean dirtyOutsideRd = isDirtyQuadrantsOutsideRdPlus2(page);
+        boolean quiescentOutsideRd = dirtyOutsideRd
                 && partialSettled
                 && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmAsyncSettled);
+        // When a page touches RD+2 (up to 256m wide, spanning past R1 at RD 8..16) and has received
+        // zero new writes for 2x quiet-settle (3.0s in async flight), flush once instead of holding
+        // outer LOD 1 quadrants hostage against coarsening for 60 seconds.
+        boolean inRdAsyncQuietSettled = asyncPartialQuietSettleNanos > 0L
+                && liveRenderDistanceChunks >= 0
+                && latestDirtyNanos != Long.MIN_VALUE
+                && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 2L);
         boolean ageDue = earliestDirtyNanos != Long.MAX_VALUE && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
         boolean sizeDue = liveRenderDistanceChunks < 0 && totalDirtyBytes >= flushThresholdBytes;
-        return quiescentOutsideRd || ageDue || sizeDue;
+        return quiescentOutsideRd || inRdAsyncQuietSettled || ageDue || sizeDue;
     }
 
     private boolean writeSnapshotToStore(

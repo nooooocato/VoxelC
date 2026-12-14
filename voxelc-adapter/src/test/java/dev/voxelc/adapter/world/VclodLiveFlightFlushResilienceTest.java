@@ -237,4 +237,25 @@ final class VclodLiveFlightFlushResilienceTest {
                     "Warm small delta outside RD+2 must flush after quiet settle instead of blocking coarsening 60s");
         }
     }
+
+    @Test
+    void asyncDirtyOuterQuadrantOnPageTouchingRdPlus2FlushesAtQuadrantGranularity(@TempDir Path tempDir)
+            throws Exception {
+        long t0 = 1_000_000_000L;
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir)) {
+            // Camera at (-6, -9) with RD=8 -> page (0,0) corner (0,0) is 9 <= 10 (inside RD+2),
+            // while dirty outer quadrant (0,1) [cz=8..15] is 17 > 10 (outside RD+2)!
+            cache.updateCameraBounds(-6, -9, 8);
+            cache.putEntry(smallLod1Entry(2, 4, 14), t0);
+            assertTrue(cache.hasDirtyRegionInPage(0, 0));
+
+            cache.scheduleDueFlushesAsync(t0 + 2_000_000_000L);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (cache.hasDirtyRegionInPage(0, 0) && System.nanoTime() < deadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(cache.hasDirtyRegionInPage(0, 0),
+                    "Outer dirty quadrant (0,1) must flush even when sibling clean quadrant (0,0) touches RD+2");
+        }
+    }
 }

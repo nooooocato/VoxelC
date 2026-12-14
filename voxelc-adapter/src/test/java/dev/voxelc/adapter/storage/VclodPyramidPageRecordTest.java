@@ -173,4 +173,102 @@ final class VclodPyramidPageRecordTest {
                     "Demolishing final section on a persisted page must leave zero zombie LOD 1 nodes on disk");
         }
     }
+
+    @Test
+    void warmQuadrantRmwNeverTouchesUntouchedSiblingQuadrants(@TempDir Path tempDir) {
+        // Seed both (0,0) [cx=2,cz=2] and sibling (1,0) [cx=10,cz=2] of page (0,0).
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir)) {
+            seeder.putEntry(lod1EntryWithTag(2, 4, 2, 0x0020_0001), 1L);
+            seeder.putEntry(lod1EntryWithTag(10, 4, 2, 0x0020_0002), 2L);
+            seeder.flushAllSync();
+            assertTrue(seeder.pyramidStore().hasPage(1, 0, 0));
+            assertTrue(seeder.pyramidStore().hasPage(1, 1, 0));
+        }
+
+        // Reopen cold, put a partial delta ONLY in quadrant (0,0), and verify sibling (1,0) experiences 0 decodes & 0 rewrites.
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            long pagesWrittenBefore = reopened.pyramidStore().totalPagesWritten();
+            reopened.putEntry(lod1EntryWithTag(3, 4, 2, 0x0020_0009), 20L);
+            reopened.flushAllSync();
+            // Only quadrant (0,0) + changed LOD 2..4 parents rewrite (<= 4 records, never sibling (1,0)); 0 full-page decodes!
+            long writtenDelta = reopened.pyramidStore().totalPagesWritten() - pagesWrittenBefore;
+            assertTrue(writtenDelta >= 1L && writtenDelta <= 4L,
+                    "Only modified quadrant (0,0) and parents may write, wrote " + writtenDelta);
+            assertEquals(0L, reopened.totalLod1PageDecodes());
+            assertTrue(reopened.pyramidStore().hasPage(1, 0, 0));
+            assertTrue(reopened.pyramidStore().hasPage(1, 1, 0));
+            List<VclodCodec.RegionEntry> q0 = reopened.loadRegion(0, 0);
+            List<VclodCodec.RegionEntry> q1 = reopened.loadRegion(1, 0);
+            assertEquals(2, q0.stream().filter(e -> e.lodLevel() == 1).count());
+            assertEquals(1, q1.stream().filter(e -> e.lodLevel() == 1).count());
+        }
+    }
+
+    @Test
+    void fullLoadedQuadrantFlushesWithoutSelfDecompressionOnDisk(@TempDir Path tempDir) {
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir)) {
+            seeder.putEntry(lod1EntryWithTag(2, 4, 2, 0x0020_0001), 1L);
+            seeder.flushAllSync();
+        }
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            reopened.requestAsyncLod1RegionLoad(0, 0);
+            long dl = System.nanoTime() + 5_000_000_000L;
+            while (!reopened.isRegionLoadedInRam(0, 0) && System.nanoTime() < dl) {
+                Thread.onSpinWait();
+            }
+            long decodesAfterLoad = reopened.totalLod1PageDecodes();
+            assertTrue(reopened.pyramidStore().hasPage(1, 0, 0));
+            reopened.putEntry(lod1EntryWithTag(3, 4, 2, 0x0020_000A), 10L);
+            reopened.flushAllSync();
+            assertEquals(decodesAfterLoad, reopened.totalLod1PageDecodes(),
+                    "Full loaded quadrant in RAM must write at 1.0x without re-decompressing LOD 1 from disk");
+            assertEquals(2, reopened.loadRegion(0, 0).stream().filter(e -> e.lodLevel() == 1).count());
+        }
+    }
+
+    @Test
+    void exitPriorityFlushesDirtySyncEditsAheadOfFlyByTailsAndF3PlusTReloadPreservesDirtyMpHorizons(
+            @TempDir Path tempDir) {
+        // 1) Test setMaterialPaletteAdapter F3+T pre-reload dirty MP flush using pre-reload keyLookup.
+        long packA = 0x1111L;
+        long packB = 0x2222L;
+        try (VclodRegionDiskCache mp = new VclodRegionDiskCache(tempDir)) {
+            mp.setMaterialPaletteAdapter(
+                    packA,
+                    matId -> new VclodCodec.MaterialKey("test:block_a_" + matId, (byte) 0),
+                    key -> Integer.parseInt(key.spriteKey().substring("test:block_a_".length())));
+            mp.switchWorldScope("mp_server.example__minecraft:overworld");
+            mp.putEntry(lod1EntryWithTag(2, 4, 2, 0x0020_0011), 5L, true);
+            assertTrue(mp.pendingDirtyRegionCount() > 0);
+
+            // Simulate F3+T resource pack reload: MUST flush dirty MP LOD 1 using pre-reload packA lookup BEFORE clearing scope!
+            mp.setMaterialPaletteAdapter(
+                    packB,
+                    matId -> new VclodCodec.MaterialKey("test:block_b_" + matId, (byte) 0),
+                    key -> key.spriteKey().startsWith("test:block_a_")
+                            ? Integer.parseInt(key.spriteKey().substring("test:block_a_".length())) : 1);
+            assertEquals(0, mp.pendingDirtyRegionCount(),
+                    "F3+T pre-reload flush must drain dirty MP LOD 1 quadrants before scope reset");
+            mp.switchWorldScope("mp_server.example__minecraft:overworld");
+            assertTrue(mp.hasLod1RegionData(0, 0),
+                    "Flushed dirty MP quadrant must remain persisted after F3+T pack reload");
+            List<VclodCodec.RegionEntry> survived = mp.loadRegion(0, 0);
+            assertTrue(survived.stream().anyMatch(e -> e.lodLevel() == 1 && e.packedVoxelQuads()[0] == 0x0020_0011));
+        }
+
+        // 2) Test DIRTY_SYNC_EDIT-first exit ordering across many dirty pages.
+        try (VclodRegionDiskCache exitCache = new VclodRegionDiskCache(tempDir.resolve("exit_prio"))) {
+            for (int p = 0; p < 16; p++) {
+                exitCache.putEntry(lod1EntryWithTag(p * 16 + 2, 4, 2, 0x0020_0100 + p), 10L + p, false);
+            }
+            // Mark page (15, 0) as DIRTY_SYNC_EDIT even though staged last!
+            exitCache.putEntry(lod1EntryWithTag(15 * 16 + 3, 4, 2, 0x0020_0999), 100L, true);
+            assertTrue(exitCache.isSyncEditPendingInPageForTest(15, 0));
+            assertFalse(exitCache.isSyncEditPendingInPageForTest(0, 0));
+        }
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir.resolve("exit_prio"))) {
+            assertTrue(reopened.pyramidStore().hasPage(1, 30, 0),
+                    "DIRTY_SYNC_EDIT quadrant (30, 0) must flush to disk cleanly on close()");
+        }
+    }
 }

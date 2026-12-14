@@ -82,8 +82,8 @@ final class VclodMmapQuiescenceTest {
     void enforcesRadiusBudgetHardDropGeometryEpochAndSoftServeStaleAcrossReopen(@TempDir Path tempDir) throws Exception {
         // 1. Write valid page at (0,0) and stale-optical page at (1,0), plus verify >256c LOD 1 budget rejection.
         try (VclodPyramidDiskStore writer = new VclodPyramidDiskStore(tempDir, 256 * 1024L, 1, 0xAAAAL)) {
-            assertEquals(0, writer.writePage(1, 20, 0, 0, 0, samplePageNodes(20, 0), VclodCodec.IDENTITY_KEY_LOOKUP),
-                    "LOD 1 page at chunk 328 (> 256c) must be rejected by disk budget");
+            assertEquals(0, writer.writePage(1, 40, 0, 0, 0, samplePageNodes(20, 0), VclodCodec.IDENTITY_KEY_LOOKUP),
+                    "LOD 1 quadrant at chunk 324 (> 256c) must be rejected by disk budget");
             assertTrue(writer.writePageWithPolicy(1, 0, 0, 0, 0, samplePageNodes(0, 0),
                     VclodCodec.IDENTITY_KEY_LOOKUP, 1, 0xAAAAL) > 0);
             assertTrue(writer.writePageWithPolicy(1, 1, 0, 0, 0, samplePageNodes(1, 0),
@@ -165,7 +165,7 @@ final class VclodMmapQuiescenceTest {
                 remountDir, 128L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 777L)) {
             assertTrue(s2.hasPage(1, 0, 0), "Existing pack_0001.vclod5 page must survive remount");
             for (int i = 1; i <= 120; i++) {
-                assertTrue(s2.writePage(1, i, 0, i * 16, 0, samplePageNodes(i, 0), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
+                assertTrue(s2.writePage(1, i, 0, i * 8, 0, samplePageNodes(i, 0), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
             }
             assertTrue(s2.hasPage(1, 0, 0), "Higher segment rollover must never overwrite pack_0001.vclod5");
         }

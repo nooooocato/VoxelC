@@ -218,6 +218,18 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     ) {
         VclodCodec.MaterialKeyLookup nextLookup = keyLookup != null ? keyLookup : VclodCodec.IDENTITY_KEY_LOOKUP;
         VclodCodec.MaterialIdResolver nextResolver = idResolver != null ? idResolver : VclodCodec.IDENTITY_ID_RESOLVER;
+        boolean needsPreReloadFlush;
+        synchronized (scopeAdminLock) {
+            needsPreReloadFlush = this.resourcePackHash != resourcePackHash && !closing.get();
+        }
+        if (needsPreReloadFlush) {
+            ioWorker.drainPendingSync();
+            for (VclodRegionScopeState s : scopesById.values()) {
+                for (PyramidPageRecord page : s.dirtyPages.values()) {
+                    pageFlusher.flushPageSync(s, page, true, true);
+                }
+            }
+        }
         synchronized (scopeAdminLock) {
             boolean hashChanged = this.resourcePackHash != resourcePackHash;
             this.resourcePackHash = resourcePackHash;
@@ -469,17 +481,18 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         int sx = PackedNodeKey.originSectionX(parentNodeKey);
         int sz = PackedNodeKey.originSectionZ(parentNodeKey);
         VclodPyramidDiskStore store = this.activeScope.pyramidStore;
+        int rx = sx >> REGION_SHIFT;
+        int rz = sz >> REGION_SHIFT;
         if (store != null) {
             int px = VclodV5Codec.pageCoordFromChunk(sx);
             int pz = VclodV5Codec.pageCoordFromChunk(sz);
             for (int lod = Math.max(1, desiredTargetLod); lod < fallbackLod; lod++) {
-                if (store.hasPage(lod, px, pz)) {
+                boolean has = lod == 1 ? store.hasPage(1, rx, rz) : store.hasPage(lod, px, pz);
+                if (has) {
                     return lod;
                 }
             }
         }
-        int rx = sx >> REGION_SHIFT;
-        int rz = sz >> REGION_SHIFT;
         if (hasRegionData(rx, rz)) {
             return Math.max(1, desiredTargetLod);
         }
@@ -507,6 +520,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
 
     /** Stages a raw {@link VclodCodec.RegionEntry} into write-behind coalescing RAM (0 disk I/O). */
     public void putEntry(VclodCodec.RegionEntry entry, long nowNanos) {
+        putEntry(entry, nowNanos, false);
+    }
+
+    /** Stages a raw {@link VclodCodec.RegionEntry}, tagging {@code syncEdit} for exit flush ordering. */
+    public void putEntry(VclodCodec.RegionEntry entry, long nowNanos, boolean syncEdit) {
         Objects.requireNonNull(entry, "entry");
         int sx = PackedNodeKey.nx(entry.sectionKey());
         int sz = PackedNodeKey.nz(entry.sectionKey());
@@ -522,7 +540,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         PyramidPageRecord page = scope.getOrCreatePage(pageX, pageZ);
         boolean hadPageBefore = page.hasAnyPersistedPage() || page.ramQuadrantMask != 0;
         totalBytesGenerated.addAndGet(Math.max(0, entry.rawByteEstimate()));
-        page.putEntry(qIdx, colKey, subKey, entry, nowNanos);
+        page.putEntry(qIdx, colKey, subKey, entry, nowNanos, syncEdit);
         scope.dirtyPages.put(page.pageCoordKey, page);
         if (!hadPageBefore) {
             pyramidDataGeneration.incrementAndGet();
@@ -1109,6 +1127,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return countNonBackpressureDirtyQuadrants(activeScope);
     }
 
+    boolean isSyncEditPendingInPageForTest(int pageX, int pageZ) {
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        return page != null && page.hasSyncEdit;
+    }
+
     public int retainedScopeCount() { return scopesById.size(); }
 
     public int retainedRamRegionCount() {
@@ -1144,7 +1167,12 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {
-            for (PyramidPageRecord page : scope.dirtyPages.values()) {
+            List<PyramidPageRecord> prioritized = new ArrayList<>(scope.dirtyPages.values());
+            prioritized.sort((a, b) -> {
+                int syncCmp = Boolean.compare(b.hasSyncEdit, a.hasSyncEdit);
+                return syncCmp != 0 ? syncCmp : Long.compare(a.earliestDirtyNanos(), b.earliestDirtyNanos());
+            });
+            for (PyramidPageRecord page : prioritized) {
                 if (System.nanoTime() >= flushDeadlineNs) {
                     droppedTail += page.dirtyQuadrantCount();
                     continue;

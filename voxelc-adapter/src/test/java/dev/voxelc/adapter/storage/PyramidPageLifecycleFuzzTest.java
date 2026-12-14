@@ -261,6 +261,8 @@ final class PyramidPageLifecycleFuzzTest {
                         for (int qx = 0; qx < 2; qx++) {
                             int rx = (px << 1) + qx;
                             int rz = (pz << 1) + qz;
+                            assertTrue(reopened.pyramidStore().hasPage(1, rx, rz),
+                                    "Persisted LOD 1 must be keyed per 128 m quadrant (1," + rx + "," + rz + ")");
                             List<VclodCodec.RegionEntry> entries = reopened.loadRegion(rx, rz);
                             for (VclodCodec.RegionEntry e : entries) {
                                 if ((e.lodLevel() & 0xFF) == 1) {

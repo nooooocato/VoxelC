@@ -7,6 +7,7 @@ import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.PyramidPageRecord.QuadrantData;
 import dev.voxelc.core.lod.PyramidPageRecord.SectionLodKey;
 import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodQuadrantFraming;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -24,8 +25,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Lock-free concurrent decoder for {@code pyramid_v5} pages into {@link PyramidPageRecord} and
  * {@link VclodSuperNodePageCache}, backed by per-thread off-heap {@link VclodPyramidDiskStore.ReaderScratch}.
  *
- * <p>Decodes {@code (1, pageX, pageZ)} atomically at page granularity once into all 4 quadrants
- * without sibling locking races or duplicate disk reads.
+ * <p>Decodes {@code 128 m} {@code (1, rx, rz)} {@code LOD 1} quadrants independently without sibling
+ * write amplification, and slices {@code 256 m} {@code LOD 2..4} super-node pages atomically.
  */
 final class VclodPyramidPageDecoder {
 
@@ -92,13 +93,23 @@ final class VclodPyramidPageDecoder {
         Map<Long, PyramidPageRecord> dirtyReloads = mergeIntoLoadedRegions ? new LinkedHashMap<>() : null;
         for (long pk : pageKeys) {
             int lod = VclodV5Codec.unpackLodLevel(pk);
-            int px = VclodV5Codec.unpackPageX(pk);
-            int pz = VclodV5Codec.unpackPageZ(pk);
+            int ux = VclodV5Codec.unpackPageX(pk);
+            int uz = VclodV5Codec.unpackPageZ(pk);
+            int px = VclodQuadrantFraming.pageXFromUnitKey(pk);
+            int pz = VclodQuadrantFraming.pageZFromUnitKey(pk);
             PyramidPageRecord page = scope.getOrCreatePage(px, pz);
-            if (!page.hasPersistedLod(lod)) {
-                anyChanged = true;
+            if (lod == 1) {
+                int qIdx = PyramidPageRecord.quadrantIndex(ux, uz);
+                if (!page.hasPersistedLod(1) || !page.hasPersistedQuadrant(qIdx)) {
+                    anyChanged = true;
+                }
+                page.recordPersistedQuadrant(1, qIdx);
+            } else {
+                if (!page.hasPersistedLod(lod)) {
+                    anyChanged = true;
+                }
+                page.recordPersistedLodBit(lod);
             }
-            page.recordPersistedLodBit(lod);
             if (mergeIntoLoadedRegions) {
                 if (lod >= 2) {
                     scope.superNodePages.remove(pk);
@@ -193,6 +204,20 @@ final class VclodPyramidPageDecoder {
         }
     }
 
+    /** Reads all existing {@code LOD 1} entries across the 4 {@code 128 m} quadrants of {@code (pageX, pageZ)}. */
+    List<VclodV5Codec.PageNodeEntry> readExistingLod1NodesForPage(
+            VclodPyramidDiskStore store, VclodRegionScopeState scope, int pageX, int pageZ) {
+        List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+            int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+            if (store.hasPage(1, rx, rz)) {
+                all.addAll(readExistingPageNodesMap(store, scope, 1, rx, rz, 64).values());
+            }
+        }
+        return all;
+    }
+
     /** Direct read-only decode of a single {@code 8×8} region for explicit {@link VclodRegionDiskCache#loadRegion}. */
     List<VclodCodec.RegionEntry> readRegionEntriesDirect(VclodRegionScopeState scope, int regionX, int regionZ) {
         if (closing.get() || scope == null) {
@@ -205,8 +230,21 @@ final class VclodPyramidPageDecoder {
         int pageX = regionX >> 1;
         int pageZ = regionZ >> 1;
         PyramidPageRecord temp = new PyramidPageRecord(pageX, pageZ, VclodRegionDiskCache.packRegionKey(pageX, pageZ));
-        loadPageIntoRamLocked(scope, store, temp, true);
-        QuadrantData qd = temp.quadrantForRegion(regionX, regionZ);
+        VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
+        int qIdx = PyramidPageRecord.quadrantIndex(regionX, regionZ);
+        if (store.hasPage(1, regionX, regionZ)
+                && store.loadPageConcurrent(1, regionX, regionZ, scope.idResolver, null, false, scratch)
+                && scratch.outcome().hit()) {
+            importShift0PageScratchIntoQuadrants(temp, scratch.decoded(), 1);
+        }
+        for (int lod = 2; lod <= 4; lod++) {
+            if (store.hasPage(lod, pageX, pageZ)
+                    && store.loadPageConcurrent(lod, pageX, pageZ, scope.idResolver, null, false, scratch)
+                    && scratch.outcome().hit()) {
+                importSuperNodePageScratchIntoQuadrants(temp, scratch.decoded(), lod);
+            }
+        }
+        QuadrantData qd = temp.quadrant(qIdx);
         if (qd.byKey.isEmpty()) {
             return List.of();
         }
@@ -219,12 +257,18 @@ final class VclodPyramidPageDecoder {
             VclodRegionScopeState scope, VclodPyramidDiskStore store, PyramidPageRecord page, boolean fullMultiLod) {
         VclodPyramidDiskStore.ReaderScratch scratch = readerScratch.get();
         int decodedMask = 0;
-        boolean hasLod1Page = store.hasPage(1, page.pageX, page.pageZ);
-        if (hasLod1Page
-                && store.loadPageConcurrent(1, page.pageX, page.pageZ, scope.idResolver, null, false, scratch)
-                && scratch.outcome().hit()) {
-            lod1PageDecodeCount.incrementAndGet();
-            decodedMask |= importShift0PageScratchIntoQuadrants(page, scratch.decoded(), 1);
+        boolean hasAnyLod1Quadrant = false;
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            int rx = VclodQuadrantFraming.quadrantXFromPage(page.pageX, q);
+            int rz = VclodQuadrantFraming.quadrantZFromPage(page.pageZ, q);
+            if (store.hasPage(1, rx, rz)) {
+                hasAnyLod1Quadrant = true;
+                if (store.loadPageConcurrent(1, rx, rz, scope.idResolver, null, false, scratch)
+                        && scratch.outcome().hit()) {
+                    lod1PageDecodeCount.incrementAndGet();
+                    decodedMask |= importShift0PageScratchIntoQuadrants(page, scratch.decoded(), 1);
+                }
+            }
         }
         if (fullMultiLod) {
             for (int lod = 2; lod <= 4; lod++) {
@@ -235,7 +279,7 @@ final class VclodPyramidPageDecoder {
                 }
             }
         }
-        page.finishDiskLoad(fullMultiLod, decodedMask, fullMultiLod || hasLod1Page);
+        page.finishDiskLoad(fullMultiLod, decodedMask, fullMultiLod || hasAnyLod1Quadrant);
     }
 
     private VclodPyramidDiskStore resolveStore(VclodRegionScopeState scope) {

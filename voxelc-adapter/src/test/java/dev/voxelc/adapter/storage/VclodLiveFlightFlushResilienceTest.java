@@ -130,7 +130,7 @@ final class VclodLiveFlightFlushResilienceTest {
         try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
             VclodPyramidDiskStore store = reopened.pyramidStore();
             for (int p = 0; p < 8; p++) {
-                assertTrue(store.hasPage(1, p, 0), "Fast L1-only close() must persist LOD 1 for page " + p);
+                assertTrue(store.hasPage(1, p * 2, 0), "Fast L1-only close() must persist LOD 1 quadrant for page " + p);
             }
             long deadline = System.nanoTime() + 5_000_000_000L;
             boolean allParentsReady = false;

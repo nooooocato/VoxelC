@@ -58,8 +58,8 @@ final class PageGranularityFlushAndHandoverTest {
             assertEquals(1L, cache.totalDiskWrites(),
                     "4 sibling quadrants of the same 256m page must coalesce into 1 physical page flush, not 4");
             VclodPyramidDiskStore store = cache.pyramidStore();
-            assertEquals(4L, store.totalPagesWritten(),
-                    "Single coalesced page flush must write exactly 4 pyramid levels (LOD 1..4), not 16");
+            assertEquals(7L, store.totalPagesWritten(),
+                    "Single coalesced page flush must write 4 (1,rx,rz) LOD 1 quadrants + 3 LOD 2..4 super-node pages");
             assertEquals(store.totalBytesWritten(), store.liveIndexedRecordBytes(),
                     "Fresh coalesced 256m page flush must produce 0 dead bytes (1.0x write amplification)");
         }

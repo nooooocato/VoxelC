@@ -825,7 +825,7 @@ public final class CowSectionStreamDriver {
             VclodCodec.RegionEntry nextEntry = extracted.regionEntry();
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
             if (existing == null || !existing.contentEquals(nextEntry)) {
-                diskCache.putEntry(nextEntry, System.nanoTime());
+                diskCache.putEntry(nextEntry, System.nanoTime(), allowTombstoneOnAir);
             }
         }
     }
@@ -859,7 +859,7 @@ public final class CowSectionStreamDriver {
         if (tombstone != null) {
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
             if (existing == null || !existing.contentEquals(tombstone.regionEntry())) {
-                diskCache.putEntry(tombstone.regionEntry(), System.nanoTime());
+                diskCache.putEntry(tombstone.regionEntry(), System.nanoTime(), true);
             }
         }
     }

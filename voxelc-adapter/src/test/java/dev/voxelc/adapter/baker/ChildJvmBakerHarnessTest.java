@@ -119,11 +119,11 @@ final class ChildJvmBakerHarnessTest {
                 assertTrue(adopted.adoptedPages() >= 4, "Expected LOD 1..4 pages adopted from r.1.0.vclod-inbox");
                 assertEquals(0, adopted.rejectedFiles());
 
-                // Chunk (32, 0) maps to 256 m page (2, 0) across LOD 1..4:
+                // Chunk (32, 0) maps to 128 m LOD 1 quadrant (rx=4, rz=0) and 256 m LOD 2..4 page (2, 0):
                 VclodCodec.MaterialIdResolver testResolver = key -> (key == null || key.spriteKey().isEmpty())
                         ? 0 : (1 + (Math.abs(key.spriteKey().hashCode()) % 4000));
                 VclodPyramidDiskStore.PageLoadOutcome lod1 = store.loadPageIntoOffHeapScratch(
-                        1, 2, 0, testResolver, null);
+                        1, 4, 0, testResolver, null);
                 assertTrue(lod1.hit() && lod1.voxelQuadBytes() > 0 && lod1.generalQuadBytes() > 0,
                         "Adopted LOD 1 page must carry both Stream-0 quads and MacroCard16 Stream-1 proxies");
                 VclodPyramidDiskStore.PageLoadOutcome lod3 = store.loadPageIntoOffHeapScratch(
@@ -299,6 +299,8 @@ final class ChildJvmBakerHarnessTest {
             assertTrue(count > 0, "Horizon streamer must receive non-empty pre-baked entries");
             assertTrue(entries.get(0).packedVoxelQuads().length >= 2,
                     "Pre-baked entry must carry real Stream-0 voxel quads");
+            assertTrue(coldCache.pyramidStore().hasPage(1, 4, 0),
+                    "Headless baker & inbox adopter must key LOD 1 per 128 m (1, rx=4, rz=0) quadrant");
             assertEquals(0L, coldCache.pyramidStore().totalPagesSoftServedStale(),
                     "Matching opticalPolicyHash must serve VALID pages, never STALE");
         }

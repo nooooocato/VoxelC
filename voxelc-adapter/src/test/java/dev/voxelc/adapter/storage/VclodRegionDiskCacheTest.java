@@ -965,9 +965,10 @@ final class VclodRegionDiskCacheTest {
                     while (running.get() && failure.get() == null) {
                         int px = (iter + readerIdx) % pageCount;
                         int lod = 1 + (iter % 4);
+                        int ux = lod == 1 ? (px * 2) : px;
                         try {
                             boolean ok = store.loadPageConcurrent(
-                                    lod, px, 0, VclodCodec.IDENTITY_ID_RESOLVER, null, false, scratch);
+                                    lod, ux, 0, VclodCodec.IDENTITY_ID_RESOLVER, null, false, scratch);
                             totalReads.incrementAndGet();
                             if (ok) {
                                 if (!scratch.outcome().hit() || scratch.decoded().decodedEntryCount() <= 0) {

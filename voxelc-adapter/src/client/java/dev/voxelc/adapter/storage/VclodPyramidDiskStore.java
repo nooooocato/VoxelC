@@ -1,7 +1,9 @@
 package dev.voxelc.adapter.storage;
 
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodQuadrantFraming;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -504,7 +506,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 nodes, keyLookup, expectedGeometryEpoch, expectedOpticalPolicyHash);
     }
 
-    /** Fast world-exit write persisting only {@code LOD 1} unconditionally (deferring {@code LOD 2..4} rollup). */
+    /** Fast world-exit write persisting only {@code LOD 1} keyed per {@code 128 m (1, rx, rz)} quadrant. */
     public int writeLod1OnlyUnbounded(
             int pageX,
             int pageZ,
@@ -513,7 +515,26 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         if (lod1Nodes == null || lod1Nodes.isEmpty()) {
             return 0;
         }
-        return writePageUnbounded(1, pageX, pageZ, lod1Nodes, keyLookup);
+        List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(lod1Nodes);
+        int totalComp = 0;
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            if (!byQuad[q].isEmpty()) {
+                int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+                int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+                totalComp += writePageUnbounded(1, rx, rz, byQuad[q], keyLookup);
+            }
+        }
+        return totalComp;
+    }
+
+    /** Persists one single {@code 128 m} {@code (1, regionX, regionZ)} quadrant unconditionally. */
+    public int writeLod1QuadrantUnbounded(
+            int regionX,
+            int regionZ,
+            List<VclodV5Codec.PageNodeEntry> quadrantNodes,
+            VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
+        return writePageUnbounded(
+                1, regionX, regionZ, quadrantNodes != null ? quadrantNodes : List.of(), keyLookup);
     }
 
     private int writePageInternal(
@@ -528,8 +549,8 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             int geometryEpoch,
             long opticalPolicyHash) throws IOException {
         if (enforceRadiusBudget) {
-            int pageCenterChunkX = pageX * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1);
-            int pageCenterChunkZ = pageZ * VclodV5Codec.PAGE_SIZE_CHUNKS + (VclodV5Codec.PAGE_SIZE_CHUNKS >>> 1);
+            int pageCenterChunkX = VclodQuadrantFraming.unitCenterChunk(lodLevel, pageX);
+            int pageCenterChunkZ = VclodQuadrantFraming.unitCenterChunk(lodLevel, pageZ);
             int chebChunks = Math.max(Math.abs(pageCenterChunkX - camChunkX), Math.abs(pageCenterChunkZ - camChunkZ));
             if (!VclodV5Codec.isLodAllowedAtRadiusChunks(lodLevel, chebChunks)) {
                 return 0;
@@ -640,10 +661,17 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         if (closed || lod1Nodes == null || lod1Nodes.isEmpty()) {
             return List.of();
         }
-        List<PreEncodedPage> out = new ArrayList<>(4);
-        PreEncodedPage l1 = preEncodePage(1, pageX, pageZ, lod1Nodes, keyLookup);
-        if (l1 != null) {
-            out.add(l1);
+        List<PreEncodedPage> out = new ArrayList<>(7);
+        List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(lod1Nodes);
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            if (!byQuad[q].isEmpty()) {
+                int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+                int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+                PreEncodedPage l1Quad = preEncodePage(1, rx, rz, byQuad[q], keyLookup);
+                if (l1Quad != null) {
+                    out.add(l1Quad);
+                }
+            }
         }
         List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
         for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
@@ -987,7 +1015,18 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             return 0;
         }
         int levelsWritten = 0;
-        if (writePage(1, pageX, pageZ, camChunkX, camChunkZ, lod1Nodes, keyLookup) > 0) {
+        List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(lod1Nodes);
+        boolean wroteLod1 = false;
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            if (!byQuad[q].isEmpty()) {
+                int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+                int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+                if (writePage(1, rx, rz, camChunkX, camChunkZ, byQuad[q], keyLookup) > 0) {
+                    wroteLod1 = true;
+                }
+            }
+        }
+        if (wroteLod1) {
             levelsWritten++;
         }
         List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
@@ -1019,7 +1058,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             return 0;
         }
         int levelsWritten = 0;
-        if (writePageUnbounded(1, pageX, pageZ, lod1Nodes, keyLookup) > 0) {
+        if (writeLod1OnlyUnbounded(pageX, pageZ, lod1Nodes, keyLookup) > 0) {
             levelsWritten++;
         }
         return levelsWritten + rollupParentsFromLod1Unbounded(pageX, pageZ, lod1Nodes, keyLookup, abortRollup);
@@ -1063,13 +1102,13 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             if (closed || directory.size() == 0) {
                 return new long[0];
             }
-            List<Long> missing = new ArrayList<>();
+            java.util.LinkedHashSet<Long> missing = new java.util.LinkedHashSet<>();
             directory.forEachLive((pageKey, _) -> {
                 if (VclodV5Codec.unpackLodLevel(pageKey) != 1) {
                     return;
                 }
-                int px = VclodV5Codec.unpackPageX(pageKey);
-                int pz = VclodV5Codec.unpackPageZ(pageKey);
+                int px = VclodQuadrantFraming.pageXFromUnitKey(pageKey);
+                int pz = VclodQuadrantFraming.pageZFromUnitKey(pageKey);
                 if (directory.get(VclodV5Codec.packPageKey(2, px, pz)) == null
                         || directory.get(VclodV5Codec.packPageKey(3, px, pz)) == null
                         || directory.get(VclodV5Codec.packPageKey(4, px, pz)) == null) {
@@ -1077,8 +1116,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 }
             });
             long[] out = new long[missing.size()];
-            for (int i = 0; i < out.length; i++) {
-                out[i] = missing.get(i);
+            int idx = 0;
+            for (long k : missing) {
+                out[idx++] = k;
             }
             return out;
         }
@@ -1337,9 +1377,35 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         return loc != null ? loc.compressedLen : 0;
     }
 
-    /** Wait-free check whether {@code (lodLevel, pageX, pageZ)} is indexed in any live mapped segment. */
+    /** Wait-free check whether {@code (lodLevel, coordX, coordZ)} is indexed in any live mapped segment. */
     public boolean hasPage(int lodLevel, int pageX, int pageZ) {
         return directory.get(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ)) != null;
+    }
+
+    /** Wait-free check whether any {@code 128 m} {@code LOD 1} quadrant of {@code 256 m} page {@code (pageX, pageZ)} exists. */
+    public boolean hasAnyLod1QuadrantInPage(int pageX, int pageZ) {
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+            int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+            if (directory.get(VclodV5Codec.packPageKey(1, rx, rz)) != null) {
+                return true;
+            }
+        }
+        return directory.get(VclodV5Codec.packPageKey(1, pageX, pageZ)) != null;
+    }
+
+    /** Wait-free sum of compressed {@code LOD 1} bytes across the 4 quadrants of {@code 256 m} page {@code (pageX, pageZ)}. */
+    public int sumLod1CompressedBytesForPage(int pageX, int pageZ) {
+        int sum = 0;
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+            int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+            PageLocation loc = directory.get(VclodV5Codec.packPageKey(1, rx, rz));
+            if (loc != null) {
+                sum += loc.compressedLen;
+            }
+        }
+        return sum > 0 ? sum : pageCompressedBytes(1, pageX, pageZ);
     }
 
     @Override

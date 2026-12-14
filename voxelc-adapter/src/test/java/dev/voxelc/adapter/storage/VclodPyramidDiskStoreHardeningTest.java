@@ -109,7 +109,8 @@ final class VclodPyramidDiskStoreHardeningTest {
             int levels = store.seedLod1PageAndRollupParentsUnbounded(
                     60, 0, sampleLod1Nodes(60, 0), VclodCodec.IDENTITY_KEY_LOOKUP, () -> false);
             assertEquals(4, levels, "Unbounded live seed must write all 4 LOD levels regardless of distance");
-            for (int lod = 1; lod <= 4; lod++) {
+                assertTrue(store.hasPage(1, 60 * 2, 0), "Expected persisted LOD 1 quadrant (120, 0)");
+            for (int lod = 2; lod <= 4; lod++) {
                 assertTrue(store.hasPage(lod, 60, 0), "Expected persisted LOD " + lod + " at far page (60, 0)");
             }
 
@@ -118,7 +119,7 @@ final class VclodPyramidDiskStoreHardeningTest {
             int abortedLevels = store.seedLod1PageAndRollupParentsUnbounded(
                     61, 0, sampleLod1Nodes(61, 0), VclodCodec.IDENTITY_KEY_LOOKUP, abort::get);
             assertEquals(1, abortedLevels, "Abort signal must stop cleanly after persisting LOD 1");
-            assertTrue(store.hasPage(1, 61, 0));
+            assertTrue(store.hasPage(1, 61 * 2, 0));
             assertFalse(store.hasPage(2, 61, 0));
 
             long[] missing = store.findLod1PagesMissingParentRollup();
@@ -132,14 +133,14 @@ final class VclodPyramidDiskStoreHardeningTest {
         try (VclodPyramidDiskStore store = new VclodPyramidDiskStore(tempDir, 256 * 1024L, 3, 0x9999L)) {
             int compBytes = store.writeLod1OnlyUnbounded(2, -3, sampleLod1Nodes(2, -3), VclodCodec.IDENTITY_KEY_LOOKUP);
             assertTrue(compBytes > 0);
-            assertTrue(store.hasPage(1, 2, -3));
+            assertTrue(store.hasPage(1, 2 * 2, -3 * 2));
             assertFalse(store.hasPage(2, 2, -3));
             assertEquals(0L, store.totalCloseFlushes(), "Flight writes must do 0 fsync before close()");
         }
 
         // Reopen (verifying single-pass remount!) and check missing-parent discovery + no-expand decode.
         try (VclodPyramidDiskStore reopened = new VclodPyramidDiskStore(tempDir, 256 * 1024L, 3, 0x9999L)) {
-            assertTrue(reopened.hasPage(1, 2, -3));
+            assertTrue(reopened.hasPage(1, 2 * 2, -3 * 2));
             long[] missing = reopened.findLod1PagesMissingParentRollup();
             assertEquals(1, missing.length);
             assertEquals(VclodRegionDiskCache.packRegionKey(2, -3), missing[0]);
@@ -147,7 +148,7 @@ final class VclodPyramidDiskStoreHardeningTest {
             AtomicInteger uvCalls = new AtomicInteger();
             VclodPyramidDiskStore.MutablePageLoadOutcome out = new VclodPyramidDiskStore.MutablePageLoadOutcome();
             boolean ok = reopened.loadPageIntoOffHeapScratch(
-                    1, 2, -3, VclodCodec.IDENTITY_ID_RESOLVER,
+                    1, 2 * 2, -3 * 2, VclodCodec.IDENTITY_ID_RESOLVER,
                     (matId, uv4) -> {
                         uvCalls.incrementAndGet();
                         return true;

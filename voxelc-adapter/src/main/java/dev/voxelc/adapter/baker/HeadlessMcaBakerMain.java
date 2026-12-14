@@ -2,8 +2,10 @@ package dev.voxelc.adapter.baker;
 
 import dev.voxelc.core.lod.BakeDictionaryCodec;
 import dev.voxelc.core.lod.McaPureJdkDecoder;
+import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodInboxBatchCodec;
+import dev.voxelc.core.lod.VclodQuadrantFraming;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -344,9 +346,20 @@ public final class HeadlessMcaBakerMain {
             if (currentNodes == null || currentNodes.isEmpty()) {
                 continue;
             }
-            if (VclodV5Codec.isLodAllowedAtRadiusChunks(1, cheb)) {
-                out.add(encodeSingleV5Page(1, pageX, pageZ, currentNodes, keyLookup,
-                        geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor));
+            List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(currentNodes);
+            for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+                if (byQuad[q].isEmpty()) {
+                    continue;
+                }
+                int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+                int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+                int qCenterCx = VclodQuadrantFraming.unitCenterChunk(1, rx);
+                int qCenterCz = VclodQuadrantFraming.unitCenterChunk(1, rz);
+                int qCheb = Math.max(Math.abs(qCenterCx - centerCx), Math.abs(qCenterCz - centerCz));
+                if (VclodV5Codec.isLodAllowedAtRadiusChunks(1, qCheb)) {
+                    out.add(encodeSingleV5Page(1, rx, rz, byQuad[q], keyLookup,
+                            geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor));
+                }
             }
             for (int parentLod = 2; parentLod <= 4; parentLod++) {
                 currentNodes = VclodV5Codec.rollupLodLevel(currentNodes, parentLod);

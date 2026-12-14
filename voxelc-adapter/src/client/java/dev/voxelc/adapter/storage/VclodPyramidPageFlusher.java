@@ -6,6 +6,7 @@ import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.PyramidPageRecord.FlushSnapshot;
 import dev.voxelc.core.lod.PyramidPageRecord.QuadrantData;
 import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodQuadrantFraming;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.io.IOException;
 import java.nio.channels.ClosedByInterruptException;
@@ -141,15 +142,14 @@ final class VclodPyramidPageFlusher {
 
     private boolean rollupMissingParentsForPageOnIoThread(
             VclodRegionScopeState scope, VclodPyramidDiskStore store, PyramidPageRecord page) {
-        if (closing.get() || !store.hasPage(1, page.pageX, page.pageZ)) {
+        if (closing.get() || !store.hasAnyLod1QuadrantInPage(page.pageX, page.pageZ)) {
             return true;
         }
-        Map<Long, VclodV5Codec.PageNodeEntry> existingMap =
-                pageDecoder.readExistingPageNodesMap(store, scope, 1, page.pageX, page.pageZ, 64);
-        if (existingMap.isEmpty()) {
+        List<VclodV5Codec.PageNodeEntry> lod1Nodes =
+                pageDecoder.readExistingLod1NodesForPage(store, scope, page.pageX, page.pageZ);
+        if (lod1Nodes.isEmpty()) {
             return true;
         }
-        List<VclodV5Codec.PageNodeEntry> lod1Nodes = new ArrayList<>(existingMap.values());
         lod1Nodes.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
         try {
             int levelsWritten = store.rollupParentsFromLod1Unbounded(
@@ -311,7 +311,7 @@ final class VclodPyramidPageFlusher {
             return false;
         }
         List<VclodPyramidDiskStore.PreEncodedPage> preEncoded =
-                preEncodeSnapshotEntries(scope, store, page.pageX, page.pageZ, snap);
+                preEncodeSnapshotEntries(scope, store, page, snap);
         if (closing.get()) {
             return false;
         }
@@ -336,19 +336,53 @@ final class VclodPyramidPageFlusher {
     private List<VclodPyramidDiskStore.PreEncodedPage> preEncodeSnapshotEntries(
             VclodRegionScopeState scope,
             VclodPyramidDiskStore store,
-            int pageX,
-            int pageZ,
+            PyramidPageRecord page,
             FlushSnapshot snap) {
+        int pageX = page.pageX;
+        int pageZ = page.pageZ;
         List<VclodV5Codec.PageNodeEntry>[] byLod = partitionSnapshotByLod(snap.entries());
         boolean flushedLod1 = (snap.dirtyLodMask() & (1 << 1)) != 0
                 && byLod[1] != null && !byLod[1].isEmpty();
         if (flushedLod1) {
-            List<VclodV5Codec.PageNodeEntry> mergedLod1 =
-                    mergeWithExistingOnDiskPage(store, scope, 1, pageX, pageZ, byLod[1]);
-            if (mergedLod1.isEmpty()) {
-                return preEncodeEmptyPersistedPages(store, pageX, pageZ, scope.keyLookup);
+            List<VclodV5Codec.PageNodeEntry>[] deltaByQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(byLod[1]);
+            List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(7);
+            @SuppressWarnings("unchecked")
+            List<VclodV5Codec.PageNodeEntry>[] resolvedQuads = new List[PyramidPageRecord.QUADRANT_COUNT];
+            for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+                if ((snap.dirtyQuadrantMask() & (1 << q)) == 0 || deltaByQuad[q].isEmpty()) {
+                    continue;
+                }
+                int rx = VclodQuadrantFraming.quadrantXFromPage(pageX, q);
+                int rz = VclodQuadrantFraming.quadrantZFromPage(pageZ, q);
+                List<VclodV5Codec.PageNodeEntry> qMerged = resolveQuadrantLod1ForFlush(
+                        store, scope, page.quadrant(q), rx, rz, deltaByQuad[q]);
+                resolvedQuads[q] = qMerged;
+                if (qMerged.isEmpty()) {
+                    if (store.hasPage(1, rx, rz)) {
+                        VclodPyramidDiskStore.PreEncodedPage emptyQ =
+                                store.preEncodePage(1, rx, rz, List.of(), scope.keyLookup);
+                        if (emptyQ != null) {
+                            out.add(emptyQ);
+                        }
+                    }
+                } else {
+                    VclodPyramidDiskStore.PreEncodedPage encodedQ =
+                            store.preEncodePage(1, rx, rz, qMerged, scope.keyLookup);
+                    if (encodedQ != null) {
+                        out.add(encodedQ);
+                    }
+                }
             }
-            return store.preEncodeLod1AndRollupParents(pageX, pageZ, mergedLod1, scope.keyLookup, closing::get);
+            if (!closing.get()) {
+                List<VclodV5Codec.PageNodeEntry> pageLod1 = collectAllPageLod1ForRollup(
+                        store, scope, page, resolvedQuads);
+                if (pageLod1.isEmpty()) {
+                    preEncodeEmptySuperNodePages(store, pageX, pageZ, scope.keyLookup, out);
+                } else {
+                    rollUpParentPages(store, pageX, pageZ, pageLod1, scope.keyLookup, out);
+                }
+            }
+            return out;
         }
         List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(3);
         for (int lod = 2; lod <= 4; lod++) {
@@ -364,6 +398,27 @@ final class VclodPyramidPageFlusher {
             }
         }
         return out;
+    }
+
+    private void rollUpParentPages(
+            VclodPyramidDiskStore store, int pageX, int pageZ, List<VclodV5Codec.PageNodeEntry> lod1Nodes,
+            VclodCodec.MaterialKeyLookup keyLookup, List<VclodPyramidDiskStore.PreEncodedPage> out) {
+        List<VclodV5Codec.PageNodeEntry> currentNodes = lod1Nodes;
+        for (int parentLod = 2; parentLod <= 4 && !currentNodes.isEmpty(); parentLod++) {
+            if (closing.get()) {
+                break;
+            }
+            List<VclodV5Codec.PageNodeEntry> parentNodes =
+                    VclodV5Codec.rollupLodLevel(currentNodes, parentLod, closing::get);
+            if (parentNodes.isEmpty() || closing.get()) {
+                break;
+            }
+            VclodPyramidDiskStore.PreEncodedPage enc = store.preEncodePage(parentLod, pageX, pageZ, parentNodes, keyLookup);
+            if (enc != null) {
+                out.add(enc);
+            }
+            currentNodes = parentNodes;
+        }
     }
 
     private void commitPreEncodedPageOnWriter(
@@ -609,7 +664,7 @@ final class VclodPyramidPageFlusher {
             return 0L;
         }
         long resolved = Math.max(
-                store.pageCompressedBytes(1, page.pageX, page.pageZ),
+                store.sumLod1CompressedBytesForPage(page.pageX, page.pageZ),
                 store.pageCompressedBytes(2, page.pageX, page.pageZ));
         if (resolved > 0L) {
             for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
@@ -696,15 +751,35 @@ final class VclodPyramidPageFlusher {
             boolean flushedLod1 = (snap.dirtyLodMask() & (1 << 1)) != 0
                     && byLod[1] != null && !byLod[1].isEmpty();
             if (flushedLod1) {
-                List<VclodV5Codec.PageNodeEntry> mergedLod1 =
-                        mergeWithExistingOnDiskPage(store, scope, 1, page.pageX, page.pageZ, byLod[1]);
-                if (mergedLod1.isEmpty()) {
-                    clearEmptyPersistedPagesSync(store, page.pageX, page.pageZ, scope.keyLookup, lod1OnlyExitMode);
-                } else if (lod1OnlyExitMode) {
-                    store.writeLod1OnlyUnbounded(page.pageX, page.pageZ, mergedLod1, scope.keyLookup);
-                } else {
-                    store.seedLod1PageAndRollupParentsUnbounded(
-                            page.pageX, page.pageZ, mergedLod1, scope.keyLookup, closing::get);
+                List<VclodV5Codec.PageNodeEntry>[] deltaByQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(byLod[1]);
+                @SuppressWarnings("unchecked")
+                List<VclodV5Codec.PageNodeEntry>[] resolvedQuads = new List[PyramidPageRecord.QUADRANT_COUNT];
+                for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+                    if ((snap.dirtyQuadrantMask() & (1 << q)) == 0 || deltaByQuad[q].isEmpty()) {
+                        continue;
+                    }
+                    int rx = VclodQuadrantFraming.quadrantXFromPage(page.pageX, q);
+                    int rz = VclodQuadrantFraming.quadrantZFromPage(page.pageZ, q);
+                    List<VclodV5Codec.PageNodeEntry> qMerged = resolveQuadrantLod1ForFlush(
+                            store, scope, page.quadrant(q), rx, rz, deltaByQuad[q]);
+                    resolvedQuads[q] = qMerged;
+                    if (qMerged.isEmpty()) {
+                        if (store.hasPage(1, rx, rz)) {
+                            store.writeLod1QuadrantUnbounded(rx, rz, List.of(), scope.keyLookup);
+                        }
+                    } else {
+                        store.writeLod1QuadrantUnbounded(rx, rz, qMerged, scope.keyLookup);
+                    }
+                }
+                if (!lod1OnlyExitMode) {
+                    List<VclodV5Codec.PageNodeEntry> pageLod1 = collectAllPageLod1ForRollup(
+                            store, scope, page, resolvedQuads);
+                    if (pageLod1.isEmpty()) {
+                        clearEmptySuperNodePagesSync(store, page.pageX, page.pageZ, scope.keyLookup);
+                    } else {
+                        store.rollupParentsFromLod1Unbounded(
+                                page.pageX, page.pageZ, pageLod1, scope.keyLookup, closing::get);
+                    }
                 }
             } else {
                 for (int lod = 2; lod <= 4; lod++) {
@@ -726,6 +801,64 @@ final class VclodPyramidPageFlusher {
                     page.pageX, page.pageZ, ex.getMessage());
             return false;
         }
+    }
+
+    private List<VclodV5Codec.PageNodeEntry> resolveQuadrantLod1ForFlush(
+            VclodPyramidDiskStore store, VclodRegionScopeState scope,
+            QuadrantData qd, int rx, int rz, List<VclodV5Codec.PageNodeEntry> deltaNodes) {
+        if (qd.hasPreExistingDiskData && !qd.fullLod1InRam) {
+            return mergeWithExistingOnDiskPage(store, scope, 1, rx, rz, deltaNodes);
+        }
+        List<VclodV5Codec.PageNodeEntry> base = qd.fullLod1InRam && !qd.byKey.isEmpty()
+                ? collectNonTombstoneRamLod1(qd)
+                : deltaNodes;
+        List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(base.size());
+        for (VclodV5Codec.PageNodeEntry n : base) {
+            if (!CanonicalColumnSectionCarrier.isTombstone(n)) {
+                sorted.add(n);
+            }
+        }
+        sorted.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
+        return sorted;
+    }
+
+    private static List<VclodV5Codec.PageNodeEntry> collectNonTombstoneRamLod1(QuadrantData qd) {
+        List<VclodV5Codec.PageNodeEntry> out = new ArrayList<>(qd.byKey.size());
+        for (VclodCodec.RegionEntry e : qd.byKey.values()) {
+            if ((e.lodLevel() & 0xFF) != 1 || e.isTombstone()) {
+                continue;
+            }
+            int sy = PackedNodeKey.ny(e.sectionKey());
+            out.add(new VclodV5Codec.PageNodeEntry(
+                    e.sectionKey(), (byte) 1, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
+                    (short) (sy << 4), (short) ((sy << 4) + 15),
+                    e.packedVoxelQuads(), e.macroCards16(), e.biomePalette()));
+        }
+        return out;
+    }
+
+    private List<VclodV5Codec.PageNodeEntry> collectAllPageLod1ForRollup(
+            VclodPyramidDiskStore store, VclodRegionScopeState scope,
+            PyramidPageRecord page, List<VclodV5Codec.PageNodeEntry>[] alreadyResolved) {
+        List<VclodV5Codec.PageNodeEntry> all = new ArrayList<>();
+        for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+            if (alreadyResolved[q] != null) {
+                all.addAll(alreadyResolved[q]);
+                continue;
+            }
+            QuadrantData qd = page.quadrant(q);
+            if (qd.fullLod1InRam && !qd.byKey.isEmpty()) {
+                all.addAll(collectNonTombstoneRamLod1(qd));
+                continue;
+            }
+            int rx = VclodQuadrantFraming.quadrantXFromPage(page.pageX, q);
+            int rz = VclodQuadrantFraming.quadrantZFromPage(page.pageZ, q);
+            if (store.hasPage(1, rx, rz)) {
+                all.addAll(pageDecoder.readExistingPageNodesMap(store, scope, 1, rx, rz, 64).values());
+            }
+        }
+        all.sort(Comparator.comparingLong(VclodV5Codec.PageNodeEntry::nodeKey));
+        return all;
     }
 
     private List<VclodV5Codec.PageNodeEntry> mergeWithExistingOnDiskPage(
@@ -755,10 +888,10 @@ final class VclodPyramidPageFlusher {
         return sorted;
     }
 
-    private List<VclodPyramidDiskStore.PreEncodedPage> preEncodeEmptyPersistedPages(
-            VclodPyramidDiskStore store, int pageX, int pageZ, VclodCodec.MaterialKeyLookup keyLookup) {
-        List<VclodPyramidDiskStore.PreEncodedPage> out = new ArrayList<>(4);
-        for (int lod = 1; lod <= 4; lod++) {
+    private static void preEncodeEmptySuperNodePages(
+            VclodPyramidDiskStore store, int pageX, int pageZ,
+            VclodCodec.MaterialKeyLookup keyLookup, List<VclodPyramidDiskStore.PreEncodedPage> out) {
+        for (int lod = 2; lod <= 4; lod++) {
             if (store.hasPage(lod, pageX, pageZ)) {
                 VclodPyramidDiskStore.PreEncodedPage enc =
                         store.preEncodePage(lod, pageX, pageZ, List.of(), keyLookup);
@@ -767,14 +900,12 @@ final class VclodPyramidPageFlusher {
                 }
             }
         }
-        return out;
     }
 
-    private static void clearEmptyPersistedPagesSync(
+    private static void clearEmptySuperNodePagesSync(
             VclodPyramidDiskStore store, int pageX, int pageZ,
-            VclodCodec.MaterialKeyLookup keyLookup, boolean lod1OnlyExitMode) throws IOException {
-        int maxLod = lod1OnlyExitMode ? 1 : 4;
-        for (int lod = 1; lod <= maxLod; lod++) {
+            VclodCodec.MaterialKeyLookup keyLookup) throws IOException {
+        for (int lod = 2; lod <= 4; lod++) {
             if (store.hasPage(lod, pageX, pageZ)) {
                 store.writePageUnbounded(lod, pageX, pageZ, List.of(), keyLookup);
             }
@@ -790,11 +921,11 @@ final class VclodPyramidPageFlusher {
             long skippedDelta,
             long bytesDelta,
             boolean rollupComplete) {
-        int updatedDiskLodMask = 0;
-        for (int lod = 1; lod <= 4; lod++) {
+        int updatedDiskLodMask = store.hasAnyLod1QuadrantInPage(page.pageX, page.pageZ) ? (1 << 1) : 0;
+        for (int lod = 2; lod <= 4; lod++) {
             if (store.hasPage(lod, page.pageX, page.pageZ)) {
                 updatedDiskLodMask |= (1 << lod);
-                if (writesDelta > 0L && lod >= 2) {
+                if (writesDelta > 0L) {
                     scope.superNodePages.remove(VclodV5Codec.packPageKey(lod, page.pageX, page.pageZ));
                 }
             }

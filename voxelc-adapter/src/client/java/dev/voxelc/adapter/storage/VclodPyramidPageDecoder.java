@@ -402,12 +402,13 @@ final class VclodPyramidPageDecoder {
                 byte[] sidecar = copyEntrySidecar(scratch, i);
                 long secKey = PackedNodeKey.packLod0(sx, sy, sz);
                 byte lod = (byte) Math.clamp(scratch.entryLod(i) > 0 ? scratch.entryLod(i) : targetLod, 1, 4);
+                boolean fine1m = scratch.entryFine1m(i) && lod == 1;
                 int qIdx = PyramidPageRecord.quadrantIndex(rx, rz);
                 populatedMask |= (1 << qIdx);
                 insertQuadrantEntryIfAbsent(page.quadrant(qIdx), secKey, sx, sz, lod,
                         new VclodCodec.RegionEntry(
                                 secKey, lod, scratch.entryVisibilityMask(i), scratch.entryUniformLight(i),
-                                vq, sharedPalette, mc4, fullOpaque8, sidecar));
+                                vq, sharedPalette, mc4, fullOpaque8, sidecar, fine1m));
             }
         }
         return populatedMask;

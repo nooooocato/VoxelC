@@ -161,11 +161,24 @@ public final class MacroVoxelDownsampler {
             VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb,
             SubmergedColumnCarrier submergedCarrier, int sectionY) {
+        return downsampleLod1ForArchive(
+                snapshot, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                submergedCarrier, sectionY, false);
+    }
+
+    /**
+     * Downsamples canonical {@code LOD 1} strictly for {@code .vclod} archival, optionally emitting
+     * a {@code 16^3} ({@code 1 m}) grid when thin-shell detection qualifies ({@code Track U3.1 FR-3.2}).
+     */
+    public static DownsampledSection downsampleLod1ForArchive(
+            VoxelSectionView snapshot, BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb,
+            SubmergedColumnCarrier submergedCarrier, int sectionY, boolean fine1m) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(descriptors, "descriptors");
         MacroCellAggregator.MacroCellGridSoa lod1Grid = MacroCellAggregator.buildGridSoaIntoScratch(
                 snapshot, 1, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
-                submergedCarrier, sectionY);
+                submergedCarrier, sectionY, fine1m);
         return MacroSectionMesher.emitMacroSectionSoa(
                 1, lod1Grid, snapshot, descriptors, null, grassTintArgb, foliageTintArgb, false);
     }

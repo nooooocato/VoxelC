@@ -98,6 +98,34 @@ public final class RadialHorizonQuadtreeStreamer {
     private double currentCamZ;
     private double currentVelDirX;
     private double currentVelDirZ;
+    private double currentLiveRdBlocks = 192.0;
+    private FocalZoomConeScheduler currentActiveZoom;
+    private boolean fine1mEnabled = true;
+    private boolean fine1mVoxelQuadPaused;
+
+    /** Isolated runtime kill-switch toggling adaptive {@code fine1m} GPU admission. */
+    public void setFine1mEnabled(boolean enabled) {
+        this.fine1mEnabled = enabled;
+    }
+
+    /** @return {@code true} when adaptive {@code fine1m} admission is enabled (default). */
+    public boolean isFine1mEnabled() {
+        return fine1mEnabled;
+    }
+
+    /** Updates {@code VOXEL_QUADS >= 65% / <= 58%} hysteresis pause state for {@code fine1m}. */
+    public void updateFine1mVoxelQuadPauseState(double voxelQuadUtilization) {
+        if (voxelQuadUtilization >= dev.voxelc.core.lod.ThinShellStructureDetector.VOXEL_QUAD_PAUSE_RATIO) {
+            this.fine1mVoxelQuadPaused = true;
+        } else if (voxelQuadUtilization <= dev.voxelc.core.lod.ThinShellStructureDetector.VOXEL_QUAD_RESUME_RATIO) {
+            this.fine1mVoxelQuadPaused = false;
+        }
+    }
+
+    /** @return {@code true} when {@code VOXEL_QUADS} high-water hysteresis temporarily pauses {@code fine1m}. */
+    public boolean isFine1mVoxelQuadPaused() {
+        return fine1mVoxelQuadPaused;
+    }
 
     /** Optional frustum oracle (primarily for headless tests without GPU camera planes). */
     public void setTileInFrustumPredicate(java.util.function.Predicate<QuadtreeTileNode> predicate) {
@@ -358,6 +386,9 @@ public final class RadialHorizonQuadtreeStreamer {
         lastRingR3 = r3;
         FocalZoomConeScheduler activeZoom =
                 (zoomScheduler != null && zoomScheduler.isZoomActive()) ? zoomScheduler : null;
+        this.currentLiveRdBlocks = Math.max(16.0, liveRdChunks * 16.0);
+        this.currentActiveZoom = activeZoom;
+        updateFine1mVoxelQuadPauseState(arena.voxelQuadUtilization());
         double maxRadiusM = maxHorizonRadiusChunks * 16.0;
         double maxRadiusSq = maxRadiusM * maxRadiusM;
         double unloadRadiusM = (maxHorizonRadiusChunks + UNLOAD_MARGIN_CHUNKS) * 16.0;
@@ -1619,7 +1650,10 @@ public final class RadialHorizonQuadtreeStreamer {
                     boolean[] usedTierB = {false};
                     payloadBuilder.collectLod1PayloadsForTile(
                             arena, diskCache, childNode, camCx, camCz, frameIndex,
-                            false, false, false, liveChunkPredicate, usedTierB, allInstalls, null);
+                            false, false, false, liveChunkPredicate, usedTierB, allInstalls, null,
+                            currentCamX, currentCamY, currentCamZ,
+                            currentLiveRdBlocks, lastRingR1 > 0.0 ? lastRingR1 : 320.0,
+                            currentActiveZoom, fine1mEnabled, fine1mVoxelQuadPaused);
                     childNode.usedTierBCardUv = usedTierB[0];
                     childNode.state = TileState.RESIDENT_LOD1;
                     childNode.residentNodeKeys = EMPTY_LONGS;
@@ -1821,7 +1855,10 @@ public final class RadialHorizonQuadtreeStreamer {
         payloadBuilder.collectLod1PayloadsForTile(
                 arena, diskCache, tile, camCx, camCz, frameIndex,
                 isReconcile, forceRefreshTierBCards, forceRehydrateStream1, liveChunkPredicate, usedTierB,
-                lod1Payloads, staleUnloadedLod0Keys);
+                lod1Payloads, staleUnloadedLod0Keys,
+                currentCamX, currentCamY, currentCamZ,
+                currentLiveRdBlocks, lastRingR1 > 0.0 ? lastRingR1 : 320.0,
+                currentActiveZoom, fine1mEnabled, fine1mVoxelQuadPaused);
 
         long[] retireArr = retireSuperKeys;
         if (staleUnloadedLod0Keys != null && !staleUnloadedLod0Keys.isEmpty()) {

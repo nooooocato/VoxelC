@@ -65,6 +65,7 @@ final class ArenaResidentTracker {
     private int lod0GeneralQuads;
     private int lod12GeneralQuads;
     private int stream1StrippedCount;
+    private int residentFine1mSlots;
 
     // Reusable scratch for zero-allocation clock-hand / retention eviction.
     private final long[] clockScores;
@@ -123,6 +124,7 @@ final class ArenaResidentTracker {
     static int unpackLod(long packed) { return (int) (packed & 0x7L); }
 
     int size() { return residentCount; }
+    int residentFine1mSlots() { return residentFine1mSlots; }
     int[] activeSlotsArray() { return activeSlots; }
     long[] activePackedPosLodArray() { return activePackedPosLod; }
     long[] activeNodeKeysArray() { return activeNodeKeys; }
@@ -414,6 +416,9 @@ final class ArenaResidentTracker {
         slotUploadFrame[sectionSlot] = frame32;
         slotLastGpuVisibleFrame[sectionSlot] = frame32;
         slotToMeta[sectionSlot] = primaryMeta;
+        if (primaryMeta != null && SectionMetaLayout.isFine1mCells(primaryMeta.lodAndFlags())) {
+            residentFine1mSlots++;
+        }
         if (lodLevel == 0) {
             lod0GeneralQuads += generalCount;
         } else {
@@ -508,6 +513,10 @@ final class ArenaResidentTracker {
     private void clearPrimaryMetadata(int slot) {
         int oldGen = slotGeneralCount[slot];
         int oldLod = unpackLod(slotPackedPosLod[slot]);
+        SectionMetaLayout.SectionMeta prevMeta = slotToMeta[slot];
+        if (prevMeta != null && SectionMetaLayout.isFine1mCells(prevMeta.lodAndFlags())) {
+            residentFine1mSlots = Math.max(0, residentFine1mSlots - 1);
+        }
         if (oldGen > 0) {
             if (oldLod == 0) {
                 lod0GeneralQuads = Math.max(0, lod0GeneralQuads - oldGen);
@@ -1279,7 +1288,7 @@ final class ArenaResidentTracker {
             clearPrimaryMetadata(slot);
         }
         residentCount = continuationOwnerCount = evictionClockHand = rehydrateScanCursor = 0;
-        lod0GeneralQuads = lod12GeneralQuads = stream1StrippedCount = 0;
+        lod0GeneralQuads = lod12GeneralQuads = stream1StrippedCount = residentFine1mSlots = 0;
         Arrays.fill(slotStream1Stripped, false);
         Arrays.fill(slotUploadFrame, 0);
         Arrays.fill(slotLastGpuVisibleFrame, Integer.MIN_VALUE);

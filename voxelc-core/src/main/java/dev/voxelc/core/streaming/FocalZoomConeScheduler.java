@@ -184,6 +184,30 @@ public final class FocalZoomConeScheduler {
         return 4;
     }
 
+    /** Returns {@code true} when a tile lies inside the {@code 7.25 deg} Spyglass cone within {@code 640 m}. */
+    public boolean isTileInsideFine1mSpyglassCone(
+            double minX, double minZ, double maxX, double maxZ, int minWorldY, int maxWorldY) {
+        if (!isZoomActive()) {
+            return false;
+        }
+        double minY = minWorldY;
+        double maxY = Math.max(maxWorldY, minWorldY + 1);
+        if (hasFrustum && !SectionFrustumCuller.intersectsRelativeAabb(
+                frustumPlanes,
+                (float) (minX - camX), (float) (minY - camY), (float) (minZ - camZ),
+                (float) (maxX - camX), (float) (maxY - camY), (float) (maxZ - camZ))) {
+            return false;
+        }
+        double closestX = Math.clamp(camX, minX, maxX) - camX;
+        double closestY = Math.clamp(camY, minY, maxY) - camY;
+        double closestZ = Math.clamp(camZ, minZ, maxZ) - camZ;
+        double dist = Math.sqrt(closestX * closestX + closestY * closestY + closestZ * closestZ);
+        if (dist > 640.0) {
+            return false;
+        }
+        return computeCosCrosshair(minX, minY, minZ, maxX, maxY, maxZ, closestX, closestY, closestZ) >= 0.9920;
+    }
+
     private double computeCosCrosshair(
             double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
             double closestX, double closestY, double closestZ) {

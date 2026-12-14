@@ -185,6 +185,26 @@ public final class CanonicalColumnSectionCarrier {
             int[] optStates4096,
             boolean emitTombstoneIfEmpty,
             HorizonColumnSample.Consumer sampleConsumer) {
+        return extractLod1Section(
+                sectionKey, sectionY, view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                opticalState, octantOpaqueHint, optStates4096, emitTombstoneIfEmpty, sampleConsumer, false);
+    }
+
+    /** Overload allowing bounded SWAR-detected {@code fine1m} ({@code 16³}) extraction at {@code <= 48 c}. */
+    public static ExtractedSection extractLod1Section(
+            long sectionKey,
+            int sectionY,
+            VoxelSectionView view,
+            BlockStateDescriptorTable descriptors,
+            int grassTintArgb,
+            int foliageTintArgb,
+            int waterTintArgb,
+            ColumnOpticalState opticalState,
+            int octantOpaqueHint,
+            int[] optStates4096,
+            boolean emitTombstoneIfEmpty,
+            HorizonColumnSample.Consumer sampleConsumer,
+            boolean allowFine1m) {
         Objects.requireNonNull(descriptors, "descriptors");
         short minY = (short) (sectionY << 4);
         short maxY = (short) ((sectionY << 4) + 15);
@@ -208,9 +228,11 @@ public final class CanonicalColumnSectionCarrier {
             octOpaque = computeSectionOctantOpaque8(view, descriptors);
         }
 
+        boolean useFine1m = allowFine1m
+                && ThinShellStructureDetector.detect(view, descriptors).qualifiesFine1m();
         SubmergedColumnCarrier carrier = opticalState != null ? opticalState.submergedCarrier() : null;
         MacroVoxelDownsampler.DownsampledSection lod1 = MacroVoxelDownsampler.downsampleLod1ForArchive(
-                view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, carrier, sectionY);
+                view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, carrier, sectionY, useFine1m);
         int[] cards4 = lod1.macroCards16();
         boolean hasGeometry = lod1.quadCount() > 0 || cards4.length > 0;
         if (!hasGeometry) {
@@ -231,7 +253,8 @@ public final class CanonicalColumnSectionCarrier {
                 palette,
                 cards4,
                 octOpaque,
-                sidecar);
+                sidecar,
+                useFine1m);
         VclodV5Codec.PageNodeEntry pageNode = new VclodV5Codec.PageNodeEntry(
                 sectionKey,
                 (byte) 1,
@@ -243,7 +266,8 @@ public final class CanonicalColumnSectionCarrier {
                 lod1.packedVoxelQuads(),
                 cards4,
                 palette,
-                sidecar);
+                sidecar,
+                useFine1m);
         HorizonColumnSample sample = new HorizonColumnSample(
                 sectionKey, octOpaque, lod1.visibilityMask(), lod1.uniformLight(), minY, maxY, hasGeometry, false);
         if (sampleConsumer != null) {

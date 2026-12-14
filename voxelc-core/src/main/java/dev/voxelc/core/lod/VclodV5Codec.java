@@ -51,9 +51,12 @@ public final class VclodV5Codec {
     /** Disk budget ceiling for {@code LOD 2..4} ({@code 4..16 m} voxel): {@code <= 512} chunks. */
     public static final int MAX_PYRAMID_DISK_RADIUS_CHUNKS = 512;
 
+    /** Bit 7 of per-node disk {@code lod} byte tagging adaptive {@code fine1m} ({@code 16^3}, {@code 1 m}) sections. */
+    public static final int FLAG_LOD_BYTE_FINE_1M = 0x80;
     private static final int NODE_HEADER_BYTES = 24;
     private static final int NODE_FLAG_MACRO_CARDS = 1 << 0;
     private static final int NODE_FLAG_VOLUMETRIC_SIDECAR = 1 << 1;
+    private static final int NODE_FLAG_FINE_1M = 1 << 2;
     private static final int MAX_RAW_PAGE_BYTES = 32 * 1024 * 1024;
     private static final int MAX_PAGE_PALETTE_ENTRIES = 4096;
     private static final byte[] EMPTY_BYTES = new byte[0];
@@ -136,7 +139,8 @@ public final class VclodV5Codec {
             int[] packedVoxelQuads,
             int[] macroCards16,
             int[] localBiomePalette,
-            byte[] volumetricSidecar
+            byte[] volumetricSidecar,
+            boolean fine1m
     ) {
         public PageNodeEntry {
             packedVoxelQuads = packedVoxelQuads != null ? packedVoxelQuads : new int[0];
@@ -155,9 +159,27 @@ public final class VclodV5Codec {
                 short maxWorldY,
                 int[] packedVoxelQuads,
                 int[] macroCards16,
+                int[] localBiomePalette,
+                byte[] volumetricSidecar) {
+            this(nodeKey, lodLevel, nodeFullOpaque8, uniformLight, visibilityMask,
+                    minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette,
+                    volumetricSidecar, false);
+        }
+
+        public PageNodeEntry(
+                long nodeKey,
+                byte lodLevel,
+                byte nodeFullOpaque8,
+                byte uniformLight,
+                short visibilityMask,
+                short minWorldY,
+                short maxWorldY,
+                int[] packedVoxelQuads,
+                int[] macroCards16,
                 int[] localBiomePalette) {
             this(nodeKey, lodLevel, nodeFullOpaque8, uniformLight, visibilityMask,
-                    minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette, EMPTY_BYTES);
+                    minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette,
+                    EMPTY_BYTES, false);
         }
 
         public int voxelQuadCount() {
@@ -238,7 +260,8 @@ public final class VclodV5Codec {
         public ByteBuffer biomePaletteBuffer() { return biomePaletteDst; }
         public ByteBuffer volumetricSidecarBuffer() { return sidecarDst; }
         public long entryNodeKey(int i) { return entryNodeKeys[i]; }
-        public int entryLod(int i) { return entryLods[i] & 0xFF; }
+        public int entryLod(int i) { return entryLods[i] & 0x7F; }
+        public boolean entryFine1m(int i) { return (entryLods[i] & FLAG_LOD_BYTE_FINE_1M) != 0; }
         public int entryFullOpaque8(int i) { return entryFullOpaque8[i] & 0xFF; }
         public byte entryUniformLight(int i) { return entryUniformLight[i]; }
         public short entryVisibilityMask(int i) { return entryVisMasks[i]; }
@@ -836,9 +859,11 @@ public final class VclodV5Codec {
             int[] mc = remappedCards.get(i);
             byte[] sc = filteredSidecars.get(i);
             int nodeFlags = (mc.length > 0 ? NODE_FLAG_MACRO_CARDS : 0)
-                    | (sc.length > 0 ? NODE_FLAG_VOLUMETRIC_SIDECAR : 0);
+                    | (sc.length > 0 ? NODE_FLAG_VOLUMETRIC_SIDECAR : 0)
+                    | (n.fine1m() ? NODE_FLAG_FINE_1M : 0);
+            int diskLod = (n.lodLevel() & 0x7F) | (n.fine1m() ? FLAG_LOD_BYTE_FINE_1M : 0);
             raw.putLong(n.nodeKey());
-            raw.put(n.lodLevel());
+            raw.put((byte) diskLod);
             raw.put(n.nodeFullOpaque8());
             raw.put(n.uniformLight());
             raw.put((byte) nodeFlags);
@@ -891,10 +916,12 @@ public final class VclodV5Codec {
                 throw new IllegalArgumentException("Truncated .vclod v5 node header at entry " + i);
             }
             long nk = buf.getLong();
-            byte lod = buf.get();
+            int rawLod = buf.get() & 0xFF;
             byte fullOp8 = buf.get();
             byte uniLight = buf.get();
             int nodeFlags = buf.get() & 0xFF;
+            boolean fine1m = (rawLod & FLAG_LOD_BYTE_FINE_1M) != 0 || (nodeFlags & NODE_FLAG_FINE_1M) != 0;
+            byte lod = (byte) (rawLod & 0x7F);
             short visMask = buf.getShort();
             short minY = buf.getShort();
             short maxY = buf.getShort();
@@ -931,7 +958,8 @@ public final class VclodV5Codec {
                 sidecar = new byte[scLen];
                 buf.get(sidecar);
             }
-            nodes.add(new PageNodeEntry(nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome, sidecar));
+            nodes.add(new PageNodeEntry(
+                    nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome, sidecar, fine1m));
         }
         return new DecodedPage(sharedBiome, biomeCount, nodes);
     }
@@ -1020,10 +1048,12 @@ public final class VclodV5Codec {
                     throw new IllegalArgumentException("Truncated .vclod v5 node header at entry " + i);
                 }
                 long nk = rawBuf.getLong(pos);
-                byte lod = rawBuf.get(pos + 8);
+                int rawLod = rawBuf.get(pos + 8) & 0xFF;
                 byte fullOp8 = rawBuf.get(pos + 9);
                 byte uniLight = rawBuf.get(pos + 10);
                 int nodeFlags = rawBuf.get(pos + 11) & 0xFF;
+                boolean fine1m = (rawLod & FLAG_LOD_BYTE_FINE_1M) != 0 || (nodeFlags & NODE_FLAG_FINE_1M) != 0;
+                byte lod = (byte) ((rawLod & 0x7F) | (fine1m ? FLAG_LOD_BYTE_FINE_1M : 0));
                 short visMask = rawBuf.getShort(pos + 12);
                 short minY = rawBuf.getShort(pos + 14);
                 short maxY = rawBuf.getShort(pos + 16);
@@ -1111,6 +1141,54 @@ public final class VclodV5Codec {
         } finally {
             rawBuf.order(prevOrder);
         }
+    }
+
+    /**
+     * Zero-disk-I/O in-RAM {@code 16^3 (1 m) -> 8^3 (2 m)} folding operator executed when native
+     * {@code fine1m} GPU admission falls outside its spatial/VRAM budget ({@code Track U3.1 FR-3.2}).
+     */
+    public static VclodCodec.RegionEntry foldSingleFine1mTo2m(VclodCodec.RegionEntry entry) {
+        Objects.requireNonNull(entry, "entry");
+        if (!entry.fine1m()) {
+            return entry;
+        }
+        int sy = PackedNodeKey.ny(entry.sectionKey());
+        PageNodeEntry node = new PageNodeEntry(
+                entry.sectionKey(), (byte) 1, entry.octantFullOpaque8(), entry.uniformLight(),
+                entry.visibilityMask(), (short) (sy << 4), (short) ((sy << 4) + 15),
+                entry.packedVoxelQuads(), entry.macroCards16(), entry.biomePalette(),
+                entry.volumetricSidecar(), true);
+        PageNodeEntry folded = foldSingleFine1mPageNodeTo2m(node);
+        return new VclodCodec.RegionEntry(
+                entry.sectionKey(), (byte) 1, folded.visibilityMask(), folded.uniformLight(),
+                folded.packedVoxelQuads(), folded.localBiomePalette(), folded.macroCards16(),
+                folded.nodeFullOpaque8(), folded.volumetricSidecar(), false);
+    }
+
+    /** Zero-disk-I/O in-RAM {@code 16^3 (1 m) -> 8^3 (2 m)} folding operator for disk write downgrading. */
+    public static PageNodeEntry foldSingleFine1mPageNodeTo2m(PageNodeEntry entry) {
+        Objects.requireNonNull(entry, "entry");
+        if (!entry.fine1m()) {
+            return entry;
+        }
+        RollupScratch scratch = ROLLUP_SCRATCH.get();
+        int fallbackMat = findFirstFallbackMat(new PageNodeEntry[]{entry}, null);
+        hydrateChildNodeIntoGrid(entry, 1, 16, fallbackMat, scratch);
+        MacroCellAggregator.MacroCellGridSoa parentGrid = scratch.parentGrid;
+        parentGrid.reset(1, 8, 2);
+        Arrays.fill(scratch.opaqueCells, 0, 512, false);
+        PorterDuffPyramidRollup.rollupIntoParentSubGrid(
+                scratch.childGrid, 1, parentGrid, 0, 0, 0, scratch.opaqueCells);
+        parentGrid.visibilityMask = SectionVisibilityBuilder.buildFromCellOpaque(8, scratch.opaqueCells);
+        MacroVoxelDownsampler.DownsampledSection meshed = MacroSectionMesher.emitMacroSectionSoa(
+                1, parentGrid, null, null, null, 0xFF79C05A, 0xFF59AE30, false, null);
+        int[] pal = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
+        return new PageNodeEntry(
+                entry.nodeKey(), (byte) 1, entry.nodeFullOpaque8(),
+                entry.uniformLight(), (short) (entry.visibilityMask() | meshed.visibilityMask()),
+                entry.minWorldY(), entry.maxWorldY(),
+                meshed.packedVoxelQuads(), entry.macroCards16(), pal,
+                entry.volumetricSidecar(), false);
     }
 
     /**
@@ -1378,6 +1456,7 @@ public final class VclodV5Codec {
             }
         }
 
+        boolean downscaleFine1mTo8 = (gridDim == 8 && child.fine1m());
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int w0 = vq[q];
             int w1 = vq[q + 1];
@@ -1403,12 +1482,21 @@ public final class VclodV5Codec {
             int spanX = (dir == 0 || dir == 1) ? 1 : w;
             int spanY = (dir == 2 || dir == 3) ? 1 : h;
             int spanZ = (dir == 0 || dir == 1) ? w : ((dir == 2 || dir == 3) ? h : 1);
-            int maxX = Math.min(gridDim, cx0 + spanX);
-            int maxY = Math.min(gridDim, cy0 + spanY);
-            int maxZ = Math.min(gridDim, cz0 + spanZ);
-            for (int cy = cy0; cy < maxY; cy++) {
-                for (int cz = cz0; cz < maxZ; cz++) {
-                    for (int cx = cx0; cx < maxX; cx++) {
+            int qMinX = downscaleFine1mTo8 ? (cx0 >>> 1) : cx0;
+            int qMinY = downscaleFine1mTo8 ? (cy0 >>> 1) : cy0;
+            int qMinZ = downscaleFine1mTo8 ? (cz0 >>> 1) : cz0;
+            int maxX = downscaleFine1mTo8
+                    ? Math.min(gridDim, ((cx0 + spanX - 1) >>> 1) + 1)
+                    : Math.min(gridDim, cx0 + spanX);
+            int maxY = downscaleFine1mTo8
+                    ? Math.min(gridDim, ((cy0 + spanY - 1) >>> 1) + 1)
+                    : Math.min(gridDim, cy0 + spanY);
+            int maxZ = downscaleFine1mTo8
+                    ? Math.min(gridDim, ((cz0 + spanZ - 1) >>> 1) + 1)
+                    : Math.min(gridDim, cz0 + spanZ);
+            for (int cy = qMinY; cy < maxY; cy++) {
+                for (int cz = qMinZ; cz < maxZ; cz++) {
+                    for (int cx = qMinX; cx < maxX; cx++) {
                         stampHydratedQuadCell(grid, scratch, grid.index(cx, cy, cz), dir, matId, argb,
                                 biomeTint, floraSplat, isFluid, topDrop4, porosityAo, emit, skyVis);
                     }

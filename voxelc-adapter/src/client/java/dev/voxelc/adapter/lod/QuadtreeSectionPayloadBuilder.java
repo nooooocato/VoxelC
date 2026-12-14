@@ -9,8 +9,10 @@ import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PackedSectionPayload;
 import dev.voxelc.core.lod.QuadtreeTileNode;
 import dev.voxelc.core.lod.SectionPayloadPacker;
+import dev.voxelc.core.lod.ThinShellStructureDetector;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -39,12 +41,46 @@ public final class QuadtreeSectionPayloadBuilder {
             boolean[] usedTierB,
             List<SectionUploadPayload> outPayloads,
             List<Long> outStaleUnloadedLod0Keys) {
+        collectLod1PayloadsForTile(
+                arena, diskCache, tile, camCx, camCz, frameIndex,
+                isReconcile, forceRefreshTierBCards, forceRehydrateStream1, liveChunkPredicate,
+                usedTierB, outPayloads, outStaleUnloadedLod0Keys,
+                camCx * 16.0 + 8.0, 64.0, camCz * 16.0 + 8.0,
+                192.0, 320.0, null, true, false);
+    }
+
+    void collectLod1PayloadsForTile(
+            VmaRegionArena arena,
+            VclodRegionDiskCache diskCache,
+            QuadtreeTileNode tile,
+            int camCx,
+            int camCz,
+            long frameIndex,
+            boolean isReconcile,
+            boolean forceRefreshTierBCards,
+            boolean forceRehydrateStream1,
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            boolean[] usedTierB,
+            List<SectionUploadPayload> outPayloads,
+            List<Long> outStaleUnloadedLod0Keys,
+            double camX,
+            double camY,
+            double camZ,
+            double rLiveBlocks,
+            double r1Blocks,
+            FocalZoomConeScheduler activeZoom,
+            boolean fine1mEnabled,
+            boolean fine1mVoxelQuadPaused) {
         MacroVoxelDownsampler.MaterialUvLookup uvLookup =
                 SectionPayloadPacker.trackingUvLookup(diskCache.materialUvLookup(), usedTierB);
         int baseCx = tile.tx << 2;
         int baseCz = tile.tz << 2;
         int minY = arena.minResidentY();
         int maxY = arena.maxResidentY();
+        int projectedFine1mSlots = arena.residentFine1mSlots();
+        boolean tileAllowFine1m = fine1mEnabled && !fine1mVoxelQuadPaused
+                && projectedFine1mSlots < ThinShellStructureDetector.MAX_RESIDENT_FINE_1M_SLOTS
+                && isTileEligibleForFine1m(tile, camX, camZ, rLiveBlocks, r1Blocks, activeZoom);
         for (int dz = 0; dz < 4; dz++) {
             for (int dx = 0; dx < 4; dx++) {
                 int cx = baseCx + dx;
@@ -67,10 +103,16 @@ public final class QuadtreeSectionPayloadBuilder {
                             continue;
                         }
                     }
+                    boolean allowFine1m = tileAllowFine1m
+                            && entry.fine1m()
+                            && projectedFine1mSlots < ThinShellStructureDetector.MAX_RESIDENT_FINE_1M_SLOTS;
                     PackedSectionPayload packed =
-                            SectionPayloadPacker.packVclodEntry(entry, uvLookup);
+                            BackgroundSectionPacker.packVclodEntry(entry, uvLookup, allowFine1m);
                     if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                         continue;
+                    }
+                    if (packed.fine1mCells()) {
+                        projectedFine1mSlots++;
                     }
                     outPayloads.add(toUploadPayload(cx, sy, cz, 0, 1, packed, camCx, camCz, frameIndex));
                     if (sy >= -32 && sy < 32) {
@@ -90,6 +132,26 @@ public final class QuadtreeSectionPayloadBuilder {
                 }
             }
         }
+    }
+
+    private static boolean isTileEligibleForFine1m(
+            QuadtreeTileNode tile,
+            double camX,
+            double camZ,
+            double rLiveBlocks,
+            double r1Blocks,
+            FocalZoomConeScheduler activeZoom) {
+        double distM = Math.sqrt(tile.nearestDistSqMeters(camX, camZ));
+        double innerMax = Math.min(rLiveBlocks + ThinShellStructureDetector.FINE_1M_BUFFER_ABOVE_LIVE_METERS, r1Blocks);
+        if (distM <= innerMax && distM < r1Blocks) {
+            return true;
+        }
+        if (activeZoom != null) {
+            return activeZoom.isTileInsideFine1mSpyglassCone(
+                    tile.minWorldX(), tile.minWorldZ(), tile.maxWorldX(), tile.maxWorldZ(),
+                    tile.minWorldY, tile.maxWorldY);
+        }
+        return false;
     }
 
     public static List<SectionUploadPayload> buildSuperNodePayloads(
@@ -205,6 +267,7 @@ public final class QuadtreeSectionPayloadBuilder {
                         k -> Math.max(Math.abs(k.sx() - camCx), Math.abs(k.sz() - camCz)))
                 .nodeShift(nodeShift)
                 .lodLevel(lodLevel)
+                .fine1mCells(packed.fine1mCells())
                 .voxelQuads(vqBuf, packed.voxelQuadCount())
                 .generalQuads(gqBuf, packed.generalQuadCount())
                 .biomePalette(bpBuf)

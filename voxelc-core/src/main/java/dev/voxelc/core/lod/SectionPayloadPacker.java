@@ -201,24 +201,40 @@ public final class SectionPayloadPacker {
     public static PackedSectionPayload packVclodEntry(
             VclodCodec.RegionEntry entry,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+        return packVclodEntry(entry, uvLookup, true);
+    }
+
+    /**
+     * Packs a warm {@code .vclod} region-cache entry into a ready-to-upload {@code LOD >= 1} payload,
+     * keeping native {@code 16³} {@code fine1m} geometry when {@code allowFine1m} is {@code true} or
+     * running zero-I/O in-RAM {@link VclodV5Codec#foldSingleFine1mTo2m} otherwise.
+     */
+    public static PackedSectionPayload packVclodEntry(
+            VclodCodec.RegionEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean allowFine1m) {
         Objects.requireNonNull(entry, "entry");
-        int[] palette = entry.biomePalette();
-        int[] cards = entry.macroCards16();
+        VclodCodec.RegionEntry effective = (entry.fine1m() && !allowFine1m)
+                ? VclodV5Codec.foldSingleFine1mTo2m(entry)
+                : entry;
+        int[] palette = effective.biomePalette();
+        int[] cards = effective.macroCards16();
         MacroCard16.ExpandedGeneralBytes expanded =
                 (cards != null && cards.length >= MacroCard16.INT_STRIDE)
                         ? MacroCard16.expandToPackedGeneralBytes(
                                 cards, cards.length / MacroCard16.INT_STRIDE, uvLookup)
                         : MacroCard16.ExpandedGeneralBytes.EMPTY;
         return packMacroWordsPreExpanded(
-                entry.lodLevel() & 0xFF,
-                entry.packedVoxelQuads(),
+                effective.lodLevel() & 0xFF,
+                effective.packedVoxelQuads(),
                 expanded.generalQuads(),
                 expanded.generalQuadCount(),
                 expanded.hasTranslucent(),
                 palette,
                 palette.length,
-                entry.visibilityMask(),
-                entry.uniformLight());
+                effective.visibilityMask(),
+                effective.uniformLight(),
+                effective.fine1m());
     }
 
     /**
@@ -245,7 +261,8 @@ public final class SectionPayloadPacker {
                 palette,
                 palette.length,
                 entry.visibilityMask(),
-                entry.uniformLight());
+                entry.uniformLight(),
+                false);
     }
 
     private static PackedSectionPayload packMacroWords(
@@ -274,7 +291,7 @@ public final class SectionPayloadPacker {
         }
         return packMacroWordsPreExpanded(
                 lodLevel, packedVoxelQuads, generalBytes, generalCount, hasTranslucent,
-                rawPalette, paletteLen, visibilityMask, uniformLight);
+                rawPalette, paletteLen, visibilityMask, uniformLight, false);
     }
 
     private static PackedSectionPayload packMacroWordsPreExpanded(
@@ -286,7 +303,8 @@ public final class SectionPayloadPacker {
             int[] rawPalette,
             int paletteLen,
             short visibilityMask,
-            byte uniformLight) {
+            byte uniformLight,
+            boolean fine1mCells) {
         int quadCount = packedVoxelQuads != null ? (packedVoxelQuads.length / 2) : 0;
         byte[] voxelBytes = EMPTY_BYTES;
         int[] dirEnds = null;
@@ -348,7 +366,9 @@ public final class SectionPayloadPacker {
                 visibilityMask,
                 SectionMetaLayout.Stream1Bounds.EMPTY,
                 hints,
-                Math.clamp(lodLevel, 1, SectionMetaLayout.LOD_MASK));
+                Math.clamp(lodLevel, 1, SectionMetaLayout.LOD_MASK),
+                false,
+                fine1mCells);
     }
 
     /**

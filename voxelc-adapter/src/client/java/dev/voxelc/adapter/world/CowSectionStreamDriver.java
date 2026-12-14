@@ -820,7 +820,8 @@ public final class CowSectionStreamDriver {
                         snapshot.octantFullOpaque8OrUncomputed(),
                         null,
                         allowTombstoneOnAir,
-                        sampleConsumer);
+                        sampleConsumer,
+                        true);
         if (extracted != null) {
             VclodCodec.RegionEntry nextEntry = extracted.regionEntry();
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);

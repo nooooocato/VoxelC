@@ -202,9 +202,9 @@ public final class MacroCellAggregator {
         final int[] cellStates = new int[4096];
         final boolean[] cellExposed = new boolean[4096];
         final int[] aboveStates = new int[256];
-        final boolean[] macroOpaqueCells = new boolean[512];
+        final boolean[] macroOpaqueCells = new boolean[4096];
         final CellAccum accum = new CellAccum();
-        final MacroCellGridSoa primaryGrid = new MacroCellGridSoa(512);
+        final MacroCellGridSoa primaryGrid = new MacroCellGridSoa(4096);
         final MacroCellGridSoa singleCellScratch = new MacroCellGridSoa(1);
     }
 
@@ -227,8 +227,17 @@ public final class MacroCellAggregator {
             VoxelSectionView snapshot, int lod, BlockStateDescriptorTable descriptors,
             int grassTintArgb, int foliageTintArgb, int waterTintArgb,
             SubmergedColumnCarrier submergedCarrier, int sectionY) {
+        return buildGridSoaIntoScratch(
+                snapshot, lod, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb,
+                submergedCarrier, sectionY, false);
+    }
+
+    static MacroCellGridSoa buildGridSoaIntoScratch(
+            VoxelSectionView snapshot, int lod, BlockStateDescriptorTable descriptors,
+            int grassTintArgb, int foliageTintArgb, int waterTintArgb,
+            SubmergedColumnCarrier submergedCarrier, int sectionY, boolean fine1m) {
         int clampedLod = Math.clamp(lod, 1, 4);
-        int cellDim = 1 << clampedLod;
+        int cellDim = (clampedLod == 1 && fine1m) ? 1 : (1 << clampedLod);
         int cellsPerAxis = 16 / cellDim;
         int slice = cellDim * cellDim;
         MacroScratch scratch = SCRATCH.get();
@@ -258,7 +267,7 @@ public final class MacroCellAggregator {
                     int baseX = mx * cellDim;
                     int boundaryMask = yzBoundaryMask | (mx == 0 ? 1 : 0) | (mx == cellsPerAxis - 1 ? 2 : 0);
                     int cellIdx = grid.index(mx, my, mz);
-                    if (clampedLod == 1 && tryWriteUniformSimpleOpaque2x2x2(
+                    if (clampedLod == 1 && cellDim == 2 && tryWriteUniformSimpleOpaque2x2x2(
                             haloStates, baseX, baseY, baseZ, aboveY, boundaryMask, descriptors, grid, cellIdx)) {
                         macroOpaqueCells[cellIdx] = true;
                         opaqueCellCount++;

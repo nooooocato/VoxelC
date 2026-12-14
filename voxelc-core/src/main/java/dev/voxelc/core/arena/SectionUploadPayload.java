@@ -43,7 +43,8 @@ public record SectionUploadPayload(
         SectionMetaLayout.Stream1Bounds stream1Bounds,
         SectionMetaLayout.Stream0LayoutHints stream0Hints,
         int lodLevel,
-        int nodeShift
+        int nodeShift,
+        boolean fine1mCells
 ) {
     public SectionUploadPayload {
         Objects.requireNonNull(key, "key");
@@ -53,6 +54,30 @@ public record SectionUploadPayload(
         stream0Hints = stream0Hints != null ? stream0Hints : SectionMetaLayout.Stream0LayoutHints.EMPTY;
         lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
         nodeShift = Math.clamp(nodeShift, 0, PackedNodeKey.MAX_NODE_SHIFT);
+    }
+
+    /** Backward-compatible constructor defaulting {@code fine1mCells = false}. */
+    public SectionUploadPayload(
+            VmaRegionArena.SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            int generalQuadCount,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds,
+            SectionMetaLayout.Stream0LayoutHints stream0Hints,
+            int lodLevel,
+            int nodeShift
+    ) {
+        this(key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
+                visibilityMask, stream1Bounds, stream0Hints, lodLevel, nodeShift, false);
     }
 
     /** Returns the canonical 55-bit {@link PackedNodeKey} identifying this upload's octree node and extent. */
@@ -133,6 +158,7 @@ public record SectionUploadPayload(
         private SectionMetaLayout.Stream0LayoutHints stream0Hints = SectionMetaLayout.Stream0LayoutHints.EMPTY;
         private int lodLevel;
         private int nodeShift;
+        private boolean fine1mCells;
 
         private Builder(
                 VmaRegionArena.SectionKey key,
@@ -198,6 +224,11 @@ public record SectionUploadPayload(
             return this;
         }
 
+        public Builder fine1mCells(boolean fine1mCells) {
+            this.fine1mCells = fine1mCells;
+            return this;
+        }
+
         public SectionUploadPayload build() {
             return new SectionUploadPayload(
                     key, voxelQuads, voxelQuadCount,
@@ -205,7 +236,7 @@ public record SectionUploadPayload(
                     lightGrid, biomePalette,
                     hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                     visibilityMask, stream1Bounds, stream0Hints,
-                    lodLevel, nodeShift);
+                    lodLevel, nodeShift, fine1mCells);
         }
     }
 }

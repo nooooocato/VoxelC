@@ -125,7 +125,8 @@ public final class VclodCodec {
             int[] biomePalette,
             int[] macroCards16,
             byte octantFullOpaque8,
-            byte[] volumetricSidecar
+            byte[] volumetricSidecar,
+            boolean fine1m
     ) {
         private static final byte[] EMPTY_BYTES = new byte[0];
 
@@ -134,6 +135,20 @@ public final class VclodCodec {
             biomePalette = biomePalette != null ? biomePalette : new int[0];
             macroCards16 = macroCards16 != null ? macroCards16 : new int[0];
             volumetricSidecar = volumetricSidecar != null ? volumetricSidecar : EMPTY_BYTES;
+        }
+
+        public RegionEntry(
+                long sectionKey,
+                byte lodLevel,
+                short visibilityMask,
+                byte uniformLight,
+                int[] packedVoxelQuads,
+                int[] biomePalette,
+                int[] macroCards16,
+                byte octantFullOpaque8,
+                byte[] volumetricSidecar) {
+            this(sectionKey, lodLevel, visibilityMask, uniformLight, packedVoxelQuads,
+                    biomePalette, macroCards16, octantFullOpaque8, volumetricSidecar, false);
         }
 
         public RegionEntry(

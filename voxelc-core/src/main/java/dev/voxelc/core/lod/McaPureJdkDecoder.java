@@ -114,6 +114,12 @@ public final class McaPureJdkDecoder {
                 regionX, regionZ, mcaBytes, dictionary, hasSkyLight, minDataVersion, null);
     }
 
+    /** Predicate gating bounded {@code fine1m} baking per chunk column during {@code .mca} decoding. */
+    @FunctionalInterface
+    public interface Fine1mChunkPredicate {
+        boolean allowFine1m(int chunkX, int chunkZ);
+    }
+
     /** Decodes a raw {@code .mca} byte array while streaming {@link HorizonColumnSample} hooks per section. */
     public static RegionBakeResult decodeRegionToLod1Pages(
             int regionX,
@@ -123,6 +129,20 @@ public final class McaPureJdkDecoder {
             boolean hasSkyLight,
             int minDataVersion,
             HorizonColumnSample.Consumer sampleConsumer) {
+        return decodeRegionToLod1Pages(
+                regionX, regionZ, mcaBytes, dictionary, hasSkyLight, minDataVersion, sampleConsumer, null);
+    }
+
+    /** Decodes a raw {@code .mca} byte array with optional bounded {@code fine1m} chunk eligibility predicate. */
+    public static RegionBakeResult decodeRegionToLod1Pages(
+            int regionX,
+            int regionZ,
+            byte[] mcaBytes,
+            BakeDictionaryCodec.BakedDictionary dictionary,
+            boolean hasSkyLight,
+            int minDataVersion,
+            HorizonColumnSample.Consumer sampleConsumer,
+            Fine1mChunkPredicate fine1mPredicate) {
         Objects.requireNonNull(dictionary, "dictionary");
         if (mcaBytes == null || mcaBytes.length < HEADER_BYTES) {
             return new RegionBakeResult(regionX, regionZ, Map.of(),
@@ -155,9 +175,10 @@ public final class McaPureJdkDecoder {
                 DecodedChunk west = (lx > 0) ? currRow[lx - 1] : null;
                 DecodedChunk south = (nextRow != null) ? nextRow[lx] : null;
                 DecodedChunk north = (prevRow != null) ? prevRow[lx] : null;
+                boolean allowFine1m = fine1mPredicate != null && fine1mPredicate.allowFine1m(cur.cx(), cur.cz());
                 emittedLod1 += bakeChunkSections(
                         cur, east, west, south, north, dictionary, descriptors,
-                        opticalState, biomeTint3, hasSkyLight, sampleConsumer, pages);
+                        opticalState, biomeTint3, hasSkyLight, sampleConsumer, pages, allowFine1m);
             }
             prevRow = currRow;
             currRow = nextRow;
@@ -344,7 +365,8 @@ public final class McaPureJdkDecoder {
             int[] biomeTint3,
             boolean hasSkyLight,
             HorizonColumnSample.Consumer sampleConsumer,
-            Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut) {
+            Map<Long, List<VclodV5Codec.PageNodeEntry>> pagesOut,
+            boolean allowFine1m) {
         int cx = chunk.cx();
         int cz = chunk.cz();
         List<DecodedSection> decoded = chunk.sections();
@@ -383,7 +405,8 @@ public final class McaPureJdkDecoder {
                             -1,
                             cur.states(),
                             false,
-                            sampleConsumer);
+                            sampleConsumer,
+                            allowFine1m);
             if (extracted == null) {
                 continue;
             }

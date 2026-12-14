@@ -93,7 +93,7 @@ public final class PorterDuffPyramidRollup {
             boolean[] outOpaqueCells) {
         int cn = child.cellsPerAxis;
         int half = cn >>> 1;
-        int clampedLod = Math.clamp(targetLod, 2, 4);
+        int clampedLod = Math.clamp(targetLod, 1, 4);
         int parentCellDim = out.cellDim;
         int[] idx8 = new int[8];
         for (int py = 0; py < half; py++) {

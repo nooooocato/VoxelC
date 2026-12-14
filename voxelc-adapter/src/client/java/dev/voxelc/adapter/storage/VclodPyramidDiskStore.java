@@ -59,7 +59,19 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private static final long COMPACT_DEAD_PERCENT_THRESHOLD = 35L;
 
     /** Pre-encoded {@code 28 B v5 header + LZ4-compressed payload} ready for fast single-writer FFM append. */
-    public record PreEncodedPage(int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) {
+    /**
+     * Thread-safe parallel CPU-encoded {@code 28 B v5 header + LZ4 compressed payload} ready for
+     * zero-recompression sequential segment append on the single IO writer thread.
+     */
+    public record PreEncodedPage(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            byte[] v5HeaderAndCompressedPayload,
+            boolean containsFine1m) {
+        public PreEncodedPage(int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) {
+            this(lodLevel, pageX, pageZ, v5HeaderAndCompressedPayload, false);
+        }
     }
 
     private static final class EncoderScratch {
@@ -421,6 +433,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final AtomicLong totalPagesWritten = new AtomicLong(0L);
     private final AtomicLong totalPagesSkippedUnchanged = new AtomicLong(0L);
     private final AtomicLong totalBytesWritten = new AtomicLong(0L);
+    private final AtomicLong fine1mBytesWritten = new AtomicLong(0L);
+    private volatile long fine1mBudgetBytes =
+            dev.voxelc.core.lod.ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES;
     private final AtomicLong totalPagesHardDropped = new AtomicLong(0L);
     private final AtomicLong totalPagesSoftServedStale = new AtomicLong(0L);
     private final AtomicLong totalSegmentsUnmapped = new AtomicLong(0L);
@@ -563,14 +578,16 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             if (closed) {
                 return 0;
             }
-            int rawLen = VclodV5Codec.encodeRawPage(nodes, keyLookup, encodeRawScratch);
+            GateResult gated = applyFine1mWriteGate(lodLevel, nodes);
+            List<VclodV5Codec.PageNodeEntry> effectiveNodes = gated.nodes();
+            int rawLen = VclodV5Codec.encodeRawPage(effectiveNodes, keyLookup, encodeRawScratch);
             byte[] rawArr = encodeRawScratch.array();
             ByteBuffer rawWrap = ByteBuffer.wrap(rawArr, 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
             int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
             long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
             PageLocation prev = directory.get(pageKey);
             if (prev != null
-                    && prev.entryCount == nodes.size()
+                    && prev.entryCount == effectiveNodes.size()
                     && prev.rawCrc32 == crc32
                     && prev.geometryEpoch == geometryEpoch
                     && prev.opticalPolicyHash == opticalPolicyHash) {
@@ -596,7 +613,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             segView.putLong(4, pageKey);
             segView.putInt(12, compLen);
             VclodV5Codec.writeHeader(
-                    segView, RECORD_PREFIX_BYTES, geometryEpoch, opticalPolicyHash, nodes.size(), rawLen, crc32);
+                    segView, RECORD_PREFIX_BYTES, geometryEpoch, opticalPolicyHash, effectiveNodes.size(), rawLen, crc32);
             ByteBuffer compSlice = compressedScratch.slice(0, compLen);
             segView.position(RECORD_PREFIX_BYTES + VclodV5Codec.HEADER_BYTES);
             segView.put(compSlice);
@@ -604,9 +621,12 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             seg.writeCursor = recOff + totalRecordBytes;
             seg.hasDirtyWrites = true;
             indexPut(pageKey, new PageLocation(
-                    seg, recOff, compLen, nodes.size(), crc32, geometryEpoch, opticalPolicyHash));
+                    seg, recOff, compLen, effectiveNodes.size(), crc32, geometryEpoch, opticalPolicyHash));
             totalPagesWritten.incrementAndGet();
             totalBytesWritten.addAndGet(totalRecordBytes);
+            if (gated.hasFine1m()) {
+                fine1mBytesWritten.addAndGet(compLen);
+            }
             return compLen;
         }
     }
@@ -625,15 +645,17 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         if (closed || nodes == null || nodes.isEmpty() || lodLevel < 1 || lodLevel > 4) {
             return null;
         }
+        GateResult gated = applyFine1mWriteGate(lodLevel, nodes);
+        List<VclodV5Codec.PageNodeEntry> effectiveNodes = gated.nodes();
         EncoderScratch scratch = THREAD_ENCODER_SCRATCH.get();
-        int rawLen = VclodV5Codec.encodeRawPage(nodes, keyLookup, scratch.rawScratch);
+        int rawLen = VclodV5Codec.encodeRawPage(effectiveNodes, keyLookup, scratch.rawScratch);
         byte[] rawArr = scratch.rawScratch.array();
         ByteBuffer rawWrap = ByteBuffer.wrap(rawArr, 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
         long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
         PageLocation prev = directory.get(pageKey);
         if (prev != null
-                && prev.entryCount == nodes.size()
+                && prev.entryCount == effectiveNodes.size()
                 && prev.rawCrc32 == crc32
                 && prev.geometryEpoch == expectedGeometryEpoch
                 && prev.opticalPolicyHash == expectedOpticalPolicyHash) {
@@ -646,9 +668,9 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         byte[] out = new byte[VclodV5Codec.HEADER_BYTES + compLen];
         ByteBuffer outWrap = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
         VclodV5Codec.writeHeader(
-                outWrap, 0, expectedGeometryEpoch, expectedOpticalPolicyHash, nodes.size(), rawLen, crc32);
+                outWrap, 0, expectedGeometryEpoch, expectedOpticalPolicyHash, effectiveNodes.size(), rawLen, crc32);
         System.arraycopy(compBuf, 0, out, VclodV5Codec.HEADER_BYTES, compLen);
-        return new PreEncodedPage(lodLevel, pageX, pageZ, out);
+        return new PreEncodedPage(lodLevel, pageX, pageZ, out, gated.hasFine1m());
     }
 
     /**
@@ -702,6 +724,17 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
      *
      * @return compressed payload bytes appended, or {@code 0} if rejected by geometry epoch / store closed
      */
+    /** Appends a {@link PreEncodedPage} and accounts for {@code fine1m} disk writes if present. */
+    public int appendPreEncodedPage(PreEncodedPage page) throws IOException {
+        Objects.requireNonNull(page, "page");
+        int comp = appendPreEncodedPage(
+                page.lodLevel(), page.pageX(), page.pageZ(), page.v5HeaderAndCompressedPayload());
+        if (comp > 0 && page.containsFine1m()) {
+            fine1mBytesWritten.addAndGet(comp);
+        }
+        return comp;
+    }
+
     public int appendPreEncodedPage(
             int lodLevel, int pageX, int pageZ, byte[] v5HeaderAndCompressedPayload) throws IOException {
         Objects.requireNonNull(v5HeaderAndCompressedPayload, "v5HeaderAndCompressedPayload");
@@ -1357,6 +1390,35 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     public long totalPagesWritten() { return totalPagesWritten.get(); }
     public long totalPagesSkippedUnchanged() { return totalPagesSkippedUnchanged.get(); }
     public long totalBytesWritten() { return totalBytesWritten.get(); }
+    public long fine1mBytesWritten() { return fine1mBytesWritten.get(); }
+    public void setFine1mBudgetBytesForTest(long budgetBytes) { this.fine1mBudgetBytes = Math.max(0L, budgetBytes); }
+
+    private record GateResult(List<VclodV5Codec.PageNodeEntry> nodes, boolean hasFine1m) {}
+
+    private GateResult applyFine1mWriteGate(int lodLevel, List<VclodV5Codec.PageNodeEntry> nodes) {
+        if (lodLevel != 1 || nodes == null || nodes.isEmpty()) {
+            return new GateResult(nodes, false);
+        }
+        boolean anyFine = false;
+        for (int i = 0; i < nodes.size(); i++) {
+            if (nodes.get(i).fine1m()) {
+                anyFine = true;
+                break;
+            }
+        }
+        if (!anyFine) {
+            return new GateResult(nodes, false);
+        }
+        if (fine1mBytesWritten.get() < fine1mBudgetBytes) {
+            return new GateResult(nodes, true);
+        }
+        List<VclodV5Codec.PageNodeEntry> downgraded = new ArrayList<>(nodes.size());
+        for (int i = 0; i < nodes.size(); i++) {
+            VclodV5Codec.PageNodeEntry n = nodes.get(i);
+            downgraded.add(n.fine1m() ? VclodV5Codec.foldSingleFine1mPageNodeTo2m(n) : n);
+        }
+        return new GateResult(downgraded, false);
+    }
     public long totalPagesHardDropped() { return totalPagesHardDropped.get(); }
     public long totalPagesSoftServedStale() { return totalPagesSoftServedStale.get(); }
     public long totalSegmentsUnmapped() { return totalSegmentsUnmapped.get(); }

@@ -57,6 +57,14 @@ public final class BackgroundSectionPacker {
         return SectionPayloadPacker.packVclodEntry(entry, uvLookup);
     }
 
+    /** Packs a warm {@code .vclod} entry with explicit bounded {@code fine1m} admission gate. */
+    public static PackedSectionPayload packVclodEntry(
+            VclodCodec.RegionEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean allowFine1m) {
+        return SectionPayloadPacker.packVclodEntry(entry, uvLookup, allowFine1m);
+    }
+
     /** Packs a canonical {@code nodeShift = 2..4} super-node entry directly for GPU upload. */
     public static PackedSectionPayload packSuperNodeEntry(
             VclodV5Codec.PageNodeEntry entry,

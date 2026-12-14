@@ -201,6 +201,7 @@ public final class HeadlessMcaBakerMain {
         AtomicInteger skippedLegacy = new AtomicInteger();
         AtomicInteger skippedCorrupt = new AtomicInteger();
         AtomicInteger writtenInbox = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicLong fine1mBytesUsed = new java.util.concurrent.atomic.AtomicLong();
         Object ioLock = new Object();
 
         BakeProgressSnapshot init = new BakeProgressSnapshot(
@@ -228,7 +229,8 @@ public final class HeadlessMcaBakerMain {
                     processSingleRegion(
                             cfg, ref, dict, effectiveEpoch, ioLock, externalCancelled, listener,
                             totalRegions, finalSkippedActive, finalSkippedResumed,
-                            completed, decodedChunks, skippedLegacy, skippedCorrupt, writtenInbox);
+                            completed, decodedChunks, skippedLegacy, skippedCorrupt, writtenInbox,
+                            fine1mBytesUsed);
                     return null;
                 };
                 futures.add(pool.submit(task));
@@ -263,6 +265,11 @@ public final class HeadlessMcaBakerMain {
         return endSnap;
     }
 
+    /** Returns {@code true} iff chunk Chebyshev distance is within {@code R_bake_1m <= 48c} ({@code 768 m}). */
+    public static boolean isFine1mAllowedAtRadiusChunks(int chebChunks) {
+        return chebChunks <= dev.voxelc.core.lod.ThinShellStructureDetector.BAKE_FINE_1M_RADIUS_CHUNKS;
+    }
+
     private static void processSingleRegion(
             BakeJobConfig cfg,
             RegionFileRef ref,
@@ -278,7 +285,8 @@ public final class HeadlessMcaBakerMain {
             AtomicInteger decodedChunks,
             AtomicInteger skippedLegacy,
             AtomicInteger skippedCorrupt,
-            AtomicInteger writtenInbox) throws IOException {
+            AtomicInteger writtenInbox,
+            java.util.concurrent.atomic.AtomicLong fine1mBytesUsed) throws IOException {
         if (isCancelled(cancelled)) {
             return;
         }
@@ -289,14 +297,20 @@ public final class HeadlessMcaBakerMain {
             skippedCorrupt.incrementAndGet();
             return;
         }
+        McaPureJdkDecoder.Fine1mChunkPredicate fine1mPred = (cx, cz) -> {
+            int cheb = Math.max(Math.abs(cx - cfg.centerChunkX()), Math.abs(cz - cfg.centerChunkZ()));
+            return isFine1mAllowedAtRadiusChunks(cheb)
+                    && fine1mBytesUsed.get() < dev.voxelc.core.lod.ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES;
+        };
         McaPureJdkDecoder.RegionBakeResult res = McaPureJdkDecoder.decodeRegionToLod1Pages(
-                ref.regionX(), ref.regionZ(), mcaBytes, dict, cfg.hasSkyLight());
+                ref.regionX(), ref.regionZ(), mcaBytes, dict, cfg.hasSkyLight(),
+                McaPureJdkDecoder.DEFAULT_MIN_DATA_VERSION, null, fine1mPred);
         decodedChunks.addAndGet(res.stats().decodedChunks());
         skippedLegacy.addAndGet(res.stats().skippedLegacyChunks());
         skippedCorrupt.addAndGet(res.stats().skippedCorruptChunks());
 
         List<VclodInboxBatchCodec.EncodedPageRecord> records = encodePyramidPages(
-                res, dict, geometryEpoch, cfg.centerChunkX(), cfg.centerChunkZ());
+                res, dict, geometryEpoch, cfg.centerChunkX(), cfg.centerChunkZ(), fine1mBytesUsed);
         if (isCancelled(cancelled)) {
             return;
         }
@@ -328,7 +342,8 @@ public final class HeadlessMcaBakerMain {
             BakeDictionaryCodec.BakedDictionary dict,
             int geometryEpoch,
             int centerCx,
-            int centerCz) {
+            int centerCz,
+            java.util.concurrent.atomic.AtomicLong fine1mBytesUsed) {
         List<VclodInboxBatchCodec.EncodedPageRecord> out = new ArrayList<>();
         VclodCodec.MaterialKeyLookup keyLookup = dict.toMaterialKeyLookup();
         VclodCodec.ReusableByteBuffer rawBuf = new VclodCodec.ReusableByteBuffer(65_536);
@@ -357,8 +372,24 @@ public final class HeadlessMcaBakerMain {
                 int qCenterCz = VclodQuadrantFraming.unitCenterChunk(1, rz);
                 int qCheb = Math.max(Math.abs(qCenterCx - centerCx), Math.abs(qCenterCz - centerCz));
                 if (VclodV5Codec.isLodAllowedAtRadiusChunks(1, qCheb)) {
-                    out.add(encodeSingleV5Page(1, rx, rz, byQuad[q], keyLookup,
-                            geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor));
+                    List<VclodV5Codec.PageNodeEntry> pageNodes = byQuad[q];
+                    boolean hasFine = pageNodes.stream().anyMatch(VclodV5Codec.PageNodeEntry::fine1m);
+                    if (hasFine && fine1mBytesUsed.get()
+                            >= dev.voxelc.core.lod.ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES) {
+                        List<VclodV5Codec.PageNodeEntry> downgraded = new ArrayList<>(pageNodes.size());
+                        for (VclodV5Codec.PageNodeEntry n : pageNodes) {
+                            downgraded.add(n.fine1m() ? VclodV5Codec.foldSingleFine1mPageNodeTo2m(n) : n);
+                        }
+                        pageNodes = downgraded;
+                        hasFine = false;
+                    }
+                    VclodInboxBatchCodec.EncodedPageRecord rec = encodeSingleV5Page(
+                            1, rx, rz, pageNodes, keyLookup,
+                            geometryEpoch, dict.opticalPolicyHash(), rawBuf, compressor);
+                    if (hasFine) {
+                        fine1mBytesUsed.addAndGet(rec.v5HeaderAndCompressedPayload().length);
+                    }
+                    out.add(rec);
                 }
             }
             for (int parentLod = 2; parentLod <= 4; parentLod++) {

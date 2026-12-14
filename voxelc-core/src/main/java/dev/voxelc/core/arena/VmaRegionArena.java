@@ -688,7 +688,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         int slice0GeneralCount = Math.min(res.effectiveGeneralCount, SectionMetaLayout.MAX_QUADS_PER_SLICE);
         int slice0Flags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), safeBounds.valid(),
-                uniformLight, false, payload.nodeShift());
+                uniformLight, false, payload.nodeShift(),
+                payload.fine1mCells() && payload.lodLevel() == 1);
         long nk = payload.nodeKey();
         return new SectionMetaLayout.SectionMeta(
                 PackedNodeKey.originSectionX(nk), PackedNodeKey.originSectionY(nk), PackedNodeKey.originSectionZ(nk),
@@ -713,7 +714,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         SectionMetaLayout.SectionMeta[] contMetas = new SectionMetaLayout.SectionMeta[res.contSlots.length];
         int contFlags = SectionMetaLayout.packLodAndFlags(
                 payload.lodLevel(), true, payload.hasTranslucent(), false,
-                uniformLight, true, payload.nodeShift());
+                uniformLight, true, payload.nodeShift(),
+                payload.fine1mCells() && payload.lodLevel() == 1);
         long nk = payload.nodeKey();
         int ox = PackedNodeKey.originSectionX(nk);
         int oy = PackedNodeKey.originSectionY(nk);
@@ -929,6 +931,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 | (1 << EvictionPoolKind.VOXEL_QUADS.ordinal())
                 | (1 << EvictionPoolKind.BIOME_PALETTE_SLOT.ordinal());
         return (pausedPoolsMask & horizonMask) != 0;
+    }
+
+    /** Returns normalized Stream-0 {@code VOXEL_QUADS} occupancy ratio {@code [0.0 .. 1.0]}. */
+    public double voxelQuadUtilization() {
+        return poolUtilization(EvictionPoolKind.VOXEL_QUADS);
     }
 
     /** Returns integer utilization percentages [0..100] for VOXEL_QUADS, GENERAL_QUADS, and LIGHT_GRID_SLOT. */
@@ -1873,6 +1880,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public int minResidentY() { return tracker.minResidentY(); }
     public int maxResidentY() { return tracker.maxResidentY(); }
     public int residentCount() { return tracker.size(); }
+    public int residentFine1mSlots() { return tracker.residentFine1mSlots(); }
+    public int sectionLodAndFlagsAtSlot(int slot) {
+        SectionMetaLayout.SectionMeta m = tracker.metaAtSlot(slot);
+        return m != null ? m.lodAndFlags() : 0;
+    }
     public Optional<ResidentSection> findSection(SectionKey key) { return tracker.findSection(key); }
     @Override public boolean isActive(int slot) { return tracker.isActive(slot); }
     @Override public int sectionX(int slot) { return tracker.sectionX(slot); }

@@ -132,7 +132,7 @@ public final class VolumetricSidecar {
     /** Extracts and encodes the lean Epoch-4 sidecar directly from an already-built {@code LOD 1} SoA grid. */
     public static byte[] extractFromLod1Grid(
             MacroCellAggregator.MacroCellGridSoa grid, boolean hasGeometry, boolean compact2B) {
-        if (grid == null || grid.lodLevel != 1 || grid.cellsPerAxis != 8 || !hasGeometry) {
+        if (grid == null || grid.lodLevel != 1 || (grid.cellsPerAxis != 8 && grid.cellsPerAxis != 16) || !hasGeometry) {
             return EMPTY_BYTES;
         }
         long[] solidMask = new long[8];
@@ -144,6 +144,68 @@ public final class VolumetricSidecar {
         long topFull64 = 0L;
         boolean allFullCols = true;
 
+        if (grid.cellsPerAxis == 16) {
+            for (int cy = 0; cy < 8; cy++) {
+                for (int cz = 0; cz < 8; cz++) {
+                    for (int cx = 0; cx < 8; cx++) {
+                        int bitPos = (cz << 3) | cx;
+                        long bit = 1L << bitPos;
+                        boolean anySolid = false;
+                        boolean anyFluid = false;
+                        float maxAx = 0f, maxAy = 0f, maxAz = 0f, sumFill = 0f;
+                        int maxEmit = 0, role = ROLE_SOLID;
+                        for (int dy = 0; dy < 2; dy++) {
+                            for (int dz = 0; dz < 2; dz++) {
+                                for (int dx = 0; dx < 2; dx++) {
+                                    int idx = grid.index((cx << 1) | dx, (cy << 1) | dy, (cz << 1) | dz);
+                                    short f = grid.flags[idx];
+                                    boolean solid = (f & MacroCellAggregator.FLAG_SOLID) != 0;
+                                    boolean fluid = (f & MacroCellAggregator.FLAG_FLUID) != 0;
+                                    if (!solid && !fluid) {
+                                        continue;
+                                    }
+                                    anySolid |= solid;
+                                    anyFluid |= fluid;
+                                    sumFill += grid.volumeFill[idx];
+                                    maxAx = Math.max(maxAx, grid.alphaX[idx]);
+                                    maxAy = Math.max(maxAy, grid.alphaY[idx]);
+                                    maxAz = Math.max(maxAz, grid.alphaZ[idx]);
+                                    maxEmit = Math.max(maxEmit, grid.emittedLight[idx] & 0xF);
+                                    int r = ROLE_SOLID;
+                                    if (maxEmit >= 4) r = ROLE_EMISSIVE;
+                                    else if (fluid) r = ROLE_FLUID;
+                                    else if ((f & MacroCellAggregator.FLAG_GLASS) != 0) r = ROLE_GLASS;
+                                    else if ((f & MacroCellAggregator.FLAG_CANOPY) != 0) r = ROLE_CANOPY;
+                                    else if ((f & MacroCellAggregator.FLAG_STRUCTURE) != 0) r = ROLE_STRUCTURE;
+                                    else if ((f & MacroCellAggregator.FLAG_FLORA_SPLATTED) != 0) r = ROLE_FLORA;
+                                    if (r > role) {
+                                        role = r;
+                                    }
+                                }
+                            }
+                        }
+                        if (!anySolid && !anyFluid) {
+                            continue;
+                        }
+                        if (anySolid) {
+                            solidMask[cy] |= bit;
+                        }
+                        if (anyFluid) {
+                            if (fluidMask == null) fluidMask = new long[8];
+                            fluidMask[cy] |= bit;
+                        }
+                        float avgFill = sumFill * 0.125f;
+                        int word = packCellOpticalWord4B(quantizeUnit4(maxAx), quantizeUnit4(maxAy),
+                                quantizeUnit4(maxAz), quantizeUnit4(avgFill), maxEmit, maxEmit, role);
+                        if (word != DEFAULT_FULL_SOLID_WORD) {
+                            if (optMask == null) optMask = new long[8];
+                            optMask[cy] |= bit;
+                            tempWords[optCount++] = word;
+                        }
+                    }
+                }
+            }
+        } else {
         for (int cy = 0; cy < 8; cy++) {
             int yBase = cy << 6;
             for (int cz = 0; cz < 8; cz++) {
@@ -177,6 +239,7 @@ public final class VolumetricSidecar {
                     }
                 }
             }
+        }
         }
         boolean anyFluid = fluidMask != null;
         for (int bitPos = 0; bitPos < 64; bitPos++) {

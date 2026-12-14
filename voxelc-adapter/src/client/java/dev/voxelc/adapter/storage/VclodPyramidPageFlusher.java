@@ -471,8 +471,7 @@ final class VclodPyramidPageFlusher {
                 if (closing.get()) {
                     return;
                 }
-                store.appendPreEncodedPage(
-                        enc.lodLevel(), enc.pageX(), enc.pageZ(), enc.v5HeaderAndCompressedPayload());
+                store.appendPreEncodedPage(enc);
             }
         } catch (IOException ex) {
             if (ex instanceof ClosedByInterruptException) {

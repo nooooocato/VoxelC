@@ -1,6 +1,5 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.core.layout.PackedNodeKey;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
@@ -13,11 +12,11 @@ import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.adapter.dynamic.Stream2ConsumerPool;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
+import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.LiveChunkUnloadRescuer;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
-import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
@@ -326,8 +325,8 @@ public final class ClientFramePipeline implements AutoCloseable {
      * Returns whether {@code nodeKey} lies within Chebyshev radius {@code radiusChunks} of camera.
      */
     static boolean isNearLiveColumnKey(long nodeKey, int camSecX, int camSecZ, int radiusChunks) {
-        int sx = PackedNodeKey.originSectionX(nodeKey);
-        int sz = PackedNodeKey.originSectionZ(nodeKey);
+        int sx = dev.voxelc.core.layout.PackedNodeKey.originSectionX(nodeKey);
+        int sz = dev.voxelc.core.layout.PackedNodeKey.originSectionZ(nodeKey);
         return Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= radiusChunks;
     }
 
@@ -513,9 +512,9 @@ public final class ClientFramePipeline implements AutoCloseable {
                         readmitted = streamDriver.scheduler().readmitPressureEvicted(
                                 key -> dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
                                         planes,
-                                        PackedNodeKey.originSectionX(key),
-                                        PackedNodeKey.originSectionY(key),
-                                        PackedNodeKey.originSectionZ(key),
+                                        dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
+                                        dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
+                                        dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
                                         cx, cy, cz),
                                 64);
                     }
@@ -539,13 +538,13 @@ public final class ClientFramePipeline implements AutoCloseable {
                             double cy = camFrame.camPosY();
                             double cz = camFrame.camPosZ();
                             nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
-                                    key -> PackedNodeKey.nodeShift(key) == 0
+                                    key -> dev.voxelc.core.layout.PackedNodeKey.nodeShift(key) == 0
                                             && isNearLiveColumnKey(key, camCx, camCz, liveRd)
                                             && dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
                                                     planes,
-                                                    PackedNodeKey.originSectionX(key),
-                                                    PackedNodeKey.originSectionY(key),
-                                                    PackedNodeKey.originSectionZ(key),
+                                                    dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
+                                                    dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
+                                                    dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
                                                     cx, cy, cz),
                                     nearBudget);
                         }

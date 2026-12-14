@@ -465,9 +465,9 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     int pumpRadialHorizon(
-            dev.voxelc.adapter.world.VclodRegionDiskCache diskCache,
+            dev.voxelc.adapter.storage.VclodRegionDiskCache diskCache,
             float[] clipmapRingRadiiBlocks,
-            dev.voxelc.adapter.world.RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
             double camX,
             double camZ,
             int liveRdChunks,

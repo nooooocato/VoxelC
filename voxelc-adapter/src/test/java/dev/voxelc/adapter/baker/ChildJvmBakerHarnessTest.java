@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.baker;
 
-import dev.voxelc.adapter.world.VclodInboxAdopter;
-import dev.voxelc.adapter.world.VclodPyramidDiskStore;
+import dev.voxelc.adapter.storage.VclodInboxAdopter;
+import dev.voxelc.adapter.storage.VclodPyramidDiskStore;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.lod.BakeDictionaryCodec;
 import dev.voxelc.core.lod.MacroCard16;
@@ -239,8 +239,8 @@ final class ChildJvmBakerHarnessTest {
         String rawScope = "sp_my_world__minecraft:overworld";
 
         // 1. Pre-bake into the exact canonical scope directory while world is NOT loaded (SelectWorldScreen flow).
-        try (dev.voxelc.adapter.world.VclodRegionDiskCache scopeHelper =
-                     new dev.voxelc.adapter.world.VclodRegionDiskCache(cacheRoot)) {
+        try (dev.voxelc.adapter.storage.VclodRegionDiskCache scopeHelper =
+                     new dev.voxelc.adapter.storage.VclodRegionDiskCache(cacheRoot)) {
             Path scopeDir = scopeHelper.scopeCacheDir(rawScope);
             Path inboxDir = scopeDir.resolve("inbox");
             Path workDir = scopeDir.resolve("baker_state");
@@ -260,8 +260,8 @@ final class ChildJvmBakerHarnessTest {
         }
 
         // 2. Open a completely cold VclodRegionDiskCache (ZERO v3 .vclod files, ZERO dirty live regions).
-        try (dev.voxelc.adapter.world.VclodRegionDiskCache coldCache =
-                     new dev.voxelc.adapter.world.VclodRegionDiskCache(cacheRoot)) {
+        try (dev.voxelc.adapter.storage.VclodRegionDiskCache coldCache =
+                     new dev.voxelc.adapter.storage.VclodRegionDiskCache(cacheRoot)) {
             coldCache.setMaterialPaletteAdapter(
                     packHash,
                     VclodCodec.IDENTITY_KEY_LOOKUP,

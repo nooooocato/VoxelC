@@ -13,11 +13,11 @@
   - Add failing L1/L0 tests covering `64-bit` `BlockStateFlagBit` (`long[] flags64`), 6-cardinal `faceMat6`/`faceTintMask6`, wait-free reload-baked `long[] modelMask4x4x4` + `F3+T` clearing, and `BakeDictionary.bin` v2 round-trip.
   - Implement `BlockStateDescriptorTable` v2, `BlockStateDescriptorBaker` updates, `BakeDictionaryCodec` / `BakeDictionaryExporter` v2, and `McaPureJdkDecoder` v2 consumer.
   - Verify via `.\gradlew :voxelc-core:contractTest :voxelc-core:fastTest :voxelc-adapter:fastTest`.
-- [ ] **Task: Unify `PackedNodeKey`, Purge `~810 LOC` Dead Code & Extract Pure `core.lod` Solvers (Acyclic DAG)**
+- [x] **Task: Unify `PackedNodeKey`, Purge `~810 LOC` Dead Code & Extract Pure `core.lod` Solvers (Acyclic DAG)**
   - Add failing L1/L0 tests locking `IntraModulePackageCycleGuardTest` (`core.world` imports zero `lod/streaming/arena`), `PackedNodeKey` unification, and extracted pure-Java `PyramidPageRecord` + quadtree cut-set solver parity.
   - Separate `adapter.{world,lod,storage}`, move pure-Java `PyramidPageRecord` & quadtree cut-set solver into `core.lod` (slimming `RadialHorizonQuadtreeStreamer` before feature edits), and delete duplicate `NodeKey`, internal `VclodCodec.packV4*` keys, and genuinely `0`-caller stubs (`~810 LOC`, preserving `SectionExtractScratch.brickSolid64` for `P6 FR-4`; keep active `VclodV5Codec.foldStream0Octants2x2x2` at `:532,:991` live until Phase 4 replaces it atomically).
   - Verify via `.\gradlew :voxelc-core:contractTest :voxelc-core:fastTest :voxelc-adapter:fastTest`.
-- [ ] **Task: Wire Unified `CanonicalColumnSectionCarrier` Across Live SP/MP, Unload Rescue & `.mca` Baker**
+- [~] **Task: Wire Unified `CanonicalColumnSectionCarrier` Across Live SP/MP, Unload Rescue & `.mca` Baker**
   - Add failing L0 tests proving live `CanonicalColumnSectionCarrier` propagates real `octantFullOpaque8` (fixing `VclodPyramidPageFlusher:413`), runs live `ColumnOpticalState` (`24 m` seabed/kelp, fixing `CowSectionStreamDriver:714`), emits `TOMBSTONE` on `centerOnlyAir()` edits (fixing `:541,:701`), and exposes lightweight `16 m` `HorizonColumnSample` hooks for deferred `U3.5`.
   - Implement `CanonicalColumnSectionCarrier` and wire it uniformly into `CowSectionStreamDriver`, `LiveChunkUnloadRescuer`, and `HeadlessMcaBakerMain`.
   - Verify via `.\gradlew build` and Phase 1 clean-context E2A checkpoint (`git note`).

@@ -1,5 +1,10 @@
 package dev.voxelc.adapter.atlas;
 
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.EvaluationResult;
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -7,6 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -38,5 +44,57 @@ final class IntraModulePackageCycleGuardTest {
         assertTrue(cycleViolations.isEmpty(),
                 "Intra-module package cycle violations detected (" + cycleViolations.size() + "):\n"
                         + String.join("\n", cycleViolations));
+    }
+
+    @Test
+    void enforceCoreWorldAcyclicDagAndAdapterLayering() {
+        Path repoRoot = IntraModuleCycleScanner.findRepoRoot();
+        JavaClasses coreClasses = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPath(repoRoot.resolve("voxelc-core/build/classes/java/main"));
+
+        EvaluationResult worldDag = ArchRuleDefinition.noClasses()
+                .that().resideInAPackage("dev.voxelc.core.world..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "dev.voxelc.core.lod..",
+                        "dev.voxelc.core.streaming..",
+                        "dev.voxelc.core.arena..",
+                        "dev.voxelc.core.visibility..")
+                .evaluate(coreClasses);
+        assertFalse(worldDag.hasViolation(),
+                "core.world must import zero lod/streaming/arena/visibility packages:\n"
+                        + worldDag.getFailureReport());
+
+        assertTrue(coreClasses.contain("dev.voxelc.core.lod.PyramidPageRecord"),
+                "Pure-Java PyramidPageRecord must reside in dev.voxelc.core.lod");
+        assertTrue(coreClasses.contain("dev.voxelc.core.lod.QuadtreeTileNode"),
+                "Pure-Java QuadtreeTileNode must reside in dev.voxelc.core.lod");
+        assertTrue(coreClasses.contain("dev.voxelc.core.lod.QuadtreeCutSetSolver"),
+                "Pure-Java QuadtreeCutSetSolver must reside in dev.voxelc.core.lod");
+        assertFalse(coreClasses.contain("dev.voxelc.core.streaming.NodeKey"),
+                "Duplicate NodeKey must be retired in favor of PackedNodeKey");
+
+        JavaClasses adapterClasses = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPaths(List.of(
+                        repoRoot.resolve("voxelc-adapter/build/classes/java/main"),
+                        repoRoot.resolve("voxelc-adapter/build/classes/java/client")));
+
+        EvaluationResult storageRule = ArchRuleDefinition.noClasses()
+                .that().resideInAPackage("dev.voxelc.adapter.storage..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "dev.voxelc.adapter.world..",
+                        "dev.voxelc.adapter.lod..")
+                .evaluate(adapterClasses);
+        assertFalse(storageRule.hasViolation(),
+                "adapter.storage must not depend on adapter.world or adapter.lod:\n"
+                        + storageRule.getFailureReport());
+
+        EvaluationResult lodRule = ArchRuleDefinition.noClasses()
+                .that().resideInAPackage("dev.voxelc.adapter.lod..")
+                .should().dependOnClassesThat().resideInAPackage("dev.voxelc.adapter.world..")
+                .evaluate(adapterClasses);
+        assertFalse(lodRule.hasViolation(),
+                "adapter.lod must not depend on adapter.world:\n" + lodRule.getFailureReport());
     }
 }

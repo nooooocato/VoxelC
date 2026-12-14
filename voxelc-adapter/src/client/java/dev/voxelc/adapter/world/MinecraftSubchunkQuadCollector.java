@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.vertex.QuadInstance;
+import dev.voxelc.adapter.lod.CutoutSpriteMaskHelper;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
@@ -29,7 +30,7 @@ import org.joml.Vector3fc;
  * Lights, tints, and packs Stream 1 {@link BakedQuad}s and fluid sprite UVs for
  * {@link MinecraftSubchunkSource}.
  */
-final class MinecraftSubchunkQuadCollector {
+public final class MinecraftSubchunkQuadCollector {
 
     private SectionPos sectionPos;
     private BlockAndTintGetter region;
@@ -405,7 +406,7 @@ final class MinecraftSubchunkQuadCollector {
         return spriteMaskCache.resolve(cutoutAlphaMaskRegistry, sprite, orientation, fullBright);
     }
 
-    static int resolveMaskIdForOrientation(
+    public static int resolveMaskIdForOrientation(
             MacroMaskRegistry registry,
             String spriteKey,
             CutoutSpriteMaskHelper.UvOrientation orientation,

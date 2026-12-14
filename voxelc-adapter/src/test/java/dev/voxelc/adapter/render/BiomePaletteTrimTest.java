@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.adapter.world.BackgroundSectionPacker;
+import dev.voxelc.adapter.lod.BackgroundSectionPacker;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;

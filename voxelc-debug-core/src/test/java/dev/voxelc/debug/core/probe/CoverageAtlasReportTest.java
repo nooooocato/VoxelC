@@ -116,8 +116,8 @@ final class CoverageAtlasReportTest {
         Method toKey = reportClass.getMethod("toSourceKey", String.class);
         assertEquals("voxelc-core:dev/voxelc/core/arena/ArenaResidentTracker.java",
                 toKey.invoke(null, "voxelc-core/src/main/java/dev/voxelc/core/arena/ArenaResidentTracker.java"));
-        assertEquals("voxelc-adapter:dev/voxelc/adapter/world/VclodRegionDiskCache.java",
-                toKey.invoke(null, "voxelc-adapter/src/client/java/dev/voxelc/adapter/world/VclodRegionDiskCache.java"));
+        assertEquals("voxelc-adapter:dev/voxelc/adapter/storage/VclodRegionDiskCache.java",
+                toKey.invoke(null, "voxelc-adapter/src/client/java/dev/voxelc/adapter/storage/VclodRegionDiskCache.java"));
         assertNull(toKey.invoke(null, "voxelc-core/src/test/java/dev/voxelc/core/FooTest.java"));
     }
 }

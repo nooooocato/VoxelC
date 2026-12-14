@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.VclodCodec;
 import net.minecraft.client.multiplayer.ClientLevel;

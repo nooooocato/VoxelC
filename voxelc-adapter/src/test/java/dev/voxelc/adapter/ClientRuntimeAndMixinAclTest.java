@@ -7,7 +7,7 @@ import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.GpuRenderSession;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
-import dev.voxelc.adapter.world.CutoutSpriteMaskHelper;
+import dev.voxelc.adapter.lod.CutoutSpriteMaskHelper;
 import dev.voxelc.adapter.world.MinecraftSubchunkSource;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;

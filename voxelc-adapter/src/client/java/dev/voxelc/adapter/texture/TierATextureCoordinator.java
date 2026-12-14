@@ -758,7 +758,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
 
     /**
      * Ingests a reload-baked synthetic cutout sprite (e.g., {@code K3a} {@code #fence_lod1} wooden
-     * fence panels from {@link dev.voxelc.adapter.world.FenceLod1SpriteBaker}) for Tier-A pooling
+     * fence panels from {@link dev.voxelc.adapter.lod.FenceLod1SpriteBaker}) for Tier-A pooling
      * and atomic Stage-0 material promotion.
      */
     public void ingestSyntheticCutoutSprite(
@@ -797,7 +797,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             int sh = sourcePlankSprite.contents().height();
             byte[] plankRgba = ResourcePackSpriteDecoder.extractSpriteRgba8(sourcePlankSprite.contents(), sw, sh);
             if (plankRgba != null) {
-                finalRgba = dev.voxelc.adapter.world.FenceLod1SpriteBaker.bakePanel(
+                finalRgba = dev.voxelc.adapter.lod.FenceLod1SpriteBaker.bakePanel(
                         key, plankRgba, sw, sh, fallbackArgb).rgbaBase();
             }
         }

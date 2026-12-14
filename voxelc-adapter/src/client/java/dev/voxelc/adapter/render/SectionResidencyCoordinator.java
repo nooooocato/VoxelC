@@ -1,9 +1,9 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.adapter.world.RadialHorizonQuadtreeStreamer;
+import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
+import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.adapter.world.VclodRegionDiskCache;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.GpuVisibilityFeedbackController;

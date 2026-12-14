@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import dev.voxelc.adapter.lod.FenceLod1SpriteBaker;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.api.contract.PackedTextureHandle;
@@ -498,7 +499,7 @@ public final class BlockMaterialRegistry {
         }
     }
 
-    static Map<String, int[]> groupExpandedVariantIndices(
+    public static Map<String, int[]> groupExpandedVariantIndices(
             int variantOffset, int variantCount, int[] expandedCounts, List<String> spriteNames) {
         if (expandedCounts == null || spriteNames == null || spriteNames.isEmpty() || variantCount <= 0) {
             return Map.of();

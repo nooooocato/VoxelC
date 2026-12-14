@@ -1,6 +1,8 @@
 package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.voxelc.adapter.lod.FenceLod1SpriteBaker;
+import dev.voxelc.adapter.lod.PhysicalCutoutLodClassifier;
 import dev.voxelc.adapter.registry.BlockProfileRegistry;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.core.layout.GeneralQuadLayout;

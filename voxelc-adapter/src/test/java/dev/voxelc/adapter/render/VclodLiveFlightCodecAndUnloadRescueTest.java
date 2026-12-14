@@ -1,9 +1,9 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.adapter.world.LiveChunkUnloadRescuer;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.adapter.world.VclodRegionDiskCache;
+import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.VclodCodec;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;

@@ -223,11 +223,20 @@ final class Band1OpticalConvergenceContractTest {
         String blitVoxel = Files.readString(
                 Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
                 StandardCharsets.UTF_8);
-        assertTrue(blitVoxel.contains("rayDepth") && blitVoxel.contains("exp(-0.14 * effDepth)"),
-                "blit_voxel macro water must apply slant rayDepth and underwater seabed light attenuation to match L0");
+        assertTrue(blitVoxel.contains("rayDepth") && blitVoxel.contains("exp(-0.22 * rayDepth)"),
+                "blit_voxel macro water must match raster_translucent Beer-Lambert exp(-0.22 * rayDepth) attenuation");
+        assertFalse(blitVoxel.contains("exp(-0.14 * effDepth)"),
+                "blit_voxel must drop extra exp(-0.14 * effDepth) multiplier for L0<->L1 parity");
+        assertFalse(blitVoxel.contains("texLuma * 0.92"),
+                "blit_voxel must drop texLuma * 0.92 multiplier for L0<->L1 parity");
+        assertTrue(blitVoxel.contains("select(matTintType != TINT_NONE, 0.25, 0.85)"),
+                "blit_voxel untinted farmland FLAG_FLORA_SPLAT must use tuned 0.85 blend weight");
 
         CompiledArtifact rtSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/raster_translucent", "rasterTranslucentMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(rtSpirv.bytecode());
+        CompiledArtifact blitSpirv = compiler.compile(CompileRequest.classpath(
+                "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(blitSpirv.bytecode());
     }
 }

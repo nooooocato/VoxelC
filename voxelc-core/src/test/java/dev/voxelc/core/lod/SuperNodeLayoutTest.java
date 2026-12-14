@@ -140,83 +140,40 @@ final class SuperNodeLayoutTest {
     }
 
     @Test
-    void residencyTableAtomicNodeSwapPreventsOverlapAndWakesBuriedSolidTombstones() {
+    void residencyTableBuriedSolidTombstoneWakesWhenNeighborLosesOpacity() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         WorldSectionResidencyTable table = new WorldSectionResidencyTable();
         try (VmaRegionArena arena = new VmaRegionArena(backend, 4096, 64)) {
             long parentKey = PackedNodeKey.pack(2, 0, 0, 0); // 64m LOD 2 super-node
             var parentRes = arena.uploadSection(makePayload(0, 0, 0, 2, 2, 4, 1L));
             assertNotNull(parentRes);
-            table.applyNodeSwapCommit(
-                    null,
-                    new long[]{parentKey},
-                    new byte[]{2},
-                    new SectionSourceKind[]{SectionSourceKind.VCLOD_CACHE},
-                    new byte[]{0x3F},
-                    new byte[]{(byte) 0xFF},
-                    new int[]{WorldSectionResidencyTable.GPU_HORIZON_SLOTS});
+            table.onVclodHit(parentKey, (byte) 2, 1L);
+            long parentGen = table.markDispatched(parentKey, (byte) 2, SectionSourceKind.VCLOD_CACHE);
+            assertTrue(table.onGpuCommit(
+                    parentKey, (byte) 2, SectionSourceKind.VCLOD_CACHE, parentGen,
+                    (byte) 0x3F, (byte) 0xFF, WorldSectionResidencyTable.GPU_HORIZON_SLOTS));
             assertTrue(table.hasGpuSlot(parentKey));
             assertEquals((byte) 0xFF, table.readNeighborNodeFullOpaque8(parentKey));
 
             // Install an adjacent collapsed buried-solid super-node at (+1, 0, 0) with 0 GPU slots & nodeFullOpaque8 = 0xFF.
             long buriedKey = PackedNodeKey.neighbor(parentKey, 1, 0, 0);
-            table.applyNodeSwapCommit(
-                    null,
-                    new long[]{buriedKey},
-                    new byte[]{2},
-                    new SectionSourceKind[]{SectionSourceKind.EMPTY_TOMBSTONE},
-                    new byte[]{0},
-                    new byte[]{(byte) 0xFF},
-                    new int[]{0});
+            table.onVclodHit(buriedKey, (byte) 2, 2L);
+            long buriedGen = table.markDispatched(buriedKey, (byte) 2, SectionSourceKind.EMPTY_TOMBSTONE);
+            assertTrue(table.onGpuCommit(
+                    buriedKey, (byte) 2, SectionSourceKind.EMPTY_TOMBSTONE, buriedGen,
+                    (byte) 0, (byte) 0xFF, 0));
             assertFalse(table.hasGpuSlot(buriedKey), "Buried-solid super-node must occupy 0 GPU slots");
             assertEquals(WorldSectionResidencyTable.STATE_EMPTY, table.stateOf(buriedKey));
             assertEquals((byte) 0xFF, table.readNeighborNodeFullOpaque8(buriedKey));
 
-            // Subdivide parent into 8 nodeShift=1 children via commitNodeSwap + applyNodeSwapCommit (0 overlap!)
-            long[] childKeys = new long[8];
-            SectionUploadPayload[] childPayloads = new SectionUploadPayload[8];
-            byte[] childLods = new byte[8];
-            SectionSourceKind[] childSources = new SectionSourceKind[8];
-            byte[] childVis = new byte[8];
-            byte[] childOpaque = new byte[8];
-            int[] childGpuMasks = new int[8];
-            for (int oct = 0; oct < 8; oct++) {
-                long ck = PackedNodeKey.child(parentKey, oct);
-                childKeys[oct] = ck;
-                childPayloads[oct] = makePayload(
-                        PackedNodeKey.originSectionX(ck),
-                        PackedNodeKey.originSectionY(ck),
-                        PackedNodeKey.originSectionZ(ck),
-                        1, 1, 2, 2L);
-                childLods[oct] = 1;
-                childSources[oct] = SectionSourceKind.VCLOD_CACHE;
-                childVis[oct] = 0x3F;
-                childOpaque[oct] = (byte) 0xFF;
-                childGpuMasks[oct] = WorldSectionResidencyTable.GPU_HORIZON_SLOTS;
-            }
-            VmaRegionArena.SwapResult swap = arena.commitNodeSwap(2L, new long[]{parentKey}, childPayloads);
-            assertEquals(VmaRegionArena.SwapStatus.COMMITTED, swap.status());
-            table.applyNodeSwapCommit(
-                    new long[]{parentKey}, childKeys, childLods, childSources, childVis, childOpaque, childGpuMasks);
-
-            assertFalse(table.hasGpuSlot(parentKey), "Parent must retire atomically on child swap");
-            for (long ck : childKeys) {
-                assertTrue(table.hasGpuSlot(ck));
-                assertFalse(table.hasResidentAncestorOrDescendant(ck),
-                        "No resident parent+child overlap permitted");
-                assertTrue(table.isRestrictedOctreeBalanced(ck),
-                        "Shift-1 child adjacent to shift-2 buried/resident node satisfies 2:1 balance");
-            }
-
             // If buriedKey's neighbor at shift=2 opens up (loses opacity bit), buriedKey MUST wake up to DIRTY!
             long openerKey = PackedNodeKey.neighbor(buriedKey, 1, 0, 0);
-            table.applyNodeSwapCommit(
-                    null, new long[]{openerKey}, new byte[]{2},
-                    new SectionSourceKind[]{SectionSourceKind.VCLOD_CACHE},
-                    new byte[]{0x3F}, new byte[]{(byte) 0xFF},
-                    new int[]{WorldSectionResidencyTable.GPU_HORIZON_SLOTS});
-            long gen = table.generationOf(openerKey);
-            assertTrue(table.publishNodeFullOpaque8(openerKey, table.worldEpoch(), gen, (byte) 0x00));
+            table.onVclodHit(openerKey, (byte) 2, 3L);
+            long openerGen = table.markDispatched(openerKey, (byte) 2, SectionSourceKind.VCLOD_CACHE);
+            assertTrue(table.onGpuCommit(
+                    openerKey, (byte) 2, SectionSourceKind.VCLOD_CACHE, openerGen,
+                    (byte) 0x3F, (byte) 0xFF, WorldSectionResidencyTable.GPU_HORIZON_SLOTS));
+            assertTrue(table.publishNodeFullOpaque8(openerKey, table.worldEpoch(), openerGen, (byte) 0x00));
             assertEquals(WorldSectionResidencyTable.STATE_DIRTY, table.stateOf(buriedKey),
                     "Collapsed buried-solid node must wake to STATE_DIRTY when a neighbor loses opacity");
         }

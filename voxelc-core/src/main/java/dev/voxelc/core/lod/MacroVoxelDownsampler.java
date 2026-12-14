@@ -138,17 +138,6 @@ public final class MacroVoxelDownsampler {
     }
 
     /**
-     * Rolls up a {@code LOD (targetLod - 1)} macro grid by {@code 2×2×2} into {@code targetLod ∈ [2..4]}
-     * using Porter-Duff directional opacity, skyline {@code h_max}, {@code 2.5×} structure vote boost,
-     * canopy floors, night {@code MAX(emit >= 8)}, and dust-speck suppression.
-     */
-    public static DownsampledSection rollupGrid2x2x2(
-            MacroCellAggregator.MacroCellGridSoa childGrid, int targetLod) {
-        MacroCellAggregator.MacroCellGridSoa parent = PorterDuffPyramidRollup.rollup2x2x2(childGrid, targetLod);
-        return MacroSectionMesher.emitMacroSectionSoa(Math.clamp(targetLod, 2, 4), parent, null, null, null);
-    }
-
-    /**
      * Downsamples canonical {@code LOD 1} strictly for {@code .vclod} archival (retaining exact
      * Stream-0 quads and {@link MacroCard16} proxies without expanding wasted Stream-1
      * {@code GeneralQuad} objects).

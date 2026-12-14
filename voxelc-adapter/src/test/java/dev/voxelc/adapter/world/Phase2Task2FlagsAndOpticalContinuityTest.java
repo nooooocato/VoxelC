@@ -109,7 +109,7 @@ final class Phase2Task2FlagsAndOpticalContinuityTest {
 
         // Choose a chunk strictly inside R_1 (e.g. just beyond R_0 so Clipmap selects LOD 1).
         int lod1Cx = Math.max(2, (int) Math.floor((r0 + 24.0) / 16.0));
-        assertEquals(1, clipmap.selectSectionLod(lod1Cx, 4, 0, -1));
+        assertEquals(1, clipmap.selectLodWithHysteresis(lod1Cx * 16.0 + 8.0, lod1Cx * 16.0 + 8.0, -1));
 
         RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
         dev.voxelc.testutil.RecordingArenaPoolBackend backend = new dev.voxelc.testutil.RecordingArenaPoolBackend();

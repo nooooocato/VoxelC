@@ -146,27 +146,6 @@ public final class ClipmapLodManager {
     }
 
     /**
-     * Selects the target Clipmap LOD {@code [0..maxLod]} for section {@code (sx, sy, sz)} using
-     * 3D Euclidean distance from the camera with {@code >= 2}-chunk ({@code 32}-block) hysteresis
-     * around {@code currentLod} ({@code < 0} for initial selection without hysteresis).
-     *
-     * <p>Because coverage is 2D XZ cylindrical while LOD selection uses 3D Euclidean distance,
-     * flying at {@code Y = 400..1000} smoothly coarsens ground below to {@code LOD 1/2} instead of
-     * evicting ground sections.
-     */
-    public int selectSectionLod(int sx, int sy, int sz, int currentLod) {
-        double centerX = (sx << 4) + 8.0;
-        double centerY = (sy << 4) + 8.0;
-        double centerZ = (sz << 4) + 8.0;
-        double dx = centerX - camX;
-        double dy = centerY - camY;
-        double dz = centerZ - camZ;
-        double horizDist = Math.hypot(dx, dz);
-        double dist3d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        return selectLodWithHysteresis(horizDist, dist3d, currentLod);
-    }
-
-    /**
      * 2D XZ cylindrical concentric-ring LOD selector with {@code >= 32m} hysteresis:
      * <ul>
      *   <li>Inside {@code horizDistBlocks <= R0_xz}, strictly enforces {@code LOD 0} regardless of altitude.</li>

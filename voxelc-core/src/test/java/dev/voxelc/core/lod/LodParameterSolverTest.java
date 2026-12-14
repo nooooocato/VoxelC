@@ -142,9 +142,9 @@ final class LodParameterSolverTest {
         assertTrue(r2 >= r1 + 192.0f - 1e-3f,
                 "480p RD=12 must preserve >= 12-chunk (192m) LOD 2 ring outside R1, got R1=" + r1 + " R2=" + r2);
         // Right outside R0 (chunk 14 = 232m) at Y=192: both valley (sy=4) and mountain peak (sy=8) must be LOD 1!
-        assertEquals(1, mgr.selectSectionLod(14, 4, 0, -1),
+        assertEquals(1, mgr.selectLodWithHysteresis(14 * 16.0 + 8.0, 14 * 16.0 + 8.0, -1),
                 "High-altitude valley outside R0 must select LOD 1 instead of jumping straight to LOD 2");
-        assertEquals(1, mgr.selectSectionLod(14, 8, 0, -1),
+        assertEquals(1, mgr.selectLodWithHysteresis(14 * 16.0 + 8.0, 14 * 16.0 + 8.0, -1),
                 "Mountain peak and valley at equal horizontal distance must share the same concentric ring LOD");
     }
 

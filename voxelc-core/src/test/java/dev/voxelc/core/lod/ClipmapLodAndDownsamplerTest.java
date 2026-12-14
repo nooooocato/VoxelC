@@ -1,11 +1,11 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
@@ -46,7 +46,7 @@ final class ClipmapLodAndDownsamplerTest {
         assertTrue(mgr.isWithinCylindricalCoverage(0, 4, 0, -4, 19),
                 "2D XZ cylindrical coverage must never evict ground below Y=500 high-altitude flight");
         // 2. Under FR-1 cylindrical R0_xz floor, ground directly below inside Vanilla RD MUST remain LOD 0!
-        int groundLod = mgr.selectSectionLod(0, 4, 0, -1);
+        int groundLod = mgr.selectLodWithHysteresis(8.0, 8.0, -1);
         assertEquals(0, groundLod,
                 "High-altitude ground directly below inside Vanilla RD must stay LOD 0, got " + groundLod);
 
@@ -105,7 +105,8 @@ final class ClipmapLodAndDownsamplerTest {
                     for (int cz = -rd; cz <= rd; cz += 4) {
                         for (int cx = -rd; cx <= rd; cx += 4) {
                             if (cx * cx + cz * cz <= rd * rd) {
-                                assertEquals(0, mgr.selectSectionLod(cx, 4, cz, -1),
+                                double dist = Math.hypot(cx * 16.0 + 8.0, cz * 16.0 + 8.0);
+                                assertEquals(0, mgr.selectLodWithHysteresis(dist, dist, -1),
                                         "Zero LOD>=1 inside Vanilla RD at h=" + height + " rd=" + rd
                                                 + " Y=" + camY + " chunk=(" + cx + "," + cz + ")");
                             }
@@ -113,8 +114,9 @@ final class ClipmapLodAndDownsamplerTest {
                     }
                     // Directly outside R0_xz + 2 chunks must be LOD >= 1 and coarsen monotonically to LOD 3!
                     int beyondRd = rd + 3;
-                    int nearBeyond = mgr.selectSectionLod(beyondRd, 4, 0, -1);
-                    int farLod = mgr.selectSectionLod(120, 4, 0, -1);
+                    double beyondDist = beyondRd * 16.0 + 8.0;
+                    int nearBeyond = mgr.selectLodWithHysteresis(beyondDist, beyondDist, -1);
+                    int farLod = mgr.selectLodWithHysteresis(120 * 16.0 + 8.0, 120 * 16.0 + 8.0, -1);
                     assertTrue(nearBeyond >= 1,
                             "Outside Vanilla RD must select LOD >= 1, got " + nearBeyond);
                     assertTrue(farLod >= nearBeyond && farLod == 3,

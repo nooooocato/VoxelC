@@ -1,7 +1,6 @@
 package dev.voxelc.core.streaming;
 
 import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.SuperNodeCollapse;
 import java.util.Arrays;
 import java.util.function.LongPredicate;
 
@@ -9,7 +8,7 @@ import java.util.function.LongPredicate;
  * Single Source of Truth (SSOT) open-addressed primitive SoA table tracking authoritative section
  * and macro-node residency, {@link SectionSourceKind} provenance, compile state fenced by
  * {@code (worldEpoch, generation)}, GPU presence, face visibility, and {@code octantFullOpaque8}
- * keyed strictly by 55-bit {@link NodeKey}.
+ * keyed strictly by 55-bit {@link PackedNodeKey}.
  *
  * <p>Owned single-threaded by the Render Thread (zero full-table {@code synchronized} monitor):
  * cross-thread worker drop and {@code octantFullOpaque8} events arrive through
@@ -257,7 +256,7 @@ public final class WorldSectionResidencyTable {
         return markSectionDirty(PackedNodeKey.packLod0(sx, sy, sz), flags);
     }
 
-    /** Marks a packed {@link NodeKey} dirty with {@code flags}, advancing its monotonic generation. */
+    /** Marks a packed {@link PackedNodeKey} dirty with {@code flags}, advancing its monotonic generation. */
     public long markSectionDirty(long nodeKey, int flags) {
         drainPendingWorkerEvents();
         return markNodeDirtyInternal(nodeKey, flags, SectionSourceKind.LIVE_WORLD);
@@ -295,7 +294,7 @@ public final class WorldSectionResidencyTable {
         return markDirtyIfTrackedInternal(PackedNodeKey.packLod0(sx, sy, sz), flags);
     }
 
-    /** Marks an already-tracked {@link NodeKey} dirty without inserting unloaded entries. */
+    /** Marks an already-tracked {@link PackedNodeKey} dirty without inserting unloaded entries. */
     public boolean markDirtyIfTracked(long nodeKey, int flags) {
         drainPendingWorkerEvents();
         return markDirtyIfTrackedInternal(nodeKey, flags);
@@ -463,137 +462,6 @@ public final class WorldSectionResidencyTable {
         }
         updateOctantMaskAndDirtyNeighbors(idx, nodeKey, prevOctant, octantOpaque8);
         return true;
-    }
-
-    /**
-     * Atomically applies a Restricted Octree parent&harr;child swap paired with
-     * {@code VmaRegionArena.commitNodeSwap}: retires {@code retiredNodeKeys} and commits
-     * {@code installedNodeKeys} (including zero-slot {@code EMPTY_TOMBSTONE} buried-solid or
-     * empty-sky super-nodes retaining {@code nodeFullOpaque8}) with zero parent/child GPU overlap.
-     */
-    public void applyNodeSwapCommit(
-            long[] retiredNodeKeys,
-            long[] installedNodeKeys,
-            byte[] installedLods,
-            SectionSourceKind[] installedSources,
-            byte[] installedVisMasks,
-            byte[] installedNodeOpaque8,
-            int[] installedGpuMasks) {
-        drainPendingWorkerEvents();
-        if (retiredNodeKeys != null) {
-            for (long rk : retiredNodeKeys) {
-                removeSectionInternal(rk);
-            }
-        }
-        if (installedNodeKeys == null || installedNodeKeys.length == 0) {
-            return;
-        }
-        for (int i = 0; i < installedNodeKeys.length; i++) {
-            long nk = installedNodeKeys[i];
-            int idx = findOrInsertSlot(nk);
-            byte prevOpaque = octantFullOpaque8[idx];
-            SectionSourceKind src = installedSources[i];
-            boolean empty = src == SectionSourceKind.EMPTY_TOMBSTONE;
-            sourceAuthorities[idx] = src.code();
-            visMasks[idx] = installedVisMasks != null ? installedVisMasks[i] : 0;
-            applyCompletionAt(idx, installedLods[i], empty);
-            if (!empty) {
-                gpuPresence[idx] = (byte) (installedGpuMasks != null
-                        ? installedGpuMasks[i]
-                        : (installedLods[i] == 0 ? GPU_LIVE_SLOTS : GPU_HORIZON_SLOTS));
-            }
-            if (generations[idx] == 0L) {
-                generations[idx] = ++nextGeneration;
-            }
-            byte nextOpaque = installedNodeOpaque8 != null ? installedNodeOpaque8[i] : 0;
-            updateOctantMaskAndDirtyNeighbors(idx, nk, prevOpaque, nextOpaque);
-        }
-    }
-
-    /**
-     * Returns {@code true} if any strict ancestor ({@code nodeShift + 1..4}) or immediate child
-     * ({@code nodeShift - 1}) of {@code nodeKey} currently owns a GPU slot, guarding against
-     * overlapping parent+child Z-fighting.
-     */
-    public boolean hasResidentAncestorOrDescendant(long nodeKey) {
-        drainPendingWorkerEvents();
-        int shift = PackedNodeKey.nodeShift(nodeKey);
-        long cur = nodeKey;
-        for (int s = shift; s < PackedNodeKey.MAX_NODE_SHIFT; s++) {
-            cur = PackedNodeKey.parent(cur);
-            int pIdx = findSlot(cur);
-            if (pIdx >= 0 && gpuPresence[pIdx] != 0) {
-                return true;
-            }
-        }
-        if (shift > 0) {
-            for (int oct = 0; oct < 8; oct++) {
-                long ck = PackedNodeKey.child(nodeKey, oct);
-                int cIdx = findSlot(ck);
-                if (cIdx >= 0 && gpuPresence[cIdx] != 0) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Checks Restricted Octree {@code 2:1} balance around {@code nodeKey}: verifies no face-adjacent
-     * active node differs by more than {@code 1} {@code nodeShift} level.
-     */
-    public boolean isRestrictedOctreeBalanced(long nodeKey) {
-        drainPendingWorkerEvents();
-        int shift = PackedNodeKey.nodeShift(nodeKey);
-        int nx = PackedNodeKey.nx(nodeKey);
-        int ny = PackedNodeKey.ny(nodeKey);
-        int nz = PackedNodeKey.nz(nodeKey);
-        for (int d = 0; d < 6; d++) {
-            int qx = nx + FACE_DX[d];
-            int qy = ny + FACE_DY[d];
-            int qz = nz + FACE_DZ[d];
-            if (qx < PackedNodeKey.MIN_NXZ || qx > PackedNodeKey.MAX_NXZ
-                    || qz < PackedNodeKey.MIN_NXZ || qz > PackedNodeKey.MAX_NXZ
-                    || qy < PackedNodeKey.MIN_NY || qy > PackedNodeKey.MAX_NY) {
-                continue;
-            }
-            long sameShiftNb = PackedNodeKey.pack(shift, qx, qz, qy);
-            // Check coarser ancestors differing by >= 2 shifts
-            long anc = sameShiftNb;
-            for (int s = shift; s < PackedNodeKey.MAX_NODE_SHIFT; s++) {
-                anc = PackedNodeKey.parent(anc);
-                if (!SuperNodeCollapse.isRestrictedOctreeShiftDeltaValid(shift, s + 1)) {
-                    int aIdx = findSlot(anc);
-                    if (aIdx >= 0 && gpuPresence[aIdx] != 0) {
-                        return false;
-                    }
-                }
-            }
-        }
-        return true;
-    }
-
-    /** Classifies a {@code 4×4×4} super-node at {@code nodeKey} against its 6 tracked cardinal neighbors. */
-    public SuperNodeCollapse.CollapseKind classifySuperNode4x4x4(
-            long nodeKey, long nonEmptyChildren64, long fullOpaqueChildren64, byte[] neighborMasks6Scratch) {
-        drainPendingWorkerEvents();
-        byte[] nb = (neighborMasks6Scratch != null && neighborMasks6Scratch.length >= 6)
-                ? neighborMasks6Scratch : new byte[6];
-        int shift = PackedNodeKey.nodeShift(nodeKey);
-        int nx = PackedNodeKey.nx(nodeKey);
-        int ny = PackedNodeKey.ny(nodeKey);
-        int nz = PackedNodeKey.nz(nodeKey);
-        for (int d = 0; d < 6; d++) {
-            int qx = nx + FACE_DX[d];
-            int qy = ny + FACE_DY[d];
-            int qz = nz + FACE_DZ[d];
-            nb[d] = (qx >= PackedNodeKey.MIN_NXZ && qx <= PackedNodeKey.MAX_NXZ
-                    && qz >= PackedNodeKey.MIN_NXZ && qz <= PackedNodeKey.MAX_NXZ
-                    && qy >= PackedNodeKey.MIN_NY && qy <= PackedNodeKey.MAX_NY)
-                    ? readNeighborNodeFullOpaque8(PackedNodeKey.pack(shift, qx, qz, qy))
-                    : 0;
-        }
-        return SuperNodeCollapse.classify4x4x4Collapse(nonEmptyChildren64, fullOpaqueChildren64, nb);
     }
 
     /** Synchronizes GPU arena eviction on a mask bit without stranding live chunks. */

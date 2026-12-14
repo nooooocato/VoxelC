@@ -24,7 +24,7 @@
 
 ---
 
-## Phase 2: `128 m` Quadrant Storage, Epoch-4 Sidecar, `F3+T` Flush & Anti-Deadlock (`FR-2`, `FR-3.4`)
+## Phase 2: `128 m` Quadrant Storage, Epoch-4 Sidecar, `F3+T` Flush & Anti-Deadlock (`FR-2`, `FR-3.4`) [checkpoint: a70b3a06]
 
 - [x] **Task: Key `LOD 1` per `128 m` `(1, rx, rz)` `"VCLD"` Quadrant + Exit Priority & `F3+T` Pre-Reload Dirty MP Flush**
   - Add failing L0/L2 tests (`PyramidPageLifecycleFuzzTest` + storage tests) proving quadrant-local `(1, rx, rz)` RMW on warm partial edits, `1.0×` write amp on diagonal flight, `DIRTY_SYNC_EDIT`-first exit flush (`< 150 ms` target / `< 240 ms` cap), and `VclodRegionDiskCache.setMaterialPaletteAdapter` pre-reload dirty MP flush using pre-reload `s.keyLookup`.

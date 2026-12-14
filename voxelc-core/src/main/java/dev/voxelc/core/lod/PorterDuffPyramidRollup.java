@@ -279,10 +279,10 @@ public final class PorterDuffPyramidRollup {
                 continue;
             }
             int score = 0;
-            int mat = src.topMat[ci];
+            int mat = src.faceMat(ci, 2);
             for (int other = 0; other < 8; other++) {
                 int oj = idx8[other];
-                if (!src.isSolid(oj) || src.topMat[oj] != mat) {
+                if (!src.isSolid(oj) || src.faceMat(oj, 2) != mat) {
                     continue;
                 }
                 boolean isStruct = src.isStructure(oj) || src.isGlass(oj);
@@ -336,9 +336,9 @@ public final class PorterDuffPyramidRollup {
         int dropBlocks = (parentCellDim - 1) - clampedMax;
         int drop4 = QuadData.packScaledTopDrop4(dropBlocks, parentCellDim);
         float op = Math.clamp(Math.max(Math.max(alphaX, alphaZ), alphaY), 0.15f, 1.0f);
-        out.setCellFull(
+        out.copyMaterialsFrom(src, winnerIdx, dstIdx);
+        out.setCellMetrics(
                 dstIdx, flags,
-                src.topMat[winnerIdx], src.sideMat[winnerIdx],
                 src.topArgb[winnerIdx], src.sideArgb[winnerIdx], src.volumeAlbedo[winnerIdx],
                 src.porosityAo(winnerIdx), Math.max(maxEmit, src.emittedLight(winnerIdx)),
                 drop4, maxWaterTopSky, op, src.skyVis[winnerIdx],

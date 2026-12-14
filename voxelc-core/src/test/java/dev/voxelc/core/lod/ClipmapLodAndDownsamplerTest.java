@@ -342,9 +342,9 @@ final class ClipmapLodAndDownsamplerTest {
                     grassSnap, lod, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
             int topIdx = grid.index(0, grid.cellsPerAxis - 1, 0);
             assertTrue(grid.isSolid(topIdx));
-            assertEquals(11, grid.topMat[topIdx],
+            assertEquals(11, grid.faceMat(topIdx, QuadDirection.UP.dir()),
                     "Buried dirt must contribute 0 weight to topMat at LOD " + lod);
-            assertTrue(grid.isTopTinted(topIdx),
+            assertTrue(grid.isFaceTinted(topIdx, QuadDirection.UP.dir()),
                     "Surface grass must retain topBiomeTinted at LOD " + lod);
         }
 
@@ -1213,6 +1213,123 @@ final class ClipmapLodAndDownsamplerTest {
         assertTrue(topG >= Math.round(tintG * 0.85f),
                 "Biome-tinted short_grass on grass_block must stay in tint space without 0.57x double-darkening (topG="
                         + topG + ", tintG=" + tintG + ")");
+    }
+
+    @Test
+    void cardinalFaceMat6AndFaceTintMask6IsolateAllSixFacesAtLod1() {
+        BlockStateDescriptorTable.Builder b = new BlockStateDescriptorTable.Builder(16);
+        int multiFaceBlock = 1;
+        b.set(multiFaceBlock, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 1.0f, new int[]{101, 102, 103, 104, 105, 106},
+                (1 << 0) | (1 << 2) | (1 << 4), 0, 0xFF88AA66, 0f, 0f, -1L);
+        int eastFacade = 2;
+        b.set(eastFacade, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, new int[]{201, 200, 200, 200, 200, 200}, 0, 0, 0xFFB0A090, 0f, 0f, -1L);
+        int westFacade = 3;
+        b.set(westFacade, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 1.0f, new int[]{200, 202, 200, 200, 200, 200}, 1 << 1, 0, 0xFF60A040, 0f, 0f, -1L);
+        int topRoof = 4;
+        b.set(topRoof, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, new int[]{300, 300, 303, 300, 300, 300}, 0, 0, 0xFF555566, 0f, 0f, -1L);
+        int bottomFloor = 5;
+        b.set(bottomFloor, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, new int[]{300, 300, 300, 304, 300, 300}, 0, 0, 0xFF777777, 0f, 0f, -1L);
+        int southFacade = 6;
+        b.set(southFacade, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask() | BlockStateFlagBit.BIOME_TINTED.mask(),
+                0, 0, 1.0f, new int[]{400, 400, 400, 400, 305, 400}, 1 << 4, 0, 0xFF50AA40, 0f, 0f, -1L);
+        int northFacade = 7;
+        b.set(northFacade, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, new int[]{400, 400, 400, 400, 400, 306}, 0, 0, 0xFF907060, 0f, 0f, -1L);
+        BlockStateDescriptorTable table = b.build();
+
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(light, (byte) 0xF0);
+
+        // Cell A (2..3, 4..5, 2..3): uniform 2x2x2 anisotropic block with 6 distinct faceMat6 & 3 tinted faces.
+        for (int y = 4; y < 6; y++) {
+            for (int z = 2; z < 4; z++) {
+                for (int x = 2; x < 4; x++) {
+                    states[VoxelSectionSnapshot.index(x, y, z)] = multiFaceBlock;
+                }
+            }
+        }
+        VoxelSectionSnapshot snapA = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, states, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection secA = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                snapA, 1, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        assertEquals(6, secA.quadCount());
+        int[] expectedMatsA = {101, 102, 103, 104, 105, 106};
+        boolean[] expectedTintsA = {true, false, true, false, true, false};
+        for (int q = 0; q < secA.quadCount(); q++) {
+            QuadData qd = QuadData.unpack(secA.packedVoxelQuads()[q * 2], secA.packedVoxelQuads()[q * 2 + 1]);
+            int d = qd.direction().dir();
+            assertEquals(expectedMatsA[d], qd.materialId(), "Anisotropic block dir=" + qd.direction());
+            assertEquals(expectedTintsA[d], qd.biomeTint(), "Anisotropic tint dir=" + qd.direction());
+        }
+
+        // Cell B (8..9, 4..5, 8..9): +X outermost=eastFacade(untinted), -X outermost=westFacade(tinted).
+        Arrays.fill(states, 0);
+        for (int y = 4; y < 6; y++) {
+            for (int z = 8; z < 10; z++) {
+                states[VoxelSectionSnapshot.index(9, y, z)] = eastFacade;
+                states[VoxelSectionSnapshot.index(8, y, z)] = westFacade;
+            }
+        }
+        VoxelSectionSnapshot snapB = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, states, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection secB = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                snapB, 1, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        QuadData qEast = findFirstQuadByDir(secB, QuadDirection.EAST);
+        QuadData qWest = findFirstQuadByDir(secB, QuadDirection.WEST);
+        assertEquals(201, qEast.materialId(), "Outermost +X slice must select eastFacade mat");
+        assertFalse(qEast.biomeTint(), "Untinted +X facade must stay untinted despite tinted -X facade");
+        assertEquals(202, qWest.materialId(), "Outermost -X slice must select westFacade mat");
+        assertTrue(qWest.biomeTint(), "Tinted -X facade must retain biomeTint");
+
+        // Cell C (4..5, 4..5, 12..13): +Y=topRoof, -Y=bottomFloor.
+        Arrays.fill(states, 0);
+        for (int z = 12; z < 14; z++) {
+            for (int x = 4; x < 6; x++) {
+                states[VoxelSectionSnapshot.index(x, 5, z)] = topRoof;
+                states[VoxelSectionSnapshot.index(x, 4, z)] = bottomFloor;
+            }
+        }
+        VoxelSectionSnapshot snapC = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, states, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection secC = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                snapC, 1, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        assertEquals(303, findFirstQuadByDir(secC, QuadDirection.UP).materialId(), "Outermost +Y must select roof");
+        assertEquals(304, findFirstQuadByDir(secC, QuadDirection.DOWN).materialId(), "Outermost -Y must select floor");
+
+        // Cell D (12..13, 4..5, 12..13): +Z=southFacade(tinted), -Z=northFacade(untinted).
+        Arrays.fill(states, 0);
+        for (int y = 4; y < 6; y++) {
+            for (int x = 12; x < 14; x++) {
+                states[VoxelSectionSnapshot.index(x, y, 13)] = southFacade;
+                states[VoxelSectionSnapshot.index(x, y, 12)] = northFacade;
+            }
+        }
+        VoxelSectionSnapshot snapD = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, states, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection secD = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                snapD, 1, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        QuadData qSouth = findFirstQuadByDir(secD, QuadDirection.SOUTH);
+        QuadData qNorth = findFirstQuadByDir(secD, QuadDirection.NORTH);
+        assertEquals(305, qSouth.materialId(), "Outermost +Z must select southFacade");
+        assertTrue(qSouth.biomeTint(), "Tinted +Z facade must retain biomeTint");
+        assertEquals(306, qNorth.materialId(), "Outermost -Z must select northFacade");
+        assertFalse(qNorth.biomeTint(), "Untinted -Z facade must stay untinted");
+    }
+
+    private static QuadData findFirstQuadByDir(MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir) {
+        for (int q = 0; q < sec.quadCount(); q++) {
+            QuadData qd = QuadData.unpack(sec.packedVoxelQuads()[q * 2], sec.packedVoxelQuads()[q * 2 + 1]);
+            if (qd.direction() == dir) {
+                return qd;
+            }
+        }
+        throw new AssertionError("Missing quad for direction " + dir);
     }
 
     private static byte[] wrapRawAsValidArchive(byte[] raw) {

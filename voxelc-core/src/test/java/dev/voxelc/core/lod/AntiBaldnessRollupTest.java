@@ -107,7 +107,7 @@ final class AntiBaldnessRollupTest {
         assertEquals(16, lod4.cellDim);
         assertTrue(lod4.isSolid(0), "1m castle wall must survive Porter-Duff rollup through LOD 4");
         assertTrue(lod4.isStructure(0), "Structure 2.5x vote boost must preserve castle brick at LOD 4");
-        assertEquals(11, lod4.topMat[0], "Castle brick material (11) must beat grass ground via 2.5x structure vote");
+        assertEquals(11, lod4.faceMat(0, 2), "Castle brick material (11) must beat grass ground via 2.5x structure vote");
         assertEquals(1, lod4.topDrop4(0),
                 "Skyline h_max=14 in 16m LOD 4 cell must encode exact topDrop4=1m (15 - 14)");
 
@@ -198,7 +198,7 @@ final class AntiBaldnessRollupTest {
         VoxelSectionSnapshot decorSnap = buildSnapshot(0, 4, 0, decorBlocks);
         MacroCellAggregator.MacroCellGridSoa decorGrid = MacroCellAggregator.buildGridSoaIntoScratch(
                 decorSnap, 2, desc, 0xFF79C05A, 0xFF59AE30, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
-        assertEquals(21, decorGrid.topMat[decorGrid.index(0, 0, 0)],
+        assertEquals(21, decorGrid.faceMat(decorGrid.index(0, 0, 0), 2),
                 "Persistent player-placed leaves must never override boundary vertical logs");
     }
 

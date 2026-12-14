@@ -1127,6 +1127,9 @@ public final class VclodV5Codec {
                 int w = ((w0 >>> 12) & 0xF) + 1;
                 int h = ((w0 >>> 16) & 0xF) + 1;
                 int dir = (w0 >>> 20) & 0x7;
+                if (dir >= 6) {
+                    continue;
+                }
                 int spanX = (dir == 0 || dir == 1) ? 1 : w;
                 int spanY = (dir == 2 || dir == 3) ? 1 : h;
                 int spanZ = (dir == 0 || dir == 1) ? w : ((dir == 2 || dir == 3) ? h : 1);
@@ -1271,6 +1274,9 @@ public final class VclodV5Codec {
                 int w = ((w0 >>> 12) & 0xF) + 1;
                 int h = ((w0 >>> 16) & 0xF) + 1;
                 int dir = (w0 >>> 20) & 0x7;
+                if (dir >= 6) {
+                    continue;
+                }
                 boolean biomeTint = (w0 & QuadData.FLAG_BIOME_TINT) != 0;
                 int matId = w1 & 0xFFFF;
                 boolean floraSplat = (w1 & QuadData.FLAG_FLORA_SPLAT) != 0 && dir == 2;
@@ -1335,7 +1341,7 @@ public final class VclodV5Codec {
                         int idx = parentGrid.index(sx0 + lx, sy0 + ly, sz0 + lz);
                         if (parentGrid.flags[idx] == 0) {
                             parentGrid.setCell(idx, baseFlags,
-                                    fallbackSolidMat, fallbackSolidMat, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+                                    fallbackSolidMat, fallbackSolidMat, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
                                     3, 0, 0, 0, 1.0f, 0.0f, 1.0f, 1.0f);
                             bestDropEighths[idx] = 0;
                             fromOpaqueFill[idx] = true;
@@ -1360,9 +1366,9 @@ public final class VclodV5Codec {
         int prevFlags = parentGrid.flags[idx];
         if (prevFlags == 0 || fromOpaqueFill[idx]) {
             int flags = MacroCellAggregator.FLAG_SOLID | surfaceRoleFlags
-                    | (biomeTint ? (dir == 2 ? MacroCellAggregator.FLAG_TOP_TINTED : MacroCellAggregator.FLAG_SIDE_TINTED) : 0)
                     | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0);
-            parentGrid.setCell(idx, flags, matId, matId, argb, argb, argb,
+            int tintMask6 = biomeTint ? (isFluid ? 0x3F : (dir == 2 ? (1 << 2) : (1 << dir))) : 0;
+            parentGrid.setCell(idx, flags, matId, matId, tintMask6, argb, argb, argb,
                     porosityAo, childEmit, scaledDrop, 0, 1.0f, childSkyVis, 1.0f, 1.0f);
             bestDropEighths[idx] = dropEighths;
             hasAuthoritativeTop[idx] = (dir == 2);
@@ -1379,18 +1385,21 @@ public final class VclodV5Codec {
                         | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
                         | MacroCellAggregator.FLAG_FLUID_INSET
                         | MacroCellAggregator.FLAG_TERRAIN_SOLID
-                        | MacroCellAggregator.FLAG_TOP_TINTED
                         | MacroCellAggregator.FLAG_FLORA_SPLATTED);
                 int nextFlags = cleared | surfaceRoleFlags
-                        | (biomeTint ? MacroCellAggregator.FLAG_TOP_TINTED : 0)
                         | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0);
+                parentGrid.setFaceTinted(idx, 2, biomeTint);
                 if (isFluid && biomeTint) {
-                    nextFlags |= MacroCellAggregator.FLAG_SIDE_TINTED;
-                    parentGrid.sideMat[idx] = matId;
+                    for (int sd = 0; sd < 6; sd++) {
+                        if (sd != 2 && sd != 3) {
+                            parentGrid.setFaceMat(idx, sd, matId);
+                            parentGrid.setFaceTinted(idx, sd, true);
+                        }
+                    }
                     parentGrid.sideArgb[idx] = argb;
                 }
                 parentGrid.flags[idx] = (short) nextFlags;
-                parentGrid.topMat[idx] = matId;
+                parentGrid.setFaceMat(idx, 2, matId);
                 parentGrid.topArgb[idx] = argb;
                 parentGrid.topDrop4[idx] = (byte) (scaledDrop & 0xF);
                 bestDropEighths[idx] = dropEighths;
@@ -1398,10 +1407,11 @@ public final class VclodV5Codec {
             }
         } else {
             if (!isFluid || prevIsFluid) {
-                int nextFlags = prevFlags | (biomeTint ? MacroCellAggregator.FLAG_SIDE_TINTED : 0);
-                parentGrid.flags[idx] = (short) nextFlags;
-                parentGrid.sideMat[idx] = matId;
-                parentGrid.sideArgb[idx] = argb;
+                parentGrid.setFaceMat(idx, dir, matId);
+                parentGrid.setFaceTinted(idx, dir, biomeTint);
+                if (dir != 3) {
+                    parentGrid.sideArgb[idx] = argb;
+                }
             }
             if (!hasAuthoritativeTop[idx] && dropEighths < bestDropEighths[idx]) {
                 int cleared = (parentGrid.flags[idx] & 0xFFFF) & ~(MacroCellAggregator.FLAG_FLUID

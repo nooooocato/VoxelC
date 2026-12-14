@@ -56,14 +56,14 @@ public final class MacroSectionMesher {
                         continue;
                     }
                     int f = (c.solid() ? MacroCellAggregator.FLAG_SOLID : 0)
-                            | (c.topBiomeTinted() ? MacroCellAggregator.FLAG_TOP_TINTED : 0)
-                            | (c.sideBiomeTinted() ? MacroCellAggregator.FLAG_SIDE_TINTED : 0)
                             | (c.floraSplatted() ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0)
                             | (c.isFluid() ? MacroCellAggregator.FLAG_FLUID : 0)
                             | (c.isTranslucentFluid() ? MacroCellAggregator.FLAG_TRANSLUCENT_FLUID : 0)
                             | (c.isGlass() ? MacroCellAggregator.FLAG_GLASS : 0)
                             | (c.isFluid() ? MacroCellAggregator.FLAG_FLUID_INSET : 0);
-                    soa.setCell(soa.index(x, y, z), f, c.materialId(), c.sideMaterialId(),
+                    int tintMask6 = (c.topBiomeTinted() ? (1 << 2) : 0)
+                            | (c.sideBiomeTinted() ? 0b110011 : 0);
+                    soa.setCell(soa.index(x, y, z), f, c.materialId(), c.sideMaterialId(), tintMask6,
                             c.topArgb(), c.sideArgb(), c.volumeAlbedoArgb(), c.porosityAo(), c.emittedLight(),
                             QuadData.packScaledTopDrop4(c.topDrop4() & 7, soa.cellDim), 0, c.opacity(), c.skyVis(), 0f, 0f);
                 }
@@ -170,10 +170,10 @@ public final class MacroSectionMesher {
                         continue;
                     }
                     int sampledLight = st.accumulateLight(grid, idx, d, x, y, z, dx, dy, dz, isTop);
-                    int matId = isTop ? grid.topMat[idx] : grid.sideMat[idx];
+                    int matId = grid.faceMat(idx, d);
                     int faceArgb = isTop ? grid.topArgb[idx] : grid.sideArgb[idx];
                     int drop4 = grid.topDrop4(idx);
-                    boolean biomeTint = isTop ? grid.isTopTinted(idx) : (!isBottom && grid.isSideTinted(idx));
+                    boolean biomeTint = grid.isFaceTinted(idx, d);
                     boolean isWater = grid.isFluid(idx) && grid.isTranslucentFluid(idx);
                     int biomeIdx = biomeTint ? interner.intern(faceArgb, isWater) : 0;
                     int facePorosityAo = resolveFacePorosityAo(grid, idx, d, x, y, z, dim);

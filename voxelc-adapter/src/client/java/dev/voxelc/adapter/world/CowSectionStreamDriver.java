@@ -560,9 +560,17 @@ public final class CowSectionStreamDriver {
                             scheduler.residency().publishOctantFullOpaque8(
                                     key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                             if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
-                                scheduleLiveLod1Archive(
-                                        coordinator, coordinator.worldEpoch(), vclodKey, true, syncEdit,
-                                        s, assetContext.blockStateDescriptors(), diskCache, sampleConsumer);
+                                int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+                                int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+                                boolean persistedOnDisk = diskCache.hasPersistedRegion(rx, rz);
+                                if (!bypassDiskCache && !syncEdit && persistedOnDisk && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                                } else if (bypassDiskCache || syncEdit || diskCache.findSectionInRam(vclodKey, (byte) 1) == null) {
+                                    scheduleLiveLod1Archive(
+                                            coordinator, coordinator.worldEpoch(), vclodKey,
+                                            bypassDiskCache || syncEdit, syncEdit,
+                                            s, assetContext.blockStateDescriptors(), diskCache, sampleConsumer);
+                                }
                             }
                             return lod0Packed;
                         });
@@ -789,7 +797,11 @@ public final class CowSectionStreamDriver {
                         allowTombstoneOnAir,
                         sampleConsumer);
         if (extracted != null) {
-            diskCache.putEntry(extracted.regionEntry(), System.nanoTime());
+            VclodCodec.RegionEntry nextEntry = extracted.regionEntry();
+            VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
+            if (existing == null || !existing.contentEquals(nextEntry)) {
+                diskCache.putEntry(nextEntry, System.nanoTime());
+            }
         }
     }
 
@@ -820,7 +832,10 @@ public final class CowSectionStreamDriver {
                         sectionKey, sy, null, dev.voxelc.core.world.BlockStateDescriptorTable.EMPTY,
                         0, 0, 0, null, -1, null, true, sampleConsumer);
         if (tombstone != null) {
-            diskCache.putEntry(tombstone.regionEntry(), System.nanoTime());
+            VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
+            if (existing == null || !existing.contentEquals(tombstone.regionEntry())) {
+                diskCache.putEntry(tombstone.regionEntry(), System.nanoTime());
+            }
         }
     }
 

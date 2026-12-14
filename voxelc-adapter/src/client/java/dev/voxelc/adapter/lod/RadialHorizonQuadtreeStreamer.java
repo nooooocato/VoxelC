@@ -1165,7 +1165,7 @@ public final class RadialHorizonQuadtreeStreamer {
             boolean canQueueAsync) {
         boolean lod0Overlap = overlapsLod0(tile);
         double distSq = tile.nearestDistSqMeters(camX, camZ);
-        double transitionDistSq = tile.level == 2 ? tile.centerDistSqMeters(camX, camZ) : distSq;
+        double transitionDistSq = tile.level <= 3 ? tile.centerDistSqMeters(camX, camZ) : distSq;
         int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = QuadtreeCutSetSolver.computeZoomDesired(
                 activeZoom != null ? activeZoom::desiredZoomLodForTile : null, tile, maxActiveLod);

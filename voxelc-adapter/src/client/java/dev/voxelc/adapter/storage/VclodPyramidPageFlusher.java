@@ -625,17 +625,18 @@ final class VclodPyramidPageFlusher {
                 || (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
         boolean warmAsyncSettled = asyncPartialQuietSettleNanos > 0L
                 && latestDirtyNanos != Long.MIN_VALUE
-                && (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
+                && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 3L);
         boolean dirtyOutsideRd = isDirtyQuadrantsOutsideRdPlus2(page);
         boolean quiescentOutsideRd = dirtyOutsideRd
                 && partialSettled
                 && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmAsyncSettled);
-        // When a page touches RD+2 (up to 256m wide, spanning past R1 at RD 8..16) and has received
-        // zero new writes for 2x quiet-settle (3.0s in async flight), flush once instead of holding
-        // outer LOD 1 quadrants hostage against coarsening for 60 seconds.
+        // When a non-preexisting page touches RD+2 (up to 256m wide, spanning past R1) and has received
+        // zero new writes for 2x quiet-settle, flush once; defer tiny warm deltas on pre-existing pages
+        // inside RD so repeated 256m rewrites never blow up vclodWriteAmp.
         boolean inRdAsyncQuietSettled = asyncPartialQuietSettleNanos > 0L
                 && liveRenderDistanceChunks >= 0
                 && latestDirtyNanos != Long.MIN_VALUE
+                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty)
                 && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 2L);
         boolean ageDue = earliestDirtyNanos != Long.MAX_VALUE && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
         boolean sizeDue = liveRenderDistanceChunks < 0 && totalDirtyBytes >= flushThresholdBytes;

@@ -723,7 +723,7 @@ final class VclodRegionDiskCacheTest {
             dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection deltaSec =
                     new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
                             1, sampleQuads, 1, pal, 1, 0, (byte) 0xF0, (short) 0x7FFF,
-                            dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0], null);
+                            dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0], null, java.util.List.of());
             live.putDownsampledSection(PackedNodeKey.packLod0(4, 4, 0), deltaSec, (short) 0x7FFF, (byte) 0xF0, 10L);
             live.scheduleDueFlushesAsync(System.nanoTime() + 10_000_000_000L);
             live.flushAllSync();

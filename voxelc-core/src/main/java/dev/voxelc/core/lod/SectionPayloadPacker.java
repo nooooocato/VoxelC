@@ -238,6 +238,12 @@ public final class SectionPayloadPacker {
                 effective.fine1m());
     }
 
+    /** Returns {@code true} when {@code LOD 2 P3} flora continuity stays under {@code 64%} GPU &amp; {@code 2.2 MiB} caps. */
+    public static boolean shouldAllowLod2P3(int generalPoolUtilPct, long currentLod2P3Bytes) {
+        return generalPoolUtilPct < VclodV5Codec.LOD2_P3_STATIC_GENERAL_SKIP_PCT
+                && currentLod2P3Bytes < VclodV5Codec.LOD2_P3_MAX_RAM_BYTES;
+    }
+
     /**
      * Packs a canonical {@code nodeShift = 2..4} super-node {@link VclodV5Codec.PageNodeEntry}
      * directly for GPU upload (expanding {@code LOD 2 MacroCard16} proxies directly to bytes).
@@ -245,9 +251,35 @@ public final class SectionPayloadPacker {
     public static PackedSectionPayload packSuperNodeEntry(
             VclodV5Codec.PageNodeEntry entry,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
+        return packSuperNodeEntryInternal(entry, uvLookup, true, false);
+    }
+
+    /**
+     * Packs a canonical {@code nodeShift = 2..4} super-node with pack-time {@code dSurv <= 650 m}-filtered
+     * {@code LOD 2 P3 <= 48} gating ({@code skipped} when {@code STATIC_GENERAL_QUAD >= 64%}).
+     */
+    public static PackedSectionPayload packSuperNodeEntry(
+            VclodV5Codec.PageNodeEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean allowLod2P3) {
+        return packSuperNodeEntryInternal(entry, uvLookup, allowLod2P3, true);
+    }
+
+    private static PackedSectionPayload packSuperNodeEntryInternal(
+            VclodV5Codec.PageNodeEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean allowLod2P3,
+            boolean applyLod2P3Filter) {
         Objects.requireNonNull(entry, "entry");
         int[] palette = entry.localBiomePalette();
         int[] cards = entry.macroCards16();
+        if (applyLod2P3Filter && entry.lodLevel() == 2 && cards != null && cards.length >= MacroCard16.INT_STRIDE) {
+            cards = MacroCard16.filterLod2P3Cards(
+                    cards,
+                    VclodV5Codec.LOD2_P3_MAX_CARDS_PER_NODE,
+                    allowLod2P3,
+                    MacroStream1ProxyExtractor.P3_EVEN_SURVIVAL_METERS);
+        }
         MacroCard16.ExpandedGeneralBytes expanded =
                 (cards != null && cards.length >= MacroCard16.INT_STRIDE)
                         ? MacroCard16.expandToPackedGeneralBytes(

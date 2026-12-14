@@ -442,7 +442,10 @@ public final class MacroStream1ProxyExtractor {
                         continue;
                     }
                     long bf = desc.flags(belowSid);
-                    if (!BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(bf) || BlockStateFlagBit.FLUID.isSet(bf)) {
+                    boolean solidFloor = BlockStateFlagBit.FULL_OPAQUE_CUBE.isSet(bf)
+                            || BlockStateFlagBit.BLOCKS_MOTION.isSet(bf)
+                            || BlockStateFlagBit.SOIL_SUPPORT.isSet(bf);
+                    if (!solidFloor || BlockStateFlagBit.FLUID.isSet(bf)) {
                         continue;
                     }
                 }
@@ -571,6 +574,16 @@ public final class MacroStream1ProxyExtractor {
         int[] out = new int[Math.min(total, cap) * MacroCard16.INT_STRIDE];
         int outIdx = 0;
         for (int prio = 0; prio < 4; prio++) {
+            if (keepLimit[prio] <= 0) {
+                continue;
+            }
+            if (prio == MacroCard16.PRIO_P3_CROP_FLORA && keepLimit[prio] < byPrioCount[prio]) {
+                int added = MacroCard16.selectStratifiedP3Cards(
+                        col.data, col.count, keepLimit[prio], 0, out, outIdx);
+                outIdx += added;
+                keptSoFar[prio] += added;
+                continue;
+            }
             for (int i = 0; i < col.count && keptSoFar[prio] < keepLimit[prio]; i++) {
                 int base = i * MacroCard16.INT_STRIDE;
                 if (MacroCard16.unpackPrio2(col.data[base + 3]) == prio) {

@@ -1162,7 +1162,8 @@ public final class RadialHorizonQuadtreeStreamer {
         VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
                 diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> parentPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex,
+                BackgroundSectionPacker.shouldAllowLod2P3(arena.generalPoolUtilizationPct(), 0L));
 
         long[] retireKeys;
         if (tile.state == TileState.RESIDENT_LOD1) {
@@ -1264,7 +1265,8 @@ public final class RadialHorizonQuadtreeStreamer {
         VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
                 diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> parentPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex,
+                BackgroundSectionPacker.shouldAllowLod2P3(arena.generalPoolUtilizationPct(), 0L));
         SectionUploadPayload[] installArr = parentPayloads.isEmpty()
                 ? EMPTY_PAYLOADS : parentPayloads.toArray(SectionUploadPayload[]::new);
         long budgetBytes = firstSwapOfFrame ? Math.max(remainingStagingBytes, 8L * 1024L * 1024L) : remainingStagingBytes;
@@ -1423,7 +1425,8 @@ public final class RadialHorizonQuadtreeStreamer {
                 childNode.zoomBoosted = childZoomBoosted;
                 children[idx] = childNode;
                 List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                        childPage, childNode, diskCache, camCx, camCz, frameIndex);
+                        childPage, childNode, diskCache, camCx, camCz, frameIndex,
+                        BackgroundSectionPacker.shouldAllowLod2P3(arena.generalPoolUtilizationPct(), 0L));
                 if (cPayloads.isEmpty()) {
                     // Never lock a child into EMPTY when stale on-disk super-nodes are missing a newly
                     // archived pure-RAM LOD 1 region beneath it — keep UNLOADED so Phase B descends to LOD 1!
@@ -1632,7 +1635,8 @@ public final class RadialHorizonQuadtreeStreamer {
                 boolean childOverlaps = overlapsLod0(childLevel, ctx, ctz);
                 if (!childOverlaps) {
                     List<SectionUploadPayload> cPayloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                            childPage, childNode, diskCache, camCx, camCz, frameIndex);
+                            childPage, childNode, diskCache, camCx, camCz, frameIndex,
+                            BackgroundSectionPacker.shouldAllowLod2P3(arena.generalPoolUtilizationPct(), 0L));
                     if (cPayloads.isEmpty()) {
                         childNode.state = hasUnderlyingLod1Data(childLevel, ctx, ctz, diskCache)
                                 ? TileState.UNLOADED : TileState.EMPTY;
@@ -1688,7 +1692,8 @@ public final class RadialHorizonQuadtreeStreamer {
         VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
                 diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex,
+                BackgroundSectionPacker.shouldAllowLod2P3(arena.generalPoolUtilizationPct(), 0L));
         if (payloads.isEmpty()) {
             if (hasUnderlyingLod1Data(tile.level, tile.tx, tile.tz, diskCache)) {
                 if (tile.level > 2) {
@@ -1733,7 +1738,8 @@ public final class RadialHorizonQuadtreeStreamer {
         VclodSuperNodePageCache.CachedSuperNodePage cachedPage =
                 diskCache.getCachedSuperNodePage(tile.level, tile.pageX, tile.pageZ);
         List<SectionUploadPayload> payloads = QuadtreeSectionPayloadBuilder.buildSuperNodePayloads(
-                cachedPage, tile, diskCache, camCx, camCz, frameIndex);
+                cachedPage, tile, diskCache, camCx, camCz, frameIndex,
+                BackgroundSectionPacker.shouldAllowLod2P3(arena.generalPoolUtilizationPct(), 0L));
         if (payloads.isEmpty()) {
             // Coverage Conservation Invariant: never wipe a resident super-node to EMPTY on refresh.
             tile.needsTierBCardRefresh = false;

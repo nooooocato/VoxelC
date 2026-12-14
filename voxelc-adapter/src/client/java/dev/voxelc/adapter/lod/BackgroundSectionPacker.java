@@ -65,11 +65,24 @@ public final class BackgroundSectionPacker {
         return SectionPayloadPacker.packVclodEntry(entry, uvLookup, allowFine1m);
     }
 
+    /** Returns {@code true} when {@code LOD 2 P3} flora continuity stays under {@code 64%} GPU &amp; {@code 2.2 MiB} caps. */
+    public static boolean shouldAllowLod2P3(int generalPoolUtilPct, long currentLod2P3Bytes) {
+        return SectionPayloadPacker.shouldAllowLod2P3(generalPoolUtilPct, currentLod2P3Bytes);
+    }
+
     /** Packs a canonical {@code nodeShift = 2..4} super-node entry directly for GPU upload. */
     public static PackedSectionPayload packSuperNodeEntry(
             VclodV5Codec.PageNodeEntry entry,
             MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         return SectionPayloadPacker.packSuperNodeEntry(entry, uvLookup);
+    }
+
+    /** Packs a canonical super-node entry with {@code STATIC_GENERAL_QUAD < 64%} {@code LOD 2 P3} gating. */
+    public static PackedSectionPayload packSuperNodeEntry(
+            VclodV5Codec.PageNodeEntry entry,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            boolean allowLod2P3) {
+        return SectionPayloadPacker.packSuperNodeEntry(entry, uvLookup, allowLod2P3);
     }
 
     /** Returns the trimmed biome palette entry count, skipping untinted default white palettes. */

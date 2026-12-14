@@ -85,7 +85,7 @@
   - Add failing L0 tests covering dual `(selfEmit4, haloBlk4)` area-weighted rollup (`emit >= 3` cave glow + village street halos, `-2/octave` lone-torch decay), `P1` `EMISSIVE_FIXTURE` lanterns/torches (`emit >= 4`, exempt from `< 6`-card dust cull), and sparse `<= 8/page` dynamic Stream-2 beacon beams (`L1..4` to `Y=320`, retiring `MacroCard16` beacons).
   - Implement `(selfEmit4, haloBlk4)` rollup, `P1` fixtures, page beacon persistence, and Stream-2 beam emission.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest`.
-- [ ] **Task: Deliver `GOAL-6` Farmland `y=0` Fix, Stratified Morton `P3` Trim & `dSurv`-Filtered `LOD 2 P3 <= 32..48`**
+- [x] **Task: Deliver `GOAL-6` Farmland `y=0` Fix, Stratified Morton `P3` Trim & `dSurv`-Filtered `LOD 2 P3 <= 32..48`**
   - Add failing L0/L1.5 tests covering `y=0` `(FULL_OPAQUE_CUBE || BLOCKS_MOTION) && !FLUID` farmland crop support, stratified `evenPitch`-first Morton trim (`0` half-chunk baldness), and pack-time `dSurv <= 650 m`-filtered `LOD 2 P3 <= 32..48` (`<= 2.2 MiB`, skipped when `STATIC_GENERAL_QUAD >= 64%`).
   - Implement farmland/Morton fixes in `MacroStream1ProxyExtractor` and `dSurv` filter in `BackgroundSectionPacker`/`OffHeapPageDecodeScratch`.
   - Verify via `.\gradlew :voxelc-core:fastTest :voxelc-adapter:fastTest` and `.\gradlew replayTrace`.

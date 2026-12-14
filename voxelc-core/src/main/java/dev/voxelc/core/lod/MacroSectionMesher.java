@@ -114,7 +114,7 @@ public final class MacroSectionMesher {
             return new MacroVoxelDownsampler.DownsampledSection(
                     lodLevel, new int[0], 0, new int[]{0xFFFFFFFF}, 1,
                     grid.maxEmittedLight, (byte) (Math.max(grid.maxEmittedLight, grid.maxHaloBlkLight) & 0xF),
-                    (short) 0, Stream1QuadList.EMPTY, new int[0], null);
+                    (short) 0, Stream1QuadList.EMPTY, new int[0], null, List.of());
         }
         int maxEmit = grid.maxEmittedLight;
         int maxHalo = grid.maxHaloBlkLight;

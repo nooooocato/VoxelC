@@ -55,6 +55,12 @@ public final class VclodV5Codec {
     public static final int FLAG_LOD_BYTE_FINE_1M = 0x80;
     /** Sparse per-page ceiling for sky-unobstructed dynamic Stream-2 beacons ({@code Track U3.1 GOAL-5}). */
     public static final int MAX_PAGE_BEACONS = 8;
+    /** Pack/decode ceiling of {@code dSurv <= 650 m} {@code P3} flora cards per {@code LOD 2} super-node. */
+    public static final int LOD2_P3_MAX_CARDS_PER_NODE = 48;
+    /** Static GeneralQuad utilization threshold ({@code >= 64%}) skipping optional {@code LOD 2 P3} cards. */
+    public static final int LOD2_P3_STATIC_GENERAL_SKIP_PCT = 64;
+    /** Hard {@code 2.2 MiB} budget cap on {@code LOD 2 P3} GeneralQuad admission ({@code Track U3.1 GOAL-6}). */
+    public static final long LOD2_P3_MAX_RAM_BYTES = 2_306_867L;
     private static final int BEACON_TRAILER_MAGIC = 0x42434E31; // "BCN1"
     private static final int NODE_HEADER_BYTES = 24;
     private static final int NODE_FLAG_MACRO_CARDS = 1 << 0;
@@ -262,6 +268,9 @@ public final class VclodV5Codec {
         private final int[] beaconWorldZ = new int[MAX_PAGE_BEACONS];
         private final int[] beaconRgb = new int[MAX_PAGE_BEACONS];
         private int decodedBeaconCount;
+        private boolean allowLod2P3 = true;
+        private float lod2P3MaxDSurvMeters = MacroStream1ProxyExtractor.P3_EVEN_SURVIVAL_METERS;
+        private long lod2P3BytesRemaining = LOD2_P3_MAX_RAM_BYTES;
 
         public OffHeapPageDecodeScratch(int initialVoxelBytes, int initialGeneralBytes) {
             this.voxelQuadDst = ByteBuffer.allocateDirect(Math.max(4096, initialVoxelBytes))
@@ -314,6 +323,18 @@ public final class VclodV5Codec {
             }
             return List.copyOf(out);
         }
+        /** Configures pack/decode-time {@code LOD 2 P3} admission ceiling and survival distance cap. */
+        public void setLod2P3AdmissionBudget(boolean allowLod2P3, float maxDSurvMeters) {
+            setLod2P3AdmissionBudget(allowLod2P3, maxDSurvMeters, LOD2_P3_MAX_RAM_BYTES);
+        }
+
+        /** Configures {@code LOD 2 P3} budget with explicit remaining bytes ({@code <= 2.2 MiB}). */
+        public void setLod2P3AdmissionBudget(boolean allowLod2P3, float maxDSurvMeters, long remainingBytes) {
+            this.allowLod2P3 = allowLod2P3;
+            this.lod2P3MaxDSurvMeters = maxDSurvMeters > 0.0f ? maxDSurvMeters : MacroStream1ProxyExtractor.P3_EVEN_SURVIVAL_METERS;
+            this.lod2P3BytesRemaining = Math.max(0L, remainingBytes);
+        }
+
         public CRC32 reusableCrc32() { return reusableCrc32; }
         public MutablePageHeader reusableHeader() { return reusableHeader; }
 
@@ -1161,6 +1182,10 @@ public final class VclodV5Codec {
                     dst.ensureGeneralCapacity(gByteOff + mcCount * GeneralQuadLayout.BYTE_SIZE);
                 }
                 dst.ensureMacroCardCapacity(mcByteOff + mcCount * MacroCard16.BYTE_SIZE);
+                boolean isLod2Node = (lod & 0x7F) == 2 || PackedNodeKey.nodeShift(nk) == 2;
+                int lod2P3MinCode = MacroCard16.encodeSurvivalDistMeters(520.0f);
+                int lod2P3MaxCode = MacroCard16.encodeSurvivalDistMeters(dst.lod2P3MaxDSurvMeters);
+                int lod2P3Emitted = 0;
                 int emittedCards = 0;
                 for (int c = 0; c < mcCount; c++) {
                     int w0 = rawBuf.getInt(pos);
@@ -1172,6 +1197,18 @@ public final class VclodV5Codec {
                     int liveMat = palIdx < palCount ? dst.liveMatIds[palIdx] : 0;
                     if (liveMat <= 0) {
                         continue; // Never emit sentinel material 0 (missingno) cards across pack changes.
+                    }
+                    if (isLod2Node && MacroCard16.unpackPrio2(w3) == MacroCard16.PRIO_P3_CROP_FLORA) {
+                        int dCode = MacroCard16.gpuSurvKey(w2);
+                        if (!dst.allowLod2P3
+                                || lod2P3Emitted >= LOD2_P3_MAX_CARDS_PER_NODE
+                                || dst.lod2P3BytesRemaining < GeneralQuadLayout.BYTE_SIZE
+                                || dCode < lod2P3MinCode
+                                || (lod2P3MaxCode > 0 && dCode > lod2P3MaxCode)) {
+                            continue;
+                        }
+                        lod2P3Emitted++;
+                        dst.lod2P3BytesRemaining -= GeneralQuadLayout.BYTE_SIZE;
                     }
                     int liveW1 = (w1 & 0xF000_FFFF) | ((liveMat & 0xFFF) << 16);
                     int liveW3 = MacroCard16.packRuntimeMatHi4(w3, liveMat);
@@ -1810,6 +1847,8 @@ public final class VclodV5Codec {
         if (totalCap == 0) {
             return new int[0];
         }
+        int lod2P3MinCode = MacroCard16.encodeSurvivalDistMeters(520.0f);
+        int lod2P3MaxCode = MacroCard16.encodeSurvivalDistMeters(MacroStream1ProxyExtractor.P3_EVEN_SURVIVAL_METERS);
         int[] merged = new int[totalCap];
         int count = 0;
         for (int oct = 0; oct < 8; oct++) {
@@ -1826,7 +1865,10 @@ public final class VclodV5Codec {
                 int w0 = src[b], w1 = src[b + 1], w2 = src[b + 2], w3 = src[b + 3];
                 int prio = MacroCard16.unpackPrio2(w3);
                 if (targetLod == 2 && prio == MacroCard16.PRIO_P3_CROP_FLORA) {
-                    continue; // P3 crops fade into LOD 2..4 FLAG_FLORA_SPLAT
+                    int dCode = MacroCard16.gpuSurvKey(w2);
+                    if (dCode < lod2P3MinCode || dCode > lod2P3MaxCode) {
+                        continue; // Drop short-range oddPitch P3; carry <= 48 stratified evenPitch P3 to LOD 2.
+                    }
                 }
                 int nxQ = MacroCard16.unpackOxQ(w0) + dxQ;
                 int nyQ = MacroCard16.unpackOyQ(w0) + dyQ;
@@ -1844,15 +1886,25 @@ public final class VclodV5Codec {
             }
         }
         int stitched = MacroCard16.stitchCoplanarCards(merged, count);
+        if (targetLod == 2 && stitched > 0) {
+            int[] p3Bounded = MacroCard16.filterLod2P3Cards(
+                    MacroCard16.trimCopy(merged, stitched),
+                    LOD2_P3_MAX_CARDS_PER_NODE,
+                    true,
+                    MacroStream1ProxyExtractor.P3_EVEN_SURVIVAL_METERS);
+            stitched = p3Bounded.length / MacroCard16.INT_STRIDE;
+            System.arraycopy(p3Bounded, 0, merged, 0, p3Bounded.length);
+        }
         int cap = MacroStream1ProxyExtractor.maxCardsForLod(targetLod);
         if (stitched <= cap) {
             return MacroCard16.trimCopy(merged, stitched);
         }
-        // Trim strictly in P3 -> P2 -> P1 -> P0 order down to cap.
+        // Trim strictly in P3 -> P2 -> P1 -> P0 order down to cap (stratified Morton for P3).
         int[] prioCounts = new int[4];
         for (int i = 0; i < stitched; i++) {
             prioCounts[MacroCard16.unpackPrio2(merged[i * MacroCard16.INT_STRIDE + 3])]++;
         }
+        int[] availCounts = Arrays.copyOf(prioCounts, 4);
         int excess = stitched - cap;
         for (int p = 3; p >= 0 && excess > 0; p--) {
             int drop = Math.min(prioCounts[p], excess);
@@ -1863,6 +1915,13 @@ public final class VclodV5Codec {
         int[] kept = new int[4];
         int outIdx = 0;
         for (int p = 0; p < 4; p++) {
+            if (prioCounts[p] <= 0) {
+                continue;
+            }
+            if (p == MacroCard16.PRIO_P3_CROP_FLORA && prioCounts[p] < availCounts[p]) {
+                outIdx += MacroCard16.selectStratifiedP3Cards(merged, stitched, prioCounts[p], 0, out, outIdx);
+                continue;
+            }
             for (int i = 0; i < stitched && kept[p] < prioCounts[p]; i++) {
                 int base = i * MacroCard16.INT_STRIDE;
                 if (MacroCard16.unpackPrio2(merged[base + 3]) == p) {

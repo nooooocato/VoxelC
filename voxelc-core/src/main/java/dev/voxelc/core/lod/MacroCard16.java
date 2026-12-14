@@ -727,6 +727,140 @@ public final class MacroCard16 {
         return cardCount <= 0 ? new int[0] : Arrays.copyOf(cards4, cardCount * INT_STRIDE);
     }
 
+    /** Interleaves 16-bit block X and Z coordinates into a 2D Morton Z-order index for stratified sampling. */
+    public static int encodeMortonXZ(int x, int z) {
+        return part1By1(x & 0xFFFF) | (part1By1(z & 0xFFFF) << 1);
+    }
+
+    private static int part1By1(int n) {
+        int x = n & 0xFFFF;
+        x = (x | (x << 8)) & 0x00FF00FF;
+        x = (x | (x << 4)) & 0x0F0F0F0F;
+        x = (x | (x << 2)) & 0x33333333;
+        x = (x | (x << 1)) & 0x55555555;
+        return x;
+    }
+
+    /**
+     * Selects up to {@code keepCount} {@link #PRIO_P3_CROP_FLORA} cards in stratified 2D Morton Z-order,
+     * preserving long-range {@code evenPitch} ({@code >= 600 m}) cards ahead of short-range
+     * {@code oddPitch} cards so heavy node trims never cause half-chunk baldness.
+     */
+    public static int selectStratifiedP3Cards(
+            int[] srcCards4, int srcCardCount, int keepCount, int minDSurv8, int[] dstCards4, int dstCardOffset) {
+        if (keepCount <= 0 || srcCards4 == null || srcCardCount <= 0) {
+            return 0;
+        }
+        int evenThresh = encodeSurvivalDistMeters(580.0f);
+        int[] evenIdx = new int[srcCardCount];
+        int[] oddIdx = new int[srcCardCount];
+        int evenCount = 0;
+        int oddCount = 0;
+        for (int i = 0; i < srcCardCount; i++) {
+            int b = i * INT_STRIDE;
+            if (unpackPrio2(srcCards4[b + 3]) != PRIO_P3_CROP_FLORA) {
+                continue;
+            }
+            int dCode = gpuSurvKey(srcCards4[b + 2]);
+            if (minDSurv8 > 0 && dCode > 0 && dCode < minDSurv8) {
+                continue;
+            }
+            if (dCode == 0 || dCode >= evenThresh) {
+                evenIdx[evenCount++] = i;
+            } else {
+                oddIdx[oddCount++] = i;
+            }
+        }
+        sortIndicesByMortonXZ(srcCards4, evenIdx, evenCount);
+        sortIndicesByMortonXZ(srcCards4, oddIdx, oddCount);
+        int takeEven = Math.min(evenCount, keepCount);
+        int written = copyStratifiedSample(srcCards4, evenIdx, evenCount, takeEven, dstCards4, dstCardOffset);
+        int rem = keepCount - written;
+        if (rem > 0 && oddCount > 0) {
+            int takeOdd = Math.min(oddCount, rem);
+            written += copyStratifiedSample(srcCards4, oddIdx, oddCount, takeOdd, dstCards4, dstCardOffset + written);
+        }
+        return written;
+    }
+
+    /**
+     * Filters {@code LOD 2} {@link #PRIO_P3_CROP_FLORA} cards at rollup/pack time: retains non-{@code P3}
+     * cards untouched and either strips all {@code P3} cards ({@code !allowLod2P3}) or keeps stratified
+     * {@code evenPitch} ({@code >= 520 m && <= maxDSurvMeters}) cards capped at {@code maxP3PerNode}.
+     */
+    public static int[] filterLod2P3Cards(
+            int[] cards4, int maxP3PerNode, boolean allowLod2P3, float maxDSurvMeters) {
+        if (cards4 == null || cards4.length < INT_STRIDE) {
+            return new int[0];
+        }
+        int total = cards4.length / INT_STRIDE;
+        int[] out = new int[total * INT_STRIDE];
+        int outCount = 0;
+        int p3MinCode = encodeSurvivalDistMeters(520.0f);
+        int p3MaxCode = encodeSurvivalDistMeters(maxDSurvMeters);
+        int[] p3Candidates = null;
+        int p3CandCount = 0;
+        for (int i = 0; i < total; i++) {
+            int b = i * INT_STRIDE;
+            int w3 = cards4[b + 3];
+            if (unpackPrio2(w3) != PRIO_P3_CROP_FLORA) {
+                System.arraycopy(cards4, b, out, outCount * INT_STRIDE, INT_STRIDE);
+                outCount++;
+            } else if (allowLod2P3 && maxP3PerNode > 0) {
+                int dCode = gpuSurvKey(cards4[b + 2]);
+                if (dCode >= p3MinCode && (p3MaxCode <= 0 || dCode <= p3MaxCode)) {
+                    if (p3Candidates == null) {
+                        p3Candidates = new int[(total - i) * INT_STRIDE];
+                    }
+                    System.arraycopy(cards4, b, p3Candidates, p3CandCount * INT_STRIDE, INT_STRIDE);
+                    p3CandCount++;
+                }
+            }
+        }
+        if (allowLod2P3 && p3CandCount > 0 && maxP3PerNode > 0) {
+            outCount += selectStratifiedP3Cards(
+                    p3Candidates, p3CandCount, Math.min(maxP3PerNode, p3CandCount), p3MinCode, out, outCount);
+        }
+        return trimCopy(out, outCount);
+    }
+
+    private static void sortIndicesByMortonXZ(int[] cards4, int[] idx, int count) {
+        for (int i = 1; i < count; i++) {
+            int keyIdx = idx[i];
+            int keyMorton = encodeMortonXZ(
+                    unpackOxQ(cards4[keyIdx * INT_STRIDE]) >>> 3,
+                    unpackOzQ(cards4[keyIdx * INT_STRIDE]) >>> 3);
+            int j = i - 1;
+            while (j >= 0) {
+                int jIdx = idx[j];
+                int jMorton = encodeMortonXZ(
+                        unpackOxQ(cards4[jIdx * INT_STRIDE]) >>> 3,
+                        unpackOzQ(cards4[jIdx * INT_STRIDE]) >>> 3);
+                if (jMorton <= keyMorton) {
+                    break;
+                }
+                idx[j + 1] = jIdx;
+                j--;
+            }
+            idx[j + 1] = keyIdx;
+        }
+    }
+
+    private static int copyStratifiedSample(
+            int[] srcCards4, int[] sortedIdx, int avail, int take, int[] dstCards4, int dstCardOffset) {
+        if (take <= 0 || avail <= 0) {
+            return 0;
+        }
+        int copied = 0;
+        for (int k = 0; k < take; k++) {
+            int pick = (take == avail) ? k : (int) (((long) k * avail) / take);
+            int srcBase = sortedIdx[pick] * INT_STRIDE;
+            System.arraycopy(srcCards4, srcBase, dstCards4, (dstCardOffset + copied) * INT_STRIDE, INT_STRIDE);
+            copied++;
+        }
+        return copied;
+    }
+
     private static int planeCoord(int orient, int x, int y, int z) {
         return switch (orient) {
             case 0, 1 -> x;

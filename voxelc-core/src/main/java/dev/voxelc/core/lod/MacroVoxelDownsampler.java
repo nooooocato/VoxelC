@@ -90,23 +90,6 @@ public final class MacroVoxelDownsampler {
             localBeacons = localBeacons != null ? List.copyOf(localBeacons) : List.of();
         }
 
-        public DownsampledSection(
-                int lodLevel,
-                int[] packedVoxelQuads,
-                int quadCount,
-                int[] biomePalette,
-                int biomePaletteCount,
-                int maxEmittedLight,
-                byte uniformLight,
-                short visibilityMask,
-                Stream1QuadList generalQuads,
-                int[] macroCards16,
-                byte[] volumetricSidecar) {
-            this(lodLevel, packedVoxelQuads, quadCount, biomePalette, biomePaletteCount,
-                    maxEmittedLight, uniformLight, visibilityMask, generalQuads, macroCards16,
-                    volumetricSidecar, List.of());
-        }
-
         /** Resolves section-local beacons into world-space {@link VclodV5Codec.PageBeacon} records. */
         public List<VclodV5Codec.PageBeacon> beaconsForSection(int sectionX, int sectionY, int sectionZ) {
             if (localBeacons.isEmpty()) {

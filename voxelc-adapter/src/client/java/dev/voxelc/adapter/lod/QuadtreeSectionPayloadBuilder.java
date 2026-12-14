@@ -177,11 +177,22 @@ public final class QuadtreeSectionPayloadBuilder {
             int camCx,
             int camCz,
             long frameIndex) {
+        return buildSuperNodePayloads(cachedPage, tile, diskCache, camCx, camCz, frameIndex, true);
+    }
+
+    public static List<SectionUploadPayload> buildSuperNodePayloads(
+            VclodSuperNodePageCache.CachedSuperNodePage cachedPage,
+            QuadtreeTileNode tile,
+            VclodRegionDiskCache diskCache,
+            int camCx,
+            int camCz,
+            long frameIndex,
+            boolean allowLod2P3) {
         if (cachedPage == null || cachedPage.entries().isEmpty()) {
             tile.usedTierBCardUv = false;
             return List.of();
         }
-        if (cachedPage.uvEpoch() == diskCache.materialUvEpoch() && !tile.needsTierBCardRefresh) {
+        if (allowLod2P3 && cachedPage.uvEpoch() == diskCache.materialUvEpoch() && !tile.needsTierBCardRefresh) {
             List<SectionUploadPayload> out = new ArrayList<>(4);
             boolean usedTierB = false;
             int minY = Short.MAX_VALUE;
@@ -212,7 +223,7 @@ public final class QuadtreeSectionPayloadBuilder {
             }
             return out;
         }
-        return buildSuperNodePayloads(cachedPage.entries(), tile, diskCache, camCx, camCz, frameIndex);
+        return buildSuperNodePayloads(cachedPage.entries(), tile, diskCache, camCx, camCz, frameIndex, allowLod2P3);
     }
 
     static List<SectionUploadPayload> buildSuperNodePayloads(
@@ -221,7 +232,8 @@ public final class QuadtreeSectionPayloadBuilder {
             VclodRegionDiskCache diskCache,
             int camCx,
             int camCz,
-            long frameIndex) {
+            long frameIndex,
+            boolean allowLod2P3) {
         if (pageEntries == null || pageEntries.isEmpty()) {
             tile.usedTierBCardUv = false;
             return List.of();
@@ -244,7 +256,7 @@ public final class QuadtreeSectionPayloadBuilder {
                 continue;
             }
             PackedSectionPayload packed =
-                    SectionPayloadPacker.packSuperNodeEntry(entry, uvLookup);
+                    BackgroundSectionPacker.packSuperNodeEntry(entry, uvLookup, allowLod2P3);
             if (packed.voxelQuadCount() <= 0 && packed.generalQuadCount() <= 0) {
                 continue;
             }

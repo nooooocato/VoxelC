@@ -49,8 +49,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Hard cap on dirty {@code 8×8} quadrants retained in RAM before backpressure flushing. */
     public static final int MAX_DIRTY_RAM_REGIONS = 128;
 
-    /** Bounded exit flush budget ({@code 240 ms}, leaving safety margin inside the {@code 250 ms} FR-3 gate). */
-    public static final long MAX_CLOSE_FLUSH_NANOS = 240_000_000L;
+    /** Bounded exit flush budget ({@code 220 ms}, leaving safety margin inside the {@code 250 ms} FR-3 gate). */
+    public static final long MAX_CLOSE_FLUSH_NANOS = 220_000_000L;
 
     /** Bounded clean {@code 8×8} LOD 1 quadrant RAM cache (~100–150 MiB max during infinite flight). */
     static final int MAX_CLEAN_RAM_REGIONS = 96;
@@ -1166,9 +1166,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         long startNs = System.nanoTime();
         long deadlineNs = startNs + MAX_CLOSE_FLUSH_NANOS;
-        // Reserve 90 ms for the final synchronous page write plus VclodPyramidDiskStore.close() unmap/join.
-        long flushDeadlineNs = deadlineNs - 90_000_000L;
-        long workerStopBudgetNs = Math.min(60_000_000L, Math.max(1_000_000L, flushDeadlineNs - System.nanoTime()));
+        // Reserve 115 ms for the final synchronous page write plus VclodPyramidDiskStore.close() unmap/join.
+        long flushDeadlineNs = deadlineNs - 115_000_000L;
+        long workerStopBudgetNs = Math.min(35_000_000L, Math.max(1_000_000L, flushDeadlineNs - System.nanoTime()));
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {

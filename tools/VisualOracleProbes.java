@@ -62,6 +62,7 @@ final class VisualOracleProbes {
     static void warmHorizonCorridor(HttpClient http, int port, int rdChunks, int liveW, int liveH) throws Exception {
         // Skip heavy cross-map chunkgen waypoints whenever .vclod already holds resident LOD>=1 rings along the corridor.
         boolean forestWarm = isCorridorMacroWarm(http, port, liveW, liveH, 130.0, 15.0);
+        boolean cliffWarm = isCorridorMacroWarm(http, port, liveW, liveH, 175.0, 35.0);
         boolean oceanWarm = isCorridorMacroWarm(http, port, liveW, liveH, 135.0, 145.0);
         if (!forestWarm) {
             warmWaypoint(http, port, -40.0, 132.0, 160.0, 15.0, liveW, liveH);
@@ -71,6 +72,10 @@ final class VisualOracleProbes {
                 double extDist = Math.max(rdChunks * 16.0 + 180.0, liveH > 720 ? 740.0 : 420.0);
                 warmWaypoint(http, port, -extDist * 0.2588, 132.0, extDist * 0.9659, 15.0, liveW, liveH);
             }
+        }
+        if (!cliffWarm) {
+            warmWaypoint(http, port, -170.0, 132.0, 240.0, 35.0, liveW, liveH);
+            warmWaypoint(http, port, -240.0, 132.0, 40.0, 35.0, liveW, liveH);
         }
         if (!oceanWarm) {
             warmWaypoint(http, port, -95.0, 132.0, -135.0, 145.0, liveW, liveH);
@@ -88,15 +93,23 @@ final class VisualOracleProbes {
             HttpClient http, int port, int liveW, int liveH, double y, double yaw) throws Exception {
         ProbeCommand.setPoseOnly(http, port, 0.5, y, 0.5, yaw, 8.0, true);
         ProbeCommand.waitForPendingZero(http, port, 4_000L);
-        List<int[]> probePts = Math.abs(yaw - 15.0) < 1.0
-                ? List.of(
-                        new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
-                        new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336},
-                        new int[]{316, 400})
-                : List.of(
-                        new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
-                        new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336},
-                        new int[]{240, 390});
+        List<int[]> probePts;
+        if (Math.abs(yaw - 15.0) < 1.0) {
+            probePts = List.of(
+                    new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
+                    new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336},
+                    new int[]{316, 400});
+        } else if (Math.abs(yaw - 35.0) < 1.0) {
+            probePts = List.of(
+                    new int[]{640, 620}, new int[]{640, 520}, new int[]{900, 500},
+                    new int[]{1100, 505}, new int[]{1166, 514}, new int[]{1200, 520},
+                    new int[]{1166, 514});
+        } else {
+            probePts = List.of(
+                    new int[]{640, 520}, new int[]{640, 420}, new int[]{640, 390},
+                    new int[]{640, 375}, new int[]{640, 355}, new int[]{640, 336},
+                    new int[]{240, 390});
+        }
         List<String> xrs = ProbeCommand.inspectPixels(http, port, probePts, liveW, liveH);
         int lod0Hits = 0;
         int macroHits = 0;

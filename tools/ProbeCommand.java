@@ -294,6 +294,7 @@ public final class ProbeCommand {
         boolean runAll = sceneFilter == null || sceneFilter.isEmpty();
         boolean allOk = true;
         boolean abortedEarly = false;
+        boolean horizonWarmed = false;
         List<String> executedScenes = new ArrayList<>();
         List<String> skippedScenes = new ArrayList<>();
         List<String> sceneEntries = new ArrayList<>();
@@ -320,6 +321,10 @@ public final class ProbeCommand {
         }
 
         if (!abortedEarly && (runAll || sceneFilter.contains("cliffRims"))) {
+            if (!horizonWarmed) {
+                VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+                horizonWarmed = true;
+            }
             SemanticOutcome cliffOut = VisualOracleProbes.runP33WatertightTerrain(http, port, r0Xz);
             boolean ok = cliffOut.passed();
             if (!ok) {
@@ -375,7 +380,10 @@ public final class ProbeCommand {
         }
 
         if (!abortedEarly && (runAll || sceneFilter.contains("lodWaterSeam"))) {
-            VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+            if (!horizonWarmed) {
+                VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+                horizonWarmed = true;
+            }
             SemanticOutcome waterSeamOut = VisualOracleProbes.runB1OceanProbe(http, port, liveW, liveH);
             SemanticOutcome biomeSeamOut = VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
             String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");

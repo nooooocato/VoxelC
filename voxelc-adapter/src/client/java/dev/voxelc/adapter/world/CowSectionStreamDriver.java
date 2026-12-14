@@ -498,24 +498,23 @@ public final class CowSectionStreamDriver {
                 }
             }
 
-            boolean bypassDiskCache = (flags & (WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY
-                    | WorldSectionResidencyTable.DIRTY_LIGHT
-                    | WorldSectionResidencyTable.DIRTY_BIOME)) != 0;
             boolean syncEdit = (flags & WorldSectionResidencyTable.DIRTY_SYNC_EDIT) != 0;
+            boolean editOrBiome = syncEdit || (flags & (WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY
+                    | WorldSectionResidencyTable.DIRTY_BIOME)) != 0;
             HorizonColumnSample.Consumer sampleConsumer = this.horizonSampleConsumer;
             if (targetLod > 0) {
                 if (diskCache != null) {
                     int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
                     int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-                    if (!bypassDiskCache && diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+                    if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else if (bypassDiskCache || syncEdit || diskCache.findSectionInRam(vclodKey, (byte) 1) == null) {
+                    } else if (needsLod1DiskRefresh(diskCache, vclodKey, editOrBiome)) {
                         CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
                                 level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
                         if (snapLod1 != null) {
                             if (!snapLod1.centerOnlyAir() || syncEdit) {
                                 scheduleLiveLod1Archive(
-                                        coordinator, epoch, vclodKey, bypassDiskCache || syncEdit, syncEdit,
+                                        coordinator, epoch, vclodKey, true, syncEdit,
                                         snapLod1, assetContext.blockStateDescriptors(), diskCache, sampleConsumer);
                             }
                             snapLod1.release();
@@ -560,17 +559,10 @@ public final class CowSectionStreamDriver {
                             scheduler.residency().publishOctantFullOpaque8(
                                     key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                             if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
-                                int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
-                                int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-                                boolean persistedOnDisk = diskCache.hasPersistedRegion(rx, rz);
-                                if (!bypassDiskCache && !syncEdit && persistedOnDisk && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                                } else if (bypassDiskCache || syncEdit || diskCache.findSectionInRam(vclodKey, (byte) 1) == null) {
-                                    scheduleLiveLod1Archive(
-                                            coordinator, coordinator.worldEpoch(), vclodKey,
-                                            bypassDiskCache || syncEdit, syncEdit,
-                                            s, assetContext.blockStateDescriptors(), diskCache, sampleConsumer);
-                                }
+                                archiveOrLoadPersistedLod1(
+                                        coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
+                                        editOrBiome, syncEdit, true,
+                                        s, assetContext.blockStateDescriptors(), sampleConsumer);
                             }
                             return lod0Packed;
                         });
@@ -586,11 +578,11 @@ public final class CowSectionStreamDriver {
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
                     if (liveLod > 0) {
-                        if (diskCache != null && (!s.centerOnlyAir() || syncEdit)
-                                && (bypassDiskCache || syncEdit || diskCache.findSectionInRam(vclodKey, (byte) 1) == null)) {
-                            archiveLod1Section(
-                                    vclodKey, bypassDiskCache || syncEdit, syncEdit,
-                                    s, assetContext.blockStateDescriptors(), diskCache, null, sampleConsumer);
+                        if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
+                            archiveOrLoadPersistedLod1(
+                                    coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
+                                    editOrBiome, syncEdit, false,
+                                    s, assetContext.blockStateDescriptors(), sampleConsumer);
                         }
                         return SectionPayloadPacker.emptyAirPayload(liveLod);
                     }
@@ -599,22 +591,10 @@ public final class CowSectionStreamDriver {
                     scheduler.residency().publishOctantFullOpaque8(
                             key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
                     if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
-                        int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
-                        int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
-                        boolean persistedOnDisk = diskCache.hasPersistedRegion(rx, rz);
-                        if (!bypassDiskCache && !syncEdit && persistedOnDisk && !diskCache.isRegionLoadedInRam(rx, rz)) {
-                            // Never re-bake and dirty an already-persisted region on a read-only fly-by;
-                            // load LOD 1 only (never slice L2..L4 super-nodes into RegionRamState!).
-                            diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                        } else {
-                            VclodCodec.RegionEntry existingLod1 = diskCache.findSectionInRam(vclodKey, (byte) 1);
-                            if (bypassDiskCache || syncEdit || existingLod1 == null) {
-                                scheduleLiveLod1Archive(
-                                        coordinator, coordinator.worldEpoch(), vclodKey,
-                                        bypassDiskCache || syncEdit, syncEdit,
-                                        s, assetContext.blockStateDescriptors(), diskCache, sampleConsumer);
-                            }
-                        }
+                        archiveOrLoadPersistedLod1(
+                                coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
+                                editOrBiome, syncEdit, true,
+                                s, assetContext.blockStateDescriptors(), sampleConsumer);
                     }
                     return lod0Packed;
                 }));
@@ -688,6 +668,51 @@ public final class CowSectionStreamDriver {
         } finally {
             source.releasePooled();
             BlockModelLighter.clearCache();
+        }
+    }
+
+    private static boolean shouldLoadPersistedRegionInsteadOfRebake(
+            VclodRegionDiskCache diskCache, int rx, int rz, boolean editOrBiome) {
+        return !editOrBiome
+                && diskCache.hasPersistedRegion(rx, rz)
+                && !diskCache.isRegionLoadedInRam(rx, rz);
+    }
+
+    private static boolean needsLod1DiskRefresh(
+            VclodRegionDiskCache diskCache, long vclodKey, boolean editOrBiome) {
+        return editOrBiome || diskCache.findSectionInRam(vclodKey, (byte) 1) == null;
+    }
+
+    private static void archiveOrLoadPersistedLod1(
+            TerrainCoordinator coordinator,
+            long coordinatorEpoch,
+            VclodRegionDiskCache diskCache,
+            long vclodKey,
+            int sx,
+            int sz,
+            boolean editOrBiome,
+            boolean syncEdit,
+            boolean asyncSchedule,
+            CowSectionSnapshot snapshot,
+            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            HorizonColumnSample.Consumer sampleConsumer) {
+        int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
+        int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
+        if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
+            diskCache.requestAsyncLod1RegionLoad(rx, rz);
+            return;
+        }
+        if (!needsLod1DiskRefresh(diskCache, vclodKey, editOrBiome)) {
+            return;
+        }
+        if (asyncSchedule) {
+            scheduleLiveLod1Archive(
+                    coordinator, coordinatorEpoch, vclodKey, true, syncEdit,
+                    snapshot, descriptors, diskCache, sampleConsumer);
+        } else {
+            archiveLod1Section(
+                    vclodKey, true, syncEdit,
+                    snapshot, descriptors, diskCache, null, sampleConsumer);
         }
     }
 

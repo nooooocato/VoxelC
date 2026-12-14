@@ -652,6 +652,19 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return page != null && (page.isAnyDirty() || page.backpressureQueued);
     }
 
+    /**
+     * Returns {@code true} when {@code 256 m} page {@code (pageX, pageZ)} has dirty data that should block
+     * super-node coarsening (either an active/cold flush or a large warm edit), while letting tiny
+     * warm deltas deferred for write-amp coalesce without stalling horizon coarsening for 60 s.
+     */
+    public boolean hasCoarseningBlockedByDirtyPage(int pageX, int pageZ) {
+        PyramidPageRecord page = activeScope.getPage(pageX, pageZ);
+        if (page == null || (!page.isAnyDirty() && !page.backpressureQueued)) {
+            return false;
+        }
+        return !VclodPyramidPageFlusher.isWarmRewriteDeferred(activeScope, page);
+    }
+
     /** Wait-free O(1) check whether {@code 8×8} quadrant {@code (regionX, regionZ)} is persisted AND rolled up on disk. */
     public boolean isQuadrantRolledUpOnDisk(int regionX, int regionZ) {
         PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
@@ -660,6 +673,22 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         int q = PyramidPageRecord.quadrantIndex(regionX, regionZ);
         return page.hasPersistedQuadrant(q) && !page.isQuadrantDirty(q) && !page.isPageRollupPending();
+    }
+
+    /**
+     * Returns {@code true} when quadrant {@code (regionX, regionZ)} has rolled-up {@code LOD 2..4} coverage
+     * on disk AND either is clean or holds only a tiny warm delta deferred below the page rewrite threshold.
+     */
+    public boolean isQuadrantCoarsenableOnDisk(int regionX, int regionZ) {
+        PyramidPageRecord page = activeScope.getPage(regionX >> 1, regionZ >> 1);
+        if (page == null || page.isPageRollupPending()) {
+            return false;
+        }
+        int q = PyramidPageRecord.quadrantIndex(regionX, regionZ);
+        if (!page.hasPersistedQuadrant(q)) {
+            return false;
+        }
+        return !page.isQuadrantDirty(q) || VclodPyramidPageFlusher.isWarmRewriteDeferred(activeScope, page);
     }
 
     /** Wait-free O(1) check whether {@code 256 m} page {@code (pageX, pageZ)} has an incomplete {@code LOD 2..4} parent rollup. */

@@ -568,6 +568,60 @@ final class VclodPyramidPageFlusher {
         return Math.max(dx, dz) > (liveRd + 2);
     }
 
+    static boolean isWarmRewriteDeferred(VclodRegionScopeState scope, PyramidPageRecord page) {
+        if (page == null || !page.isAnyDirty() || page.backpressureQueued) {
+            return false;
+        }
+        boolean anyPreExisting = false;
+        long maxPrevDiskBytes = 0L;
+        long totalDirtyBytes = 0L;
+        synchronized (page.stateLock) {
+            if (page.dirtyQuadrantMask == 0) {
+                return false;
+            }
+            for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+                QuadrantData qd = page.quadrant(q);
+                if (!qd.dirty) {
+                    continue;
+                }
+                if (qd.hasPreExistingDiskData) {
+                    anyPreExisting = true;
+                    maxPrevDiskBytes = Math.max(maxPrevDiskBytes, qd.lastFlushedDiskBytes);
+                }
+                totalDirtyBytes += qd.estimatedDirtyBytes;
+            }
+        }
+        if (!anyPreExisting) {
+            return false;
+        }
+        maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
+        long minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes);
+        return maxPrevDiskBytes >= WARM_QUIESCENT_MIN_DIRTY_BYTES && totalDirtyBytes < minWarmDirty;
+    }
+
+    private static long resolveExistingDiskBytes(
+            VclodRegionScopeState scope, PyramidPageRecord page, long cachedMaxPrevBytes) {
+        if (cachedMaxPrevBytes > 0L) {
+            return cachedMaxPrevBytes;
+        }
+        VclodPyramidDiskStore store = scope != null ? scope.pyramidStore : null;
+        if (store == null) {
+            return 0L;
+        }
+        long resolved = Math.max(
+                store.pageCompressedBytes(1, page.pageX, page.pageZ),
+                store.pageCompressedBytes(2, page.pageX, page.pageZ));
+        if (resolved > 0L) {
+            for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
+                QuadrantData qd = page.quadrant(q);
+                if (qd.hasPreExistingDiskData) {
+                    qd.lastFlushedDiskBytes = resolved;
+                }
+            }
+        }
+        return resolved;
+    }
+
     private boolean isPageDue(
             VclodRegionScopeState scope,
             PyramidPageRecord page,
@@ -603,36 +657,24 @@ final class VclodPyramidPageFlusher {
         }
         long minWarmDirty = WARM_QUIESCENT_MIN_DIRTY_BYTES;
         if (anyPreExisting) {
-            if (maxPrevDiskBytes <= 0L) {
-                VclodPyramidDiskStore store = scope.pyramidStore;
-                if (store != null) {
-                    maxPrevDiskBytes = Math.max(
-                            store.pageCompressedBytes(1, page.pageX, page.pageZ),
-                            store.pageCompressedBytes(2, page.pageX, page.pageZ));
-                    for (int q = 0; q < PyramidPageRecord.QUADRANT_COUNT; q++) {
-                        QuadrantData qd = page.quadrant(q);
-                        if (qd.hasPreExistingDiskData) {
-                            qd.lastFlushedDiskBytes = maxPrevDiskBytes;
-                        }
-                    }
-                }
-            }
+            maxPrevDiskBytes = resolveExistingDiskBytes(scope, page, maxPrevDiskBytes);
             minWarmDirty = Math.max(WARM_QUIESCENT_MIN_DIRTY_BYTES, maxPrevDiskBytes);
         }
         boolean partialSettled = asyncPartialQuietSettleNanos <= 0L
                 || dirtyQuadCount >= 4
                 || latestDirtyNanos == Long.MIN_VALUE
                 || (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
-        boolean warmAsyncSettled = asyncPartialQuietSettleNanos > 0L
+        boolean warmSmallArchiveOutsideRd = maxPrevDiskBytes < WARM_QUIESCENT_MIN_DIRTY_BYTES
+                && asyncPartialQuietSettleNanos > 0L
                 && latestDirtyNanos != Long.MIN_VALUE
                 && (nowNanos - latestDirtyNanos) >= (asyncPartialQuietSettleNanos * 3L);
         boolean dirtyOutsideRd = isDirtyQuadrantsOutsideRdPlus2(page);
         boolean quiescentOutsideRd = dirtyOutsideRd
                 && partialSettled
-                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmAsyncSettled);
-        // When a non-preexisting page touches RD+2 (up to 256m wide, spanning past R1) and has received
-        // zero new writes for 2x quiet-settle, flush once; defer tiny warm deltas on pre-existing pages
-        // inside RD so repeated 256m rewrites never blow up vclodWriteAmp.
+                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmSmallArchiveOutsideRd);
+        // Flush non-preexisting pages (or substantial warm deltas >= existing disk archive size) that
+        // touch RD+2 after 2x quiet-settle (3.0s) so outer quadrants do not wait 60s; defer tiny
+        // warm deltas on >=128 KiB pre-existing pages so 256m rewrites never blow up vclodWriteAmp.
         boolean inRdAsyncQuietSettled = asyncPartialQuietSettleNanos > 0L
                 && liveRenderDistanceChunks >= 0
                 && latestDirtyNanos != Long.MIN_VALUE

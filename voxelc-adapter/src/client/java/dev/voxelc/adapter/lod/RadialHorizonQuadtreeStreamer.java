@@ -1780,13 +1780,13 @@ public final class RadialHorizonQuadtreeStreamer {
             return diskCache.hasLod1RegionData(regionX, regionZ);
         }
         @Override public boolean hasDirtyRegionInPage(int pageX, int pageZ) {
-            return diskCache.hasDirtyRegionInPage(pageX, pageZ);
+            return diskCache.hasCoarseningBlockedByDirtyPage(pageX, pageZ);
         }
         @Override public boolean isPageRollupPending(int pageX, int pageZ) {
             return diskCache.isPageRollupPending(pageX, pageZ);
         }
         @Override public boolean isQuadrantRolledUpOnDisk(int regionX, int regionZ) {
-            return diskCache.isQuadrantRolledUpOnDisk(regionX, regionZ);
+            return diskCache.isQuadrantCoarsenableOnDisk(regionX, regionZ);
         }
         @Override public boolean isRegionDirty(int regionX, int regionZ) {
             return diskCache.isRegionDirty(regionX, regionZ);

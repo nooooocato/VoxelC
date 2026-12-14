@@ -213,8 +213,9 @@ final class VisualOracleProbes {
         List<String> defectSummaries = new ArrayList<>();
         long settleMs = r0Xz >= 400.0 ? 90_000L : (r0Xz >= 200.0 ? 40_000L : 12_000L);
         for (double yaw : yaws) {
-            ProbeCommand.setPoseOnly(http, port, 0.5, 175.0, 0.5, yaw, 22.0, true);
+            ProbeCommand.setPoseOnly(http, port, 0.5, 175.0, 0.5, yaw, 22.0, false);
             ProbeCommand.waitForPendingZero(http, port, settleMs);
+            ProbeCommand.lockPoseAndSteady(http, port, 0.5, 175.0, 0.5, yaw, 22.0, true);
             String audit = ProbeCommand.runFrameAudit(http, port, String.format(Locale.ROOT, "p33_wt_y%.0f", yaw));
             if (!audit.contains("\"ok\":true")) {
                 continue;

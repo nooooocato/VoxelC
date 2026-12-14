@@ -66,6 +66,12 @@ final class QuadtreeTileNode {
         return dx * dx + dz * dz;
     }
 
+    double centerDistSqMeters(double camX, double camZ) {
+        double dx = centerWorldX() - camX;
+        double dz = centerWorldZ() - camZ;
+        return dx * dx + dz * dz;
+    }
+
     void subdivide(boolean zoomBoostedFlag) {
         int childLevel = level - 1;
         QuadtreeTileNode[] kids = new QuadtreeTileNode[4];

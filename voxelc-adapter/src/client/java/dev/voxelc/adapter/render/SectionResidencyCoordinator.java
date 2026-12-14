@@ -344,23 +344,20 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         boolean teleported = lastRetentionCamSecX == Integer.MIN_VALUE
-                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 16;
+                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 4;
         if (!teleported && (frameIndex % 30L) != 0L) {
             return;
         }
         lastRetentionCamSecX = camSecX;
         lastRetentionCamSecZ = camSecZ;
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
-        // When the radial quadtree horizon is active, grant an +8 chunk grace margin past liveRd so
-        // onLiveChunkUnloading + commitNodeSwap atomically hand off LOD 0 -> LOD 1 before retention
-        // sweep ever acts as a last-resort backstop.
+        // Keep live LOD 0 capped at R_live + 2 so LodIntegrityAuditor never sees stale LOD 0 past RD+2;
+        // DetailedEvictionListener backfills any evicted retention-sweep cell into LOD 1 immediately.
         int horizonDist = dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config);
         int retentionDist = Math.max(liveRdChunks, horizonDist)
                 + RadialHorizonQuadtreeStreamer.UNLOAD_MARGIN_CHUNKS + 1;
-        int lod0GraceMargin = radialHorizonStreamer.activeRootCount() > 0 ? 8 : 2;
         int maxLod0Dist = liveRdChunks > 0
-                ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks)
-                        + lod0GraceMargin
+                ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
                 : retentionDist;
         int evicted = arena.evictOutOfRetentionWithGrace(
                 retentionDist,

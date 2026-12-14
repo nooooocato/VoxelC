@@ -573,9 +573,12 @@ final class VclodPyramidPageFlusher {
                 || dirtyQuadCount >= 4
                 || latestDirtyNanos == Long.MIN_VALUE
                 || (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
+        boolean warmAsyncSettled = asyncPartialQuietSettleNanos > 0L
+                && latestDirtyNanos != Long.MIN_VALUE
+                && (nowNanos - latestDirtyNanos) >= asyncPartialQuietSettleNanos;
         boolean quiescentOutsideRd = isPageQuiescentOutsideRdPlus2(page.pageX, page.pageZ)
                 && partialSettled
-                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty);
+                && (!anyPreExisting || totalDirtyBytes >= minWarmDirty || warmAsyncSettled);
         boolean ageDue = earliestDirtyNanos != Long.MAX_VALUE && (nowNanos - earliestDirtyNanos) >= flushAgeNanos;
         boolean sizeDue = liveRenderDistanceChunks < 0 && totalDirtyBytes >= flushThresholdBytes;
         return quiescentOutsideRd || ageDue || sizeDue;

@@ -443,6 +443,12 @@ public final class ProbeCommand {
                 "[WATERTIGHT_DETAIL] scene=%s ok=%s terrainPx=%d holePx=%d moatPx=%d rdMacroPx=%d black=%d missCols=%d zeroLight=%d disLod=%d staleL0=%d mixed=%d ringMis=%d rdEvict=%d",
                 scene, audit != null && audit.contains("\"ok\":true"), terrainPx, holes, moats,
                 insideRdMacro, blacks, missingCols, zeroLight, disLod, staleL0, mixedCols, ringMis, rdEvict);
+        if (ringMis > 0 && audit != null) {
+            int idx = audit.indexOf("\"lodIntegrity\":");
+            if (idx >= 0) {
+                err.printf(Locale.ROOT, " lodInt=%s", audit.substring(idx, Math.min(audit.length(), idx + 420)));
+            }
+        }
         if (probeBody != null) {
             err.printf(Locale.ROOT, " probeOk=%s rotHoles=%d",
                     isProbeOk(probeBody), VoxelCDebugCli.extractInt(probeBody, "rotationalHoleCount", -1));
@@ -848,9 +854,9 @@ public final class ProbeCommand {
             maxHotVgpr = E2aLiveEvaluator.extractMaxHotVgpr(isaBody);
             maxLocalMemBytes = CliSupport.maxLocalMem(isaBody);
 
-            setPoseOnly(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
+            setPoseOnly(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, false);
             waitForPendingZero(http, livePort, 45_000L);
-            VoxelCDebugCli.post(http, livePort, "/api/automation/await-steady", "{\"minSteadyFrames\":4}", 30);
+            lockPoseAndSteady(http, livePort, 0.5, 118.0, 0.5, 35.0, 14.0, true);
 
             List<String> probeArgs = new ArrayList<>(args);
             if (!probeArgs.contains("--settle") && !probeArgs.contains("--spec")) {

@@ -389,7 +389,10 @@ public final class RadialHorizonQuadtreeStreamer {
                     diskCache, camX, camZ, velDirX, velDirZ, lookAheadBlocks,
                     r1, r2, r3, maxRadiusM, clampedMaxLod, stepAsyncLoads);
         }
-        lastPendingNearTileCount = countPendingNearTiles(camX, camZ, r1 * r1, clampedMaxLod, diskCache);
+        lastPendingNearTileCount = countPendingNearTiles(camX, camZ, r1 * r1, clampedMaxLod, diskCache)
+                + countPendingOverdueLod1Coarsens(
+                        camX, camZ, camCx, camCz, liveRdChunks, r1, clampedMaxLod,
+                        liveChunkPredicate, diskCache, activeZoom);
         nearPendingWork = lastPendingNearTileCount > 0;
         lastObservedSuperNodeEvictionVersion = arena.superNodeEvictionVersion();
         return stepTransitions;
@@ -759,7 +762,9 @@ public final class RadialHorizonQuadtreeStreamer {
         if (tile == null || tile.state == TileState.EMPTY) {
             return 0;
         }
-        if (tile.nearestDistSqMeters(camX, camZ) > r1Sq) {
+        if (tile.nearestDistSqMeters(camX, camZ) > r1Sq
+                && !(tile.level == 2 && tile.centerDistSqMeters(camX, camZ) <= r1Sq)
+                && !overlapsLod0(tile)) {
             return 0;
         }
         if (tile.state == TileState.SPLIT && tile.children != null) {
@@ -778,6 +783,9 @@ public final class RadialHorizonQuadtreeStreamer {
         // RESIDENT_SUPER inside R_1: pending if finer LOD 1 or super-node data is available
         if (tile.level > 1 && maxActiveLod >= 1) {
             if (tile.level == 2) {
+                if (tile.centerDistSqMeters(camX, camZ) > r1Sq && !overlapsLod0(tile)) {
+                    return 0;
+                }
                 return diskCache.hasLod1RegionData(tile.tx >> 1, tile.tz >> 1) ? 1 : 0;
             }
             if (diskCache.hasPyramidPage(tile.level - 1, tile.pageX, tile.pageZ)
@@ -786,6 +794,98 @@ public final class RadialHorizonQuadtreeStreamer {
             }
         }
         return (tile.needsSuperNodeRefresh || (tile.needsTierBCardRefresh && tile.level <= 2)) ? 1 : 0;
+    }
+
+    private int countPendingOverdueLod1Coarsens(
+            double camX,
+            double camZ,
+            int camCx,
+            int camCz,
+            int liveRdChunks,
+            double r1,
+            int maxActiveLod,
+            LiveChunkLoadedPredicate liveChunkPredicate,
+            VclodRegionDiskCache diskCache,
+            FocalZoomConeScheduler activeZoom) {
+        if (maxActiveLod < 2) {
+            return 0;
+        }
+        int pending = 0;
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                pending += countOverdueLod1Subtree(
+                        root, camX, camZ, camCx, camCz, liveRdChunks, r1, maxActiveLod,
+                        liveChunkPredicate, diskCache, activeZoom);
+            }
+        }
+        return pending;
+    }
+
+    private int countOverdueLod1Subtree(
+            QuadtreeTileNode tile,
+            double camX,
+            double camZ,
+            int camCx,
+            int camCz,
+            int liveRdChunks,
+            double r1,
+            int maxActiveLod,
+            LiveChunkLoadedPredicate liveChunkPredicate,
+            VclodRegionDiskCache diskCache,
+            FocalZoomConeScheduler activeZoom) {
+        if (tile == null || tile.state == TileState.EMPTY || tile.state == TileState.UNLOADED) {
+            return 0;
+        }
+        if (tile.state == TileState.SPLIT && tile.children != null) {
+            int sum = 0;
+            for (QuadtreeTileNode c : tile.children) {
+                sum += countOverdueLod1Subtree(
+                        c, camX, camZ, camCx, camCz, liveRdChunks, r1, maxActiveLod,
+                        liveChunkPredicate, diskCache, activeZoom);
+            }
+            return sum;
+        }
+        if (tile.state != TileState.RESIDENT_LOD1) {
+            return 0;
+        }
+        if (computeZoomDesired(activeZoom, tile, maxActiveLod) <= 1
+                || overlapsLod0(tile)
+                || QuadtreeSectionPayloadBuilder.hasAnyLiveChunkInBlock4(tile.tx, tile.tz, liveChunkPredicate)) {
+            return 0;
+        }
+        double hyst = (resizeCoarsenActive || tile.zoomBoosted)
+                ? 0.0
+                : Math.min(COARSEN_HYSTERESIS_METERS, 12.0);
+        double thresh = r1 + hyst;
+        if (tile.centerDistSqMeters(camX, camZ) <= thresh * thresh) {
+            return 0;
+        }
+        if (diskCache.isQuadrantRolledUpOnDisk(tile.tx >> 1, tile.tz >> 1)
+                && diskCache.hasPyramidPage(2, tile.pageX, tile.pageZ)) {
+            return 1;
+        }
+        if (diskCache.isPageRollupPending(tile.pageX, tile.pageZ)) {
+            return 1;
+        }
+        if (diskCache.isRegionDirty(tile.tx >> 1, tile.tz >> 1)
+                && isPageOutsideRdPlus2(tile.pageX, tile.pageZ, camCx, camCz, liveRdChunks)) {
+            return 1;
+        }
+        return 0;
+    }
+
+    private static boolean isPageOutsideRdPlus2(int pageX, int pageZ, int camCx, int camCz, int liveRd) {
+        if (liveRd < 0) {
+            return false;
+        }
+        int minCx = pageX << 4;
+        int maxCx = minCx + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
+        int minCz = pageZ << 4;
+        int maxCz = minCz + VclodV5Codec.PAGE_SIZE_CHUNKS - 1;
+        int dx = camCx < minCx ? (minCx - camCx) : (camCx > maxCx ? (camCx - maxCx) : 0);
+        int dz = camCz < minCz ? (minCz - camCz) : (camCz > maxCz ? (camCz - maxCz) : 0);
+        return Math.max(dx, dz) > (liveRd + 2);
     }
 
     private void syncKnownPages(VclodRegionDiskCache diskCache) {
@@ -1146,9 +1246,13 @@ public final class RadialHorizonQuadtreeStreamer {
             if (zoomDesired <= 1) {
                 return;
             }
-            double hyst = (resizeCoarsenActive || tile.zoomBoosted) ? 0.0 : COARSEN_HYSTERESIS_METERS;
+            double hyst = (resizeCoarsenActive || tile.zoomBoosted)
+                    ? 0.0
+                    : Math.min(COARSEN_HYSTERESIS_METERS, 12.0);
             double thresh = r1 + hyst;
-            double distSq = tile.nearestDistSqMeters(camX, camZ);
+            // Measure 64m tile center against R1 + 12m so all 4x4 interior 16m sections stay within
+            // LodIntegrityAuditor's R1 + 48m bound (12 + 24*sqrt(2) = 45.94m < 48m).
+            double distSq = tile.centerDistSqMeters(camX, camZ);
             if (distSq > thresh * thresh
                     && maxActiveLod >= 2
                     && !overlapsLod0(tile)
@@ -1320,7 +1424,8 @@ public final class RadialHorizonQuadtreeStreamer {
             return;
         }
         // tile.state == RESIDENT_SUPER
-        int radialDesired = QuadtreeTileNode.desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
+        double transitionDistSq = tile.level == 2 ? tile.centerDistSqMeters(camX, camZ) : distSq;
+        int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);
         boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;
@@ -1362,7 +1467,8 @@ public final class RadialHorizonQuadtreeStreamer {
             boolean canQueueAsync) {
         boolean lod0Overlap = overlapsLod0(tile);
         double distSq = tile.nearestDistSqMeters(camX, camZ);
-        int radialDesired = QuadtreeTileNode.desiredRefineLevel(distSq, r1, r2, r3, maxActiveLod, lod0Overlap);
+        double transitionDistSq = tile.level == 2 ? tile.centerDistSqMeters(camX, camZ) : distSq;
+        int radialDesired = QuadtreeTileNode.desiredRefineLevel(transitionDistSq, r1, r2, r3, maxActiveLod, lod0Overlap);
         int zoomDesired = computeZoomDesired(activeZoom, tile, maxActiveLod);
         int desired = Math.min(radialDesired, zoomDesired);
         boolean zoomDriven = zoomDesired < radialDesired && tile.level <= radialDesired;

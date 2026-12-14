@@ -4,6 +4,7 @@ import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
@@ -1130,13 +1131,13 @@ final class RadialHorizonQuadtreeStreamerTest {
 
             // Load and install ONLY inner 3x3 LOD 4 first; intentionally do NOT pump enough frames to finish
             // loading all 16 distant pages -> distant roots remain UNLOADED while Phase A queues or waits.
-            // With fast flight vector (+X, 120 b/s, lookAhead=48c), near ring around (8,8) MUST still refine
+            // With fast flight vector (+X, 120 b/s, lookAhead=48c), near ring around (0,0) MUST still refine
             // instead of locking behind distant UNLOADED roots!
             for (int step = 0; step < 12; step++) {
                 // Only drain async loads after step 3 to simulate cold slow distant I/O keeping distant roots UNLOADED
                 // while inner 3x3 pages (already loaded after step 2) must be allowed to refine!
                 streamer.pump(arena, cache, radii, (_, _) -> false,
-                        8.0, 8.0, 0, 140, 4, frame++, 8, 4L * 1024L * 1024L, null,
+                        0.0, 0.0, 0, 140, 4, frame++, 8, 4L * 1024L * 1024L, null,
                         1.0, 0.0, 120.0, 48);
                 if (step < 4) {
                     waitForAsyncLoads(cache);
@@ -1356,6 +1357,101 @@ final class RadialHorizonQuadtreeStreamerTest {
                     "Rehydrated (0,4,0) must restore its Stream-1 vegetation proxies");
             assertTrue(arena.lod12GeneralQuadCount() >= initialLod12GenQuads,
                     "All stripped LOD 1..2 Stream-1 proxies must be restored");
+        }
+    }
+
+    @Test
+    void residentLod1SectionsNeverExceedAuditorRingOuterBound(@TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_radial_ring_bounds__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, -2, 2); // [-32..47] chunks = [-512..768] meters
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {128.0f, 342.0f, 684.0f, 1368.0f, 2048.0f};
+            double maxLod1Dist = radii[1] + ClipmapLodManager.HYSTERESIS_BLOCKS + 16.0;
+            long frame = 1L;
+
+            // Phase 1: static spawn at (0.5, 0.5)
+            for (int tick = 0; tick < 60; tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        0.5, 0.5, 0, 80, 4, frame++, 32, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertLod1WithinOuterBound(arena, 0.5, 0.5, maxLod1Dist, "static origin");
+
+            // Phase 2: step outward & back to exercise both refine (2->1) and coarsen (1->2) bounds
+            double[] camXs = {16.5, 48.5, 96.5, 144.5, 96.5, 0.5};
+            for (double camX : camXs) {
+                for (int tick = 0; tick < 30; tick++) {
+                    streamer.pump(arena, cache, radii, (_, _) -> false,
+                            camX, 0.5, (int) Math.floor(camX / 16.0), 80, 4, frame++, 32, 4L * 1024L * 1024L);
+                    waitForAsyncLoads(cache);
+                }
+                assertLod1WithinOuterBound(arena, camX, 0.5, maxLod1Dist, "camX=" + camX);
+            }
+        }
+    }
+
+    private static void assertLod1WithinOuterBound(
+            VmaRegionArena arena, double camX, double camZ, double maxLod1Dist, String ctx) {
+        int checked = 0;
+        int n = arena.activePrimaryCount();
+        long[] keys = arena.activePrimaryNodeKeysArray();
+        for (int i = 0; i < n; i++) {
+            long nk = keys[i];
+            int slot = arena.findNodeSlot(nk);
+            if (slot < 0 || arena.sectionLodAtSlot(slot) != 1) {
+                continue;
+            }
+            checked++;
+            int sx = PackedNodeKey.originSectionX(nk);
+            int sz = PackedNodeKey.originSectionZ(nk);
+            double dist = Math.hypot((sx * 16.0 + 8.0) - camX, (sz * 16.0 + 8.0) - camZ);
+            assertTrue(dist <= maxLod1Dist,
+                    ctx + ": LOD 1 section (" + sx + "," + sz + ") at dist=" + dist
+                            + "m exceeds LodIntegrityAuditor outerBound=" + maxLod1Dist + "m");
+        }
+        assertTrue(checked > 0, ctx + ": expected active LOD 1 sections");
+    }
+
+    @Test
+    void hasNearPendingWorkRemainsTrueWhileOverdueLod1TilesAwaitCoarsen(@TempDir Path tempDir) throws Exception {
+        String scopeId = "sp_radial_coarsen_pending__minecraft:overworld";
+        seedPyramidGrid(tempDir, scopeId, -2, 2);
+
+        RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
+             VmaRegionArena arena = new VmaRegionArena(backend, 65_536, 4096)) {
+            cache.switchWorldScope(scopeId);
+            RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
+            float[] radii = {128.0f, 342.0f, 684.0f, 1368.0f, 2048.0f};
+            double maxLod1Dist = radii[1] + ClipmapLodManager.HYSTERESIS_BLOCKS + 16.0;
+            long frame = 1L;
+
+            for (int tick = 0; tick < 60; tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        0.5, 0.5, 0, 80, 4, frame++, 32, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertFalse(streamer.hasNearPendingWork(), "Settled origin must clear hasNearPendingWork");
+
+            // Teleport 200 m away and pump ONCE with tight maxSwapsPerFrame=2 so Phase C still has overdue LOD 1 tiles.
+            streamer.pump(arena, cache, radii, (_, _) -> false,
+                    200.5, 0.5, 12, 80, 4, frame++, 2, 4L * 1024L * 1024L);
+            waitForAsyncLoads(cache);
+            assertTrue(streamer.hasNearPendingWork(),
+                    "Overdue outer LOD 1 tiles awaiting Phase C coarsening must keep hasNearPendingWork == true");
+
+            for (int tick = 0; tick < 60 && streamer.hasNearPendingWork(); tick++) {
+                streamer.pump(arena, cache, radii, (_, _) -> false,
+                        200.5, 0.5, 12, 80, 4, frame++, 16, 4L * 1024L * 1024L);
+                waitForAsyncLoads(cache);
+            }
+            assertFalse(streamer.hasNearPendingWork(), "Settled Phase C must clear hasNearPendingWork");
+            assertLod1WithinOuterBound(arena, 200.5, 0.5, maxLod1Dist, "post-coarsen settle");
         }
     }
 }

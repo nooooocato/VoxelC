@@ -208,4 +208,33 @@ final class VclodLiveFlightFlushResilienceTest {
         List<VclodV5Codec.PageNodeEntry> full = VclodV5Codec.rollupLodLevel(children, 2, () -> false);
         assertFalse(full.isEmpty(), "Non-aborted rollup must produce LOD 2 parent super-nodes");
     }
+
+    @Test
+    void asyncWarmPreExistingSmallDeltaFlushesPromptlyAfterQuietSettle(@TempDir Path tempDir) throws Exception {
+        long t0 = 1_000_000_000L;
+        try (VclodRegionDiskCache seeder = new VclodRegionDiskCache(tempDir)) {
+            seeder.putEntry(smallLod1Entry(2, 4, 2), t0);
+            assertEquals(1, seeder.flushAllSync());
+        }
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            reopened.updateCameraBounds(200, 200, 12); // Page (0,0) far outside RD+2
+            reopened.putEntry(smallLod1Entry(3, 4, 2), t0 + 10L);
+            assertTrue(reopened.hasDirtyRegionInPage(0, 0));
+
+            // Immediately at +1s: warm delta stays coalesced
+            reopened.scheduleDueFlushesAsync(t0 + 1_000_000_000L);
+            Thread.sleep(50L);
+            assertTrue(reopened.hasDirtyRegionInPage(0, 0),
+                    "Warm small delta within coalesce window must not flush prematurely");
+
+            // After quiet settle (>= 5s) with no new writes: async live flush must roll up instead of waiting 60s!
+            reopened.scheduleDueFlushesAsync(t0 + 6_000_000_000L);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (reopened.hasDirtyRegionInPage(0, 0) && System.nanoTime() < deadline) {
+                Thread.sleep(10L);
+            }
+            assertFalse(reopened.hasDirtyRegionInPage(0, 0),
+                    "Warm small delta outside RD+2 must flush after quiet settle instead of blocking coarsening 60s");
+        }
+    }
 }

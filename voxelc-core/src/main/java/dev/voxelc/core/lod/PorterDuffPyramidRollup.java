@@ -198,6 +198,7 @@ public final class PorterDuffPyramidRollup {
         int maxSkylineY = -1;
         int solidMaxTopY = -1;
         int fluidMaxTopY = -1;
+        int exposedFluidMaxTopY = -1;
         int solidChildren = 0;
         int structureChildren = 0;
         int glassChildren = 0;
@@ -256,6 +257,9 @@ public final class PorterDuffPyramidRollup {
                 }
                 if (src.hasExposedWaterTop(ci) || src.isFluidInset(ci)) {
                     exposedFluidChildren++;
+                    if (childTopY > exposedFluidMaxTopY) {
+                        exposedFluidMaxTopY = childTopY;
+                    }
                 }
                 maxWaterTopSky = Math.max(maxWaterTopSky, src.exposedWaterTopSky(ci));
             } else if (childTopY > solidMaxTopY) {
@@ -311,7 +315,7 @@ public final class PorterDuffPyramidRollup {
                     writeRolledCell(src, idx8, bestEmissiveIdx, parentCellDim, maxSkylineY,
                             rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                             alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
-                            false, false, false, groundedAnchor, out, dstIdx);
+                            false, false, false, false, groundedAnchor, out, dstIdx);
                 }
             }
             return;
@@ -327,10 +331,11 @@ public final class PorterDuffPyramidRollup {
         boolean winnerCanopy = src.isCanopy(winnerIdx);
         boolean winnerStructure = src.isStructure(winnerIdx) || src.isGlass(winnerIdx);
         boolean winnerGlass = src.isGlass(winnerIdx);
+        boolean fluidInset = preferFluid && exposedFluidMaxTopY >= fluidMaxTopY;
         writeRolledCell(src, idx8, winnerIdx, parentCellDim, maxSkylineY,
                 rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                 alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
-                winnerCanopy, winnerStructure, winnerGlass, groundedAnchor, out, dstIdx);
+                winnerCanopy, winnerStructure, winnerGlass, fluidInset, groundedAnchor, out, dstIdx);
     }
 
     private static float computeAxisPorterDuff(
@@ -427,11 +432,13 @@ public final class PorterDuffPyramidRollup {
             boolean isCanopy,
             boolean isStructure,
             boolean isGlass,
+            boolean fluidInsetOverride,
             boolean boundaryAnchored,
             MacroCellAggregator.MacroCellGridSoa out,
             int dstIdx) {
         int baseFlags = src.flags[winnerIdx] & 0xFFFF;
-        boolean fluidInset = src.isFluid(winnerIdx) && (src.hasExposedWaterTop(winnerIdx) || src.isFluidInset(winnerIdx));
+        boolean fluidInset = src.isFluid(winnerIdx)
+                && (fluidInsetOverride || src.hasExposedWaterTop(winnerIdx) || src.isFluidInset(winnerIdx));
         int flags = (baseFlags & ~MacroCellAggregator.FLAG_FLUID_INSET) | MacroCellAggregator.FLAG_SOLID
                 | (isCanopy ? MacroCellAggregator.FLAG_CANOPY : 0)
                 | (isStructure ? MacroCellAggregator.FLAG_STRUCTURE : 0)

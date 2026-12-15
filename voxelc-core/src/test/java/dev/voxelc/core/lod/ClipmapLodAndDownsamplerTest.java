@@ -1322,6 +1322,36 @@ final class ClipmapLodAndDownsamplerTest {
         assertFalse(qNorth.biomeTint(), "Untinted -Z facade must stay untinted");
     }
 
+    @Test
+    void sunlitSurfaceWithZeroInteriorFaceLightInheritsSectionMaxSkyNotZero() {
+        BlockStateDescriptorTable.Builder db = new BlockStateDescriptorTable.Builder(8);
+        db.set(1, BlockStateFlagBit.FULL_OPAQUE_CUBE.mask(),
+                0, 0, 1.0f, new int[]{1, 1, 1, 1, 1, 1}, 0, 0, 0xFF808080, 0f, 0f, -1L);
+        BlockStateDescriptorTable table = db.build();
+        int[] states = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                states[VoxelSectionSnapshot.index(x, 0, z)] = 1;
+            }
+        }
+        // Only top-halo section contains open-sky light=15; local cell neighbor light stayed 0.
+        light[VoxelSectionSnapshot.index(0, 16, 0)] = (byte) 0xF0;
+        VoxelSectionSnapshot snap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, states, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection sec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                snap, 1, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        assertEquals(15, (sec.uniformLight() >>> 4) & 0xF,
+                "Sunlit section with maxSkyLightWithTopHalo=15 must never pack uniformLight=0");
+
+        VoxelSectionSnapshot darkDimSnap = new VoxelSectionSnapshot(
+                0, 4, 0, 1L, 1L, false, 0x3F, false, states, light, new int[VoxelSectionSnapshot.HALO_VOLUME]);
+        MacroVoxelDownsampler.DownsampledSection darkSec = MacroVoxelDownsampler.downsampleSectionSnapshot(
+                darkDimSnap, 1, table, 0xFF45B040, 0xFF45B040, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        assertEquals(0, (darkSec.uniformLight() >>> 4) & 0xF,
+                "Dimension without authoritative sky light must remain sky=0");
+    }
+
     private static QuadData findFirstQuadByDir(MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir) {
         for (int q = 0; q < sec.quadCount(); q++) {
             QuadData qd = QuadData.unpack(sec.packedVoxelQuads()[q * 2], sec.packedVoxelQuads()[q * 2 + 1]);

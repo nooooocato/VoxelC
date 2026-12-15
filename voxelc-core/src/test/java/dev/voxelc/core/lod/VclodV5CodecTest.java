@@ -862,5 +862,43 @@ final class VclodV5CodecTest {
                 "Full-height fluid cell (drop4=0, 64m) adjacent to dropped sea surface (63m) must emit -Z step wall");
         assertEquals(0, spuriousNorthWallsOnDroppedTop,
                 "Matching dropped sea surface across boundary (63m<->63m) must stay occluded");
+
+        // Deep-ocean rollup: submerged oy=0 fluid octants must NOT strip FLAG_MACRO_FLUID_INSET from oy=1 surface!
+        QuadData deepSurface = new QuadData(
+                0, 7, 0, 8, 8, QuadDirection.UP, 3, 3, 3, 3, true, 40, true, 1, false, 0);
+        int waterTint = 0xFF3F76E4;
+        int[] deepPal = {0xFFFFFFFF, waterTint};
+        MacroCellAggregator.MacroCellGridSoa grid = new MacroCellAggregator.MacroCellGridSoa(512);
+        grid.reset(1, 8, 2);
+        for (int cy = 6; cy <= 7; cy++) {
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    int idx = grid.index(cx, cy, cz);
+                    int f = MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_FLUID
+                            | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                            | (cy == 7 ? (MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET) : 0);
+                    grid.setUniformMats(idx, 40, 40, 0x3F);
+                    grid.setCellMetrics(idx, f, waterTint, waterTint, waterTint, 3, 0, 0, 15,
+                            1.0f, 1.0f, 0.74f, 0.72f, 1f, 1f, 1f, 1f, 0f);
+                }
+            }
+        }
+        byte[] deepOceanSidecar = VolumetricSidecar.extractFromLod1Grid(grid, true, false);
+        VclodV5Codec.PageNodeEntry deepOceanLod1 = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 3, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,
+                new int[]{deepSurface.packWord0(), deepSurface.packWord1()}, new int[0], deepPal, deepOceanSidecar);
+        List<VclodV5Codec.PageNodeEntry> deepLod2 = VclodV5Codec.rollupLodLevel(List.of(deepOceanLod1), 2);
+        VclodV5Codec.PageNodeEntry deepParent = deepLod2.getFirst();
+        boolean sawInsetTop = false;
+        for (int i = 0; i + 1 < deepParent.packedVoxelQuads().length; i += 2) {
+            QuadData q = QuadData.unpack(deepParent.packedVoxelQuads()[i], deepParent.packedVoxelQuads()[i + 1]);
+            if (q.direction() == QuadDirection.UP) {
+                assertTrue(q.centerOccluded(),
+                        "LOD 2 rolled deep-ocean UP quad must preserve FLAG_MACRO_FLUID_INSET even when submerged oy=0 ties");
+                sawInsetTop = true;
+            }
+        }
+        assertTrue(sawInsetTop, "Rolled deep-ocean LOD 2 node must emit UP surface quad");
     }
 }

@@ -648,6 +648,9 @@ public final class MacroSectionMesher {
             if ((lodLevel >= 1 || skyWeight == 0L) && hasExposedWaterTop) {
                 sky = Math.max(sky, maxWaterTopSky);
             }
+            if (sky == 0 && skyWeight == 0L && hasAuthoritativeSkyLight) {
+                sky = sectionMaxSky();
+            }
             int blk = blkWeight > 0L ? Math.clamp((int) Math.round((double) blkSum / blkWeight), 0, 15) : 0;
             return (byte) ((sky << 4) | (Math.max(blk, maxBlkFloor) & 0xF));
         }

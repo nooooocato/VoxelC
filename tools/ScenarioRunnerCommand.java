@@ -384,7 +384,7 @@ public final class ScenarioRunnerCommand {
             case "frame-audit" -> {
                 applySettle(http, port, str(step, "settle", "none"), integer(step, "settleTimeoutMs", 25_000));
                 summary = executeFrameAuditStep(
-                        http, port, stepId, step, vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures);
+                        http, port, stepId, step, vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures, err);
             }
             case "compare" -> {
                 String oracle = str(step, "oracle", "vanilla");
@@ -431,6 +431,16 @@ public final class ScenarioRunnerCommand {
                 }
                 summary = "repro=" + reproPath;
             }
+            case "control" -> summary = executeControlStep(http, port, step, failures);
+            case "pairwise-seam-probe" -> {
+                double r0Xz = num(step, "r0Xz", 192.0);
+                double r1Xz = num(step, "r1Xz", r0Xz * 2.0);
+                boolean seamOk = ProbeCommand.runFrozenPairwiseSeamProbe(http, port, r0Xz, r1Xz, err);
+                if (!seamOk) {
+                    failures.add("pairwiseSeamProbeFailed");
+                }
+                summary = String.format(Locale.ROOT, "pairwiseSeam(r0=%.0f,r1=%.0f,ok=%s)", r0Xz, r1Xz, seamOk);
+            }
             default -> failures.add("unknownAction(" + action + ")");
         }
 
@@ -452,6 +462,29 @@ public final class ScenarioRunnerCommand {
         }
         return new StepResult(stepId, action, passed, 0L, List.copyOf(failures), summary,
                 reproPath, debugViewPath, stepSeed);
+    }
+
+    private static String executeControlStep(
+            HttpClient http, int port, Map<String, Object> step, List<String> failures) throws Exception {
+        String target = str(step, "target", "freeze").toLowerCase(Locale.ROOT);
+        String route = switch (target) {
+            case "freeze" -> "/api/control/freeze";
+            case "freecam" -> "/api/control/freecam";
+            case "render-filter", "filter" -> "/api/control/render-filter";
+            default -> {
+                failures.add("unknownControlTarget(" + target + ")");
+                yield "";
+            }
+        };
+        if (route.isEmpty()) {
+            return "control invalid";
+        }
+        Map<String, Object> body = asObject(step.get("body"));
+        HttpResponse<String> res = VoxelCDebugCli.post(http, port, route, CliSupport.MiniJson.stringify(body), 15);
+        if (res.statusCode() != 200 || (res.body() != null && res.body().contains("\"ok\":false"))) {
+            failures.add("controlFailed(" + target + ")");
+        }
+        return "control=" + target;
     }
 
     private static String executeXrayBatchStep(
@@ -620,18 +653,26 @@ public final class ScenarioRunnerCommand {
     private static String executeFrameAuditStep(
             HttpClient http, int port, String stepId, Map<String, Object> step,
             int vvlBefore, long lod0EvictBefore, long pausedRejectBefore, long uploadFailBefore,
-            List<String> failures) throws Exception {
+            List<String> failures, PrintStream err) throws Exception {
         Set<String> checks = stringSet(step.get("checks"));
         validateKnownChecks(checks, KNOWN_AUDIT_CHECKS, failures);
         String label = str(step, "label", stepId);
         return evaluateFrameAudit(
-                http, port, label, step, checks, vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures);
+                http, port, label, step, checks, vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures, err);
     }
 
     static String evaluateFrameAudit(
             HttpClient http, int port, String label, Map<String, Object> step, Set<String> checks,
             int vvlBefore, long lod0EvictBefore, long pausedRejectBefore, long uploadFailBefore,
             List<String> failures) throws Exception {
+        return evaluateFrameAudit(http, port, label, step, checks,
+                vvlBefore, lod0EvictBefore, pausedRejectBefore, uploadFailBefore, failures, System.err);
+    }
+
+    static String evaluateFrameAudit(
+            HttpClient http, int port, String label, Map<String, Object> step, Set<String> checks,
+            int vvlBefore, long lod0EvictBefore, long pausedRejectBefore, long uploadFailBefore,
+            List<String> failures, PrintStream err) throws Exception {
         boolean strict360 = bool(step, "strict360", false) || bool(step, "strict360Eviction", false);
         String auditBody = strict360
                 ? "{\"label\":" + VoxelCDebugCli.quote(label) + ",\"strict360\":true}"
@@ -718,6 +759,9 @@ public final class ScenarioRunnerCommand {
             if (localMem > 0L) {
                 failures.add("localMemBytes=" + localMem);
             }
+        }
+        if (!failures.isEmpty()) {
+            CliSupport.captureFourLayerForensics(http, port, label, audit, err);
         }
         return String.format(Locale.ROOT,
                 "audit(terrainPx=%d holes=%d moats=%d disLod=%d staleL0=%d mixed=%d ringMis=%d rdEvict=%d)",

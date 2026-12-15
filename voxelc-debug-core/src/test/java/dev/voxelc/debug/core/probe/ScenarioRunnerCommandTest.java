@@ -52,7 +52,7 @@ final class ScenarioRunnerCommandTest {
     private static final Set<String> KNOWN_ACTIONS = Set.of(
             "config", "bookmark", "scenario", "pose", "cmd", "world",
             "flight", "fuzz-walk", "probe", "frame-audit", "compare", "xray-batch",
-            "snapshot-status", "assert-status", "export-repro");
+            "snapshot-status", "assert-status", "export-repro", "control", "pairwise-seam-probe");
 
     private static final List<String> ALL_13_AUDIT_CHECKS = List.of(
             "zeroHoles", "zeroInsideRdMacro", "zeroBlackSections", "zeroMissingColumns",
@@ -864,6 +864,11 @@ final class ScenarioRunnerCommandTest {
                 reply(ex, 200, pixelResponder.get().apply(body));
             });
             server.createContext("/api/shader-isa", ex -> { drain(ex); reply(ex, 200, isaReply.get()); });
+            server.createContext("/api/control/freeze", ex -> { record("/api/control/freeze", drain(ex)); reply(ex, 200, "{\"ok\":true,\"frozen\":true}"); });
+            server.createContext("/api/control/freecam", ex -> { record("/api/control/freecam", drain(ex)); reply(ex, 200, "{\"ok\":true,\"enabled\":true}"); });
+            server.createContext("/api/control/render-filter", ex -> { record("/api/control/render-filter", drain(ex)); reply(ex, 200, "{\"ok\":true,\"lodMask5\":3}"); });
+            server.createContext("/api/inspect/column", ex -> { record("/api/inspect/column", String.valueOf(ex.getRequestURI().getRawQuery())); reply(ex, 200, "{\"ok\":true,\"cx\":12,\"cz\":-4}"); });
+            server.createContext("/api/inspect/lod-map", ex -> { record("/api/inspect/lod-map", String.valueOf(ex.getRequestURI().getRawQuery())); reply(ex, 200, "{\"ok\":true,\"columns\":[]}"); });
             server.createContext("/api/metrics", ex -> { drain(ex); reply(ex, 200, buildMetricsJson()); });
             server.createContext("/api/capture/repro", ex -> {
                 String body = drain(ex);
@@ -971,5 +976,40 @@ final class ScenarioRunnerCommandTest {
 
         @Override
         public void close() { server.stop(0); }
+    }
+
+    @Test
+    void pairwiseSeamProbeAndFailureFourLayerForensicsInvokeControlAndInspectEndpoints(@TempDir Path tempDir)
+            throws Exception {
+        try (MockHarness mock = new MockHarness()) {
+            CliResult seamOut = runScenarioJson(tempDir, mock.port(), """
+                    {
+                      "name": "pairwise_seam_test",
+                      "steps": [
+                        { "id": "seam", "action": "pairwise-seam-probe", "r0Xz": 192.0, "r1Xz": 384.0 }
+                      ]
+                    }
+                    """);
+            assertEquals(0, seamOut.rc(), seamOut.stderr());
+            assertTrue(mock.posts("/api/control/freeze").size() >= 2, "Must freeze and unfreeze cleanly");
+            assertTrue(mock.posts("/api/control/freecam").size() >= 2, "Must position FreeCam at L0|L1 and L1|L2");
+            assertTrue(mock.posts("/api/control/render-filter").size() >= 3, "Must set L0|L1, L1|L2, and reset ALL");
+
+            mock.resetFaults();
+            mock.auditReply.set(GREEN_AUDIT_JSON.replace("\"interiorSkyHolePixelCount\":0", "\"interiorSkyHolePixelCount\":24")
+                    .replace("\"defects\":[]", "\"defects\":[{\"cx\":12,\"cz\":-4,\"reason\":\"MISSING_VRAM\"}]"));
+            CliResult failOut = runScenarioJson(tempDir, mock.port(), """
+                    {
+                      "name": "fail_forensics",
+                      "steps": [
+                        { "id": "bad_audit", "action": "frame-audit", "asserts": ["zeroHoles"] }
+                      ]
+                    }
+                    """);
+            assertFalse(failOut.rc() == 0);
+            assertFalse(mock.posts("/api/inspect/pixel").isEmpty(), "Must capture center pixel 4L X-ray on hole failure");
+            assertFalse(mock.posts("/api/inspect/column").isEmpty(), "Must capture failing column 4L profile");
+            assertTrue(failOut.stderr().contains("[4L_FORENSICS]"), failOut.stderr());
+        }
     }
 }

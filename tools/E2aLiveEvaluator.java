@@ -106,6 +106,46 @@ public final class E2aLiveEvaluator {
         }
     }
 
+    /** Post-flush offline {@code .vclod5} disk audit gate telemetry ({@code FR-6}). */
+    public record OfflineCacheAudit(
+            boolean executed,
+            String cacheDir,
+            int staleEpochCount,
+            int verticalStrataBreakCount,
+            int crossLodWaterElevationStepCount,
+            int rollupOrphanCount,
+            int zeroLightSurfaceCount,
+            long durationMs,
+            List<String> sampleDefects
+    ) {
+        public static final OfflineCacheAudit SKIPPED = new OfflineCacheAudit(
+                false, "", 0, 0, 0, 0, 0, 0L, List.of());
+
+        public OfflineCacheAudit {
+            cacheDir = cacheDir == null ? "" : cacheDir;
+            sampleDefects = sampleDefects == null ? List.of() : List.copyOf(sampleDefects);
+        }
+
+        public String toJson() {
+            StringBuilder samples = new StringBuilder("[");
+            for (int i = 0; i < sampleDefects.size(); i++) {
+                if (i > 0) samples.append(',');
+                samples.append(quote(sampleDefects.get(i)));
+            }
+            samples.append(']');
+            return "{\"executed\":" + executed
+                    + ",\"cacheDir\":" + quote(cacheDir)
+                    + ",\"staleEpochCount\":" + staleEpochCount
+                    + ",\"verticalStrataBreakCount\":" + verticalStrataBreakCount
+                    + ",\"crossLodWaterElevationStepCount\":" + crossLodWaterElevationStepCount
+                    + ",\"rollupOrphanCount\":" + rollupOrphanCount
+                    + ",\"zeroLightSurfaceCount\":" + zeroLightSurfaceCount
+                    + ",\"durationMs\":" + durationMs
+                    + ",\"sampleDefects\":" + samples
+                    + "}";
+        }
+    }
+
     /** Collected moving-world {@code e2a-live} telemetry, environment fingerprint &amp; gate inputs. */
     public record LiveMetrics(
             String nonce,
@@ -152,12 +192,39 @@ public final class E2aLiveEvaluator {
             boolean semanticOraclesRun,
             boolean semanticOraclesPassed,
             boolean teardownVerified,
-            FastFlightAudit fastFlightAudit
+            FastFlightAudit fastFlightAudit,
+            OfflineCacheAudit offlineCacheAudit
     ) {
         public LiveMetrics {
             flightMode = "cold".equalsIgnoreCase(flightMode) ? "cold" : "warm";
             gcName = gcName == null ? "" : gcName;
             fastFlightAudit = fastFlightAudit == null ? FastFlightAudit.SKIPPED : fastFlightAudit;
+            offlineCacheAudit = offlineCacheAudit == null ? OfflineCacheAudit.SKIPPED : offlineCacheAudit;
+        }
+
+        public LiveMetrics(
+                String nonce, long pid, String gitHead, String dirtyDiffSha, boolean perfCompatEnabled,
+                String flightMode, int flightSeconds, boolean keepRunning, boolean vvlEnabled,
+                boolean debugAllocatorEnabled, boolean perturbedByVvl, boolean enableVsync, int maxFps,
+                String gcName, int viewportWidth, int viewportHeight, int renderDistance, int horizonChunks,
+                int sampleCount, int droppedFrameCount, int liveThreadCount, double onePercentLowFps,
+                double voxelcAttributedOnePercentLowFps, double pointOnePercentLowFps, int frameSpikesOver50Ms,
+                int voxelcAttributedSpikesOver50Ms, double rtVoxelCP99Ms, double rtVoxelCMaxMs,
+                double gcAllocMBps, double jvmTotalAllocMBps, long gcCollectionCount, long gcCollectionTimeMs,
+                long vclodBytesWritten, long vclodBytesGenerated, double vclodWriteAmp, double exitFlushMs,
+                double vramUsedMiB, int horizonHoleCount, int vvlVoxelCErrorCount, int maxHotVgpr,
+                long localMemBytes, boolean semanticOraclesRun, boolean semanticOraclesPassed,
+                boolean teardownVerified, FastFlightAudit fastFlightAudit) {
+            this(nonce, pid, gitHead, dirtyDiffSha, perfCompatEnabled, flightMode, flightSeconds,
+                    keepRunning, vvlEnabled, debugAllocatorEnabled, perturbedByVvl, enableVsync, maxFps,
+                    gcName, viewportWidth, viewportHeight, renderDistance, horizonChunks, sampleCount,
+                    droppedFrameCount, liveThreadCount, onePercentLowFps, voxelcAttributedOnePercentLowFps,
+                    pointOnePercentLowFps, frameSpikesOver50Ms, voxelcAttributedSpikesOver50Ms,
+                    rtVoxelCP99Ms, rtVoxelCMaxMs, gcAllocMBps, jvmTotalAllocMBps, gcCollectionCount,
+                    gcCollectionTimeMs, vclodBytesWritten, vclodBytesGenerated, vclodWriteAmp, exitFlushMs,
+                    vramUsedMiB, horizonHoleCount, vvlVoxelCErrorCount, maxHotVgpr, localMemBytes,
+                    semanticOraclesRun, semanticOraclesPassed, teardownVerified, fastFlightAudit,
+                    OfflineCacheAudit.SKIPPED);
         }
 
         public LiveMetrics(
@@ -246,6 +313,7 @@ public final class E2aLiveEvaluator {
                     .append(",\"semanticOraclesPassed\":").append(m.semanticOraclesPassed())
                     .append(",\"teardownVerified\":").append(m.teardownVerified())
                     .append(",\"fastFlightAudit\":").append(m.fastFlightAudit().toJson())
+                    .append(",\"offlineCacheAudit\":").append(m.offlineCacheAudit().toJson())
                     .append(",\"failedGates\":[");
             for (int i = 0; i < failedGates.size(); i++) {
                 if (i > 0) {
@@ -548,6 +616,18 @@ public final class E2aLiveEvaluator {
             }
             if (ff.settledStaleLod0() > 0) {
                 failed.add("fastFlightSettledStaleLod0");
+            }
+        }
+        OfflineCacheAudit oa = m.offlineCacheAudit();
+        if (oa != null && oa.executed()) {
+            if (oa.staleEpochCount() > 0) {
+                failed.add("offlineAuditStaleEpoch");
+            }
+            if (oa.verticalStrataBreakCount() > 0) {
+                failed.add("offlineAuditVerticalStrataBreak");
+            }
+            if (oa.crossLodWaterElevationStepCount() > 0) {
+                failed.add("offlineAuditWaterElevationStep");
             }
         }
         return new Verdict(failed.isEmpty(), m, List.copyOf(failed), List.copyOf(warnings));

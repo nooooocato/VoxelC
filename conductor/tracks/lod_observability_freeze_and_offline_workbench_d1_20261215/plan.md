@@ -49,11 +49,11 @@
 - [x] Task: Phase 4 Verification & Checkpoint (`build`, `jscpd`, live + standalone offline Web Inspector browser/HTTP verification, checkpoint `git note`).
 
 ## Phase 5: E2A Closed-Loop Integration & Joint Verification Prep
-- [~] Task: Integrate `VclodOfflineAnalyzer.audit` post-flush disk gate and auto 4-layer failure forensics into `e2a-live` / `E2aLiveEvaluator` / `run-scenario` (with L0 evaluator & flow tests).
+- [x] Task: Integrate `VclodOfflineAnalyzer.audit` post-flush disk gate and auto 4-layer failure forensics into `e2a-live` / `E2aLiveEvaluator` / `run-scenario` (with L0 evaluator & flow tests).
   - Write failing L0 tests for `E2aLiveEvaluator` offline-audit gate thresholds (`staleEpochCount == 0`, `verticalStrataBreakCount == 0`, `crossLodWaterElevationStepCount == 0`) and failure-forensics serialization.
   - Wire post-exit `VclodOfflineAnalyzer.audit` execution into `E2aLiveCommand` (`warm` and `cold`) and automatic 4-layer `lodContext` / column forensics on any detected hole, seam, missing column, or ring lag across `e2a-live` / `e2a-run` / `run-scenario`.
-- [ ] Task: Add frozen close-up pairwise LOD seam probe (`L0|L1` and `L1|L2` via Freeze + FreeCam + `RenderDebugFilter`) into Lane 2 `e2a-run` & `run-scenario`.
+- [x] Task: Add frozen close-up pairwise LOD seam probe (`L0|L1` and `L1|L2` via Freeze + FreeCam + `RenderDebugFilter`) into Lane 2 `e2a-run` & `run-scenario`.
   - Extend `lodWaterSeam` / terrain seam scenario checks to freeze streaming, fly FreeCam close to `L0 <-> L1` and `L1 <-> L2` borders, toggle `L0|L1` and `L1|L2` masks, and assert zero close-up seam regression.
-- [ ] Task: Phase 5 Final Verification, 4-Lane Real-GPU Stamp & Handoff to `Track U3.1` Polish + Joint Human E2E Sign-Off / `/conductor-review`.
+- [~] Task: Phase 5 Final Verification, 4-Lane Real-GPU Stamp & Handoff to `Track U3.1` Polish + Joint Human E2E Sign-Off / `/conductor-review`.
   - Run full GPU-free suite (`build`, `replayTrace`, 8-module `npx jscpd < 3%`) and sequential Real-GPU lanes (Lane 1 `gpuSmoke`, Lane 2 `e2a-run --rd 8`, Lane 4 `e2a-live` `warm` `128c/256c` + `cold --quick` with offline audit gate & `rtVoxelCP99Ms <= 1.50 ms`).
   - Record final verification checkpoint `git note` and hand off to `Track U3.1` polish + joint Human E2E verification and `/conductor-review`.

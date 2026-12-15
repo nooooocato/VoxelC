@@ -314,7 +314,7 @@ public final class ProbeCommand {
             String seafloorAudit = runFrameAudit(http, port, "u1_seafloor");
             boolean ok = isWatertightAuditClean(seafloorAudit, 5_000, false);
             if (!ok) {
-                logAuditFailure(System.err, "submergedSeafloor", seafloorAudit, null);
+                logAuditFailure(http, port, System.err, "submergedSeafloor", seafloorAudit, null);
             }
             executedScenes.add("submergedSeafloor");
             sceneEntries.add("\"submergedSeafloor\":" + ok);
@@ -364,7 +364,7 @@ public final class ProbeCommand {
                     rotHoles += Math.max(0, VoxelCDebugCli.extractInt(stepAudit, "interiorSkyHolePixelCount", 0));
                     if (!isWatertightAuditClean(stepAudit, 5_000, false)) {
                         probeOk = false;
-                        logAuditFailure(System.err, "highAltitudeTurn_yaw" + (int) turnYaw, stepAudit, null);
+                        logAuditFailure(http, port, System.err, "highAltitudeTurn_yaw" + (int) turnYaw, stepAudit, null);
                     }
                 }
                 lockPoseAndSteady(http, port, 0.5, 280.0, 0.5, 0.0, 40.0, true);
@@ -373,7 +373,7 @@ public final class ProbeCommand {
             boolean ok = probeOk && rotHoles == 0
                     && isWatertightAuditClean(turnAudit, 5_000, false);
             if (!ok) {
-                logAuditFailure(System.err, "highAltitudeTurn", turnAudit, turnProbeBody);
+                logAuditFailure(http, port, System.err, "highAltitudeTurn", turnAudit, turnProbeBody);
             }
             executedScenes.add("highAltitudeTurn");
             sceneEntries.add("\"highAltitudeTurn\":" + ok);
@@ -391,10 +391,11 @@ public final class ProbeCommand {
             SemanticOutcome waterSeamOut = VisualOracleProbes.runB1OceanProbe(http, port, liveW, liveH);
             SemanticOutcome biomeSeamOut = VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
             String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
+            boolean pairwiseOk = runFrozenPairwiseSeamProbe(http, port, r0Xz, r0Xz * 2.0, System.err);
             boolean ok = waterSeamOut.passed() && biomeSeamOut.passed()
-                    && isWatertightAuditClean(seamAudit, 10_000, true);
+                    && isWatertightAuditClean(seamAudit, 10_000, true) && pairwiseOk;
             if (!ok) {
-                logAuditFailure(System.err, "lodWaterSeam", seamAudit, null);
+                logAuditFailure(http, port, System.err, "lodWaterSeam", seamAudit, null);
             }
             waterSeamJson = waterSeamOut.json();
             biomeSeamJson = biomeSeamOut.json();
@@ -415,7 +416,7 @@ public final class ProbeCommand {
             String frontierAudit = runFrameAudit(http, port, "u1_unloaded_frontier");
             boolean ok = isWatertightAuditClean(frontierAudit, 5_000, false);
             if (!ok) {
-                logAuditFailure(System.err, "unloadedFrontier", frontierAudit, null);
+                logAuditFailure(http, port, System.err, "unloadedFrontier", frontierAudit, null);
             }
             executedScenes.add("unloadedFrontier");
             sceneEntries.add("\"unloadedFrontier\":" + ok);
@@ -441,7 +442,8 @@ public final class ProbeCommand {
         return new SemanticOutcome(passed, json);
     }
 
-    private static void logAuditFailure(PrintStream err, String scene, String audit, String probeBody) {
+    private static void logAuditFailure(
+            HttpClient http, int port, PrintStream err, String scene, String audit, String probeBody) {
         int terrainPx = VoxelCDebugCli.extractInt(audit, "terrainPixelCount", -1);
         int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", -1);
         int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", -1);
@@ -473,6 +475,62 @@ public final class ProbeCommand {
             err.printf(Locale.ROOT, " raw=%s", snippet);
         }
         err.println();
+        CliSupport.captureFourLayerForensics(http, port, "u1_" + scene, audit, err);
+    }
+
+    /**
+     * Freezes world &amp; LOD streaming, flies detached FreeCam close to {@code L0|L1} and
+     * {@code L1|L2} ring seams under pairwise {@code RenderDebugFilter} masks, and asserts zero close-up holes.
+     */
+    static boolean runFrozenPairwiseSeamProbe(
+            HttpClient http, int port, double r0Xz, double r1Xz, PrintStream err) {
+        boolean allOk = true;
+        try {
+            VoxelCDebugCli.post(http, port, "/api/control/freeze",
+                    "{\"frozen\":true,\"withFreecam\":true}", 15);
+            String[][] seamChecks = {
+                    {"L0|L1", Double.toString(Math.max(48.0, r0Xz - 8.0)), "u1_seam_closeup_l0_l1"},
+                    {"L1|L2", Double.toString(Math.max(96.0, r1Xz - 12.0)), "u1_seam_closeup_l1_l2"},
+            };
+            for (String[] sc : seamChecks) {
+                String preset = sc[0];
+                double zDist = Double.parseDouble(sc[1]);
+                String label = sc[2];
+                VoxelCDebugCli.post(http, port, "/api/control/render-filter",
+                        "{\"preset\":" + VoxelCDebugCli.quote(preset) + "}", 15);
+                VoxelCDebugCli.post(http, port, "/api/control/freecam",
+                        String.format(Locale.ROOT,
+                                "{\"enabled\":true,\"x\":0.5,\"y\":78.0,\"z\":%.2f,\"yaw\":0.0,\"pitch\":28.0}",
+                                zDist),
+                        15);
+                String audit = runFrameAudit(http, port, label);
+                int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 1);
+                int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
+                boolean ok = audit != null && audit.contains("\"ok\":true") && holes == 0 && moats == 0;
+                if (!ok) {
+                    allOk = false;
+                    err.printf(Locale.ROOT, "[PAIRWISE_SEAM_FAIL] preset=%s z=%.1f holes=%d moats=%d%n",
+                            preset, zDist, holes, moats);
+                    CliSupport.captureFourLayerForensics(http, port, label, audit, err);
+                }
+            }
+        } catch (Exception ex) {
+            err.println("[PAIRWISE_SEAM_ERROR] " + ex.getMessage());
+            allOk = false;
+        } finally {
+            try {
+                VoxelCDebugCli.post(http, port, "/api/control/render-filter", "{\"reset\":true}", 15);
+            } catch (Exception _) {
+                // Best-effort reset on cleanup
+            }
+            try {
+                VoxelCDebugCli.post(http, port, "/api/control/freeze",
+                        "{\"frozen\":false,\"withFreecam\":true}", 15);
+            } catch (Exception _) {
+                // Best-effort unfreeze on cleanup
+            }
+        }
+        return allOk;
     }
 
     public static boolean isWatertightAuditClean(String audit, int minTerrainPx, boolean checkBlackSections) {

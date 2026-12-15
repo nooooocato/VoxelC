@@ -64,6 +64,7 @@ public final class E2aLiveCommand {
         boolean roundtrip = args.contains("--roundtrip");
         boolean strictArena = args.contains("--strict-arena");
         boolean skipFlightAudit = args.contains("--skip-flight-audit");
+        boolean skipOfflineAudit = args.contains("--skip-offline-audit");
         boolean failFast = !args.contains("--baseline-only") && !args.contains("--no-fail-fast");
         // Lane 4 defaults to VVL-free runClientWithAgent; --with-vvl is diagnostic only (perturbedByVvl=true).
         boolean withVvl = args.contains("--with-vvl") && !args.contains("--no-vvl");
@@ -324,6 +325,11 @@ public final class E2aLiveCommand {
             }
         }
 
+        E2aLiveEvaluator.OfflineCacheAudit offlineCacheAudit = E2aLiveEvaluator.OfflineCacheAudit.SKIPPED;
+        if (!keepRunning && teardownVerified && !skipOfflineAudit) {
+            offlineCacheAudit = runPostFlushOfflineAudit(repoRoot, statusEnd, err);
+        }
+
         int totalSamples = seg1Samples.size() + seg2Samples.size();
         int droppedFrames = computeDroppedFrames(seg1Samples) + computeDroppedFrames(seg2Samples);
         double[] frameMs = new double[totalSamples];
@@ -412,7 +418,7 @@ public final class E2aLiveCommand {
                 voxelcAttributedSpikesOver50, rtP99Ms, rtMaxMs, gcAllocMBps, jvmTotalAllocMBps,
                 deltaGcCount, deltaGcTimeMs, deltaWritten, deltaGen, vclodWriteAmp, exitFlushMs,
                 vramUsedMiB, horizonHoleCount, vvlErrors, maxHotVgpr, maxLocalMemBytes,
-                runSemantic, semanticOk, teardownVerified, fastFlightAudit);
+                runSemantic, semanticOk, teardownVerified, fastFlightAudit, offlineCacheAudit);
         E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
                 metrics, thresholds, nonce, gitHead, dirtyDiffSha);
         if (strictArenaBreached) {
@@ -719,6 +725,53 @@ public final class E2aLiveCommand {
         if (liIdx >= 0) {
             int liEnd = Math.min(auditJson.length(), liIdx + 500);
             err.printf(Locale.ROOT, "[E2A_LIVE_LOD_INTEGRITY] %s %s%n", label, auditJson.substring(liIdx, liEnd));
+        }
+        CliSupport.captureFourLayerForensics(http, port, label, auditJson, err);
+    }
+
+    private static E2aLiveEvaluator.OfflineCacheAudit runPostFlushOfflineAudit(
+            Path repoRoot, String statusJson, PrintStream err) {
+        try {
+            String worldName = CliSupport.extractStr(statusJson, "activeWorldName", "voxelc_autotest_terrain");
+            if (worldName.isBlank()) {
+                worldName = "voxelc_autotest_terrain";
+            }
+            Path lodRoot = repoRoot.resolve("voxelc-adapter/run/cache/voxelc/lod");
+            Path worldPy = lodRoot.resolve("sp_" + worldName + "__minecraft_overworld/pyramid_v5");
+            if (!Files.isDirectory(worldPy)) {
+                worldPy = lodRoot.resolve(worldName + "/pyramid_v5");
+            }
+            if (!Files.isDirectory(worldPy)) {
+                return E2aLiveEvaluator.OfflineCacheAudit.SKIPPED;
+            }
+            ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+            int rc = VoxelCDebugCli.runDebugCoreMain(
+                    repoRoot, "dev.voxelc.debug.core.offline.VclodInspectCli",
+                    List.of("audit", worldPy.toString()),
+                    new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+                    new PrintStream(errBuf, true, StandardCharsets.UTF_8), false);
+            String json = outBuf.toString(StandardCharsets.UTF_8).trim();
+            if (rc != 0 || json.isEmpty() || !json.contains("\"ok\":true")) {
+                err.println("[E2A_LIVE_OFFLINE_AUDIT_WARN] rc=" + rc + " err=" + errBuf.toString(StandardCharsets.UTF_8));
+                return E2aLiveEvaluator.OfflineCacheAudit.SKIPPED;
+            }
+            int staleEpoch = VoxelCDebugCli.extractInt(json, "staleEpochCount", 0);
+            int strataBreak = VoxelCDebugCli.extractInt(json, "verticalStrataBreakCount", 0);
+            int waterStep = VoxelCDebugCli.extractInt(json, "crossLodWaterElevationStepCount", 0);
+            int orphans = VoxelCDebugCli.extractInt(json, "rollupOrphanCount", 0);
+            int zeroLight = VoxelCDebugCli.extractInt(json, "zeroLightSurfaceCount", 0);
+            long durMs = VoxelCDebugCli.extractLong(json, "durationMs", 0L);
+            List<String> samples = new ArrayList<>();
+            Matcher m = Pattern.compile("\"kind\":\"([^\"]+)\",\"lod\":\\d+,\"cx\":(-?\\d+),\"sy\":(-?\\d+),\"cz\":(-?\\d+)").matcher(json);
+            while (m.find() && samples.size() < 8) {
+                samples.add(m.group(1) + "@" + m.group(2) + "," + m.group(3) + "," + m.group(4));
+            }
+            return new E2aLiveEvaluator.OfflineCacheAudit(
+                    true, worldPy.toString(), staleEpoch, strataBreak, waterStep, orphans, zeroLight, durMs, samples);
+        } catch (Exception ex) {
+            err.println("[E2A_LIVE_OFFLINE_AUDIT_WARN] " + ex.getMessage());
+            return E2aLiveEvaluator.OfflineCacheAudit.SKIPPED;
         }
     }
 

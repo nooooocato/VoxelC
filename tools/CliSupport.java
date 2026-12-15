@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.io.PrintStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -495,6 +496,34 @@ public final class CliSupport {
                     break;
                 }
             }
+        }
+    }
+
+    /** Captures 4-layer pixel X-Ray ({@code lodContext} + SKY ray DDA) and failing column profile into {@code err}. */
+    public static void captureFourLayerForensics(
+            HttpClient http, int port, String tag, String auditJson, PrintStream err) {
+        if (http == null || port <= 0 || err == null) {
+            return;
+        }
+        try {
+            String pixelJson = VoxelCDebugCli.post(
+                    http, port, "/api/inspect/pixel", "{\"center\":true}", 25).body();
+            int failCx = VoxelCDebugCli.extractInt(auditJson, "cx",
+                    VoxelCDebugCli.extractInt(pixelJson, "cx", 0));
+            int failCz = VoxelCDebugCli.extractInt(auditJson, "cz",
+                    VoxelCDebugCli.extractInt(pixelJson, "cz", 0));
+            String colJson = VoxelCDebugCli.get(
+                    http, port, "/api/inspect/column?cx=" + failCx + "&cz=" + failCz, 20).body();
+            String diag = extractStr(pixelJson, "diagnosis", "n/a");
+            String layer = extractStr(pixelJson, "failingLayer", "NONE");
+            String leaf = extractStr(colJson, "leafTileState", "n/a");
+            int desired = VoxelCDebugCli.extractInt(colJson, "desiredLod", -1);
+            int actual = VoxelCDebugCli.extractInt(colJson, "actualLod", -1);
+            err.printf(Locale.ROOT,
+                    "[4L_FORENSICS] tag=%s col=(%d,%d) desired=L%d actual=L%d tile=%s skyDiag=%s layer=%s%n",
+                    tag, failCx, failCz, desired, actual, leaf, diag, layer);
+        } catch (Exception ex) {
+            err.printf(Locale.ROOT, "[4L_FORENSICS_WARN] tag=%s %s%n", tag, ex.getMessage());
         }
     }
 }

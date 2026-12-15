@@ -475,4 +475,44 @@ final class E2aLiveEvaluatorTest {
         assertEquals(null, detectPreFlight.invoke(
                 null, cleanStatus.replace("\"vvlEnabled\":false", "\"vvlEnabled\":true"), true, 56, 0L, defaultThresholds));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void offlineCacheAuditGatesStaleEpochStrataBreakAndWaterStepDefects() throws Exception {
+        Class<?> ffClass = Class.forName("E2aLiveEvaluator$FastFlightAudit", true, toolLoader);
+        Object ffSkipped = ffClass.getField("SKIPPED").get(null);
+        Class<?> oaClass = Class.forName("E2aLiveEvaluator$OfflineCacheAudit", true, toolLoader);
+        Constructor<?> oaCtor = oaClass.getDeclaredConstructor(
+                boolean.class, String.class, int.class, int.class, int.class, int.class, int.class, long.class, List.class);
+        Constructor<?> fullMetricsCtor = Arrays.stream(metricsClass.getDeclaredConstructors())
+                .filter(c -> c.getParameterCount() == 46)
+                .findFirst()
+                .orElseThrow();
+
+        Object cleanOa = oaCtor.newInstance(true, "cache/pyramid_v5", 0, 0, 0, 0, 0, 420L, List.of());
+        Object cleanMetrics = fullMetricsCtor.newInstance(
+                "n-oa-ok", 4242L, "h1", "d1", false, "cold", 10, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 12.0, 780.0, 0, 0, 64, 0L, false, true, true, ffSkipped, cleanOa);
+        Method evaluate = evalClass.getMethod("evaluate", metricsClass, thresholdsClass, String.class, String.class, String.class);
+        Object okVerdict = evaluate.invoke(null, cleanMetrics, defaultThresholds, "n-oa-ok", "h1", "d1");
+        assertTrue((boolean) okVerdict.getClass().getMethod("passed").invoke(okVerdict));
+        String okJson = (String) okVerdict.getClass().getMethod("toJson").invoke(okVerdict);
+        assertTrue(okJson.contains("\"offlineCacheAudit\":{\"executed\":true"), okJson);
+
+        Object badOa = oaCtor.newInstance(true, "cache/pyramid_v5", 1, 2, 3, 1, 4, 512L, List.of("CROSS_LOD_WATER_STEP@3,3"));
+        Object badMetrics = fullMetricsCtor.newInstance(
+                "n-oa-bad", 4242L, "h1", "d1", false, "warm", 10, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 12.0, 780.0, 0, 0, 64, 0L, false, true, true, ffSkipped, badOa);
+        Object badVerdict = evaluate.invoke(null, badMetrics, defaultThresholds, "n-oa-bad", "h1", "d1");
+        assertFalse((boolean) badVerdict.getClass().getMethod("passed").invoke(badVerdict));
+        List<String> failed = (List<String>) badVerdict.getClass().getMethod("failedGates").invoke(badVerdict);
+        assertTrue(failed.containsAll(List.of(
+                "offlineAuditStaleEpoch",
+                "offlineAuditVerticalStrataBreak",
+                "offlineAuditWaterElevationStep")), "Unexpected failedGates: " + failed);
+    }
 }

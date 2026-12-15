@@ -11,6 +11,7 @@ import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
 import java.io.IOException;
@@ -225,5 +226,137 @@ final class Band1OpticalConvergenceContractTest {
         CompiledArtifact blitSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/blit_voxel", "blitVoxelMain", ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
         SpirvTestAssertions.assertValidSpirv(blitSpirv.bytecode());
+    }
+
+    @Test
+    void l2CleanCanvasSurfaceSeparatesBaseAlbedoAndPacksPostTmuBranchlessMacroOpticalAux() throws IOException {
+        String v2Types = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/common/v2_types.slang"),
+                StandardCharsets.UTF_8);
+        assertTrue(v2Types.contains("public struct CanvasSurface")
+                        && v2Types.contains("public float3 baseAlbedo;")
+                        && v2Types.contains("public float  ao;")
+                        && v2Types.contains("public float  blockLight;")
+                        && v2Types.contains("public float  skyLight;")
+                        && v2Types.contains("public float  emissive;")
+                        && v2Types.contains("public uint   macroOpticalAux;"),
+                "v2_types.slang must define Stage-3 CanvasSurface with clean baseAlbedo/ao/blockLight/skyLight/emissive/macroOpticalAux");
+        assertTrue(v2Types.contains("MACRO_AUX_DENSITY_OR_DEPTH_SHIFT = 16u")
+                        && v2Types.contains("MACRO_AUX_AO_OR_SEABED_LUMA_SHIFT = 20u")
+                        && v2Types.contains("MACRO_AUX_THICKNESS_OR_HUE_SHIFT = 24u")
+                        && v2Types.contains("MACRO_AUX_SKYLIGHT_SHIFT = 28u")
+                        && v2Types.contains("public uint packMacroOpticalAux(")
+                        && v2Types.contains("unpackMacroAuxWaterDepth4(")
+                        && v2Types.contains("unpackMacroAuxSeabedLuma4(")
+                        && v2Types.contains("unpackMacroAuxSeabedHue2(")
+                        && v2Types.contains("unpackMacroAuxSkyLight4("),
+                "v2_types.slang must expose U3.5 uHorizonReliefShadow-aligned macroOpticalAux shifts and branchless pack/unpack helpers");
+
+        // Compile inline SPIR-V probe exercising CanvasSurface + all macroOpticalAux pack/unpack helpers.
+        String auxProbe = """
+                import common.v2_types;
+                [[vk::binding(0, 0)]] StructuredBuffer<QuadData> uQuads;
+                [[vk::binding(1, 0)]] StructuredBuffer<uint> uPalette;
+                [[vk::binding(2, 0)]] RWStructuredBuffer<uint> uOut;
+
+                [shader("compute")]
+                [numthreads(1, 1, 1)]
+                void probeMain(uint3 tid : SV_DispatchThreadID)
+                {
+                    let q = uQuads[0];
+                    let rawArgb = uPalette[0];
+                    CanvasSurface s;
+                    s.baseAlbedo = unpackUnorm4x8ToFloat(rawArgb).zyx;
+                    s.ao = 1.0;
+                    s.blockLight = unpackQuadMacroLightCoords(q).x;
+                    s.skyLight = unpackQuadMacroLightCoords(q).y;
+                    s.emissive = 0.0;
+                    s.macroOpticalAux = packMacroOpticalAux(rawArgb, q, true, true, false);
+                    uOut[0] = unpackMacroAuxWaterDepth4(s.macroOpticalAux)
+                            + unpackMacroAuxSeabedLuma4(s.macroOpticalAux)
+                            + unpackMacroAuxSeabedHue2(s.macroOpticalAux)
+                            + unpackMacroAuxSkyLight4(s.macroOpticalAux)
+                            + unpackMacroAuxCanopyDensity4(s.macroOpticalAux)
+                            + unpackMacroAuxMacroAo4(s.macroOpticalAux)
+                            + unpackMacroAuxCanopyThickness4(s.macroOpticalAux);
+                }
+                """;
+        CompiledArtifact probeSpirv = compiler.compile(CompileRequest.inline(
+                "l2_canvas_surface_macro_aux_probe", auxProbe, "probeMain",
+                ShaderStage.COMPUTE, ShaderCompileOptions.spirv15()));
+        SpirvTestAssertions.assertValidSpirv(probeSpirv.bytecode());
+
+        // Exhaustive Java bit-alignment oracle verifying 1:1 parity with U3.5 uHorizonReliefShadow[31:16].
+        for (int depth4 = 0; depth4 < 16; depth4++) {
+            for (int luma4 = 0; luma4 < 16; luma4++) {
+                for (int hue2 = 0; hue2 < 4; hue2++) {
+                    for (int sky4 = 0; sky4 < 16; sky4++) {
+                        int rawWaterArgb = (depth4 << 28) | (luma4 << 24) | 0x003F76E4;
+                        int word0 = QuadData.packWord0Raw(0, 0, 0, 1, 1, 2, QuadData.packMacroFaceLight(sky4, 7), true);
+                        int word1 = QuadData.packWord1Raw(42, false, false, 0, hue2, 1);
+                        int auxWater = packMacroOpticalAuxMirror(rawWaterArgb, word0, word1, true, true, false);
+                        assertEquals(0, auxWater & 0xFFFF, "Low 16 bits reserved for U3.5 east/west horizon");
+                        assertEquals(depth4, (auxWater >>> 16) & 0xF);
+                        assertEquals(luma4, (auxWater >>> 20) & 0xF);
+                        assertEquals(hue2, (auxWater >>> 24) & 0x3);
+                        assertEquals(sky4, (auxWater >>> 28) & 0xF);
+                    }
+                }
+            }
+        }
+        // Verify non-water flora splat, canopy porosityAo2 -> macroAo4, and LOD 0 == 0.
+        int floraWord0 = QuadData.packWord0Raw(0, 0, 0, 1, 1, 2, QuadData.packMacroFaceLight(15, 3), true);
+        int floraWord1 = QuadData.packWord1Raw(10, false, true, 0, 2, 1);
+        int auxFlora = packMacroOpticalAuxMirror(0xB479C05A, floraWord0, floraWord1, true, false, true);
+        assertEquals(0xB, (auxFlora >>> 16) & 0xF, "canopyDensity4 must read flora cov4 from ARGB8[31:28]");
+        assertEquals(10, (auxFlora >>> 20) & 0xF, "macroAo4 must map porosityAo2=2 to 10 (2*5)");
+        assertEquals(0, (auxFlora >>> 24) & 0xF, "canopyThickness4 must be 0 on Stream 0 non-water");
+        assertEquals(15, (auxFlora >>> 28) & 0xF, "skyLight4 must match QuadData macro sky4");
+        assertEquals(0, packMacroOpticalAuxMirror(0xFFFFFFFF, floraWord0, floraWord1, false, false, false),
+                "LOD 0 macroOpticalAux must be 0");
+
+        // Structural guards on blit_voxel.slang enforcing post-TMU packing, unbaked baseAlbedo, ao, blockLight, emissive.
+        String blitVoxel = Files.readString(
+                Path.of("src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"),
+                StandardCharsets.UTF_8);
+        int tmuIdx = blitVoxel.indexOf("sampleTieredColorGradRect(");
+        int paletteFetchIdx = blitVoxel.indexOf("uBiomePalettes[");
+        int unpackUnormIdx = blitVoxel.indexOf("unpackUnorm4x8ToFloat(");
+        int packAuxIdx = blitVoxel.indexOf("packMacroOpticalAux(");
+        assertTrue(tmuIdx >= 0 && paletteFetchIdx > tmuIdx && unpackUnormIdx > tmuIdx && packAuxIdx > tmuIdx,
+                "blit_voxel.slang must load uBiomePalettes, unpackUnorm4x8ToFloat, and packMacroOpticalAux strictly post-TMU");
+        assertFalse(blitVoxel.contains("unpackArgb8("),
+                "blit_voxel.slang must replace legacy unpackArgb8 with single-op unpackUnorm4x8ToFloat");
+        assertFalse(blitVoxel.contains("uint(biomeRgba.a * 255.0 + 0.5)"),
+                "blit_voxel.slang must read waterDepth4/seabedLuma4 from macroOpticalAux instead of float->uint round-trip");
+
+        assertTrue(blitVoxel.contains("CanvasSurface surface;")
+                        && blitVoxel.contains("surface.baseAlbedo = select(applyBiomeTint, texRgb * biomeRgba.rgb, texRgb);")
+                        && blitVoxel.contains("pack0Albedo = lerp(surface.baseAlbedo, texturedFlora, blendW);")
+                        && blitVoxel.contains("pack0Albedo = 0.74 * surface.baseAlbedo + (0.26 * seabedAtten) * seabedLuma * hueRgb;"),
+                "blit_voxel.slang must keep CanvasSurface.baseAlbedo strictly tex * biomeTint and apply floraSplat/water Beer-Lambert only to downstream pack0Albedo");
+        assertTrue(blitVoxel.contains("unpackMacroAuxWaterDepth4(surface.macroOpticalAux)")
+                        && blitVoxel.contains("unpackMacroAuxSeabedLuma4(surface.macroOpticalAux)")
+                        && blitVoxel.contains("unpackMacroAuxSeabedHue2(surface.macroOpticalAux)"),
+                "blit_voxel.slang Pack-0 water Beer-Lambert shading must decode strictly from surface.macroOpticalAux");
+        assertTrue(blitVoxel.contains("surface.blockLight = smoothLightCoord.x;")
+                        && blitVoxel.contains("surface.skyLight = smoothLightCoord.y;")
+                        && blitVoxel.contains("surface.emissive = select(isMatEmissive, 1.0, selfEmit * (1.0 / 15.0));")
+                        && blitVoxel.contains("surface.ao = smoothAo;"),
+                "blit_voxel.slang must route macro blk4 -> blockLight, porosityAo2 -> ao, and MaterialEntry.lightEmission -> emissive (never promoting blk4)");
+    }
+
+    private static int packMacroOpticalAuxMirror(
+            int rawPaletteArgb, int word0, int word1,
+            boolean isMacro, boolean isMacroWater, boolean isFloraSplat) {
+        if (!isMacro) {
+            return 0;
+        }
+        int porAo2 = QuadData.unpackMacroPorosityAo2(word1);
+        int densityOrDepth = (isMacroWater || isFloraSplat) ? ((rawPaletteArgb >>> 12) & 0x000F0000) : 0;
+        int aoOrSeabedLuma = isMacroWater ? ((rawPaletteArgb >>> 4) & 0x00F00000) : ((porAo2 * 5) << 20);
+        int thickOrHue = isMacroWater ? (porAo2 << 24) : 0;
+        int sky4 = (word0 << 1) & 0xF0000000;
+        return densityOrDepth | aoOrSeabedLuma | thickOrHue | sky4;
     }
 }

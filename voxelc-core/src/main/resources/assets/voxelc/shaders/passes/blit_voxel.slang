@@ -329,46 +329,31 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
     float2 d4Dy;
     applyD4UvAndDerivs(st, dstDx, dstDy, variant.uvTransform, d4Uv, d4Dx, d4Dy);
 
-    var albedo = sampleTieredColorGradRect(
+    let texRgb = sampleTieredColorGradRect(
         variant.colorTexHandle, matAnimSlot, uDynamicAnimFrames,
         uBlockAtlas, g_Textures, g_ColorArrays,
         d4Uv, d4Dx, d4Dy, variant.uvMin, variant.uvMax, true).rgb;
+
     let isFloraSplat = isMacro & (dir == 2u) & isQuadFloraSplat(q);
-    if (uFrame.binAndDebug.y == DEBUG_MODE_WHITE_AO)
-    {
-        albedo = float3(1.0, 1.0, 1.0);
-    }
-    else if ((unpackQuadFlags(q) != 0u) | isFloraSplat)
+    let quadHasBiomeTint = unpackQuadFlags(q) != 0u;
+
+    // Stage-3 clean CanvasSurface decode + post-TMU branchless ARGB8 macroOpticalAux
+    // (0 extra live registers across sampleTieredColorGradRect and sampleTieredColorStaticGrad).
+    CanvasSurface surface;
+    surface.baseAlbedo = float3(1.0, 1.0, 1.0);
+    surface.macroOpticalAux = 0u;
+    var pack0Albedo = float3(1.0, 1.0, 1.0);
+
+    if (uFrame.binAndDebug.y != DEBUG_MODE_WHITE_AO)
     {
         let biomePaletteSlot = biomeAndLodWord & SECTION_BIOME_PALETTE_NONE;
-        let hasBiomePalette = biomePaletteSlot != SECTION_BIOME_PALETTE_NONE;
-        var biomeRgba = float4(1.0, 1.0, 1.0, 0.0);
-        if (hasBiomePalette)
+        var rawPaletteArgb = 0x00FFFFFFu;
+        if ((quadHasBiomeTint | isFloraSplat) & (biomePaletteSlot != SECTION_BIOME_PALETTE_NONE))
         {
-            biomeRgba = unpackArgb8(uBiomePalettes[biomePaletteSlot * 256u + unpackQuadBiomeIdx(q)]);
+            rawPaletteArgb = uBiomePalettes[biomePaletteSlot * 256u + unpackQuadBiomeIdx(q)];
         }
-        if (isFloraSplat)
-        {
-            // Texture-preserving flora/overlay top-splat modulation (K3c):
-            // Keep full underlying ground texture detail at all view angles (no flat solid-color
-            // overwrite from sky views) while subtly shifting tint/contrast toward biomeRgba.rgb.
-            let distSq = dot(camRelPos, camRelPos);
-            let invDist = rsqrt(max(distSq, 1.0e-6));
-            let dEff = (distSq * invDist) * rcp(max(decodeFrameLodFocalGain(uFrame), 1.0e-2));
-            let rClamp = 0.85 * max(decodeFrameLiveLod0Radius(uFrame), 1.0);
-            let wDistStart = min(32.0, 0.50 * rClamp);
-            let wDistEnd = max(min(96.0, rClamp), wDistStart + 1.0);
-            let wDist = smoothstep(wDistStart, wDistEnd, dEff);
-            let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist)
-                * smoothstep(24.0, 64.0, dEff);
-            let texLuma = max(dot(albedo, float3(0.2126, 0.7152, 0.0722)), 0.08);
-            let texDetail = clamp(albedo * rcp(texLuma), 0.65, 1.35) * clamp(texLuma * 1.45, 0.35, 1.15);
-            let baseTinted = select(matTintType != TINT_NONE, albedo * biomeRgba.rgb, albedo);
-            let texturedFlora = biomeRgba.rgb * texDetail;
-            let blendW = max(wDist, wTop) * biomeRgba.a * select(matTintType != TINT_NONE, 0.25, 0.85);
-            albedo = lerp(baseTinted, texturedFlora, blendW);
-        }
-        else if ((matTintType == TINT_GRASS_SIDE) & (matOverlayMatId != 0u))
+
+        if (quadHasBiomeTint & !isFloraSplat & (matTintType == TINT_GRASS_SIDE) & (matOverlayMatId != 0u))
         {
             let ovMat = uMaterials[matOverlayMatId];
             let ovVar = uMaterialVariants[ovMat.variantOffset];
@@ -377,26 +362,58 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 ovVar.colorTexHandle, uBlockAtlas, g_Textures, g_ColorArrays,
                 d4Uv, d4Dx, d4Dy,
                 ovVar.uvMin + d4Uv * ovSpan, d4Dx * ovSpan, d4Dy * ovSpan, true);
-            albedo = lerp(albedo, ovSample.rgb * biomeRgba.rgb, ovSample.a);
+            let biomeRgb = unpackUnorm4x8ToFloat(rawPaletteArgb).zyx;
+            surface.baseAlbedo = lerp(texRgb, ovSample.rgb * biomeRgb, ovSample.a);
+            surface.macroOpticalAux = packMacroOpticalAux(rawPaletteArgb, q, isMacro, false, false);
+            pack0Albedo = surface.baseAlbedo;
         }
         else
         {
-            let byteA = uint(biomeRgba.a * 255.0 + 0.5);
-            let d4 = float(byteA >> 4u);
-            let effDepth = d4 + d4 * d4 * 0.0625;
-            let distSqW = dot(camRelPos, camRelPos);
-            let invSinElev = rcp(clamp(abs(camRelPos.y) * rsqrt(max(distSqW, 1.0e-6)), 0.24, 1.0));
-            let rayDepth = effDepth * invSinElev;
-            let seabedAtten = exp(-0.22 * rayDepth);
-            let seabedLuma = float(byteA & 0xFu) * (1.0 / 15.0);
-            let hue2 = unpackQuadMacroPorosityAo2(q);
-            let hueRgb = select(
-                hue2 == 0u,
-                float3(0.96, 0.94, 0.88),
-                select(hue2 == 1u, float3(0.86, 0.93, 0.84), select(hue2 == 2u, float3(0.86, 0.89, 0.93), float3(0.80, 0.83, 0.88))));
-            let tinted = albedo * biomeRgba.rgb;
-            let beerLambert = 0.74 * tinted + (0.26 * seabedAtten) * seabedLuma * hueRgb;
-            albedo = select(isMacroWater, beerLambert, tinted);
+            // 100% pure Stage-3 CanvasSurface.baseAlbedo = strictly tex * biomeTint:
+            //   0% FLAG_FLORA_SPLAT modulation, 0% macro water Beer-Lambert, 0% porosityAo2.
+            let biomeRgba = unpackUnorm4x8ToFloat(rawPaletteArgb).zyxw;
+            let applyBiomeTint = quadHasBiomeTint & (!isFloraSplat | (matTintType != TINT_NONE));
+            surface.baseAlbedo = select(applyBiomeTint, texRgb * biomeRgba.rgb, texRgb);
+            surface.macroOpticalAux = packMacroOpticalAux(rawPaletteArgb, q, isMacro, isMacroWater, isFloraSplat);
+
+            // Pack-0 built-in SHADED optical modulation strictly downstream of CanvasSurface.baseAlbedo
+            // (consumes macroOpticalAux without extending register live ranges across 3x3 LightGrid).
+            pack0Albedo = surface.baseAlbedo;
+            if (isFloraSplat)
+            {
+                // Texture-preserving flora/overlay top-splat modulation (K3c):
+                // Keep full underlying ground texture detail at all view angles while shifting toward biomeRgba.rgb.
+                let distSq = dot(camRelPos, camRelPos);
+                let invDist = rsqrt(max(distSq, 1.0e-6));
+                let dEff = (distSq * invDist) * rcp(max(decodeFrameLodFocalGain(uFrame), 1.0e-2));
+                let rClamp = 0.85 * max(decodeFrameLiveLod0Radius(uFrame), 1.0);
+                let wDistStart = min(32.0, 0.50 * rClamp);
+                let wDistEnd = max(min(96.0, rClamp), wDistStart + 1.0);
+                let wDist = smoothstep(wDistStart, wDistEnd, dEff);
+                let wTop = smoothstep(0.55, 0.85, abs(camRelPos.y) * invDist)
+                    * smoothstep(24.0, 64.0, dEff);
+                let texLuma = max(dot(texRgb, float3(0.2126, 0.7152, 0.0722)), 0.08);
+                let texDetail = clamp(texRgb * rcp(texLuma), 0.65, 1.35) * clamp(texLuma * 1.45, 0.35, 1.15);
+                let texturedFlora = biomeRgba.rgb * texDetail;
+                let blendW = max(wDist, wTop) * biomeRgba.a * select(matTintType != TINT_NONE, 0.25, 0.85);
+                pack0Albedo = lerp(surface.baseAlbedo, texturedFlora, blendW);
+            }
+            else if (quadHasBiomeTint & isMacroWater)
+            {
+                let d4 = float(unpackMacroAuxWaterDepth4(surface.macroOpticalAux));
+                let effDepth = d4 + d4 * d4 * 0.0625;
+                let distSqW = dot(camRelPos, camRelPos);
+                let invSinElev = rcp(clamp(abs(camRelPos.y) * rsqrt(max(distSqW, 1.0e-6)), 0.24, 1.0));
+                let rayDepth = effDepth * invSinElev;
+                let seabedAtten = exp(-0.22 * rayDepth);
+                let seabedLuma = float(unpackMacroAuxSeabedLuma4(surface.macroOpticalAux)) * (1.0 / 15.0);
+                let hue2 = unpackMacroAuxSeabedHue2(surface.macroOpticalAux);
+                let hueRgb = select(
+                    hue2 == 0u,
+                    float3(0.96, 0.94, 0.88),
+                    select(hue2 == 1u, float3(0.86, 0.93, 0.84), select(hue2 == 2u, float3(0.86, 0.89, 0.93), float3(0.80, 0.83, 0.88))));
+                pack0Albedo = 0.74 * surface.baseAlbedo + (0.26 * seabedAtten) * seabedLuma * hueRgb;
+            }
         }
     }
 
@@ -468,37 +485,35 @@ void blitVoxelMain(uint3 wgid : SV_GroupID, uint gtid : SV_GroupIndex)
                 baseSectionWord, pCenter, iU, iV, waveUniformVoxel, cL, nU0, nU1, selfEmit, localFrac);
     }
 
+    // Keep macro blk4 strictly in CanvasSurface.blockLight; derive HDR emissive strictly from
+    // MaterialEntry.lightEmission / isMaterialEmissive (never promoting blk4 into HDR emissive).
+    surface.blockLight = smoothLightCoord.x;
+    surface.skyLight = smoothLightCoord.y;
+    surface.emissive = select(isMatEmissive, 1.0, selfEmit * (1.0 / 15.0));
+
     let isLightEmitter = isMatEmissive || selfEmit > 0.0;
     let centerOccluded = !isMacro & isQuadCenterOccluded(q);
     let aoFloor = centerOccluded ? 0.20 : 0.40;
-    var litAoColor = float3(1.0, 1.0, 1.0);
-
-    if (isMatEmissive)
+    var smoothAo = 1.0;
+    if (!isLightEmitter)
     {
-        litAoColor = uLightmap.SampleLevel(lightCoordsToLightmapUv(float2(15.0, 15.0)), 0.0).rgb;
+        let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
+        let porAo = select(isMacroWater, 3.0, float(unpackQuadMacroPorosityAo2(q)));
+        let cornerW = select(isMacro, float4(porAo, porAo, porAo, porAo), aoCorners);
+        let aoS00 = clamp(aoFloor + 0.20 * cornerW.x, aoFloor, 1.0);
+        let aoS10 = clamp(aoFloor + 0.20 * cornerW.y, aoFloor, 1.0);
+        let aoS11 = clamp(aoFloor + 0.20 * cornerW.z, aoFloor, 1.0);
+        let aoS01 = clamp(aoFloor + 0.20 * cornerW.w, aoFloor, 1.0);
+        smoothAo = evalSmoothAo4(aoS00, aoS10, aoS11, aoS01, localFrac);
     }
-    else
-    {
-        let smoothLight = uLightmap.SampleLevel(lightCoordsToLightmapUv(smoothLightCoord), 0.0).rgb;
+    surface.ao = smoothAo;
 
-        var smoothAo = 1.0;
-        if (!isLightEmitter)
-        {
-            let aoCorners = unpackCornerAo(unpackQuadCornerAoBits(q));
-            let porAo = select(isMacroWater, 3.0, float(unpackQuadMacroPorosityAo2(q)));
-            let cornerW = select(isMacro, float4(porAo, porAo, porAo, porAo), aoCorners);
-            let aoS00 = clamp(aoFloor + 0.20 * cornerW.x, aoFloor, 1.0);
-            let aoS10 = clamp(aoFloor + 0.20 * cornerW.y, aoFloor, 1.0);
-            let aoS11 = clamp(aoFloor + 0.20 * cornerW.z, aoFloor, 1.0);
-            let aoS01 = clamp(aoFloor + 0.20 * cornerW.w, aoFloor, 1.0);
-            smoothAo = evalSmoothAo4(aoS00, aoS10, aoS11, aoS01, localFrac);
-        }
-        litAoColor = smoothLight * smoothAo;
-    }
+    let lightSampleCoord = select(isMatEmissive, float2(15.0, 15.0), float2(surface.blockLight, surface.skyLight));
+    let litAoColor = uLightmap.SampleLevel(lightCoordsToLightmapUv(lightSampleCoord), 0.0).rgb * surface.ao;
 
     let shading = uShading;
     let dirShade = directionalShade(dir, shading);
-    var shaded = albedo * litAoColor * dirShade;
+    var shaded = pack0Albedo * litAoColor * dirShade;
     shaded = applyVanillaFog(shaded, camRelPos, shading);
 
     uOutColor[pixelCoord] = float4(shaded, 1.0);

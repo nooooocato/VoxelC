@@ -720,6 +720,7 @@ public final class RadialHorizonQuadtreeStreamer {
         }
         boolean installedSkeletonThisFrame = false;
         int phaseASwapCap = fastFlight ? Math.max(2, maxSwapsPerFrame / 3) : maxSwapsPerFrame;
+        long phaseATimeBudget = fastFlight ? (softTimeBudgetNanos / 2L) : softTimeBudgetNanos;
         int phaseASwaps = 0;
         phaseACandidates.sort(Comparator.comparingDouble(TileCandidate::distSq));
         for (TileCandidate cand : phaseACandidates) {
@@ -727,7 +728,7 @@ public final class RadialHorizonQuadtreeStreamer {
                     || (stepTransitions > 0 && stepStagingUsed >= maxStagingBytesPerFrame)) {
                 break;
             }
-            if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= softTimeBudgetNanos) {
+            if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= phaseATimeBudget) {
                 break;
             }
             QuadtreeTileNode root = cand.tile();
@@ -817,7 +818,6 @@ public final class RadialHorizonQuadtreeStreamer {
         int reconcileOnlySwaps = 0;
         int restrictedZoomSwaps = 0;
         int urgentPhaseBCommits = 0;
-        int concentricPhaseBCommits = 0;
         int phaseBCommits = 0;
         for (TileCandidate cand : phaseBCandidates) {
             if (stepTransitions >= maxSwapsPerFrame
@@ -834,9 +834,10 @@ public final class RadialHorizonQuadtreeStreamer {
                 continue;
             }
             boolean urgentHoleHeal = cand.urgentLod0Overlap() || cand.tile().needsLod1Reconcile;
-            boolean concentricProgress = fastFlight && !urgentHoleHeal && !cand.zoomDriven() && concentricPhaseBCommits < 2;
+            boolean concentricProgress = fastFlight && !urgentHoleHeal && !cand.zoomDriven() && phaseBCommits == 0;
             if (stepTransitions > 0 && (System.nanoTime() - startNanos) >= softTimeBudgetNanos) {
-                // Never allow Phase C/A to starve active LOD 1 hole-healing or approaching L1..L3 ring progression.
+                // Never allow Phase C/A to starve active LOD 1 hole-healing or approaching L1..L3 ring progression,
+                // while capping over-budget Phase B commits to 1/frame to keep Render-Thread P99 <= 1.5 ms.
                 if ((!urgentHoleHeal || urgentPhaseBCommits > 0) && !concentricProgress) {
                     break;
                 }
@@ -851,8 +852,6 @@ public final class RadialHorizonQuadtreeStreamer {
                 phaseBCommits++;
                 if (urgentHoleHeal) {
                     urgentPhaseBCommits++;
-                } else if (!cand.zoomDriven()) {
-                    concentricPhaseBCommits++;
                 }
                 if (isReconcileOnly) {
                     reconcileOnlySwaps++;

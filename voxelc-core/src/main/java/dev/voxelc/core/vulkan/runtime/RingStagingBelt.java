@@ -77,6 +77,9 @@ public final class RingStagingBelt implements AutoCloseable {
     private long pendingBytes;
     private long lastFlushedBytes;
     private int lastFlushedOverflowCount;
+    private long overlapScanCount;
+    private long currentFlushOverlapScanCount;
+    private long lastFlushedOverlapScanCount;
     private boolean closed;
 
     /**
@@ -153,6 +156,8 @@ public final class RingStagingBelt implements AutoCloseable {
         retiredOverflow.drainExpired(frameIndex);
         lastFlushedBytes = pendingBytes;
         lastFlushedOverflowCount = activeOverflowBuffers.size();
+        lastFlushedOverlapScanCount = currentFlushOverlapScanCount;
+        currentFlushOverlapScanCount = 0L;
         if (slabCopiesByDst.isEmpty() && overflowCopies.isEmpty() && activeOverflowBuffers.isEmpty()) {
             pendingBytes = 0L;
             return 0;
@@ -201,6 +206,16 @@ public final class RingStagingBelt implements AutoCloseable {
         return lastFlushedOverflowCount;
     }
 
+    /** Returns the cumulative number of {@code carveOutOverlap} scans invoked across this belt's lifetime. */
+    public long overlapScanCount() {
+        return overlapScanCount;
+    }
+
+    /** Returns the number of {@code carveOutOverlap} scans invoked during the most recent {@link #flush(long)} cycle. */
+    public long lastFlushedOverlapScanCount() {
+        return lastFlushedOverlapScanCount;
+    }
+
     private void addCoalescedRegion(long dstBuffer, long srcOffset, long dstOffset, long len) {
         DstRegionList list = slabCopiesByDst.computeIfAbsent(dstBuffer, _ -> new DstRegionList());
         long dstEnd = dstOffset + len;
@@ -222,7 +237,9 @@ public final class RingStagingBelt implements AutoCloseable {
         list.maxDstEnd = Math.max(list.maxDstEnd, dstEnd);
     }
 
-    private static void carveOutOverlap(List<CopyRegion> regions, long cutStart, long cutEnd) {
+    private void carveOutOverlap(List<CopyRegion> regions, long cutStart, long cutEnd) {
+        overlapScanCount++;
+        currentFlushOverlapScanCount++;
         carveOutIntervals(
                 regions,
                 -1L,
@@ -234,6 +251,8 @@ public final class RingStagingBelt implements AutoCloseable {
     }
 
     private void carveOutOverflowOverlap(long dstBuffer, long cutStart, long cutEnd) {
+        overlapScanCount++;
+        currentFlushOverlapScanCount++;
         carveOutIntervals(
                 overflowCopies,
                 dstBuffer,

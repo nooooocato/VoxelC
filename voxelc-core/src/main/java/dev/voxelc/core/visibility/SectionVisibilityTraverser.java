@@ -3,6 +3,7 @@ package dev.voxelc.core.visibility;
 import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 
 import dev.voxelc.core.arena.ArenaRegionBuckets;
+import dev.voxelc.core.arena.ArenaTierKeys;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
@@ -369,7 +370,11 @@ public final class SectionVisibilityTraverser {
         long[] activePacked = arena.activePrimaryPackedPosLodArray();
         long[] activeNodeKeys = arena.activePrimaryNodeKeysArray();
         for (int i = 0; i < activeCount; i++) {
-            if (PackedNodeKey.nodeShift(activeNodeKeys[i]) != 0) {
+            if (!ArenaTierKeys.isL0Live(activeNodeKeys[i])) {
+                continue;
+            }
+            int slot = activeSlots[i];
+            if (arena.isSlotHidden(slot)) {
                 continue;
             }
             long packed = activePacked[i];
@@ -377,7 +382,7 @@ public final class SectionVisibilityTraverser {
             int ly = VmaRegionArena.unpackPackedY(packed) - winMinY;
             int lz = VmaRegionArena.unpackPackedZ(packed) - winMinZ;
             if ((lx | ly | lz) >= 0 && lx < WINDOW_DIM_XZ && ly < WINDOW_DIM_Y && lz < WINDOW_DIM_XZ) {
-                slotWindow[ly * WINDOW_SLICE_XZ + lz * WINDOW_DIM_XZ + lx] = activeSlots[i];
+                slotWindow[ly * WINDOW_SLICE_XZ + lz * WINDOW_DIM_XZ + lx] = slot;
             }
         }
         if (arena.opaqueEmptyCount() > 0) {
@@ -589,7 +594,8 @@ public final class SectionVisibilityTraverser {
                         continue;
                     }
                 }
-                int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
+                long nodeKey = bNodeKeys[i];
+                int nodeShift = PackedNodeKey.nodeShift(nodeKey);
                 int ox = VmaRegionArena.unpackPackedX(packed);
                 int oz = VmaRegionArena.unpackPackedZ(packed);
                 int dx = ox - camSecX;
@@ -606,7 +612,10 @@ public final class SectionVisibilityTraverser {
                     chebXz = Math.max(ndx, ndz);
                 }
                 if (chebXz > maxInclusiveChebXz) continue;
-                if (lod == 0 && chebXz <= minExclusiveChebXz) continue;
+                if (minExclusiveChebXz >= 0 && chebXz <= minExclusiveChebXz
+                        && (lod <= 1 || ArenaTierKeys.isL1Tier(nodeKey))) {
+                    continue;
+                }
                 int slot = bSlots[i];
                 if (!regOutsideBfs && nodeShift == 0 && chebXz <= WINDOW_RADIUS_XZ && slotEmittedStamp[slot] == stamp) {
                     continue;
@@ -718,7 +727,7 @@ public final class SectionVisibilityTraverser {
 
     private int emitSlotWithContinuations(
             VmaRegionArena arena, int bound, int slot, int stamp, RenderDebugFilter renderFilter, int[] outSlots, int outCount) {
-        if (outCount >= outSlots.length) {
+        if (outCount >= outSlots.length || arena.isSlotHidden(slot)) {
             return outCount;
         }
         if (!renderFilter.isAll()) {

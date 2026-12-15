@@ -281,6 +281,9 @@ final class RingStagingBeltTest {
 
             int copyCommands = belt.flush(0L);
             assertEquals(1, copyCommands);
+            assertTrue(belt.lastFlushedOverlapScanCount() > 0L,
+                    "Overlapping writes must increment lastFlushedOverlapScanCount");
+            assertTrue(belt.overlapScanCount() >= belt.lastFlushedOverlapScanCount());
             assertRegionsDisjoint(flushedRegions);
             assertArrayEquals(expected, dstMem);
         }

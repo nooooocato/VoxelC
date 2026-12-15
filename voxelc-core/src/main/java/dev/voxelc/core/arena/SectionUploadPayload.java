@@ -2,6 +2,7 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.ResidencyTier;
 import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import java.nio.ByteBuffer;
 import java.util.Objects;
@@ -45,7 +46,8 @@ public record SectionUploadPayload(
         int lodLevel,
         int nodeShift,
         boolean fine1mCells,
-        int p0GeneralQuadCount
+        int p0GeneralQuadCount,
+        ResidencyTier residencyTier
 ) {
     public SectionUploadPayload {
         Objects.requireNonNull(key, "key");
@@ -56,6 +58,34 @@ public record SectionUploadPayload(
         lodLevel = Math.clamp(lodLevel, 0, SectionMetaLayout.LOD_MASK);
         nodeShift = Math.clamp(nodeShift, 0, PackedNodeKey.MAX_NODE_SHIFT);
         p0GeneralQuadCount = Math.max(0, Math.min(p0GeneralQuadCount, generalQuadCount));
+        residencyTier = residencyTier != null ? residencyTier : ResidencyTier.L0_LIVE;
+    }
+
+    /** Backward-compatible constructor defaulting {@code residencyTier = ResidencyTier.L0_LIVE}. */
+    public SectionUploadPayload(
+            VmaRegionArena.SectionKey key,
+            ByteBuffer voxelQuads,
+            int voxelQuadCount,
+            ByteBuffer generalQuads,
+            int generalQuadCount,
+            ByteBuffer lightGrid,
+            ByteBuffer biomePalette,
+            boolean hasTranslucent,
+            long frameIndex,
+            Predicate<VmaRegionArena.SectionKey> inFrustumFn,
+            ToIntFunction<VmaRegionArena.SectionKey> chebyshevDistFn,
+            short visibilityMask,
+            SectionMetaLayout.Stream1Bounds stream1Bounds,
+            SectionMetaLayout.Stream0LayoutHints stream0Hints,
+            int lodLevel,
+            int nodeShift,
+            boolean fine1mCells,
+            int p0GeneralQuadCount
+    ) {
+        this(key, voxelQuads, voxelQuadCount, generalQuads, generalQuadCount,
+                lightGrid, biomePalette, hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
+                visibilityMask, stream1Bounds, stream0Hints, lodLevel, nodeShift, fine1mCells,
+                p0GeneralQuadCount, ResidencyTier.L0_LIVE);
     }
 
     /** Backward-compatible constructor defaulting {@code p0GeneralQuadCount = 0}. */
@@ -107,9 +137,9 @@ public record SectionUploadPayload(
                 visibilityMask, stream1Bounds, stream0Hints, lodLevel, nodeShift, false);
     }
 
-    /** Returns the canonical 55-bit {@link PackedNodeKey} identifying this upload's octree node and extent. */
+    /** Returns the runtime tiered {@link PackedNodeKey} carrying {@link ResidencyTier} bits {@code [56:55]}. */
     public long nodeKey() {
-        return PackedNodeKey.fromSection(nodeShift, key.sx(), key.sy(), key.sz());
+        return ArenaTierKeys.packTieredKey(nodeShift, key.sx(), key.sy(), key.sz(), residencyTier);
     }
 
     /** Backward-compatible constructor defaulting {@code nodeShift = 0}. */
@@ -187,6 +217,7 @@ public record SectionUploadPayload(
         private int nodeShift;
         private boolean fine1mCells;
         private int p0GeneralQuadCount;
+        private ResidencyTier residencyTier = ResidencyTier.L0_LIVE;
 
         private Builder(
                 VmaRegionArena.SectionKey key,
@@ -262,6 +293,11 @@ public record SectionUploadPayload(
             return this;
         }
 
+        public Builder residencyTier(ResidencyTier residencyTier) {
+            this.residencyTier = residencyTier != null ? residencyTier : ResidencyTier.L0_LIVE;
+            return this;
+        }
+
         public SectionUploadPayload build() {
             return new SectionUploadPayload(
                     key, voxelQuads, voxelQuadCount,
@@ -269,7 +305,7 @@ public record SectionUploadPayload(
                     lightGrid, biomePalette,
                     hasTranslucent, frameIndex, inFrustumFn, chebyshevDistFn,
                     visibilityMask, stream1Bounds, stream0Hints,
-                    lodLevel, nodeShift, fine1mCells, p0GeneralQuadCount);
+                    lodLevel, nodeShift, fine1mCells, p0GeneralQuadCount, residencyTier);
         }
     }
 }

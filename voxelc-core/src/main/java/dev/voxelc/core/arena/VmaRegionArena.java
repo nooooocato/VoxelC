@@ -157,6 +157,8 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     private final Stream1LodClassAudit stream1Audit;
     private final ArenaSectionPoolWriter poolWriter;
     private final DeferredArenaFreeRing deferredFreeRing = new DeferredArenaFreeRing();
+    private final QuarantineMetaBatchSorter quarantineMetaBatch = new QuarantineMetaBatchSorter(256);
+    private final QuarantineMetaBatchSorter immediateEvictMetaBatch = new QuarantineMetaBatchSorter(64);
     private final int[] clockVictimScratch = new int[MAX_EVICTIONS_PER_ALLOC];
     /** Classifies why a section was evicted so CPU shadow tables react without ping-pong churn. */
     public enum EvictionReason {
@@ -905,13 +907,19 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         }
     }
 
-    /** Drains all COW-retired section slots/slabs whose {@code frameIndex + 3} GPU fence has expired. */
+    /**
+     * Drains all COW-retired section slots/slabs whose {@code frameIndex + 3} GPU fence has expired,
+     * staging {@code SectionMeta} {@code FLAG_ACTIVE = 0} writes in strictly ascending {@code ownerSlot}
+     * order to eliminate {@code RingStagingBelt} overlap scans.
+     */
     public int drainDeferredFrees(long frameIndex) {
         if (frameIndex > currentFrameIndex) {
             currentFrameIndex = frameIndex;
         }
+        quarantineMetaBatch.clear();
         int drained = deferredFreeRing.drainExpired(currentFrameIndex, this::releaseRetiredBundle);
         if (drained > 0) {
+            quarantineMetaBatch.flushZeroedSectionMeta(poolWriter);
             updateAdmissionPressureState();
         }
         return drained;
@@ -1064,11 +1072,11 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         releaseAllocatedAux(b.lightGridSlot(), b.biomePaletteSlot());
         if (b.primarySlot() >= 0) {
             sectionSlotAllocator.freeOne(b.primarySlot());
-            poolWriter.zeroSectionMetaSlot(b.primarySlot());
+            quarantineMetaBatch.add(b.primarySlot());
         }
         for (int cs : b.continuationSlots()) {
             sectionSlotAllocator.freeOne(cs);
-            poolWriter.zeroSectionMetaSlot(cs);
+            quarantineMetaBatch.add(cs);
         }
     }
 
@@ -1469,20 +1477,24 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                     deficit, inFrustumFn, chebyshevDistFn, clockVictimScratch);
         }
         if (picked > 0) {
+            immediateEvictMetaBatch.clear();
             for (int i = 0; i < picked; i++) {
                 int victimSlot = clockVictimScratch[i];
                 boolean wasLod0 = isSlotLodZero(victimSlot);
-                int mergedSpan = evictSlotInternal(victimSlot, poolKind, true, EvictionReason.PRESSURE);
+                int mergedSpan = evictSlotInternal(
+                        victimSlot, poolKind, true, EvictionReason.PRESSURE, immediateEvictMetaBatch);
                 if (mergedSpan >= 0 && wasLod0) {
                     diagLod0PressureEvictions++;
                 }
                 if (mergedSpan >= neededSlab) {
                     offset = tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
                     if (offset >= 0) {
+                        immediateEvictMetaBatch.flushZeroedSectionMeta(poolWriter);
                         return offset;
                     }
                 }
             }
+            immediateEvictMetaBatch.flushZeroedSectionMeta(poolWriter);
             offset = tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
             if (offset >= 0) {
                 return offset;
@@ -1544,13 +1556,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             }
             if (buddyCount > 0) {
                 int[] victims = tracker.evictionSlotScratch();
+                immediateEvictMetaBatch.clear();
                 for (int i = 0; i < buddyCount; i++) {
                     int victimSlot = victims[i];
                     boolean wasLod0 = isSlotLodZero(victimSlot);
-                    if (evictSlotInternal(victimSlot, poolKind, true, EvictionReason.PRESSURE) >= 0 && wasLod0) {
+                    if (evictSlotInternal(
+                            victimSlot, poolKind, true, EvictionReason.PRESSURE, immediateEvictMetaBatch) >= 0
+                            && wasLod0) {
                         diagLod0PressureEvictions++;
                     }
                 }
+                immediateEvictMetaBatch.flushZeroedSectionMeta(poolWriter);
                 return tryAllocateWithinReserve(poolKind, requestedCount, reservedSlots);
             }
         }
@@ -1857,14 +1873,112 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.EXPLICIT) >= 0;
     }
 
-    /** Evicts a single resident node (any {@code nodeShift = 0..4}) by its packed {@link PackedNodeKey}. */
+    /** Evicts a single resident node (any {@code nodeShift = 0..4} and {@code ResidencyTier}) by its tiered key. */
     public boolean evictNode(long nodeKey) {
         int slot = tracker.findNodeSlot(nodeKey);
-        return slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.EXPLICIT) >= 0;
+        return slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.EXPLICIT, null) >= 0;
+    }
+
+    /**
+     * Retires a batch of tiered horizon/live nodes through {@code N+3} quarantine.
+     *
+     * @return number of resident nodes scheduled for {@code N+3} retirement
+     */
+    public int retireNodes(long[] tieredNodeKeys) {
+        if (tieredNodeKeys == null || tieredNodeKeys.length == 0) {
+            return 0;
+        }
+        int retired = 0;
+        for (long nk : tieredNodeKeys) {
+            int slot = tracker.findNodeSlot(nk);
+            if (slot >= 0 && evictSlotInternal(slot, null, false, EvictionReason.SWAP_RETIRE, null) >= 0) {
+                retired++;
+            }
+        }
+        return retired;
+    }
+
+    /**
+     * Idempotently hides a resident primary {@code slot} (dormant nested parent) from active
+     * traversal buckets without freeing VRAM slabs. Increments {@link #mutationVersion()} iff
+     * state changed.
+     */
+    public boolean hideSlot(int primarySlot) {
+        return tracker.hidePrimarySlot(primarySlot);
+    }
+
+    /**
+     * Idempotently un-hides a dormant hidden primary {@code slot}, returning it to active traversal
+     * with {@code 0 B} VRAM allocation. Increments {@link #mutationVersion()} iff state changed.
+     */
+    public boolean unhideSlot(int primarySlot) {
+        return tracker.unhidePrimarySlot(primarySlot);
+    }
+
+    /** Idempotently hides the resident node identified by {@code tieredNodeKey} (dormant nested parent). */
+    public boolean hideNode(long tieredNodeKey) {
+        int slot = tracker.findNodeSlot(tieredNodeKey);
+        return slot >= 0 && tracker.hidePrimarySlot(slot);
+    }
+
+    /** Idempotently un-hides the dormant node identified by {@code tieredNodeKey}. */
+    public boolean unhideNode(long tieredNodeKey) {
+        int slot = tracker.findNodeSlot(tieredNodeKey);
+        return slot >= 0 && tracker.unhidePrimarySlot(slot);
+    }
+
+    /** Batch idempotent hide for {@code CutSetDelta.hideKeys()}; returns count of slots that transitioned. */
+    public int hideNodes(long[] tieredNodeKeys) {
+        if (tieredNodeKeys == null || tieredNodeKeys.length == 0) {
+            return 0;
+        }
+        int changed = 0;
+        for (long nk : tieredNodeKeys) {
+            if (hideNode(nk)) {
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    /** Batch idempotent unhide for {@code CutSetDelta.unhideKeys()}; returns count of slots that transitioned. */
+    public int unhideNodes(long[] tieredNodeKeys) {
+        if (tieredNodeKeys == null || tieredNodeKeys.length == 0) {
+            return 0;
+        }
+        int changed = 0;
+        for (long nk : tieredNodeKeys) {
+            if (unhideNode(nk)) {
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    /** Returns {@code true} iff {@code primarySlot} is currently resident in dormant hidden state. */
+    public boolean isSlotHidden(int primarySlot) {
+        return tracker.isSlotHidden(primarySlot);
+    }
+
+    /** Returns {@code true} iff {@code tieredNodeKey} is currently resident in dormant hidden state. */
+    public boolean isNodeHidden(long tieredNodeKey) {
+        int slot = tracker.findNodeSlot(tieredNodeKey);
+        return slot >= 0 && tracker.isSlotHidden(slot);
+    }
+
+    /** Returns the count of resident dormant hidden primary slots. */
+    public int hiddenSlotCount() {
+        return tracker.hiddenSlotCount();
     }
 
     private int evictSlotInternal(
             int primarySlot, EvictionPoolKind measuredPool, boolean immediateColdReclaim, EvictionReason reason) {
+        return evictSlotInternal(primarySlot, measuredPool, immediateColdReclaim, reason, null);
+    }
+
+    private int evictSlotInternal(
+            int primarySlot, EvictionPoolKind measuredPool, boolean immediateColdReclaim,
+            EvictionReason reason, QuarantineMetaBatchSorter metaBatch) {
         if (!tracker.isActive(primarySlot)) {
             return -1;
         }
@@ -1901,10 +2015,17 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             int biomeMerged = retireBiomeSlot != SectionMetaLayout.BIOME_PALETTE_SLOT_NONE
                     ? biomePaletteSlotAllocator.freeOne(retireBiomeSlot) : 0;
             int slotMerged = sectionSlotAllocator.freeOne(primarySlot);
-            poolWriter.zeroSectionMetaSlot(primarySlot);
             for (int cs : contSlots) {
                 slotMerged = Math.max(slotMerged, sectionSlotAllocator.freeOne(cs));
-                poolWriter.zeroSectionMetaSlot(cs);
+            }
+            if (metaBatch != null) {
+                metaBatch.addAll(primarySlot, contSlots);
+            } else if (contSlots.length == 0) {
+                poolWriter.zeroSectionMetaSlot(primarySlot);
+            } else {
+                immediateEvictMetaBatch.clear();
+                immediateEvictMetaBatch.addAll(primarySlot, contSlots);
+                immediateEvictMetaBatch.flushZeroedSectionMeta(poolWriter);
             }
             updateAdmissionPressureState();
             if (measuredPool != null) {
@@ -1927,7 +2048,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         if (PackedNodeKey.nodeShift(evictedNodeKey) > 0) {
             superNodeEvictionVersion++;
         }
-        if (PackedNodeKey.nodeShift(evictedNodeKey) == 0) {
+        if (ArenaTierKeys.isL0Live(evictedNodeKey)) {
             Consumer<SectionKey> listener = evictionListener;
             if (listener != null) {
                 listener.accept(new SectionKey(sx, sy, sz));
@@ -2045,6 +2166,20 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     public int sectionLodAtSlot(int ownerSlot) { return tracker.sectionLod(ownerSlot); }
     public int allocatedVoxelQuadSlots() { return logicalVoxelQuads; }
     public int allocatedGeneralQuadSlots() { return logicalGeneralQuads; }
+    public int voxelQuadCapacity() { return voxelQuadAllocator.capacity(); }
+    public int voxelQuadUsedSlots() { return voxelQuadAllocator.usedSlots(); }
+    public int generalQuadCapacity() { return generalQuadAllocator.capacity(); }
+    public int generalQuadUsedSlots() { return generalQuadAllocator.usedSlots(); }
+    public int sectionSlotsUsed() { return sectionSlotAllocator.capacity() - sectionSlotAllocator.freeSlots(); }
+    public int lightGridCapacity() { return lightGridSlotAllocator.capacity(); }
+    public int lightGridUsedSlots() { return lightGridSlotAllocator.capacity() - lightGridSlotAllocator.freeSlots(); }
+    public int biomePaletteCapacity() { return biomePaletteSlotAllocator.capacity(); }
+    public int biomePaletteUsedSlots() { return biomePaletteSlotAllocator.capacity() - biomePaletteSlotAllocator.freeSlots(); }
+    public int quarantinePendingSlots() {
+        return (int) deferredFreeRing.pendingPoolUnits(
+                EvictionPoolKind.SECTION_SLOT, voxelQuadAllocator, generalQuadAllocator,
+                NO_LIGHT_GRID_SLOT, SectionMetaLayout.BIOME_PALETTE_SLOT_NONE);
+    }
     public boolean hasActiveStaticGeneralQuads() { return logicalGeneralQuads > 0; }
     public short visibilityMask(int slot) { return tracker.visibilityMask(slot); }
     public short[] visibilityMasksArray() { return tracker.visibilityMasksArray(); }

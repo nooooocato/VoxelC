@@ -183,6 +183,43 @@ final class ArenaResidentTracker {
     }
     int regionBucketCount() { return regionBuckets.activeBucketCount(); }
     ArenaRegionBuckets.RegionBucket[] regionBucketsArray() { return regionBuckets.activeBucketsArray(); }
+    boolean isSlotHidden(int primarySlot) { return regionBuckets.isSlotHidden(primarySlot); }
+    int hiddenSlotCount() { return regionBuckets.hiddenSlotCount(); }
+
+    boolean hidePrimarySlot(int primarySlot) {
+        if (!isActive(primarySlot) || slotKind[primarySlot] != KIND_PRIMARY) {
+            return false;
+        }
+        if (!regionBuckets.hideSlot(primarySlot)) {
+            return false;
+        }
+        long nk = slotNodeKey[primarySlot];
+        if (ArenaTierKeys.isL0Live(nk)) {
+            long packed = slotPackedPosLod[primarySlot];
+            int emptyMask = opaqueEmptyIndex.getSlot(unpackX(packed), unpackY(packed), unpackZ(packed));
+            recordMutationDelta(packed, emptyMask == SectionVisibilityBuilder.NONE_VISIBLE
+                    ? DELTA_CELL_OPAQUE_EMPTY : DELTA_CELL_AIR);
+        } else {
+            recordNoopMutationVersion();
+        }
+        return true;
+    }
+
+    boolean unhidePrimarySlot(int primarySlot) {
+        if (!isActive(primarySlot) || slotKind[primarySlot] != KIND_PRIMARY) {
+            return false;
+        }
+        if (!regionBuckets.unhideSlot(primarySlot)) {
+            return false;
+        }
+        long nk = slotNodeKey[primarySlot];
+        if (ArenaTierKeys.isL0Live(nk)) {
+            recordMutationDelta(slotPackedPosLod[primarySlot], primarySlot);
+        } else {
+            recordNoopMutationVersion();
+        }
+        return true;
+    }
     boolean containsKey(VmaRegionArena.SectionKey key) { return slotIndex.getSlot(key.sx(), key.sy(), key.sz()) >= 0; }
     boolean containsSection(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz) >= 0; }
     int findSectionSlot(int sx, int sy, int sz) { return slotIndex.getSlot(sx, sy, sz); }
@@ -225,7 +262,8 @@ final class ArenaResidentTracker {
      * visible by GPU Hi-Z feedback within the last {@code occlusionGraceFrames} frames.
      */
     boolean isGpuOccluded(int primarySlot, long currentFrame, int warmupGraceFrames, int occlusionGraceFrames) {
-        if (!isActive(primarySlot) || slotKind[primarySlot] != KIND_PRIMARY) {
+        if (!isActive(primarySlot) || slotKind[primarySlot] != KIND_PRIMARY
+                || regionBuckets.isSlotHidden(primarySlot)) {
             return false;
         }
         int cur32 = (int) currentFrame;
@@ -334,7 +372,7 @@ final class ArenaResidentTracker {
         for (int i = 0; i < n; i++) {
             int slot = activeSlots[i];
             int genCount = slotGeneralCount[slot];
-            if (genCount <= 0) {
+            if (genCount <= 0 || regionBuckets.isSlotHidden(slot)) {
                 continue;
             }
             if (!includeP0MixedSlots && (slotP0Count[slot] & 0xFFFF) > 0) {
@@ -428,7 +466,8 @@ final class ArenaResidentTracker {
             }
             int slot = activeSlots[i];
             int lod = unpackLod(activePackedPosLod[i]);
-            if (slotStream1Stripped[slot] && slotGeneralCount[slot] == 0 && (lod == 1 || lod == 2)) {
+            if (!regionBuckets.isSlotHidden(slot) && slotStream1Stripped[slot]
+                    && slotGeneralCount[slot] == 0 && (lod == 1 || lod == 2)) {
                 outSlots[count++] = slot;
             }
         }
@@ -467,7 +506,7 @@ final class ArenaResidentTracker {
         long packed = packPosLod(key.sx(), key.sy(), key.sz(), lodLevel);
         int frame32 = (int) frameIndex;
         slotIndex.put(nodeKey, sectionSlot);
-        if (PackedNodeKey.nodeShift(nodeKey) == 0) {
+        if (ArenaTierKeys.isL0Live(nodeKey)) {
             opaqueEmptyIndex.remove(nodeKey);
         }
 
@@ -529,7 +568,7 @@ final class ArenaResidentTracker {
                 maxResidentY = key.sy();
             }
         }
-        if (PackedNodeKey.nodeShift(nodeKey) == 0) {
+        if (ArenaTierKeys.isL0Live(nodeKey)) {
             recordMutationDelta(packed, sectionSlot);
         } else {
             recordNoopMutationVersion();
@@ -579,7 +618,7 @@ final class ArenaResidentTracker {
         clearContinuationEntries(primarySlot);
         clearPrimaryMetadata(primarySlot);
         markYBoundsAfterRemoval(sy);
-        if (removeFromIndex && PackedNodeKey.nodeShift(removedNk) == 0) {
+        if (removeFromIndex && ArenaTierKeys.isL0Live(removedNk)) {
             int emptyMask = opaqueEmptyIndex.getSlot(sx, sy, sz);
             recordMutationDelta(packed, emptyMask == SectionVisibilityBuilder.NONE_VISIBLE
                     ? DELTA_CELL_OPAQUE_EMPTY : DELTA_CELL_AIR);
@@ -925,7 +964,7 @@ final class ArenaResidentTracker {
                 if (cursor == n) {
                     cursor = 0;
                 }
-                if (isNodePinned(nk, pinnedNodeKeys, pinnedCount)) {
+                if (regionBuckets.isSlotHidden(slot) || isNodePinned(nk, pinnedNodeKeys, pinnedCount)) {
                     continue;
                 }
                 int idle = curFrame32 - lastUsed;
@@ -1120,7 +1159,8 @@ final class ArenaResidentTracker {
             boolean outOfFrustumAgeOk = allowOutOfFrustumAgeBypass && incomingLodLevel == 0;
             boolean ageBlocked = !horizonCanYield && !outOfFrustumAgeOk && idle < minIdle32;
             boolean frustumBlocked = !horizonCanYield && inFrustumFn.test(sx, sy, sz);
-            boolean blocked = isNodePinned(activeNodeKeys[i], pinnedNodeKeys, pinnedCount)
+            boolean blocked = regionBuckets.isSlotHidden(slot)
+                    || isNodePinned(activeNodeKeys[i], pinnedNodeKeys, pinnedCount)
                     || (secLod == 0 && incomingLodLevel > 0)
                     || (protectedKey != null && sx == protX && sy == protY && sz == protZ)
                     || ageBlocked
@@ -1206,6 +1246,10 @@ final class ArenaResidentTracker {
                 (sx, sy, sz) -> chebyshevDistFn.applyAsInt(new VmaRegionArena.SectionKey(sx, sy, sz));
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
+            int slot = activeSlots[i];
+            if (regionBuckets.isSlotHidden(slot)) {
+                continue;
+            }
             long packed = activePackedPosLod[i];
             int ox = unpackX(packed);
             int oy = unpackY(packed);
@@ -1214,7 +1258,7 @@ final class ArenaResidentTracker {
             int dist = computeNodeChebyshevDist(activeNodeKeys[i], ox, oy, oz, primDist);
             if (!ArenaEvictionHelper.shouldRetain(
                     inFrustumFn.test(key), dist, maxFrustumDist, outOfFrustumRetentionDist)) {
-                count = appendEvictionSlot(count, activeSlots[i]);
+                count = appendEvictionSlot(count, slot);
             }
         }
         return count;
@@ -1288,6 +1332,10 @@ final class ArenaResidentTracker {
         int curFrame32 = (int) currentFrame;
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
+            int slot = activeSlots[i];
+            if (regionBuckets.isSlotHidden(slot)) {
+                continue;
+            }
             long packed = activePackedPosLod[i];
             long nk = activeNodeKeys[i];
             int ox = unpackX(packed);
@@ -1295,21 +1343,21 @@ final class ArenaResidentTracker {
             int oz = unpackZ(packed);
             int dist = computeNodeChebyshevDist(nk, ox, oy, oz, chebyshevDistFn);
             if (dist > maxFrustumDist) {
-                count = appendEvictionSlot(count, activeSlots[i]);
+                count = appendEvictionSlot(count, slot);
                 continue;
             }
             long idleFrames = Integer.toUnsignedLong(curFrame32 - activeLastUsedFrame[i]);
             boolean inFrustum = inFrustumNodeFn != null && inFrustumNodeFn.test(nk);
             if (unpackLod(packed) == 0 && dist > effectiveMaxLod0Dist
                     && (!inFrustum || idleFrames >= outOfFrustumGraceFrames)) {
-                count = appendEvictionSlot(count, activeSlots[i]);
+                count = appendEvictionSlot(count, slot);
                 continue;
             }
             if (dist <= effectiveRetentionDist) {
                 continue;
             }
             if (!inFrustum && idleFrames >= outOfFrustumGraceFrames) {
-                count = appendEvictionSlot(count, activeSlots[i]);
+                count = appendEvictionSlot(count, slot);
             }
         }
         return count;
@@ -1333,7 +1381,7 @@ final class ArenaResidentTracker {
     int collectChunkColumnSlots(int chunkX, int chunkZ) {
         int count = 0;
         for (int i = 0; i < residentCount; i++) {
-            if (PackedNodeKey.nodeShift(activeNodeKeys[i]) != 0) {
+            if (!ArenaTierKeys.isL0Live(activeNodeKeys[i])) {
                 continue;
             }
             long packed = activePackedPosLod[i];

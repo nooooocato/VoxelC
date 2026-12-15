@@ -376,6 +376,46 @@ final class VclodV5CodecTest {
                     "LOD 4 water surface must match exact 62.8879m parity via word1[16] macroFluidInset");
         }
 
+        // 2b. fine1m (16^3, 1m cells) ocean water at even Y=62 (sy=3, ly=14) MUST preserve exact 62.8879m
+        // elevation (0.0m lift!) across BOTH zero-I/O foldSingleFine1mTo2m AND LOD 1 -> 2 -> 3 -> 4 rollup.
+        {
+            int sy = 3;
+            int ly = 14;
+            float expectedWaterTopY = (sy << 4) + ly + (1.0f - QuadData.FLUID_SURFACE_INSET_METERS);
+            QuadData fineWaterUp = new QuadData(0, ly, 0, 16, 16, QuadDirection.UP, 3, 3, 3, 3, true, 11, true, 1, false, 0);
+            int[] fineQuads = {fineWaterUp.packWord0(), fineWaterUp.packWord1()};
+            int[] finePal = {0xFFFFFFFF, 0x2843D5EE};
+            List<VclodV5Codec.PageNodeEntry> fineLod1 = new java.util.ArrayList<>();
+            for (int cz = 0; cz < 4; cz++) {
+                for (int cx = 0; cx < 4; cx++) {
+                    long nk = PackedNodeKey.fromSection(0, cx, sy, cz);
+                    fineLod1.add(new VclodV5Codec.PageNodeEntry(
+                            nk, (byte) 1, (byte) 0, (byte) 0xF0, SectionVisibilityBuilder.ALL_VISIBLE,
+                            (short) (sy << 4), (short) ((sy << 4) + 15),
+                            fineQuads, new int[0], finePal, new byte[0], true));
+                }
+            }
+            // Path A: zero-I/O foldSingleFine1mPageNodeTo2m (LOD 1 fine1m -> LOD 1 2m)
+            VclodV5Codec.PageNodeEntry folded2m = VclodV5Codec.foldSingleFine1mPageNodeTo2m(fineLod1.get(0));
+            assertFalse(folded2m.fine1m(), "Folded entry must be 2m (fine1m=false)");
+            assertEquals(expectedWaterTopY, maxUpWorldY(folded2m, 1), 1e-4f,
+                    "foldSingleFine1mPageNodeTo2m must NOT lift even-Y fine1m water from 62.8879m to 63.8879m");
+
+            // Path B: direct LOD 1 fine1m -> LOD 2 -> LOD 3 -> LOD 4 rollup
+            List<VclodV5Codec.PageNodeEntry> fineLod2 = VclodV5Codec.rollupLodLevel(fineLod1, 2);
+            assertEquals(1, fineLod2.size());
+            assertEquals(expectedWaterTopY, maxUpWorldY(fineLod2.get(0), 2), 1e-4f,
+                    "LOD 1(fine1m)->2 rollup must NOT lift even-Y water from 62.8879m to 63.8879m");
+            List<VclodV5Codec.PageNodeEntry> fineLod3 = VclodV5Codec.rollupLodLevel(fineLod2, 3);
+            assertEquals(1, fineLod3.size());
+            assertEquals(expectedWaterTopY, maxUpWorldY(fineLod3.get(0), 3), 1e-4f,
+                    "LOD 2->3 rollup of fine1m water must stay at exact 62.8879m");
+            List<VclodV5Codec.PageNodeEntry> fineLod4 = VclodV5Codec.rollupLodLevel(fineLod3, 4);
+            assertEquals(1, fineLod4.size());
+            assertEquals(expectedWaterTopY, maxUpWorldY(fineLod4.get(0), 4), 1e-4f,
+                    "LOD 3->4 rollup of fine1m water must stay at exact 62.8879m");
+        }
+
         // 3. Mixed shoreline inside same 4 m LOD 2 cell: higher solid grass (Y=63, top=64.0) next to water (Y=62, top=62.8879)
         // must keep solid elevation (64.0 m) without fluidInset contamination.
         VclodV5Codec.PageNodeEntry[] mixed = new VclodV5Codec.PageNodeEntry[8];

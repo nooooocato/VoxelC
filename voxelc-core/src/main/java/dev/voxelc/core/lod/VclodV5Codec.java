@@ -1807,7 +1807,8 @@ public final class VclodV5Codec {
             int groupFluidFallbackMat, long topNeighborBottomMask64, RollupScratch scratch) {
         int totalCells = gridDim * gridDim * gridDim;
         MacroCellAggregator.MacroCellGridSoa grid = scratch.childGrid;
-        grid.reset(childLod, gridDim, 1 << childLod);
+        int cellDim = (gridDim == 16 && child.fine1m()) ? 1 : (1 << childLod);
+        grid.reset(childLod, gridDim, cellDim);
         Arrays.fill(scratch.fromSidecar, 0, totalCells, false);
         Arrays.fill(scratch.quadBestDrop, 0, totalCells, Integer.MAX_VALUE);
         Arrays.fill(scratch.quadAuthTop, 0, totalCells, false);
@@ -1894,13 +1895,19 @@ public final class VclodV5Codec {
                     ? Math.min(gridDim, ((cz0 + spanZ - 1) >>> 1) + 1)
                     : Math.min(gridDim, cz0 + spanZ);
             for (int cy = qMinY; cy < maxY; cy++) {
+                int effTopDrop4 = topDrop4;
+                if (downscaleFine1mTo8) {
+                    int topCell1m = Math.min(cy0 + spanY - 1, (cy << 1) + 1);
+                    int lowerHalfOffset = ((topCell1m & 1) == 0) ? 8 : 0;
+                    effTopDrop4 = Math.min(15, lowerHalfOffset + (topDrop4 >>> 1));
+                }
                 for (int cz = qMinZ; cz < maxZ; cz++) {
                     for (int cx = qMinX; cx < maxX; cx++) {
                         int idx = grid.index(cx, cy, cz);
                         boolean cellIsFluid = isFluidMat || (scratch.fromSidecar[idx] && grid.isFluid(idx)
                                 && biomeTint && argbWaterLike(argb) && !floraSplat);
                         stampHydratedQuadCell(grid, scratch, idx, dir, matId, argb,
-                                biomeTint, floraSplat, cellIsFluid, isFluidInset, topDrop4, porosityAo, emit, skyVis);
+                                biomeTint, floraSplat, cellIsFluid, isFluidInset, effTopDrop4, porosityAo, emit, skyVis);
                     }
                 }
             }

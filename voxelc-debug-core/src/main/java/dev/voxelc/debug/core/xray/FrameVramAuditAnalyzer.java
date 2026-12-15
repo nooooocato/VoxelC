@@ -79,7 +79,8 @@ public final class FrameVramAuditAnalyzer {
             List<ColumnAuditInfo> columns,
             int maxAllowedLod,
             float[] lodRingRadiiBlocks,
-            boolean strict360Eviction
+            boolean strict360Eviction,
+            boolean[] dormantHiddenSlots
     ) {
         /** Backwards-compatible 8-arg constructor without LOD policy ceiling, ring radii, or strict360 checks. */
         public AuditInput(
@@ -91,7 +92,7 @@ public final class FrameVramAuditAnalyzer {
                 double r0XzBlocks,
                 int activeMaxSlots,
                 List<ColumnAuditInfo> columns) {
-            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns, -1, null, false);
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns, -1, null, false, null);
         }
 
         /** Backwards-compatible 10-arg constructor with default {@code strict360Eviction = false}. */
@@ -107,13 +108,31 @@ public final class FrameVramAuditAnalyzer {
                 int maxAllowedLod,
                 float[] lodRingRadiiBlocks) {
             this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
-                    maxAllowedLod, lodRingRadiiBlocks, false);
+                    maxAllowedLod, lodRingRadiiBlocks, false, null);
+        }
+
+        /** Backwards-compatible 11-arg constructor with default {@code dormantHiddenSlots = null}. */
+        public AuditInput(
+                CaptureSnapshot snapshot,
+                double camX,
+                double camY,
+                double camZ,
+                int vanillaRdChunks,
+                double r0XzBlocks,
+                int activeMaxSlots,
+                List<ColumnAuditInfo> columns,
+                int maxAllowedLod,
+                float[] lodRingRadiiBlocks,
+                boolean strict360Eviction) {
+            this(snapshot, camX, camY, camZ, vanillaRdChunks, r0XzBlocks, activeMaxSlots, columns,
+                    maxAllowedLod, lodRingRadiiBlocks, strict360Eviction, null);
         }
 
         public AuditInput {
             Objects.requireNonNull(snapshot, "snapshot");
             columns = columns != null ? List.copyOf(columns) : List.of();
             lodRingRadiiBlocks = lodRingRadiiBlocks != null ? lodRingRadiiBlocks.clone() : null;
+            dormantHiddenSlots = dormantHiddenSlots != null ? dormantHiddenSlots.clone() : null;
         }
     }
 
@@ -267,9 +286,11 @@ public final class FrameVramAuditAnalyzer {
         int[] slotSy = new int[slotCap];
         int[] slotSz = new int[slotCap];
         byte[] slotLod = new byte[slotCap];
+        byte[] slotNodeShift = new byte[slotCap];
         boolean[] slotUniformLight = new boolean[slotCap];
         int[] slotUniformLightByte = new int[slotCap];
         boolean[] slotHasTranslucent = new boolean[slotCap];
+        boolean[] dormantHidden = input.dormantHiddenSlots();
 
         int activeSlotsInVram = 0;
         int vramTranslucentSections = 0;
@@ -280,6 +301,9 @@ public final class FrameVramAuditAnalyzer {
         if (metasBytes != null && metaSlotCount > 0) {
             ByteBuffer mb = ByteBuffer.wrap(metasBytes).order(ByteOrder.LITTLE_ENDIAN);
             for (int s = 0; s < metaSlotCount; s++) {
+                if (dormantHidden != null && s < dormantHidden.length && dormantHidden[s]) {
+                    continue;
+                }
                 SectionMetaLayout.SectionMeta sm = SectionMetaLayout.readFrom(mb, s * SectionMetaLayout.BYTE_SIZE);
                 int flags = sm.lodAndFlags();
                 if ((flags & SectionMetaLayout.FLAG_ACTIVE) == 0) {
@@ -294,7 +318,9 @@ public final class FrameVramAuditAnalyzer {
                 slotSy[s] = sm.sectionY();
                 slotSz[s] = sm.sectionZ();
                 int lod = SectionMetaLayout.unpackLod(flags);
+                int shift = SectionMetaLayout.unpackNodeShift(flags);
                 slotLod[s] = (byte) lod;
+                slotNodeShift[s] = (byte) shift;
                 slotUniformLight[s] = (flags & SectionMetaLayout.FLAG_UNIFORM_LIGHT) != 0;
                 slotUniformLightByte[s] = sm.uniformLightAndReserved() & 0xFF;
                 slotHasTranslucent[s] = (flags & SectionMetaLayout.FLAG_HAS_TRANSLUCENT) != 0;
@@ -306,9 +332,15 @@ public final class FrameVramAuditAnalyzer {
                 if (prevSlot == null || lod < (slotLod[prevSlot] & 0xFF)) {
                     sectionToSlot.put(secKey, s);
                 }
-                long colKey = PackedNodeKey.columnKey(0, sm.sectionX(), sm.sectionZ());
-                colMaxSy.merge(colKey, sm.sectionY(), Math::max);
-                colMinLod.merge(colKey, lod, Math::min);
+                int span = 1 << shift;
+                int topSy = sm.sectionY() + span - 1;
+                for (int dz = 0; dz < span; dz++) {
+                    for (int dx = 0; dx < span; dx++) {
+                        long colKey = PackedNodeKey.columnKey(0, sm.sectionX() + dx, sm.sectionZ() + dz);
+                        colMaxSy.merge(colKey, topSy, Math::max);
+                        colMinLod.merge(colKey, lod, Math::min);
+                    }
+                }
             }
         }
 
@@ -520,7 +552,7 @@ public final class FrameVramAuditAnalyzer {
         int insideRdEvictedSections = countInsideRdEvictedSections(
                 input.columns(), camCx, camCz, insideRdMaxCheb);
         LodIntegritySummary lodIntegrity = LodIntegrityAuditor.audit(
-                slotCap, slotActive, slotSx, slotSy, slotSz, slotLod,
+                slotCap, slotActive, slotSx, slotSy, slotSz, slotLod, slotNodeShift,
                 slotUniformLight, slotUniformLightByte, submittedSlot, occludedSlot,
                 renderedPixels, sumLuma, firstHitX, firstHitY,
                 input.camX(), input.camY(), input.camZ(), camCx, camCz,

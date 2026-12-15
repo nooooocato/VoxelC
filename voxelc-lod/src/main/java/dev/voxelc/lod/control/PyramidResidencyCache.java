@@ -102,7 +102,7 @@ public final class PyramidResidencyCache {
         final int lodLevel;
         final int nodeShift;
         final boolean fine1m;
-        final boolean derivedChild;
+        boolean derivedChild;
         final long parentTieredKey;
         NodeResidencyState state;
         boolean zoomBoosted;
@@ -236,6 +236,34 @@ public final class PyramidResidencyCache {
         return !quarantineExpiryByTieredKey.isEmpty() && quarantineExpiryByTieredKey.containsKey(tieredNodeKey);
     }
 
+    /** Returns {@code true} iff any currently resident node overlaps the 3D bounds of {@code canonicalKey}. */
+    boolean hasAnyResidentInBounds(long canonicalKey) {
+        if (denseEntries.isEmpty()) {
+            return false;
+        }
+        long stripped = PackedNodeKey.stripTier(canonicalKey);
+        int x0 = PackedNodeKey.originSectionX(stripped);
+        int y0 = PackedNodeKey.originSectionY(stripped);
+        int z0 = PackedNodeKey.originSectionZ(stripped);
+        int ext = PackedNodeKey.extentSections(stripped);
+        int x1 = x0 + ext;
+        int y1 = y0 + ext;
+        int z1 = z0 + ext;
+        for (int i = 0, n = denseEntries.size(); i < n; i++) {
+            NodeEntry e = denseEntries.get(i);
+            int ex0 = PackedNodeKey.originSectionX(e.canonicalKey);
+            int ey0 = PackedNodeKey.originSectionY(e.canonicalKey);
+            int ez0 = PackedNodeKey.originSectionZ(e.canonicalKey);
+            int eExt = PackedNodeKey.extentSections(e.canonicalKey);
+            if (ex0 < x1 && ex0 + eExt > x0
+                    && ey0 < y1 && ey0 + eExt > y0
+                    && ez0 < z1 && ez0 + eExt > z0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Returns {@code true} iff {@code tieredNodeKey} is currently resident ({@code ACTIVE} or {@code DORMANT_HIDDEN}). */
     public boolean isResident(long tieredNodeKey) {
         return getEntry(tieredNodeKey) != null;
@@ -280,6 +308,10 @@ public final class PyramidResidencyCache {
         if (existing != null) {
             existing.estimatedVoxelQuads = ticket.estimatedVoxelQuads();
             existing.estimatedGeneralQuads = ticket.estimatedGeneralQuads();
+            if (existing.derivedChild && !ticket.derivedChild()) {
+                existing.derivedChild = false;
+                derivedCount = Math.max(0, derivedCount - 1);
+            }
             // COW halo re-bake / in-place replacement preserves visibility state governed by unhideKeys/hideKeys.
             if (!ticket.replacesExistingSlot()) {
                 setEntryState(existing, initialState, hiddenByL0);

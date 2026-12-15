@@ -99,7 +99,8 @@ public final class ClientFrameVramAuditService {
                     new FrameVramAuditAnalyzer.AuditInput(
                             snap, meta.camX(), meta.camY(), meta.camZ(),
                             meta.vanillaRdChunks(), meta.r0XzBlocks(), maxSlots, meta.columns(),
-                            meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360)))
+                            meta.maxAllowedLod(), meta.lodRingRadiiBlocks(), strict360,
+                            meta.dormantHiddenSlots())))
                     .thenCompose(report -> runOnRenderThreadAsync(() -> formatJson(report, buildDefectDetails(report))));
         }).exceptionally(ex -> errorJson("FRAME_AUDIT_FAILED", unwrapMessage(ex)));
     }
@@ -113,6 +114,7 @@ public final class ClientFrameVramAuditService {
             int activeMaxSlots,
             int maxAllowedLod,
             float[] lodRingRadiiBlocks,
+            boolean[] dormantHiddenSlots,
             List<FrameVramAuditAnalyzer.ColumnAuditInfo> columns
     ) {
     }
@@ -125,9 +127,17 @@ public final class ClientFrameVramAuditService {
         }
         double r0Xz = rdChunks * 16.0 + 16.0;
         int maxSlots = Math.max(1, framePipeline.gpuSession().maxResidentSections());
-        int maxAllowedLod = framePipeline.gpuSession().activeMaxLod();
+        int cappedSlots = Math.clamp(maxSlots, 1, PrimId.MAX_CLIPMAP_RESIDENT_SECTIONS);
+        boolean[] dormantHiddenSlots = new boolean[cappedSlots];
+        var gpuSession = framePipeline.gpuSession();
+        for (int s = 0; s < cappedSlots; s++) {
+            if (gpuSession.isSlotHidden(s)) {
+                dormantHiddenSlots[s] = true;
+            }
+        }
+        int maxAllowedLod = gpuSession.activeMaxLod();
         float[] ringRadii = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
-        framePipeline.gpuSession().copyBaselineRingRadiiBlocks(ringRadii);
+        gpuSession.copyBaselineRingRadiiBlocks(ringRadii);
         var residency = framePipeline.streamDriver().scheduler().residency();
         List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = new ArrayList<>();
 
@@ -184,7 +194,7 @@ public final class ClientFrameVramAuditService {
         }
         return new WorldAuditMeta(
                 cam.camPosX(), cam.camPosY(), cam.camPosZ(), rdChunks, r0Xz,
-                maxSlots, maxAllowedLod, ringRadii, cols);
+                maxSlots, maxAllowedLod, ringRadii, dormantHiddenSlots, cols);
     }
 
     private List<String> buildDefectDetails(FrameVramAuditAnalyzer.AuditReport report) {

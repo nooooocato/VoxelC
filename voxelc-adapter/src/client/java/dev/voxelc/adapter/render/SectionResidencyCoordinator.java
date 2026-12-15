@@ -10,6 +10,7 @@ import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.arena.ArenaTierKeys;
 import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
@@ -144,6 +145,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     SectionMetaLayout.SectionMeta sectionMetaAtSlot(int ownerSlot) {
         return arena != null ? arena.sectionMetaAtSlot(ownerSlot) : null;
+    }
+
+    boolean isSlotHidden(int ownerSlot) {
+        return arena != null && arena.isSlotHidden(ownerSlot);
     }
 
     void forEachActivePrimarySlot(IntConsumer consumer) {
@@ -426,8 +431,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int camSecX = Math.floorDiv((int) Math.floor(camX), 16);
         int camSecZ = Math.floorDiv((int) Math.floor(camZ), 16);
         boolean teleported = lastRetentionCamSecX == Integer.MIN_VALUE
-                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 4;
-        if (!teleported && (frameIndex % 30L) != 0L) {
+                || Math.max(Math.abs(camSecX - lastRetentionCamSecX), Math.abs(camSecZ - lastRetentionCamSecZ)) >= 2;
+        if (!teleported && (frameIndex % 10L) != 0L) {
             return;
         }
         lastRetentionCamSecX = camSecX;
@@ -447,8 +452,9 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
                 maxLod0Dist,
                 frameIndex,
                 VmaRegionArena.HOT_SECTION_PROTECTION_FRAMES,
-                nk -> frustumPlanes != null && SectionFrustumCuller.intersectsNode(
-                        frustumPlanes, nk, camX, camY, camZ),
+                nk -> !ArenaTierKeys.isL0Live(nk)
+                        && frustumPlanes != null
+                        && SectionFrustumCuller.intersectsNode(frustumPlanes, nk, camX, camY, camZ),
                 (sx, sy, sz) -> Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)));
         if (evicted > 0) {
             allocatedQuadSlots = arena.allocatedVoxelQuadSlots();

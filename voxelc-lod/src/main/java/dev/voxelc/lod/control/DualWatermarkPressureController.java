@@ -35,7 +35,7 @@ public final class DualWatermarkPressureController {
     /** Standard GPU deferred-free quarantine depth ({@code N+3} frames). */
     public static final int DEFAULT_QUARANTINE_FRAMES = 3;
     /** Default ceiling on net-new slot admissions per frame. */
-    public static final int DEFAULT_MAX_NEW_ADMISSIONS_PER_FRAME = 64;
+    public static final int DEFAULT_MAX_NEW_ADMISSIONS_PER_FRAME = 256;
     /** Default ceiling on coarsen operations per frame. */
     public static final int DEFAULT_MAX_COARSEN_OPS_PER_FRAME = 64;
     /** Minimum {@code T_compile} floor in milliseconds preventing division blowup on cache hits. */

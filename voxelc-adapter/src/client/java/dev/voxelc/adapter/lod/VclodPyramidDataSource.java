@@ -99,7 +99,8 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
     @Override
     public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) {
         long canonical = PackedNodeKey.stripTier(canonicalParentKey);
-        return findSuperNodeEntry(canonical, false);
+        VclodV5Codec.PageNodeEntry exact = findSuperNodeEntry(canonical, false);
+        return exact != null ? exact : findNearestCachedAncestorEntry(canonical);
     }
 
     @Override
@@ -112,7 +113,11 @@ public final class VclodPyramidDataSource implements PyramidDataSource {
             int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
             int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
             if (!diskCache.isRegionLoadedInRam(rx, rz)) {
-                return diskCache.hasPersistedRegion(rx, rz) || diskCache.hasLod1RegionData(rx, rz);
+                if (diskCache.hasPersistedRegion(rx, rz)) {
+                    diskCache.requestAsyncLod1RegionLoad(rx, rz);
+                    return true;
+                }
+                return diskCache.hasLod1RegionData(rx, rz);
             }
             VclodCodec.RegionEntry entry = diskCache.findSectionInRam(canonical, (byte) 1);
             return entry != null && hasRenderableQuads(entry);

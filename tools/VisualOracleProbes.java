@@ -715,13 +715,13 @@ final class VisualOracleProbes {
             columnsSampled = baseline.size();
             for (int i = 0; i < transitions; i++) {
                 boolean sprint = (i % 2) == 0;
-                double fov = sprint ? 80.5 : 70.0;
                 double fovModifier = sprint ? 1.15 : 1.0;
+                // Keep player baseline FOV option constant at 70.0° and toggle ONLY sprint fovModifier (70.0° <-> 80.5° live).
                 String poseBody = String.format(Locale.ROOT,
                         "{\"x\":0.5,\"y\":135.0,\"z\":0.5,\"yaw\":15.0,\"pitch\":12.0,"
-                                + "\"fov\":%.1f,\"fovModifier\":%.2f,\"timeOfDay\":6000,"
+                                + "\"fov\":70.0,\"fovModifier\":%.2f,\"timeOfDay\":6000,"
                                 + "\"weather\":\"clear\",\"tickFreeze\":true}",
-                        fov, fovModifier);
+                        fovModifier);
                 VoxelCDebugCli.post(http, port, "/api/automation/pose", poseBody, 30);
                 Thread.sleep(100L);
                 Map<Long, String> current = fetchLodMapColumnStates(http, port);
@@ -816,7 +816,7 @@ final class VisualOracleProbes {
         waitUntilMacroLoaded(http, port, 640, r0Xz > 300.0 ? 330 : 345, liveW, liveH, 12_000L);
 
         List<int[]> waterCoords = new ArrayList<>();
-        for (int py : new int[]{530, 465, 420, 390, 360, 345, 336, 330}) {
+        for (int py : new int[]{620, 560, 530, 485, 465, 420, 390, 360, 345, 336, 330}) {
             waterCoords.add(new int[]{640, py});
         }
         List<float[]> waterL0Rgbs = new ArrayList<>();
@@ -827,11 +827,16 @@ final class VisualOracleProbes {
             }
             int lod = VoxelCDebugCli.extractInt(xr, "clipmapLod", -1);
             int tintType = VoxelCDebugCli.extractInt(xr, "tintType", -1);
+            double gpuY = CliSupport.extractDouble(xr, "worldY", Double.NaN);
             float[] rgb = extractStageColor(xr, "4_after_translucent");
             if (rgb == null) {
                 continue;
             }
-            if (lod == 0 && (xr.contains("minecraft:water") || tintType == 4)) {
+            float[] opqRgb = extractStageColor(xr, "2_after_blit_opaque");
+            boolean translucentWaterComposite = opqRgb != null
+                    && (Math.abs(rgb[0] - opqRgb[0]) + Math.abs(rgb[1] - opqRgb[1]) + Math.abs(rgb[2] - opqRgb[2])) > 0.03f
+                    && Double.isFinite(gpuY) && gpuY <= 63.0;
+            if (lod == 0 && (xr.contains("minecraft:water") || tintType == 4 || translucentWaterComposite)) {
                 waterL0Rgbs.add(rgb);
             } else if (lod == 1 && tintType == 4) {
                 waterL1Rgbs.add(rgb);

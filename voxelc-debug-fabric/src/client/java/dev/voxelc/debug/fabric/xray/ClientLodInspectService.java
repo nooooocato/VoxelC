@@ -376,6 +376,9 @@ public final class ClientLodInspectService {
         private static Map<Long, List<VramSectionEntry>> buildVramColumnIndex(GpuRenderSession session) {
             Map<Long, List<VramSectionEntry>> index = new LinkedHashMap<>();
             session.forEachActivePrimarySlot(slot -> {
+                if (session.isSlotHidden(slot)) {
+                    return;
+                }
                 VmaRegionArena.ResidentSection rs = session.residentSectionAtSlot(slot);
                 SectionMetaLayout.SectionMeta meta = session.sectionMetaAtSlot(slot);
                 if (rs == null || meta == null) {
@@ -435,6 +438,9 @@ public final class ClientLodInspectService {
             }
             List<VramSectionEntry> found = new ArrayList<>();
             gpuSession.forEachActivePrimarySlot(slot -> {
+                if (gpuSession.isSlotHidden(slot)) {
+                    return;
+                }
                 VmaRegionArena.ResidentSection rs = gpuSession.residentSectionAtSlot(slot);
                 SectionMetaLayout.SectionMeta meta = gpuSession.sectionMetaAtSlot(slot);
                 if (rs == null || meta == null) {

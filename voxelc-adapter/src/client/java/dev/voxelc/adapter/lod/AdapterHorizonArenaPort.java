@@ -99,6 +99,9 @@ public final class AdapterHorizonArenaPort implements HorizonArenaPort {
         for (UploadTicket ticket : delta.uploads()) {
             SectionUploadPayload payload = buildPayloadForTicket(targetArena, ticket, delta.frameIndex());
             if (payload == null) {
+                if (!ticket.derivedChild() && !ticket.replacesExistingSlot()) {
+                    failedCap++;
+                }
                 continue;
             }
             if (targetArena.uploadSection(payload) != null) {

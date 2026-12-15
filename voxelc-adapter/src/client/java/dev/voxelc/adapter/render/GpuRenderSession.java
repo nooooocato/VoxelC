@@ -236,6 +236,11 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.sectionMetaAtSlot(ownerSlot);
     }
 
+    /** Returns {@code true} iff {@code ownerSlot} is a dormant hidden nested parent excluded from {@code uSectionOrder}. */
+    public boolean isSlotHidden(int ownerSlot) {
+        return sectionResidency.isSlotHidden(ownerSlot);
+    }
+
     /** Iterates active primary VRAM section slots for read-only diagnostics. */
     public void forEachActivePrimarySlot(IntConsumer consumer) {
         sectionResidency.forEachActivePrimarySlot(consumer);

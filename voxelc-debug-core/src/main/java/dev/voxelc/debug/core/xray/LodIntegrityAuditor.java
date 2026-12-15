@@ -23,6 +23,8 @@ import java.util.Map;
 final class LodIntegrityAuditor {
 
     private static final float RING_HYSTERESIS_MARGIN_BLOCKS = LodParameterSolver.HYSTERESIS_BLOCKS + 16.0f;
+    /** Matches {@code LodDesiredField} concave {@code (delta_xz, delta_y)} refinement reach ceiling ({@code +25%}). */
+    private static final double MAX_CONCAVE_DELTA_GAIN = 1.25;
     private static final int MAX_SAMPLES = 16;
 
     private LodIntegrityAuditor() {
@@ -35,6 +37,7 @@ final class LodIntegrityAuditor {
             int[] slotSy,
             int[] slotSz,
             byte[] slotLod,
+            byte[] slotNodeShift,
             boolean[] slotUniformLight,
             int[] slotUniformLightByte,
             boolean[] submittedSlot,
@@ -72,6 +75,7 @@ final class LodIntegrityAuditor {
             int sy = slotSy[s];
             int sz = slotSz[s];
             int lod = slotLod[s] & 0xFF;
+            int shift = slotNodeShift != null && s < slotNodeShift.length ? (slotNodeShift[s] & 0xFF) : 0;
             int cheb = Math.max(Math.abs(sx - camCx), Math.abs(sz - camCz));
             int px = renderedPixels[s];
             boolean flagged = false;
@@ -95,7 +99,7 @@ final class LodIntegrityAuditor {
                 colSampleSlot.putIfAbsent(colKey, s);
 
                 if (lodRingRadiiBlocks != null && lodRingRadiiBlocks.length >= 2
-                        && isRingMismatch(sx, sy, sz, lod, camX, camY, camZ, maxAllowedLod, lodRingRadiiBlocks)) {
+                        && isRingMismatch(sx, sy, sz, lod, shift, camX, camY, camZ, maxAllowedLod, lodRingRadiiBlocks)) {
                     ringMismatchSlots++;
                     flagged = true;
                 }
@@ -148,7 +152,7 @@ final class LodIntegrityAuditor {
     }
 
     private static boolean isRingMismatch(
-            int sx, int sy, int sz, int actualLod,
+            int sx, int sy, int sz, int actualLod, int nodeShift,
             double camX, double camY, double camZ,
             int maxAllowedLod, float[] ringRadii) {
         int capLod = maxAllowedLod >= 0
@@ -157,11 +161,16 @@ final class LodIntegrityAuditor {
         if (actualLod <= 0 || actualLod > capLod) {
             return false;
         }
-        double dx = (sx * 16.0 + 8.0) - camX;
-        double dz = (sz * 16.0 + 8.0) - camZ;
-        // Match ClipmapLodManager.selectLodWithHysteresis 2D XZ cylindrical ring selection so high-altitude
-        // flight (Y=400) does not falsely flag valid LOD 1 ground columns beneath the camera as ring mismatches.
-        double ringDist = Math.hypot(dx, dz);
+        double extent = 16.0 * (1 << Math.clamp(nodeShift, 0, 4));
+        double minX = sx * 16.0;
+        double minZ = sz * 16.0;
+        double maxX = minX + extent;
+        double maxZ = minZ + extent;
+        double nearDx = camX < minX ? (minX - camX) : (camX > maxX ? (camX - maxX) : 0.0);
+        double nearDz = camZ < minZ ? (minZ - camZ) : (camZ > maxZ ? (camZ - maxZ) : 0.0);
+        // Match LodDesiredField nearest-box 2D XZ cylindrical ring distance so super-nodes & high-altitude
+        // flight (Y=400) never trigger false ring mismatches on valid nested-monotone tiles.
+        double ringDist = Math.hypot(nearDx, nearDz);
 
         // If actualLod >= 2, its inner boundary is ringRadii[actualLod - 1].
         // Being strictly inside (innerRadius - margin) proves it failed to upgrade when flying closer.
@@ -171,10 +180,10 @@ final class LodIntegrityAuditor {
                 return true;
             }
         }
-        // If a coarser allowed LOD exists above actualLod, its outer boundary is ringRadii[actualLod].
-        // Being strictly beyond (outerRadius + margin) proves it failed to downgrade when flying farther.
+        // If a coarser allowed LOD exists above actualLod, its outer boundary is ringRadii[actualLod]
+        // (extended up to 1.25x for LodDesiredField's concave (delta_xz, delta_y) cliff refinement reach).
         if (actualLod < capLod && actualLod < ringRadii.length) {
-            double outerBound = ringRadii[actualLod] + RING_HYSTERESIS_MARGIN_BLOCKS;
+            double outerBound = ringRadii[actualLod] * MAX_CONCAVE_DELTA_GAIN + RING_HYSTERESIS_MARGIN_BLOCKS;
             if (ringDist > outerBound) {
                 return true;
             }

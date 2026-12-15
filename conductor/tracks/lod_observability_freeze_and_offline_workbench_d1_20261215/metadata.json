@@ -1,0 +1,14 @@
+{
+  "track_id": "lod_observability_freeze_and_offline_workbench_d1_20261215",
+  "type": "infra",
+  "status": "new",
+  "governing_decisions": [
+    "DEC-20261207-01",
+    "DEC-20261210-01",
+    "DEC-20261210-02",
+    "DEC-20261215-01"
+  ],
+  "created_at": "2026-12-15T17:02:00+08:00",
+  "updated_at": "2026-12-15T17:02:00+08:00",
+  "description": "Track D1 ([DEC-20261207-01], [DEC-20261210-01], [DEC-20261210-02], [DEC-20261215-01]): Dev-only LOD Observability, Streaming Freeze & Offline Workbench built while Track U3.1 Phase 6 is explicitly paused for tool-assisted polish and joint sign-off. Delivers orthogonal 5-bit LOD / fine1m / Stream-0/1 RenderDebugFilter (+0 production VGPR) and GEOMETRY_LOD fine1m tint, StreamingFreezeState + player-anchored detached InspectionFreeCamController + dev hotkeys, live 4-layer Vanilla/VRAM/RAM/Disk/Quadtree inspection (/api/inspect/pixel lodContext + SKY ray diagnosis, /api/inspect/column, /api/inspect/lod-map), shared pure-Java offline .vclod5/pyramid_v5 VclodPackReader & VclodOfflineAnalyzer + CLI (vclod-inspect), dual-mode Web Inspector LOD Workbench (live + standalone inspector-server), and E2A closed-loop offline audit gates + frozen close-up pairwise LOD seam probes while keeping release voxelc.jar strictly 0 B debug overhead."
+}

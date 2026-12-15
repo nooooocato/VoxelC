@@ -946,4 +946,190 @@ final class VclodV5CodecTest {
         }
         assertTrue(sawInsetTop, "Rolled deep-ocean LOD 2 node must emit UP surface quad");
     }
+
+    @Test
+    void lod2ToLod3AndLod4RollupPreservesSolidMountainInteriorWithoutSkyHoles() {
+        // Build a 16x16 chunk (256m) solid mountain dome from sy=0..3 so LOD 2 has culled interior rock cells
+        // (no quads in the core, only outer surface shell quads) and nodeFullOpaque8 != 0xFF on the sloped top.
+        List<VclodV5Codec.PageNodeEntry> lod1Nodes = new ArrayList<>();
+        int[] pal = {0xFFFFFFFF, 0xFF79C05A};
+        for (int sy = 0; sy < 4; sy++) {
+            for (int sz = 0; sz < 8; sz++) {
+                for (int sx = 0; sx < 8; sx++) {
+                    if (sy < 3) {
+                        // Solid buried 0xFF rock stratum with 0 quads (exact production representation).
+                        lod1Nodes.add(new VclodV5Codec.PageNodeEntry(
+                                PackedNodeKey.fromSection(0, sx, sy, sz), (byte) 1, (byte) 0xFF, (byte) 0,
+                                (short) 0, (short) (sy << 4), (short) ((sy << 4) + 15),
+                                new int[0], new int[0], pal, new byte[0]));
+                    } else {
+                        // Sloped mountain top at sy=3: height varies smoothly across x,z from 1..7 cells (2m..14m).
+                        MacroCellAggregator.MacroCellGridSoa grid = new MacroCellAggregator.MacroCellGridSoa(512);
+                        grid.reset(1, 8, 2);
+                        for (int cz = 0; cz < 8; cz++) {
+                            for (int cx = 0; cx < 8; cx++) {
+                                int wx = sx * 8 + cx;
+                                int wz = sz * 8 + cz;
+                                int maxCy = Math.clamp(2 + ((wx + wz) % 6), 1, 7);
+                                for (int cy = 0; cy <= maxCy; cy++) {
+                                    int idx = grid.index(cx, cy, cz);
+                                    grid.setUniformMats(idx, 12, 12, 0);
+                                    grid.setCellMetrics(idx,
+                                            MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_TERRAIN_SOLID,
+                                            0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 3, 0, 0, 0,
+                                            1.0f, 1.0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f);
+                                }
+                            }
+                        }
+                        MacroVoxelDownsampler.DownsampledSection sec =
+                                MacroSectionMesher.emitMacroSectionSoa(1, grid, null, null, null, 0xFF79C05A, 0xFF59AE30, false);
+                        byte[] sc = VolumetricSidecar.extractFromLod1Grid(grid, sec.quadCount() > 0, false);
+                        lod1Nodes.add(new VclodV5Codec.PageNodeEntry(
+                                PackedNodeKey.fromSection(0, sx, sy, sz), (byte) 1, (byte) 0, (byte) 0xF0,
+                                sec.visibilityMask(), (short) (sy << 4), (short) ((sy << 4) + 15),
+                                sec.packedVoxelQuads(), new int[0],
+                                Arrays.copyOf(sec.biomePalette(), sec.biomePaletteCount()), sc));
+                    }
+                }
+            }
+        }
+        List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(lod1Nodes, 2);
+        assertFalse(lod2.isEmpty());
+        for (VclodV5Codec.PageNodeEntry n2 : lod2) {
+            if (n2.packedVoxelQuads().length > 0) {
+                assertTrue((n2.volumetricSidecar()[0] & VolumetricSidecar.FLAG_EXACT_GRID16) != 0,
+                        "LOD 2 in-RAM sidecar must carry exact 16^3 occupancy for lossless LOD 3 rollup");
+            }
+        }
+        List<VclodV5Codec.PageNodeEntry> lod3 = VclodV5Codec.rollupLodLevel(lod2, 3);
+        assertEquals(1, lod3.size());
+        VclodV5Codec.PageNodeEntry n3 = lod3.getFirst();
+        // Every single (x, z) column in the 16x16 LOD 3 footprint (8x8 chunks) must have an UP top quad (0 sky holes!)
+        boolean[][] coveredLod3 = new boolean[16][16];
+        int interiorDownFacingHoles = 0;
+        for (int i = 0; i + 1 < n3.packedVoxelQuads().length; i += 2) {
+            QuadData q = QuadData.unpack(n3.packedVoxelQuads()[i], n3.packedVoxelQuads()[i + 1]);
+            if (q.direction() == QuadDirection.UP) {
+                for (int dz = 0; dz < q.height(); dz++) {
+                    for (int dx = 0; dx < q.width(); dx++) {
+                        coveredLod3[q.z() + dz][q.x() + dx] = true;
+                    }
+                }
+            } else if (q.direction() == QuadDirection.DOWN && q.y() > 0) {
+                interiorDownFacingHoles++;
+            }
+        }
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                assertTrue(coveredLod3[z][x], "LOD 3 sloped mountain must have zero sky holes at (" + x + "," + z + ")");
+            }
+        }
+        assertEquals(0, interiorDownFacingHoles,
+                "Solid mountain core rolled to LOD 3 must have zero hollow underside/eggshell faces (y > 0 DOWN quads)");
+
+        List<VclodV5Codec.PageNodeEntry> lod4 = VclodV5Codec.rollupLodLevel(lod3, 4);
+        assertEquals(1, lod4.size());
+        VclodV5Codec.PageNodeEntry n4 = lod4.getFirst();
+        boolean[][] coveredLod4 = new boolean[8][8];
+        for (int i = 0; i + 1 < n4.packedVoxelQuads().length; i += 2) {
+            QuadData q = QuadData.unpack(n4.packedVoxelQuads()[i], n4.packedVoxelQuads()[i + 1]);
+            if (q.direction() == QuadDirection.UP) {
+                for (int dz = 0; dz < q.height(); dz++) {
+                    for (int dx = 0; dx < q.width(); dx++) {
+                        if (q.x() + dx < 8 && q.z() + dz < 8) {
+                            coveredLod4[q.z() + dz][q.x() + dx] = true;
+                        }
+                    }
+                }
+            }
+        }
+        for (int z = 0; z < 8; z++) {
+            for (int x = 0; x < 8; x++) {
+                assertTrue(coveredLod4[z][x], "LOD 4 rolled mountain must have zero sky holes at (" + x + "," + z + ")");
+            }
+        }
+    }
+
+    @Test
+    void lod2WaterRollupIgnoresGrassPal1AndPrefersExposedSurfaceWaterAndPreservesShorelineElevation() {
+        // Case A: L2 water psoriasis regression.
+        // pal[1] is bright grass green (#79C05A) while real surface water uses pal[2] (encoded deep blue, seabedHue2=1).
+        int grassGreen = 0xFF79C05A;
+        int deepWaterArgb = 0xF43F76E4;
+        int[] pal = {0xFFFFFFFF, grassGreen, deepWaterArgb};
+        QuadData surfaceWater = new QuadData(
+                0, 7, 0, 8, 8, QuadDirection.UP, 1, 1, 1, 1, true, 40, true, 2, false,
+                QuadData.packScaledTopDrop4(1, 2)); // Y = 62.888m
+        MacroCellAggregator.MacroCellGridSoa grid = new MacroCellAggregator.MacroCellGridSoa(512);
+        grid.reset(1, 8, 2);
+        for (int cy = 6; cy <= 7; cy++) {
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    int idx = grid.index(cx, cy, cz);
+                    int f = MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_FLUID
+                            | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                            | (cy == 7 ? (MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET) : 0);
+                    grid.setUniformMats(idx, 40, 40, 0x3F);
+                    grid.setCellMetrics(idx, f, deepWaterArgb, deepWaterArgb, deepWaterArgb, 1, 0,
+                            cy == 7 ? QuadData.packScaledTopDrop4(1, 2) : 0, 15,
+                            1.0f, 1.0f, 0.74f, 0.72f, 1f, 1f, 1f, 1f, 0f);
+                }
+            }
+        }
+        byte[] sidecar = VolumetricSidecar.extractFromLod1Grid(grid, true, false);
+        VclodV5Codec.PageNodeEntry lod1Ocean = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 3, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,
+                new int[]{surfaceWater.packWord0(), surfaceWater.packWord1()}, new int[0], pal, sidecar);
+        VclodV5Codec.PageNodeEntry lod2Ocean = VclodV5Codec.rollupLodLevel(List.of(lod1Ocean), 2).getFirst();
+        boolean sawWaterTop = false;
+        for (int i = 0; i + 1 < lod2Ocean.packedVoxelQuads().length; i += 2) {
+            QuadData q = QuadData.unpack(lod2Ocean.packedVoxelQuads()[i], lod2Ocean.packedVoxelQuads()[i + 1]);
+            if (q.direction() == QuadDirection.UP) {
+                sawWaterTop = true;
+                int resolvedArgb = lod2Ocean.localBiomePalette()[q.biomeColorIdx()];
+                assertEquals(deepWaterArgb, resolvedArgb,
+                        "Rolled LOD 2 water must inherit exposed surface water ARGB, never non-water pal[1] grass green");
+                assertEquals(1, q.ao0(),
+                        "Rolled LOD 2 water must preserve seabedHue2=1 instead of clobbering to 3 from sidecar");
+            }
+        }
+        assertTrue(sawWaterTop);
+
+        // Case B: Shoreline +1.0m water lift regression across LOD 3 -> LOD 4.
+        // 3 water cells at Y=62.888 (drop4=2 at cellDim=8) + 1 shore grass bank at Y=63 (drop4=0, 64.0m).
+        MacroCellAggregator.MacroCellGridSoa lod3Grid = new MacroCellAggregator.MacroCellGridSoa(4096);
+        lod3Grid.reset(3, 16, 8);
+        int drop4WaterLod3 = QuadData.packScaledTopDrop4(1, 8); // 2 -> 1.0m drop from 64m => 63.0 - 0.112 = 62.888m
+        for (int oz = 0; oz < 2; oz++) {
+            for (int ox = 0; ox < 2; ox++) {
+                int idx = lod3Grid.index(ox, 7, oz);
+                if (ox == 0 && oz == 0) {
+                    lod3Grid.setUniformMats(idx, 12, 12, 0);
+                    lod3Grid.setCellMetrics(idx,
+                            MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_TERRAIN_SOLID,
+                            grassGreen, grassGreen, grassGreen, 3, 0, 0, 0,
+                            1.0f, 1.0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f);
+                } else {
+                    lod3Grid.setUniformMats(idx, 40, 40, 0x3F);
+                    lod3Grid.setCellMetrics(idx,
+                            MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_FLUID
+                                    | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
+                                    | MacroCellAggregator.FLAG_EXPOSED_WATER_TOP
+                                    | MacroCellAggregator.FLAG_FLUID_INSET,
+                            deepWaterArgb, deepWaterArgb, deepWaterArgb, 1, 0, drop4WaterLod3, 15,
+                            1.0f, 1.0f, 0.74f, 0.72f, 1f, 1f, 1f, 1f, 0f);
+                }
+            }
+        }
+        MacroCellAggregator.MacroCellGridSoa lod4Grid = new MacroCellAggregator.MacroCellGridSoa(4096);
+        lod4Grid.reset(4, 16, 16);
+        PorterDuffPyramidRollup.rollupIntoParentSubGrid(lod3Grid, 4, lod4Grid, 0, 0, 0, new boolean[4096]);
+        int rolledIdx = lod4Grid.index(0, 3, 0);
+        assertTrue(lod4Grid.isFluid(rolledIdx), "3:1 water-majority shoreline cell must resolve as fluid");
+        assertTrue(lod4Grid.isFluidInset(rolledIdx), "Exposed shoreline water must preserve FLAG_FLUID_INSET");
+        double waterTopY = 64.0 - QuadData.macroTopDropMeters(4, false, lod4Grid.topDrop4(rolledIdx), true);
+        assertEquals(62.888, waterTopY, 1e-3,
+                "Rolled LOD 4 shoreline water must stay at 62.888m without borrowing +1.0m from adjacent shore bank");
+    }
 }

@@ -331,8 +331,12 @@ public final class PorterDuffPyramidRollup {
         boolean winnerCanopy = src.isCanopy(winnerIdx);
         boolean winnerStructure = src.isStructure(winnerIdx) || src.isGlass(winnerIdx);
         boolean winnerGlass = src.isGlass(winnerIdx);
-        boolean fluidInset = preferFluid && exposedFluidMaxTopY >= fluidMaxTopY;
-        writeRolledCell(src, idx8, winnerIdx, parentCellDim, maxSkylineY,
+        boolean winnerFluid = src.isFluid(winnerIdx);
+        boolean fluidInset = winnerFluid && exposedFluidChildren > 0 && exposedFluidMaxTopY >= fluidMaxTopY;
+        int effectiveSkylineY = winnerFluid
+                ? (exposedFluidMaxTopY >= 0 ? exposedFluidMaxTopY : (fluidMaxTopY >= 0 ? fluidMaxTopY : maxSkylineY))
+                : (solidMaxTopY >= 0 ? solidMaxTopY : maxSkylineY);
+        writeRolledCell(src, idx8, winnerIdx, parentCellDim, effectiveSkylineY,
                 rolledSelfEmit, rolledHalo, clampedCluster, maxWaterTopSky,
                 alphaX, alphaY, alphaZ, avgVolFill, (float) (canopySigmaSum * 0.25),
                 winnerCanopy, winnerStructure, winnerGlass, fluidInset, groundedAnchor, out, dstIdx);
@@ -372,6 +376,7 @@ public final class PorterDuffPyramidRollup {
             boolean emissiveFallback) {
         int bestIdx = -1;
         int bestScore = -1;
+        int bestSurfaceTier = -1;
         for (int oct = 0; oct < 8; oct++) {
             int ci = idx8[oct];
             if (!src.isSolid(ci) && !(emissiveFallback && src.emittedLight(ci) >= MacroVoxelDownsampler.NIGHT_EMISSIVE_MAX_THRESHOLD)) {
@@ -397,8 +402,12 @@ public final class PorterDuffPyramidRollup {
             if (emissiveFallback) {
                 score += src.emittedLight(ci) * 4;
             }
-            if (score > bestScore) {
+            int oy = (oct >>> 2) & 1;
+            boolean exposedFluid = src.isFluid(ci) && (src.hasExposedWaterTop(ci) || src.isFluidInset(ci));
+            int surfaceTier = (oy << 1) | (preferFluid ? (exposedFluid ? 1 : 0) : (!src.isFluid(ci) ? 1 : 0));
+            if (score > bestScore || (score == bestScore && surfaceTier > bestSurfaceTier)) {
                 bestScore = score;
+                bestSurfaceTier = surfaceTier;
                 bestIdx = ci;
             }
         }

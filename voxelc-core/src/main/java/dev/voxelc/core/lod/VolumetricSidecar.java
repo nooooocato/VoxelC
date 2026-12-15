@@ -29,6 +29,8 @@ public final class VolumetricSidecar {
     public static final int FLAG_HAS_FLUID_MASK = 1 << 0;
     public static final int FLAG_COMPACT_2B = 1 << 1;
     public static final int FLAG_HAS_OPTICAL_WORDS = 1 << 2;
+    /** In-RAM-only trailer carrying exact {@code 16×16×16} solid/fluid bitmasks for lossless {@code LOD 2->3->4} rollup. */
+    public static final int FLAG_EXACT_GRID16 = 1 << 7;
 
     public static final int ROLE_SOLID = 0;
     public static final int ROLE_FLUID = 1;
@@ -368,12 +370,14 @@ public final class VolumetricSidecar {
         boolean hasFluid = (flags & FLAG_HAS_FLUID_MASK) != 0;
         boolean compact2B = (flags & FLAG_COMPACT_2B) != 0;
         boolean hasOptical = (flags & FLAG_HAS_OPTICAL_WORDS) != 0;
+        boolean hasGrid16 = (flags & FLAG_EXACT_GRID16) != 0;
+        int grid16Bytes = hasGrid16 ? (512 + (hasFluid ? 512 : 0)) : 0;
         int baseLen = 1 + 64 + (hasFluid ? 64 : 0) + 16;
-        if (offset + baseLen > limit) {
+        if (offset + baseLen + grid16Bytes > limit) {
             throw new IllegalArgumentException("Truncated volumetric sidecar fixed header");
         }
         if (!hasOptical) {
-            return baseLen;
+            return baseLen + grid16Bytes;
         }
         int optMaskOff = offset + baseLen;
         if (optMaskOff + 64 > limit) {
@@ -383,7 +387,7 @@ public final class VolumetricSidecar {
         for (int cy = 0; cy < 8; cy++) {
             wordCount += Long.bitCount(rawBuf.getLong(optMaskOff + cy * 8));
         }
-        int total = baseLen + 64 + wordCount * (compact2B ? 2 : 4);
+        int total = baseLen + 64 + wordCount * (compact2B ? 2 : 4) + grid16Bytes;
         if (offset + total > limit) {
             throw new IllegalArgumentException("Truncated volumetric sidecar optical words");
         }
@@ -426,7 +430,9 @@ public final class VolumetricSidecar {
             pos += 8;
         }
         int stride = compact2B ? 2 : 4;
-        int wordCount = (exactLen - pos) / stride;
+        boolean hasGrid16 = (flags & FLAG_EXACT_GRID16) != 0;
+        int grid16Bytes = hasGrid16 ? (512 + (hasFluid ? 512 : 0)) : 0;
+        int wordCount = (exactLen - grid16Bytes - pos) / stride;
         int[] words = new int[wordCount];
         for (int i = 0; i < wordCount; i++) {
             words[i] = compact2B ? expandCompact2B(buf.getShort(pos)) : buf.getInt(pos);
@@ -546,7 +552,49 @@ public final class VolumetricSidecar {
         return true;
     }
 
-    /** Downsamples a {@code 16×16×16} rolled-up grid into an {@code 8×8×8} in-RAM volumetric summary for {@code LOD 2->3->4}. */
+    /** Zero-allocation decode of the in-RAM exact {@code 16×16×16} solid/fluid bitmasks appended to {@code LOD 2/3} sidecars. */
+    public static boolean decodeExactGrid16Masks(byte[] encoded, long[] outSolid64, long[] outFluid64) {
+        if (encoded == null || encoded.length < 1 + 64 + 16 + 512) {
+            return false;
+        }
+        int flags = encoded[0] & 0xFF;
+        if ((flags & FLAG_EXACT_GRID16) == 0) {
+            return false;
+        }
+        boolean hasFluid = (flags & FLAG_HAS_FLUID_MASK) != 0;
+        boolean compact2B = (flags & FLAG_COMPACT_2B) != 0;
+        boolean hasOptical = (flags & FLAG_HAS_OPTICAL_WORDS) != 0;
+        int pos = 1 + 64 + (hasFluid ? 64 : 0) + 16;
+        if (hasOptical) {
+            if (encoded.length < pos + 64) {
+                return false;
+            }
+            int wordCount = 0;
+            for (int cy = 0; cy < 8; cy++) {
+                wordCount += Long.bitCount(getLongLE(encoded, pos + cy * 8));
+            }
+            pos += 64 + wordCount * (compact2B ? 2 : 4);
+        }
+        int needed = pos + 512 + (hasFluid ? 512 : 0);
+        if (encoded.length < needed) {
+            return false;
+        }
+        for (int i = 0; i < 64; i++) {
+            outSolid64[i] = getLongLE(encoded, pos);
+            pos += 8;
+        }
+        if (hasFluid) {
+            for (int i = 0; i < 64; i++) {
+                outFluid64[i] = getLongLE(encoded, pos);
+                pos += 8;
+            }
+        } else {
+            Arrays.fill(outFluid64, 0L);
+        }
+        return true;
+    }
+
+    /** Downsamples a {@code 16×16×16} rolled-up grid into an {@code 8×8×8} optical summary + exact {@code 16³} in-RAM masks for {@code LOD 2->3->4}. */
     public static byte[] extractFromParentGridSummary(MacroCellAggregator.MacroCellGridSoa grid) {
         if (grid == null || grid.cellsPerAxis != 16) {
             return EMPTY_BYTES;
@@ -554,6 +602,8 @@ public final class VolumetricSidecar {
         long[] solidMask = new long[8];
         long[] fluidMask = null;
         long[] optMask = null;
+        long[] solid4096 = new long[64];
+        long[] fluid4096 = null;
         int[] tempWords = SCRATCH_TEMP_WORDS.get();
         int optCount = 0;
         long topOcc64 = 0L;
@@ -567,17 +617,32 @@ public final class VolumetricSidecar {
                     float fillSum = 0f;
                     int maxEmit = 0, bestRole = ROLE_SOLID, count = 0;
                     for (int dy = 0; dy < 2; dy++) {
+                        int gy = (py << 1) | dy;
                         for (int dz = 0; dz < 2; dz++) {
+                            int gz = (pz << 1) | dz;
+                            int wIdx = (gy << 2) | (gz >>> 2);
+                            int zShift = (gz & 3) << 4;
                             for (int dx = 0; dx < 2; dx++) {
-                                int ci = grid.index((px << 1) | dx, (py << 1) | dy, (pz << 1) | dz);
+                                int gx = (px << 1) | dx;
+                                int ci = grid.index(gx, gy, gz);
                                 int e = grid.emittedLight(ci);
                                 if (e > maxEmit) maxEmit = e;
-                                if (!grid.isSolid(ci) && !grid.isFluid(ci)) {
+                                boolean cellSolid = grid.isSolid(ci);
+                                boolean cellFluid = grid.isFluid(ci);
+                                if (!cellSolid && !cellFluid) {
                                     continue;
                                 }
+                                long bit16 = 1L << (zShift | gx);
+                                if (cellSolid) {
+                                    solid4096[wIdx] |= bit16;
+                                }
+                                if (cellFluid) {
+                                    if (fluid4096 == null) fluid4096 = new long[64];
+                                    fluid4096[wIdx] |= bit16;
+                                }
                                 count++;
-                                anySolid |= grid.isSolid(ci);
-                                anyFluid |= grid.isFluid(ci);
+                                anySolid |= cellSolid;
+                                anyFluid |= cellFluid;
                                 maxAx = Math.max(maxAx, grid.alphaX[ci]);
                                 maxAy = Math.max(maxAy, grid.alphaY[ci]);
                                 maxAz = Math.max(maxAz, grid.alphaZ[ci]);
@@ -599,7 +664,7 @@ public final class VolumetricSidecar {
                         fluidMask[py] |= bit;
                     }
                     topOcc64 |= bit;
-                    int fill4 = quantizeUnit4(fillSum * 0.125f);
+                    int fill4 = quantizeUnit4(count > 0 ? (fillSum / count) : 0f);
                     int word = packCellOpticalWord4B(quantizeUnit4(maxAx), quantizeUnit4(maxAy),
                             quantizeUnit4(maxAz), fill4, maxEmit,
                             Math.max(maxEmit, Math.min(15, Math.round((1.0f - maxSv) * 4.0f))), bestRole);
@@ -614,13 +679,28 @@ public final class VolumetricSidecar {
         if (topOcc64 == 0L) {
             return EMPTY_BYTES;
         }
-        return encode(new SectionSidecar(
+        byte[] base = encode(new SectionSidecar(
                 solidMask,
                 fluidMask != null ? fluidMask : EMPTY_LONGS,
                 topOcc64, topFull64,
                 optMask != null ? optMask : EMPTY_LONGS,
                 optCount > 0 ? Arrays.copyOf(tempWords, optCount) : EMPTY_INTS,
                 false));
+        boolean hasFluid = fluidMask != null;
+        int extraBytes = 512 + (hasFluid ? 512 : 0);
+        byte[] out = new byte[base.length + extraBytes];
+        System.arraycopy(base, 0, out, 0, base.length);
+        out[0] = (byte) ((out[0] & 0xFF) | FLAG_EXACT_GRID16);
+        ByteBuffer tail = ByteBuffer.wrap(out, base.length, extraBytes).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 64; i++) {
+            tail.putLong(solid4096[i]);
+        }
+        if (hasFluid) {
+            for (int i = 0; i < 64; i++) {
+                tail.putLong(fluid4096 != null ? fluid4096[i] : 0L);
+            }
+        }
+        return out;
     }
 
     private static int roleFromFlags(short f, int emit) {

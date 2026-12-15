@@ -1588,6 +1588,9 @@ public final class VclodV5Codec {
         final long[] scOptMask = new long[8];
         final long[] scDropped = new long[8];
         final int[] scOptWords = new int[512];
+        final long[] scSolid4096 = new long[64];
+        final long[] scFluid4096 = new long[64];
+        final int[] scOptByCell512 = new int[512];
     }
 
     private static final ThreadLocal<RollupScratch> ROLLUP_SCRATCH =
@@ -1643,27 +1646,55 @@ public final class VclodV5Codec {
     }
 
     private static int findFirstFallbackMat(PageNodeEntry[] kids8, PageNodeEntry[] shift0Kids64) {
+        int anyFallback = 0;
         if (shift0Kids64 != null) {
             for (PageNodeEntry c : shift0Kids64) {
-                if (c != null && c.packedVoxelQuads().length >= 2) {
+                int clean = findCleanSolidMatInNode(c);
+                if (clean > 0) {
+                    return clean;
+                }
+                if (anyFallback == 0 && c != null && c.packedVoxelQuads().length >= 2) {
                     int m = c.packedVoxelQuads()[1] & 0xFFFF;
                     if (m > 0) {
-                        return m;
+                        anyFallback = m;
                     }
                 }
             }
         }
         if (kids8 != null) {
             for (PageNodeEntry c : kids8) {
-                if (c != null && c.packedVoxelQuads().length >= 2) {
+                int clean = findCleanSolidMatInNode(c);
+                if (clean > 0) {
+                    return clean;
+                }
+                if (anyFallback == 0 && c != null && c.packedVoxelQuads().length >= 2) {
                     int m = c.packedVoxelQuads()[1] & 0xFFFF;
                     if (m > 0) {
-                        return m;
+                        anyFallback = m;
                     }
                 }
             }
         }
-        return 1;
+        return anyFallback > 0 ? anyFallback : 1;
+    }
+
+    private static int findCleanSolidMatInNode(PageNodeEntry child) {
+        if (child == null) {
+            return 0;
+        }
+        int[] vq = child.packedVoxelQuads();
+        for (int q = 0; q + 1 < vq.length; q += 2) {
+            int w0 = vq[q];
+            int w1 = vq[q + 1];
+            if ((w0 & QuadData.FLAG_BIOME_TINT) == 0
+                    && (w1 & (QuadData.FLAG_MACRO_FLUID_INSET | QuadData.FLAG_FLORA_SPLAT)) == 0) {
+                int m = w1 & 0xFFFF;
+                if (m > 0) {
+                    return m;
+                }
+            }
+        }
+        return 0;
     }
 
     private static int findFirstPageFluidMat(List<PageNodeEntry> nodes, RollupScratch scratch) {
@@ -1758,6 +1789,48 @@ public final class VclodV5Codec {
         return 0;
     }
 
+    private static int findFluidArgbInNode(PageNodeEntry child, int childFluidMat) {
+        if (child == null) {
+            return 0xFF3F76E4;
+        }
+        int[] pal = child.localBiomePalette();
+        int[] vq = child.packedVoxelQuads();
+        int anyFluidArgb = 0;
+        for (int q = 0; q + 1 < vq.length; q += 2) {
+            int w0 = vq[q];
+            int w1 = vq[q + 1];
+            int dir = (w0 >>> 20) & 0x7;
+            if (dir >= 6) {
+                continue;
+            }
+            boolean isFluidQuad = (w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0
+                    || (childFluidMat > 0 && (w1 & 0xFFFF) == childFluidMat);
+            if (!isFluidQuad || (w0 & QuadData.FLAG_BIOME_TINT) == 0) {
+                continue;
+            }
+            int biomeIdx = (w1 >>> 24) & 0xFF;
+            if (biomeIdx > 0 && biomeIdx < pal.length) {
+                if (dir == 2) {
+                    return pal[biomeIdx];
+                }
+                if (anyFluidArgb == 0) {
+                    anyFluidArgb = pal[biomeIdx];
+                }
+            }
+        }
+        if (anyFluidArgb != 0) {
+            return anyFluidArgb;
+        }
+        if (pal != null) {
+            for (int i = 1; i < pal.length; i++) {
+                if (argbWaterLike(pal[i])) {
+                    return pal[i];
+                }
+            }
+        }
+        return 0xFF3F76E4;
+    }
+
     private static boolean argbWaterLike(int argb) {
         int r = (argb >>> 16) & 0xFF;
         int g = (argb >>> 8) & 0xFF;
@@ -1817,16 +1890,25 @@ public final class VclodV5Codec {
 
         int[] vq = child.packedVoxelQuads();
         int[] pal = child.localBiomePalette();
-        int childFallbackMat = (vq.length >= 2 && (vq[1] & 0xFFFF) > 0) ? (vq[1] & 0xFFFF) : groupFallbackMat;
+        int childCleanSolid = findCleanSolidMatInNode(child);
+        int childFallbackMat = childCleanSolid > 0
+                ? childCleanSolid
+                : ((vq.length >= 2 && (vq[1] & 0xFFFF) > 0) ? (vq[1] & 0xFFFF) : groupFallbackMat);
         int childFluidMat = findFluidMatInNode(child, scratch);
         if (childFluidMat <= 0) {
             childFluidMat = groupFluidFallbackMat;
         }
+        int childWaterArgb = findFluidArgbInNode(child, childFluidMat);
         boolean hasSidecar = child.volumetricSidecar().length > 0 && VolumetricSidecar.decodeInto(
                 child.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords);
+        boolean hasExactGrid16 = gridDim == 16 && hasSidecar
+                && VolumetricSidecar.decodeExactGrid16Masks(
+                        child.volumetricSidecar(), scratch.scSolid4096, scratch.scFluid4096);
 
         if (gridDim == 8 && hasSidecar) {
-            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, topNeighborBottomMask64, pal, scratch);
+            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, childWaterArgb, topNeighborBottomMask64, scratch);
+        } else if (hasExactGrid16) {
+            stampExactGrid16IntoGrid(grid, childFallbackMat, childFluidMat, childWaterArgb, scratch);
         }
 
         int fullOp = child.nodeFullOpaque8() & 0xFF;
@@ -1914,8 +1996,96 @@ public final class VclodV5Codec {
                 }
             }
         }
-        if (gridDim == 16 && hasSidecar) {
-            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, 0L, pal, scratch);
+        if (gridDim == 16 && hasSidecar && !hasExactGrid16) {
+            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, childWaterArgb, 0L, scratch);
+        }
+    }
+
+    private static void stampExactGrid16IntoGrid(
+            MacroCellAggregator.MacroCellGridSoa grid, int fallbackMat,
+            int fluidFallbackMat, int waterArgb, RollupScratch scratch) {
+        long[] opt8 = scratch.scOptMask;
+        int[] optWords = scratch.scOptWords;
+        int[] optByCell = scratch.scOptByCell512;
+        int wordCursor = 0;
+        for (int py = 0; py < 8; py++) {
+            int yBase = py << 6;
+            long om = opt8[py];
+            for (int pz = 0; pz < 8; pz++) {
+                int zBase = yBase | (pz << 3);
+                for (int px = 0; px < 8; px++) {
+                    int bitPos = (pz << 3) | px;
+                    optByCell[zBase | px] = ((om & (1L << bitPos)) != 0L)
+                            ? optWords[wordCursor++]
+                            : VolumetricSidecar.DEFAULT_FULL_SOLID_WORD;
+                }
+            }
+        }
+        long[] solid4096 = scratch.scSolid4096;
+        long[] fluid4096 = scratch.scFluid4096;
+        for (int cy = 0; cy < 16; cy++) {
+            int pyBase = (cy >>> 1) << 6;
+            for (int cz = 0; cz < 16; cz++) {
+                int wIdx = (cy << 2) | (cz >>> 2);
+                long sWord = solid4096[wIdx];
+                long fWord = fluid4096[wIdx];
+                if ((sWord | fWord) == 0L) {
+                    continue;
+                }
+                int zShift = (cz & 3) << 4;
+                int pzBase = pyBase | ((cz >>> 1) << 3);
+                long aboveOccWord = (cy < 15)
+                        ? (solid4096[((cy + 1) << 2) | (cz >>> 2)] | fluid4096[((cy + 1) << 2) | (cz >>> 2)])
+                        : 0L;
+                for (int cx = 0; cx < 16; cx++) {
+                    long bit16 = 1L << (zShift | cx);
+                    boolean isSolid = (sWord & bit16) != 0L;
+                    boolean isFluid = (fWord & bit16) != 0L;
+                    if (!isSolid && !isFluid) {
+                        continue;
+                    }
+                    int word = optByCell[pzBase | (cx >>> 1)];
+                    int role = VolumetricSidecar.unpackRole4(word);
+                    int emit = VolumetricSidecar.unpackSelfEmit4(word);
+                    int halo = VolumetricSidecar.unpackHaloBlk4(word);
+                    int flags = MacroCellAggregator.FLAG_SOLID;
+                    boolean fluidCell = isFluid;
+                    boolean exposedWater = false;
+                    if (fluidCell) {
+                        flags |= MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID;
+                        exposedWater = (cy < 15) && ((aboveOccWord & bit16) == 0L);
+                        if (exposedWater) {
+                            flags |= MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET;
+                        }
+                    } else if (role == VolumetricSidecar.ROLE_GLASS) {
+                        flags |= MacroCellAggregator.FLAG_STRUCTURE | MacroCellAggregator.FLAG_GLASS;
+                    } else if (role == VolumetricSidecar.ROLE_CANOPY) {
+                        flags |= MacroCellAggregator.FLAG_CANOPY;
+                    } else if (role == VolumetricSidecar.ROLE_STRUCTURE) {
+                        flags |= MacroCellAggregator.FLAG_STRUCTURE;
+                    } else {
+                        flags |= MacroCellAggregator.FLAG_TERRAIN_SOLID
+                                | (role == VolumetricSidecar.ROLE_FLORA ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0);
+                    }
+                    float ax = VolumetricSidecar.unpackAlphaX4(word) / 15.0f;
+                    float ay = VolumetricSidecar.unpackAlphaY4(word) / 15.0f;
+                    float az = VolumetricSidecar.unpackAlphaZ4(word) / 15.0f;
+                    float fill = VolumetricSidecar.unpackSigmaOrFill4(word) / 15.0f;
+                    int effHalo = Math.max(emit, halo);
+                    float sv = Math.clamp(1.0f - (effHalo / 4.0f), 0.0f, 1.0f);
+                    float sigma = (role == VolumetricSidecar.ROLE_CANOPY) ? (float) -Math.log(Math.max(0.05, 1.0 - ay)) : 0f;
+                    int argb = fluidCell ? waterArgb : 0xFFFFFFFF;
+                    int tint6 = fluidCell ? 0x3F : 0;
+                    int cellMat = (fluidCell && fluidFallbackMat > 0) ? fluidFallbackMat : fallbackMat;
+                    int cluster = emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD ? 1 : 0;
+                    int idx = grid.index(cx, cy, cz);
+                    grid.setUniformMats(idx, cellMat, cellMat, tint6);
+                    grid.setCellMetrics(idx, flags, argb, argb, argb, fluidCell ? 0 : 3, emit, effHalo, cluster, 0,
+                            exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
+                            sv, fluidCell ? 0.74f : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
+                    scratch.fromSidecar[idx] = true;
+                }
+            }
         }
     }
 
@@ -1930,18 +2100,16 @@ public final class VclodV5Codec {
                 || !VolumetricSidecar.decodeInto(sidecarBytes, scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords)) {
             return;
         }
-        int[] pal = {0xFFFFFFFF, waterArgb};
-        stampSidecarIntoGrid(grid, grid.cellsPerAxis, fallbackMat, fallbackMat, 0L, pal, scratch);
+        stampSidecarIntoGrid(grid, grid.cellsPerAxis, fallbackMat, fallbackMat, waterArgb, 0L, scratch);
     }
 
     private static void stampSidecarIntoGrid(
             MacroCellAggregator.MacroCellGridSoa grid, int gridDim, int fallbackMat,
-            int fluidFallbackMat, long topNeighborBottomMask64, int[] pal, RollupScratch scratch) {
+            int fluidFallbackMat, int waterArgb, long topNeighborBottomMask64, RollupScratch scratch) {
         long[] solid8 = scratch.scSolid;
         long[] fluid8 = scratch.scFluid;
         long[] opt8 = scratch.scOptMask;
         int[] optWords = scratch.scOptWords;
-        int waterArgb = (pal != null && pal.length > 1) ? pal[1] : 0xFFFFFFFF;
         int wordCursor = 0;
         for (int cy = 0; cy < 8; cy++) {
             for (int cz = 0; cz < 8; cz++) {
@@ -1994,7 +2162,7 @@ public final class VclodV5Codec {
                     if (gridDim == 8) {
                         int idx = grid.index(cx, cy, cz);
                         grid.setUniformMats(idx, cellMat, cellMat, tint6);
-                        grid.setCellMetrics(idx, flags, argb, argb, argb, 3, emit, effHalo, cluster, 0,
+                        grid.setCellMetrics(idx, flags, argb, argb, argb, fluidCell ? 0 : 3, emit, effHalo, cluster, 0,
                                 exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
                                 sv, fluidCell ? 0.74f : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
                         scratch.fromSidecar[idx] = true;
@@ -2083,6 +2251,7 @@ public final class VclodV5Codec {
                         | (floraSplat ? MacroCellAggregator.FLAG_FLORA_SPLATTED : 0));
                 grid.topArgb[idx] = argb;
                 grid.topDrop4[idx] = (byte) (topDrop4 & 0xF);
+                grid.porosityAo[idx] = (byte) (porosityAo & 0xFF);
                 scratch.quadBestDrop[idx] = dropScore;
                 scratch.quadAuthTop[idx] = true;
             }
@@ -2106,9 +2275,11 @@ public final class VclodV5Codec {
                 grid.topDrop4[idx] = (byte) (topDrop4 & 0xF);
                 scratch.quadBestDrop[idx] = dropScore;
             }
+            if (!scratch.quadAuthTop[idx]) {
+                grid.porosityAo[idx] = (byte) Math.max(grid.porosityAo[idx] & 0xFF, porosityAo);
+            }
         }
         grid.emittedLight[idx] = (byte) Math.max(grid.emittedLight[idx] & 0xFF, emit);
-        grid.porosityAo[idx] = (byte) Math.max(grid.porosityAo[idx] & 0xFF, porosityAo);
         grid.skyVis[idx] = Math.max(grid.skyVis[idx], skyVis);
     }
 

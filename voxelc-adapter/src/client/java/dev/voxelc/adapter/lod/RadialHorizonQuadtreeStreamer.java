@@ -50,10 +50,10 @@ public final class RadialHorizonQuadtreeStreamer {
     public static final double COARSEN_HYSTERESIS_METERS = QuadtreeCutSetSolver.COARSEN_HYSTERESIS_METERS;
     /** Extra circular unload margin beyond {@code maxHorizonRadiusChunks} ({@code 3} chunks = {@code 48 m}). */
     public static final int UNLOAD_MARGIN_CHUNKS = 3;
-    /** Soft Render-Thread frame budget ({@code 0.40 ms}) at rest / moderate cruise so {@code rtVoxelCP99Ms <= 1.5 ms}. */
-    private static final long SOFT_TIME_BUDGET_NANOS = 400_000L;
-    /** Elevated soft Render-Thread budget ({@code 0.75 ms}) during high-speed flight ({@code >= 45 m/s}). */
-    private static final long FAST_FLIGHT_SOFT_TIME_BUDGET_NANOS = 750_000L;
+    /** Soft Render-Thread frame budget ({@code 0.30 ms}) at rest / moderate cruise so {@code rtVoxelCP99Ms <= 1.5 ms}. */
+    private static final long SOFT_TIME_BUDGET_NANOS = 300_000L;
+    /** Elevated soft Render-Thread budget ({@code 0.60 ms}) strictly during high-speed sprint flight ({@code >= 50 m/s}). */
+    private static final long FAST_FLIGHT_SOFT_TIME_BUDGET_NANOS = 600_000L;
     /** Maximum concurrent cold disk loads queued per frame so {@code LoadDeque} stays responsive. */
     private static final int MAX_ASYNC_LOADS_PER_FRAME = 24;
     /** Maximum stripped {@code LOD 1..2} tiles queued for progressive Stream-1 rehydration per frame. */
@@ -387,39 +387,43 @@ public final class RadialHorizonQuadtreeStreamer {
         boolean fastFlight = speedBlocksPerSec >= 16.0;
         if (fastFlight) {
             lastFastMoveNanos = startNanos;
-            if (speedBlocksPerSec >= 45.0) {
+            if (speedBlocksPerSec >= 50.0) {
                 lastSprintMoveNanos = startNanos;
             }
-            lastFlightSampleX = camX;
-            lastFlightSampleZ = camZ;
-            lastFlightSampleNanos = startNanos;
-        } else if (Double.isNaN(lastFlightSampleX)) {
+        }
+        if (Double.isNaN(lastFlightSampleX)) {
             lastFlightSampleX = camX;
             lastFlightSampleZ = camZ;
             lastFlightSampleNanos = startNanos;
         } else {
-            double disp = Math.hypot(camX - lastFlightSampleX, camZ - lastFlightSampleZ);
             long dtNanos = startNanos - lastFlightSampleNanos;
-            if (disp >= 4.0) {
-                double estSpeed = dtNanos > 0L ? (disp * 1_000_000_000.0 / dtNanos) : 0.0;
-                if (estSpeed >= 16.0) {
+            if (dtNanos >= 200_000_000L) {
+                double disp = Math.hypot(camX - lastFlightSampleX, camZ - lastFlightSampleZ);
+                double avgSpeed = disp * 1_000_000_000.0 / dtNanos;
+                if (avgSpeed >= 16.0) {
                     lastFastMoveNanos = startNanos;
                 }
-                if (estSpeed >= 45.0) {
+                if (avgSpeed >= 50.0) {
                     lastSprintMoveNanos = startNanos;
                 }
                 lastFlightSampleX = camX;
                 lastFlightSampleZ = camZ;
                 lastFlightSampleNanos = startNanos;
-            } else if (dtNanos >= 350_000_000L) {
-                lastFlightSampleX = camX;
-                lastFlightSampleZ = camZ;
-                lastFlightSampleNanos = startNanos;
+            } else if (dtNanos > 0L) {
+                double disp = Math.hypot(camX - lastFlightSampleX, camZ - lastFlightSampleZ);
+                // Catch immediate large jumps (>= 6 m within < 200 ms, i.e. > 30 m/s sprint step) without
+                // letting 30 m/s 10 Hz steps (3 m/100 ms) falsely trigger sprintFlightActive.
+                if (disp >= 6.0) {
+                    lastFastMoveNanos = startNanos;
+                    if (disp >= 10.0) {
+                        lastSprintMoveNanos = startNanos;
+                    }
+                }
             }
         }
         boolean concentricBacklogActive = fastFlight
                 || (lastFastMoveNanos > 0L && (startNanos - lastFastMoveNanos) <= 350_000_000L);
-        boolean sprintFlightActive = speedBlocksPerSec >= 45.0
+        boolean sprintFlightActive = speedBlocksPerSec >= 50.0
                 || (lastSprintMoveNanos > 0L && (startNanos - lastSprintMoveNanos) <= 350_000_000L);
         long softTimeBudgetNanos = sprintFlightActive ? FAST_FLIGHT_SOFT_TIME_BUDGET_NANOS : SOFT_TIME_BUDGET_NANOS;
         // Velocity corridor prefetch triggers ONLY at real flight speeds (>= 16 b/s, never normal walking).

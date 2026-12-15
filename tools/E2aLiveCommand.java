@@ -599,7 +599,7 @@ public final class E2aLiveCommand {
         int peakOverdueLod1 = initialPeakOverdueLod1;
         VoxelCDebugCli.post(http, port, "/api/automation/pose",
                 String.format(Locale.ROOT,
-                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":18.0,\"tickFreeze\":false}",
+                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":22.0,\"tickFreeze\":false}",
                         x, y, startZ),
                 15);
         CliSupport.awaitPoseDrain(http, port, settleMs);
@@ -612,7 +612,7 @@ public final class E2aLiveCommand {
             curZ += stepMeters;
             VoxelCDebugCli.post(http, port, "/api/automation/pose",
                     String.format(Locale.ROOT,
-                            "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":18.0,\"tickFreeze\":false}",
+                            "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":22.0,\"tickFreeze\":false}",
                             x, y, curZ),
                     15);
             if ((i % 10) == 0) {

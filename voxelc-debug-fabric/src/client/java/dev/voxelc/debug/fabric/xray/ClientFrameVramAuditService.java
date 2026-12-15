@@ -16,6 +16,7 @@ import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
@@ -126,7 +127,7 @@ public final class ClientFrameVramAuditService {
         int maxSlots = Math.max(1, framePipeline.gpuSession().maxResidentSections());
         var lodMgr = framePipeline.gpuSession().clipmapLodManager();
         int maxAllowedLod = lodMgr.policyTable().maxActiveLod();
-        float[] ringRadii = new float[dev.voxelc.core.lod.ClipmapLodManager.CASCADE_COUNT];
+        float[] ringRadii = new float[ClipmapLodManager.CASCADE_COUNT];
         lodMgr.copyRingRadiiBlocks(ringRadii);
         var residency = framePipeline.streamDriver().scheduler().residency();
         List<FrameVramAuditAnalyzer.ColumnAuditInfo> cols = new ArrayList<>();

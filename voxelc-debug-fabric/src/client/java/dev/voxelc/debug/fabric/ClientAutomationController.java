@@ -1,5 +1,6 @@
 package dev.voxelc.debug.fabric;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
@@ -14,8 +15,11 @@ import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.core.arena.Stream1LodClassAudit;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
+import dev.voxelc.debug.core.offline.VclodOfflineHttpRouter;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;
+import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import dev.voxelc.debug.fabric.xray.ClientFrameVramAuditService;
+import dev.voxelc.debug.fabric.xray.ClientLodInspectService;
 import dev.voxelc.debug.fabric.xray.ClientPixelXRayService;
 import net.minecraft.client.InactivityFpsLimit;
 import net.minecraft.client.Minecraft;
@@ -32,16 +36,17 @@ import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaTotalStatistics;
 import org.lwjgl.vulkan.VkDevice;
 
-import java.io.IOException;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Path;
-import java.util.List;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * Instance-scoped client automation controller implementing {@link AutomationHostBridge},
@@ -72,7 +77,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final E2aWatchdog e2aWatchdog;
     private final IdleFpsThrottle idleThrottle;
     private final InspectionFreeCamController freeCamController;
-    private final dev.voxelc.debug.fabric.xray.ClientLodInspectService lodInspectService;
+    private final ClientLodInspectService lodInspectService;
     private final AtomicInteger pendingFramerateLimit = new AtomicInteger(-1);
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -171,7 +176,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 : null;
         ProcessHandle self = ProcessHandle.current();
         long startedAtMs = self.info().startInstant()
-                .map(java.time.Instant::toEpochMilli)
+                .map(Instant::toEpochMilli)
                 .orElse(System.currentTimeMillis());
         this.instanceDiscovery = new InstanceDiscoveryManager(
                 gameDir, self.pid(), startedAtMs,
@@ -197,9 +202,14 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
         this.freeCamController = new InspectionFreeCamController(this.controlController, this.framePipeline);
-        this.lodInspectService = new dev.voxelc.debug.fabric.xray.ClientLodInspectService(
+        this.lodInspectService = new ClientLodInspectService(
                 this.framePipeline, this.controlController, this.freeCamController::isActive);
         this.pixelXRayService.setLodInspectService(this.lodInspectService);
+        this.lodInspectService.setCenterPixelXRayRunner(() -> {
+            JsonObject req = new JsonObject();
+            req.addProperty("center", true);
+            return this.pixelXRayService.handleInspectPixel(req);
+        });
         this.idleThrottle = IdleFpsThrottle.fromBootConfig(
                 bootConfig, Objects.requireNonNull(idleClockMs, "idleClockMs"), this::onIdleThrottleTargetChanged);
         this.e2aWatchdog = E2aWatchdog.fromBootConfig(bootConfig, this::requestGracefulShutdown);
@@ -257,7 +267,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     /** @return live 4-layer LOD/Quadtree inspection &amp; crosshair X-ray service. */
-    public dev.voxelc.debug.fabric.xray.ClientLodInspectService lodInspectService() {
+    public ClientLodInspectService lodInspectService() {
         return lodInspectService;
     }
 
@@ -267,13 +277,13 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     /** Executes an offline {@code .vclod5} inspection request asynchronously for {@code /api/offline/*}. */
-    public CompletableFuture<String> handleOfflineInspectAsync(com.google.gson.JsonObject req) {
+    public CompletableFuture<String> handleOfflineInspectAsync(JsonObject req) {
         String op = req != null && req.has("op") && !req.get("op").isJsonNull()
                 ? req.get("op").getAsString()
                 : "summary";
         Path defaultRoot = gameDir != null ? gameDir.resolve("cache/voxelc/lod") : null;
         return CompletableFuture.supplyAsync(
-                () -> dev.voxelc.debug.core.offline.VclodOfflineHttpRouter.handleOfflineRequest(op, req, defaultRoot));
+                () -> VclodOfflineHttpRouter.handleOfflineRequest(op, req, defaultRoot));
     }
 
     /** @return persistent scene bookmark store. */
@@ -292,7 +302,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
 
     /** Serializes a mutating in-game {@code /voxelc} client command through {@link StatefulActionMutex}. */
     CompletableFuture<String> runCommandMutationAsync(
-            String actionName, java.util.function.Supplier<CompletableFuture<String>> task) {
+            String actionName, Supplier<CompletableFuture<String>> task) {
         if (closed) {
             return CompletableFuture.completedFuture("VoxelC automation unavailable");
         }
@@ -653,8 +663,8 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         framePipeline.gpuSession().collectStream1Audit(camX, camY, camZ, near, far);
         int totalNear = 0;
         int totalFar = 0;
-        com.google.gson.JsonArray nearArr = new com.google.gson.JsonArray(Stream1LodClassAudit.CLASS_COUNT);
-        com.google.gson.JsonArray farArr = new com.google.gson.JsonArray(Stream1LodClassAudit.CLASS_COUNT);
+        JsonArray nearArr = new JsonArray(Stream1LodClassAudit.CLASS_COUNT);
+        JsonArray farArr = new JsonArray(Stream1LodClassAudit.CLASS_COUNT);
         for (int c = 0; c < Stream1LodClassAudit.CLASS_COUNT; c++) {
             totalNear += near[c];
             totalFar += far[c];
@@ -682,7 +692,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         if (tmx instanceof com.sun.management.ThreadMXBean sunTmx && sunTmx.isThreadAllocatedMemorySupported()) {
             long[] ids = tmx.getAllThreadIds();
             long[] perThread = sunTmx.getThreadAllocatedBytes(ids);
-            java.lang.management.ThreadInfo[] infos = tmx.getThreadInfo(ids, 0);
+            ThreadInfo[] infos = tmx.getThreadInfo(ids, 0);
             for (int i = 0; i < perThread.length; i++) {
                 long b = perThread[i];
                 if (b > 0L) {
@@ -957,11 +967,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     }
 
     private static Minecraft safeMinecraft() {
-        try {
-            return Minecraft.getInstance();
-        } catch (Throwable _) {
-            return null;
-        }
+        return DebugFabricServiceSupport.safeMinecraft();
     }
 
     @Override

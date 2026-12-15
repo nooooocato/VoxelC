@@ -27,11 +27,21 @@ import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.ClipmapLodManager;
+import dev.voxelc.core.lod.HorizonBeaconStream2Emitter;
 import dev.voxelc.core.lod.LodParameterSolver;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.streaming.StreamingFreezeState;
+import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -332,8 +342,8 @@ public final class ClientFramePipeline implements AutoCloseable {
      * Returns whether {@code nodeKey} lies within Chebyshev radius {@code radiusChunks} of camera.
      */
     static boolean isNearLiveColumnKey(long nodeKey, int camSecX, int camSecZ, int radiusChunks) {
-        int sx = dev.voxelc.core.layout.PackedNodeKey.originSectionX(nodeKey);
-        int sz = dev.voxelc.core.layout.PackedNodeKey.originSectionZ(nodeKey);
+        int sx = PackedNodeKey.originSectionX(nodeKey);
+        int sz = PackedNodeKey.originSectionZ(nodeKey);
         return Math.max(Math.abs(sx - camSecX), Math.abs(sz - camSecZ)) <= radiusChunks;
     }
 
@@ -520,8 +530,8 @@ public final class ClientFramePipeline implements AutoCloseable {
         emitHorizonBeaconBeams(camFrame, clipmapRingRadiiScratch[0]);
     }
 
-    private final java.util.List<dev.voxelc.core.lod.VclodV5Codec.PageBeacon> horizonBeaconsScratch =
-            new java.util.ArrayList<>(64);
+    private final List<VclodV5Codec.PageBeacon> horizonBeaconsScratch =
+            new ArrayList<>(64);
     private final float[] whiteBeamUvScratch = new float[]{0.5f, 0.5f, 0.5f, 0.5f};
 
     private void emitHorizonBeaconBeams(
@@ -532,18 +542,18 @@ public final class ClientFramePipeline implements AutoCloseable {
             return;
         }
         vclodDiskCache.collectActivePageBeacons(
-                horizonBeaconsScratch, dev.voxelc.core.lod.HorizonBeaconStream2Emitter.MAX_FRAME_BEAM_QUADS);
+                horizonBeaconsScratch, HorizonBeaconStream2Emitter.MAX_FRAME_BEAM_QUADS);
         if (horizonBeaconsScratch.isEmpty()) {
             return;
         }
         float whiteU = 0.5f;
         float whiteV = 0.5f;
         var mats = assetContext.blockMaterials();
-        int whiteMatId = mats.resolveMaterialIdByStableKey(new dev.voxelc.core.lod.VclodCodec.MaterialKey(
-                "minecraft:block/white_concrete", dev.voxelc.core.lod.VclodCodec.MaterialKey.ROLE_TOP));
+        int whiteMatId = mats.resolveMaterialIdByStableKey(new VclodCodec.MaterialKey(
+                "minecraft:block/white_concrete", VclodCodec.MaterialKey.ROLE_TOP));
         if (whiteMatId <= 0) {
-            whiteMatId = mats.resolveMaterialIdByStableKey(new dev.voxelc.core.lod.VclodCodec.MaterialKey(
-                    "minecraft:block/white_wool", dev.voxelc.core.lod.VclodCodec.MaterialKey.ROLE_TOP));
+            whiteMatId = mats.resolveMaterialIdByStableKey(new VclodCodec.MaterialKey(
+                    "minecraft:block/white_wool", VclodCodec.MaterialKey.ROLE_TOP));
         }
         if (whiteMatId > 0 && mats.resolveFirstVariantAtlasUv(whiteMatId, whiteBeamUvScratch)) {
             whiteU = (whiteBeamUvScratch[0] + whiteBeamUvScratch[2]) * 0.5f;
@@ -552,7 +562,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         double horizonMeters = Math.max(
                 liveRadiusBlocks,
                 LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()) * 16.0);
-        dev.voxelc.core.lod.HorizonBeaconStream2Emitter.emitCameraFacingBeams(
+        HorizonBeaconStream2Emitter.emitCameraFacingBeams(
                 horizonBeaconsScratch,
                 camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(),
                 liveRadiusBlocks, horizonMeters,
@@ -1031,13 +1041,13 @@ public final class ClientFramePipeline implements AutoCloseable {
 
     /** Returns {@code true} when pool utilization has cleared below pressure low-water for general readmission. */
     static boolean allowGeneralPressureReadmission(double maxArenaUtil) {
-        return maxArenaUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_LOW_WATER;
+        return maxArenaUtil < VmaRegionArena.PRESSURE_LOW_WATER;
     }
 
     /** Returns {@code true} when visible in-frustum live pressure-evicted sections may be readmitted. */
     static boolean allowNearPressureReadmission(double maxArenaUtil, int inRangeDirtyCount) {
         return allowGeneralPressureReadmission(maxArenaUtil)
-                || (maxArenaUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_HIGH_WATER
+                || (maxArenaUtil < VmaRegionArena.PRESSURE_HIGH_WATER
                         && inRangeDirtyCount <= 128);
     }
 
@@ -1060,7 +1070,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (cooldownFrames <= 0) {
             return allowNearPressureReadmission(maxArenaUtil, inRangeDirtyCount);
         }
-        return maxArenaUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_HIGH_WATER
+        return maxArenaUtil < VmaRegionArena.PRESSURE_HIGH_WATER
                 && inRangeDirtyCount <= 128;
     }
 
@@ -1122,7 +1132,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
         int activeMaxLod = gpuSession.clipmapLodManager().policyTable().clampActiveLod(
                 controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
-        int maxHorizonDist = dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config());
+        int maxHorizonDist = LodParameterSolver.effectiveHorizonDistanceChunks(controller.config());
         int chebXz = Math.max(
                 Math.abs(cx - Math.floorDiv((int) Math.floor(camX), 16)),
                 Math.abs(cz - Math.floorDiv((int) Math.floor(camZ), 16)));
@@ -1177,7 +1187,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             int shift = Math.min(3, uploadFailBackoffShift++);
             readmitCooldownFrames = computeReadmitCooldownFrames(shift);
         } else {
-            if (curMaxUtil < dev.voxelc.core.arena.VmaRegionArena.PRESSURE_LOW_WATER
+            if (curMaxUtil < VmaRegionArena.PRESSURE_LOW_WATER
                     || streamDriver.scheduler().residency().pressureEvictedCount() == 0
                     || (frameIndex % 120L == 0L && readmitCooldownFrames == 0)) {
                 uploadFailBackoffShift = 0;
@@ -1207,11 +1217,11 @@ public final class ClientFramePipeline implements AutoCloseable {
             double cy = camFrame.camPosY();
             double cz = camFrame.camPosZ();
             readmitted = streamDriver.scheduler().readmitPressureEvicted(
-                    key -> dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                    key -> SectionFrustumCuller.intersectsSection(
                             planes,
-                            dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
-                            dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
-                            dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
+                            PackedNodeKey.originSectionX(key),
+                            PackedNodeKey.originSectionY(key),
+                            PackedNodeKey.originSectionZ(key),
                             cx, cy, cz),
                     64);
         }
@@ -1239,13 +1249,13 @@ public final class ClientFramePipeline implements AutoCloseable {
             double cy = camFrame.camPosY();
             double cz = camFrame.camPosZ();
             nearReadmitted = streamDriver.scheduler().readmitPressureEvicted(
-                    key -> dev.voxelc.core.layout.PackedNodeKey.nodeShift(key) == 0
+                    key -> PackedNodeKey.nodeShift(key) == 0
                             && isNearLiveColumnKey(key, camCx, camCz, liveRd)
-                            && dev.voxelc.core.vulkan.compute.SectionFrustumCuller.intersectsSection(
+                            && SectionFrustumCuller.intersectsSection(
                                     planes,
-                                    dev.voxelc.core.layout.PackedNodeKey.originSectionX(key),
-                                    dev.voxelc.core.layout.PackedNodeKey.originSectionY(key),
-                                    dev.voxelc.core.layout.PackedNodeKey.originSectionZ(key),
+                                    PackedNodeKey.originSectionX(key),
+                                    PackedNodeKey.originSectionY(key),
+                                    PackedNodeKey.originSectionZ(key),
                                     cx, cy, cz),
                     nearBudget);
         }
@@ -1269,7 +1279,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             int viewportHeight,
             boolean diffCompare,
             boolean streamingFrozen,
-            dev.voxelc.core.streaming.StreamingFreezeState freezeState) {
+            StreamingFreezeState freezeState) {
         streamDriver.scheduler().updateCameraViewState(
                 frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
                 camFrame.forwardX(), camFrame.forwardY(), camFrame.forwardZ(),
@@ -1294,7 +1304,7 @@ public final class ClientFramePipeline implements AutoCloseable {
             roofProbePos.set(camBx, camBy, camBz);
             boolean skyVisible = mc.level.canSeeSky(roofProbePos);
             int solidRoofTopY = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, camBx, camBz);
-            cachedUnderSolidRoof = dev.voxelc.core.lod.ClipmapLodManager.isCameraUnderSolidRoof(
+            cachedUnderSolidRoof = ClipmapLodManager.isCameraUnderSolidRoof(
                     skyVisible, camBy, solidRoofTopY)
                     || (!skyVisible && streamDriver.scheduler().isCameraSubterranean());
         }
@@ -1335,7 +1345,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         double horizonPoolUtil = gpuSession.maxHorizonArenaPoolUtilization();
         int horizonMaxDist = Math.max(
                 liveRdChunks,
-                dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
+                LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
         if (!streamingFrozen
                 && (!admissionPaused || streamDriver.scheduler().residency().hasHighPriorityDirty())) {
             streamDriver.pumpMainThreadSnapshots(
@@ -1372,7 +1382,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                     vclodDiskCache,
                     clipmapRingRadiiScratch,
                     (cx, cz) -> mc.level.getChunkSource().getChunk(
-                            cx, cz, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) != null,
+                            cx, cz, ChunkStatus.FULL, false) != null,
                     camFrame.camPosX(), camFrame.camPosZ(),
                     liveRdChunks, horizonMaxDist, maxActiveLod, frameIndex, maxRadialSwaps,
                     streamDriver.scheduler().focalZoomConeScheduler(),
@@ -1392,7 +1402,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         }
     }
 
-    private void reconcileStreamingAfterUnfreeze(dev.voxelc.core.streaming.StreamingFreezeState freezeState) {
+    private void reconcileStreamingAfterUnfreeze(StreamingFreezeState freezeState) {
         Minecraft mc = safeMinecraft();
         freezeState.drainDeferredUnloads((cx, cz) -> {
             boolean stillLoaded = mc != null && mc.level != null
@@ -1413,11 +1423,11 @@ public final class ClientFramePipeline implements AutoCloseable {
     private void syncVclodMaterialPalette() {
         var mats = assetContext.blockMaterials();
         vclodDiskCache.setMaterialPaletteAdapter(
-                mats.computeResourcePackHash() ^ dev.voxelc.core.lod.VclodCodec.MACRO_GEOMETRY_ABI_SALT,
+                mats.computeResourcePackHash() ^ VclodCodec.MACRO_GEOMETRY_ABI_SALT,
                 mats::stableKeyForMaterialId,
                 mats::resolveMaterialIdByStableKey);
         vclodDiskCache.setMaterialUvLookup(
-                (matId, outUv4) -> dev.voxelc.adapter.world.CowSectionStreamDriver.resolveMaterialAtlasUv(
+                (matId, outUv4) -> CowSectionStreamDriver.resolveMaterialAtlasUv(
                         mats, matId, outUv4));
     }
 
@@ -1491,7 +1501,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         if (camFrame != null) {
             int maxFrustum = Math.max(
                     controller.config().getInt(ConfigKey.MAX_FRUSTUM_DISTANCE),
-                    dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
+                    LodParameterSolver.effectiveHorizonDistanceChunks(controller.config()));
             terrainCoordinator.updateCameraState(
                     Math.floorDiv((int) Math.floor(camFrame.camPosX()), 16),
                     Math.floorDiv((int) Math.floor(camFrame.camPosY()), 16),

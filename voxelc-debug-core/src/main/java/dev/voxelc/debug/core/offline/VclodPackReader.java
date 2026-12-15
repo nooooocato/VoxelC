@@ -30,8 +30,7 @@ public final class VclodPackReader {
     /** 16-byte record prefix delegated from {@link VclodV5SegmentFormat#RECORD_PREFIX_BYTES}. */
     public static final int RECORD_PREFIX_BYTES = VclodV5SegmentFormat.RECORD_PREFIX_BYTES;
 
-    private static final ThreadLocal<LZ4SafeDecompressor> DECOMPRESSOR =
-            ThreadLocal.withInitial(() -> LZ4Factory.fastestInstance().safeDecompressor());
+    private static final LZ4SafeDecompressor DECOMPRESSOR = LZ4Factory.fastestInstance().safeDecompressor();
 
     private VclodPackReader() {
     }
@@ -158,7 +157,7 @@ public final class VclodPackReader {
             readFully(ch, dst, dataOffset);
         }
         byte[] rawBytes = new byte[rec.rawLen()];
-        int decompressed = DECOMPRESSOR.get().decompress(compBytes, 0, compBytes.length, rawBytes, 0, rec.rawLen());
+        int decompressed = DECOMPRESSOR.decompress(compBytes, 0, compBytes.length, rawBytes, 0, rec.rawLen());
         if (decompressed != rec.rawLen()) {
             throw new IOException("LZ4 decompressed length mismatch: expected "
                     + rec.rawLen() + ", got " + decompressed);

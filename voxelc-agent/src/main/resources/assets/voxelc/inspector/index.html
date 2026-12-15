@@ -311,12 +311,12 @@
           <span id="wb-freeze-readout" class="muted">State: LIVE</span>
         </div>
         <div class="mini-actions">
-          <input type="number" id="wb-fc-x" class="wb-live-only" value="0" step="1" title="FreeCam X" style="width:68px">
-          <input type="number" id="wb-fc-y" class="wb-live-only" value="96" step="1" title="FreeCam Y" style="width:62px">
-          <input type="number" id="wb-fc-z" class="wb-live-only" value="0" step="1" title="FreeCam Z" style="width:68px">
-          <input type="number" id="wb-fc-yaw" class="wb-live-only" value="0" step="1" title="Yaw" style="width:58px">
-          <input type="number" id="wb-fc-pitch" class="wb-live-only" value="0" step="1" title="Pitch" style="width:58px">
-          <input type="number" id="wb-fc-speed" class="wb-live-only" value="24" step="4" title="Speed" style="width:58px">
+          <input type="number" id="wb-fc-x" class="wb-live-only wb-in-coord" value="0" step="1" title="FreeCam X">
+          <input type="number" id="wb-fc-y" class="wb-live-only wb-in-sm" value="96" step="1" title="FreeCam Y">
+          <input type="number" id="wb-fc-z" class="wb-live-only wb-in-coord" value="0" step="1" title="FreeCam Z">
+          <input type="number" id="wb-fc-yaw" class="wb-live-only wb-in-sm" value="0" step="1" title="Yaw">
+          <input type="number" id="wb-fc-pitch" class="wb-live-only wb-in-sm" value="0" step="1" title="Pitch">
+          <input type="number" id="wb-fc-speed" class="wb-live-only wb-in-sm" value="24" step="4" title="Speed">
           <button type="button" id="wb-fc-tp-btn" class="wb-live-only">Teleport</button>
           <button type="button" id="wb-fc-origin-btn" class="wb-live-only">Origin</button>
         </div>
@@ -324,18 +324,18 @@
 
       <div class="wb-controls-row">
         <div class="mini-actions">
-          <label class="muted">Radius(c)<input type="number" id="wb-map-radius" class="wb-live-only" value="24" min="4" max="48" style="width:54px"></label>
+          <label class="muted">Radius(c)<input type="number" id="wb-map-radius" class="wb-live-only wb-in-xs" value="24" min="4" max="48"></label>
           <button type="button" id="wb-live-map-btn" class="wb-live-only">Load Live Map</button>
           <button type="button" id="wb-center-xray-btn" class="wb-live-only">Center 4L X-Ray</button>
         </div>
         <div class="mini-actions">
-          <input type="text" id="wb-cache-dir" placeholder="Offline pyramid_v5 cache path (blank = auto)" style="width:260px">
+          <input type="text" id="wb-cache-dir" class="wb-in-path" placeholder="Offline pyramid_v5 cache path (blank = auto)">
           <button type="button" id="wb-off-summary-btn">Offline Summary</button>
           <button type="button" id="wb-off-audit-btn">Offline Audit</button>
           <button type="button" id="wb-off-map-btn">Load Offline Map</button>
-          <input type="number" id="wb-page-lod" value="1" min="1" max="4" title="Page LOD" style="width:48px">
-          <input type="number" id="wb-page-x" value="0" title="Page X" style="width:54px">
-          <input type="number" id="wb-page-z" value="0" title="Page Z" style="width:54px">
+          <input type="number" id="wb-page-lod" class="wb-in-xs" value="1" min="1" max="4" title="Page LOD">
+          <input type="number" id="wb-page-x" class="wb-in-xs" value="0" title="Page X">
+          <input type="number" id="wb-page-z" class="wb-in-xs" value="0" title="Page Z">
           <button type="button" id="wb-off-page-btn">Inspect Page</button>
         </div>
       </div>

@@ -6,6 +6,8 @@ import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.backend.vulkan.RenderpearlResolveBridge;
+import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
+import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
@@ -27,6 +29,7 @@ import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.lod.ClipmapLodManager;
@@ -34,6 +37,7 @@ import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.rendergraph.HandTileRoi;
+import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.runtime.BackendStrategyBundle;
 import dev.voxelc.core.vulkan.runtime.FrameDispatchRequest;
@@ -43,6 +47,7 @@ import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.core.vulkan.runtime.VulkanComputePipelineSet;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import java.nio.ByteBuffer;
+import java.util.function.IntConsumer;
 import java.nio.ByteOrder;
 import java.util.Map;
 import java.util.Objects;
@@ -172,22 +177,17 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     /** Returns the uploaded {@code SectionMeta} at {@code ownerSlot}, or {@code null}. */
-    public dev.voxelc.core.layout.SectionMetaLayout.SectionMeta sectionMetaAtSlot(int ownerSlot) {
+    public SectionMetaLayout.SectionMeta sectionMetaAtSlot(int ownerSlot) {
         return sectionResidency.sectionMetaAtSlot(ownerSlot);
     }
 
-    /** Returns the packed 55-bit node key at {@code ownerSlot}, or {@code -1L} when unavailable. */
-    public long residentNodeKeyAtSlot(int ownerSlot) {
-        return sectionResidency.residentNodeKeyAtSlot(ownerSlot);
-    }
-
     /** Iterates active primary VRAM section slots for read-only diagnostics. */
-    public void forEachActivePrimarySlot(java.util.function.IntConsumer consumer) {
+    public void forEachActivePrimarySlot(IntConsumer consumer) {
         sectionResidency.forEachActivePrimarySlot(consumer);
     }
 
     /** Returns the active quadtree streamer instance for read-only live inspection. */
-    public dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer radialHorizonStreamer() {
+    public RadialHorizonQuadtreeStreamer radialHorizonStreamer() {
         return sectionResidency.radialHorizonStreamer();
     }
 
@@ -198,7 +198,7 @@ public final class GpuRenderSession implements AutoCloseable {
             return -1;
         }
         var meta = sectionMetaAtSlot(slot);
-        return meta != null ? dev.voxelc.core.layout.SectionMetaLayout.unpackLod(meta.lodAndFlags()) : 0;
+        return meta != null ? SectionMetaLayout.unpackLod(meta.lodAndFlags()) : 0;
     }
 
     /** Configures whether direct-write host {@code R32_SFLOAT} storage images are supported. */
@@ -511,9 +511,9 @@ public final class GpuRenderSession implements AutoCloseable {
     }
 
     int pumpRadialHorizon(
-            dev.voxelc.adapter.storage.VclodRegionDiskCache diskCache,
+            VclodRegionDiskCache diskCache,
             float[] clipmapRingRadiiBlocks,
-            dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
+            RadialHorizonQuadtreeStreamer.LiveChunkLoadedPredicate liveChunkPredicate,
             double camX,
             double camZ,
             int liveRdChunks,
@@ -521,7 +521,7 @@ public final class GpuRenderSession implements AutoCloseable {
             int maxActiveLod,
             long frameIndex,
             int maxSwapsPerFrame,
-            dev.voxelc.core.streaming.FocalZoomConeScheduler zoomScheduler,
+            FocalZoomConeScheduler zoomScheduler,
             double velDirX,
             double velDirZ,
             double speedBlocksPerSec,

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -495,13 +496,17 @@ public final class ProbeCommand {
             try {
                 HttpResponse<String> mapRes = VoxelCDebugCli.get(http, port, "/api/inspect/lod-map?radius=2", 10);
                 if (mapRes.statusCode() == 200) {
-                    java.util.Map<String, Object> parsed = CliSupport.parseJsonObject(mapRes.body());
+                    Map<String, Object> parsed = CliSupport.parseJsonObject(mapRes.body());
                     anchorX = CliSupport.jsonDouble(parsed, "ringCenterX", anchorX);
                     anchorZ = CliSupport.jsonDouble(parsed, "ringCenterZ", anchorZ);
                     List<Object> radii = CliSupport.jsonList(parsed, "ringRadii");
                     if (radii.size() >= 2) {
-                        if (radii.get(0) instanceof Number n && n.doubleValue() >= 32.0) liveR0 = n.doubleValue();
-                        if (radii.get(1) instanceof Number n && n.doubleValue() > liveR0 + 16.0) liveR1 = n.doubleValue();
+                        if (radii.get(0) instanceof Number n && n.doubleValue() >= 32.0) {
+                            liveR0 = n.doubleValue();
+                        }
+                        if (radii.get(1) instanceof Number n && n.doubleValue() > liveR0 + 16.0) {
+                            liveR1 = n.doubleValue();
+                        }
                     }
                 }
             } catch (Exception _) {
@@ -534,14 +539,15 @@ public final class ProbeCommand {
                 String audit = runFrameAudit(http, port, label);
                 String centerXray = VoxelCDebugCli.post(
                         http, port, "/api/inspect/pixel", "{\"center\":true}", 20).body();
-                int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 1);
-                int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
-                java.util.Map<String, Object> centerObj = CliSupport.parseJsonObject(centerXray);
-                java.util.Map<String, Object> gpuObj = CliSupport.jsonObj(centerObj, "gpu");
+                Map<String, Object> auditObj = CliSupport.parseJsonObject(audit);
+                int holes = CliSupport.jsonInt(auditObj, "interiorSkyHolePixelCount", 1);
+                int moats = CliSupport.jsonInt(auditObj, "seamMoatSkyPixelCount", 1);
+                Map<String, Object> centerObj = CliSupport.parseJsonObject(centerXray);
+                Map<String, Object> gpuObj = CliSupport.jsonObj(centerObj, "gpu");
                 boolean centerSky = gpuObj.isEmpty()
                         ? Boolean.TRUE.equals(centerObj.get("isSky"))
                         : Boolean.TRUE.equals(gpuObj.get("isSky"));
-                boolean ok = Boolean.TRUE.equals(CliSupport.parseJsonObject(audit).get("ok"))
+                boolean ok = Boolean.TRUE.equals(auditObj.get("ok"))
                         && holes == 0 && moats == 0 && !centerSky;
                 if (!ok) {
                     allOk = false;

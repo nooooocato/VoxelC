@@ -575,7 +575,7 @@ public final class CliSupport {
             List<Object> clusters = jsonList(auditObj, "holeClusters");
             int holeX = -1;
             int holeY = -1;
-            if (!clusters.isEmpty() && clusters.get(0) instanceof Map<?, ?> rawCluster) {
+            if (!clusters.isEmpty() && clusters.getFirst() instanceof Map<?, ?> rawCluster) {
                 Map<String, Object> firstCluster = (Map<String, Object>) rawCluster;
                 holeX = jsonInt(firstCluster, "centerX", jsonInt(firstCluster, "centroidX", -1));
                 holeY = jsonInt(firstCluster, "centerY", jsonInt(firstCluster, "centroidY", -1));
@@ -597,7 +597,7 @@ public final class CliSupport {
                 if (defects.isEmpty()) {
                     defects = jsonList(auditObj, "defects");
                 }
-                if (!defects.isEmpty() && defects.get(0) instanceof Map<?, ?> rawDef) {
+                if (!defects.isEmpty() && defects.getFirst() instanceof Map<?, ?> rawDef) {
                     Map<String, Object> firstDef = (Map<String, Object>) rawDef;
                     defectCx = jsonInt(firstDef, "cx", pxCx);
                     defectCz = jsonInt(firstDef, "cz", pxCz);

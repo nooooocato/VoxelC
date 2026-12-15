@@ -7,11 +7,13 @@ import dev.voxelc.api.automation.AutomationHostBridge;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 /**
  * Modular async HTTP route handler for {@code /api/automation/*}, {@code /api/capture/*}, and
@@ -28,6 +30,7 @@ public final class AutomationHttpRouter {
     public static final long DEFAULT_AUTOMATION_TIMEOUT_MS = 45_000L;
     private static final long MIN_CONFIGURABLE_TIMEOUT_MS = 30_000L;
     private static final long MAX_CONFIGURABLE_TIMEOUT_MS = 60_000L;
+    private static final Pattern STRICT_JSON_NUMBER = Pattern.compile("-?(?:0|[1-9]\\d*)(?:\\.\\d+)?");
 
     private AutomationHttpRouter() {
     }
@@ -246,9 +249,15 @@ public final class AutomationHttpRouter {
             return;
         }
         String trimmed = rawPayload.trim();
-        String injected = trimmed.startsWith("{")
-                ? ("{\"op\":\"" + op + "\"" + (trimmed.length() > 2 ? "," + trimmed.substring(1) : "}"))
-                : ("{\"op\":\"" + op + "\"}");
+        String injected;
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            String inner = trimmed.substring(1, trimmed.length() - 1).trim();
+            injected = inner.isEmpty()
+                    ? ("{\"op\":\"" + op + "\"}")
+                    : ("{\"op\":\"" + op + "\"," + inner + "}");
+        } else {
+            injected = "{\"op\":\"" + op + "\"}";
+        }
         dispatchBridgeAction(ex, AutomationHostBridge.ACTION_OFFLINE_INSPECT, injected, timeoutMs);
     }
 
@@ -285,24 +294,35 @@ public final class AutomationHttpRouter {
     }
 
     private static String decodeQueryComponent(String s) {
-        return java.net.URLDecoder.decode(s, StandardCharsets.UTF_8);
+        return URLDecoder.decode(s, StandardCharsets.UTF_8);
     }
 
     private static boolean isNumericOrBoolLiteral(String v) {
         if ("true".equals(v) || "false".equals(v)) {
             return true;
         }
-        return v.matches("-?\\d+(\\.\\d+)?");
+        return STRICT_JSON_NUMBER.matcher(v).matches();
     }
 
     private static void appendJsonString(StringBuilder sb, String s) {
         sb.append('"');
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '"' || c == '\\') {
-                sb.append('\\').append(c);
-            } else if (c >= ' ') {
-                sb.append(c);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < ' ') {
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
             }
         }
         sb.append('"');

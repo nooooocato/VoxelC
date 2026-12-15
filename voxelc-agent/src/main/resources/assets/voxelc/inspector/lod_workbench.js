@@ -17,7 +17,9 @@ const LOD_COLORS = {
 const wbState = {
   liveAvailable: false,
   standaloneOffline: false,
+  frozen: false,
   mapData: null,
+  columnIndex: new Map(),
   selectedCol: null,
   highlightCol: null,
   zoom: 12,
@@ -31,7 +33,37 @@ const wbState = {
 };
 
 /**
- * Fetches JSON from a relative workbench API endpoint.
+ * Reads a numeric input value by element ID with a safe default fallback.
+ * @param {string} id
+ * @param {number} fallback
+ * @return {number}
+ */
+function readNumInput(id, fallback) {
+  const el = document.getElementById(id);
+  if (!el) {
+    return fallback;
+  }
+  const n = Number(el.value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Rebuilds the O(1) `(cx, cz)` hover lookup index from `wbState.mapData`.
+ */
+function rebuildColumnIndex() {
+  wbState.columnIndex = new Map();
+  const data = wbState.mapData;
+  if (!data || !Array.isArray(data.columns)) {
+    return;
+  }
+  for (const col of data.columns) {
+    wbState.columnIndex.set(`${col.cx},${col.cz}`, col);
+  }
+}
+
+/**
+ * Fetches JSON from a relative workbench API endpoint without throwing on
+ * network drop or non-JSON responses.
  * @param {string} url
  * @param {!Object=} optBody
  * @return {!Promise<!Object>}
@@ -42,12 +74,24 @@ async function fetchWorkbenchJson(url, optBody = null) {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(optBody),
   };
-  const res = await fetch(url, init);
-  const text = await res.text();
   try {
-    return {status: res.status, okHttp: res.ok, json: JSON.parse(text)};
-  } catch {
-    return {status: res.status, okHttp: res.ok, json: {ok: false, raw: text}};
+    const res = await fetch(url, init);
+    const text = await res.text();
+    try {
+      return {status: res.status, okHttp: res.ok, json: JSON.parse(text)};
+    } catch {
+      return {
+        status: res.status,
+        okHttp: res.ok,
+        json: {ok: false, raw: text},
+      };
+    }
+  } catch (err) {
+    return {
+      status: 0,
+      okHttp: false,
+      json: {ok: false, error: String(err)},
+    };
   }
 }
 
@@ -69,12 +113,17 @@ function setWbStatus(msg) {
 async function detectWorkbenchMode() {
   const {json} = await fetchWorkbenchJson('/api/automation/status');
   wbState.standaloneOffline = Boolean(json && json.standaloneOffline);
-  wbState.liveAvailable = Boolean(json && json.available && !wbState.standaloneOffline);
+  wbState.liveAvailable = Boolean(
+      json && json.available && !wbState.standaloneOffline);
 
   const badge = document.getElementById('wb-mode-badge');
   if (badge) {
-    badge.textContent = wbState.liveAvailable ? 'LIVE + OFFLINE' : 'OFFLINE WORKBENCH';
-    badge.className = wbState.liveAvailable ? 'badge badge-ok' : 'badge badge-warn';
+    badge.textContent = wbState.liveAvailable
+      ? 'LIVE + OFFLINE'
+      : 'OFFLINE WORKBENCH';
+    badge.className = wbState.liveAvailable
+      ? 'badge badge-ok'
+      : 'badge badge-warn';
   }
   const cacheInput = document.getElementById('wb-cache-dir');
   if (cacheInput && !cacheInput.value && json && json.defaultCacheDir) {
@@ -89,7 +138,7 @@ async function detectWorkbenchMode() {
 }
 
 /**
- * Sends updated RenderDebugFilter checkboxes or preset to `/api/control/render-filter`.
+ * Sends updated RenderDebugFilter checkboxes or preset to the host.
  * @param {string=} optPreset
  * @return {!Promise<void>}
  */
@@ -122,9 +171,13 @@ async function applyRenderFilter(optPreset = '') {
       allowStream1General: s1El ? s1El.checked : true,
     };
   }
-  const {json} = await fetchWorkbenchJson('/api/control/render-filter', payload);
+  const {json} = await fetchWorkbenchJson(
+      '/api/control/render-filter', payload);
   syncFilterCheckboxes(json);
-  setWbStatus(json.ok ? `Filter: ${json.preset || json.lodMask5}` : (json.error || 'Filter error'));
+  const msg = json.ok
+    ? `Filter: ${json.preset || json.lodMask5}`
+    : (json.error || 'Filter error');
+  setWbStatus(msg);
 }
 
 /**
@@ -166,7 +219,8 @@ async function sendFreezeCommand(frozen, withFreecam) {
   if (!wbState.liveAvailable) {
     return;
   }
-  const {json} = await fetchWorkbenchJson('/api/control/freeze', {frozen, withFreecam});
+  const {json} = await fetchWorkbenchJson(
+      '/api/control/freeze', {frozen, withFreecam});
   updateFreezeReadout(json);
   if (frozen) {
     await refreshLiveLodMap();
@@ -182,20 +236,15 @@ async function sendFreeCamPose(returnOrigin) {
   if (!wbState.liveAvailable) {
     return;
   }
-  let payload;
-  if (returnOrigin) {
-    payload = {returnToOrigin: true};
-  } else {
-    payload = {
-      enabled: true,
-      x: Number(document.getElementById('wb-fc-x').value) || 0,
-      y: Number(document.getElementById('wb-fc-y').value) || 96,
-      z: Number(document.getElementById('wb-fc-z').value) || 0,
-      yaw: Number(document.getElementById('wb-fc-yaw').value) || 0,
-      pitch: Number(document.getElementById('wb-fc-pitch').value) || 0,
-      speed: Number(document.getElementById('wb-fc-speed').value) || 24,
-    };
-  }
+  const payload = returnOrigin ? {returnToOrigin: true} : {
+    enabled: true,
+    x: readNumInput('wb-fc-x', 0),
+    y: readNumInput('wb-fc-y', 96),
+    z: readNumInput('wb-fc-z', 0),
+    yaw: readNumInput('wb-fc-yaw', 0),
+    pitch: readNumInput('wb-fc-pitch', 0),
+    speed: readNumInput('wb-fc-speed', 24),
+  };
   const {json} = await fetchWorkbenchJson('/api/control/freecam', payload);
   updateFreezeReadout(json);
 }
@@ -212,6 +261,9 @@ function updateFreezeReadout(data) {
     }
     return;
   }
+  if (typeof data.frozen === 'boolean') {
+    wbState.frozen = data.frozen;
+  }
   if (typeof data.x === 'number') {
     const setNum = (id, v) => {
       const inp = document.getElementById(id);
@@ -227,7 +279,14 @@ function updateFreezeReadout(data) {
     setNum('wb-fc-speed', data.speed);
   }
   if (el) {
-    const mode = data.mode || (data.enabled ? 'FREECAM ON' : 'LIVE');
+    let mode = data.mode;
+    if (!mode) {
+      if (data.enabled) {
+        mode = wbState.frozen ? 'FROZEN + FREECAM' : 'FREECAM ON';
+      } else {
+        mode = wbState.frozen ? 'FROZEN' : 'LIVE';
+      }
+    }
     el.textContent = `State: ${mode}`;
   }
 }
@@ -240,20 +299,23 @@ async function refreshLiveLodMap() {
   if (!wbState.liveAvailable) {
     return;
   }
-  const rad = Number(document.getElementById('wb-map-radius').value) || 24;
+  const rad = readNumInput('wb-map-radius', 24);
   const {json} = await fetchWorkbenchJson(`/api/inspect/lod-map?radius=${rad}`);
   if (json && json.ok) {
     wbState.mapData = json;
     wbState.mapData.mode = 'live';
+    rebuildColumnIndex();
     drawLodMapCanvas();
-    setWbStatus(`Live LOD map loaded (${json.columns.length} cols)`);
+    const count = Array.isArray(json.columns) ? json.columns.length : 0;
+    setWbStatus(`Live LOD map loaded (${count} cols)`);
   } else {
     setWbStatus((json && json.error) || 'Failed to load live LOD map');
   }
 }
 
 /**
- * Executes an offline `/api/offline/*` command (`summary`, `audit`, `map`, `page`).
+ * Executes an offline `/api/offline/*` command (`summary`, `audit`, `map`,
+ * `page`).
  * @param {string} op
  * @return {!Promise<void>}
  */
@@ -262,24 +324,29 @@ async function runOfflineOp(op) {
   const cacheDir = cacheInput ? cacheInput.value.trim() : '';
   const payload = cacheDir ? {cacheDir} : {};
   if (op === 'page') {
-    payload.lod = Number(document.getElementById('wb-page-lod').value) || 1;
-    payload.px = Number(document.getElementById('wb-page-x').value) || 0;
-    payload.pz = Number(document.getElementById('wb-page-z').value) || 0;
+    payload.lod = readNumInput('wb-page-lod', 1);
+    payload.px = readNumInput('wb-page-x', 0);
+    payload.pz = readNumInput('wb-page-z', 0);
   }
   setWbStatus(`Running offline ${op}...`);
   const {json} = await fetchWorkbenchJson(`/api/offline/${op}`, payload);
   if (op === 'map' && json && json.ok) {
     wbState.mapData = json;
     wbState.mapData.mode = 'offline';
+    rebuildColumnIndex();
     drawLodMapCanvas();
-    setWbStatus(`Offline map loaded (${json.columns.length} cols)`);
+    const count = Array.isArray(json.columns) ? json.columns.length : 0;
+    setWbStatus(`Offline map loaded (${count} cols)`);
     return;
   }
   const out = document.getElementById('wb-column-out');
   if (out) {
     out.textContent = JSON.stringify(json, null, 2);
   }
-  setWbStatus(json && json.ok ? `Offline ${op} ok` : ((json && json.error) || `Offline ${op} failed`));
+  const statusMsg = json && json.ok
+    ? `Offline ${op} ok`
+    : ((json && json.error) || `Offline ${op} failed`);
+  setWbStatus(statusMsg);
 }
 
 /**
@@ -292,11 +359,15 @@ async function inspectColumnAt(cx, cz) {
   wbState.selectedCol = {cx, cz};
   drawLodMapCanvas();
   let res;
-  if (wbState.mapData && wbState.mapData.mode === 'offline' || !wbState.liveAvailable) {
+  const useOffline =
+      (wbState.mapData && wbState.mapData.mode === 'offline') ||
+      !wbState.liveAvailable;
+  if (useOffline) {
     const cacheInput = document.getElementById('wb-cache-dir');
     const cacheDir = cacheInput ? cacheInput.value.trim() : '';
     const qs = cacheDir ? `&cacheDir=${encodeURIComponent(cacheDir)}` : '';
-    res = await fetchWorkbenchJson(`/api/offline/column?cx=${cx}&cz=${cz}${qs}`);
+    res = await fetchWorkbenchJson(
+        `/api/offline/column?cx=${cx}&cz=${cz}${qs}`);
   } else {
     res = await fetchWorkbenchJson(`/api/inspect/column?cx=${cx}&cz=${cz}`);
   }
@@ -318,7 +389,29 @@ async function runCenterPixelXray() {
     drawLodMapCanvas();
   }
   renderColumnDrawer(json);
-  setWbStatus(json && json.ok ? 'Center Pixel X-Ray complete' : ((json && json.error) || 'X-Ray error'));
+  const msg = json && json.ok
+    ? 'Center Pixel X-Ray complete'
+    : ((json && json.error) || 'X-Ray error');
+  setWbStatus(msg);
+}
+
+/**
+ * Resolves whether a column payload contains any `fine1m` section.
+ * @param {!Object} ctx
+ * @return {boolean}
+ */
+function hasFine1mFlag(ctx) {
+  if (typeof ctx.fine1m === 'boolean') {
+    return ctx.fine1m;
+  }
+  if (Array.isArray(ctx.verticalStack)) {
+    return ctx.verticalStack.some(
+        (r) => Boolean(r && (r.vramFine1m || r.ramFine1m)));
+  }
+  if (Array.isArray(ctx.sections)) {
+    return ctx.sections.some((s) => Boolean(s && s.fine1m));
+  }
+  return false;
 }
 
 /**
@@ -337,24 +430,28 @@ function renderColumnDrawer(data) {
   const ctx = data.lodContext || data;
   const lines = [];
   if (typeof ctx.cx === 'number') {
+    const tile = ctx.leafTileState || 'n/a';
+    const fine = hasFine1mFlag(ctx);
     lines.push(
-        `Column (${ctx.cx}, ${ctx.cz}) | desired=L${ctx.desiredLod} actual=L${ctx.actualLod}` +
-        ` | tile=${ctx.leafTileState || 'n/a'} | fine1m=${Boolean(ctx.fine1m)}`);
+        `Column (${ctx.cx}, ${ctx.cz}) | desired=L${ctx.desiredLod}` +
+        ` actual=L${ctx.actualLod} | tile=${tile} | fine1m=${fine}`);
   }
-  if (ctx.quadtreePath && ctx.quadtreePath.length) {
-    const pathStr = ctx.quadtreePath.map((n) => `L${n.level}[${n.tx},${n.tz}:${n.state}]`).join(' -> ');
+  if (Array.isArray(ctx.quadtreePath) && ctx.quadtreePath.length) {
+    const pathStr = ctx.quadtreePath
+        .map((n) => `L${n.level}[${n.tx},${n.tz}:${n.state}]`)
+        .join(' -> ');
     lines.push(`Quadtree: ${pathStr}`);
   }
   if (ctx.surfaceTopYByLod || ctx.waterTopYByLod) {
-    lines.push(
-        `Elevations | surface=${JSON.stringify(ctx.surfaceTopYByLod || {})}` +
-        ` | water=${JSON.stringify(ctx.waterTopYByLod || {})}`);
+    const surf = JSON.stringify(ctx.surfaceTopYByLod || {});
+    const water = JSON.stringify(ctx.waterTopYByLod || {});
+    lines.push(`Elevations | surface=${surf} | water=${water}`);
   }
   if (ctx.skyRayDiagnosis) {
     const s = ctx.skyRayDiagnosis;
     lines.push(
-        `SKY Ray Diagnosis: ${s.diagnosis} @ (${s.firstFailingCx}, ${s.firstFailingCz})` +
-        ` [${s.failingLayer}]`);
+        `SKY Ray Diagnosis: ${s.diagnosis}` +
+        ` @ (${s.firstFailingCx}, ${s.firstFailingCz}) [${s.failingLayer}]`);
   }
   lines.push('');
   lines.push(JSON.stringify(data, null, 2));
@@ -379,7 +476,9 @@ function drawLodMapCanvas() {
   if (!data || !Array.isArray(data.columns) || !data.columns.length) {
     ctx.fillStyle = '#8b949e';
     ctx.font = '12px monospace';
-    ctx.fillText('Click "Load Live Map" or "Load Offline Map" to inspect chunks.', 16, 28);
+    ctx.fillText(
+        'Click "Load Live Map" or "Load Offline Map" to inspect chunks.',
+        16, 28);
     return;
   }
 
@@ -408,14 +507,15 @@ function drawLodMapCanvas() {
     }
     ctx.fillStyle = fill;
     ctx.fillRect(sx, sy, Math.max(1, scale - 1), Math.max(1, scale - 1));
+    const strokeBox = Math.max(1, scale - 2);
     if (col.staleLod0 || col.strataBreak || col.waterStep) {
       ctx.strokeStyle = '#ff4d4f';
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(sx + 0.5, sy + 0.5, Math.max(1, scale - 2), Math.max(1, scale - 2));
+      ctx.strokeRect(sx + 0.5, sy + 0.5, strokeBox, strokeBox);
     } else if (col.dirty) {
       ctx.strokeStyle = '#ffd666';
       ctx.lineWidth = 1;
-      ctx.strokeRect(sx + 0.5, sy + 0.5, Math.max(1, scale - 2), Math.max(1, scale - 2));
+      ctx.strokeRect(sx + 0.5, sy + 0.5, strokeBox, strokeBox);
     }
   }
 
@@ -435,8 +535,10 @@ function drawLodMapCanvas() {
   }
 
   if (Array.isArray(data.ringRadii)) {
-    const rx = ((data.ringCenterX || 0) / 16 - centerCx) * scale + originScreenX;
-    const rz = ((data.ringCenterZ || 0) / 16 - centerCz) * scale + originScreenY;
+    const rx = ((data.ringCenterX || 0) / 16 - centerCx) * scale +
+        originScreenX;
+    const rz = ((data.ringCenterZ || 0) / 16 - centerCz) * scale +
+        originScreenY;
     ctx.strokeStyle = 'rgba(255,255,255,0.45)';
     ctx.setLineDash([4, 4]);
     for (const rBlocks of data.ringRadii) {
@@ -483,13 +585,15 @@ function canvasEventToChunk(ev) {
   const centerCz = typeof data.centerCz === 'number'
     ? data.centerCz
     : Math.round(((data.minCz || 0) + (data.maxCz || 0)) * 0.5);
-  const cx = Math.floor(centerCx + (px - canvas.width * 0.5 - wbState.panX) / wbState.zoom);
-  const cz = Math.floor(centerCz + (py - canvas.height * 0.5 - wbState.panY) / wbState.zoom);
+  const cx = Math.floor(
+      centerCx + (px - canvas.width * 0.5 - wbState.panX) / wbState.zoom);
+  const cz = Math.floor(
+      centerCz + (py - canvas.height * 0.5 - wbState.panY) / wbState.zoom);
   return {cx, cz};
 }
 
 /**
- * Polls `/api/inspect/xray-latest` in live mode to auto-highlight hotkey `[` X-Rays.
+ * Polls `/api/inspect/xray-latest` in live mode to auto-highlight `[` X-Rays.
  * @return {!Promise<void>}
  */
 async function pollCrosshairXrayBroadcast() {
@@ -497,7 +601,9 @@ async function pollCrosshairXrayBroadcast() {
     return;
   }
   const {okHttp, json} = await fetchWorkbenchJson('/api/inspect/xray-latest');
-  if (okHttp && json && json.ok && json.hasLatest && json.timestampMs > wbState.lastXrayTimestamp) {
+  const isFresh = okHttp && json && json.ok && json.hasLatest &&
+      json.timestampMs > wbState.lastXrayTimestamp;
+  if (isFresh) {
     wbState.lastXrayTimestamp = json.timestampMs;
     wbState.highlightCol = {cx: json.cx, cz: json.cz};
     drawLodMapCanvas();
@@ -507,7 +613,8 @@ async function pollCrosshairXrayBroadcast() {
 }
 
 /**
- * Initializes the unified LOD Workbench controls, canvas interaction, and listeners.
+ * Initializes the unified LOD Workbench controls, canvas interaction, and
+ * listeners.
  * @return {!Promise<void>}
  */
 async function initLodWorkbench() {
@@ -575,10 +682,16 @@ async function initLodWorkbench() {
         const pos = canvasEventToChunk(ev);
         const hoverEl = document.getElementById('wb-map-hover');
         if (pos && hoverEl && wbState.mapData) {
-          const hit = wbState.mapData.columns.find((c) => c.cx === pos.cx && c.cz === pos.cz);
-          hoverEl.textContent = hit
-            ? `(${pos.cx}, ${pos.cz}) L${hit.actualLod ?? hit.bestLod} fine1m=${Boolean(hit.fine1m)} ${hit.tileState || ''}`
-            : `(${pos.cx}, ${pos.cz})`;
+          const hit = wbState.columnIndex.get(`${pos.cx},${pos.cz}`);
+          if (hit) {
+            const lod = hit.actualLod ?? hit.bestLod;
+            const fine = Boolean(hit.fine1m);
+            const st = hit.tileState || '';
+            hoverEl.textContent =
+                `(${pos.cx}, ${pos.cz}) L${lod} fine1m=${fine} ${st}`.trim();
+          } else {
+            hoverEl.textContent = `(${pos.cx}, ${pos.cz})`;
+          }
         }
       }
     });

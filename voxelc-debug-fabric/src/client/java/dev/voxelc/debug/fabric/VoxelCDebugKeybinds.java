@@ -1,6 +1,7 @@
 package dev.voxelc.debug.fabric;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 
@@ -57,7 +58,7 @@ public final class VoxelCDebugKeybinds {
     public void poll(
             Runnable onQuickBookmark,
             Runnable onToggleFreezeFreeCam,
-            java.util.function.Consumer<Boolean> onCycleLodMask,
+            Consumer<Boolean> onCycleLodMask,
             Runnable onCrosshairLodXRay,
             boolean shiftHeld) {
         while (bookmarkKey.consumeClick()) {

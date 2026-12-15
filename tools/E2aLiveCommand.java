@@ -771,17 +771,23 @@ public final class E2aLiveCommand {
                 int zeroLight = CliSupport.jsonInt(parsed, "zeroLightSurfaceCount", 0);
                 long durMs = CliSupport.jsonLong(parsed, "durationMs", 0L);
                 List<String> samples = new ArrayList<>();
+                Map<String, Integer> perKind = new LinkedHashMap<>();
                 for (Object rawItem : CliSupport.jsonList(parsed, "sampleDefects")) {
-                    if (samples.size() >= 8) {
+                    if (samples.size() >= 12) {
                         break;
                     }
                     if (rawItem instanceof Map<?, ?> itemMap) {
                         @SuppressWarnings("unchecked")
                         Map<String, Object> d = (Map<String, Object>) itemMap;
-                        samples.add(CliSupport.jsonStr(d, "kind", "DEFECT")
-                                + "@" + CliSupport.jsonInt(d, "cx", 0)
-                                + "," + CliSupport.jsonInt(d, "sy", 0)
-                                + "," + CliSupport.jsonInt(d, "cz", 0));
+                        String kind = CliSupport.jsonStr(d, "kind", "DEFECT");
+                        int count = perKind.getOrDefault(kind, 0);
+                        if (count < 3) {
+                            perKind.put(kind, count + 1);
+                            samples.add(kind
+                                    + "@" + CliSupport.jsonInt(d, "cx", 0)
+                                    + "," + CliSupport.jsonInt(d, "sy", 0)
+                                    + "," + CliSupport.jsonInt(d, "cz", 0));
+                        }
                     }
                 }
                 return new E2aLiveEvaluator.OfflineCacheAudit(

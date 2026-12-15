@@ -3,7 +3,6 @@ package dev.voxelc.debug.core.offline;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;
@@ -37,7 +36,8 @@ public final class VclodOfflineAnalyzer {
 
     /** SSOT cross-LOD water elevation tolerance ({@code 0.15 m}) from Track D1 spec. */
     public static final double CROSS_LOD_WATER_STEP_THRESHOLD_METERS = 0.15;
-    private static final int MAX_SAMPLE_DEFECTS = 32;
+    private static final int MAX_SAMPLES_PER_KIND = 10;
+    private static final int MAX_TOTAL_SAMPLE_DEFECTS = 64;
 
     private VclodOfflineAnalyzer() {
     }
@@ -217,7 +217,7 @@ public final class VclodOfflineAnalyzer {
                 acc.addSample("CRC_MISMATCH", rec.lodLevel(), rec.pageX() << 4, 0, rec.pageZ() << 4,
                         "crc32 mismatch");
             }
-            accumulatePageIntoColumns(rec, dec.page(), columns, coveredByHigherLod256Pages, nonEmptyLod1256Pages);
+            accumulatePageIntoColumns(dec.page(), columns, coveredByHigherLod256Pages, nonEmptyLod1256Pages);
         }
 
         for (long pageKey256 : nonEmptyLod1256Pages) {
@@ -336,18 +336,23 @@ public final class VclodOfflineAnalyzer {
                 continue;
             }
             DecodedPackPage dec = VclodPackReader.decodePage(rec);
-            accumulatePageIntoColumns(rec, dec.page(), columns, dummy1, dummy2);
+            accumulatePageIntoColumns(dec.page(), columns, dummy1, dummy2);
         }
         int minCx = Integer.MAX_VALUE;
         int maxCx = Integer.MIN_VALUE;
         int minCz = Integer.MAX_VALUE;
         int maxCz = Integer.MIN_VALUE;
         JsonArray colsArr = new JsonArray();
-        for (ColData col : columns.values()) {
+        Map<Long, Boolean> defectFlags = new HashMap<>(columns.size() * 2);
+        for (Map.Entry<Long, ColData> entry : columns.entrySet()) {
+            ColData col = entry.getValue();
             minCx = Math.min(minCx, col.cx);
             maxCx = Math.max(maxCx, col.cx);
             minCz = Math.min(minCz, col.cz);
             maxCz = Math.max(maxCz, col.cz);
+            boolean strataBreak = col.hasVerticalStrataBreak(columns);
+            boolean waterStep = col.waterStepDelta(columns) > CROSS_LOD_WATER_STEP_THRESHOLD_METERS;
+            defectFlags.put(entry.getKey(), strataBreak || waterStep);
             JsonObject item = new JsonObject();
             item.addProperty("cx", col.cx);
             item.addProperty("cz", col.cz);
@@ -355,12 +360,12 @@ public final class VclodOfflineAnalyzer {
             item.addProperty("fine1m", col.anyFine1m);
             item.addProperty("dirty", false);
             item.addProperty("empty", false);
-            item.addProperty("strataBreak", col.hasVerticalStrataBreak(columns));
-            item.addProperty("waterStep", col.waterStepDelta(columns) > CROSS_LOD_WATER_STEP_THRESHOLD_METERS);
+            item.addProperty("strataBreak", strataBreak);
+            item.addProperty("waterStep", waterStep);
             colsArr.add(item);
         }
         if (pngOut != null && minCx <= maxCx && minCz <= maxCz) {
-            writeMapPng(columns, minCx, maxCx, minCz, maxCz, pngOut);
+            writeMapPng(columns, defectFlags, minCx, maxCx, minCz, maxCz, pngOut);
         }
         JsonObject root = new JsonObject();
         root.addProperty("ok", true);
@@ -377,7 +382,6 @@ public final class VclodOfflineAnalyzer {
     }
 
     private static void accumulatePageIntoColumns(
-            PageRecord rec,
             VclodV5Codec.DecodedPage page,
             Map<Long, ColData> columns,
             Set<Long> coveredByHigherLod256Pages,
@@ -557,16 +561,19 @@ public final class VclodOfflineAnalyzer {
     }
 
     private static void writeMapPng(
-            Map<Long, ColData> columns, int minCx, int maxCx, int minCz, int maxCz, Path pngOut) throws IOException {
+            Map<Long, ColData> columns,
+            Map<Long, Boolean> defectFlags,
+            int minCx, int maxCx, int minCz, int maxCz, Path pngOut) throws IOException {
         int w = Math.min(2048, maxCx - minCx + 1);
         int h = Math.min(2048, maxCz - minCz + 1);
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         for (int z = 0; z < h; z++) {
             for (int x = 0; x < w; x++) {
-                ColData col = columns.get(packCoord2(minCx + x, minCz + z));
+                long colKey = packCoord2(minCx + x, minCz + z);
+                ColData col = columns.get(colKey);
                 int argb = 0xFF10141A;
                 if (col != null) {
-                    if (col.hasVerticalStrataBreak(columns) || col.waterStepDelta(columns) > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
+                    if (Boolean.TRUE.equals(defectFlags.get(colKey))) {
                         argb = 0xFFE53935;
                     } else if (col.anyFine1m) {
                         argb = 0xFF1FE6EE;
@@ -699,7 +706,7 @@ public final class VclodOfflineAnalyzer {
                 ColData nb = columns.get(packCoord2(cx + d[0], cz + d[1]));
                 if (nb != null) {
                     Double nbWater = nb.waterTopYByLod.get(1);
-                    if (nbWater != null && Math.abs(nbWater - l1Water) > 0.15) {
+                    if (nbWater != null && Math.abs(nbWater - l1Water) > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
                         return 0.0; // Natural waterfall / stepped river channel
                     }
                 }
@@ -734,9 +741,12 @@ public final class VclodOfflineAnalyzer {
         int isolatedEmptyCols;
         int crcMismatches;
         final List<AuditDefect> samples = new ArrayList<>();
+        final Map<String, Integer> sampleCountByKind = new HashMap<>();
 
         void addSample(String kind, int lod, int cx, int sy, int cz, String detail) {
-            if (samples.size() < MAX_SAMPLE_DEFECTS) {
+            int kindCount = sampleCountByKind.getOrDefault(kind, 0);
+            if (kindCount < MAX_SAMPLES_PER_KIND && samples.size() < MAX_TOTAL_SAMPLE_DEFECTS) {
+                sampleCountByKind.put(kind, kindCount + 1);
                 samples.add(new AuditDefect(kind, lod, cx, sy, cz, detail));
             }
         }

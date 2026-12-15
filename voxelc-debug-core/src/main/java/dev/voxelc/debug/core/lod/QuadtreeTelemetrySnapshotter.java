@@ -253,7 +253,7 @@ public final class QuadtreeTelemetrySnapshotter {
             TelemetryWorldView world) {
         Objects.requireNonNull(world, "world");
         List<QuadtreeNodeStep> path = traceQuadtreePath(world, cx, cz);
-        QuadtreeNodeStep leaf = path.isEmpty() ? null : path.get(path.size() - 1);
+        QuadtreeNodeStep leaf = path.isEmpty() ? null : path.getLast();
         String leafState = leaf != null ? leaf.state() : "NO_ROOT_TILE";
         boolean needsReconcile = leaf != null && leaf.needsLod1Reconcile();
         boolean overlapsLod0 = world.overlapsLod0(cx, cz);
@@ -400,11 +400,16 @@ public final class QuadtreeTelemetrySnapshotter {
         return out;
     }
 
-    /** Serializes a 4-layer {@link ColumnProfile} to full JSON for {@code /api/inspect/column}. */
-    public static String toColumnProfileJson(ColumnProfile col) {
+    /** Builds a full 4-layer {@link ColumnProfile} {@link JsonObject} (shared by HTTP and crosshair broadcast). */
+    public static JsonObject toColumnProfileJsonObject(ColumnProfile col) {
         JsonObject root = buildColumnProfileObject(col);
         root.addProperty("ok", true);
-        return root.toString();
+        return root;
+    }
+
+    /** Serializes a 4-layer {@link ColumnProfile} to full JSON for {@code /api/inspect/column}. */
+    public static String toColumnProfileJson(ColumnProfile col) {
+        return toColumnProfileJsonObject(col).toString();
     }
 
     /** Builds compact top-down quadtree + column LOD map JSON for {@code /api/inspect/lod-map}. */
@@ -458,7 +463,7 @@ public final class QuadtreeTelemetrySnapshotter {
         for (int cz = minCz; cz <= maxCz; cz++) {
             for (int cx = minCx; cx <= maxCx; cx++) {
                 List<QuadtreeNodeStep> path = traceQuadtreePath(world, cx, cz);
-                QuadtreeNodeStep leaf = path.isEmpty() ? null : path.get(path.size() - 1);
+                QuadtreeNodeStep leaf = path.isEmpty() ? null : path.getLast();
                 List<VramSectionEntry> vram = world.collectColumnVramSections(cx, cz);
                 RamDiskLayerState ramDisk = world.readColumnRamDiskState(cx, cz);
                 int desired = computeDesiredLod(ringCenterX, ringCenterZ, cx, cz, ringRadiiBlocks, maxLod);
@@ -488,7 +493,7 @@ public final class QuadtreeTelemetrySnapshotter {
         if (col == null) {
             return "unavailable";
         }
-        int sy = targetSy != null ? targetSy : (!col.verticalStack().isEmpty() ? col.verticalStack().get(0).sy() : 0);
+        int sy = targetSy != null ? targetSy : (!col.verticalStack().isEmpty() ? col.verticalStack().getFirst().sy() : 0);
         VerticalSectionRow matched = null;
         for (VerticalSectionRow row : col.verticalStack()) {
             if (row.sy() == sy) {
@@ -568,23 +573,55 @@ public final class QuadtreeTelemetrySnapshotter {
         out.add("waterTopYByLod", waterObj);
 
         JsonArray stackArr = new JsonArray();
+        boolean anyFine1m = false;
         for (VerticalSectionRow row : col.verticalStack()) {
             JsonObject r = new JsonObject();
             r.addProperty("sy", row.sy());
-            if (row.vramSlot() != null) r.addProperty("vramSlot", row.vramSlot());
-            if (row.vramLod() != null) r.addProperty("vramLod", row.vramLod());
-            if (row.vramFine1m() != null) r.addProperty("vramFine1m", row.vramFine1m());
-            if (row.voxelQuads() != null) r.addProperty("voxelQuads", row.voxelQuads());
-            if (row.generalQuads() != null) r.addProperty("generalQuads", row.generalQuads());
-            if (row.ramBestLod() != null) r.addProperty("ramBestLod", row.ramBestLod());
-            if (row.ramLodMask() != null) r.addProperty("ramLodMask", row.ramLodMask());
-            if (row.ramFine1m() != null) r.addProperty("ramFine1m", row.ramFine1m());
-            if (row.vanillaLoaded() != null) r.addProperty("vanillaLoaded", row.vanillaLoaded());
-            if (row.vanillaOnlyAir() != null) r.addProperty("vanillaOnlyAir", row.vanillaOnlyAir());
-            if (row.vanillaResidencyState() != null) r.addProperty("vanillaResidency", row.vanillaResidencyState());
-            if (row.vanillaSkyLight() != null) r.addProperty("vanillaSkyLight", row.vanillaSkyLight());
+            if (row.vramSlot() != null) {
+                r.addProperty("vramSlot", row.vramSlot());
+            }
+            if (row.vramLod() != null) {
+                r.addProperty("vramLod", row.vramLod());
+            }
+            if (row.vramFine1m() != null) {
+                r.addProperty("vramFine1m", row.vramFine1m());
+                if (row.vramFine1m()) {
+                    anyFine1m = true;
+                }
+            }
+            if (row.voxelQuads() != null) {
+                r.addProperty("voxelQuads", row.voxelQuads());
+            }
+            if (row.generalQuads() != null) {
+                r.addProperty("generalQuads", row.generalQuads());
+            }
+            if (row.ramBestLod() != null) {
+                r.addProperty("ramBestLod", row.ramBestLod());
+            }
+            if (row.ramLodMask() != null) {
+                r.addProperty("ramLodMask", row.ramLodMask());
+            }
+            if (row.ramFine1m() != null) {
+                r.addProperty("ramFine1m", row.ramFine1m());
+                if (row.ramFine1m()) {
+                    anyFine1m = true;
+                }
+            }
+            if (row.vanillaLoaded() != null) {
+                r.addProperty("vanillaLoaded", row.vanillaLoaded());
+            }
+            if (row.vanillaOnlyAir() != null) {
+                r.addProperty("vanillaOnlyAir", row.vanillaOnlyAir());
+            }
+            if (row.vanillaResidencyState() != null) {
+                r.addProperty("vanillaResidency", row.vanillaResidencyState());
+            }
+            if (row.vanillaSkyLight() != null) {
+                r.addProperty("vanillaSkyLight", row.vanillaSkyLight());
+            }
             stackArr.add(r);
         }
+        out.addProperty("fine1m", anyFine1m);
         out.add("verticalStack", stackArr);
         return out;
     }

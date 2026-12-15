@@ -30,8 +30,8 @@ public final class MacroElevationExtractor {
 
     /**
      * Decodes {@code +Y} voxel quads in {@code entry} using exact GPU {@code PixelXRayAnalyzer} math.
-     * When {@code sectionFilterLocalX} and {@code sectionFilterLocalZ} are {@code >= 0}, restricts
-     * super-node ({@code nodeShift > 0}) quads to macro cells overlapping that chunk column.
+     * When both {@code targetChunkX} and {@code targetChunkZ} are {@code != Integer.MIN_VALUE},
+     * restricts super-node ({@code nodeShift > 0}) quads to macro cells overlapping that chunk column.
      */
     public static ElevationSummary extractFromRegionEntry(
             VclodCodec.RegionEntry entry, int targetChunkX, int targetChunkZ) {
@@ -52,7 +52,9 @@ public final class MacroElevationExtractor {
         double localMaxX = localMinX + 16.0;
         double localMinZ = (targetChunkZ - oz) * 16.0;
         double localMaxZ = localMinZ + 16.0;
-        boolean filterChunk = spanChunks > 1 && targetChunkX != Integer.MIN_VALUE;
+        boolean filterChunk = spanChunks > 1
+                && targetChunkX != Integer.MIN_VALUE
+                && targetChunkZ != Integer.MIN_VALUE;
 
         int[] quads = entry.packedVoxelQuads();
         double maxSurf = Double.NaN;

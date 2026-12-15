@@ -22,6 +22,7 @@ import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.QuadtreeTileNode;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.StreamingFreezeState;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter;
 import dev.voxelc.debug.core.lod.QuadtreeTelemetrySnapshotter.ColumnProfile;
@@ -72,6 +73,7 @@ public final class ClientLodInspectService {
     private final VoxelCControlController controlController;
     private final BooleanSupplier freeCamActiveSupplier;
     private final AtomicReference<String> latestCrosshairBroadcastJson = new AtomicReference<>();
+    private volatile Supplier<CompletableFuture<String>> centerPixelXRayRunner;
 
     public ClientLodInspectService(
             ClientFramePipeline framePipeline,
@@ -80,6 +82,11 @@ public final class ClientLodInspectService {
         this.framePipeline = Objects.requireNonNull(framePipeline, "framePipeline");
         this.controlController = Objects.requireNonNull(controlController, "controlController");
         this.freeCamActiveSupplier = freeCamActiveSupplier != null ? freeCamActiveSupplier : () -> false;
+    }
+
+    /** Wires optional GPU center-pixel X-Ray supplier so {@code [} hotkey resolves distant {@code LOD 1..4}. */
+    public void setCenterPixelXRayRunner(Supplier<CompletableFuture<String>> runner) {
+        this.centerPixelXRayRunner = runner;
     }
 
     /** Handles {@code GET/POST /api/inspect/column?cx=&cz=}. */
@@ -134,10 +141,94 @@ public final class ClientLodInspectService {
 
     /**
      * Triggers an interactive crosshair 4-layer LOD X-Ray inspection ({@code [} dev hotkey):
-     * posts compact summary in player chat and stores latest highlight JSON for Web Inspector.
+     * prefers GPU {@code VisBuffer64} center-pixel X-Ray (resolves distant {@code LOD 0..4} +
+     * {@code diagnoseSkyRay}) and falls back cleanly to a 64 m Vanilla clip when GPU capture is absent.
      */
     public void triggerCrosshairXRay(Minecraft mc) {
         if (mc == null || mc.player == null || mc.level == null) {
+            return;
+        }
+        Supplier<CompletableFuture<String>> gpuRunner = this.centerPixelXRayRunner;
+        if (gpuRunner != null) {
+            CompletableFuture<String> fut;
+            try {
+                fut = gpuRunner.get();
+            } catch (RuntimeException _) {
+                fut = null;
+            }
+            if (fut != null) {
+                fut.whenComplete((rawJson, ex) -> mc.execute(() -> {
+                    if (ex != null || !publishGpuCrosshairXRay(mc, rawJson)) {
+                        triggerCrosshairXRayFallback(mc);
+                    }
+                }));
+                return;
+            }
+        }
+        triggerCrosshairXRayFallback(mc);
+    }
+
+    private boolean publishGpuCrosshairXRay(Minecraft mc, String rawJson) {
+        if (mc.player == null || rawJson == null || rawJson.isBlank()) {
+            return false;
+        }
+        try {
+            JsonObject root = JsonParser.parseString(rawJson).getAsJsonObject();
+            if (!root.has("ok") || !root.get("ok").getAsBoolean()) {
+                return false;
+            }
+            JsonObject gpu = root.has("gpu") && root.get("gpu").isJsonObject()
+                    ? root.getAsJsonObject("gpu") : null;
+            JsonObject lodCtx = root.has("lodContext") && root.get("lodContext").isJsonObject()
+                    ? root.getAsJsonObject("lodContext") : null;
+            if (lodCtx == null) {
+                return false;
+            }
+            boolean isSky = gpu != null && gpu.has("isSky") && gpu.get("isSky").getAsBoolean();
+            int cx = parseIntOr(lodCtx, "cx", 0);
+            int cz = parseIntOr(lodCtx, "cz", 0);
+            int targetSy = 4;
+            if (gpu != null && gpu.has("worldY") && gpu.get("worldY").isJsonPrimitive()) {
+                targetSy = Math.floorDiv((int) Math.floor(gpu.get("worldY").getAsDouble()), 16);
+            }
+            SnapshotState snap = captureSnapshotState(false);
+            ColumnProfile col = QuadtreeTelemetrySnapshotter.assembleColumnProfile(
+                    cx, cz, snap.ringCenterX(), snap.ringCenterZ(), snap.ringRadii(), snap.worldView());
+            String baseSummary = QuadtreeTelemetrySnapshotter.formatCrosshairXRaySummary(col, targetSy);
+            StringBuilder chat = new StringBuilder(baseSummary);
+            if (gpu != null && !isSky) {
+                int hitLod = parseIntOr(gpu, "clipmapLod", -1);
+                if (hitLod >= 0) {
+                    chat.append(" hit=L").append(hitLod);
+                }
+                if (gpu.has("worldY") && gpu.get("worldY").isJsonPrimitive()) {
+                    chat.append(String.format(Locale.ROOT, " y=%.2f", gpu.get("worldY").getAsDouble()));
+                }
+            } else if (isSky && lodCtx.has("skyRayDiagnosis") && lodCtx.get("skyRayDiagnosis").isJsonObject()) {
+                JsonObject sky = lodCtx.getAsJsonObject("skyRayDiagnosis");
+                String diag = sky.has("diagnosis") ? sky.get("diagnosis").getAsString() : "SKY";
+                chat.append(" skyDiag=").append(diag);
+            }
+
+            JsonObject broadcast = QuadtreeTelemetrySnapshotter.toColumnProfileJsonObject(col);
+            broadcast.addProperty("hasLatest", true);
+            broadcast.addProperty("source", "gpu_visbuffer");
+            broadcast.addProperty("targetSy", targetSy);
+            broadcast.addProperty("summary", chat.toString());
+            if (lodCtx.has("skyRayDiagnosis")) {
+                broadcast.add("skyRayDiagnosis", lodCtx.get("skyRayDiagnosis"));
+            }
+            broadcast.addProperty("timestampMs", System.currentTimeMillis());
+            latestCrosshairBroadcastJson.set(broadcast.toString());
+            mc.player.sendSystemMessage(Component.literal("[VoxelC 4L-XRay] " + chat));
+            return true;
+        } catch (RuntimeException _) {
+            return false;
+        }
+    }
+
+    private void triggerCrosshairXRayFallback(Minecraft mc) {
+        if (mc.player == null || mc.level == null) {
             return;
         }
         int targetCx;
@@ -176,9 +267,9 @@ public final class ClientLodInspectService {
         String chatSummary = QuadtreeTelemetrySnapshotter.formatCrosshairXRaySummary(col, targetSy);
         String vanillaDetail = controlController.inspectCrosshair();
 
-        JsonObject broadcast = JsonParser.parseString(
-                QuadtreeTelemetrySnapshotter.toColumnProfileJson(col)).getAsJsonObject();
+        JsonObject broadcast = QuadtreeTelemetrySnapshotter.toColumnProfileJsonObject(col);
         broadcast.addProperty("hasLatest", true);
+        broadcast.addProperty("source", "vanilla_clip_fallback");
         broadcast.addProperty("targetSy", targetSy);
         broadcast.addProperty("summary", chatSummary);
         if (vanillaDetail != null && !vanillaDetail.isBlank()) {
@@ -264,7 +355,7 @@ public final class ClientLodInspectService {
         private final GpuRenderSession gpuSession;
         private final RadialHorizonQuadtreeStreamer streamer;
         private final VclodRegionDiskCache diskCache;
-        private final dev.voxelc.core.streaming.WorldSectionResidencyTable residency;
+        private final WorldSectionResidencyTable residency;
         private final int maxActiveLod;
         private final Map<Long, List<VramSectionEntry>> vramByColumn;
         private final List<VclodCodec.RegionEntry> diskScratch = new ArrayList<>(16);
@@ -273,7 +364,7 @@ public final class ClientLodInspectService {
                 ClientLevel level,
                 GpuRenderSession gpuSession,
                 VclodRegionDiskCache diskCache,
-                dev.voxelc.core.streaming.WorldSectionResidencyTable residency,
+                WorldSectionResidencyTable residency,
                 int maxActiveLod,
                 boolean indexAllVramSlots) {
             this.level = level;

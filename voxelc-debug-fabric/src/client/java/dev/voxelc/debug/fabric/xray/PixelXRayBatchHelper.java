@@ -24,6 +24,7 @@ import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.xray.PixelXRayAnalyzer;
 import dev.voxelc.debug.core.xray.PixelXRayReport;
 import dev.voxelc.debug.core.xray.PixelXRaySnapshot;
+import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -159,13 +160,13 @@ final class PixelXRayBatchHelper {
             Function<Supplier<BatchPassBPlan>, CompletableFuture<BatchPassBPlan>> renderThreadRunner) {
         for (PixelCoord c : coords) {
             if (c.x() < 0 || c.x() >= liveW || c.y() < 0 || c.y() >= liveH) {
-                return CompletableFuture.completedFuture(ClientPixelXRayService.errorJson(
+                return CompletableFuture.completedFuture(DebugFabricServiceSupport.errorJson(
                         "COORDINATE_OUT_OF_BOUNDS",
                         "Pixel (" + c.x() + ", " + c.y() + ") out of bounds for viewport " + liveW + "x" + liveH));
             }
         }
         if (captureArmer == null) {
-            return CompletableFuture.completedFuture(ClientPixelXRayService.errorJson(
+            return CompletableFuture.completedFuture(DebugFabricServiceSupport.errorJson(
                     "CAPTURE_COORDINATOR_UNAVAILABLE", "GPU capture coordinator unavailable for batch pixel X-ray"));
         }
 
@@ -189,7 +190,7 @@ final class PixelXRayBatchHelper {
             for (PixelCoord c : coords) {
                 int snapGpuY = snapA.height() - 1 - c.y();
                 if (c.x() < 0 || c.x() >= snapA.width() || snapGpuY < 0 || snapGpuY >= snapA.height()) {
-                    return CompletableFuture.completedFuture(ClientPixelXRayService.errorJson(
+                    return CompletableFuture.completedFuture(DebugFabricServiceSupport.errorJson(
                             "VIEWPORT_RESIZED_DURING_CAPTURE",
                             "Pixel (" + c.x() + ", " + c.y() + ") out of bounds for captured viewport "
                                     + snapA.width() + "x" + snapA.height()));

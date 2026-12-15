@@ -1,6 +1,5 @@
 package dev.voxelc.debug.core.offline;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.core.layout.PackedNodeKey;
@@ -8,6 +7,7 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.core.lod.VclodV5SegmentFormat;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 import org.junit.jupiter.api.Test;
@@ -32,8 +32,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * L0 unit &amp; synthetic fault-injection tests for {@link VclodPackReader} and {@link VclodOfflineAnalyzer}.
  */
 final class VclodOfflineAnalyzerTest {
-
-    private static final int RECORD_MAGIC = 0x56355243; // "V5RC"
 
     private static VclodV5Codec.PageNodeEntry makeSectionNode(
             int lodLevel,
@@ -76,14 +74,14 @@ final class VclodOfflineAnalyzerTest {
         int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
         LZ4Compressor comp = LZ4Factory.fastestInstance().fastCompressor();
         byte[] compBytes = comp.compress(raw.array(), 0, rawLen);
-        int totalLen = 16 + VclodV5Codec.HEADER_BYTES + compBytes.length;
+        int totalLen = (int) VclodV5SegmentFormat.totalRecordBytes(compBytes.length);
         ByteBuffer out = ByteBuffer.allocate(totalLen).order(ByteOrder.LITTLE_ENDIAN);
-        out.putInt(RECORD_MAGIC);
-        out.putLong(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
-        out.putInt(compBytes.length);
+        VclodV5SegmentFormat.writeRecordPrefix(
+                out, 0, VclodV5Codec.packPageKey(lodLevel, pageX, pageZ), compBytes.length);
         VclodV5Codec.writeHeader(
-                out, 16, geometryEpoch, opticalPolicyHash, nodes.size(), rawLen, crc32);
-        out.position(16 + VclodV5Codec.HEADER_BYTES);
+                out, VclodV5SegmentFormat.RECORD_PREFIX_BYTES, geometryEpoch, opticalPolicyHash,
+                nodes.size(), rawLen, crc32);
+        out.position(VclodV5SegmentFormat.RECORD_HEADER_TOTAL_BYTES);
         out.put(compBytes);
         return out.array();
     }
@@ -108,7 +106,7 @@ final class VclodOfflineAnalyzerTest {
                 l1Nodes.add(makeSectionNode(1, 0, cx, 2, cz, (byte) 0x50, false, false, 7));
             }
         }
-        // Matching L2 rollup page at (px=0, pz=0): nodeShift=2 covers cx=0..3, cz=0..3, sy=0..3 -> 64m cells (cellScale=4, qy=15 -> 64 - inset = 63.888, wait let's match sy=0 qy=15 -> 64-inset vs sy=3 qy=7 -> 48 + 16 = 64!)
+        // Matching L2 rollup at (px=0, pz=0): nodeShift=2 covers cx=0..3, cz=0..3, sy=0..3 (topY = 64 - inset = 63.888m).
         List<VclodV5Codec.PageNodeEntry> l2Nodes = List.of(
                 makeSectionNode(2, 2, 0, 0, 0, (byte) 0xF0, false, true, 15));
 
@@ -187,7 +185,7 @@ final class VclodOfflineAnalyzerTest {
         List<VclodV5Codec.PageNodeEntry> l1OrphanPage = List.of(
                 makeSectionNode(1, 0, 32, 4, 0, (byte) 0xF0, false, false, 5));
 
-        // Stale epoch: page with CURRENT_GEOMETRY_EPOCH - 1 (valid CRC/layout structure bypassed? Header checked)
+        // Stale epoch: page encoded with CURRENT_GEOMETRY_EPOCH - 1 must be flagged by header epoch validation.
         List<VclodV5Codec.PageNodeEntry> staleNodes = List.of(
                 makeSectionNode(2, 2, -64, 0, 0, (byte) 0xF0, false, false, 5));
 

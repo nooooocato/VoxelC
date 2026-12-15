@@ -151,7 +151,9 @@ public final class E2aLiveEvaluator {
         public String toJson() {
             StringBuilder samples = new StringBuilder("[");
             for (int i = 0; i < sampleDefects.size(); i++) {
-                if (i > 0) samples.append(',');
+                if (i > 0) {
+                    samples.append(',');
+                }
                 samples.append(quote(sampleDefects.get(i)));
             }
             samples.append(']');

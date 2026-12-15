@@ -11,11 +11,14 @@ import dev.voxelc.core.lod.QuadtreeCutSetSolver;
 import dev.voxelc.core.lod.QuadtreeTileNode;
 import dev.voxelc.core.lod.QuadtreeTileNode.TileCandidate;
 import dev.voxelc.core.lod.QuadtreeTileNode.TileState;
+import dev.voxelc.core.lod.ThinShellStructureDetector;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * 360-degree Euclidean center-outward quadtree horizon streamer backed by true GPU super-nodes
@@ -103,7 +106,7 @@ public final class RadialHorizonQuadtreeStreamer {
     private int stepTransitions;
     private long stepStagingUsed;
     private int stepAsyncLoads;
-    private java.util.function.Predicate<QuadtreeTileNode> tileInFrustumPredicate;
+    private Predicate<QuadtreeTileNode> tileInFrustumPredicate;
     private float[] currentFrustumPlanes;
     private double currentCamX;
     private double currentCamY;
@@ -128,9 +131,9 @@ public final class RadialHorizonQuadtreeStreamer {
 
     /** Updates {@code VOXEL_QUADS >= 65% / <= 58%} hysteresis pause state for {@code fine1m}. */
     public void updateFine1mVoxelQuadPauseState(double voxelQuadUtilization) {
-        if (voxelQuadUtilization >= dev.voxelc.core.lod.ThinShellStructureDetector.VOXEL_QUAD_PAUSE_RATIO) {
+        if (voxelQuadUtilization >= ThinShellStructureDetector.VOXEL_QUAD_PAUSE_RATIO) {
             this.fine1mVoxelQuadPaused = true;
-        } else if (voxelQuadUtilization <= dev.voxelc.core.lod.ThinShellStructureDetector.VOXEL_QUAD_RESUME_RATIO) {
+        } else if (voxelQuadUtilization <= ThinShellStructureDetector.VOXEL_QUAD_RESUME_RATIO) {
             this.fine1mVoxelQuadPaused = false;
         }
     }
@@ -141,7 +144,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     /** Optional frustum oracle (primarily for headless tests without GPU camera planes). */
-    public void setTileInFrustumPredicate(java.util.function.Predicate<QuadtreeTileNode> predicate) {
+    public void setTileInFrustumPredicate(Predicate<QuadtreeTileNode> predicate) {
         this.tileInFrustumPredicate = predicate;
     }
 
@@ -2255,7 +2258,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     QuadtreeTileNode activeRootForTest(int pageX, int pageZ) {
-        return activeRoots.get(PyramidPageRecord.packRegionKey(pageX, pageZ));
+        return rootTileAtPage(pageX, pageZ);
     }
 
     /** Read-only lookup of the active {@code L4} root tile at {@code (pageX, pageZ)}, or {@code null}. */
@@ -2264,7 +2267,7 @@ public final class RadialHorizonQuadtreeStreamer {
     }
 
     /** Read-only iteration over all active {@code L4} root tiles for live inspection tools. */
-    public void forEachRootTile(java.util.function.Consumer<QuadtreeTileNode> consumer) {
+    public void forEachRootTile(Consumer<QuadtreeTileNode> consumer) {
         for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
             QuadtreeTileNode root = activeRoots.valueAt(i);
             if (root != null) {

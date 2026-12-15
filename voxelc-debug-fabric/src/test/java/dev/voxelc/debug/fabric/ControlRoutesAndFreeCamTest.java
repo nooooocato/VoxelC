@@ -3,6 +3,7 @@ package dev.voxelc.debug.fabric;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.voxelc.adapter.VoxelCClientRuntime;
+import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.automation.AutomationHostBridge;
@@ -55,7 +56,7 @@ class ControlRoutesAndFreeCamTest {
                      AutomationBootConfig.fromProperties(new Properties()),
                      gameDir,
                      runtime.controller(),
-                     new dev.voxelc.adapter.world.TerrainCoordinator(runtime.config()),
+                     new TerrainCoordinator(runtime.config()),
                      runtime.framePipeline().shaderPipelineManager(),
                      runtime.framePipeline(),
                      runtime.hostClientPort())) {

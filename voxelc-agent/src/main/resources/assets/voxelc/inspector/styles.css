@@ -602,3 +602,19 @@ button:hover {
 .wb-drawer {
   max-height: 420px;
 }
+
+.wb-in-xs {
+  width: 54px;
+}
+
+.wb-in-sm {
+  width: 60px;
+}
+
+.wb-in-coord {
+  width: 68px;
+}
+
+.wb-in-path {
+  width: 260px;
+}

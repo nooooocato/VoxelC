@@ -583,7 +583,9 @@ public final class SectionVisibilityTraverser {
                 int lod = VmaRegionArena.unpackPackedLod(packed);
                 if (!filterAll) {
                     boolean fine1m = (lod == 1) && SectionMetaLayout.isFine1mCells(arena.sectionLodAndFlagsAtSlot(bSlots[i]));
-                    if (!renderFilter.allowsSection(lod, fine1m)) continue;
+                    if (!renderFilter.allowsSection(lod, fine1m)) {
+                        continue;
+                    }
                 }
                 int nodeShift = PackedNodeKey.nodeShift(bNodeKeys[i]);
                 int ox = VmaRegionArena.unpackPackedX(packed);

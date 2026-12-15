@@ -3,6 +3,7 @@ package dev.voxelc.debug.core.offline;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.voxelc.core.lod.VclodV5SegmentFormat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -126,8 +127,7 @@ public final class VclodOfflineHttpRouter {
         }
         try (var s = Files.list(dir)) {
             return s.anyMatch(p -> Files.isRegularFile(p)
-                    && p.getFileName().toString().startsWith("pack_")
-                    && p.getFileName().toString().endsWith(".vclod5"));
+                    && VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()));
         }
     }
 

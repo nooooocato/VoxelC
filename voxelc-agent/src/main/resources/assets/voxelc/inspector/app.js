@@ -492,7 +492,21 @@ async function pollMetrics() {
   try {
     const res = await fetch('/api/metrics');
     if (res.ok) {
-      renderMetrics(await res.json());
+      const payload = await res.json();
+      if (payload && payload.standaloneOffline) {
+        pollingPaused = true;
+        if (pollTimerId !== null) {
+          clearInterval(pollTimerId);
+          pollTimerId = null;
+        }
+        const badge = document.getElementById('status-badge');
+        if (badge) {
+          badge.textContent = 'Offline Workbench';
+          badge.className = 'badge badge-warn';
+        }
+        return;
+      }
+      renderMetrics(payload);
     }
     await loadConfig(false);
   } catch (err) {

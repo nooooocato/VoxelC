@@ -1,5 +1,9 @@
 package dev.voxelc.debug.fabric.repro;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.runOnRenderThreadAsync;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonObject;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.render.ClientFramePipeline;
@@ -22,7 +26,6 @@ import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
 import dev.voxelc.debug.core.repro.ReproBundle;
 import dev.voxelc.debug.core.repro.ReproBundleCodec;
-import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -42,7 +45,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
-import net.minecraft.client.Minecraft;
 
 /**
  * Live {@code .voxelc-repro} bundle exporter handling {@code /api/capture/repro}. Uses two
@@ -405,14 +407,6 @@ public final class ClientReproExportService {
         return base.resolve("build").resolve("repro-bundles").toAbsolutePath().normalize();
     }
 
-    private static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
-        return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
-    }
-
-    private static String unwrapMessage(Throwable ex) {
-        return DebugFabricServiceSupport.unwrapMessage(ex);
-    }
-
     private static ReproBundle.TextureMode parseTextureMode(JsonObject req) {
         if (req.has("mode") && !req.get("mode").isJsonNull()) {
             String raw = req.get("mode").getAsString().trim().toUpperCase(Locale.ROOT);
@@ -436,9 +430,5 @@ public final class ClientReproExportService {
     private static String sanitizeLabel(String raw) {
         String s = raw == null ? "live_repro" : raw.replaceAll("[^A-Za-z0-9._-]", "_");
         return s.isBlank() ? "live_repro" : s;
-    }
-
-    private static String errorJson(String code, String msg) {
-        return DebugFabricServiceSupport.errorJson(code, msg != null ? msg : code);
     }
 }

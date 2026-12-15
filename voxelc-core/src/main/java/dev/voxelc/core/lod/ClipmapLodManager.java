@@ -2,7 +2,6 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.layout.SectionMetaLayout;
 import java.util.Objects;
 
 /**

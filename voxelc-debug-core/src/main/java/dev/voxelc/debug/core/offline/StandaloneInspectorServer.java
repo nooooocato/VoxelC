@@ -1,6 +1,8 @@
 package dev.voxelc.debug.core.offline;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -169,8 +171,7 @@ public final class StandaloneInspectorServer implements AutoCloseable {
                 sendJson(ex, 200, VclodOfflineHttpRouter.handleOfflineRequest(op, req, defaultCacheDir));
                 return;
             }
-            sendJson(ex, 404, "{\"error\":\"not_found\",\"message\":\"Unavailable in standalone offline mode: "
-                    + path + "\"}");
+            sendJson(ex, 404, errorJson("not_found", "Unavailable in standalone offline mode: " + path));
         } finally {
             ex.close();
         }
@@ -178,12 +179,12 @@ public final class StandaloneInspectorServer implements AutoCloseable {
 
     private void serveAsset(HttpExchange ex, String method, String fileName, String contentType) throws IOException {
         if (!"GET".equals(method)) {
-            sendJson(ex, 405, "{\"error\":\"method_not_allowed\"}");
+            sendJson(ex, 405, errorJson("method_not_allowed", "Use GET"));
             return;
         }
         Path p = assetsDir.resolve(fileName);
         if (!Files.isRegularFile(p)) {
-            sendJson(ex, 404, "{\"error\":\"asset_not_found\",\"file\":\"" + fileName + "\"}");
+            sendJson(ex, 404, errorJson("asset_not_found", "Missing asset: " + fileName));
             return;
         }
         byte[] bytes = Files.readAllBytes(p);
@@ -219,11 +220,32 @@ public final class StandaloneInspectorServer implements AutoCloseable {
                     return null;
                 }
                 String body = new String(raw, StandardCharsets.UTF_8).trim();
-                return body.isEmpty() ? new JsonObject() : JsonParser.parseString(body).getAsJsonObject();
+                if (body.isEmpty()) {
+                    return new JsonObject();
+                }
+                try {
+                    JsonElement el = JsonParser.parseString(body);
+                    if (!el.isJsonObject()) {
+                        sendJson(ex, 400, errorJson("invalid_json", "Request body must be a JSON object"));
+                        return null;
+                    }
+                    return el.getAsJsonObject();
+                } catch (JsonParseException | IllegalStateException parseEx) {
+                    sendJson(ex, 400, errorJson("invalid_json", "Malformed JSON body: " + parseEx.getMessage()));
+                    return null;
+                }
             }
         }
-        sendJson(ex, 405, "{\"error\":\"method_not_allowed\"}");
+        sendJson(ex, 405, errorJson("method_not_allowed", "Use GET or POST"));
         return null;
+    }
+
+    private static String errorJson(String code, String message) {
+        JsonObject err = new JsonObject();
+        err.addProperty("ok", false);
+        err.addProperty("error", code);
+        err.addProperty("message", message != null ? message : code);
+        return err.toString();
     }
 
     private boolean isAllowedHostAndOrigin(HttpExchange ex) {

@@ -4,18 +4,20 @@ import dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer;
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
-import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PrimId;
+import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
+import dev.voxelc.core.visibility.RenderDebugFilter;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
-import java.util.List;
 import java.util.Objects;
+import java.util.function.IntConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -136,15 +138,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null ? arena.residentAtSlot(ownerSlot) : null;
     }
 
-    dev.voxelc.core.layout.SectionMetaLayout.SectionMeta sectionMetaAtSlot(int ownerSlot) {
+    SectionMetaLayout.SectionMeta sectionMetaAtSlot(int ownerSlot) {
         return arena != null ? arena.sectionMetaAtSlot(ownerSlot) : null;
     }
 
-    long residentNodeKeyAtSlot(int ownerSlot) {
-        return arena != null ? arena.nodeKeyAtSlot(ownerSlot) : -1L;
-    }
-
-    void forEachActivePrimarySlot(java.util.function.IntConsumer consumer) {
+    void forEachActivePrimarySlot(IntConsumer consumer) {
         if (arena == null || closed) {
             return;
         }
@@ -155,7 +153,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         }
     }
 
-    dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer radialHorizonStreamer() {
+    RadialHorizonQuadtreeStreamer radialHorizonStreamer() {
         return radialHorizonStreamer;
     }
 
@@ -421,11 +419,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         // Keep macro LODs across 360-deg horizon [0 .. max(liveRd, effectiveHorizonDist) + 2].
         // Keep live LOD 0 capped at R_live + 2 so LodIntegrityAuditor never sees stale LOD 0 past RD+2;
         // DetailedEvictionListener backfills any evicted retention-sweep cell into LOD 1 immediately.
-        int horizonDist = dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config);
+        int horizonDist = LodParameterSolver.effectiveHorizonDistanceChunks(config);
         int retentionDist = Math.max(liveRdChunks, horizonDist)
                 + RadialHorizonQuadtreeStreamer.UNLOAD_MARGIN_CHUNKS + 1;
         int maxLod0Dist = liveRdChunks > 0
-                ? dev.voxelc.core.lod.LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
+                ? LodParameterSolver.solveEffectiveLiveLod0RadiusChunks(config, liveRdChunks) + 2
                 : retentionDist;
         int evicted = arena.evictOutOfRetentionWithGraceByNode(
                 retentionDist,
@@ -451,7 +449,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camY,
             double camZ,
             long frameIndex,
-            dev.voxelc.core.visibility.RenderDebugFilter renderFilter,
+            RenderDebugFilter renderFilter,
             float angularVelocityDegPerSec) {
         return prepareSectionDispatch(
                 mc, config, frustumPlanes, camX, camY, camZ, frameIndex,
@@ -466,7 +464,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
             double camY,
             double camZ,
             long frameIndex,
-            dev.voxelc.core.visibility.RenderDebugFilter renderFilter,
+            RenderDebugFilter renderFilter,
             float angularVelocityDegPerSec,
             boolean streamingFrozen) {
         if (arena == null || closed) {
@@ -479,7 +477,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         int liveRd = (mc != null && mc.options != null) ? mc.options.getEffectiveRenderDistance() : 12;
         int bfsCap = Math.clamp(liveRd, 6, 8);
         int effectiveMaxFrustumDist = Math.max(
-                liveRd, dev.voxelc.core.lod.LodParameterSolver.effectiveHorizonDistanceChunks(config));
+                liveRd, LodParameterSolver.effectiveHorizonDistanceChunks(config));
         if (streamingFrozen) {
             effectiveMaxFrustumDist = Math.max(effectiveMaxFrustumDist * 2 + 32, 256);
         }

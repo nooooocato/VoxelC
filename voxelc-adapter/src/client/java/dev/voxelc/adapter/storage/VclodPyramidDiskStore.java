@@ -2,6 +2,7 @@ package dev.voxelc.adapter.storage;
 
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PyramidPageRecord;
+import dev.voxelc.core.lod.ThinShellStructureDetector;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodQuadrantFraming;
 import dev.voxelc.core.lod.VclodV5Codec;
@@ -19,8 +20,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -57,7 +61,6 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private static final long COMPACT_MIN_DEAD_BYTES = 8L * 1024L * 1024L;
     private static final long COMPACT_DEAD_PERCENT_THRESHOLD = 35L;
 
-    /** Pre-encoded {@code 28 B v5 header + LZ4-compressed payload} ready for fast single-writer FFM append. */
     /**
      * Thread-safe parallel CPU-encoded {@code 28 B v5 header + LZ4 compressed payload} ready for
      * zero-recompression sequential segment append on the single IO writer thread.
@@ -246,7 +249,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
 
             Table(int capPow2) {
                 this.keys = new long[capPow2];
-                java.util.Arrays.fill(this.keys, EMPTY_KEY);
+                Arrays.fill(this.keys, EMPTY_KEY);
                 this.values = new PageLocation[capPow2];
                 this.mask = capPow2 - 1;
             }
@@ -376,13 +379,13 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                     PageLocation loc = (PageLocation) OBJ_ARRAY_VH.getAcquire(vs, i);
                     if (loc != null && loc.geometryEpoch == expectedEpoch) {
                         if (w == out.length) {
-                            out = java.util.Arrays.copyOf(out, Math.max(16, out.length << 1));
+                            out = Arrays.copyOf(out, Math.max(16, out.length << 1));
                         }
                         out[w++] = k;
                     }
                 }
             }
-            return w == out.length ? out : java.util.Arrays.copyOf(out, w);
+            return w == out.length ? out : Arrays.copyOf(out, w);
         }
 
         private void rehash(int newCap) {
@@ -434,7 +437,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
     private final AtomicLong totalBytesWritten = new AtomicLong(0L);
     private final AtomicLong fine1mBytesWritten = new AtomicLong(0L);
     private volatile long fine1mBudgetBytes =
-            dev.voxelc.core.lod.ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES;
+            ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES;
     private final AtomicLong totalPagesHardDropped = new AtomicLong(0L);
     private final AtomicLong totalPagesSoftServedStale = new AtomicLong(0L);
     private final AtomicLong totalSegmentsUnmapped = new AtomicLong(0L);
@@ -1193,7 +1196,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             if (closed || directory.size() == 0) {
                 return new long[0];
             }
-            java.util.LinkedHashSet<Long> missing = new java.util.LinkedHashSet<>();
+            LinkedHashSet<Long> missing = new LinkedHashSet<>();
             directory.forEachLive((pageKey, loc) -> {
                 if (VclodV5Codec.unpackLodLevel(pageKey) != 1 || !isCurrentEpochLocation(loc)) {
                     return;
@@ -1341,7 +1344,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 }
             }
             List<MappedSegment> candidates = new ArrayList<>();
-            java.util.IdentityHashMap<MappedSegment, Boolean> candidateSet = new java.util.IdentityHashMap<>();
+            IdentityHashMap<MappedSegment, Boolean> candidateSet = new IdentityHashMap<>();
             for (MappedSegment seg : liveSegments) {
                 long segDead = Math.max(0L, seg.writeCursor - seg.liveBytes);
                 boolean pick = seg.liveBytes <= 0L
@@ -1368,7 +1371,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
                 }
             });
             // Preserve chronological write order so parent/child freshness survives segment compaction.
-            toCopy.sort(java.util.Comparator.comparingInt((LiveCopyRef r) -> r.loc().segment.segmentId)
+            toCopy.sort(Comparator.comparingInt((LiveCopyRef r) -> r.loc().segment.segmentId)
                     .thenComparingLong(r -> r.loc().recordOffset));
             if (activeWriteSegment != null && candidateSet.containsKey(activeWriteSegment)) {
                 activeWriteSegment = null;
@@ -1570,7 +1573,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
         try (var stream = Files.list(storeDir)) {
             List<Path> segFiles = stream
                     .filter(p -> VclodV5SegmentFormat.isPackFileName(p.getFileName().toString()))
-                    .sorted(java.util.Comparator.comparingInt(
+                    .sorted(Comparator.comparingInt(
                             p -> VclodV5SegmentFormat.parseSegmentId(p.getFileName().toString(), Integer.MAX_VALUE)))
                     .toList();
             for (Path p : segFiles) {

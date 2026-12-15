@@ -1,5 +1,10 @@
 package dev.voxelc.debug.fabric.xray;
 
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.errorJson;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.runOnRenderThreadAsync;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.safeMinecraft;
+import static dev.voxelc.debug.fabric.support.DebugFabricServiceSupport.unwrapMessage;
+
 import com.google.gson.JsonObject;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
@@ -18,6 +23,7 @@ import dev.voxelc.debug.core.capture.CaptureRequest;
 import dev.voxelc.debug.core.capture.CaptureSnapshot;
 import dev.voxelc.debug.core.capture.CaptureStage;
 import dev.voxelc.debug.core.capture.FrameCaptureCoordinator;
+import dev.voxelc.debug.core.xray.GpuScreenHomographyMath;
 import dev.voxelc.debug.core.xray.MissingGeometryTracer;
 import dev.voxelc.debug.core.xray.PixelXRayAnalyzer;
 import dev.voxelc.debug.core.xray.PixelXRayReport;
@@ -26,7 +32,6 @@ import dev.voxelc.debug.fabric.support.DebugFabricServiceSupport;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +44,8 @@ import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Live arbitrary-pixel X-ray inspection service handling {@code /api/inspect/pixel}: performs
@@ -49,6 +56,7 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
  */
 public final class ClientPixelXRayService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ClientPixelXRayService.class);
     static final String SLICE_U_FRAME = "uFrame";
     static final String SLICE_SECTION_ORDER = "sectionOrder";
 
@@ -137,7 +145,7 @@ public final class ClientPixelXRayService {
                     fallbackVpMat, fallbackSecX, fallbackSecY, fallbackSecZ,
                     fallbackFracX, fallbackFracY, fallbackFracZ,
                     framePipeline, assetContext, coordinatorSupplier.get(),
-                    this::captureTextureDimsSnapshot, ClientPixelXRayService::runOnRenderThreadAsync)
+                    this::captureTextureDimsSnapshot, DebugFabricServiceSupport::runOnRenderThreadAsync)
                     .exceptionally(ex -> errorJson("XRAY_FAILED", unwrapMessage(ex)));
         }
 
@@ -387,7 +395,7 @@ public final class ClientPixelXRayService {
         boolean isSky = gpu == null || gpu.isSky();
         int targetBx;
         int targetBz;
-        dev.voxelc.debug.core.xray.GpuScreenHomographyMath.Ray3D ray = null;
+        GpuScreenHomographyMath.Ray3D ray = null;
         if (!isSky && Double.isFinite(gpu.worldX()) && Double.isFinite(gpu.worldZ())) {
             targetBx = (int) Math.floor(gpu.worldX());
             targetBz = (int) Math.floor(gpu.worldZ());
@@ -399,16 +407,17 @@ public final class ClientPixelXRayService {
             targetBz = (int) Math.floor(camZ);
         }
         if (isSky && vpMat != null && vpMat.length >= 16 && w > 0 && h > 0) {
-            ray = dev.voxelc.debug.core.xray.GpuScreenHomographyMath.unprojectPixelRay(vpMat, w, h, x, gpuY);
+            ray = GpuScreenHomographyMath.unprojectPixelRay(vpMat, w, h, x, gpuY);
         }
         final int bx = targetBx;
         final int bz = targetBz;
-        final dev.voxelc.debug.core.xray.GpuScreenHomographyMath.Ray3D finalRay = ray;
+        final GpuScreenHomographyMath.Ray3D finalRay = ray;
         try {
             return runOnRenderThreadAsync(() -> svc.buildPixelLodContextOnRenderThread(
                     bx, bz, isSky, camX, camY, camZ, finalRay, CpuPixelRaycastReconciler.DEFAULT_MAX_DISTANCE))
                     .join();
-        } catch (Throwable _) {
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Failed to resolve pixel lodContext at ({}, {}): {}", bx, bz, ex.getMessage());
             return null;
         }
     }
@@ -529,14 +538,6 @@ public final class ClientPixelXRayService {
         return Math.clamp(clipZ / clipW, 0.0f, 1.0f);
     }
 
-    private static <T> CompletableFuture<T> runOnRenderThreadAsync(Supplier<T> task) {
-        return DebugFabricServiceSupport.runOnRenderThreadAsync(task);
-    }
-
-    private static String unwrapMessage(Throwable ex) {
-        return DebugFabricServiceSupport.unwrapMessage(ex);
-    }
-
     private static int parseRenderLayer(String layer) {
         if ("CUTOUT".equalsIgnoreCase(layer)) {
             return GeneralQuadLayout.LAYER_CUTOUT;
@@ -562,13 +563,5 @@ public final class ClientPixelXRayService {
             }
         }
         return new int[]{0, 0};
-    }
-
-    static String errorJson(String code, String message) {
-        return DebugFabricServiceSupport.errorJson(code, message);
-    }
-
-    private static Minecraft safeMinecraft() {
-        return DebugFabricServiceSupport.safeMinecraft();
     }
 }

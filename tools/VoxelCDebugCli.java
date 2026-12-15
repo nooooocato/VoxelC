@@ -1075,7 +1075,7 @@ public final class VoxelCDebugCli {
                     "--perf-compat", "--with-vvl", "--with-semantic", "--skip-semantic",
                     "--baseline-only", "--compare-vanilla", "--double-run-determinism",
                     "--no-flight", "--syncval", "--no-compile", "--reload-shaders",
-                    "--rebuild-sections", "--dry-run" -> true;
+                    "--rebuild-sections", "--dry-run", "--skip-flight-audit", "--skip-offline-audit" -> true;
             default -> false;
         };
     }

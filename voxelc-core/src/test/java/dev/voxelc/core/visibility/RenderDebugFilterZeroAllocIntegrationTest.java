@@ -1,5 +1,7 @@
 package dev.voxelc.core.visibility;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
@@ -45,7 +47,7 @@ final class RenderDebugFilterZeroAllocIntegrationTest {
                     1_000,
                     () -> sink[0] = traverser.traverse(arena, view, outSlots),
                     "SectionVisibilityTraverser.traverse(RenderDebugFilter.ALL)");
-            org.junit.jupiter.api.Assertions.assertTrue(sink[0] > 0);
+            assertTrue(sink[0] > 0);
         }
     }
 }

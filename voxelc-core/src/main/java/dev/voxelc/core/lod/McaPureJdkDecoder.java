@@ -5,6 +5,7 @@ import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -560,7 +561,7 @@ public final class McaPureJdkDecoder {
         }
         try (InputStream in = stream) {
             byte[] buf = new byte[Math.min(65_536, Math.max(4096, compLen * 4))];
-            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(buf.length);
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(buf.length);
             int total = 0;
             int n;
             while ((n = in.read(buf)) >= 0) {

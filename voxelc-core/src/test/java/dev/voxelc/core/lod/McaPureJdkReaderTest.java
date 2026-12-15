@@ -1,6 +1,8 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -234,7 +236,7 @@ final class McaPureJdkReaderTest {
         assertEquals(1, res.stats().decodedChunks());
         assertEquals(1, res.stats().emittedLod1Sections(),
                 "MC 26.3+ wrapped string and lowercase id/properties palette must emit LOD 1 geometry");
-        VclodV5Codec.PageNodeEntry node = res.lod1PagesByPageKey().values().iterator().next().get(0);
+        VclodV5Codec.PageNodeEntry node = res.lod1PagesByPageKey().values().iterator().next().getFirst();
         assertTrue(node.packedVoxelQuads().length >= 2);
         assertTrue(node.macroCards16().length >= 4, "MC 26.3+ oak_fence entry must emit MacroCard16 proxies");
     }
@@ -274,11 +276,11 @@ final class McaPureJdkReaderTest {
         List<VclodV5Codec.PageNodeEntry> entries = res.lod1PagesByPageKey().get(VclodV5Codec.packPageKey(1, 0, 0));
         assertEquals(3, entries.size());
         VclodV5Codec.PageNodeEntry cave = entries.stream()
-                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 2).findFirst().orElseThrow();
+                .filter(e -> PackedNodeKey.originSectionY(e.nodeKey()) == 2).findFirst().orElseThrow();
         VclodV5Codec.PageNodeEntry surface = entries.stream()
-                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 4).findFirst().orElseThrow();
+                .filter(e -> PackedNodeKey.originSectionY(e.nodeKey()) == 4).findFirst().orElseThrow();
         VclodV5Codec.PageNodeEntry aboveSky = entries.stream()
-                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 5).findFirst().orElseThrow();
+                .filter(e -> PackedNodeKey.originSectionY(e.nodeKey()) == 5).findFirst().orElseThrow();
         assertEquals(0, (cave.uniformLight() >>> 4) & 0xF,
                 "Underground section with omitted SkyLight below explicit SkyLight must bake with skyLight=0");
         assertEquals(15, (surface.uniformLight() >>> 4) & 0xF, "Surface section must keep skyLight=15");
@@ -344,7 +346,7 @@ final class McaPureJdkReaderTest {
         assertEquals(1, res.stats().emittedLod1Sections());
         List<VclodV5Codec.PageNodeEntry> entries = res.lod1PagesByPageKey().get(VclodV5Codec.packPageKey(1, 0, 0));
         assertEquals(1, entries.size());
-        assertEquals(0, dev.voxelc.core.layout.PackedNodeKey.originSectionX(entries.getFirst().nodeKey()));
+        assertEquals(0, PackedNodeKey.originSectionX(entries.getFirst().nodeKey()));
     }
 
     @Test
@@ -369,19 +371,19 @@ final class McaPureJdkReaderTest {
         assertEquals(3, res.stats().decodedChunks(), "All 3 full chunks must decode cleanly: " + res.stats());
         List<VclodV5Codec.PageNodeEntry> entries = res.lod1PagesByPageKey().get(VclodV5Codec.packPageKey(1, 0, 0));
         VclodV5Codec.PageNodeEntry centerY4 = entries.stream()
-                .filter(e -> dev.voxelc.core.layout.PackedNodeKey.originSectionX(e.nodeKey()) == 0
-                        && dev.voxelc.core.layout.PackedNodeKey.originSectionY(e.nodeKey()) == 4
-                        && dev.voxelc.core.layout.PackedNodeKey.originSectionZ(e.nodeKey()) == 0)
+                .filter(e -> PackedNodeKey.originSectionX(e.nodeKey()) == 0
+                        && PackedNodeKey.originSectionY(e.nodeKey()) == 4
+                        && PackedNodeKey.originSectionZ(e.nodeKey()) == 0)
                 .findFirst().orElseThrow();
 
         int eastQuads = 0;
         int southQuads = 0;
         int[] vq = centerY4.packedVoxelQuads();
         for (int i = 0; i + 1 < vq.length; i += 2) {
-            int dir = dev.voxelc.core.layout.QuadData.unpackDirectionDir(vq[i]);
+            int dir = QuadData.unpackDirectionDir(vq[i]);
             if (dir == 0) { // EAST (+X)
                 eastQuads++;
-                int sky4 = dev.voxelc.core.layout.QuadData.unpackMacroSky4(vq[i]);
+                int sky4 = QuadData.unpackMacroSky4(vq[i]);
                 assertEquals(15, sky4,
                         "EAST cliff face of solid mountain section bordering sunlit air neighbor chunk must sample sky=15");
             } else if (dir == 4) { // SOUTH (+Z)

@@ -7,8 +7,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -164,13 +171,13 @@ final class ShaderArtifactCacheTest {
         cache.storeShader(k, payload, List.of());
 
         Path metaPath = root.resolve("shaders").resolve(k.artifactId() + ".meta");
-        java.util.Properties props = new java.util.Properties();
+        Properties props = new Properties();
         try (var in = Files.newInputStream(metaPath)) {
             props.load(in);
         }
         String digest = props.getProperty("payloadSha256");
         assertEquals(64, digest.length(), "payloadSha256 must be a 64-char SHA-256 hex digest");
-        assertEquals(java.util.HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(payload)), digest);
+        assertEquals(HexFormat.of().formatHex(ShaderCacheKey.sha256Bytes(payload)), digest);
         assertArrayEquals(payload, cache.loadShader(k).orElseThrow());
     }
 
@@ -182,9 +189,9 @@ final class ShaderArtifactCacheTest {
         byte[] payload = {0x03, 0x02, 0x23, 0x07, 0x10, 0x20, 0x30, 0x40};
 
         int threads = 8;
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
-        var start = new java.util.concurrent.CountDownLatch(1);
-        var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        var pool = Executors.newFixedThreadPool(threads);
+        var start = new CountDownLatch(1);
+        var futures = new ArrayList<Future<?>>();
         try {
             for (int i = 0; i < threads; i++) {
                 futures.add(pool.submit(() -> {
@@ -198,7 +205,7 @@ final class ShaderArtifactCacheTest {
             }
             start.countDown();
             for (var f : futures) {
-                f.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                f.get(15, TimeUnit.SECONDS);
             }
         } finally {
             pool.shutdownNow();

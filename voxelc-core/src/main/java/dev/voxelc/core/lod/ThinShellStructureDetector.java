@@ -5,7 +5,6 @@ import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
-import java.util.Arrays;
 import java.util.Objects;
 
 /**

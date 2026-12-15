@@ -11,7 +11,6 @@ import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.core.config.ConfigResolver;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;

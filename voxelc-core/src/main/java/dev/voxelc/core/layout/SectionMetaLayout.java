@@ -3,7 +3,6 @@ package dev.voxelc.core.layout;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.IntUnaryOperator;
 
 /**
  * {@code SectionMeta} binary layout (64 bytes, 16-byte aligned, {@code std430}) matching FR-1.

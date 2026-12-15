@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.testutil.AllocationAssertions;
+import java.util.Set;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -240,12 +241,12 @@ final class ConservativeTwoShellCanopyTest {
         assertTrue(cfg.shell1BackplateMeters() >= cfg.solidifyFarMeters());
         assertTrue(cfg.holeFillStartFraction() < cfg.holeFillEndFraction());
         assertTrue(cfg.holeFillEndFraction() < cfg.shell1CullFraction());
-        assertTrue(cfg.isDisabledBlock("mod:custom_block", java.util.Set.of()));
-        assertTrue(cfg.isDisabledBlock("other", java.util.Set.of("#mod:keep_tag")));
-        assertTrue(cfg.isVolumetricDisabled(java.util.Set.of("#mod:custom_no_vol")));
-        assertEquals(140f, cfg.resolveSurvivalOverrideMeters("mod:lantern_post", java.util.Set.of()), 1e-4f);
-        assertEquals(90f, cfg.resolveSurvivalOverrideMeters("other", java.util.Set.of("#mod:reeds")), 1e-4f);
-        assertEquals(-1f, cfg.resolveSurvivalOverrideMeters("other", java.util.Set.of()), 1e-4f);
+        assertTrue(cfg.isDisabledBlock("mod:custom_block", Set.of()));
+        assertTrue(cfg.isDisabledBlock("other", Set.of("#mod:keep_tag")));
+        assertTrue(cfg.isVolumetricDisabled(Set.of("#mod:custom_no_vol")));
+        assertEquals(140f, cfg.resolveSurvivalOverrideMeters("mod:lantern_post", Set.of()), 1e-4f);
+        assertEquals(90f, cfg.resolveSurvivalOverrideMeters("other", Set.of("#mod:reeds")), 1e-4f);
+        assertEquals(-1f, cfg.resolveSurvivalOverrideMeters("other", Set.of()), 1e-4f);
     }
 
     @Test

@@ -60,7 +60,7 @@ final class VulkanComputePipelineCacheTest {
 
         assertEquals(0xCAFE_0001L, handle);
         assertEquals(1, receivedInitialData.size());
-        assertArrayEquals(initialBlob, receivedInitialData.get(0));
+        assertArrayEquals(initialBlob, receivedInitialData.getFirst());
         assertEquals(1, destroyedCount.get(), "VkPipelineCache handle must be destroyed after build");
         assertArrayEquals(updatedBlob, cache.loadPipelineCache("10de_1b80_driver1_uuid1").orElseThrow());
     }

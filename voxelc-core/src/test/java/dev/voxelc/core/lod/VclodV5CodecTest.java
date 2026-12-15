@@ -1,5 +1,6 @@
 package dev.voxelc.core.lod;
 
+import com.sun.management.ThreadMXBean;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
@@ -8,15 +9,20 @@ import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -96,11 +102,11 @@ final class VclodV5CodecTest {
         assertEquals(2, decoded.sharedBiomePaletteCount(),
                 "Near-identical biome colors across 2 nodes must deduplicate into shared page BiomePalette");
         assertEquals(2, decoded.nodes().size());
-        assertEquals((byte) 0xA5, decoded.nodes().get(0).nodeFullOpaque8());
+        assertEquals((byte) 0xA5, decoded.nodes().getFirst().nodeFullOpaque8());
         assertEquals((byte) 0xFF, decoded.nodes().get(1).nodeFullOpaque8());
-        assertArrayEquals(cards0, decoded.nodes().get(0).macroCards16());
-        assertEquals(64, decoded.nodes().get(0).minWorldY());
-        assertEquals(96, decoded.nodes().get(0).maxWorldY());
+        assertArrayEquals(cards0, decoded.nodes().getFirst().macroCards16());
+        assertEquals(64, decoded.nodes().getFirst().minWorldY());
+        assertEquals(96, decoded.nodes().getFirst().maxWorldY());
 
         // 2. Off-heap decode directly expands 16 B MacroCard16 -> 80 B GeneralQuad into direct ByteBuffer.
         VclodV5Codec.OffHeapPageDecodeScratch scratch = new VclodV5Codec.OffHeapPageDecodeScratch(4096, 4096);
@@ -115,8 +121,7 @@ final class VclodV5CodecTest {
         assertEquals(1, (expanded.auxFlags() >>> 24) & 0xF);
 
         // 3. Steady-state zero-Java-heap off-heap decode verification via ThreadMXBean.
-        com.sun.management.ThreadMXBean tmx =
-                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        ThreadMXBean tmx = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         if (tmx.isThreadAllocatedMemorySupported() && tmx.isThreadAllocatedMemoryEnabled()) {
             // Warm up cache + JIT.
             for (int w = 0; w < 8; w++) {
@@ -170,8 +175,8 @@ final class VclodV5CodecTest {
     void multiChunkLod1Shift0RollupPreservesAllEightOctantsThroughLod4() {
         // Build a 4x4 chunk (64 m) grid of 16 distinct LOD 1 nodeShift=0 (16 m) sections at sy=4..5
         // so every 32 m octant inside the 64 m LOD 2 parent has distinct geometry and MacroCard16 proxies.
-        java.util.List<VclodV5Codec.PageNodeEntry> lod1Shift0 = new java.util.ArrayList<>();
-        java.util.Set<Integer> expectedMaterials = new java.util.HashSet<>();
+        List<VclodV5Codec.PageNodeEntry> lod1Shift0 = new ArrayList<>();
+        Set<Integer> expectedMaterials = new HashSet<>();
         int nextMat = 101;
         for (int sy = 4; sy <= 5; sy++) {
             for (int sz = 0; sz < 4; sz++) {
@@ -197,9 +202,9 @@ final class VclodV5CodecTest {
 
         List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(lod1Shift0, 2);
         assertEquals(1, lod2.size(), "4x2x4 shift-0 sections must fold into 1 LOD 2 (64 m) super-node");
-        VclodV5Codec.PageNodeEntry node2 = lod2.get(0);
+        VclodV5Codec.PageNodeEntry node2 = lod2.getFirst();
         assertEquals(2, PackedNodeKey.nodeShift(node2.nodeKey()));
-        java.util.Set<Integer> seenMaterials = new java.util.HashSet<>();
+        Set<Integer> seenMaterials = new HashSet<>();
         int[] vq2 = node2.packedVoxelQuads();
         for (int i = 0; i + 1 < vq2.length; i += 2) {
             seenMaterials.add(vq2[i + 1] & 0xFFFF);
@@ -224,14 +229,14 @@ final class VclodV5CodecTest {
         // Continue rolling up to LOD 3 and LOD 4 cleanly.
         List<VclodV5Codec.PageNodeEntry> lod3 = VclodV5Codec.rollupLodLevel(lod2, 3);
         assertEquals(1, lod3.size());
-        assertEquals(3, PackedNodeKey.nodeShift(lod3.get(0).nodeKey()));
-        assertTrue(lod3.get(0).packedVoxelQuads().length >= 2, "LOD 3 must preserve Stream-0 geometry");
-        assertEquals(0, lod3.get(0).macroCards16().length, "LOD 3 stays 100% Stream 0");
+        assertEquals(3, PackedNodeKey.nodeShift(lod3.getFirst().nodeKey()));
+        assertTrue(lod3.getFirst().packedVoxelQuads().length >= 2, "LOD 3 must preserve Stream-0 geometry");
+        assertEquals(0, lod3.getFirst().macroCards16().length, "LOD 3 stays 100% Stream 0");
 
         List<VclodV5Codec.PageNodeEntry> lod4 = VclodV5Codec.rollupLodLevel(lod3, 4);
         assertEquals(1, lod4.size());
-        assertEquals(4, PackedNodeKey.nodeShift(lod4.get(0).nodeKey()));
-        assertTrue(lod4.get(0).packedVoxelQuads().length >= 2, "LOD 4 must preserve Stream-0 geometry");
+        assertEquals(4, PackedNodeKey.nodeShift(lod4.getFirst().nodeKey()));
+        assertTrue(lod4.getFirst().packedVoxelQuads().length >= 2, "LOD 4 must preserve Stream-0 geometry");
     }
 
     private static float evalGpuTopDropMeters(int topDrop4, boolean macroFluidInset, int cellShift) {
@@ -272,7 +277,7 @@ final class VclodV5CodecTest {
         MacroVoxelDownsampler.DownsampledSection ds =
                 MacroVoxelDownsampler.downsampleSectionSnapshot(snap, 1, table, 0xFF45B040);
         int[] trimmedPal = Arrays.copyOf(ds.biomePalette(), ds.biomePaletteCount());
-        List<VclodV5Codec.PageNodeEntry> out = new java.util.ArrayList<>(sideChunks * sideChunks);
+        List<VclodV5Codec.PageNodeEntry> out = new ArrayList<>(sideChunks * sideChunks);
         for (int sz = 0; sz < sideChunks; sz++) {
             for (int sx = 0; sx < sideChunks; sx++) {
                 out.add(new VclodV5Codec.PageNodeEntry(
@@ -316,21 +321,21 @@ final class VclodV5CodecTest {
         for (int ly = 0; ly < 8; ly++) {
             float expectedTopY = 64.0f + ly + 1.0f;
             List<VclodV5Codec.PageNodeEntry> lod1 = buildFlatLod1Tile4x4(table, 4, ly, 2, 1);
-            assertEquals(expectedTopY, maxUpWorldY(lod1.get(0), 1), 1e-4f, "LOD 1 solid topY mismatch at ly=" + ly);
+            assertEquals(expectedTopY, maxUpWorldY(lod1.getFirst(), 1), 1e-4f, "LOD 1 solid topY mismatch at ly=" + ly);
 
             List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(lod1, 2);
             assertEquals(1, lod2.size());
-            assertEquals(expectedTopY, maxUpWorldY(lod2.get(0), 2), 1e-4f,
+            assertEquals(expectedTopY, maxUpWorldY(lod2.getFirst(), 2), 1e-4f,
                     "LOD 1->2 rollup introduced steep solid cliff step at Y=" + (64 + ly));
 
             List<VclodV5Codec.PageNodeEntry> lod3 = VclodV5Codec.rollupLodLevel(lod2, 3);
             assertEquals(1, lod3.size());
-            assertEquals(expectedTopY, maxUpWorldY(lod3.get(0), 3), 1e-4f,
+            assertEquals(expectedTopY, maxUpWorldY(lod3.getFirst(), 3), 1e-4f,
                     "LOD 2->3 rollup introduced solid cliff step at Y=" + (64 + ly));
 
             List<VclodV5Codec.PageNodeEntry> lod4 = VclodV5Codec.rollupLodLevel(lod3, 4);
             assertEquals(1, lod4.size());
-            assertEquals(expectedTopY, maxUpWorldY(lod4.get(0), 4), 1e-4f,
+            assertEquals(expectedTopY, maxUpWorldY(lod4.getFirst(), 4), 1e-4f,
                     "LOD 3->4 rollup introduced solid cliff step at Y=" + (64 + ly));
         }
 
@@ -343,19 +348,19 @@ final class VclodV5CodecTest {
             int ly = wc[1];
             float expectedWaterTopY = (sy << 4) + ly + (1.0f - QuadData.FLUID_SURFACE_INSET_METERS);
             List<VclodV5Codec.PageNodeEntry> lod1 = buildFlatLod1TileNxN(table, sy, ly, 3, 3, 8);
-            assertEquals(expectedWaterTopY, maxUpWorldY(lod1.get(0), 1), 1e-4f, "LOD 1 water topY mismatch");
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod1.getFirst(), 1), 1e-4f, "LOD 1 water topY mismatch");
 
             List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(lod1, 2);
             assertEquals(4, lod2.size());
-            assertEquals(expectedWaterTopY, maxUpWorldY(lod2.get(0), 2), 1e-4f,
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod2.getFirst(), 2), 1e-4f,
                     "LOD 1->2 water surface dropped / broke parity at Y=" + ((sy << 4) + ly));
 
             List<VclodV5Codec.PageNodeEntry> lod3 = VclodV5Codec.rollupLodLevel(lod2, 3);
             assertEquals(1, lod3.size());
-            assertEquals(expectedWaterTopY, maxUpWorldY(lod3.get(0), 3), 1e-4f,
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod3.getFirst(), 3), 1e-4f,
                     "LOD 2->3 water surface gap detected at Y=" + ((sy << 4) + ly));
 
-            for (VclodV5Codec.PageNodeEntry waterNode : List.of(lod2.get(0), lod3.get(0))) {
+            for (VclodV5Codec.PageNodeEntry waterNode : List.of(lod2.getFirst(), lod3.getFirst())) {
                 int[] vq = waterNode.packedVoxelQuads();
                 boolean sawUpWater = false;
                 for (int i = 0; i + 1 < vq.length; i += 2) {
@@ -372,7 +377,7 @@ final class VclodV5CodecTest {
 
             List<VclodV5Codec.PageNodeEntry> lod4 = VclodV5Codec.rollupLodLevel(lod3, 4);
             assertEquals(1, lod4.size());
-            assertEquals(expectedWaterTopY, maxUpWorldY(lod4.get(0), 4), 1e-4f,
+            assertEquals(expectedWaterTopY, maxUpWorldY(lod4.getFirst(), 4), 1e-4f,
                     "LOD 4 water surface must match exact 62.8879m parity via word1[16] macroFluidInset");
         }
 
@@ -385,7 +390,7 @@ final class VclodV5CodecTest {
             QuadData fineWaterUp = new QuadData(0, ly, 0, 16, 16, QuadDirection.UP, 3, 3, 3, 3, true, 11, true, 1, false, 0);
             int[] fineQuads = {fineWaterUp.packWord0(), fineWaterUp.packWord1()};
             int[] finePal = {0xFFFFFFFF, 0x2843D5EE};
-            List<VclodV5Codec.PageNodeEntry> fineLod1 = new java.util.ArrayList<>();
+            List<VclodV5Codec.PageNodeEntry> fineLod1 = new ArrayList<>();
             for (int cz = 0; cz < 4; cz++) {
                 for (int cx = 0; cx < 4; cx++) {
                     long nk = PackedNodeKey.fromSection(0, cx, sy, cz);
@@ -396,7 +401,7 @@ final class VclodV5CodecTest {
                 }
             }
             // Path A: zero-I/O foldSingleFine1mPageNodeTo2m (LOD 1 fine1m -> LOD 1 2m)
-            VclodV5Codec.PageNodeEntry folded2m = VclodV5Codec.foldSingleFine1mPageNodeTo2m(fineLod1.get(0));
+            VclodV5Codec.PageNodeEntry folded2m = VclodV5Codec.foldSingleFine1mPageNodeTo2m(fineLod1.getFirst());
             assertFalse(folded2m.fine1m(), "Folded entry must be 2m (fine1m=false)");
             assertEquals(expectedWaterTopY, maxUpWorldY(folded2m, 1), 1e-4f,
                     "foldSingleFine1mPageNodeTo2m must NOT lift even-Y fine1m water from 62.8879m to 63.8879m");
@@ -404,7 +409,7 @@ final class VclodV5CodecTest {
             // Path B: direct LOD 1 fine1m -> LOD 2 -> LOD 3 -> LOD 4 rollup
             List<VclodV5Codec.PageNodeEntry> fineLod2 = VclodV5Codec.rollupLodLevel(fineLod1, 2);
             assertEquals(1, fineLod2.size());
-            assertEquals(expectedWaterTopY, maxUpWorldY(fineLod2.get(0), 2), 1e-4f,
+            assertEquals(expectedWaterTopY, maxUpWorldY(fineLod2.getFirst(), 2), 1e-4f,
                     "LOD 1(fine1m)->2 rollup must NOT lift even-Y water from 62.8879m to 63.8879m");
             List<VclodV5Codec.PageNodeEntry> fineLod3 = VclodV5Codec.rollupLodLevel(fineLod2, 3);
             assertEquals(1, fineLod3.size());
@@ -451,7 +456,7 @@ final class VclodV5CodecTest {
         QuadData floraB = new QuadData(1, 0, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, true, 12, false, 2, true, 0);
         // Include one MacroCard16 whose MaterialKey will resolve to 0 (missing in switched resource pack).
         int cardW0 = MacroCard16.packW0(4, 4, 4, MacroCard16.ORIENT_DIAGONAL_A, MacroCard16.BIAS_NONE);
-        int cardW1 = MacroCard16.packW1(4, 16, 99, dev.voxelc.core.layout.GeneralQuadLayout.LAYER_CUTOUT, true, true);
+        int cardW1 = MacroCard16.packW1(4, 16, 99, GeneralQuadLayout.LAYER_CUTOUT, true, true);
         int cardW2 = MacroCard16.packW2(0xFFFFFF, 0xFF);
         int cardW3 = MacroCard16.packW3(15, 0, 0, 0, 0, MacroCard16.PRIO_P2_BAMBOO_VINE, 0, false, false, 1);
 
@@ -470,7 +475,7 @@ final class VclodV5CodecTest {
 
         VclodV5Codec.DecodedPage decoded = VclodV5Codec.decodeRawPage(
                 rawDirect, 0, rawLen, 1, VclodCodec.IDENTITY_ID_RESOLVER);
-        VclodV5Codec.PageNodeEntry out = decoded.nodes().get(0);
+        VclodV5Codec.PageNodeEntry out = decoded.nodes().getFirst();
         QuadData outA = QuadData.unpack(out.packedVoxelQuads()[0], out.packedVoxelQuads()[1]);
         QuadData outB = QuadData.unpack(out.packedVoxelQuads()[2], out.packedVoxelQuads()[3]);
         assertTrue(outA.biomeColorIdx() != outB.biomeColorIdx(),
@@ -491,7 +496,7 @@ final class VclodV5CodecTest {
         int highMat = 5000; // > 4095 (exceeds 12-bit page palette index)
         QuadData q = new QuadData(0, 0, 0, 1, 1, QuadDirection.UP, 3, 3, 3, 3, false, 12, false, 0, false, 0);
         int cardW0 = MacroCard16.packW0(4, 4, 4, MacroCard16.ORIENT_DIAGONAL_A, MacroCard16.BIAS_NONE);
-        int cardW1 = MacroCard16.packW1(4, 16, highMat, dev.voxelc.core.layout.GeneralQuadLayout.LAYER_CUTOUT, true, true);
+        int cardW1 = MacroCard16.packW1(4, 16, highMat, GeneralQuadLayout.LAYER_CUTOUT, true, true);
         int cardW2 = MacroCard16.packW2(0xFFFFFF, 0xFF);
         int cardW3 = MacroCard16.packRuntimeMatHi4(
                 MacroCard16.packW3(15, 0, 0, 0, 0, MacroCard16.PRIO_P2_BAMBOO_VINE, 0, false, false, 1), highMat);
@@ -546,13 +551,13 @@ final class VclodV5CodecTest {
                 new int[]{w0, w1}, new int[0], new int[]{0xFFFFFFFF});
         List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(List.of(litChild), 2);
         assertEquals(1, lod2.size());
-        int[] vq2 = lod2.get(0).packedVoxelQuads();
+        int[] vq2 = lod2.getFirst().packedVoxelQuads();
         assertTrue(vq2.length >= 2);
         assertEquals(14, QuadData.unpackMacroBlk4(vq2[0]), "LOD 2 rollup must preserve night blk4=14 emission");
         assertEquals(2, QuadData.unpackMacroSky4(vq2[0]), "LOD 2 rollup must preserve sky4=2 darkness instead of 0xF0");
 
         // Buried-solid check: single exposed 0xFF parent retains quads, while a 3x3x3-surrounded center collapses to 0.
-        List<VclodV5Codec.PageNodeEntry> singleFullKids = new java.util.ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> singleFullKids = new ArrayList<>();
         for (int oy = 0; oy < 2; oy++) {
             for (int oz = 0; oz < 2; oz++) {
                 for (int ox = 0; ox < 2; ox++) {
@@ -565,12 +570,12 @@ final class VclodV5CodecTest {
         }
         List<VclodV5Codec.PageNodeEntry> exposed = VclodV5Codec.rollupLodLevel(singleFullKids, 2);
         assertEquals(1, exposed.size());
-        assertEquals((byte) 0xFF, exposed.get(0).nodeFullOpaque8());
-        assertTrue(exposed.get(0).packedVoxelQuads().length > 0,
+        assertEquals((byte) 0xFF, exposed.getFirst().nodeFullOpaque8());
+        assertTrue(exposed.getFirst().packedVoxelQuads().length > 0,
                 "Exposed 0xFF super-node without 6 opaque neighbors must retain its watertight hull");
 
         // Center parent at (4, 4, 4) surrounded by 6 cardinal 0xFF parent neighbors collapses to 0 quads.
-        List<VclodV5Codec.PageNodeEntry> surroundedKids = new java.util.ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> surroundedKids = new ArrayList<>();
         int[][] parentOrigins = {{4, 4, 4}, {8, 4, 4}, {0, 4, 4}, {4, 8, 4}, {4, 0, 4}, {4, 4, 8}, {4, 4, 0}};
         for (int[] po : parentOrigins) {
             for (int oy = 0; oy < 2; oy++) {
@@ -610,7 +615,7 @@ final class VclodV5CodecTest {
         ib.putInt(16, Integer.MAX_VALUE);
         ib.putInt(20, 0);
         ib.putInt(24, 0); // CRC32 of 0-byte body is 0
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> VclodInboxBatchCodec.decode(badInbox, VclodV5Codec.CURRENT_GEOMETRY_EPOCH));
     }
 
@@ -648,7 +653,7 @@ final class VclodV5CodecTest {
         int[] waterPal = Arrays.copyOf(waterDs.biomePalette(), waterDs.biomePaletteCount());
         int[] groundPal = Arrays.copyOf(groundDs.biomePalette(), groundDs.biomePaletteCount());
 
-        List<VclodV5Codec.PageNodeEntry> lod1 = new java.util.ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> lod1 = new ArrayList<>();
         // Elevated aqueduct water across sx=-4..3 at sy=4, cz=0..3 + low ground at sx=4..7, sy=3 (air at sy=4)
         for (int sz = 0; sz < 4; sz++) {
             for (int sx = -4; sx < 4; sx++) {
@@ -728,7 +733,7 @@ final class VclodV5CodecTest {
 
         List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(List.of(lod1Node), 2);
         assertEquals(1, lod2.size());
-        VclodV5Codec.PageNodeEntry n2 = lod2.get(0);
+        VclodV5Codec.PageNodeEntry n2 = lod2.getFirst();
         boolean sawFloorUp = false;
         boolean sawWaterUp = false;
         int[] vq = n2.packedVoxelQuads();
@@ -799,7 +804,7 @@ final class VclodV5CodecTest {
         QuadData waterTop = new QuadData(0, 7, 0, 8, 8, QuadDirection.UP, 3, 3, 3, 3, true, matWater, false, 2, false, 9);
         int[] pal = new int[]{0xFFFFFFFF, 0xFF79C05A, 0xFF3F76E4};
 
-        List<VclodV5Codec.PageNodeEntry> pageKids = new java.util.ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> pageKids = new ArrayList<>();
         // North (sx=0..3, sz=0..3) and South (sx=0..3, sz=4..7) adjacent ocean columns:
         for (int sz = 0; sz < 8; sz++) {
             for (int sx = 0; sx < 4; sx++) {
@@ -862,7 +867,7 @@ final class VclodV5CodecTest {
         // Top-drop fluid step test (cliffRims yaw35): full-height fluid (drop4=0, wY=64m) adjacent to
         // dropped ocean surface (drop4=9 -> 63m) must emit its -Z step wall while matching 63m<->63m stays culled.
         QuadData fullWaterTop = new QuadData(0, 7, 0, 8, 8, QuadDirection.UP, 3, 3, 3, 3, true, matWater, false, 2, false, 0);
-        List<VclodV5Codec.PageNodeEntry> stepKids = new java.util.ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> stepKids = new ArrayList<>();
         for (int sz = 0; sz < 4; sz++) {
             for (int sx = 0; sx < 4; sx++) {
                 stepKids.add(new VclodV5Codec.PageNodeEntry(

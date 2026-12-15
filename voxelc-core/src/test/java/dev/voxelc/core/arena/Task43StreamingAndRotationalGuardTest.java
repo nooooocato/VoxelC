@@ -7,7 +7,6 @@ import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.PackedNodeKey;

@@ -19,7 +19,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,10 +59,10 @@ final class HiZPhase2AndPrecisionContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        Set<String> expectedBindings = java.util.stream.Stream.concat(
-                java.util.stream.Stream.of("0:0"),
+        Set<String> expectedBindings = Stream.concat(
+                Stream.of("0:0"),
                 IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
-        ).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedBindings, SpirvTestAssertions.extractDescriptorBindings(spirv));
 
         String src = Files.readString(
@@ -83,10 +85,10 @@ final class HiZPhase2AndPrecisionContractTest {
         byte[] spirvVoxel = compiledVoxel.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirvVoxel);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirvVoxel, 1, 5);
-        Set<String> expectedVoxelBindings = java.util.stream.Stream.concat(
-                java.util.stream.Stream.of("0:0", "0:3", "0:5", "0:7", "0:8"),
+        Set<String> expectedVoxelBindings = Stream.concat(
+                Stream.of("0:0", "0:3", "0:5", "0:7", "0:8"),
                 IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
-        ).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        ).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedVoxelBindings, SpirvTestAssertions.extractDescriptorBindings(spirvVoxel));
 
         CompiledArtifact compiledGeneral = compiler.compile(CompileRequest.classpath(
@@ -95,10 +97,10 @@ final class HiZPhase2AndPrecisionContractTest {
         byte[] spirvGeneral = compiledGeneral.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirvGeneral);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirvGeneral, 1, 5);
-        Set<String> expectedGeneralBindings = java.util.stream.Stream.of(
-                java.util.stream.Stream.of("0:0", "0:3", "0:6", "0:7", "0:8"),
+        Set<String> expectedGeneralBindings = Stream.of(
+                Stream.of("0:0", "0:3", "0:6", "0:7", "0:8"),
                 IntStream.rangeClosed(0, 9).mapToObj(b -> "1:" + b)
-        ).flatMap(s -> s).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        ).flatMap(s -> s).collect(Collectors.toUnmodifiableSet());
         assertEquals(expectedGeneralBindings, SpirvTestAssertions.extractDescriptorBindings(spirvGeneral));
 
         String backendIfacesSrc = Files.readString(

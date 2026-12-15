@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -85,7 +86,7 @@ final class AllPassesSpirvContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        java.util.Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
+        Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
         assertFalse(entryPoints.isEmpty(),
                 "SPIR-V OpEntryPoint missing for passes/raster_larrabee");
     }
@@ -106,7 +107,7 @@ final class AllPassesSpirvContractTest {
         byte[] spirv = compiled.bytecode();
         SpirvTestAssertions.assertValidSpirv(spirv);
         SpirvTestAssertions.assertSpirvVersionAtLeast(spirv, 1, 5);
-        java.util.Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
+        Set<String> entryPoints = SpirvTestAssertions.extractEntryPointNames(spirv);
         assertFalse(entryPoints.isEmpty(),
                 "SPIR-V OpEntryPoint missing for passes/raster_larrabee");
         SpirvTestAssertions.assertStructArrayStride(spirv, "RasterQuad", 64);
@@ -145,7 +146,7 @@ final class AllPassesSpirvContractTest {
         SpirvTestAssertions.assertStructArrayStride(variantSpirv, "RasterQuad", 64);
         SpirvTestAssertions.assertStructArrayStride(variantSpirv, "TileWorkItem", 16);
         SpirvTestAssertions.assertStructArrayStride(variantSpirv, "MacroMaskHeader", 16);
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 SpirvTestAssertions.extractDescriptorBindings(baselineSpirv),
                 SpirvTestAssertions.extractDescriptorBindings(variantSpirv),
                 "Descriptor bindings must remain identical across macro variants");

@@ -14,8 +14,13 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkSpecializationInfo;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -99,7 +104,7 @@ class SpecializationConstantsTest {
         assertFalse(diagOnly.enableTierATextures());
         assertFalse(diagOnly.enableStaticBindless());
         assertEquals(
-                java.util.Map.of(
+                Map.of(
                         "kHeavyTileChunkQuads", "512",
                         "kEnableTileLights", "0",
                         "kEnableDiagCounters", "1",
@@ -110,7 +115,7 @@ class SpecializationConstantsTest {
     }
 
     @Test
-    void spirvEmitsSpecConstantDecorationsForScalarTuningKnobs() throws java.io.IOException {
+    void spirvEmitsSpecConstantDecorationsForScalarTuningKnobs() throws IOException {
         try (ShaderCompilerBackend backend = SharedTestShaderCompiler.backend()) {
             CompiledArtifact prefixSum = backend.compile(CompileRequest.classpath(
                     "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderCompileOptions.spirv15()));
@@ -164,9 +169,9 @@ class SpecializationConstantsTest {
             assertTrue(translucentSpecIds.contains(SpecializationConstants.ID_DEBUG_VIEW_MODE),
                     "rasterTranslucentMain must emit SpecId 6 for kDebugViewMode, found: " + translucentSpecIds);
 
-            String translucentSrc = java.nio.file.Files.readString(
-                    java.nio.file.Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
-                    java.nio.charset.StandardCharsets.UTF_8);
+            String translucentSrc = Files.readString(
+                    Path.of("src/main/resources/assets/voxelc/shaders/passes/raster_translucent.slang"),
+                    StandardCharsets.UTF_8);
             assertTrue(translucentSrc.contains("kDebugViewMode"),
                     "raster_translucent.slang must specialize debug mode via kDebugViewMode");
             assertTrue(translucentSrc.contains("batchTieKey") && translucentSrc.contains("loadQuadTieKey40("),

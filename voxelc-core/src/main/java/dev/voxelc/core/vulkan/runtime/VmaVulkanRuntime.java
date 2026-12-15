@@ -3,6 +3,7 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
+import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.core.rendergraph.DeferredCloseQueue;
 import dev.voxelc.core.rendergraph.PassBoundaryCaptureHook;
 import dev.voxelc.core.rendergraph.RenderGraph;
@@ -12,6 +13,7 @@ import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.LongBuffer;
 import java.util.EnumMap;
 import java.util.List;
@@ -27,14 +29,10 @@ import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
 import org.lwjgl.util.vma.VmaVulkanFunctions;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
-import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
-import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
-import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCreateInfo;
-import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
 import org.lwjgl.vulkan.VkSamplerReductionModeCreateInfo;
@@ -51,7 +49,7 @@ public final class VmaVulkanRuntime
 
     /** Fixed byte size of the {@code uSectionVisibleBits} GPU Hi-Z visibility bitset SSBO ({@code 262,144} bits = {@code 32 KiB}). */
     public static final int SECTION_VISIBLE_BITS_BYTES =
-            (dev.voxelc.core.layout.PrimId.ABI_MAX_OWNER_SLOTS >>> 5) * Integer.BYTES;
+            (PrimId.ABI_MAX_OWNER_SLOTS >>> 5) * Integer.BYTES;
 
     /** Allocated VMA buffer handle + allocation pair (with optional persistent mapped pointer). */
     public record GpuBuffer(long buffer, long allocation, long byteSize, long mappedPtr) {
@@ -308,7 +306,7 @@ public final class VmaVulkanRuntime
                 if (sectionVisibleReadbackRing[i].mappedPtr() != 0L) {
                     sectionVisibleReadbackViews[i] = MemoryUtil.memByteBuffer(
                                     sectionVisibleReadbackRing[i].mappedPtr(), SECTION_VISIBLE_BITS_BYTES)
-                            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                            .order(ByteOrder.LITTLE_ENDIAN);
                 }
             }
         }
@@ -549,7 +547,7 @@ public final class VmaVulkanRuntime
             long frameIndex, boolean useSamplerFilterMinmax) {
         return allocateViewportResources(
                 width, height, maxSetupQuads, maxIndicesPerBin, frameIndex, useSamplerFilterMinmax,
-                dev.voxelc.core.layout.PrimId.MAX_RESIDENT_SECTIONS);
+                PrimId.MAX_RESIDENT_SECTIONS);
     }
 
     /** Ensures per-viewport SSBOs and Hi-Z pyramid match {@code width x height}, {@code useSamplerFilterMinmax}, and {@code maxResidentSections}. */
@@ -559,7 +557,7 @@ public final class VmaVulkanRuntime
         ensureOpen();
         retiredViewportResources.drainExpired(frameIndex);
 
-        int effectiveMaxSections = Math.clamp(maxResidentSections, 1, dev.voxelc.core.layout.PrimId.ABI_MAX_OWNER_SLOTS);
+        int effectiveMaxSections = Math.clamp(maxResidentSections, 1, PrimId.ABI_MAX_OWNER_SLOTS);
         boolean effectiveMinmax = this.samplerFilterMinmax && useSamplerFilterMinmax;
         ViewportResourceSet current = viewportResources;
         ViewportResizePolicy.Decision decision = resizePolicy.evaluate(

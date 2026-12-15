@@ -4,7 +4,6 @@ import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;

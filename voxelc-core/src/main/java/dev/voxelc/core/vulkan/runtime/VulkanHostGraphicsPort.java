@@ -5,7 +5,6 @@ import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPhysicalDevice;
-import org.lwjgl.vulkan.VkQueue;
 
 /**
  * LWJGL-typed Vulkan extension of {@link HostGraphicsPort} residing strictly in {@code voxelc-core}.

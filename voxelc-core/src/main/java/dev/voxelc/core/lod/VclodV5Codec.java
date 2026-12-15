@@ -10,10 +10,12 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.zip.CRC32;
 
@@ -597,7 +599,7 @@ public final class VclodV5Codec {
         int childExtentMeters = 16 << Math.max(0, targetShift - 1);
         RollupScratch rollupScratch = ROLLUP_SCRATCH.get();
         int pageFluidMat = findFirstPageFluidMat(childNodes, rollupScratch);
-        java.util.Set<Long> knownColumns = new java.util.HashSet<>(shiftGroups.size() * 2);
+        Set<Long> knownColumns = new HashSet<>(shiftGroups.size() * 2);
         Map<Long, long[]> edgeMasksByKey = new LinkedHashMap<>(shiftGroups.size() * 2);
         for (Map.Entry<Long, PageNodeEntry[]> g : shiftGroups.entrySet()) {
             long gk = g.getKey();
@@ -1545,7 +1547,7 @@ public final class VclodV5Codec {
 
     private static boolean isOuterSuperNodeFluidOccluded(
             long parentKey, int targetShift, int dir, int x, int y, int z, int selfDrop4,
-            java.util.Set<Long> knownColumns, Map<Long, long[]> edgeMasksByKey) {
+            Set<Long> knownColumns, Map<Long, long[]> edgeMasksByKey) {
         int nbNx = PackedNodeKey.nx(parentKey) + (dir == 0 ? 1 : (dir == 1 ? -1 : 0));
         int nbNz = PackedNodeKey.nz(parentKey) + (dir == 4 ? 1 : (dir == 5 ? -1 : 0));
         long colKey = (((long) nbNx) << 32) | (nbNz & 0xFFFFFFFFL);

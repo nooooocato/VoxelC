@@ -2,9 +2,15 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -44,11 +50,11 @@ final class ClipmapAndVclodT0InvariantTest {
                         + "(currently " + VclodCodec.FORMAT_VERSION + ")");
 
         // Encode with Session A runtime IDs (oak_leaves=42, water=99) AND non-zero topDrop4 (word1[21:18]=0xB)
-        dev.voxelc.core.layout.QuadData qLeaf = new dev.voxelc.core.layout.QuadData(
-                2, 4, 6, 2, 2, dev.voxelc.core.layout.QuadDirection.UP, 3, 3, 3, 3, true, 42, false, 7, false, 3);
-        dev.voxelc.core.layout.QuadData qWater = new dev.voxelc.core.layout.QuadData(
-                0, 14, 0, 4, 4, dev.voxelc.core.layout.QuadDirection.UP, 3, 3, 3, 3, true, 99, false, 2, false,
-                dev.voxelc.core.layout.QuadData.packTopDrop4(1, true));
+        QuadData qLeaf = new QuadData(
+                2, 4, 6, 2, 2, QuadDirection.UP, 3, 3, 3, 3, true, 42, false, 7, false, 3);
+        QuadData qWater = new QuadData(
+                0, 14, 0, 4, 4, QuadDirection.UP, 3, 3, 3, 3, true, 99, false, 2, false,
+                QuadData.packTopDrop4(1, true));
         int[] quads = {qLeaf.packWord0(), qLeaf.packWord1(), qWater.packWord0(), qWater.packWord1()};
         var entry = new VclodCodec.RegionEntry(12345L, (byte) 2, (short) 0x7FFF, (byte) 0xF0, quads, new int[]{0xFF30BB0B});
 
@@ -56,7 +62,7 @@ final class ClipmapAndVclodT0InvariantTest {
         VclodCodec.MaterialKey waterKey = new VclodCodec.MaterialKey("minecraft:block/water_still", VclodCodec.MaterialKey.ROLE_FLUID);
         long packHashA = 0x51A7E123456789ABL;
 
-        byte[] archive = VclodCodec.encodeRegion(java.util.List.of(entry), packHashA, id -> switch (id) {
+        byte[] archive = VclodCodec.encodeRegion(List.of(entry), packHashA, id -> switch (id) {
             case 42 -> leafKey;
             case 99 -> waterKey;
             default -> VclodCodec.MaterialKey.SENTINEL;
@@ -70,22 +76,22 @@ final class ClipmapAndVclodT0InvariantTest {
         });
         assertEquals(1, decoded.size());
         int[] outQuads = decoded.getFirst().packedVoxelQuads();
-        var decLeaf = dev.voxelc.core.layout.QuadData.unpack(outQuads[0], outQuads[1]);
-        var decWater = dev.voxelc.core.layout.QuadData.unpack(outQuads[2], outQuads[3]);
+        var decLeaf = QuadData.unpack(outQuads[0], outQuads[1]);
+        var decWater = QuadData.unpack(outQuads[2], outQuads[3]);
         assertEquals(777, decLeaf.materialId(), "v3 stable palette must remap oak_leaves to shifted runtime ID 777");
         assertEquals(3, decLeaf.topDrop4(), "v3 must preserve QuadData.word1[21:18] topDrop4");
         assertEquals(1234, decWater.materialId(), "v3 stable palette must remap water_still to shifted runtime ID 1234");
-        assertEquals(dev.voxelc.core.layout.QuadData.packTopDrop4(1, true), decWater.topDrop4(),
+        assertEquals(QuadData.packTopDrop4(1, true), decWater.topDrop4(),
                 "v3 must preserve fluidInset bit 21 inside topDrop4");
 
         // Swapping to a different resource pack hash MUST reject stale cache instead of silently mismatching
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> VclodCodec.decodeRegion(archive, 0xDEADBEEFCAFEBABEL, key -> 1));
 
         // Legacy v3 archive header (version = 3) MUST fail strict version validation with IllegalArgumentException
         byte[] v3HeaderArchive = archive.clone();
-        java.nio.ByteBuffer.wrap(v3HeaderArchive).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(4, 3);
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        ByteBuffer.wrap(v3HeaderArchive).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 3);
+        assertThrows(IllegalArgumentException.class,
                 () -> VclodCodec.decodeRegion(v3HeaderArchive, packHashA, key -> 1));
     }
 }

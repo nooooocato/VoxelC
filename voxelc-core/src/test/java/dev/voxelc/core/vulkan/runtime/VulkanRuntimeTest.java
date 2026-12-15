@@ -4,7 +4,6 @@ import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GpuDiagnosticCountersLayout;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.RasterQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.TileWorkItemLayout;
 import dev.voxelc.core.layout.VisBuffer64;
@@ -12,7 +11,9 @@ import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -128,10 +129,10 @@ class VulkanRuntimeTest {
         assertEquals((5L + 11L) * 16L, VulkanFrameExecutor.indirectPhase2PrefixSumOffset(11));
         assertThrows(IllegalArgumentException.class, () -> VulkanFrameExecutor.indirectPhase2PrefixSumOffset(-1));
 
-        java.util.List<String> recorded = new java.util.ArrayList<>();
+        List<String> recorded = new ArrayList<>();
         VulkanFrameExecutor.PassTimestampSink sink = (pass, isStart) -> recorded.add(pass.name() + ":" + isStart);
         VulkanFrameExecutor.markPhase2Timestamp(sink, true);
         VulkanFrameExecutor.markPhase2Timestamp(sink, false);
-        assertEquals(java.util.List.of("PHASE2:true", "PHASE2:false"), recorded);
+        assertEquals(List.of("PHASE2:true", "PHASE2:false"), recorded);
     }
 }

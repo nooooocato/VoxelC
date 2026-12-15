@@ -8,8 +8,8 @@ import dev.voxelc.compiler.cache.ShaderArtifactCache;
 import dev.voxelc.compiler.cache.ShaderCacheKey;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -173,8 +173,8 @@ final class SlangCompilerDiskCacheTest {
             assertArrayEquals(fragCold, fragWarm);
         }
 
-        String vert = new String(vertCold, java.nio.charset.StandardCharsets.UTF_8);
-        String frag = new String(fragCold, java.nio.charset.StandardCharsets.UTF_8);
+        String vert = new String(vertCold, StandardCharsets.UTF_8);
+        String frag = new String(fragCold, StandardCharsets.UTF_8);
         assertTrue(vert.contains("gl_VertexIndex"), "the vertex artifact is vertex GLSL");
         assertTrue(!frag.contains("gl_VertexIndex"),
                 "the fragment entry point must never be served vertex GLSL; got: "
@@ -213,12 +213,12 @@ final class SlangCompilerDiskCacheTest {
 
     @Test
     void unrelatedPassEditDoesNotInvalidateTargetPassDigestWhileTargetAndCommonEditsDo() {
-        byte[] clearV1 = "import common.v2_types; // clear v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] clearV2 = "import common.v2_types; // clear v2".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] otherV1 = "// other pass v1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] otherV2 = "// other pass v2".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] commonV1 = "struct S { uint a; };".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] commonV2 = "struct S { uint b; };".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] clearV1 = "import common.v2_types; // clear v1".getBytes(StandardCharsets.UTF_8);
+        byte[] clearV2 = "import common.v2_types; // clear v2".getBytes(StandardCharsets.UTF_8);
+        byte[] otherV1 = "// other pass v1".getBytes(StandardCharsets.UTF_8);
+        byte[] otherV2 = "// other pass v2".getBytes(StandardCharsets.UTF_8);
+        byte[] commonV1 = "struct S { uint a; };".getBytes(StandardCharsets.UTF_8);
+        byte[] commonV2 = "struct S { uint b; };".getBytes(StandardCharsets.UTF_8);
 
         Map<String, byte[]> base = Map.of(
                 "passes/clear.slang", clearV1,

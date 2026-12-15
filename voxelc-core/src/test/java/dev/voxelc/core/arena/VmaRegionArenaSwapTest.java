@@ -2,6 +2,7 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import org.junit.jupiter.api.Tag;
@@ -190,7 +191,7 @@ final class VmaRegionArenaSwapTest {
             VmaRegionArena.SwapResult res = arena.commitNodeSwap(
                     1L, new long[0], new SectionUploadPayload[]{payload}, VmaRegionArena.SwapBudget.UNLIMITED);
             assertEquals(VmaRegionArena.SwapStatus.COMMITTED, res.status());
-            long expectedBytes = 2L * 8L + 3L * 80L + dev.voxelc.core.layout.SectionMetaLayout.BYTE_SIZE;
+            long expectedBytes = 2L * 8L + 3L * 80L + SectionMetaLayout.BYTE_SIZE;
             assertEquals(expectedBytes, res.stagingBytesUsed(),
                     "commitNodeSwap stagingBytesUsed must use 80L per GeneralQuad with zero sidecar overhead");
         }

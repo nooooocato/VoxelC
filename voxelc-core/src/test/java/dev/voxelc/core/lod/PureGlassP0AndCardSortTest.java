@@ -1,7 +1,6 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.arena.SectionUploadPayload;
-import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
@@ -9,7 +8,6 @@ import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**

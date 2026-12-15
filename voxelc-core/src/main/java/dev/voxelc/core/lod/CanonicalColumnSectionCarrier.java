@@ -1,9 +1,11 @@
 package dev.voxelc.core.lod;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -78,10 +80,10 @@ public final class CanonicalColumnSectionCarrier {
             VclodV5Codec.PageNodeEntry pageNodeEntry,
             HorizonColumnSample columnSample,
             boolean tombstone,
-            java.util.List<VclodV5Codec.PageBeacon> beacons
+            List<VclodV5Codec.PageBeacon> beacons
     ) {
         public ExtractedSection {
-            beacons = beacons != null ? java.util.List.copyOf(beacons) : java.util.List.of();
+            beacons = beacons != null ? List.copyOf(beacons) : List.of();
         }
 
         public ExtractedSection(
@@ -89,7 +91,7 @@ public final class CanonicalColumnSectionCarrier {
                 VclodV5Codec.PageNodeEntry pageNodeEntry,
                 HorizonColumnSample columnSample,
                 boolean tombstone) {
-            this(regionEntry, pageNodeEntry, columnSample, tombstone, java.util.List.of());
+            this(regionEntry, pageNodeEntry, columnSample, tombstone, List.of());
         }
     }
 
@@ -285,12 +287,12 @@ public final class CanonicalColumnSectionCarrier {
         if (sampleConsumer != null) {
             sampleConsumer.accept(sample);
         }
-        java.util.List<VclodV5Codec.PageBeacon> beacons = lod1.localBeacons().isEmpty()
-                ? java.util.List.of()
+        List<VclodV5Codec.PageBeacon> beacons = lod1.localBeacons().isEmpty()
+                ? List.of()
                 : lod1.beaconsForSection(
-                        dev.voxelc.core.layout.PackedNodeKey.nx(sectionKey),
+                        PackedNodeKey.nx(sectionKey),
                         sectionY,
-                        dev.voxelc.core.layout.PackedNodeKey.nz(sectionKey));
+                        PackedNodeKey.nz(sectionKey));
         return new ExtractedSection(regionEntry, pageNode, sample, false, beacons);
     }
 

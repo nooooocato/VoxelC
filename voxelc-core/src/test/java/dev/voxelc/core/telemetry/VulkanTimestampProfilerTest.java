@@ -2,6 +2,7 @@ package dev.voxelc.core.telemetry;
 
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.GpuPassId;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
@@ -19,7 +20,7 @@ class VulkanTimestampProfilerTest {
         assertEquals(22, FrameTelemetryRecord.PASS_COUNT);
         assertEquals(FrameTelemetryRecord.PASS_COUNT, GpuPassId.values().length);
 
-        long disjointCount = java.util.Arrays.stream(GpuPassId.values())
+        long disjointCount = Arrays.stream(GpuPassId.values())
                 .filter(GpuPassId::includedInGpuTotal)
                 .count();
         assertEquals(19L, disjointCount);

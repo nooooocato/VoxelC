@@ -1,5 +1,6 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.core.rendergraph.DispatchRule;
 import dev.voxelc.core.rendergraph.FramePassActivation;
 import dev.voxelc.core.rendergraph.ProductionRenderGraphBuilder;
@@ -73,10 +74,10 @@ final class RasterMicroCutoutContractTest {
                 "RASTER_MICRO_CUTOUT must use indirect ViewportIndirect dispatch");
 
         long mask = FramePassActivation.worldMask(
-                dev.voxelc.api.DebugViewMode.SHADED, true, 0, true, true, false);
+                DebugViewMode.SHADED, true, 0, true, true, false);
         assertTrue(FramePassActivation.isActive(mask, microCutout));
         long noGeneralMask = FramePassActivation.worldMask(
-                dev.voxelc.api.DebugViewMode.SHADED, false, 0, true, true, false);
+                DebugViewMode.SHADED, false, 0, true, true, false);
         assertFalse(FramePassActivation.isActive(noGeneralMask, microCutout));
     }
 

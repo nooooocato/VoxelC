@@ -14,7 +14,9 @@ import dev.voxelc.core.vulkan.runtime.HandSubFrameRequest;
 import dev.voxelc.core.vulkan.runtime.PushDescriptorWriter;
 import dev.voxelc.core.vulkan.runtime.VulkanFrameExecutor;
 import dev.voxelc.testutil.RecordingRenderGraphCommandSink;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
@@ -60,7 +62,7 @@ class RenderGraphProductionPlanTest {
             ResourceSpec spec = res.toSpec(sizing);
             assertNotNull(spec);
         }
-        java.util.Set<Integer> poolBindings = new java.util.HashSet<>();
+        Set<Integer> poolBindings = new HashSet<>();
         for (ArenaPoolId pool : ArenaPoolId.values()) {
             EngineGraphResource res = EngineGraphResource.fromBindingName(pool.shaderBindingName());
             assertNotNull(res, "Missing EngineGraphResource for ArenaPoolId " + pool);

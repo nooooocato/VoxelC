@@ -480,21 +480,21 @@ class SectionVisibilityTraverserTest {
             // Upload a LOD 4 super-node (nodeShift=4, extent=16 chunks) sharing origin (0,0,0) and
             // a straddling LOD 4 super-node at origin (-40, 0, 0) spanning [-40 .. -25] with maxFrustumDist=30.
             int overlappingSuperSlot = arena.uploadSection(
-                    dev.voxelc.core.arena.SectionUploadPayload.builder(
+                    SectionUploadPayload.builder(
                                     new SectionKey(0, 0, 0), 1L, _ -> true, _ -> 0)
                             .nodeShift(4)
                             .lodLevel(4)
-                            .voxelQuads(java.nio.ByteBuffer.allocate(0), 0)
-                            .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                            .voxelQuads(ByteBuffer.allocate(0), 0)
+                            .generalQuads(ByteBuffer.allocate(0), 0)
                             .visibilityMask(SectionVisibilityBuilder.NONE_VISIBLE)
                             .build()).sectionSlot();
             int straddlingSuperSlot = arena.uploadSection(
-                    dev.voxelc.core.arena.SectionUploadPayload.builder(
+                    SectionUploadPayload.builder(
                                     new SectionKey(-40, 0, 0), 1L, _ -> true, _ -> 25)
                             .nodeShift(4)
                             .lodLevel(4)
-                            .voxelQuads(java.nio.ByteBuffer.allocate(0), 0)
-                            .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                            .voxelQuads(ByteBuffer.allocate(0), 0)
+                            .generalQuads(ByteBuffer.allocate(0), 0)
                             .visibilityMask(SectionVisibilityBuilder.ALL_VISIBLE)
                             .build()).sectionSlot();
 

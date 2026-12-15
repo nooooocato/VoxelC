@@ -7,9 +7,11 @@ import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.IntUnaryOperator;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
@@ -176,7 +178,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         void onSectionEvicted(int sx, int sy, int sz, int evictedLod, EvictionReason reason);
     }
 
-    private java.util.function.Consumer<SectionKey> evictionListener;
+    private Consumer<SectionKey> evictionListener;
     private volatile DetailedEvictionListener detailedEvictionListener;
     private long currentFrameIndex;
     private long superNodeEvictionVersion;
@@ -683,10 +685,10 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
                 uniformBlock, uniformSky, res.biomePaletteSlot);
 
         SectionMetaLayout.SectionMeta primaryMeta = buildPrimaryMeta(
-                key, payload, res, packedStamps, safeBounds, safeHints, effectiveUniformLight, uniformLightAndBiome);
+                payload, res, packedStamps, safeBounds, safeHints, effectiveUniformLight, uniformLightAndBiome);
         poolWriter.writeSectionMeta(res.sectionSlot, primaryMeta);
         SectionMetaLayout.SectionMeta[] contMetas = buildAndWriteContMetas(
-                key, payload, res, packedStamps, effectiveUniformLight, uniformLightAndBiome);
+                payload, res, packedStamps, effectiveUniformLight, uniformLightAndBiome);
 
         ResidentSection updated = new ResidentSection(
                 key, res.sectionSlot, res.voxelOffset, payload.voxelQuadCount(),
@@ -721,7 +723,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     private static SectionMetaLayout.SectionMeta buildPrimaryMeta(
-            SectionKey key,
             SectionUploadPayload payload,
             SwapReservation res,
             int packedStamps,
@@ -747,7 +748,6 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
     }
 
     private SectionMetaLayout.SectionMeta[] buildAndWriteContMetas(
-            SectionKey key,
             SectionUploadPayload payload,
             SwapReservation res,
             int packedStamps,
@@ -998,7 +998,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
 
     /** Returns compact per-pool utilization percentages and deferred-free queue depth for live diagnostics. */
     public String poolUtilizationSummary() {
-        return String.format(java.util.Locale.ROOT,
+        return String.format(Locale.ROOT,
                 "sec=%.3f(%d/%d) vox=%.3f gen=%.3f lgt=%.3f(%d/%d) bio=%.3f def=%d lv=%d lg=%d fail[p=%d,v=%d(%d),g=%d(%d,f%d,L%d),a=%d]",
                 poolUtilization(EvictionPoolKind.SECTION_SLOT),
                 sectionSlotAllocator.capacity() - sectionSlotAllocator.freeSlots(), sectionSlotAllocator.capacity(),
@@ -1928,7 +1928,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
             superNodeEvictionVersion++;
         }
         if (PackedNodeKey.nodeShift(evictedNodeKey) == 0) {
-            java.util.function.Consumer<SectionKey> listener = evictionListener;
+            Consumer<SectionKey> listener = evictionListener;
             if (listener != null) {
                 listener.accept(new SectionKey(sx, sy, sz));
             }
@@ -1940,7 +1940,7 @@ public final class VmaRegionArena implements ResidentSectionSource, AutoCloseabl
         return measured;
     }
 
-    public void setEvictionListener(java.util.function.Consumer<SectionKey> listener) { this.evictionListener = listener; }
+    public void setEvictionListener(Consumer<SectionKey> listener) { this.evictionListener = listener; }
 
     /** Registers a typed zero-allocation listener for {@code nodeShift == 0} arena evictions. */
     public void setDetailedEvictionListener(DetailedEvictionListener listener) {

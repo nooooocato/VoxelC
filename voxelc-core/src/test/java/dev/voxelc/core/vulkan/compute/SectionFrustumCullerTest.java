@@ -1,5 +1,6 @@
 package dev.voxelc.core.vulkan.compute;
 
+import dev.voxelc.core.layout.PackedNodeKey;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -62,7 +63,7 @@ class SectionFrustumCullerTest {
         float[] planes = boxFrustumPlanes(); // y in [-32, 32], z in [-64, -2]
         // Place node at sy=0 (world y=0..64) with camY = -36 => rel minY = +36.0 (strictly above y <= 32).
         // With LOD 2 (cellScale = 4, skirt = 8.0m): bmin.y = 36.0 - 8.0 = 28.0 <= 32.0 -> MUST intersect frustum!
-        long lod2Key = dev.voxelc.core.layout.PackedNodeKey.fromSection(2, 0, 0, -4); // sy=0, sz=-4 (z=[-64..0])
+        long lod2Key = PackedNodeKey.fromSection(2, 0, 0, -4); // sy=0, sz=-4 (z=[-64..0])
         assertFalse(SectionFrustumCuller.intersectsSection(planes, 0, 0, -2, 0.0, -36.0, 0.0),
                 "Unskirted LOD 0 box at rel minY=+36 must cull above upper frustum y<=32");
         assertTrue(SectionFrustumCuller.intersectsNode(planes, lod2Key, 0.0, -36.0, 0.0),

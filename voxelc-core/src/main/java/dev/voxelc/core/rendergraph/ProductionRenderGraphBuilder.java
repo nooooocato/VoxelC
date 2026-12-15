@@ -10,6 +10,7 @@ import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.lwjgl.vulkan.VK10;
 
 /**
  * Builds VoxelC's declarative production {@link RenderGraph}s for the World frame
@@ -349,14 +350,14 @@ public final class ProductionRenderGraphBuilder {
                         + (writesSectionVisibleBits ? 1 : 0));
         if (readsFrameUniforms) {
             ResourceAccessMode frameReadMode =
-                    EngineGraphResource.U_FRAME.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                    EngineGraphResource.U_FRAME.set0VkDescriptorType() == VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                             ? ResourceAccessMode.READ_UNIFORM
                             : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
             usages.add(ResourceUsage.of(EngineGraphResource.U_FRAME, frameReadMode));
         }
         if (readsSkyCloudUniforms) {
             ResourceAccessMode skyReadMode =
-                    EngineGraphResource.U_SKY_CLOUD.set0VkDescriptorType() == org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                    EngineGraphResource.U_SKY_CLOUD.set0VkDescriptorType() == VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                             ? ResourceAccessMode.READ_UNIFORM
                             : ResourceAccessMode.READ_STORAGE_AND_UNIFORM;
             usages.add(ResourceUsage.of(EngineGraphResource.U_SKY_CLOUD, skyReadMode));

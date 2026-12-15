@@ -73,6 +73,7 @@ import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceShaderIntegerDotProductFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupSizeControlProperties;
@@ -97,7 +98,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -562,11 +562,11 @@ final class HeadlessVulkanGpuSmokeTest {
         transitionDummyResourcesForCompute(cmd, dummyAtlas.image(), dynBuf.buffer(), stack);
 
         runtime.allocatePool(
-                dev.voxelc.core.arena.ArenaPoolId.MATERIAL_TABLE,
+                ArenaPoolId.MATERIAL_TABLE,
                 256L,
                 VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        runtime.writePool(dev.voxelc.core.arena.ArenaPoolId.MATERIAL_TABLE, 0L, ByteBuffer.allocate(32));
-        runtime.writePool(dev.voxelc.core.arena.ArenaPoolId.MATERIAL_TABLE, 0L, ByteBuffer.allocate(32));
+        runtime.writePool(ArenaPoolId.MATERIAL_TABLE, 0L, ByteBuffer.allocate(32));
+        runtime.writePool(ArenaPoolId.MATERIAL_TABLE, 0L, ByteBuffer.allocate(32));
 
         runtime.beginFrameSlots(0L);
         frameBytes.rewind();
@@ -1366,8 +1366,8 @@ final class HeadlessVulkanGpuSmokeTest {
                         VkPhysicalDeviceSubgroupSizeControlProperties.calloc(stack)
                                 .sType(EXTSubgroupSizeControl
                                         .VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES_EXT);
-                org.lwjgl.vulkan.VkPhysicalDeviceProperties2 p2 =
-                        org.lwjgl.vulkan.VkPhysicalDeviceProperties2.calloc(stack)
+                VkPhysicalDeviceProperties2 p2 =
+                        VkPhysicalDeviceProperties2.calloc(stack)
                                 .sType(VK11.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2)
                                 .pNext(sgProps.address());
                 VK11.vkGetPhysicalDeviceProperties2(pd, p2);

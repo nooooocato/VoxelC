@@ -1,8 +1,8 @@
 package dev.voxelc.core.lod;
 
 import dev.voxelc.core.streaming.VoxelSectionView;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -95,7 +95,7 @@ public final class MacroVoxelDownsampler {
             if (localBeacons.isEmpty()) {
                 return List.of();
             }
-            java.util.ArrayList<VclodV5Codec.PageBeacon> out = new java.util.ArrayList<>(localBeacons.size());
+            ArrayList<VclodV5Codec.PageBeacon> out = new ArrayList<>(localBeacons.size());
             int baseX = sectionX << 4;
             int baseY = sectionY << 4;
             int baseZ = sectionZ << 4;

@@ -3,6 +3,8 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -137,7 +139,7 @@ final class BakeDictionaryTest {
     void inboxBatchCodecValidatesCrcAndGeometryEpoch() {
         byte[] dummyV5 = new byte[VclodV5Codec.HEADER_BYTES + 12];
         VclodV5Codec.writeHeader(
-                java.nio.ByteBuffer.wrap(dummyV5).order(java.nio.ByteOrder.LITTLE_ENDIAN),
+                ByteBuffer.wrap(dummyV5).order(ByteOrder.LITTLE_ENDIAN),
                 0, 1, 0x1234L, 2, 64, 0xABCD);
         byte[] batch = VclodInboxBatchCodec.encode(1, 0x1234L,
                 List.of(new VclodInboxBatchCodec.EncodedPageRecord(1, -2, 3, dummyV5)));

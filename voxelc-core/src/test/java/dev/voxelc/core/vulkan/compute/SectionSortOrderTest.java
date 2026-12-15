@@ -160,8 +160,8 @@ class SectionSortOrderTest {
         assertEquals(List.of(0L, 16_384L), offsets);
         assertEquals(List.of(4096 * 4, 904 * 4), sizes);
         assertEquals(count, uploaded.size());
-        assertEquals(4999, uploaded.get(0));
-        assertEquals(0, uploaded.get(count - 1));
+        assertEquals(4999, uploaded.getFirst());
+        assertEquals(0, uploaded.getLast());
 
         // Zero count should emit zero chunks and reset sortedSlotCount to 0.
         List<Long> zeroOffsets = new ArrayList<>();

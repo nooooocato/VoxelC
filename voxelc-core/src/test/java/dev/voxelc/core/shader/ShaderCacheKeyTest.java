@@ -1,9 +1,11 @@
 package dev.voxelc.core.shader;
 
+import dev.voxelc.compiler.api.VirtualShaderOverlay;
 import dev.voxelc.compiler.cache.ShaderCacheKey;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -76,13 +78,13 @@ final class ShaderCacheKeyTest {
         assertNotEquals(baseline, variant("1.0.0-build", "SPIRV", "spirv_1_5", Map.of("A", "1"),
                 "abc123", "vendor=0x10de", "passes/other", "clearMain"), "module name");
         assertNotEquals(baseline, ShaderCacheKey.forArtifact("1.0.0-build", "SPIRV", "spirv_1_5",
-                java.util.List.of(), Map.of("A", "1"), "abc123",
-                dev.voxelc.compiler.api.VirtualShaderOverlay.empty().contentDigest(),
+                List.of(), Map.of("A", "1"), "abc123",
+                VirtualShaderOverlay.empty().contentDigest(),
                 "vendor=0x10de", "passes/clear", "clearMain", "MAXIMAL", "COLUMN_MAJOR").artifactId(),
                 "optimization level");
         assertNotEquals(baseline, ShaderCacheKey.forArtifact("1.0.0-build", "SPIRV", "spirv_1_5",
-                java.util.List.of(), Map.of("A", "1"), "abc123",
-                dev.voxelc.compiler.api.VirtualShaderOverlay.empty().contentDigest(),
+                List.of(), Map.of("A", "1"), "abc123",
+                VirtualShaderOverlay.empty().contentDigest(),
                 "vendor=0x10de", "passes/clear", "clearMain", "DEFAULT", "ROW_MAJOR").artifactId(),
                 "matrix layout");
     }

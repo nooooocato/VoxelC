@@ -3,6 +3,7 @@ package dev.voxelc.core.streaming;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Objects;
+import java.util.function.LongPredicate;
 
 /**
  * Authoritative event-driven world streaming scheduler backed by {@link WorldSectionResidencyTable}
@@ -275,7 +276,7 @@ public final class WorldStreamingScheduler {
     }
 
     /** Readmits up to {@code maxCount} pressure-evicted sections matching {@code predicate} (e.g., in-frustum first). */
-    public int readmitPressureEvicted(java.util.function.LongPredicate predicate, int maxCount) {
+    public int readmitPressureEvicted(LongPredicate predicate, int maxCount) {
         return residency.readmitPressureEvicted(predicate, maxCount);
     }
 

@@ -1,11 +1,15 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.HashSet;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,7 +45,7 @@ final class StripBeforeEvictGovernanceTest {
                 frame,
                 _ -> inFrustum,
                 k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())),
-                dev.voxelc.core.visibility.SectionVisibilityBuilder.ALL_VISIBLE,
+                SectionVisibilityBuilder.ALL_VISIBLE,
                 SectionMetaLayout.Stream1Bounds.EMPTY,
                 SectionMetaLayout.Stream0LayoutHints.EMPTY,
                 lod,
@@ -162,7 +166,7 @@ final class StripBeforeEvictGovernanceTest {
             assertTrue(arena.deferredFreePendingCount() >= 40);
 
             // Rolling cursor must visit ALL 40 stripped slots across sequential 16-slot batches (no head-of-line starvation).
-            java.util.Set<Integer> seen = new java.util.HashSet<>();
+            Set<Integer> seen = new HashSet<>();
             int[] scratch = new int[16];
             for (int pass = 0; pass < 3; pass++) {
                 int n = arena.collectRehydratableStrippedSlots(scratch);
@@ -188,7 +192,7 @@ final class StripBeforeEvictGovernanceTest {
                 10_000, 1_000, 64, 64, 64);
         try (VmaRegionArena arena = new VmaRegionArena(backend, cfg)) {
             arena.uploadSection(makePayload(0, 4, 0, 0, 20, 400, 10L, true));
-            long superNodeKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(2, 4, 4, 0);
+            long superNodeKey = PackedNodeKey.fromSection(2, 4, 4, 0);
             arena.uploadSection(SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(4, 4, 0), 10L, _ -> true, _ -> 0)
                     .nodeShift(2)

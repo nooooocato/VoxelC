@@ -7,6 +7,8 @@ import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 
 import dev.voxelc.testutil.SpirvTestAssertions;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterAll;
@@ -140,8 +142,8 @@ final class MicroThresholdRuntimeContractTest {
             if (stream == null) {
                 throw new IllegalStateException("Missing classpath resource: " + path);
             }
-            return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        } catch (java.io.IOException e) {
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
             throw new IllegalStateException("Unable to read " + path, e);
         }
     }

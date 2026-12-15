@@ -3,8 +3,11 @@ package dev.voxelc.core.meshing;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.testutil.StubRegionSource;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -115,12 +118,12 @@ class GreedyMesherTest {
 
         GreedyMesher.PackedBytesResult packed = GreedyMesher.meshToPackedBytes(snapshot);
         assertEquals(result.quads().size(), packed.quadCount());
-        org.junit.jupiter.api.Assertions.assertArrayEquals(result.dirEnds(), packed.dirEnds());
-        java.nio.ByteBuffer expected = java.nio.ByteBuffer.allocate(result.quads().size() * QuadData.BYTE_SIZE)
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        assertArrayEquals(result.dirEnds(), packed.dirEnds());
+        ByteBuffer expected = ByteBuffer.allocate(result.quads().size() * QuadData.BYTE_SIZE)
+                .order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < result.quads().size(); i++) {
             result.quads().get(i).writeTo(expected, i * QuadData.BYTE_SIZE);
         }
-        org.junit.jupiter.api.Assertions.assertArrayEquals(expected.array(), packed.voxelQuadBytes());
+        assertArrayEquals(expected.array(), packed.voxelQuadBytes());
     }
 }

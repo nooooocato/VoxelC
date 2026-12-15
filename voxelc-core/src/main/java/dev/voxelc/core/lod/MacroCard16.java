@@ -5,6 +5,7 @@ import dev.voxelc.core.layout.Oct16NormalCodec;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.function.IntUnaryOperator;
 
@@ -454,7 +455,7 @@ public final class MacroCard16 {
         if (cards4 == null || cardCount <= 0) {
             return Stream1QuadList.EMPTY;
         }
-        ByteBuffer tmp = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer tmp = ByteBuffer.allocate(GeneralQuadLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         float[] uvScratch = new float[4];
         Stream1QuadList.Builder builder = Stream1QuadList.builder(cardCount);
         for (int i = 0; i < cardCount; i++) {
@@ -709,7 +710,7 @@ public final class MacroCard16 {
             emitOrder = ordered;
         }
         byte[] outBytes = new byte[validCount * GeneralQuadLayout.BYTE_SIZE];
-        ByteBuffer dst = ByteBuffer.wrap(outBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer dst = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN);
         float[] uvScratch = sc.uvScratch;
         for (int i = 0; i < validCount; i++) {
             int base = emitOrder[i] * INT_STRIDE;

@@ -5,7 +5,6 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.meshing.PlanarGreedyMergeKernel;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.streaming.VoxelSectionView;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.util.Arrays;
@@ -191,7 +190,7 @@ public final class MacroSectionMesher {
             }
             if (anyS0) {
                 if ((dx != 0 || dz != 0) && isOuterBoundarySlice(d, slice, dim)) {
-                    emitCliffAndShoreSkirts(st, grid, d, slice, dx, dy, dz, s0Mask);
+                    emitCliffAndShoreSkirts(st, grid, d, slice, dx, dz, s0Mask);
                 }
                 greedyEmitStream0(st, dir, d, slice, isSideFace, s0Mask);
             }
@@ -360,7 +359,7 @@ public final class MacroSectionMesher {
 
     private static void emitCliffAndShoreSkirts(
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int d, int slice,
-            int dx, int dy, int dz, long[] s0Mask) {
+            int dx, int dz, long[] s0Mask) {
         int dim = st.activeDim;
         for (int v = 0; v < dim; v++) {
             for (int u = 0; u < dim; u++) {

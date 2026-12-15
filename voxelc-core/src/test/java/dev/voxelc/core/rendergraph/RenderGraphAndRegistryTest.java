@@ -1,5 +1,6 @@
 package dev.voxelc.core.rendergraph;
 
+import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.RenderStageId;
 import dev.voxelc.api.ShaderPackHookDescriptor;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
@@ -46,13 +47,13 @@ class RenderGraphAndRegistryTest {
                 1L, 2L, 3L, 4L, VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
                 VK10.VK_IMAGE_LAYOUT_GENERAL, VK10.VK_IMAGE_LAYOUT_GENERAL,
                 ComputeOutputTarget.ColorPrecision.LDR_RGBA8);
-        long mask = FramePassActivation.worldMask(dev.voxelc.api.DebugViewMode.SHADED, false, 0, false, false, false);
+        long mask = FramePassActivation.worldMask(DebugViewMode.SHADED, false, 0, false, false, false);
         assertThrows(IllegalArgumentException.class, () -> new RenderGraphExecutor.ExecutionParams(
-                dev.voxelc.api.DebugViewMode.SHADED, -1, 0, 0, mask, false, target));
+                DebugViewMode.SHADED, -1, 0, 0, mask, false, target));
         assertThrows(IllegalArgumentException.class, () -> new RenderGraphExecutor.ExecutionParams(
-                dev.voxelc.api.DebugViewMode.SHADED, 0, -1, 0, mask, false, target));
+                DebugViewMode.SHADED, 0, -1, 0, mask, false, target));
         assertThrows(IllegalArgumentException.class, () -> new RenderGraphExecutor.ExecutionParams(
-                dev.voxelc.api.DebugViewMode.SHADED, 0, 0, -1, mask, false, target));
+                DebugViewMode.SHADED, 0, 0, -1, mask, false, target));
     }
 
     @Test

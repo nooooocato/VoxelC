@@ -4,7 +4,6 @@ import dev.voxelc.api.SpriteCompressionProfile;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
-import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.testutil.RecordingBindlessBackend;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
@@ -13,7 +12,6 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -149,10 +147,10 @@ final class TierAPoolAndFormatNegotiatorTest {
         assertEquals(0, lava.poolId());
         assertEquals(4, lava.baseLayer());
         assertEquals(1, arrayBackend.growCalls.size());
-        assertEquals(8, arrayBackend.growCalls.get(0));
+        assertEquals(8, arrayBackend.growCalls.getFirst());
         assertEquals(2, bindlessBackend.colorPoolUpdates().size());
         assertNotEquals(
-                bindlessBackend.colorPoolUpdates().get(0).imageViewHandle(),
+                bindlessBackend.colorPoolUpdates().getFirst().imageViewHandle(),
                 bindlessBackend.colorPoolUpdates().get(1).imageViewHandle());
 
         // Release water [1..3] and verify a 2-layer allocation reuses the freed contiguous span.

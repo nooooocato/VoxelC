@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,7 +44,7 @@ final class SubmergedColumnCarryTest {
         int[] lowerBlocks = new int[VoxelSectionSnapshot.HALO_VOLUME];
         byte[] light = new byte[VoxelSectionSnapshot.HALO_VOLUME];
         int[] biomes = new int[VoxelSectionSnapshot.HALO_VOLUME];
-        java.util.Arrays.fill(light, (byte) 0xF0);
+        Arrays.fill(light, (byte) 0xF0);
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
                 lowerBlocks[VoxelSectionSnapshot.index(x, 0, z)] = SAND;

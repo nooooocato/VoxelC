@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.function.ToLongFunction;
 import org.lwjgl.system.MemoryUtil;
 
 /**
@@ -200,7 +202,7 @@ public final class RingStagingBelt implements AutoCloseable {
         }
         List<CopyRegion> regions = list.regions;
         if (!regions.isEmpty()) {
-            CopyRegion prev = regions.get(regions.size() - 1);
+            CopyRegion prev = regions.getLast();
             if (prev.srcOffset() + prev.size() == srcOffset
                     && prev.dstOffset() + prev.size() == dstOffset) {
                 regions.set(regions.size() - 1,
@@ -241,8 +243,8 @@ public final class RingStagingBelt implements AutoCloseable {
             long filterDstBuffer,
             long cutStart,
             long cutEnd,
-            java.util.function.ToLongFunction<T> dstExtractor,
-            java.util.function.Function<T, CopyRegion> regionExtractor,
+            ToLongFunction<T> dstExtractor,
+            Function<T, CopyRegion> regionExtractor,
             SliceReplacer<T> replacer) {
         for (int i = 0; i < items.size(); ) {
             T item = items.get(i);

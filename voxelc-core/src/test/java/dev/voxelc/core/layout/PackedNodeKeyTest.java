@@ -1,5 +1,6 @@
 package dev.voxelc.core.layout;
 
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,7 +74,7 @@ final class PackedNodeKeyTest {
                 assertNotEquals(children[prev], children[oct]);
             }
         }
-        assertTrue(java.util.Arrays.stream(children).anyMatch(c -> c == key));
+        assertTrue(Arrays.stream(children).anyMatch(c -> c == key));
 
         assertEquals(PackedNodeKey.pack(2, -123_455, 654_321, -42), PackedNodeKey.neighbor(key, 1, 0, 0));
         assertEquals(PackedNodeKey.pack(2, -123_457, 654_321, -42), PackedNodeKey.neighbor(key, -1, 0, 0));

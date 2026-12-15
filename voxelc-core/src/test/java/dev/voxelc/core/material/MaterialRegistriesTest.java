@@ -11,11 +11,22 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MaterialRegistriesTest {
@@ -70,13 +81,13 @@ class MaterialRegistriesTest {
             alpha[i] = (i & 1) == 0 ? (byte) 255 : (byte) 0;
         }
 
-        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
-        java.util.List<Throwable> errors = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads + 1);
-        java.util.concurrent.atomic.AtomicInteger totalUploaded = new java.util.concurrent.atomic.AtomicInteger();
-        java.util.concurrent.atomic.AtomicBoolean writersDone = new java.util.concurrent.atomic.AtomicBoolean(false);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
+        ExecutorService pool = Executors.newFixedThreadPool(threads + 1);
+        AtomicInteger totalUploaded = new AtomicInteger();
+        AtomicBoolean writersDone = new AtomicBoolean(false);
 
-        java.util.List<java.util.concurrent.Future<?>> writerFutures = new java.util.ArrayList<>();
+        List<Future<?>> writerFutures = new ArrayList<>();
         for (int t = 0; t < threads; t++) {
             final int tid = t;
             writerFutures.add(pool.submit(() -> {
@@ -97,7 +108,7 @@ class MaterialRegistriesTest {
             }));
         }
 
-        java.util.concurrent.Future<?> uploader = pool.submit(() -> {
+        Future<?> uploader = pool.submit(() -> {
             try {
                 start.await();
                 ByteBuffer buf = ByteBuffer.allocate(MacroMaskHeaderLayout.MAX_MASKS * MacroMaskHeaderLayout.BYTE_SIZE)
@@ -125,13 +136,13 @@ class MaterialRegistriesTest {
         });
 
         start.countDown();
-        for (java.util.concurrent.Future<?> f : writerFutures) {
-            f.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        for (Future<?> f : writerFutures) {
+            f.get(5, TimeUnit.SECONDS);
         }
         writersDone.set(true);
-        uploader.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        uploader.get(5, TimeUnit.SECONDS);
         pool.shutdown();
-        assertTrue(pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
 
         assertTrue(errors.isEmpty(), "Concurrent registry access threw errors: " + errors);
         assertEquals(registry.size(), totalUploaded.get(),
@@ -166,10 +177,10 @@ class MaterialRegistriesTest {
         assertTrue(table.entry(bigMat).variantCount() <= MaterialTable.MAX_EXPANDED_VARIANTS);
 
         // Reject ALPHA_HANDLE_NONE as colorTexHandle on both WeightedVariantInput and registerMaterial
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> new MaterialTable.WeightedVariantInput(
                         0f, 0f, 1f, 1f, 0, PackedTextureHandle.alphaNone(), 1));
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> table.registerMaterial(
                         0, 0, 0, PackedTextureHandle.alphaNone(), 0, 0,
                         List.of(MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 1f, 1f, 0, 1))));
@@ -241,7 +252,7 @@ class MaterialRegistriesTest {
                 MaterialTable.WeightedVariantInput.blockAtlas(0f, 0f, 0.5f, 0.5f, 0, 6),
                 MaterialTable.WeightedVariantInput.blockAtlas(0.5f, 0f, 1f, 0.5f, 0, 2));
         int[] counts = MaterialTable.expandedVariantCounts(weighted);
-        org.junit.jupiter.api.Assertions.assertArrayEquals(new int[]{3, 1}, counts);
+        assertArrayEquals(new int[]{3, 1}, counts);
 
         // Default cellSize=8 encodes upper 16 bits as 0 for backward compatibility
         int defaultPacked = MacroMaskHeaderLayout.packMipAndCellSize(1, 8);

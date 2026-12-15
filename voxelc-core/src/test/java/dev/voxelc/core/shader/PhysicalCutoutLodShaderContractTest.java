@@ -5,6 +5,7 @@ import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
+import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
@@ -86,7 +87,7 @@ final class PhysicalCutoutLodShaderContractTest {
         SpirvTestAssertions.assertValidSpirv(setupGeneralSpirv.bytecode());
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "GeneralQuad", 80);
         SpirvTestAssertions.assertUniformBlockSize(setupGeneralSpirv.bytecode(), "FrameUniforms",
-                dev.voxelc.core.layout.FrameUniformsLayout.BYTE_SIZE);
+                FrameUniformsLayout.BYTE_SIZE);
         SpirvTestAssertions.assertStructArrayStride(setupGeneralSpirv.bytecode(), "SectionMeta", 64);
     }
 

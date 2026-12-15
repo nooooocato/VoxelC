@@ -1,6 +1,7 @@
 package dev.voxelc.core.layout;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
+import dev.voxelc.core.material.MacroMaskRegistry;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -193,8 +194,7 @@ class MaterialAndMaskLayoutsTest {
 
     @Test
     void macroMaskRegistryExposesPixelAccurateOpaqueRatioInO1() {
-        dev.voxelc.core.material.MacroMaskRegistry registry =
-                new dev.voxelc.core.material.MacroMaskRegistry();
+        MacroMaskRegistry registry = new MacroMaskRegistry();
         assertEquals(0.0f, registry.opaqueRatio(0), 1e-6f);
         assertEquals(0.0f, registry.opaqueRatio(99), 1e-6f);
 

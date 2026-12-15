@@ -5,10 +5,17 @@ import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Red-phase tests for {@link RingStagingBelt} (FR-3: 3-frame persistent ring staging,
@@ -195,17 +202,17 @@ final class RingStagingBeltTest {
 
         int overflowSize = (int) RingStagingBelt.DEFAULT_SLAB_BYTES + 16;
         try (RingStagingBelt belt = new RingStagingBelt(RingStagingBelt.DEFAULT_SLAB_BYTES, ops)) {
-            org.junit.jupiter.api.Assertions.assertFalse(belt.hasPendingWrites());
+            assertFalse(belt.hasPendingWrites());
             belt.stage(0xAAL, 0L, ByteBuffer.allocate(overflowSize));
 
             assertEquals(1, overflowCreated.get());
             assertEquals(0L, belt.usedSlabBytes(), "overflow-only write must not advance ring slab head");
-            org.junit.jupiter.api.Assertions.assertTrue(
+            assertTrue(
                     belt.hasPendingWrites(),
                     "hasPendingWrites() must detect >8 MiB overflow-only writes for Phase2SkipPolicy");
 
             assertEquals(1, belt.flush(0L));
-            org.junit.jupiter.api.Assertions.assertFalse(belt.hasPendingWrites());
+            assertFalse(belt.hasPendingWrites());
             assertEquals(overflowSize, belt.lastFlushedBytes());
         }
     }
@@ -267,7 +274,7 @@ final class RingStagingBeltTest {
             int copyCommands = belt.flush(0L);
             assertEquals(1, copyCommands);
             assertRegionsDisjoint(flushedRegions);
-            org.junit.jupiter.api.Assertions.assertArrayEquals(expected, dstMem);
+            assertArrayEquals(expected, dstMem);
         }
     }
 
@@ -278,7 +285,7 @@ final class RingStagingBeltTest {
         List<RingStagingBelt.CopyRegion> allRegions = new ArrayList<>();
         AtomicInteger overflowCreated = new AtomicInteger();
         AtomicInteger overflowDestroyed = new AtomicInteger();
-        java.util.Map<Long, ByteBuffer> buffers = new java.util.HashMap<>();
+        Map<Long, ByteBuffer> buffers = new HashMap<>();
 
         RingStagingBelt.SlabOps ops = new RingStagingBelt.SlabOps() {
             private long nextOverflow = 0x8000L;
@@ -336,7 +343,7 @@ final class RingStagingBeltTest {
 
             belt.flush(10L);
             assertRegionsDisjoint(allRegions);
-            org.junit.jupiter.api.Assertions.assertArrayEquals(expected, dstMem);
+            assertArrayEquals(expected, dstMem);
             assertEquals(3, overflowCreated.get());
             assertEquals(0, overflowDestroyed.get());
 
@@ -403,7 +410,7 @@ final class RingStagingBeltTest {
 
     private static byte[] filledBytes(int len, int value) {
         byte[] out = new byte[len];
-        java.util.Arrays.fill(out, (byte) value);
+        Arrays.fill(out, (byte) value);
         return out;
     }
 
@@ -417,11 +424,11 @@ final class RingStagingBeltTest {
 
     private static void assertRegionsDisjoint(List<RingStagingBelt.CopyRegion> regions) {
         List<RingStagingBelt.CopyRegion> sorted = new ArrayList<>(regions);
-        sorted.sort(java.util.Comparator.comparingLong(RingStagingBelt.CopyRegion::dstOffset));
+        sorted.sort(Comparator.comparingLong(RingStagingBelt.CopyRegion::dstOffset));
         long prevEnd = 0L;
         for (RingStagingBelt.CopyRegion r : sorted) {
-            org.junit.jupiter.api.Assertions.assertTrue(r.size() > 0L, "Region size must be > 0");
-            org.junit.jupiter.api.Assertions.assertTrue(
+            assertTrue(r.size() > 0L, "Region size must be > 0");
+            assertTrue(
                     r.dstOffset() >= prevEnd,
                     "Overlapping destination regions detected: prevEnd=" + prevEnd + ", region=" + r);
             prevEnd = r.dstOffset() + r.size();

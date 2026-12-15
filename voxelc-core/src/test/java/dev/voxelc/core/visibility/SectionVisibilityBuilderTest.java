@@ -9,6 +9,7 @@ import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -121,7 +122,7 @@ class SectionVisibilityBuilderTest {
 
     @Test
     void swarFloodFillMatchesReferenceScalarBfsAcrossRandom3DCavesAndWindingTunnels() {
-        java.util.Random rng = new java.util.Random(0xC0FFEE1234L);
+        Random rng = new Random(0xC0FFEE1234L);
         // 1. Winding 1-voxel tunnel crossing all Z-group word boundaries (z=3->4, 7->8, 11->12)
         // connecting NORTH (z=0) to SOUTH (z=15) through an otherwise solid cube.
         boolean[] tunnel = new boolean[VoxelCoords.PADDED_VOLUME];

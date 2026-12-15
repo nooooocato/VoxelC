@@ -3,6 +3,7 @@ package dev.voxelc.core.simd;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -67,8 +68,8 @@ final class VectorSimdKernelsTest {
 
             assertEquals(expectedCount, actualCount, "Count mismatch for batch size n=" + n);
             assertArrayEquals(
-                    java.util.Arrays.copyOf(expected, expectedCount),
-                    java.util.Arrays.copyOf(actual, actualCount),
+                    Arrays.copyOf(expected, expectedCount),
+                    Arrays.copyOf(actual, actualCount),
                     "Slot ordering mismatch for batch size n=" + n);
         }
     }

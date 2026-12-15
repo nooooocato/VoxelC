@@ -203,9 +203,9 @@ public final class VclodCodec {
                     && visibilityMask == other.visibilityMask
                     && uniformLight == other.uniformLight
                     && octantFullOpaque8 == other.octantFullOpaque8
-                    && java.util.Arrays.equals(packedVoxelQuads, other.packedVoxelQuads)
-                    && java.util.Arrays.equals(biomePalette, other.biomePalette)
-                    && java.util.Arrays.equals(macroCards16, other.macroCards16)
+                    && Arrays.equals(packedVoxelQuads, other.packedVoxelQuads)
+                    && Arrays.equals(biomePalette, other.biomePalette)
+                    && Arrays.equals(macroCards16, other.macroCards16)
                     && VolumetricSidecar.contentEquals(volumetricSidecar, other.volumetricSidecar)
                     && fine1m == other.fine1m;
         }

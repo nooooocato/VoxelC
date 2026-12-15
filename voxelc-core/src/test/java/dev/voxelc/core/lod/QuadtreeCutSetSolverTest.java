@@ -4,6 +4,7 @@ import dev.voxelc.core.layout.PackedNodeKey;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -98,7 +99,7 @@ final class QuadtreeCutSetSolverTest {
         QuadtreeTileNode east = new QuadtreeTileNode(1, 0, 4, 1, 0);
         east.state = QuadtreeTileNode.TileState.RESIDENT_SUPER;
 
-        java.util.Map<Long, QuadtreeTileNode> roots = java.util.Map.of(
+        Map<Long, QuadtreeTileNode> roots = Map.of(
                 PyramidPageRecord.packRegionKey(0, 0), west,
                 PyramidPageRecord.packRegionKey(1, 0), east);
         QuadtreeCutSetSolver.RootTileLookup lookup =

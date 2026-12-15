@@ -2,6 +2,8 @@ package dev.voxelc.core.lod;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.zip.CRC32;
 
@@ -51,7 +53,7 @@ public final class VclodInboxBatchCodec {
     public record DecodedBatch(
             int geometryEpoch,
             long opticalPolicyHash,
-            java.util.List<EncodedPageRecord> pages
+            List<EncodedPageRecord> pages
     ) {
     }
 
@@ -59,7 +61,7 @@ public final class VclodInboxBatchCodec {
     public static byte[] encode(
             int geometryEpoch,
             long opticalPolicyHash,
-            java.util.List<EncodedPageRecord> pages) {
+            List<EncodedPageRecord> pages) {
         Objects.requireNonNull(pages, "pages");
         int bodyLen = 0;
         for (EncodedPageRecord rec : pages) {
@@ -126,7 +128,7 @@ public final class VclodInboxBatchCodec {
         if ((int) crc.getValue() != expectedCrc) {
             throw new IllegalArgumentException("Inbox batch CRC32 mismatch");
         }
-        java.util.List<EncodedPageRecord> pages = new java.util.ArrayList<>(pageCount);
+        List<EncodedPageRecord> pages = new ArrayList<>(pageCount);
         int pos = HEADER_BYTES;
         int end = bytes.length;
         for (int i = 0; i < pageCount; i++) {
@@ -146,6 +148,6 @@ public final class VclodInboxBatchCodec {
             pos += payloadLen;
             pages.add(new EncodedPageRecord(lod, pageX, pageZ, payload));
         }
-        return new DecodedBatch(geomEpoch, opticalHash, java.util.List.copyOf(pages));
+        return new DecodedBatch(geomEpoch, opticalHash, List.copyOf(pages));
     }
 }

@@ -75,9 +75,9 @@ public final class PyramidPageRecord {
     public final AtomicBoolean flushInFlight = new AtomicBoolean(false);
 
     private final QuadrantData[] quadrants = new QuadrantData[QUADRANT_COUNT];
-    private final ConcurrentHashMap<Long, java.util.List<VclodV5Codec.PageBeacon>> sectionBeacons =
+    private final ConcurrentHashMap<Long, List<VclodV5Codec.PageBeacon>> sectionBeacons =
             new ConcurrentHashMap<>();
-    private volatile java.util.List<VclodV5Codec.PageBeacon> diskBeacons = java.util.List.of();
+    private volatile List<VclodV5Codec.PageBeacon> diskBeacons = List.of();
 
     public volatile int persistedLodMask;
     public volatile int persistedQuadrantMask;
@@ -386,7 +386,7 @@ public final class PyramidPageRecord {
                 quadrants[q].clearRamEntries();
             }
             sectionBeacons.clear();
-            diskBeacons = java.util.List.of();
+            diskBeacons = List.of();
             ramQuadrantMask = 0;
             dirtyQuadrantMask = 0;
             lod1LoadedFromDisk = false;
@@ -438,7 +438,7 @@ public final class PyramidPageRecord {
     }
 
     /** Updates live section-local sparse sky-unobstructed beacons inside this page record. */
-    public void setSectionBeacons(long sectionKey, java.util.List<VclodV5Codec.PageBeacon> beacons) {
+    public void setSectionBeacons(long sectionKey, List<VclodV5Codec.PageBeacon> beacons) {
         if (beacons == null || beacons.isEmpty()) {
             sectionBeacons.remove(sectionKey);
         } else {
@@ -447,19 +447,19 @@ public final class PyramidPageRecord {
     }
 
     /** Replaces disk-decoded beacons attached to this page (capped {@code <= 8}). */
-    public void setDiskBeacons(java.util.List<VclodV5Codec.PageBeacon> beacons) {
+    public void setDiskBeacons(List<VclodV5Codec.PageBeacon> beacons) {
         this.diskBeacons = (beacons == null || beacons.isEmpty())
-                ? java.util.List.of()
+                ? List.of()
                 : HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(beacons, VclodV5Codec.MAX_PAGE_BEACONS);
     }
 
     /** Returns deduplicated beacons falling inside {@code 128 m} quadrant {@code (regionX, regionZ)}. */
-    public java.util.List<VclodV5Codec.PageBeacon> collectQuadrantBeacons(int regionX, int regionZ) {
-        java.util.List<VclodV5Codec.PageBeacon> all = collectPageBeacons();
+    public List<VclodV5Codec.PageBeacon> collectQuadrantBeacons(int regionX, int regionZ) {
+        List<VclodV5Codec.PageBeacon> all = collectPageBeacons();
         if (all.isEmpty()) {
-            return java.util.List.of();
+            return List.of();
         }
-        java.util.ArrayList<VclodV5Codec.PageBeacon> out = new java.util.ArrayList<>(all.size());
+        ArrayList<VclodV5Codec.PageBeacon> out = new ArrayList<>(all.size());
         for (VclodV5Codec.PageBeacon b : all) {
             int brx = b.worldX() >> 7;
             int brz = b.worldZ() >> 7;
@@ -470,17 +470,17 @@ public final class PyramidPageRecord {
                 }
             }
         }
-        return out.isEmpty() ? java.util.List.of() : java.util.List.copyOf(out);
+        return out.isEmpty() ? List.of() : List.copyOf(out);
     }
 
     /** Returns up to {@link VclodV5Codec#MAX_PAGE_BEACONS} deduplicated page beacons across live &amp; disk entries. */
-    public java.util.List<VclodV5Codec.PageBeacon> collectPageBeacons() {
-        java.util.List<VclodV5Codec.PageBeacon> disk = this.diskBeacons;
+    public List<VclodV5Codec.PageBeacon> collectPageBeacons() {
+        List<VclodV5Codec.PageBeacon> disk = this.diskBeacons;
         if (sectionBeacons.isEmpty() && disk.isEmpty()) {
-            return java.util.List.of();
+            return List.of();
         }
-        java.util.ArrayList<VclodV5Codec.PageBeacon> merged = new java.util.ArrayList<>(VclodV5Codec.MAX_PAGE_BEACONS);
-        for (java.util.List<VclodV5Codec.PageBeacon> list : sectionBeacons.values()) {
+        ArrayList<VclodV5Codec.PageBeacon> merged = new ArrayList<>(VclodV5Codec.MAX_PAGE_BEACONS);
+        for (List<VclodV5Codec.PageBeacon> list : sectionBeacons.values()) {
             if (list != null) {
                 merged.addAll(list);
             }

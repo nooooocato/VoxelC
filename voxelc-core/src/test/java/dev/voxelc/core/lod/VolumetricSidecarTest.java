@@ -116,7 +116,7 @@ final class VolumetricSidecarTest {
         ByteBuffer rawWrap = ByteBuffer.wrap(raw.array(), 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
         VclodV5Codec.DecodedPage dec = VclodV5Codec.decodeRawPage(
                 rawWrap, 0, rawLen, 1, VclodCodec.IDENTITY_ID_RESOLVER);
-        assertArrayEquals(sec.volumetricSidecar(), dec.nodes().get(0).volumetricSidecar());
+        assertArrayEquals(sec.volumetricSidecar(), dec.nodes().getFirst().volumetricSidecar());
 
         VclodV5Codec.OffHeapPageDecodeScratch offHeap = new VclodV5Codec.OffHeapPageDecodeScratch(4096, 4096);
         int offHeapCount = VclodV5Codec.decodeRawPageIntoOffHeap(

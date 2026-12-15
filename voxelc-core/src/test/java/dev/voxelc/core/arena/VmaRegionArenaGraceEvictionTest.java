@@ -1,10 +1,15 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
+import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -159,13 +164,13 @@ class VmaRegionArenaGraceEvictionTest {
     void superNodeSurvivesOriginColumnEvictionAndStraddlingHorizonRetention() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = createArena(backend)) {
-            java.util.List<SectionKey> listenerEvictions = new java.util.ArrayList<>();
+            List<SectionKey> listenerEvictions = new ArrayList<>();
             arena.setEvictionListener(listenerEvictions::add);
 
             uploadDummySection(arena, new SectionKey(0, 0, 0), 10L);
-            long originSuperKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, 0, 0, 0);
-            long straddlingSuperKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, -24, 0, 0);
-            long outsideSuperKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, -40, 0, 0);
+            long originSuperKey = PackedNodeKey.fromSection(4, 0, 0, 0);
+            long straddlingSuperKey = PackedNodeKey.fromSection(4, -24, 0, 0);
+            long outsideSuperKey = PackedNodeKey.fromSection(4, -40, 0, 0);
             arena.uploadSection(SectionUploadPayload.builder(
                             new SectionKey(0, 0, 0), 10L, _ -> true, _ -> 0)
                     .nodeShift(4).lodLevel(4)
@@ -212,7 +217,7 @@ class VmaRegionArenaGraceEvictionTest {
             assertEquals(v0, arena.superNodeEvictionVersion(),
                     "Pure LOD 0 uploads/evictions must NOT advance superNodeEvictionVersion");
 
-            long superKey = dev.voxelc.core.layout.PackedNodeKey.fromSection(4, 0, 4, 0);
+            long superKey = PackedNodeKey.fromSection(4, 0, 4, 0);
             arena.uploadSection(SectionUploadPayload.builder(new SectionKey(0, 4, 0), 2L, _ -> true, _ -> 0)
                     .nodeShift(4).lodLevel(4)
                     .voxelQuads(ByteBuffer.allocate(0), 0).generalQuads(ByteBuffer.allocate(0), 0).build());
@@ -240,14 +245,13 @@ class VmaRegionArenaGraceEvictionTest {
     void detailedEvictionListenerDistinguishesReasonsAndRetentionSweepAvoidsPressurePingPong() {
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         try (VmaRegionArena arena = createArena(backend)) {
-            java.util.List<VmaRegionArena.EvictionReason> reasons = new java.util.ArrayList<>();
+            List<VmaRegionArena.EvictionReason> reasons = new ArrayList<>();
             arena.setDetailedEvictionListener((sx, sy, sz, lod, reason) -> reasons.add(reason));
 
-            dev.voxelc.core.streaming.WorldStreamingScheduler scheduler =
-                    new dev.voxelc.core.streaming.WorldStreamingScheduler();
+            WorldStreamingScheduler scheduler = new WorldStreamingScheduler();
             // Camera starts near (20, 4, 0) so section is dispatched and uploaded at LOD 0.
             scheduler.updateCamera(20 * 16.0, 64.0, 0.0, 0.016, new float[]{256.0f, 512.0f, 1024.0f, 2048.0f});
-            scheduler.onSectionDirty(20, 4, 0, dev.voxelc.core.streaming.WorldSectionResidencyTable.DIRTY_GEO);
+            scheduler.onSectionDirty(20, 4, 0, WorldSectionResidencyTable.DIRTY_GEO);
             long[] keys = new long[4];
             byte[] lods = new byte[4];
             int[] flags = new int[4];
@@ -267,7 +271,7 @@ class VmaRegionArenaGraceEvictionTest {
                     _ -> false,
                     k -> Math.max(Math.abs(k.sx()), Math.abs(k.sz())));
             assertEquals(1, swept);
-            assertEquals(java.util.List.of(VmaRegionArena.EvictionReason.RETENTION_SWEEP), reasons);
+            assertEquals(List.of(VmaRegionArena.EvictionReason.RETENTION_SWEEP), reasons);
 
             // Non-pressure retention sweep must NOT flag STATE_PRESSURE_EVICTED (zero ping-pong readmit!).
             scheduler.onArenaSectionEvicted(20, 4, 0, false);

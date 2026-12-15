@@ -5,7 +5,6 @@ import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.GpuArchitectureTier;
 import dev.voxelc.core.hardware.GpuProfileRegistry;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
-import dev.voxelc.core.rendergraph.RenderGraphExecutor;
 import dev.voxelc.core.rendergraph.RuntimeResourceStateTracker;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.core.rendergraph.resource.ResourceAccessMode;

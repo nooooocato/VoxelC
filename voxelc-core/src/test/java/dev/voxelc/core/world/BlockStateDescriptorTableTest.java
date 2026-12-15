@@ -1,5 +1,6 @@
 package dev.voxelc.core.world;
 
+import dev.voxelc.core.layout.QuadDirection;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -104,8 +105,8 @@ final class BlockStateDescriptorTableTest {
         assertEquals(12, traitTable.lodProxyMaterialId(1)); // UP == dir 2
         assertEquals(10, traitTable.sideProxyMaterialId(1)); // EAST == dir 0
         assertEquals(0b000100, traitTable.faceTintMask6(1));
-        assertTrue(traitTable.isFaceTinted(1, dev.voxelc.core.layout.QuadDirection.UP));
-        assertFalse(traitTable.isFaceTinted(1, dev.voxelc.core.layout.QuadDirection.DOWN));
+        assertTrue(traitTable.isFaceTinted(1, QuadDirection.UP));
+        assertFalse(traitTable.isFaceTinted(1, QuadDirection.DOWN));
         assertEquals(slabMask, traitTable.modelMask4x4x4(1));
         assertEquals(0.5f, traitTable.modelAlphaX(1), 1e-5f);
         assertEquals(1.0f, traitTable.modelAlphaY(1), 1e-5f);

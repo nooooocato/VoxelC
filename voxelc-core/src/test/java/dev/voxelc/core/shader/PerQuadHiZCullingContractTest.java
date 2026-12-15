@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
 import java.io.IOException;
-import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;

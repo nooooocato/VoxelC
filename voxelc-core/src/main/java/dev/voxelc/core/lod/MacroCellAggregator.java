@@ -16,7 +16,6 @@ import java.util.Objects;
  */
 public final class MacroCellAggregator {
 
-    private static final int MAX_VOTE_BUCKETS = 16;
     private static final float DEFAULT_FLUID_ALPHA = 0.74f;
     private static final float DEFAULT_FLUID_MEAN_LUMA = 0.72f;
     private static final double WATER_ABSORPTION_BETA = 0.22;
@@ -66,7 +65,6 @@ public final class MacroCellAggregator {
 
     /** Reusable flat primitive SoA grid for {@code LOD 1..4} ({@code <= 4096} cells). */
     static final class MacroCellGridSoa {
-        final byte[] flags_porosity_pad = null;
         final short[] flags;
         final byte[] porosityAo, emittedLight, haloBlkLight, emissiveClusterCount, topDrop4, exposedWaterTopSky;
         final int[] faceMat6, topArgb, sideArgb, volumeAlbedo;

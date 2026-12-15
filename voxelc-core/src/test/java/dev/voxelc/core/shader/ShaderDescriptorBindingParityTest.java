@@ -13,7 +13,6 @@ import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.material.MaterialTable;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
-import dev.voxelc.core.rendergraph.resource.ResourceKind;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import dev.voxelc.core.vulkan.runtime.EngineGlobalDescriptorSet;
@@ -26,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
@@ -266,7 +266,7 @@ final class ShaderDescriptorBindingParityTest {
 
         byte[] prefixSpirv = compiler.compile(CompileRequest.classpath(
                 "passes/tile_prefix_sum", "tilePrefixSumMain", ShaderStage.COMPUTE, opts)).bytecode();
-        java.util.Set<String> prefixNonWritable = SpirvTestAssertions.extractNonWritableBindings(prefixSpirv);
+        Set<String> prefixNonWritable = SpirvTestAssertions.extractNonWritableBindings(prefixSpirv);
         assertTrue(prefixNonWritable.contains("1:6"),
                 "tile_prefix_sum uSetupCountBuf (1:6) must carry SPIR-V NonWritable (LDG.E.CI), got " + prefixNonWritable);
         assertTrue(prefixNonWritable.contains("1:7"),

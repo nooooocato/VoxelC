@@ -1,5 +1,6 @@
 package dev.voxelc.core.hardware;
 
+import dev.voxelc.compiler.cache.ShaderCacheKey;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.AMDShaderCoreProperties;
 import org.lwjgl.vulkan.ARMShaderCoreBuiltins;
@@ -261,7 +262,7 @@ public final class VulkanPhysicalDeviceProber {
                 hex.append(Character.forDigit(v >>> 4, 16));
                 hex.append(Character.forDigit(v & 0x0F, 16));
             }
-            return dev.voxelc.compiler.cache.ShaderCacheKey.gpuIdentity(
+            return ShaderCacheKey.gpuIdentity(
                     baseProps.vendorID(),
                     baseProps.deviceID(),
                     baseProps.driverVersion(),

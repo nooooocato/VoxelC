@@ -3,6 +3,7 @@ package dev.voxelc.core.vulkan.runtime;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.PipelineExecutableReport;
 import dev.voxelc.compiler.cache.ShaderArtifactCache;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.core.vulkan.compute.DescriptorPlan;
 import org.lwjgl.PointerBuffer;
@@ -27,7 +28,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.LongBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -651,7 +654,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
             int maxSubgroupSize
     ) {
         return passId.requireSubgroupSize32()
-                && dev.voxelc.core.hardware.VulkanPhysicalDeviceProber.supportsSubgroupSize32(
+                && VulkanPhysicalDeviceProber.supportsSubgroupSize32(
                         minSubgroupSize, maxSubgroupSize, subgroupSizeControlEnabled);
     }
 
@@ -663,7 +666,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
         if (spirv == null || spirv.length < 20) {
             return fallback;
         }
-        ByteBuffer buf = ByteBuffer.wrap(spirv).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buf = ByteBuffer.wrap(spirv).order(ByteOrder.LITTLE_ENDIAN);
         int wordCountTotal = spirv.length / Integer.BYTES;
         int idx = 5;
         while (idx < wordCountTotal) {
@@ -688,7 +691,7 @@ public final class VulkanComputePipelineSet implements AutoCloseable {
                     }
                 }
                 if (len > 0) {
-                    return new String(raw, 0, len, java.nio.charset.StandardCharsets.UTF_8);
+                    return new String(raw, 0, len, StandardCharsets.UTF_8);
                 }
             }
             idx += wc;

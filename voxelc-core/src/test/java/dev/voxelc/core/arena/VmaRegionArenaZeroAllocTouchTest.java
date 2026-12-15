@@ -1,5 +1,7 @@
 package dev.voxelc.core.arena;
 
+import dev.voxelc.core.visibility.CameraView;
+import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import dev.voxelc.testutil.AllocationAssertions;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import org.junit.jupiter.api.Tag;
@@ -65,15 +67,13 @@ final class VmaRegionArenaZeroAllocTouchTest {
                 },
                 "VmaRegionArena.denseSoAIteration");
 
-        dev.voxelc.core.visibility.SectionVisibilityTraverser traverser =
-                new dev.voxelc.core.visibility.SectionVisibilityTraverser();
+        SectionVisibilityTraverser traverser = new SectionVisibilityTraverser();
         float[] planes = new float[24];
         for (int i = 0; i < 6; i++) {
             planes[i * 4 + 3] = 1_000_000.0f;
         }
         int[] outSlots = new int[32];
-        dev.voxelc.core.visibility.CameraView view =
-                dev.voxelc.core.visibility.CameraView.of(8.0, 8.0, 8.0, planes, 18, 64);
+        CameraView view = CameraView.of(8.0, 8.0, 8.0, planes, 18, 64);
         AllocationAssertions.assertZeroAllocations(
                 200,
                 500,

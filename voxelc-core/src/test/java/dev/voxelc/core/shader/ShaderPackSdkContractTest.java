@@ -12,6 +12,7 @@ import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import dev.voxelc.testutil.SpirvTestAssertions;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -196,7 +197,7 @@ class ShaderPackSdkContractTest {
         String fixtureSource;
         try (var in = ShaderPackSdkContractTest.class.getResourceAsStream(fixturePath)) {
             assertTrue(in != null, "Missing L1 pack compile fixture: " + fixturePath);
-            fixtureSource = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            fixtureSource = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         assertTrue(fixtureSource.contains("import api.voxelc_api;"),
                 "Fixture must import api.voxelc_api");
@@ -206,7 +207,7 @@ class ShaderPackSdkContractTest {
         String apiHeader;
         try (var in = ShaderPackSdkContractTest.class.getResourceAsStream("/assets/voxelc/shaders/api/voxelc_api.slang")) {
             assertTrue(in != null);
-            apiHeader = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            apiHeader = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         assertTrue(apiHeader.contains("g_AlphaArrays[]=2"),
                 "voxelc_api.slang header must document Set 2 g_AlphaArrays[]=2");

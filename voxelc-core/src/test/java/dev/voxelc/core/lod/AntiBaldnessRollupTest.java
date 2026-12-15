@@ -3,6 +3,7 @@ package dev.voxelc.core.lod;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import java.util.Arrays;
@@ -349,7 +350,7 @@ final class AntiBaldnessRollupTest {
         }
         MacroCellAggregator.MacroCellGridSoa caveParent = PorterDuffPyramidRollup.rollup2x2x2(caveChild, 2);
         assertTrue(caveParent.isSolid(caveParent.index(0, 0, 0)), "Cavern floor with volFill=0.42 must survive");
-        assertTrue(caveParent.visibilityMask != dev.voxelc.core.visibility.SectionVisibilityBuilder.NONE_VISIBLE,
+        assertTrue(caveParent.visibilityMask != SectionVisibilityBuilder.NONE_VISIBLE,
                 "Cavern with partial volFill=0.42 rock must NOT falsely seal visibilityMask portals");
 
         // 3. GOAL-2: Exposed-top preferFluid (fluidExposedToAir >= n) preserves 1m subterranean rivers in 2m & 4m cells

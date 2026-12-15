@@ -190,7 +190,7 @@ public final class BskSurvivalCodec {
             return 0;
         }
         if (n == 1) {
-            int k = unpackKey(quads.get(0));
+            int k = unpackKey(quads.getFirst());
             int alwaysCount = (k == KEY_ALWAYS_KEEP) ? 1 : 0;
             int maxFinite = (k < KEY_ALWAYS_KEEP) ? k : 0;
             return packSectionReservedX(alwaysCount, maxFinite);

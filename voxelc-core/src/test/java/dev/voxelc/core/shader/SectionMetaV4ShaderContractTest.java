@@ -6,9 +6,12 @@ import dev.voxelc.compiler.api.ShaderCompileOptions;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderStage;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -52,20 +55,20 @@ final class SectionMetaV4ShaderContractTest {
 
     @Test
     void blitVoxelFloraSplatPreservesBiomeTintedTextureDetailWithoutUnconditionalBlendW1() throws Exception {
-        String blitSrc = java.nio.file.Files.readString(java.nio.file.Path.of(
+        String blitSrc = Files.readString(Path.of(
                 "src/main/resources/assets/voxelc/shaders/passes/blit_voxel.slang"));
-        org.junit.jupiter.api.Assertions.assertFalse(
+        assertFalse(
                 blitSrc.contains("select(matTintType != TINT_NONE, 1.0,"),
                 "blit_voxel.slang must NOT force blendW = 1.0 for BIOME_TINTED grass/foliage");
         assertTrue(
                 blitSrc.contains("unpackQuadMacroLightCoords(") && blitSrc.contains("unpackQuadMacroPorosityAo2("),
                 "blit_voxel.slang must evaluate per-face macro light and porosityAo2 for LOD >= 1");
-        String debugBlitSrc = java.nio.file.Files.readString(java.nio.file.Path.of(
+        String debugBlitSrc = Files.readString(Path.of(
                 "src/main/resources/assets/voxelc/shaders/passes/debug_blit.slang"));
         assertTrue(
                 debugBlitSrc.contains("unpackQuadMacroPorosityAo2("),
                 "debug_blit.slang DEBUG_MODE_UV_AO must handle macro porosityAo2 cleanly for LOD >= 1");
-        org.junit.jupiter.api.Assertions.assertTrue(
+        assertTrue(
                 blitSrc.contains("!isMacro & isQuadCenterOccluded(q)"),
                 "blit_voxel.slang must gate centerOccluded floor on !isMacro (sectionLod == 0u)");
     }

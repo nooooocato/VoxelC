@@ -1,6 +1,7 @@
 package dev.voxelc.core.arena;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.function.IntFunction;
@@ -101,7 +102,7 @@ public final class GpuVisibilityFeedbackController {
         int basePos = buf.position();
         int applied = 0;
         int startWord = 0;
-        if (buf.order() == java.nio.ByteOrder.LITTLE_ENDIAN) {
+        if (buf.order() == ByteOrder.LITTLE_ENDIAN) {
             int pairLimit = maxWords & ~1;
             for (int wordIdx = 0; wordIdx < pairLimit; wordIdx += 2) {
                 long bits64 = buf.getLong(basePos + (wordIdx << 2));

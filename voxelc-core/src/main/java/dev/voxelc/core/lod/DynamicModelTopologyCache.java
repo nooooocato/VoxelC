@@ -131,7 +131,7 @@ public final class DynamicModelTopologyCache {
                 return existing;
             }
             misses++;
-            Entry computed = classifyUncached(buf, cellX, cellY, cellZ, strictGlassCandidate, config);
+            Entry computed = classifyUncached(buf, strictGlassCandidate, config);
             lru.put(boxed, computed);
             fastKeys[slot] = hash;
             fastVals[slot] = computed;
@@ -160,9 +160,6 @@ public final class DynamicModelTopologyCache {
 
     private static Entry classifyUncached(
             Stream1InputQuadBuffer buf,
-            int cellX,
-            int cellY,
-            int cellZ,
             boolean strictGlassCandidate,
             Stream1LodConfig config) {
         int n = buf.size();
@@ -209,8 +206,7 @@ public final class DynamicModelTopologyCache {
             return new Entry(ModelPrototype.CROSS, key, false, true);
         }
         if (cutoutCount == n && diagonalCount == 0 && (n == 4 || n == 8)) {
-            boolean allCutoutNonCardinal = cutoutCount == n && cardinalCount == 0;
-            if (allCutoutNonCardinal) {
+            if (cardinalCount == 0) {
                 int key = Stream1BskRules.computeCropPlaneSurvivalKey(0, config);
                 return new Entry(ModelPrototype.CROP_GRID, key, false, false);
             }

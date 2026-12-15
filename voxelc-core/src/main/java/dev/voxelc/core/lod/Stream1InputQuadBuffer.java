@@ -2,6 +2,7 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadDirection;
+import java.util.Arrays;
 
 /**
  * Reusable primitive Structure-of-Arrays buffer for per-cell Stream 1 input quads, avoiding
@@ -121,29 +122,29 @@ public final class Stream1InputQuadBuffer {
     }
 
     private void grow(int newCap) {
-        p0x = java.util.Arrays.copyOf(p0x, newCap);
-        p0y = java.util.Arrays.copyOf(p0y, newCap);
-        p0z = java.util.Arrays.copyOf(p0z, newCap);
-        p1x = java.util.Arrays.copyOf(p1x, newCap);
-        p1y = java.util.Arrays.copyOf(p1y, newCap);
-        p1z = java.util.Arrays.copyOf(p1z, newCap);
-        p3x = java.util.Arrays.copyOf(p3x, newCap);
-        p3y = java.util.Arrays.copyOf(p3y, newCap);
-        p3z = java.util.Arrays.copyOf(p3z, newCap);
-        renderLayer = java.util.Arrays.copyOf(renderLayer, newCap);
-        alphaCutoffMode = java.util.Arrays.copyOf(alphaCutoffMode, newCap);
-        packedColor = java.util.Arrays.copyOf(packedColor, newCap);
-        cutoutMaskId = java.util.Arrays.copyOf(cutoutMaskId, newCap);
-        bakedShadeWord = java.util.Arrays.copyOf(bakedShadeWord, newCap);
-        bakedLightWord = java.util.Arrays.copyOf(bakedLightWord, newCap);
-        materialId = java.util.Arrays.copyOf(materialId, newCap);
-        emissive = java.util.Arrays.copyOf(emissive, newCap);
-        cardinalHint = java.util.Arrays.copyOf(cardinalHint, newCap);
-        uvOriginU = java.util.Arrays.copyOf(uvOriginU, newCap);
-        uvOriginV = java.util.Arrays.copyOf(uvOriginV, newCap);
-        uvAxisUU = java.util.Arrays.copyOf(uvAxisUU, newCap);
-        uvAxisUV = java.util.Arrays.copyOf(uvAxisUV, newCap);
-        uvAxisVU = java.util.Arrays.copyOf(uvAxisVU, newCap);
-        uvAxisVV = java.util.Arrays.copyOf(uvAxisVV, newCap);
+        p0x = Arrays.copyOf(p0x, newCap);
+        p0y = Arrays.copyOf(p0y, newCap);
+        p0z = Arrays.copyOf(p0z, newCap);
+        p1x = Arrays.copyOf(p1x, newCap);
+        p1y = Arrays.copyOf(p1y, newCap);
+        p1z = Arrays.copyOf(p1z, newCap);
+        p3x = Arrays.copyOf(p3x, newCap);
+        p3y = Arrays.copyOf(p3y, newCap);
+        p3z = Arrays.copyOf(p3z, newCap);
+        renderLayer = Arrays.copyOf(renderLayer, newCap);
+        alphaCutoffMode = Arrays.copyOf(alphaCutoffMode, newCap);
+        packedColor = Arrays.copyOf(packedColor, newCap);
+        cutoutMaskId = Arrays.copyOf(cutoutMaskId, newCap);
+        bakedShadeWord = Arrays.copyOf(bakedShadeWord, newCap);
+        bakedLightWord = Arrays.copyOf(bakedLightWord, newCap);
+        materialId = Arrays.copyOf(materialId, newCap);
+        emissive = Arrays.copyOf(emissive, newCap);
+        cardinalHint = Arrays.copyOf(cardinalHint, newCap);
+        uvOriginU = Arrays.copyOf(uvOriginU, newCap);
+        uvOriginV = Arrays.copyOf(uvOriginV, newCap);
+        uvAxisUU = Arrays.copyOf(uvAxisUU, newCap);
+        uvAxisUV = Arrays.copyOf(uvAxisUV, newCap);
+        uvAxisVU = Arrays.copyOf(uvAxisVU, newCap);
+        uvAxisVV = Arrays.copyOf(uvAxisVV, newCap);
     }
 }

@@ -206,7 +206,8 @@ public final class VclodCodec {
                     && java.util.Arrays.equals(packedVoxelQuads, other.packedVoxelQuads)
                     && java.util.Arrays.equals(biomePalette, other.biomePalette)
                     && java.util.Arrays.equals(macroCards16, other.macroCards16)
-                    && VolumetricSidecar.contentEquals(volumetricSidecar, other.volumetricSidecar);
+                    && VolumetricSidecar.contentEquals(volumetricSidecar, other.volumetricSidecar)
+                    && fine1m == other.fine1m;
         }
 
         public int rawByteEstimate() {

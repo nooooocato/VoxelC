@@ -361,4 +361,31 @@ final class VclodPyramidPageRecordTest {
             assertTrue(verify.hasLod1RegionData(2, 0), "DIRTY_SYNC_EDIT page (1,0) quadrant (2,0) must be persisted");
         }
     }
+
+    @Test
+    void fine1mRegionEntryPreservesFlagThroughFlushReopenAndLod2Rollup(@TempDir Path tempDir) {
+        long secKey = PackedNodeKey.packLod0(1, 4, 1);
+        int w0 = dev.voxelc.core.layout.QuadData.packWord0Raw(10, 11, 12, 2, 2, 2, 0xF0, false);
+        int w1 = dev.voxelc.core.layout.QuadData.packWord1Raw(5, false, false, 0, 0, 0);
+        VclodCodec.RegionEntry fineEntry = new VclodCodec.RegionEntry(
+                secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, new int[]{w0, w1},
+                new int[]{0xFFFFFFFF}, new int[0], (byte) 0, new byte[0], true);
+        VclodCodec.RegionEntry nonFine = new VclodCodec.RegionEntry(
+                secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0, new int[]{w0, w1},
+                new int[]{0xFFFFFFFF}, new int[0], (byte) 0, new byte[0], false);
+        assertFalse(fineEntry.contentEquals(nonFine), "RegionEntry.contentEquals must distinguish fine1m flag");
+
+        try (VclodRegionDiskCache writer = new VclodRegionDiskCache(tempDir)) {
+            writer.putEntry(fineEntry, 10_000L, true);
+            assertEquals(1, writer.flushAllSync());
+        }
+
+        try (VclodRegionDiskCache reopened = new VclodRegionDiskCache(tempDir)) {
+            VclodCodec.RegionEntry loaded = reopened.loadRegion(0, 0).stream()
+                    .filter(e -> e.lodLevel() == 1 && e.sectionKey() == secKey)
+                    .findFirst().orElseThrow();
+            assertTrue(loaded.fine1m(), "VclodPyramidPageFlusher must preserve RegionEntry.fine1m() across flush and reload");
+            assertTrue(reopened.hasPyramidPage(2, 0, 0), "Flushed page must generate valid LOD 2 rollup");
+        }
+    }
 }

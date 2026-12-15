@@ -34,6 +34,7 @@ public final class VoxelCBytecodeProbeTransformer implements ClassFileTransforme
             MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String, ConstantDescs.CD_long);
 
     private static final Set<String> DEFAULT_TARGET_PREFIXES = Set.of(
+            "dev.voxelc.schema.meshing.",
             "dev.voxelc.core.meshing.",
             "dev.voxelc.core.arena.",
             "dev.voxelc.core.rendergraph.",

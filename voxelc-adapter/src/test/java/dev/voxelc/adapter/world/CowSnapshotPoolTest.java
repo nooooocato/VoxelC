@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;

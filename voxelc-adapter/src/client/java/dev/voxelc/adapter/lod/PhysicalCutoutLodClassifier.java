@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.meshing.VoxelCoords;
 
 /**
  * Spatial {@code 16^3} neighborhood helper computing vertical hanging chain metrics and volumetric

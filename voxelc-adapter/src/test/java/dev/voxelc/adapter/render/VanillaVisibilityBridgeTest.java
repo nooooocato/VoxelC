@@ -4,7 +4,7 @@ import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
 import dev.voxelc.core.visibility.RenderDebugFilter;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import org.junit.jupiter.api.Test;

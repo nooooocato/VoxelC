@@ -1,9 +1,9 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.Oct16NormalCodec;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.Oct16NormalCodec;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;

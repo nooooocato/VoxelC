@@ -4,7 +4,7 @@ import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
-import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.core.rendergraph.resource.EngineGraphResource;
 import dev.voxelc.testutil.HardwareProbeFixtures;
 import org.junit.jupiter.api.Tag;

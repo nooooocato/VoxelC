@@ -2,7 +2,7 @@ package dev.voxelc.core.lod;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.schema.layout.QuadData;
 import org.junit.jupiter.api.Test;
 
 final class CoreLodSharedMathTest {

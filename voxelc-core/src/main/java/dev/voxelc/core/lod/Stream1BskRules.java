@@ -1,7 +1,7 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
 
 /**
  * Pure-Java {@code BSK-on-80B} Stream-1 survival and topological rules ({@code [DEC-20261212-01]}):

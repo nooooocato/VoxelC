@@ -1,9 +1,9 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.Stream1SoaBuilder;
-import dev.voxelc.core.meshing.PlanarGreedyMergeKernel;
+import dev.voxelc.schema.meshing.PlanarGreedyMergeKernel;
 import java.util.ArrayList;
 import java.util.List;
 

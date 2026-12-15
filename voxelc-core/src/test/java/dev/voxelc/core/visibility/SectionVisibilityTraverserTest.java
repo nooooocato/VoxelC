@@ -1,5 +1,7 @@
 package dev.voxelc.core.visibility;
 
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;

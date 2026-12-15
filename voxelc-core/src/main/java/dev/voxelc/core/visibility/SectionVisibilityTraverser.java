@@ -1,10 +1,12 @@
 package dev.voxelc.core.visibility;
 
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+
 import dev.voxelc.core.arena.ArenaRegionBuckets;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Arrays;
 import java.util.Objects;

@@ -3,7 +3,7 @@ package dev.voxelc.debug.core.xray;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
-import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.schema.layout.QuadData;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;

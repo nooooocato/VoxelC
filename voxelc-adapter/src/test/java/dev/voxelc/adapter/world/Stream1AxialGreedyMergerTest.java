@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.core.lod.Stream1QuadList;
 import org.junit.jupiter.api.Test;
 

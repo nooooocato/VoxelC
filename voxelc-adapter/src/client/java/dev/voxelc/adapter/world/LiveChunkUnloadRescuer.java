@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.LightLayer;

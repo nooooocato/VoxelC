@@ -1,10 +1,10 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.SuperNodeCollapse;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SuperNodeCollapse;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;

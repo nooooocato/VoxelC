@@ -2,8 +2,8 @@ package dev.voxelc.adapter.world;
 
 import com.mojang.blaze3d.vertex.QuadInstance;
 import dev.voxelc.adapter.lod.CutoutSpriteMaskHelper;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
 import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.material.MacroMaskRegistry;

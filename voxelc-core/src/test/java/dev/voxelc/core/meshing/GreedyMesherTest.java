@@ -1,7 +1,11 @@
 package dev.voxelc.core.meshing;
 
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.meshing.VoxelCoords;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.GreedyMesher;
+
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.testutil.StubRegionSource;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

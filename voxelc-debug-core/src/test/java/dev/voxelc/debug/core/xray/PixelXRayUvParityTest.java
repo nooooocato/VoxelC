@@ -2,7 +2,7 @@ package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 

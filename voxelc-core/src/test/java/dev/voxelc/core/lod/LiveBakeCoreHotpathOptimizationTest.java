@@ -1,13 +1,13 @@
 package dev.voxelc.core.lod;
 
 import com.sun.management.ThreadMXBean;
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
-import dev.voxelc.core.streaming.VoxelSectionView;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
-import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.streaming.VoxelSectionView;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateFlagBit;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;

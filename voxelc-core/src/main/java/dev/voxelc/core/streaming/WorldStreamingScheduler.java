@@ -1,6 +1,6 @@
 package dev.voxelc.core.streaming;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.vulkan.compute.SectionFrustumCuller;
 import java.util.Objects;
 import java.util.function.LongPredicate;

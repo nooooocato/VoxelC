@@ -1,7 +1,7 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

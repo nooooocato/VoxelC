@@ -23,7 +23,7 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;

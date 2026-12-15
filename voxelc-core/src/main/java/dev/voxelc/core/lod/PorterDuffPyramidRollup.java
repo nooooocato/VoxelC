@@ -1,7 +1,7 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import java.util.Objects;
 
 /**

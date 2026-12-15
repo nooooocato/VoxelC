@@ -2,9 +2,9 @@ package dev.voxelc.debug.core.offline;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.lod.VclodV5SegmentFormat;

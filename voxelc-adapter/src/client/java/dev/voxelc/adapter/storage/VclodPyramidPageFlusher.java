@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.storage;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.PyramidPageRecord.FlushSnapshot;

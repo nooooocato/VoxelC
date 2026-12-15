@@ -29,7 +29,7 @@ import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceProber;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.lod.ClipmapLodManager;

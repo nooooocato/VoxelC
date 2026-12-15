@@ -1,12 +1,12 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.meshing.PlanarGreedyMergeKernel;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
-import dev.voxelc.core.streaming.VoxelSectionView;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
-import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.meshing.PlanarGreedyMergeKernel;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.streaming.VoxelSectionView;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateFlagBit;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;

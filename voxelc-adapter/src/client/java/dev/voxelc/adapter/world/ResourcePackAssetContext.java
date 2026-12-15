@@ -7,7 +7,7 @@ import dev.voxelc.core.lod.CompiledLodPolicyTable;
 import dev.voxelc.core.lod.DynamicModelTopologyCache;
 import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.material.MacroMaskRegistry;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;

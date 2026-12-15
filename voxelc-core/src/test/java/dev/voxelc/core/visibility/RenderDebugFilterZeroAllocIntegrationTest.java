@@ -1,5 +1,7 @@
 package dev.voxelc.core.visibility;
 
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
+
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.voxelc.core.arena.SectionUploadPayload;

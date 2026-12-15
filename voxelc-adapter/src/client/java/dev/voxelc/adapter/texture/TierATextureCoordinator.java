@@ -6,7 +6,7 @@ import dev.voxelc.api.SpriteRegistration;
 import dev.voxelc.api.TextureRegistryApi;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.material.DynamicAnimRegistry;
 import dev.voxelc.core.material.GpuTextureFormatNegotiator;

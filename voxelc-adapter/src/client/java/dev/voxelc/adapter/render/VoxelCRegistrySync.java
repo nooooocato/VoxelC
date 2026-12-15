@@ -7,7 +7,7 @@ import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.material.DynamicAnimRegistry;

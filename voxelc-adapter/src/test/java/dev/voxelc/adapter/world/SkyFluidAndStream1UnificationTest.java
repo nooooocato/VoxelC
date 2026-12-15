@@ -2,12 +2,12 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.backend.SkyAndCloudExtractor;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadList;
-import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.SectionSnapshot;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Red/Green TDD verification for Phase 3 Task 2 (FR-C4):
  * {@link SkyAndCloudExtractor} 4 fixes, {@link VanillaFluidQuadBridge} emissive detection fix,
- * {@link dev.voxelc.core.layout.Oct16NormalCodec} deduplication, and {@link Stream1QuadList}
+ * {@link dev.voxelc.schema.layout.Oct16NormalCodec} deduplication, and {@link Stream1QuadList}
  * lockstep unification across extraction, fluid extraction, merging, and packing.
  */
 final class SkyFluidAndStream1UnificationTest {

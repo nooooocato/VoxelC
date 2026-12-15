@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.schema.layout.LayoutBuffers;
+import dev.voxelc.schema.layout.LodFocalConstants;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Objects;
@@ -24,13 +26,13 @@ public final class FrameUniformsLayout {
     /** Default axial backface-cull margin for view bobbing. */
     public static final float DEFAULT_BOB_MARGIN = 0.15f;
     /** Reference Y-axis focal length {@code P[1][1] = 1 / tan(70 deg / 2)} at vanilla 70° FOV. */
-    public static final float REFERENCE_FOCAL_P11 = (float) (1.0 / Math.tan(Math.toRadians(35.0)));
+    public static final float REFERENCE_FOCAL_P11 = LodFocalConstants.REFERENCE_FOCAL_P11;
     /** Reference physical Micro-LOD focal scale {@code S_micro = 1028.3 / 1.5} at 1440p 70 deg. */
     public static final float REFERENCE_MICRO_SCALE = 1028.3f / 1.5f;
     /** Minimum FOV focal-length gain clamp (prevents foot-level clutter culling at wide FOV). */
-    public static final float MIN_LOD_FOCAL_GAIN = 0.125f;
+    public static final float MIN_LOD_FOCAL_GAIN = LodFocalConstants.MIN_LOD_FOCAL_GAIN;
     /** Maximum FOV focal-length gain clamp (covers spyglass ~10x-16x zoom cleanly). */
-    public static final float MAX_LOD_FOCAL_GAIN = 16.0f;
+    public static final float MAX_LOD_FOCAL_GAIN = LodFocalConstants.MAX_LOD_FOCAL_GAIN;
 
     /** Offset of column-major {@code float4x4 camRelViewProj} (64B). */
     public static final int OFFSET_CAM_REL_VIEW_PROJ = 0;

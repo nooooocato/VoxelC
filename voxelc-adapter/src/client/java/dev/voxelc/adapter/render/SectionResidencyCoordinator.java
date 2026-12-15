@@ -9,7 +9,7 @@ import dev.voxelc.core.arena.GpuVisibilityFeedbackController;
 import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.LodParameterSolver;
 import dev.voxelc.core.streaming.FocalZoomConeScheduler;
 import dev.voxelc.core.visibility.RenderDebugFilter;

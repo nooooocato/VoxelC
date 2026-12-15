@@ -31,6 +31,7 @@ final class IntraModuleCycleScanner {
     private static Map<String, String> createModulePatterns() {
         Map<String, String> patterns = new LinkedHashMap<>();
         patterns.put("voxelc-api", "dev.voxelc.(**)");
+        patterns.put("voxelc-schema", "dev.voxelc.(**)");
         patterns.put("voxelc-texture", "dev.voxelc.(**)");
         patterns.put("voxelc-shader-compiler", "dev.voxelc.(**)");
         patterns.put("voxelc-core", "dev.voxelc.(**)");

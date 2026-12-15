@@ -2,7 +2,7 @@ package dev.voxelc.core.material;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;

@@ -2,7 +2,7 @@ package dev.voxelc.adapter.render;
 
 import dev.voxelc.adapter.dynamic.DynamicFrameCaptureSession;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.core.telemetry.TransferStatsLedger;
 import dev.voxelc.core.vulkan.runtime.VulkanDynamicQuadRing;

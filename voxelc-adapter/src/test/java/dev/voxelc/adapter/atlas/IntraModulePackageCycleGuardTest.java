@@ -53,16 +53,20 @@ final class IntraModulePackageCycleGuardTest {
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
                 .importPath(repoRoot.resolve("voxelc-core/build/classes/java/main"));
 
+        JavaClasses schemaClasses = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPath(repoRoot.resolve("voxelc-schema/build/classes/java/main"));
+
         EvaluationResult worldDag = ArchRuleDefinition.noClasses()
-                .that().resideInAPackage("dev.voxelc.core.world..")
+                .that().resideInAPackage("dev.voxelc.schema.world..")
                 .should().dependOnClassesThat().resideInAnyPackage(
-                        "dev.voxelc.core.lod..",
-                        "dev.voxelc.core.streaming..",
-                        "dev.voxelc.core.arena..",
-                        "dev.voxelc.core.visibility..")
-                .evaluate(coreClasses);
+                        "dev.voxelc.core..",
+                        "dev.voxelc.lod..",
+                        "dev.voxelc.schema.streaming..",
+                        "dev.voxelc.schema.visibility..")
+                .evaluate(schemaClasses);
         assertFalse(worldDag.hasViolation(),
-                "core.world must import zero lod/streaming/arena/visibility packages:\n"
+                "schema.world must import zero core/lod/streaming/visibility packages:\n"
                         + worldDag.getFailureReport());
 
         assertTrue(coreClasses.contain("dev.voxelc.core.lod.PyramidPageRecord"),

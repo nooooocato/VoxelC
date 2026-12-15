@@ -1,8 +1,8 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
-import dev.voxelc.core.world.BlockStateFlagBit;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.world.BlockStateFlagBit;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 

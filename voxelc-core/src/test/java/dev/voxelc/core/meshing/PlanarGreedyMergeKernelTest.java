@@ -1,6 +1,8 @@
 package dev.voxelc.core.meshing;
 
-import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.schema.meshing.PlanarGreedyMergeKernel;
+
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.core.lod.MacroSectionMesher;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.Stream1SoaBuilder;

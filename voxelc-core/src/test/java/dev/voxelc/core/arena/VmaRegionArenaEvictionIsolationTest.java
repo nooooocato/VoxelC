@@ -2,8 +2,8 @@ package dev.voxelc.core.arena;
 
 import dev.voxelc.core.arena.VmaRegionArena.ResidentSection;
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadData;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
 import org.junit.jupiter.api.Test;
 

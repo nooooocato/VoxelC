@@ -1,6 +1,6 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 

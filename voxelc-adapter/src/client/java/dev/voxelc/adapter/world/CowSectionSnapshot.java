@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
-import dev.voxelc.core.streaming.VoxelSectionView;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.streaming.VoxelSectionView;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentLinkedDeque;

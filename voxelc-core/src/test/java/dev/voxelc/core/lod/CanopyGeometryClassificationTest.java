@@ -1,6 +1,6 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

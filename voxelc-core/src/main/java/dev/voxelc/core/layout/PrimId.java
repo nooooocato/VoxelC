@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.schema.layout.LayoutBuffers;
+
 /**
  * 40-bit primitive payload ({@code VisPayload40}) and legacy 32-bit helper codec matching
  * Stage 1 {@code VisBuffer64} ABI ({@code [DEC-20261207-02]}).

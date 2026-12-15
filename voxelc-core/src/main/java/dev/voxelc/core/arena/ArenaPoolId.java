@@ -1,12 +1,12 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 
 import java.util.Collections;
 import java.util.HashMap;

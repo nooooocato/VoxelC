@@ -3,7 +3,7 @@ package dev.voxelc.debug.fabric.xray;
 import dev.voxelc.adapter.debug.CrosshairRenderInspector;
 import dev.voxelc.adapter.registry.BlockRenderProfile;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.debug.core.xray.GpuScreenHomographyMath;
 import java.util.Objects;
 import net.minecraft.client.Minecraft;

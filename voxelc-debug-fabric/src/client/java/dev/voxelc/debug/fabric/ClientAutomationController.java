@@ -15,7 +15,7 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.automation.AutomationHostBridge;
 import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.core.arena.Stream1LodClassAudit;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.vulkan.runtime.VmaVulkanRuntime;
 import dev.voxelc.debug.core.offline.VclodOfflineHttpRouter;
 import dev.voxelc.debug.fabric.repro.ClientReproExportService;

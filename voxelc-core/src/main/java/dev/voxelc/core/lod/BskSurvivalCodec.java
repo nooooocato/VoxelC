@@ -1,7 +1,7 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import java.util.List;
 
 /**

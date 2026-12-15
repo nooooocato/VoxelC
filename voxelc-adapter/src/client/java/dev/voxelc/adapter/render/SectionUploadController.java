@@ -6,7 +6,7 @@ import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.PackedSectionPayload;
 import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.streaming.SectionSourceKind;

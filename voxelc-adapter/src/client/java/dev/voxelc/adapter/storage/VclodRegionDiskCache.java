@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.storage;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.lod.HorizonBeaconStream2Emitter;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PyramidPageRecord;

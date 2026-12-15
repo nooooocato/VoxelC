@@ -28,7 +28,7 @@ import dev.voxelc.core.rendergraph.ComputeOutputTarget;
 import dev.voxelc.core.rendergraph.HandTileRoi;
 import dev.voxelc.core.rendergraph.resource.ViewportSizing;
 import dev.voxelc.core.layout.FrameUniformsLayout;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
 import dev.voxelc.core.layout.SkyAndCloudUniformsLayout;
 import dev.voxelc.core.telemetry.VulkanTimestampProfiler;

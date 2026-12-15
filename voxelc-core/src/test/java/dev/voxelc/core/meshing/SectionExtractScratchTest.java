@@ -1,5 +1,8 @@
 package dev.voxelc.core.meshing;
 
+import dev.voxelc.schema.meshing.VoxelCoords;
+import dev.voxelc.schema.meshing.SectionExtractScratch;
+
 import dev.voxelc.testutil.AllocationAssertions;
 import java.util.Random;
 import org.junit.jupiter.api.Tag;

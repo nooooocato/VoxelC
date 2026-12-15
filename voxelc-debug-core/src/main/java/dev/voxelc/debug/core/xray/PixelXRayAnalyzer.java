@@ -2,13 +2,13 @@ package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.layout.PrimId;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.layout.VisBuffer64;
 import java.util.ArrayList;
 import java.util.List;

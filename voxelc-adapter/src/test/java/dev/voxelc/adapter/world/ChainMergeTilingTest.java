@@ -1,15 +1,15 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.Oct16NormalCodec;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.Oct16NormalCodec;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.core.lod.BskSurvivalCodec;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.Stream1LodConfig;
 import dev.voxelc.core.lod.Stream1QuadEncoder;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.Stream1SoaBuilder;
-import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.SectionSnapshot;
 import dev.voxelc.testutil.AllocationAssertions;
 import java.util.ArrayList;
 import java.util.Arrays;

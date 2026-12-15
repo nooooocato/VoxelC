@@ -30,7 +30,7 @@ import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.lod.ClipmapLodManager;
 import dev.voxelc.core.lod.HorizonBeaconStream2Emitter;
 import dev.voxelc.core.lod.LodParameterSolver;

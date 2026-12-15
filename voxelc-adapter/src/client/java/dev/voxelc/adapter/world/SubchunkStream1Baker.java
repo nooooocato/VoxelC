@@ -1,7 +1,7 @@
 package dev.voxelc.adapter.world;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.core.lod.BskSurvivalCodec;
 import dev.voxelc.core.lod.DynamicModelTopologyCache;
 import dev.voxelc.core.lod.ModelPrototype;
@@ -12,8 +12,8 @@ import dev.voxelc.core.lod.Stream1QuadEncoder;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.Stream1SectionScratch;
 import dev.voxelc.core.lod.TopologicalQuadClassifier;
-import dev.voxelc.core.meshing.SectionExtractScratch;
-import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.schema.meshing.SectionExtractScratch;
+import dev.voxelc.schema.meshing.VoxelCoords;
 
 import java.util.Set;
 

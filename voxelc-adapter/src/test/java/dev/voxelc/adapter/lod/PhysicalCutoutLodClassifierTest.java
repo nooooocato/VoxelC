@@ -1,12 +1,12 @@
 package dev.voxelc.adapter.lod;
 
 import dev.voxelc.adapter.world.SubchunkExtractor;
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.BskSurvivalCodec;
 import dev.voxelc.core.lod.ModelPrototype;
-import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.SectionSnapshot;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;

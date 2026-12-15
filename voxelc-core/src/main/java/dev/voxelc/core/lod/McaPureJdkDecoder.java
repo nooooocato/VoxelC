@@ -1,9 +1,9 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.streaming.VoxelSectionSnapshot;
-import dev.voxelc.core.streaming.VoxelSectionView;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import dev.voxelc.schema.streaming.VoxelSectionSnapshot;
+import dev.voxelc.schema.streaming.VoxelSectionView;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;

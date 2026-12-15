@@ -2,7 +2,7 @@ package dev.voxelc.debug.core.offline;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.debug.core.lod.MacroElevationExtractor;

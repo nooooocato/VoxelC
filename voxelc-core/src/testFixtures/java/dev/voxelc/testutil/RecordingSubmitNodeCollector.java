@@ -1,6 +1,6 @@
 package dev.voxelc.testutil;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 
 import java.util.ArrayList;
 import java.util.List;

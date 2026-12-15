@@ -1,12 +1,12 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.SectionMetaLayout;
-import dev.voxelc.core.meshing.GreedyMesher;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.SectionMetaLayout;
+import dev.voxelc.schema.meshing.GreedyMesher;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

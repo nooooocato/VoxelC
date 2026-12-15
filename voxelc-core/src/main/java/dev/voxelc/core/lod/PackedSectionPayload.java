@@ -1,6 +1,6 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 
 /**
  * Pre-meshed, pre-packed binary GPU pool payloads ready for direct arena upload (FR-4).

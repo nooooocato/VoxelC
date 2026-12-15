@@ -30,6 +30,7 @@ dependencies {
     implementation libs.fabric.api
 
     implementation project(':voxelc-api')
+    implementation project(':voxelc-schema')
     implementation project(':voxelc-shader-compiler')
     implementation project(':voxelc-core')
     implementation project(':voxelc-debug-core')

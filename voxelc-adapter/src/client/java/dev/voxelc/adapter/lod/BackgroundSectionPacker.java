@@ -1,12 +1,12 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PackedSectionPayload;
 import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
-import dev.voxelc.core.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.SectionSnapshot;
 
 import java.util.List;
 

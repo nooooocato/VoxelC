@@ -1,8 +1,8 @@
 package dev.voxelc.adapter.registry;
 
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 
 /**
  * Immutable flat rendering capability descriptor for a {@code BlockState}, replacing scattered

@@ -1,7 +1,7 @@
 package dev.voxelc.debug.core.xray;
 
 import dev.voxelc.core.layout.MacroMaskHeaderLayout;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadDirection;
 
 /**
  * Exact CPU mirror of VoxelC's GPU inverse screen homography, plane basis, D4 UV transforms,

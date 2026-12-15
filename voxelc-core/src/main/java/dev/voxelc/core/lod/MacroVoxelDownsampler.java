@@ -1,7 +1,7 @@
 package dev.voxelc.core.lod;
 
-import dev.voxelc.core.streaming.VoxelSectionView;
-import dev.voxelc.core.world.BlockStateDescriptorTable;
+import dev.voxelc.schema.streaming.VoxelSectionView;
+import dev.voxelc.schema.world.BlockStateDescriptorTable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;

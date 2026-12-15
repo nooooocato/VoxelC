@@ -1,5 +1,7 @@
 package dev.voxelc.core.layout;
 
+import dev.voxelc.schema.layout.GeneralQuadLayout;
+
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.material.MacroMaskRegistry;
 

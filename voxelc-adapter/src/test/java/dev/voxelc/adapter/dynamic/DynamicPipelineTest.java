@@ -2,7 +2,7 @@ package dev.voxelc.adapter.dynamic;
 
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.core.arena.DynamicQuadRingBuffer;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.FakeDynamicQuadRingBackend;
 import dev.voxelc.testutil.RecordingBindlessBackend;

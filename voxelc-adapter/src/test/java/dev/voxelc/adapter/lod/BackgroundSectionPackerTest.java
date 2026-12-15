@@ -1,12 +1,12 @@
 package dev.voxelc.adapter.lod;
 
-import dev.voxelc.core.layout.QuadDirection;
-import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.schema.layout.QuadDirection;
+import dev.voxelc.schema.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.PackedSectionPayload;
 import dev.voxelc.core.lod.SectionPayloadPacker;
-import dev.voxelc.core.meshing.SectionSnapshot;
-import dev.voxelc.core.meshing.VoxelCoords;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.schema.meshing.SectionSnapshot;
+import dev.voxelc.schema.meshing.VoxelCoords;
+import dev.voxelc.schema.visibility.SectionVisibilityBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;

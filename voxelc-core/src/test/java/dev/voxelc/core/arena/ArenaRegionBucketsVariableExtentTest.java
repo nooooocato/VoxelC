@@ -1,6 +1,6 @@
 package dev.voxelc.core.arena;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.visibility.SectionVisibilityTraverser;
 import org.junit.jupiter.api.Test;
 

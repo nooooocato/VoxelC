@@ -32,6 +32,7 @@ class ArchitectureBoundaryGuardTest {
 
     private static final List<String> ALL_MODULES = List.of(
             "voxelc-api",
+            "voxelc-schema",
             "voxelc-texture",
             "voxelc-shader-compiler",
             "voxelc-core",
@@ -93,7 +94,26 @@ class ArchitectureBoundaryGuardTest {
                 "org.lwjgl.",
                 "org.joml.",
                 "org.slf4j.",
+                "dev.voxelc.schema.",
                 "dev.voxelc.core.",
+                "dev.voxelc.compiler.",
+                "dev.voxelc.texture.",
+                "dev.voxelc.adapter.",
+                "dev.voxelc.agent.",
+                "dev.voxelc.debug.",
+                REFUX_SLANG_PREFIX
+        ));
+        rules.put("voxelc-schema", List.of(
+                "net.minecraft.",
+                "com.mojang.",
+                "net.fabricmc.",
+                "org.lwjgl.",
+                "org.joml.",
+                "org.slf4j.",
+                "net.jpountz.",
+                "dev.voxelc.api.",
+                "dev.voxelc.core.",
+                "dev.voxelc.lod.",
                 "dev.voxelc.compiler.",
                 "dev.voxelc.texture.",
                 "dev.voxelc.adapter.",
@@ -109,6 +129,7 @@ class ArchitectureBoundaryGuardTest {
                 "net.minecraft.",
                 "com.mojang.",
                 "net.fabricmc.",
+                "dev.voxelc.schema.",
                 "dev.voxelc.core.",
                 "dev.voxelc.compiler.",
                 "dev.voxelc.adapter.",
@@ -123,6 +144,7 @@ class ArchitectureBoundaryGuardTest {
                 "com.mojang.",
                 "net.fabricmc.",
                 "dev.voxelc.api.",
+                "dev.voxelc.schema.",
                 "dev.voxelc.core.",
                 "dev.voxelc.texture.",
                 "dev.voxelc.adapter.",
@@ -156,6 +178,7 @@ class ArchitectureBoundaryGuardTest {
                 "net.minecraft.",
                 "com.mojang.",
                 "net.fabricmc.",
+                "dev.voxelc.schema.",
                 "dev.voxelc.core.",
                 "dev.voxelc.compiler.",
                 "dev.voxelc.texture.",
@@ -342,6 +365,9 @@ class ArchitectureBoundaryGuardTest {
                 "Production voxelc-adapter must not compile-depend on voxelc-debug-*");
         assertFalse(adapterGradle.contains("include project(':voxelc-debug-"),
                 "Production voxelc-adapter release JAR must never include voxelc-debug-*");
+        assertFalse(adapterGradle.contains("-Xbootclasspath/a:") && adapterGradle.contains("voxelc-schema")
+                        && adapterGradle.lines().anyMatch(l -> l.contains("-Xbootclasspath/a:") && l.contains("voxelc-schema")),
+                "voxelc-schema must NEVER be placed on -Xbootclasspath/a (only voxelc-api belongs on bootclasspath)");
     }
 
     @Test

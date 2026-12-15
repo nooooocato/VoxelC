@@ -1,6 +1,6 @@
 package dev.voxelc.core.streaming;
 
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.util.Arrays;
 import java.util.function.LongPredicate;
 

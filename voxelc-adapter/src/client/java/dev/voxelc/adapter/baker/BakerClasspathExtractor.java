@@ -2,6 +2,7 @@ package dev.voxelc.adapter.baker;
 
 import dev.voxelc.api.VoxelCApi;
 import dev.voxelc.core.VoxelCCore;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,6 +63,7 @@ public final class BakerClasspathExtractor {
 
         Path adapterLoc = codeSourcePath(HeadlessMcaBakerMain.class);
         Path coreLoc = codeSourcePath(VoxelCCore.class);
+        Path schemaLoc = codeSourcePath(PackedNodeKey.class);
         Path apiLoc = codeSourcePath(VoxelCApi.class);
         Path lz4Loc = codeSourcePath(LZ4Factory.class);
 
@@ -71,6 +73,7 @@ public final class BakerClasspathExtractor {
             cp.add(adapterLoc);
         }
         addIfPureEntry(coreLoc, bakerDir, cp);
+        addIfPureEntry(schemaLoc, bakerDir, cp);
         addIfPureEntry(apiLoc, bakerDir, cp);
         addIfPureEntry(lz4Loc, bakerDir, cp);
 

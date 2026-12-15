@@ -1,7 +1,7 @@
 package dev.voxelc.core.arena;
 
 import dev.voxelc.core.arena.VmaRegionArena.SectionKey;
-import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.schema.layout.PackedNodeKey;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;

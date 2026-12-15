@@ -14,7 +14,7 @@ import dev.voxelc.adapter.backend.vulkan.RenderpearlHandleUnwrapper;
 import dev.voxelc.adapter.mixin.accessor.RenderSetupAccessor;
 import dev.voxelc.adapter.mixin.accessor.RenderTypeAccessor;
 import dev.voxelc.core.VoxelCCore;
-import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.schema.layout.GeneralQuadLayout;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;

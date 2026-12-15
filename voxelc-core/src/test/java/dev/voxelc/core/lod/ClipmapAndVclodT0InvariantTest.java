@@ -2,8 +2,8 @@ package dev.voxelc.core.lod;
 
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.core.layout.QuadData;
-import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.schema.layout.QuadData;
+import dev.voxelc.schema.layout.QuadDirection;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;

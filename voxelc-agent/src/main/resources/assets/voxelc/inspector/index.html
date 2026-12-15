@@ -266,6 +266,88 @@
       <div id="hw-compile-config" class="startup-meta"></div>
     </section>
 
+    <section class="card card-wide" id="lod-workbench-card">
+      <div class="card-head">
+        <div>
+          <h2>LOD Observability Workbench</h2>
+          <span id="wb-status-msg" class="muted">Initializing workbench...</span>
+        </div>
+        <div class="mini-actions">
+          <span id="wb-mode-badge" class="badge badge-muted">DETECTING</span>
+          <span id="wb-map-hover" class="muted">Hover map for chunk info</span>
+        </div>
+      </div>
+
+      <div class="wb-controls-row">
+        <div class="wb-checks">
+          <strong>LOD Filter:</strong>
+          <label><input type="checkbox" id="wb-lod-0" class="wb-live-only" checked> L0</label>
+          <label><input type="checkbox" id="wb-lod-1" class="wb-live-only" checked> L1</label>
+          <label><input type="checkbox" id="wb-lod-2" class="wb-live-only" checked> L2</label>
+          <label><input type="checkbox" id="wb-lod-3" class="wb-live-only" checked> L3</label>
+          <label><input type="checkbox" id="wb-lod-4" class="wb-live-only" checked> L4</label>
+          <label><input type="checkbox" id="wb-sub-fine1m" class="wb-live-only" checked> fine1m</label>
+          <label><input type="checkbox" id="wb-sub-2m" class="wb-live-only" checked> 2m</label>
+          <label><input type="checkbox" id="wb-sub-stream0" class="wb-live-only" checked> S0</label>
+          <label><input type="checkbox" id="wb-sub-stream1" class="wb-live-only" checked> S1</label>
+          <button type="button" id="wb-filter-apply-btn" class="wb-live-only">Apply Filter</button>
+        </div>
+        <div class="mini-actions">
+          <button type="button" class="wb-live-only" data-wb-preset="ALL">ALL</button>
+          <button type="button" class="wb-live-only" data-wb-preset="L0">L0</button>
+          <button type="button" class="wb-live-only" data-wb-preset="L1">L1</button>
+          <button type="button" class="wb-live-only" data-wb-preset="L0|L1">L0|L1</button>
+          <button type="button" class="wb-live-only" data-wb-preset="L1|L2">L1|L2</button>
+          <button type="button" class="wb-live-only" data-wb-preset="L2|L3">L2|L3</button>
+          <button type="button" class="wb-live-only" data-wb-preset="L3|L4">L3|L4</button>
+        </div>
+      </div>
+
+      <div class="wb-controls-row">
+        <div class="mini-actions">
+          <button type="button" id="wb-freeze-on-btn" class="wb-live-only">Freeze</button>
+          <button type="button" id="wb-freecam-on-btn" class="wb-live-only btn-primary">Freeze + FreeCam</button>
+          <button type="button" id="wb-unfreeze-btn" class="wb-live-only">Unfreeze</button>
+          <span id="wb-freeze-readout" class="muted">State: LIVE</span>
+        </div>
+        <div class="mini-actions">
+          <input type="number" id="wb-fc-x" class="wb-live-only" value="0" step="1" title="FreeCam X" style="width:68px">
+          <input type="number" id="wb-fc-y" class="wb-live-only" value="96" step="1" title="FreeCam Y" style="width:62px">
+          <input type="number" id="wb-fc-z" class="wb-live-only" value="0" step="1" title="FreeCam Z" style="width:68px">
+          <input type="number" id="wb-fc-yaw" class="wb-live-only" value="0" step="1" title="Yaw" style="width:58px">
+          <input type="number" id="wb-fc-pitch" class="wb-live-only" value="0" step="1" title="Pitch" style="width:58px">
+          <input type="number" id="wb-fc-speed" class="wb-live-only" value="24" step="4" title="Speed" style="width:58px">
+          <button type="button" id="wb-fc-tp-btn" class="wb-live-only">Teleport</button>
+          <button type="button" id="wb-fc-origin-btn" class="wb-live-only">Origin</button>
+        </div>
+      </div>
+
+      <div class="wb-controls-row">
+        <div class="mini-actions">
+          <label class="muted">Radius(c)<input type="number" id="wb-map-radius" class="wb-live-only" value="24" min="4" max="48" style="width:54px"></label>
+          <button type="button" id="wb-live-map-btn" class="wb-live-only">Load Live Map</button>
+          <button type="button" id="wb-center-xray-btn" class="wb-live-only">Center 4L X-Ray</button>
+        </div>
+        <div class="mini-actions">
+          <input type="text" id="wb-cache-dir" placeholder="Offline pyramid_v5 cache path (blank = auto)" style="width:260px">
+          <button type="button" id="wb-off-summary-btn">Offline Summary</button>
+          <button type="button" id="wb-off-audit-btn">Offline Audit</button>
+          <button type="button" id="wb-off-map-btn">Load Offline Map</button>
+          <input type="number" id="wb-page-lod" value="1" min="1" max="4" title="Page LOD" style="width:48px">
+          <input type="number" id="wb-page-x" value="0" title="Page X" style="width:54px">
+          <input type="number" id="wb-page-z" value="0" title="Page Z" style="width:54px">
+          <button type="button" id="wb-off-page-btn">Inspect Page</button>
+        </div>
+      </div>
+
+      <div class="wb-grid">
+        <div class="wb-map-wrap">
+          <canvas id="wb-map-canvas" width="520" height="420"></canvas>
+        </div>
+        <pre id="wb-column-out" class="console-out wb-drawer">Click any column on the 2D LOD map or run Offline Summary/Audit/Page to inspect 4-layer lineage.</pre>
+      </div>
+    </section>
+
     <section class="card card-wide" id="gpu-profiler-card">
       <div class="card-head">
         <div>

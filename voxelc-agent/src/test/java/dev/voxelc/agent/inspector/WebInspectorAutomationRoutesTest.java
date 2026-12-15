@@ -52,6 +52,15 @@ class WebInspectorAutomationRoutesTest {
                 if (ACTION_INSPECT_PIXEL.equals(action)) {
                     return CompletableFuture.completedFuture("{\"ok\":true,\"pixelX\":640,\"pixelY\":360}");
                 }
+                if (ACTION_CONTROL_FREEZE.equals(action)
+                        || ACTION_CONTROL_FREECAM.equals(action)
+                        || ACTION_CONTROL_RENDER_FILTER.equals(action)
+                        || ACTION_INSPECT_COLUMN.equals(action)
+                        || ACTION_INSPECT_LOD_MAP.equals(action)
+                        || ACTION_INSPECT_XRAY_LATEST.equals(action)
+                        || ACTION_OFFLINE_INSPECT.equals(action)) {
+                    return CompletableFuture.completedFuture("{\"ok\":true,\"action\":\"" + action + "\",\"body\":" + requestJson + "}");
+                }
                 return CompletableFuture.completedFuture("{\"ok\":false}");
             }
         });
@@ -96,6 +105,38 @@ class WebInspectorAutomationRoutesTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, xrayResp.statusCode());
             assertTrue(xrayResp.body().contains("\"pixelX\":640"));
+
+            HttpResponse<String> colResp = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/inspect/column?cx=4&cz=-2")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, colResp.statusCode());
+            assertTrue(colResp.body().contains("\"cx\":4") && colResp.body().contains("\"cz\":-2"), colResp.body());
+
+            HttpResponse<String> mapResp = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/inspect/lod-map?radius=8")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, mapResp.statusCode());
+            assertTrue(mapResp.body().contains("\"radius\":8"), mapResp.body());
+
+            HttpResponse<String> offlineResp = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/offline/summary")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, offlineResp.statusCode());
+            assertTrue(offlineResp.body().contains("\"op\":\"summary\""), offlineResp.body());
+
+            HttpResponse<String> freezeResp = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/control/freeze"))
+                            .POST(HttpRequest.BodyPublishers.ofString("{\"frozen\":true}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, freezeResp.statusCode());
+            assertTrue(freezeResp.body().contains(AutomationHostBridge.ACTION_CONTROL_FREEZE));
+
+            HttpResponse<String> wbJs = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/lod_workbench.js")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, wbJs.statusCode());
+            assertTrue(wbJs.body().contains("initLodWorkbench"));
         }
     }
 }

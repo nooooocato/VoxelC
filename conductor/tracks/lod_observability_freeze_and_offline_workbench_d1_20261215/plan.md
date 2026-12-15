@@ -39,17 +39,17 @@
   - Smoke-test CLI subcommands directly against an existing local `pyramid_v5` cache directory and confirm sub-second startup + clean JSON/PNG artifacts.
 - [x] Task: Phase 3 Verification & Checkpoint (`build`, `replayTrace`, offline CLI smoke on real cache, checkpoint `git note`).
 
-## Phase 4: Unified Web Inspector `LOD Workbench` UI (Live + Standalone Offline Server)
-- [~] Task: Implement `StandaloneInspectorServer` (`java tools/VoxelCDebugCli.java inspector-server --cache-dir ...`) in `voxelc-debug-core` + extend `voxelc-agent` `AutomationHttpRouter` for all new `/api/control/*`, `/api/inspect/*`, and `/api/offline/*` routes with HTTP contract tests.
+## Phase 4: Unified Web Inspector `LOD Workbench` UI (Live + Standalone Offline Server) [checkpoint: a755778]
+- [x] Task: Implement `StandaloneInspectorServer` (`java tools/VoxelCDebugCli.java inspector-server --cache-dir ...`) in `voxelc-debug-core` + extend `voxelc-agent` `AutomationHttpRouter` for all new `/api/control/*`, `/api/inspect/*`, and `/api/offline/*` routes with HTTP contract tests.
   - Write failing L0/L2 HTTP contract tests for `AutomationHttpRouter` and `StandaloneInspectorServer` (serving static Web Inspector bundle + `/api/offline/*` without Minecraft).
   - Implement `StandaloneInspectorServer` in `voxelc-debug-core`, wire `inspector-server` CLI subcommand, and register all new routes in `AutomationHttpRouter`.
-- [ ] Task: Build modular `lod_workbench.js` Web Inspector tab (Render Filter presets, Freeze & FreeCam controls, interactive zoom/pan 2D `<canvas>` LOD/Quadtree/anomaly map, clickable 4-layer column profile & crosshair X-Ray drawer) working identically in live and standalone offline modes.
+- [x] Task: Build modular `lod_workbench.js` Web Inspector tab (Render Filter presets, Freeze & FreeCam controls, interactive zoom/pan 2D `<canvas>` LOD/Quadtree/anomaly map, clickable 4-layer column profile & crosshair X-Ray drawer) working identically in live and standalone offline modes.
   - Follow [conductor/code_styleguides/javascript.md](../../code_styleguides/javascript.md) to build `lod_workbench.js` and wire minimal tab/CSS hooks in `index.html` / `app.js` / `styles.css`.
   - Verify live crosshair X-Ray auto-highlight, interactive 2D map click-to-profile, and seamless mode detection (live vs standalone offline).
-- [ ] Task: Phase 4 Verification & Checkpoint (`build`, `jscpd`, live + standalone offline Web Inspector browser/HTTP verification, checkpoint `git note`).
+- [x] Task: Phase 4 Verification & Checkpoint (`build`, `jscpd`, live + standalone offline Web Inspector browser/HTTP verification, checkpoint `git note`).
 
 ## Phase 5: E2A Closed-Loop Integration & Joint Verification Prep
-- [ ] Task: Integrate `VclodOfflineAnalyzer.audit` post-flush disk gate and auto 4-layer failure forensics into `e2a-live` / `E2aLiveEvaluator` / `run-scenario` (with L0 evaluator & flow tests).
+- [~] Task: Integrate `VclodOfflineAnalyzer.audit` post-flush disk gate and auto 4-layer failure forensics into `e2a-live` / `E2aLiveEvaluator` / `run-scenario` (with L0 evaluator & flow tests).
   - Write failing L0 tests for `E2aLiveEvaluator` offline-audit gate thresholds (`staleEpochCount == 0`, `verticalStrataBreakCount == 0`, `crossLodWaterElevationStepCount == 0`) and failure-forensics serialization.
   - Wire post-exit `VclodOfflineAnalyzer.audit` execution into `E2aLiveCommand` (`warm` and `cold`) and automatic 4-layer `lodContext` / column forensics on any detected hole, seam, missing column, or ring lag across `e2a-live` / `e2a-run` / `run-scenario`.
 - [ ] Task: Add frozen close-up pairwise LOD seam probe (`L0|L1` and `L1|L2` via Freeze + FreeCam + `RenderDebugFilter`) into Lane 2 `e2a-run` & `run-scenario`.

@@ -137,7 +137,18 @@ public final class VoxelCDebugCli {
             }
         }
         if ("vclod-inspect".equals(sub)) {
-            return runDebugCoreMain(repoRoot, "dev.voxelc.debug.core.offline.VclodInspectCli", subArgs, out, err);
+            return runDebugCoreMain(repoRoot, "dev.voxelc.debug.core.offline.VclodInspectCli", subArgs, out, err, false);
+        }
+        if ("inspector-server".equals(sub)) {
+            List<String> srvArgs = new ArrayList<>(subArgs);
+            if (explicitPort > 0) {
+                srvArgs.add("--port");
+                srvArgs.add(Integer.toString(explicitPort));
+            }
+            srvArgs.add("--assets-dir");
+            srvArgs.add(repoRoot.resolve("voxelc-agent/src/main/resources/assets/voxelc/inspector").toString());
+            return runDebugCoreMain(
+                    repoRoot, "dev.voxelc.debug.core.offline.StandaloneInspectorServer", srvArgs, out, err, true);
         }
         Path instanceFile = explicitInstanceFile != null
                 ? explicitInstanceFile.toAbsolutePath().normalize()
@@ -196,7 +207,8 @@ public final class VoxelCDebugCli {
     }
 
     static int runDebugCoreMain(
-            Path repoRoot, String mainClass, List<String> subArgs, PrintStream out, PrintStream err) throws Exception {
+            Path repoRoot, String mainClass, List<String> subArgs, PrintStream out, PrintStream err,
+            boolean inheritIo) throws Exception {
         Path argfile = repoRoot.resolve("voxelc-debug-core/build/trace-classpath.argfile");
         if (!Files.isRegularFile(argfile)) {
             boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
@@ -218,7 +230,11 @@ public final class VoxelCDebugCli {
         cmd.add("--add-modules=jdk.incubator.vector");
         cmd.add(mainClass);
         cmd.addAll(subArgs);
-        Process proc = new ProcessBuilder(cmd).directory(repoRoot.toFile()).start();
+        ProcessBuilder pb = new ProcessBuilder(cmd).directory(repoRoot.toFile());
+        if (inheritIo) {
+            return pb.inheritIO().start().waitFor();
+        }
+        Process proc = pb.start();
         byte[] stdoutBytes = proc.getInputStream().readAllBytes();
         byte[] stderrBytes = proc.getErrorStream().readAllBytes();
         int rc = proc.waitFor();
@@ -1149,6 +1165,8 @@ public final class VoxelCDebugCli {
                   crop <png> --roi x,y,w,h [--zoom 8]    Offline zero-GPU PNG ROI crop with 1px grid & coordinate ruler
                   vclod-inspect summary|audit|column|page|map <cacheDir> [flags]
                                                          Pure-Java offline .vclod5 / pyramid_v5 inspection (zero client/GPU)
+                  inspector-server [--port 26310] [--cache-dir DIR]
+                                                         Start standalone offline LOD Workbench HTTP server (zero client/GPU)
                   profile-passes [--samples 5] [--no-hand] Zero-copy multi-sample min/median/p90 & % share GPU pass timings
                   xray center | <x> <y> [--patch] [--gpu-only] | --pixels x1,y1;x2,y2
                                                          Zero-intrusion single or single-frame batch pixel X-ray

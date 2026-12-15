@@ -1,5 +1,7 @@
 package dev.voxelc.compiler.cache;
 
+import dev.voxelc.compiler.api.VirtualShaderOverlay;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -179,7 +181,7 @@ public record ShaderCacheKey(
                 List.of(),
                 defines,
                 sourceDigest,
-                dev.voxelc.compiler.api.VirtualShaderOverlay.empty().contentDigest(),
+                VirtualShaderOverlay.empty().contentDigest(),
                 gpuIdentity,
                 moduleName,
                 entryPoint);

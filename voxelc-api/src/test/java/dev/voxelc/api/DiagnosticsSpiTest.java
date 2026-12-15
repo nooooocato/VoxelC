@@ -12,6 +12,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
@@ -78,7 +79,7 @@ class DiagnosticsSpiTest {
         assertFalse(host.resetDefaults());
         assertEquals(0, host.configRawBits().length);
         assertEquals(0, host.configDefaultBits().length);
-        assertFalse(host.applyConfigRawPatch(new int[dev.voxelc.api.ConfigKey.COUNT], 1L));
+        assertFalse(host.applyConfigRawPatch(new int[ConfigKey.COUNT], 1L));
 
         GpuDiagnosticsReader reader = DiagnosticsSpi.gpuDiagnosticsReader();
         assertSame(GpuDiagnosticsReader.NO_OP, reader);
@@ -336,21 +337,21 @@ class DiagnosticsSpiTest {
                 case "isVanillaSuppressionEffective" -> true;
                 case "rebuildSections", "reloadShaders", "resetDefaults" -> true;
                 case "configRawBits" -> {
-                    int[] bits = new int[dev.voxelc.api.ConfigKey.COUNT];
-                    bits[dev.voxelc.api.ConfigKey.VIEW_MODE.ordinal()] = ((Enum<?>) currentForeignMode.get()).ordinal();
+                    int[] bits = new int[ConfigKey.COUNT];
+                    bits[ConfigKey.VIEW_MODE.ordinal()] = ((Enum<?>) currentForeignMode.get()).ordinal();
                     yield bits;
                 }
                 case "configDefaultBits" -> {
-                    int[] bits = new int[dev.voxelc.api.ConfigKey.COUNT];
-                    bits[dev.voxelc.api.ConfigKey.VIEW_MODE.ordinal()] = DebugViewMode.OFF.ordinal();
+                    int[] bits = new int[ConfigKey.COUNT];
+                    bits[ConfigKey.VIEW_MODE.ordinal()] = DebugViewMode.OFF.ordinal();
                     yield bits;
                 }
                 case "configClampedMask" -> 0L;
                 case "applyConfigRawPatch" -> {
                     int[] patchBits = (int[]) args[0];
                     long mask = (long) args[1];
-                    if ((mask & dev.voxelc.api.ConfigKey.VIEW_MODE.bit()) != 0L) {
-                        int ord = patchBits[dev.voxelc.api.ConfigKey.VIEW_MODE.ordinal()];
+                    if ((mask & ConfigKey.VIEW_MODE.bit()) != 0L) {
+                        int ord = patchBits[ConfigKey.VIEW_MODE.ordinal()];
                         Object[] foreignModes = currentForeignMode.get().getClass().getEnumConstants();
                         currentForeignMode.set(foreignModes[ord]);
                     }
@@ -458,12 +459,12 @@ class DiagnosticsSpiTest {
             assertTrue(host.reloadShaders());
             assertTrue(host.resetDefaults());
             assertEquals(DebugViewMode.WIREFRAME.ordinal(),
-                    host.configRawBits()[dev.voxelc.api.ConfigKey.VIEW_MODE.ordinal()]);
+                    host.configRawBits()[ConfigKey.VIEW_MODE.ordinal()]);
             assertEquals(DebugViewMode.OFF.ordinal(),
-                    host.configDefaultBits()[dev.voxelc.api.ConfigKey.VIEW_MODE.ordinal()]);
-            int[] rawPatch = new int[dev.voxelc.api.ConfigKey.COUNT];
-            rawPatch[dev.voxelc.api.ConfigKey.VIEW_MODE.ordinal()] = DebugViewMode.WHITE_AO.ordinal();
-            assertTrue(host.applyConfigRawPatch(rawPatch, dev.voxelc.api.ConfigKey.VIEW_MODE.bit()));
+                    host.configDefaultBits()[ConfigKey.VIEW_MODE.ordinal()]);
+            int[] rawPatch = new int[ConfigKey.COUNT];
+            rawPatch[ConfigKey.VIEW_MODE.ordinal()] = DebugViewMode.WHITE_AO.ordinal();
+            assertTrue(host.applyConfigRawPatch(rawPatch, ConfigKey.VIEW_MODE.bit()));
             assertEquals(DebugViewMode.WHITE_AO, host.viewMode());
             assertEquals("{\"hit\":true}", host.inspectCrosshair());
 
@@ -716,14 +717,14 @@ class DiagnosticsSpiTest {
 
         @Override
         public int[] configRawBits() {
-            int[] bits = dev.voxelc.api.ConfigTable.defaults().snapshotRawBits();
-            bits[dev.voxelc.api.ConfigKey.VIEW_MODE.ordinal()] = mode.ordinal();
+            int[] bits = ConfigTable.defaults().snapshotRawBits();
+            bits[ConfigKey.VIEW_MODE.ordinal()] = mode.ordinal();
             return bits;
         }
 
         @Override
         public int[] configDefaultBits() {
-            return dev.voxelc.api.ConfigTable.defaults().snapshotRawBits();
+            return ConfigTable.defaults().snapshotRawBits();
         }
 
         @Override
@@ -746,7 +747,7 @@ class DiagnosticsSpiTest {
         public Enumeration<URL> getResources(String name) throws IOException {
             if (resourceName.equals(name)) {
                 URL url = URL.of(
-                        java.net.URI.create("memory:///" + resourceName),
+                        URI.create("memory:///" + resourceName),
                         new URLStreamHandler() {
                             @Override
                             protected URLConnection openConnection(URL u) {

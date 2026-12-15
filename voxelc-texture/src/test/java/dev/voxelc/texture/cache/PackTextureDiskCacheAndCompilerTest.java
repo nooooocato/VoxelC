@@ -14,8 +14,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -254,20 +256,20 @@ class PackTextureDiskCacheAndCompilerTest {
         try {
             var futA = progCompiler.submitProgressive(spriteA);
             var futB = progCompiler.submitProgressive(spriteB);
-            CompiledTextureArtifact artA = futA.get(10, java.util.concurrent.TimeUnit.SECONDS);
-            CompiledTextureArtifact artB = futB.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            CompiledTextureArtifact artA = futA.get(10, TimeUnit.SECONDS);
+            CompiledTextureArtifact artB = futB.get(10, TimeUnit.SECONDS);
             assertEquals("mod:block/dup_a", artA.spriteKey());
             assertEquals("mod:block/dup_b", artB.spriteKey());
 
             List<CompiledTextureArtifact> drained = progCompiler.drainCompleted(8);
             assertEquals(2, drained.size());
-            java.util.Set<String> keys = drained.stream()
+            Set<String> keys = drained.stream()
                     .map(CompiledTextureArtifact::spriteKey)
-                    .collect(java.util.stream.Collectors.toSet());
-            assertEquals(java.util.Set.of("mod:block/dup_a", "mod:block/dup_b"), keys);
+                    .collect(Collectors.toSet());
+            assertEquals(Set.of("mod:block/dup_a", "mod:block/dup_b"), keys);
 
             // Wait briefly for whenComplete manifest flush before close()
-            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (progCompiler.pendingCount() > 0 && System.nanoTime() < deadline) {
                 Thread.sleep(10);
             }

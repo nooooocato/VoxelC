@@ -264,9 +264,9 @@ class ApiContractsTest {
 
             @Override
             public int[] configRawBits() {
-                int[] bits = dev.voxelc.api.ConfigTable.defaults().snapshotRawBits();
+                int[] bits = ConfigTable.defaults().snapshotRawBits();
                 if (backing.containsKey(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED)) {
-                    bits[dev.voxelc.api.ConfigKey.CUTOUT_LOD_ENABLED.ordinal()] =
+                    bits[ConfigKey.CUTOUT_LOD_ENABLED.ordinal()] =
                             Boolean.TRUE.equals(backing.get(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED)) ? 1 : 0;
                 }
                 return bits;
@@ -274,14 +274,14 @@ class ApiContractsTest {
 
             @Override
             public int[] configDefaultBits() {
-                return dev.voxelc.api.ConfigTable.defaults().snapshotRawBits();
+                return ConfigTable.defaults().snapshotRawBits();
             }
 
             @Override
             public boolean applyConfigRawPatch(int[] rawBits, long presentMask) {
-                if ((presentMask & dev.voxelc.api.ConfigKey.CUTOUT_LOD_ENABLED.bit()) != 0L) {
+                if ((presentMask & ConfigKey.CUTOUT_LOD_ENABLED.bit()) != 0L) {
                     backing.put(ControlHostBridge.KEY_CUTOUT_LOD_ENABLED,
-                            rawBits[dev.voxelc.api.ConfigKey.CUTOUT_LOD_ENABLED.ordinal()] != 0);
+                            rawBits[ConfigKey.CUTOUT_LOD_ENABLED.ordinal()] != 0);
                 }
                 return true;
             }

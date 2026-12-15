@@ -595,13 +595,15 @@ public final class VclodV5Codec {
 
         int parentStep = 1 << targetShift;
         int childExtentMeters = 16 << Math.max(0, targetShift - 1);
+        RollupScratch rollupScratch = ROLLUP_SCRATCH.get();
+        int pageFluidMat = findFirstPageFluidMat(childNodes, rollupScratch);
         java.util.Set<Long> knownColumns = new java.util.HashSet<>(shiftGroups.size() * 2);
         Map<Long, long[]> edgeMasksByKey = new LinkedHashMap<>(shiftGroups.size() * 2);
         for (Map.Entry<Long, PageNodeEntry[]> g : shiftGroups.entrySet()) {
             long gk = g.getKey();
             knownColumns.add((((long) PackedNodeKey.nx(gk)) << 32) | (PackedNodeKey.nz(gk) & 0xFFFFFFFFL));
             edgeMasksByKey.put(gk, buildParentBoundaryMask16(
-                    g.getValue(), shift0Groups != null ? shift0Groups.get(gk) : null));
+                    g.getValue(), shift0Groups != null ? shift0Groups.get(gk) : null, rollupScratch));
         }
 
         byte[] neighborOpaque6 = new byte[6];
@@ -689,10 +691,10 @@ public final class VclodV5Codec {
                 rolledVisMask = 0;
             } else {
                 MacroSectionMesher.CrossNodeBoundaryOracle oracle =
-                        (dir, x, y, z) -> isOuterSuperNodeFluidOccluded(
-                                parentKey, targetShift, dir, x, y, z, knownColumns, edgeMasksByKey);
+                        (dir, x, y, z, selfDrop4) -> isOuterSuperNodeFluidOccluded(
+                                parentKey, targetShift, dir, x, y, z, selfDrop4, knownColumns, edgeMasksByKey);
                 MacroVoxelDownsampler.DownsampledSection meshed =
-                        foldVolumetricOctantsViaPorterDuff(kids, sub0, targetLod, oracle);
+                        foldVolumetricOctantsViaPorterDuff(kids, sub0, targetLod, pageFluidMat, oracle);
                 rolledQuads = meshed.packedVoxelQuads();
                 rolledPalette = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
                 rolledVisMask = (short) (visMask | meshed.visibilityMask());
@@ -1304,7 +1306,7 @@ public final class VclodV5Codec {
         }
         RollupScratch scratch = ROLLUP_SCRATCH.get();
         int fallbackMat = findFirstFallbackMat(new PageNodeEntry[]{entry}, null);
-        hydrateChildNodeIntoGrid(entry, 1, 16, fallbackMat, scratch);
+        hydrateChildNodeIntoGrid(entry, 1, 16, fallbackMat, 0, 0L, scratch);
         MacroCellAggregator.MacroCellGridSoa parentGrid = scratch.parentGrid;
         parentGrid.reset(1, 8, 2);
         Arrays.fill(scratch.opaqueCells, 0, 512, false);
@@ -1332,22 +1334,23 @@ public final class VclodV5Codec {
             return new RolledUpStream0(new int[0], new int[]{0xFFFFFFFF}, (short) 0);
         }
         MacroVoxelDownsampler.DownsampledSection meshed = foldVolumetricOctantsViaPorterDuff(
-                childOctants8, null, Math.clamp(parentLod, 2, 4), null);
+                childOctants8, null, Math.clamp(parentLod, 2, 4), 0, null);
         return new RolledUpStream0(
                 meshed.packedVoxelQuads(),
                 Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount()),
                 meshed.visibilityMask());
     }
 
-    private static long[] buildParentBoundaryMask16(PageNodeEntry[] kids8, PageNodeEntry[] shift0Kids64) {
-        long[] mask = new long[16];
+    private static long[] buildParentBoundaryMask16(
+            PageNodeEntry[] kids8, PageNodeEntry[] shift0Kids64, RollupScratch scratch) {
+        long[] mask = new long[32];
         if (shift0Kids64 != null) {
             for (int ly = 0; ly < 4; ly++) {
                 for (int lz = 0; lz < 4; lz++) {
                     for (int lx = 0; lx < 4; lx++) {
                         PageNodeEntry child = shift0Kids64[(ly << 4) | (lz << 2) | lx];
                         if (child != null) {
-                            markChildIntoBoundaryMask16(mask, child, lx << 2, ly << 2, lz << 2, 8);
+                            markChildIntoBoundaryMask16(mask, child, lx << 2, ly << 2, lz << 2, 8, scratch);
                         }
                     }
                 }
@@ -1358,7 +1361,7 @@ public final class VclodV5Codec {
                 PageNodeEntry child = kids8[oct];
                 if (child != null) {
                     markChildIntoBoundaryMask16(mask, child,
-                            (oct & 1) << 3, ((oct >>> 2) & 1) << 3, ((oct >>> 1) & 1) << 3, 16);
+                            (oct & 1) << 3, ((oct >>> 2) & 1) << 3, ((oct >>> 1) & 1) << 3, 16, scratch);
                 }
             }
         }
@@ -1366,7 +1369,7 @@ public final class VclodV5Codec {
     }
 
     private static void markChildIntoBoundaryMask16(
-            long[] mask, PageNodeEntry child, int ox, int oy, int oz, int childDimLimit) {
+            long[] mask, PageNodeEntry child, int ox, int oy, int oz, int childDimLimit, RollupScratch scratch) {
         int fullOp = child.nodeFullOpaque8() & 0xFF;
         int subExtentMinus1 = (childDimLimit == 8) ? 1 : 3;
         int subShift = (childDimLimit == 8) ? 1 : 2;
@@ -1377,11 +1380,17 @@ public final class VclodV5Codec {
             int sx0 = ox + ((b & 1) << subShift);
             int sz0 = oz + (((b >>> 1) & 1) << subShift);
             int sy0 = oy + (((b >>> 2) & 1) << subShift);
-            markBoundaryBox(mask, sx0, sx0 + subExtentMinus1, sy0, sy0 + subExtentMinus1, sz0, sz0 + subExtentMinus1);
+            markBoundaryBox(mask, 0, sx0, sx0 + subExtentMinus1, sy0, sy0 + subExtentMinus1, sz0, sz0 + subExtentMinus1);
         }
+        boolean trackSidecarDrop = (childDimLimit == 8 && child.volumetricSidecar().length > 0);
+        if (trackSidecarDrop) {
+            Arrays.fill(scratch.scDropped, 0L);
+        }
+        boolean fine = child.fine1m();
         int[] vq = child.packedVoxelQuads();
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int w0 = vq[q];
+            int w1 = vq[q + 1];
             int cx0 = w0 & 0xF;
             int cy0 = (w0 >>> 4) & 0xF;
             int cz0 = (w0 >>> 8) & 0xF;
@@ -1391,6 +1400,8 @@ public final class VclodV5Codec {
             if (dir >= 6) {
                 continue;
             }
+            boolean hasDrop = ((w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0)
+                    || (((w1 >>> QuadData.TOP_DROP4_SHIFT) & QuadData.TOP_DROP4_MASK) > 0);
             int spanX = (dir == 0 || dir == 1) ? 1 : w;
             int spanY = (dir == 2 || dir == 3) ? 1 : h;
             int spanZ = (dir == 0 || dir == 1) ? w : ((dir == 2 || dir == 3) ? h : 1);
@@ -1400,22 +1411,125 @@ public final class VclodV5Codec {
             int cx1 = Math.min(childDimLimit - 1, cx0 + spanX - 1);
             int cy1 = Math.min(childDimLimit - 1, cy0 + spanY - 1);
             int cz1 = Math.min(childDimLimit - 1, cz0 + spanZ - 1);
-            markBoundaryBox(mask, px0, ox + (cx1 >>> 1), py0, oy + (cy1 >>> 1), pz0, oz + (cz1 >>> 1));
+            int py1 = oy + (cy1 >>> 1);
+            boolean topRowPartial = hasDrop || (childDimLimit == 8 && (cy1 & 1) == 0);
+            if (!topRowPartial) {
+                markBoundaryBox(mask, 0, px0, ox + (cx1 >>> 1), py0, py1, pz0, oz + (cz1 >>> 1));
+            } else {
+                if (py0 < py1) {
+                    markBoundaryBox(mask, 0, px0, ox + (cx1 >>> 1), py0, py1 - 1, pz0, oz + (cz1 >>> 1));
+                }
+                markBoundaryBox(mask, 16, px0, ox + (cx1 >>> 1), py1, py1, pz0, oz + (cz1 >>> 1));
+            }
+            if (trackSidecarDrop && hasDrop && dir == 2) {
+                int sMinX = cx0 >>> (fine ? 1 : 0);
+                int sMaxX = Math.min(7, (cx0 + spanX - 1) >>> (fine ? 1 : 0));
+                int sCy = Math.min(7, cy0 >>> (fine ? 1 : 0));
+                int sMinZ = cz0 >>> (fine ? 1 : 0);
+                int sMaxZ = Math.min(7, (cz0 + spanZ - 1) >>> (fine ? 1 : 0));
+                for (int sz = sMinZ; sz <= sMaxZ; sz++) {
+                    for (int sx = sMinX; sx <= sMaxX; sx++) {
+                        scratch.scDropped[sCy] |= 1L << ((sz << 3) | sx);
+                    }
+                }
+            }
+        }
+        if (trackSidecarDrop) {
+            markSidecarBoundarySlices(mask, child, ox, oy, oz, childDimLimit, scratch);
         }
     }
 
-    private static void markBoundaryBox(long[] mask, int x0, int x1, int y0, int y1, int z0, int z1) {
+    private static void markSidecarBoundarySlices(
+            long[] mask, PageNodeEntry child, int ox, int oy, int oz, int childDimLimit, RollupScratch scratch) {
+        if (childDimLimit != 8 || child.volumetricSidecar().length == 0) {
+            return;
+        }
+        int span = childDimLimit >>> 1;
+        boolean needWest = (ox == 0);
+        boolean needEast = (ox == 16 - span);
+        boolean needNorth = (oz == 0);
+        boolean needSouth = (oz == 16 - span);
+        if (!needWest && !needEast && !needNorth && !needSouth) {
+            return;
+        }
+        if (!VolumetricSidecar.decodeInto(
+                child.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords)) {
+            return;
+        }
+        for (int cy = 0; cy < 8; cy++) {
+            // Only 100% opaque solid cells (not in scOptMask) or true fluid cells occlude neighbor fluid faces;
+            // partial canopy/flora/slope cells in scOptMask must not falsely cull adjacent water cliffs.
+            long occ = (scratch.scSolid[cy] & ~scratch.scOptMask[cy]) | scratch.scFluid[cy];
+            if (occ == 0L) {
+                continue;
+            }
+            int py = oy + (cy >>> 1);
+            long occFull = ((cy & 1) == 1) ? (occ & ~scratch.scDropped[cy]) : 0L;
+            if (occFull != 0L) {
+                markSidecarSliceBits(mask, 0, occFull, py, ox, oz, needWest, needEast, needNorth, needSouth);
+            }
+            long occDrop = occ & ~occFull;
+            if (occDrop != 0L) {
+                markSidecarSliceBits(mask, 16, occDrop, py, ox, oz, needWest, needEast, needNorth, needSouth);
+            }
+        }
+    }
+
+    private static void markSidecarSliceBits(
+            long[] mask, int baseOff, long occ, int py, int ox, int oz,
+            boolean needWest, boolean needEast, boolean needNorth, boolean needSouth) {
+        if (needEast) {
+            for (int cz = 0; cz < 8; cz++) {
+                if ((occ & (1L << ((cz << 3) | 7))) != 0L) {
+                    int pz = oz + (cz >>> 1);
+                    markFaceRect(mask, baseOff, pz, pz, py, py);
+                }
+            }
+        }
+        if (needWest) {
+            for (int cz = 0; cz < 8; cz++) {
+                if ((occ & (1L << (cz << 3))) != 0L) {
+                    int pz = oz + (cz >>> 1);
+                    markFaceRect(mask, baseOff + 4, pz, pz, py, py);
+                }
+            }
+        }
+        if (needSouth) {
+            long row7 = occ >>> 56;
+            if (row7 != 0L) {
+                for (int cx = 0; cx < 8; cx++) {
+                    if ((row7 & (1L << cx)) != 0L) {
+                        int px = ox + (cx >>> 1);
+                        markFaceRect(mask, baseOff + 8, px, px, py, py);
+                    }
+                }
+            }
+        }
+        if (needNorth) {
+            long row0 = occ & 0xFFL;
+            if (row0 != 0L) {
+                for (int cx = 0; cx < 8; cx++) {
+                    if ((row0 & (1L << cx)) != 0L) {
+                        int px = ox + (cx >>> 1);
+                        markFaceRect(mask, baseOff + 12, px, px, py, py);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void markBoundaryBox(long[] mask, int baseOff, int x0, int x1, int y0, int y1, int z0, int z1) {
         if (x1 == 15) {
-            markFaceRect(mask, 0, z0, z1, y0, y1);
+            markFaceRect(mask, baseOff, z0, z1, y0, y1);
         }
         if (x0 == 0) {
-            markFaceRect(mask, 4, z0, z1, y0, y1);
+            markFaceRect(mask, baseOff + 4, z0, z1, y0, y1);
         }
         if (z1 == 15) {
-            markFaceRect(mask, 8, x0, x1, y0, y1);
+            markFaceRect(mask, baseOff + 8, x0, x1, y0, y1);
         }
         if (z0 == 0) {
-            markFaceRect(mask, 12, x0, x1, y0, y1);
+            markFaceRect(mask, baseOff + 12, x0, x1, y0, y1);
         }
     }
 
@@ -1430,7 +1544,7 @@ public final class VclodV5Codec {
     }
 
     private static boolean isOuterSuperNodeFluidOccluded(
-            long parentKey, int targetShift, int dir, int x, int y, int z,
+            long parentKey, int targetShift, int dir, int x, int y, int z, int selfDrop4,
             java.util.Set<Long> knownColumns, Map<Long, long[]> edgeMasksByKey) {
         int nbNx = PackedNodeKey.nx(parentKey) + (dir == 0 ? 1 : (dir == 1 ? -1 : 0));
         int nbNz = PackedNodeKey.nz(parentKey) + (dir == 4 ? 1 : (dir == 5 ? -1 : 0));
@@ -1452,7 +1566,12 @@ public final class VclodV5Codec {
             default -> 0;
         };
         int u = (dir == 0 || dir == 1) ? z : x;
-        return ((nbMask[oppBaseWord + (y >>> 2)] >>> (((y & 3) << 4) + u)) & 1L) != 0L;
+        int bitPos = ((y & 3) << 4) + u;
+        int wordOff = oppBaseWord + (y >>> 2);
+        if (((nbMask[wordOff] >>> bitPos) & 1L) != 0L) {
+            return true;
+        }
+        return selfDrop4 > 0 && ((nbMask[16 + wordOff] >>> bitPos) & 1L) != 0L;
     }
 
     private static final class RollupScratch {
@@ -1465,6 +1584,7 @@ public final class VclodV5Codec {
         final long[] scSolid = new long[8];
         final long[] scFluid = new long[8];
         final long[] scOptMask = new long[8];
+        final long[] scDropped = new long[8];
         final int[] scOptWords = new int[512];
     }
 
@@ -1475,6 +1595,7 @@ public final class VclodV5Codec {
             PageNodeEntry[] kids8,
             PageNodeEntry[] shift0Kids64,
             int targetLod,
+            int pageFluidFallbackMat,
             MacroSectionMesher.CrossNodeBoundaryOracle boundaryOracle) {
         int clampedLod = Math.clamp(targetLod, 2, 4);
         RollupScratch scratch = ROLLUP_SCRATCH.get();
@@ -1483,13 +1604,16 @@ public final class VclodV5Codec {
         Arrays.fill(scratch.opaqueCells, false);
 
         int fallbackMat = findFirstFallbackMat(kids8, shift0Kids64);
+        int groupFluidMat = resolveGroupFluidFallbackMat(kids8, shift0Kids64, pageFluidFallbackMat, scratch);
         if (shift0Kids64 != null) {
             for (int ly = 0; ly < 4; ly++) {
                 for (int lz = 0; lz < 4; lz++) {
                     for (int lx = 0; lx < 4; lx++) {
                         PageNodeEntry s0 = shift0Kids64[(ly << 4) | (lz << 2) | lx];
                         if (s0 != null) {
-                            hydrateChildNodeIntoGrid(s0, 1, 8, fallbackMat, scratch);
+                            PageNodeEntry above = (ly < 3) ? shift0Kids64[((ly + 1) << 4) | (lz << 2) | lx] : null;
+                            long topMask64 = extractBottomOccupiedMask64(above, scratch);
+                            hydrateChildNodeIntoGrid(s0, 1, 8, fallbackMat, groupFluidMat, topMask64, scratch);
                             PorterDuffPyramidRollup.rollupIntoParentSubGrid(
                                     scratch.childGrid, clampedLod, parentGrid,
                                     lx << 2, ly << 2, lz << 2, scratch.opaqueCells);
@@ -1503,7 +1627,7 @@ public final class VclodV5Codec {
                 PageNodeEntry child = kids8[oct];
                 if (child != null) {
                     int childLod = Math.clamp(child.lodLevel() & 0xFF, 1, 3);
-                    hydrateChildNodeIntoGrid(child, childLod, 16, fallbackMat, scratch);
+                    hydrateChildNodeIntoGrid(child, childLod, 16, fallbackMat, groupFluidMat, 0L, scratch);
                     PorterDuffPyramidRollup.rollupIntoParentSubGrid(
                             scratch.childGrid, clampedLod, parentGrid,
                             (oct & 1) << 3, ((oct >>> 2) & 1) << 3, ((oct >>> 1) & 1) << 3,
@@ -1540,8 +1664,147 @@ public final class VclodV5Codec {
         return 1;
     }
 
+    private static int findFirstPageFluidMat(List<PageNodeEntry> nodes, RollupScratch scratch) {
+        if (nodes == null) {
+            return 0;
+        }
+        for (int i = 0; i < nodes.size(); i++) {
+            int found = findFluidMatInNode(nodes.get(i), scratch);
+            if (found > 0) {
+                return found;
+            }
+        }
+        return 0;
+    }
+
+    private static int resolveGroupFluidFallbackMat(
+            PageNodeEntry[] kids8, PageNodeEntry[] shift0Kids64, int pageFluidFallbackMat, RollupScratch scratch) {
+        if (pageFluidFallbackMat > 0) {
+            return pageFluidFallbackMat;
+        }
+        if (shift0Kids64 != null) {
+            for (PageNodeEntry c : shift0Kids64) {
+                int found = findFluidMatInNode(c, scratch);
+                if (found > 0) {
+                    return found;
+                }
+            }
+        }
+        if (kids8 != null) {
+            for (PageNodeEntry c : kids8) {
+                int found = findFluidMatInNode(c, scratch);
+                if (found > 0) {
+                    return found;
+                }
+            }
+        }
+        return 0;
+    }
+
+    private static int findFluidMatInNode(PageNodeEntry child, RollupScratch scratch) {
+        if (child == null) {
+            return 0;
+        }
+        int[] vq = child.packedVoxelQuads();
+        for (int q = 0; q + 1 < vq.length; q += 2) {
+            int w1 = vq[q + 1];
+            if ((w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0) {
+                int m = w1 & 0xFFFF;
+                if (m > 0) {
+                    return m;
+                }
+            }
+        }
+        if (child.volumetricSidecar().length == 0
+                || !VolumetricSidecar.decodeInto(
+                        child.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords)) {
+            return 0;
+        }
+        boolean fine = child.fine1m();
+        int[] pal = child.localBiomePalette();
+        for (int q = 0; q + 1 < vq.length; q += 2) {
+            int w0 = vq[q];
+            int w1 = vq[q + 1];
+            if ((w0 & QuadData.FLAG_BIOME_TINT) == 0 || (w1 & QuadData.FLAG_FLORA_SPLAT) != 0) {
+                continue;
+            }
+            int dir = (w0 >>> 20) & 0x7;
+            if (dir >= 6) {
+                continue;
+            }
+            int biomeIdx = (w1 >>> 24) & 0xFF;
+            if (biomeIdx <= 0 || biomeIdx >= pal.length) {
+                continue;
+            }
+            if (biomeIdx <= 0 || biomeIdx >= pal.length || !argbWaterLike(pal[biomeIdx])) {
+                continue; // Exclude grass/foliage tints; water tints are blue-dominant.
+            }
+            int cx = (w0 & 0xF) >>> (fine ? 1 : 0);
+            int cy = ((w0 >>> 4) & 0xF) >>> (fine ? 1 : 0);
+            int cz = ((w0 >>> 8) & 0xF) >>> (fine ? 1 : 0);
+            if (cx < 8 && cy < 8 && cz < 8) {
+                long bit = 1L << ((cz << 3) | cx);
+                if ((scratch.scFluid[cy] & bit) != 0L && (scratch.scSolid[cy] & scratch.scFluid[cy] & bit) != 0L
+                        && isSidecarFluidRoleCell(scratch, cx, cy, cz)) {
+                    int m = w1 & 0xFFFF;
+                    if (m > 0) {
+                        return m;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+
+    private static boolean argbWaterLike(int argb) {
+        int r = (argb >>> 16) & 0xFF;
+        int g = (argb >>> 8) & 0xFF;
+        int b = argb & 0xFF;
+        return b > r && b >= g;
+    }
+
+    private static boolean isSidecarFluidRoleCell(RollupScratch scratch, int targetX, int targetY, int targetZ) {
+        int bitPos = (targetZ << 3) | targetX;
+        long bit = 1L << bitPos;
+        if ((scratch.scOptMask[targetY] & bit) == 0L) {
+            return false;
+        }
+        int wordIdx = 0;
+        for (int cy = 0; cy < targetY; cy++) {
+            wordIdx += Long.bitCount(scratch.scOptMask[cy]);
+        }
+        long maskBefore = (bitPos == 0) ? 0L : (scratch.scOptMask[targetY] & (bit - 1L));
+        wordIdx += Long.bitCount(maskBefore);
+        return VolumetricSidecar.unpackRole4(scratch.scOptWords[wordIdx]) == VolumetricSidecar.ROLE_FLUID;
+    }
+
+    private static long extractBottomOccupiedMask64(PageNodeEntry above, RollupScratch scratch) {
+        if (above == null) {
+            return 0L;
+        }
+        long mask64 = 0L;
+        int fullOp = above.nodeFullOpaque8() & 0xFF;
+        if ((fullOp & 0x0F) != 0) {
+            for (int b = 0; b < 4; b++) {
+                if ((fullOp & (1 << b)) != 0) {
+                    int bx = (b & 1) << 2;
+                    int bz = ((b >>> 1) & 1) << 2;
+                    for (int dz = 0; dz < 4; dz++) {
+                        mask64 |= (0xFL << ((bz + dz) << 3) + bx);
+                    }
+                }
+            }
+        }
+        if (above.volumetricSidecar().length > 0 && VolumetricSidecar.decodeInto(
+                above.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords)) {
+            mask64 |= scratch.scSolid[0] | scratch.scFluid[0];
+        }
+        return mask64;
+    }
+
     private static void hydrateChildNodeIntoGrid(
-            PageNodeEntry child, int childLod, int gridDim, int groupFallbackMat, RollupScratch scratch) {
+            PageNodeEntry child, int childLod, int gridDim, int groupFallbackMat,
+            int groupFluidFallbackMat, long topNeighborBottomMask64, RollupScratch scratch) {
         int totalCells = gridDim * gridDim * gridDim;
         MacroCellAggregator.MacroCellGridSoa grid = scratch.childGrid;
         grid.reset(childLod, gridDim, 1 << childLod);
@@ -1552,11 +1815,15 @@ public final class VclodV5Codec {
         int[] vq = child.packedVoxelQuads();
         int[] pal = child.localBiomePalette();
         int childFallbackMat = (vq.length >= 2 && (vq[1] & 0xFFFF) > 0) ? (vq[1] & 0xFFFF) : groupFallbackMat;
+        int childFluidMat = findFluidMatInNode(child, scratch);
+        if (childFluidMat <= 0) {
+            childFluidMat = groupFluidFallbackMat;
+        }
         boolean hasSidecar = child.volumetricSidecar().length > 0 && VolumetricSidecar.decodeInto(
                 child.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords);
 
         if (gridDim == 8 && hasSidecar) {
-            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, pal, scratch);
+            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, topNeighborBottomMask64, pal, scratch);
         }
 
         int fullOp = child.nodeFullOpaque8() & 0xFF;
@@ -1604,7 +1871,8 @@ public final class VclodV5Codec {
             boolean biomeTint = (w0 & QuadData.FLAG_BIOME_TINT) != 0;
             boolean floraSplat = (w1 & QuadData.FLAG_FLORA_SPLAT) != 0 && dir == 2;
             int topDrop4 = (w1 >>> QuadData.TOP_DROP4_SHIFT) & QuadData.TOP_DROP4_MASK;
-            boolean isFluid = (w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0;
+            boolean isFluidInset = (w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0;
+            boolean isFluidMat = isFluidInset || (childFluidMat > 0 && matId == childFluidMat);
             int porosityAo = (w1 >>> QuadData.POROSITY_AO2_SHIFT) & QuadData.POROSITY_AO2_MASK;
             int emit = QuadData.unpackMacroBlk4(w0);
             float skyVis = QuadData.unpackMacroSky4(w0) / 15.0f;
@@ -1628,14 +1896,17 @@ public final class VclodV5Codec {
             for (int cy = qMinY; cy < maxY; cy++) {
                 for (int cz = qMinZ; cz < maxZ; cz++) {
                     for (int cx = qMinX; cx < maxX; cx++) {
-                        stampHydratedQuadCell(grid, scratch, grid.index(cx, cy, cz), dir, matId, argb,
-                                biomeTint, floraSplat, isFluid, topDrop4, porosityAo, emit, skyVis);
+                        int idx = grid.index(cx, cy, cz);
+                        boolean cellIsFluid = isFluidMat || (scratch.fromSidecar[idx] && grid.isFluid(idx)
+                                && biomeTint && argbWaterLike(argb) && !floraSplat);
+                        stampHydratedQuadCell(grid, scratch, idx, dir, matId, argb,
+                                biomeTint, floraSplat, cellIsFluid, isFluidInset, topDrop4, porosityAo, emit, skyVis);
                     }
                 }
             }
         }
         if (gridDim == 16 && hasSidecar) {
-            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, pal, scratch);
+            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, 0L, pal, scratch);
         }
     }
 
@@ -1651,11 +1922,12 @@ public final class VclodV5Codec {
             return;
         }
         int[] pal = {0xFFFFFFFF, waterArgb};
-        stampSidecarIntoGrid(grid, grid.cellsPerAxis, fallbackMat, pal, scratch);
+        stampSidecarIntoGrid(grid, grid.cellsPerAxis, fallbackMat, fallbackMat, 0L, pal, scratch);
     }
 
     private static void stampSidecarIntoGrid(
-            MacroCellAggregator.MacroCellGridSoa grid, int gridDim, int fallbackMat, int[] pal, RollupScratch scratch) {
+            MacroCellAggregator.MacroCellGridSoa grid, int gridDim, int fallbackMat,
+            int fluidFallbackMat, long topNeighborBottomMask64, int[] pal, RollupScratch scratch) {
         long[] solid8 = scratch.scSolid;
         long[] fluid8 = scratch.scFluid;
         long[] opt8 = scratch.scOptMask;
@@ -1680,9 +1952,12 @@ public final class VclodV5Codec {
                     }
                     int flags = MacroCellAggregator.FLAG_SOLID;
                     boolean exposedWater = false;
-                    if (isFluid || role == VolumetricSidecar.ROLE_FLUID) {
+                    boolean fluidCell = isFluid || role == VolumetricSidecar.ROLE_FLUID;
+                    if (fluidCell) {
                         flags |= MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID;
-                        exposedWater = (cy == 7) || (((solid8[cy + 1] | fluid8[cy + 1]) & bit) == 0L);
+                        exposedWater = (cy == 7)
+                                ? ((topNeighborBottomMask64 & bit) == 0L)
+                                : (((solid8[cy + 1] | fluid8[cy + 1]) & bit) == 0L);
                         if (exposedWater) {
                             flags |= MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET;
                         }
@@ -1703,15 +1978,16 @@ public final class VclodV5Codec {
                     int effHalo = Math.max(emit, halo);
                     float sv = Math.clamp(1.0f - (effHalo / 4.0f), 0.0f, 1.0f);
                     float sigma = (role == VolumetricSidecar.ROLE_CANOPY) ? (float) -Math.log(Math.max(0.05, 1.0 - ay)) : 0f;
-                    int argb = isFluid ? waterArgb : 0xFFFFFFFF;
-                    int tint6 = isFluid ? 0x3F : 0;
+                    int argb = fluidCell ? waterArgb : 0xFFFFFFFF;
+                    int tint6 = fluidCell ? 0x3F : 0;
+                    int cellMat = (fluidCell && fluidFallbackMat > 0) ? fluidFallbackMat : fallbackMat;
                     int cluster = emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD ? 1 : 0;
                     if (gridDim == 8) {
                         int idx = grid.index(cx, cy, cz);
-                        grid.setUniformMats(idx, fallbackMat, fallbackMat, tint6);
+                        grid.setUniformMats(idx, cellMat, cellMat, tint6);
                         grid.setCellMetrics(idx, flags, argb, argb, argb, 3, emit, effHalo, cluster, 0,
                                 exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
-                                sv, isFluid ? 0.74f : 0f, isFluid ? 0.72f : 0f, ax, ay, az, fill, sigma);
+                                sv, fluidCell ? 0.74f : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
                         scratch.fromSidecar[idx] = true;
                     } else {
                         int bx = cx << 1;
@@ -1746,10 +2022,12 @@ public final class VclodV5Codec {
     private static void stampHydratedQuadCell(
             MacroCellAggregator.MacroCellGridSoa grid, RollupScratch scratch, int idx,
             int dir, int matId, int argb, boolean biomeTint, boolean floraSplat,
-            boolean isFluid, int topDrop4, int porosityAo, int emit, float skyVis) {
+            boolean isFluid, boolean isFluidInset, int topDrop4, int porosityAo, int emit, float skyVis) {
         int roleMask = isFluid
                 ? (MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID
-                        | MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET)
+                        | (isFluidInset
+                                ? (MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET)
+                                : 0))
                 : MacroCellAggregator.FLAG_TERRAIN_SOLID;
         int dropScore = (topDrop4 << 1) + (isFluid ? 1 : 0);
         int prevFlags = grid.flags[idx];

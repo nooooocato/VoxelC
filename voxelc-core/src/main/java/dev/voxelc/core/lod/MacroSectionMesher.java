@@ -91,7 +91,7 @@ public final class MacroSectionMesher {
 
     @FunctionalInterface
     interface CrossNodeBoundaryOracle {
-        boolean isOuterFluidFaceOccluded(int dir, int x, int y, int z);
+        boolean isOuterFluidFaceOccluded(int dir, int x, int y, int z, int selfDrop4);
     }
 
     static MacroVoxelDownsampler.DownsampledSection emitMacroSectionSoa(
@@ -262,7 +262,7 @@ public final class MacroSectionMesher {
         }
         if (st.snapshot == null) {
             if (selfFluid && dy == 0) {
-                return st.boundaryOracle == null || st.boundaryOracle.isOuterFluidFaceOccluded(dir, x, y, z);
+                return st.boundaryOracle == null || st.boundaryOracle.isOuterFluidFaceOccluded(dir, x, y, z, selfDrop4);
             }
             return false;
         }

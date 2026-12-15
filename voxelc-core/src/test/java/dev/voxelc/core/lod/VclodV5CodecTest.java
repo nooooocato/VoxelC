@@ -705,4 +705,162 @@ final class VclodV5CodecTest {
         assertTrue(sawFloorUp, "Sidecar solidCellMask512 (volFill=0.45) must survive volumetric PorterDuff LOD 2 rollup");
         assertTrue(sawWaterUp, "Sidecar fluidMask512 exposed river must survive volumetric PorterDuff LOD 2 rollup");
     }
+
+    @Test
+    void submergedSidecarWaterOccludesNeighborAndPreservesFluidMaterial() {
+        final int matSand = 15;
+        final int matWater = 195;
+
+        long[] lowerSolid = new long[8];
+        long[] lowerFluid = new long[8];
+        long[] lowerOptMask = new long[8];
+        int[] lowerOptWords = new int[512];
+        int lowerOptIdx = 0;
+        for (int cy = 0; cy < 8; cy++) {
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    long bit = 1L << ((cz << 3) | cx);
+                    lowerSolid[cy] |= bit;
+                    if (cy >= 3) {
+                        lowerFluid[cy] |= bit;
+                        lowerOptMask[cy] |= bit;
+                        lowerOptWords[lowerOptIdx++] = VolumetricSidecar.packCellOpticalWord4B(
+                                14, 14, 14, 14, 0, 0, VolumetricSidecar.ROLE_FLUID);
+                    }
+                }
+            }
+        }
+        byte[] lowerSidecar = VolumetricSidecar.encode(new VolumetricSidecar.SectionSidecar(
+                lowerSolid, lowerFluid, ~0L, ~0L, lowerOptMask, Arrays.copyOf(lowerOptWords, lowerOptIdx), false));
+
+        long[] upperSolid = new long[8];
+        long[] upperFluid = new long[8];
+        long[] upperOptMask = new long[8];
+        int[] upperOptWords = new int[512];
+        int upperOptIdx = 0;
+        for (int cy = 0; cy < 8; cy++) {
+            for (int cz = 0; cz < 8; cz++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    long bit = 1L << ((cz << 3) | cx);
+                    upperSolid[cy] |= bit;
+                    upperFluid[cy] |= bit;
+                    upperOptMask[cy] |= bit;
+                    upperOptWords[upperOptIdx++] = VolumetricSidecar.packCellOpticalWord4B(
+                            14, 14, 14, 14, 0, 0, VolumetricSidecar.ROLE_FLUID);
+                }
+            }
+        }
+        byte[] upperSidecar = VolumetricSidecar.encode(new VolumetricSidecar.SectionSidecar(
+                upperSolid, upperFluid, ~0L, 0L, upperOptMask, Arrays.copyOf(upperOptWords, upperOptIdx), false));
+
+        // sy=2 has grass/sand quads (grass biomeTint=true, non-water -> must NOT pollute fluidMat!).
+        QuadData grassTop = new QuadData(0, 2, 0, 8, 8, QuadDirection.UP, 3, 3, 3, 3, true, matSand, false, 1, false, 0);
+        // sy=3 has exposed water top quads at cy=7 (inter-section side water quads culled at LOD 1).
+        QuadData waterTop = new QuadData(0, 7, 0, 8, 8, QuadDirection.UP, 3, 3, 3, 3, true, matWater, false, 2, false, 9);
+        int[] pal = new int[]{0xFFFFFFFF, 0xFF79C05A, 0xFF3F76E4};
+
+        List<VclodV5Codec.PageNodeEntry> pageKids = new java.util.ArrayList<>();
+        // North (sx=0..3, sz=0..3) and South (sx=0..3, sz=4..7) adjacent ocean columns:
+        for (int sz = 0; sz < 8; sz++) {
+            for (int sx = 0; sx < 4; sx++) {
+                pageKids.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, 2, sz), (byte) 1, (byte) 0, (byte) 0xF0,
+                        SectionVisibilityBuilder.ALL_VISIBLE, (short) 32, (short) 47,
+                        new int[]{grassTop.packWord0(), grassTop.packWord1()}, new int[0], pal, lowerSidecar));
+                pageKids.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, 3, sz), (byte) 1, (byte) 0, (byte) 0xF0,
+                        SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,
+                        new int[]{waterTop.packWord0(), waterTop.packWord1()}, new int[0], pal, upperSidecar));
+            }
+        }
+        // Known dry low column at East (sx=4..7, sy=0, sz=0..3) so North tile's +X (x=15) water wall IS exposed to air!
+        QuadData lowSand = new QuadData(0, 2, 0, 8, 8, QuadDirection.UP, 3, 3, 3, 3, false, matSand, false, 0, false, 0);
+        for (int sz = 0; sz < 4; sz++) {
+            for (int sx = 4; sx < 8; sx++) {
+                pageKids.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, 0, sz), (byte) 1, (byte) 0, (byte) 0xF0,
+                        SectionVisibilityBuilder.ALL_VISIBLE, (short) 0, (short) 15,
+                        new int[]{lowSand.packWord0(), lowSand.packWord1()}, new int[0], pal));
+            }
+        }
+
+        List<VclodV5Codec.PageNodeEntry> lod2 = VclodV5Codec.rollupLodLevel(pageKids, 2);
+        long northKey = PackedNodeKey.fromSection(2, 0, 0, 0);
+        VclodV5Codec.PageNodeEntry northNode = lod2.stream()
+                .filter(n -> n.nodeKey() == northKey)
+                .findFirst()
+                .orElseThrow();
+
+        int spuriousSouthWalls = 0;
+        int spuriousSandWaterWalls = 0;
+        int exposedEastWaterWalls = 0;
+        boolean submergedWaterInsetBug = false;
+        int[] vq = northNode.packedVoxelQuads();
+        for (int i = 0; i + 1 < vq.length; i += 2) {
+            QuadData q = QuadData.unpack(vq[i], vq[i + 1]);
+            if (q.direction() == QuadDirection.SOUTH && q.z() == 15 && q.y() + q.height() > 10) {
+                spuriousSouthWalls++;
+            }
+            if (q.direction() == QuadDirection.EAST && q.x() == 15 && q.y() >= 10) {
+                exposedEastWaterWalls++;
+                if (q.materialId() != matWater) {
+                    spuriousSandWaterWalls++;
+                }
+                if (q.y() <= 11 && q.centerOccluded()) {
+                    submergedWaterInsetBug = true;
+                }
+            }
+        }
+        assertEquals(0, spuriousSouthWalls,
+                "Submerged shared +Z ocean border (z=15) must stay occluded via VolumetricSidecar without water curtains or holes");
+        assertTrue(exposedEastWaterWalls > 0, "Exposed +X coastline water wall must survive against known dry air column");
+        assertEquals(0, spuriousSandWaterWalls,
+                "Submerged sidecar ROLE_FLUID cells must use resolved fluid material, never childFallbackMat sand");
+        assertFalse(submergedWaterInsetBug,
+                "Submerged sy=2 cy=7 water cells beneath sy=3 water must not inherit exposed FLAG_FLUID_INSET");
+
+        // Top-drop fluid step test (cliffRims yaw35): full-height fluid (drop4=0, wY=64m) adjacent to
+        // dropped ocean surface (drop4=9 -> 63m) must emit its -Z step wall while matching 63m<->63m stays culled.
+        QuadData fullWaterTop = new QuadData(0, 7, 0, 8, 8, QuadDirection.UP, 3, 3, 3, 3, true, matWater, false, 2, false, 0);
+        List<VclodV5Codec.PageNodeEntry> stepKids = new java.util.ArrayList<>();
+        for (int sz = 0; sz < 4; sz++) {
+            for (int sx = 0; sx < 4; sx++) {
+                stepKids.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, 3, sz), (byte) 1, (byte) 0, (byte) 0xF0,
+                        SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,
+                        new int[]{waterTop.packWord0(), waterTop.packWord1()}, new int[0], pal, upperSidecar));
+            }
+        }
+        for (int sz = 4; sz < 8; sz++) {
+            for (int sx = 0; sx < 4; sx++) {
+                QuadData topQ = (sz == 4 && sx == 1) ? fullWaterTop : waterTop;
+                stepKids.add(new VclodV5Codec.PageNodeEntry(
+                        PackedNodeKey.fromSection(0, sx, 3, sz), (byte) 1, (byte) 0, (byte) 0xF0,
+                        SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,
+                        new int[]{topQ.packWord0(), topQ.packWord1()}, new int[0], pal, upperSidecar));
+            }
+        }
+        List<VclodV5Codec.PageNodeEntry> stepLod2 = VclodV5Codec.rollupLodLevel(stepKids, 2);
+        long southStepKey = PackedNodeKey.fromSection(2, 0, 0, 4);
+        VclodV5Codec.PageNodeEntry southStepNode = stepLod2.stream()
+                .filter(n -> n.nodeKey() == southStepKey)
+                .findFirst()
+                .orElseThrow();
+        int stepNorthWallsOnFullTop = 0;
+        int spuriousNorthWallsOnDroppedTop = 0;
+        for (int i = 0; i + 1 < southStepNode.packedVoxelQuads().length; i += 2) {
+            QuadData q = QuadData.unpack(southStepNode.packedVoxelQuads()[i], southStepNode.packedVoxelQuads()[i + 1]);
+            if (q.direction() == QuadDirection.NORTH && q.z() == 0 && q.y() == 15) {
+                if (q.x() >= 4 && q.x() < 8) {
+                    stepNorthWallsOnFullTop++;
+                } else {
+                    spuriousNorthWallsOnDroppedTop++;
+                }
+            }
+        }
+        assertTrue(stepNorthWallsOnFullTop > 0,
+                "Full-height fluid cell (drop4=0, 64m) adjacent to dropped sea surface (63m) must emit -Z step wall");
+        assertEquals(0, spuriousNorthWallsOnDroppedTop,
+                "Matching dropped sea surface across boundary (63m<->63m) must stay occluded");
+    }
 }

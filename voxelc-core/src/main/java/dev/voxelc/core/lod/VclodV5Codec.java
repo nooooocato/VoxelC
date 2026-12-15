@@ -1899,6 +1899,10 @@ public final class VclodV5Codec {
             childFluidMat = groupFluidFallbackMat;
         }
         int childWaterArgb = findFluidArgbInNode(child, childFluidMat);
+        boolean downscaleFine1mTo8 = (gridDim == 8 && child.fine1m());
+        int defaultFluidTopDrop4 = (gridDim == 8)
+                ? findDefaultExposedFluidTopDrop4(child, childFluidMat, downscaleFine1mTo8)
+                : 0;
         boolean hasSidecar = child.volumetricSidecar().length > 0 && VolumetricSidecar.decodeInto(
                 child.volumetricSidecar(), scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords);
         boolean hasExactGrid16 = gridDim == 16 && hasSidecar
@@ -1906,7 +1910,9 @@ public final class VclodV5Codec {
                         child.volumetricSidecar(), scratch.scSolid4096, scratch.scFluid4096);
 
         if (gridDim == 8 && hasSidecar) {
-            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, childWaterArgb, topNeighborBottomMask64, scratch);
+            stampSidecarIntoGrid(
+                    grid, gridDim, childFallbackMat, childFluidMat, childWaterArgb,
+                    defaultFluidTopDrop4, topNeighborBottomMask64, scratch);
         } else if (hasExactGrid16) {
             stampExactGrid16IntoGrid(grid, childFallbackMat, childFluidMat, childWaterArgb, scratch);
         }
@@ -1939,7 +1945,6 @@ public final class VclodV5Codec {
             }
         }
 
-        boolean downscaleFine1mTo8 = (gridDim == 8 && child.fine1m());
         for (int q = 0; q + 1 < vq.length; q += 2) {
             int w0 = vq[q];
             int w1 = vq[q + 1];
@@ -1997,8 +2002,37 @@ public final class VclodV5Codec {
             }
         }
         if (gridDim == 16 && hasSidecar && !hasExactGrid16) {
-            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, childWaterArgb, 0L, scratch);
+            stampSidecarIntoGrid(grid, gridDim, childFallbackMat, childFluidMat, childWaterArgb, 0, 0L, scratch);
         }
+    }
+
+    private static int findDefaultExposedFluidTopDrop4(
+            PageNodeEntry child, int childFluidMat, boolean downscaleFine1mTo8) {
+        if (child == null) {
+            return 0;
+        }
+        int[] vq = child.packedVoxelQuads();
+        for (int q = 0; q + 1 < vq.length; q += 2) {
+            int w0 = vq[q];
+            int w1 = vq[q + 1];
+            int dir = (w0 >>> 20) & 0x7;
+            if (dir != 2) {
+                continue;
+            }
+            boolean isFluidQuad = (w1 & QuadData.FLAG_MACRO_FLUID_INSET) != 0
+                    || (childFluidMat > 0 && (w1 & 0xFFFF) == childFluidMat);
+            if (!isFluidQuad) {
+                continue;
+            }
+            int topDrop4 = (w1 >>> QuadData.TOP_DROP4_SHIFT) & QuadData.TOP_DROP4_MASK;
+            if (!downscaleFine1mTo8) {
+                return topDrop4;
+            }
+            int cy0 = (w0 >>> 4) & 0xF;
+            int lowerHalfOffset = ((cy0 & 1) == 0) ? 8 : 0;
+            return Math.min(15, lowerHalfOffset + (topDrop4 >>> 1));
+        }
+        return 0;
     }
 
     private static void stampExactGrid16IntoGrid(
@@ -2100,12 +2134,13 @@ public final class VclodV5Codec {
                 || !VolumetricSidecar.decodeInto(sidecarBytes, scratch.scSolid, scratch.scFluid, scratch.scOptMask, scratch.scOptWords)) {
             return;
         }
-        stampSidecarIntoGrid(grid, grid.cellsPerAxis, fallbackMat, fallbackMat, waterArgb, 0L, scratch);
+        stampSidecarIntoGrid(grid, grid.cellsPerAxis, fallbackMat, fallbackMat, waterArgb, 0, 0L, scratch);
     }
 
     private static void stampSidecarIntoGrid(
             MacroCellAggregator.MacroCellGridSoa grid, int gridDim, int fallbackMat,
-            int fluidFallbackMat, int waterArgb, long topNeighborBottomMask64, RollupScratch scratch) {
+            int fluidFallbackMat, int waterArgb, int defaultFluidTopDrop4,
+            long topNeighborBottomMask64, RollupScratch scratch) {
         long[] solid8 = scratch.scSolid;
         long[] fluid8 = scratch.scFluid;
         long[] opt8 = scratch.scOptMask;
@@ -2161,9 +2196,10 @@ public final class VclodV5Codec {
                     int cluster = emit >= MacroVoxelDownsampler.NIGHT_HALO_EMISSION_THRESHOLD ? 1 : 0;
                     if (gridDim == 8) {
                         int idx = grid.index(cx, cy, cz);
+                        int sidecarDrop4 = (fluidCell && exposedWater) ? defaultFluidTopDrop4 : 0;
                         grid.setUniformMats(idx, cellMat, cellMat, tint6);
-                        grid.setCellMetrics(idx, flags, argb, argb, argb, fluidCell ? 0 : 3, emit, effHalo, cluster, 0,
-                                exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
+                        grid.setCellMetrics(idx, flags, argb, argb, argb, fluidCell ? 0 : 3, emit, effHalo, cluster,
+                                sidecarDrop4, exposedWater ? 15 : 0, Math.max(fill, Math.max(ax, Math.max(ay, az))),
                                 sv, fluidCell ? 0.74f : 0f, fluidCell ? 0.72f : 0f, ax, ay, az, fill, sigma);
                         scratch.fromSidecar[idx] = true;
                     } else {

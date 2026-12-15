@@ -1131,5 +1131,18 @@ final class VclodV5CodecTest {
         double waterTopY = 64.0 - QuadData.macroTopDropMeters(4, false, lod4Grid.topDrop4(rolledIdx), true);
         assertEquals(62.888, waterTopY, 1e-3,
                 "Rolled LOD 4 shoreline water must stay at 62.888m without borrowing +1.0m from adjacent shore bank");
+
+        // Case C: fine1m ocean section with sidecar water at cy=7 where one 2m cell lacks a dir==2 quad
+        // must inherit the fine1m water surface drop4 (62.888m) instead of stamping default topDrop4=0 (63.888m).
+        QuadData partialFineWaterTop = new QuadData(
+                0, 14, 0, 14, 16, QuadDirection.UP, 1, 1, 1, 1, true, 40, true, 2, false, 0);
+        VclodV5Codec.PageNodeEntry fineOceanWithSidecar = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.fromSection(0, 0, 3, 0), (byte) 1, (byte) 0, (byte) 0xF0,
+                SectionVisibilityBuilder.ALL_VISIBLE, (short) 48, (short) 63,
+                new int[]{partialFineWaterTop.packWord0(), partialFineWaterTop.packWord1()},
+                new int[0], pal, sidecar, true);
+        VclodV5Codec.PageNodeEntry fineOceanLod2 = VclodV5Codec.rollupLodLevel(List.of(fineOceanWithSidecar), 2).getFirst();
+        assertEquals(62.8879f, maxUpWorldY(fineOceanLod2, 2), 1e-3f,
+                "fine1m ocean sidecar cells without dir==2 quads must inherit fine1m water topDrop4 (62.888m), not 63.888m");
     }
 }

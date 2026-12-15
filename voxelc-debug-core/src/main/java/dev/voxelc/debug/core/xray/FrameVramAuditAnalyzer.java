@@ -779,18 +779,24 @@ public final class FrameVramAuditAnalyzer {
     private static boolean isMacroHorizonSilhouetteWindow(
             byte[] pixelClass, boolean[] exteriorSky, int w, int h,
             int minX, int minY, int maxX, int maxY, int perimLod0, int perimMacro) {
+        int linScale = Math.max(1, (int) Math.round(h / 720.0));
+        int maxBoxPx = 16 * linScale;
         if (perimLod0 > 0 || perimMacro <= 0 || minY >= (h / 2)
-                || (maxX - minX + 1) > 16 || (maxY - minY + 1) > 16) {
+                || (maxX - minX + 1) > maxBoxPx || (maxY - minY + 1) > maxBoxPx) {
             return false;
         }
+        int upMacro = 24 * linScale;
+        int upScan = 40 * linScale;
         for (int x = minX; x <= maxX; x++) {
-            if (reachesExteriorInDirection(pixelClass, exteriorSky, w, h, x, minY, 0, -1, 24, 40)) {
+            if (reachesExteriorInDirection(pixelClass, exteriorSky, w, h, x, minY, 0, -1, upMacro, upScan)) {
                 return true;
             }
         }
+        int sideMacro = 12 * linScale;
+        int sideScan = 32 * linScale;
         for (int y = minY; y <= maxY; y++) {
-            if (reachesExteriorInDirection(pixelClass, exteriorSky, w, h, minX, y, -1, 0, 12, 32)
-                    || reachesExteriorInDirection(pixelClass, exteriorSky, w, h, maxX, y, 1, 0, 12, 32)) {
+            if (reachesExteriorInDirection(pixelClass, exteriorSky, w, h, minX, y, -1, 0, sideMacro, sideScan)
+                    || reachesExteriorInDirection(pixelClass, exteriorSky, w, h, maxX, y, 1, 0, sideMacro, sideScan)) {
                 return true;
             }
         }

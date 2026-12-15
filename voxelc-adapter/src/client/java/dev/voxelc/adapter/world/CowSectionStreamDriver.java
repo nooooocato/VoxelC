@@ -104,6 +104,7 @@ public final class CowSectionStreamDriver {
     private volatile VclodRegionDiskCache vclodDiskCache;
     private volatile ResidentSectionPredicate residentSectionPredicate;
     private final Set<Long> unlitLoadedColumns = ConcurrentHashMap.newKeySet();
+    private final Set<Long> inFlightArchiveColumns = ConcurrentHashMap.newKeySet();
     private final ColumnEmptyMaskTable l0EmptyMaskTable = new ColumnEmptyMaskTable();
     private static final ThreadLocal<SectionVisualIR> ARCHIVE_IR_SCRATCH =
             ThreadLocal.withInitial(SectionVisualIR::new);
@@ -375,6 +376,7 @@ public final class CowSectionStreamDriver {
     public void onWorldReset() {
         initialWorldSeeded = false;
         unlitLoadedColumns.clear();
+        inFlightArchiveColumns.clear();
         l0EmptyMaskTable.clear();
         scheduler.onWorldReset();
     }
@@ -606,8 +608,11 @@ public final class CowSectionStreamDriver {
                     int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                     if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else if (editOrBiome && diskCache.hasLoadedColumnLod1Data(sx, sz)
-                            && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
+                    } else if (!diskCache.hasLoadedColumnLod1Data(sx, sz)) {
+                        // Outer corner of Vanilla's live RD square (dist > R_0): L0 is skipped while
+                        // NestedMonotoneResidencyController already desires L1 — archive column-atomically ONCE.
+                        archiveColumnAtomicIfMissing(level, centerChunk, coordinator, assetContext, diskCache);
+                    } else if (editOrBiome && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
                         CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
                                 level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
                         if (snapLod1 != null) {
@@ -874,6 +879,22 @@ public final class CowSectionStreamDriver {
     }
 
     /**
+     * Deduplicated column-atomic {@code LOD 1} archive entrypoint shared across unload, pre-teleport
+     * view-center shift, retention eviction, and outer-RD corner ({@code targetLod > 0}) columns.
+     *
+     * @return {@code true} if a new column-atomic archive job was scheduled
+     */
+    public boolean archiveColumnAtomicIfMissing(
+            ClientLevel level,
+            LevelChunk chunk,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache) {
+        return archiveColumnAtomicInternal(
+                level, chunk, coordinator, assetContext, diskCache, inFlightArchiveColumns);
+    }
+
+    /**
      * Archives an unloading live chunk column atomically via {@link VclodRegionDiskCache#putColumnAtomic}
      * (replacing legacy {@code LiveChunkUnloadRescuer} with column-atomic tombstones that guarantee
      * zero {@code verticalStrataBreak}).
@@ -884,8 +905,18 @@ public final class CowSectionStreamDriver {
             TerrainCoordinator coordinator,
             ResourcePackAssetContext assetContext,
             VclodRegionDiskCache diskCache) {
+        archiveColumnAtomicInternal(level, chunk, coordinator, assetContext, diskCache, null);
+    }
+
+    private static boolean archiveColumnAtomicInternal(
+            ClientLevel level,
+            LevelChunk chunk,
+            TerrainCoordinator coordinator,
+            ResourcePackAssetContext assetContext,
+            VclodRegionDiskCache diskCache,
+            Set<Long> inFlightColumns) {
         if (level == null || chunk == null || coordinator == null || assetContext == null || diskCache == null) {
-            return;
+            return false;
         }
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
@@ -893,19 +924,23 @@ public final class CowSectionStreamDriver {
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
         if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
             diskCache.requestAsyncLod1RegionLoad(rx, rz);
-            return;
+            return false;
         }
         if (diskCache.hasLoadedColumnLod1Data(cx, cz)) {
-            return;
+            return false;
         }
         if (!isColumnLightReady(level, cx, cz) || isColumnSkyAboveZero(level, cx, cz)) {
-            return;
+            return false;
         }
-        boolean hasSkyLight = level.dimensionType().hasSkyLight();
         BlockStateDescriptorTable descriptors = assetContext.blockStateDescriptors();
         if (descriptors == null) {
-            return;
+            return false;
         }
+        long colKey = PackedNodeKey.columnKey(0, cx, cz);
+        if (inFlightColumns != null && !inFlightColumns.add(colKey)) {
+            return false;
+        }
+        boolean hasSkyLight = level.dimensionType().hasSkyLight();
         LevelChunkSection[] sections = chunk.getSections();
         int levelMinSecY = level.getMinSectionY();
         int levelMaxSecY = levelMinSecY + Math.max(0, sections.length - 1);
@@ -937,11 +972,18 @@ public final class CowSectionStreamDriver {
         }
         final int finalSnapCount = snapCount;
         Runnable releaseAll = () -> {
+            if (inFlightColumns != null) {
+                inFlightColumns.remove(colKey);
+            }
             for (int i = 0; i < retainedSnaps.size(); i++) {
                 retainedSnaps.get(i).release();
             }
         };
-        coordinator.trySubmitCodecTask(
+        if (finalSnapCount == 0) {
+            releaseAll.run();
+            return false;
+        }
+        return coordinator.trySubmitCodecTask(
                 epoch,
                 () -> {
                     try {

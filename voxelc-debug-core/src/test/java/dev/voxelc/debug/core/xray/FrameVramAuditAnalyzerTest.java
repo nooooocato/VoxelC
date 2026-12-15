@@ -556,6 +556,65 @@ final class FrameVramAuditAnalyzerTest {
         assertEquals(41, report.pinholeSkyPixelCount());
     }
 
+    @Test
+    void excludes1440pFrontierMacroCanopySilhouetteWindowWhileFlaggingTrueInteriorHole() {
+        int w = 1280, h = 1440;
+        int slotCap = 4;
+        ByteBuffer uFrame = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        uFrame.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, slotCap);
+        ByteBuffer secOrder = ByteBuffer.allocate(slotCap * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < slotCap; i++) secOrder.putInt(i * 4, i);
+        byte[] occluded = new byte[8];
+        ByteBuffer metas = ByteBuffer.allocate(slotCap * SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(metas, 1, 13, 5, 43, 4, 1, SectionMetaLayout.FLAG_ACTIVE, 0xFF);
+        byte[] opaque = new byte[w * h * 4];
+        byte[] trans = new byte[w * h * 4];
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+
+        // Simulate 1440p vertical scale (linScale = 2):
+        // - Open exterior frontier sky on top (screenY < 540) and right (x >= 180).
+        // - Macro terrain below screenY = 540 for x < 180.
+        // - Overhead macro jungle canopy (x=130..179, screenY=500..539) trapping a 20x14 (280px) sky pocket
+        //   at x=140..159, screenY=526..539 separated from open sky above by 26px of macro canopy (<= 48px at 1440p).
+        // - True interior macro hole (20x14 = 280px) deep inside terrain at x=40..59, screenY=820..833 (must STILL fail!).
+        for (int screenY = 0; screenY < h; screenY++) {
+            int gpuY = h - 1 - screenY;
+            for (int x = 0; x < w; x++) {
+                boolean isMacro = (screenY >= 540 && x < 180)
+                        || (screenY >= 500 && screenY < 540 && x >= 130 && x < 180);
+                if (x >= 140 && x <= 159 && screenY >= 526 && screenY <= 539) {
+                    isMacro = false; // 280px frontier canopy silhouette pocket
+                }
+                if (x >= 40 && x <= 59 && screenY >= 820 && screenY <= 833) {
+                    isMacro = false; // 280px true interior terrain hole
+                }
+                if (isMacro) {
+                    long payload = PrimId.packStaticVoxel40(1, 1);
+                    vb.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE, VisBuffer64.pack(0.5f, payload));
+                    int cOff = (gpuY * w + x) * 4;
+                    opaque[cOff] = 80; opaque[cOff + 1] = 120; opaque[cOff + 2] = 80; opaque[cOff + 3] = (byte) 255;
+                    trans[cOff] = 80; trans[cOff + 1] = 120; trans[cOff + 2] = 80; trans[cOff + 3] = (byte) 255;
+                }
+            }
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "frontier_canopy_1440p_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_BLIT_OPAQUE, opaque, CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null,
+                Map.of(EngineGraphResource.OCCLUDED_LIST, occluded), Map.of(),
+                null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame.array(),
+                        FrameVramAuditAnalyzer.SLICE_SECTION_ORDER, secOrder.array(),
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas.array()));
+        FrameVramAuditAnalyzer.AuditReport report = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 0.5, 132.0, 450.5, 12, 192.0, slotCap, List.of()));
+        assertEquals(280, report.interiorSkyHolePixelCount(),
+                "Only the deep interior terrain hole must fail; 1440p frontier macro canopy pocket must be pinhole");
+        assertEquals(280, report.pinholeSkyPixelCount());
+    }
+
     private static void writeMeta(
             ByteBuffer mb, int slot, int sx, int sy, int sz, int voxelQuads,
             int lod, int flags, int uniformLightByte) {

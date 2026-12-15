@@ -16,6 +16,7 @@ import dev.voxelc.adapter.storage.Lz4BlockCompressor;
 import dev.voxelc.lod.storage.VclodRegionDiskCache;
 import dev.voxelc.adapter.texture.TierATextureCoordinator;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
+import dev.voxelc.adapter.world.LiveColumnArchivePolicy;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.TerrainCoordinator;
@@ -238,7 +239,7 @@ public final class ClientFramePipeline implements AutoCloseable {
         });
         this.gpuSession.setStreamingOutcomeListeners(
                 this.streamDriver::onSectionUploadOutcome,
-                this.streamDriver::onArenaSectionEvicted);
+                this::onArenaSectionEvicted);
     }
 
     /** Creates an on-disk shader compiler factory and cache for production live startup. */
@@ -321,7 +322,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 horizonPoolUtil,
                 dirtyCount,
                 pressureEvictedCount,
-                gpuSession.isHorizonSettling());
+                gpuSession.isHorizonSettling() || terrainCoordinator.queuedCodecTaskCount() > 0);
     }
 
     static boolean isHorizonNearPending(
@@ -1115,6 +1116,27 @@ public final class ClientFramePipeline implements AutoCloseable {
         LOGGER.debug("VoxelC chunk unloaded: ({}, {}).", chunkX, chunkZ);
     }
 
+    private void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
+        streamDriver.onArenaSectionEvicted(sx, sy, sz, reason);
+        boolean horizonEnabled = controller.viewMode().isEnabled()
+                && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
+        int activeMaxLod = gpuSession.lodPolicyTable().clampActiveLod(
+                controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
+        if (vclodDiskCache == null || !LiveColumnArchivePolicy.shouldArchiveRetentionEvictedColumn(
+                horizonEnabled, activeMaxLod, reason, vclodDiskCache.hasLoadedColumnLod1Data(sx, sz))) {
+            return;
+        }
+        Minecraft mc = safeMinecraft();
+        if (mc == null || mc.level == null) {
+            return;
+        }
+        LevelChunk chunk = mc.level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
+        if (chunk != null) {
+            streamDriver.archiveColumnAtomicIfMissing(
+                    mc.level, chunk, terrainCoordinator, assetContext, vclodDiskCache);
+        }
+    }
+
     /** Transitions an unloading live chunk into the single-owner radial quadtree horizon or delegates to {@code hardEvictor}. */
     public void onLiveChunkUnloading(
             ClientLevel level, LevelChunk chunk, HardColumnEvictor hardEvictor) {
@@ -1127,28 +1149,19 @@ public final class ClientFramePipeline implements AutoCloseable {
             controller.streamingFreezeState().recordDeferredUnload(cx, cz);
             return;
         }
-        Minecraft mc = safeMinecraft();
-        RenderpearlCameraExtractor.CapturedCameraFrame cam = frameContext.cameraFrame();
-        double camX = (mc != null && mc.player != null) ? mc.player.getX()
-                : (cam != null ? cam.camPosX() : (cx * 16.0));
-        double camZ = (mc != null && mc.player != null) ? mc.player.getZ()
-                : (cam != null ? cam.camPosZ() : (cz * 16.0));
         boolean horizonEnabled = controller.viewMode().isEnabled()
                 && !FrameContext.isDiffCompareActive(controller.viewMode(), controller.config());
         int activeMaxLod = gpuSession.lodPolicyTable().clampActiveLod(
                 controller.config().getInt(ConfigKey.CLIPMAP_MAX_LOD));
-        int maxHorizonDist = LodParameterSolver.effectiveHorizonDistanceChunks(controller.config());
-        int chebXz = Math.max(
-                Math.abs(cx - Math.floorDiv((int) Math.floor(camX), 16)),
-                Math.abs(cz - Math.floorDiv((int) Math.floor(camZ), 16)));
-        if (!horizonEnabled || vclodDiskCache == null || activeMaxLod <= 0 || chebXz > maxHorizonDist + 2) {
+        if (vclodDiskCache == null
+                || !LiveColumnArchivePolicy.shouldArchiveUnloadingColumn(horizonEnabled, activeMaxLod)) {
             hardEvictor.evict(cx, cz);
             residentSections = gpuSession.residentSections();
             return;
         }
         terrainCoordinator.onChunkUnload(cx, cz);
         sectionCompileHooks.onChunkColumnUnload(cx, cz);
-        CowSectionStreamDriver.archiveUnloadingColumnAtomic(
+        streamDriver.archiveColumnAtomicIfMissing(
                 level, chunk, terrainCoordinator, assetContext, vclodDiskCache);
         streamDriver.onChunkUnload(cx, cz);
         // 1C ResidencyTier isolation: evictChunkColumn evicts strictly L0_LIVE slots without touching L1.

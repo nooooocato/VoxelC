@@ -133,7 +133,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private void attachArenaEvictionListener(VmaRegionArena targetArena) {
         targetArena.setDetailedEvictionListener((sx, sy, sz, evictedLod, reason) -> {
             ArenaEvictionListener listener = arenaEvictionListener;
-            if (listener != null) {
+            if (listener != null && evictedLod == 0) {
                 listener.onArenaSectionEvicted(sx, sy, sz, reason);
             }
         });

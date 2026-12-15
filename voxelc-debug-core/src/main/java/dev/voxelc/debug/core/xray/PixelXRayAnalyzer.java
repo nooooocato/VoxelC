@@ -118,13 +118,15 @@ public final class PixelXRayAnalyzer {
 
         GpuScreenHomographyMath.PlaneBasis basis = GpuScreenHomographyMath.buildPlaneBasis(q.direction());
         int sectionLod = SectionMetaLayout.unpackLod(meta.lodAndFlags());
-        float lodScale = (float) (1 << sectionLod);
+        boolean fine1mCells = SectionMetaLayout.isFine1mCells(meta.lodAndFlags());
+        int cellShift = fine1mCells ? 0 : sectionLod;
+        float lodScale = (float) (1 << cellShift);
         float secOx = (meta.secX() - snap.camSecX()) * 16.0f - snap.camFracX();
         float secOy = (meta.secY() - snap.camSecY()) * 16.0f - snap.camFracY();
         float secOz = (meta.secZ() - snap.camSecZ()) * 16.0f - snap.camFracZ();
 
-        float dropMeters = sectionLod > 0
-                ? ((q.topDrop4() & 0x7) + ((q.topDrop4() & 0x8) != 0 ? 0.125f : 0.0f))
+        float dropMeters = (sectionLod > 0 && !fine1mCells)
+                ? (q.topDrop4() * lodScale * 0.0625f)
                 : 0.0f;
         float qox = secOx + (q.x() + basis.ox()) * lodScale;
         float qoy = secOy + (q.y() + basis.oy()) * lodScale
@@ -169,9 +171,9 @@ public final class PixelXRayAnalyzer {
         int localVoxX = (int) (q.x() + basis.ux() * cellU + basis.vx() * cellV);
         int localVoxY = (int) (q.y() + basis.uy() * cellU + basis.vy() * cellV);
         int localVoxZ = (int) (q.z() + basis.uz() * cellU + basis.vz() * cellV);
-        int worldVoxX = meta.secX() * 16 + (localVoxX << sectionLod);
-        int worldVoxY = meta.secY() * 16 + (localVoxY << sectionLod);
-        int worldVoxZ = meta.secZ() * 16 + (localVoxZ << sectionLod);
+        int worldVoxX = meta.secX() * 16 + (localVoxX << cellShift);
+        int worldVoxY = meta.secY() * 16 + (localVoxY << cellShift);
+        int worldVoxZ = meta.secZ() * 16 + (localVoxZ << cellShift);
 
         MaterialEntryLayout.MaterialEntry mat = snap.material(q.materialId());
         int varIdx = mat != null

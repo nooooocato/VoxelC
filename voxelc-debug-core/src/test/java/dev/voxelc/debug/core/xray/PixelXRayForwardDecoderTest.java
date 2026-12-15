@@ -266,5 +266,26 @@ final class PixelXRayForwardDecoderTest {
         assertEquals(7, r2.blockLight(), "Stream 2 packedLight[7:0] must decode blockLight");
         assertEquals(13, r2.skyLight(), "Stream 2 packedLight[15:8] must decode skyLight");
         assertEquals(-2.0, r2.worldZ(), 1e-3);
+
+        // LOD 1 fine1m section must decode at 1m cell scale instead of 2m (even though sectionLod == 1)
+        long finePrim = PrimId.packStaticVoxel40(ownerSlot, 0);
+        float fineRevZ = 0.05f / 4.0f;
+        long fineVis = VisBuffer64.pack(fineRevZ, finePrim);
+        QuadData fineQuad = new QuadData(
+                10, 10, 10, 1, 1, QuadDirection.SOUTH,
+                3, 3, 3, 3, false, 42, false, 0);
+        int fineFlags = SectionMetaLayout.packLodAndFlags(1, true, false, false, false, false, 0, true);
+        PixelXRaySnapshot fineSnap = new PixelXRaySnapshot.Builder(width, height, vp)
+                .cameraSection(0, 0, 0).cameraFrac(10.5f, 10.5f, 15.0f)
+                .visCenterOnly(fineVis)
+                .sectionMeta(ownerSlot, new PixelXRaySnapshot.SectionMetaInfo(
+                        0, 0, 0, 0, 1, 0, 0, fineFlags, 0xFFFFFFFF, 0xF0))
+                .voxelQuad(ownerSlot, 0, fineQuad)
+                .material(42, mat)
+                .build();
+        PixelXRayReport fineReport = PixelXRayAnalyzer.analyze(fineSnap, 640, 360, width, height);
+        assertTrue(fineReport.ok(), fineReport.error());
+        assertEquals(1, fineReport.lodProbe().clipmapLod());
+        assertEquals(10.5, fineReport.worldY(), 0.25, "fine1m section must scale local q.y()=10 by 1.0m, not 2.0m");
     }
 }

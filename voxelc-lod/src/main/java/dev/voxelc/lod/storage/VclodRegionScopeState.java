@@ -1,16 +1,16 @@
 package dev.voxelc.lod.storage;
 
+import dev.voxelc.lod.PrimitiveLongObjectMap;
 import dev.voxelc.lod.PyramidPageRecord;
-
 import dev.voxelc.lod.VclodCodec;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Unified per-world-scope state container holding the {@link ConcurrentHashMap} of
- * {@link PyramidPageRecord} control blocks (one per {@code 256 m} page) plus the pre-packed
- * {@code LOD 2..4} super-node payload cache.
+ * Unified per-world-scope state container holding the lock-free primitive {@link PrimitiveLongObjectMap}
+ * of {@link PyramidPageRecord} control blocks (one per {@code 256 m} page) plus the pre-packed
+ * {@code LOD 2..4} super-node payload cache (zero {@link Long} autoboxing on Render-Thread reads).
  */
 final class VclodRegionScopeState {
 
@@ -20,10 +20,10 @@ final class VclodRegionScopeState {
     volatile VclodCodec.MaterialKeyLookup keyLookup;
     volatile VclodCodec.MaterialIdResolver idResolver;
     volatile VclodPyramidDiskStore pyramidStore;
-    final ConcurrentHashMap<Long, PyramidPageRecord> pages = new ConcurrentHashMap<>();
+    final PrimitiveLongObjectMap<PyramidPageRecord> pages = new PrimitiveLongObjectMap<>();
     final ConcurrentHashMap<Long, PyramidPageRecord> dirtyPages = new ConcurrentHashMap<>();
-    final ConcurrentHashMap<Long, VclodSuperNodePageCache.CachedSuperNodePage> superNodePages =
-            new ConcurrentHashMap<>();
+    final PrimitiveLongObjectMap<VclodSuperNodePageCache.CachedSuperNodePage> superNodePages =
+            new PrimitiveLongObjectMap<>();
     final Set<Long> superNodeLoadsInFlight = ConcurrentHashMap.newKeySet();
 
     VclodRegionScopeState(
@@ -46,6 +46,10 @@ final class VclodRegionScopeState {
 
     PyramidPageRecord getOrCreatePage(int pageX, int pageZ) {
         long pageKey = VclodRegionDiskCache.packRegionKey(pageX, pageZ);
+        PyramidPageRecord existing = pages.get(pageKey);
+        if (existing != null) {
+            return existing;
+        }
         return pages.computeIfAbsent(pageKey, k -> new PyramidPageRecord(pageX, pageZ, k));
     }
 

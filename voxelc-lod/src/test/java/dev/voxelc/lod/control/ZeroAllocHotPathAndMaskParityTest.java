@@ -1,0 +1,193 @@
+package dev.voxelc.lod.control;
+
+import com.sun.management.ThreadMXBean;
+import dev.voxelc.lod.PrimitiveLongObjectMap;
+import dev.voxelc.lod.VclodCodec;
+import dev.voxelc.lod.VclodV5Codec;
+import dev.voxelc.lod.storage.VclodRegionDiskCache;
+import dev.voxelc.schema.layout.PackedNodeKey;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Verifies zero-allocation hot-path lookups ({@link PrimitiveLongObjectMap},
+ * {@link PrimitiveLongHashSet}, {@link PrimitiveLongLongMap}, {@link VclodRegionDiskCache#findSectionInRam})
+ * and exact parity of {@link ClipDerivedChildBuilder#computeSubCellMask64}.
+ */
+final class ZeroAllocHotPathAndMaskParityTest {
+
+    @Test
+    void primitiveCollectionsHandleSentinelZeroAndDeletionsCorrectly() {
+        PrimitiveLongObjectMap<String> objMap = new PrimitiveLongObjectMap<>();
+        assertNull(objMap.get(0L));
+        assertNull(objMap.get(Long.MIN_VALUE));
+        objMap.put(Long.MIN_VALUE, "sentinel");
+        objMap.put(0L, "zero");
+        for (int i = 1; i <= 64; i++) {
+            objMap.put(i * 17L, "v" + i);
+        }
+        assertEquals("sentinel", objMap.get(Long.MIN_VALUE));
+        assertEquals("zero", objMap.get(0L));
+        assertEquals("v32", objMap.get(32 * 17L));
+        assertEquals(66, objMap.size());
+        assertEquals("sentinel", objMap.remove(Long.MIN_VALUE));
+        assertNull(objMap.get(Long.MIN_VALUE));
+        assertEquals(65, objMap.size());
+
+        PrimitiveLongHashSet set = new PrimitiveLongHashSet(4);
+        assertTrue(set.add(Long.MIN_VALUE));
+        assertFalse(set.add(Long.MIN_VALUE));
+        assertTrue(set.add(0L));
+        for (long k = 1; k <= 50; k++) {
+            assertTrue(set.add(k * 31L));
+        }
+        assertTrue(set.contains(Long.MIN_VALUE));
+        assertTrue(set.contains(0L));
+        assertTrue(set.remove(Long.MIN_VALUE));
+        assertFalse(set.contains(Long.MIN_VALUE));
+        for (long k = 1; k <= 25; k++) {
+            assertTrue(set.remove(k * 31L));
+        }
+        for (long k = 26; k <= 50; k++) {
+            assertTrue(set.contains(k * 31L));
+        }
+        assertEquals(26, set.size());
+
+        PrimitiveLongLongMap map = new PrimitiveLongLongMap(4);
+        map.put(Long.MIN_VALUE, 5L);
+        map.put(0L, 10L);
+        for (long k = 1; k <= 30; k++) {
+            map.put(k * 13L, k);
+        }
+        int drained = map.removeValuesAtMost(10L);
+        assertEquals(12, drained);
+        assertFalse(map.containsKey(Long.MIN_VALUE));
+        assertFalse(map.containsKey(0L));
+        assertFalse(map.containsKey(10 * 13L));
+        assertTrue(map.containsKey(11 * 13L));
+        assertEquals(20, map.size());
+    }
+
+    @Test
+    void subCellMask64MatchesExactQuadScanAcrossLod2AndLod4Parents() {
+        // Build synthetic quads covering several cells across all 6 directions.
+        int[] quads = {
+                packW0(0, 2, 0, 3, 2, 2), 0x0000_0001, // UP at y=2, x=[0..2], z=[0..1]
+                packW0(12, 8, 12, 4, 4, 2), 0x0000_0002, // UP at y=8, x=[12..15], z=[12..15]
+                packW0(5, 4, 6, 3, 3, 0), 0x0000_0003, // EAST at x=5, z=[6..8], y=[4..6]
+                packW0(9, 1, 10, 4, 3, 4), 0x0000_0004 // SOUTH at z=10, x=[9..12], y=[1..3]
+        };
+
+        long l2Key = PackedNodeKey.pack(2, 1, 2, 0);
+        VclodV5Codec.PageNodeEntry l2Entry = new VclodV5Codec.PageNodeEntry(
+                l2Key, (byte) 2, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                (short) 0, (short) 63, quads, new int[0], new int[]{0xFFFF_FFFF},
+                new byte[0], false);
+        long l2Mask = ClipDerivedChildBuilder.computeSubCellMask64(l2Entry);
+        int ox2 = PackedNodeKey.originSectionX(l2Key);
+        int oy2 = PackedNodeKey.originSectionY(l2Key);
+        int oz2 = PackedNodeKey.originSectionZ(l2Key);
+        for (int dx = 0; dx < 4; dx++) {
+            for (int dy = 0; dy < 4; dy++) {
+                for (int dz = 0; dz < 4; dz++) {
+                    long child = PackedNodeKey.packLod0(ox2 + dx, oy2 + dy, oz2 + dz);
+                    boolean expected = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l2Entry, child);
+                    boolean fast = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l2Entry, l2Mask, child);
+                    assertEquals(expected, fast,
+                            "L2->L1 mask64 parity mismatch at (" + dx + "," + dy + "," + dz + ")");
+                }
+            }
+        }
+
+        long l4Key = PackedNodeKey.pack(4, 0, 0, 0);
+        VclodV5Codec.PageNodeEntry l4Entry = new VclodV5Codec.PageNodeEntry(
+                l4Key, (byte) 4, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                (short) 0, (short) 255, quads, new int[0], new int[]{0xFFFF_FFFF},
+                new byte[0], false);
+        long l4Mask = ClipDerivedChildBuilder.computeSubCellMask64(l4Entry);
+        for (int dx = 0; dx < 16; dx += 2) {
+            for (int dy = 0; dy < 16; dy += 2) {
+                for (int dz = 0; dz < 16; dz += 2) {
+                    long child = PackedNodeKey.packLod0(dx, dy, dz);
+                    boolean expected = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l4Entry, child);
+                    boolean fast = ClipDerivedChildBuilder.hasClippedQuadsInChildBounds(l4Entry, l4Mask, child);
+                    assertEquals(expected, fast,
+                            "L4->L1 mask64 parity mismatch at (" + dx + "," + dy + "," + dz + ")");
+                }
+            }
+        }
+    }
+
+    @Test
+    void diskCacheHotRamLookupsAllocateZeroBytes(@TempDir Path tmpDir) throws Exception {
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tmpDir)) {
+            long secKey = PackedNodeKey.packLod0(3, 4, 5);
+            VclodCodec.RegionEntry entry = new VclodCodec.RegionEntry(
+                    secKey, (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                    new int[]{packW0(0, 0, 0, 1, 1, 2), 1},
+                    new int[]{0xFFFF_FFFF});
+            cache.putColumnAtomic(3, 5, 0, 7, List.of(entry), 1_000L, false);
+
+            assertTrue(cache.hasLoadedColumnData(3, 5));
+            assertTrue(cache.hasLoadedColumnLod1Data(3, 5));
+            assertFalse(cache.hasLoadedColumnData(4, 5));
+            assertNotNull(cache.findSectionInRam(secKey, (byte) 1));
+            assertNull(cache.findSectionInRam(PackedNodeKey.packLod0(4, 4, 5), (byte) 1));
+
+            // Warm up JIT
+            for (int i = 0; i < 2000; i++) {
+                cache.hasLoadedColumnData(3, 5);
+                cache.hasLoadedColumnLod1Data(3, 5);
+                cache.findSectionInRam(secKey, (byte) 1);
+                cache.findSectionInRam(PackedNodeKey.packLod0(4, 4, 5), (byte) 1);
+                cache.isRegionLoadedInRam(0, 0);
+            }
+
+            if (ManagementFactory.getThreadMXBean() instanceof ThreadMXBean mx
+                    && mx.isThreadAllocatedMemorySupported()) {
+                long tid = Thread.currentThread().threadId();
+                long before = mx.getThreadAllocatedBytes(tid);
+                int hits = 0;
+                for (int i = 0; i < 10_000; i++) {
+                    if (cache.hasLoadedColumnData(3, 5)) {
+                        hits++;
+                    }
+                    if (cache.hasLoadedColumnLod1Data(3, 5)) {
+                        hits++;
+                    }
+                    if (cache.findSectionInRam(secKey, (byte) 1) != null) {
+                        hits++;
+                    }
+                    if (cache.findSectionInRam(PackedNodeKey.packLod0(4, 4, 5), (byte) 1) == null) {
+                        hits++;
+                    }
+                    if (cache.isRegionLoadedInRam(0, 0)) {
+                        hits++;
+                    }
+                }
+                long allocated = mx.getThreadAllocatedBytes(tid) - before;
+                assertEquals(50_000, hits);
+                assertEquals(0L, allocated,
+                        "50,000 hot RAM lookups on VclodRegionDiskCache must allocate 0 bytes");
+            }
+        }
+    }
+
+    private static int packW0(int x, int y, int z, int w, int h, int dir) {
+        return (x & 0xF)
+                | ((y & 0xF) << 4)
+                | ((z & 0xF) << 8)
+                | (((w - 1) & 0xF) << 12)
+                | (((h - 1) & 0xF) << 16)
+                | ((dir & 0x7) << 20);
+    }
+}

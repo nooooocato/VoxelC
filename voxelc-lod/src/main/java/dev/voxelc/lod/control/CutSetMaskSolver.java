@@ -6,13 +6,10 @@ import dev.voxelc.schema.layout.QuadDirection;
 import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Pure stateless 1-Slice Nested Monotone cut-set solver ({@code Track L-1a FR-1..FR-3}).
@@ -34,7 +31,6 @@ public final class CutSetMaskSolver {
 
     private static final double ROOT_EVICT_HYSTERESIS_METERS = 32.0;
     private static final double COARSEN_DISTANCE_HYSTERESIS_METERS = 24.0;
-    private static final long[] EMPTY_LONGS = new long[0];
 
     private CutSetMaskSolver() {
     }
@@ -157,10 +153,10 @@ public final class CutSetMaskSolver {
         List<UploadTicket> uploads = new ArrayList<>();
         List<PlannedUpload> plannedUploads = new ArrayList<>();
         List<PlannedHide> plannedHides = new ArrayList<>();
-        Set<Long> hideSet = new LinkedHashSet<>();
-        Set<Long> unhideSet = new LinkedHashSet<>();
-        Set<Long> retireSet = new LinkedHashSet<>();
-        Set<Long> uploadedKeySet = new HashSet<>();
+        PrimitiveLongHashSet hideSet = new PrimitiveLongHashSet(4);
+        PrimitiveLongHashSet unhideSet = new PrimitiveLongHashSet(4);
+        PrimitiveLongHashSet retireSet = new PrimitiveLongHashSet(4);
+        PrimitiveLongHashSet uploadedKeySet = new PrimitiveLongHashSet(4);
 
         long retireReadyFrame = frameIndex + Math.max(1, quarantineFrames);
         double horizonMeters = camera.horizonRadiusChunks() * 16.0;
@@ -222,9 +218,9 @@ public final class CutSetMaskSolver {
 
         pruneUploadsUnderRetiredAncestors(uploads, plannedUploads, hideSet, plannedHides, retireSet);
 
-        long[] hideKeys = toLongArray(hideSet);
-        long[] unhideKeys = toLongArray(unhideSet);
-        long[] retireKeys = toLongArray(retireSet);
+        long[] hideKeys = hideSet.toArray();
+        long[] unhideKeys = unhideSet.toArray();
+        long[] retireKeys = retireSet.toArray();
         CutSetDelta delta = (uploads.isEmpty() && hideKeys.length == 0
                 && unhideKeys.length == 0 && retireKeys.length == 0)
                 ? CutSetDelta.EMPTY
@@ -254,16 +250,17 @@ public final class CutSetMaskSolver {
             int physicalSlotHeadroom,
             double evictHorizonMeters,
             List<Long> descScratch,
-            Set<Long> retireSet) {
+            PrimitiveLongHashSet retireSet) {
         int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
         double fallbackMaxDist = radii.r1Blocks() + COARSEN_DISTANCE_HYSTERESIS_METERS;
         int maxHandoffRoots = directive.admissionPaused()
                 ? 0
                 : Math.min(directive.maxNewAdmissionSlots(), Math.max(0, physicalSlotHeadroom));
-        Set<Long> readyHandoffOwners = null;
-        Set<Long> checkedOwners = null;
+        PrimitiveLongHashSet readyHandoffOwners = null;
+        PrimitiveLongHashSet checkedOwners = null;
         List<Long> evictRoots = new ArrayList<>();
-        for (long rootKey : cache.rootTieredKeys()) {
+        for (int i = 0, n = cache.rootCount(); i < n; i++) {
+            long rootKey = cache.rootAt(i);
             PyramidResidencyCache.NodeEntry root = cache.entry(rootKey);
             if (root == null) {
                 continue;
@@ -291,7 +288,7 @@ public final class CutSetMaskSolver {
                     if ((checkedOwners == null || !checkedOwners.contains(owningRoot))
                             && (readyHandoffOwners == null || readyHandoffOwners.size() < maxHandoffRoots)) {
                         if (checkedOwners == null) {
-                            checkedOwners = new HashSet<>(8);
+                            checkedOwners = new PrimitiveLongHashSet(4);
                         }
                         checkedOwners.add(owningRoot);
                         long owningTiered = PackedNodeKey.withTier(owningRoot, ResidencyTier.SUPER);
@@ -299,7 +296,7 @@ public final class CutSetMaskSolver {
                                 && dataSource.hasNodeData(owningRoot, ResidencyTier.SUPER)
                                 && classifyL0Coverage(owningRoot, mask, dataSource) == L0Coverage.NONE) {
                             if (readyHandoffOwners == null) {
-                                readyHandoffOwners = new HashSet<>(8);
+                                readyHandoffOwners = new PrimitiveLongHashSet(4);
                             }
                             readyHandoffOwners.add(owningRoot);
                             evictRoots.add(rootKey);
@@ -321,9 +318,9 @@ public final class CutSetMaskSolver {
             ColumnEmptyMaskView mask,
             PyramidDataSource dataSource,
             boolean dataRevisionChanged,
-            Set<Long> retireSet,
-            Set<Long> hideSet,
-            Set<Long> unhideSet,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             List<PlannedHide> plannedHides,
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
@@ -367,9 +364,9 @@ public final class CutSetMaskSolver {
             PyramidResidencyCache.NodeEntry e,
             PyramidResidencyCache cache,
             ColumnEmptyMaskView mask,
-            Set<Long> retireSet,
-            Set<Long> hideSet,
-            Set<Long> unhideSet,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             List<PlannedHide> plannedHides,
             int[] stats) {
         int sx = PackedNodeKey.originSectionX(e.canonicalKey);
@@ -407,9 +404,9 @@ public final class CutSetMaskSolver {
             List<PyramidResidencyCache.NodeEntry> parentsWithVacatedL0,
             List<PyramidResidencyCache.NodeEntry> remainingVacatedParents,
             List<Long> descScratch,
-            Set<Long> retireSet,
-            Set<Long> unhideSet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
             int[] stats,
             boolean[] pendingWork) {
@@ -520,10 +517,10 @@ public final class CutSetMaskSolver {
             PyramidDataSource dataSource,
             DualWatermarkPressureController.ControlDirective directive,
             List<Long> descScratch,
-            Set<Long> retireSet,
-            Set<Long> unhideSet) {
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet unhideSet) {
         List<CoarsenCandidate> candidates = new ArrayList<>();
-        Set<Long> blockedColumns = null;
+        PrimitiveLongHashSet blockedColumns = null;
         for (PyramidResidencyCache.NodeEntry e : cache.allEntries()) {
             if (e.state != PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN
                     || e.childCount == 0
@@ -534,7 +531,7 @@ public final class CutSetMaskSolver {
             }
             if (e.nodeShift > 0 && classifyL0Coverage(e.canonicalKey, mask, dataSource) != L0Coverage.NONE) {
                 if (blockedColumns == null) {
-                    blockedColumns = new HashSet<>(8);
+                    blockedColumns = new PrimitiveLongHashSet(8);
                 }
                 blockedColumns.add(horizontalColumnGroupKey(e.canonicalKey, false));
                 continue;
@@ -592,7 +589,7 @@ public final class CutSetMaskSolver {
             candidates.add(new CoarsenCandidate(e, dist, descScratch.size(), anyZoomChild, distanceEligible));
         }
         if (blockedColumns != null && !candidates.isEmpty()) {
-            Set<Long> blocked = blockedColumns;
+            PrimitiveLongHashSet blocked = blockedColumns;
             candidates.removeIf(c -> blocked.contains(horizontalColumnGroupKey(c.parent().canonicalKey, false)));
         }
         return candidates;
@@ -601,7 +598,7 @@ public final class CutSetMaskSolver {
     private static void passThroughCowReplacements(
             List<UploadTicket> cowReplacementTickets,
             PyramidResidencyCache cache,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet retireSet,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads) {
         if (cowReplacementTickets == null || cowReplacementTickets.isEmpty()) {
@@ -626,9 +623,9 @@ public final class CutSetMaskSolver {
             long frameIndex,
             PyramidResidencyCache cache,
             PyramidDataSource dataSource,
-            Set<Long> retireSet,
-            Set<Long> unhideSet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
@@ -688,11 +685,11 @@ public final class CutSetMaskSolver {
             List<PyramidResidencyCache.NodeEntry> urgentSplitNodes,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
-            Set<Long> unhideSet,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet unhideSet,
             List<PlannedHide> plannedHides,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet retireSet,
             int[] stats,
             boolean[] pendingWork) {
         int remaining = physicalBudget;
@@ -742,13 +739,13 @@ public final class CutSetMaskSolver {
     private static void pruneUploadsUnderRetiredAncestors(
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
-            Set<Long> retireSet) {
+            PrimitiveLongHashSet retireSet) {
         if (retireSet.isEmpty() || plannedUploads.isEmpty()) {
             return;
         }
-        Set<Long> dropped = new HashSet<>();
+        PrimitiveLongHashSet dropped = new PrimitiveLongHashSet(16);
         boolean changed = true;
         while (changed) {
             changed = false;
@@ -786,10 +783,10 @@ public final class CutSetMaskSolver {
             int physicalBudget,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet retireSet,
             int[] stats,
             boolean[] pendingWork) {
         int rootShift = camera.maxActiveLod() <= 1 ? 0 : camera.maxActiveLod();
@@ -962,9 +959,9 @@ public final class CutSetMaskSolver {
             int remaining,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet,
             boolean[] pendingWork) {
         double maxFallbackDist = radii.r1Blocks();
         for (long missingRoot : missingRootBlocksForL1Fallback) {
@@ -978,6 +975,9 @@ public final class CutSetMaskSolver {
             for (int sx = x0; sx < x0 + ext; sx++) {
                 for (int sz = z0; sz < z0 + ext; sz++) {
                     if (nearestHorizDist(PackedNodeKey.packLod0(sx, 0, sz), camera) > maxFallbackDist) {
+                        continue;
+                    }
+                    if (!dataSource.hasAnyLod1InColumn(sx, sz)) {
                         continue;
                     }
                     for (int sy = y0; sy < y1; sy++) {
@@ -1037,9 +1037,9 @@ public final class CutSetMaskSolver {
             int sz,
             int rootShift,
             PyramidResidencyCache cache,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
-            Set<Long> retireSet) {
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
+            PrimitiveLongHashSet retireSet) {
         for (int pShift = 2; pShift <= rootShift; pShift++) {
             long ancTiered = PackedNodeKey.withTier(
                     PackedNodeKey.fromSection(pShift, sx, sy, sz), ResidencyTier.SUPER);
@@ -1076,10 +1076,10 @@ public final class CutSetMaskSolver {
             int currentZoomExtra,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet retireSet,
             int[] stats,
             boolean[] pendingWork) {
         List<RefineCandidate> candidates = new ArrayList<>();
@@ -1176,8 +1176,8 @@ public final class CutSetMaskSolver {
             int[] counters,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
             int[] stats,
             boolean[] pendingWork) {
@@ -1296,7 +1296,7 @@ public final class CutSetMaskSolver {
             PyramidDataSource dataSource,
             List<UploadTicket> outUploads,
             List<PlannedUpload> outPlanned,
-            Set<Long> uploadedKeySet,
+            PrimitiveLongHashSet uploadedKeySet,
             int[] outDerivedCount,
             boolean[] outSkippedAnyL0,
             boolean[] pendingWork) {
@@ -1381,10 +1381,10 @@ public final class CutSetMaskSolver {
             int budget,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet retireSet,
             int[] stats) {
         List<UploadTicket> subUploads = new ArrayList<>();
         List<PlannedUpload> subPlanned = new ArrayList<>();
@@ -1425,8 +1425,8 @@ public final class CutSetMaskSolver {
             List<UploadTicket> subUploads,
             List<PlannedUpload> subPlanned,
             List<Long> subHides,
-            Set<Long> globalUploadedKeys,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet globalUploadedKeys,
+            PrimitiveLongHashSet retireSet,
             int[] localDerived) {
         int childShift = parentShift == 2 ? 0 : (parentShift - 1);
         int childLod = childShift == 0 ? 1 : childShift;
@@ -1504,10 +1504,10 @@ public final class CutSetMaskSolver {
             int budget,
             List<UploadTicket> uploads,
             List<PlannedUpload> plannedUploads,
-            Set<Long> uploadedKeySet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet uploadedKeySet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides,
-            Set<Long> retireSet,
+            PrimitiveLongHashSet retireSet,
             int[] stats) {
         if (budget <= 0 || parent.nodeShift <= 0) {
             return -1;
@@ -1681,9 +1681,9 @@ public final class CutSetMaskSolver {
     private static int coarsenParent(
             PyramidResidencyCache.NodeEntry parent,
             PyramidResidencyCache cache,
-            Set<Long> retireSet,
-            Set<Long> unhideSet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides) {
         List<Long> desc = new ArrayList<>();
         collectNonRetiredDescendants(parent.tieredKey, cache, retireSet, desc);
@@ -1705,12 +1705,13 @@ public final class CutSetMaskSolver {
     }
 
     private static void collectNonRetiredFallbackRootsInBounds(
-            long boundsCanonicalKey, PyramidResidencyCache cache, Set<Long> retireSet, List<Long> out) {
+            long boundsCanonicalKey, PyramidResidencyCache cache, PrimitiveLongHashSet retireSet, List<Long> out) {
         int x0 = PackedNodeKey.originSectionX(boundsCanonicalKey);
         int y0 = PackedNodeKey.originSectionY(boundsCanonicalKey);
         int z0 = PackedNodeKey.originSectionZ(boundsCanonicalKey);
         int ext = PackedNodeKey.extentSections(boundsCanonicalKey);
-        for (long rootKey : cache.rootTieredKeys()) {
+        for (int i = 0, n = cache.rootCount(); i < n; i++) {
+            long rootKey = cache.rootAt(i);
             if (containsKey(retireSet, rootKey)) {
                 continue;
             }
@@ -1729,7 +1730,7 @@ public final class CutSetMaskSolver {
     }
 
     private static void collectNonRetiredDescendants(
-            long parentKey, PyramidResidencyCache cache, Set<Long> retireSet, List<Long> out) {
+            long parentKey, PyramidResidencyCache cache, PrimitiveLongHashSet retireSet, List<Long> out) {
         PyramidResidencyCache.NodeEntry parent = cache.entry(parentKey);
         if (parent == null || parent.childCount == 0) {
             return;
@@ -1743,7 +1744,7 @@ public final class CutSetMaskSolver {
         }
     }
 
-    private static boolean hasNonRetiredChild(PyramidResidencyCache.NodeEntry e, Set<Long> retireSet) {
+    private static boolean hasNonRetiredChild(PyramidResidencyCache.NodeEntry e, PrimitiveLongHashSet retireSet) {
         if (e.childCount == 0) {
             return false;
         }
@@ -1758,7 +1759,7 @@ public final class CutSetMaskSolver {
         return false;
     }
 
-    private static boolean containsKey(Set<Long> set, long key) {
+    private static boolean containsKey(PrimitiveLongHashSet set, long key) {
         return !set.isEmpty() && set.contains(key);
     }
 
@@ -1777,7 +1778,7 @@ public final class CutSetMaskSolver {
             PyramidResidencyCache cache,
             ColumnEmptyMaskView mask,
             PyramidDataSource dataSource,
-            Set<Long> retireSet) {
+            PrimitiveLongHashSet retireSet) {
         if (parent.nodeShift <= 0) {
             return false;
         }
@@ -1817,9 +1818,9 @@ public final class CutSetMaskSolver {
     private static void retireOwningRootSubtree(
             PyramidResidencyCache.NodeEntry node,
             PyramidResidencyCache cache,
-            Set<Long> retireSet,
-            Set<Long> unhideSet,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet retireSet,
+            PrimitiveLongHashSet unhideSet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides) {
         PyramidResidencyCache.NodeEntry root = node;
         while (root.parentTieredKey != PyramidResidencyCache.NO_PARENT) {
@@ -1872,6 +1873,8 @@ public final class CutSetMaskSolver {
                         if (sawL0) {
                             continue;
                         }
+                    } else if (sawNonL0) {
+                        continue;
                     }
                     if (!dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
                         continue;
@@ -1957,7 +1960,7 @@ public final class CutSetMaskSolver {
             PyramidResidencyCache.NodeEntry e,
             boolean hiddenByL0,
             boolean forRefinement,
-            Set<Long> hideSet,
+            PrimitiveLongHashSet hideSet,
             List<PlannedHide> plannedHides) {
         if (hideSet.add(e.tieredKey)) {
             plannedHides.add(new PlannedHide(
@@ -1968,17 +1971,5 @@ public final class CutSetMaskSolver {
 
     private static long horizontalColumnGroupKey(long canonicalKey, boolean fine1mUpgrade) {
         return (PackedNodeKey.stripTier(canonicalKey) & ~0xFFL) | (fine1mUpgrade ? 1L : 0L);
-    }
-
-    private static long[] toLongArray(Set<Long> set) {
-        if (set.isEmpty()) {
-            return EMPTY_LONGS;
-        }
-        long[] out = new long[set.size()];
-        int idx = 0;
-        for (long v : set) {
-            out[idx++] = v;
-        }
-        return out;
     }
 }

@@ -551,7 +551,7 @@ public final class CowSectionStreamDriver {
                 if (syncEdit) {
                     scheduler.residency().publishOctantFullOpaque8(key, epoch, gen, (byte) 0);
                 }
-                if (diskCache != null && syncEdit) {
+                if (diskCache != null && syncEdit && diskCache.hasLoadedColumnLod1Data(sx, sz)) {
                     archiveAirTombstone(vclodKey, sy, diskCache);
                 }
                 var gpuPred = this.residentSectionPredicate;
@@ -606,7 +606,8 @@ public final class CowSectionStreamDriver {
                     int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                     if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else if (editOrBiome && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
+                    } else if (editOrBiome && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                            && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
                         CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
                                 level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
                         if (snapLod1 != null) {
@@ -656,7 +657,9 @@ public final class CowSectionStreamDriver {
                                     sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                             scheduler.residency().publishOctantFullOpaque8(
                                     key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
-                            if (diskCache != null && editOrBiome && (!s.centerOnlyAir() || syncEdit)) {
+                            if (diskCache != null && editOrBiome
+                                    && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                                    && (!s.centerOnlyAir() || syncEdit)) {
                                 archiveOrLoadPersistedLod1(
                                         coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
                                         true, syncEdit, true,
@@ -676,7 +679,9 @@ public final class CowSectionStreamDriver {
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
                     if (liveLod > 0) {
-                        if (diskCache != null && editOrBiome && (!s.centerOnlyAir() || syncEdit)) {
+                        if (diskCache != null && editOrBiome
+                                && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                                && (!s.centerOnlyAir() || syncEdit)) {
                             archiveOrLoadPersistedLod1(
                                     coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
                                     true, syncEdit, false,
@@ -688,7 +693,9 @@ public final class CowSectionStreamDriver {
                             sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                     scheduler.residency().publishOctantFullOpaque8(
                             key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
-                    if (diskCache != null && editOrBiome && (!s.centerOnlyAir() || syncEdit)) {
+                    if (diskCache != null && editOrBiome
+                            && diskCache.hasLoadedColumnLod1Data(sx, sz)
+                            && (!s.centerOnlyAir() || syncEdit)) {
                         archiveOrLoadPersistedLod1(
                                 coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
                                 true, syncEdit, true,
@@ -884,14 +891,12 @@ public final class CowSectionStreamDriver {
         int cz = chunk.getPos().z();
         int rx = cx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = cz >> VclodRegionDiskCache.REGION_SHIFT;
-        if (diskCache.hasPersistedRegion(rx, rz)) {
-            if (!diskCache.isRegionLoadedInRam(rx, rz)) {
-                diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                return;
-            }
-            if (diskCache.hasLoadedColumnLod1Data(cx, cz)) {
-                return;
-            }
+        if (diskCache.hasPersistedRegion(rx, rz) && !diskCache.isRegionLoadedInRam(rx, rz)) {
+            diskCache.requestAsyncLod1RegionLoad(rx, rz);
+            return;
+        }
+        if (diskCache.hasLoadedColumnLod1Data(cx, cz)) {
+            return;
         }
         if (!isColumnLightReady(level, cx, cz) || isColumnSkyAboveZero(level, cx, cz)) {
             return;
@@ -961,7 +966,7 @@ public final class CowSectionStreamDriver {
                                 diskCache.updateSectionBeacons(sectionKey, extracted.beacons());
                             }
                         }
-                        if (hasSkyLight && hasZeroTopSurfaceSkyLight(occupied)) {
+                        if (occupied.isEmpty() || (hasSkyLight && hasZeroTopSurfaceSkyLight(occupied))) {
                             return;
                         }
                         diskCache.putColumnAtomic(

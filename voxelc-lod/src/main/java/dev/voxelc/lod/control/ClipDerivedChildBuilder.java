@@ -289,6 +289,80 @@ public final class ClipDerivedChildBuilder {
     }
 
     /**
+     * Computes a 64-bit coarse {@code 4×4×4} cell-cube occupancy mask over the {@code 16×16×16}
+     * local cell grid of {@code entry} (bit {@code (by << 4) | (bz << 2) | bx}).
+     *
+     * <p>Computed once off-thread during super-node page decode so {@link #hasClippedQuadsInChildBounds}
+     * answers {@code L2->L1}, {@code L3->L2}, and {@code L4->L3} queries in exact O(1) without
+     * scanning quads on the Render Thread.
+     */
+    public static long computeSubCellMask64(VclodV5Codec.PageNodeEntry entry) {
+        if (entry == null) {
+            return 0L;
+        }
+        int[] srcQuads = entry.packedVoxelQuads();
+        int srcCount = srcQuads.length >>> 1;
+        if (srcCount == 0) {
+            return 0L;
+        }
+        long mask = 0L;
+        for (int i = 0; i < srcCount; i++) {
+            int w0 = srcQuads[i * 2];
+            int dir = (w0 >>> 20) & 0x7;
+            if (dir > 5) {
+                continue;
+            }
+            int x = w0 & 0xF;
+            int y = (w0 >>> 4) & 0xF;
+            int z = (w0 >>> 8) & 0xF;
+            int w = ((w0 >>> 12) & 0xF) + 1;
+            int h = ((w0 >>> 16) & 0xF) + 1;
+            int bx0;
+            int bx1;
+            int by0;
+            int by1;
+            int bz0;
+            int bz1;
+            switch (dir) {
+                case 0, 1 -> {
+                    bx0 = x >>> 2;
+                    bx1 = bx0;
+                    bz0 = z >>> 2;
+                    bz1 = Math.min(3, (z + w - 1) >>> 2);
+                    by0 = y >>> 2;
+                    by1 = Math.min(3, (y + h - 1) >>> 2);
+                }
+                case 2, 3 -> {
+                    by0 = y >>> 2;
+                    by1 = by0;
+                    bx0 = x >>> 2;
+                    bx1 = Math.min(3, (x + w - 1) >>> 2);
+                    bz0 = z >>> 2;
+                    bz1 = Math.min(3, (z + h - 1) >>> 2);
+                }
+                default -> {
+                    bz0 = z >>> 2;
+                    bz1 = bz0;
+                    bx0 = x >>> 2;
+                    bx1 = Math.min(3, (x + w - 1) >>> 2);
+                    by0 = y >>> 2;
+                    by1 = Math.min(3, (y + h - 1) >>> 2);
+                }
+            }
+            for (int by = by0; by <= by1; by++) {
+                int yShift = by << 4;
+                for (int bz = bz0; bz <= bz1; bz++) {
+                    int yzShift = yShift | (bz << 2);
+                    for (int bx = bx0; bx <= bx1; bx++) {
+                        mask |= 1L << (yzShift | bx);
+                    }
+                }
+            }
+        }
+        return mask;
+    }
+
+    /**
      * Zero-allocation exact predicate matching {@link #buildFromParent} ({@code voxelQuadCount() > 0}):
      * returns {@code true} iff at least one packed voxel quad in {@code parentEntry} clips into
      * {@code targetChildKey}'s bounds.
@@ -296,7 +370,28 @@ public final class ClipDerivedChildBuilder {
     public static boolean hasClippedQuadsInChildBounds(
             VclodV5Codec.PageNodeEntry parentEntry,
             long targetChildKey) {
+        return hasClippedQuadsInChildBounds(parentEntry, -1L, false, targetChildKey);
+    }
+
+    /**
+     * O(1)-accelerated exact predicate using a precomputed {@link #computeSubCellMask64} bitmask.
+     */
+    public static boolean hasClippedQuadsInChildBounds(
+            VclodV5Codec.PageNodeEntry parentEntry,
+            long subCellMask64,
+            long targetChildKey) {
+        return hasClippedQuadsInChildBounds(parentEntry, subCellMask64, true, targetChildKey);
+    }
+
+    private static boolean hasClippedQuadsInChildBounds(
+            VclodV5Codec.PageNodeEntry parentEntry,
+            long subCellMask64,
+            boolean hasPrecomputedMask,
+            long targetChildKey) {
         if (parentEntry == null) {
+            return false;
+        }
+        if (hasPrecomputedMask && subCellMask64 == 0L) {
             return false;
         }
         int[] srcQuads = parentEntry.packedVoxelQuads();
@@ -324,6 +419,11 @@ public final class ClipDerivedChildBuilder {
                 || cSecZ < pSecZ || cSecZ + cExtentSec > pSecZ + pExtentSec) {
             return false;
         }
+        int childMinWorldY = cSecY << 4;
+        int childMaxWorldY = ((cSecY + cExtentSec) << 4) - 1;
+        if (childMaxWorldY < parentEntry.minWorldY() || childMinWorldY > parentEntry.maxWorldY()) {
+            return false;
+        }
         int parentLod = Math.clamp(parentEntry.lodLevel() & 0x7F, 1, 4);
         int retainedCellShift = parentEntry.fine1m() ? 0 : parentLod;
         int minCellX = ((cSecX - pSecX) << 4) >> retainedCellShift;
@@ -333,6 +433,30 @@ public final class ClipDerivedChildBuilder {
         int maxCellX = minCellX + spanCells;
         int maxCellY = minCellY + spanCells;
         int maxCellZ = minCellZ + spanCells;
+        if (hasPrecomputedMask) {
+            int bx0 = minCellX >>> 2;
+            int bx1 = Math.min(3, (maxCellX - 1) >>> 2);
+            int by0 = minCellY >>> 2;
+            int by1 = Math.min(3, (maxCellY - 1) >>> 2);
+            int bz0 = minCellZ >>> 2;
+            int bz1 = Math.min(3, (maxCellZ - 1) >>> 2);
+            long queryMask = 0L;
+            for (int by = by0; by <= by1; by++) {
+                int yShift = by << 4;
+                for (int bz = bz0; bz <= bz1; bz++) {
+                    int yzShift = yShift | (bz << 2);
+                    for (int bx = bx0; bx <= bx1; bx++) {
+                        queryMask |= 1L << (yzShift | bx);
+                    }
+                }
+            }
+            if ((subCellMask64 & queryMask) == 0L) {
+                return false;
+            }
+            if (((minCellX | maxCellX | minCellY | maxCellY | minCellZ | maxCellZ) & 3) == 0) {
+                return true;
+            }
+        }
         for (int i = 0; i < srcCount; i++) {
             if (quadOverlapsCellBox(srcQuads[i * 2], minCellX, maxCellX, minCellY, maxCellY, minCellZ, maxCellZ)) {
                 return true;

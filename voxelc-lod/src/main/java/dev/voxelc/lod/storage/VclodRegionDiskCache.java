@@ -1158,54 +1158,38 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         return eventQueue.drainRecentlyArchivedLod1Tiles(consumer);
     }
 
-    /** Strictly RAM-only wait-free lookup (0 locks, 0 disk I/O). */
+    /** Strictly RAM-only wait-free lookup (0 locks, 0 disk I/O, 0 heap allocations). */
     public VclodCodec.RegionEntry findSectionInRam(long sectionKey, byte lodLevel) {
         long canonicalKey = PackedNodeKey.stripTier(sectionKey);
-        int rx = PackedNodeKey.nx(canonicalKey) >> REGION_SHIFT;
-        int rz = PackedNodeKey.nz(canonicalKey) >> REGION_SHIFT;
+        int sx = PackedNodeKey.nx(canonicalKey);
+        int sz = PackedNodeKey.nz(canonicalKey);
+        int rx = sx >> REGION_SHIFT;
+        int rz = sz >> REGION_SHIFT;
         PyramidPageRecord page = activeScope.getPage(rx >> 1, rz >> 1);
         if (page == null) {
             return null;
         }
         QuadrantData qd = page.quadrant(PyramidPageRecord.quadrantIndex(rx, rz));
-        if (qd.byKey.isEmpty()) {
+        if (!qd.hasColumnData(sx, sz)) {
             return null;
         }
-        VclodCodec.RegionEntry found = qd.byKey.get(new SectionLodKey(canonicalKey, lodLevel));
+        VclodCodec.RegionEntry found = qd.findFast(canonicalKey, lodLevel);
         if (found != null) {
             page.touchAccess(ramAccessClock.incrementAndGet());
         }
         return found;
     }
 
-    /** Wait-free check whether column {@code (chunkX, chunkZ)} has any cached entries in RAM. */
+    /** Wait-free zero-allocation O(1) check whether column {@code (chunkX, chunkZ)} has any cached entries in RAM. */
     public boolean hasLoadedColumnData(int chunkX, int chunkZ) {
         QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
-        if (qd == null) {
-            return false;
-        }
-        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
-                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
-        return col != null && !col.isEmpty();
+        return qd != null && qd.hasColumnData(chunkX, chunkZ);
     }
 
-    /** Wait-free check whether column {@code (chunkX, chunkZ)} specifically has cached canonical {@code LOD 1} entries in RAM. */
+    /** Wait-free zero-allocation O(1) check whether column {@code (chunkX, chunkZ)} has cached canonical {@code LOD 1} entries in RAM. */
     public boolean hasLoadedColumnLod1Data(int chunkX, int chunkZ) {
         QuadrantData qd = activeScope.findQuadrantForRegion(chunkX >> REGION_SHIFT, chunkZ >> REGION_SHIFT);
-        if (qd == null) {
-            return false;
-        }
-        ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> col =
-                qd.byColumn.get(PackedNodeKey.columnKey(0, chunkX, chunkZ));
-        if (col == null || col.isEmpty()) {
-            return false;
-        }
-        for (VclodCodec.RegionEntry e : col.values()) {
-            if ((e.lodLevel() & 0xFF) == 1 && !e.isTombstone()) {
-                return true;
-            }
-        }
-        return false;
+        return qd != null && qd.hasColumnLod1Data(chunkX, chunkZ);
     }
 
     /** Wait-free O(1) check whether column {@code (chunkX, chunkZ)} has a non-tombstone {@code LOD 1} section at {@code sy}. */

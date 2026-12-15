@@ -58,4 +58,13 @@ public interface PyramidDataSource {
     default long dataRevision() {
         return 0L;
     }
+
+    /**
+     * Fast O(1) column-level hint for fallback {@code L1} scanning: returns {@code false} when
+     * column {@code (sx, sz)} definitely has no RAM-resident {@code L1} data (scheduling an async
+     * disk load if persisted).
+     */
+    default boolean hasAnyLod1InColumn(int sx, int sz) {
+        return true;
+    }
 }

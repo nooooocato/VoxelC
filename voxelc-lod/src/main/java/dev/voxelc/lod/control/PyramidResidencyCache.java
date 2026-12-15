@@ -5,10 +5,8 @@ import dev.voxelc.schema.layout.ResidencyTier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -183,8 +181,10 @@ public final class PyramidResidencyCache {
     private long[] tableKeys = new long[128];
     private NodeEntry[] tableValues = new NodeEntry[128];
     private final ArrayList<NodeEntry> denseEntries = new ArrayList<>(128);
-    private final Map<Long, Long> quarantineExpiryByTieredKey = new HashMap<>();
-    private final Set<Long> rootTieredKeys = new HashSet<>();
+    private final PrimitiveLongLongMap quarantineExpiryByTieredKey = new PrimitiveLongLongMap(64);
+    private final PrimitiveLongHashSet rootTieredKeys = new PrimitiveLongHashSet(64);
+    private long[] denseRoots = new long[64];
+    private int denseRootCount;
     private long worldEpoch;
     private long lastFrameIndex;
     private int activeCount;
@@ -203,6 +203,7 @@ public final class PyramidResidencyCache {
         this.denseEntries.clear();
         this.quarantineExpiryByTieredKey.clear();
         this.rootTieredKeys.clear();
+        this.denseRootCount = 0;
         this.activeCount = 0;
         this.dormantHiddenCount = 0;
         this.derivedCount = 0;
@@ -218,27 +219,16 @@ public final class PyramidResidencyCache {
 
     /** Drains {@code N+3} quarantined keys whose completion frame {@code <= completedFrameIndex}. */
     public int drainQuarantine(long completedFrameIndex) {
-        if (quarantineExpiryByTieredKey.isEmpty()) {
-            return 0;
-        }
-        int drained = 0;
-        var it = quarantineExpiryByTieredKey.entrySet().iterator();
-        while (it.hasNext()) {
-            if (it.next().getValue() <= completedFrameIndex) {
-                it.remove();
-                drained++;
-            }
-        }
-        return drained;
+        return quarantineExpiryByTieredKey.removeValuesAtMost(completedFrameIndex);
     }
 
     /** Returns {@code true} iff {@code tieredNodeKey} is currently awaiting {@code N+3} quarantine drain. */
     public boolean isInQuarantine(long tieredNodeKey) {
-        return !quarantineExpiryByTieredKey.isEmpty() && quarantineExpiryByTieredKey.containsKey(tieredNodeKey);
+        return quarantineExpiryByTieredKey.containsKey(tieredNodeKey);
     }
 
     /** Returns {@code true} iff any currently resident non-retired node overlaps the 3D bounds of {@code canonicalKey}. */
-    boolean hasAnyResidentInBounds(long canonicalKey, Set<Long> retireSet) {
+    boolean hasAnyResidentInBounds(long canonicalKey, PrimitiveLongHashSet retireSet) {
         if (denseEntries.isEmpty()) {
             return false;
         }
@@ -329,8 +319,11 @@ public final class PyramidResidencyCache {
                 throw new IllegalStateException("Monotone invariant violation: parent not resident for " + tieredKey);
             }
             parent.addChild(tieredKey);
-        } else {
-            rootTieredKeys.add(tieredKey);
+        } else if (rootTieredKeys.add(tieredKey)) {
+            if (denseRootCount == denseRoots.length) {
+                denseRoots = Arrays.copyOf(denseRoots, denseRoots.length * 2);
+            }
+            denseRoots[denseRootCount++] = tieredKey;
         }
         NodeEntry entry = new NodeEntry(
                 tieredKey, canonicalKey, tier, ticket.lodLevel(), ticket.nodeShift(),
@@ -395,8 +388,13 @@ public final class PyramidResidencyCache {
             if (parent != null) {
                 parent.removeChild(tieredKey);
             }
-        } else {
-            rootTieredKeys.remove(tieredKey);
+        } else if (rootTieredKeys.remove(tieredKey)) {
+            for (int i = 0; i < denseRootCount; i++) {
+                if (denseRoots[i] == tieredKey) {
+                    denseRoots[i] = denseRoots[--denseRootCount];
+                    break;
+                }
+            }
         }
         quarantineExpiryByTieredKey.put(tieredKey, retireReadyFrame);
         return true;
@@ -423,8 +421,12 @@ public final class PyramidResidencyCache {
         return denseEntries;
     }
 
-    Set<Long> rootTieredKeys() {
-        return rootTieredKeys;
+    int rootCount() {
+        return denseRootCount;
+    }
+
+    long rootAt(int index) {
+        return denseRoots[index];
     }
 
     /**
@@ -569,12 +571,11 @@ public final class PyramidResidencyCache {
 
         // Verify exact partition (0 holes, 0 overlaps, 0 ghosts) across every resident root subtree.
         int[] counts = new int[3]; // [holes, overlaps, ghosts]
-        for (long rootKey : rootTieredKeys) {
-            NodeEntry root = getEntry(rootKey);
-            if (root == null) {
-                continue;
+        for (int i = 0; i < denseRootCount; i++) {
+            NodeEntry root = getEntry(denseRoots[i]);
+            if (root != null) {
+                auditSubtreeCoverage(root, mask, dataSource, counts);
             }
-            auditSubtreeCoverage(root, mask, dataSource, counts);
         }
         holes = counts[0];
         overlaps += counts[1];

@@ -33,6 +33,10 @@ public final class PyramidPageRecord {
         public final ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> byKey = new ConcurrentHashMap<>();
         public final ConcurrentHashMap<Long, ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry>> byColumn =
                 new ConcurrentHashMap<>();
+        public final PrimitiveLongObjectMap<VclodCodec.RegionEntry> fastByPackedKey =
+                new PrimitiveLongObjectMap<>();
+        public volatile long populatedColMask64;
+        public volatile long populatedLod1ColMask64;
         public volatile boolean dirty;
         public int dirtyLodMask;
         public long firstDirtyNanos;
@@ -53,6 +57,9 @@ public final class PyramidPageRecord {
         public void clearRamEntries() {
             byKey.clear();
             byColumn.clear();
+            fastByPackedKey.clear();
+            populatedColMask64 = 0L;
+            populatedLod1ColMask64 = 0L;
             dirty = false;
             dirtyLodMask = 0;
             estimatedDirtyBytes = 0;
@@ -60,6 +67,67 @@ public final class PyramidPageRecord {
             lastDirtyNanos = 0L;
             fullLod1InRam = false;
             hasSyncEdit = false;
+        }
+
+        /** Packs canonical 55-bit section key and 3-bit LOD level into one collision-free primitive {@code long}. */
+        public static long packSectionLodKey(long canonicalSectionKey, byte lodLevel) {
+            return (PackedNodeKey.stripTier(canonicalSectionKey) & 0x007F_FFFF_FFFF_FFFFL)
+                    | (((long) (lodLevel & 0x7)) << 56);
+        }
+
+        /** Returns the 1-bit mask inside {@link #populatedColMask64} for chunk {@code (chunkX, chunkZ)}. */
+        public static long colMaskBit(int chunkX, int chunkZ) {
+            return 1L << (((chunkZ & 7) << 3) | (chunkX & 7));
+        }
+
+        /** Wait-free, zero-allocation O(1) column occupancy test. */
+        public boolean hasColumnData(int chunkX, int chunkZ) {
+            return (populatedColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
+        }
+
+        /** Wait-free, zero-allocation O(1) non-tombstone {@code LOD 1} column occupancy test. */
+        public boolean hasColumnLod1Data(int chunkX, int chunkZ) {
+            return (populatedLod1ColMask64 & colMaskBit(chunkX, chunkZ)) != 0L;
+        }
+
+        /** Wait-free, zero-allocation primitive section lookup by canonical key and LOD level. */
+        public VclodCodec.RegionEntry findFast(long canonicalSectionKey, byte lodLevel) {
+            return fastByPackedKey.get(packSectionLodKey(canonicalSectionKey, lodLevel));
+        }
+
+        /** Publishes a fresh lock-free primitive lookup snapshot and 64-bit column masks from {@link #byKey}. */
+        public void rebuildFastIndexFromByKey() {
+            int n = byKey.size();
+            if (n == 0) {
+                fastByPackedKey.clear();
+                populatedColMask64 = 0L;
+                populatedLod1ColMask64 = 0L;
+                return;
+            }
+            long[] ks = new long[n];
+            Object[] vs = new Object[n];
+            int idx = 0;
+            long colMask = 0L;
+            long lod1Mask = 0L;
+            for (Map.Entry<SectionLodKey, VclodCodec.RegionEntry> me : byKey.entrySet()) {
+                SectionLodKey sk = me.getKey();
+                VclodCodec.RegionEntry e = me.getValue();
+                if (idx == ks.length) {
+                    ks = java.util.Arrays.copyOf(ks, ks.length * 2);
+                    vs = java.util.Arrays.copyOf(vs, vs.length * 2);
+                }
+                ks[idx] = packSectionLodKey(sk.sectionKey(), sk.lodLevel());
+                vs[idx] = e;
+                idx++;
+                long bit = colMaskBit(PackedNodeKey.nx(sk.sectionKey()), PackedNodeKey.nz(sk.sectionKey()));
+                colMask |= bit;
+                if ((e.lodLevel() & 0xFF) == 1 && !e.isTombstone()) {
+                    lod1Mask |= bit;
+                }
+            }
+            fastByPackedKey.replaceAll(ks, vs, idx);
+            populatedColMask64 = colMask;
+            populatedLod1ColMask64 = lod1Mask;
         }
     }
 
@@ -272,8 +340,31 @@ public final class PyramidPageRecord {
                 qd.hasPreExistingDiskData = true;
             }
             VclodCodec.RegionEntry prev = qd.byKey.put(canonicalSubKey, canonicalEntry);
-            qd.byColumn.computeIfAbsent(canonicalColKey, _ -> new ConcurrentHashMap<>())
-                    .put(canonicalSubKey, canonicalEntry);
+            ConcurrentHashMap<SectionLodKey, VclodCodec.RegionEntry> colMap =
+                    qd.byColumn.computeIfAbsent(canonicalColKey, _ -> new ConcurrentHashMap<>());
+            colMap.put(canonicalSubKey, canonicalEntry);
+            qd.fastByPackedKey.put(
+                    QuadrantData.packSectionLodKey(canonicalSecKey, canonicalSubKey.lodLevel()),
+                    canonicalEntry);
+            long colBit = QuadrantData.colMaskBit(
+                    PackedNodeKey.nx(canonicalSecKey), PackedNodeKey.nz(canonicalSecKey));
+            qd.populatedColMask64 |= colBit;
+            if ((canonicalEntry.lodLevel() & 0xFF) == 1) {
+                if (!canonicalEntry.isTombstone()) {
+                    qd.populatedLod1ColMask64 |= colBit;
+                } else {
+                    boolean anyLod1Left = false;
+                    for (VclodCodec.RegionEntry ce : colMap.values()) {
+                        if ((ce.lodLevel() & 0xFF) == 1 && !ce.isTombstone()) {
+                            anyLod1Left = true;
+                            break;
+                        }
+                    }
+                    if (!anyLod1Left) {
+                        qd.populatedLod1ColMask64 &= ~colBit;
+                    }
+                }
+            }
             int delta = canonicalEntry.rawByteEstimate() - (prev != null ? prev.rawByteEstimate() : 0);
             qd.estimatedDirtyBytes = Math.max(0, qd.estimatedDirtyBytes + delta);
             if (!qd.dirty) {
@@ -378,6 +469,7 @@ public final class PyramidPageRecord {
             }
             qd.lastDirtyNanos = nowNanos;
             qd.dirtyLodMask |= (1 << 1);
+            qd.rebuildFastIndexFromByKey();
             ramQuadrantMask |= bit;
             dirtyQuadrantMask |= bit;
             rollupBackfillAttempted = false;
@@ -398,6 +490,7 @@ public final class PyramidPageRecord {
                 int bit = 1 << q;
                 QuadrantData qd = quadrants[q];
                 boolean hasAny = !qd.byKey.isEmpty();
+                qd.rebuildFastIndexFromByKey();
                 if (hasAny) {
                     ramQuadrantMask |= bit;
                 } else {

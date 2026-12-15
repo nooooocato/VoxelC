@@ -302,6 +302,10 @@ public final class ProbeCommand {
         String biomeSeamJson = "{\"skipped\":true}";
 
         if (runAll || sceneFilter.contains("submergedSeafloor")) {
+            if (!horizonWarmed) {
+                VisualOracleProbes.warmHorizonCorridor(http, port, rdChunks, liveW, liveH);
+                horizonWarmed = true;
+            }
             long seafloorSettleMs = rdChunks >= 24 ? 60_000L : 15_000L;
             setPoseOnly(http, port, -95.0, 54.0, -135.0, 145.0, 35.0, false);
             waitForPendingZero(http, port, seafloorSettleMs);

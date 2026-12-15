@@ -421,14 +421,15 @@ final class VisualOracleProbes {
             boolean translucentWaterComposite = opqRgb != null
                     && (Math.abs(rgb[0] - opqRgb[0]) + Math.abs(rgb[1] - opqRgb[1]) + Math.abs(rgb[2] - opqRgb[2])) > 0.03f
                     && Double.isFinite(gpuY) && gpuY <= 63.0;
+            double expectedMacroWaterY = 63.0 - ((1.0 / 9.0) + 0.001);
             boolean isOceanHit = (lod == 0 && (xr.contains("minecraft:water") || translucentWaterComposite))
-                    || (lod >= 1 && tintType == 4 && Double.isFinite(gpuY) && Math.abs(gpuY - 62.875) <= 0.25);
+                    || (lod >= 1 && tintType == 4 && Double.isFinite(gpuY) && Math.abs(gpuY - expectedMacroWaterY) <= 0.25);
             if (!isOceanHit) {
                 continue;
             }
             if (streamType == 0 && tintType == 4 && Double.isFinite(gpuY)) {
                 stream0WaterHits++;
-                maxDeltaY = Math.max(maxDeltaY, Math.abs(gpuY - 62.875));
+                maxDeltaY = Math.max(maxDeltaY, Math.abs(gpuY - expectedMacroWaterY));
             }
             float[] biomeRgb = tintType == 4 ? extractBiomeRgb(xr) : null;
             hits.add(new OceanSample(lod, rgb, biomeRgb));

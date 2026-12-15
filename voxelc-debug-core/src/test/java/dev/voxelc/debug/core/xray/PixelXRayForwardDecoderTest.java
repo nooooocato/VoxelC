@@ -287,5 +287,24 @@ final class PixelXRayForwardDecoderTest {
         assertTrue(fineReport.ok(), fineReport.error());
         assertEquals(1, fineReport.lodProbe().clipmapLod());
         assertEquals(10.5, fineReport.worldY(), 0.25, "fine1m section must scale local q.y()=10 by 1.0m, not 2.0m");
+
+        // LOD >= 1 still water with FLAG_MACRO_FLUID_INSET (word1[16]) must align to exact 62.887889 m
+        QuadData insetWater = new QuadData(
+                0, 15, 0, 2, 2, QuadDirection.UP,
+                3, 3, 3, 3, true, 42, true, 0);
+        PixelXRaySnapshot waterSnap = new PixelXRaySnapshot.Builder(width, height, vp)
+                .cameraSection(0, 4, 0).cameraFrac(1.0f, 0.0f, 1.0f)
+                .visCenterOnly(VisBuffer64.pack(0.05f / 2.0f, PrimId.packStaticVoxel40(ownerSlot, 0)))
+                .sectionMeta(ownerSlot, new PixelXRaySnapshot.SectionMetaInfo(
+                        0, 3, 0, 0, 1, 0, 0,
+                        SectionMetaLayout.packLodAndFlags(1, true, true, false, true, false, 0, false),
+                        0xFFFFFFFF, 0xF0))
+                .voxelQuad(ownerSlot, 0, insetWater)
+                .material(42, mat)
+                .build();
+        PixelXRayReport waterReport = PixelXRayAnalyzer.analyze(waterSnap, 640, 360, width, height);
+        assertTrue(waterReport.ok(), waterReport.error());
+        assertEquals(80.0 - QuadData.FLUID_SURFACE_INSET_METERS, waterReport.worldY(), 1e-3,
+                "LOD 1 water top with FLAG_MACRO_FLUID_INSET must decode 0.1121111m inset (62.8879m parity)");
     }
 }

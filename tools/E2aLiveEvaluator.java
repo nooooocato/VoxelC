@@ -675,22 +675,22 @@ public final class E2aLiveEvaluator {
         boolean isLane4 = json.contains("\"flightMode\"") || json.contains("\"perturbedByVvl\"");
         if (!Boolean.TRUE.equals(extractBool(json, "passed"))) failures.add("passed");
         if (!Boolean.TRUE.equals(extractBool(json, "teardownVerified"))) failures.add("teardownVerified");
-        if (extractInt(json, "vvlVoxelCErrorCount", -1) != 0) failures.add("vvlVoxelCErrorCount");
+        if (VoxelCDebugCli.extractInt(json, "vvlVoxelCErrorCount", -1) != 0) failures.add("vvlVoxelCErrorCount");
         if (isLane4) {
             if (!Boolean.FALSE.equals(extractBool(json, "perturbedByVvl"))) failures.add("perturbedByVvl");
             if (!Boolean.FALSE.equals(extractBool(json, "vvlEnabled"))) failures.add("vvlEnabled");
             if (!Boolean.FALSE.equals(extractBool(json, "debugAllocatorEnabled"))) failures.add("debugAllocatorEnabled");
             if (!Boolean.FALSE.equals(extractBool(json, "enableVsync"))) failures.add("enableVsync");
-            int maxFps = extractInt(json, "maxFps", 0);
+            int maxFps = VoxelCDebugCli.extractInt(json, "maxFps", 0);
             if (maxFps > 0 && maxFps < 260) failures.add("maxFpsCapped");
-            if (extractInt(json, "localMemBytes", -1) != 0) failures.add("localMemBytes");
-            if (extractInt(json, "horizonHoleCount", -1) != 0) failures.add("horizonHoleCount");
-            int samples = extractInt(json, "sampleCount", 0);
+            if (VoxelCDebugCli.extractInt(json, "localMemBytes", -1) != 0) failures.add("localMemBytes");
+            if (VoxelCDebugCli.extractInt(json, "horizonHoleCount", -1) != 0) failures.add("horizonHoleCount");
+            int samples = VoxelCDebugCli.extractInt(json, "sampleCount", 0);
             if (samples < Thresholds.DEFAULT.minSampleCount()) {
                 failures.add("sampleCount<" + Thresholds.DEFAULT.minSampleCount());
             }
         } else {
-            int localMem = extractInt(json, "localMemBytes", 0);
+            int localMem = VoxelCDebugCli.extractInt(json, "localMemBytes", 0);
             if (localMem != 0) {
                 failures.add("localMemBytes");
             }
@@ -698,17 +698,17 @@ public final class E2aLiveEvaluator {
                 failures.add("partialMatrix");
             }
         }
-        String fileHead = extractStr(json, "gitHead");
+        String fileHead = CliSupport.extractStr(json, "gitHead", "");
         if (expectedGitHead == null || expectedGitHead.isBlank() || !expectedGitHead.equals(fileHead)) {
             failures.add("gitHead");
         }
-        String fileDirty = extractStr(json, "dirtyDiffSha");
+        String fileDirty = CliSupport.extractStr(json, "dirtyDiffSha", "");
         if (expectedDirtyDiffSha == null || expectedDirtyDiffSha.isBlank()
                 || !expectedDirtyDiffSha.equals(fileDirty)) {
             failures.add("dirtyDiffSha");
         }
         if (expectedNonce != null && !expectedNonce.isBlank()
-                && !expectedNonce.equals(extractStr(json, "nonce"))) {
+                && !expectedNonce.equals(CliSupport.extractStr(json, "nonce", ""))) {
             failures.add("nonce");
         }
         return List.copyOf(failures);
@@ -723,19 +723,9 @@ public final class E2aLiveEvaluator {
         return verifyVerdictJson(expectedNonce, expectedGitHead, expectedDirtyDiffSha, json).isEmpty();
     }
 
-    private static String extractStr(String json, String key) {
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
-        return m.find() ? m.group(1) : "";
-    }
-
     private static Boolean extractBool(String json, String key) {
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(true|false)").matcher(json);
         return m.find() ? Boolean.valueOf(m.group(1)) : null;
-    }
-
-    private static int extractInt(String json, String key, int def) {
-        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
-        return m.find() ? Integer.parseInt(m.group(1)) : def;
     }
 
     private static String fmt(double v) {
@@ -743,23 +733,6 @@ public final class E2aLiveEvaluator {
     }
 
     private static String quote(String s) {
-        if (s == null) {
-            return "\"\"";
-        }
-        StringBuilder sb = new StringBuilder(s.length() + 2);
-        sb.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> sb.append(c);
-            }
-        }
-        sb.append('"');
-        return sb.toString();
+        return VoxelCDebugCli.quote(s == null ? "" : s);
     }
 }

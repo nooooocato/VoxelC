@@ -95,8 +95,8 @@ public final class HotReloadCommand {
             if (!opt.noCompile() && !targetModules.isEmpty()) {
                 int compileRc = compileModules(repoRoot, targetModules, err);
                 if (compileRc != 0) {
-                    out.println("{\"ok\":false,\"status\":\"compile_failed\",\"needsRestart\":false,"
-                            + "\"error\":\"gradle compile failed with exit code " + compileRc + "\"}");
+                    out.println(jsonOf("ok", false, "status", "compile_failed", "needsRestart", false,
+                            "error", "gradle compile failed with exit code " + compileRc));
                     return EXIT_ERROR;
                 }
             }
@@ -107,8 +107,8 @@ public final class HotReloadCommand {
         }
 
         if (candidates.isEmpty()) {
-            out.println("{\"ok\":true,\"status\":\"no_changes\",\"needsRestart\":false,"
-                    + "\"redefinedCount\":0,\"candidates\":[]}");
+            out.println(jsonOf("ok", true, "status", "no_changes", "needsRestart", false,
+                    "redefinedCount", 0, "candidates", List.of()));
             return EXIT_OK;
         }
 
@@ -117,8 +117,8 @@ public final class HotReloadCommand {
             restartReasons = detectLocalRestartBlockers(candidates);
         } catch (CorruptClassFileException ex) {
             err.println("[HOT_RELOAD] " + ex.getMessage());
-            out.println("{\"ok\":false,\"status\":\"invalid_classfile\",\"needsRestart\":false,"
-                    + "\"error\":" + VoxelCDebugCli.quote(ex.getMessage()) + "}");
+            out.println(jsonOf("ok", false, "status", "invalid_classfile", "needsRestart", false,
+                    "error", ex.getMessage()));
             return EXIT_ERROR;
         }
         if (!restartReasons.isEmpty()) {
@@ -141,13 +141,13 @@ public final class HotReloadCommand {
 
         if (code == 409 || code == 503 || needsRestart) {
             out.println(body.isBlank()
-                    ? "{\"ok\":false,\"status\":\"needs_restart\",\"needsRestart\":true,\"httpStatus\":" + code + "}"
+                    ? jsonOf("ok", false, "status", "needs_restart", "needsRestart", true, "httpStatus", code)
                     : body);
             return EXIT_NEEDS_RESTART;
         }
         if (code != 200 || !ok) {
             out.println(body.isBlank()
-                    ? "{\"ok\":false,\"status\":\"http_error\",\"httpStatus\":" + code + "}"
+                    ? jsonOf("ok", false, "status", "http_error", "httpStatus", code)
                     : body);
             return EXIT_ERROR;
         }
@@ -162,7 +162,7 @@ public final class HotReloadCommand {
             Map<String, Object> shParsed = parseJsonObjectOrNull(shBody);
             if (shRes.statusCode() != 200 || !jsonBool(shParsed, "ok", shParsed != null)) {
                 err.println("[HOT_RELOAD] Shader reload failed (HTTP " + shRes.statusCode() + "): " + shBody);
-                out.println(shBody.isBlank() ? "{\"ok\":false,\"error\":\"shader_reload_failed\"}" : shBody);
+                out.println(shBody.isBlank() ? jsonOf("ok", false, "error", "shader_reload_failed") : shBody);
                 return EXIT_ERROR;
             }
         }
@@ -173,7 +173,7 @@ public final class HotReloadCommand {
             Map<String, Object> rbParsed = parseJsonObjectOrNull(rbBody);
             if (rbRes.statusCode() != 200 || !jsonBool(rbParsed, "ok", rbParsed != null)) {
                 err.println("[HOT_RELOAD] Rebuild sections failed (HTTP " + rbRes.statusCode() + "): " + rbBody);
-                out.println(rbBody.isBlank() ? "{\"ok\":false,\"error\":\"rebuild_sections_failed\"}" : rbBody);
+                out.println(rbBody.isBlank() ? jsonOf("ok", false, "error", "rebuild_sections_failed") : rbBody);
                 return EXIT_ERROR;
             }
         }
@@ -483,6 +483,14 @@ public final class HotReloadCommand {
         }
         sb.append("]}");
         return sb.toString();
+    }
+
+    private static String jsonOf(Object... kv) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < kv.length; i += 2) {
+            out.put(String.valueOf(kv[i]), kv[i + 1]);
+        }
+        return CliSupport.MiniJson.stringify(out);
     }
 
     private static String buildLocalJson(

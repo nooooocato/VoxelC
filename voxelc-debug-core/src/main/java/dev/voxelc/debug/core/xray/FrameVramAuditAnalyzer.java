@@ -574,19 +574,23 @@ public final class FrameVramAuditAnalyzer {
     private static HoleScanResult scanInteriorSkyHolesAndMoats(
             byte[] pixelClass, boolean[] stream1Pixel, int w, int h) {
         int total = w * h;
-        // 1. Flood-fill exterior sky reachable from top border (y = 0) and upper left/right margins.
+        // 1. Flood-fill open sky reachable from top border (y = 0), then extend to upper left/right margins.
+        boolean[] topOpenSky = new boolean[total];
         boolean[] exteriorSky = new boolean[total];
         int[] queue = new int[total];
         int qHead = 0, qTail = 0;
 
         for (int x = 0; x < w; x++) {
-            if (pixelClass[x] == 0 && !exteriorSky[x]) {
+            if (pixelClass[x] == 0 && !topOpenSky[x]) {
+                topOpenSky[x] = true;
                 exteriorSky[x] = true;
                 queue[qTail++] = x;
             }
         }
-        // Also seed left/right edges for upper half of viewport (open horizon sky beyond unvisited side corridors)
-        // and from y=0 downward until first terrain pixel on each edge.
+        floodSkyNeighbors(pixelClass, w, h, topOpenSky, queue, qHead, qTail, exteriorSky);
+
+        qHead = 0;
+        qTail = 0;
         int upperSkyHalf = h / 2;
         for (int y = 1; y < h; y++) {
             int left = y * w;
@@ -600,28 +604,7 @@ public final class FrameVramAuditAnalyzer {
                 queue[qTail++] = right;
             }
         }
-
-        while (qHead < qTail) {
-            int idx = queue[qHead++];
-            int x = idx % w;
-            int y = idx / w;
-            if (x > 0 && pixelClass[idx - 1] == 0 && !exteriorSky[idx - 1]) {
-                exteriorSky[idx - 1] = true;
-                queue[qTail++] = idx - 1;
-            }
-            if (x + 1 < w && pixelClass[idx + 1] == 0 && !exteriorSky[idx + 1]) {
-                exteriorSky[idx + 1] = true;
-                queue[qTail++] = idx + 1;
-            }
-            if (y > 0 && pixelClass[idx - w] == 0 && !exteriorSky[idx - w]) {
-                exteriorSky[idx - w] = true;
-                queue[qTail++] = idx - w;
-            }
-            if (y + 1 < h && pixelClass[idx + w] == 0 && !exteriorSky[idx + w]) {
-                exteriorSky[idx + w] = true;
-                queue[qTail++] = idx + w;
-            }
-        }
+        floodSkyNeighbors(pixelClass, w, h, exteriorSky, queue, qHead, qTail, null);
 
         // 2. Classify sky defects:
         //    - class 2 (seamMoat): sky strictly between far macro terrain above (bottomMacroY) and near LOD 0 below (topLod0Y)
@@ -671,6 +654,7 @@ public final class FrameVramAuditAnalyzer {
             long sumX = 0, sumY = 0;
             int count = 0;
             int moatCount = 0;
+            boolean allTopOpenSky = true;
             int perimTotal = 0;
             int perimStream1 = 0;
             int perimLod0 = 0;
@@ -688,6 +672,9 @@ public final class FrameVramAuditAnalyzer {
                 count++;
                 if (defectMask[cur] == 2) {
                     moatCount++;
+                }
+                if (!topOpenSky[cur]) {
+                    allTopOpenSky = false;
                 }
                 for (int dir = 0; dir < 4; dir++) {
                     if ((dir == 0 && cx == 0) || (dir == 1 && cx + 1 >= w)
@@ -709,6 +696,13 @@ public final class FrameVramAuditAnalyzer {
                 }
             }
             boolean isMoat = moatCount * 2 >= count;
+            if (isMoat && allTopOpenSky) {
+                int cw = maxX - minX + 1;
+                int ch = maxY - minY + 1;
+                if (cw <= 4 && ch > cw * 2) {
+                    continue;
+                }
+            }
             if (!isMoat && (minX == 0 || maxX == w - 1) && perimLod0 == 0 && perimMacro > 0) {
                 continue;
             }
@@ -735,6 +729,44 @@ public final class FrameVramAuditAnalyzer {
         }
         clusters.sort(Comparator.comparingInt(HoleCluster::pixelCount).reversed());
         return new HoleScanResult(interiorHolePixels, seamMoatPixels, pinholePixels, clusters);
+    }
+
+    private static void floodSkyNeighbors(
+            byte[] pixelClass, int w, int h, boolean[] targetMask,
+            int[] queue, int qHead, int qTail, boolean[] mirrorMask) {
+        while (qHead < qTail) {
+            int idx = queue[qHead++];
+            int x = idx % w;
+            int y = idx / w;
+            if (x > 0 && pixelClass[idx - 1] == 0 && !targetMask[idx - 1]) {
+                targetMask[idx - 1] = true;
+                if (mirrorMask != null) {
+                    mirrorMask[idx - 1] = true;
+                }
+                queue[qTail++] = idx - 1;
+            }
+            if (x + 1 < w && pixelClass[idx + 1] == 0 && !targetMask[idx + 1]) {
+                targetMask[idx + 1] = true;
+                if (mirrorMask != null) {
+                    mirrorMask[idx + 1] = true;
+                }
+                queue[qTail++] = idx + 1;
+            }
+            if (y > 0 && pixelClass[idx - w] == 0 && !targetMask[idx - w]) {
+                targetMask[idx - w] = true;
+                if (mirrorMask != null) {
+                    mirrorMask[idx - w] = true;
+                }
+                queue[qTail++] = idx - w;
+            }
+            if (y + 1 < h && pixelClass[idx + w] == 0 && !targetMask[idx + w]) {
+                targetMask[idx + w] = true;
+                if (mirrorMask != null) {
+                    mirrorMask[idx + w] = true;
+                }
+                queue[qTail++] = idx + w;
+            }
+        }
     }
 
     private static TransitionBandSummary auditTransitionBand(

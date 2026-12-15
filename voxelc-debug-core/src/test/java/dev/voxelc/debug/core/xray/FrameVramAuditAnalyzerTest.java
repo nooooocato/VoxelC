@@ -442,6 +442,65 @@ final class FrameVramAuditAnalyzerTest {
                 "LOD 2 slots at 160m..192m inside R1(400m)-48m must be flagged as stuck non-upgraded ring mismatches");
     }
 
+    @Test
+    void verticalSilhouetteOverhangOpenToTopHorizonSkyIsNotMisclassifiedAsSeamMoat() {
+        int w = 64;
+        int h = 64;
+        int slotCap = 4;
+        ByteBuffer metas = ByteBuffer.allocate(slotCap * SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(metas, 1, 0, 2, 0, 100, 0, 0, 0xFF);
+        writeMeta(metas, 2, 0, 2, -2, 100, 1, 0, 0xFF);
+        byte[] secOrder = new byte[4];
+        ByteBuffer.wrap(secOrder).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1);
+        byte[] occluded = new byte[4];
+        byte[] uFrame = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN).array();
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] opaque = new byte[w * h * 4];
+        byte[] trans = new byte[w * h * 4];
+        for (int sy = 0; sy < h; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                int slot = 0;
+                if (x <= 18 && sy <= 14) {
+                    slot = 2; // Macro overhang (e.g. shipwreck hull) stopping above open horizon sky at x>=20
+                } else if (sy >= 30) {
+                    slot = 1; // Foreground LOD 0 floor/kelp
+                }
+                if (slot > 0) {
+                    long payload = PrimId.packStaticVoxel40(slot, 1);
+                    vb.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE, VisBuffer64.pack(0.5f, payload));
+                }
+                int cOff = (gpuY * w + x) * 4;
+                opaque[cOff] = 80; opaque[cOff + 1] = 120; opaque[cOff + 2] = (byte) 180; opaque[cOff + 3] = (byte) 255;
+                trans[cOff] = 80; trans[cOff + 1] = 120; trans[cOff + 2] = (byte) 180; trans[cOff + 3] = (byte) 255;
+            }
+        }
+        // Place a 2px vertical sliver of open sky (x=17..18, sy=15..29) directly connected to x>=19 open y=0 sky.
+        // Note x=17..18 has macro at y=0..14 and LOD 0 at y=30..63, yet connects cleanly to (19, 0)!
+        for (int sy = 0; sy <= 14; sy++) {
+            int gpuY = h - 1 - sy;
+            for (int x = 17; x <= 18; x++) {
+                long payload = PrimId.packStaticVoxel40(2, 1);
+                vb.putLong(VisBuffer64.tileSubblockIndex(x, gpuY, w) * VisBuffer64.BYTE_SIZE, VisBuffer64.pack(0.5f, payload));
+            }
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "overhang_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_BLIT_OPAQUE, opaque, CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null,
+                Map.of(EngineGraphResource.OCCLUDED_LIST, occluded), Map.of(),
+                null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame,
+                        FrameVramAuditAnalyzer.SLICE_SECTION_ORDER, secOrder,
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas.array()));
+        FrameVramAuditAnalyzer.AuditReport report = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 54.0, 8.0, 8, 144.0, slotCap, List.of()));
+        assertEquals(0, report.seamMoatSkyPixelCount(),
+                "Vertical shipwreck/overhang silhouette open to y=0 top horizon sky must not fail as a LOD seam moat");
+    }
+
     private static void writeMeta(
             ByteBuffer mb, int slot, int sx, int sy, int sz, int voxelQuads,
             int lod, int flags, int uniformLightByte) {

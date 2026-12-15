@@ -63,6 +63,7 @@ public final class E2aLiveCommand {
         boolean quick = args.contains("--quick");
         boolean roundtrip = args.contains("--roundtrip");
         boolean strictArena = args.contains("--strict-arena");
+        boolean skipFlightAudit = args.contains("--skip-flight-audit");
         boolean failFast = !args.contains("--baseline-only") && !args.contains("--no-fail-fast");
         // Lane 4 defaults to VVL-free runClientWithAgent; --with-vvl is diagnostic only (perturbedByVvl=true).
         boolean withVvl = args.contains("--with-vvl") && !args.contains("--no-vvl");
@@ -75,6 +76,9 @@ public final class E2aLiveCommand {
         int rd = VoxelCDebugCli.parseIntOpt(args, "--rd", 12);
         int horizonChunks = VoxelCDebugCli.parseIntOpt(args, "--horizon", 128);
         int flightSeconds = Math.max(8, VoxelCDebugCli.parseIntOpt(args, "--flight-sec", quick ? 10 : 30));
+        double legASpeedMps = Math.max(5.0, Double.parseDouble(VoxelCDebugCli.parseStrOpt(args, "--speed-mps", "30.0")));
+        double fastSpeedMps = Math.max(30.0, Double.parseDouble(VoxelCDebugCli.parseStrOpt(args, "--fast-speed-mps", "90.0")));
+        int fastSeconds = Math.max(2, VoxelCDebugCli.parseIntOpt(args, "--fast-sec", quick ? 3 : 5));
         double defaultZOffset = "cold".equals(flightMode) ? 2000.0 : 0.0;
         double zOffset = Double.parseDouble(
                 VoxelCDebugCli.parseStrOpt(args, "--z-offset", Double.toString(defaultZOffset)));
@@ -104,6 +108,7 @@ public final class E2aLiveCommand {
         int livePort = port;
         Map<Long, double[]> seg1Samples = new LinkedHashMap<>();
         Map<Long, double[]> seg2Samples = new LinkedHashMap<>();
+        E2aLiveEvaluator.FastFlightAudit fastFlightAudit = E2aLiveEvaluator.FastFlightAudit.SKIPPED;
 
         try {
             if (!reuseRunning) {
@@ -161,13 +166,15 @@ public final class E2aLiveCommand {
                     startJfr(clientPid, err);
                 }
 
-                // Leg A: 30 m/s elytra-speed horizontal flight (outbound or --roundtrip) with /api/metrics + Arena telemetry.
-                double stepMeters = 3.0; // 10 Hz pose advance -> 30 m/s horizontal flight
+                // Leg A: horizontal flight (default 30 m/s elytra speed, outbound or --roundtrip) with /api/metrics + Arena telemetry.
+                double stepMeters = legASpeedMps / 10.0; // 10 Hz pose advance
                 int flightSteps = flightSeconds * 10;
                 int halfSteps = flightSteps / 2;
                 long lod0EvictStart = VoxelCDebugCli.extractLong(statusStart, "lod0PressureEvictionCount", 0L);
                 boolean anyArenaPaused = statusStart.contains("\"arenaPaused\":true");
                 int peakGenPoolPct = VoxelCDebugCli.extractInt(statusStart, "generalPoolUtilPct", 0);
+                int peakMidPendingNear = 0;
+                int peakMidOverdueLod1 = 0;
                 boolean midFlightAborted = false;
                 for (int i = 0; i < flightSteps; i++) {
                     long stepStart = System.nanoTime();
@@ -188,6 +195,10 @@ public final class E2aLiveCommand {
                             anyArenaPaused = true;
                         }
                         peakGenPoolPct = Math.max(peakGenPoolPct, VoxelCDebugCli.extractInt(midStatus, "generalPoolUtilPct", 0));
+                        peakMidPendingNear = Math.max(peakMidPendingNear,
+                                VoxelCDebugCli.extractInt(midStatus, "horizonPendingNearCount", 0));
+                        peakMidOverdueLod1 = Math.max(peakMidOverdueLod1,
+                                VoxelCDebugCli.extractInt(midStatus, "horizonOverdueLod1Count", 0));
                         long lod0EvictNow = VoxelCDebugCli.extractLong(midStatus, "lod0PressureEvictionCount", lod0EvictStart);
                         if (failFast && seg1Samples.size() >= preCheck.minSampleCount()
                                 && VoxelCDebugCli.extractInt(midStatus, "vvlVoxelCErrorCount", 0) > preCheck.maxVvlErrors()) {
@@ -245,6 +256,15 @@ public final class E2aLiveCommand {
 
                     CliSupport.awaitPoseDrain(http, livePort, settleMs);
                     CliSupport.pollMetricsInto(http, livePort, seg2Samples, seg2SkipUpTo);
+
+                    // Leg D: Post-FPS high-speed sprint (default 90 m/s) + mid-flight forward audit + immediate & settled
+                    // 180-degree turnaround audits (runs strictly AFTER seg1/seg2 FPS lock so readbacks never skew perf).
+                    if (!skipFlightAudit) {
+                        double fastStartZ = "cold".equals(flightMode) ? (z + 32.0) : (0.5 + zOffset);
+                        fastFlightAudit = runFastFlightAndTurnaroundAudit(
+                                http, livePort, x, 132.0, fastStartZ, fastSpeedMps, fastSeconds,
+                                stepMs, settleMs, peakMidPendingNear, peakMidOverdueLod1, err);
+                    }
                 }
 
                 statusEnd = VoxelCDebugCli.get(http, livePort, "/api/automation/status", 15).body();
@@ -388,7 +408,7 @@ public final class E2aLiveCommand {
                 voxelcAttributedSpikesOver50, rtP99Ms, rtMaxMs, gcAllocMBps, jvmTotalAllocMBps,
                 deltaGcCount, deltaGcTimeMs, deltaWritten, deltaGen, vclodWriteAmp, exitFlushMs,
                 vramUsedMiB, horizonHoleCount, vvlErrors, maxHotVgpr, maxLocalMemBytes,
-                runSemantic, semanticOk, teardownVerified);
+                runSemantic, semanticOk, teardownVerified, fastFlightAudit);
         E2aLiveEvaluator.Verdict verdict = E2aLiveEvaluator.evaluate(
                 metrics, thresholds, nonce, gitHead, dirtyDiffSha);
         if (strictArenaBreached) {
@@ -556,6 +576,105 @@ public final class E2aLiveCommand {
         } catch (Exception ex) {
             err.println("[E2A_LIVE] jcmd JFR.stop skipped: " + ex.getMessage());
         }
+    }
+
+    private static E2aLiveEvaluator.FastFlightAudit runFastFlightAndTurnaroundAudit(
+            HttpClient http,
+            int port,
+            double x,
+            double y,
+            double startZ,
+            double fastSpeedMps,
+            int fastSeconds,
+            long stepMs,
+            long settleMs,
+            int initialPeakPendingNear,
+            int initialPeakOverdueLod1,
+            PrintStream err) throws Exception {
+        int peakPendingNear = initialPeakPendingNear;
+        int peakOverdueLod1 = initialPeakOverdueLod1;
+        VoxelCDebugCli.post(http, port, "/api/automation/pose",
+                String.format(Locale.ROOT,
+                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":18.0,\"tickFreeze\":false}",
+                        x, y, startZ),
+                15);
+        CliSupport.awaitPoseDrain(http, port, settleMs);
+
+        double curZ = startZ;
+        double stepMeters = fastSpeedMps / 10.0;
+        int fastSteps = fastSeconds * 10;
+        for (int i = 1; i <= fastSteps; i++) {
+            long stepStart = System.nanoTime();
+            curZ += stepMeters;
+            VoxelCDebugCli.post(http, port, "/api/automation/pose",
+                    String.format(Locale.ROOT,
+                            "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":0.0,\"pitch\":18.0,\"tickFreeze\":false}",
+                            x, y, curZ),
+                    15);
+            if ((i % 10) == 0) {
+                String mid = VoxelCDebugCli.get(http, port, "/api/automation/status", 10).body();
+                peakPendingNear = Math.max(peakPendingNear, VoxelCDebugCli.extractInt(mid, "horizonPendingNearCount", 0));
+                peakOverdueLod1 = Math.max(peakOverdueLod1, VoxelCDebugCli.extractInt(mid, "horizonOverdueLod1Count", 0));
+            }
+            sleepRemainder(stepStart, stepMs);
+        }
+
+        // 1) Mid-flight forward audit (no settle): checks approaching L1..L3 ring progression and zero sky holes.
+        String fwdAudit = VoxelCDebugCli.post(
+                http, port, "/api/inspect/frame-audit",
+                "{\"label\":\"e2a_live_fast_fwd\",\"strict360\":false}", 40).body();
+        int fwdHolePx = VoxelCDebugCli.extractInt(fwdAudit, "interiorSkyHolePixelCount", 0);
+        int fwdSeamMoatPx = VoxelCDebugCli.extractInt(fwdAudit, "seamMoatSkyPixelCount", 0);
+        int fwdRingMis = VoxelCDebugCli.extractInt(fwdAudit, "lodRingMismatchSlotCount", 0);
+        int fwdMissingCols = VoxelCDebugCli.extractInt(fwdAudit, "missingColumns", 0);
+
+        // 2) Immediate 180-degree turnaround audit: catches missing subchunks & fragmented LOD 1 behind player.
+        VoxelCDebugCli.post(http, port, "/api/automation/pose",
+                String.format(Locale.ROOT,
+                        "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":180.0,\"pitch\":22.0,\"tickFreeze\":false}",
+                        x, y, curZ),
+                15);
+        if (stepMs > 0L) {
+            Thread.sleep(Math.min(150L, Math.max(50L, stepMs)));
+        }
+        String backImmAudit = VoxelCDebugCli.post(
+                http, port, "/api/inspect/frame-audit",
+                "{\"label\":\"e2a_live_turnaround_immediate\",\"strict360\":false}", 40).body();
+        int turnHolePx = VoxelCDebugCli.extractInt(backImmAudit, "interiorSkyHolePixelCount", 0);
+        int turnSeamMoatPx = VoxelCDebugCli.extractInt(backImmAudit, "seamMoatSkyPixelCount", 0);
+        int turnRingMis = VoxelCDebugCli.extractInt(backImmAudit, "lodRingMismatchSlotCount", 0);
+        int turnMissingCols = VoxelCDebugCli.extractInt(backImmAudit, "missingColumns", 0);
+        int turnStaleLod0 = VoxelCDebugCli.extractInt(backImmAudit, "outsideRdStaleLod0SlotCount", 0);
+
+        // 3) Settled 180-degree turnaround audit (2.0s): catches permanent fragmented L1, water slits, and stuck LOD rings.
+        if (settleMs > 0L) {
+            Thread.sleep(Math.max(2000L, settleMs));
+        }
+        String backSettledAudit = VoxelCDebugCli.post(
+                http, port, "/api/inspect/frame-audit",
+                "{\"label\":\"e2a_live_turnaround_settled\",\"strict360\":false}", 40).body();
+        int setHolePx = VoxelCDebugCli.extractInt(backSettledAudit, "interiorSkyHolePixelCount", 0);
+        int setSeamMoatPx = VoxelCDebugCli.extractInt(backSettledAudit, "seamMoatSkyPixelCount", 0);
+        int setRingMis = VoxelCDebugCli.extractInt(backSettledAudit, "lodRingMismatchSlotCount", 0);
+        int setMissingCols = VoxelCDebugCli.extractInt(backSettledAudit, "missingColumns", 0);
+        int setStaleLod0 = VoxelCDebugCli.extractInt(backSettledAudit, "outsideRdStaleLod0SlotCount", 0);
+
+        if (fwdHolePx > 0 || fwdRingMis > E2aLiveEvaluator.Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS
+                || turnHolePx > 0 || turnMissingCols > 0
+                || setHolePx > 0 || setRingMis > 0 || setMissingCols > 0 || setStaleLod0 > 0) {
+            err.printf(Locale.ROOT,
+                    "[E2A_LIVE_FLIGHT_AUDIT] speed=%.0fm/s fwd(hole=%d,moat=%d,ringMis=%d,missCol=%d) "
+                            + "turnImm(hole=%d,moat=%d,ringMis=%d,missCol=%d,staleL0=%d) "
+                            + "turnSettled(hole=%d,moat=%d,ringMis=%d,missCol=%d,staleL0=%d)%n",
+                    fastSpeedMps, fwdHolePx, fwdSeamMoatPx, fwdRingMis, fwdMissingCols,
+                    turnHolePx, turnSeamMoatPx, turnRingMis, turnMissingCols, turnStaleLod0,
+                    setHolePx, setSeamMoatPx, setRingMis, setMissingCols, setStaleLod0);
+        }
+        return new E2aLiveEvaluator.FastFlightAudit(
+                true, fastSpeedMps, fastSeconds, peakPendingNear, peakOverdueLod1,
+                fwdHolePx, fwdSeamMoatPx, fwdRingMis, fwdMissingCols,
+                turnHolePx, turnSeamMoatPx, turnRingMis, turnMissingCols, turnStaleLod0,
+                setHolePx, setSeamMoatPx, setRingMis, setMissingCols, setStaleLod0);
     }
 
     private static void sleepRemainder(long startNs, long targetMs) throws InterruptedException {

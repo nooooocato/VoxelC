@@ -9,6 +9,7 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
@@ -87,7 +88,10 @@ final class E2aLiveEvaluatorTest {
             double writeAmp, double exitFlushMs, double vramMiB,
             int horizonHoles, int vvlErrors, int maxHotVgpr, long localMemBytes,
             boolean semanticRun, boolean semanticPassed, boolean teardownVerified) throws Exception {
-        Constructor<?> ctor = metricsClass.getDeclaredConstructors()[0];
+        Constructor<?> ctor = Arrays.stream(metricsClass.getDeclaredConstructors())
+                .filter(c -> c.getParameterCount() == 44)
+                .findFirst()
+                .orElseThrow();
         return ctor.newInstance(
                 nonce, pid, gitHead, dirtyDiffSha, perfCompat, flightMode, flightSeconds,
                 keepRunning, vvlEnabled, debugAlloc, perturbedByVvl, enableVsync, maxFps, gcName,
@@ -377,6 +381,54 @@ final class E2aLiveEvaluatorTest {
         assertEquals(1, rc);
         String stdout = outBuf.toString(StandardCharsets.UTF_8);
         assertTrue(stdout.contains("\"failures\":[\"passed\","), "Failure array must emit valid quoted JSON: " + stdout);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void failsFastFlightAuditGatesOnFragmentedLod1MissingSubchunksOrRingLag() throws Exception {
+        Class<?> ffClass = Class.forName("E2aLiveEvaluator$FastFlightAudit", true, toolLoader);
+        Constructor<?> ffCtor = ffClass.getDeclaredConstructors()[0];
+        Constructor<?> fullMetricsCtor = Arrays.stream(metricsClass.getDeclaredConstructors())
+                .filter(c -> c.getParameterCount() == 45)
+                .findFirst()
+                .orElseThrow();
+        Method evaluate = evalClass.getMethod(
+                "evaluate", metricsClass, thresholdsClass, String.class, String.class, String.class);
+
+        Object cleanFf = ffCtor.newInstance(
+                true, 90.0, 5, 2, 1,
+                0, 0, 4, 0,
+                0, 0, 2, 0, 0,
+                0, 0, 0, 0, 0);
+        Object cleanMetrics = fullMetricsCtor.newInstance(
+                "n-ff-ok", 4242L, "h1", "d1", false, "warm", 30, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 12.0, 780.0, 0, 0, 64, 0L, false, true, true, cleanFf);
+        Object cleanVerdict = evaluate.invoke(null, cleanMetrics, defaultThresholds, "n-ff-ok", "h1", "d1");
+        assertTrue((boolean) cleanVerdict.getClass().getMethod("passed").invoke(cleanVerdict));
+        String cleanJson = (String) cleanVerdict.getClass().getMethod("toJson").invoke(cleanVerdict);
+        assertTrue(cleanJson.contains("\"fastFlightAudit\":{\"executed\":true"), cleanJson);
+
+        Object badFf = ffCtor.newInstance(
+                true, 90.0, 5, 14, 12,
+                18, 0, 24, 0,
+                51, 0, 882, 16, 4,
+                51, 0, 8, 2, 3);
+        Object badMetrics = fullMetricsCtor.newInstance(
+                "n-ff-bad", 4242L, "h1", "d1", false, "warm", 30, false,
+                false, false, false, false, 260, "G1", 2560, 1440, 12, 128, 900, 0, 18,
+                72.0, 74.0, 30.0, 0, 0, 1.1, 2.0, 80.0, 200.0, 10L, 80L,
+                1024L, 2048L, 1.2, 12.0, 780.0, 0, 0, 64, 0L, false, true, true, badFf);
+        Object badVerdict = evaluate.invoke(null, badMetrics, defaultThresholds, "n-ff-bad", "h1", "d1");
+        assertFalse((boolean) badVerdict.getClass().getMethod("passed").invoke(badVerdict));
+        List<String> failed = (List<String>) badVerdict.getClass().getMethod("failedGates").invoke(badVerdict);
+        assertTrue(failed.containsAll(List.of(
+                "fastFlightFwdHoles", "fastFlightFwdRingLag",
+                "fastFlightTurnaroundHoles", "fastFlightTurnaroundMissingSubchunks",
+                "fastFlightSettledHoles", "fastFlightSettledRingLag",
+                "fastFlightSettledMissingSubchunks", "fastFlightSettledStaleLod0")),
+                "Unexpected failedGates: " + failed);
     }
 
     @Test

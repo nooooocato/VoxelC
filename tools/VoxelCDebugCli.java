@@ -1121,7 +1121,7 @@ public final class VoxelCDebugCli {
                   watertight-probe [--scene s1,s2] [--no-fail-fast]
                                                          Live Lane-2 5-scene U1 watertightness & seam ΔE oracles (fail-fast default)
                   p33-probe [--oracles RD,MOAT,...]      Live Lane-2 P3.3 player-scenario oracles (RD boundary, moat, monotonicity, watertight, biome, lighting)
-                  e2a-live [--mode warm|cold] [--quick] [--roundtrip] [--no-fail-fast] [--perf-compat] [--with-semantic] [--with-vvl]
+                  e2a-live [--mode warm|cold] [--quick] [--roundtrip] [--speed-mps 30] [--fast-speed-mps 90] [--fast-sec 5] [--skip-flight-audit] [--no-fail-fast] [--perf-compat] [--with-semantic] [--with-vvl]
                                                          Orchestrated Lane-4 VVL-free moving-world perf gate (pre-flight fail-fast; --quick = 10s flight)
                   run-scenario <file.json|preset> [--list] [--only id1,id2] [--launch] [--rd N] [--seed N] [--export-repro-on-fail] [--debug-view-on-fail VIEW]
                                                          JSON-driven on-demand test runner reusing bookmarks, scenarios, roundtrip flights, seeded fuzz-walk & failure repro/debug-view capture

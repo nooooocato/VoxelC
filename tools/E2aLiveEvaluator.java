@@ -48,6 +48,62 @@ public final class E2aLiveEvaluator {
          */
         public static final Thresholds DEFAULT = new Thresholds(
                 60.0, 45.0, 1.5, 5.0, 0, 150.0, 3.0, 250.0, 1843.2, 300, 0, 0, 64, 0L);
+
+        /** Maximum transient {@code LOD} ring mismatch slots tolerated while actively flying at {@code >= 90 m/s}. */
+        public static final int MAX_FAST_FLIGHT_FWD_RING_MIS = 8;
+    }
+
+    /**
+     * Post-FPS high-speed flight ({@code 90 m/s}) + immediate {@code 180°} turnaround visual &amp; ring
+     * audit metrics (Leg D), executed after Seg 1/2 FPS sampling so GPU readbacks never perturb
+     * {@code onePercentLowFps} or {@code rtVoxelCP99Ms}.
+     */
+    public record FastFlightAudit(
+            boolean executed,
+            double speedMps,
+            int durationSeconds,
+            int peakMidFlightPendingNear,
+            int peakMidFlightOverdueLod1,
+            int fwdHolePx,
+            int fwdSeamMoatPx,
+            int fwdRingMis,
+            int fwdMissingCols,
+            int turnaroundHolePx,
+            int turnaroundSeamMoatPx,
+            int turnaroundRingMis,
+            int turnaroundMissingCols,
+            int turnaroundStaleLod0,
+            int settledHolePx,
+            int settledSeamMoatPx,
+            int settledRingMis,
+            int settledMissingCols,
+            int settledStaleLod0
+    ) {
+        public static final FastFlightAudit SKIPPED = new FastFlightAudit(
+                false, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+        public String toJson() {
+            return "{\"executed\":" + executed
+                    + ",\"speedMps\":" + fmt(speedMps)
+                    + ",\"durationSeconds\":" + durationSeconds
+                    + ",\"peakMidFlightPendingNear\":" + peakMidFlightPendingNear
+                    + ",\"peakMidFlightOverdueLod1\":" + peakMidFlightOverdueLod1
+                    + ",\"fwdHolePx\":" + fwdHolePx
+                    + ",\"fwdSeamMoatPx\":" + fwdSeamMoatPx
+                    + ",\"fwdRingMis\":" + fwdRingMis
+                    + ",\"fwdMissingCols\":" + fwdMissingCols
+                    + ",\"turnaroundHolePx\":" + turnaroundHolePx
+                    + ",\"turnaroundSeamMoatPx\":" + turnaroundSeamMoatPx
+                    + ",\"turnaroundRingMis\":" + turnaroundRingMis
+                    + ",\"turnaroundMissingCols\":" + turnaroundMissingCols
+                    + ",\"turnaroundStaleLod0\":" + turnaroundStaleLod0
+                    + ",\"settledHolePx\":" + settledHolePx
+                    + ",\"settledSeamMoatPx\":" + settledSeamMoatPx
+                    + ",\"settledRingMis\":" + settledRingMis
+                    + ",\"settledMissingCols\":" + settledMissingCols
+                    + ",\"settledStaleLod0\":" + settledStaleLod0
+                    + "}";
+        }
     }
 
     /** Collected moving-world {@code e2a-live} telemetry, environment fingerprint &amp; gate inputs. */
@@ -95,11 +151,37 @@ public final class E2aLiveEvaluator {
             long localMemBytes,
             boolean semanticOraclesRun,
             boolean semanticOraclesPassed,
-            boolean teardownVerified
+            boolean teardownVerified,
+            FastFlightAudit fastFlightAudit
     ) {
         public LiveMetrics {
             flightMode = "cold".equalsIgnoreCase(flightMode) ? "cold" : "warm";
             gcName = gcName == null ? "" : gcName;
+            fastFlightAudit = fastFlightAudit == null ? FastFlightAudit.SKIPPED : fastFlightAudit;
+        }
+
+        public LiveMetrics(
+                String nonce, long pid, String gitHead, String dirtyDiffSha, boolean perfCompatEnabled,
+                String flightMode, int flightSeconds, boolean keepRunning, boolean vvlEnabled,
+                boolean debugAllocatorEnabled, boolean perturbedByVvl, boolean enableVsync, int maxFps,
+                String gcName, int viewportWidth, int viewportHeight, int renderDistance, int horizonChunks,
+                int sampleCount, int droppedFrameCount, int liveThreadCount, double onePercentLowFps,
+                double voxelcAttributedOnePercentLowFps, double pointOnePercentLowFps, int frameSpikesOver50Ms,
+                int voxelcAttributedSpikesOver50Ms, double rtVoxelCP99Ms, double rtVoxelCMaxMs,
+                double gcAllocMBps, double jvmTotalAllocMBps, long gcCollectionCount, long gcCollectionTimeMs,
+                long vclodBytesWritten, long vclodBytesGenerated, double vclodWriteAmp, double exitFlushMs,
+                double vramUsedMiB, int horizonHoleCount, int vvlVoxelCErrorCount, int maxHotVgpr,
+                long localMemBytes, boolean semanticOraclesRun, boolean semanticOraclesPassed,
+                boolean teardownVerified) {
+            this(nonce, pid, gitHead, dirtyDiffSha, perfCompatEnabled, flightMode, flightSeconds,
+                    keepRunning, vvlEnabled, debugAllocatorEnabled, perturbedByVvl, enableVsync, maxFps,
+                    gcName, viewportWidth, viewportHeight, renderDistance, horizonChunks, sampleCount,
+                    droppedFrameCount, liveThreadCount, onePercentLowFps, voxelcAttributedOnePercentLowFps,
+                    pointOnePercentLowFps, frameSpikesOver50Ms, voxelcAttributedSpikesOver50Ms,
+                    rtVoxelCP99Ms, rtVoxelCMaxMs, gcAllocMBps, jvmTotalAllocMBps, gcCollectionCount,
+                    gcCollectionTimeMs, vclodBytesWritten, vclodBytesGenerated, vclodWriteAmp, exitFlushMs,
+                    vramUsedMiB, horizonHoleCount, vvlVoxelCErrorCount, maxHotVgpr, localMemBytes,
+                    semanticOraclesRun, semanticOraclesPassed, teardownVerified, FastFlightAudit.SKIPPED);
         }
     }
 
@@ -163,6 +245,7 @@ public final class E2aLiveEvaluator {
                     .append(",\"semanticOraclesRun\":").append(m.semanticOraclesRun())
                     .append(",\"semanticOraclesPassed\":").append(m.semanticOraclesPassed())
                     .append(",\"teardownVerified\":").append(m.teardownVerified())
+                    .append(",\"fastFlightAudit\":").append(m.fastFlightAudit().toJson())
                     .append(",\"failedGates\":[");
             for (int i = 0; i < failedGates.size(); i++) {
                 if (i > 0) {
@@ -439,6 +522,33 @@ public final class E2aLiveEvaluator {
         }
         if (m.semanticOraclesRun() && !m.semanticOraclesPassed()) {
             failed.add("semanticOraclesPassed");
+        }
+        FastFlightAudit ff = m.fastFlightAudit();
+        if (ff != null && ff.executed()) {
+            if (ff.fwdHolePx() > 0 || ff.fwdSeamMoatPx() > 0) {
+                failed.add("fastFlightFwdHoles");
+            }
+            if (ff.fwdRingMis() > Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS) {
+                failed.add("fastFlightFwdRingLag");
+            }
+            if (ff.turnaroundHolePx() > 0 || ff.turnaroundSeamMoatPx() > 0) {
+                failed.add("fastFlightTurnaroundHoles");
+            }
+            if (ff.turnaroundMissingCols() > 0) {
+                failed.add("fastFlightTurnaroundMissingSubchunks");
+            }
+            if (ff.settledHolePx() > 0 || ff.settledSeamMoatPx() > 0) {
+                failed.add("fastFlightSettledHoles");
+            }
+            if (ff.settledRingMis() > 0) {
+                failed.add("fastFlightSettledRingLag");
+            }
+            if (ff.settledMissingCols() > 0) {
+                failed.add("fastFlightSettledMissingSubchunks");
+            }
+            if (ff.settledStaleLod0() > 0) {
+                failed.add("fastFlightSettledStaleLod0");
+            }
         }
         return new Verdict(failed.isEmpty(), m, List.copyOf(failed), List.copyOf(warnings));
     }

@@ -177,8 +177,10 @@ final class E2aLiveAndProbeFlowTest {
             assertEquals(1L, ((Number) cfg.get("clipmapMaxLod")).longValue(),
                     "e2a-live must honor policyMaxActiveLod=1 (NEVER hardcode clipmapMaxLod=3)");
 
-            // 1 setup + 100 Leg A (--quick=10s*10Hz) + 20 Leg B yaw sweep + 1 Leg C Y=400 + 29 Leg C dive = 151
-            assertEquals(151, srv.posePosts.size(), "Expected all 3 legs (1+100+20+1+29=151 poses)");
+            // 1 setup + 100 Leg A (--quick=10s*10Hz) + 20 Leg B yaw sweep + 1 Leg C Y=400 + 29 Leg C dive
+            // + (1 setup + 30 Leg D --quick=3s*10Hz + 1 turnaround) = 183 poses
+            assertEquals(183, srv.posePosts.size(), "Expected all 4 legs (1+100+20+1+29+32=183 poses)");
+            assertEquals(3, srv.frameAuditPosts.size(), "Leg D must run 3 frame-audits (fwd, turnaroundImm, turnaroundSettled)");
 
             // Verify Leg B: 20 yaw sweep poses (0..342 step 18, pitch=10)
             for (int i = 0; i < 20; i++) {
@@ -213,8 +215,8 @@ final class E2aLiveAndProbeFlowTest {
                     "--nonce", nonce, "--out", verdictFile.toString()));
 
             assertEquals(0, res.rc(), "Clean --roundtrip run must exit 0; err=" + res.stderr());
-            // 1 setup + 80 Leg A (40 out + 40 back) + 20 Leg B + 1 + 29 Leg C = 131 poses
-            assertEquals(131, srv.posePosts.size(), "Expected 131 total poses for 8s roundtrip");
+            // 1 setup + 80 Leg A (40 out + 40 back) + 20 Leg B + 1 + 29 Leg C + 52 Leg D (1+50+1) = 183 poses
+            assertEquals(183, srv.posePosts.size(), "Expected 183 total poses for 8s roundtrip + Leg D");
 
             double expectedZ = 0.50;
             for (int i = 0; i < 40; i++) {
@@ -288,6 +290,35 @@ final class E2aLiveAndProbeFlowTest {
             List<Object> failedGates = asList(verdict.get("failedGates"));
             assertTrue(failedGates.contains("strictArenaBreach"),
                     "failedGates for '" + tag + "' must contain 'strictArenaBreach', got " + failedGates);
+        } finally {
+            srv.close();
+        }
+    }
+
+    @Test
+    void e2aLiveFailsWhenFastFlightTurnaroundAuditDetectsWaterSlitOrMissingSubchunks(@TempDir Path tempDir)
+            throws Exception {
+        String nonce = "nonce-ff-fail";
+        MockLiveServer srv = new MockLiveServer(nonce);
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+            srv.frameAuditReply.set("{"
+                    + "\"ok\":true,\"passed\":false,\"viewportWidth\":1280,\"viewportHeight\":720,"
+                    + "\"interiorSkyHolePixelCount\":51,\"seamMoatSkyPixelCount\":0,"
+                    + "\"transitionBand\":{\"missingColumns\":4},"
+                    + "\"lodIntegrity\":{\"lodRingMismatchSlotCount\":12,\"outsideRdStaleLod0SlotCount\":0}}");
+            Path verdictFile = tempDir.resolve("ff_fail_verdict.json");
+            RunOutcome res = invokeE2aLive(http, srv.port(), tempDir, List.of(
+                    "--reuse-running", "--keep-running", "--quick",
+                    "--nonce", nonce, "--out", verdictFile.toString()));
+
+            assertEquals(1, res.rc(), "Fast-flight visual/ring defect must fail e2a-live with exit 1");
+            Map<String, Object> verdict = asMap(parseJson(Files.readString(verdictFile, StandardCharsets.UTF_8)));
+            assertEquals(Boolean.FALSE, verdict.get("passed"));
+            List<Object> failed = asList(verdict.get("failedGates"));
+            assertTrue(failed.contains("fastFlightTurnaroundHoles"), "failed=" + failed);
+            assertTrue(failed.contains("fastFlightTurnaroundMissingSubchunks"), "failed=" + failed);
+            assertTrue(failed.contains("fastFlightSettledHoles"), "failed=" + failed);
+            assertTrue(failed.contains("fastFlightSettledRingLag"), "failed=" + failed);
         } finally {
             srv.close();
         }
@@ -498,6 +529,7 @@ final class E2aLiveAndProbeFlowTest {
         final List<String> configPosts = new CopyOnWriteArrayList<>();
         final List<String> posePosts = new CopyOnWriteArrayList<>();
         final List<String> pixelPosts = new CopyOnWriteArrayList<>();
+        final List<String> frameAuditPosts = new CopyOnWriteArrayList<>();
 
         final AtomicInteger isaVgprs = new AtomicInteger(52);
         final AtomicLong isaLocalMemBytes = new AtomicLong(0L);
@@ -554,7 +586,7 @@ final class E2aLiveAndProbeFlowTest {
                 replyJson(ex, 200, buildMetricsJson());
             });
             server.createContext("/api/inspect/frame-audit", ex -> {
-                drain(ex);
+                frameAuditPosts.add(drain(ex));
                 replyJson(ex, 200, frameAuditReply.get());
             });
             server.createContext("/api/inspect/pixel", ex -> {

@@ -569,12 +569,13 @@ public final class SectionVisibilityTraverser {
             int farthestDx = Math.max(Math.abs(regMinSx - camSecX), Math.abs(regMaxSx - camSecX));
             int farthestDz = Math.max(Math.abs(regMinSz - camSecZ), Math.abs(regMaxSz - camSecZ));
             boolean regFullyInRange = Math.max(farthestDx, farthestDz) <= maxInclusiveChebXz;
-            if (bucket.maxNodeShift == 0 && fullyInside && regOutsideBfs && regFullyInRange && !maskFarLod && !hasContinuations) {
+            if (fullyInside && regOutsideBfs && regFullyInRange && !maskFarLod && bucket.continuationOwnerCount == 0) {
                 int copyLen = Math.min(count, outLimit - outCount);
                 System.arraycopy(bSlots, 0, outSlots, outCount, copyLen);
                 outCount += copyLen;
                 continue;
             }
+            boolean bucketHasContinuations = hasContinuations && bucket.continuationOwnerCount > 0;
             for (int i = 0; i < count && outCount < outLimit; i++) {
                 long packed = bPacked[i];
                 int lod = VmaRegionArena.unpackPackedLod(packed);
@@ -625,7 +626,7 @@ public final class SectionVisibilityTraverser {
                     }
                 }
                 outSlots[outCount++] = slot;
-                if (hasContinuations) {
+                if (bucketHasContinuations) {
                     for (int cs : arena.continuationSlots(slot)) {
                         if (cs >= 0 && cs < bound && slotEmittedStamp[cs] != stamp && outCount < outLimit) {
                             slotEmittedStamp[cs] = stamp;

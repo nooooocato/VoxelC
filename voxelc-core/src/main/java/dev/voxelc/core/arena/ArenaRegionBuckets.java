@@ -34,6 +34,7 @@ public final class ArenaRegionBuckets {
         public int minOriginSz;
         public int maxEndSz;
         public int maxNodeShift;
+        public int continuationOwnerCount;
         int activeIndex;
 
         RegionBucket(int rx, int rz, int activeIndex) {
@@ -163,18 +164,32 @@ public final class ArenaRegionBuckets {
     }
 
     void addPrimarySlot(int slot, long packed, long nodeKey, int sx, int sy, int sz) {
+        addPrimarySlot(slot, packed, nodeKey, sx, sy, sz, false);
+    }
+
+    void addPrimarySlot(int slot, long packed, long nodeKey, int sx, int sy, int sz, boolean hasContinuations) {
         int rx = sx >> REGION_SHIFT;
         int rz = sz >> REGION_SHIFT;
         RegionBucket bucket = getOrCreateBucket(rx, rz);
         int pos = bucket.add(slot, packed, nodeKey, sx, sy, sz);
+        if (hasContinuations) {
+            bucket.continuationOwnerCount++;
+        }
         slotToBucket[slot] = bucket;
         slotInBucketPos[slot] = pos;
     }
 
     void removePrimarySlot(int slot) {
+        removePrimarySlot(slot, false);
+    }
+
+    void removePrimarySlot(int slot, boolean hadContinuations) {
         RegionBucket bucket = slotToBucket[slot];
         if (bucket == null) {
             return;
+        }
+        if (hadContinuations && bucket.continuationOwnerCount > 0) {
+            bucket.continuationOwnerCount--;
         }
         int pos = slotInBucketPos[slot];
         long removedNk = pos >= 0 ? bucket.nodeKeys[pos] : 0L;

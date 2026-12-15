@@ -477,7 +477,8 @@ final class ArenaResidentTracker {
         activeNodeKeys[denseIdx] = nodeKey;
         activeLastUsedFrame[denseIdx] = frame32;
         slotToDenseIdx[sectionSlot] = denseIdx;
-        regionBuckets.addPrimarySlot(sectionSlot, packed, nodeKey, key.sx(), key.sy(), key.sz());
+        boolean hasCont = continuationSlots != null && continuationSlots.length > 0;
+        regionBuckets.addPrimarySlot(sectionSlot, packed, nodeKey, key.sx(), key.sy(), key.sz(), hasCont);
 
         slotPackedPosLod[sectionSlot] = packed;
         slotNodeKey[sectionSlot] = nodeKey;
@@ -554,7 +555,8 @@ final class ArenaResidentTracker {
         }
 
         int denseIdx = slotToDenseIdx[primarySlot];
-        regionBuckets.removePrimarySlot(primarySlot);
+        boolean hadCont = continuationSlots(primarySlot).length > 0;
+        regionBuckets.removePrimarySlot(primarySlot, hadCont);
         if (denseIdx >= 0) {
             int lastIdx = --residentCount;
             if (denseIdx != lastIdx) {

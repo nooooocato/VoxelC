@@ -646,6 +646,7 @@ public final class ClientFramePipeline implements AutoCloseable {
                 }
                 boolean uploaded = false;
                 if (gpuSession.isArenaReady()) {
+                    gpuSession.pollGpuVisibilityFeedback(frameIndex);
                     gpuSession.evictRetentionSectionsIfDue(
                             frameIndex, controller.config(), liveRdChunks,
                             frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,

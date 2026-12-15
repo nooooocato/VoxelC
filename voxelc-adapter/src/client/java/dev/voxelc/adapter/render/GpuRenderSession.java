@@ -247,6 +247,12 @@ public final class GpuRenderSession implements AutoCloseable {
         return !closed && runtime != null && pipelines != null && activeBundle == bundle;
     }
 
+    void pollGpuVisibilityFeedback(long frameIndex) {
+        if (runtime != null && !closed) {
+            sectionResidency.pollGpuVisibilityFeedback(frameIndex, runtime);
+        }
+    }
+
     void evictRetentionSectionsIfDue(
             long frameIndex, ConfigTable config, int liveRdChunks,
             float[] frustumPlanes, double camX, double camY, double camZ) {

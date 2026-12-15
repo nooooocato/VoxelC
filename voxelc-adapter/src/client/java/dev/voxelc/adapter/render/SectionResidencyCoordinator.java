@@ -60,6 +60,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private int lastRetentionCamSecX = Integer.MIN_VALUE;
     private int lastRetentionCamSecZ = Integer.MIN_VALUE;
     private long lastRetentionCheckFrame = Long.MIN_VALUE;
+    private long lastVisibilityPollFrame = Long.MIN_VALUE;
     private boolean closed;
 
     public SectionResidencyCoordinator(SectionCompileHooks sectionCompileHooks) {
@@ -240,9 +241,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     /** Polls the completed triple-buffered GPU Hi-Z visibility bitset without blocking the Render Thread. */
     int pollGpuVisibilityFeedback(long frameIndex, VmaVulkanRuntime runtime) {
-        if (arena == null || runtime == null || closed) {
+        if (arena == null || runtime == null || closed || lastVisibilityPollFrame == frameIndex) {
             return 0;
         }
+        lastVisibilityPollFrame = frameIndex;
         return gpuVisibilityFeedback.pollCompletedReadback(frameIndex, runtime::mapSectionVisibleReadback, arena);
     }
 
@@ -503,6 +505,7 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamSecX = Integer.MIN_VALUE;
         lastRetentionCamSecZ = Integer.MIN_VALUE;
         lastRetentionCheckFrame = Long.MIN_VALUE;
+        lastVisibilityPollFrame = Long.MIN_VALUE;
         sectionUploadController.resetFirstUploadLog();
     }
 

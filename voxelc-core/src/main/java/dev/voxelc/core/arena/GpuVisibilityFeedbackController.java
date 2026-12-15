@@ -100,12 +100,30 @@ public final class GpuVisibilityFeedbackController {
         int maxWords = Math.min(buf.remaining() >>> 2, (maxActiveSlotBound + 31) >>> 5);
         int basePos = buf.position();
         int applied = 0;
-        for (int wordIdx = 0; wordIdx < maxWords; wordIdx++) {
+        int startWord = 0;
+        if (buf.order() == java.nio.ByteOrder.LITTLE_ENDIAN) {
+            int pairLimit = maxWords & ~1;
+            for (int wordIdx = 0; wordIdx < pairLimit; wordIdx += 2) {
+                long bits64 = buf.getLong(basePos + (wordIdx << 2));
+                if (bits64 == 0L) {
+                    continue;
+                }
+                int baseSlot = wordIdx << 5;
+                while (bits64 != 0L) {
+                    int tz = Long.numberOfTrailingZeros(bits64);
+                    arena.markGpuSectionVisible(baseSlot | tz, expectedFrame);
+                    applied++;
+                    bits64 &= (bits64 - 1L);
+                }
+            }
+            startWord = pairLimit;
+        }
+        for (int wordIdx = startWord; wordIdx < maxWords; wordIdx++) {
             int bits = buf.getInt(basePos + (wordIdx << 2));
+            int baseSlot = wordIdx << 5;
             while (bits != 0) {
                 int tz = Integer.numberOfTrailingZeros(bits);
-                int sectionSlot = (wordIdx << 5) | tz;
-                arena.markGpuSectionVisible(sectionSlot, expectedFrame);
+                arena.markGpuSectionVisible(baseSlot | tz, expectedFrame);
                 applied++;
                 bits &= (bits - 1);
             }

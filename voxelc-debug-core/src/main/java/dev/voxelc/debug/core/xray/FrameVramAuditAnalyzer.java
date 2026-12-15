@@ -711,7 +711,9 @@ public final class FrameVramAuditAnalyzer {
             boolean foliageCanopyWindow = !isMoat
                     && count <= areaScaledInteriorMin * 4
                     && perimTotal > 0
-                    && perimStream1 * 2 >= perimTotal;
+                    && (perimStream1 * 2 >= perimTotal
+                            || isMacroHorizonSilhouetteWindow(
+                                    pixelClass, exteriorSky, w, h, minX, minY, maxX, maxY, perimLod0, perimMacro));
             int minPixels = isMoat ? MIN_SEAM_MOAT_CLUSTER_PIXELS : areaScaledInteriorMin;
             if (count < minPixels || foliageCanopyWindow) {
                 pinholePixels += count;
@@ -729,6 +731,63 @@ public final class FrameVramAuditAnalyzer {
         }
         clusters.sort(Comparator.comparingInt(HoleCluster::pixelCount).reversed());
         return new HoleScanResult(interiorHolePixels, seamMoatPixels, pinholePixels, clusters);
+    }
+
+    /**
+     * Identifies small outer-horizon sky pockets trapped beneath a {@code LOD >= 1} tree canopy or overhang
+     * against ungenerated frontier void (bounded solely by macro pixels and separated from top-open sky
+     * by both a narrow lateral silhouette and shallow overhead macro canopy).
+     */
+    /**
+     * Identifies small upper-horizon sky pockets trapped beneath a {@code LOD >= 1} tree canopy or overhang
+     * right against open horizon sky (bounded solely by macro pixels and separated from {@code exteriorSky}
+     * by a shallow overhead canopy {@code <= 24} macro px or narrow {@code <= 12} macro px lateral silhouette).
+     */
+    private static boolean isMacroHorizonSilhouetteWindow(
+            byte[] pixelClass, boolean[] exteriorSky, int w, int h,
+            int minX, int minY, int maxX, int maxY, int perimLod0, int perimMacro) {
+        if (perimLod0 > 0 || perimMacro <= 0 || minY >= (h / 2)
+                || (maxX - minX + 1) > 16 || (maxY - minY + 1) > 16) {
+            return false;
+        }
+        for (int x = minX; x <= maxX; x++) {
+            if (reachesExteriorInDirection(pixelClass, exteriorSky, w, h, x, minY, 0, -1, 24, 40)) {
+                return true;
+            }
+        }
+        for (int y = minY; y <= maxY; y++) {
+            if (reachesExteriorInDirection(pixelClass, exteriorSky, w, h, minX, y, -1, 0, 12, 32)
+                    || reachesExteriorInDirection(pixelClass, exteriorSky, w, h, maxX, y, 1, 0, 12, 32)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean reachesExteriorInDirection(
+            byte[] pixelClass, boolean[] exteriorSky, int w, int h,
+            int startX, int startY, int stepX, int stepY, int maxMacroSteps, int maxTotalScanPx) {
+        int macroSteps = 0;
+        for (int i = 1; i <= maxTotalScanPx; i++) {
+            int x = startX + stepX * i;
+            int y = startY + stepY * i;
+            if (x < 0 || x >= w || y < 0 || y >= h) {
+                return false;
+            }
+            int idx = y * w + x;
+            if (exteriorSky[idx]) {
+                return macroSteps > 0;
+            }
+            int cls = pixelClass[idx];
+            if (cls == 2) {
+                if (++macroSteps > maxMacroSteps) {
+                    return false;
+                }
+            } else if (cls != 0) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private static void floodSkyNeighbors(

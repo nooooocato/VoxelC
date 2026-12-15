@@ -501,6 +501,61 @@ final class FrameVramAuditAnalyzerTest {
                 "Vertical shipwreck/overhang silhouette open to y=0 top horizon sky must not fail as a LOD seam moat");
     }
 
+    @Test
+    void excludesFrontierMacroTreeCanopySilhouetteWindowWhileKeepingInteriorHoles() {
+        int w = 64, h = 64;
+        int slotCap = 4;
+        ByteBuffer uFrame = ByteBuffer.allocate(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        uFrame.putInt(FrameUniformsLayout.OFFSET_CAM_SECTION_AND_SLOTS + 12, slotCap);
+        ByteBuffer secOrder = ByteBuffer.allocate(slotCap * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < slotCap; i++) secOrder.putInt(i * 4, i);
+        byte[] occluded = new byte[8];
+        ByteBuffer metas = ByteBuffer.allocate(slotCap * SectionMetaLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        writeMeta(metas, 1, 10, 0, 10, 4, 1, SectionMetaLayout.FLAG_ACTIVE, 0xFF);
+        byte[] opaque = new byte[w * h * 4];
+        byte[] trans = new byte[w * h * 4];
+        byte[] visBytes = new byte[w * h * VisBuffer64.BYTE_SIZE];
+        ByteBuffer vb = ByteBuffer.wrap(visBytes).order(ByteOrder.LITTLE_ENDIAN);
+        // Solid macro terrain covering bottom half (y=26..63 -> gpuY=0..37), open sky on top-right.
+        for (int sy = 0; sy < h; sy++) {
+            int screenY = h - 1 - sy;
+            for (int x = 0; x < w; x++) {
+                boolean isMacro = screenY >= 36 && x <= 50;
+                // Narrow macro tree canopy (x=42..50, screenY=20..35) enclosing a 5x8 canopy pocket (x=42..46, screenY=28..35)
+                // separated from open frontier sky (x>=51) by a 4px trunk (x=47..50) and 8px overhead leaves (screenY=20..27).
+                if (x >= 38 && x <= 50 && screenY >= 20 && screenY < 36) {
+                    isMacro = !(x >= 42 && x <= 46 && screenY >= 28) && !(x == 44 && screenY == 24);
+                }
+                // True interior macro hole inside deep terrain (x=14..21, screenY=44..51 -> 64px, far from open sky).
+                if (x >= 14 && x <= 21 && screenY >= 44 && screenY <= 51) {
+                    isMacro = false;
+                }
+                if (isMacro) {
+                    long payload = PrimId.packStaticVoxel40(1, 1);
+                    vb.putLong(VisBuffer64.tileSubblockIndex(x, sy, w) * VisBuffer64.BYTE_SIZE, VisBuffer64.pack(0.5f, payload));
+                    int cOff = (sy * w + x) * 4;
+                    opaque[cOff] = 80; opaque[cOff + 1] = 120; opaque[cOff + 2] = 80; opaque[cOff + 3] = (byte) 255;
+                    trans[cOff] = 80; trans[cOff + 1] = 120; trans[cOff + 2] = 80; trans[cOff + 3] = (byte) 255;
+                }
+            }
+        }
+        CaptureSnapshot snap = new CaptureSnapshot(
+                "frontier_canopy_test", CapturePreset.STAGE_STRIP, 1L, w, h,
+                ComputeOutputTarget.ColorPrecision.LDR_RGBA8, 1, false, false,
+                Map.of(CaptureStage.AFTER_BLIT_OPAQUE, opaque, CaptureStage.AFTER_TRANSLUCENT, trans),
+                Map.of(), visBytes, null,
+                Map.of(EngineGraphResource.OCCLUDED_LIST, occluded), Map.of(),
+                null, null, 0L, null,
+                Map.of(FrameVramAuditAnalyzer.SLICE_U_FRAME, uFrame.array(),
+                        FrameVramAuditAnalyzer.SLICE_SECTION_ORDER, secOrder.array(),
+                        FrameVramAuditAnalyzer.SLICE_SECTION_METAS, metas.array()));
+        FrameVramAuditAnalyzer.AuditReport report = FrameVramAuditAnalyzer.analyze(
+                new FrameVramAuditAnalyzer.AuditInput(snap, 8.0, 140.0, 8.0, 8, 144.0, slotCap, List.of()));
+        assertEquals(64, report.interiorSkyHolePixelCount(),
+                "Frontier canopy pocket must be classified as pinhole while true interior macro hole stays flagged");
+        assertEquals(41, report.pinholeSkyPixelCount());
+    }
+
     private static void writeMeta(
             ByteBuffer mb, int slot, int sx, int sy, int sz, int voxelQuads,
             int lod, int flags, int uniformLightByte) {

@@ -680,7 +680,11 @@ public final class CowSectionStreamDriver {
 
     private static boolean needsLod1DiskRefresh(
             VclodRegionDiskCache diskCache, long vclodKey, boolean editOrBiome) {
-        return editOrBiome || diskCache.findSectionInRam(vclodKey, (byte) 1) == null;
+        if (editOrBiome) {
+            return true;
+        }
+        VclodCodec.RegionEntry existing = diskCache.findSectionInRam(vclodKey, (byte) 1);
+        return existing == null || existing.uniformLight() == 0;
     }
 
     private static void archiveOrLoadPersistedLod1(

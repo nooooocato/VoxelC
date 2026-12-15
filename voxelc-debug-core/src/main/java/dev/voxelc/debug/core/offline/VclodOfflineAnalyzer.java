@@ -696,7 +696,8 @@ public final class VclodOfflineAnalyzer {
                         col.anyFine1m = true;
                     }
                     if (lod == 1) {
-                        col.lod1SyList.add(new SyInfo(oy, topSky));
+                        col.lod1SyList.add(new SyInfo(
+                                oy, topSky, n.voxelQuadCount(), n.nodeFullOpaque8() & 0xFF));
                         if (oy > col.topLod1Sy || !col.hasTopLod1) {
                             col.hasTopLod1 = true;
                             col.topLod1Sy = oy;
@@ -889,7 +890,7 @@ public final class VclodOfflineAnalyzer {
         return Math.round(v * 1000.0) / 1000.0;
     }
 
-    private record SyInfo(int sy, int skyLight) {
+    private record SyInfo(int sy, int skyLight, int voxelQuads, int nodeFullOpaque8) {
     }
 
     private static final class ColData {
@@ -936,6 +937,15 @@ public final class VclodOfflineAnalyzer {
                 SyInfo prev = lod1SyList.get(i - 1);
                 SyInfo cur = lod1SyList.get(i);
                 if (cur.sy() - prev.sy() > 1) {
+                    // Genuine Minecraft open-air canopy/vine overhang (e.g., jungle canopy at y=80+ over
+                    // an open-sky river/plains surface at y=63): sparse non-opaque foliage above full sky.
+                    boolean sparseOpenAirCanopyOverhang = i == lod1SyList.size() - 1
+                            && prev.skyLight() >= 14
+                            && cur.nodeFullOpaque8() == 0
+                            && cur.voxelQuads() <= 64;
+                    if (sparseOpenAirCanopyOverhang) {
+                        continue;
+                    }
                     // Subterranean airtight solid stone (0 skyLight above & below + no sunlit neighbor in gap) is valid.
                     if (prev.skyLight() > 0 || anyNeighborSunlitInGap(columns, prev.sy() + 1, cur.sy() - 1)) {
                         return true;

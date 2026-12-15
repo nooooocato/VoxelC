@@ -98,7 +98,10 @@ def e2aIdleProp = propOrSys('voxelc.e2a.idleSeconds', 'e2aIdleSeconds', '').trim
 def e2aParentPidProp = propOrSys('voxelc.e2a.parentPid', 'e2aParentPid', '').trim()
 def targetQuickPlayWorld = !explicitWorldName.isEmpty()
         ? explicitWorldName
-        : (autoWorldEnabled ? ('flat'.equals(autotestPreset) ? 'voxelc_autotest' : 'voxelc_autotest_terrain') : '')
+        : (autoWorldEnabled
+                ? ('flat'.equals(autotestPreset) ? 'voxelc_autotest'
+                        : ('amplified'.equals(autotestPreset) ? 'voxelc_autotest_amplified' : 'voxelc_autotest_terrain'))
+                : '')
 
 def computeMaxJavaSourceMtime = { ->
     long maxMtime = 0L

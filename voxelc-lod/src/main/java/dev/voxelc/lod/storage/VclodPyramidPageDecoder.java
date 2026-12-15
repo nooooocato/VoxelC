@@ -159,6 +159,21 @@ final class VclodPyramidPageDecoder {
         return page;
     }
 
+    /** Atomically refreshes an already-cached {@code LOD 2..4} super-node page in-place after disk rollup. */
+    void refreshSuperNodePageInPlaceIfCached(
+            VclodRegionScopeState scope,
+            VclodPyramidDiskStore store,
+            int lodLevel,
+            int pageX,
+            int pageZ) {
+        if (closing.get() || scope == null || store == null) {
+            return;
+        }
+        VclodSuperNodePageCache.reloadPageInPlaceIfCached(
+                scope, store, lodLevel, pageX, pageZ, readerScratch.get(),
+                scope.materialUvLookup, scope.materialUvEpoch);
+    }
+
     /** Reads an existing on-disk page into a map keyed by packed node key for RMW merging or parent rollup. */
     Map<Long, VclodV5Codec.PageNodeEntry> readExistingPageNodesMap(
             VclodPyramidDiskStore store, VclodRegionScopeState scope,

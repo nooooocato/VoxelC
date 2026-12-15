@@ -191,7 +191,7 @@ final class VclodPyramidPageFlusher {
                 for (int lod = 2; lod <= 4; lod++) {
                     if (store.hasPage(lod, page.pageX, page.pageZ)) {
                         page.recordPersistedLodBit(lod);
-                        scope.superNodePages.remove(VclodV5Codec.packPageKey(lod, page.pageX, page.pageZ));
+                        pageDecoder.refreshSuperNodePageInPlaceIfCached(scope, store, lod, page.pageX, page.pageZ);
                     }
                 }
                 pyramidDataGeneration.incrementAndGet();
@@ -966,7 +966,7 @@ final class VclodPyramidPageFlusher {
             if (store.hasPage(lod, page.pageX, page.pageZ)) {
                 updatedDiskLodMask |= (1 << lod);
                 if (writesDelta > 0L) {
-                    scope.superNodePages.remove(VclodV5Codec.packPageKey(lod, page.pageX, page.pageZ));
+                    pageDecoder.refreshSuperNodePageInPlaceIfCached(scope, store, lod, page.pageX, page.pageZ);
                 }
             }
         }

@@ -39,10 +39,23 @@ class AutoTestWorldAndTeardownTest {
         AutomationBootConfig flatCfg = AutomationBootConfig.fromProperties(flatProps);
 
         assertTrue(flatCfg.isFlatPreset());
+        assertFalse(flatCfg.isAmplifiedPreset());
         assertEquals(AutomationBootConfig.AUTOTEST_FLAT_WORLD_NAME, flatCfg.targetWorldName());
         assertEquals("voxelc_autotest", flatCfg.targetWorldName());
         assertEquals(AutoTestWorldCreator.FLAT_ORIGIN_Y, flatCfg.defaultTestbenchOriginY());
         assertEquals(-60, AutoTestWorldCreator.defaultTestbenchOriginY(true));
+
+        Properties ampProps = new Properties();
+        ampProps.setProperty(AutomationBootConfig.PROP_AUTOMATION, "true");
+        ampProps.setProperty(AutomationBootConfig.PROP_AUTOTEST_PRESET, "amplified");
+        AutomationBootConfig ampCfg = AutomationBootConfig.fromProperties(ampProps);
+
+        assertTrue(ampCfg.isAmplifiedPreset());
+        assertFalse(ampCfg.isFlatPreset());
+        assertEquals(AutomationBootConfig.AUTOTEST_AMPLIFIED_WORLD_NAME, ampCfg.targetWorldName());
+        assertEquals("voxelc_autotest_amplified", ampCfg.targetWorldName());
+        assertTrue(AutoTestWorldCreator.isAutoTestWorldName("voxelc_autotest_amplified"));
+        assertEquals(AutoTestWorldCreator.SKY_DECK_ORIGIN_Y, ampCfg.defaultTestbenchOriginY());
     }
 
     @Test

@@ -424,12 +424,21 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Installs the live Tier-A/Tier-B UV lookup used when expanding cached {@code MacroCard16} proxies. */
     public void setMaterialUvLookup(MacroVoxelDownsampler.MaterialUvLookup uvLookup) {
         this.materialUvLookup = uvLookup;
-        this.materialUvEpoch.incrementAndGet();
+        long nextEpoch = this.materialUvEpoch.incrementAndGet();
+        VclodRegionScopeState scope = this.activeScope;
+        if (scope != null) {
+            scope.materialUvLookup = uvLookup;
+            scope.materialUvEpoch = nextEpoch;
+        }
     }
 
     /** Advances the UV epoch so pre-packed super-node payloads re-pack cleanly after Tier-A sprite promotion. */
     public void invalidateMaterialUvEpoch() {
-        this.materialUvEpoch.incrementAndGet();
+        long nextEpoch = this.materialUvEpoch.incrementAndGet();
+        VclodRegionScopeState scope = this.activeScope;
+        if (scope != null) {
+            scope.materialUvEpoch = nextEpoch;
+        }
     }
 
     /** Monotonic UV lookup epoch used to validate background pre-packed super-node payloads in O(1). */
@@ -1442,7 +1451,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     private VclodRegionScopeState getOrCreateScope(String sanitizedScopeId) {
         return scopesById.computeIfAbsent(sanitizedScopeId, id -> {
             Path dir = id.isEmpty() ? baseCacheDir : baseCacheDir.resolve(id);
-            return new VclodRegionScopeState(id, dir, resourcePackHash, materialKeyLookup, materialIdResolver);
+            VclodRegionScopeState created = new VclodRegionScopeState(
+                    id, dir, resourcePackHash, materialKeyLookup, materialIdResolver);
+            created.materialUvLookup = this.materialUvLookup;
+            created.materialUvEpoch = this.materialUvEpoch.get();
+            return created;
         });
     }
 

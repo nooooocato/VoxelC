@@ -182,6 +182,36 @@ final class ZeroAllocHotPathAndMaskParityTest {
         }
     }
 
+    @Test
+    void superNodePageCacheRefreshesInPlaceOnFlushWithoutLeavingNullGap(@TempDir Path tmpDir) throws Exception {
+        try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tmpDir)) {
+            long secA = PackedNodeKey.packLod0(1, 4, 1);
+            VclodCodec.RegionEntry entryA = new VclodCodec.RegionEntry(
+                    secA, (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                    new int[]{packW0(0, 0, 0, 2, 2, 2), 1},
+                    new int[]{0xFFFF_FFFF});
+            cache.putColumnAtomic(1, 1, 0, 7, List.of(entryA), 1_000L, true);
+            cache.flushAllSync();
+
+            // Load L2 page (0,0) into RAM superNodePages cache.
+            assertFalse(cache.loadSuperNodePageSync(2, 0, 0).isEmpty());
+            assertNotNull(cache.getCachedSuperNodePage(2, 0, 0),
+                    "L2 super-node page must be cached in RAM after sync load");
+
+            // Write a second column in the same 256m page and flush again (triggers L2 rollup + in-place refresh).
+            long secB = PackedNodeKey.packLod0(2, 4, 2);
+            VclodCodec.RegionEntry entryB = new VclodCodec.RegionEntry(
+                    secB, (byte) 1, (short) 0x7FFF, (byte) 0xF0,
+                    new int[]{packW0(0, 0, 0, 2, 2, 2), 1},
+                    new int[]{0xFFFF_FFFF});
+            cache.putColumnAtomic(2, 2, 0, 7, List.of(entryB), 2_000L, true);
+            cache.flushAllSync();
+
+            assertNotNull(cache.getCachedSuperNodePage(2, 0, 0),
+                    "Flushing/rolling up an updated page must refresh cached L2 super-node page in-place (never null gap)");
+        }
+    }
+
     private static int packW0(int x, int y, int z, int w, int h, int dir) {
         return (x & 0xF)
                 | ((y & 0xF) << 4)

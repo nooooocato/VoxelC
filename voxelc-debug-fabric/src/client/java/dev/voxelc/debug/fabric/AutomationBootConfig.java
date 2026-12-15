@@ -40,7 +40,7 @@ public record AutomationBootConfig(
     public static final String PROP_AUTOMATION_SIZE = "voxelc.automationSize";
     /** JVM system property enabling built-in auto-test world boot. */
     public static final String PROP_AUTO_WORLD = "voxelc.autoWorld";
-    /** JVM system property selecting auto-test world preset ({@code terrain} default, {@code flat} opt-in). */
+    /** JVM system property selecting auto-test world preset ({@code terrain} default, {@code amplified} or {@code flat} opt-in). */
     public static final String PROP_AUTOTEST_PRESET = "voxelc.autotest.preset";
     /** JVM system property specifying an explicit singleplayer save folder name. */
     public static final String PROP_WORLD = "voxelc.world";
@@ -73,6 +73,8 @@ public record AutomationBootConfig(
 
     /** Pure-ASCII folder name of the persisted fixed-seed 3D terrain test world (default). */
     public static final String AUTOTEST_TERRAIN_WORLD_NAME = "voxelc_autotest_terrain";
+    /** Pure-ASCII folder name of the opt-in Amplified 3D terrain test world ({@code -Dvoxelc.autotest.preset=amplified}). */
+    public static final String AUTOTEST_AMPLIFIED_WORLD_NAME = "voxelc_autotest_amplified";
     /** Pure-ASCII folder name of the opt-in superflat test world ({@code -Dvoxelc.autotest.preset=flat}). */
     public static final String AUTOTEST_FLAT_WORLD_NAME = "voxelc_autotest";
     /** Default auto-test world folder name ({@value #AUTOTEST_TERRAIN_WORLD_NAME}). */
@@ -87,8 +89,10 @@ public record AutomationBootConfig(
         explicitWorldName = Objects.requireNonNullElse(explicitWorldName, "").trim();
         viewportWidth = Math.max(320, viewportWidth);
         viewportHeight = Math.max(240, viewportHeight);
-        autotestPreset = "flat".equalsIgnoreCase(Objects.requireNonNullElse(autotestPreset, "").trim())
-                ? "flat" : "terrain";
+        String rawPreset = Objects.requireNonNullElse(autotestPreset, "").trim();
+        autotestPreset = "flat".equalsIgnoreCase(rawPreset)
+                ? "flat"
+                : ("amplified".equalsIgnoreCase(rawPreset) ? "amplified" : "terrain");
         e2aNonce = Objects.requireNonNullElse(e2aNonce, "").trim();
         e2aTtlSeconds = e2aTtlSeconds > 0 ? e2aTtlSeconds : E2aWatchdog.DEFAULT_TTL_SECONDS;
         e2aIdleSeconds = e2aIdleSeconds > 0 ? e2aIdleSeconds : E2aWatchdog.DEFAULT_IDLE_SECONDS;
@@ -222,6 +226,11 @@ public record AutomationBootConfig(
         return "flat".equalsIgnoreCase(autotestPreset);
     }
 
+    /** @return {@code true} when {@code -Dvoxelc.autotest.preset=amplified} opt-in Amplified 3D terrain mode is active. */
+    public boolean isAmplifiedPreset() {
+        return "amplified".equalsIgnoreCase(autotestPreset);
+    }
+
     /** @return {@code true} when background automation idle FPS throttling is active. */
     public boolean isIdleThrottleEnabled() {
         return automationEnabled && idleThrottleSeconds > 0;
@@ -244,7 +253,10 @@ public record AutomationBootConfig(
         if (!autoWorldEnabled) {
             return "";
         }
-        return isFlatPreset() ? AUTOTEST_FLAT_WORLD_NAME : AUTOTEST_TERRAIN_WORLD_NAME;
+        if (isFlatPreset()) {
+            return AUTOTEST_FLAT_WORLD_NAME;
+        }
+        return isAmplifiedPreset() ? AUTOTEST_AMPLIFIED_WORLD_NAME : AUTOTEST_TERRAIN_WORLD_NAME;
     }
 
     /** @return {@code true} when physical OS mouse cursor grabbing must be suppressed. */

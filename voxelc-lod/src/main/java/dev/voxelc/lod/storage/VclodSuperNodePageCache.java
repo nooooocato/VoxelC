@@ -208,6 +208,37 @@ public final class VclodSuperNodePageCache {
     private VclodSuperNodePageCache() {
     }
 
+    /** Atomically replaces an already-cached {@code LOD 2..4} page in-place after disk rollup (never leaves a null gap). */
+    static void reloadPageInPlaceIfCached(
+            VclodRegionScopeState scope,
+            VclodPyramidDiskStore store,
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            VclodPyramidDiskStore.ReaderScratch scratch,
+            MacroVoxelDownsampler.MaterialUvLookup uvLookup,
+            long uvEpoch) {
+        if (scope == null || store == null || scratch == null || lodLevel < 2 || lodLevel > 4) {
+            return;
+        }
+        long pageKey = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+        if (!scope.superNodePages.containsKey(pageKey)) {
+            return;
+        }
+        List<VclodV5Codec.PageNodeEntry> decoded = List.of();
+        List<VclodV5Codec.PageBeacon> beacons = List.of();
+        if (store.hasPage(lodLevel, pageX, pageZ)
+                && store.loadPageConcurrent(lodLevel, pageX, pageZ, scope.idResolver, null, false, scratch)
+                && scratch.outcome().hit()) {
+            decoded = extractCanonicalSuperNodes(scratch.decoded(), lodLevel);
+            beacons = scratch.decoded().copyDecodedBeacons();
+        }
+        CachedSuperNodePage published = decoded.isEmpty()
+                ? CachedSuperNodePage.EMPTY
+                : buildPrepackedPage(decoded, beacons, uvLookup, uvEpoch);
+        scope.superNodePages.put(pageKey, published);
+    }
+
     static CachedSuperNodePage loadPage(
             VclodRegionScopeState scope,
             VclodPyramidDiskStore store,

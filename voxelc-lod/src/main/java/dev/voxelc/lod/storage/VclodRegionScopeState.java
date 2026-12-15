@@ -1,5 +1,6 @@
 package dev.voxelc.lod.storage;
 
+import dev.voxelc.lod.MacroVoxelDownsampler;
 import dev.voxelc.lod.PrimitiveLongObjectMap;
 import dev.voxelc.lod.PyramidPageRecord;
 import dev.voxelc.lod.VclodCodec;
@@ -20,6 +21,8 @@ final class VclodRegionScopeState {
     volatile VclodCodec.MaterialKeyLookup keyLookup;
     volatile VclodCodec.MaterialIdResolver idResolver;
     volatile VclodPyramidDiskStore pyramidStore;
+    volatile MacroVoxelDownsampler.MaterialUvLookup materialUvLookup;
+    volatile long materialUvEpoch;
     final PrimitiveLongObjectMap<PyramidPageRecord> pages = new PrimitiveLongObjectMap<>();
     final ConcurrentHashMap<Long, PyramidPageRecord> dirtyPages = new ConcurrentHashMap<>();
     final PrimitiveLongObjectMap<VclodSuperNodePageCache.CachedSuperNodePage> superNodePages =

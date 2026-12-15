@@ -1371,6 +1371,12 @@ public final class ClientFramePipeline implements AutoCloseable {
             uploaded = gpuSession.drainAndUploadSections(
                     terrainCoordinator, currentUploadBudget(), frameContext);
         }
+        if (gpuSession.isArenaReady() && !streamingFrozen) {
+            gpuSession.evictRetentionSectionsIfDue(
+                    frameIndex, controller.config(), liveRdChunks,
+                    frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
+                    camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
+        }
         boolean horizonChanged = false;
         if (gpuSession.isArenaReady() && !diffCompare
                 && vclodDiskCache.hasAnyKnownHorizonData()) {
@@ -1387,12 +1393,6 @@ public final class ClientFramePipeline implements AutoCloseable {
             horizonChanged = step != null && !step.emittedDelta().isEmpty();
         }
         if (gpuSession.isArenaReady()) {
-            if (!streamingFrozen) {
-                gpuSession.evictRetentionSectionsIfDue(
-                        frameIndex, controller.config(), liveRdChunks,
-                        frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,
-                        camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ());
-            }
             frameContext.markSectionsUploaded(uploaded || horizonChanged);
             frameContext.markSectionsDrained();
             residentSections = gpuSession.residentSections();

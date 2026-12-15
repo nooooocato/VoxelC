@@ -255,6 +255,37 @@ final class VclodOfflineAnalyzerTest {
     }
 
     @Test
+    void auditAllowsSparseOverhangingTreeCanopyAboveSunlitSurfaceWhileDetectingRealStrataBreaks(@TempDir Path dir)
+            throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        // Reproduce column (5, 56): open-sky river/grass surface at sy=3 (skyLight=15),
+        // empty air at sy=4, and sparse non-opaque jungle vine/canopy overhang at sy=5 (14 quads, opaque8=0).
+        int[] sparseCanopyQuads = new int[14 * 2];
+        for (int i = 0; i < 14; i++) {
+            sparseCanopyQuads[i * 2] = QuadData.packWord0Raw(i & 7, 3, (i >>> 3) & 7, 1, 1, QuadDirection.UP.dir(), 0, false);
+            sparseCanopyQuads[i * 2 + 1] = QuadData.packWord1Raw(1, false, false, 0, 0);
+        }
+        VclodV5Codec.PageNodeEntry canopyNode = new VclodV5Codec.PageNodeEntry(
+                PackedNodeKey.packLod0(5, 5, 56), (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
+                (short) 80, (short) 95, sparseCanopyQuads, new int[0], new int[]{0, 0xFF4F8F32},
+                new byte[0], false);
+        List<VclodV5Codec.PageNodeEntry> l1Nodes = List.of(
+                makeSectionNode(1, 0, 5, 2, 56, (byte) 0x00, false, false, 7),
+                makeSectionNode(1, 0, 5, 3, 56, (byte) 0xF0, false, true, 7),
+                canopyNode);
+        List<VclodV5Codec.PageNodeEntry> l2Nodes = List.of(
+                makeSectionNode(2, 2, 4, 0, 56, (byte) 0xF0, false, true, 15));
+
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(1, 0, 3, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1Nodes),
+                encodeSegmentRecord(2, 0, 3, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l2Nodes)));
+
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(VclodPackReader.readDirectory(dir), 1L);
+        assertEquals(0, audit.verticalStrataBreakCount(),
+                "Sparse non-opaque canopy overhang above skyLight=15 surface must not trigger VERTICAL_STRATA_BREAK");
+    }
+
+    @Test
     void deltaHistogramComputesBinsAndEvaluatesL3GoNoGoAndLegacyGracefully(@TempDir Path dir) throws Exception {
         // 1. Go case: >= 30% of L3/L4 non-empty nodes satisfy delta_y >= 2 * delta_xz
         Path goDir = dir.resolve("go_cache");

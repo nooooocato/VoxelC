@@ -1,5 +1,6 @@
 package dev.voxelc.lod.storage;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -91,6 +92,7 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     private final AtomicLong readSeqGen = new AtomicLong(0L);
     private final AtomicLong droppedStaleReads = new AtomicLong(0L);
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private volatile long closeDeadlineNanos;
     private final Thread writerThread;
     private final Thread[] encodeThreads;
     private final Thread[] readerThreads;
@@ -412,12 +414,16 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
         drainPendingSync(TimeUnit.SECONDS.toNanos(5));
     }
 
-    /** Drops remaining queued tasks and stops all reader and writer threads within {@code timeoutNanos}. */
+    /**
+     * Cooperatively drops unencoded encode/read tasks, lets already-queued lightweight FFM writer tasks
+     * drain within {@code timeoutNanos}, and joins all worker threads without calling {@link Thread#interrupt()}.
+     */
     void closeWithin(long timeoutNanos) {
+        long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
+        this.closeDeadlineNanos = deadline;
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        flushDeque.clear();
         while (encodeDeque.pollFirst() != null) {
             pendingEncodeTasks.decrementAndGet();
         }
@@ -437,7 +443,6 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
                 completeDroppedRead(item);
             }
         }
-        long deadline = System.nanoTime() + Math.max(1L, timeoutNanos);
         signalWriter();
         signalAllEncoders();
         signalAllReaders();
@@ -448,6 +453,7 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
             encodeDrainMonitor.notifyAll();
         }
         joinThreadWithin(writerThread, deadline);
+        flushDeque.clear();
         for (Thread e : encodeThreads) {
             joinThreadWithin(e, deadline);
         }
@@ -477,19 +483,14 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     }
 
     private static void joinThreadWithin(Thread thread, long deadlineNanos) {
+        long remNs = deadlineNanos - System.nanoTime();
+        if (remNs <= 0L || !thread.isAlive()) {
+            return;
+        }
         try {
-            long remMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
-            thread.join(remMs);
+            thread.join(Duration.ofNanos(remNs));
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
-        }
-        if (thread.isAlive()) {
-            thread.interrupt();
-            try {
-                thread.join(100L);
-            } catch (InterruptedException _) {
-                Thread.currentThread().interrupt();
-            }
         }
     }
 
@@ -684,7 +685,11 @@ public final class VclodAsyncIoWorker implements AutoCloseable {
     }
 
     private void runWriterLoop() {
-        while (!closed.get()) {
+        while (true) {
+            boolean isClosing = closed.get();
+            if (isClosing && System.nanoTime() >= closeDeadlineNanos) {
+                return;
+            }
             Runnable next = flushDeque.pollFirst();
             if (next != null) {
                 try {

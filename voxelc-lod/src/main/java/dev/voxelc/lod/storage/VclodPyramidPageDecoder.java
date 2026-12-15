@@ -317,7 +317,7 @@ final class VclodPyramidPageDecoder {
                 mc4[c] = mcBuf.getInt(mcOff + c * Integer.BYTES);
             }
             byte[] sidecar = copyEntrySidecar(scratch, i);
-            long nk = scratch.entryNodeKey(i);
+            long nk = PackedNodeKey.stripTier(scratch.entryNodeKey(i));
             outByNodeKey.put(nk, new VclodV5Codec.PageNodeEntry(
                     nk,
                     (byte) scratch.entryLod(i),
@@ -326,7 +326,11 @@ final class VclodPyramidPageDecoder {
                     scratch.entryVisibilityMask(i),
                     (short) scratch.entryMinY(i),
                     (short) scratch.entryMaxY(i),
-                    vq, mc4, sharedPalette, sidecar));
+                    vq, mc4, sharedPalette, sidecar,
+                    scratch.entryFine1m(i),
+                    scratch.entryDeltaXzU8(i),
+                    scratch.entryDeltaYU8(i),
+                    scratch.entryHasDeltaFields(i)));
         }
     }
 
@@ -538,7 +542,8 @@ final class VclodPyramidPageDecoder {
 
     private static void insertQuadrantEntryIfAbsent(
             QuadrantData qd, long secKey, int sx, int sz, byte lod, VclodCodec.RegionEntry entry) {
-        SectionLodKey subKey = new SectionLodKey(secKey, lod);
+        long strippedKey = PackedNodeKey.stripTier(secKey);
+        SectionLodKey subKey = new SectionLodKey(strippedKey, lod);
         if (qd.byKey.putIfAbsent(subKey, entry) == null) {
             long colKey = PackedNodeKey.columnKey(0, sx, sz);
             qd.byColumn.computeIfAbsent(colKey, _ -> new ConcurrentHashMap<>()).putIfAbsent(subKey, entry);

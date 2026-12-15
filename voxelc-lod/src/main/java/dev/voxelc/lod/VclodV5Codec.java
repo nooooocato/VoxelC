@@ -43,7 +43,11 @@ public final class VclodV5Codec {
     /** Binary v5 schema version. */
     public static final int FORMAT_VERSION = 5;
     /** Current topology / binary geometry epoch (bump only on breaking geometry layout changes). */
-    public static final int CURRENT_GEOMETRY_EPOCH = 4;
+    public static final int CURRENT_GEOMETRY_EPOCH = 5;
+    /** Linear quantization step for 2 B {@code (delta_xz, delta_y)} geometric error ({@code 0.125 m}). */
+    public static final float DELTA_QUANT_STEP_METERS = 0.125f;
+    /** Maximum representable quantized geometric error in meters ({@code 255 * 0.125 = 31.875 m}). */
+    public static final float MAX_DELTA_METERS = 255 * DELTA_QUANT_STEP_METERS;
     /** Fixed 28-byte v5 page header size. */
     public static final int HEADER_BYTES = 28;
     /** Batched pyramid page footprint in chunks ({@code 16 × 16} chunks = {@code 256 m × 256 m}). */
@@ -68,6 +72,7 @@ public final class VclodV5Codec {
     private static final int NODE_FLAG_MACRO_CARDS = 1 << 0;
     private static final int NODE_FLAG_VOLUMETRIC_SIDECAR = 1 << 1;
     private static final int NODE_FLAG_FINE_1M = 1 << 2;
+    private static final int NODE_FLAG_HAS_DELTA_FIELDS = 1 << 3;
     private static final int MAX_RAW_PAGE_BYTES = 32 * 1024 * 1024;
     private static final int MAX_PAGE_PALETTE_ENTRIES = 4096;
     private static final byte[] EMPTY_BYTES = new byte[0];
@@ -151,13 +156,56 @@ public final class VclodV5Codec {
             int[] macroCards16,
             int[] localBiomePalette,
             byte[] volumetricSidecar,
-            boolean fine1m
+            boolean fine1m,
+            int deltaXzU8,
+            int deltaYU8,
+            boolean hasDeltaFields
     ) {
         public PageNodeEntry {
             packedVoxelQuads = packedVoxelQuads != null ? packedVoxelQuads : new int[0];
             macroCards16 = macroCards16 != null ? macroCards16 : new int[0];
             localBiomePalette = localBiomePalette != null ? localBiomePalette : new int[0];
             volumetricSidecar = volumetricSidecar != null ? volumetricSidecar : EMPTY_BYTES;
+            deltaXzU8 = deltaXzU8 & 0xFF;
+            deltaYU8 = deltaYU8 & 0xFF;
+        }
+
+        public PageNodeEntry(
+                long nodeKey,
+                byte lodLevel,
+                byte nodeFullOpaque8,
+                byte uniformLight,
+                short visibilityMask,
+                short minWorldY,
+                short maxWorldY,
+                int[] packedVoxelQuads,
+                int[] macroCards16,
+                int[] localBiomePalette,
+                byte[] volumetricSidecar,
+                boolean fine1m,
+                int deltaXzU8,
+                int deltaYU8) {
+            this(nodeKey, lodLevel, nodeFullOpaque8, uniformLight, visibilityMask,
+                    minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette,
+                    volumetricSidecar, fine1m, deltaXzU8, deltaYU8, true);
+        }
+
+        public PageNodeEntry(
+                long nodeKey,
+                byte lodLevel,
+                byte nodeFullOpaque8,
+                byte uniformLight,
+                short visibilityMask,
+                short minWorldY,
+                short maxWorldY,
+                int[] packedVoxelQuads,
+                int[] macroCards16,
+                int[] localBiomePalette,
+                byte[] volumetricSidecar,
+                boolean fine1m) {
+            this(nodeKey, lodLevel, nodeFullOpaque8, uniformLight, visibilityMask,
+                    minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette,
+                    volumetricSidecar, fine1m, 0, 0, false);
         }
 
         public PageNodeEntry(
@@ -174,7 +222,7 @@ public final class VclodV5Codec {
                 byte[] volumetricSidecar) {
             this(nodeKey, lodLevel, nodeFullOpaque8, uniformLight, visibilityMask,
                     minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette,
-                    volumetricSidecar, false);
+                    volumetricSidecar, false, 0, 0, false);
         }
 
         public PageNodeEntry(
@@ -190,7 +238,7 @@ public final class VclodV5Codec {
                 int[] localBiomePalette) {
             this(nodeKey, lodLevel, nodeFullOpaque8, uniformLight, visibilityMask,
                     minWorldY, maxWorldY, packedVoxelQuads, macroCards16, localBiomePalette,
-                    EMPTY_BYTES, false);
+                    EMPTY_BYTES, false, 0, 0, false);
         }
 
         public int voxelQuadCount() {
@@ -263,6 +311,9 @@ public final class VclodV5Codec {
         private int[] entryMacroCardByteOffsets = new int[256];
         private int[] entrySidecarByteOffsets = new int[256];
         private int[] entrySidecarByteLengths = new int[256];
+        private byte[] entryDeltaXzU8 = new byte[256];
+        private byte[] entryDeltaYU8 = new byte[256];
+        private boolean[] entryHasDelta = new boolean[256];
         private int decodedEntryCount;
         private int biomePaletteCount;
         private final int[] beaconWorldX = new int[MAX_PAGE_BEACONS];
@@ -308,6 +359,9 @@ public final class VclodV5Codec {
         public int entryMacroCardByteOffset(int i) { return entryMacroCardByteOffsets[i]; }
         public int entrySidecarByteOffset(int i) { return entrySidecarByteOffsets[i]; }
         public int entrySidecarByteLength(int i) { return entrySidecarByteLengths[i]; }
+        public int entryDeltaXzU8(int i) { return entryDeltaXzU8[i] & 0xFF; }
+        public int entryDeltaYU8(int i) { return entryDeltaYU8[i] & 0xFF; }
+        public boolean entryHasDeltaFields(int i) { return entryHasDelta[i]; }
         public int decodedBeaconCount() { return decodedBeaconCount; }
         public int beaconWorldX(int i) { return beaconWorldX[i]; }
         public int beaconWorldY(int i) { return beaconWorldY[i]; }
@@ -414,6 +468,9 @@ public final class VclodV5Codec {
                 entryMacroCardByteOffsets = new int[next];
                 entrySidecarByteOffsets = new int[next];
                 entrySidecarByteLengths = new int[next];
+                entryDeltaXzU8 = new byte[next];
+                entryDeltaYU8 = new byte[next];
+                entryHasDelta = new boolean[next];
             }
         }
 
@@ -470,6 +527,19 @@ public final class VclodV5Codec {
                 sidecarDst = next;
             }
         }
+    }
+
+    /** Quantizes geometric error {@code meters >= 0} into unsigned 8-bit {@code 0.125 m} steps ({@code 0..255}). */
+    public static int encodeDeltaMeters(float meters) {
+        if (!Float.isFinite(meters) || meters <= 0.0f) {
+            return 0;
+        }
+        return Math.clamp(Math.round(meters / DELTA_QUANT_STEP_METERS), 1, 255);
+    }
+
+    /** Decodes an unsigned 8-bit {@code (delta_xz, delta_y)} field into geometric error meters. */
+    public static float decodeDeltaMeters(int u8) {
+        return (u8 & 0xFF) * DELTA_QUANT_STEP_METERS;
     }
 
     /** Enforces the {@code FR-4} disk budget policy: {@code LOD 1} ({@code 2 m}) {@code <= 256c}, {@code LOD 2..4} {@code <= 512c}. */
@@ -538,10 +608,11 @@ public final class VclodV5Codec {
         Map<Long, PageNodeEntry[]> shiftGroups = new LinkedHashMap<>();
         Map<Long, PageNodeEntry[]> shift0Groups = null;
         for (PageNodeEntry c : childNodes) {
-            int cShift = PackedNodeKey.nodeShift(c.nodeKey());
-            int cx = PackedNodeKey.originSectionX(c.nodeKey());
-            int cy = PackedNodeKey.originSectionY(c.nodeKey());
-            int cz = PackedNodeKey.originSectionZ(c.nodeKey());
+            long canonicalCk = PackedNodeKey.stripTier(c.nodeKey());
+            int cShift = PackedNodeKey.nodeShift(canonicalCk);
+            int cx = PackedNodeKey.originSectionX(canonicalCk);
+            int cy = PackedNodeKey.originSectionY(canonicalCk);
+            int cz = PackedNodeKey.originSectionZ(canonicalCk);
             long parentKey = PackedNodeKey.fromSection(targetShift, cx, cy, cz);
             int px0 = PackedNodeKey.originSectionX(parentKey);
             int py0 = PackedNodeKey.originSectionY(parentKey);
@@ -624,6 +695,8 @@ public final class VclodV5Codec {
             int maxSky = 0;
             int maxBlk = 0;
             short visMask = 0;
+            int maxChildDeltaXzU8 = 0;
+            int maxChildDeltaYU8 = 0;
             boolean anyInput = false;
             Arrays.fill(tmpCards8, null);
             for (int oct = 0; oct < 8; oct++) {
@@ -636,6 +709,10 @@ public final class VclodV5Codec {
                     maxSky = Math.max(maxSky, (k.uniformLight() >>> 4) & 0xF);
                     maxBlk = Math.max(maxBlk, k.uniformLight() & 0xF);
                     visMask |= k.visibilityMask();
+                    if (k.hasDeltaFields()) {
+                        maxChildDeltaXzU8 = Math.max(maxChildDeltaXzU8, k.deltaXzU8());
+                        maxChildDeltaYU8 = Math.max(maxChildDeltaYU8, k.deltaYU8());
+                    }
                 } else if (sub0 != null && targetLod <= 2) {
                     int bx = (oct & 1) << 1;
                     int bz = ((oct >>> 1) & 1) << 1;
@@ -654,6 +731,10 @@ public final class VclodV5Codec {
                             maxSky = Math.max(maxSky, (sNode.uniformLight() >>> 4) & 0xF);
                             maxBlk = Math.max(maxBlk, sNode.uniformLight() & 0xF);
                             visMask |= sNode.visibilityMask();
+                            if (sNode.hasDeltaFields()) {
+                                maxChildDeltaXzU8 = Math.max(maxChildDeltaXzU8, sNode.deltaXzU8());
+                                maxChildDeltaYU8 = Math.max(maxChildDeltaYU8, sNode.deltaYU8());
+                            }
                             if (sNode.macroCards16().length > 0) {
                                 subCards8[so] = sNode.macroCards16();
                                 anySubCard = true;
@@ -674,6 +755,8 @@ public final class VclodV5Codec {
             int[] rolledPalette;
             short rolledVisMask;
             byte[] rolledRamSidecar = EMPTY_BYTES;
+            int bakedDeltaXzU8 = maxChildDeltaXzU8;
+            int bakedDeltaYU8 = maxChildDeltaYU8;
             boolean buriedSolid = false;
             if (parentFullOp8 == 0xFF) {
                 int px = PackedNodeKey.originSectionX(parentKey);
@@ -691,24 +774,31 @@ public final class VclodV5Codec {
                 rolledQuads = new int[0];
                 rolledPalette = new int[]{0xFFFFFFFF};
                 rolledVisMask = 0;
+                bakedDeltaXzU8 = 0;
+                bakedDeltaYU8 = 0;
             } else {
                 MacroSectionMesher.CrossNodeBoundaryOracle oracle =
                         (dir, x, y, z, selfDrop4) -> isOuterSuperNodeFluidOccluded(
                                 parentKey, targetShift, dir, x, y, z, selfDrop4, knownColumns, edgeMasksByKey);
+                rollupScratch.deltaXzY2[0] = 0.0f;
+                rollupScratch.deltaXzY2[1] = 0.0f;
                 MacroVoxelDownsampler.DownsampledSection meshed =
                         foldVolumetricOctantsViaPorterDuff(kids, sub0, targetLod, pageFluidMat, oracle);
                 rolledQuads = meshed.packedVoxelQuads();
                 rolledPalette = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
                 rolledVisMask = (short) (visMask | meshed.visibilityMask());
+                bakedDeltaXzU8 = Math.max(maxChildDeltaXzU8, encodeDeltaMeters(rollupScratch.deltaXzY2[0]));
+                bakedDeltaYU8 = Math.max(maxChildDeltaYU8, encodeDeltaMeters(rollupScratch.deltaXzY2[1]));
                 if (targetLod < 4 && rolledQuads.length > 0) {
                     rolledRamSidecar = VolumetricSidecar.extractFromParentGridSummary(ROLLUP_SCRATCH.get().parentGrid);
                 }
             }
             out.add(new PageNodeEntry(
-                    parentKey, (byte) targetLod, (byte) parentFullOp8,
+                    PackedNodeKey.stripTier(parentKey), (byte) targetLod, (byte) parentFullOp8,
                     (byte) ((maxSky << 4) | maxBlk), rolledVisMask,
                     (short) minY, (short) maxY,
-                    rolledQuads, parentCards, rolledPalette, rolledRamSidecar));
+                    rolledQuads, parentCards, rolledPalette, rolledRamSidecar,
+                    false, bakedDeltaXzU8, bakedDeltaYU8, true));
         }
         return out;
     }
@@ -943,9 +1033,10 @@ public final class VclodV5Codec {
             byte[] sc = filteredSidecars.get(i);
             int nodeFlags = (mc.length > 0 ? NODE_FLAG_MACRO_CARDS : 0)
                     | (sc.length > 0 ? NODE_FLAG_VOLUMETRIC_SIDECAR : 0)
-                    | (n.fine1m() ? NODE_FLAG_FINE_1M : 0);
+                    | (n.fine1m() ? NODE_FLAG_FINE_1M : 0)
+                    | (n.hasDeltaFields() ? NODE_FLAG_HAS_DELTA_FIELDS : 0);
             int diskLod = (n.lodLevel() & 0x7F) | (n.fine1m() ? FLAG_LOD_BYTE_FINE_1M : 0);
-            raw.putLong(n.nodeKey());
+            raw.putLong(PackedNodeKey.stripTier(n.nodeKey()));
             raw.put((byte) diskLod);
             raw.put(n.nodeFullOpaque8());
             raw.put(n.uniformLight());
@@ -961,7 +1052,8 @@ public final class VclodV5Codec {
             }
             raw.putShort((short) vqCount);
             raw.putShort((short) mcCount);
-            raw.putShort((short) 0); // alignment pad -> exact 24B node header
+            raw.put((byte) (n.deltaXzU8() & 0xFF));
+            raw.put((byte) (n.deltaYU8() & 0xFF));
             for (int w : vq) {
                 raw.putInt(w);
             }
@@ -1008,19 +1100,21 @@ public final class VclodV5Codec {
             if (buf.remaining() < NODE_HEADER_BYTES) {
                 throw new IllegalArgumentException("Truncated .vclod v5 node header at entry " + i);
             }
-            long nk = buf.getLong();
+            long nk = PackedNodeKey.stripTier(buf.getLong());
             int rawLod = buf.get() & 0xFF;
             byte fullOp8 = buf.get();
             byte uniLight = buf.get();
             int nodeFlags = buf.get() & 0xFF;
             boolean fine1m = (rawLod & FLAG_LOD_BYTE_FINE_1M) != 0 || (nodeFlags & NODE_FLAG_FINE_1M) != 0;
+            boolean hasDelta = (nodeFlags & NODE_FLAG_HAS_DELTA_FIELDS) != 0;
             byte lod = (byte) (rawLod & 0x7F);
             short visMask = buf.getShort();
             short minY = buf.getShort();
             short maxY = buf.getShort();
             int vqCount = buf.getShort() & 0xFFFF;
             int mcCount = buf.getShort() & 0xFFFF;
-            buf.getShort(); // pad
+            int deltaXzU8 = buf.get() & 0xFF;
+            int deltaYU8 = buf.get() & 0xFF;
             long neededBytes = (long) vqCount * QuadData.BYTE_SIZE + (long) mcCount * MacroCard16.BYTE_SIZE;
             if (neededBytes > buf.remaining()) {
                 throw new IllegalArgumentException("Truncated .vclod v5 node payload at entry " + i);
@@ -1052,7 +1146,8 @@ public final class VclodV5Codec {
                 buf.get(sidecar);
             }
             nodes.add(new PageNodeEntry(
-                    nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome, sidecar, fine1m));
+                    nk, lod, fullOp8, uniLight, visMask, minY, maxY, vq, mc, sharedBiome, sidecar, fine1m,
+                    deltaXzU8, deltaYU8, hasDelta));
         }
         List<PageBeacon> decodedBeacons = List.of();
         if (buf.remaining() >= 8 && buf.getInt(buf.position()) == BEACON_TRAILER_MAGIC) {
@@ -1152,18 +1247,21 @@ public final class VclodV5Codec {
                 if (pos + NODE_HEADER_BYTES > end) {
                     throw new IllegalArgumentException("Truncated .vclod v5 node header at entry " + i);
                 }
-                long nk = rawBuf.getLong(pos);
+                long nk = PackedNodeKey.stripTier(rawBuf.getLong(pos));
                 int rawLod = rawBuf.get(pos + 8) & 0xFF;
                 byte fullOp8 = rawBuf.get(pos + 9);
                 byte uniLight = rawBuf.get(pos + 10);
                 int nodeFlags = rawBuf.get(pos + 11) & 0xFF;
                 boolean fine1m = (rawLod & FLAG_LOD_BYTE_FINE_1M) != 0 || (nodeFlags & NODE_FLAG_FINE_1M) != 0;
+                boolean hasDelta = (nodeFlags & NODE_FLAG_HAS_DELTA_FIELDS) != 0;
                 byte lod = (byte) ((rawLod & 0x7F) | (fine1m ? FLAG_LOD_BYTE_FINE_1M : 0));
                 short visMask = rawBuf.getShort(pos + 12);
                 short minY = rawBuf.getShort(pos + 14);
                 short maxY = rawBuf.getShort(pos + 16);
                 int vqCount = rawBuf.getShort(pos + 18) & 0xFFFF;
                 int mcCount = rawBuf.getShort(pos + 20) & 0xFFFF;
+                int deltaXzU8 = rawBuf.get(pos + 22) & 0xFF;
+                int deltaYU8 = rawBuf.get(pos + 23) & 0xFF;
                 pos += NODE_HEADER_BYTES;
                 if ((long) pos + (long) vqCount * QuadData.BYTE_SIZE + (long) mcCount * MacroCard16.BYTE_SIZE > end) {
                     throw new IllegalArgumentException("Truncated .vclod v5 node payload at entry " + i);
@@ -1252,6 +1350,9 @@ public final class VclodV5Codec {
                 dst.entryMacroCardByteOffsets[i] = mcByteOff;
                 dst.entrySidecarByteOffsets[i] = scOff;
                 dst.entrySidecarByteLengths[i] = scLen;
+                dst.entryDeltaXzU8[i] = (byte) deltaXzU8;
+                dst.entryDeltaYU8[i] = (byte) deltaYU8;
+                dst.entryHasDelta[i] = hasDelta;
                 dst.decodedEntryCount = i + 1;
             }
             if (pos + 8 <= end && rawBuf.getInt(pos) == BEACON_TRAILER_MAGIC) {
@@ -1287,15 +1388,16 @@ public final class VclodV5Codec {
         if (!entry.fine1m()) {
             return entry;
         }
-        int sy = PackedNodeKey.ny(entry.sectionKey());
+        long canonicalKey = PackedNodeKey.stripTier(entry.sectionKey());
+        int sy = PackedNodeKey.ny(canonicalKey);
         PageNodeEntry node = new PageNodeEntry(
-                entry.sectionKey(), (byte) 1, entry.octantFullOpaque8(), entry.uniformLight(),
+                canonicalKey, (byte) 1, entry.octantFullOpaque8(), entry.uniformLight(),
                 entry.visibilityMask(), (short) (sy << 4), (short) ((sy << 4) + 15),
                 entry.packedVoxelQuads(), entry.macroCards16(), entry.biomePalette(),
                 entry.volumetricSidecar(), true);
         PageNodeEntry folded = foldSingleFine1mPageNodeTo2m(node);
         return new VclodCodec.RegionEntry(
-                entry.sectionKey(), (byte) 1, folded.visibilityMask(), folded.uniformLight(),
+                canonicalKey, (byte) 1, folded.visibilityMask(), folded.uniformLight(),
                 folded.packedVoxelQuads(), folded.localBiomePalette(), folded.macroCards16(),
                 folded.nodeFullOpaque8(), folded.volumetricSidecar(), false);
     }
@@ -1319,11 +1421,11 @@ public final class VclodV5Codec {
                 1, parentGrid, null, null, null, 0xFF79C05A, 0xFF59AE30, false, null);
         int[] pal = Arrays.copyOf(meshed.biomePalette(), meshed.biomePaletteCount());
         return new PageNodeEntry(
-                entry.nodeKey(), (byte) 1, entry.nodeFullOpaque8(),
+                PackedNodeKey.stripTier(entry.nodeKey()), (byte) 1, entry.nodeFullOpaque8(),
                 entry.uniformLight(), (short) (entry.visibilityMask() | meshed.visibilityMask()),
                 entry.minWorldY(), entry.maxWorldY(),
                 meshed.packedVoxelQuads(), entry.macroCards16(), pal,
-                entry.volumetricSidecar(), false);
+                entry.volumetricSidecar(), false, entry.deltaXzU8(), entry.deltaYU8(), entry.hasDeltaFields());
     }
 
     /**
@@ -1591,6 +1693,7 @@ public final class VclodV5Codec {
         final long[] scSolid4096 = new long[64];
         final long[] scFluid4096 = new long[64];
         final int[] scOptByCell512 = new int[512];
+        final float[] deltaXzY2 = new float[2];
     }
 
     private static final ThreadLocal<RollupScratch> ROLLUP_SCRATCH =
@@ -1621,7 +1724,7 @@ public final class VclodV5Codec {
                             hydrateChildNodeIntoGrid(s0, 1, 8, fallbackMat, groupFluidMat, topMask64, scratch);
                             PorterDuffPyramidRollup.rollupIntoParentSubGrid(
                                     scratch.childGrid, clampedLod, parentGrid,
-                                    lx << 2, ly << 2, lz << 2, scratch.opaqueCells);
+                                    lx << 2, ly << 2, lz << 2, scratch.opaqueCells, scratch.deltaXzY2);
                         }
                     }
                 }
@@ -1632,11 +1735,12 @@ public final class VclodV5Codec {
                 PageNodeEntry child = kids8[oct];
                 if (child != null) {
                     int childLod = Math.clamp(child.lodLevel() & 0xFF, 1, 3);
-                    hydrateChildNodeIntoGrid(child, childLod, 16, fallbackMat, groupFluidMat, 0L, scratch);
+                    long topMask64 = (oct < 4) ? extractBottomOccupiedMask64(kids8[oct | 4], scratch) : 0L;
+                    hydrateChildNodeIntoGrid(child, childLod, 16, fallbackMat, groupFluidMat, topMask64, scratch);
                     PorterDuffPyramidRollup.rollupIntoParentSubGrid(
                             scratch.childGrid, clampedLod, parentGrid,
                             (oct & 1) << 3, ((oct >>> 2) & 1) << 3, ((oct >>> 1) & 1) << 3,
-                            scratch.opaqueCells);
+                            scratch.opaqueCells, scratch.deltaXzY2);
                 }
             }
         }
@@ -1914,7 +2018,8 @@ public final class VclodV5Codec {
                     grid, gridDim, childFallbackMat, childFluidMat, childWaterArgb,
                     defaultFluidTopDrop4, topNeighborBottomMask64, scratch);
         } else if (hasExactGrid16) {
-            stampExactGrid16IntoGrid(grid, childFallbackMat, childFluidMat, childWaterArgb, scratch);
+            stampExactGrid16IntoGrid(
+                    grid, childFallbackMat, childFluidMat, childWaterArgb, topNeighborBottomMask64, scratch);
         }
 
         int fullOp = child.nodeFullOpaque8() & 0xFF;
@@ -2037,7 +2142,7 @@ public final class VclodV5Codec {
 
     private static void stampExactGrid16IntoGrid(
             MacroCellAggregator.MacroCellGridSoa grid, int fallbackMat,
-            int fluidFallbackMat, int waterArgb, RollupScratch scratch) {
+            int fluidFallbackMat, int waterArgb, long topNeighborBottomMask64, RollupScratch scratch) {
         long[] opt8 = scratch.scOptMask;
         int[] optWords = scratch.scOptWords;
         int[] optByCell = scratch.scOptByCell512;
@@ -2087,7 +2192,12 @@ public final class VclodV5Codec {
                     boolean exposedWater = false;
                     if (fluidCell) {
                         flags |= MacroCellAggregator.FLAG_FLUID | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID;
-                        exposedWater = (cy < 15) && ((aboveOccWord & bit16) == 0L);
+                        if (cy < 15) {
+                            exposedWater = (aboveOccWord & bit16) == 0L;
+                        } else {
+                            long topBit64 = 1L << (((cz >>> 1) << 3) | (cx >>> 1));
+                            exposedWater = (topNeighborBottomMask64 & topBit64) == 0L;
+                        }
                         if (exposedWater) {
                             flags |= MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_FLUID_INSET;
                         }
@@ -2303,7 +2413,9 @@ public final class VclodV5Codec {
                     grid.sideArgb[idx] = argb;
                 }
             }
-            if (!scratch.quadAuthTop[idx] && dropScore < scratch.quadBestDrop[idx]) {
+            boolean prevExposedWater = prevIsFluid && (prevFlags & MacroCellAggregator.FLAG_EXPOSED_WATER_TOP) != 0;
+            if (!scratch.quadAuthTop[idx] && dropScore < scratch.quadBestDrop[idx]
+                    && !(prevExposedWater && !isFluid)) {
                 int cleared = (grid.flags[idx] & 0xFFFF) & ~(MacroCellAggregator.FLAG_FLUID
                         | MacroCellAggregator.FLAG_TRANSLUCENT_FLUID | MacroCellAggregator.FLAG_FLUID_INSET
                         | MacroCellAggregator.FLAG_EXPOSED_WATER_TOP | MacroCellAggregator.FLAG_TERRAIN_SOLID);

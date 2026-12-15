@@ -130,7 +130,7 @@ public final class VclodSuperNodePageCache {
         ByteBuffer mcBuf = scratch.macroCardBuffer();
         List<VclodV5Codec.PageNodeEntry> out = new ArrayList<>(entryCount);
         for (int i = 0; i < entryCount; i++) {
-            long nk = scratch.entryNodeKey(i);
+            long nk = PackedNodeKey.stripTier(scratch.entryNodeKey(i));
             if (PackedNodeKey.nodeShift(nk) <= 0) {
                 continue;
             }
@@ -162,7 +162,12 @@ public final class VclodSuperNodePageCache {
                     (short) scratch.entryMaxY(i),
                     vq,
                     mc4,
-                    sharedPalette));
+                    sharedPalette,
+                    new byte[0],
+                    false,
+                    scratch.entryDeltaXzU8(i),
+                    scratch.entryDeltaYU8(i),
+                    scratch.entryHasDeltaFields(i)));
         }
         return out;
     }

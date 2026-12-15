@@ -463,7 +463,7 @@ final class VclodPyramidPageFlusher {
             PyramidPageRecord page,
             FlushSnapshot snap,
             List<VclodPyramidDiskStore.PreEncodedPage> preEncoded) {
-        if (closing.get() || scope.pyramidStore != store) {
+        if (scope.pyramidStore != store || store.isClosed()) {
             return;
         }
         long writesBefore = store.totalPagesWritten();
@@ -471,7 +471,7 @@ final class VclodPyramidPageFlusher {
         long bytesBefore = store.totalBytesWritten();
         try {
             for (VclodPyramidDiskStore.PreEncodedPage enc : preEncoded) {
-                if (closing.get()) {
+                if (store.isClosed()) {
                     return;
                 }
                 store.appendPreEncodedPage(enc);
@@ -501,7 +501,7 @@ final class VclodPyramidPageFlusher {
                 byLod[lod] = new ArrayList<>();
             }
             int sy = PackedNodeKey.ny(e.sectionKey());
-            long nk = e.sectionKey();
+            long nk = PackedNodeKey.stripTier(e.sectionKey());
             byLod[lod].add(new VclodV5Codec.PageNodeEntry(
                     nk, (byte) lod, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
                     (short) (sy << 4), (short) ((sy << 4) + 15),
@@ -867,8 +867,9 @@ final class VclodPyramidPageFlusher {
                 continue;
             }
             int sy = PackedNodeKey.ny(e.sectionKey());
+            long nk = PackedNodeKey.stripTier(e.sectionKey());
             out.add(new VclodV5Codec.PageNodeEntry(
-                    e.sectionKey(), (byte) 1, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
+                    nk, (byte) 1, e.octantFullOpaque8(), e.uniformLight(), e.visibilityMask(),
                     (short) (sy << 4), (short) ((sy << 4) + 15),
                     e.packedVoxelQuads(), e.macroCards16(), e.biomePalette(), e.volumetricSidecar(), e.fine1m()));
         }
@@ -915,10 +916,11 @@ final class VclodPyramidPageFlusher {
         Map<Long, VclodV5Codec.PageNodeEntry> merged = pageDecoder.readExistingPageNodesMap(
                 store, scope, lodLevel, pageX, pageZ, Math.max(64, deltaNodes.size() * 2));
         for (VclodV5Codec.PageNodeEntry delta : deltaNodes) {
+            long strippedKey = PackedNodeKey.stripTier(delta.nodeKey());
             if (CanonicalColumnSectionCarrier.isTombstone(delta)) {
-                merged.remove(delta.nodeKey());
+                merged.remove(strippedKey);
             } else {
-                merged.put(delta.nodeKey(), delta);
+                merged.put(strippedKey, delta);
             }
         }
         List<VclodV5Codec.PageNodeEntry> sorted = new ArrayList<>(merged.values());

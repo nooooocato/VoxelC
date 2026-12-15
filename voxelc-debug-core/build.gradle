@@ -19,6 +19,7 @@ dependencies {
     implementation libs.joml
     implementation libs.slf4j.api
     implementation libs.gson
+    implementation libs.lz4.java
 
     runtimeOnly "org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:${lwjglNatives}"
     runtimeOnly "org.lwjgl:lwjgl-vma:${libs.versions.lwjgl.get()}:${lwjglNatives}"
@@ -26,6 +27,7 @@ dependencies {
     testImplementation testFixtures(project(':voxelc-core'))
     testImplementation libs.junit.jupiter
     testImplementation libs.gson
+    testImplementation libs.lz4.java
     testRuntimeOnly libs.junit.platform.launcher
     testRuntimeOnly libs.slf4j.simple
 }

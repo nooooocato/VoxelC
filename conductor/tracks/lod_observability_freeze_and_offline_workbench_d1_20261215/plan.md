@@ -30,11 +30,11 @@
 - [x] Task: Phase 2 Verification & Checkpoint (`build`, `e2a-run --rd 8`, live FreeCam + Mask + 4-layer X-Ray E2A, checkpoint `git note`).
 
 ## Phase 3: Shared Pure-Java Offline `.vclod5` / `pyramid_v5` Analyzer Engine & CLI
-- [~] Task: Build pure-Java `VclodPackReader` + `VclodOfflineAnalyzer` (`summary`, `audit` with missing-column/vertical-gap/rollup-orphan/cross-LOD elevation step/bad-light detectors, `column`, `page`, `map` JSON + PNG export) in `voxelc-debug-core` with deterministic synthetic-corrupt `.vclod5` L0 tests.
+- [x] Task: Build pure-Java `VclodPackReader` + `VclodOfflineAnalyzer` (`summary`, `audit` with missing-column/vertical-gap/rollup-orphan/cross-LOD elevation step/bad-light detectors, `column`, `page`, `map` JSON + PNG export) in `voxelc-debug-core` with deterministic synthetic-corrupt `.vclod5` L0 tests.
   - Add `lz4-java` and `libs.gson` to `voxelc-debug-core/build.gradle` while preserving strict zero MC/Fabric deps (`ArchitectureBoundaryGuardTest`).
   - Write failing L0 tests constructing synthetic `.vclod5` packs exhibiting all 5 defect classes (empty column / vertical strata break, rollup orphan, `> 0.15 m` cross-LOD water elevation step, sunlit `uniformLight == 0`, stale epoch) and asserting 100% detection plus valid PNG/JSON `map` output.
   - Implement `VclodPackReader` and `VclodOfflineAnalyzer` reusing `VclodV5Codec`, verifying `< 3.0 s` throughput on `<= 100 MiB` caches.
-- [ ] Task: Wire `java tools/VoxelCDebugCli.java vclod-inspect` (via `build/trace-classpath.argfile`) and live/offline `/api/offline/*` bridge routes; validate against real local `sp_voxelc_autotest_terrain` `pyramid_v5` cache.
+- [~] Task: Wire `java tools/VoxelCDebugCli.java vclod-inspect` (via `build/trace-classpath.argfile`) and live/offline `/api/offline/*` bridge routes; validate against real local `sp_voxelc_autotest_terrain` `pyramid_v5` cache.
   - Add `vclod-inspect summary|audit|column|page|map <cacheDir>` subcommand to `tools/VoxelCDebugCli.java` and wire `/api/offline/*` routes.
   - Smoke-test CLI subcommands directly against an existing local `pyramid_v5` cache directory and confirm sub-second startup + clean JSON/PNG artifacts.
 - [ ] Task: Phase 3 Verification & Checkpoint (`build`, `replayTrace`, offline CLI smoke on real cache, checkpoint `git note`).

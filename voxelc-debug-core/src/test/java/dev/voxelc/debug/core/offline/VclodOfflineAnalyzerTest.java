@@ -1,0 +1,210 @@
+package dev.voxelc.debug.core.offline;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
+import net.jpountz.lz4.LZ4Compressor;
+import net.jpountz.lz4.LZ4Factory;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * L0 unit &amp; synthetic fault-injection tests for {@link VclodPackReader} and {@link VclodOfflineAnalyzer}.
+ */
+final class VclodOfflineAnalyzerTest {
+
+    private static final int RECORD_MAGIC = 0x56355243; // "V5RC"
+
+    private static VclodV5Codec.PageNodeEntry makeSectionNode(
+            int lodLevel,
+            int nodeShift,
+            int originCx,
+            int originSy,
+            int originCz,
+            byte uniformLight,
+            boolean fine1m,
+            boolean waterSurface,
+            double localCellYIndex) {
+        long nk = PackedNodeKey.pack(nodeShift, originCx >> nodeShift, originCz >> nodeShift, originSy >> nodeShift);
+        int qy = Math.clamp((int) Math.floor(localCellYIndex), 0, 15);
+        int w0 = QuadData.packWord0Raw(0, qy, 0, 16, 16, QuadDirection.UP.dir(), 0, waterSurface);
+        int matId = waterSurface ? 2 : 1;
+        int w1 = QuadData.packWord1Raw(matId, waterSurface, false, 0, 0);
+        // Encode directly using materialIds 1/2 which we'll write via encodeRawPage's lookup
+        return new VclodV5Codec.PageNodeEntry(
+                nk, (byte) lodLevel, (byte) 0xFF, uniformLight, (short) 0x7FFF,
+                (short) (originSy * 16), (short) (originSy * 16 + (16 << nodeShift) - 1),
+                new int[]{w0, w1}, new int[0], new int[]{0, waterSurface ? 0x803F76E4 : 0xFF4F8F32},
+                new byte[0], fine1m);
+    }
+
+    private static byte[] encodeSegmentRecord(
+            int lodLevel,
+            int pageX,
+            int pageZ,
+            int geometryEpoch,
+            long opticalPolicyHash,
+            List<VclodV5Codec.PageNodeEntry> nodes) {
+        VclodCodec.ReusableByteBuffer raw = new VclodCodec.ReusableByteBuffer(16_384);
+        VclodCodec.MaterialKeyLookup matLookup = id -> id == 2
+                ? new VclodCodec.MaterialKey("minecraft:block/water_still", VclodCodec.MaterialKey.ROLE_FLUID)
+                : (id == 1
+                        ? new VclodCodec.MaterialKey("minecraft:block/grass_block_top", VclodCodec.MaterialKey.ROLE_TOP)
+                        : VclodCodec.MaterialKey.SENTINEL);
+        int rawLen = VclodV5Codec.encodeRawPage(nodes, matLookup, raw);
+        ByteBuffer rawWrap = ByteBuffer.wrap(raw.array(), 0, rawLen).order(ByteOrder.LITTLE_ENDIAN);
+        int crc32 = VclodV5Codec.computeCrc32(rawWrap, 0, rawLen);
+        LZ4Compressor comp = LZ4Factory.fastestInstance().fastCompressor();
+        byte[] compBytes = comp.compress(raw.array(), 0, rawLen);
+        int totalLen = 16 + VclodV5Codec.HEADER_BYTES + compBytes.length;
+        ByteBuffer out = ByteBuffer.allocate(totalLen).order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(RECORD_MAGIC);
+        out.putLong(VclodV5Codec.packPageKey(lodLevel, pageX, pageZ));
+        out.putInt(compBytes.length);
+        VclodV5Codec.writeHeader(
+                out, 16, geometryEpoch, opticalPolicyHash, nodes.size(), rawLen, crc32);
+        out.position(16 + VclodV5Codec.HEADER_BYTES);
+        out.put(compBytes);
+        return out.array();
+    }
+
+    private static void writePackFile(Path dir, String fileName, List<byte[]> records) throws IOException {
+        Files.createDirectories(dir);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        for (byte[] r : records) {
+            baos.writeBytes(r);
+        }
+        Files.write(dir.resolve(fileName), baos.toByteArray());
+    }
+
+    @Test
+    void healthyPackPassesAuditWithZeroDefectsAndAccurateSummary(@TempDir Path dir) throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        List<VclodV5Codec.PageNodeEntry> l1Nodes = new ArrayList<>();
+        // Small 3x3 columns at cx=0..2, cz=0..2 with continuous strata sy=3,4 and flat water sy=3 top (62.888m)
+        for (int cz = 0; cz <= 2; cz++) {
+            for (int cx = 0; cx <= 2; cx++) {
+                l1Nodes.add(makeSectionNode(1, 0, cx, 3, cz, (byte) 0xF0, false, true, 7));
+                l1Nodes.add(makeSectionNode(1, 0, cx, 2, cz, (byte) 0x50, false, false, 7));
+            }
+        }
+        // Matching L2 rollup page at (px=0, pz=0): nodeShift=2 covers cx=0..3, cz=0..3, sy=0..3 -> 64m cells (cellScale=4, qy=15 -> 64 - inset = 63.888, wait let's match sy=0 qy=15 -> 64-inset vs sy=3 qy=7 -> 48 + 16 = 64!)
+        List<VclodV5Codec.PageNodeEntry> l2Nodes = List.of(
+                makeSectionNode(2, 2, 0, 0, 0, (byte) 0xF0, false, true, 15));
+
+        byte[] rec1Old = encodeSegmentRecord(1, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1Nodes.subList(0, 2));
+        byte[] rec1Live = encodeSegmentRecord(1, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1Nodes);
+        byte[] rec2Live = encodeSegmentRecord(2, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l2Nodes);
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(rec1Old, rec1Live, rec2Live));
+
+        VclodPackReader.PackIndex index = VclodPackReader.readDirectory(dir);
+        assertEquals(2, index.latestPages().size());
+        assertEquals(3, index.totalRecordCount());
+
+        VclodOfflineAnalyzer.SummaryReport summary = VclodOfflineAnalyzer.summarize(index);
+        assertTrue(summary.deadBytes() > 0, "Superseded rec1Old must count as dead bytes");
+        assertTrue(summary.fragmentationRatio() > 0.0);
+        assertEquals(0, summary.staleEpochPageCount());
+
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(index, 1L);
+        assertEquals(0, audit.staleEpochCount());
+        assertEquals(0, audit.verticalStrataBreakCount());
+        assertEquals(0, audit.crossLodWaterElevationStepCount());
+        assertEquals(0, audit.rollupOrphanCount());
+        assertEquals(0, audit.zeroLightSurfaceCount());
+        assertEquals(0, audit.isolatedEmptyColumnCount());
+
+        // Column inspect
+        String colJson = VclodOfflineAnalyzer.inspectColumnJson(index, 1, 1);
+        JsonObject colObj = JsonParser.parseString(colJson).getAsJsonObject();
+        assertTrue(colObj.get("ok").getAsBoolean());
+        assertTrue(colObj.getAsJsonArray("sections").size() >= 2);
+        assertTrue(colJson.contains("water_still"));
+
+        // Page inspect
+        String pageJson = VclodOfflineAnalyzer.inspectPageJson(index, 1, 0, 0);
+        JsonObject pageObj = JsonParser.parseString(pageJson).getAsJsonObject();
+        assertTrue(pageObj.get("ok").getAsBoolean());
+        assertEquals(l1Nodes.size(), pageObj.get("entryCount").getAsInt());
+
+        // Map JSON + PNG export
+        Path pngOut = dir.resolve("lod_map.png");
+        String mapJson = VclodOfflineAnalyzer.exportMapJsonAndPng(index, pngOut);
+        JsonObject mapObj = JsonParser.parseString(mapJson).getAsJsonObject();
+        assertTrue(mapObj.get("ok").getAsBoolean());
+        assertTrue(Files.size(pngOut) > 64);
+        byte[] pngHead = Files.readAllBytes(pngOut);
+        assertEquals((byte) 0x89, pngHead[0]);
+        assertEquals('P', (char) pngHead[1]);
+    }
+
+    @Test
+    void auditDetectsAllFiveSyntheticCorruptionDefectClasses(@TempDir Path dir) throws Exception {
+        Path pyramid = dir.resolve("pyramid_v5");
+        List<VclodV5Codec.PageNodeEntry> l1Page0 = new ArrayList<>();
+        // Populate 3x3 ring around (6, 6) leaving (6, 6) completely empty -> isolatedEmptyColumn
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                l1Page0.add(makeSectionNode(1, 0, 6 + dx, 4, 6 + dz, (byte) 0xF0, dx == -1, false, 5));
+            }
+        }
+        // Vertical strata break in (5, 5): upper section sy=6 occupied, sy=5 missing, sy=4 present
+        l1Page0.add(makeSectionNode(1, 0, 5, 6, 5, (byte) 0xF0, false, false, 4));
+
+        // Zero-light top surface section at (1, 1) sy=4 with uniformLight=0
+        l1Page0.add(makeSectionNode(1, 0, 1, 4, 1, (byte) 0x00, false, false, 7));
+
+        // Cross-LOD water elevation step at (3, 3): L1 water at sy=3, qy=7 -> topY ~ 63.888
+        l1Page0.add(makeSectionNode(1, 0, 3, 3, 3, (byte) 0xF0, false, true, 7));
+        // L2 rollup at (px=0, pz=0) has L2 water at sy=0, qy=14 -> 60 - inset (~59.888, delta = 4.0m > 0.15m!)
+        List<VclodV5Codec.PageNodeEntry> l2Page0 = List.of(
+                makeSectionNode(2, 2, 0, 0, 0, (byte) 0xF0, false, true, 14));
+
+        // Rollup orphan: L1 page at (px=2, pz=0) with ZERO L2/L3/L4 page covering (px=2, pz=0)
+        List<VclodV5Codec.PageNodeEntry> l1OrphanPage = List.of(
+                makeSectionNode(1, 0, 32, 4, 0, (byte) 0xF0, false, false, 5));
+
+        // Stale epoch: page with CURRENT_GEOMETRY_EPOCH - 1 (valid CRC/layout structure bypassed? Header checked)
+        List<VclodV5Codec.PageNodeEntry> staleNodes = List.of(
+                makeSectionNode(2, 2, -64, 0, 0, (byte) 0xF0, false, false, 5));
+
+        writePackFile(pyramid, "pack_0000.vclod5", List.of(
+                encodeSegmentRecord(1, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1Page0),
+                encodeSegmentRecord(2, 0, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l2Page0),
+                encodeSegmentRecord(1, 2, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 1L, l1OrphanPage),
+                encodeSegmentRecord(2, -1, 0, VclodV5Codec.CURRENT_GEOMETRY_EPOCH - 1, 1L, staleNodes)
+        ));
+
+        VclodPackReader.PackIndex index = VclodPackReader.readDirectory(dir);
+        VclodOfflineAnalyzer.AuditReport audit = VclodOfflineAnalyzer.audit(index, 1L);
+
+        assertTrue(audit.staleEpochCount() >= 1, "Must detect stale epoch page");
+        assertTrue(audit.isolatedEmptyColumnCount() >= 1, "Must detect isolated empty column at (6,6)");
+        assertTrue(audit.verticalStrataBreakCount() >= 1, "Must detect vertical strata break at (5,5)");
+        assertTrue(audit.rollupOrphanCount() >= 1, "Must detect rollup orphan at (px=2,pz=0)");
+        assertTrue(audit.crossLodWaterElevationStepCount() >= 1, "Must detect >0.15m cross-LOD water step at (3,3)");
+        assertTrue(audit.zeroLightSurfaceCount() >= 1, "Must detect sunlit uniformLight==0 surface at (1,1)");
+        assertFalse(audit.passed());
+    }
+}

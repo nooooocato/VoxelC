@@ -1,0 +1,682 @@
+package dev.voxelc.debug.core.offline;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
+import dev.voxelc.debug.core.lod.MacroElevationExtractor;
+import dev.voxelc.debug.core.offline.VclodPackReader.DecodedPackPage;
+import dev.voxelc.debug.core.offline.VclodPackReader.PackIndex;
+import dev.voxelc.debug.core.offline.VclodPackReader.PageRecord;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import javax.imageio.ImageIO;
+
+/**
+ * Shared pure-Java offline {@code .vclod5} / {@code pyramid_v5} analyzer backing CLI subcommands
+ * ({@code summary}, {@code audit}, {@code column}, {@code page}, {@code map}), Web Inspector
+ * {@code /api/offline/*}, and post-flush {@code e2a-live} integrity gates ({@code FR-4}, {@code FR-6}).
+ */
+public final class VclodOfflineAnalyzer {
+
+    /** SSOT cross-LOD water elevation tolerance ({@code 0.15 m}) from Track D1 spec. */
+    public static final double CROSS_LOD_WATER_STEP_THRESHOLD_METERS = 0.15;
+    private static final int MAX_SAMPLE_DEFECTS = 32;
+
+    private VclodOfflineAnalyzer() {
+    }
+
+    /** Pack fragmentation &amp; composition summary for {@code vclod-inspect summary}. */
+    public record SummaryReport(
+            String resolvedPackDir,
+            int segmentFileCount,
+            int totalRecords,
+            int livePageCount,
+            long totalFileBytes,
+            long liveBytes,
+            long deadBytes,
+            double fragmentationRatio,
+            Map<Integer, Integer> pageCountByLod,
+            Map<Integer, Integer> nodeCountByLod,
+            int fine1mNodeCount,
+            double fine1mRatio,
+            long sidecarBytes,
+            int staleEpochPageCount,
+            Map<Integer, Integer> geometryEpochDistribution,
+            long durationMs
+    ) {
+        public String toJson() {
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("resolvedPackDir", resolvedPackDir);
+            o.addProperty("segmentFileCount", segmentFileCount);
+            o.addProperty("totalRecords", totalRecords);
+            o.addProperty("livePageCount", livePageCount);
+            o.addProperty("totalFileBytes", totalFileBytes);
+            o.addProperty("liveBytes", liveBytes);
+            o.addProperty("deadBytes", deadBytes);
+            o.addProperty("fragmentationRatio", round4(fragmentationRatio));
+            o.add("pageCountByLod", toLodIntObject(pageCountByLod));
+            o.add("nodeCountByLod", toLodIntObject(nodeCountByLod));
+            o.addProperty("fine1mNodeCount", fine1mNodeCount);
+            o.addProperty("fine1mRatio", round4(fine1mRatio));
+            o.addProperty("sidecarBytes", sidecarBytes);
+            o.addProperty("staleEpochPageCount", staleEpochPageCount);
+            JsonObject ep = new JsonObject();
+            for (Map.Entry<Integer, Integer> e : geometryEpochDistribution.entrySet()) {
+                ep.addProperty("epoch_" + e.getKey(), e.getValue());
+            }
+            o.add("geometryEpochDistribution", ep);
+            o.addProperty("durationMs", durationMs);
+            return o.toString();
+        }
+    }
+
+    /** Structured anomaly record emitted by {@link #audit}. */
+    public record AuditDefect(String kind, int lod, int cx, int sy, int cz, String detail) {
+    }
+
+    /** Full SSOT corruption &amp; geometric parity audit verdict for {@code vclod-inspect audit} and {@code e2a-live}. */
+    public record AuditReport(
+            boolean passed,
+            String resolvedPackDir,
+            int livePageCount,
+            int columnCount,
+            int staleEpochCount,
+            int verticalStrataBreakCount,
+            int crossLodWaterElevationStepCount,
+            int rollupOrphanCount,
+            int zeroLightSurfaceCount,
+            int isolatedEmptyColumnCount,
+            int crcMismatchCount,
+            List<AuditDefect> sampleDefects,
+            long durationMs
+    ) {
+        public String toJson() {
+            JsonObject o = new JsonObject();
+            o.addProperty("ok", true);
+            o.addProperty("passed", passed);
+            o.addProperty("resolvedPackDir", resolvedPackDir);
+            o.addProperty("livePageCount", livePageCount);
+            o.addProperty("columnCount", columnCount);
+            o.addProperty("staleEpochCount", staleEpochCount);
+            o.addProperty("verticalStrataBreakCount", verticalStrataBreakCount);
+            o.addProperty("crossLodWaterElevationStepCount", crossLodWaterElevationStepCount);
+            o.addProperty("rollupOrphanCount", rollupOrphanCount);
+            o.addProperty("zeroLightSurfaceCount", zeroLightSurfaceCount);
+            o.addProperty("isolatedEmptyColumnCount", isolatedEmptyColumnCount);
+            o.addProperty("crcMismatchCount", crcMismatchCount);
+            o.addProperty("durationMs", durationMs);
+            JsonArray arr = new JsonArray();
+            for (AuditDefect d : sampleDefects) {
+                JsonObject item = new JsonObject();
+                item.addProperty("kind", d.kind());
+                item.addProperty("lod", d.lod());
+                item.addProperty("cx", d.cx());
+                item.addProperty("sy", d.sy());
+                item.addProperty("cz", d.cz());
+                item.addProperty("detail", d.detail());
+                arr.add(item);
+            }
+            o.add("sampleDefects", arr);
+            return o.toString();
+        }
+    }
+
+    /** Computes fragmentation, epoch, fine1m, and sidecar statistics over {@code index}. */
+    public static SummaryReport summarize(PackIndex index) throws IOException {
+        Objects.requireNonNull(index, "index");
+        long t0 = System.nanoTime();
+        Map<Integer, Integer> pagesByLod = new TreeMap<>();
+        Map<Integer, Integer> nodesByLod = new TreeMap<>();
+        Map<Integer, Integer> epochDist = new TreeMap<>();
+        int fine1mNodes = 0;
+        int totalLod1Nodes = 0;
+        long sidecarBytes = 0L;
+        int staleEpochs = 0;
+
+        for (PageRecord rec : index.latestPages().values()) {
+            pagesByLod.merge(rec.lodLevel(), 1, Integer::sum);
+            epochDist.merge(rec.geometryEpoch(), 1, Integer::sum);
+            if (!rec.isEpochCurrent()) {
+                staleEpochs++;
+                continue;
+            }
+            DecodedPackPage dec = VclodPackReader.decodePage(rec);
+            List<VclodV5Codec.PageNodeEntry> nodes = dec.page().nodes();
+            nodesByLod.merge(rec.lodLevel(), nodes.size(), Integer::sum);
+            for (VclodV5Codec.PageNodeEntry n : nodes) {
+                sidecarBytes += n.volumetricSidecar().length;
+                if ((n.lodLevel() & 0x7F) == 1) {
+                    totalLod1Nodes++;
+                    if (n.fine1m()) {
+                        fine1mNodes++;
+                    }
+                }
+            }
+        }
+        long denom = index.liveRecordBytes() + index.deadRecordBytes();
+        double frag = denom > 0L ? ((double) index.deadRecordBytes() / denom) : 0.0;
+        double fineRatio = totalLod1Nodes > 0 ? ((double) fine1mNodes / totalLod1Nodes) : 0.0;
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        return new SummaryReport(
+                index.resolvedPackDir().toString(),
+                index.segmentFiles().size(),
+                index.totalRecordCount(),
+                index.latestPages().size(),
+                index.totalFileBytes(),
+                index.liveRecordBytes(),
+                index.deadRecordBytes(),
+                frag,
+                Map.copyOf(pagesByLod),
+                Map.copyOf(nodesByLod),
+                fine1mNodes,
+                fineRatio,
+                sidecarBytes,
+                staleEpochs,
+                Map.copyOf(epochDist),
+                ms);
+    }
+
+    /** Executes full SSOT offline audit across all live pages inside {@code index}. */
+    public static AuditReport audit(PackIndex index, long expectedOpticalPolicyHash) throws IOException {
+        Objects.requireNonNull(index, "index");
+        long t0 = System.nanoTime();
+        AuditAcc acc = new AuditAcc();
+        Map<Long, ColData> columns = new HashMap<>(4096);
+        Set<Long> coveredByHigherLod256Pages = new HashSet<>(512);
+        Set<Long> nonEmptyLod1256Pages = new HashSet<>(512);
+
+        for (PageRecord rec : index.latestPages().values()) {
+            if (!rec.isEpochCurrent()
+                    || (expectedOpticalPolicyHash != 0L && rec.opticalPolicyHash() != expectedOpticalPolicyHash)) {
+                acc.staleEpochs++;
+                acc.addSample("STALE_EPOCH", rec.lodLevel(), rec.pageX() << 4, 0, rec.pageZ() << 4,
+                        "epoch=" + rec.geometryEpoch() + " policyHash=" + rec.opticalPolicyHash());
+                continue;
+            }
+            DecodedPackPage dec = VclodPackReader.decodePage(rec);
+            if (!dec.crcValid()) {
+                acc.crcMismatches++;
+                acc.addSample("CRC_MISMATCH", rec.lodLevel(), rec.pageX() << 4, 0, rec.pageZ() << 4,
+                        "crc32 mismatch");
+            }
+            accumulatePageIntoColumns(rec, dec.page(), columns, coveredByHigherLod256Pages, nonEmptyLod1256Pages);
+        }
+
+        for (long pageKey256 : nonEmptyLod1256Pages) {
+            if (!coveredByHigherLod256Pages.contains(pageKey256)) {
+                acc.rollupOrphans++;
+                int px = (int) (pageKey256 >> 32);
+                int pz = (int) pageKey256;
+                acc.addSample("ROLLUP_ORPHAN", 1, px << 4, 0, pz << 4,
+                        "LOD1 page (" + px + "," + pz + ") has no covering LOD2..4 parent rollup");
+            }
+        }
+
+        evaluateColumnDefects(columns, acc);
+        boolean passed = acc.staleEpochs == 0
+                && acc.verticalStrataBreaks == 0
+                && acc.waterSteps == 0
+                && acc.rollupOrphans == 0
+                && acc.zeroLightSurfaces == 0
+                && acc.isolatedEmptyCols == 0
+                && acc.crcMismatches == 0;
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        return new AuditReport(
+                passed, index.resolvedPackDir().toString(), index.latestPages().size(), columns.size(),
+                acc.staleEpochs, acc.verticalStrataBreaks, acc.waterSteps, acc.rollupOrphans,
+                acc.zeroLightSurfaces, acc.isolatedEmptyCols, acc.crcMismatches,
+                List.copyOf(acc.samples), ms);
+    }
+
+    /** Decodes and serializes all stored LOD sections/cells overlapping column {@code (cx, cz)}. */
+    public static String inspectColumnJson(PackIndex index, int cx, int cz) throws IOException {
+        Objects.requireNonNull(index, "index");
+        JsonObject root = new JsonObject();
+        root.addProperty("ok", true);
+        root.addProperty("cx", cx);
+        root.addProperty("cz", cz);
+        JsonArray sectionsArr = new JsonArray();
+
+        for (PageRecord rec : index.latestPages().values()) {
+            if (!rec.isEpochCurrent() || !pageOverlapsColumn(rec, cx, cz)) {
+                continue;
+            }
+            DecodedPackPage dec = VclodPackReader.decodePage(rec);
+            for (VclodV5Codec.PageNodeEntry node : dec.page().nodes()) {
+                if (!nodeOverlapsColumn(node.nodeKey(), cx, cz)) {
+                    continue;
+                }
+                sectionsArr.add(encodeDecodedNodeForColumn(node, dec.capturedPalette(), cx, cz));
+            }
+        }
+        root.add("sections", sectionsArr);
+        return root.toString();
+    }
+
+    /** Decodes and serializes one {@code .vclod5} page record {@code (lodLevel, pageX, pageZ)}. */
+    public static String inspectPageJson(PackIndex index, int lodLevel, int pageX, int pageZ) throws IOException {
+        Objects.requireNonNull(index, "index");
+        long key = VclodV5Codec.packPageKey(lodLevel, pageX, pageZ);
+        PageRecord rec = index.latestPages().get(key);
+        if (rec == null) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("errorCode", "PAGE_NOT_FOUND");
+            err.addProperty("error", String.format(Locale.ROOT, "Page (%d, %d, %d) not found", lodLevel, pageX, pageZ));
+            return err.toString();
+        }
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", true);
+        out.addProperty("lod", rec.lodLevel());
+        out.addProperty("pageX", rec.pageX());
+        out.addProperty("pageZ", rec.pageZ());
+        out.addProperty("geometryEpoch", rec.geometryEpoch());
+        out.addProperty("opticalPolicyHash", rec.opticalPolicyHash());
+        out.addProperty("compressedLen", rec.compressedLen());
+        out.addProperty("rawLen", rec.rawLen());
+        out.addProperty("entryCount", rec.entryCount());
+        out.addProperty("crc32Hex", String.format(Locale.ROOT, "0x%08X", rec.crc32()));
+        if (!rec.isEpochCurrent()) {
+            out.addProperty("staleEpoch", true);
+            return out.toString();
+        }
+        DecodedPackPage dec = VclodPackReader.decodePage(rec);
+        out.addProperty("crcValid", dec.crcValid());
+        out.addProperty("sharedBiomeCount", dec.page().sharedBiomePaletteCount());
+        JsonArray palArr = new JsonArray();
+        for (int i = 1; i < dec.capturedPalette().size() && i < 64; i++) {
+            palArr.add(dec.capturedPalette().get(i).spriteKey());
+        }
+        out.add("sampleMaterials", palArr);
+        JsonArray nodeArr = new JsonArray();
+        for (VclodV5Codec.PageNodeEntry n : dec.page().nodes()) {
+            JsonObject no = new JsonObject();
+            no.addProperty("ox", PackedNodeKey.originSectionX(n.nodeKey()));
+            no.addProperty("oy", PackedNodeKey.originSectionY(n.nodeKey()));
+            no.addProperty("oz", PackedNodeKey.originSectionZ(n.nodeKey()));
+            no.addProperty("shift", PackedNodeKey.nodeShift(n.nodeKey()));
+            no.addProperty("lod", n.lodLevel() & 0x7F);
+            no.addProperty("fine1m", n.fine1m());
+            no.addProperty("voxelQuads", n.voxelQuadCount());
+            no.addProperty("macroCards", n.macroCardCount());
+            no.addProperty("uniformSkyLight", (n.uniformLight() >> 4) & 0xF);
+            no.addProperty("sidecarBytes", n.volumetricSidecar().length);
+            nodeArr.add(no);
+        }
+        out.add("nodes", nodeArr);
+        return out.toString();
+    }
+
+    /** Exports compact column map JSON and writes a color-coded PNG to {@code pngOut} when non-null. */
+    public static String exportMapJsonAndPng(PackIndex index, Path pngOut) throws IOException {
+        Objects.requireNonNull(index, "index");
+        Map<Long, ColData> columns = new HashMap<>(4096);
+        Set<Long> dummy1 = new HashSet<>();
+        Set<Long> dummy2 = new HashSet<>();
+        for (PageRecord rec : index.latestPages().values()) {
+            if (!rec.isEpochCurrent()) {
+                continue;
+            }
+            DecodedPackPage dec = VclodPackReader.decodePage(rec);
+            accumulatePageIntoColumns(rec, dec.page(), columns, dummy1, dummy2);
+        }
+        int minCx = Integer.MAX_VALUE;
+        int maxCx = Integer.MIN_VALUE;
+        int minCz = Integer.MAX_VALUE;
+        int maxCz = Integer.MIN_VALUE;
+        JsonArray colsArr = new JsonArray();
+        for (ColData col : columns.values()) {
+            minCx = Math.min(minCx, col.cx);
+            maxCx = Math.max(maxCx, col.cx);
+            minCz = Math.min(minCz, col.cz);
+            maxCz = Math.max(maxCz, col.cz);
+            JsonObject item = new JsonObject();
+            item.addProperty("cx", col.cx);
+            item.addProperty("cz", col.cz);
+            item.addProperty("bestLod", col.bestLod());
+            item.addProperty("fine1m", col.anyFine1m);
+            item.addProperty("dirty", false);
+            item.addProperty("empty", false);
+            item.addProperty("strataBreak", col.hasVerticalStrataBreak());
+            item.addProperty("waterStep", col.waterStepDelta() > CROSS_LOD_WATER_STEP_THRESHOLD_METERS);
+            colsArr.add(item);
+        }
+        if (pngOut != null && minCx <= maxCx && minCz <= maxCz) {
+            writeMapPng(columns, minCx, maxCx, minCz, maxCz, pngOut);
+        }
+        JsonObject root = new JsonObject();
+        root.addProperty("ok", true);
+        root.addProperty("resolvedPackDir", index.resolvedPackDir().toString());
+        root.addProperty("minCx", minCx <= maxCx ? minCx : 0);
+        root.addProperty("maxCx", minCx <= maxCx ? maxCx : 0);
+        root.addProperty("minCz", minCz <= maxCz ? minCz : 0);
+        root.addProperty("maxCz", minCz <= maxCz ? maxCz : 0);
+        if (pngOut != null) {
+            root.addProperty("pngPath", pngOut.toAbsolutePath().normalize().toString());
+        }
+        root.add("columns", colsArr);
+        return root.toString();
+    }
+
+    private static void accumulatePageIntoColumns(
+            PageRecord rec,
+            VclodV5Codec.DecodedPage page,
+            Map<Long, ColData> columns,
+            Set<Long> coveredByHigherLod256Pages,
+            Set<Long> nonEmptyLod1256Pages) {
+        for (VclodV5Codec.PageNodeEntry n : page.nodes()) {
+            long nk = n.nodeKey();
+            int shift = PackedNodeKey.nodeShift(nk);
+            int ox = PackedNodeKey.originSectionX(nk);
+            int oy = PackedNodeKey.originSectionY(nk);
+            int oz = PackedNodeKey.originSectionZ(nk);
+            int span = 1 << shift;
+            int lod = n.lodLevel() & 0x7F;
+            boolean emptyPayload = n.voxelQuadCount() == 0 && n.macroCardCount() == 0;
+            if (emptyPayload) {
+                continue;
+            }
+            if (lod >= 2) {
+                for (int dz = 0; dz < span; dz += 16) {
+                    for (int dx = 0; dx < span; dx += 16) {
+                        int px = Math.floorDiv(ox + dx, 16);
+                        int pz = Math.floorDiv(oz + dz, 16);
+                        coveredByHigherLod256Pages.add(packCoord2(px, pz));
+                    }
+                }
+            }
+            if (lod == 1) {
+                int px = Math.floorDiv(ox, 16);
+                int pz = Math.floorDiv(oz, 16);
+                nonEmptyLod1256Pages.add(packCoord2(px, pz));
+            }
+            int topSky = (n.uniformLight() >> 4) & 0xF;
+            for (int dz = 0; dz < span; dz++) {
+                for (int dx = 0; dx < span; dx++) {
+                    int cx = ox + dx;
+                    int cz = oz + dz;
+                    ColData col = columns.computeIfAbsent(packCoord2(cx, cz), _ -> new ColData(cx, cz));
+                    col.lodMask |= (1 << lod);
+                    if (n.fine1m()) {
+                        col.anyFine1m = true;
+                    }
+                    if (lod == 1) {
+                        col.lod1SySet.add(oy);
+                        if (oy > col.topLod1Sy || !col.hasTopLod1) {
+                            col.hasTopLod1 = true;
+                            col.topLod1Sy = oy;
+                            col.topLod1SkyLight = topSky;
+                        }
+                    }
+                    MacroElevationExtractor.ElevationSummary elev =
+                            MacroElevationExtractor.extractFromRegionEntry(toRegionEntry(n), cx, cz);
+                    if (Double.isFinite(elev.topWaterY())) {
+                        col.waterTopYByLod.merge(lod, elev.topWaterY(), Math::max);
+                    }
+                    if (Double.isFinite(elev.topSurfaceY())) {
+                        col.surfaceTopYByLod.merge(lod, elev.topSurfaceY(), Math::max);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void evaluateColumnDefects(Map<Long, ColData> columns, AuditAcc acc) {
+        if (columns.isEmpty()) {
+            return;
+        }
+        Set<Long> checkedEmptyCandidates = new HashSet<>(256);
+        for (ColData col : columns.values()) {
+            if (col.hasVerticalStrataBreak()) {
+                acc.verticalStrataBreaks++;
+                acc.addSample("VERTICAL_STRATA_BREAK", 1, col.cx, col.topLod1Sy, col.cz,
+                        "Missing lower adjacent section in column (" + col.cx + "," + col.cz + ")");
+            }
+            double deltaWater = col.waterStepDelta();
+            if (deltaWater > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
+                acc.waterSteps++;
+                acc.addSample("CROSS_LOD_WATER_STEP", 1, col.cx, col.topLod1Sy, col.cz,
+                        String.format(Locale.ROOT, "waterDelta=%.3fm (>%.2fm)",
+                                deltaWater, CROSS_LOD_WATER_STEP_THRESHOLD_METERS));
+            }
+            if (col.hasTopLod1 && col.topLod1SkyLight == 0) {
+                acc.zeroLightSurfaces++;
+                acc.addSample("ZERO_LIGHT_SURFACE", 1, col.cx, col.topLod1Sy, col.cz,
+                        "Top surface section has uniformSkyLight=0");
+            }
+            checkNeighborIfEmpty(columns, checkedEmptyCandidates, col.cx + 1, col.cz, acc);
+            checkNeighborIfEmpty(columns, checkedEmptyCandidates, col.cx - 1, col.cz, acc);
+            checkNeighborIfEmpty(columns, checkedEmptyCandidates, col.cx, col.cz + 1, acc);
+            checkNeighborIfEmpty(columns, checkedEmptyCandidates, col.cx, col.cz - 1, acc);
+        }
+    }
+
+    private static void checkNeighborIfEmpty(
+            Map<Long, ColData> columns, Set<Long> seen, int cx, int cz, AuditAcc acc) {
+        long key = packCoord2(cx, cz);
+        if (columns.containsKey(key) || !seen.add(key)) {
+            return;
+        }
+        if (columns.containsKey(packCoord2(cx + 1, cz))
+                && columns.containsKey(packCoord2(cx - 1, cz))
+                && columns.containsKey(packCoord2(cx, cz + 1))
+                && columns.containsKey(packCoord2(cx, cz - 1))) {
+            acc.isolatedEmptyCols++;
+            acc.addSample("ISOLATED_EMPTY_COLUMN", 1, cx, 0, cz,
+                    "Empty column surrounded by populated cardinal neighbors");
+        }
+    }
+
+    private static JsonObject encodeDecodedNodeForColumn(
+            VclodV5Codec.PageNodeEntry node, List<VclodCodec.MaterialKey> palette, int cx, int cz) {
+        JsonObject o = new JsonObject();
+        long nk = node.nodeKey();
+        int lod = node.lodLevel() & 0x7F;
+        o.addProperty("lod", lod);
+        o.addProperty("originSx", PackedNodeKey.originSectionX(nk));
+        o.addProperty("originSy", PackedNodeKey.originSectionY(nk));
+        o.addProperty("originSz", PackedNodeKey.originSectionZ(nk));
+        o.addProperty("nodeShift", PackedNodeKey.nodeShift(nk));
+        o.addProperty("fine1m", node.fine1m());
+        o.addProperty("uniformSkyLight", (node.uniformLight() >> 4) & 0xF);
+        o.addProperty("voxelQuads", node.voxelQuadCount());
+        o.addProperty("macroCards", node.macroCardCount());
+
+        MacroElevationExtractor.ElevationSummary elev =
+                MacroElevationExtractor.extractFromRegionEntry(toRegionEntry(node), cx, cz);
+        if (Double.isFinite(elev.topSurfaceY())) {
+            o.addProperty("surfaceTopY", round3(elev.topSurfaceY()));
+        }
+        if (Double.isFinite(elev.topWaterY())) {
+            o.addProperty("waterTopY", round3(elev.topWaterY()));
+        }
+        Set<String> mats = new TreeSet<>();
+        int[] vq = node.packedVoxelQuads();
+        for (int i = 1; i < vq.length; i += 2) {
+            int matIdx = vq[i] & 0xFFFF;
+            if (matIdx > 0 && matIdx < palette.size()) {
+                mats.add(palette.get(matIdx).spriteKey());
+            }
+            if (mats.size() >= 12) {
+                break;
+            }
+        }
+        JsonArray matArr = new JsonArray();
+        for (String m : mats) {
+            matArr.add(m);
+        }
+        o.add("materials", matArr);
+        return o;
+    }
+
+    private static VclodCodec.RegionEntry toRegionEntry(VclodV5Codec.PageNodeEntry n) {
+        return new VclodCodec.RegionEntry(
+                n.nodeKey(), n.lodLevel(), n.visibilityMask(), n.uniformLight(),
+                n.packedVoxelQuads(), n.localBiomePalette(), n.macroCards16(),
+                n.nodeFullOpaque8(), n.volumetricSidecar(), n.fine1m());
+    }
+
+    private static boolean pageOverlapsColumn(PageRecord rec, int cx, int cz) {
+        int lod = rec.lodLevel();
+        if (lod <= 1) {
+            // Check both 128m-region-keyed L1 pages and 256m-page-keyed L1 pages gracefully
+            int rx = cx >> 3;
+            int rz = cz >> 3;
+            int px = Math.floorDiv(cx, 16);
+            int pz = Math.floorDiv(cz, 16);
+            return (rec.pageX() == px && rec.pageZ() == pz) || (rec.pageX() == rx && rec.pageZ() == rz);
+        }
+        int minCx = rec.pageX() << 4;
+        int minCz = rec.pageZ() << 4;
+        return cx >= minCx && cx < minCx + 16 && cz >= minCz && cz < minCz + 16;
+    }
+
+    private static boolean nodeOverlapsColumn(long nk, int cx, int cz) {
+        int ox = PackedNodeKey.originSectionX(nk);
+        int oz = PackedNodeKey.originSectionZ(nk);
+        int span = 1 << PackedNodeKey.nodeShift(nk);
+        return cx >= ox && cx < ox + span && cz >= oz && cz < oz + span;
+    }
+
+    private static void writeMapPng(
+            Map<Long, ColData> columns, int minCx, int maxCx, int minCz, int maxCz, Path pngOut) throws IOException {
+        int w = Math.min(2048, maxCx - minCx + 1);
+        int h = Math.min(2048, maxCz - minCz + 1);
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        for (int z = 0; z < h; z++) {
+            for (int x = 0; x < w; x++) {
+                ColData col = columns.get(packCoord2(minCx + x, minCz + z));
+                int argb = 0xFF10141A;
+                if (col != null) {
+                    if (col.hasVerticalStrataBreak() || col.waterStepDelta() > CROSS_LOD_WATER_STEP_THRESHOLD_METERS) {
+                        argb = 0xFFE53935;
+                    } else if (col.anyFine1m) {
+                        argb = 0xFF1FE6EE;
+                    } else {
+                        argb = switch (col.bestLod()) {
+                            case 1 -> 0xFF4CAF50;
+                            case 2 -> 0xFF2196F3;
+                            case 3 -> 0xFFFFB300;
+                            case 4 -> 0xFF9C27B0;
+                            default -> 0xFF607D8B;
+                        };
+                    }
+                }
+                img.setRGB(x, z, argb);
+            }
+        }
+        if (pngOut.getParent() != null) {
+            Files.createDirectories(pngOut.getParent());
+        }
+        ImageIO.write(img, "png", pngOut.toFile());
+    }
+
+    private static JsonObject toLodIntObject(Map<Integer, Integer> map) {
+        JsonObject o = new JsonObject();
+        for (Map.Entry<Integer, Integer> e : map.entrySet()) {
+            o.addProperty("L" + e.getKey(), e.getValue());
+        }
+        return o;
+    }
+
+    private static long packCoord2(int x, int z) {
+        return (((long) x) << 32) | (z & 0xFFFF_FFFFL);
+    }
+
+    private static double round4(double v) {
+        return Math.round(v * 10_000.0) / 10_000.0;
+    }
+
+    private static double round3(double v) {
+        return Math.round(v * 1000.0) / 1000.0;
+    }
+
+    private static final class ColData {
+        final int cx;
+        final int cz;
+        int lodMask;
+        boolean anyFine1m;
+        boolean hasTopLod1;
+        int topLod1Sy = Integer.MIN_VALUE;
+        int topLod1SkyLight = 15;
+        final TreeSet<Integer> lod1SySet = new TreeSet<>(Comparator.naturalOrder());
+        final Map<Integer, Double> waterTopYByLod = new LinkedHashMap<>();
+        final Map<Integer, Double> surfaceTopYByLod = new LinkedHashMap<>();
+
+        ColData(int cx, int cz) {
+            this.cx = cx;
+            this.cz = cz;
+        }
+
+        int bestLod() {
+            for (int lod = 1; lod <= 4; lod++) {
+                if ((lodMask & (1 << lod)) != 0) {
+                    return lod;
+                }
+            }
+            return -1;
+        }
+
+        boolean hasVerticalStrataBreak() {
+            if (lod1SySet.size() < 2) {
+                return false;
+            }
+            Integer prev = null;
+            for (int sy : lod1SySet) {
+                if (prev != null && sy - prev > 1) {
+                    return true;
+                }
+                prev = sy;
+            }
+            return false;
+        }
+
+        double waterStepDelta() {
+            if (waterTopYByLod.size() < 2) {
+                return 0.0;
+            }
+            double min = Double.POSITIVE_INFINITY;
+            double max = Double.NEGATIVE_INFINITY;
+            for (double y : waterTopYByLod.values()) {
+                min = Math.min(min, y);
+                max = Math.max(max, y);
+            }
+            return (min <= max) ? (max - min) : 0.0;
+        }
+    }
+
+    private static final class AuditAcc {
+        int staleEpochs;
+        int verticalStrataBreaks;
+        int waterSteps;
+        int rollupOrphans;
+        int zeroLightSurfaces;
+        int isolatedEmptyCols;
+        int crcMismatches;
+        final List<AuditDefect> samples = new ArrayList<>();
+
+        void addSample(String kind, int lod, int cx, int sy, int cz, String detail) {
+            if (samples.size() < MAX_SAMPLE_DEFECTS) {
+                samples.add(new AuditDefect(kind, lod, cx, sy, cz, detail));
+            }
+        }
+    }
+}

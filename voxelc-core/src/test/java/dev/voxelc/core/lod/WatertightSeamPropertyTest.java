@@ -407,6 +407,47 @@ class WatertightSeamPropertyTest {
         }
     }
 
+    @Test
+    void partialSubVoxelTopDropExposesVerticalSideFaceToPreventWatertightCracks() {
+        BlockStateDescriptorTable table = descriptorTable();
+        byte[] skyLit = new byte[VoxelSectionSnapshot.HALO_VOLUME];
+        Arrays.fill(skyLit, (byte) 0xF0);
+        int[] blocks = new int[VoxelSectionSnapshot.HALO_VOLUME];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                // West column (x < 8): full 16m ceiling height (y=0..15) so topDrop4=0;
+                // East neighbor (x >= 8, z < 8): 1m lower/sloped (y=0..14 -> fine1m drop=0, or 2m y=15 missing/slab).
+                int maxY = (x == 8 && z == 4) ? 14 : 15;
+                for (int y = 0; y <= maxY; y++) {
+                    blocks[VoxelSectionSnapshot.index(x, y, z)] = STONE;
+                }
+            }
+        }
+        VoxelSectionSnapshot snap = VoxelSectionSnapshot.withNeighborOctants(
+                0, 4, 0, 1L, 1L, false, 0x3F, true, blocks, skyLit,
+                new int[VoxelSectionSnapshot.HALO_VOLUME], new int[]{0, 0, 0, 0, 0, 0});
+        // Fine1m (cellDim=1): self at (7, 15, 4) has topDrop4=0, neighbor at (8, 14, 4) is air at y=15;
+        // also check direct MacroSectionMesher with topDrop4=4 (< 8) on neighbor (nbDrop == 0 at cellDim=2)!
+        MacroCellAggregator.MacroCellGridSoa grid = MacroCellAggregator.buildGridSoaIntoScratch(
+                snap, 1, table, 0xFF45B040, 0xFF2D8A2E, MacroVoxelDownsampler.DEFAULT_WATER_TINT_ARGB);
+        int leftIdx = grid.index(3, 7, 2);
+        int rightIdx = grid.index(4, 7, 2);
+        int leftFlag = (MacroCellAggregator.FLAG_SOLID | MacroCellAggregator.FLAG_TERRAIN_SOLID);
+        grid.setCellMetrics(leftIdx, leftFlag, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 3, 0, 0, 0, 1.0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f);
+        // Set fractional nbDrop4 = 4 (< 8!) on rightIdx while remaining solid: side face MUST NOT be culled!
+        grid.setCellMetrics(rightIdx, leftFlag, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 3, 0, 4, 0, 1.0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f);
+        MacroVoxelDownsampler.DownsampledSection meshed = MacroSectionMesher.emitMacroSectionSoa(1, grid, null, table, null);
+        boolean sawEastFaceAtStep = false;
+        for (int i = 0; i < meshed.quadCount(); i++) {
+            QuadData q = QuadData.unpack(meshed.packedVoxelQuads()[i * 2], meshed.packedVoxelQuads()[i * 2 + 1]);
+            if (q.direction() == QuadDirection.EAST && q.x() == 3 && q.y() == 7 && q.z() == 2) {
+                sawEastFaceAtStep = true;
+            }
+        }
+        assertTrue(sawEastFaceAtStep,
+                "Fractional nbDrop4=4 (< 8) neighbor step must expose taller cell's side face to stay watertight");
+    }
+
     private static boolean hasQuadInDirection(MacroVoxelDownsampler.DownsampledSection sec, QuadDirection dir) {
         for (int i = 0; i < sec.quadCount(); i++) {
             QuadData q = QuadData.unpack(sec.packedVoxelQuads()[i * 2], sec.packedVoxelQuads()[i * 2 + 1]);

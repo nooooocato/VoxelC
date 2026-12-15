@@ -49,8 +49,8 @@ public final class VclodRegionDiskCache implements AutoCloseable {
     /** Hard cap on dirty {@code 8×8} quadrants retained in RAM before backpressure flushing. */
     public static final int MAX_DIRTY_RAM_REGIONS = 128;
 
-    /** Bounded exit flush budget ({@code 220 ms}, leaving safety margin inside the {@code 250 ms} FR-3 gate). */
-    public static final long MAX_CLOSE_FLUSH_NANOS = 220_000_000L;
+    /** Bounded exit flush budget ({@code 140 ms}, keeping {@code exitFlushMs < 150 ms} target inside {@code 240 ms} hard cap). */
+    public static final long MAX_CLOSE_FLUSH_NANOS = 140_000_000L;
 
     /** Bounded clean {@code 8×8} LOD 1 quadrant RAM cache (~100–150 MiB max during infinite flight). */
     static final int MAX_CLEAN_RAM_REGIONS = 96;
@@ -561,14 +561,30 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         PyramidPageRecord page = scope.getPage(pageX, pageZ);
         if (page != null) {
             page.setSectionBeacons(sectionKey, beacons);
+            if (beacons != null && !beacons.isEmpty()) {
+                beaconScanDirty = true;
+            }
         }
     }
+
+    private volatile boolean beaconScanDirty = true;
+    private volatile long cachedBeaconGen = Long.MIN_VALUE;
+    private volatile int cachedBeaconSuperCount = -1;
+    private volatile VclodRegionScopeState cachedBeaconScope;
+    private volatile boolean cachedHasAnyBeacons;
 
     /** Collects deduplicated active horizon beacons across resident {@code LOD 1} and {@code LOD 2..4} pages. */
     public void collectActivePageBeacons(List<VclodV5Codec.PageBeacon> out, int maxBeacons) {
         out.clear();
         VclodRegionScopeState scope = this.activeScope;
         if (scope == null || maxBeacons <= 0) {
+            return;
+        }
+        long gen = pyramidDataGeneration.get();
+        int superCount = scope.superNodePages.size();
+        if (!beaconScanDirty && cachedBeaconScope == scope
+                && gen == cachedBeaconGen && superCount == cachedBeaconSuperCount
+                && !cachedHasAnyBeacons) {
             return;
         }
         List<VclodV5Codec.PageBeacon> raw = new ArrayList<>(Math.min(maxBeacons * 2, 128));
@@ -583,6 +599,11 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                 raw.addAll(pb);
             }
         }
+        beaconScanDirty = false;
+        cachedBeaconScope = scope;
+        cachedBeaconGen = gen;
+        cachedBeaconSuperCount = superCount;
+        cachedHasAnyBeacons = !raw.isEmpty();
         if (!raw.isEmpty()) {
             out.addAll(dev.voxelc.core.lod.HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(raw, maxBeacons));
         }
@@ -853,6 +874,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                         if (!closing.get()) {
                             pageDecoder.loadPageIntoRam(scope, page, fullMultiLod);
                             trimCleanPagesIfNeeded(scope, page);
+                            beaconScanDirty = true;
                         }
                     } finally {
                         token.set(false);
@@ -1000,6 +1022,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
                                     scope, lodLevel, pageX, pageZ,
                                     this.materialUvLookup, uvEpoch,
                                     pageFlusher.camChunkX(), pageFlusher.camChunkZ());
+                            beaconScanDirty = true;
                         }
                     } finally {
                         scope.superNodeLoadsInFlight.remove(pk);
@@ -1254,9 +1277,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         }
         long startNs = System.nanoTime();
         long deadlineNs = startNs + MAX_CLOSE_FLUSH_NANOS;
-        // Reserve 115 ms for the final synchronous page write plus VclodPyramidDiskStore.close() unmap/join.
-        long flushDeadlineNs = deadlineNs - 115_000_000L;
-        long workerStopBudgetNs = Math.min(35_000_000L, Math.max(1_000_000L, flushDeadlineNs - System.nanoTime()));
+        // Reserve 85 ms for final in-flight page flush + VclodPyramidDiskStore.close() unmap/join so total < 150 ms.
+        long flushDeadlineNs = deadlineNs - 85_000_000L;
+        long workerStopBudgetNs = Math.min(20_000_000L, Math.max(1_000_000L, flushDeadlineNs - System.nanoTime()));
         ioWorker.closeWithin(workerStopBudgetNs);
         int droppedTail = 0;
         for (VclodRegionScopeState scope : scopesById.values()) {

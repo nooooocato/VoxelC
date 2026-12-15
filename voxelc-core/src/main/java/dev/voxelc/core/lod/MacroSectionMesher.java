@@ -230,8 +230,9 @@ public final class MacroSectionMesher {
     private static boolean isFaceOccluded(
             EmitState st, MacroCellAggregator.MacroCellGridSoa grid, int selfIdx,
             int dir, int x, int y, int z, int dx, int dy, int dz) {
+        int selfDrop4 = grid.topDrop4(selfIdx);
         int selfDrop = integerDropBlocks(grid, selfIdx);
-        if (dy > 0 && selfDrop > 0) {
+        if (dy > 0 && (selfDrop4 > 0 || selfDrop > 0)) {
             return false;
         }
         int nx = x + dx, ny = y + dy, nz = z + dz;
@@ -246,10 +247,10 @@ public final class MacroSectionMesher {
             }
             int nbDrop4 = grid.topDrop4(nbIdx);
             int nbDrop = integerDropBlocks(grid, nbIdx);
-            if (dy == 0 && (nbDrop > selfDrop || (grid.cellDim < 16 && !selfFluid && (nbDrop4 & 8) != 0))) {
+            if (dy == 0 && (nbDrop4 > selfDrop4 || nbDrop > selfDrop)) {
                 return false;
             }
-            if (dy < 0 && nbDrop > 0) {
+            if (dy < 0 && nbDrop4 > 0) {
                 return false;
             }
             boolean nbTransFluid = grid.isTranslucentFluid(nbIdx);
@@ -385,7 +386,7 @@ public final class MacroSectionMesher {
                 boolean topExposed = (v == dim - 1);
                 if (!topExposed) {
                     int aboveIdx = grid.index(x, v + 1, z);
-                    topExposed = !grid.isSolid(aboveIdx) || grid.isFluid(aboveIdx) || integerDropBlocks(grid, topIdx) > 0;
+                    topExposed = !grid.isSolid(aboveIdx) || grid.isFluid(aboveIdx) || grid.topDrop4(topIdx) > 0;
                 }
                 if (!topExposed) {
                     continue;

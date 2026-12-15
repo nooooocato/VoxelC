@@ -105,6 +105,10 @@ public final class ClientFramePipeline implements AutoCloseable {
     private final float[] clipmapRingRadiiScratch = new float[LodParameterSolver.CLIPMAP_CASCADE_COUNT];
     private final SpyglassZoomTracker spyglassZoomTracker = new SpyglassZoomTracker();
     private final BlockPos.MutableBlockPos roofProbePos = new BlockPos.MutableBlockPos();
+    private int lastRoofProbeBx = Integer.MIN_VALUE;
+    private int lastRoofProbeBy = Integer.MIN_VALUE;
+    private int lastRoofProbeBz = Integer.MIN_VALUE;
+    private boolean cachedUnderSolidRoof;
     private final ClipmapViewportDebouncer viewportDebouncer = new ClipmapViewportDebouncer();
     private final BackendCapabilityState capabilityState;
     private final VclodRegionDiskCache vclodDiskCache;
@@ -585,13 +589,19 @@ public final class ClientFramePipeline implements AutoCloseable {
                 int camBx = (int) Math.floor(camFrame.camPosX());
                 int camBy = (int) Math.floor(camFrame.camPosY());
                 int camBz = (int) Math.floor(camFrame.camPosZ());
-                roofProbePos.set(camBx, camBy, camBz);
-                boolean skyVisible = mc.level.canSeeSky(roofProbePos);
-                int solidRoofTopY = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, camBx, camBz);
-                boolean underSolidRoof = dev.voxelc.core.lod.ClipmapLodManager.isCameraUnderSolidRoof(
-                        skyVisible, camBy, solidRoofTopY)
-                        || (!skyVisible && streamDriver.scheduler().isCameraSubterranean());
-                gpuSession.clipmapLodManager().setSubterraneanMode(underSolidRoof);
+                if ((frameIndex & 3L) == 0L || Math.abs(camBx - lastRoofProbeBx) >= 2
+                        || Math.abs(camBy - lastRoofProbeBy) >= 2 || Math.abs(camBz - lastRoofProbeBz) >= 2) {
+                    lastRoofProbeBx = camBx;
+                    lastRoofProbeBy = camBy;
+                    lastRoofProbeBz = camBz;
+                    roofProbePos.set(camBx, camBy, camBz);
+                    boolean skyVisible = mc.level.canSeeSky(roofProbePos);
+                    int solidRoofTopY = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, camBx, camBz);
+                    cachedUnderSolidRoof = dev.voxelc.core.lod.ClipmapLodManager.isCameraUnderSolidRoof(
+                            skyVisible, camBy, solidRoofTopY)
+                            || (!skyVisible && streamDriver.scheduler().isCameraSubterranean());
+                }
+                gpuSession.clipmapLodManager().setSubterraneanMode(cachedUnderSolidRoof);
                 gpuSession.clipmapLodManager().updateFrame(
                         controller.config(),
                         stableClipmapH,

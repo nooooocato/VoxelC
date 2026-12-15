@@ -1561,7 +1561,7 @@ public final class VclodPyramidDiskStore implements AutoCloseable {
             acknowledgedRenderEpoch.set(Long.MAX_VALUE);
         }
         // Release ioOwnerLock while waiting for in-flight readers to unwind (prevents AB-BA deadlock).
-        long deadline = System.nanoTime() + 100_000_000L;
+        long deadline = System.nanoTime() + 45_000_000L;
         while (retiredSegmentCount.get() > 0 && System.nanoTime() < deadline) {
             reclaimQuiescedSegmentsOnIoThread();
             if (retiredSegmentCount.get() > 0) {

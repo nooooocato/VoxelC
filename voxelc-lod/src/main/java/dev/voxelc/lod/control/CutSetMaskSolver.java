@@ -343,8 +343,15 @@ public final class CutSetMaskSolver {
                     }
                 } else if (cov == L0Coverage.NONE) {
                     if (e.state == PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN) {
-                        unhideSet.add(e.tieredKey);
-                        stats[3]++;
+                        if (e.hiddenEmptyRefined) {
+                            if (dataRevisionChanged
+                                    && hasUncoveredNonL0SubCell(e, cache, mask, dataSource, retireSet)) {
+                                parentsWithVacatedL0.add(e);
+                            }
+                        } else {
+                            unhideSet.add(e.tieredKey);
+                            stats[3]++;
+                        }
                     }
                 } else {
                     urgentSplitNodes.add(e);
@@ -1177,6 +1184,7 @@ public final class CutSetMaskSolver {
         List<UploadTicket> groupUploads = new ArrayList<>();
         List<PlannedUpload> groupPlanned = new ArrayList<>();
         List<PlannedHide> groupHides = new ArrayList<>();
+        List<PlannedHide> emptySliceHides = null;
         int[] localDerived = {0};
         int groupZoomSlots = 0;
 
@@ -1212,8 +1220,29 @@ public final class CutSetMaskSolver {
                         parent.tieredKey, parent.canonicalKey, parent.nodeShift, parent.lodLevel,
                         zoomDriven, frameIndex, cache, mask, dataSource,
                         groupUploads, groupPlanned, uploadedKeySet, localDerived, skippedAnyL0, pendingWork);
-                if (!ready || groupUploads.size() == beforeSlice) {
+                if (!ready) {
                     return;
+                }
+                if (groupUploads.size() == beforeSlice) {
+                    if (skippedAnyL0[0]) {
+                        groupHides.add(new PlannedHide(
+                                parent.tieredKey, true, false,
+                                parent.state == PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false, true));
+                    } else if (parent.nodeShift == 2) {
+                        // All L1 children are confirmed empty air (e.g., demolished structure at sy=16):
+                        // hide this stale empty L2 slice in lockstep with refining siblings (0 B, no re-admission).
+                        if (emptySliceHides == null) {
+                            emptySliceHides = new ArrayList<>(2);
+                        }
+                        emptySliceHides.add(new PlannedHide(
+                                parent.tieredKey, false, true,
+                                parent.state == PyramidResidencyCache.NodeResidencyState.ACTIVE,
+                                false, false));
+                    } else {
+                        return;
+                    }
+                    continue;
                 }
                 groupHides.add(new PlannedHide(
                         parent.tieredKey, false, true,
@@ -1225,8 +1254,11 @@ public final class CutSetMaskSolver {
             }
         }
 
-        if (groupUploads.isEmpty()) {
+        if (groupUploads.isEmpty() && groupHides.isEmpty()) {
             return;
+        }
+        if (emptySliceHides != null) {
+            groupHides.addAll(emptySliceHides);
         }
         int maxAtomicRefine = uploads.isEmpty() ? counters[1] : counters[0];
         if (groupUploads.size() > maxAtomicRefine) {
@@ -1829,12 +1861,17 @@ public final class CutSetMaskSolver {
                     continue;
                 }
                 for (int sy = y0; sy < y0 + ext; sy++) {
-                    if (colLive && mask.isL0Occupied(sx, sy, sz)) {
-                        sawL0 = true;
-                        if (sawNonL0) {
-                            return L0Coverage.PARTIAL;
+                    if (colLive && mask.isL0Known(sx, sy, sz)) {
+                        if (!mask.isL0Empty(sx, sy, sz)) {
+                            sawL0 = true;
+                            if (sawNonL0) {
+                                return L0Coverage.PARTIAL;
+                            }
+                            continue;
                         }
-                        continue;
+                        if (sawL0) {
+                            continue;
+                        }
                     }
                     if (!dataSource.hasNonEmptyTerrainInBounds(PackedNodeKey.packLod0(sx, sy, sz))) {
                         continue;

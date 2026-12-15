@@ -87,6 +87,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
     private int maxCx = Integer.MIN_VALUE;
     private int minCz = Integer.MAX_VALUE;
     private int maxCz = Integer.MIN_VALUE;
+    private long mutationVersion;
 
     /** Sets arbitrary {@code 64b+} per-column masks anchored at {@code minSecY}. */
     public void setColumnMasks(int cx, int cz, int minSecY, long[] knownWords, long[] emptyWords) {
@@ -105,6 +106,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         }
         if (mask.hasAnyKnown()) {
             putMask(packColumnKey(cx, cz), mask);
+            mutationVersion++;
         } else {
             removeColumn(cx, cz);
         }
@@ -125,6 +127,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             mask.emptyWords[1] = emptyHi & knownHi;
         }
         putMask(packColumnKey(cx, cz), mask);
+        mutationVersion++;
     }
 
     /** Sets a compact 64-section per-column mask anchored at {@code minSecY}. */
@@ -154,9 +157,11 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             } else {
                 mask.emptyWords[wordIdx] &= ~bit;
             }
+            mutationVersion++;
         } else {
             mask.knownWords[wordIdx] &= ~bit;
             mask.emptyWords[wordIdx] &= ~bit;
+            mutationVersion++;
             if (!mask.hasAnyKnown()) {
                 removeColumn(sx, sz);
             }
@@ -176,6 +181,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             if (keys[slot] == colKey) {
                 deleteSlot(slot, mask);
                 size--;
+                mutationVersion++;
                 if (size == 0) {
                     resetBounds();
                 } else if (cx == minCx || cx == maxCx || cz == minCz || cz == maxCz) {
@@ -194,6 +200,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
         }
         Arrays.fill(values, null);
         size = 0;
+        mutationVersion++;
         resetBounds();
     }
 
@@ -228,6 +235,7 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             }
         }
         if (removed > 0) {
+            mutationVersion++;
             if (size == 0) {
                 resetBounds();
             } else {
@@ -235,6 +243,11 @@ public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
             }
         }
         return removed;
+    }
+
+    @Override
+    public long mutationVersion() {
+        return mutationVersion;
     }
 
     /** Returns the number of live-loaded {@code L0} chunk columns currently tracked. */

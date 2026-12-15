@@ -1168,6 +1168,9 @@ public final class VclodRegionDiskCache implements AutoCloseable {
             return null;
         }
         QuadrantData qd = page.quadrant(PyramidPageRecord.quadrantIndex(rx, rz));
+        if (qd.byKey.isEmpty()) {
+            return null;
+        }
         VclodCodec.RegionEntry found = qd.byKey.get(new SectionLodKey(canonicalKey, lodLevel));
         if (found != null) {
             page.touchAccess(ramAccessClock.incrementAndGet());

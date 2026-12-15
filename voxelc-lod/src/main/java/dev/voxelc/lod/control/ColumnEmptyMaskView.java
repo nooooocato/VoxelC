@@ -50,6 +50,11 @@ public interface ColumnEmptyMaskView {
     /** Returns {@code true} iff live {@code L0} has authoritative state (occupied or empty) for {@code (sx, sy, sz)}. */
     boolean isL0Known(int sx, int sy, int sz);
 
+    /** Monotonic mutation version incremented on every live {@code L0} column mask update. */
+    default long mutationVersion() {
+        return 0L;
+    }
+
     /** Returns {@code true} iff {@code (sx, sy, sz)} is live-known {@code L0} and CPU-empty (suppresses {@code L1}). */
     boolean isL0Empty(int sx, int sy, int sz);
 

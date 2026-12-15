@@ -1357,7 +1357,8 @@ public final class ClientFramePipeline implements AutoCloseable {
 
         boolean admissionPaused = gpuSession.isArenaAdmissionPaused();
         boolean hasHighPrioDirty = streamDriver.scheduler().residency().hasHighPriorityDirty();
-        if (!streamingFrozen && (!admissionPaused || hasHighPrioDirty)) {
+        if (!streamingFrozen
+                && (!admissionPaused || hasHighPrioDirty || gpuSession.maxArenaPoolUtilization() < 0.92)) {
             streamDriver.pumpMainThreadSnapshots(
                     mc.level, camFrame.camPosX(), camFrame.camPosY(), camFrame.camPosZ(), dtSec,
                     horizonMaxDist, clipmapRingRadiiScratch, terrainCoordinator,

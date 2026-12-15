@@ -262,7 +262,7 @@ public final class WorldStreamingScheduler {
             double dx = camX - lastReconcileCamX;
             double dy = camY - lastReconcileCamY;
             double dz = camZ - lastReconcileCamZ;
-            movedEnough = (dx * dx + dy * dy + dz * dz) >= 256.0;
+            movedEnough = (dx * dx + dy * dy + dz * dz) >= 64.0;
         }
         if (!ringsChanged && !movedEnough) {
             return 0;

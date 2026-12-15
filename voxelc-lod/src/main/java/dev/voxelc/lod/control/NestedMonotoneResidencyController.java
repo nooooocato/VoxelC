@@ -221,6 +221,12 @@ public final class NestedMonotoneResidencyController {
             if (ph.hadL0SkippedChild()) {
                 cache.setHadL0SkippedChild(ph.tieredKey(), true);
             }
+            if (ph.forRefinement() && !ph.hiddenByL0()) {
+                PyramidResidencyCache.NodeEntry e = cache.entry(ph.tieredKey());
+                if (e != null && e.childCount == 0) {
+                    cache.setHiddenEmptyRefined(ph.tieredKey(), true);
+                }
+            }
         }
     }
 

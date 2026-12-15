@@ -58,6 +58,13 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
     private float lastObservedBaselineFovDeg = Float.NaN;
     private float lastObservedLiveFovDeg = Float.NaN;
     private volatile int horizonConsecutiveQuietFrames = 3;
+    private double lastHorizonStepCamX = Double.NaN;
+    private double lastHorizonStepCamZ = Double.NaN;
+    private long lastHorizonStepDataRev = Long.MIN_VALUE;
+    private long lastHorizonStepMaskVer = Long.MIN_VALUE;
+    private int lastHorizonStepMaxLod = -1;
+    private int lastHorizonStepViewportH = -1;
+    private boolean lastHorizonStepZoomActive;
 
     private VmaRegionArena arena;
     private int allocatedQuadSlots;
@@ -315,16 +322,45 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         horizonArenaPort.updateCameraChunk(camCx, camCz);
         horizonController.setStreamingFrozen(streamingFrozen);
 
-        NestedMonotoneResidencyController.StepResult step =
-                horizonController.stepFrame(frameIndex, camera, l0Mask, pyramidDataSource);
-        if (!step.emittedDelta().isEmpty()) {
-            allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
-            sectionSortDirty = true;
-            horizonConsecutiveQuietFrames = 0;
-        } else if (step.hasPendingWork()) {
-            horizonConsecutiveQuietFrames = 0;
-        } else if (horizonConsecutiveQuietFrames < 16) {
-            horizonConsecutiveQuietFrames++;
+        long dataRev = pyramidDataSource.dataRevision();
+        long maskVer = l0Mask != null ? l0Mask.mutationVersion() : 0L;
+        boolean canSkipSteadyStep = !streamingFrozen
+                && horizonConsecutiveQuietFrames >= 3
+                && !camera.zoomActive()
+                && !lastHorizonStepZoomActive
+                && !Double.isNaN(lastHorizonStepCamX)
+                && dataRev == lastHorizonStepDataRev
+                && maskVer == lastHorizonStepMaskVer
+                && camera.maxActiveLod() == lastHorizonStepMaxLod
+                && camera.viewportHeight() == lastHorizonStepViewportH
+                && Float.isFinite(lastObservedBaselineFovDeg)
+                && Math.abs(camera.baselineFovDeg() - lastObservedBaselineFovDeg) < 0.01f
+                && !arena.isHorizonAdmissionPaused()
+                && arena.quarantinePendingSlots() == 0
+                && ((camera.camX() - lastHorizonStepCamX) * (camera.camX() - lastHorizonStepCamX)
+                        + (camera.camZ() - lastHorizonStepCamZ) * (camera.camZ() - lastHorizonStepCamZ)) < 4.0;
+
+        NestedMonotoneResidencyController.StepResult step = null;
+        if (canSkipSteadyStep) {
+            arena.drainDeferredFrees(frameIndex);
+        } else {
+            step = horizonController.stepFrame(frameIndex, camera, l0Mask, pyramidDataSource);
+            lastHorizonStepCamX = camera.camX();
+            lastHorizonStepCamZ = camera.camZ();
+            lastHorizonStepDataRev = dataRev;
+            lastHorizonStepMaskVer = maskVer;
+            lastHorizonStepMaxLod = camera.maxActiveLod();
+            lastHorizonStepViewportH = camera.viewportHeight();
+            lastHorizonStepZoomActive = camera.zoomActive();
+            if (!step.emittedDelta().isEmpty()) {
+                allocatedQuadSlots = arena.allocatedVoxelQuadSlots();
+                sectionSortDirty = true;
+                horizonConsecutiveQuietFrames = 0;
+            } else if (step.hasPendingWork()) {
+                horizonConsecutiveQuietFrames = 0;
+            } else if (horizonConsecutiveQuietFrames < 16) {
+                horizonConsecutiveQuietFrames++;
+            }
         }
         boolean sprintOnlyFovToggle = !camera.zoomActive()
                 && Float.isFinite(lastObservedBaselineFovDeg)
@@ -372,6 +408,8 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCheckFrame = Long.MIN_VALUE;
         lastRetentionCamSecX = Integer.MIN_VALUE;
         lastRetentionCamSecZ = Integer.MIN_VALUE;
+        lastHorizonStepCamX = Double.NaN;
+        lastHorizonStepDataRev = Long.MIN_VALUE;
         sectionSortDirty = true;
         vanillaVisibilityBridge.reset();
     }
@@ -613,6 +651,10 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         lastRetentionCamSecZ = Integer.MIN_VALUE;
         lastRetentionCheckFrame = Long.MIN_VALUE;
         lastVisibilityPollFrame = Long.MIN_VALUE;
+        lastHorizonStepCamX = Double.NaN;
+        lastHorizonStepDataRev = Long.MIN_VALUE;
+        lastHorizonStepMaskVer = Long.MIN_VALUE;
+        horizonConsecutiveQuietFrames = 3;
         lastObservedBaselineFovDeg = Float.NaN;
         lastObservedLiveFovDeg = Float.NaN;
         sectionUploadController.resetFirstUploadLog();

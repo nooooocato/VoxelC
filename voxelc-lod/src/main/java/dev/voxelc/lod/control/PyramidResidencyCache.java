@@ -107,6 +107,7 @@ public final class PyramidResidencyCache {
         NodeResidencyState state;
         boolean zoomBoosted;
         boolean hiddenByL0;
+        boolean hiddenEmptyRefined;
         boolean hadL0SkippedChild;
         long retireReadyFrame;
         int estimatedVoxelQuads;
@@ -360,6 +361,7 @@ public final class PyramidResidencyCache {
             return false;
         }
         e.hadL0SkippedChild = false;
+        e.hiddenEmptyRefined = false;
         if (e.state == NodeResidencyState.ACTIVE && !e.hiddenByL0) {
             return false;
         }
@@ -371,6 +373,13 @@ public final class PyramidResidencyCache {
         NodeEntry e = getEntry(tieredKey);
         if (e != null) {
             e.hadL0SkippedChild = skipped;
+        }
+    }
+
+    void setHiddenEmptyRefined(long tieredKey, boolean hiddenEmptyRefined) {
+        NodeEntry e = getEntry(tieredKey);
+        if (e != null) {
+            e.hiddenEmptyRefined = hiddenEmptyRefined;
         }
     }
 
@@ -609,7 +618,7 @@ public final class PyramidResidencyCache {
 
         // node is DORMANT_HIDDEN.
         if (node.childCount == 0) {
-            if (!node.hiddenByL0) {
+            if (!node.hiddenByL0 && !node.hiddenEmptyRefined) {
                 outCounts[0]++;
                 return;
             }

@@ -551,7 +551,7 @@ public final class CowSectionStreamDriver {
                 if (syncEdit) {
                     scheduler.residency().publishOctantFullOpaque8(key, epoch, gen, (byte) 0);
                 }
-                if (diskCache != null && (syncEdit || diskCache.findSectionInRam(vclodKey, (byte) 1) != null)) {
+                if (diskCache != null && syncEdit) {
                     archiveAirTombstone(vclodKey, sy, diskCache);
                 }
                 var gpuPred = this.residentSectionPredicate;
@@ -606,7 +606,7 @@ public final class CowSectionStreamDriver {
                     int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
                     if (shouldLoadPersistedRegionInsteadOfRebake(diskCache, rx, rz, editOrBiome)) {
                         diskCache.requestAsyncLod1RegionLoad(rx, rz);
-                    } else if (needsLod1DiskRefresh(diskCache, vclodKey, editOrBiome)) {
+                    } else if (editOrBiome && needsLod1DiskRefresh(diskCache, vclodKey, true)) {
                         CowSectionSnapshot snapLod1 = CowSectionSnapshot.captureForLod(
                                 level, centerChunk, sx, sy, sz, (byte) 1, epoch, gen);
                         if (snapLod1 != null) {
@@ -620,7 +620,7 @@ public final class CowSectionStreamDriver {
                         }
                     }
                 }
-                // Single GPU writer invariant: never upload LOD >= 1 from live stream (RadialHorizonQuadtreeStreamer
+                // Single GPU writer invariant: never upload LOD >= 1 from live stream (NestedMonotoneResidencyController
                 // owns 100% of LOD 1..4 GPU residency); settle as non-GPU EMPTY at targetLod so moving closer still re-dirties.
                 scheduler.onSectionCompleted(key, epoch, gen, targetLod, true);
                 continue;
@@ -656,10 +656,10 @@ public final class CowSectionStreamDriver {
                                     sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                             scheduler.residency().publishOctantFullOpaque8(
                                     key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
-                            if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
+                            if (diskCache != null && editOrBiome && (!s.centerOnlyAir() || syncEdit)) {
                                 archiveOrLoadPersistedLod1(
                                         coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
-                                        editOrBiome, syncEdit, true,
+                                        true, syncEdit, true,
                                         s, assetContext.blockStateDescriptors());
                             }
                             return lod0Packed;
@@ -671,15 +671,15 @@ public final class CowSectionStreamDriver {
                 }
             } else {
                 // Route background LOD 0 streaming through CameraSectionPriorityQueue (zero FIFO trail backlog!):
-                // if the player flew past R_0 + 32 m while queued, archive LOD 1 only and skip GPU upload.
+                // if the player flew past R_0 + 32 m while queued, skip GPU upload (column-atomic archiving runs on unload).
                 coordinator.enqueuePackedSection(sx, sy, sz, false, compileStartNanos,
                         CowSectionSnapshot.wrapReleaseTask(snapshot, s -> {
                     byte liveLod = scheduler.currentTargetLodForSection(sx, sy, sz, 0);
                     if (liveLod > 0) {
-                        if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
+                        if (diskCache != null && editOrBiome && (!s.centerOnlyAir() || syncEdit)) {
                             archiveOrLoadPersistedLod1(
                                     coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
-                                    editOrBiome, syncEdit, false,
+                                    true, syncEdit, false,
                                     s, assetContext.blockStateDescriptors());
                         }
                         return SectionPayloadPacker.emptyAirPayload(liveLod);
@@ -688,10 +688,10 @@ public final class CowSectionStreamDriver {
                             sectionPos, s, assetContext, cutoutAlphaMaskRegistry);
                     scheduler.residency().publishOctantFullOpaque8(
                             key, s.worldEpoch(), s.generation(), s.computedOctantFullOpaque8());
-                    if (diskCache != null && (!s.centerOnlyAir() || syncEdit)) {
+                    if (diskCache != null && editOrBiome && (!s.centerOnlyAir() || syncEdit)) {
                         archiveOrLoadPersistedLod1(
                                 coordinator, coordinator.worldEpoch(), diskCache, vclodKey, sx, sz,
-                                editOrBiome, syncEdit, true,
+                                true, syncEdit, true,
                                 s, assetContext.blockStateDescriptors());
                     }
                     return lod0Packed;
@@ -893,9 +893,10 @@ public final class CowSectionStreamDriver {
                 return;
             }
         }
-        if (isColumnSkyAboveZero(level, cx, cz)) {
+        if (!isColumnLightReady(level, cx, cz) || isColumnSkyAboveZero(level, cx, cz)) {
             return;
         }
+        boolean hasSkyLight = level.dimensionType().hasSkyLight();
         BlockStateDescriptorTable descriptors = assetContext.blockStateDescriptors();
         if (descriptors == null) {
             return;
@@ -960,6 +961,9 @@ public final class CowSectionStreamDriver {
                                 diskCache.updateSectionBeacons(sectionKey, extracted.beacons());
                             }
                         }
+                        if (hasSkyLight && hasZeroTopSurfaceSkyLight(occupied)) {
+                            return;
+                        }
                         diskCache.putColumnAtomic(
                                 cx, cz, levelMinSecY, levelMaxSecY, occupied, System.nanoTime(), false);
                     } finally {
@@ -967,6 +971,16 @@ public final class CowSectionStreamDriver {
                     }
                 },
                 releaseAll);
+    }
+
+    private static boolean hasZeroTopSurfaceSkyLight(List<VclodCodec.RegionEntry> occupiedBottomUp) {
+        for (int i = occupiedBottomUp.size() - 1; i >= 0; i--) {
+            VclodCodec.RegionEntry e = occupiedBottomUp.get(i);
+            if (e.packedVoxelQuads().length > 0 || e.macroCards16().length > 0) {
+                return (e.uniformLight() & 0xF0) == 0;
+            }
+        }
+        return false;
     }
 
     /**

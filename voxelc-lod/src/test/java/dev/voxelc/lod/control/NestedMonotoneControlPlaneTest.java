@@ -669,6 +669,60 @@ final class NestedMonotoneControlPlaneTest {
                 controller.cache().entry(lateTiered).state);
     }
 
+    @Test
+    void demolishedEmptyUpperLod2HidesCleanlyDuringColumnRefinementWithoutMixedLod() {
+        TestArenaPort arena = new TestArenaPort(4096);
+        NestedMonotoneResidencyController controller = new NestedMonotoneResidencyController(arena);
+
+        // Reproduce Lane 4 (sx=12, sy=16, sz=12) demolished stone room:
+        // Lower L2 (ny=0) has native L1 children; upper L2 (ny=4, sy=16..19) was rolled up before demolition
+        // and now has 0 non-empty L1 children. When refining, lower L2 refines to L1 AND empty upper L2 hides
+        // as DORMANT_HIDDEN (without re-admission bang-bang or mixed-LOD column)!
+        long lowerL2 = PackedNodeKey.pack(2, 3, 3, 0);
+        long upperL2 = PackedNodeKey.pack(2, 3, 3, 4);
+        long lowerL1 = PackedNodeKey.packLod0(12, 0, 12);
+        PyramidDataSource data = new PyramidDataSource() {
+            @Override
+            public boolean hasNodeData(long canonicalNodeKey, ResidencyTier tier) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                if ((c == lowerL2 || c == upperL2) && tier == ResidencyTier.SUPER) {
+                    return true;
+                }
+                return c == lowerL1 && tier == ResidencyTier.L1_2M;
+            }
+
+            @Override public int deltaXzU8(long canonicalNodeKey) { return 0; }
+            @Override public int deltaYU8(long canonicalNodeKey) { return 0; }
+            @Override public int estimatedVoxelQuads(long canonicalNodeKey, ResidencyTier tier) { return 16; }
+            @Override public int estimatedGeneralQuads(long canonicalNodeKey, ResidencyTier tier) { return 0; }
+            @Override public VclodV5Codec.PageNodeEntry cachedParentEntry(long canonicalParentKey) { return null; }
+
+            @Override
+            public boolean hasNonEmptyTerrainInBounds(long canonicalNodeKey) {
+                long c = PackedNodeKey.stripTier(canonicalNodeKey);
+                return hasNodeData(c, PackedNodeKey.nodeShift(c) == 0 ? ResidencyTier.L1_2M : ResidencyTier.SUPER);
+            }
+        };
+
+        LodDesiredField.CameraFieldInput cam = new LodDesiredField.CameraFieldInput(
+                0.5, 135.0, 0.5, 1.0, 0.0, 1.0,
+                70.0f, 70.0f, 720, 1.5f, 12, 32, false, 1.0f, 12.0f, 2, 0, 19, false);
+        ColumnEmptyMaskTable emptyL0 = new ColumnEmptyMaskTable();
+
+        for (long f = 1; f <= 8; f++) {
+            controller.stepFrame(f, cam, emptyL0, data);
+            assertZeroMixedMacroColumns(controller.cache(), "Demolished upper L2 frame " + f);
+            assertTrue(controller.cache().auditInvariants(emptyL0, data).isClean(),
+                    "Invariants must remain clean at frame " + f);
+        }
+        assertTrue(controller.cache().isResident(PackedNodeKey.withTier(lowerL1, ResidencyTier.L1_2M)));
+        PyramidResidencyCache.NodeEntry upperEntry =
+                controller.cache().entry(PackedNodeKey.withTier(upperL2, ResidencyTier.SUPER));
+        assertTrue(upperEntry != null);
+        assertEquals(PyramidResidencyCache.NodeResidencyState.DORMANT_HIDDEN, upperEntry.state,
+                "Empty demolished upper L2 (sy=16) must stay DORMANT_HIDDEN instead of lingering ACTIVE as lod=2 ringMis/mixedCol");
+    }
+
     private static void assertZeroMixedMacroColumns(PyramidResidencyCache cache, String context) {
         Map<Long, Integer> lodByCol = new HashMap<>();
         for (PyramidResidencyCache.NodeSnapshot sn : cache.inspectAllResidentNodes()) {

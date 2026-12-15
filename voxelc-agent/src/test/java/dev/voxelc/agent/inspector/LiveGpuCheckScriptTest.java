@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -317,7 +318,7 @@ class LiveGpuCheckScriptTest {
 
             // Case G: Unreachable server (ConnectException) MUST fail non-zero (exit 4), never false-green 0
             int closedPort;
-            try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
+            try (ServerSocket ss = new ServerSocket(0)) {
                 closedPort = ss.getLocalPort();
             }
             Path unreachableOut = tempDir.resolve("unreachable.md");

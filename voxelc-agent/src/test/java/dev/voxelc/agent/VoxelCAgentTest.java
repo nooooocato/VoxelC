@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -112,7 +113,7 @@ class VoxelCAgentTest {
 
     @Test
     void agentRuntimeIsPublicForCrossLoaderBootstrapInvocation() {
-        assertTrue(java.lang.reflect.Modifier.isPublic(AgentRuntime.class.getModifiers()),
+        assertTrue(Modifier.isPublic(AgentRuntime.class.getModifiers()),
                 "AgentRuntime must be public so VoxelCAgent (AppClassLoader) can call it when agent JAR is on BootstrapClassLoader");
     }
 }

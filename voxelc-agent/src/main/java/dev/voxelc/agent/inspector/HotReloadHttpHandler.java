@@ -1,7 +1,6 @@
 package dev.voxelc.agent.inspector;
 
 import com.sun.net.httpserver.HttpExchange;
-import dev.voxelc.agent.inspector.automation.AutomationHttpRouter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import static dev.voxelc.agent.inspector.automation.AutomationHttpRouter.sendJson;
 
 /**
  * HTTP handler for {@code GET/POST /api/agent/hot-reload} backed by {@link ClassHotReloader}.
@@ -189,10 +190,6 @@ final class HotReloadHttpHandler {
             sb.append('"').append(MetricsJsonSerializer.escapeJson(items.get(i))).append('"');
         }
         sb.append(']');
-    }
-
-    private static void sendJson(HttpExchange ex, int status, String json) throws IOException {
-        AutomationHttpRouter.sendJson(ex, status, json);
     }
 
     private static String errorJson(String code, String message) {

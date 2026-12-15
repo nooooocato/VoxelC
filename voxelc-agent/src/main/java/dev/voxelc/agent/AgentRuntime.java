@@ -13,7 +13,6 @@ import dev.voxelc.api.VoxelCApi;
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Post-bootstrap runtime wiring for {@link VoxelCAgent}. Loaded strictly after {@code voxelc-api}

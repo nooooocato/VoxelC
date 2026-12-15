@@ -3,6 +3,7 @@ package dev.voxelc.agent.inspector;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.voxelc.agent.inspector.automation.AutomationHttpRouter;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.FrameTelemetryRecord;
@@ -17,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -29,6 +29,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
+
+import static dev.voxelc.agent.inspector.automation.AutomationHttpRouter.sendJson;
 
 /**
  * Embedded HTTP Web Inspector bound to {@code 127.0.0.1:26300} (with ephemeral port fallback on
@@ -303,7 +305,7 @@ public final class WebInspectorServer implements AutoCloseable {
         if (body == null) {
             return;
         }
-        dev.voxelc.api.ConfigTable patch = RuntimeConfigSchema.validateConfigPatch(body);
+        ConfigTable patch = RuntimeConfigSchema.validateConfigPatch(body);
         String responseJson = runOnClientThread(() -> {
             controlHost.applyConfigRawPatch(patch.snapshotRawBits(), patch.presentMask());
             return RuntimeConfigSchema.serializeConfigResponse(controlHost);
@@ -417,10 +419,6 @@ public final class WebInspectorServer implements AutoCloseable {
         }
         sendJson(ex, 200, GpuMicroarchAdvisor.toJson(
                 snap, shaderIsaStore.snapshot(), shaderIsaStore.compileConfig()));
-    }
-
-    private static void sendJson(HttpExchange ex, int status, String json) throws IOException {
-        AutomationHttpRouter.sendJson(ex, status, json);
     }
 
     private static String errorJson(String code, String message) {

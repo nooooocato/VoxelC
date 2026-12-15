@@ -1,10 +1,11 @@
 package dev.voxelc.agent.inspector;
 
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.FrameTelemetryRecord;
 import dev.voxelc.api.HardwareSnapshot;
-import dev.voxelc.api.ConfigKey;
-import dev.voxelc.api.ConfigTable;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -191,7 +192,7 @@ class MetricsJsonAndConfigSchemaTest {
         assertThrows(RuntimeConfigSchema.ValidationException.class,
                 () -> RuntimeConfigSchema.validateConfigPatch("{\"cutoutLodShell1MaxDist\":40}"));
 
-        String response = RuntimeConfigSchema.serializeConfigResponse(dev.voxelc.api.ControlHostBridge.NO_OP);
+        String response = RuntimeConfigSchema.serializeConfigResponse(ControlHostBridge.NO_OP);
         assertTrue(response.contains("\"cutoutLodEnabled\":true"));
         assertFalse(response.contains("cutoutLodShell1MaxDist"));
     }

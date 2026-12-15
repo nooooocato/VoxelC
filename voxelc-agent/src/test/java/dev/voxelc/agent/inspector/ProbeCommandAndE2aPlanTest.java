@@ -20,8 +20,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -112,7 +114,7 @@ final class ProbeCommandAndE2aPlanTest {
                 @Override public CompletableFuture<String> executeAsync(String action, String body, long timeoutMs) {
                     seen.put(action, body);
                     if (ACTION_POSE.equals(action)) {
-                        var m = java.util.regex.Pattern.compile("\"yaw\"\\s*:\\s*(-?[0-9.]+)").matcher(body);
+                        var m = Pattern.compile("\"yaw\"\\s*:\\s*(-?[0-9.]+)").matcher(body);
                         if (m.find()) {
                             lastYaw[0] = Double.parseDouble(m.group(1));
                         }
@@ -138,7 +140,7 @@ final class ProbeCommandAndE2aPlanTest {
                     }
                     if (ACTION_INSPECT_PIXEL.equals(action)) {
                         int py = 400;
-                        var m = java.util.regex.Pattern.compile("\"y\"\\s*:\\s*(\\d+)").matcher(body);
+                        var m = Pattern.compile("\"y\"\\s*:\\s*(\\d+)").matcher(body);
                         if (m.find()) {
                             py = Integer.parseInt(m.group(1));
                         }
@@ -210,9 +212,9 @@ final class ProbeCommandAndE2aPlanTest {
 
                 // parseSceneFilter normalizes aliases and rejects unknown scene tokens
                 Method parseScene = probeClass.getDeclaredMethod("parseSceneFilter", String.class);
-                assertEquals(java.util.Set.of("submergedSeafloor", "unloadedFrontier"),
+                assertEquals(Set.of("submergedSeafloor", "unloadedFrontier"),
                         parseScene.invoke(null, "a,frontier"));
-                assertTrue(((java.util.Set<?>) parseScene.invoke(null, "")).isEmpty());
+                assertTrue(((Set<?>) parseScene.invoke(null, "")).isEmpty());
 
                 // --keep-running must NOT falsely mark teardownVerified: true
                 Path keepVerdictPath = tempDir.resolve("e2a_verdict_keep.json");

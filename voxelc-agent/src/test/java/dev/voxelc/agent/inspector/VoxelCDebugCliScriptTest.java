@@ -4,6 +4,7 @@ import dev.voxelc.api.ControlHostBridge;
 import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.automation.AutomationHostBridge;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.imageio.ImageIO;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
@@ -153,9 +155,9 @@ final class VoxelCDebugCliScriptTest {
 
             // Exercise offline crop tool (zero HTTP dependency)
             Path samplePng = tempDir.resolve("sample.png");
-            java.awt.image.BufferedImage sampleImg = new java.awt.image.BufferedImage(
-                    64, 48, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-            javax.imageio.ImageIO.write(sampleImg, "png", samplePng.toFile());
+            BufferedImage sampleImg = new BufferedImage(
+                    64, 48, BufferedImage.TYPE_INT_ARGB);
+            ImageIO.write(sampleImg, "png", samplePng.toFile());
             Path croppedOut = tempDir.resolve("sample_cropped.png");
             RunOut cropRes = invoke(runMethod, new String[]{
                     "crop", samplePng.toString(), "--roi", "8,8,16,16", "--zoom", "4", "--out", croppedOut.toString()});
@@ -171,8 +173,8 @@ final class VoxelCDebugCliScriptTest {
 
             // Oversized zoom exceeding 4096px edge cap must return exit code 2 (no OOM)
             Path bigPng = tempDir.resolve("big.png");
-            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(
-                    600, 600, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", bigPng.toFile());
+            ImageIO.write(new BufferedImage(
+                    600, 600, BufferedImage.TYPE_INT_ARGB), "png", bigPng.toFile());
             RunOut oomRes = invoke(runMethod, new String[]{
                     "crop", bigPng.toString(), "--roi", "0,0,500,500", "--zoom", "16"});
             assertEquals(2, oomRes.exitCode());

@@ -7,7 +7,6 @@ import dev.voxelc.api.TextureRegistryApi;
 import dev.voxelc.api.VoxelCApi;
 import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.layout.DynamicAnimFrameLayout;
-import dev.voxelc.core.layout.MacroMaskHeaderLayout;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
@@ -26,7 +25,9 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -47,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -271,7 +273,7 @@ final class TierATextureCoordinatorTest {
             assertEquals(1, animRegistry.activeCount());
             coordinator.advanceAnimations(1.25f, animRegistry);
             ByteBuffer animBytes = ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE)
-                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    .order(ByteOrder.LITTLE_ENDIAN);
             animRegistry.writeAllTo(animBytes, 0);
             DynamicAnimFrameLayout.DynamicAnimFrame frame = DynamicAnimFrameLayout.readFrom(animBytes, 0);
             assertTrue(frame.isLayerMode(), "Tier A multi-frame sprite must use Plan A FLAG_LAYER_MODE");
@@ -329,7 +331,7 @@ final class TierATextureCoordinatorTest {
         System.arraycopy(solidRgba(16, 16, 0, 0, 255, 255), 0, animPixels, 16 * 16 * 4 * 2, 16 * 16 * 4);
         byte[] mcmeta = """
                 {"animation":{"frametime":10,"interpolate":true,"frames":[0,2,1]}}
-                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                """.getBytes(StandardCharsets.UTF_8);
 
         try (TierATextureCoordinator coordinator = new TierATextureCoordinator(tempDir.resolve("prewarm-cache"), 2)) {
             coordinator.attachGpuBackend(
@@ -355,7 +357,7 @@ final class TierATextureCoordinatorTest {
             // At t = 0.25s = 5 ticks (halfway through 10-tick frametime), frames[0]=0 -> frames[1]=2, blend=0.5
             coordinator.advanceAnimations(0.25f, animRegistry);
             ByteBuffer animBytes = ByteBuffer.allocate(DynamicAnimFrameLayout.BYTE_SIZE)
-                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    .order(ByteOrder.LITTLE_ENDIAN);
             animRegistry.writeAllTo(animBytes, 0);
             DynamicAnimFrameLayout.DynamicAnimFrame frame = DynamicAnimFrameLayout.readFrom(animBytes, 0);
             assertTrue(frame.isLayerMode());
@@ -565,7 +567,7 @@ final class TierATextureCoordinatorTest {
                 Identifier.fromNamespaceAndPath("minecraft", "textures/block/water_flow.png"),
                 encodePng(16, 32, animStrip),
                 Identifier.fromNamespaceAndPath("minecraft", "textures/block/water_flow.png.mcmeta"),
-                "{\"animation\":{\"frametime\":2}}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                "{\"animation\":{\"frametime\":2}}".getBytes(StandardCharsets.UTF_8),
                 Identifier.fromNamespaceAndPath("minecraft", "textures/block/stone.png"),
                 encodePng(16, 16, solidRgba(16, 16, 128, 128, 128, 255)));
 
@@ -595,9 +597,9 @@ final class TierATextureCoordinatorTest {
             // 3. One animated sprite promotes and registers animSlot=1 before the real apply arrives.
             coordinator.submitSpriteForTierA(new SpriteCompileInput(
                     "minecraft:block/water_flow", 16, 16, 2, animStrip,
-                    "{\"animation\":{\"frametime\":2}}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    "{\"animation\":{\"frametime\":2}}".getBytes(StandardCharsets.UTF_8),
                     false, null));
-            coordinator.awaitPendingForTest(10, java.util.concurrent.TimeUnit.SECONDS);
+            coordinator.awaitPendingForTest(10, TimeUnit.SECONDS);
             assertEquals(1, coordinator.drainAndPromoteAtStage0(
                     2L, 8, blockMaterials, maskRegistry, animRegistry));
             assertEquals(1, animRegistry.activeCount());
@@ -630,7 +632,7 @@ final class TierATextureCoordinatorTest {
             coordinator.advanceAnimations(1.0f, animRegistry);
             assertTrue(coordinator.isRegistered("minecraft:block/stone"),
                     "resetGpuStateForRegistryClear must preserve unpromoted newer prewarmed sprites");
-            org.junit.jupiter.api.Assertions.assertNull(coordinator.promotedSprite("minecraft:block/water_flow"),
+            assertNull(coordinator.promotedSprite("minecraft:block/water_flow"),
                     "resetGpuStateForRegistryClear must clear stale promoted GPU/anim handles");
         }
     }
@@ -652,10 +654,10 @@ final class TierATextureCoordinatorTest {
 
         // Delete the cached .ktx2 file on disk while keeping index.txt intact so lookupSourceIndex hits
         // but lazy Stage-0 disk read fails and must self-heal instead of sticking on submittedGenerationByKey.
-        try (var stream = java.nio.file.Files.walk(cacheDir)) {
+        try (var stream = Files.walk(cacheDir)) {
             stream.filter(p -> p.toString().endsWith(".ktx2")).forEach(p -> {
                 try {
-                    java.nio.file.Files.deleteIfExists(p);
+                    Files.deleteIfExists(p);
                 } catch (Exception ex) {
                     throw new RuntimeException(ex);
                 }

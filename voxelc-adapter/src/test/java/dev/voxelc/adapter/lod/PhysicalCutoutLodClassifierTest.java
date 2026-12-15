@@ -6,6 +6,7 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
 import dev.voxelc.core.lod.BskSurvivalCodec;
 import dev.voxelc.core.lod.ModelPrototype;
+import dev.voxelc.core.meshing.SectionSnapshot;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -51,9 +52,9 @@ final class PhysicalCutoutLodClassifierTest {
             }
 
             @Override
-            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
                     int x, int y, int z, QuadDirection dir) {
-                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
 
             @Override
@@ -140,9 +141,9 @@ final class PhysicalCutoutLodClassifierTest {
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
 
             @Override
-            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
                     int x, int y, int z, QuadDirection dir) {
-                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
 
             @Override
@@ -206,9 +207,9 @@ final class PhysicalCutoutLodClassifierTest {
             }
 
             @Override
-            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
                     int x, int y, int z, QuadDirection dir) {
-                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
 
             @Override
@@ -268,9 +269,9 @@ final class PhysicalCutoutLodClassifierTest {
             }
 
             @Override
-            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
                     int x, int y, int z, QuadDirection dir) {
-                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
 
             @Override
@@ -318,9 +319,9 @@ final class PhysicalCutoutLodClassifierTest {
             }
 
             @Override
-            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
                     int x, int y, int z, QuadDirection dir) {
-                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
 
             @Override
@@ -403,9 +404,9 @@ final class PhysicalCutoutLodClassifierTest {
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
 
             @Override
-            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
                     int x, int y, int z, QuadDirection dir) {
-                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 0, false);
+                return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
 
             @Override

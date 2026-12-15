@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.baker;
 
 import dev.voxelc.core.lod.VclodV5Codec;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -8,11 +9,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -207,7 +210,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
             if (p != null && p.isAlive()) {
                 try {
                     // Allow bounded graceful exit after writing cancel.flag so child flushes CANCELLED state cleanly.
-                    if (!p.waitFor(400L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    if (!p.waitFor(400L, TimeUnit.MILLISECONDS)) {
                         p.destroy();
                     }
                 } catch (InterruptedException ie) {
@@ -291,8 +294,8 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         if (!Files.isRegularFile(levelDat)) {
             return new int[]{0, 0};
         }
-        try (var gz = new java.util.zip.GZIPInputStream(Files.newInputStream(levelDat));
-             var dis = new java.io.DataInputStream(gz)) {
+        try (var gz = new GZIPInputStream(Files.newInputStream(levelDat));
+             var dis = new DataInputStream(gz)) {
             int rootType = dis.readUnsignedByte();
             if (rootType != 10) {
                 return new int[]{0, 0};
@@ -304,7 +307,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         }
     }
 
-    private static int[] readLevelDatRoot(java.io.DataInputStream dis) throws IOException {
+    private static int[] readLevelDatRoot(DataInputStream dis) throws IOException {
         while (true) {
             int type = dis.readUnsignedByte();
             if (type == 0) {
@@ -318,7 +321,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         }
     }
 
-    private static int[] readLevelDatDataCompound(java.io.DataInputStream dis) throws IOException {
+    private static int[] readLevelDatDataCompound(DataInputStream dis) throws IOException {
         boolean hasPlayer = false;
         int playerCx = 0, playerCz = 0;
         boolean hasSpawn = false;
@@ -359,7 +362,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         return hasSpawn ? new int[]{Math.floorDiv(spawnX, 16), Math.floorDiv(spawnZ, 16)} : new int[]{0, 0};
     }
 
-    private static int[] readSpawnPosCompound(java.io.DataInputStream dis) throws IOException {
+    private static int[] readSpawnPosCompound(DataInputStream dis) throws IOException {
         int[] result = null;
         while (true) {
             int type = dis.readUnsignedByte();
@@ -388,7 +391,7 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         }
     }
 
-    private static int[] readPlayerPosCompound(java.io.DataInputStream dis) throws IOException {
+    private static int[] readPlayerPosCompound(DataInputStream dis) throws IOException {
         int[] result = null;
         while (true) {
             int type = dis.readUnsignedByte();
@@ -418,12 +421,12 @@ public final class ChildJvmMcaBakerLauncher implements AutoCloseable {
         }
     }
 
-    private static void skipUtf(java.io.DataInputStream dis) throws IOException {
+    private static void skipUtf(DataInputStream dis) throws IOException {
         int len = dis.readUnsignedShort();
         dis.skipNBytes(len);
     }
 
-    private static void skipNbtPayload(java.io.DataInputStream dis, int type, int depth) throws IOException {
+    private static void skipNbtPayload(DataInputStream dis, int type, int depth) throws IOException {
         if (depth > 32) {
             throw new IOException("NBT nesting depth exceeded");
         }

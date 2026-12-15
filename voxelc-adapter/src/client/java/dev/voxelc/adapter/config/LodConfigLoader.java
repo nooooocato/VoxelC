@@ -10,6 +10,7 @@ import dev.voxelc.core.lod.Stream1LodConfig;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.Map;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
@@ -107,7 +108,7 @@ public final class LodConfigLoader {
 
     private static void applyStream1JsonObject(JsonObject root, Stream1LodConfig.Builder builder) {
         if (root.has("vineMode") && root.get("vineMode").isJsonPrimitive()) {
-            String rawMode = root.get("vineMode").getAsString().trim().toUpperCase(java.util.Locale.ROOT);
+            String rawMode = root.get("vineMode").getAsString().trim().toUpperCase(Locale.ROOT);
             if ("V2".equals(rawMode) || "V2_WHOLE_STRAND".equals(rawMode) || "WHOLE_STRAND".equals(rawMode)) {
                 builder.vineRetractionMode(Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND);
             } else if ("V1".equals(rawMode) || "V1_ANCHOR_RETRACT".equals(rawMode) || "ANCHOR_RETRACT".equals(rawMode)) {

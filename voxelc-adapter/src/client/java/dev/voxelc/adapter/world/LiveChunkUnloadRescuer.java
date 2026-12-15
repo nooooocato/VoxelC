@@ -2,9 +2,8 @@ package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.core.layout.PackedNodeKey;
-import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -227,7 +226,7 @@ public final class LiveChunkUnloadRescuer {
         }
         int minSectionY = level.getMinSectionY();
         int topNonAirSy = CowSectionStreamDriver.resolveTopNonAirSy(chunk.getSections(), minSectionY);
-        int probeSy = topNonAirSy == dev.voxelc.core.streaming.WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
+        int probeSy = topNonAirSy == WorldSectionResidencyTable.UNKNOWN_TOP_SECTION_Y
                 ? minSectionY : (topNonAirSy + 1);
         if (probeSy > level.getMaxSectionY()) {
             return true;

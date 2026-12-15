@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.storage;
 
+import com.sun.management.ThreadMXBean;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
@@ -7,6 +8,8 @@ import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -137,8 +140,8 @@ final class VclodMmapQuiescenceTest {
                 assertTrue(reader.loadPageIntoOffHeapScratch(
                         2, 3, 0, VclodCodec.IDENTITY_ID_RESOLVER, null, reusableOut));
             }
-            com.sun.management.ThreadMXBean tmx =
-                    (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+            ThreadMXBean tmx =
+                    (ThreadMXBean) ManagementFactory.getThreadMXBean();
             if (tmx.isThreadAllocatedMemorySupported() && tmx.isThreadAllocatedMemoryEnabled()) {
                 long tid = Thread.currentThread().threadId();
                 long before = tmx.getThreadAllocatedBytes(tid);
@@ -154,8 +157,8 @@ final class VclodMmapQuiescenceTest {
 
         // 5. Segment remount with a truncated/skipped lower-ID file must not overwrite higher-ID segment or OOB.
         Path remountDir = tempDir.resolve("remount_safe");
-        java.nio.file.Files.createDirectories(remountDir);
-        java.nio.file.Files.write(remountDir.resolve("pack_0000.vclod5"), new byte[8]); // skipped (< header)
+        Files.createDirectories(remountDir);
+        Files.write(remountDir.resolve("pack_0000.vclod5"), new byte[8]); // skipped (< header)
         try (VclodPyramidDiskStore s1 = new VclodPyramidDiskStore(
                 remountDir, 64L * 1024L, VclodV5Codec.CURRENT_GEOMETRY_EPOCH, 777L)) {
             assertTrue(s1.writePage(1, 0, 0, 0, 0, samplePageNodes(0, 0), VclodCodec.IDENTITY_KEY_LOOKUP) > 0);
@@ -205,11 +208,11 @@ final class VclodMmapQuiescenceTest {
         }
         // After close, surviving pack file must be truncated strictly to writeCursor (0 tail slack) and reopen cleanly.
         List<Path> remainingPacks;
-        try (var stream = java.nio.file.Files.list(compactDir)) {
+        try (var stream = Files.list(compactDir)) {
             remainingPacks = stream.filter(p -> p.getFileName().toString().endsWith(".vclod5")).toList();
         }
         assertEquals(1, remainingPacks.size(), "Only the compacted segment must remain on disk");
-        assertEquals(liveBytesExpected, java.nio.file.Files.size(remainingPacks.getFirst()),
+        assertEquals(liveBytesExpected, Files.size(remainingPacks.getFirst()),
                 "Closed segment must be truncated to exact writeCursor (0 pre-allocated tail slack)");
 
         try (VclodPyramidDiskStore reopened = new VclodPyramidDiskStore(

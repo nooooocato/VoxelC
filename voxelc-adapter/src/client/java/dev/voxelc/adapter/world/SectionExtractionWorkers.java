@@ -5,8 +5,10 @@ import dev.voxelc.core.lod.SectionPayloadPacker;
 import dev.voxelc.core.streaming.SectionSourceKind;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -146,7 +148,7 @@ final class SectionExtractionWorkers {
                 unifiedPool.execute(new PrioritizedTask(LANE_CODEC, submitOrder.incrementAndGet(), guarded));
             }
             return true;
-        } catch (java.util.concurrent.RejectedExecutionException _) {
+        } catch (RejectedExecutionException _) {
             queuedCodecCount.decrementAndGet();
             runQuietly(onDrop);
             return false;
@@ -160,8 +162,8 @@ final class SectionExtractionWorkers {
         private final Runnable body;
         private final Runnable onDrop;
         private final AtomicInteger queuedCounter;
-        private final java.util.concurrent.atomic.AtomicBoolean settled =
-                new java.util.concurrent.atomic.AtomicBoolean(false);
+        private final AtomicBoolean settled =
+                new AtomicBoolean(false);
 
         CodecGuardTask(
                 long capturedEpoch,

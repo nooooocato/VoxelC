@@ -18,11 +18,13 @@ import dev.voxelc.core.telemetry.CounterReadbackLedger;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -157,20 +159,20 @@ final class Phase3TelemetryAndCountersTest {
     }
 
     @Test
-    void perfLogWriterWritesToLogsAndRotatesPreviousSessionToGzip(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir)
+    void perfLogWriterWritesToLogsAndRotatesPreviousSessionToGzip(@TempDir Path tempDir)
             throws Exception {
-        java.nio.file.Path perfPath = tempDir.resolve("logs").resolve("voxelc-perf.log");
+        Path perfPath = tempDir.resolve("logs").resolve("voxelc-perf.log");
         try (VoxelCPerfLogWriter w1 = VoxelCPerfLogWriter.forGameDirectory(tempDir)) {
             w1.appendLine("frame=1 gpuSpanMs=1.250 visibleSections=285");
         }
-        assertTrue(java.nio.file.Files.isRegularFile(perfPath));
-        assertTrue(java.nio.file.Files.readString(perfPath).contains("frame=1 gpuSpanMs=1.250"));
+        assertTrue(Files.isRegularFile(perfPath));
+        assertTrue(Files.readString(perfPath).contains("frame=1 gpuSpanMs=1.250"));
 
         try (VoxelCPerfLogWriter w2 = VoxelCPerfLogWriter.forGameDirectory(tempDir)) {
             w2.appendLine("frame=2 gpuSpanMs=0.590 visibleSections=320");
         }
-        assertTrue(java.nio.file.Files.readString(perfPath).contains("frame=2 gpuSpanMs=0.590"));
-        try (var stream = java.nio.file.Files.list(tempDir.resolve("logs"))) {
+        assertTrue(Files.readString(perfPath).contains("frame=2 gpuSpanMs=0.590"));
+        try (var stream = Files.list(tempDir.resolve("logs"))) {
             long gzCount = stream.filter(p -> p.getFileName().toString().endsWith(".log.gz")).count();
             assertEquals(1L, gzCount, "Previous session voxelc-perf.log must rotate to .log.gz");
         }

@@ -3,19 +3,24 @@ package dev.voxelc.adapter.render;
 import dev.voxelc.adapter.backend.RenderpearlCameraExtractor;
 import dev.voxelc.adapter.mixin.LevelRendererMixin;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
+import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.core.arena.ArenaPoolBackend;
 import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.material.MaterialTable;
+import dev.voxelc.core.meshing.GreedyMesher;
+import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.vulkan.compute.SectionSortOrder;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +46,7 @@ final class Phase2MaterialAndHookTest {
         Inject afterExecuteInject = null;
         for (Method m : LevelRendererMixin.class.getDeclaredMethods()) {
             Inject inject = m.getAnnotation(Inject.class);
-            if (inject == null || !java.util.Arrays.asList(inject.method()).contains("render")) {
+            if (inject == null || !Arrays.asList(inject.method()).contains("render")) {
                 continue;
             }
             for (At at : inject.at()) {
@@ -172,9 +177,9 @@ final class Phase2MaterialAndHookTest {
                 MaterialEntryLayout.TINT_GRASS_SIDE,
                 overlayId,
                 List.of(
-                        dev.voxelc.core.material.MaterialTable.WeightedVariantInput.blockAtlas(
+                        MaterialTable.WeightedVariantInput.blockAtlas(
                                 0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(0, false, false), 1),
-                        dev.voxelc.core.material.MaterialTable.WeightedVariantInput.blockAtlas(
+                        MaterialTable.WeightedVariantInput.blockAtlas(
                                 0.0f, 0.0f, 0.25f, 0.25f, MaterialVariantLayout.packUvTransform(1, false, false), 1)
                 ));
         assertEquals(1, overlayId);
@@ -204,14 +209,14 @@ final class Phase2MaterialAndHookTest {
     @Test
     void subchunkExtractorPreservesLazyBiomePaletteMutations() {
         int[] palette = new int[256];
-        java.util.Arrays.fill(palette, 0xFFFFFFFF);
-        var source = new dev.voxelc.adapter.world.SubchunkExtractor.SubchunkSource() {
+        Arrays.fill(palette, 0xFFFFFFFF);
+        var source = new SubchunkExtractor.SubchunkSource() {
             @Override
-            public dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
+            public SubchunkExtractor.BlockClassification classify(int x, int y, int z) {
                 if (x == 0 && y == 0 && z == 0) {
-                    return dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification.solid(0.2f);
+                    return SubchunkExtractor.BlockClassification.solid(0.2f);
                 }
-                return dev.voxelc.adapter.world.SubchunkExtractor.BlockClassification.AIR;
+                return SubchunkExtractor.BlockClassification.AIR;
             }
 
             @Override
@@ -220,26 +225,26 @@ final class Phase2MaterialAndHookTest {
             }
 
             @Override
-            public dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
-                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
+                    int x, int y, int z, QuadDirection dir) {
                 palette[1] = 0xFF79C05A;
-                return new dev.voxelc.core.meshing.SectionSnapshot.FaceMaterial(1, 1, true);
+                return new SectionSnapshot.FaceMaterial(1, 1, true);
             }
 
             @Override
-            public List<dev.voxelc.adapter.world.SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(
+            public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(
                     int x, int y, int z) {
                 return List.of();
             }
 
             @Override
-            public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
                 return false;
             }
         };
 
-        var extracted = dev.voxelc.adapter.world.SubchunkExtractor.extract(source, palette);
-        var mesh = dev.voxelc.core.meshing.GreedyMesher.mesh(extracted.snapshot());
+        var extracted = SubchunkExtractor.extract(source, palette);
+        var mesh = GreedyMesher.mesh(extracted.snapshot());
         assertEquals(6, mesh.quads().size());
         assertEquals(0xFF79C05A, extracted.snapshot().biomePalette()[1],
                 "Snapshot must retain biome colors interned lazily during GreedyMesher.mesh()");

@@ -12,8 +12,6 @@ import dev.voxelc.core.vulkan.compute.ComputePassId;
 import dev.voxelc.testutil.SharedTestShaderCompiler;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -111,7 +109,7 @@ final class MicroLodEndToEndIntegrationTest {
         SubchunkExtractor.ExtractedSection extracted = SubchunkExtractor.extract(source, palette);
         List<GeneralQuadLayout.GeneralQuad> stream1 = extracted.stream1Quads();
         assertEquals(6, stream1.size());
-        assertTrue(GeneralQuadLayout.isEmissiveProtect(stream1.get(0).packedMeta()),
+        assertTrue(GeneralQuadLayout.isEmissiveProtect(stream1.getFirst().packedMeta()),
                 "Emissive-protected quads must sort into bucket 0");
 
         SectionMetaLayout.Stream1Bounds bounds = SectionMetaLayout.computeSortedBounds(stream1);

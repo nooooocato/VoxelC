@@ -1,5 +1,6 @@
 package dev.voxelc.adapter;
 
+import dev.voxelc.adapter.config.GsonConfigStore;
 import dev.voxelc.adapter.render.ClientFramePipeline;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
@@ -11,8 +12,10 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -278,7 +282,7 @@ final class ClientLifecycleBusTest {
             assertTrue(customMatId > 0);
 
             byte[] alphaBytes = new byte[16 * 16];
-            java.util.Arrays.fill(alphaBytes, (byte) 0xFF);
+            Arrays.fill(alphaBytes, (byte) 0xFF);
             alphaBytes[0] = 0;
             int maskId = sync.macroMaskRegistry().registerOrGet(
                     "voxelc:test/leaves", GeneralQuadLayout.ALPHA_CUTOFF_0_5, 16, 16, alphaBytes, false);
@@ -463,9 +467,9 @@ final class ClientLifecycleBusTest {
 
     @Test
     void resourceReloadPropagatesUpdatedLodPolicyFileIntoResourcePackAssets(@TempDir Path tempDir) throws Exception {
-        Path policyPath = tempDir.resolve(dev.voxelc.adapter.config.GsonConfigStore.POLICY_RELATIVE_PATH);
-        java.nio.file.Files.createDirectories(policyPath.getParent());
-        java.nio.file.Files.writeString(policyPath, "{\"solidifyFarMeters\": 96}\n");
+        Path policyPath = tempDir.resolve(GsonConfigStore.POLICY_RELATIVE_PATH);
+        Files.createDirectories(policyPath.getParent());
+        Files.writeString(policyPath, "{\"solidifyFarMeters\": 96}\n");
 
         ConfigTable config = ConfigTable.defaults();
         try (VoxelCClientRuntime runtime = VoxelCClientRuntime.createForTesting(
@@ -477,7 +481,7 @@ final class ClientLifecycleBusTest {
             assertEquals(96.0f, runtime.activePolicyTable().solidifyFarMeters(), 1e-4f);
 
             // Mutate lod_policy.json on disk and trigger resource reload -> must propagate into activeStream1LodConfig
-            java.nio.file.Files.writeString(policyPath, "{\"solidifyFarMeters\": 132}\n");
+            Files.writeString(policyPath, "{\"solidifyFarMeters\": 132}\n");
             runtime.lifecycleBus().onResourceManagerReload(null);
             assertEquals(132.0f, runtime.activePolicyTable().solidifyFarMeters(), 1e-4f);
             assertEquals(132.0f, runtime.resourcePackAssets().activeStream1LodConfig().solidifyFarMeters(), 1e-4f,
@@ -488,7 +492,7 @@ final class ClientLifecycleBusTest {
     private static ClientLifecycleParticipant participant(
             String name,
             List<String> log,
-            java.util.function.Consumer<ClientLifecycleParticipant.ReloadContext> onReload) {
+            Consumer<ClientLifecycleParticipant.ReloadContext> onReload) {
         return new ClientLifecycleParticipant() {
             @Override
             public void onResourceReload(ReloadContext context) {

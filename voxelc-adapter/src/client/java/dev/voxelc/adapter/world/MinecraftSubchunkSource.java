@@ -8,6 +8,7 @@ import dev.voxelc.core.lod.DynamicModelTopologyCache;
 import dev.voxelc.core.lod.ModelPrototype;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
 import dev.voxelc.core.lod.Stream1LodConfig;
+import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.material.MacroMaskRegistry;
 import dev.voxelc.core.meshing.SectionExtractScratch;
@@ -28,6 +29,7 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
@@ -618,7 +620,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
             int x,
             int y,
             int z,
-            dev.voxelc.core.lod.Stream1QuadList.Builder out,
+            Stream1QuadList.Builder out,
             int maxQuads
     ) {
         int wx = sectionPos.minBlockX() + x;
@@ -709,7 +711,7 @@ public final class MinecraftSubchunkSource implements SubchunkExtractor.Subchunk
         }
         Block block = state.getBlock();
         return BlockStateDescriptorBaker.isStructuralLatticeBlock(
-                block, net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block));
+                block, BuiltInRegistries.BLOCK.getKey(block));
     }
 
     @Override

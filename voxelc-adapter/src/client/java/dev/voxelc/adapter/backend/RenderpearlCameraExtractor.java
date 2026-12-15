@@ -19,6 +19,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.CardinalLighting;
 import net.minecraft.world.level.material.FogType;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 
 /**
@@ -334,7 +335,7 @@ public final class RenderpearlCameraExtractor {
         float skyEnd = fog != null ? fog.skyEnd : defaults.skyEnd();
         float cloudEnd = fog != null ? fog.cloudEnd : defaults.cloudEnd();
         float depthFar = cameraState.depthFar > 0.0f ? cameraState.depthFar : defaults.depthFar();
-        org.joml.Vector3f forward = viewRot.positiveZ(new org.joml.Vector3f()).negate();
+        Vector3f forward = viewRot.positiveZ(new Vector3f()).negate();
 
         float projP11 = Math.abs(proj.m11());
         float lodFocalGain = FrameUniformsLayout.computeLodFocalGain(projP11);

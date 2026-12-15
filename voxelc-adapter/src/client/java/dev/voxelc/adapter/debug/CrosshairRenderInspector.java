@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -70,7 +71,7 @@ public final class CrosshairRenderInspector {
         if (!mc.isSameThread()) {
             try {
                 return mc.submit(() -> inspectAndPublishOnRenderThread(mc))
-                        .get(5, java.util.concurrent.TimeUnit.SECONDS);
+                        .get(5, TimeUnit.SECONDS);
             } catch (Exception ex) {
                 return "[VoxelC Inspect] Failed on render thread: " + ex.getMessage();
             }

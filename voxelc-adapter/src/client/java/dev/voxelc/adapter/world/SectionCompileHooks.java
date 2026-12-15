@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.world;
 
+import java.util.Arrays;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -128,7 +129,7 @@ public final class SectionCompileHooks {
                 out[count++] = node;
             }
         }
-        return count == out.length ? out : java.util.Arrays.copyOf(out, count);
+        return count == out.length ? out : Arrays.copyOf(out, count);
     }
 
     private static final VisibilitySet ALL_VISIBLE_SET = createAllVisibleSet();

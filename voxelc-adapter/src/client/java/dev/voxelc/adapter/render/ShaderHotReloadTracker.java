@@ -5,6 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.IntSupplier;
 
 /**
  * Coordinates awaitable live {@code .slang} hot-reloads across three strict cohorts:
@@ -103,7 +104,7 @@ final class ShaderHotReloadTracker {
     boolean onGpuPipelineSwapped(
             CompiledPipelineBundle bundle,
             int refreshedIsaPassCount,
-            java.util.function.IntSupplier onSeamlessIncrement,
+            IntSupplier onSeamlessIncrement,
             int currentRecompileCount,
             int reloadAttemptCount) {
         PendingGpuSwap pending;

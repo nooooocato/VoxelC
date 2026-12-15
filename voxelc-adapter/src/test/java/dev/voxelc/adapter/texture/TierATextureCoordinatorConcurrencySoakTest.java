@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -287,7 +288,7 @@ final class TierATextureCoordinatorConcurrencySoakTest {
             if (prepared != null) {
                 readyReloads.add(prepared);
             }
-        } catch (java.util.concurrent.CancellationException _) {
+        } catch (CancellationException _) {
             cancelledFutures.incrementAndGet();
         } catch (Throwable t) {
             uncaughtErrors.add(t);

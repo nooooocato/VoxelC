@@ -2,8 +2,14 @@ package dev.voxelc.adapter.lod;
 
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.MinecraftSubchunkQuadCollector;
+import dev.voxelc.core.layout.MacroMaskHeaderLayout;
+import dev.voxelc.core.material.MacroMaskRegistry;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,15 +57,15 @@ final class CutoutSpriteMaskHelperTest {
 
     @Test
     void classifiesMinecraftTransposedBakedQuadUvOrientation() {
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED,
                 CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
                         U0, V0, 0.0f, DV, DU, 0.0f, U0, V0, U1, V1, false));
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 CutoutSpriteMaskHelper.UvOrientation.IDENTITY,
                 CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
                         U0, V0, DU, 0.0f, 0.0f, DV, U0, V0, U1, V1, false));
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 CutoutSpriteMaskHelper.UvOrientation.NONE,
                 CutoutSpriteMaskHelper.classifyFullStaticSpriteUv(
                         U0, V0, 0.0f, DV, DU, 0.0f, U0, V0, U1, V1, true));
@@ -67,35 +73,33 @@ final class CutoutSpriteMaskHelperTest {
 
     @Test
     void exposesOpaqueRatioLookupViaRegistryWithSafeFallbacks() {
-        dev.voxelc.core.material.MacroMaskRegistry registry =
-                new dev.voxelc.core.material.MacroMaskRegistry();
+        MacroMaskRegistry registry = new MacroMaskRegistry();
         byte[] alpha = new byte[256];
         for (int i = 0; i < 192; i++) {
             alpha[i] = (byte) 0xFF;
         }
         int id = registry.registerOrGet("test:leaves", 2, 16, 16, alpha, false);
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 0.75f, CutoutSpriteMaskHelper.opaqueRatio(registry, id), 1e-6f);
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 0.0f, CutoutSpriteMaskHelper.opaqueRatio(registry, 0), 1e-6f);
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 0.0f, CutoutSpriteMaskHelper.opaqueRatio(null, id), 1e-6f);
     }
 
     @Test
     void groupsWeightedExpandedVariantIndicesAcrossAllExpandedSlots() {
-        java.util.Map<String, int[]> grouped = BlockMaterialRegistry.groupExpandedVariantIndices(
-                10, 4, new int[]{3, 1}, java.util.List.of("minecraft:block/stone_a", "minecraft:block/stone_b"));
-        org.junit.jupiter.api.Assertions.assertArrayEquals(
+        Map<String, int[]> grouped = BlockMaterialRegistry.groupExpandedVariantIndices(
+                10, 4, new int[]{3, 1}, List.of("minecraft:block/stone_a", "minecraft:block/stone_b"));
+        assertArrayEquals(
                 new int[]{10, 11, 12}, grouped.get("minecraft:block/stone_a"));
-        org.junit.jupiter.api.Assertions.assertArrayEquals(
+        assertArrayEquals(
                 new int[]{13}, grouped.get("minecraft:block/stone_b"));
     }
 
     @Test
     void resolveMaskIdForOrientationUsesTransposedMaskForMinecraftCrossQuads() {
-        dev.voxelc.core.material.MacroMaskRegistry registry =
-                new dev.voxelc.core.material.MacroMaskRegistry();
+        MacroMaskRegistry registry = new MacroMaskRegistry();
         // 16x16 upright flower sprite: top-center (x=4..11, y=0..7) solid, bottom/sides empty.
         byte[] alpha = new byte[16 * 16];
         for (int y = 0; y < 8; y++) {
@@ -104,26 +108,26 @@ final class CutoutSpriteMaskHelperTest {
             }
         }
         int stdId = registry.registerOrGet("minecraft:block/oxeye_daisy", 2, 16, 16, alpha, false, 4, 1);
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 stdId,
                 MinecraftSubchunkQuadCollector.resolveMaskIdForOrientation(
                         registry, "minecraft:block/oxeye_daisy", CutoutSpriteMaskHelper.UvOrientation.IDENTITY, false));
 
         int transId = MinecraftSubchunkQuadCollector.resolveMaskIdForOrientation(
                 registry, "minecraft:block/oxeye_daisy", CutoutSpriteMaskHelper.UvOrientation.TRANSPOSED, false);
-        org.junit.jupiter.api.Assertions.assertTrue(transId > 0 && transId != stdId,
+        assertTrue(transId > 0 && transId != stdId,
                 "TRANSPOSED cross-quads must receive a transposed macro mask rather than the un-transposed mask");
         // In quadUv=(s=vertical V, t=horizontal U), top-center is (s=0.1, t=0.5) -> cell (cx=0, cy=2).
         var transEntry = registry.getEntry(transId);
-        org.junit.jupiter.api.Assertions.assertEquals(
-                dev.voxelc.core.layout.MacroMaskHeaderLayout.MaskClassification.OPAQUE,
+        assertEquals(
+                MacroMaskHeaderLayout.MaskClassification.OPAQUE,
                 transEntry.classifyCell(0, 2),
                 "Top-center of upright flower must be OPAQUE in transposed mask");
-        org.junit.jupiter.api.Assertions.assertEquals(
-                dev.voxelc.core.layout.MacroMaskHeaderLayout.MaskClassification.EMPTY,
+        assertEquals(
+                MacroMaskHeaderLayout.MaskClassification.EMPTY,
                 transEntry.classifyCell(2, 0),
                 "Bottom-left empty corner must be EMPTY in transposed mask");
-        org.junit.jupiter.api.Assertions.assertEquals(
+        assertEquals(
                 0,
                 MinecraftSubchunkQuadCollector.resolveMaskIdForOrientation(
                         registry, "minecraft:block/oxeye_daisy", CutoutSpriteMaskHelper.UvOrientation.NONE, false));

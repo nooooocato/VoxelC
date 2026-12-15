@@ -12,10 +12,10 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.layout.PrimId;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -125,7 +125,7 @@ final class LiveRendererPcieTelemetryTest {
             assertEquals(renderer.residentSections(), rec.residentSections());
             assertTrue(rec.activeSectionSlotBound() >= 0,
                     "activeSectionSlotBound must be a real count, got " + rec.activeSectionSlotBound());
-            assertTrue(rec.activeSectionSlotBound() <= dev.voxelc.core.layout.PrimId.MAX_RESIDENT_SECTIONS,
+            assertTrue(rec.activeSectionSlotBound() <= PrimId.MAX_RESIDENT_SECTIONS,
                     "activeSectionSlotBound exceeds hard ceiling: " + rec.activeSectionSlotBound());
         }
     }

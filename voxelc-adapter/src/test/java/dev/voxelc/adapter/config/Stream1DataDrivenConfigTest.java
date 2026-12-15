@@ -18,6 +18,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -114,8 +116,8 @@ final class Stream1DataDrivenConfigTest {
         int vineId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.VINE.defaultBlockState());
         int leavesId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.OAK_LEAVES.defaultBlockState());
         int copperGrateId = Block.BLOCK_STATE_REGISTRY.getId(
-                net.minecraft.core.registries.BuiltInRegistries.BLOCK
-                        .getValue(net.minecraft.resources.Identifier.withDefaultNamespace("copper_grate"))
+                BuiltInRegistries.BLOCK
+                        .getValue(Identifier.withDefaultNamespace("copper_grate"))
                         .defaultBlockState());
 
         assertTrue(table.hasFlag(kelpId, BlockStateFlagBit.SUBMERGED_FLORA));

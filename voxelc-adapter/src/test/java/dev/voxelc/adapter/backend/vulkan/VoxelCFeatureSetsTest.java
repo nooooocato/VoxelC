@@ -10,6 +10,7 @@ import dev.voxelc.testutil.HardwareProbeFixtures;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.EXTSubgroupSizeControl;
 
@@ -68,7 +69,7 @@ class VoxelCFeatureSetsTest {
         assertEquals(2, formatlessFeatures.size());
         assertEquals(
                 Set.of("shaderStorageImageReadWithoutFormat", "shaderStorageImageWriteWithoutFormat"),
-                formatlessFeatures.stream().map(VulkanFeature::name).collect(java.util.stream.Collectors.toSet()));
+                formatlessFeatures.stream().map(VulkanFeature::name).collect(Collectors.toSet()));
         for (VulkanFeature f : formatlessFeatures) {
             assertEquals(VulkanFeatureSets.VK10_FEATURES_STRUCT, f.struct());
             assertTrue(f.offset() >= 0L, "Expected resolved VK10 offset for " + f.name());
@@ -173,7 +174,7 @@ class VoxelCFeatureSetsTest {
     void allBackendProfileRequiredExtensionsAreDeclaredInVoxelCFeatureSets() {
         Set<String> declaredExtensions = VoxelCFeatureSets.allOptionalFeatureSets().stream()
                 .flatMap(fs -> fs.extensions().stream())
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                .collect(Collectors.toUnmodifiableSet());
         for (BackendProfile profile : BackendProfile.values()) {
             for (String requiredExt : profile.requiredDeviceExtensions()) {
                 assertTrue(declaredExtensions.contains(requiredExt),

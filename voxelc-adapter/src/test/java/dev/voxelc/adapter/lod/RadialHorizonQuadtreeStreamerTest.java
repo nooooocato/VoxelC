@@ -2,8 +2,11 @@ package dev.voxelc.adapter.lod;
 
 import dev.voxelc.adapter.storage.VclodPyramidDiskStore;
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.arena.SectionUploadPayload;
+import dev.voxelc.core.arena.VmaBufferFactory;
 import dev.voxelc.core.arena.VmaRegionArena;
+import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.lod.ClipmapLodManager;
@@ -22,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -557,9 +561,9 @@ final class RadialHorizonQuadtreeStreamerTest {
             assertTrue(slotBefore >= 0, "Expected resident LOD 1 section (0, 4, 0)");
             var metaBefore = arena.sectionMetaAtSlot(slotBefore);
             assertTrue(metaBefore.generalQuadCount() > 0, "Expected MacroCard16 GeneralQuad in LOD 1 section");
-            ByteBuffer gqPool = backend.poolBuffer(dev.voxelc.core.arena.ArenaPoolId.STATIC_GENERAL_QUAD);
+            ByteBuffer gqPool = backend.poolBuffer(ArenaPoolId.STATIC_GENERAL_QUAD);
             var qBefore = MacroCard16.readGeneralQuad(
-                    gqPool, metaBefore.generalQuadOffset() * dev.voxelc.core.layout.GeneralQuadLayout.BYTE_SIZE);
+                    gqPool, metaBefore.generalQuadOffset() * GeneralQuadLayout.BYTE_SIZE);
             assertEquals(0.25f, qBefore.uvOriginU(), 1e-6f, "Initial Tier-B card must use atlas sub-rect u0=0.25");
 
             // Promote materials to Tier-A and notify the streamer.
@@ -575,7 +579,7 @@ final class RadialHorizonQuadtreeStreamerTest {
             var metaAfter = arena.sectionMetaAtSlot(slotAfter);
             assertTrue(metaAfter.generalQuadCount() > 0);
             var qAfter = MacroCard16.readGeneralQuad(
-                    gqPool, metaAfter.generalQuadOffset() * dev.voxelc.core.layout.GeneralQuadLayout.BYTE_SIZE);
+                    gqPool, metaAfter.generalQuadOffset() * GeneralQuadLayout.BYTE_SIZE);
             assertEquals(0.0f, qAfter.uvOriginU(), 1e-6f,
                     "After Tier-A promotion, resident LOD 1/2 MacroCard16 tiles must refresh to sprite-local u0=0.0");
             assertEquals(1.0f, qAfter.uvAxisUU(), 1e-6f,
@@ -793,7 +797,7 @@ final class RadialHorizonQuadtreeStreamerTest {
             SectionUploadPayload lod0Origin = SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(0, 4, 0), 1L, _ -> true, _ -> 0)
                     .nodeShift(0).lodLevel(0)
-                    .voxelQuads(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN), 1)
+                    .voxelQuads(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN), 1)
                     .build();
             arena.uploadSection(lod0Origin);
 
@@ -1239,7 +1243,7 @@ final class RadialHorizonQuadtreeStreamerTest {
             cache.switchWorldScope("ret_heal");
             RadialHorizonQuadtreeStreamer streamer = new RadialHorizonQuadtreeStreamer();
             // Wire the exact production eviction callback: external evictions notify quadtree; SWAP_RETIRE ignored.
-            java.util.concurrent.atomic.AtomicInteger externalNotifies = new java.util.concurrent.atomic.AtomicInteger();
+            AtomicInteger externalNotifies = new AtomicInteger();
             arena.setDetailedEvictionListener((sx, sy, sz, lod, reason) -> {
                 if (reason != VmaRegionArena.EvictionReason.SWAP_RETIRE) {
                     externalNotifies.incrementAndGet();
@@ -1256,8 +1260,8 @@ final class RadialHorizonQuadtreeStreamerTest {
             for (int cx : seededXs) {
                 arena.uploadSection(SectionUploadPayload.builder(
                                 new VmaRegionArena.SectionKey(cx, 4, 0), frame, _ -> true, _ -> 0)
-                        .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
-                        .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                        .voxelQuads(ByteBuffer.allocate(8), 1)
+                        .generalQuads(ByteBuffer.allocate(0), 0)
                         .lodLevel(0)
                         .build());
             }
@@ -1467,7 +1471,7 @@ final class RadialHorizonQuadtreeStreamerTest {
 
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
         // 100 section slots -> usable non-coarsen slots = 98 (>= 85 trips horizonAdmissionPaused).
-        var cfg = new dev.voxelc.core.arena.VmaBufferFactory.ArenaCapacityConfig(65_536, 4_096, 100, 100, 100);
+        var cfg = new VmaBufferFactory.ArenaCapacityConfig(65_536, 4_096, 100, 100, 100);
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
              VmaRegionArena arena = new VmaRegionArena(backend, cfg)) {
             cache.switchWorldScope(scopeId);
@@ -1556,7 +1560,7 @@ final class RadialHorizonQuadtreeStreamerTest {
         }
 
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
-        var cfg = new dev.voxelc.core.arena.VmaBufferFactory.ArenaCapacityConfig(4_096, 2_048, 2_048, 2_048, 2_048);
+        var cfg = new VmaBufferFactory.ArenaCapacityConfig(4_096, 2_048, 2_048, 2_048, 2_048);
         try (VclodRegionDiskCache cache = new VclodRegionDiskCache(tempDir);
              VmaRegionArena arena = new VmaRegionArena(backend, cfg)) {
             cache.switchWorldScope(scopeId);
@@ -1700,14 +1704,14 @@ final class RadialHorizonQuadtreeStreamerTest {
 
             arena.uploadSection(SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(12, 4, 0), frame, _ -> true, _ -> 0)
-                    .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
-                    .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                    .voxelQuads(ByteBuffer.allocate(8), 1)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
                     .lodLevel(0)
                     .build());
             arena.uploadSection(SectionUploadPayload.builder(
                             new VmaRegionArena.SectionKey(12, 5, 0), frame, _ -> true, _ -> 0)
-                    .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
-                    .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                    .voxelQuads(ByteBuffer.allocate(8), 1)
+                    .generalQuads(ByteBuffer.allocate(0), 0)
                     .lodLevel(0)
                     .build());
 
@@ -1748,8 +1752,8 @@ final class RadialHorizonQuadtreeStreamerTest {
             for (int sy : new int[]{4, 5}) {
                 arena.uploadSection(SectionUploadPayload.builder(
                                 new VmaRegionArena.SectionKey(5, sy, 0), frame, _ -> true, _ -> 0)
-                        .voxelQuads(java.nio.ByteBuffer.allocate(8), 1)
-                        .generalQuads(java.nio.ByteBuffer.allocate(0), 0)
+                        .voxelQuads(ByteBuffer.allocate(8), 1)
+                        .generalQuads(ByteBuffer.allocate(0), 0)
                         .lodLevel(0)
                         .build());
             }

@@ -1,12 +1,13 @@
 package dev.voxelc.adapter.storage;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,7 +31,7 @@ final class VclodLiveFlightFlushResilienceTest {
     private static VclodCodec.RegionEntry smallLod1Entry(int sx, int sy, int sz) {
         int[] quads = {
                 (2 << 20) | (3 << 16) | (3 << 12) | (sx & 7),
-                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+                1 | (3 << QuadData.POROSITY_AO2_SHIFT)
         };
         int[] pal = {0xFFFFFFFF, 0xFF79C05A};
         return new VclodCodec.RegionEntry(
@@ -191,18 +192,18 @@ final class VclodLiveFlightFlushResilienceTest {
 
     @Test
     void rollupLodLevelCooperativelyAbortsWhenPreempted() {
-        List<VclodV5Codec.PageNodeEntry> children = new java.util.ArrayList<>();
+        List<VclodV5Codec.PageNodeEntry> children = new ArrayList<>();
         int[] quads = {(2 << 20) | (3 << 16) | (3 << 12), 1};
         int[] pal = {0xFFFFFFFF};
         for (int cx = 0; cx < 8; cx++) {
             for (int cz = 0; cz < 8; cz++) {
-                long nk = dev.voxelc.core.layout.PackedNodeKey.fromSection(0, cx, 4, cz);
+                long nk = PackedNodeKey.fromSection(0, cx, 4, cz);
                 children.add(new VclodV5Codec.PageNodeEntry(
                         nk, (byte) 1, (byte) 0, (byte) 0xF0, (short) 0x7FFF,
                         (short) 64, (short) 79, quads, new int[0], pal));
             }
         }
-        java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
+        AtomicInteger polls = new AtomicInteger();
         List<VclodV5Codec.PageNodeEntry> aborted = VclodV5Codec.rollupLodLevel(
                 children, 2, () -> polls.incrementAndGet() >= 3);
         assertTrue(aborted.isEmpty(), "Cooperative abortCheck must stop rollup promptly");

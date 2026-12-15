@@ -8,6 +8,7 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import java.util.List;
+import java.util.function.ToIntFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -45,9 +46,9 @@ class CompactF3HudAndPadderTest {
         // F7 OFF -> 4 compact lines showing detail=OFF
         List<String> offLines = CompactF3HudFormatter.buildHudLines(snapshot, false);
         assertEquals(CompactF3HudFormatter.COMPACT_LINE_COUNT, offLines.size());
-        assertTrue(offLines.get(0).contains("Status: ACTIVE"));
-        assertTrue(offLines.get(0).contains("View: Shaded"));
-        assertTrue(offLines.get(0).contains("Suppress: ON"));
+        assertTrue(offLines.getFirst().contains("Status: ACTIVE"));
+        assertTrue(offLines.getFirst().contains("View: Shaded"));
+        assertTrue(offLines.getFirst().contains("Suppress: ON"));
         assertTrue(offLines.get(1).contains("Frame: n/a"));
         assertTrue(offLines.get(1).contains("GPU: n/a"));
         assertTrue(offLines.get(1).contains("CPU: 1.25 ms"));
@@ -81,7 +82,7 @@ class CompactF3HudAndPadderTest {
 
         List<String> lines = CompactF3HudFormatter.buildHudLines(failed, false);
         assertEquals(CompactF3HudFormatter.COMPACT_LINE_COUNT, lines.size());
-        assertTrue(lines.get(0).contains("Status: INIT_FAILED"));
+        assertTrue(lines.getFirst().contains("Status: INIT_FAILED"));
         assertFalse(lines.stream().anyMatch(line -> line.contains("Slang compile failed")));
         assertFalse(lines.stream().anyMatch(line -> line.contains("FALLBACK_ERROR")));
         assertFalse(lines.stream().anyMatch(line -> line.contains("[VoxelC|DIAG]")));
@@ -173,7 +174,7 @@ class CompactF3HudAndPadderTest {
 
     @Test
     void padsProportionalFontLinesByBothCharLengthAndPixelWidth() {
-        java.util.function.ToIntFunction<String> proportionalFont = s -> {
+        ToIntFunction<String> proportionalFont = s -> {
             int width = 0;
             for (int i = 0; i < s.length(); i++) {
                 char c = s.charAt(i);

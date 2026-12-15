@@ -6,6 +6,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -162,7 +163,7 @@ final class VclodEventQueue {
             long totalBytesWritten, long totalBytesGenerated, long totalDiskWrites, int droppedTail) {
         try {
             Files.createDirectories(baseCacheDir);
-            String json = String.format(java.util.Locale.ROOT,
+            String json = String.format(Locale.ROOT,
                     "{\"pid\":%d,\"exitFlushMs\":%.3f,\"writtenBytes\":%d,\"generatedBytes\":%d,\"diskWrites\":%d,\"droppedTail\":%d}\n",
                     pid, elapsedMs, totalBytesWritten, totalBytesGenerated, totalDiskWrites, droppedTail);
             Path target = baseCacheDir.resolve("last_close_metrics.json");

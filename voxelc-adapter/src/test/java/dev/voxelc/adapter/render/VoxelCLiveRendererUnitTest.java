@@ -12,6 +12,7 @@ import dev.voxelc.api.GpuDiagnosticsReader;
 import dev.voxelc.api.TelemetrySink;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -53,11 +55,11 @@ final class VoxelCLiveRendererUnitTest {
 
     @Test
     void buildComputeCompileMacrosForwardsAllAdaptiveParameters() {
-        dev.voxelc.api.HardwareSnapshot hw = new dev.voxelc.api.HardwareSnapshot(
+        HardwareSnapshot hw = new HardwareSnapshot(
                 "NVIDIA GeForce GTX 1070", 0x10DE, "IMR_DESKTOP", "1.3.0",
                 15, 32, 49152, 8L << 30, true, false, true, true,
                 24, 12, 512, 12, 8);
-        java.util.Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, true);
+        Map<String, String> macros = ShaderPipelineManager.buildComputeCompileMacros(hw, true);
         assertEquals("12", macros.get("RASTER_BATCH_SIZE"));
         assertEquals("8", macros.get("TRANSLUCENT_BATCH_SIZE"));
         assertEquals("512", macros.get("CUTOUT_COMPACT_CAP"));
@@ -74,11 +76,11 @@ final class VoxelCLiveRendererUnitTest {
         assertFalse(macros.containsKey("ENABLE_CUTOUT_ALPHA_MASK"),
                 "ENABLE_CUTOUT_ALPHA_MASK must travel via Tier B SpecializationConstants");
 
-        dev.voxelc.api.HardwareSnapshot mobile = new dev.voxelc.api.HardwareSnapshot(
+        HardwareSnapshot mobile = new HardwareSnapshot(
                 "Mali-G78", 0x13B5, "TBDR_MOBILE", "1.2.0",
                 14, 16, 32768, 4L << 30, true, false, true, false,
                 16, 8, 256, 8, 4);
-        java.util.Map<String, String> mobileMacros = ShaderPipelineManager.buildComputeCompileMacros(mobile, false);
+        Map<String, String> mobileMacros = ShaderPipelineManager.buildComputeCompileMacros(mobile, false);
         assertEquals("256", mobileMacros.get("CUTOUT_COMPACT_CAP"));
         assertFalse(mobileMacros.containsKey("USE_SHARED_INT64_ATOMICS"));
     }

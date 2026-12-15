@@ -10,6 +10,7 @@ import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -131,7 +132,7 @@ final class WaterloggedLeafAndReloadDagT0Test {
             int assetsReloadIdx = -1;
             long prevGen = runtime.resourcePackAssets().reloadGeneration();
 
-            Map<ClientLifecycleParticipant, Object> prepared = new java.util.IdentityHashMap<>();
+            Map<ClientLifecycleParticipant, Object> prepared = new IdentityHashMap<>();
             for (int i = 0; i < participants.size(); i++) {
                 Object payload = participants.get(i).prepareResourceReload(null);
                 if (payload instanceof TierATextureCoordinator.PreparedReload) {

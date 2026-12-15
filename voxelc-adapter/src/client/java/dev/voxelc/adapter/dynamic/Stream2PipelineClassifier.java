@@ -24,6 +24,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.ShaderDefines;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
 import net.minecraft.client.renderer.feature.FlameFeatureRenderer;
 import net.minecraft.client.renderer.feature.ShadowFeatureRenderer;
@@ -194,7 +196,7 @@ public final class Stream2PipelineClassifier {
             return null;
         }
 
-        net.minecraft.client.renderer.ShaderDefines defines = pipeline.getShaderDefines();
+        ShaderDefines defines = pipeline.getShaderDefines();
         Set<String> defineFlags = defines != null ? defines.flags() : Set.of();
         Map<String, String> defineValues = defines != null ? defines.values() : Map.of();
         if (defineFlags.contains("DISSOLVE")
@@ -233,7 +235,7 @@ public final class Stream2PipelineClassifier {
                 || defineValues.containsKey("EMISSIVE");
         boolean hasNormalAttribute = vertexFormats.getFirst().contains(DefaultVertexFormat.NORMAL_SEMANTIC_NAME);
         boolean hasLightingBindGroup = pipeline.getBindGroupLayouts()
-                .contains(net.minecraft.client.renderer.BindGroupLayouts.LIGHTING);
+                .contains(BindGroupLayouts.LIGHTING);
         boolean disableDirShade = shouldDisableDirectionalShading(
                 emissive, defineFlags, hasNormalAttribute, hasLightingBindGroup);
         DepthStencilState depthState = pipeline.getDepthStencilState();

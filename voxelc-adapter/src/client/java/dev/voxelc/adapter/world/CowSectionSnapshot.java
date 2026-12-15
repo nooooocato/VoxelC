@@ -51,7 +51,6 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private static final DataLayer FULL_SKY_LIGHT = new DataLayer(15);
     private static final byte[] EMPTY_LIGHT_HALO = new byte[VoxelSectionSnapshot.HALO_VOLUME];
-    private static final int NEIGHBOR_COUNT = 27; // 3x3x3
     private static final int BORDER_HALO_VOLUME = 1736; // 18^3 - 16^3
     private static final int DEFAULT_BIOME_BLEND_RADIUS = 2;
     private static final int MAX_POOLED_BUFFERS = 256;
@@ -567,7 +566,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
             if (!src.maybeHas(s -> s != first)) {
                 int base = dx != 0 ? (dx < 0 ? 0 : 256)
                         : (dy != 0 ? (dy < 0 ? 512 : 768) : (dz < 0 ? 1024 : 1280));
-                java.util.Arrays.fill(dst, base, base + 256, first);
+                Arrays.fill(dst, base, base + 256, first);
                 return;
             }
             if (dx != 0) {
@@ -717,7 +716,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 int yBase = (ly + 1) * VoxelSectionSnapshot.HALO_SLICE;
                 for (int lz = lz0; lz <= lz1; lz++) {
                     int rowBase = yBase + (lz + 1) * VoxelSectionSnapshot.HALO_DIM;
-                    java.util.Arrays.fill(outHalo, rowBase + lx0 + 1, rowBase + lx1 + 2, val);
+                    Arrays.fill(outHalo, rowBase + lx0 + 1, rowBase + lx1 + 2, val);
                 }
             }
             return;
@@ -889,7 +888,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                     int dstY = (y + 1) * dY;
                     for (int z = 0; z < 16; z++) {
                         int row = dstY + (z + 1) * dZ + 1;
-                        java.util.Arrays.fill(outHalo5832, row, row + 16, firstId);
+                        Arrays.fill(outHalo5832, row, row + 16, firstId);
                     }
                 }
             } else {
@@ -908,7 +907,7 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 int dstY = (y + 1) * dY;
                 for (int z = 0; z < 16; z++) {
                     int row = dstY + (z + 1) * dZ + 1;
-                    java.util.Arrays.fill(outHalo5832, row, row + 16, 0);
+                    Arrays.fill(outHalo5832, row, row + 16, 0);
                 }
             }
         }
@@ -956,13 +955,13 @@ public final class CowSectionSnapshot implements BlockAndTintGetter, VoxelSectio
                 outHalo5832[row] = 0;
                 outHalo5832[row + 17] = 0;
             }
-            java.util.Arrays.fill(outHalo5832, dstY + 1, dstY + 17, 0);
-            java.util.Arrays.fill(outHalo5832, dstY + 17 * dZ + 1, dstY + 17 * dZ + 17, 0);
+            Arrays.fill(outHalo5832, dstY + 1, dstY + 17, 0);
+            Arrays.fill(outHalo5832, dstY + 17 * dZ + 1, dstY + 17 * dZ + 17, 0);
         }
         for (int z = 0; z < 16; z++) {
             int dstRow = (z + 1) * dZ + 1;
-            java.util.Arrays.fill(outHalo5832, dstRow, dstRow + 16, 0);
-            java.util.Arrays.fill(outHalo5832, 17 * dY + dstRow, 17 * dY + dstRow + 16, 0);
+            Arrays.fill(outHalo5832, dstRow, dstRow + 16, 0);
+            Arrays.fill(outHalo5832, 17 * dY + dstRow, 17 * dY + dstRow + 16, 0);
         }
     }
 

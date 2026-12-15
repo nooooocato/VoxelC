@@ -4,6 +4,7 @@ import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.Stream1SoaBuilder;
 import dev.voxelc.core.meshing.PlanarGreedyMergeKernel;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -187,7 +188,7 @@ final class FluidQuadGreedyMerger {
             soa.clear();
             return stream1;
         }
-        List<GeneralQuadLayout.GeneralQuad> quads = new java.util.ArrayList<>(soa.size());
+        List<GeneralQuadLayout.GeneralQuad> quads = new ArrayList<>(soa.size());
         soa.writeToList(quads);
         soa.clear();
         return Stream1QuadList.of(quads);

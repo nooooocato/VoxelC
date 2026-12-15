@@ -4,12 +4,12 @@ import dev.voxelc.adapter.world.LiveChunkUnloadRescuer;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.layout.QuadData;
 import dev.voxelc.core.lod.VclodCodec;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,7 +21,7 @@ final class VclodLiveFlightCodecAndUnloadRescueTest {
     private static VclodCodec.RegionEntry lod1Entry(int sx, int sy, int sz) {
         int[] quads = {
                 (2 << 20) | (3 << 16) | (3 << 12) | (sx & 7),
-                1 | (3 << dev.voxelc.core.layout.QuadData.POROSITY_AO2_SHIFT)
+                1 | (3 << QuadData.POROSITY_AO2_SHIFT)
         };
         return new VclodCodec.RegionEntry(
                 PackedNodeKey.packLod0(sx, sy, sz), (byte) 1, (short) 0x7FFF, (byte) 0xF0,

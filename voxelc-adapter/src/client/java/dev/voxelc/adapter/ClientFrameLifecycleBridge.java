@@ -3,7 +3,6 @@ package dev.voxelc.adapter;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.List;
 import java.util.function.ToIntFunction;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
@@ -230,7 +229,7 @@ public final class ClientFrameLifecycleBridge {
     }
 
     /** Synchronously resets VoxelC GPU state upon {@code GameRenderer.resetData} or level change. */
-    public static void onClientLevelChanged(net.minecraft.client.multiplayer.ClientLevel level) {
+    public static void onClientLevelChanged(ClientLevel level) {
         VoxelCClientRuntime rt = activeRuntime;
         if (rt != null) {
             rt.onClientLevelChanged(level);

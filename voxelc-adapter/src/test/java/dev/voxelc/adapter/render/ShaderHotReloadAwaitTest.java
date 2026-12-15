@@ -101,7 +101,7 @@ class ShaderHotReloadAwaitTest {
             assertFalse(okReload.isDone(), "Must wait until GpuRenderSession swaps PSO and publishes ISA");
 
             CompiledPipelineBundle swappedBundle = manager.activeBundle();
-            int expectedPasses = dev.voxelc.core.vulkan.compute.ComputePassId.PASS_COUNT;
+            int expectedPasses = ComputePassId.PASS_COUNT;
             manager.notifyGpuPipelineSwapped(swappedBundle, expectedPasses);
             ShaderReloadOutcome okOutcome = okReload.get(1, TimeUnit.SECONDS);
             assertTrue(okOutcome.ok());

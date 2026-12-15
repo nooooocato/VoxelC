@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.backend;
 
+import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.layout.FrameFlagBit;
 import dev.voxelc.core.layout.FrameUniformsLayout;
@@ -7,6 +8,7 @@ import dev.voxelc.testutil.AllocationAssertions;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -171,9 +173,9 @@ class RenderpearlCameraExtractorTest {
         assertEquals(origM00, revZ.m00(), 1e-6f);
         assertEquals(origM11, revZ.m11(), 1e-6f);
 
-        org.joml.Vector4f nearPt = new org.joml.Vector4f(0.0f, 0.0f, -0.05f, 1.0f).mul(revZ);
-        org.joml.Vector4f oldFarPt = new org.joml.Vector4f(0.0f, 0.0f, -1024.0f, 1.0f).mul(revZ);
-        org.joml.Vector4f newFarPt = new org.joml.Vector4f(0.0f, 0.0f, -4096.0f, 1.0f).mul(revZ);
+        Vector4f nearPt = new Vector4f(0.0f, 0.0f, -0.05f, 1.0f).mul(revZ);
+        Vector4f oldFarPt = new Vector4f(0.0f, 0.0f, -1024.0f, 1.0f).mul(revZ);
+        Vector4f newFarPt = new Vector4f(0.0f, 0.0f, -4096.0f, 1.0f).mul(revZ);
         assertEquals(1.0f, nearPt.z / nearPt.w, 1e-5f, "Reversed-Z near plane (0.05m) must still map to NDC z = 1.0");
         assertTrue((oldFarPt.z / oldFarPt.w) > 0.0f, "2048m/1024m horizon beyond Vanilla RD=16 must no longer clip");
         assertEquals(0.0f, newFarPt.z / newFarPt.w, 1e-5f, "Extended 4096m far plane must map to NDC z = 0.0");
@@ -193,8 +195,8 @@ class RenderpearlCameraExtractorTest {
                 0.5f, 0.6f, 0.7f, 1.0f, 16.0f, 192.0f, 128.0f, 224.0f, 256.0f, 384.0f, 256.0f,
                 0.0f, 0.0f, -1.0f, id, 1.0f, false);
         ConfigTable config = ConfigTable.defaults();
-        config.setInt(dev.voxelc.api.ConfigKey.MAX_FRUSTUM_DISTANCE, 128, dev.voxelc.api.ConfigKey.LAYER_SOLVER);
-        config.setInt(dev.voxelc.api.ConfigKey.HORIZON_MAX_DISTANCE, 1024, dev.voxelc.api.ConfigKey.LAYER_SESSION);
+        config.setInt(ConfigKey.MAX_FRUSTUM_DISTANCE, 128, ConfigKey.LAYER_SOLVER);
+        config.setInt(ConfigKey.HORIZON_MAX_DISTANCE, 1024, ConfigKey.LAYER_SESSION);
 
         ByteBuffer dst = ByteBuffer.allocateDirect(FrameUniformsLayout.BYTE_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         RenderpearlCameraExtractor.writeWorldFrameUniforms(

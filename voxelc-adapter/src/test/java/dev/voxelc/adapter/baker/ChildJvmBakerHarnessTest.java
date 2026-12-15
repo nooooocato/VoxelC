@@ -1,7 +1,9 @@
 package dev.voxelc.adapter.baker;
 
+import dev.voxelc.adapter.VoxelCClientRuntime;
 import dev.voxelc.adapter.storage.VclodInboxAdopter;
 import dev.voxelc.adapter.storage.VclodPyramidDiskStore;
+import dev.voxelc.adapter.storage.VclodRegionDiskCache;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.lod.BakeDictionaryCodec;
 import dev.voxelc.core.lod.MacroCard16;
@@ -17,11 +19,14 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -222,7 +227,7 @@ final class ChildJvmBakerHarnessTest {
                 workDir.resolve("p.json"), workDir.resolve("c.txt"), workDir.resolve("x.flag"),
                 999_999_991L);
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-        assertTrue(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS),
+        assertTrue(p.waitFor(10, TimeUnit.SECONDS),
                 "Child JVM with dead parent PID must exit promptly via watchdog");
         assertTrue(p.exitValue() == 2 || p.exitValue() == 0,
                 "Expected clean or watchdog exit code, got " + p.exitValue());
@@ -239,8 +244,8 @@ final class ChildJvmBakerHarnessTest {
         String rawScope = "sp_my_world__minecraft:overworld";
 
         // 1. Pre-bake into the exact canonical scope directory while world is NOT loaded (SelectWorldScreen flow).
-        try (dev.voxelc.adapter.storage.VclodRegionDiskCache scopeHelper =
-                     new dev.voxelc.adapter.storage.VclodRegionDiskCache(cacheRoot)) {
+        try (VclodRegionDiskCache scopeHelper =
+                     new VclodRegionDiskCache(cacheRoot)) {
             Path scopeDir = scopeHelper.scopeCacheDir(rawScope);
             Path inboxDir = scopeDir.resolve("inbox");
             Path workDir = scopeDir.resolve("baker_state");
@@ -260,8 +265,8 @@ final class ChildJvmBakerHarnessTest {
         }
 
         // 2. Open a completely cold VclodRegionDiskCache (ZERO v3 .vclod files, ZERO dirty live regions).
-        try (dev.voxelc.adapter.storage.VclodRegionDiskCache coldCache =
-                     new dev.voxelc.adapter.storage.VclodRegionDiskCache(cacheRoot)) {
+        try (VclodRegionDiskCache coldCache =
+                     new VclodRegionDiskCache(cacheRoot)) {
             coldCache.setMaterialPaletteAdapter(
                     packHash,
                     VclodCodec.IDENTITY_KEY_LOOKUP,
@@ -294,10 +299,10 @@ final class ChildJvmBakerHarnessTest {
             assertTrue(coldCache.isRegionLoadedInRam(4, 0));
             assertTrue(coldCache.hasLoadedColumnData(34, 3),
                     "Cold pre-baked chunk column (34, 3) must populate RAM from pyramid_v5");
-            List<VclodCodec.RegionEntry> entries = new java.util.ArrayList<>();
+            List<VclodCodec.RegionEntry> entries = new ArrayList<>();
             int count = coldCache.collectLoadedColumnBestLodEntries(34, 3, (byte) 1, 4, entries);
             assertTrue(count > 0, "Horizon streamer must receive non-empty pre-baked entries");
-            assertTrue(entries.get(0).packedVoxelQuads().length >= 2,
+            assertTrue(entries.getFirst().packedVoxelQuads().length >= 2,
                     "Pre-baked entry must carry real Stream-0 voxel quads");
             assertTrue(coldCache.pyramidStore().hasPage(1, 4, 0),
                     "Headless baker & inbox adopter must key LOD 1 per 128 m (1, rx=4, rz=0) quadrant");
@@ -318,11 +323,11 @@ final class ChildJvmBakerHarnessTest {
         Files.createDirectories(modernEnd);
 
         assertEquals(modernOw.toAbsolutePath().normalize(),
-                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "overworld"));
+                VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "overworld"));
         assertEquals(modernNether.toAbsolutePath().normalize(),
-                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "the_nether"));
+                VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "the_nether"));
         assertEquals(modernEnd.toAbsolutePath().normalize(),
-                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "the_end"));
+                VoxelCClientRuntime.resolveDimensionRegionDir(modernWorld, "minecraft", "the_end"));
 
         // Legacy pre-26.x layout fallback.
         Path legacyWorld = tempDir.resolve("legacy_world");
@@ -334,11 +339,11 @@ final class ChildJvmBakerHarnessTest {
         Files.createDirectories(legacyEnd);
 
         assertEquals(legacyOw.toAbsolutePath().normalize(),
-                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "overworld"));
+                VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "overworld"));
         assertEquals(legacyNether.toAbsolutePath().normalize(),
-                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_nether"));
+                VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_nether"));
         assertEquals(legacyEnd.toAbsolutePath().normalize(),
-                dev.voxelc.adapter.VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_end"));
+                VoxelCClientRuntime.resolveDimensionRegionDir(legacyWorld, "minecraft", "the_end"));
     }
 
     @Test
@@ -382,11 +387,11 @@ final class ChildJvmBakerHarnessTest {
         Files.createDirectories(bakerDir);
         Path staleJar = Files.writeString(bakerDir.resolve("old-00000000.jar"), "stale");
         Path modJar = tempDir.resolve("mod-evil.jar");
-        try (java.util.jar.JarOutputStream jos = new java.util.jar.JarOutputStream(Files.newOutputStream(modJar))) {
-            jos.putNextEntry(new java.util.jar.JarEntry("META-INF/jars/..\\escape.jar"));
+        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(modJar))) {
+            jos.putNextEntry(new JarEntry("META-INF/jars/..\\escape.jar"));
             jos.write("bad".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
-            jos.putNextEntry(new java.util.jar.JarEntry("META-INF/jars/voxelc-core-test.jar"));
+            jos.putNextEntry(new JarEntry("META-INF/jars/voxelc-core-test.jar"));
             jos.write("ok".getBytes(StandardCharsets.UTF_8));
             jos.closeEntry();
         }
@@ -398,7 +403,7 @@ final class ChildJvmBakerHarnessTest {
 
     private static void writeMinimalLevelDat(
             Path levelDat, boolean withPlayer, double px, double pz, int spawnX, int spawnZ) throws IOException {
-        try (var gz = new java.util.zip.GZIPOutputStream(Files.newOutputStream(levelDat));
+        try (var gz = new GZIPOutputStream(Files.newOutputStream(levelDat));
              var out = new DataOutputStream(gz)) {
             out.writeByte(10); out.writeUTF(""); // root compound
             out.writeByte(10); out.writeUTF("Data");

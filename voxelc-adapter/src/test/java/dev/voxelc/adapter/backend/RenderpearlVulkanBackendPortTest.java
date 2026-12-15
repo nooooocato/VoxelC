@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.backend;
 
 import dev.voxelc.adapter.backend.vulkan.RenderpearlVulkanBackendPort;
+import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.testutil.HardwareProbeFixtures;
@@ -132,7 +133,7 @@ class RenderpearlVulkanBackendPortTest {
         assertEquals(CapabilityEvaluator.BackendStatus.ACTIVE, res.decision().status());
         assertTrue(res.decision().samplerFilterMinmax());
         assertFalse(res.decision().fastHalf());
-        assertEquals(dev.voxelc.core.hardware.BackendProfile.IMR_SSBO_MINMAX, res.decision().backendProfile());
+        assertEquals(BackendProfile.IMR_SSBO_MINMAX, res.decision().backendProfile());
         assertEquals("IMR_DISCRETE", res.hardwareSnapshot().architectureTier());
         assertEquals(8, res.hardwareSnapshot().translucentBatchSize());
         assertEquals(1, res.maxSamplerAnisotropy(),

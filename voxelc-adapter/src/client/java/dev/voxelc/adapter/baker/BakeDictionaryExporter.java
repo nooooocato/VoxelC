@@ -3,6 +3,7 @@ package dev.voxelc.adapter.baker;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.core.layout.GeneralQuadLayout;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.BakeDictionaryCodec;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.VclodCodec;
@@ -104,8 +105,8 @@ public final class BakeDictionaryExporter {
                     faceMat6[d] = internMaterial(materials, runtimeMat, matKeys, matIndex);
                 }
                 int faceTintMask6 = descriptors != null ? descriptors.faceTintMask6(sid) : 0;
-                int topMat = faceMat6[dev.voxelc.core.layout.QuadDirection.UP.dir()];
-                int sideMat = faceMat6[dev.voxelc.core.layout.QuadDirection.EAST.dir()];
+                int topMat = faceMat6[QuadDirection.UP.dir()];
+                int sideMat = faceMat6[QuadDirection.EAST.dir()];
                 int ovlMat = internMaterial(materials, descriptors != null ? descriptors.overlayMaterialId(sid) : 0,
                         matKeys, matIndex);
                 int proxyArgb = descriptors != null ? descriptors.proxyArgb(sid) : 0xFFFFFFFF;

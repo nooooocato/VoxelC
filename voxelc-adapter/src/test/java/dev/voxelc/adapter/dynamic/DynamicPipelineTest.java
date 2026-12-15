@@ -7,10 +7,13 @@ import dev.voxelc.core.material.BindlessTextureRegistry;
 import dev.voxelc.testutil.FakeDynamicQuadRingBackend;
 import dev.voxelc.testutil.RecordingBindlessBackend;
 import dev.voxelc.testutil.RecordingSubmitNodeCollector;
+import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -196,7 +199,7 @@ final class DynamicPipelineTest {
             assertTrue(session.beginFirstPersonHand(sync, 11L, true, true));
             assertTrue(session.isCaptureActive());
             assertFalse(session.captureParticles(
-                    List.of(new net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer.Submit(
+                    List.of(new QuadParticleFeatureRenderer.Submit(
                             null, false))));
             Stream2ConsumerPool.HandCaptureRange handRange = session.finishHandAndUpload();
             assertEquals(new Stream2ConsumerPool.HandCaptureRange(1, 0), handRange);
@@ -209,7 +212,7 @@ final class DynamicPipelineTest {
     @Test
     void dynamicVertexConsumerAveragesPerVertexColorAndLightInsteadOfLockingToVertexZero() {
         DynamicQuadRingBuffer ring = new DynamicQuadRingBuffer((_, _, _) -> { }, 16);
-        java.util.List<GeneralQuadLayout.GeneralQuad> emitted = new java.util.ArrayList<>();
+        List<GeneralQuadLayout.GeneralQuad> emitted = new ArrayList<>();
         DynamicVertexConsumer consumer = new DynamicVertexConsumer(ring, emitted::add, null);
         consumer.configureBatch(
                 GeneralQuadLayout.LAYER_OPAQUE,
@@ -240,16 +243,16 @@ final class DynamicPipelineTest {
     void directionalShadingFollowsVanillaRenderPipelineLightingContract() {
         // core/entity (NORMAL + BindGroupLayouts.LIGHTING, no NO_CARDINAL_LIGHTING) -> entity dual light enabled
         assertFalse(Stream2PipelineClassifier.shouldDisableDirectionalShading(
-                false, java.util.Set.of("PER_FACE_LIGHTING"), true, true));
+                false, Set.of("PER_FACE_LIGHTING"), true, true));
         // core/block moving blocks (no NORMAL, no LIGHTING UBO; ModelBlockRenderer bakes cardinal shade) -> disabled
         assertTrue(Stream2PipelineClassifier.shouldDisableDirectionalShading(
-                false, java.util.Set.of(), false, false));
+                false, Set.of(), false, false));
         // core/entity with NO_CARDINAL_LIGHTING -> disabled
         assertTrue(Stream2PipelineClassifier.shouldDisableDirectionalShading(
-                false, java.util.Set.of("NO_CARDINAL_LIGHTING"), true, true));
+                false, Set.of("NO_CARDINAL_LIGHTING"), true, true));
         // Emissive pipelines -> disabled
         assertTrue(Stream2PipelineClassifier.shouldDisableDirectionalShading(
-                true, java.util.Set.of(), true, true));
+                true, Set.of(), true, true));
     }
 
     @Test

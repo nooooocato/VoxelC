@@ -3,10 +3,12 @@ package dev.voxelc.adapter.lod;
 import dev.voxelc.adapter.world.BlockStateDescriptorBaker;
 import dev.voxelc.adapter.world.CowSectionStreamDriver;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
+import dev.voxelc.api.contract.PackedTextureHandle;
 import dev.voxelc.core.lod.MacroCard16;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.world.BlockStateDescriptorTable;
 import dev.voxelc.core.world.BlockStateFlagBit;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Block;
@@ -81,7 +83,7 @@ final class FenceAntiShimmerPhysicsTest {
     @Test
     void blockStateDescriptorBakerWiresWoodenFenceFlagAndFenceLod1MaterialKey() {
         ResourcePackAssetContext assets = ResourcePackAssetContext.createDefault();
-        java.util.concurrent.atomic.AtomicInteger synthCount = new java.util.concurrent.atomic.AtomicInteger();
+        AtomicInteger synthCount = new AtomicInteger();
         assets.blockMaterials().setSyntheticSpriteIngestionListener((key, srcSprite, fallbackArgb, w, h, rgba, matId, vars) -> {
             if (key.endsWith(MacroCard16.FENCE_LOD1_SUFFIX) && w == 16 && h == 16 && rgba.length == 1024) {
                 synthCount.incrementAndGet();
@@ -110,8 +112,8 @@ final class FenceAntiShimmerPhysicsTest {
         var entry = assets.blockMaterials().entry(sideMatId);
         assets.blockMaterials().upgradeMaterialToTierA(
                 sideMatId, new int[]{entry.variantOffset()},
-                dev.voxelc.api.contract.PackedTextureHandle.tierA(0, 1),
-                dev.voxelc.api.contract.PackedTextureHandle.alphaNone(), 0, 0);
+                PackedTextureHandle.tierA(0, 1),
+                PackedTextureHandle.alphaNone(), 0, 0);
         assertEquals(epochBefore + 1, assets.blockMaterials().tierAPromotionEpoch(),
                 "Promoting Tier-B material to Tier-A must increment tierAPromotionEpoch");
         float[] uv4 = new float[4];

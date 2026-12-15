@@ -1,8 +1,10 @@
 package dev.voxelc.adapter.baker;
 
 import dev.voxelc.core.lod.BakeDictionaryCodec;
+import dev.voxelc.core.lod.HorizonBeaconStream2Emitter;
 import dev.voxelc.core.lod.McaPureJdkDecoder;
 import dev.voxelc.core.lod.PyramidPageRecord;
+import dev.voxelc.core.lod.ThinShellStructureDetector;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodInboxBatchCodec;
 import dev.voxelc.core.lod.VclodQuadrantFraming;
@@ -32,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import net.jpountz.lz4.LZ4Compressor;
@@ -201,7 +204,7 @@ public final class HeadlessMcaBakerMain {
         AtomicInteger skippedLegacy = new AtomicInteger();
         AtomicInteger skippedCorrupt = new AtomicInteger();
         AtomicInteger writtenInbox = new AtomicInteger();
-        java.util.concurrent.atomic.AtomicLong fine1mBytesUsed = new java.util.concurrent.atomic.AtomicLong();
+        AtomicLong fine1mBytesUsed = new AtomicLong();
         Object ioLock = new Object();
 
         BakeProgressSnapshot init = new BakeProgressSnapshot(
@@ -267,7 +270,7 @@ public final class HeadlessMcaBakerMain {
 
     /** Returns {@code true} iff chunk Chebyshev distance is within {@code R_bake_1m <= 48c} ({@code 768 m}). */
     public static boolean isFine1mAllowedAtRadiusChunks(int chebChunks) {
-        return chebChunks <= dev.voxelc.core.lod.ThinShellStructureDetector.BAKE_FINE_1M_RADIUS_CHUNKS;
+        return chebChunks <= ThinShellStructureDetector.BAKE_FINE_1M_RADIUS_CHUNKS;
     }
 
     private static void processSingleRegion(
@@ -286,7 +289,7 @@ public final class HeadlessMcaBakerMain {
             AtomicInteger skippedLegacy,
             AtomicInteger skippedCorrupt,
             AtomicInteger writtenInbox,
-            java.util.concurrent.atomic.AtomicLong fine1mBytesUsed) throws IOException {
+            AtomicLong fine1mBytesUsed) throws IOException {
         if (isCancelled(cancelled)) {
             return;
         }
@@ -300,7 +303,7 @@ public final class HeadlessMcaBakerMain {
         McaPureJdkDecoder.Fine1mChunkPredicate fine1mPred = (cx, cz) -> {
             int cheb = Math.max(Math.abs(cx - cfg.centerChunkX()), Math.abs(cz - cfg.centerChunkZ()));
             return isFine1mAllowedAtRadiusChunks(cheb)
-                    && fine1mBytesUsed.get() < dev.voxelc.core.lod.ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES;
+                    && fine1mBytesUsed.get() < ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES;
         };
         McaPureJdkDecoder.RegionBakeResult res = McaPureJdkDecoder.decodeRegionToLod1Pages(
                 ref.regionX(), ref.regionZ(), mcaBytes, dict, cfg.hasSkyLight(),
@@ -343,7 +346,7 @@ public final class HeadlessMcaBakerMain {
             int geometryEpoch,
             int centerCx,
             int centerCz,
-            java.util.concurrent.atomic.AtomicLong fine1mBytesUsed) {
+            AtomicLong fine1mBytesUsed) {
         List<VclodInboxBatchCodec.EncodedPageRecord> out = new ArrayList<>();
         VclodCodec.MaterialKeyLookup keyLookup = dict.toMaterialKeyLookup();
         VclodCodec.ReusableByteBuffer rawBuf = new VclodCodec.ReusableByteBuffer(65_536);
@@ -363,7 +366,7 @@ public final class HeadlessMcaBakerMain {
             }
             List<VclodV5Codec.PageBeacon> rawPageBeacons = res.lod1BeaconsByPageKey().get(pageKey);
             List<VclodV5Codec.PageBeacon> pageBeacons = (rawPageBeacons != null && !rawPageBeacons.isEmpty())
-                    ? dev.voxelc.core.lod.HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(
+                    ? HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(
                             rawPageBeacons, VclodV5Codec.MAX_PAGE_BEACONS)
                     : List.of();
             List<VclodV5Codec.PageNodeEntry>[] byQuad = VclodQuadrantFraming.splitPageNodesByQuadrant(currentNodes);
@@ -380,7 +383,7 @@ public final class HeadlessMcaBakerMain {
                     List<VclodV5Codec.PageNodeEntry> pageNodes = byQuad[q];
                     boolean hasFine = pageNodes.stream().anyMatch(VclodV5Codec.PageNodeEntry::fine1m);
                     if (hasFine && fine1mBytesUsed.get()
-                            >= dev.voxelc.core.lod.ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES) {
+                            >= ThinShellStructureDetector.MAX_FINE_1M_DISK_BYTES) {
                         List<VclodV5Codec.PageNodeEntry> downgraded = new ArrayList<>(pageNodes.size());
                         for (VclodV5Codec.PageNodeEntry n : pageNodes) {
                             downgraded.add(n.fine1m() ? VclodV5Codec.foldSingleFine1mPageNodeTo2m(n) : n);

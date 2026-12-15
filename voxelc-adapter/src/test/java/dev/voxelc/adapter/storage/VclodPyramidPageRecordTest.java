@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.storage;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.lod.VclodV5Codec;
@@ -151,7 +152,7 @@ final class VclodPyramidPageRecordTest {
                     "VclodPyramidPageFlusher & VclodPyramidPageDecoder must round-trip real octantFullOpaque8");
 
             // Demolish secDemolish via canonical tombstone and flush.
-            reopened.putEntry(dev.voxelc.core.lod.CanonicalColumnSectionCarrier.tombstoneRegionEntry(secDemolish), 20L);
+            reopened.putEntry(CanonicalColumnSectionCarrier.tombstoneRegionEntry(secDemolish), 20L);
             reopened.flushAllSync();
         }
 
@@ -163,7 +164,7 @@ final class VclodPyramidPageRecordTest {
 
             // Demolish final remaining section on page -> empty persisted page cleared cleanly.
             afterDemolish.putEntry(
-                    dev.voxelc.core.lod.CanonicalColumnSectionCarrier.tombstoneRegionEntry(secKeep), 30L);
+                    CanonicalColumnSectionCarrier.tombstoneRegionEntry(secKeep), 30L);
             afterDemolish.flushAllSync();
         }
 

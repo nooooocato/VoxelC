@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.lod.CompiledLodPolicyTable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -154,7 +155,7 @@ final class GsonConfigStoreTest {
         String corrupt = "{ bad policy json";
         Files.writeString(policyPath, corrupt, StandardCharsets.UTF_8);
         var fallback = GsonConfigStore.loadLodPolicy(policyPath, 12, false);
-        assertEquals(dev.voxelc.core.lod.CompiledLodPolicyTable.DEFAULT_SOLIDIFY_DIST_METERS,
+        assertEquals(CompiledLodPolicyTable.DEFAULT_SOLIDIFY_DIST_METERS,
                 fallback.table().solidifyDistMeters());
         assertTrue(Files.isRegularFile(policyPath.resolveSibling("lod_policy.json.bak")));
     }

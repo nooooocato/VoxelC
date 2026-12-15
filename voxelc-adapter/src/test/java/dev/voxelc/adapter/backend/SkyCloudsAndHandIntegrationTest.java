@@ -3,6 +3,7 @@ package dev.voxelc.adapter.backend;
 import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.adapter.render.VoxelCRegistrySync;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.core.layout.FrameUniformsLayout;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.ShadingUniformsLayout;
@@ -159,7 +160,7 @@ final class SkyCloudsAndHandIntegrationTest {
         record UploadCall(int slot, int byteOffset, int byteLength) {
         }
         List<UploadCall> calls = new ArrayList<>();
-        VoxelCRegistrySync sync = new VoxelCRegistrySync(new dev.voxelc.core.arena.DynamicQuadRingBuffer.DynamicQuadRingBackend() {
+        VoxelCRegistrySync sync = new VoxelCRegistrySync(new DynamicQuadRingBuffer.DynamicQuadRingBackend() {
             @Override
             public void uploadSlot(int ringSlot, ByteBuffer src, int byteLength) {
                 calls.add(new UploadCall(ringSlot, 0, byteLength));
@@ -191,8 +192,8 @@ final class SkyCloudsAndHandIntegrationTest {
         assertFalse(sync.dynamicCollectionController().shouldIntercept(DynamicCategory.FIRST_PERSON_HAND));
 
         assertEquals(2, calls.size());
-        assertEquals(0, calls.get(0).byteOffset());
-        assertEquals(2 * GeneralQuadLayout.BYTE_SIZE, calls.get(0).byteLength());
+        assertEquals(0, calls.getFirst().byteOffset());
+        assertEquals(2 * GeneralQuadLayout.BYTE_SIZE, calls.getFirst().byteLength());
         assertEquals(2 * GeneralQuadLayout.BYTE_SIZE, calls.get(1).byteOffset());
         assertEquals(GeneralQuadLayout.BYTE_SIZE, calls.get(1).byteLength());
     }

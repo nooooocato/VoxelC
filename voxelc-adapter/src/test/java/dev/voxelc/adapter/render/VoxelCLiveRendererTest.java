@@ -4,14 +4,15 @@ import dev.voxelc.adapter.TestHostPorts;
 import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.hud.CompactF3HudFormatter;
 import dev.voxelc.adapter.world.TerrainCoordinator;
+import dev.voxelc.api.ConfigKey;
+import dev.voxelc.api.ConfigTable;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.DiagnosticsSpi;
+import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.compiler.api.CompileRequest;
 import dev.voxelc.compiler.api.CompiledArtifact;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.compiler.api.ShaderTarget;
-import dev.voxelc.api.ConfigKey;
-import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.BackendConfigGenerator;
 import dev.voxelc.core.hardware.BackendProfile;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
@@ -118,7 +119,7 @@ final class VoxelCLiveRendererTest {
 
     @Test
     void compileAllShadersAttachesBackendProfileOverlayAndSpecializationConstants() {
-        dev.voxelc.api.HardwareSnapshot snapshot = new dev.voxelc.api.HardwareSnapshot(
+        HardwareSnapshot snapshot = new HardwareSnapshot(
                 "Mali-G715", 0x13B5, "TBDR", "1.3.0",
                 16, 16, 32768, 0L,
                 true, false, true, false,

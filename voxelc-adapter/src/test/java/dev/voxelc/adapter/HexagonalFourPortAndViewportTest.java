@@ -6,6 +6,7 @@ import dev.voxelc.adapter.control.VoxelCControlController;
 import dev.voxelc.adapter.dynamic.DynamicCategory;
 import dev.voxelc.adapter.dynamic.DynamicCollectionController;
 import dev.voxelc.adapter.render.ClientFramePipeline;
+import dev.voxelc.adapter.render.ShaderPipelineManager;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.host.HostClientPort;
@@ -14,6 +15,7 @@ import dev.voxelc.core.arena.DynamicQuadRingBuffer;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.vulkan.runtime.VulkanHostGraphicsPort;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.util.List;
@@ -117,7 +119,7 @@ final class HexagonalFourPortAndViewportTest {
                     }
 
                     @Override
-                    public Optional<dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
+                    public Optional<VulkanPhysicalDeviceInfo> probeVulkanPhysicalDevice(
                             boolean shaderInt64, boolean shaderBufferInt64Atomics,
                             boolean shaderSharedInt64Atomics, boolean bindlessTextures,
                             boolean subgroupSizeControl) {
@@ -165,8 +167,8 @@ final class HexagonalFourPortAndViewportTest {
     }
 
     private static final class ShaderPipelineManagerStateHelper {
-        static dev.voxelc.adapter.render.ShaderPipelineManager.PipelineState uninitialized() {
-            return dev.voxelc.adapter.render.ShaderPipelineManager.PipelineState.UNINITIALIZED;
+        static ShaderPipelineManager.PipelineState uninitialized() {
+            return ShaderPipelineManager.PipelineState.UNINITIALIZED;
         }
     }
 }

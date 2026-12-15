@@ -3,9 +3,12 @@ package dev.voxelc.adapter.control;
 import dev.voxelc.api.DebugViewMode;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.api.HardwareSnapshot;
 import dev.voxelc.api.LodPreset;
+import dev.voxelc.core.hardware.AdaptiveParameterSolver;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.testutil.FakeClientHost;
+import dev.voxelc.testutil.HardwareProbeFixtures;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -161,8 +164,8 @@ class VoxelCControlControllerTest {
         RecordingHooks hooks = new RecordingHooks();
         ConfigTable config = ConfigTable.defaults();
         VoxelCControlController controller = new VoxelCControlController(config, hooks);
-        var solved8Gb = dev.voxelc.core.hardware.AdaptiveParameterSolver.solve(
-                dev.voxelc.testutil.HardwareProbeFixtures.pascal1070());
+        var solved8Gb = AdaptiveParameterSolver.solve(
+                HardwareProbeFixtures.pascal1070());
         assertEquals(128, solved8Gb.maxFrustumDistance());
 
         // Order A: tick syncs RD=16 BEFORE Vulkan probe applies 128-chunk baseline
@@ -178,8 +181,8 @@ class VoxelCControlControllerTest {
         assertEquals(128, config.getInt(ConfigKey.MAX_FRUSTUM_DISTANCE));
 
         // Order C: mobile TBDR (16-chunk baseline) with RD=12 -> stays at 16 (not 128)!
-        var solvedMobile = dev.voxelc.core.hardware.AdaptiveParameterSolver.solve(
-                dev.voxelc.testutil.HardwareProbeFixtures.armMaliTbdr());
+        var solvedMobile = AdaptiveParameterSolver.solve(
+                HardwareProbeFixtures.armMaliTbdr());
         VoxelCControlController mobileCtrl = new VoxelCControlController(ConfigTable.defaults(), hooks);
         mobileCtrl.applyAutoRenderDistance(12);
         mobileCtrl.applyAutoBaseline(solvedMobile);
@@ -207,7 +210,7 @@ class VoxelCControlControllerTest {
         assertEquals(640, config.getInt(ConfigKey.HORIZON_MAX_DISTANCE));
 
         // Hardware-aware VRAM safety cap on preset selection (TBDR / <4 GB caps horizon at 256c)
-        controller.setHardwareSnapshot(new dev.voxelc.api.HardwareSnapshot(
+        controller.setHardwareSnapshot(new HardwareSnapshot(
                 "ARM Mali-G78", 0x13B5, "TBDR", "1.2.0", 16, 16, 32768, 3L << 30,
                 true, false, true, false, false, false, 16, 8, 256, 8, 4));
         int[] vistaBits = new int[ConfigKey.COUNT];

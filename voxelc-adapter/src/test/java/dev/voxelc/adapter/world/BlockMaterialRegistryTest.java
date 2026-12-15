@@ -1,7 +1,13 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.api.contract.PackedTextureHandle;
+import dev.voxelc.core.arena.ArenaPoolBackend;
+import dev.voxelc.core.arena.ArenaPoolId;
 import dev.voxelc.core.layout.MaterialEntryLayout;
+import dev.voxelc.core.layout.MaterialVariantLayout;
+import dev.voxelc.core.material.MaterialTable;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.List;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
@@ -11,6 +17,7 @@ import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -142,7 +149,7 @@ final class BlockMaterialRegistryTest {
         int sideId = registry.registerDirect(
                 MaterialEntryLayout.TINT_GRASS_SIDE,
                 overlayId,
-                java.util.List.of(dev.voxelc.core.material.MaterialTable.WeightedVariantInput.blockAtlas(
+                List.of(MaterialTable.WeightedVariantInput.blockAtlas(
                         0.25f, 0f, 0.5f, 0.25f, 0, 1)));
         assertEquals(2, sideId);
         assertEquals(overlayId, registry.entry(sideId).overlayMatId());
@@ -152,7 +159,7 @@ final class BlockMaterialRegistryTest {
     void freshRegistrySentinelEntryHasTierBBlockAtlasHandle() {
         BlockMaterialRegistry registry = new BlockMaterialRegistry();
         MaterialEntryLayout.MaterialEntry sentinel = registry.entry(0);
-        org.junit.jupiter.api.Assertions.assertNotNull(sentinel);
+        assertNotNull(sentinel);
         assertEquals(PackedTextureHandle.blockAtlas(), sentinel.colorTexHandle(),
                 "Sentinel entry 0 must have Tier B block-atlas handle");
     }
@@ -161,20 +168,20 @@ final class BlockMaterialRegistryTest {
     void registerDirectAndSentinelAssignTierBBlockAtlasHandlesToUploadedVariants() {
         BlockMaterialRegistry registry = new BlockMaterialRegistry();
         int matId = registry.registerDirect(MaterialEntryLayout.TINT_GRASS, 0.1f, 0.2f, 0.3f, 0.4f);
-        java.nio.ByteBuffer[] captured = new java.nio.ByteBuffer[2];
-        registry.uploadTo(new dev.voxelc.core.arena.ArenaPoolBackend() {
+        ByteBuffer[] captured = new ByteBuffer[2];
+        registry.uploadTo(new ArenaPoolBackend() {
             @Override
-            public void allocatePool(dev.voxelc.core.arena.ArenaPoolId pool, long byteSize, int usageFlags) {
+            public void allocatePool(ArenaPoolId pool, long byteSize, int usageFlags) {
             }
 
             @Override
-            public void writePool(dev.voxelc.core.arena.ArenaPoolId pool, long dstByteOffset, java.nio.ByteBuffer data) {
+            public void writePool(ArenaPoolId pool, long dstByteOffset, ByteBuffer data) {
                 byte[] copy = new byte[data.remaining()];
                 data.duplicate().get(copy);
-                java.nio.ByteBuffer wrapped = java.nio.ByteBuffer.wrap(copy).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                if (pool == dev.voxelc.core.arena.ArenaPoolId.MATERIAL_TABLE) {
+                ByteBuffer wrapped = ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN);
+                if (pool == ArenaPoolId.MATERIAL_TABLE) {
                     captured[0] = wrapped;
-                } else if (pool == dev.voxelc.core.arena.ArenaPoolId.MATERIAL_VARIANTS) {
+                } else if (pool == ArenaPoolId.MATERIAL_VARIANTS) {
                     captured[1] = wrapped;
                 }
             }
@@ -183,17 +190,17 @@ final class BlockMaterialRegistryTest {
             public void destroyAll() {
             }
         });
-        org.junit.jupiter.api.Assertions.assertNotNull(captured[0]);
-        org.junit.jupiter.api.Assertions.assertNotNull(captured[1]);
+        assertNotNull(captured[0]);
+        assertNotNull(captured[1]);
         PackedTextureHandle expectedTierB = PackedTextureHandle.blockAtlas();
         for (int id : new int[]{0, matId}) {
             MaterialEntryLayout.MaterialEntry entry = MaterialEntryLayout.readFrom(
                     captured[0], id * MaterialEntryLayout.BYTE_SIZE);
             assertEquals(expectedTierB, entry.colorTexHandle(),
                     "MaterialEntry " + id + " must carry Tier B block-atlas handle");
-            dev.voxelc.core.layout.MaterialVariantLayout.MaterialVariant variant =
-                    dev.voxelc.core.layout.MaterialVariantLayout.readFrom(
-                            captured[1], entry.variantOffset() * dev.voxelc.core.layout.MaterialVariantLayout.BYTE_SIZE);
+            MaterialVariantLayout.MaterialVariant variant =
+                    MaterialVariantLayout.readFrom(
+                            captured[1], entry.variantOffset() * MaterialVariantLayout.BYTE_SIZE);
             assertEquals(expectedTierB, variant.colorTexHandle(),
                     "MaterialVariant for entry " + id + " must carry Tier B block-atlas handle (not unbound Tier A 0)");
         }

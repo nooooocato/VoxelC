@@ -12,6 +12,7 @@ import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.lod.CompiledLodPolicyTable;
 import dev.voxelc.core.lod.LodPolicyCompiler;
+import dev.voxelc.core.lod.Stream1LodConfig;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +21,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import net.minecraft.resources.Identifier;
@@ -208,14 +210,14 @@ public final class GsonConfigStore {
         float holeFillEnd = readFloat(root, "holeFillEndFraction", CompiledLodPolicyTable.DEFAULT_HOLE_FILL_END_FRACTION);
         float shell1Cull = readFloat(root, "shell1CullFraction", CompiledLodPolicyTable.DEFAULT_SHELL1_CULL_FRACTION);
         float solidifyFar = readFloat(root, "solidifyFarMeters", CompiledLodPolicyTable.DEFAULT_SOLIDIFY_FAR_METERS);
-        dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode vineMode =
-                dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING;
+        Stream1LodConfig.VineRetractionMode vineMode =
+                Stream1LodConfig.VineRetractionMode.PHASE4C_MERGE_TILING;
         if (root.has("vineMode") && root.get("vineMode").isJsonPrimitive()) {
-            String rawMode = root.get("vineMode").getAsString().trim().toUpperCase(java.util.Locale.ROOT);
+            String rawMode = root.get("vineMode").getAsString().trim().toUpperCase(Locale.ROOT);
             if ("V2".equals(rawMode) || "V2_WHOLE_STRAND".equals(rawMode) || "WHOLE_STRAND".equals(rawMode)) {
-                vineMode = dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND;
+                vineMode = Stream1LodConfig.VineRetractionMode.V2_WHOLE_STRAND;
             } else if ("V1".equals(rawMode) || "V1_ANCHOR_RETRACT".equals(rawMode) || "ANCHOR_RETRACT".equals(rawMode)) {
-                vineMode = dev.voxelc.core.lod.Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT;
+                vineMode = Stream1LodConfig.VineRetractionMode.V1_ANCHOR_RETRACT;
             }
         }
         int liveMaxRd = readInt(root, "liveLod0MaxRadiusChunks", CompiledLodPolicyTable.DEFAULT_LIVE_LOD0_MAX_RADIUS_CHUNKS);
@@ -240,7 +242,7 @@ public final class GsonConfigStore {
                         : CompiledLodPolicyTable.Representation.INACTIVE.name();
                 CompiledLodPolicyTable.Representation repr;
                 try {
-                    repr = CompiledLodPolicyTable.Representation.valueOf(reprStr.toUpperCase(java.util.Locale.ROOT));
+                    repr = CompiledLodPolicyTable.Representation.valueOf(reprStr.toUpperCase(Locale.ROOT));
                 } catch (IllegalArgumentException ex) {
                     repr = CompiledLodPolicyTable.Representation.INACTIVE;
                 }

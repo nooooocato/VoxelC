@@ -12,6 +12,7 @@ import dev.voxelc.adapter.world.MinecraftSubchunkSource;
 import dev.voxelc.adapter.world.ResourcePackAssetContext;
 import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.api.ConfigTable;
+import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
 import dev.voxelc.core.layout.MaterialEntryLayout;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
@@ -20,12 +21,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import net.minecraft.core.SectionPos;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -180,12 +182,12 @@ final class ClientRuntimeAndMixinAclTest {
                     @Override public long physicalDeviceHandle() { return 0x101L; }
                     @Override public long deviceHandle() { return 0x100L; }
                     @Override public long currentCommandBufferHandle() { return 0x200L; }
-                    @Override public java.util.Set<String> enabledFeatures() {
-                        return java.util.Set.of("shaderInt64", "shaderBufferInt64Atomics");
+                    @Override public Set<String> enabledFeatures() {
+                        return Set.of("shaderInt64", "shaderBufferInt64Atomics");
                     }
-                    @Override public java.util.Optional<dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo>
+                    @Override public Optional<VulkanPhysicalDeviceInfo>
                             probeVulkanPhysicalDevice(boolean a, boolean b, boolean c, boolean d, boolean e) {
-                        return java.util.Optional.empty();
+                        return Optional.empty();
                     }
                 },
                 () -> null,

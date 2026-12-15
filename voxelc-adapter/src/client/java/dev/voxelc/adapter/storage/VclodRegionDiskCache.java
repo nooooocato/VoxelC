@@ -1,6 +1,7 @@
 package dev.voxelc.adapter.storage;
 
 import dev.voxelc.core.layout.PackedNodeKey;
+import dev.voxelc.core.lod.HorizonBeaconStream2Emitter;
 import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PyramidPageRecord;
 import dev.voxelc.core.lod.PyramidPageRecord.QuadrantData;
@@ -605,7 +606,7 @@ public final class VclodRegionDiskCache implements AutoCloseable {
         cachedBeaconSuperCount = superCount;
         cachedHasAnyBeacons = !raw.isEmpty();
         if (!raw.isEmpty()) {
-            out.addAll(dev.voxelc.core.lod.HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(raw, maxBeacons));
+            out.addAll(HorizonBeaconStream2Emitter.deduplicateAndCapBeacons(raw, maxBeacons));
         }
     }
 

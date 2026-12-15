@@ -36,6 +36,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.BambooSaplingBlock;
 import net.minecraft.world.level.block.BambooStalkBlock;
+import net.minecraft.world.level.block.BeaconBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
@@ -468,7 +469,7 @@ public final class BlockStateDescriptorBaker {
             BlockState state, BlockRenderProfile profile, long flags, float opaqueRatio) {
         if (state == null || profile == null
                 || profile.streamRoute() != BlockRenderProfile.StreamRoute.STREAM1_STATIC_MODEL
-                || profile.renderLayer() != dev.voxelc.core.layout.GeneralQuadLayout.LAYER_CUTOUT
+                || profile.renderLayer() != GeneralQuadLayout.LAYER_CUTOUT
                 || profile.emissive()
                 || profile.cutoutLodTagOverride() >= 0) {
             return false;
@@ -795,7 +796,7 @@ public final class BlockStateDescriptorBaker {
         if (block instanceof NetherPortalBlock || block == Blocks.END_PORTAL || block == Blocks.END_GATEWAY) {
             flags |= BlockStateFlagBit.PORTAL_EMISSIVE.mask() | BlockStateFlagBit.TRANSLUCENT.mask();
         }
-        if (block == Blocks.BEACON || block instanceof net.minecraft.world.level.block.BeaconBlock) {
+        if (block == Blocks.BEACON || block instanceof BeaconBlock) {
             flags |= BlockStateFlagBit.BEACON_EMITTER.mask();
         }
         if (block instanceof EntityBlock) {

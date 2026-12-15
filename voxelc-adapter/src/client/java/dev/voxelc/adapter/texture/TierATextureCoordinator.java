@@ -1,5 +1,6 @@
 package dev.voxelc.adapter.texture;
 
+import dev.voxelc.adapter.lod.FenceLod1SpriteBaker;
 import dev.voxelc.adapter.world.BlockMaterialRegistry;
 import dev.voxelc.api.SpriteRegistration;
 import dev.voxelc.api.TextureRegistryApi;
@@ -35,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -717,7 +719,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
         CompletableFuture<CompiledTextureArtifact> future;
         try {
             future = activeCompiler.submitProgressive(input);
-        } catch (java.util.concurrent.RejectedExecutionException _) {
+        } catch (RejectedExecutionException _) {
             submittedGenerationByKey.remove(key, gen);
             return null;
         }
@@ -797,7 +799,7 @@ public final class TierATextureCoordinator implements TextureRegistryApi, AutoCl
             int sh = sourcePlankSprite.contents().height();
             byte[] plankRgba = ResourcePackSpriteDecoder.extractSpriteRgba8(sourcePlankSprite.contents(), sw, sh);
             if (plankRgba != null) {
-                finalRgba = dev.voxelc.adapter.lod.FenceLod1SpriteBaker.bakePanel(
+                finalRgba = FenceLod1SpriteBaker.bakePanel(
                         key, plankRgba, sw, sh, fallbackArgb).rgbaBase();
             }
         }

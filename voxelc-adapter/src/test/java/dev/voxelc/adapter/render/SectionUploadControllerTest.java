@@ -1,6 +1,6 @@
 package dev.voxelc.adapter.render;
 
-import dev.voxelc.adapter.world.FluidQuadExtractor;
+import dev.voxelc.adapter.world.SectionCompileHooks;
 import dev.voxelc.adapter.world.SubchunkExtractor;
 import dev.voxelc.adapter.world.TerrainCoordinator;
 import dev.voxelc.core.arena.ArenaPoolId;
@@ -8,11 +8,18 @@ import dev.voxelc.core.arena.SectionUploadPayload;
 import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.GeneralQuadLayout;
 import dev.voxelc.core.layout.QuadData;
+import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.layout.SectionMetaLayout;
+import dev.voxelc.core.lod.MacroVoxelDownsampler;
+import dev.voxelc.core.lod.PackedSectionPayload;
+import dev.voxelc.core.lod.SectionPayloadPacker;
+import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.meshing.VoxelCoords;
+import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.visibility.SectionVisibilityBuilder;
 import dev.voxelc.testutil.RecordingArenaPoolBackend;
+import net.minecraft.core.SectionPos;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
@@ -20,6 +27,7 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,13 +56,13 @@ final class SectionUploadControllerTest {
             }
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
             @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
-                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                    int x, int y, int z, QuadDirection dir) {
                 return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
             @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
                 return List.of();
             }
-            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
                 return false;
             }
         };
@@ -107,11 +115,11 @@ final class SectionUploadControllerTest {
         SubchunkExtractor.ExtractedSection ext = new SubchunkExtractor.ExtractedSection(
                 snap,
                 new long[VoxelCoords.OCCUPANCY_WORDS],
-                dev.voxelc.core.lod.Stream1QuadList.of(List.of(gq)),
+                Stream1QuadList.of(List.of(gq)),
                 0, 0);
 
-        dev.voxelc.core.lod.PackedSectionPayload packed =
-                dev.voxelc.core.lod.SectionPayloadPacker.packDirect(
+        PackedSectionPayload packed =
+                SectionPayloadPacker.packDirect(
                         ext.snapshot(), ext.stream1().quads(), true);
         assertEquals(6 * QuadData.BYTE_SIZE, packed.voxelQuads().length);
         assertEquals(GeneralQuadLayout.BYTE_SIZE, packed.generalQuads().length);
@@ -208,13 +216,13 @@ final class SectionUploadControllerTest {
             }
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
             @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
-                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                    int x, int y, int z, QuadDirection dir) {
                 return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
             @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
                 return List.of();
             }
-            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
                 return false;
             }
         };
@@ -224,13 +232,13 @@ final class SectionUploadControllerTest {
             }
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
             @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
-                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                    int x, int y, int z, QuadDirection dir) {
                 return new SectionSnapshot.FaceMaterial(0, 0, false);
             }
             @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
                 return List.of();
             }
-            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
                 return false;
             }
         };
@@ -239,7 +247,7 @@ final class SectionUploadControllerTest {
 
         List<long[]> removals = new ArrayList<>();
         SectionUploadController controller = new SectionUploadController(
-                new dev.voxelc.adapter.world.SectionCompileHooks(),
+                new SectionCompileHooks(),
                 (sectionNode, compileStartNanos) -> removals.add(new long[]{sectionNode, compileStartNanos}));
 
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
@@ -254,8 +262,8 @@ final class SectionUploadControllerTest {
             assertEquals(syncStartNs, syncSec.compileStartNanos());
             assertTrue(controller.uploadCompletedSectionForTest(arena, syncSec, 0, 0, 1L));
             assertEquals(1, removals.size());
-            assertEquals(net.minecraft.core.SectionPos.asLong(2, 4, -3), removals.get(0)[0]);
-            assertEquals(syncStartNs, removals.get(0)[1]);
+            assertEquals(SectionPos.asLong(2, 4, -3), removals.getFirst()[0]);
+            assertEquals(syncStartNs, removals.getFirst()[1]);
 
             // 2. Async priority empty-section upload (e.g. creative-mode break of sole block) -> still notifies removal!
             coordinator.enqueueSection(2, 4, -3, true, asyncStartNs, () -> SubchunkExtractor.extract(emptySource, palette));
@@ -269,7 +277,7 @@ final class SectionUploadControllerTest {
             assertEquals(asyncStartNs, asyncSec.compileStartNanos());
             assertFalse(controller.uploadCompletedSectionForTest(arena, asyncSec, 0, 0, 2L));
             assertEquals(2, removals.size());
-            assertEquals(net.minecraft.core.SectionPos.asLong(2, 4, -3), removals.get(1)[0]);
+            assertEquals(SectionPos.asLong(2, 4, -3), removals.get(1)[0]);
             assertEquals(asyncStartNs, removals.get(1)[1]);
 
             // 3. Zero compileStartNanos must skip transient removal notification.
@@ -284,7 +292,7 @@ final class SectionUploadControllerTest {
     void liveWorldNonZeroLodNeverUploadsToGpuAndPreservesLiveLod0() throws Exception {
         List<long[]> removals = new ArrayList<>();
         SectionUploadController controller = new SectionUploadController(
-                new dev.voxelc.adapter.world.SectionCompileHooks(),
+                new SectionCompileHooks(),
                 (sectionNode, compileStartNanos) -> removals.add(new long[]{sectionNode, compileStartNanos}));
 
         SubchunkExtractor.SubchunkSource solidSource = new SubchunkExtractor.SubchunkSource() {
@@ -295,22 +303,22 @@ final class SectionUploadControllerTest {
             }
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
             @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
-                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                    int x, int y, int z, QuadDirection dir) {
                 return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
             @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
                 return List.of();
             }
-            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
                 return false;
             }
         };
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
-        var macroSec = new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
+        var macroSec = new MacroVoxelDownsampler.DownsampledSection(
                 2, new int[]{0x00000001, 0x00000002}, 1, new int[]{0xFFFFFFFF}, 1, 0, (byte) 0xF0,
-                (short) 0x7FFF, dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0], null, List.of());
-        var macroPayload = dev.voxelc.core.lod.SectionPayloadPacker.packMacroSection(
+                (short) 0x7FFF, Stream1QuadList.EMPTY, new int[0], null, List.of());
+        var macroPayload = SectionPayloadPacker.packMacroSection(
                 macroSec, (short) 0x7FFF, (byte) 0xF0);
 
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
@@ -325,7 +333,7 @@ final class SectionUploadControllerTest {
 
             // 1. Live-chunk .vclod guard (SectionSourceKind.VCLOD_CACHE) must NOT overwrite live LOD 0.
             coordinator.enqueuePackedSection(
-                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.VCLOD_CACHE, () -> macroPayload);
+                    8, 16, 0, true, 0L, SectionSourceKind.VCLOD_CACHE, () -> macroPayload);
             TerrainCoordinator.CompletedSection liveGuardSec = null;
             for (int i = 0; i < 100 && liveGuardSec == null; i++) {
                 liveGuardSec = coordinator.pollPriorityUpload();
@@ -336,7 +344,7 @@ final class SectionUploadControllerTest {
 
             // 2. Live-world pipeline invariant: SectionSourceKind.LIVE_WORLD must NEVER upload lodLevel > 0 to GPU.
             coordinator.enqueuePackedSection(
-                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.LIVE_WORLD, () -> macroPayload);
+                    8, 16, 0, true, 0L, SectionSourceKind.LIVE_WORLD, () -> macroPayload);
             TerrainCoordinator.CompletedSection blockedMacroSec = null;
             for (int i = 0; i < 100 && blockedMacroSec == null; i++) {
                 blockedMacroSec = coordinator.pollPriorityUpload();
@@ -352,9 +360,9 @@ final class SectionUploadControllerTest {
 
     @Test
     void unloadedVclodCacheDowngradesStaleLod0WhenLiveChunkIsUnloadedWhileProtectingLiveChunks() throws Exception {
-        java.util.concurrent.atomic.AtomicBoolean liveLoaded = new java.util.concurrent.atomic.AtomicBoolean(true);
+        AtomicBoolean liveLoaded = new AtomicBoolean(true);
         SectionUploadController controller = new SectionUploadController(
-                new dev.voxelc.adapter.world.SectionCompileHooks(),
+                new SectionCompileHooks(),
                 (_, _) -> {});
         controller.setLiveChunkLoadedChecker((cx, cz) -> liveLoaded.get());
 
@@ -366,22 +374,22 @@ final class SectionUploadControllerTest {
             }
             @Override public int samplePackedLight(int x, int y, int z) { return 0xF0; }
             @Override public SectionSnapshot.FaceMaterial resolveSolidFaceMaterial(
-                    int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+                    int x, int y, int z, QuadDirection dir) {
                 return new SectionSnapshot.FaceMaterial(1, 0, false);
             }
             @Override public List<SubchunkExtractor.StaticModelQuad> extractStaticModelQuads(int x, int y, int z) {
                 return List.of();
             }
-            @Override public boolean shouldRenderFluidFace(int x, int y, int z, dev.voxelc.core.layout.QuadDirection dir) {
+            @Override public boolean shouldRenderFluidFace(int x, int y, int z, QuadDirection dir) {
                 return false;
             }
         };
         int[] palette = new int[256];
         Arrays.fill(palette, 0xFFFFFFFF);
-        var lod1Sec = new dev.voxelc.core.lod.MacroVoxelDownsampler.DownsampledSection(
+        var lod1Sec = new MacroVoxelDownsampler.DownsampledSection(
                 1, new int[]{0x00000001, 0x00000002}, 1, new int[]{0xFFFFFFFF}, 1, 0, (byte) 0xF0,
-                (short) 0x7FFF, dev.voxelc.core.lod.Stream1QuadList.EMPTY, new int[0], null, List.of());
-        var lod1Payload = dev.voxelc.core.lod.SectionPayloadPacker.packMacroSection(
+                (short) 0x7FFF, Stream1QuadList.EMPTY, new int[0], null, List.of());
+        var lod1Payload = SectionPayloadPacker.packMacroSection(
                 lod1Sec, (short) 0x7FFF, (byte) 0xF0);
 
         RecordingArenaPoolBackend backend = new RecordingArenaPoolBackend();
@@ -393,7 +401,7 @@ final class SectionUploadControllerTest {
 
             // While chunk is live-loaded, VCLOD_CACHE must NOT overwrite LOD 0.
             coordinator.enqueuePackedSection(
-                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
+                    8, 16, 0, true, 0L, SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
             TerrainCoordinator.CompletedSection blockedSec = null;
             for (int i = 0; i < 100 && blockedSec == null; i++) {
                 blockedSec = coordinator.pollPriorityUpload();
@@ -406,7 +414,7 @@ final class SectionUploadControllerTest {
             // Once chunk unloads from ClientChunkCache, VCLOD_CACHE MUST overwrite stale LOD 0 with LOD 1!
             liveLoaded.set(false);
             coordinator.enqueuePackedSection(
-                    8, 16, 0, true, 0L, dev.voxelc.core.streaming.SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
+                    8, 16, 0, true, 0L, SectionSourceKind.VCLOD_CACHE, () -> lod1Payload);
             TerrainCoordinator.CompletedSection unloadSec = null;
             for (int i = 0; i < 100 && unloadSec == null; i++) {
                 unloadSec = coordinator.pollPriorityUpload();

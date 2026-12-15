@@ -22,7 +22,11 @@ import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
 import dev.voxelc.core.hardware.CapabilityEvaluator;
 import dev.voxelc.core.hardware.VulkanPhysicalDeviceInfo;
+import dev.voxelc.core.layout.FrameUniformsLayout;
+import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.material.BindlessTextureRegistry;
+import dev.voxelc.core.streaming.WorldSectionResidencyTable;
+import dev.voxelc.core.streaming.WorldStreamingScheduler;
 import dev.voxelc.testutil.StubShaderCompilerBackend;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -542,17 +546,17 @@ final class ClientFramePipelineAndContextTest {
 
     @Test
     void pressureReadmissionThresholdsAndNearColumnChecksHold() {
-        var sched = new dev.voxelc.core.streaming.WorldStreamingScheduler();
+        var sched = new WorldStreamingScheduler();
         sched.setMaxStreamingDistanceSections(6);
         sched.updateCamera(0.0, 64.0, 0.0, 0.016, new float[]{96f, 200f, 400f, 800f, 1024f, 1024f});
         for (int i = 0; i < 600; i++) {
             sched.onSectionDirty(20 + (i % 20), i / 20, 20,
-                    dev.voxelc.core.streaming.WorldSectionResidencyTable.DIRTY_GEO);
+                    WorldSectionResidencyTable.DIRTY_GEO);
         }
         assertEquals(600, sched.residency().dirtyCount());
         assertEquals(0, sched.inRangeDirtyCount());
-        long nearKey = dev.voxelc.core.layout.PackedNodeKey.packLod0(10, 4, -10);
-        long farKey = dev.voxelc.core.layout.PackedNodeKey.packLod0(40, 4, 0);
+        long nearKey = PackedNodeKey.packLod0(10, 4, -10);
+        long farKey = PackedNodeKey.packLod0(40, 4, 0);
         assertTrue(ClientFramePipeline.isNearLiveColumnKey(nearKey, 0, 0, 12));
         assertFalse(ClientFramePipeline.isNearLiveColumnKey(farKey, 0, 0, 32));
         assertTrue(ClientFramePipeline.allowGeneralPressureReadmission(0.74));
@@ -608,13 +612,13 @@ final class ClientFramePipelineAndContextTest {
     @Test
     void spyglassZoomDecouples360RingsTargetsFinalConeImmediatelyAndSuppressesZoomOutLerp() {
         float base70P11 = ClientFramePipeline.baselineRingAbsProjM11(70);
-        assertEquals(dev.voxelc.core.layout.FrameUniformsLayout.REFERENCE_FOCAL_P11, base70P11, 1e-4f);
+        assertEquals(FrameUniformsLayout.REFERENCE_FOCAL_P11, base70P11, 1e-4f);
 
         SpyglassZoomTracker tracker = new SpyglassZoomTracker();
 
         // 1) Normal play at static 50-deg narrow FOV (liveGain ~ 1.50) must NOT falsely activate zoom!
         float base50P11 = ClientFramePipeline.baselineRingAbsProjM11(50);
-        float base50Gain = dev.voxelc.core.layout.FrameUniformsLayout.computeLodFocalGain(base50P11);
+        float base50Gain = FrameUniformsLayout.computeLodFocalGain(base50P11);
         tracker.update(false, base50P11, base50Gain, 1920, 1080);
         assertFalse(tracker.zoomAllowed(), "Static narrow user FOV must never falsely trigger Spyglass zoom");
 

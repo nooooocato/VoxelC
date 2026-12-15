@@ -29,12 +29,15 @@ import dev.voxelc.api.DiagnosticsSpi;
 import dev.voxelc.api.VoxelCApi;
 import dev.voxelc.api.ConfigKey;
 import dev.voxelc.api.ConfigTable;
-import dev.voxelc.api.host.HostClientPort;
 import dev.voxelc.api.host.HostGraphicsPort;
 import dev.voxelc.compiler.api.ShaderCompilerBackend;
 import dev.voxelc.core.VoxelCCore;
 import dev.voxelc.core.config.VulkanCapabilityClamp;
 import dev.voxelc.core.lod.CompiledLodPolicyTable;
+import dev.voxelc.core.lod.VclodCodec;
+import dev.voxelc.core.lod.VclodV5Codec;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -44,6 +47,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
@@ -53,8 +57,12 @@ import net.minecraft.client.renderer.feature.QuadParticleFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.LevelResource;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.slf4j.Logger;
@@ -652,7 +660,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     /** Marks a newly loaded client chunk column dirty in VoxelC's authoritative streaming scheduler. */
-    public void onChunkLoaded(net.minecraft.client.multiplayer.ClientLevel level, int chunkX, int chunkZ) {
+    public void onChunkLoaded(ClientLevel level, int chunkX, int chunkZ) {
         if (!closed) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onChunkLoaded(level, chunkX, chunkZ);
@@ -660,7 +668,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     /** Marks the section (and boundary neighbors) of an edited block high-priority dirty. */
-    public void onBlockDirty(net.minecraft.core.BlockPos pos) {
+    public void onBlockDirty(BlockPos pos) {
         if (!closed) {
             lifecycleBus.markWorldActive();
             framePipeline.streamDriver().onBlockDirty(pos);
@@ -708,8 +716,8 @@ public final class VoxelCClientRuntime implements AutoCloseable {
 
     /** Retains unloading chunks within VoxelC's 128-chunk {@code .vclod} horizon or hard-evicts beyond it. */
     public void onChunkUnload(
-            net.minecraft.client.multiplayer.ClientLevel level,
-            net.minecraft.world.level.chunk.LevelChunk chunk) {
+            ClientLevel level,
+            LevelChunk chunk) {
         if (!closed && chunk != null) {
             framePipeline.onLiveChunkUnloading(level, chunk, lifecycleBus::onChunkUnload);
         }
@@ -723,7 +731,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
     }
 
     /** Synchronously resets GPU state when Minecraft switches or clears the client level. */
-    public void onClientLevelChanged(net.minecraft.client.multiplayer.ClientLevel level) {
+    public void onClientLevelChanged(ClientLevel level) {
         if (closed) {
             return;
         }
@@ -734,14 +742,14 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         }
     }
 
-    private static String resolveWorldScopeId(net.minecraft.client.multiplayer.ClientLevel level) {
+    private static String resolveWorldScopeId(ClientLevel level) {
         String worldName = "default";
         try {
-            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            Minecraft mc = Minecraft.getInstance();
             if (mc != null) {
                 var sp = mc.getSingleplayerServer();
                 if (sp != null) {
-                    Path saveDir = sp.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                    Path saveDir = sp.getWorldPath(LevelResource.ROOT)
                             .toAbsolutePath().normalize().getFileName();
                     String folderId = (saveDir != null && !saveDir.toString().isBlank())
                             ? saveDir.toString()
@@ -878,7 +886,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             if (selectedWorldFolderId == null || selectedWorldFolderId.isBlank()) {
                 return null;
             }
-            String overworldDim = net.minecraft.world.level.Level.OVERWORLD.identifier().toString();
+            String overworldDim = Level.OVERWORLD.identifier().toString();
             String rawScope = "sp_" + selectedWorldFolderId + "__" + overworldDim;
             scopeCacheDir = framePipeline.vclodDiskCache().scopeCacheDir(rawScope);
         }
@@ -911,23 +919,23 @@ public final class VoxelCClientRuntime implements AutoCloseable {
             }
             worldRoot = gameDir.resolve("saves").resolve(selectedWorldFolderId);
             regionDir = resolveDimensionRegionDir(worldRoot, "minecraft", "overworld");
-            String overworldDim = net.minecraft.world.level.Level.OVERWORLD.identifier().toString();
+            String overworldDim = Level.OVERWORLD.identifier().toString();
             String rawScope = "sp_" + selectedWorldFolderId + "__" + overworldDim;
             scopeCacheDir = framePipeline.vclodDiskCache().scopeCacheDir(rawScope);
         }
-        if (regionDir == null || !java.nio.file.Files.isDirectory(regionDir)) {
+        if (regionDir == null || !Files.isDirectory(regionDir)) {
             return "Could not find .mca region directory for target world.";
         }
         Path inboxDir = scopeCacheDir.resolve("inbox");
         Path workDir = scopeCacheDir.resolve("baker_state");
         Path dictFile = workDir.resolve("BakeDictionary.bin");
         long packHash = resourcePackAssets.blockMaterials().computeResourcePackHash()
-                ^ dev.voxelc.core.lod.VclodCodec.MACRO_GEOMETRY_ABI_SALT;
+                ^ VclodCodec.MACRO_GEOMETRY_ABI_SALT;
         // Must match VclodRegionDiskCache.ensurePyramidStore -> scope.resourcePackHash exactly (VALID, not STALE).
         long opticalHash = packHash;
         try {
             BakeDictionaryExporter.exportToFile(dictFile, mc.level, resourcePackAssets, packHash, opticalHash);
-        } catch (java.io.IOException ex) {
+        } catch (IOException ex) {
             return "Failed to export BakeDictionary.bin: " + ex.getMessage();
         }
         int camCx;
@@ -947,7 +955,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         ChildJvmMcaBakerLauncher.LaunchRequest req = new ChildJvmMcaBakerLauncher.LaunchRequest(
                 gameDir, regionDir, dictFile, inboxDir, workDir,
                 mcaBakerLauncher.configuredThreads(), camCx, camCz,
-                dev.voxelc.core.lod.VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS,
+                VclodV5Codec.MAX_PYRAMID_DISK_RADIUS_CHUNKS,
                 serverRd, hasSky, packHash, false);
         ChildJvmMcaBakerLauncher.LauncherStatus st = mcaBakerLauncher.startOrResume(
                 req, () -> mc.level == null || mc.isPaused());
@@ -958,7 +966,7 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         if (mc.getSingleplayerServer() == null) {
             return null;
         }
-        Path worldRoot = mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+        Path worldRoot = mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT);
         String dimNamespace = "minecraft";
         String dimPath = "overworld";
         if (mc.level != null && mc.level.dimension() != null && mc.level.dimension().identifier() != null) {
@@ -981,23 +989,23 @@ public final class VoxelCClientRuntime implements AutoCloseable {
         String ns = (dimNamespace != null && !dimNamespace.isBlank()) ? dimNamespace : "minecraft";
         String path = (dimPath != null && !dimPath.isBlank()) ? dimPath : "overworld";
         Path modern = root.resolve("dimensions").resolve(ns).resolve(path).resolve("region");
-        if (java.nio.file.Files.isDirectory(modern)) {
+        if (Files.isDirectory(modern)) {
             return modern;
         }
         if ("minecraft".equals(ns)) {
             if ("the_nether".equals(path)) {
                 Path legacyNether = root.resolve("DIM-1").resolve("region");
-                if (java.nio.file.Files.isDirectory(legacyNether)) {
+                if (Files.isDirectory(legacyNether)) {
                     return legacyNether;
                 }
             } else if ("the_end".equals(path)) {
                 Path legacyEnd = root.resolve("DIM1").resolve("region");
-                if (java.nio.file.Files.isDirectory(legacyEnd)) {
+                if (Files.isDirectory(legacyEnd)) {
                     return legacyEnd;
                 }
             } else if ("overworld".equals(path)) {
                 Path legacyOverworld = root.resolve("region");
-                if (java.nio.file.Files.isDirectory(legacyOverworld)) {
+                if (Files.isDirectory(legacyOverworld)) {
                     return legacyOverworld;
                 }
             }

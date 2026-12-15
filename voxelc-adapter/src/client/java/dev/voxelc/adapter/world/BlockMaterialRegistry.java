@@ -18,6 +18,8 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +55,6 @@ public final class BlockMaterialRegistry {
 
     private static final PackedTextureHandle DEFAULT_TIER_B_ATLAS_HANDLE = PackedTextureHandle.blockAtlas();
     private static final VarHandle BYTE_ARRAY_VH = MethodHandles.arrayElementVarHandle(byte[].class);
-    private static final byte FAST_MAT_ABSENT = 0;
     private static final byte FAST_MAT_TIER_B = 1;
     private static final byte FAST_MAT_TIER_A = 2;
     private static final Field WEIGHTED_LIST_FIELD = findWeightedListField();
@@ -116,7 +117,7 @@ public final class BlockMaterialRegistry {
         float[] uvs = fastFirstVariantUv4ById;
         int uvNeed = (id + 1) * 4;
         if (uvNeed > uvs.length) {
-            uvs = java.util.Arrays.copyOf(uvs, Math.max(uvNeed, uvs.length * 2));
+            uvs = Arrays.copyOf(uvs, Math.max(uvNeed, uvs.length * 2));
             fastFirstVariantUv4ById = uvs;
         }
         int base = id * 4;
@@ -127,7 +128,7 @@ public final class BlockMaterialRegistry {
 
         byte[] states = fastTierStateById;
         if (id >= states.length) {
-            states = java.util.Arrays.copyOf(states, Math.max(id + 64, states.length * 2));
+            states = Arrays.copyOf(states, Math.max(id + 64, states.length * 2));
             fastTierStateById = states;
         }
         BYTE_ARRAY_VH.setRelease(states, id, isTierA ? FAST_MAT_TIER_A : FAST_MAT_TIER_B);
@@ -146,7 +147,7 @@ public final class BlockMaterialRegistry {
 
     private static int[] newFilledArray(int len, int fill) {
         int[] arr = new int[len];
-        java.util.Arrays.fill(arr, fill);
+        Arrays.fill(arr, fill);
         return arr;
     }
 
@@ -160,10 +161,10 @@ public final class BlockMaterialRegistry {
         int[] tintArr = fastTintByStateDir;
         if (slot >= matArr.length) {
             int newLen = Math.max(slot + 6, matArr.length * 2);
-            int[] nextMat = java.util.Arrays.copyOf(matArr, newLen);
-            java.util.Arrays.fill(nextMat, matArr.length, newLen, -1);
-            int[] nextTint = java.util.Arrays.copyOf(tintArr, newLen);
-            java.util.Arrays.fill(nextTint, tintArr.length, newLen, Integer.MIN_VALUE);
+            int[] nextMat = Arrays.copyOf(matArr, newLen);
+            Arrays.fill(nextMat, matArr.length, newLen, -1);
+            int[] nextTint = Arrays.copyOf(tintArr, newLen);
+            Arrays.fill(nextTint, tintArr.length, newLen, Integer.MIN_VALUE);
             matArr = nextMat;
             tintArr = nextTint;
             fastMatIdByStateDir = matArr;
@@ -387,7 +388,7 @@ public final class BlockMaterialRegistry {
         if (id >= 0) {
             VclodCodec.MaterialKey[] skArr = fastStableKeyById;
             if (id >= skArr.length) {
-                skArr = java.util.Arrays.copyOf(skArr, Math.max(id + 1, skArr.length * 2));
+                skArr = Arrays.copyOf(skArr, Math.max(id + 1, skArr.length * 2));
                 fastStableKeyById = skArr;
             }
             skArr[id] = stableKey;
@@ -430,7 +431,7 @@ public final class BlockMaterialRegistry {
     public long computeResourcePackHash() {
         long h = 0xcbf29ce484222325L;
         List<VclodCodec.MaterialKey> keys = new ArrayList<>(idByStableKey.keySet());
-        keys.sort(java.util.Comparator.comparing(VclodCodec.MaterialKey::spriteKey)
+        keys.sort(Comparator.comparing(VclodCodec.MaterialKey::spriteKey)
                 .thenComparingInt(VclodCodec.MaterialKey::faceRole));
         for (VclodCodec.MaterialKey mk : keys) {
             String s = mk.spriteKey();
@@ -819,7 +820,7 @@ public final class BlockMaterialRegistry {
             cutoutSpriteMatIdBySprite.clear();
             VclodCodec.MaterialKey[] skArr = fastStableKeyById;
             if (id >= skArr.length) {
-                skArr = java.util.Arrays.copyOf(skArr, Math.max(id + 64, skArr.length * 2));
+                skArr = Arrays.copyOf(skArr, Math.max(id + 64, skArr.length * 2));
                 fastStableKeyById = skArr;
             }
             skArr[id] = fenceKey;

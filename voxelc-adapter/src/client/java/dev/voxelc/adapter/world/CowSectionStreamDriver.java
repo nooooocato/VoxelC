@@ -1,12 +1,13 @@
 package dev.voxelc.adapter.world;
 
 import dev.voxelc.adapter.storage.VclodRegionDiskCache;
+import dev.voxelc.core.arena.VmaRegionArena;
 import dev.voxelc.core.layout.PackedNodeKey;
 import dev.voxelc.core.lod.CanonicalColumnSectionCarrier;
 import dev.voxelc.core.lod.HorizonColumnSample;
-import dev.voxelc.core.lod.MacroVoxelDownsampler;
 import dev.voxelc.core.lod.PackedSectionPayload;
 import dev.voxelc.core.lod.SectionPayloadPacker;
+import dev.voxelc.core.lod.Stream1QuadList;
 import dev.voxelc.core.lod.VclodCodec;
 import dev.voxelc.core.streaming.VoxelSectionView;
 import dev.voxelc.core.material.MacroMaskRegistry;
@@ -14,7 +15,8 @@ import dev.voxelc.core.meshing.SectionSnapshot;
 import dev.voxelc.core.streaming.SectionSourceKind;
 import dev.voxelc.core.streaming.WorldSectionResidencyTable;
 import dev.voxelc.core.streaming.WorldStreamingScheduler;
-import dev.voxelc.core.visibility.SectionVisibilityBuilder;
+import dev.voxelc.core.world.BlockStateDescriptorTable;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -77,7 +79,7 @@ public final class CowSectionStreamDriver {
                             0,
                             (_, _, _, _) -> new SectionSnapshot.FaceMaterial(0, 0, false)),
                     new long[64],
-                    dev.voxelc.core.lod.Stream1QuadList.EMPTY,
+                    Stream1QuadList.EMPTY,
                     0,
                     0);
 
@@ -328,8 +330,8 @@ public final class CowSectionStreamDriver {
         scheduler.onArenaSectionEvicted(sx, sy, sz, true);
     }
 
-    public void onArenaSectionEvicted(int sx, int sy, int sz, dev.voxelc.core.arena.VmaRegionArena.EvictionReason reason) {
-        scheduler.onArenaSectionEvicted(sx, sy, sz, reason == dev.voxelc.core.arena.VmaRegionArena.EvictionReason.PRESSURE);
+    public void onArenaSectionEvicted(int sx, int sy, int sz, VmaRegionArena.EvictionReason reason) {
+        scheduler.onArenaSectionEvicted(sx, sy, sz, reason == VmaRegionArena.EvictionReason.PRESSURE);
     }
 
     /**
@@ -698,7 +700,7 @@ public final class CowSectionStreamDriver {
             boolean syncEdit,
             boolean asyncSchedule,
             CowSectionSnapshot snapshot,
-            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            BlockStateDescriptorTable descriptors,
             HorizonColumnSample.Consumer sampleConsumer) {
         int rx = sx >> VclodRegionDiskCache.REGION_SHIFT;
         int rz = sz >> VclodRegionDiskCache.REGION_SHIFT;
@@ -726,7 +728,7 @@ public final class CowSectionStreamDriver {
             long sectionKey,
             boolean forceRefreshCache,
             CowSectionSnapshot snapshot,
-            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache) {
         scheduleLiveLod1Archive(
                 coordinator, coordinatorEpoch, sectionKey, forceRefreshCache, false,
@@ -740,7 +742,7 @@ public final class CowSectionStreamDriver {
             boolean forceRefreshCache,
             boolean allowTombstoneOnAir,
             CowSectionSnapshot snapshot,
-            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache,
             HorizonColumnSample.Consumer sampleConsumer) {
         if (coordinator == null || snapshot == null || descriptors == null || diskCache == null) {
@@ -772,7 +774,7 @@ public final class CowSectionStreamDriver {
             long sectionKey,
             boolean forceRefreshCache,
             CowSectionSnapshot snapshot,
-            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache) {
         archiveLod1Section(
                 sectionKey, forceRefreshCache, false, snapshot, descriptors, diskCache, null, null);
@@ -783,7 +785,7 @@ public final class CowSectionStreamDriver {
             boolean forceRefreshCache,
             boolean allowTombstoneOnAir,
             CowSectionSnapshot snapshot,
-            dev.voxelc.core.world.BlockStateDescriptorTable descriptors,
+            BlockStateDescriptorTable descriptors,
             VclodRegionDiskCache diskCache,
             CanonicalColumnSectionCarrier.ColumnOpticalState prebuiltOpticalState,
             HorizonColumnSample.Consumer sampleConsumer) {
@@ -839,7 +841,7 @@ public final class CowSectionStreamDriver {
     private static CanonicalColumnSectionCarrier.ColumnOpticalState buildOpticalStateFromSnapshot(
             CowSectionSnapshot snapshot,
             int sy,
-            dev.voxelc.core.world.BlockStateDescriptorTable descriptors) {
+            BlockStateDescriptorTable descriptors) {
         CanonicalColumnSectionCarrier.ColumnOpticalState opticalState =
                 new CanonicalColumnSectionCarrier.ColumnOpticalState();
         VoxelSectionView b2 = snapshot.belowOpticalSectionView(2);
@@ -860,14 +862,14 @@ public final class CowSectionStreamDriver {
             HorizonColumnSample.Consumer sampleConsumer) {
         CanonicalColumnSectionCarrier.ExtractedSection tombstone =
                 CanonicalColumnSectionCarrier.extractLod1Section(
-                        sectionKey, sy, null, dev.voxelc.core.world.BlockStateDescriptorTable.EMPTY,
+                        sectionKey, sy, null, BlockStateDescriptorTable.EMPTY,
                         0, 0, 0, null, -1, null, true, sampleConsumer);
         if (tombstone != null) {
             VclodCodec.RegionEntry existing = diskCache.findSectionInRam(sectionKey, (byte) 1);
             if (existing == null || !existing.contentEquals(tombstone.regionEntry())) {
                 diskCache.putEntry(tombstone.regionEntry(), System.nanoTime(), true);
             }
-            diskCache.updateSectionBeacons(sectionKey, java.util.List.of());
+            diskCache.updateSectionBeacons(sectionKey, List.of());
         }
     }
 

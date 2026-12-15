@@ -7,6 +7,7 @@ import dev.voxelc.core.layout.QuadDirection;
 import dev.voxelc.core.lod.Stream1InputQuadBuffer;
 import dev.voxelc.core.lod.TopologicalQuadClassifier;
 import dev.voxelc.core.material.MacroMaskRegistry;
+import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
@@ -53,8 +54,8 @@ public final class MinecraftSubchunkQuadCollector {
         private int boundMaskCount = -1;
 
         SpriteMaskCache() {
-            java.util.Arrays.fill(normalIds, -1);
-            java.util.Arrays.fill(transposedIds, -1);
+            Arrays.fill(normalIds, -1);
+            Arrays.fill(transposedIds, -1);
         }
 
         private static int slot(TextureAtlasSprite sprite) {
@@ -62,9 +63,9 @@ public final class MinecraftSubchunkQuadCollector {
         }
 
         void clear() {
-            java.util.Arrays.fill(sprites, null);
-            java.util.Arrays.fill(normalIds, -1);
-            java.util.Arrays.fill(transposedIds, -1);
+            Arrays.fill(sprites, null);
+            Arrays.fill(normalIds, -1);
+            Arrays.fill(transposedIds, -1);
             boundRegistry = null;
             boundMaskCount = -1;
         }

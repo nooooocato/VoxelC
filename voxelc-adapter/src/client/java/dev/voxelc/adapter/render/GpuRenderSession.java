@@ -176,6 +176,21 @@ public final class GpuRenderSession implements AutoCloseable {
         return sectionResidency.sectionMetaAtSlot(ownerSlot);
     }
 
+    /** Returns the packed 55-bit node key at {@code ownerSlot}, or {@code -1L} when unavailable. */
+    public long residentNodeKeyAtSlot(int ownerSlot) {
+        return sectionResidency.residentNodeKeyAtSlot(ownerSlot);
+    }
+
+    /** Iterates active primary VRAM section slots for read-only diagnostics. */
+    public void forEachActivePrimarySlot(java.util.function.IntConsumer consumer) {
+        sectionResidency.forEachActivePrimarySlot(consumer);
+    }
+
+    /** Returns the active quadtree streamer instance for read-only live inspection. */
+    public dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer radialHorizonStreamer() {
+        return sectionResidency.radialHorizonStreamer();
+    }
+
     /** Returns the GPU-resident LOD level {@code [0..3]} for {@code (sx, sy, sz)}, or {@code -1} if absent. */
     public int residentSectionLod(int sx, int sy, int sz) {
         int slot = findResidentSectionSlot(sx, sy, sz);

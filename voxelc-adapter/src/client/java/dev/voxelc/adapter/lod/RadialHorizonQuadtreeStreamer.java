@@ -2258,6 +2258,26 @@ public final class RadialHorizonQuadtreeStreamer {
         return activeRoots.get(PyramidPageRecord.packRegionKey(pageX, pageZ));
     }
 
+    /** Read-only lookup of the active {@code L4} root tile at {@code (pageX, pageZ)}, or {@code null}. */
+    public QuadtreeTileNode rootTileAtPage(int pageX, int pageZ) {
+        return activeRoots.get(PyramidPageRecord.packRegionKey(pageX, pageZ));
+    }
+
+    /** Read-only iteration over all active {@code L4} root tiles for live inspection tools. */
+    public void forEachRootTile(java.util.function.Consumer<QuadtreeTileNode> consumer) {
+        for (int i = 0, n = activeRoots.slotCount(); i < n; i++) {
+            QuadtreeTileNode root = activeRoots.valueAt(i);
+            if (root != null) {
+                consumer.accept(root);
+            }
+        }
+    }
+
+    /** Read-only check whether chunk column {@code (cx, cz)} overlaps resident {@code LOD 0}. */
+    public boolean overlapsLod0Column(int cx, int cz) {
+        return lod0ColsSet.contains(VclodRegionDiskCache.packRegionKey(cx, cz));
+    }
+
     private static void clearRemainingStrippedFlagsInTile(VmaRegionArena arena, QuadtreeTileNode tile) {
         int baseCx = tile.tx << 2;
         int baseCz = tile.tz << 2;

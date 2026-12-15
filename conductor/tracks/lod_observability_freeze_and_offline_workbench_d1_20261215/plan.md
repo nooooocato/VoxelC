@@ -23,11 +23,11 @@
   - Write failing L0 tests for FreeCam kinematics/bounds, control payload validation, and release-JAR boundary guard (`0 B` debug classes in `voxelc.jar`).
   - Implement `InspectionFreeCamController` and dev-only Mixin anchoring the player entity while detaching the render camera (mouse + WASD + scroll speed, automatic Hi-Z disable & frustum expansion under freeze), wire HTTP control routes via `AutomationHostBridge`, and register dev hotkeys in `VoxelCDebugKeybinds`.
   - Verify `build` + release `voxelc.jar` hygiene check.
-- [~] Task: Extract `QuadtreeTelemetrySnapshotter` & implement live 4-layer inspection endpoints (`/api/inspect/column`, `/api/inspect/lod-map`) plus upgrade `/api/inspect/pixel` with `lodContext`, SKY ray column diagnosis, and in-game crosshair 4-layer X-Ray broadcast.
+- [x] Task: Extract `QuadtreeTelemetrySnapshotter` & implement live 4-layer inspection endpoints (`/api/inspect/column`, `/api/inspect/lod-map`) plus upgrade `/api/inspect/pixel` with `lodContext`, SKY ray column diagnosis, and in-game crosshair 4-layer X-Ray broadcast.
   - Write failing L0 tests for `QuadtreeTelemetrySnapshotter`, 4-layer column profile assembly, SKY ray traversal column diagnosis, and compact `lod-map` JSON serialization.
   - Implement read-only `QuadtreeTelemetrySnapshotter` + 4-layer lineage DTOs in `voxelc-debug-core`, wire `/api/inspect/column`, `/api/inspect/lod-map`, enriched `/api/inspect/pixel` `lodContext`, and crosshair X-Ray chat summary + Web Inspector broadcast in `voxelc-debug-fabric`.
   - Verify `build` and `jscpd < 3%`.
-- [ ] Task: Phase 2 Verification & Checkpoint (`build`, `e2a-run --rd 8`, live FreeCam + Mask + 4-layer X-Ray E2A, checkpoint `git note`).
+- [~] Task: Phase 2 Verification & Checkpoint (`build`, `e2a-run --rd 8`, live FreeCam + Mask + 4-layer X-Ray E2A, checkpoint `git note`).
 
 ## Phase 3: Shared Pure-Java Offline `.vclod5` / `pyramid_v5` Analyzer Engine & CLI
 - [ ] Task: Build pure-Java `VclodPackReader` + `VclodOfflineAnalyzer` (`summary`, `audit` with missing-column/vertical-gap/rollup-orphan/cross-LOD elevation step/bad-light detectors, `column`, `page`, `map` JSON + PNG export) in `voxelc-debug-core` with deterministic synthetic-corrupt `.vclod5` L0 tests.

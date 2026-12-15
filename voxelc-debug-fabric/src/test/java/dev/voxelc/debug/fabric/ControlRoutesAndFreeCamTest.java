@@ -110,6 +110,23 @@ class ControlRoutesAndFreeCamTest {
             assertTrue(unfreezeRes.get("ok").getAsBoolean());
             assertFalse(unfreezeRes.get("frozen").getAsBoolean());
             assertFalse(controller.freeCamController().isActive());
+
+            // 4. Live 4-layer inspect routes (column, lod-map, xray-latest) without crashing in headless test runtime
+            JsonObject colRes = exec(controller, AutomationHostBridge.ACTION_INSPECT_COLUMN, "{\"cx\":2,\"cz\":-3}");
+            assertTrue(colRes.get("ok").getAsBoolean());
+            assertEquals(2, colRes.get("cx").getAsInt());
+            assertEquals(-3, colRes.get("cz").getAsInt());
+            assertTrue(colRes.has("quadtreePath"));
+            assertTrue(colRes.has("verticalStack"));
+
+            JsonObject mapRes = exec(controller, AutomationHostBridge.ACTION_INSPECT_LOD_MAP,
+                    "{\"centerCx\":0,\"centerCz\":0,\"radius\":2}");
+            assertTrue(mapRes.get("ok").getAsBoolean());
+            assertEquals(25, mapRes.getAsJsonArray("columns").size());
+
+            JsonObject latestRes = exec(controller, AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST, "{}");
+            assertTrue(latestRes.get("ok").getAsBoolean());
+            assertFalse(latestRes.get("hasLatest").getAsBoolean());
         }
     }
 

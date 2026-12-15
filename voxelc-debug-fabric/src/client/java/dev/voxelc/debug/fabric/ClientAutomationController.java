@@ -72,6 +72,7 @@ public final class ClientAutomationController implements AutomationHostBridge, A
     private final E2aWatchdog e2aWatchdog;
     private final IdleFpsThrottle idleThrottle;
     private final InspectionFreeCamController freeCamController;
+    private final dev.voxelc.debug.fabric.xray.ClientLodInspectService lodInspectService;
     private final AtomicInteger pendingFramerateLimit = new AtomicInteger(-1);
 
     private IntegratedServer lastStabilizedAutoTestServer;
@@ -196,6 +197,9 @@ public final class ClientAutomationController implements AutomationHostBridge, A
                 gameDir, this.framePipeline, this.captureService::captureCoordinator, resourcePackAssets);
         this.actionDispatcher = new AutomationActionDispatcher(this);
         this.freeCamController = new InspectionFreeCamController(this.controlController, this.framePipeline);
+        this.lodInspectService = new dev.voxelc.debug.fabric.xray.ClientLodInspectService(
+                this.framePipeline, this.controlController, this.freeCamController::isActive);
+        this.pixelXRayService.setLodInspectService(this.lodInspectService);
         this.idleThrottle = IdleFpsThrottle.fromBootConfig(
                 bootConfig, Objects.requireNonNull(idleClockMs, "idleClockMs"), this::onIdleThrottleTargetChanged);
         this.e2aWatchdog = E2aWatchdog.fromBootConfig(bootConfig, this::requestGracefulShutdown);
@@ -252,14 +256,14 @@ public final class ClientAutomationController implements AutomationHostBridge, A
         return freeCamController;
     }
 
-    /** Triggers 4-layer crosshair LOD X-Ray inspection (wired in Phase 2 Task 2). */
+    /** @return live 4-layer LOD/Quadtree inspection &amp; crosshair X-ray service. */
+    public dev.voxelc.debug.fabric.xray.ClientLodInspectService lodInspectService() {
+        return lodInspectService;
+    }
+
+    /** Triggers 4-layer crosshair LOD X-Ray inspection ({@code [} hotkey). */
     public void triggerCrosshairLodXRay(Minecraft mc) {
-        if (mc != null && mc.player != null) {
-            String summary = controlController.inspectCrosshair();
-            if (summary != null && !summary.isBlank()) {
-                mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal("[VoxelC X-Ray] " + summary));
-            }
-        }
+        lodInspectService.triggerCrosshairXRay(mc);
     }
 
     /** @return persistent scene bookmark store. */

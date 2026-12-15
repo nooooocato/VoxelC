@@ -79,6 +79,18 @@ public final class PixelXRayJsonFormatter {
             MissingGeometryTracer.CausalTraceReport trace,
             String note,
             Path patchPath) {
+        return buildResponseJson(x, screenY, gpuY, w, h, gpu, cpu, trace, note, patchPath, null);
+    }
+
+    /** Builds the full JSON response for {@code /api/inspect/pixel} with optional 4-layer {@code lodContext}. */
+    public static String buildResponseJson(
+            int x, int screenY, int gpuY, int w, int h,
+            PixelXRayReport gpu,
+            CpuPixelRaycastReconciler.CpuRaycastHit cpu,
+            MissingGeometryTracer.CausalTraceReport trace,
+            String note,
+            Path patchPath,
+            JsonObject lodContext) {
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
         out.addProperty("pixelX", x);
@@ -102,6 +114,9 @@ public final class PixelXRayJsonFormatter {
         }
         if (trace != null) {
             out.add("causalTrace", buildTraceJson(trace));
+        }
+        if (lodContext != null) {
+            out.add("lodContext", lodContext);
         }
         StringBuilder md = new StringBuilder();
         if (gpu != null) {

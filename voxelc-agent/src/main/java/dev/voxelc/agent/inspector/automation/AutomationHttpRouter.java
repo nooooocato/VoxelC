@@ -105,6 +105,18 @@ public final class AutomationHttpRouter {
                 handleAsyncPost(ex, method, AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT, captureTimeout);
                 yield true;
             }
+            case "/api/inspect/column" -> {
+                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_INSPECT_COLUMN, defaultTimeout);
+                yield true;
+            }
+            case "/api/inspect/lod-map" -> {
+                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_INSPECT_LOD_MAP, defaultTimeout);
+                yield true;
+            }
+            case "/api/inspect/xray-latest" -> {
+                handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST, defaultTimeout);
+                yield true;
+            }
             case "/api/control/freeze" -> {
                 handleAsyncGetOrPost(ex, method, AutomationHostBridge.ACTION_CONTROL_FREEZE, defaultTimeout);
                 yield true;
@@ -149,7 +161,8 @@ public final class AutomationHttpRouter {
             String action,
             long timeoutMs) throws Exception {
         if ("GET".equals(method)) {
-            dispatchBridgeAction(ex, action, "{}", timeoutMs);
+            String rawQuery = ex.getRequestURI() != null ? ex.getRequestURI().getRawQuery() : null;
+            dispatchBridgeAction(ex, action, queryToJson(rawQuery), timeoutMs);
             return;
         }
         if ("POST".equals(method)) {
@@ -201,6 +214,62 @@ public final class AutomationHttpRouter {
             Thread.currentThread().interrupt();
             throw ie;
         }
+    }
+
+    private static String queryToJson(String rawQuery) {
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return "{}";
+        }
+        StringBuilder sb = new StringBuilder(64).append('{');
+        boolean first = true;
+        for (String pair : rawQuery.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String k = decodeQueryComponent(eq >= 0 ? pair.substring(0, eq) : pair);
+            String v = decodeQueryComponent(eq >= 0 ? pair.substring(eq + 1) : "");
+            if (k.isEmpty()) {
+                continue;
+            }
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            appendJsonString(sb, k);
+            sb.append(':');
+            if (isNumericOrBoolLiteral(v)) {
+                sb.append(v);
+            } else {
+                appendJsonString(sb, v);
+            }
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    private static String decodeQueryComponent(String s) {
+        return java.net.URLDecoder.decode(s, StandardCharsets.UTF_8);
+    }
+
+    private static boolean isNumericOrBoolLiteral(String v) {
+        if ("true".equals(v) || "false".equals(v)) {
+            return true;
+        }
+        return v.matches("-?\\d+(\\.\\d+)?");
+    }
+
+    private static void appendJsonString(StringBuilder sb, String s) {
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') {
+                sb.append('\\').append(c);
+            } else if (c >= ' ') {
+                sb.append(c);
+            }
+        }
+        sb.append('"');
     }
 
     private static String readBoundedBody(HttpExchange ex) throws IOException {

@@ -104,6 +104,9 @@ final class AutomationActionDispatcher {
             case AutomationHostBridge.ACTION_CAPTURE_REPRO -> host.reproExportService().handleExportRepro(req);
             case AutomationHostBridge.ACTION_INSPECT_PIXEL -> host.pixelXRayService().handleInspectPixel(req);
             case AutomationHostBridge.ACTION_INSPECT_FRAME_AUDIT -> host.frameVramAuditService().handleFrameAudit(req);
+            case AutomationHostBridge.ACTION_INSPECT_COLUMN -> host.lodInspectService().handleInspectColumn(req);
+            case AutomationHostBridge.ACTION_INSPECT_LOD_MAP -> host.lodInspectService().handleInspectLodMap(req);
+            case AutomationHostBridge.ACTION_INSPECT_XRAY_LATEST -> host.lodInspectService().handleInspectXrayLatest();
             case AutomationHostBridge.ACTION_CONTROL_FREEZE ->
                     CompletableFuture.completedFuture(host.freeCamController().handleControlFreeze(req, safeMinecraft()));
             case AutomationHostBridge.ACTION_CONTROL_FREECAM ->

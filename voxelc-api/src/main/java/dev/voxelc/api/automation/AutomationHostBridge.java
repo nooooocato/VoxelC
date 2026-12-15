@@ -46,6 +46,12 @@ public interface AutomationHostBridge {
     String ACTION_INSPECT_PIXEL = "inspectPixel";
     /** Action name for single-frame VRAM + full-screen VIS_BUFFER + transition-band audit. */
     String ACTION_INSPECT_FRAME_AUDIT = "inspectFrameAudit";
+    /** Action name for 4-layer vertical column &amp; quadtree profile ({@code /api/inspect/column}). */
+    String ACTION_INSPECT_COLUMN = "inspectColumn";
+    /** Action name for compact 2D top-down quadtree &amp; column LOD map ({@code /api/inspect/lod-map}). */
+    String ACTION_INSPECT_LOD_MAP = "inspectLodMap";
+    /** Action name returning latest hotkey/crosshair 4-layer X-ray broadcast ({@code /api/inspect/xray-latest}). */
+    String ACTION_INSPECT_XRAY_LATEST = "inspectXrayLatest";
     /** Action name for locking/unfreezing world &amp; LOD streaming ({@code /api/control/freeze}). */
     String ACTION_CONTROL_FREEZE = "controlFreeze";
     /** Action name for detached inspection FreeCam control ({@code /api/control/freecam}). */

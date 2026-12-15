@@ -57,6 +57,7 @@ public final class ClientPixelXRayService {
     private final CrosshairRenderInspector crosshairInspector;
     private final ResourcePackAssetContext assetContext;
     private final CaptureDirectoryManager captureDirectoryManager;
+    private volatile ClientLodInspectService lodInspectService;
 
     public ClientPixelXRayService(
             ClientFramePipeline framePipeline,
@@ -77,6 +78,11 @@ public final class ClientPixelXRayService {
         this.crosshairInspector = crosshairInspector;
         this.assetContext = assetContext;
         this.captureDirectoryManager = captureDirectoryManager;
+    }
+
+    /** Attaches optional 4-layer {@code lodContext} &amp; SKY-ray diagnostic enricher. */
+    public void setLodInspectService(ClientLodInspectService lodInspectService) {
+        this.lodInspectService = lodInspectService;
     }
 
     /** Executes an async arbitrary-pixel X-ray inspection request from {@code /api/inspect/pixel}. */
@@ -354,8 +360,57 @@ public final class ClientPixelXRayService {
         Path patchPath = exportPatch
                 ? PixelXRayJsonFormatter.writeContextPatch(snapA, x, screenY, captureDirectoryManager)
                 : null;
+        JsonObject lodContext = resolvePixelLodContextSafe(
+                gpuReport, cpuHit, vpMat,
+                camSecX * 16.0 + camFracX, camSecY * 16.0 + camFracY, camSecZ * 16.0 + camFracZ,
+                snapA.width(), snapA.height(), x, gpuY);
         return PixelXRayJsonFormatter.buildResponseJson(
-                x, screenY, gpuY, snapA.width(), snapA.height(), gpuReport, cpuHit, traceReport, "", patchPath);
+                x, screenY, gpuY, snapA.width(), snapA.height(),
+                gpuReport, cpuHit, traceReport, "", patchPath, lodContext);
+    }
+
+    private JsonObject resolvePixelLodContextSafe(
+            PixelXRayReport gpu,
+            CpuPixelRaycastReconciler.CpuRaycastHit cpuHit,
+            float[] vpMat,
+            double camX,
+            double camY,
+            double camZ,
+            int w,
+            int h,
+            int x,
+            int gpuY) {
+        ClientLodInspectService svc = lodInspectService;
+        if (svc == null) {
+            return null;
+        }
+        boolean isSky = gpu == null || gpu.isSky();
+        int targetBx;
+        int targetBz;
+        dev.voxelc.debug.core.xray.GpuScreenHomographyMath.Ray3D ray = null;
+        if (!isSky && Double.isFinite(gpu.worldX()) && Double.isFinite(gpu.worldZ())) {
+            targetBx = (int) Math.floor(gpu.worldX());
+            targetBz = (int) Math.floor(gpu.worldZ());
+        } else if (cpuHit != null && cpuHit.kind() == CpuPixelRaycastReconciler.HitKind.BLOCK) {
+            targetBx = cpuHit.blockX();
+            targetBz = cpuHit.blockZ();
+        } else {
+            targetBx = (int) Math.floor(camX);
+            targetBz = (int) Math.floor(camZ);
+        }
+        if (isSky && vpMat != null && vpMat.length >= 16 && w > 0 && h > 0) {
+            ray = dev.voxelc.debug.core.xray.GpuScreenHomographyMath.unprojectPixelRay(vpMat, w, h, x, gpuY);
+        }
+        final int bx = targetBx;
+        final int bz = targetBz;
+        final dev.voxelc.debug.core.xray.GpuScreenHomographyMath.Ray3D finalRay = ray;
+        try {
+            return runOnRenderThreadAsync(() -> svc.buildPixelLodContextOnRenderThread(
+                    bx, bz, isSky, camX, camY, camZ, finalRay, CpuPixelRaycastReconciler.DEFAULT_MAX_DISTANCE))
+                    .join();
+        } catch (Throwable _) {
+            return null;
+        }
     }
 
     static PixelXRaySnapshot.GeneralQuadInfo decodeGeneralQuad(byte[] bytes) {

@@ -140,6 +140,25 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
         return arena != null ? arena.sectionMetaAtSlot(ownerSlot) : null;
     }
 
+    long residentNodeKeyAtSlot(int ownerSlot) {
+        return arena != null ? arena.nodeKeyAtSlot(ownerSlot) : -1L;
+    }
+
+    void forEachActivePrimarySlot(java.util.function.IntConsumer consumer) {
+        if (arena == null || closed) {
+            return;
+        }
+        int[] primarySlots = arena.activePrimarySlotsArray();
+        int count = arena.activePrimaryCount();
+        for (int i = 0; i < count; i++) {
+            consumer.accept(primarySlots[i]);
+        }
+    }
+
+    dev.voxelc.adapter.lod.RadialHorizonQuadtreeStreamer radialHorizonStreamer() {
+        return radialHorizonStreamer;
+    }
+
     boolean hasActiveStaticGeneralQuads() {
         return arena != null && arena.hasActiveStaticGeneralQuads();
     }

@@ -1,6 +1,6 @@
 # VoxelC Tracks
 
-Development track registry for VoxelC (governed by `[DEC-20261210-01]`, `[DEC-20261210-02]` & `[DEC-20261215-01]` in [ACTIVE.md](./decisions/ACTIVE.md)).
+Development track registry for VoxelC (governed by `[DEC-20261210-02]` & `[DEC-20261216-01]` in [ACTIVE.md](./decisions/ACTIVE.md)).
 
 ## Active / Queued
 

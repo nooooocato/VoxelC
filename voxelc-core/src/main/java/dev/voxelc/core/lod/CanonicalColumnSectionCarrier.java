@@ -249,7 +249,7 @@ public final class CanonicalColumnSectionCarrier {
                 view, descriptors, grassTintArgb, foliageTintArgb, waterTintArgb, carrier, sectionY, useFine1m);
         int[] cards4 = lod1.macroCards16();
         boolean hasGeometry = lod1.quadCount() > 0 || cards4.length > 0;
-        if (!hasGeometry) {
+        if (!hasGeometry && (octOpaque & 0xFF) != 0xFF) {
             return emitEmptyOutcome(
                     sectionKey, minY, maxY, emitTombstoneIfEmpty, sampleConsumer);
         }

@@ -120,11 +120,19 @@ final class CanonicalColumnSectionCarrierTest {
         assertEquals((byte) 0xFF, exposedOpaqueOut.pageNodeEntry().nodeFullOpaque8());
         assertFalse(exposedOpaqueOut.regionEntry().isTombstone(), "Exposed 0xFF node must NEVER masquerade as tombstone");
 
+        // 100%-buried 0-quad interiors preserve a lean 24 B octantFullOpaque8 == 0xFF certificate
+        // (0 quads, 0 B sidecar, 0 B GPU VRAM, !isTombstone) so LOD 1 -> LOD 2 rollup never turns solid
+        // underground strata into 16m³ air cavities or breaks SuperNodeCollapse.
         VoxelSectionSnapshot buried = allOpaqueBuriedSnapshot(2, 0, 4);
-        assertNull(CanonicalColumnSectionCarrier.extractLod1Section(
+        CanonicalColumnSectionCarrier.ExtractedSection buriedOut = CanonicalColumnSectionCarrier.extractLod1Section(
                 PackedNodeKey.packLod0(2, 0, 4), 0, buried, desc, 0xFF79C05A, 0xFF59AE30, 0xFF3F76E4,
-                null, 0xFF, null, false, null),
-                "0-quad buried underground sections must not emit spurious RegionEntries on read-only flight");
+                null, 0xFF, null, false, null);
+        assertNotNull(buriedOut, "Buried 0xFF solid section must emit lean 0-quad opaque stub for LOD 2 rollup");
+        assertEquals((byte) 0xFF, buriedOut.regionEntry().octantFullOpaque8());
+        assertEquals((byte) 0xFF, buriedOut.pageNodeEntry().nodeFullOpaque8());
+        assertEquals(0, buriedOut.regionEntry().packedVoxelQuads().length);
+        assertEquals(0, buriedOut.regionEntry().volumetricSidecar().length);
+        assertFalse(buriedOut.regionEntry().isTombstone(), "Buried 0xFF stub must NEVER masquerade as tombstone");
     }
 
     private static int[] allStoneCore() {

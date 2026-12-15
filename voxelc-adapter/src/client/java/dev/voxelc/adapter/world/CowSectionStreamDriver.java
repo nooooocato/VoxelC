@@ -486,8 +486,12 @@ public final class CowSectionStreamDriver {
                             | WorldSectionResidencyTable.DIRTY_HIGH_PRIORITY)) == 0
                     && scheduler.residency().hasGpuSlot(key)
                     && scheduler.residency().residentLodOf(key) == 0
-                    && (existingLod1ForLight == null || existingLod1ForLight.uniformLight() != 0)
-                    && (existingLod2ForLight == null || existingLod2ForLight.uniformLight() != 0);
+                    && (existingLod1ForLight == null
+                            || existingLod1ForLight.uniformLight() != 0
+                            || isBuriedOpaqueStub(existingLod1ForLight))
+                    && (existingLod2ForLight == null
+                            || existingLod2ForLight.uniformLight() != 0
+                            || isBuriedOpaqueStub(existingLod2ForLight));
             if (lightOnlyDirty) {
                 CowSectionSnapshot lightSnap = CowSectionSnapshot.captureLightOnly(level, sx, sy, sz, epoch, gen);
                 if (lightSnap != null) {
@@ -680,13 +684,20 @@ public final class CowSectionStreamDriver {
                 && !diskCache.isRegionLoadedInRam(rx, rz);
     }
 
+    private static boolean isBuriedOpaqueStub(VclodCodec.RegionEntry entry) {
+        return entry != null
+                && (entry.octantFullOpaque8() & 0xFF) == 0xFF
+                && entry.packedVoxelQuads().length == 0
+                && entry.macroCards16().length == 0;
+    }
+
     private static boolean needsLod1DiskRefresh(
             VclodRegionDiskCache diskCache, long vclodKey, boolean editOrBiome) {
         if (editOrBiome) {
             return true;
         }
         VclodCodec.RegionEntry existing = diskCache.findSectionInRam(vclodKey, (byte) 1);
-        return existing == null || existing.uniformLight() == 0;
+        return existing == null || (existing.uniformLight() == 0 && !isBuriedOpaqueStub(existing));
     }
 
     private static void archiveOrLoadPersistedLod1(

@@ -637,7 +637,8 @@ public final class E2aLiveCommand {
         int fwdSeamMoatPx = VoxelCDebugCli.extractInt(fwdAudit, "seamMoatSkyPixelCount", 0);
         int fwdRingMis = VoxelCDebugCli.extractInt(fwdAudit, "lodRingMismatchSlotCount", 0);
         int fwdMissingCols = VoxelCDebugCli.extractInt(fwdAudit, "missingColumns", 0);
-        if (fwdHolePx > 0 || fwdSeamMoatPx > 0 || fwdRingMis > E2aLiveEvaluator.Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS) {
+        if (fwdHolePx > 0 || fwdSeamMoatPx > 0 || fwdMissingCols > 0
+                || fwdRingMis > E2aLiveEvaluator.Thresholds.MAX_FAST_FLIGHT_FWD_RING_MIS) {
             logHoleClusterDiagnostic(http, port, "e2a_live_fast_fwd", fwdAudit, err);
         }
 
@@ -658,6 +659,9 @@ public final class E2aLiveCommand {
         int turnRingMis = VoxelCDebugCli.extractInt(backImmAudit, "lodRingMismatchSlotCount", 0);
         int turnMissingCols = VoxelCDebugCli.extractInt(backImmAudit, "missingColumns", 0);
         int turnStaleLod0 = VoxelCDebugCli.extractInt(backImmAudit, "outsideRdStaleLod0SlotCount", 0);
+        if (turnHolePx > 0 || turnSeamMoatPx > 0 || turnMissingCols > 0) {
+            logHoleClusterDiagnostic(http, port, "e2a_live_turnaround_immediate", backImmAudit, err);
+        }
 
         // 3) Settled 180-degree turnaround audit (2.0s): catches permanent fragmented L1, water slits, and stuck LOD rings.
         if (settleMs > 0L) {
@@ -671,7 +675,7 @@ public final class E2aLiveCommand {
         int setRingMis = VoxelCDebugCli.extractInt(backSettledAudit, "lodRingMismatchSlotCount", 0);
         int setMissingCols = VoxelCDebugCli.extractInt(backSettledAudit, "missingColumns", 0);
         int setStaleLod0 = VoxelCDebugCli.extractInt(backSettledAudit, "outsideRdStaleLod0SlotCount", 0);
-        if (setHolePx > 0) {
+        if (setHolePx > 0 || setSeamMoatPx > 0 || setRingMis > 0 || setMissingCols > 0 || setStaleLod0 > 0) {
             logHoleClusterDiagnostic(http, port, "e2a_live_turnaround_settled", backSettledAudit, err);
         }
 

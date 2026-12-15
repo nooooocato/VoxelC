@@ -391,6 +391,8 @@ public final class ProbeCommand {
             SemanticOutcome waterSeamOut = VisualOracleProbes.runB1OceanProbe(http, port, liveW, liveH);
             SemanticOutcome biomeSeamOut = VisualOracleProbes.runP33BiomeFidelity(http, port, liveW, liveH, r0Xz);
             String seamAudit = runFrameAudit(http, port, "u1_lod_water_seam");
+            setPoseOnly(http, port, 0.5, 130.0, 0.5, 145.0, 12.0, true);
+            waitForPendingZero(http, port, 12_000L);
             boolean pairwiseOk = runFrozenPairwiseSeamProbe(http, port, r0Xz, r0Xz * 2.0, System.err);
             boolean ok = waterSeamOut.passed() && biomeSeamOut.passed()
                     && isWatertightAuditClean(seamAudit, 10_000, true) && pairwiseOk;
@@ -486,31 +488,62 @@ public final class ProbeCommand {
             HttpClient http, int port, double r0Xz, double r1Xz, PrintStream err) {
         boolean allOk = true;
         try {
+            double anchorX = 0.5;
+            double anchorZ = 0.5;
+            double liveR0 = r0Xz;
+            double liveR1 = r1Xz;
+            try {
+                HttpResponse<String> mapRes = VoxelCDebugCli.get(http, port, "/api/inspect/lod-map?radius=2", 10);
+                if (mapRes.statusCode() == 200 && mapRes.body() != null && mapRes.body().contains("\"ringRadii\"")) {
+                    @SuppressWarnings("unchecked")
+                    java.util.Map<String, Object> parsed = (java.util.Map<String, Object>) CliSupport.MiniJson.parse(mapRes.body());
+                    if (parsed.get("ringCenterX") instanceof Number n) anchorX = n.doubleValue();
+                    if (parsed.get("ringCenterZ") instanceof Number n) anchorZ = n.doubleValue();
+                    if (parsed.get("ringRadii") instanceof List<?> radii && radii.size() >= 2) {
+                        if (radii.get(0) instanceof Number n && n.doubleValue() >= 32.0) liveR0 = n.doubleValue();
+                        if (radii.get(1) instanceof Number n && n.doubleValue() > liveR0 + 16.0) liveR1 = n.doubleValue();
+                    }
+                }
+            } catch (Exception _) {
+                // Fall back to explicit caller radii when lod-map is absent or minimal in tests
+            }
+
             VoxelCDebugCli.post(http, port, "/api/control/freeze",
                     "{\"frozen\":true,\"withFreecam\":true}", 15);
+            double yawDeg = 145.0;
+            double yawRad = Math.toRadians(yawDeg);
+            double dirX = -Math.sin(yawRad);
+            double dirZ = Math.cos(yawRad);
             String[][] seamChecks = {
-                    {"L0|L1", Double.toString(Math.max(48.0, r0Xz - 8.0)), "u1_seam_closeup_l0_l1"},
-                    {"L1|L2", Double.toString(Math.max(96.0, r1Xz - 12.0)), "u1_seam_closeup_l1_l2"},
+                    {"L0|L1", Double.toString(Math.max(48.0, liveR0 - 28.0)), "u1_seam_closeup_l0_l1"},
+                    {"L1|L2", Double.toString(Math.max(96.0, liveR1 - 28.0)), "u1_seam_closeup_l1_l2"},
             };
             for (String[] sc : seamChecks) {
                 String preset = sc[0];
-                double zDist = Double.parseDouble(sc[1]);
+                double dist = Double.parseDouble(sc[1]);
+                double fx = anchorX + dirX * dist;
+                double fz = anchorZ + dirZ * dist;
                 String label = sc[2];
                 VoxelCDebugCli.post(http, port, "/api/control/render-filter",
                         "{\"preset\":" + VoxelCDebugCli.quote(preset) + "}", 15);
                 VoxelCDebugCli.post(http, port, "/api/control/freecam",
                         String.format(Locale.ROOT,
-                                "{\"enabled\":true,\"x\":0.5,\"y\":78.0,\"z\":%.2f,\"yaw\":0.0,\"pitch\":28.0}",
-                                zDist),
+                                "{\"enabled\":true,\"x\":%.2f,\"y\":110.0,\"z\":%.2f,\"yaw\":%.1f,\"pitch\":56.0}",
+                                fx, fz, yawDeg),
                         15);
                 String audit = runFrameAudit(http, port, label);
+                String centerXray = VoxelCDebugCli.post(
+                        http, port, "/api/inspect/pixel", "{\"center\":true}", 20).body();
                 int holes = VoxelCDebugCli.extractInt(audit, "interiorSkyHolePixelCount", 1);
                 int moats = VoxelCDebugCli.extractInt(audit, "seamMoatSkyPixelCount", 1);
-                boolean ok = audit != null && audit.contains("\"ok\":true") && holes == 0 && moats == 0;
+                boolean centerSky = centerXray != null && centerXray.contains("\"isSky\":true");
+                boolean ok = audit != null && audit.contains("\"ok\":true")
+                        && holes == 0 && moats == 0 && !centerSky;
                 if (!ok) {
                     allOk = false;
-                    err.printf(Locale.ROOT, "[PAIRWISE_SEAM_FAIL] preset=%s z=%.1f holes=%d moats=%d%n",
-                            preset, zDist, holes, moats);
+                    err.printf(Locale.ROOT,
+                            "[PAIRWISE_SEAM_FAIL] preset=%s dist=%.1f fx=%.1f fz=%.1f holes=%d moats=%d centerSky=%s%n",
+                            preset, dist, fx, fz, holes, moats, centerSky);
                     CliSupport.captureFourLayerForensics(http, port, label, audit, err);
                 }
             }

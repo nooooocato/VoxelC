@@ -506,12 +506,16 @@ public final class CliSupport {
             return;
         }
         try {
-            String pixelJson = VoxelCDebugCli.post(
-                    http, port, "/api/inspect/pixel", "{\"center\":true}", 25).body();
-            int failCx = VoxelCDebugCli.extractInt(auditJson, "cx",
-                    VoxelCDebugCli.extractInt(pixelJson, "cx", 0));
-            int failCz = VoxelCDebugCli.extractInt(auditJson, "cz",
-                    VoxelCDebugCli.extractInt(pixelJson, "cz", 0));
+            int holeX = extractFirstClusterCoord(auditJson, "centerX", "centroidX");
+            int holeY = extractFirstClusterCoord(auditJson, "centerY", "centroidY");
+            String pixelReq = (holeX >= 0 && holeY >= 0)
+                    ? String.format(Locale.ROOT, "{\"x\":%d,\"y\":%d}", holeX, holeY)
+                    : "{\"center\":true}";
+            String pixelJson = VoxelCDebugCli.post(http, port, "/api/inspect/pixel", pixelReq, 25).body();
+            int pxCx = VoxelCDebugCli.extractInt(pixelJson, "cx", 0);
+            int pxCz = VoxelCDebugCli.extractInt(pixelJson, "cz", 0);
+            int failCx = (holeX >= 0) ? pxCx : VoxelCDebugCli.extractInt(auditJson, "cx", pxCx);
+            int failCz = (holeY >= 0) ? pxCz : VoxelCDebugCli.extractInt(auditJson, "cz", pxCz);
             String colJson = VoxelCDebugCli.get(
                     http, port, "/api/inspect/column?cx=" + failCx + "&cz=" + failCz, 20).body();
             String diag = extractStr(pixelJson, "diagnosis", "n/a");
@@ -520,10 +524,26 @@ public final class CliSupport {
             int desired = VoxelCDebugCli.extractInt(colJson, "desiredLod", -1);
             int actual = VoxelCDebugCli.extractInt(colJson, "actualLod", -1);
             err.printf(Locale.ROOT,
-                    "[4L_FORENSICS] tag=%s col=(%d,%d) desired=L%d actual=L%d tile=%s skyDiag=%s layer=%s%n",
-                    tag, failCx, failCz, desired, actual, leaf, diag, layer);
+                    "[4L_FORENSICS] tag=%s px=(%d,%d) col=(%d,%d) desired=L%d actual=L%d tile=%s skyDiag=%s layer=%s%n",
+                    tag, holeX, holeY, failCx, failCz, desired, actual, leaf, diag, layer);
         } catch (Exception ex) {
             err.printf(Locale.ROOT, "[4L_FORENSICS_WARN] tag=%s %s%n", tag, ex.getMessage());
         }
+    }
+
+    private static int extractFirstClusterCoord(String auditJson, String primaryKey, String fallbackKey) {
+        if (auditJson == null || auditJson.isEmpty()) {
+            return -1;
+        }
+        int clustersIdx = auditJson.indexOf("\"holeClusters\":[{");
+        if (clustersIdx < 0) {
+            return -1;
+        }
+        int endIdx = auditJson.indexOf('}', clustersIdx);
+        String firstCluster = endIdx > clustersIdx
+                ? auditJson.substring(clustersIdx, endIdx + 1)
+                : auditJson.substring(clustersIdx);
+        int val = VoxelCDebugCli.extractInt(firstCluster, primaryKey, -1);
+        return val >= 0 ? val : VoxelCDebugCli.extractInt(firstCluster, fallbackKey, -1);
     }
 }

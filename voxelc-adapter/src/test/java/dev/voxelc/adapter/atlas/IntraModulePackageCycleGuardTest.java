@@ -82,10 +82,22 @@ final class IntraModulePackageCycleGuardTest {
                 "Pure-Java QuadtreeCutSetSolver must reside in dev.voxelc.lod");
         assertTrue(lodClasses.contain("dev.voxelc.lod.storage.BlockCompressor"),
                 "Pure-Java BlockCompressor SPI must reside in dev.voxelc.lod.storage");
+        assertTrue(lodClasses.contain("dev.voxelc.lod.control.HorizonArenaPort"),
+                "Pure-Java C-0 HorizonArenaPort must reside in dev.voxelc.lod.control");
         assertTrue(lodClasses.contain("dev.voxelc.lod.baker.HeadlessMcaBakerMain"),
                 "Pure-Java HeadlessMcaBakerMain must reside in dev.voxelc.lod.baker");
         assertFalse(coreClasses.contain("dev.voxelc.core.streaming.NodeKey"),
                 "Duplicate NodeKey must be retired in favor of PackedNodeKey");
+
+        EvaluationResult lodControlDag = ArchRuleDefinition.noClasses()
+                .that().resideInAPackage("dev.voxelc.lod.control..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "dev.voxelc.lod.storage..",
+                        "dev.voxelc.lod.baker..")
+                .evaluate(lodClasses);
+        assertFalse(lodControlDag.hasViolation(),
+                "dev.voxelc.lod.control must not depend on lod.storage or lod.baker:\n"
+                        + lodControlDag.getFailureReport());
 
         EvaluationResult lodCoreDag = ArchRuleDefinition.noClasses()
                 .that().resideInAPackage("dev.voxelc.lod")

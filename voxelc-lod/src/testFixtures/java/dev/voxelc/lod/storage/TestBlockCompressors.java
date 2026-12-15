@@ -44,19 +44,24 @@ public final class TestBlockCompressors {
     private static final class IdentityBlockCompressor implements BlockCompressor {
         @Override
         public int compress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
-            if (srcLen > maxDstLen) {
-                throw new IllegalArgumentException("Destination buffer too small: " + maxDstLen + " < " + srcLen);
-            }
-            dst.put(dstOff, src, srcOff, srcLen);
-            return srcLen;
+            return copyZeroAlloc(src, srcOff, srcLen, dst, dstOff, maxDstLen);
         }
 
         @Override
         public int decompress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
+            return copyZeroAlloc(src, srcOff, srcLen, dst, dstOff, maxDstLen);
+        }
+
+        private static int copyZeroAlloc(
+                ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             if (srcLen > maxDstLen) {
                 throw new IllegalArgumentException("Destination buffer too small: " + maxDstLen + " < " + srcLen);
             }
-            dst.put(dstOff, src, srcOff, srcLen);
+            if (srcOff + srcLen <= src.limit() && dstOff + srcLen <= dst.limit()) {
+                dst.put(dstOff, src, srcOff, srcLen);
+            } else {
+                dst.duplicate().clear().put(dstOff, src.duplicate().clear(), srcOff, srcLen);
+            }
             return srcLen;
         }
 
@@ -83,7 +88,7 @@ public final class TestBlockCompressors {
         @Override
         public int compress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             byte[] in = new byte[srcLen];
-            src.get(srcOff, in, 0, srcLen);
+            src.duplicate().clear().get(srcOff, in, 0, srcLen);
             Deflater def = new Deflater(Deflater.BEST_SPEED, true);
             try {
                 def.setInput(in);
@@ -93,7 +98,7 @@ public final class TestBlockCompressors {
                 if (!def.finished()) {
                     throw new IllegalArgumentException("Deflate output exceeded maxDstLen=" + maxDstLen);
                 }
-                dst.put(dstOff, out, 0, n);
+                dst.duplicate().clear().put(dstOff, out, 0, n);
                 return n;
             } finally {
                 def.end();
@@ -103,13 +108,13 @@ public final class TestBlockCompressors {
         @Override
         public int decompress(ByteBuffer src, int srcOff, int srcLen, ByteBuffer dst, int dstOff, int maxDstLen) {
             byte[] in = new byte[srcLen];
-            src.get(srcOff, in, 0, srcLen);
+            src.duplicate().clear().get(srcOff, in, 0, srcLen);
             Inflater inf = new Inflater(true);
             try {
                 inf.setInput(in);
                 byte[] out = new byte[maxDstLen];
                 int n = inf.inflate(out, 0, maxDstLen);
-                dst.put(dstOff, out, 0, n);
+                dst.duplicate().clear().put(dstOff, out, 0, n);
                 return n;
             } catch (DataFormatException ex) {
                 throw new IllegalArgumentException("Corrupt deflate stream", ex);

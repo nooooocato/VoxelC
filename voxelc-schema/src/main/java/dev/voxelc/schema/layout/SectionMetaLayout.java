@@ -74,6 +74,23 @@ public final class SectionMetaLayout {
     public static final int FLAG_FINE_1M_CELLS = 1 << 11;
 
     /**
+     * Frozen {@code C-0} reservation for Track {@code L-3} anisotropic horizontal scale shift
+     * ({@code lodAndFlags[10:8]}). Runtime packing keeps {@link #NODE_SHIFT_BIT_OFFSET} and
+     * {@link #FLAG_FINE_1M_CELLS} 100% active during {@code L-0..L-2}; {@code L-3} atomically
+     * retires {@link #FLAG_FINE_1M_CELLS} and activates {@code (scaleXZShift, scaleYShift)} across
+     * Java + Slang. {@code L-1}/{@code L-2} MUST NOT claim bits {@code 12..13}.
+     */
+    public static final int ANISO_SCALE_XZ_SHIFT_OFFSET = 8;
+    /** 3-bit unshifted mask for reserved {@code L-3} {@code scaleXZShift} ({@code lodAndFlags[10:8]}). */
+    public static final int ANISO_SCALE_XZ_SHIFT_MASK = 0x7;
+    /** Bit offset for reserved {@code L-3} anisotropic vertical scale shift ({@code lodAndFlags[13:11]}). */
+    public static final int ANISO_SCALE_Y_SHIFT_OFFSET = 11;
+    /** 3-bit unshifted mask for reserved {@code L-3} {@code scaleYShift} ({@code lodAndFlags[13:11]}). */
+    public static final int ANISO_SCALE_Y_SHIFT_MASK = 0x7;
+    /** Shifted 6-bit reservation mask covering {@code lodAndFlags[13:8]} for Track {@code L-3}. */
+    public static final int ANISO_SCALE_BITS_MASK = 0x3F << ANISO_SCALE_XZ_SHIFT_OFFSET;
+
+    /**
      * Strict 18x18x18 LightGrid uniformity check result.
      *
      * @param uniform         {@code true} when all 5,832 padded voxels share the exact same packed light byte

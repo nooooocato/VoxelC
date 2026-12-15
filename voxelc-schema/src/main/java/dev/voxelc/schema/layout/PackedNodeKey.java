@@ -20,6 +20,24 @@ public final class PackedNodeKey {
     /** Maximum signed vertical node coordinate ({@code 127}). */
     public static final int MAX_NY = 127;
 
+    /** Frozen {@code C-0} runtime {@link ResidencyTier} bit offset inside {@code PackedNodeKey[56:55]}. */
+    public static final int TIER_BIT_OFFSET = 55;
+    /** 2-bit unshifted mask for {@link ResidencyTier} ({@code 0..3}). */
+    public static final long TIER_MASK = 0x3L;
+    /** Shifted bitmask covering runtime tier bits {@code [56:55]}. */
+    public static final long TIER_BITS = TIER_MASK << TIER_BIT_OFFSET;
+    /** Bitmask preserving canonical 55-bit spatial key while clearing runtime tier bits {@code [56:55]}. */
+    public static final long SPATIAL_KEY_MASK = ~TIER_BITS;
+
+    /** Runtime tier constant: live vanilla {@code LOD 0} section ({@code 0}, bit-identical default). */
+    public static final int TIER_L0_LIVE = 0;
+    /** Runtime tier constant: 1 m static {@code LOD 1} horizon section ({@code 1}). */
+    public static final int TIER_L1_1M = 1;
+    /** Runtime tier constant: 2 m {@code LOD 1} horizon section ({@code 2}). */
+    public static final int TIER_L1_2M = 2;
+    /** Runtime tier constant: super-node {@code LOD 2..4} section ({@code 3}). */
+    public static final int TIER_SUPER = 3;
+
     private static final long XZ_MASK = 0x3F_FFFFL;
     private static final long Y_MASK = 0xFFL;
     private static final int SHIFT_POS = 52;
@@ -139,5 +157,40 @@ public final class PackedNodeKey {
     /** Packs a horizontal column key ({@code ny = 0}) at {@code nodeShift}. */
     public static long columnKey(int nodeShift, int nx, int nz) {
         return pack(nodeShift, nx, nz, 0);
+    }
+
+    /**
+     * Stamps runtime {@link ResidencyTier} bits ({@code 0..3}) into {@code key[56:55]} without
+     * altering the canonical 55-bit spatial key. Passing {@link #TIER_L0_LIVE} ({@code 0}) yields
+     * a bit-identical key for untiered spatial keys.
+     */
+    public static long withTier(long key, int tier) {
+        if (tier < 0 || tier > 3) {
+            throw new IllegalArgumentException("tier out of [0..3]: " + tier);
+        }
+        return (key & SPATIAL_KEY_MASK) | ((tier & TIER_MASK) << TIER_BIT_OFFSET);
+    }
+
+    /** Stamps runtime {@link ResidencyTier} into {@code key[56:55]}. */
+    public static long withTier(long key, ResidencyTier tier) {
+        if (tier == null) {
+            throw new NullPointerException("tier");
+        }
+        return withTier(key, tier.bits());
+    }
+
+    /** Extracts the 2-bit runtime {@link ResidencyTier} code ({@code 0..3}) from {@code key[56:55]}. */
+    public static int tier(long key) {
+        return (int) ((key >>> TIER_BIT_OFFSET) & TIER_MASK);
+    }
+
+    /** Extracts the typed {@link ResidencyTier} from {@code key[56:55]}. */
+    public static ResidencyTier residencyTier(long key) {
+        return ResidencyTier.fromBits(tier(key));
+    }
+
+    /** Strips runtime tier bits {@code [56:55]}, returning the canonical 55-bit disk/cache spatial key. */
+    public static long stripTier(long key) {
+        return key & SPATIAL_KEY_MASK;
     }
 }

@@ -58,6 +58,19 @@ public enum BlockStateFlagBit {
     /** Sky-facing beacon emitter handled via sparse {@code <= 8/page} dynamic Stream-2 sky beams ({@code GOAL-5}). */
     BEACON_EMITTER;
 
+    /**
+     * Frozen {@code C-0} bit offset reserving {@code flags64[63:36]} for Track {@code L-2}
+     * {@code BakeDictionary v3} {@code DecoArchetype} bitfields. All {@link BlockStateFlagBit}
+     * ordinals MUST remain strictly {@code < 36}.
+     */
+    public static final int DECO_ARCHETYPE_RESERVED_SHIFT = 36;
+
+    /** Frozen {@code C-0} bitmask covering reserved {@code flags64[63:36]} ({@code 28} upper bits). */
+    public static final long DECO_ARCHETYPE_RESERVED_MASK = 0xFFFF_FFF0_0000_0000L;
+
+    /** Exclusive upper bound on {@link BlockStateFlagBit} ordinals ({@code 0..35}). */
+    public static final int MAX_ORDINAL_EXCLUSIVE = DECO_ARCHETYPE_RESERVED_SHIFT;
+
     /** Bitmask for this ordinal ({@code 1L << ordinal()}). */
     public long mask() {
         return 1L << ordinal();

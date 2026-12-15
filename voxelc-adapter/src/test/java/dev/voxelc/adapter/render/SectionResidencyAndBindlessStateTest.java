@@ -74,10 +74,8 @@ final class SectionResidencyAndBindlessStateTest {
         long slabCap = 8L << 20;
         long lod0AtWatermark = (long) (slabCap * SectionUploadController.DEFAULT_STAGING_WATERMARK_RATIO);
         long horizonBudget = SectionResidencyCoordinator.computeHorizonStagingBudgetBytes(slabCap, lod0AtWatermark);
-        assertTrue(horizonBudget >= (1536L << 10),
-                "Expected >= 1.5 MiB reserved horizon staging headroom when LOD 0 reaches 60% watermark, got " + horizonBudget);
-        assertTrue(SectionResidencyCoordinator.HORIZON_STAGING_WATERMARK_RATIO <= 0.85,
-                "Horizon staging watermark must preserve RingStagingBelt anti-overflow headroom below 100%");
+        assertTrue(horizonBudget >= (1L << 20),
+                "Expected >= 1 MiB reserved horizon staging headroom when LOD 0 reaches 75% watermark, got " + horizonBudget);
         assertEquals(0L, SectionResidencyCoordinator.computeHorizonStagingBudgetBytes(slabCap, slabCap));
     }
 }

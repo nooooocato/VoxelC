@@ -1,0 +1,362 @@
+package dev.voxelc.lod.control;
+
+import java.util.Arrays;
+
+/**
+ * Pure-JDK mutable {@code 64b+} per-column {@code l0Known} / {@code l0CpuEmptyMask} table anchored
+ * at each column's {@code minSecY}. Backed by a zero-boxing primitive open-addressed hash table and
+ * tracked XZ bounding box for {@code O(1)} AABB rejection on hot control-plane queries.
+ */
+public final class ColumnEmptyMaskTable implements ColumnEmptyMaskView {
+
+    private static final class ColumnMask {
+        final int cx;
+        final int cz;
+        int minSecY;
+        long[] knownWords;
+        long[] emptyWords;
+
+        ColumnMask(int cx, int cz, int minSecY, int wordCount) {
+            this.cx = cx;
+            this.cz = cz;
+            this.minSecY = minSecY;
+            this.knownWords = new long[Math.max(1, wordCount)];
+            this.emptyWords = new long[Math.max(1, wordCount)];
+        }
+
+        void ensureCovers(int sy) {
+            if (sy < minSecY) {
+                int shiftBits = minSecY - sy;
+                int shiftWords = (shiftBits + 63) >>> 6;
+                int newMinSecY = minSecY - (shiftWords << 6);
+                long[] newKnown = new long[knownWords.length + shiftWords];
+                long[] newEmpty = new long[emptyWords.length + shiftWords];
+                System.arraycopy(knownWords, 0, newKnown, shiftWords, knownWords.length);
+                System.arraycopy(emptyWords, 0, newEmpty, shiftWords, emptyWords.length);
+                this.minSecY = newMinSecY;
+                this.knownWords = newKnown;
+                this.emptyWords = newEmpty;
+            }
+            int wordIdx = (sy - minSecY) >>> 6;
+            if (wordIdx >= knownWords.length) {
+                int newLen = wordIdx + 1;
+                this.knownWords = Arrays.copyOf(knownWords, newLen);
+                this.emptyWords = Arrays.copyOf(emptyWords, newLen);
+            }
+        }
+
+        boolean isKnown(int sy) {
+            int offset = sy - minSecY;
+            if (offset < 0) {
+                return false;
+            }
+            int wordIdx = offset >>> 6;
+            if (wordIdx >= knownWords.length) {
+                return false;
+            }
+            return (knownWords[wordIdx] & (1L << (offset & 63))) != 0L;
+        }
+
+        boolean isEmpty(int sy) {
+            int offset = sy - minSecY;
+            if (offset < 0) {
+                return false;
+            }
+            int wordIdx = offset >>> 6;
+            if (wordIdx >= emptyWords.length) {
+                return false;
+            }
+            long bit = 1L << (offset & 63);
+            return (knownWords[wordIdx] & bit) != 0L && (emptyWords[wordIdx] & bit) != 0L;
+        }
+
+        boolean hasAnyKnown() {
+            for (long w : knownWords) {
+                if (w != 0L) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private long[] keys = new long[64];
+    private ColumnMask[] values = new ColumnMask[64];
+    private int size;
+    private int minCx = Integer.MAX_VALUE;
+    private int maxCx = Integer.MIN_VALUE;
+    private int minCz = Integer.MAX_VALUE;
+    private int maxCz = Integer.MIN_VALUE;
+
+    /** Sets arbitrary {@code 64b+} per-column masks anchored at {@code minSecY}. */
+    public void setColumnMasks(int cx, int cz, int minSecY, long[] knownWords, long[] emptyWords) {
+        if (knownWords == null || knownWords.length == 0) {
+            removeColumn(cx, cz);
+            return;
+        }
+        int wordCount = knownWords.length;
+        ColumnMask mask = new ColumnMask(cx, cz, minSecY, wordCount);
+        System.arraycopy(knownWords, 0, mask.knownWords, 0, wordCount);
+        if (emptyWords != null) {
+            int copyLen = Math.min(wordCount, emptyWords.length);
+            for (int i = 0; i < copyLen; i++) {
+                mask.emptyWords[i] = emptyWords[i] & knownWords[i];
+            }
+        }
+        if (mask.hasAnyKnown()) {
+            putMask(packColumnKey(cx, cz), mask);
+        } else {
+            removeColumn(cx, cz);
+        }
+    }
+
+    /** Sets 128-section per-column masks ({@code lo} = offsets {@code 0..63}, {@code hi} = {@code 64..127}). */
+    public void setColumnMasks128(
+            int cx, int cz, int minSecY, long knownLo, long knownHi, long emptyLo, long emptyHi) {
+        if (knownLo == 0L && knownHi == 0L) {
+            removeColumn(cx, cz);
+            return;
+        }
+        ColumnMask mask = new ColumnMask(cx, cz, minSecY, knownHi != 0L ? 2 : 1);
+        mask.knownWords[0] = knownLo;
+        mask.emptyWords[0] = emptyLo & knownLo;
+        if (knownHi != 0L) {
+            mask.knownWords[1] = knownHi;
+            mask.emptyWords[1] = emptyHi & knownHi;
+        }
+        putMask(packColumnKey(cx, cz), mask);
+    }
+
+    /** Sets a compact 64-section per-column mask anchored at {@code minSecY}. */
+    public void setColumnMasks64(int cx, int cz, int minSecY, long knownMask, long emptyMask) {
+        setColumnMasks128(cx, cz, minSecY, knownMask, 0L, emptyMask, 0L);
+    }
+
+    /** Updates a single section's live {@code L0} known/empty state. */
+    public void setSectionState(int sx, int sy, int sz, boolean known, boolean empty) {
+        long colKey = packColumnKey(sx, sz);
+        ColumnMask mask = getMask(colKey);
+        if (!known && mask == null) {
+            return;
+        }
+        if (mask == null) {
+            mask = new ColumnMask(sx, sz, sy & ~63, 1);
+            putMask(colKey, mask);
+        }
+        mask.ensureCovers(sy);
+        int offset = sy - mask.minSecY;
+        int wordIdx = offset >>> 6;
+        long bit = 1L << (offset & 63);
+        if (known) {
+            mask.knownWords[wordIdx] |= bit;
+            if (empty) {
+                mask.emptyWords[wordIdx] |= bit;
+            } else {
+                mask.emptyWords[wordIdx] &= ~bit;
+            }
+        } else {
+            mask.knownWords[wordIdx] &= ~bit;
+            mask.emptyWords[wordIdx] &= ~bit;
+            if (!mask.hasAnyKnown()) {
+                removeColumn(sx, sz);
+            }
+        }
+    }
+
+    /** Removes all live {@code L0} residency state for chunk column {@code (cx, cz)}. */
+    public void removeColumn(int cx, int cz) {
+        long colKey = packColumnKey(cx, cz);
+        int mask = keys.length - 1;
+        int slot = mixSlot(colKey, mask);
+        while (true) {
+            ColumnMask v = values[slot];
+            if (v == null) {
+                return;
+            }
+            if (keys[slot] == colKey) {
+                deleteSlot(slot, mask);
+                size--;
+                if (size == 0) {
+                    resetBounds();
+                } else if (cx == minCx || cx == maxCx || cz == minCz || cz == maxCz) {
+                    recomputeBounds();
+                }
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    /** Clears all live {@code L0} column masks. */
+    public void clear() {
+        if (size == 0) {
+            return;
+        }
+        Arrays.fill(values, null);
+        size = 0;
+        resetBounds();
+    }
+
+    /** Returns the number of live-loaded {@code L0} chunk columns currently tracked. */
+    public int liveColumnCount() {
+        return size;
+    }
+
+    @Override
+    public boolean mayIntersectL0Columns(int minCxQuery, int maxCxExcl, int minCzQuery, int maxCzExcl) {
+        return size > 0
+                && maxCxExcl > minCx
+                && minCxQuery <= maxCx
+                && maxCzExcl > minCz
+                && minCzQuery <= maxCz;
+    }
+
+    @Override
+    public boolean isColumnLiveLoaded(int cx, int cz) {
+        return size > 0 && cx >= minCx && cx <= maxCx && cz >= minCz && cz <= maxCz
+                && getMask(packColumnKey(cx, cz)) != null;
+    }
+
+    @Override
+    public boolean isL0Known(int sx, int sy, int sz) {
+        if (size == 0 || sx < minCx || sx > maxCx || sz < minCz || sz > maxCz) {
+            return false;
+        }
+        ColumnMask mask = getMask(packColumnKey(sx, sz));
+        return mask != null && mask.isKnown(sy);
+    }
+
+    @Override
+    public boolean isL0Empty(int sx, int sy, int sz) {
+        if (size == 0 || sx < minCx || sx > maxCx || sz < minCz || sz > maxCz) {
+            return false;
+        }
+        ColumnMask mask = getMask(packColumnKey(sx, sz));
+        return mask != null && mask.isEmpty(sy);
+    }
+
+    @Override
+    public boolean isL0Occupied(int sx, int sy, int sz) {
+        if (size == 0 || sx < minCx || sx > maxCx || sz < minCz || sz > maxCz) {
+            return false;
+        }
+        ColumnMask mask = getMask(packColumnKey(sx, sz));
+        return mask != null && mask.isKnown(sy) && !mask.isEmpty(sy);
+    }
+
+    private ColumnMask getMask(long colKey) {
+        int mask = keys.length - 1;
+        int slot = mixSlot(colKey, mask);
+        while (true) {
+            ColumnMask v = values[slot];
+            if (v == null) {
+                return null;
+            }
+            if (keys[slot] == colKey) {
+                return v;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    private void putMask(long colKey, ColumnMask value) {
+        if ((size + 1) * 2 >= keys.length) {
+            rehash(keys.length * 2);
+        }
+        int mask = keys.length - 1;
+        int slot = mixSlot(colKey, mask);
+        while (true) {
+            ColumnMask existing = values[slot];
+            if (existing == null) {
+                keys[slot] = colKey;
+                values[slot] = value;
+                size++;
+                includeBounds(value.cx, value.cz);
+                return;
+            }
+            if (keys[slot] == colKey) {
+                values[slot] = value;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    private void deleteSlot(int removedSlot, int mask) {
+        int cur = removedSlot;
+        int next = (cur + 1) & mask;
+        while (values[next] != null) {
+            int home = mixSlot(keys[next], mask);
+            if (((next - home) & mask) >= ((next - cur) & mask)) {
+                keys[cur] = keys[next];
+                values[cur] = values[next];
+                cur = next;
+            }
+            next = (next + 1) & mask;
+        }
+        values[cur] = null;
+    }
+
+    private void rehash(int newCap) {
+        long[] oldKeys = keys;
+        ColumnMask[] oldValues = values;
+        keys = new long[newCap];
+        values = new ColumnMask[newCap];
+        int mask = newCap - 1;
+        for (int i = 0; i < oldValues.length; i++) {
+            ColumnMask v = oldValues[i];
+            if (v == null) {
+                continue;
+            }
+            long k = oldKeys[i];
+            int slot = mixSlot(k, mask);
+            while (values[slot] != null) {
+                slot = (slot + 1) & mask;
+            }
+            keys[slot] = k;
+            values[slot] = v;
+        }
+    }
+
+    private void includeBounds(int cx, int cz) {
+        if (cx < minCx) {
+            minCx = cx;
+        }
+        if (cx > maxCx) {
+            maxCx = cx;
+        }
+        if (cz < minCz) {
+            minCz = cz;
+        }
+        if (cz > maxCz) {
+            maxCz = cz;
+        }
+    }
+
+    private void resetBounds() {
+        minCx = Integer.MAX_VALUE;
+        maxCx = Integer.MIN_VALUE;
+        minCz = Integer.MAX_VALUE;
+        maxCz = Integer.MIN_VALUE;
+    }
+
+    private void recomputeBounds() {
+        resetBounds();
+        for (ColumnMask v : values) {
+            if (v != null) {
+                includeBounds(v.cx, v.cz);
+            }
+        }
+    }
+
+    private static int mixSlot(long key, int mask) {
+        long h = key ^ (key >>> 33);
+        h *= 0xff51afd7ed558ccdL;
+        h ^= (h >>> 33);
+        return (int) h & mask;
+    }
+
+    private static long packColumnKey(int cx, int cz) {
+        return ((long) cx << 32) | (cz & 0xFFFF_FFFFL);
+    }
+}

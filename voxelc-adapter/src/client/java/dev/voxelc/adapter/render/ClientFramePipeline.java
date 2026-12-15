@@ -659,8 +659,8 @@ public final class ClientFramePipeline implements AutoCloseable {
                     int maxRadialSwaps = gpuSession.isHorizonArenaAdmissionPaused()
                             ? 8
                             : (horizonPoolUtil < HORIZON_BACKFILL_360_LIMIT
-                                    ? (((hSpeed > 50.0 && lookAheadChunks > 0)
-                                            || gpuSession.radialHorizonPendingNearOnlyCount() >= 16) ? 24 : 16)
+                                    ? (((hSpeed > 40.0 && lookAheadChunks > 0)
+                                            || gpuSession.radialHorizonPendingNearOnlyCount() >= 8) ? 24 : 16)
                                     : 8);
                     gpuSession.setRadialHorizonFrustum(
                             frameContext.hasFrustumPlanes() ? frameContext.frustumPlanes() : null,

@@ -29,10 +29,11 @@ public final class SectionResidencyCoordinator implements AutoCloseable {
 
     /**
      * Staging-slab watermark reserved for radial horizon ({@code LOD 1..4}) swaps. Strictly exceeds
-     * {@link SectionUploadController#DEFAULT_STAGING_WATERMARK_RATIO} ({@code 0.75}) so peak
-     * {@code LOD 0} fast-flight uploads never zero out horizon staging budget on the same frame.
+     * {@link SectionUploadController#DEFAULT_STAGING_WATERMARK_RATIO} ({@code 0.60}) so peak
+     * {@code LOD 0} fast-flight uploads never zero out horizon staging budget while leaving
+     * {@code 20%} ({@code 1.6 MiB}) slab headroom to avoid {@code RingStagingBelt} overflow allocations.
      */
-    static final double HORIZON_STAGING_WATERMARK_RATIO = 0.90;
+    static final double HORIZON_STAGING_WATERMARK_RATIO = 0.80;
 
     static final long MAX_HORIZON_STAGING_BUDGET_BYTES = 4L * 1024L * 1024L;
 
